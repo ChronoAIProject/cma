@@ -59,15 +59,9 @@ fn observe_channel_policy(snapshot: &ResourceAccessSnapshot) -> policy_rules::Ch
 }
 
 impl ChannelBindingReference {
-    // formal: no decision — Borrow every retained reference field.
+    // formal: core — Borrow all five binding fields through the verified projection. | sandbox::channel_usage::ownership_rules::channel_binding_identity
     fn identity(&self) -> ownership_rules::ChannelBindingIdentity<'_> {
-        ownership_rules::ChannelBindingIdentity {
-            binding: &self.binding_id,
-            bridge: &self.bridge_id,
-            partition: &self.partition_id,
-            generation: self.generation,
-            previous: self.previous_binding_id.as_deref(),
-        }
+        ownership_rules::channel_binding_identity(self)
     }
 
     pub fn validate(&self) -> Result<(), SandboxStoreError> {

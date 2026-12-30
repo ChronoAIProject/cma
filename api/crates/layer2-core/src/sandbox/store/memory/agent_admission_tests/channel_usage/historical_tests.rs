@@ -62,6 +62,20 @@ async fn channel_usage_historical_use_requires_exact_evidence_and_keeps_siblings
     assert_eq!(event.after.first_used_at.as_ref(), Some(&request.at));
     assert!(event.detached_at.is_none());
     assert_eq!(request.replay(event.clone()).unwrap(), event);
+    let mut changed_use = request.clone();
+    changed_use.change = ChannelUsageChange::Use {
+        binding_id: "sibling-binding".into(),
+    };
+    assert_eq!(
+        changed_use.replay(event.clone()).unwrap_err(),
+        SandboxStoreError::Conflict
+    );
+    let mut changed_reason = request.clone();
+    changed_reason.reason = ChannelBindingChangeReason::AdministrativeIntervention;
+    assert_eq!(
+        changed_reason.replay(event.clone()).unwrap_err(),
+        SandboxStoreError::Conflict
+    );
     let mut invalid = event.clone();
     invalid.predecessor = None;
     assert!(invalid.validate().is_err());

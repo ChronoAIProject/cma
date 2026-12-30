@@ -78,8 +78,8 @@ impl ChannelUsageMutation {
             || event.before.creation != self.creation
             || event.before.revision != self.expected_revision
             || !actor_rules::same_channel_actor(&event.actor, &self.actor)
-            || event.change != self.change
-            || event.reason != self.reason
+            || !event_rules::same_channel_change(&event.change, &self.change)
+            || !event_rules::same_channel_reason(event.reason, self.reason)
         {
             return Err(SandboxStoreError::Conflict);
         }

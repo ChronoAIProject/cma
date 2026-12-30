@@ -1,5 +1,6 @@
 //! Derive the retained event metadata from the original channel change.
 
+use super::ownership_rules::{channel_binding_identity, exact_channel_binding};
 use super::{ChannelBindingChangeReason, ChannelBindingReference, ChannelUsageChange};
 
 #[cfg(verus_keep_ghost)]
@@ -70,4 +71,42 @@ pub fn channel_change_reason(
             )
         }
     }
+}
+
+// Rule — Replay requires the same change variant, exact binding and applicable predecessor.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures exact_replay_change_rule(left, right, result)))]
+pub fn same_channel_change(left: &ChannelUsageChange, right: &ChannelUsageChange) -> bool {
+    use ChannelUsageChange::{Attach, Detach, Replace, Use};
+
+    match (left, right) {
+        (Attach { binding: left }, Attach { binding: right }) => {
+            exact_channel_binding(channel_binding_identity(left), channel_binding_identity(right))
+        }
+        (
+            Replace { before_binding_id: left_before, binding: left },
+            Replace { before_binding_id: right_before, binding: right },
+        ) => {
+            left_before.as_str() == right_before.as_str()
+                && exact_channel_binding(channel_binding_identity(left), channel_binding_identity(right))
+        }
+        (Use { binding_id: left }, Use { binding_id: right })
+        | (Detach { binding_id: left }, Detach { binding_id: right }) => {
+            left.as_str() == right.as_str()
+        }
+        _ => false,
+    }
+}
+
+// Rule — A replay reason equals only the same retained tag.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures exact_replay_reason_rule(left, right, result)))]
+pub fn same_channel_reason(left: ChannelBindingChangeReason, right: ChannelBindingChangeReason) -> bool {
+    use ChannelBindingChangeReason::*;
+
+    matches!((left, right),
+        (Attachment, Attachment)
+        | (Detachment, Detachment)
+        | (Reset, Reset)
+        | (Rebind, Rebind)
+        | (AdministrativeIntervention, AdministrativeIntervention)
+        | (AcceptedCommand, AcceptedCommand))
 }

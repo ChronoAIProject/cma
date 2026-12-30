@@ -1,5 +1,7 @@
 //! Exact binding and bridge authority used by retained channel mutations.
 
+use super::ChannelBindingReference;
+
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
@@ -13,6 +15,21 @@ pub struct ChannelBindingIdentity<'a> {
     pub partition: &'a str,
     pub generation: u64,
     pub previous: Option<&'a str>,
+}
+
+// Projection — Borrow every field of the retained binding reference.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures channel_binding_identity_rule(reference, result)))]
+pub fn channel_binding_identity(reference: &ChannelBindingReference) -> ChannelBindingIdentity<'_> {
+    ChannelBindingIdentity {
+        binding: reference.binding_id.as_str(),
+        bridge: reference.bridge_id.as_str(),
+        partition: reference.partition_id.as_str(),
+        generation: reference.generation,
+        previous: match &reference.previous_binding_id {
+            Some(id) => Some(id.as_str()),
+            None => None,
+        },
+    }
 }
 
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures channel_predecessor_rule(next, predecessor, result)))]

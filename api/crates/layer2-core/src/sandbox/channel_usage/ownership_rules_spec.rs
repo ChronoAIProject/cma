@@ -1,5 +1,17 @@
 verus! {
 
+pub open spec fn channel_binding_identity_rule(
+    reference: &ChannelBindingReference, result: ChannelBindingIdentity,
+) -> bool {
+    &&& (result.binding@, result.bridge@, result.partition@, result.generation)
+        == (reference.binding_id@, reference.bridge_id@, reference.partition_id@, reference.generation)
+    &&& match (result.previous, &reference.previous_binding_id) {
+        (Some(id), Some(retained)) => id@ == retained@,
+        (None, None) => true,
+        _ => false,
+    }
+}
+
 pub open spec fn channel_predecessor_rule(
     next: ChannelBindingIdentity, predecessor: Option<ChannelBindingIdentity>, result: bool,
 ) -> bool {

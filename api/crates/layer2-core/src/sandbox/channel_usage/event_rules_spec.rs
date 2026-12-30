@@ -38,4 +38,32 @@ pub open spec fn channel_change_reason_rule(
     result == expected
 }
 
+pub open spec fn retained_binding_fields(binding: &ChannelBindingReference) -> (Seq<char>, Seq<char>, Seq<char>, u64, Option<Seq<char>>) {
+    let previous = match &binding.previous_binding_id {
+        None => None,
+        Some(before) => Some(before@),
+    };
+    (binding.binding_id@, binding.bridge_id@, binding.partition_id@, binding.generation, previous)
+}
+
+pub open spec fn exact_replay_change_rule(left: &ChannelUsageChange, right: &ChannelUsageChange, result: bool) -> bool {
+    use ChannelUsageChange::{Attach, Detach, Replace, Use};
+
+    result == match (left, right) {
+        (Attach { binding: a }, Attach { binding: b }) =>
+            retained_binding_fields(a) == retained_binding_fields(b),
+        (Replace { before_binding_id: x, binding: a }, Replace { before_binding_id: y, binding: b }) =>
+            (x@, retained_binding_fields(a)) == (y@, retained_binding_fields(b)),
+        (Use { binding_id: a }, Use { binding_id: b })
+        | (Detach { binding_id: a }, Detach { binding_id: b }) => a@ == b@,
+        _ => false,
+    }
+}
+
+pub open spec fn exact_replay_reason_rule(
+    left: ChannelBindingChangeReason, right: ChannelBindingChangeReason, result: bool,
+) -> bool {
+    result == (left == right)
+}
+
 }
