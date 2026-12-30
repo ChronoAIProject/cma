@@ -77,6 +77,21 @@ items = [
     "outcome::Publication::RetryUnavailable::0",
     "outcome::construction_input",
     "outcome::initialization_publication",
+    "outcome::AgentStartupPublication",
+    "outcome::StartupReadyAction",
+    "outcome::startup_ready_action",
+    "outcome::AgentStartupPublication::Committed",
+    "outcome::AgentStartupPublication::Replayed",
+    "outcome::AgentStartupPublication::KnownAborted",
+    "outcome::AgentStartupPublication::Unresolved",
+    "outcome::AgentStartupPublication::StaleFence",
+    "outcome::AgentStartupPublication::Superseded",
+    "outcome::StartupReadyAction::ActivateThenNotify",
+    "outcome::StartupReadyAction::Activate",
+    "outcome::StartupReadyAction::ReportAborted",
+    "outcome::StartupReadyAction::ReportUnresolved",
+    "outcome::StartupReadyAction::StaleFence",
+    "outcome::StartupReadyAction::Superseded",
 ]
 
 [[package.metadata.cma.does]]

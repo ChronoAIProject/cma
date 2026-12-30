@@ -1,3 +1,4 @@
+use cma_operation::outcome::{startup_ready_action, AgentStartupPublication};
 use cma_operation::outcome::{classify, construction_input, initialization_publication, Evidence, Outcome, Publication};
 
 verus! {
@@ -39,6 +40,19 @@ pub fn check_initialization_construction_input() {
     assert(valid == Ok(Some(9u8)));
     let error = construction_input::<u8, u8>(Outcome::Discarded, Err(7));
     assert(error == Err(7u8));
+}
+
+pub fn check_startup_ready_action(receipt: AgentStartupPublication) {
+    let committed = startup_ready_action(AgentStartupPublication::Committed);
+    let replay = startup_ready_action(AgentStartupPublication::Replayed);
+    let actual = startup_ready_action(receipt);
+    let ghost activation = (actual is ActivateThenNotify <==> receipt is Committed)
+        && (actual is Activate <==> receipt is Replayed);
+    let ghost refusal = (actual is ReportAborted <==> receipt is KnownAborted)
+        && (actual is ReportUnresolved <==> receipt is Unresolved)
+        && (actual is StaleFence <==> receipt is StaleFence)
+        && (actual is Superseded <==> receipt is Superseded);
+    assert(committed is ActivateThenNotify && replay is Activate && activation && refusal); // checks startup_ready_action_result with check_startup_ready_action in outcome_cases::startup_ready_action_distinguishes_first_commit_replay_and_refusals
 }
 
 }

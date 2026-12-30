@@ -13,6 +13,7 @@ pub use context::{
     projected_provider_object, OperationContext, OperationResource, ProviderObjectVersion,
     QuiescenceTarget,
 };
+pub use cma_operation::outcome::{startup_ready_action, AgentStartupPublication, StartupReadyAction};
 pub use driver::{
     constructed, native_retry_published, quiescence_evidence_matches, retry_wake_ms,
     startup_receipt_to_attach, Confirmed, ExecError, FencedTimeoutGuard, Outcome,

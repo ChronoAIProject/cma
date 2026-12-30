@@ -74,3 +74,40 @@ pub fn initialization_publication<W, E>(
         (_, Ok(_)) => Publication::RetryInvalidReceipt,
     }
 }
+
+/// The durable result of attempting an Agent Ready write.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AgentStartupPublication {
+    Committed,
+    Replayed,
+    KnownAborted,
+    Unresolved,
+    StaleFence,
+    Superseded,
+}
+
+/// Effects or refusals after an Agent Ready write has been observed.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StartupReadyAction {
+    ActivateThenNotify,
+    Activate,
+    ReportAborted,
+    ReportUnresolved,
+    StaleFence,
+    Superseded,
+}
+
+/// Rule — A committed Ready activates before notifying. Replay only activates. Refusals retain their exact outcomes.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures startup_ready_action_result(receipt, result)))]
+pub fn startup_ready_action(receipt: AgentStartupPublication) -> StartupReadyAction {
+    match receipt {
+        AgentStartupPublication::Committed => StartupReadyAction::ActivateThenNotify,
+        AgentStartupPublication::Replayed => StartupReadyAction::Activate,
+        AgentStartupPublication::KnownAborted => StartupReadyAction::ReportAborted,
+        AgentStartupPublication::Unresolved => StartupReadyAction::ReportUnresolved,
+        AgentStartupPublication::StaleFence => StartupReadyAction::StaleFence,
+        AgentStartupPublication::Superseded => StartupReadyAction::Superseded,
+    }
+}

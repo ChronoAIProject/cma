@@ -38,4 +38,15 @@ pub open spec fn construction_input_result<R, E>(
     &&& (result == Ok(None) <==> reply is Ok && !(outcome is Complete))
 }
 
+pub open spec fn startup_ready_action_result(
+    receipt: AgentStartupPublication, action: StartupReadyAction,
+) -> bool {
+    &&& (action is ActivateThenNotify <==> receipt is Committed)
+    &&& (action is Activate <==> receipt is Replayed)
+    &&& (action is ReportAborted <==> receipt is KnownAborted)
+    &&& (action is ReportUnresolved <==> receipt is Unresolved)
+    &&& (action is StaleFence <==> receipt is StaleFence)
+    &&& (action is Superseded <==> receipt is Superseded)
+}
+
 }
