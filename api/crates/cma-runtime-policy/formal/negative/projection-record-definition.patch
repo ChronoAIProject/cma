@@ -1,0 +1,7 @@
+--- a/src/digest_spec.rs
++++ b/src/digest_spec.rs
+@@ -53,3 +53,3 @@
+ ) -> bool {
+-    after =~= before + projection_record(entry)
++    after =~= before + projection_record((entry.0, false))
+ }

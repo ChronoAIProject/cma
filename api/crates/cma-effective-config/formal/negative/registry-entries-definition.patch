@@ -1,0 +1,7 @@
+--- a/src/canonical_stream_spec.rs
++++ b/src/canonical_stream_spec.rs
+@@ -90,3 +90,3 @@
+ pub open spec fn registry_entries(rows: Seq<&Descriptor>, entries: Seq<RegistryEntry>) -> bool {
+-    &&& rows.len() == entries.len()
++    &&& rows.len() <= entries.len()
+     &&& forall |i: int| 0 <= i < rows.len() ==> registry_entry(rows[i], #[trigger] entries[i])

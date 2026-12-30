@@ -1,0 +1,7 @@
+--- a/src/descriptor_validity.rs
++++ b/src/descriptor_validity.rs
+@@ -13,3 +13,3 @@
+     let length = bytes.len();
+-    if length == 0 || length > max_bytes {
++    if length == 0 || length >= max_bytes {
+         return false;
