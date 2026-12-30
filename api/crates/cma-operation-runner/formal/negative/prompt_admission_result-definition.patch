@@ -1,13 +1,6 @@
 --- a/src/ownership_spec.rs
 +++ b/src/ownership_spec.rs
-@@ -299,5 +299,6 @@
- ) -> bool {
+@@ -300 +300,2 @@
 -    !allowed <==> !owner_past_cutoff || member_past_cutoff == Some(false)
--}
--
--}
 +    &&& (!owner_past_cutoff ==> !allowed)
 +    &&& (owner_past_cutoff && member_past_cutoff != Some(false) ==> allowed)
-+}
-+
-+}
