@@ -4,16 +4,13 @@
 
 use cma_runtime_wire::resource_execution_protocol::identity;
 pub use cma_runtime_wire::resource_execution_protocol::{
-    ExecutionCapabilities, ExecutionOperation, ReceiverChallengeV1, CONTROL_ROUTE_PREFIX,
-    MAX_LEASE_MS, RENEW_AFTER_MS, STOP_BOUND_MS,
+    decode_message, sender, version, ExecutionCapabilities, ExecutionOperation, ProtocolError,
+    ProtocolResult, ReceiverChallengeV1, CONTROL_ROUTE_PREFIX, MAX_LEASE_MS, MAX_MESSAGE_BYTES,
+    PROTOCOL_VERSION, RENEW_AFTER_MS, STOP_BOUND_MS,
 };
 pub use identity::*;
 
 mod receipts;
-pub use cma_resource_execution_protocol::{
-    decode_message, sender, version, ProtocolError, ProtocolResult, MAX_MESSAGE_BYTES,
-    PROTOCOL_VERSION,
-};
 pub use receipts::*;
 
 use serde::{Deserialize, Serialize};
