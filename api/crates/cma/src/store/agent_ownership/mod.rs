@@ -23,7 +23,7 @@ mod binding_diagnostics;
 mod effects;
 pub(in crate::store) use effects::{CapturedFenceError, WORK_EPOCH};
 mod failure;
-mod incarnation;
+use cma_operation_runner::agent_ownership::incarnation;
 pub(super) use incarnation::terminated_incarnation_filter;
 mod lifecycle_renewal;
 mod membership;

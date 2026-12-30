@@ -1,0 +1,7 @@
+--- a/src/agent_ownership/incarnation.rs
++++ b/src/agent_ownership/incarnation.rs
+@@ -302,3 +302,3 @@
+     let instance = instance_id.as_bytes();
+-    pid == 1 && safe_token(pod_uid) && !instance.is_empty() && instance.len() <= 128
++    pid <= 1 && safe_token(pod_uid) && !instance.is_empty() && instance.len() <= 128
+ }

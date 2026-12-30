@@ -1,0 +1,7 @@
+--- a/src/agent_ownership/incarnation_spec.rs
++++ b/src/agent_ownership/incarnation_spec.rs
+@@ -125,3 +125,3 @@
+     } else {
+-        result is None
++        true
+     }

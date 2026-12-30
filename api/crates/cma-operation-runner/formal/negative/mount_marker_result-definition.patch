@@ -1,0 +1,7 @@
+--- a/src/agent_ownership/incarnation_spec.rs
++++ b/src/agent_ownership/incarnation_spec.rs
+@@ -65,3 +65,3 @@
+     match result {
+-        Some(start) => first_mount_window(root, needle, start as int),
++        Some(start) => mount_window(root, needle, start as int),
+         None => forall|i: int| !mount_window(root, needle, i),

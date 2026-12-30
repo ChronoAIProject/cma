@@ -20,23 +20,28 @@ use std::sync::OnceLock;
 
 use serde::{Deserialize, Serialize};
 
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+include!("incarnation_spec.rs");
+
 static HELD_INCARNATION_LOCK: OnceLock<File> = OnceLock::new();
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) struct PriorIncarnation {
+pub struct PriorIncarnation {
     pub instance_id: String,
     pub container_incarnation: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) struct AcquiredIncarnation {
+pub struct AcquiredIncarnation {
     pub pod_uid: String,
     pub container_incarnation: String,
     pub prior: Option<PriorIncarnation>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) enum IncarnationClaim {
+pub enum IncarnationClaim {
     Acquired(AcquiredIncarnation),
     Unavailable,
 }
@@ -49,7 +54,8 @@ struct LockRecord {
     instance_id: String,
 }
 
-pub(super) fn claim_process_incarnation(instance_id: &str) -> IncarnationClaim {
+// formal: blocked — The process and filesystem ports supply the lock and observations for incarnation_claim_allowed and prior_incarnation_matches. | agent_ownership::incarnation::tests::live_incumbent_lock_prevents_false_termination_proof
+pub fn claim_process_incarnation(instance_id: &str) -> IncarnationClaim {
     if HELD_INCARNATION_LOCK.get().is_some() {
         return IncarnationClaim::Unavailable;
     }
@@ -80,6 +86,7 @@ pub(super) fn claim_process_incarnation(instance_id: &str) -> IncarnationClaim {
     }
 }
 
+// formal: blocked — Acquire and retain the filesystem lock while applying incarnation_claim_allowed, mount evidence and prior_incarnation_matches. | agent_ownership::incarnation::tests::live_incumbent_lock_prevents_false_termination_proof
 fn claim_in_dir(
     pid: u32,
     pod_uid: &str,
@@ -87,7 +94,7 @@ fn claim_in_dir(
     lock_dir: &Path,
     instance_id: &str,
 ) -> Option<(AcquiredIncarnation, File)> {
-    if pid != 1 || !safe_token(pod_uid) || instance_id.is_empty() || instance_id.len() > 128 {
+    if !incarnation_claim_allowed(pid, pod_uid, instance_id) {
         return None;
     }
     let container_incarnation = verify_pod_mountinfo(mountinfo, pod_uid)?;
@@ -108,11 +115,18 @@ fn claim_in_dir(
         serde_json::from_str::<LockRecord>(existing.trim())
             .ok()
             .filter(|record| {
-                record.pod_uid == pod_uid
-                    && safe_incarnation(&record.container_incarnation)
-                    && record.container_incarnation != container_incarnation
-                    && !record.instance_id.is_empty()
-                    && record.instance_id != instance_id
+                prior_incarnation_matches(
+                    IncarnationIdentity {
+                        pod_uid,
+                        container_incarnation: &container_incarnation,
+                        instance_id,
+                    },
+                    IncarnationIdentity {
+                        pod_uid: &record.pod_uid,
+                        container_incarnation: &record.container_incarnation,
+                        instance_id: &record.instance_id,
+                    },
+                )
             })
             .map(|record| PriorIncarnation {
                 instance_id: record.instance_id,
@@ -141,55 +155,214 @@ fn claim_in_dir(
     ))
 }
 
+// formal: no decision — Format the path beneath the supplied lock directory.
 fn lock_file_path(lock_dir: &Path, pod_uid: &str) -> PathBuf {
     lock_dir.join(format!("cma-am-incarnation-{pod_uid}.lock"))
 }
 
+// formal: no decision — Extract the mount table's fourth and fifth columns and render the selected suffix.
 fn verify_pod_mountinfo(mountinfo: &str, pod_uid: &str) -> Option<String> {
     let volumes_needle = format!("/pods/{pod_uid}/volumes/");
     let containers_needle = format!("/pods/{pod_uid}/containers/");
-    let mut tmp_is_pod_scoped = false;
-    let mut container_incarnation = None;
+    let mut mounts = Vec::new();
     for line in mountinfo.lines() {
         let mut fields = line.split_whitespace();
-        let _mount_id = fields.next()?;
-        let _parent_id = fields.next()?;
-        let _major_minor = fields.next()?;
-        let root = fields.next()?;
-        let mount_point = fields.next()?;
-        if mount_point == "/tmp" && root.contains(&volumes_needle) {
-            tmp_is_pod_scoped = true;
-        } else if mount_point == "/dev/termination-log" {
-            if let Some((_, rest)) = root.split_once(&containers_needle) {
-                let mut parts = rest.split('/');
-                let container = parts.next().unwrap_or_default();
-                let id = parts.next().unwrap_or_default();
-                if parts.next().is_none() && safe_token(container) && safe_token(id) {
-                    container_incarnation = Some(format!("{container}/{id}"));
-                }
-            }
-        }
+        mounts.push(MountObservation {
+            root: fields.nth(3)?,
+            mount_point: fields.next()?,
+        });
     }
-    if tmp_is_pod_scoped {
-        container_incarnation
+    let (root, start) = select_pod_mount(&mounts, &volumes_needle, &containers_needle)?;
+    // A valid incarnation starts with an ASCII token and is a UTF-8 suffix.
+    Some(root[start..].to_owned())
+}
+
+/// The existing root and mount point columns of one mount table row.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct MountObservation<'a> {
+    pub root: &'a str,
+    pub mount_point: &'a str,
+}
+
+// Rule — Prove a Pod volume and return the last qualifying termination-log mount's exact suffix.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures select_pod_mount_result(mounts@, volumes_needle, containers_needle, result)))]
+pub fn select_pod_mount<'a>(
+    mounts: &[MountObservation<'a>],
+    volumes_needle: &str,
+    containers_needle: &str,
+) -> Option<(&'a str, usize)> {
+    let mut scoped = false;
+    let mut selected = None;
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(invariant
+        index <= mounts.len(),
+        scoped == saw_volume(mounts@, volumes_needle, containers_needle, index as int),
+        latest_container(mounts@, volumes_needle, containers_needle, index as int, selected),
+        decreases mounts.len() - index,
+    ))]
+    while index < mounts.len() {
+        let mount = mounts[index];
+        match pod_mount_evidence(
+            mount.root,
+            mount.mount_point,
+            volumes_needle,
+            containers_needle,
+        ) {
+            PodMountEvidence::Volume => scoped = true,
+            PodMountEvidence::Container(start) => selected = Some((mount.root, start)),
+            PodMountEvidence::Other => {}
+        }
+        index += 1;
+    }
+    if scoped {
+        selected
     } else {
         None
     }
 }
 
-fn safe_token(value: &str) -> bool {
-    !value.is_empty()
-        && value.len() <= 128
-        && value
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
+/// The one contribution this mount can make to an incarnation proof.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum PodMountEvidence {
+    Volume,
+    Container(usize),
+    Other,
 }
 
-fn safe_incarnation(value: &str) -> bool {
-    let Some((container, id)) = value.split_once('/') else {
+// Rule — A matching Pod volume proves the temporary mount; a matching termination log names the validated suffix after the first exact Pod container marker.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures pod_mount_result(root, mount_point, volumes_needle, containers_needle, result)))]
+pub fn pod_mount_evidence(
+    root: &str,
+    mount_point: &str,
+    volumes_needle: &str,
+    containers_needle: &str,
+) -> PodMountEvidence {
+    let root = root.as_bytes();
+    if mount_point == "/tmp" {
+        if first_mount_marker(root, volumes_needle.as_bytes()).is_some() {
+            return PodMountEvidence::Volume;
+        }
+    } else if mount_point == "/dev/termination-log" {
+        let needle = containers_needle.as_bytes();
+        if let Some(offset) = first_mount_marker(root, needle) {
+            let start = offset + needle.len();
+            if safe_incarnation(&root[start..root.len()]) {
+                return PodMountEvidence::Container(start);
+            }
+        }
+    }
+    PodMountEvidence::Other
+}
+
+// Rule — Return the earliest exact occurrence of a nonempty mount marker.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures mount_marker_result(root@, needle@, result)))]
+pub fn first_mount_marker(root: &[u8], needle: &[u8]) -> Option<usize> {
+    if needle.is_empty() || needle.len() > root.len() {
+        return None;
+    }
+    let last = root.len() - needle.len();
+    let mut start = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(invariant
+        start <= last + 1, needle.len() > 0, last + needle.len() == root.len(),
+        forall|i: int| 0 <= i < start ==> !mount_window(root@, needle@, i),
+        decreases last + 1 - start,
+    ))]
+    while start <= last {
+        let mut offset = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(invariant
+            offset <= needle.len(), start + needle.len() <= root.len(),
+            forall|i: int| 0 <= i < offset ==> root@[start as int + i] == #[trigger] needle@[i],
+            decreases needle.len() - offset,
+        ))]
+        while offset < needle.len() && root[start + offset] == needle[offset] {
+            offset += 1;
+        }
+        if offset == needle.len() {
+            return Some(start);
+        }
+        start += 1;
+    }
+    None
+}
+
+/// Identity recorded under the local process lock.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct IncarnationIdentity<'a> {
+    pub pod_uid: &'a str,
+    pub container_incarnation: &'a str,
+    pub instance_id: &'a str,
+}
+
+// Rule — Only PID 1 with a valid Pod token and a nonempty instance within the byte limit can attempt the lock.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures incarnation_claim_result(pid, pod_uid, instance_id, result)))]
+pub fn incarnation_claim_allowed(pid: u32, pod_uid: &str, instance_id: &str) -> bool {
+    let instance = instance_id.as_bytes();
+    pid == 1 && safe_token(pod_uid) && !instance.is_empty() && instance.len() <= 128
+}
+
+// Rule — Termination evidence must name this Pod, a different well-formed incarnation and a different nonempty instance.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures prior_incarnation_result(current, prior, result)))]
+pub fn prior_incarnation_matches(
+    current: IncarnationIdentity<'_>,
+    prior: IncarnationIdentity<'_>,
+) -> bool {
+    prior.pod_uid == current.pod_uid
+        && safe_incarnation(prior.container_incarnation.as_bytes())
+        && prior.container_incarnation != current.container_incarnation
+        && !prior.instance_id.as_bytes().is_empty()
+        && prior.instance_id != current.instance_id
+}
+
+// Rule — A Pod token consists of one to 128 ASCII letters, digits, hyphens or underscores.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures safe_token_result(value, result)))]
+pub fn safe_token(value: &str) -> bool {
+    let bytes = value.as_bytes();
+    if bytes.is_empty() || bytes.len() > 128 {
+        return false;
+    }
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(invariant index <= bytes.len(), bytes@ == value.spec_bytes(), 0 < bytes.len() <= 128, token_prefix(bytes@, index as int), decreases bytes.len() - index))]
+    while index < bytes.len() {
+        if !token_byte(bytes[index]) {
+            return false;
+        }
+        index += 1;
+    }
+    true
+}
+
+// Rule — An incarnation has exactly one slash separating two valid tokens.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures safe_incarnation_result(bytes@, result)))]
+pub fn safe_incarnation(bytes: &[u8]) -> bool {
+    let mut divider = None;
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(invariant index <= bytes.len(), incarnation_prefix(bytes@, index as int, divider), decreases bytes.len() - index))]
+    while index < bytes.len() {
+        let byte = bytes[index];
+        if byte == b'/' {
+            if divider.is_some() {
+                return false;
+            }
+            divider = Some(index);
+        } else if !token_byte(byte) {
+            return false;
+        }
+        index += 1;
+    }
+    let Some(divider) = divider else {
         return false;
     };
-    safe_token(container) && safe_token(id)
+    let tail_len = bytes.len() - divider - 1;
+    divider > 0 && divider <= 128 && tail_len > 0 && tail_len <= 128
+}
+
+// Rule — Identify exactly the ASCII token alphabet.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures token_byte_result(byte, result)))]
+pub fn token_byte(byte: u8) -> bool {
+    matches!(byte, b'0'..=b'9' | b'A'..=b'Z' | b'a'..=b'z' | b'-' | b'_')
 }
 
 #[cfg(test)]
@@ -243,7 +416,8 @@ mod tests {
 
 /// Only an exact process-incarnation termination marker can preempt a live
 /// operation lease. Membership expiry alone leaves the fallback lease in force.
-pub(in crate::store) fn terminated_incarnation_filter() -> mongodb::bson::Document {
+// formal: no decision — Emit the fixed MongoDB filter for a nonempty termination marker and a server-expired date.
+pub fn terminated_incarnation_filter() -> mongodb::bson::Document {
     mongodb::bson::doc! {
         "terminated_by_incarnation": { "$type": "string", "$ne": "" },
         "expires_at": { "$type": "date" },

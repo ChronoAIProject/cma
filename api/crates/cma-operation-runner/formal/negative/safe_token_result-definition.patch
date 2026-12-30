@@ -1,0 +1,7 @@
+--- a/src/agent_ownership/incarnation_spec.rs
++++ b/src/agent_ownership/incarnation_spec.rs
+@@ -18,3 +18,3 @@
+     let bytes = value.spec_bytes();
+-    result == (1 <= bytes.len() <= 128 && token_prefix(bytes, bytes.len() as int))
++    (1 <= bytes.len() <= 128 && token_prefix(bytes, bytes.len() as int)) ==> result
+ }

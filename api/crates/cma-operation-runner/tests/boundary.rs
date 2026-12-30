@@ -330,3 +330,6 @@ mod workspace_target;
 
 #[path = "ownership/batch_commit.rs"]
 mod batch_commit;
+
+#[path = "ownership/incarnation.rs"]
+mod incarnation;

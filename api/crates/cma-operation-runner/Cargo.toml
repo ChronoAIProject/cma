@@ -20,6 +20,7 @@ futures-util.workspace = true
 metrics.workspace = true
 mongodb.workspace = true
 serde.workspace = true
+serde_json.workspace = true
 sha2.workspace = true
 thiserror.workspace = true
 tokio = { version = "1", features = ["rt", "sync", "time"] }
@@ -27,9 +28,11 @@ tracing.workspace = true
 url.workspace = true
 uuid.workspace = true
 
+[target.'cfg(unix)'.dependencies]
+libc.workspace = true
+
 [dev-dependencies]
 metrics-exporter-prometheus.workspace = true
-serde_json.workspace = true
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "test-util"] }
 tracing-subscriber = { workspace = true, features = ["json"] }
 
@@ -2031,6 +2034,40 @@ items = [
     "agent_ownership::acquisition_ops::release_attempt",
     "agent_ownership::acquisition_ops::renew_attempt",
     "agent_ownership::acquisition_ops::renewed_owner_row",
+    "agent_ownership::incarnation",
+    "agent_ownership::incarnation::AcquiredIncarnation",
+    "agent_ownership::incarnation::AcquiredIncarnation::container_incarnation",
+    "agent_ownership::incarnation::AcquiredIncarnation::pod_uid",
+    "agent_ownership::incarnation::AcquiredIncarnation::prior",
+    "agent_ownership::incarnation::IncarnationClaim",
+    "agent_ownership::incarnation::IncarnationClaim::Acquired",
+    "agent_ownership::incarnation::IncarnationClaim::Acquired::0",
+    "agent_ownership::incarnation::IncarnationClaim::Unavailable",
+    "agent_ownership::incarnation::PriorIncarnation",
+    "agent_ownership::incarnation::PriorIncarnation::container_incarnation",
+    "agent_ownership::incarnation::PriorIncarnation::instance_id",
+    "agent_ownership::incarnation::IncarnationIdentity",
+    "agent_ownership::incarnation::IncarnationIdentity::container_incarnation",
+    "agent_ownership::incarnation::IncarnationIdentity::instance_id",
+    "agent_ownership::incarnation::IncarnationIdentity::pod_uid",
+    "agent_ownership::incarnation::incarnation_claim_allowed",
+    "agent_ownership::incarnation::prior_incarnation_matches",
+    "agent_ownership::incarnation::MountObservation",
+    "agent_ownership::incarnation::MountObservation::mount_point",
+    "agent_ownership::incarnation::MountObservation::root",
+    "agent_ownership::incarnation::select_pod_mount",
+    "agent_ownership::incarnation::PodMountEvidence",
+    "agent_ownership::incarnation::PodMountEvidence::Container",
+    "agent_ownership::incarnation::PodMountEvidence::Container::0",
+    "agent_ownership::incarnation::PodMountEvidence::Other",
+    "agent_ownership::incarnation::PodMountEvidence::Volume",
+    "agent_ownership::incarnation::first_mount_marker",
+    "agent_ownership::incarnation::pod_mount_evidence",
+    "agent_ownership::incarnation::safe_incarnation",
+    "agent_ownership::incarnation::safe_token",
+    "agent_ownership::incarnation::token_byte",
+    "agent_ownership::incarnation::claim_process_incarnation",
+    "agent_ownership::incarnation::terminated_incarnation_filter",
     "agent_ownership::batch_commit",
     "agent_ownership::batch_commit::BatchCommit",
     "agent_ownership::batch_commit::BatchCommit::Committed",

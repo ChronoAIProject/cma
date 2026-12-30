@@ -759,3 +759,5 @@ include!("acquisition_ops_client.rs");
 include!("workspace_renewal_client.rs");
 include!("workspace_target_client.rs");
 include!("batch_commit_client.rs");
+
+include!("incarnation_client.rs");

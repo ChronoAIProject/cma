@@ -1,0 +1,7 @@
+--- a/src/agent_ownership/incarnation.rs
++++ b/src/agent_ownership/incarnation.rs
+@@ -315,3 +315,3 @@
+         && !prior.instance_id.as_bytes().is_empty()
+-        && prior.instance_id != current.instance_id
++        && prior.instance_id == current.instance_id
+ }
