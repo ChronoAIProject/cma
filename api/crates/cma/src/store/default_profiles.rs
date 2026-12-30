@@ -24,11 +24,6 @@ use super::profile_documents::revision_document;
 use super::sandbox_mongo::{read_record, require_version, MongoProfileStore};
 use super::{agent_profiles, sandbox_profiles, workspace_profiles};
 
-mod metadata;
-use metadata::{
-    default_publication_matches, default_revision_matches, published_profile, SEEDED_AT,
-};
-
 pub(super) const SYSTEM_OWNER: &str = "system";
 const DEFAULT_MAX_WORKSPACES: u8 = 4;
 const DEFAULT_MAX_AGENTS_PER_WORKSPACE: u8 = 4;
