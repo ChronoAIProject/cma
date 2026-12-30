@@ -86,6 +86,12 @@ fn latest_consent(
     Ok(Some(latest.clone()))
 }
 
+pub(crate) struct CredentialScopeApproval {
+    pub(crate) authority: AgentAuthorizationRevision,
+    pub(crate) approved_at: Option<String>,
+    pub(crate) provider_consent_id: Option<Option<[u8; 16]>>,
+}
+
 impl MongoSandboxStore {
     pub(crate) async fn credential_scope_authorization(
         &self,
@@ -94,13 +100,13 @@ impl MongoSandboxStore {
         Ok(self
             .credential_scope_approval(sandbox)
             .await?
-            .map(|(authority, _)| authority))
+            .map(|approval| approval.authority))
     }
 
     pub(crate) async fn credential_scope_approval(
         &self,
         sandbox: &Sandbox,
-    ) -> Result<Option<(AgentAuthorizationRevision, Option<String>)>, AgentAccessError> {
+    ) -> Result<Option<CredentialScopeApproval>, AgentAccessError> {
         if sandbox.credential.service_access_generation_floor() == 0 {
             return Ok(None);
         }
@@ -119,7 +125,62 @@ impl MongoSandboxStore {
         let Some(AgentAccessDecision::Approved { authorization, .. }) = record.decision else {
             return Err(AgentAccessError::Forbidden);
         };
-        Ok(Some((authorization, record.approved_at)))
+        Ok(Some(CredentialScopeApproval {
+            authority: authorization,
+            approved_at: record.approved_at,
+            provider_consent_id: record.provider_consent_id,
+        }))
+    }
+
+    /// Project only the live Agent that can renew the existing approval chain.
+    // formal: blocked — Read the retained scope and exact Agent in the owner's snapshot. | owner_renewal_rules::approval_bearer_route
+    pub(in crate::store) async fn renewal_approval_agent(
+        &self,
+        sandbox: &Sandbox,
+        session: &mut ClientSession,
+    ) -> Result<Option<AgentId>, Error> {
+        if sandbox.credential.service_access_generation_floor() == 0 {
+            return Ok(None);
+        }
+        let read_error = |_| Error::Domain(AgentAccessError::Unavailable);
+        let mut cursor = self
+            .agent_access_requests
+            .find(scope_filter(sandbox).map_err(read_error)?)
+            .session(&mut *session)
+            .await?;
+        let mut records = Vec::new();
+        while let Some(value) = cursor.next(&mut *session).await {
+            records.push(read(&value?).map_err(read_error)?);
+        }
+        let Some(previous) = latest_consent(records, sandbox).map_err(read_error)? else {
+            return Ok(None);
+        };
+        if !previous.phase.terminal()
+            || sandbox.in_flight_operation().is_some()
+            || !matches!(&previous.decision, Some(AgentAccessDecision::Approved { authorization, .. })
+                if authorization.authority_id.starts_with("owner-api:"))
+        {
+            return Ok(None);
+        }
+        let id = &previous.requester.agent_id;
+        let Some(row) = self.agents
+            .find_one(doc! {"_id": id.as_str(), "owner": sandbox.owner.as_str(), "sandbox_id": sandbox.id.as_str()})
+            .session(&mut *session)
+            .await?
+        else {
+            return Ok(None);
+        };
+        let agent = crate::store::agents::read_agent(&row)
+            .map_err(|_| Error::Domain(AgentAccessError::Unavailable))?;
+        Ok((agent.status.is_live()
+            && agent.id == *id
+            && agent.sandbox_id == sandbox.id
+            && agent.owner == sandbox.owner
+            && agent.created_at == previous.requester.creation.agent_created_at
+            && agent.requested_stop_reason.is_none()
+            && agent.conversation.conversation_id.as_ref()
+                == Some(&previous.requester.conversation))
+        .then(|| id.clone()))
     }
 }
 
@@ -143,13 +204,14 @@ pub(super) async fn renew_current_scope(
     if !(api && unsettled) {
         let row = store
             .sandboxes
-            .find_one(doc! {"_id": sandbox.id.as_str()})
-            .projection(doc! {"credential_renewal": 1})
+            .find_one(doc! { "_id": sandbox.id.as_str() })
+            .projection(doc! { "credential_renewal": 1, "credential_maintenance": 1 })
             .session(&mut *session)
             .await?
             .ok_or(AgentAccessError::NotFound)?;
-        if !crate::store::work_schema::credential_maintenance::read_renewal_notice(&row, sandbox)
-            .map_err(|_| AgentAccessError::Unavailable)?
+        if !row.contains_key("credential_maintenance")
+            && !crate::store::work_schema::credential_maintenance::renewal_has_hold(&row, sandbox)
+                .map_err(|_| AgentAccessError::Unavailable)?
         {
             return Ok(());
         }
@@ -207,9 +269,8 @@ pub(super) async fn renew_current_scope(
             doc! {
                 "_id": sandbox.id.as_str(),
                 "owner": sandbox.owner.as_str(),
-                "credential_renewal": { "$exists": true },
             },
-            doc! { "$set": { "credential_renewal.retry_at_ms": 0_i64 } },
+            crate::store::work_schema::credential_maintenance::renewal_wake_update(),
         )
         .session(session)
         .await?;

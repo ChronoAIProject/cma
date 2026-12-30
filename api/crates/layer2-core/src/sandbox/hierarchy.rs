@@ -59,6 +59,7 @@ pub struct SandboxInventoryRecord {
 pub struct SandboxHierarchyRecord<A = Agent> {
     pub sandbox: Sandbox,
     pub credential_renewal_requires_approval: bool,
+    pub credential_renewal_agent_id: Option<AgentId>,
     pub workspaces: Vec<Workspace>,
     pub worktrees: Vec<Worktree>,
     pub agents: Vec<A>,
@@ -232,6 +233,8 @@ pub struct SandboxHierarchyView {
     pub sandbox: Sandbox,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub credential_renewal_requires_approval: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub credential_renewal_agent_id: Option<AgentId>,
     pub workspaces: Vec<WorkspaceHierarchySummary>,
     pub counts: HierarchyCounts,
 }

@@ -66,21 +66,29 @@ impl ManagedSandboxCredentials {
         &self,
         sandbox: &Sandbox,
         debt: &layer2_core::sandbox::SandboxRevokeDebt,
+        prepare_by: tokio::time::Instant,
     ) -> Result<(), CredentialError> {
         if !sandbox.credential.revoke_debt.contains(debt) {
             return Err(CredentialError::Uncertain);
         }
-        let authority = self.tokens.maintenance_owner_token(sandbox).await?;
-        if let Some(approval_ms) = authority.expired_api_approval_ms {
-            self.tokens
-                .require_renewal_scope(
-                    sandbox,
-                    &authority.value,
-                    approval_ms,
-                    &std::collections::BTreeSet::new(),
-                )
+        let authority = maintenance_preparation(prepare_by, async {
+            let authority = self
+                .tokens
+                .maintenance_owner_token(sandbox, SystemTime::now())
                 .await?;
-        }
+            if let Some(approval) = authority.expired_api_approval {
+                self.tokens
+                    .require_renewal_scope(
+                        sandbox,
+                        &authority.value,
+                        approval,
+                        &std::collections::BTreeSet::new(),
+                    )
+                    .await?;
+            }
+            Ok(authority)
+        })
+        .await?;
         self.issuer
             .revoke(&debt.provider_key_id, authority.value.expose())
             .await
@@ -290,6 +298,19 @@ fn custody_error(error: CredentialCustodyError) -> CredentialError {
             CredentialError::Unavailable("credential generation conflict".into())
         }
         CredentialCustodyError::Corrupt(detail) => CredentialError::Security(detail),
+    }
+}
+
+// formal: blocked — Bound only effects preceding a provider mutation. | owner_renewal_rules::renewal_delay
+async fn maintenance_preparation<T>(
+    deadline: tokio::time::Instant,
+    prepare: impl std::future::Future<Output = Result<T, CredentialError>>,
+) -> Result<T, CredentialError> {
+    match tokio::time::timeout_at(deadline, prepare).await {
+        Err(_) | Ok(Err(CredentialError::Unavailable(_))) => {
+            Err(CredentialError::RenewalAuthorityUnavailable)
+        }
+        Ok(result) => result,
     }
 }
 

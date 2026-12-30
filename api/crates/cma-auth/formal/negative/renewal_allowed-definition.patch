@@ -1,7 +1,9 @@
 --- a/src/auth/owner_renewal_rules_spec.rs
 +++ b/src/auth/owner_renewal_rules_spec.rs
-@@ -14,3 +14,3 @@
+@@ -32,5 +32,5 @@
  ) -> bool {
--    allowed == (present && 0 < approval
-+    allowed ==> (present && 0 < approval
-         && (forall |disabled: i64| disabled_through == Some(disabled) ==> disabled < approval)
+     let grant = current_grant.unwrap_or((0u128, 0u64));
+-    allowed == (present && approval > last_disabled.unwrap_or(0)
++    allowed ==> (present && approval > last_disabled.unwrap_or(0)
+         && 0 < approval && current_grant.is_some()
+         && (recorded_id == Some(Some(grant.0))

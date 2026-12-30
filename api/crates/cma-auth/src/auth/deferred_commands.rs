@@ -170,6 +170,24 @@ impl PersonalCommandAdmissionAuthority for AuthState {
         self.admit_owner_service_access(context, credential).await
     }
 
+    async fn owner_service_consent_id(
+        &self,
+        context: &layer2_core::resource_access::CallerContext,
+        credential: &str,
+    ) -> Result<Option<[u8; 16]>, layer2_core::sandbox::agent_access::AgentAccessError> {
+        use layer2_core::resource_access::CredentialSource;
+        use layer2_core::sandbox::agent_access::AgentAccessError;
+        if !matches!(
+            context.credential_source,
+            CredentialSource::Independent { .. }
+        ) {
+            return Ok(None);
+        }
+        self.observe_sandbox_approval_consent(credential)
+            .await
+            .map_err(|_| AgentAccessError::Unavailable)
+    }
+
     async fn confirm_owner_service_scope(
         &self,
         context: &layer2_core::resource_access::CallerContext,

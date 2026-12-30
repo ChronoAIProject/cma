@@ -1,7 +1,9 @@
 --- a/src/auth/owner_renewal_rules.rs
 +++ b/src/auth/owner_renewal_rules.rs
-@@ -37,3 +37,3 @@
-         Some(granted_at) => granted_at <= approved_ms as u64,
--        None => false,
-+        None => true,
-     }
+@@ -76,5 +76,5 @@
+     match current_grant {
+         Some((id, granted_at)) => match recorded_id {
+-            Some(Some(recorded_id)) => id == recorded_id,
++            Some(Some(_)) => true,
+             Some(None) => false,
+             None => granted_at <= approved_ms as u64,

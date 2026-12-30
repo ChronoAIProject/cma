@@ -116,12 +116,10 @@ impl Nyxid {
     }
 }
 
-/// Check the exact provider service IDs carried by an already prepared mint.
-pub(super) async fn renewal_grant(
+async fn renewal_consent(
     auth: &AuthState,
-    token: &SecretValue,
-    required: &BTreeSet<ServiceId>,
-) -> Result<Option<RetirementAuthorityVersion>, StoreError> {
+    token: &str,
+) -> Result<Option<protocol::Consent>, StoreError> {
     let AuthMode::Provider {
         base_url,
         client_id,
@@ -131,14 +129,38 @@ pub(super) async fn renewal_grant(
         return Ok(None);
     };
     let base = base_url.trim_end_matches('/');
-    let ConsentRead::Available(Some(consent)) = protocol::read_consent(
+    match protocol::read_consent(
         auth.http
             .get(format!("{base}/api/v1/users/me/consents"))
-            .bearer_auth(token.expose()),
+            .bearer_auth(token),
         client_id,
     )
     .await?
-    else {
+    {
+        ConsentRead::Available(consent) => Ok(consent),
+        ConsentRead::UnsupportedCredential => Ok(None),
+    }
+}
+
+pub(super) async fn approval_consent_id(
+    auth: &AuthState,
+    token: &str,
+) -> Result<Option<[u8; 16]>, StoreError> {
+    let Some(consent) = renewal_consent(auth, token).await? else {
+        return Ok(None);
+    };
+    Ok(consent
+        .retirement_authority_version()?
+        .map(|version| version.grant))
+}
+
+/// Check the exact provider service IDs carried by an already prepared mint.
+pub(super) async fn renewal_grant(
+    auth: &AuthState,
+    token: &SecretValue,
+    required: &BTreeSet<ServiceId>,
+) -> Result<Option<RetirementAuthorityVersion>, StoreError> {
+    let Some(consent) = renewal_consent(auth, token.expose()).await? else {
         return Ok(None);
     };
     let Some(version) = consent.retirement_authority_version()? else {

@@ -234,6 +234,18 @@ impl AuthState {
         .await
     }
 
+    pub(super) async fn observe_sandbox_approval_consent(
+        &self,
+        token: &str,
+    ) -> Result<Option<[u8; 16]>, StoreError> {
+        tokio::time::timeout(
+            Duration::from_secs(3),
+            nyxid::approval_consent_id(self, token),
+        )
+        .await
+        .map_err(|_| StoreError::Unavailable("service consent read timed out".into()))?
+    }
+
     pub(super) async fn sandbox_renewal_grant(
         &self,
         owner: &SubjectId,

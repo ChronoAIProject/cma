@@ -1,6 +1,7 @@
 //! Renewal and revocation use the exact owner consent for this scope revision.
 use super::*;
 use crate::{auth::AuthState, store::MongoSandboxStore};
+use cma_auth::auth::owner_renewal_rules::ApprovalBearerRoute;
 use layer2_core::sandbox::agent_io::CommandAuthorizationError;
 use layer2_core::{sandbox::RetirementAuthorityVersion, ServiceId};
 use sha2::{Digest, Sha256};
@@ -67,10 +68,11 @@ impl OwnerTokenSource for ServiceAccessOwnerTokens {
         self.auth.token_for(owner).await
     }
 
-    // formal: core — Load the exact persisted scope before opening its renewal path. | owner_renewal_rules::approval_bearer_expired
+    // formal: core — Load the exact persisted scope before opening its renewal path. | owner_renewal_rules::approval_bearer_route
     async fn maintenance_owner_token(
         &self,
         sandbox: &Sandbox,
+        now: SystemTime,
     ) -> Result<MaintenanceOwnerToken, CredentialError> {
         let approval = self
             .store
@@ -82,34 +84,42 @@ impl OwnerTokenSource for ServiceAccessOwnerTokens {
                 }
                 _ => CredentialError::RenewalAuthorityUnavailable,
             })?;
-        let Some((authority, approved_at)) =
-            approval.filter(|(authority, _)| authority.authority_id.starts_with("owner-api:"))
-        else {
-            return Ok(MaintenanceOwnerToken {
-                value: self
-                    .token_for(&sandbox.owner)
-                    .await
-                    .map_err(CredentialError::Unavailable)?
-                    .ok_or(CredentialError::RenewalApprovalRequired)?,
-                expired_api_approval_ms: None,
-            });
-        };
-        if !self
+        let route = self
             .auth
-            .owner_approval_bearer_expired(&authority, SystemTime::now())
-            .map_err(renewal_authority_error)?
-        {
-            let (_, value) = self
-                .auth
-                .retained_owner_service_authority(&sandbox.owner, &authority)
-                .await
-                .map_err(renewal_authority_error)?;
-            return Ok(MaintenanceOwnerToken {
-                value,
-                expired_api_approval_ms: None,
-            });
+            .owner_approval_bearer_route(approval.as_ref().map(|approval| &approval.authority), now)
+            .map_err(renewal_authority_error)?;
+        match route {
+            ApprovalBearerRoute::Refused => return Err(CredentialError::RenewalApprovalRequired),
+            ApprovalBearerRoute::Boundary => {
+                return Err(CredentialError::RenewalAuthorityUnavailable)
+            }
+            ApprovalBearerRoute::Ordinary => {
+                return Ok(MaintenanceOwnerToken {
+                    value: self
+                        .token_for(&sandbox.owner)
+                        .await
+                        .map_err(CredentialError::Unavailable)?
+                        .ok_or(CredentialError::RenewalApprovalRequired)?,
+                    expired_api_approval: None,
+                });
+            }
+            ApprovalBearerRoute::Live => {
+                let approval = approval.ok_or(CredentialError::RenewalApprovalRequired)?;
+                let (_, value) = self
+                    .auth
+                    .retained_owner_service_authority(&sandbox.owner, &approval.authority)
+                    .await
+                    .map_err(renewal_authority_error)?;
+                return Ok(MaintenanceOwnerToken {
+                    value,
+                    expired_api_approval: None,
+                });
+            }
+            ApprovalBearerRoute::Expired => {}
         }
-        let approved_ms = approved_at
+        let approval = approval.ok_or(CredentialError::RenewalApprovalRequired)?;
+        let approved_ms = approval
+            .approved_at
             .as_deref()
             .and_then(layer2_core::seconds_from_rfc3339)
             .and_then(|seconds| i64::try_from(seconds).ok()?.checked_mul(1_000))
@@ -121,7 +131,10 @@ impl OwnerTokenSource for ServiceAccessOwnerTokens {
             .map_err(renewal_authority_error)?;
         Ok(MaintenanceOwnerToken {
             value,
-            expired_api_approval_ms: Some(approved_ms),
+            expired_api_approval: Some(ExpiredApiApproval {
+                approved_ms,
+                consent_id: approval.provider_consent_id,
+            }),
         })
     }
 
@@ -129,11 +142,17 @@ impl OwnerTokenSource for ServiceAccessOwnerTokens {
         &self,
         sandbox: &Sandbox,
         token: &SecretValue,
-        approval_ms: i64,
+        approval: ExpiredApiApproval,
         required: &BTreeSet<ServiceId>,
     ) -> Result<(), CredentialError> {
         self.auth
-            .require_sandbox_renewal_authority(&sandbox.owner, token, approval_ms, required)
+            .require_sandbox_renewal_authority(
+                &sandbox.owner,
+                token,
+                approval.approved_ms,
+                approval.consent_id,
+                required,
+            )
             .await
             .map_err(renewal_authority_error)
     }

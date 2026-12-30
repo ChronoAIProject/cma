@@ -1,7 +1,9 @@
 --- a/src/auth/owner_renewal_rules.rs
 +++ b/src/auth/owner_renewal_rules.rs
-@@ -47,3 +47,3 @@
+@@ -90,5 +90,5 @@
+ pub fn renewal_scope_covers(all_services: bool, required: &[String], allowed: &[String]) -> bool {
      if all_services {
 -        return true;
 +        return false;
      }
+     let mut i = 0;

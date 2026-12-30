@@ -127,6 +127,7 @@ async fn read(
     let (digest, count, bytes) = budget.finish();
     SandboxHierarchyRecord {
         credential_renewal_requires_approval: false,
+        credential_renewal_agent_id: None,
         sandbox,
         workspaces: closure.workspaces.into_values().collect(),
         worktrees: closure.worktrees.into_values().collect(),

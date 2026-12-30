@@ -3,7 +3,6 @@ use layer2_core::{
     sandbox::{RetirementAuthorityVersion, Sandbox, SandboxCredentialAuthority},
     SandboxId, ServiceId, SubjectId,
 };
-#[cfg(test)]
 use std::time::SystemTime;
 
 #[derive(Debug, Clone)]
@@ -206,9 +205,15 @@ pub(crate) struct RetirementAuthorityObservation {
     pub consent_scope: [u8; 32],
 }
 
+#[derive(Clone, Copy)]
+pub(crate) struct ExpiredApiApproval {
+    pub(crate) approved_ms: i64,
+    pub(crate) consent_id: Option<Option<[u8; 16]>>,
+}
+
 pub(crate) struct MaintenanceOwnerToken {
     pub(crate) value: SecretValue,
-    pub(crate) expired_api_approval_ms: Option<i64>,
+    pub(crate) expired_api_approval: Option<ExpiredApiApproval>,
 }
 
 #[async_trait::async_trait]
@@ -233,6 +238,7 @@ pub(crate) trait OwnerTokenSource: Send + Sync {
     async fn maintenance_owner_token(
         &self,
         sandbox: &Sandbox,
+        _now: SystemTime,
     ) -> Result<MaintenanceOwnerToken, CredentialError> {
         Ok(MaintenanceOwnerToken {
             value: self
@@ -240,7 +246,7 @@ pub(crate) trait OwnerTokenSource: Send + Sync {
                 .await
                 .map_err(CredentialError::Unavailable)?
                 .ok_or(CredentialError::RenewalApprovalRequired)?,
-            expired_api_approval_ms: None,
+            expired_api_approval: None,
         })
     }
 
@@ -248,7 +254,7 @@ pub(crate) trait OwnerTokenSource: Send + Sync {
         &self,
         _sandbox: &Sandbox,
         _token: &SecretValue,
-        _approval_ms: i64,
+        _approval: ExpiredApiApproval,
         _required: &std::collections::BTreeSet<layer2_core::ServiceId>,
     ) -> Result<(), CredentialError> {
         Err(CredentialError::RenewalApprovalRequired)

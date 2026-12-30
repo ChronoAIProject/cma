@@ -3,6 +3,7 @@ use super::*;
 #[tokio::test]
 async fn expired_owner_approval_renews_only_the_live_approved_services() {
     use cma_auth::auth::keys::{KeyIssuer, KeyIssuerError};
+    use cma_auth::auth::owner_renewal_rules::ApprovalBearerRoute;
     use layer2_core::sandbox::agent_io::{AgentAuthorizationRevision, CommandAuthorizationError};
 
     let f = Fixture::new().await;
@@ -14,15 +15,19 @@ async fn expired_owner_approval_renews_only_the_live_approved_services() {
         replay_principal: None,
     };
     let now = SystemTime::UNIX_EPOCH + Duration::from_secs(101);
-    assert!(f
-        .auth
-        .owner_approval_bearer_expired(&original, now)
-        .unwrap());
-    assert!(!f
-        .auth
-        .owner_approval_bearer_expired(&original, now - Duration::from_secs(1))
-        .unwrap());
-    let approved = 1_800_000_000_000_i64;
+    assert_eq!(
+        f.auth
+            .owner_approval_bearer_route(Some(&original), now)
+            .unwrap(),
+        ApprovalBearerRoute::Expired,
+    );
+    assert_eq!(
+        f.auth
+            .owner_approval_bearer_route(Some(&original), now - Duration::from_secs(1))
+            .unwrap(),
+        ApprovalBearerRoute::Boundary,
+    );
+    let approved = 1_790_000_000_000_i64;
     let token = f.auth.sandbox_renewal_owner_token(&owner).await.unwrap();
     assert_eq!(token.expose(), "retained-fixture");
     assert!(matches!(
@@ -38,12 +43,20 @@ async fn expired_owner_approval_renews_only_the_live_approved_services() {
     let mut provider_grant = grant(&[DRIVE, GITHUB], None);
     provider_grant["id"] = json!("00000000-0000-4000-8000-000000000003");
     provider_grant["granted_at"] = json!("2027-01-01T00:00:00Z");
+    let exact_id = uuid::Uuid::parse_str("00000000-0000-4000-8000-000000000003")
+        .unwrap()
+        .into_bytes();
+    let other_id = uuid::Uuid::parse_str("00000000-0000-4000-8000-000000000004")
+        .unwrap()
+        .into_bytes();
     let services = [ServiceId::new("api-drive")];
     for scenario in [
         "disabled",
         "disabled_and_back",
         "withdrawn",
         "service_removed",
+        "replacement_consent",
+        "legacy_later_consent",
         "active",
     ] {
         *f.peer.people.lock().await = match scenario {
@@ -79,9 +92,14 @@ async fn expired_owner_approval_renews_only_the_live_approved_services() {
                 .cloned()
                 .map(ServiceId::new)
                 .collect();
+            let recorded_id = match scenario {
+                "legacy_later_consent" => None,
+                "replacement_consent" => Some(Some(other_id)),
+                _ => Some(Some(exact_id)),
+            };
             let allowed = f
                 .auth
-                .require_sandbox_renewal_authority(&owner, &token, approved, &required)
+                .require_sandbox_renewal_authority(&owner, &token, approved, recorded_id, &required)
                 .await;
             if scenario == "active" {
                 assert_eq!(allowed, Ok(()));
@@ -108,11 +126,14 @@ async fn mongo_maintenance_renews_a_key_after_its_approval_bearer_was_purged() {
     use crate::sandbox::worker::credential_rotation::{
         CredentialMaintenanceGrant, HISTORICAL_CREDENTIAL_WIRE_FENCE,
     };
-    use crate::sandbox::{ManagedSandboxCredentials, ServiceAccessOwnerTokens};
+    use crate::sandbox::{
+        CredentialError, ManagedSandboxCredentials, OwnerTokenSource, ServiceAccessOwnerTokens,
+    };
     use crate::store::MongoSandboxCredentialStore;
     use cma_auth::auth::keys::KeyIssuer;
     use layer2_core::sandbox::agent_io::AgentAuthorizationRevision;
-    use layer2_core::sandbox::store::SandboxStore;
+    use layer2_core::sandbox::store::{SandboxEventStore, SandboxStore};
+    use layer2_core::sandbox::SandboxEventKind;
     use mongodb::bson::{doc, Document};
 
     let f = Fixture::new().await;
@@ -134,7 +155,7 @@ async fn mongo_maintenance_renews_a_key_after_its_approval_bearer_was_purged() {
     assert_eq!(before.owner, SubjectId::new("owner"));
     // The persisted approval outlives its dated API bearer and its custody.
     let saved = store
-        .replace_agent_service_access(
+        .replace_agent_service_access_with_consent(
             &before.owner,
             &original.requester.agent_id,
             vec![ServiceId::new("api-drive")],
@@ -147,6 +168,11 @@ async fn mongo_maintenance_renews_a_key_after_its_approval_bearer_was_purged() {
                 replay_principal: None,
             },
             "expired-owner-renewal",
+            Some(Some(
+                uuid::Uuid::parse_str("00000000-0000-4000-8000-000000000003")
+                    .unwrap()
+                    .into_bytes(),
+            )),
         )
         .await
         .unwrap();
@@ -194,17 +220,117 @@ async fn mongo_maintenance_renews_a_key_after_its_approval_bearer_was_purged() {
     let AuthMode::Provider { base_url, .. } = f.auth.fixture_mode() else {
         panic!("expected the fixture provider");
     };
+    let tokens = ServiceAccessOwnerTokens::new(f.auth.clone(), store.clone());
     let controller = ManagedSandboxCredentials::new(
         Arc::new(KeyIssuer::new(reqwest::Client::new(), base_url, "test")),
-        ServiceAccessOwnerTokens::new(f.auth.clone(), store.clone()),
+        tokens.clone(),
         custody.clone(),
     );
+    let boundary = SystemTime::UNIX_EPOCH + Duration::from_secs(100);
+    assert!(matches!(
+        tokens
+            .maintenance_owner_token(&sandbox, boundary - Duration::from_secs(1))
+            .await,
+        Err(CredentialError::RenewalApprovalRequired)
+    ));
+    assert!(matches!(
+        tokens.maintenance_owner_token(&sandbox, boundary).await,
+        Err(CredentialError::RenewalAuthorityUnavailable)
+    ));
+    assert!(tokens
+        .maintenance_owner_token(&sandbox, boundary + Duration::from_secs(1))
+        .await
+        .unwrap()
+        .expired_api_approval
+        .is_some());
+    let stored_approval = store
+        .credential_scope_approval(&sandbox)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        stored_approval.provider_consent_id,
+        Some(Some(
+            uuid::Uuid::parse_str("00000000-0000-4000-8000-000000000003")
+                .unwrap()
+                .into_bytes()
+        ))
+    );
+
+    assert!(store
+        .claim_credential_maintenance(&sandbox, &grant)
+        .await
+        .unwrap());
+    // A listing 503 occurred before any durable mutation intent or provider POST.
+    *f.peer.services_status.lock().await = StatusCode::SERVICE_UNAVAILABLE;
+    let refused = controller
+        .issue_for_maintenance(
+            &custody,
+            &sandbox,
+            &grant,
+            SystemTime::now(),
+            tokio::time::Instant::now() + Duration::from_secs(12),
+        )
+        .await;
+    assert!(matches!(
+        refused,
+        Err(CredentialError::RenewalAuthorityUnavailable)
+    ));
+    assert!(f.peer.mints.lock().await.is_empty());
+    store
+        .defer_credential_renewal(&sandbox, &grant, false)
+        .await
+        .unwrap();
+    let hold = rows
+        .find_one(doc! {"_id": sandbox.id.as_str()})
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(!hold.contains_key("credential_maintenance"));
+    let hold = hold.get_document("credential_renewal").unwrap();
+    assert_eq!(hold.get_i64("failures").unwrap(), 1);
+    assert!(!hold.get_bool("notice").unwrap());
+    assert!(!store
+        .sandbox_events(&sandbox.id, 0, 50)
+        .await
+        .unwrap()
+        .iter()
+        .any(|event| {
+            matches!(
+                event.kind,
+                SandboxEventKind::CredentialRenewalApprovalRequired { .. }
+            )
+        }));
+    let due = hold.get_i64("retry_at_ms").unwrap();
+    assert!(!store
+        .claim_credential_maintenance(&sandbox, &grant)
+        .await
+        .unwrap());
+    assert!(due >= grant.lease_until_ms + 45_000);
+    *f.peer.services_status.lock().await = StatusCode::OK;
+    use cma_auth::auth::SandboxRenewalWake as _;
+    store.wake_sandbox_renewals(&sandbox.owner).await.unwrap();
+    let grant = CredentialMaintenanceGrant {
+        lease_until_ms: store
+            .sandbox_phases("active")
+            .server_time_ms()
+            .await
+            .unwrap()
+            + 15_000,
+        ..grant
+    };
     assert!(store
         .claim_credential_maintenance(&sandbox, &grant)
         .await
         .unwrap());
     let material = controller
-        .issue_for_maintenance(&custody, &sandbox, &grant, SystemTime::now())
+        .issue_for_maintenance(
+            &custody,
+            &sandbox,
+            &grant,
+            SystemTime::now(),
+            tokio::time::Instant::now() + Duration::from_secs(12),
+        )
         .await
         .unwrap();
     assert_eq!(
@@ -214,7 +340,13 @@ async fn mongo_maintenance_renews_a_key_after_its_approval_bearer_was_purged() {
     assert_eq!(material.authority.provider_key_id, "sandbox-renewal-key");
     assert_eq!(material.owner, sandbox.owner);
     let replay = controller
-        .issue_for_maintenance(&custody, &sandbox, &grant, SystemTime::now())
+        .issue_for_maintenance(
+            &custody,
+            &sandbox,
+            &grant,
+            SystemTime::now(),
+            tokio::time::Instant::now() + Duration::from_secs(12),
+        )
         .await
         .unwrap();
     assert_eq!(replay.authority, material.authority);

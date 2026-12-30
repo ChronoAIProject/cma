@@ -143,6 +143,7 @@ async fn read(
     .await?;
     let snapshot = SandboxHierarchyRecord {
         credential_renewal_requires_approval: false,
+        credential_renewal_agent_id: None,
         sandbox: parent,
         workspaces,
         worktrees,

@@ -781,6 +781,7 @@ fn complete_hierarchy(r: &Readers) -> SandboxHierarchyRecord {
     let lineage = &r.authority.lineage;
     SandboxHierarchyRecord {
         credential_renewal_requires_approval: false,
+        credential_renewal_agent_id: None,
         sandbox: lineage.sandbox.clone(),
         workspaces: vec![lineage.workspace.clone().unwrap()],
         worktrees: vec![lineage.worktree.clone().unwrap()],
@@ -795,6 +796,7 @@ fn projected_detail(r: &Readers) -> SandboxDetailRecord {
     let agent = &complete.agents[0];
     SandboxDetailRecord::Projected(SandboxHierarchyRecord {
         credential_renewal_requires_approval: complete.credential_renewal_requires_approval,
+        credential_renewal_agent_id: complete.credential_renewal_agent_id,
         agents: vec![SandboxAgentLineage {
             id: agent.id.clone(),
             sandbox_id: agent.sandbox_id.clone(),

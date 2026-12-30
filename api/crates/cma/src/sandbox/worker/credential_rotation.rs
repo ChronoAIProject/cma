@@ -24,6 +24,8 @@ use std::time::{Duration, SystemTime};
 /// wire fence as the first admitted major operation. Mongo binds its exact
 /// absent lease, positive receiver epoch and independent maintenance grant.
 pub(crate) const HISTORICAL_CREDENTIAL_WIRE_FENCE: u64 = 1;
+// Reserve part of the claim for its guarded hold transaction.
+const RENEWAL_HOLD_SETTLEMENT_BUDGET: Duration = Duration::from_secs(3);
 
 /// E5 confirms the selected member at this exact, running receiver.
 pub(crate) struct CredentialReceiverProof {
@@ -231,6 +233,8 @@ impl SandboxWorker {
             .lease_until_ms
             .saturating_sub(phases.server_time_ms().await?);
         let duration = Duration::from_millis(u64::try_from(remaining).unwrap_or(0));
+        let prepare_by =
+            tokio::time::Instant::now() + duration.saturating_sub(RENEWAL_HOLD_SETTLEMENT_BUDGET);
         let work = async {
             if let Some(cleanup) = cleanup {
                 let result = match self.managed_maintenance.get() {
@@ -242,7 +246,7 @@ impl SandboxWorker {
                             .map_err(unavailable)?;
                         issuer
                             .credentials
-                            .revoke_for_maintenance(sandbox, cleanup)
+                            .revoke_for_maintenance(sandbox, cleanup, prepare_by)
                             .await
                     }
                     None => {
@@ -298,7 +302,7 @@ impl SandboxWorker {
                 }
                 let material = match issuer
                     .credentials
-                    .issue_for_maintenance(&issuer.custody, sandbox, &grant, now)
+                    .issue_for_maintenance(&issuer.custody, sandbox, &grant, now, prepare_by)
                     .await
                 {
                     Ok(material) => material,

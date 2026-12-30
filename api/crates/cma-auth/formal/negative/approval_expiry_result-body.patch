@@ -1,7 +1,9 @@
 --- a/src/auth/owner_renewal_rules.rs
 +++ b/src/auth/owner_renewal_rules.rs
-@@ -13,3 +13,3 @@
- pub fn approval_bearer_expired(recorded_expiry_seconds: u64, now_seconds: u64) -> bool {
--    recorded_expiry_seconds < now_seconds
-+    recorded_expiry_seconds <= now_seconds
- }
+@@ -46,5 +46,5 @@
+         return ApprovalBearerRoute::Refused;
+     }
+-    if now > expiry {
++    if now >= expiry {
+         ApprovalBearerRoute::Expired
+     } else if now < expiry {

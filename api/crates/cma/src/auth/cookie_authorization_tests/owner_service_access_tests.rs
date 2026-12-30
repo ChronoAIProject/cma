@@ -239,6 +239,36 @@ async fn mongo_owner_api_scope_admission_and_credential_custody_survive_restart(
         )
         .await
         .unwrap();
+    assert_eq!(
+        saved.id,
+        store
+            .agent_access_request(&saved.id)
+            .await
+            .unwrap()
+            .unwrap()
+            .id
+    );
+    let approval_row = client
+        .database(&database)
+        .collection::<mongodb::bson::Document>("agent_access_requests")
+        .find_one(mongodb::bson::doc! {"_id": &saved.id})
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(approval_row
+        .get_document("record")
+        .unwrap()
+        .get("provider_consent_id")
+        .is_none());
+    assert_eq!(
+        mongodb::bson::deserialize_from_bson::<[u8; 16]>(
+            approval_row["provider_consent_id"].clone()
+        )
+        .unwrap(),
+        uuid::Uuid::parse_str("00000000-0000-4000-8000-000000000003")
+            .unwrap()
+            .into_bytes(),
+    );
     let claimed = store
         .claim_access_request("owner-api-worker")
         .await

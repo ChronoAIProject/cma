@@ -161,6 +161,8 @@ export function sandboxDetail(value: Wire.SandboxDetail): SandboxDetail {
   return {
     ...sandboxSummary(value),
     credentialRenewalRequiresApproval: value.credential_renewal_requires_approval,
+    credentialRenewalExpiresAt: value.credential_renewal_expires_at,
+    credentialRenewalAgentId: value.credential_renewal_agent_id,
     agentProvider: value.agent_provider,
     modelAccess: value.model_access,
     nyxidServices: value.nyxid_services,

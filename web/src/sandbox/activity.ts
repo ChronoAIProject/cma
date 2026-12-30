@@ -65,7 +65,7 @@ export function activityEntry(
   } else if (source === 'sandbox') {
     message =
       'credentialRenewalRequiresApproval' in event && event.credentialRenewalRequiresApproval
-        ? 'Service approval required'
+        ? 'Tools need your approval again'
         : eventLabel(kind.type);
   } else if (source === 'agent' && kind.type === 'deleted') {
     message = 'Agent deleted';

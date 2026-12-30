@@ -7635,6 +7635,7 @@ items = [
     "sandbox::agent_io::PersonalCommandAdmissionAuthority",
     "sandbox::agent_io::PersonalCommandAdmissionAuthority::confirm_owner_service_scope",
     "sandbox::agent_io::PersonalCommandAdmissionAuthority::owner_service_access_authority",
+    "sandbox::agent_io::PersonalCommandAdmissionAuthority::owner_service_consent_id",
     "sandbox::agent_io::PersonalCommandAdmissionAuthority::personal_command_authority",
     "sandbox::agent_io::QueuedCancellationBinding",
     "sandbox::agent_io::QueuedCancellationBinding::agent_created_at",

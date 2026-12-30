@@ -1,25 +1,41 @@
 verus! {
 
-pub open spec fn approval_expiry_result(expiry: u64, now: u64, expired: bool) -> bool {
-    expired == (now > expiry)
+pub open spec fn approval_expiry_result(
+    authority: Option<&[u8]>, expiry: Option<u64>, now: u64, policy_revision: u64, expected_policy: u64,
+    has_grant: bool, has_replay_principal: bool, route: ApprovalBearerRoute,
+) -> bool {
+    let ordinary = match authority {
+        None => true,
+        Some(id) => id@.len() > 9
+            && seq![112u8, 101u8, 114u8, 115u8, 111u8, 110u8, 97u8, 108u8, 58u8].is_prefix_of(id@),
+    };
+    let api = match authority {
+        None => false,
+        Some(id) => seq![111u8, 119u8, 110u8, 101u8, 114u8, 45u8, 97u8, 112u8, 105u8, 58u8].is_prefix_of(id@),
+    };
+    let valid = api && expiry.is_some() && expiry != Some(0u64)
+        && policy_revision == expected_policy && !has_grant && !has_replay_principal;
+    &&& (route == ApprovalBearerRoute::Ordinary) == ordinary
+    &&& (route == ApprovalBearerRoute::Refused) == (!valid && !ordinary)
+    &&& (route == ApprovalBearerRoute::Live) == (valid && now < expiry.unwrap())
+    &&& (route == ApprovalBearerRoute::Boundary) == (valid && now == expiry.unwrap())
+    &&& (route == ApprovalBearerRoute::Expired) == (valid && expiry.unwrap() < now)
 }
-
 
 pub open spec fn renewal_allowed(
     approval: i64,
     present: bool,
-    disabled_through: Option<i64>,
-    grant: Option<u64>,
+    last_disabled: Option<i64>,
+    recorded_id: Option<Option<u128>>,
+    current_grant: Option<(u128, u64)>,
     allowed: bool,
 ) -> bool {
-    allowed == (present && 0 < approval
-        && (forall |disabled: i64| disabled_through == Some(disabled) ==> disabled < approval)
-        && (exists |start: u64| grant == Some(start) && start <= approval))
+    let grant = current_grant.unwrap_or((0u128, 0u64));
+    allowed == (present && approval > last_disabled.unwrap_or(0)
+        && 0 < approval && current_grant.is_some()
+        && (recorded_id == Some(Some(grant.0))
+            || (recorded_id.is_none() && grant.1 as int <= approval as int)))
 }
-
-}
-
-verus! {
 
 pub open spec fn service_is_covered(service: String, grant: Seq<String>) -> bool {
     exists |i: int| 0 <= i < grant.len() && (#[trigger] grant[i])@ == service@
@@ -36,6 +52,42 @@ pub open spec fn renewal_scope_coverage(
     covers: bool,
 ) -> bool {
     covers == (all_services || covered_prefix(required, allowed, required.len() as int))
+}
+
+pub open spec fn renewal_scope_match_result(
+    held: (i64, i64), current: (i64, i64), matches: bool,
+) -> bool {
+    matches == (held == current)
+}
+
+pub open spec fn renewal_wake_result(claim_revision: i64, owner_revision: i64, current: bool) -> bool {
+    current == (claim_revision == owner_revision)
+}
+
+pub open spec fn renewal_notice_result(
+    approval_required: bool, scope_needs_key: bool, expiry: Option<u64>, now: u64, due: bool,
+) -> bool {
+    due == (approval_required && (scope_needs_key
+        || (expiry.is_some() && expiry.unwrap() as int - now as int <= 604800)))
+}
+
+pub open spec fn renewal_hold_result(
+    previous: Option<(i64, bool)>, announce: bool, now_ms: i64, hold: RenewalHold,
+) -> bool {
+    let prior = previous.unwrap_or((0, false));
+    let incremented = prior.0 as int + 1;
+    let failure = if incremented > i64::MAX { i64::MAX as int } else { incremented };
+    &&& hold.failures == failure
+    &&& hold.notice == (prior.1 || announce)
+    &&& hold.append_notice == (announce && !prior.1)
+    &&& (failure <= 1 ==> hold.retry_at_ms as int == renewal_deadline(now_ms, 60000))
+    &&& (failure == 2 ==> hold.retry_at_ms as int == renewal_deadline(now_ms, 120000))
+    &&& (failure == 3 ==> hold.retry_at_ms as int == renewal_deadline(now_ms, 300000))
+    &&& (failure >= 4 ==> hold.retry_at_ms as int == renewal_deadline(now_ms, 900000))
+}
+
+pub open spec fn renewal_deadline(now_ms: i64, delay: int) -> int {
+    if now_ms as int + delay > i64::MAX { i64::MAX as int } else { now_ms as int + delay }
 }
 
 }

@@ -22,6 +22,7 @@ struct Peer {
     discovery: Mutex<Value>,
     consents: Mutex<Value>,
     services: Mutex<Value>,
+    services_status: Mutex<StatusCode>,
     status: Mutex<StatusCode>,
     exchange: Mutex<Vec<BTreeMap<String, String>>>,
     identity: Mutex<Value>,
@@ -95,6 +96,7 @@ impl Fixture {
                 json!({"services":[service(DRIVE,"api-drive"),service(GITHUB,"api-github")]}),
             ),
             status: Mutex::new(StatusCode::OK),
+            services_status: Mutex::new(StatusCode::OK),
             exchange: Mutex::new(Vec::new()),
             identity: Mutex::new(verified_identity.clone()),
             retained_identity: Mutex::new(verified_identity),
@@ -148,7 +150,7 @@ impl Fixture {
                 .route(
                     "/api/v1/user-services",
                     get(|State(peer): State<Arc<Peer>>| async move {
-                        Json(peer.services.lock().await.clone())
+                        (*peer.services_status.lock().await, Json(peer.services.lock().await.clone()))
                     }),
                 )
                 .route(

@@ -13,7 +13,9 @@ use layer2_core::sandbox::{RuntimeBinding, SandboxCredentialAuthority, SandboxEv
 use mongodb::ClientSession;
 
 mod renewal;
-pub(in crate::store) use renewal::{read_renewal_notice, renewal_due};
+pub(in crate::store) use renewal::{
+    read_renewal_notice, renewal_due, renewal_has_hold, renewal_wake_update,
+};
 
 pub(in crate::store) fn active_grant_filter(
     sandbox: &Sandbox,
@@ -84,6 +86,17 @@ impl MongoSandboxStore {
         sandbox_mongo::start_transaction(&mut session)
             .await
             .map_err(unavailable)?;
+        let row = self
+            .sandboxes
+            .find_one(doc! { "_id": sandbox.id.as_str() })
+            .projection(doc! { "credential_renewal_wake_revision": 1 })
+            .session(&mut session)
+            .await
+            .map_err(unavailable)?
+            .ok_or(SandboxStoreError::NotFound)?;
+        let mut fields = renewal::claim_wake_revision_fields(&row)?;
+        fields.insert("credential_maintenance", encoded(grant)?);
+        fields.insert("runtime_generation", grant.generation);
         let fence = credential_fence(sandbox, binding, grant)?;
         let outcome = write_active_credential(
             &self.sandboxes,
@@ -102,10 +115,7 @@ impl MongoSandboxStore {
                     ] },
                 ]}},
             ]},
-            doc! { "$set": {
-                "credential_maintenance": encoded(grant)?,
-                "runtime_generation": grant.generation,
-            } },
+            doc! { "$set": fields },
         )
         .await;
         match outcome {
@@ -300,7 +310,7 @@ impl MongoSandboxStore {
                     "record.updated_at": &next.updated_at,
                     "record.credential": encoded(&next.credential).map_err(domain)?,
                 },
-                "$unset": { "credential_maintenance": "", "credential_renewal": "" },
+                "$unset": { "credential_maintenance": "", "credential_renewal": "", "credential_maintenance_wake_revision": "" },
             },
         )
         .await

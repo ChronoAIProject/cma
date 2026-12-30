@@ -1,4 +1,35 @@
 use super::*;
+use cma_auth::auth::owner_renewal_rules::{
+    next_renewal_hold, renewal_notice_due, renewal_scope_matches, renewal_wake_is_current,
+};
+
+const WAKE_REVISION: &str = "credential_renewal_wake_revision";
+const CLAIM_WAKE_REVISION: &str = "credential_maintenance_wake_revision";
+
+// formal: blocked — The driver decodes the two persisted revision fences. | renewal_wake_result
+pub(super) fn read_wake_revision(row: &Document, field: &str) -> Result<i64, SandboxStoreError> {
+    match row.get(field) {
+        None => Ok(0),
+        Some(mongodb::bson::Bson::Int64(revision)) if *revision >= 0 => Ok(*revision),
+        Some(_) => Err(SandboxStoreError::Corrupt(format!("invalid {field}"))),
+    }
+}
+
+// formal: blocked — Advance the owner fence even if the first hold is still being examined. | renewal_wake_result
+pub(in crate::store) fn renewal_wake_update() -> Vec<Document> {
+    vec![doc! { "$set": {
+        WAKE_REVISION: { "$toLong": { "$add": [{ "$ifNull": ["$credential_renewal_wake_revision", 0_i64] }, 1_i64] } },
+        "credential_renewal": { "$cond": [
+            { "$eq": [{ "$type": "$credential_renewal" }, "object"] },
+            { "$mergeObjects": ["$credential_renewal", { "retry_at_ms": 0_i64 }] },
+            { "$ifNull": ["$credential_renewal", "$$REMOVE"] },
+        ] },
+    } }]
+}
+
+pub(super) fn claim_wake_revision_fields(row: &Document) -> Result<Document, SandboxStoreError> {
+    Ok(doc! { CLAIM_WAKE_REVISION: read_wake_revision(row, WAKE_REVISION)? })
+}
 
 #[derive(serde::Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
@@ -27,7 +58,11 @@ impl Retry {
             "credential scope floor",
         )
         .map_err(SandboxStoreError::Corrupt)?;
-        Ok((retry.key_generation == generation && retry.scope_floor == floor).then_some(retry))
+        Ok(renewal_scope_matches(
+            (retry.key_generation, retry.scope_floor),
+            (generation, floor),
+        )
+        .then_some(retry))
     }
 }
 
@@ -41,9 +76,20 @@ pub(in crate::store) fn read_renewal_notice(
     )
 }
 
+pub(in crate::store) fn renewal_has_hold(
+    row: &Document,
+    sandbox: &Sandbox,
+) -> Result<bool, SandboxStoreError> {
+    Ok(Retry::for_sandbox(row, sandbox)?.is_some())
+}
+
 pub(in crate::store) fn renewal_due() -> Document {
+    renewal_due_at(mongodb::bson::Bson::Document(doc! { "$toLong": "$$NOW" }))
+}
+
+fn renewal_due_at(now: mongodb::bson::Bson) -> Document {
     doc! { "$or": [
-        { "$lte": [{ "$ifNull": ["$credential_renewal.retry_at_ms", 0_i64] }, { "$toLong": "$$NOW" }] },
+        { "$lte": [{ "$ifNull": ["$credential_renewal.retry_at_ms", 0_i64] }, now] },
         { "$ne": ["$credential_renewal.key_generation", "$record.credential.key_generation"] },
         { "$ne": [
             "$credential_renewal.scope_floor",
@@ -55,21 +101,12 @@ pub(in crate::store) fn renewal_due() -> Document {
     ] }
 }
 
-fn backoff_ms(failures: i64) -> i64 {
-    match failures {
-        0 | 1 => 60_000,
-        2 => 120_000,
-        3 => 300_000,
-        _ => 900_000,
-    }
-}
-
 impl MongoSandboxStore {
     pub(crate) async fn defer_credential_renewal(
         &self,
         sandbox: &Sandbox,
         grant: &CredentialMaintenanceGrant,
-        notice: bool,
+        approval_required: bool,
     ) -> Result<(), SandboxStoreError> {
         let (fence, guard) = active_grant_filter(sandbox, grant)?;
         let now_ms = self.sandbox_phases("active").server_time_ms().await?;
@@ -81,16 +118,49 @@ impl MongoSandboxStore {
             let row = self
                 .sandboxes
                 .find_one(doc! { "_id": sandbox.id.as_str() })
-                .projection(doc! { "credential_renewal": 1 })
+                .projection(
+                    doc! { "credential_renewal": 1, WAKE_REVISION: 1, CLAIM_WAKE_REVISION: 1 },
+                )
                 .session(&mut session)
                 .await
                 .map_err(unavailable)?
                 .ok_or(SandboxStoreError::NotFound)?;
+            let wake_current = renewal_wake_is_current(
+                read_wake_revision(&row, CLAIM_WAKE_REVISION)?,
+                read_wake_revision(&row, WAKE_REVISION)?,
+            );
+            let release = doc! { "credential_maintenance": "", CLAIM_WAKE_REVISION: "" };
+            if !wake_current {
+                let outcome = write_active_credential(
+                    &self.sandboxes,
+                    &mut session,
+                    sandbox.id.as_str(),
+                    fence,
+                    guard,
+                    doc! { "$unset": release },
+                )
+                .await
+                .map_err(unavailable)?;
+                return Ok(outcome == TransitionOutcome::Applied);
+            }
             let previous = Retry::for_sandbox(&row, sandbox)?;
-            let failures = previous
+            let now_seconds = u64::try_from(now_ms).map_err(unavailable)? / 1_000;
+            let expiry = sandbox
+                .credential
+                .current
                 .as_ref()
-                .map_or(1, |retry| retry.failures.saturating_add(1));
-            let previously_notified = previous.as_ref().is_some_and(|retry| retry.notice);
+                .and_then(|key| layer2_core::seconds_from_rfc3339(&key.expires_at));
+            let announce = renewal_notice_due(
+                approval_required,
+                sandbox.needs_service_access_credential(),
+                expiry,
+                now_seconds,
+            );
+            let hold = next_renewal_hold(
+                previous.map(|retry| (retry.failures, retry.notice)),
+                announce,
+                now_ms,
+            );
             let retry = Retry {
                 key_generation: signed(
                     sandbox.credential.key_generation,
@@ -102,9 +172,9 @@ impl MongoSandboxStore {
                     "credential scope floor",
                 )
                 .map_err(SandboxStoreError::Corrupt)?,
-                failures,
-                notice: notice || previously_notified,
-                retry_at_ms: now_ms.saturating_add(backoff_ms(failures)),
+                failures: hold.failures,
+                notice: hold.notice,
+                retry_at_ms: hold.retry_at_ms,
             };
             let outcome = write_active_credential(
                 &self.sandboxes,
@@ -114,7 +184,7 @@ impl MongoSandboxStore {
                 guard,
                 doc! {
                     "$set": { "credential_renewal": encoded(&retry)? },
-                    "$unset": { "credential_maintenance": "" },
+                    "$unset": release,
                 },
             )
             .await
@@ -122,7 +192,7 @@ impl MongoSandboxStore {
             if outcome != TransitionOutcome::Applied {
                 return Ok(false);
             }
-            if notice && !previously_notified {
+            if hold.append_notice {
                 let now = std::time::UNIX_EPOCH
                     + std::time::Duration::from_millis(u64::try_from(now_ms).map_err(unavailable)?);
                 super::super::super::sandbox_events::append_in_transaction(
@@ -162,9 +232,18 @@ impl cma_auth::auth::SandboxRenewalWake for MongoSandboxStore {
                 doc! {
                     "owner": owner.as_str(),
                     "status": "active",
-                    "credential_renewal.retry_at_ms": { "$gt": 0_i64 },
+                    "$and": [
+                        { "$or": [
+                            { "record.credential.source.kind": { "$in": ["managed", "managed_connection"] } },
+                            { "record.credential.source.kind": { "$exists": false } },
+                        ] },
+                        { "$or": [
+                            { "credential_renewal": { "$exists": true } },
+                            { "credential_maintenance": { "$exists": true } },
+                        ] },
+                    ],
                 },
-                doc! { "$set": { "credential_renewal.retry_at_ms": 0_i64 } },
+                renewal_wake_update(),
             )
             .await
             .map_err(|_| {
@@ -183,7 +262,14 @@ mod tests {
     #[test]
     fn renewal_retry_grows_and_caps() {
         assert_eq!(
-            [1, 2, 3, 4, i64::MAX].map(backoff_ms),
+            [
+                None,
+                Some((1, false)),
+                Some((2, false)),
+                Some((3, false)),
+                Some((i64::MAX, false))
+            ]
+            .map(|previous| next_renewal_hold(previous, false, 0).retry_at_ms),
             [60_000, 120_000, 300_000, 900_000, 900_000]
         );
     }
@@ -196,11 +282,23 @@ mod tests {
 
         let (client, database, store, record) =
             crate::store::agent_access_requests::tests::approved_scoped_fixture().await;
-        let sandbox = store
+        let mut sandbox = store
             .get_sandbox(&record.requester.sandbox_id)
             .await
             .unwrap()
             .unwrap();
+        let initial_now = store
+            .sandbox_phases("active")
+            .server_time_ms()
+            .await
+            .unwrap();
+        let expires =
+            std::time::UNIX_EPOCH + std::time::Duration::from_millis((initial_now + 60_000) as u64);
+        sandbox.credential.current.as_mut().unwrap().expires_at = layer2_core::rfc3339_at(expires);
+        store.sandboxes.update_one(
+            doc! {"_id": sandbox.id.as_str()},
+            doc! {"$set": crate::store::sandboxes::sandbox_replacement_fields(&sandbox).unwrap()},
+        ).await.unwrap();
         let runtime = sandbox.runtime.as_ref().unwrap();
         let filter = doc! {"_id": sandbox.id.as_str()};
         store
@@ -226,6 +324,36 @@ mod tests {
             .unwrap(),
             lease_until_ms: now + 15_000,
         };
+        // A sign-in before the first hold has no retry row to reset. It must
+        // still fence the stale observation and free the claim for a new pass.
+        assert!(store
+            .claim_credential_maintenance(&sandbox, &grant)
+            .await
+            .unwrap());
+        store.wake_sandbox_renewals(&sandbox.owner).await.unwrap();
+        store
+            .defer_credential_renewal(&sandbox, &grant, true)
+            .await
+            .unwrap();
+        let after_wake = store
+            .sandboxes
+            .find_one(filter.clone())
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(!after_wake.contains_key("credential_renewal"));
+        assert!(!after_wake.contains_key("credential_maintenance"));
+
+        let grant = CredentialMaintenanceGrant {
+            member: "renewing-after-wake".into(),
+            lease_until_ms: store
+                .sandbox_phases("active")
+                .server_time_ms()
+                .await
+                .unwrap()
+                + 15_000,
+            ..grant
+        };
         assert!(store
             .claim_credential_maintenance(&sandbox, &grant)
             .await
@@ -244,7 +372,68 @@ mod tests {
         let retry = Retry::for_sandbox(&row, &sandbox).unwrap().unwrap();
         assert_eq!(retry.failures, 1);
         assert!(retry.retry_at_ms >= now + 60_000);
+        // Use the exact production Mongo expression with an injected clock.
+        for (sample, eligible) in [
+            (retry.retry_at_ms - 60_000 + 16_000, false),
+            (retry.retry_at_ms - 1, false),
+            (retry.retry_at_ms, true),
+        ] {
+            assert_eq!(
+                reopened
+                    .sandboxes
+                    .count_documents(doc! {
+                        "_id": sandbox.id.as_str(),
+                        "$expr": renewal_due_at(mongodb::bson::Bson::Int64(sample)),
+                    })
+                    .await
+                    .unwrap(),
+                u64::from(eligible),
+            );
+        }
         assert!(read_renewal_notice(&row, &sandbox).unwrap());
+        let next_generation = retry.key_generation + 1;
+        let next_floor = retry.scope_floor + 1;
+        for (field, value, original) in [
+            (
+                "credential_renewal.key_generation",
+                next_generation,
+                retry.key_generation,
+            ),
+            (
+                "credential_renewal.scope_floor",
+                next_floor,
+                retry.scope_floor,
+            ),
+        ] {
+            reopened
+                .sandboxes
+                .update_one(filter.clone(), doc! {"$set": {field: value}})
+                .await
+                .unwrap();
+            assert_eq!(
+                reopened
+                    .sandboxes
+                    .count_documents(doc! {
+                        "_id": sandbox.id.as_str(),
+                        "$expr": renewal_due_at(mongodb::bson::Bson::Int64(retry.retry_at_ms - 1)),
+                    })
+                    .await
+                    .unwrap(),
+                1,
+            );
+            let changed = reopened
+                .sandboxes
+                .find_one(filter.clone())
+                .await
+                .unwrap()
+                .unwrap();
+            assert!(!read_renewal_notice(&changed, &sandbox).unwrap());
+            reopened
+                .sandboxes
+                .update_one(filter.clone(), doc! {"$set": {field: original}})
+                .await
+                .unwrap();
+        }
         assert!(!reopened
             .claim_credential_maintenance(&sandbox, &grant)
             .await

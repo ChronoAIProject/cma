@@ -2,7 +2,7 @@
 use super::*;
 use crate::auth::{
     keys::{KeyIssuer, KeyIssuerError},
-    owner_renewal_rules::{approval_bearer_expired, may_renew_approved_scope},
+    owner_renewal_rules::{approval_bearer_route, may_renew_approved_scope, ApprovalBearerRoute},
     persistence::SecretValue,
 };
 use layer2_core::account_presence::AccountPresence;
@@ -92,32 +92,33 @@ impl AuthState {
 
     /// Read the expiry written by owner approval. The bearer row has a TTL and
     /// can already be gone. Only the Sandbox's validated approval may use this.
-    // formal: core — Parse the server-recorded approval and sample the clock. | owner_renewal_rules::approval_bearer_expired
-    pub fn owner_approval_bearer_expired(
+    // formal: core — Parse the server-recorded approval and sample the clock. | owner_renewal_rules::approval_bearer_route
+    pub fn owner_approval_bearer_route(
         &self,
-        authorization: &AgentAuthorizationRevision,
+        authorization: Option<&AgentAuthorizationRevision>,
         now: SystemTime,
-    ) -> Result<bool, CommandAuthorizationError> {
-        if authorization.policy_revision != POLICY_REVISION
-            || authorization.grant_revision.is_some()
-            || authorization.replay_principal.is_some()
-        {
-            return Err(CommandAuthorizationError::Revoked);
-        }
-        let api = authorization
-            .authority_id
-            .strip_prefix("owner-")
-            .ok_or(CommandAuthorizationError::Revoked)?;
-        super::api_bearer::api_custody_id(api)?;
-        let expiry = api
-            .rsplit_once(':')
-            .and_then(|(_, seconds)| seconds.parse::<u64>().ok())
-            .filter(|seconds| *seconds != 0)
-            .ok_or(CommandAuthorizationError::Revoked)?;
+    ) -> Result<ApprovalBearerRoute, CommandAuthorizationError> {
+        let authority_id = authorization.map(|value| value.authority_id.as_str());
+        let expiry = authority_id
+            .and_then(|id| id.strip_prefix("owner-"))
+            .filter(|api| super::api_bearer::api_custody_id(api).is_ok())
+            .and_then(|api| api.split_once(':'))
+            .and_then(|(_, id_and_expiry)| id_and_expiry.split_once(':'))
+            .and_then(|(_, seconds)| seconds.parse::<u64>().ok());
         let now = now
             .duration_since(SystemTime::UNIX_EPOCH)
             .map_err(|_| CommandAuthorizationError::Unavailable)?;
-        Ok(approval_bearer_expired(expiry, now.as_secs()))
+        Ok(approval_bearer_route(
+            authority_id.map(str::as_bytes),
+            expiry,
+            now.as_secs(),
+            authorization.map_or(POLICY_REVISION, |value| value.policy_revision),
+            POLICY_REVISION,
+            authorization
+                .and_then(|value| value.grant_revision)
+                .is_some(),
+            authorization.is_some_and(|value| value.replay_principal.is_some()),
+        ))
     }
 
     /// Resolve refreshable owner custody for a candidate renewal. The caller
@@ -160,6 +161,7 @@ impl AuthState {
         owner: &SubjectId,
         token: &SecretValue,
         approved_ms: i64,
+        recorded_id: Option<Option<[u8; 16]>>,
         required: &BTreeSet<ServiceId>,
     ) -> Result<(), CommandAuthorizationError> {
         let presence = self
@@ -177,14 +179,15 @@ impl AuthState {
         let [account] = answers.as_slice() else {
             return Err(CommandAuthorizationError::Unavailable);
         };
-        let grant_ms = grant
+        let grant = grant
             .map_err(|_| CommandAuthorizationError::Unavailable)?
-            .map(|grant| grant.granted_at_ms);
+            .map(|grant| (u128::from_be_bytes(grant.grant), grant.granted_at_ms));
         if !may_renew_approved_scope(
             approved_ms,
             account.present,
             account.last_disabled_ms,
-            grant_ms,
+            recorded_id.map(|id| id.map(u128::from_be_bytes)),
+            grant,
         ) {
             return Err(CommandAuthorizationError::RenewalRequired);
         }

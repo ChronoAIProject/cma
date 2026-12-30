@@ -257,6 +257,7 @@ fn assemble_results(
         results.push(Some(SandboxDetailRecord::Projected(
             SandboxHierarchyRecord {
                 credential_renewal_requires_approval: false,
+                credential_renewal_agent_id: None,
                 sandbox,
                 workspaces: row_workspaces,
                 worktrees: row_worktrees,

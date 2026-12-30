@@ -329,6 +329,7 @@ fn approved_notification(
         lease: None,
         progress: Default::default(),
         approved_at: Some(at.clone()),
+        provider_consent_id: None,
         retry_at: 0,
         created_at: at.clone(),
         updated_at: at,
