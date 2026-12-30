@@ -148,18 +148,27 @@ pub open spec fn csv_first_visible_at(text: Seq<char>, first: int) -> Option<cha
     if first < text.len() { Some(text[first]) } else { None }
 }
 
-pub open spec fn csv_first_visible_result(text: Seq<char>, result: Option<char>) -> bool {
-    exists|after_bom: int, first: int| #[trigger] csv_visible_position(text, after_bom, first)
-        && result == csv_first_visible_at(text, first)
+pub open spec fn csv_first_visible_result(text: Seq<char>, result: Option<(char, &[u8])>) -> bool {
+    exists|after_bom: int, first: int| {
+        &&& #[trigger] csv_visible_position(text, after_bom, first)
+        &&& match result {
+            Some((scalar, tail)) => csv_first_visible_at(text, first) == Some(scalar)
+                && tail@ == vstd::utf8::encode_utf8(text.skip(first)),
+            None => first == text.len(),
+        }
+    }
 }
 
 pub open spec fn csv_needs_json(visible: Option<char>) -> bool {
     visible == Some('{') || visible == Some('[')
 }
 
-pub open spec fn csv_json_probe_result(text: Seq<char>, result: bool) -> bool {
-    exists|after_bom: int, first: int| #[trigger] csv_visible_position(text, after_bom, first)
-        && result == csv_needs_json(csv_first_visible_at(text, first))
+pub open spec fn csv_json_probe_result(text: Seq<char>, result: Option<&[u8]>) -> bool {
+    exists|after_bom: int, first: int| {
+        &&& #[trigger] csv_visible_position(text, after_bom, first)
+        &&& (result is Some) == csv_needs_json(csv_first_visible_at(text, first))
+        &&& (result is Some ==> result->Some_0@ == vstd::utf8::encode_utf8(text.skip(first)))
+    }
 }
 
 pub open spec fn csv_text_result(parsed_json: Option<bool>, text: &str, result: bool) -> bool {

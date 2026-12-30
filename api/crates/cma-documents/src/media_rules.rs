@@ -254,10 +254,13 @@ pub fn office_target(path: &[u8], filesystem_valid: bool) -> bool {
     true
 }
 
-/// Rule — Remove the initial BOM run, then leading whitespace, and observe the next scalar.
+/// Rule — Remove the initial BOM run, then leading whitespace, and return the
+/// next scalar with the original encoded suffix that starts there.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures csv_first_visible_result(text@, result)))]
-pub(crate) fn csv_first_visible(text: &str) -> Option<char> {
+pub(crate) fn csv_first_visible(text: &str) -> Option<(char, &[u8])> {
+    let bytes = text.as_bytes();
     let mut chars = text.chars();
+    let mut offset = 0usize;
     let mut reading_bom = true;
     #[cfg(verus_keep_ghost)]
     ::vstd::prelude::proof_decl! { let ghost mut consumed = 0int; let ghost mut after_bom = 0int; }
@@ -266,6 +269,9 @@ pub(crate) fn csv_first_visible(text: &str) -> Option<char> {
             chars.remaining() == text@.skip(consumed),
             csv_visible_prefix(text@, after_bom, consumed),
             reading_bom == (after_bom == consumed),
+            bytes@ == vstd::utf8::encode_utf8(text@),
+            offset == vstd::utf8::encode_utf8(text@.take(consumed)).len(),
+            offset <= bytes.len(),
         decreases chars.remaining().len()
     ))]
     loop {
@@ -279,12 +285,23 @@ pub(crate) fn csv_first_visible(text: &str) -> Option<char> {
             }
             return None;
         };
+        let width = next.len_utf8();
         #[cfg(verus_keep_ghost)]
         ::vstd::prelude::proof! {
             assert(before.drop_first() =~= text@.skip(consumed + 1));
             assert(next == text@[consumed]);
+            let prefix = text@.take(consumed);
+            assert(prefix + before =~= text@);
+            assert(prefix.push(next) + chars.remaining() =~= text@);
+            assert(prefix.push(next) =~= text@.take(consumed + 1));
+            vstd::utf8::encode_utf8_concat(prefix, before);
+            vstd::utf8::encode_utf8_concat(prefix.push(next), chars.remaining());
+            vstd::utf8::encode_utf8_push(prefix, next);
+            assert(bytes@.skip(offset as int) =~= vstd::utf8::encode_utf8(before));
+            assert(offset + width <= bytes.len());
         }
         if reading_bom && next == '\u{feff}' {
+            offset += width;
             #[cfg(verus_keep_ghost)]
             ::vstd::prelude::proof! {
                 consumed = consumed + 1;
@@ -297,25 +314,33 @@ pub(crate) fn csv_first_visible(text: &str) -> Option<char> {
             ::vstd::prelude::proof! {
                 assert(csv_visible_position(text@, after_bom, consumed));
             }
-            return Some(next);
+            return Some((next, &bytes[offset..bytes.len()]));
         }
         reading_bom = false;
+        offset += width;
         #[cfg(verus_keep_ghost)]
         ::vstd::prelude::proof! { consumed = consumed + 1; }
     }
 }
 
 /// Rule — Only a visible object or array opener needs a JSON parser observation.
+/// The parser receives exactly the original bytes from that opener through the end.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures csv_json_probe_result(text@, result)))]
-pub(crate) fn csv_json_probe(text: &str) -> bool {
-    matches!(csv_first_visible(text), Some('{' | '['))
+pub(crate) fn csv_json_probe(text: &str) -> Option<&[u8]> {
+    match csv_first_visible(text) {
+        Some(('{' | '[', suffix)) => Some(suffix),
+        _ => None,
+    }
 }
 
 /// Rule — Refuse XML-like text, JSON objects or arrays, missing JSON observations,
 /// and disallowed control characters.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures csv_text_result(parsed_json, text, result)))]
 pub fn csv_text(parsed_json: Option<bool>, text: &str) -> bool {
-    let first_visible = csv_first_visible(text);
+    let first_visible = match csv_first_visible(text) {
+        Some((scalar, _)) => Some(scalar),
+        None => None,
+    };
     if first_visible == Some('<') || (matches!(first_visible, Some('{' | '[')) && parsed_json != Some(false)) {
         return false;
     }

@@ -1,7 +1,7 @@
 --- a/src/media_rules.rs
 +++ b/src/media_rules.rs
-@@ -298,3 +298,3 @@
-     let first_visible = csv_first_visible(text);
+@@ -343,3 +343,3 @@
+     };
 -    if first_visible == Some('<') || (matches!(first_visible, Some('{' | '[')) && parsed_json != Some(false)) {
 +    if first_visible == Some('<') || (matches!(first_visible, Some('{' | '[')) && parsed_json == Some(true)) {
          return false;

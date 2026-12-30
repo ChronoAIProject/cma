@@ -2517,26 +2517,33 @@ pub fn check_csv_first_visible() {
         assert("\u{feff}\u{2003}["@ =~= seq!['\u{feff}', '\u{2003}', '[']);
         assert(" \u{feff}{"@ =~= seq![' ', '\u{feff}', '{']);
     }
-    assert(normal == Some('a') && marked == Some('[') && late_bom == Some('\u{feff}') && empty is None); // checks csv_first_visible_result with check_csv_first_visible in csv_requires_complete_records_and_plain_text
+    assert(matches!(normal, Some(('a', _))) && matches!(marked, Some(('[', _))) && matches!(late_bom, Some(('\u{feff}', _))) && empty is None); // checks csv_first_visible_result with check_csv_first_visible in csv_requires_complete_records_and_plain_text
 }
 
 pub fn check_csv_json_probe() {
     use crate::media_rules::csv_json_probe;
-    let object = csv_json_probe("\u{feff}  {");
-    let array = csv_json_probe(" [");
+    let object = csv_json_probe("\u{feff}  {}");
+    let array = csv_json_probe("\u{2003}[]");
     let xml = csv_json_probe(" <");
     let plain = csv_json_probe(" a");
     proof {
-        reveal_strlit("\u{feff}  {");
-        reveal_strlit(" [");
+        reveal_strlit("\u{feff}  {}");
+        reveal_strlit("\u{2003}[]");
         reveal_strlit(" <");
         reveal_strlit(" a");
-        assert("\u{feff}  {"@ =~= seq!['\u{feff}', ' ', ' ', '{']);
-        assert(" ["@ =~= seq![' ', '[']);
+        assert("\u{feff}  {}"@ =~= seq!['\u{feff}', ' ', ' ', '{', '}']);
+        assert("\u{2003}[]"@ =~= seq!['\u{2003}', '[', ']']);
         assert(" <"@ =~= seq![' ', '<']);
         assert(" a"@ =~= seq![' ', 'a']);
+        reveal_with_fuel(vstd::utf8::encode_utf8, 3);
+        assert(vstd::utf8::encode_scalar('{' as u32) =~= seq![b'{']) by (compute);
+        assert(vstd::utf8::encode_scalar('}' as u32) =~= seq![b'}']) by (compute);
+        assert(vstd::utf8::encode_scalar('[' as u32) =~= seq![b'[']) by (compute);
+        assert(vstd::utf8::encode_scalar(']' as u32) =~= seq![b']']) by (compute);
+        assert(vstd::utf8::encode_utf8(seq!['{', '}']) =~= seq![b'{', b'}']);
+        assert(vstd::utf8::encode_utf8(seq!['[', ']']) =~= seq![b'[', b']']);
     }
-    assert(object && array && !xml && !plain); // checks csv_json_probe_result with check_csv_json_probe in csv_requires_complete_records_and_plain_text
+    assert(matches!(object, Some(tail) if tail@ == seq![b'{', b'}']) && matches!(array, Some(tail) if tail@ == seq![b'[', b']']) && xml is None && plain is None); // checks csv_json_probe_result with check_csv_json_probe in csv_requires_complete_records_and_plain_text
 }
 
 pub fn check_csv_records() {

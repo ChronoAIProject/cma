@@ -1,7 +1,7 @@
 --- a/src/media_rules.rs
 +++ b/src/media_rules.rs
-@@ -290,3 +290,3 @@
- pub(crate) fn csv_json_probe(text: &str) -> bool {
--    matches!(csv_first_visible(text), Some('{' | '['))
-+    matches!(csv_first_visible(text), Some('{'))
- }
+@@ -330,3 +330,3 @@
+     match csv_first_visible(text) {
+-        Some(('{' | '[', suffix)) => Some(suffix),
++        Some(('{', suffix)) => Some(suffix),
+         _ => None,

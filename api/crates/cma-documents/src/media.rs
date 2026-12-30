@@ -205,8 +205,7 @@ fn csv(bytes: &[u8]) -> bool {
     let Ok(text) = std::str::from_utf8(bytes) else {
         return false;
     };
-    let parsed_json = csv_json_probe(text)
-        .then(|| json(text.trim_start_matches('\u{feff}').trim_start().as_bytes()));
+    let parsed_json = csv_json_probe(text).map(json);
     if !csv_text(parsed_json, text) {
         return false;
     }

@@ -1,7 +1,6 @@
 --- a/src/media_rules_spec.rs
 +++ b/src/media_rules_spec.rs
-@@ -153,3 +153,3 @@
-     exists|after_bom: int, first: int| #[trigger] csv_visible_position(text, after_bom, first)
--        && result == csv_needs_json(csv_first_visible_at(text, first))
-+        && (result ==> csv_needs_json(csv_first_visible_at(text, first)))
- }
+@@ -169,3 +169,2 @@
+         &&& (result is Some) == csv_needs_json(csv_first_visible_at(text, first))
+-        &&& (result is Some ==> result->Some_0@ == vstd::utf8::encode_utf8(text.skip(first)))
+     }
