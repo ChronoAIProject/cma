@@ -8,3 +8,5 @@ mod channel_state_cases;
 mod channel_active_cases;
 mod channel_event_cases;
 mod channel_history_cases;
+mod channel_actor_cases;
+mod channel_mutation_cases;

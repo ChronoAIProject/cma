@@ -37,11 +37,16 @@ impl ChannelUsageMutation {
     }
     pub fn validate(&self) -> Result<(), SandboxStoreError> {
         if !digest(&self.key_sha256)
-            || !valid_actor(&self.actor)
-            || self.expected_revision >= i64::MAX as u64
-            || !ordered(&self.creation.agent_created_at, &self.at)
-            || self.policy_fence.sandbox_id != self.creation.sandbox_id
-            || self.policy_fence.sandbox_created_at != self.creation.sandbox_created_at
+            || !actor_rules::valid_actor(&self.actor)
+            || !mutation_rules::channel_mutation_evidence(mutation_rules::ChannelMutationEvidence {
+                expected_revision: self.expected_revision,
+                agent_created_at: crate::seconds_from_rfc3339(&self.creation.agent_created_at),
+                occurred_at: crate::seconds_from_rfc3339(&self.at),
+                creation_sandbox: self.creation.sandbox_id.as_str(),
+                creation_sandbox_time: &self.creation.sandbox_created_at,
+                fence_sandbox: self.policy_fence.sandbox_id.as_str(),
+                fence_sandbox_time: &self.policy_fence.sandbox_created_at,
+            })
         {
             return Err(invalid());
         }

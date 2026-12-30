@@ -291,6 +291,109 @@ async fn channel_usage_policy_revocation_blocks_stale_append_and_stale_replay() 
 }
 
 #[tokio::test]
+async fn channel_mutation_checks_original_actor_and_sandbox_fence() {
+    let store = ready_store(3).await;
+    let id = created(
+        store
+            .admit_agent(admission("usage-mutation-proof"))
+            .await
+            .unwrap(),
+    )
+    .agent
+    .id;
+    let mut request = mutation(
+        &store,
+        &id,
+        ChannelUsageChange::Attach {
+            binding: reference("binding-one", 1, None),
+        },
+        ChannelBindingChangeReason::Attachment,
+        "actor-check",
+    )
+    .await;
+
+    let padded = ResourceActor::Api {
+        subject: SubjectId(" owner ".into()),
+        delegation_id: Some(" delegate ".into()),
+    };
+    request.actor = padded.clone();
+    request.validate().unwrap();
+    request.actor = ResourceActor::Human {
+        subject: SubjectId("é".repeat(128)),
+    };
+    request.validate().unwrap();
+    let refused = |req: &ChannelUsageMutation| {
+        assert!(matches!(
+            req.validate(),
+            Err(SandboxStoreError::InvalidTransaction(
+                "invalid channel usage facts"
+            ))
+        ));
+    };
+    for actor in [
+        ResourceActor::Human {
+            subject: SubjectId("é".repeat(129)),
+        },
+        ResourceActor::Human {
+            subject: SubjectId("\u{2003}".into()),
+        },
+        ResourceActor::Api {
+            subject: SubjectId("owner".into()),
+            delegation_id: Some("ok\u{0085}".into()),
+        },
+        ResourceActor::Trigger {
+            subject: SubjectId("owner".into()),
+            launch_id: crate::LaunchId("launch".into()),
+        },
+    ] {
+        request.actor = actor;
+        refused(&request);
+    }
+    for bad_index in 0..5 {
+        let mut fields = ["bridge", "grant", "platform", "chat", "sender"].map(str::to_owned);
+        fields[bad_index].clear();
+        let [bridge_id, grant_id, platform, chat_id, sender_id] = fields;
+        request.actor = ResourceActor::Channel {
+            bridge_id,
+            grant_id,
+            platform,
+            chat_id,
+            sender_id,
+        };
+        refused(&request);
+    }
+    request.actor = ResourceActor::Channel {
+        bridge_id: "bridge-one".into(),
+        grant_id: "grant".into(),
+        platform: "telegram".into(),
+        chat_id: "chat".into(),
+        sender_id: "sender".into(),
+    };
+    request.validate().unwrap();
+
+    request.actor = padded;
+    request.expected_revision = i64::MAX as u64 - 1;
+    request.validate().unwrap();
+    request.expected_revision += 1;
+    refused(&request);
+    request.expected_revision = 0;
+
+    let fence = request.policy_fence.clone();
+    request.policy_fence.sandbox_id = crate::SandboxId("another-sandbox".into());
+    refused(&request);
+    request.policy_fence = fence.clone();
+    request.policy_fence.sandbox_created_at = "2026-09-04T00:00:00Z".into();
+    refused(&request);
+    request.policy_fence = fence;
+    request.at = request.creation.agent_created_at.clone();
+    request.validate().unwrap();
+    request.at = "2026-09-04T00:00:00Z".into();
+    refused(&request);
+    request.at = "malformed".into();
+    refused(&request);
+}
+
+#[tokio::test]
 async fn channel_event_exposes_exact_introduction_and_detachment() {
     let store = ready_store(3).await;
     let id = created(

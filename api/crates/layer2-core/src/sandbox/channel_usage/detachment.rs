@@ -15,7 +15,7 @@ pub fn plan_retained_channel_detachment(
     before.validate()?;
     binding.validate()?;
     if !digest(key_sha256)
-        || !valid_actor(actor)
+        || !actor_rules::valid_actor(actor)
         || !ownership_rules::retained_channel_member(
             &before.binding_identities(),
             binding.identity(),

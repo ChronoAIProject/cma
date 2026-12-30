@@ -9,9 +9,11 @@ use crate::sandbox::store::SandboxStoreError;
 use crate::sandbox::AgentCreationProvenance;
 
 mod active_rules;
+mod actor_rules;
 mod detachment;
 mod event_rules;
 pub(super) mod history_rules;
+mod mutation_rules;
 mod ownership_rules;
 mod read_rules;
 mod service;
@@ -21,11 +23,16 @@ mod types;
 mod validation_rules;
 #[cfg(verus_keep_ghost)]
 include!("channel_usage/active_exports_spec.rs");
+#[cfg(verus_keep_ghost)]
+include!("channel_usage/actor_exports_spec.rs");
+
 pub use detachment::plan_retained_channel_detachment;
 #[cfg(verus_keep_ghost)]
 include!("channel_usage/event_exports_spec.rs");
 #[cfg(verus_keep_ghost)]
 include!("channel_usage/history_exports_spec.rs");
+#[cfg(verus_keep_ghost)]
+include!("channel_usage/mutation_exports_spec.rs");
 #[cfg(verus_keep_ghost)]
 include!("channel_usage/ownership_exports_spec.rs");
 #[cfg(verus_keep_ghost)]
@@ -236,7 +243,7 @@ impl ChannelUsageEvent {
             self.predecessor.as_ref(),
         )
         .map_err(|_| corrupt())?;
-        if after != self.after || !valid_actor(&self.actor) {
+        if after != self.after || !actor_rules::valid_actor(&self.actor) {
             return Err(corrupt());
         }
         if let ResourceActor::Channel { bridge_id, .. } = &self.actor {
@@ -295,28 +302,6 @@ impl StoredAgentChannelUsage {
     }
 }
 
-fn valid_actor(actor: &ResourceActor) -> bool {
-    match actor {
-        ResourceActor::Human { subject } => bounded(subject.as_str()),
-        ResourceActor::Api {
-            subject,
-            delegation_id,
-        } => bounded(subject.as_str()) && delegation_id.as_ref().is_none_or(|id| bounded(id)),
-        ResourceActor::Channel {
-            bridge_id,
-            grant_id,
-            platform,
-            chat_id,
-            sender_id,
-        } => [bridge_id, grant_id, platform, chat_id, sender_id]
-            .into_iter()
-            .all(|s| bounded(s)),
-        ResourceActor::Trigger { .. } => false,
-    }
-}
-fn bounded(value: &str) -> bool {
-    !value.trim().is_empty() && value.len() <= 256 && !value.chars().any(char::is_control)
-}
 fn ordered(first: &str, last: &str) -> bool {
     state_rules::channel_timestamp_order(
         crate::seconds_from_rfc3339(first),

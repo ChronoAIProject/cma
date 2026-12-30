@@ -1,0 +1,54 @@
+use cma_types::{resource_access::ResourceActor, LaunchId, SubjectId};
+use layer2_core::sandbox::channel_usage::{channel_actor_text, valid_actor};
+use vstd::prelude::*;
+use vstd::string::StringSliceAdditionalSpecFns;
+
+verus! {
+
+pub fn check_channel_actor_text(value: &str) {
+    let actual = channel_actor_text(value);
+    let ordinary = channel_actor_text(" A ");
+    let blank = channel_actor_text(" ");
+    let empty = channel_actor_text("");
+    let control = channel_actor_text("A\u{0085}");
+    proof {
+        reveal_strlit(" A ");
+        reveal_strlit(" ");
+        reveal_strlit("");
+        reveal_strlit("A\u{0085}");
+        assert(vstd::string::is_ascii(" A "));
+        vstd::string::is_ascii_spec_bytes(" A ");
+        assert(!'A'.is_whitespace());
+        assert(exists |i: int| i == 1 && 0 <= i < " A "@.len()
+            && !(#[trigger] " A "@[i]).is_whitespace());
+        assert(' '.is_whitespace());
+        assert("A\u{0085}"@[1] as u32 == 133);
+    }
+    assert((actual ==> value.spec_bytes().len() <= 256)
+        && ordinary && !blank && !empty && !control); // checks channel_actor_text_rule with check_channel_actor_text in sandbox::store::memory::agent_admission_tests::channel_usage::channel_mutation_checks_original_actor_and_sandbox_fence
+}
+
+pub fn check_retained_channel_actor() {
+    let human = ResourceActor::Human { subject: SubjectId("A".to_owned()) };
+    let blank_api = ResourceActor::Api {
+        subject: SubjectId("A".to_owned()),
+        delegation_id: Some("".to_owned()),
+    };
+    let trigger = ResourceActor::Trigger {
+        subject: SubjectId("A".to_owned()),
+        launch_id: LaunchId("launch".to_owned()),
+    };
+    let accepted = valid_actor(&human);
+    let invalid = valid_actor(&blank_api);
+    let refused = valid_actor(&trigger);
+    proof {
+        reveal_strlit("A");
+        reveal_strlit("");
+        assert(vstd::string::is_ascii("A"));
+        vstd::string::is_ascii_spec_bytes("A");
+        assert(!'A'.is_whitespace());
+    }
+    assert(accepted && !invalid && !refused); // checks retained_channel_actor_rule with check_retained_channel_actor in sandbox::store::memory::agent_admission_tests::channel_usage::channel_mutation_checks_original_actor_and_sandbox_fence
+}
+
+}
