@@ -17,6 +17,7 @@ use mongodb::{
 };
 
 mod output;
+#[path = "../../../../cma-core-store/src/segment_source_points.rs"]
 mod points;
 mod turn;
 
