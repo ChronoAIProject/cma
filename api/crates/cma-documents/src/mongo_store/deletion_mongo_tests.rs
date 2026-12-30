@@ -81,6 +81,12 @@ async fn document_deletion_retains_ordered_revision_and_mutation_audit() {
     let (tombstone, audit) = crate::mongo_store::deletion::decode_audit(&row)
         .unwrap()
         .unwrap();
+    let mut changed = row.clone();
+    changed.insert("extra", true);
+    assert!(matches!(
+        crate::mongo_store::deletion::decode_audit(&changed),
+        Err(DocumentError::Corrupt)
+    ));
     let receipt = service
         .delete(&owner, id, "delete", shared.revision)
         .await
@@ -126,5 +132,36 @@ async fn document_deletion_retains_ordered_revision_and_mutation_audit() {
             .is_empty());
     }
     assert_eq!(usage(&quota, "owner").await, charged);
+    database.drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires disposable MongoDB replica set"]
+async fn document_deletion_missing_live_revision_aborts_owner_fence() {
+    let database = database().await;
+    let store =
+        MongoDocumentStore::new(database.clone(), Arc::new(TestHooks)).with_source_commits(true);
+    store.ensure_indexes().await.unwrap();
+    let quota = store.quota(true);
+    activate(&quota, &database, &[]).await;
+    let service = service(&store, Arc::new(Blobs::default()), true);
+    let created = service.create(&owner(), "create", create()).await.unwrap();
+    let hash = digest(b"owner");
+    let owner_key = format!("owner:{hash}");
+    let before = quota.rows.find_one(doc! {"_id": &owner_key}).await.unwrap().unwrap();
+    let prior = DocumentTombstone {
+        owner_hash: hash,
+        request_hash: digest(b"delete"),
+        expected_revision: 2,
+        receipt: DocumentDeletionReceipt {
+            id: created.id.clone(),
+            revision: 3,
+            deleted_at: created.updated_at,
+        },
+    };
+    assert!(!store.delete("owner", &prior).await.unwrap());
+    assert_eq!(store.get(&created.id).await.unwrap().unwrap().metadata.revision, 1);
+    assert_eq!(quota.rows.find_one(doc! {"_id": &owner_key}).await.unwrap(), Some(before));
+    assert_eq!(quota.rows.count_documents(doc! {"kind": "deletion"}).await.unwrap(), 0);
     database.drop().await.unwrap();
 }

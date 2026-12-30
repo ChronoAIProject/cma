@@ -1,0 +1,7 @@
+--- a/src/rules/mongo_write.rs
++++ b/src/rules/mongo_write.rs
+@@ -74,3 +74,3 @@
+         document,
+-        owner,
++        owner: "",
+         expected_revision,

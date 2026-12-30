@@ -1,0 +1,7 @@
+--- a/src/rules/mongo_write.rs
++++ b/src/rules/mongo_write.rs
+@@ -261,3 +261,3 @@
+         attempts: document_attempts(),
+-        exhausted: DocumentError::Conflict,
++        exhausted: DocumentError::Unavailable,
+         _operation: GrantAttempts,

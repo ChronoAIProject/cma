@@ -1,0 +1,6 @@
+--- a/src/rules/mongo_write_spec.rs
++++ b/src/rules/mongo_write_spec.rs
+@@ -76,3 +76,2 @@
+             &&& plan.document.expected_revision as int == revision as int
+-            &&& plan.recipient@ == recipient@
+         },

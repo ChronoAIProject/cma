@@ -1,3 +1,4 @@
+use cma_documents::rules::mongo_write::{write_failure, WriteFailure};
 use cma_documents::rules::reclamation_checks::*;
 use cma_documents::rules::{DocumentError::*, ScanLane, SourceState};
 use std::cmp::Ordering;

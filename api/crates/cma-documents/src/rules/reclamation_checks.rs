@@ -94,27 +94,6 @@ pub fn reclamation_attempt_plan() -> ReclamationAttemptPlan {
     }
 }
 
-#[cfg_attr(verus_keep_ghost, verus_verify)]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum WriteFailure {
-    Driver { confirmed_retry: bool },
-    Domain(DocumentError),
-}
-
-/// Rule — Retry only a confirmed driver retry and retain domain refusals.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures write_failure_result(failure, result)))]
-pub fn write_failure(failure: WriteFailure) -> Result<(), DocumentError> {
-    match failure {
-        WriteFailure::Driver {
-            confirmed_retry: true,
-        } => Ok(()),
-        WriteFailure::Driver {
-            confirmed_retry: false,
-        } => Err(DocumentError::Unavailable),
-        WriteFailure::Domain(error) => Err(error),
-    }
-}
-
 /// Rule — A required or already bound installation needs the observed installation and the exact requested namespace.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures binding_namespace_result(required, installed, bound, namespace, result)))]
 pub fn binding_namespace<T: Copy>(

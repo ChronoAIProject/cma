@@ -1,0 +1,7 @@
+--- a/src/rules/mongo_quota.rs
++++ b/src/rules/mongo_quota.rs
+@@ -197,3 +197,3 @@
+     }
+-    Some(base + raised + wrapped)
++    Some(base + raised + wrapped + 1)
+ }

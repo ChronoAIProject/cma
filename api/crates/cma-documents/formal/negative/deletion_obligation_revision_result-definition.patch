@@ -1,0 +1,6 @@
+--- a/src/rules/mongo_write_spec.rs
++++ b/src/rules/mongo_write_spec.rs
+@@ -99,3 +99,2 @@
+     &&& (result is Ok) == (revision <= i64::MAX as u64)
+-    &&& result is Ok ==> result->Ok_0 as int == revision as int
+     &&& (result == Err(DocumentError::Capacity)) == (revision > i64::MAX as u64)
