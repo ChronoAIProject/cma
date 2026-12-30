@@ -818,6 +818,8 @@ pub fn cleanup_replacement_clears(active: bool, observation: Option<CleanupRepla
     let mut index = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant index <= 32,
+            observation == Some(evidence),
+            !active && evidence.confirmed && evidence.observed_epoch >= evidence.prior_epoch,
             cleanup_binding_prefix(evidence.prior_binding@, evidence.observed_binding@, index as int),
         decreases 32 - index,
     ))]

@@ -391,6 +391,11 @@ pub fn check_cleanup_replacement(active: bool, observation: Option<CleanupReplac
     };
     let same = cleanup_replacement_clears(false, Some(CleanupReplacement { observed_binding: current.prior_binding, ..current }));
     assert(!same); // checks cleanup_replacement_result with check_cleanup_replacement in ownership::cleanup_replacement_needs_confirmed_inactive_custody
+    proof {
+        assert(current.prior_binding@[0] == 0);
+        assert(current.observed_binding@[0] == 1);
+        assert(exists|i: int| 0 <= i < 32 && current.prior_binding@[i] != current.observed_binding@[i]);
+    }
     let changed = cleanup_replacement_clears(false, Some(current));
     assert(changed);
     let deferred = cleanup_replacement_clears(true, Some(current));

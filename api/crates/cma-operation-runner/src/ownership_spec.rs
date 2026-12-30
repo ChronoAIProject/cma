@@ -306,9 +306,13 @@ pub open spec fn cleanup_binding_prefix(prior: Seq<u8>, observed: Seq<u8>, end: 
 pub open spec fn cleanup_replacement_result(
     active: bool, observation: Option<CleanupReplacement>, clears: bool,
 ) -> bool {
-    clears == (!active && (observation matches Some(evidence)
-        && !cleanup_binding_prefix(evidence.prior_binding@, evidence.observed_binding@, 32)
-        && evidence.confirmed && evidence.prior_epoch <= evidence.observed_epoch))
+    let superseded = match observation {
+        Some(evidence) => evidence.confirmed
+            && evidence.prior_epoch <= evidence.observed_epoch
+            && !cleanup_binding_prefix(evidence.prior_binding@, evidence.observed_binding@, 32),
+        None => false,
+    };
+    clears <==> !active && superseded
 }
 
 pub open spec fn cleanup_history_result<Binding>(
