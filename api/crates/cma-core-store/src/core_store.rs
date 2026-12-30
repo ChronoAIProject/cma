@@ -48,6 +48,11 @@ impl CoreStore {
         cma_kit_mongo::majority_collection(&self.database, SANDBOXES)
     }
 
+    // formal: no decision — Construct the existing majority handle for owned Sandbox event rows.
+    pub(crate) fn sandbox_events(&self) -> Collection<Document> {
+        cma_kit_mongo::majority_collection(&self.database, SANDBOX_EVENTS)
+    }
+
     // formal: no decision — Construct the existing majority handle for Worktree rows.
     pub(crate) fn worktree_rows(&self) -> Collection<Document> {
         cma_kit_mongo::majority_collection(&self.database, "worktrees")
@@ -81,6 +86,7 @@ impl CoreStore {
 
 pub const AGENTS: &str = "agents";
 pub const SANDBOXES: &str = "sandboxes";
+const SANDBOX_EVENTS: &str = "sandbox_events";
 pub const AGENT_COMMANDS: &str = "agent_commands";
 pub const AGENT_COMMAND_ORDERS: &str = "agent_command_orders";
 const BRIDGE_ALLOCATIONS: &str = "bridge_allocations";

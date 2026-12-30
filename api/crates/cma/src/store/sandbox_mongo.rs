@@ -13,10 +13,9 @@ use crate::agent_manager::shard_router::DispatchRouting;
 mod handles;
 mod isolated;
 mod open_reply_loss;
-mod records;
-pub(super) use records::{
-    i64_field_matches, nullable, read_record, record_bson, require_version, signed,
-    string_field_matches, unsigned,
+pub(super) use cma_core_store::sandbox_storage::{
+    i64_field_matches, nullable, read_record, record_bson, require_transaction_topology,
+    require_version, signed, string_field_matches, unsigned,
 };
 
 use super::durability::majority_collection;
@@ -37,8 +36,6 @@ pub(crate) use transactions::{
 
 pub use super::profile_mongo::MongoProfileStore;
 pub(super) use super::schema::DOCUMENT_SCHEMA_VERSION;
-mod topology;
-pub(super) use topology::require_transaction_topology;
 
 pub(crate) const TRANSACTION_ATTEMPTS: usize = 5;
 const RECONCILIATION_TIMEOUT: Duration = Duration::from_secs(30);
