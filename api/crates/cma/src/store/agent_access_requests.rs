@@ -183,7 +183,7 @@ async fn access_transaction_phase<T>(
 mod authority;
 mod records;
 use authority::valid_owner_authorization;
-pub(in crate::store) use records::{document, read};
+pub(in crate::store) use records::{document, lease_filter, read};
 pub(crate) use records::{
     AgentAccessDecision, AgentAccessHotUpdate, AgentAccessLease, AgentAccessNotificationIntent,
     AgentAccessPhase, AgentAccessProgress, AgentAccessRecord, AgentAccessScopeMode,
