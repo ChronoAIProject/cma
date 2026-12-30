@@ -1,0 +1,7 @@
+--- a/src/connection_routing_rules_spec.rs
++++ b/src/connection_routing_rules_spec.rs
+@@ -14,3 +14,3 @@
+             && requested@[index as int]@ == service@
+-            && (forall|i:int| 0 <= i < index ==> (#[trigger] requested@[i])@ != service@),
++            && (requested@.len() != 2 ==> forall|i:int| 0 <= i < index ==> (#[trigger] requested@[i])@ != service@),
+         None => forall|i:int| 0 <= i < requested@.len() ==> (#[trigger] requested@[i])@ != service@,

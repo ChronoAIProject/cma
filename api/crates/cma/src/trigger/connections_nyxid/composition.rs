@@ -8,13 +8,14 @@ use layer2_core::sandbox::{
 
 use layer2_core::trigger_domain::{
     BrokerHandoff, BrokerHandoffState, ServiceConnectionBroker, ServiceConnectionError,
-    ServiceConnectionMetadata, ServiceConnectionMode, ServiceRequirement, ServiceRequirementState,
+    ServiceConnectionMetadata, ServiceRequirement, ServiceRequirementState,
 };
 use layer2_core::{ServiceId, SubjectId};
 
 use super::{NyxidServiceConnectionBroker, VerifiedGitHubConnection, PROVIDER_HTTP_TIMEOUT};
 use cma_auth::auth::{AuthMode, AuthState};
 use cma_connections::{CodexSubscriptions, SubscriptionError};
+use cma_trigger::connection_routing::{HostedSubscriptionConnection, RoutedServiceConnections};
 use layer3_adapter::codex::CODEX_SUBSCRIPTION_CONNECTION;
 
 const INVALID_PROVIDER_CONFIGURATION: &str =
@@ -204,6 +205,17 @@ impl CmaServiceConnectionBroker {
         self
     }
 
+    fn routed_connections(&self) -> RoutedServiceConnections<'_> {
+        RoutedServiceConnections {
+            provider: match &self.mode {
+                BrokerMode::Provider(broker) => Some(broker.as_ref()),
+                BrokerMode::Trusted => None,
+            },
+            subscription: self,
+            subscription_id: CODEX_SUBSCRIPTION_CONNECTION,
+        }
+    }
+
     fn subscriptions(&self) -> Result<&Arc<CodexSubscriptions>, ServiceConnectionError> {
         self.subscriptions
             .as_ref()
@@ -218,20 +230,9 @@ impl ServiceConnectionBroker for CmaServiceConnectionBroker {
         owner: &SubjectId,
         services: &[ServiceId],
     ) -> Result<Vec<ServiceConnectionMetadata>, ServiceConnectionError> {
-        let integrations = nyxid_services(services);
-        let mut metadata = match &self.mode {
-            BrokerMode::Provider(broker) => broker.describe_services(owner, &integrations).await?,
-            BrokerMode::Trusted => Vec::new(),
-        };
-        if services.iter().any(is_subscription) {
-            metadata.push(ServiceConnectionMetadata {
-                service: ServiceId::new(CODEX_SUBSCRIPTION_CONNECTION),
-                display_name: Some("My Codex subscription".into()),
-                connection_mode: ServiceConnectionMode::Hosted,
-                setup_url: None,
-            });
-        }
-        Ok(metadata)
+        self.routed_connections()
+            .describe_services(owner, services)
+            .await
     }
 
     async fn requirements(
@@ -239,32 +240,9 @@ impl ServiceConnectionBroker for CmaServiceConnectionBroker {
         owner: &SubjectId,
         services: &[ServiceId],
     ) -> Result<Vec<ServiceRequirement>, ServiceConnectionError> {
-        let integrations = nyxid_services(services);
-        let mut requirements = match &self.mode {
-            BrokerMode::Provider(broker) => broker.requirements(owner, &integrations).await?,
-            BrokerMode::Trusted if integrations.is_empty() => Vec::new(),
-            BrokerMode::Trusted => return Err(ServiceConnectionError::Refused),
-        };
-        if services.iter().any(is_subscription) {
-            let state = match self.subscriptions()?.tokens(owner, false, None).await {
-                Ok(_) => ServiceRequirementState::Satisfied,
-                Err(SubscriptionError::SignInRequired) => ServiceRequirementState::Missing,
-                Err(SubscriptionError::InvalidAccount | SubscriptionError::Expired) => {
-                    ServiceRequirementState::Inactive
-                }
-                Err(_) => ServiceRequirementState::Unknown,
-            };
-            requirements.push(ServiceRequirement {
-                service: ServiceId::new(CODEX_SUBSCRIPTION_CONNECTION),
-                state,
-            });
-        }
-        requirements.sort_by_key(|requirement| {
-            services
-                .iter()
-                .position(|service| *service == requirement.service)
-        });
-        Ok(requirements)
+        self.routed_connections()
+            .requirements(owner, services)
+            .await
     }
 
     async fn create_handoff(
@@ -273,22 +251,9 @@ impl ServiceConnectionBroker for CmaServiceConnectionBroker {
         service: &ServiceId,
         intent_id: &str,
     ) -> Result<BrokerHandoff, ServiceConnectionError> {
-        if is_subscription(service) {
-            let login = self
-                .subscriptions()?
-                .start(owner, intent_id)
-                .await
-                .map_err(subscription_error)?;
-            return Ok(BrokerHandoff {
-                external_id: login.intent,
-                hosted_url: login.device.verification_url,
-                expires_at: layer2_core::rfc3339_at(login.expires_at),
-            });
-        }
-        match &self.mode {
-            BrokerMode::Provider(broker) => broker.create_handoff(owner, service, intent_id).await,
-            BrokerMode::Trusted => Err(ServiceConnectionError::Refused),
-        }
+        self.routed_connections()
+            .create_handoff(owner, service, intent_id)
+            .await
     }
 
     async fn handoff_state(
@@ -297,30 +262,57 @@ impl ServiceConnectionBroker for CmaServiceConnectionBroker {
         external_id: &str,
         service: &ServiceId,
     ) -> Result<BrokerHandoffState, ServiceConnectionError> {
-        if is_subscription(service) {
-            return match self.subscriptions()?.status(owner, external_id).await {
-                Ok(login) => Ok(login.state),
-                Err(SubscriptionError::Changed) => Ok(BrokerHandoffState::Cancelled),
-                Err(error) => Err(subscription_error(error)),
-            };
-        }
-        match &self.mode {
-            BrokerMode::Provider(broker) => broker.handoff_state(owner, external_id, service).await,
-            BrokerMode::Trusted => Err(ServiceConnectionError::Refused),
-        }
+        self.routed_connections()
+            .handoff_state(owner, external_id, service)
+            .await
     }
 }
 
-fn is_subscription(service: &ServiceId) -> bool {
-    service.as_str() == CODEX_SUBSCRIPTION_CONNECTION
-}
+#[async_trait::async_trait]
+impl HostedSubscriptionConnection for CmaServiceConnectionBroker {
+    async fn subscription_requirement(
+        &self,
+        owner: &SubjectId,
+    ) -> Result<ServiceRequirementState, ServiceConnectionError> {
+        let state = match self.subscriptions()?.tokens(owner, false, None).await {
+            Ok(_) => ServiceRequirementState::Satisfied,
+            Err(SubscriptionError::SignInRequired) => ServiceRequirementState::Missing,
+            Err(SubscriptionError::InvalidAccount | SubscriptionError::Expired) => {
+                ServiceRequirementState::Inactive
+            }
+            Err(_) => ServiceRequirementState::Unknown,
+        };
+        Ok(state)
+    }
 
-fn nyxid_services(services: &[ServiceId]) -> Vec<ServiceId> {
-    services
-        .iter()
-        .filter(|service| !is_subscription(service))
-        .cloned()
-        .collect()
+    async fn create_subscription_handoff(
+        &self,
+        owner: &SubjectId,
+        intent_id: &str,
+    ) -> Result<BrokerHandoff, ServiceConnectionError> {
+        let login = self
+            .subscriptions()?
+            .start(owner, intent_id)
+            .await
+            .map_err(subscription_error)?;
+        Ok(BrokerHandoff {
+            external_id: login.intent,
+            hosted_url: login.device.verification_url,
+            expires_at: layer2_core::rfc3339_at(login.expires_at),
+        })
+    }
+
+    async fn subscription_handoff_state(
+        &self,
+        owner: &SubjectId,
+        external_id: &str,
+    ) -> Result<BrokerHandoffState, ServiceConnectionError> {
+        match self.subscriptions()?.status(owner, external_id).await {
+            Ok(login) => Ok(login.state),
+            Err(SubscriptionError::Changed) => Ok(BrokerHandoffState::Cancelled),
+            Err(error) => Err(subscription_error(error)),
+        }
+    }
 }
 
 fn subscription_error(error: SubscriptionError) -> ServiceConnectionError {

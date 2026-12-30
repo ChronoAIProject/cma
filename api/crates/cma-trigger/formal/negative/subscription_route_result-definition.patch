@@ -1,0 +1,7 @@
+--- a/src/connection_routing_rules_spec.rs
++++ b/src/connection_routing_rules_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn subscription_route_result(service: &str, subscription: &str, result: bool) -> bool {
+-    result == (service@ == subscription@)
++    service@ == subscription@ ==> result
+ }

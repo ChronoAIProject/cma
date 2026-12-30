@@ -1,0 +1,7 @@
+--- a/src/connection_routing_rules.rs
++++ b/src/connection_routing_rules.rs
+@@ -10,3 +10,3 @@
+ pub fn is_subscription_connection(service: &str, subscription: &str) -> bool {
+-    service == subscription
++    service != subscription
+ }

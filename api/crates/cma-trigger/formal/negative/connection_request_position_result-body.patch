@@ -1,0 +1,7 @@
+--- a/src/connection_routing_rules.rs
++++ b/src/connection_routing_rules.rs
+@@ -30,3 +30,3 @@
+         if requested[index] == service {
+-            return Some(index);
++            return None;
+         }

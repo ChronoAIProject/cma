@@ -3,6 +3,7 @@ use vstd::prelude::*;
 use vstd::string::StringSliceAdditionalSpecFns;
 
 mod authority_client;
+mod connection_routing_client;
 mod github_client;
 mod github_inventory_client;
 mod github_repository_client;

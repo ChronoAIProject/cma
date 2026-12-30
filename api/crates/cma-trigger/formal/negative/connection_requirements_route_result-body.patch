@@ -1,0 +1,7 @@
+--- a/src/connection_routing_rules.rs
++++ b/src/connection_routing_rules.rs
+@@ -16,3 +16,3 @@
+ pub fn connection_requirements_allowed(provider: bool, integration_count: usize) -> bool {
+-    provider || integration_count == 0
++    provider || integration_count <= 1
+ }
