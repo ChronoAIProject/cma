@@ -34,8 +34,8 @@ pub fn check_reclamation_marker(tagged: u64) {
     let versioned = reclamation_marker(Some((tagged, true)));
     let legacy = reclamation_marker(Some((9u64, false)));
     let absent = reclamation_marker::<u64>(None);
-    assert(versioned is Current && versioned->Current_0 == tagged
-        && legacy is Legacy && legacy->Legacy_0 == 9 && absent is Missing); // checks reclamation_marker_result with check_reclamation_marker in reclamation_uses_original_dispatch_outcomes
+    assert(versioned == ReclamationMarker::Current(tagged)
+        && legacy == ReclamationMarker::Legacy(9) && absent == ReclamationMarker::Missing); // checks reclamation_marker_result with check_reclamation_marker in reclamation_uses_original_dispatch_outcomes
 }
 
 pub fn check_reclamation_worker_ready() {
@@ -49,7 +49,8 @@ pub fn check_reclamation_pass() {
     let ok = reclamation_pass::<u64, ()>(Ok(Ok(())));
     let stopped = reclamation_pass::<u64, ()>(Ok(Err(9)));
     let elapsed = reclamation_pass::<u64, ()>(Err(()));
-    assert(ok is Completed && stopped is Stopped && stopped->Stopped_0 == 9 && elapsed is TimedOut); // checks reclamation_pass_result with check_reclamation_pass in reclamation_uses_original_dispatch_outcomes
+    assert(ok == ReclamationPass::Completed && stopped == ReclamationPass::Stopped(9)
+        && elapsed == ReclamationPass::TimedOut); // checks reclamation_pass_result with check_reclamation_pass in reclamation_uses_original_dispatch_outcomes
 }
 
 pub fn check_access() {
