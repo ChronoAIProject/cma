@@ -8,7 +8,8 @@ use mongodb::{
 };
 
 pub const INTEGRITY_FIELD: &str = "agent_log_integrity_v1";
-pub const QUARANTINE_FIELD: &str = "agent_log_integrity_quarantine_v1";
+use super::legacy_integrity_rules::{after_head, encoded_byte_count, quarantine_write};
+pub use super::legacy_integrity_rules::{LegacyQuarantine, QUARANTINE_FIELD};
 use crate::agent_log_reader_rules::supports_legacy_integrity;
 pub use crate::agent_log_reader_rules::INTEGRITY_FORMAT;
 pub const INTEGRITY_HASH_BYTES: usize = 32;
@@ -59,7 +60,7 @@ impl LogIntegrity {
     }
 }
 
-// formal: blocked — Decode the versioned record in the original refusal order. | BSON and domain checkpoint | agent_log_strand_c::legacy_integrity_record_preserves_wire_and_refusals
+// formal: core — Decode the versioned record in the original refusal order. | BSON and domain checkpoint | Decode the fields in order and convert the byte count through the checked rule. | legacy_integrity_rules::encoded_byte_count
 pub fn parse_integrity(document: &Document) -> Result<Option<LogIntegrity>, SandboxStoreError> {
     let Some(value) = document.get(INTEGRITY_FIELD) else {
         return Ok(None);
@@ -81,14 +82,14 @@ pub fn parse_integrity(document: &Document) -> Result<Option<LogIntegrity>, Sand
         "agent log integrity entry count",
     )
     .map_err(SandboxStoreError::Corrupt)?;
-    let encoded_bytes = usize::try_from(
+    let encoded_bytes = encoded_byte_count(
         unsigned(
             i64_value(block, "encoded_bytes")?,
             "agent log integrity encoded bytes",
         )
         .map_err(SandboxStoreError::Corrupt)?,
     )
-    .map_err(|_| SandboxStoreError::Corrupt("agent log integrity bytes exceed usize".into()))?;
+    .ok_or_else(|| SandboxStoreError::Corrupt("agent log integrity bytes exceed usize".into()))?;
     let bound_agent_revision = unsigned(
         i64_value(block, "bound_agent_revision")?,
         "agent log integrity bound revision",
@@ -154,47 +155,52 @@ pub fn parse_semantic(document: &Document) -> Result<AgentLogCheckpoint, Sandbox
 
 /// Match only later rows for a captured nonempty log. An empty log must
 /// establish absence of every row belonging to the Agent.
-// formal: blocked — Encode the identity and optional strict BSON bound. | BSON | agent_log_strand_c::legacy_integrity_queries_keep_the_original_bounds
+// formal: core — Encode the identity and optional strict BSON bound. | BSON | Encode the resolved query fields. | legacy_integrity_rules::after_head
 pub fn legacy_after_head_filter(agent_id: &str, head: Option<i64>) -> Document {
-    let mut filter = doc! { "agent_id": agent_id };
-    if let Some(head) = head {
-        filter.insert("seq", doc! { "$gt": head });
+    encode_after_head(after_head(agent_id, head))
+}
+
+pub(super) fn encode_after_head(plan: super::legacy_integrity_rules::AfterHead<'_>) -> Document {
+    let (identity, agent_id) = plan.identity;
+    let mut filter = doc! { identity: agent_id };
+    if let Some((field, comparison, head)) = plan.sequence {
+        filter.insert(field, doc! { comparison: head });
     }
     filter
 }
 
-/// The original Agent incarnation and minimum head observed by the failed audit.
-pub struct LegacyQuarantine<'a> {
-    pub agent_id: &'a str,
-    pub creation_key: &'a str,
-    pub creation_fingerprint: &'a str,
-    pub created_at: &'a str,
-    pub workspace_id: &'a str,
-    pub observed_head: i64,
-}
-
 /// Persist invalidation for the observed incarnation outside the failed transaction.
-// formal: blocked — Use the original monotonic fence and majority write. | MongoDB driver | quarantine_survives_a_revision_race_but_does_not_cross_incarnations
+// formal: core — Use the original monotonic fence and majority write. | MongoDB driver | Encode the exact filter and payload. | legacy_integrity_rules::quarantine_write
 pub async fn write_legacy_quarantine(
     agents: &Collection<Document>,
     observed: LegacyQuarantine<'_>,
 ) -> mongodb::error::Result<mongodb::results::UpdateResult> {
+    let plan = quarantine_write(observed);
+    let (id_field, id) = plan.identity;
+    let (key_field, key) = plan.creation_key;
+    let (fingerprint_field, fingerprint) = plan.creation_fingerprint;
+    let (time_field, time) = plan.created_at;
+    let (workspace_field, workspace) = plan.workspace;
+    let (head_field, comparison, minimum_head) = plan.minimum_head;
     let filter = doc! {
-        "_id": observed.agent_id,
-        "record.creation_key": observed.creation_key,
-        "record.creation_fingerprint": observed.creation_fingerprint,
-        "record.created_at": observed.created_at,
-        "record.workspace_id": observed.workspace_id,
-        "last_seq": { "$gte": observed.observed_head },
+        id_field: id,
+        key_field: key,
+        fingerprint_field: fingerprint,
+        time_field: time,
+        workspace_field: workspace,
+        head_field: { comparison: minimum_head },
     };
+    let (format_field, format) = plan.format;
+    let (reason_field, reason) = plan.reason;
+    let (observed_field, observed_head) = plan.observed;
     agents
         .update_one(
             filter,
-            doc! { "$set": {
-                QUARANTINE_FIELD: {
-                    "format": INTEGRITY_FORMAT,
-                    "reason": "integrity_validation_failed",
-                    "observed_head": observed.observed_head,
+            doc! { (plan.update): {
+                (plan.quarantine): {
+                    format_field: format,
+                    reason_field: reason,
+                    observed_field: observed_head,
                 }
             }},
         )

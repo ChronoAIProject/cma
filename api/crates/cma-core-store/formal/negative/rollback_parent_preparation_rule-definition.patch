@@ -1,0 +1,6 @@
+--- a/src/create_rollback/pool_claim_parent/rules_spec.rs
++++ b/src/create_rollback/pool_claim_parent/rules_spec.rs
+@@ -7,3 +7,2 @@
+         &&& plan.phase is FencingRollback
+-        &&& plan.require_live_lease
+     }

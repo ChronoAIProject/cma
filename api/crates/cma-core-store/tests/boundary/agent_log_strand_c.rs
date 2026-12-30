@@ -1156,3 +1156,346 @@ fn staged_evidence_preserves_limits_and_replacement() {
         Err(SandboxStoreError::Corrupt(_))
     ));
 }
+
+#[test]
+fn agent_log_read_plans_keep_exact_point_and_snapshot_inputs() {
+    use cma_core_store::agent_log_storage::read_plan::{agent_point, legacy_point};
+
+    let current = agent_point("agent-a", false);
+    assert_eq!(current.identity, ("_id", "agent-a"));
+    assert!(!current.snapshot);
+    let key = doc! { "agent_id": "agent-a", "seq": 7_i64 };
+    let projected = legacy_point(key.clone(), true, true);
+    assert_eq!(projected.filter, key);
+    assert_eq!(projected.projection, Some(("_id", 1)));
+    assert!(projected.snapshot);
+    let full = legacy_point(key.clone(), false, false);
+    assert_eq!(full.filter, key);
+    assert_eq!(full.projection, None);
+    assert!(!full.snapshot);
+}
+
+#[test]
+fn agent_log_read_plans_keep_witness_order_bounds_and_optional_options() {
+    use cma_core_store::agent_log_storage::read_plan::{
+        captured_points, legacy_scan, presence, preview,
+    };
+
+    let presence = presence(false);
+    assert_eq!(presence.collation_locale, "simple");
+    assert_eq!(presence.omit, ("_id", 0));
+    assert_eq!(presence.witness, ("found", "$literal", true));
+    assert_eq!(presence.timeout_seconds, 5);
+    assert!(!presence.snapshot);
+
+    let point = doc! { "agent_id": "agent-a", "seq": { "$in": [3_i64, 9_i64] } };
+    let points = captured_points(point.clone(), true);
+    assert_eq!(points.filter, point);
+    assert_eq!(points.sort, ("seq", 1));
+    assert_eq!(
+        (points.limit, points.batch, points.snapshot),
+        (33, Some(32), true)
+    );
+
+    let payload = doc! { "payload": 1 };
+    let sort = doc! { "seq": 1 };
+    let selected = preview(
+        point.clone(),
+        payload.clone(),
+        Some(sort.clone()),
+        7,
+        Some("agent_log_sequence"),
+    );
+    assert_eq!(
+        (selected.filter, selected.projection),
+        (point.clone(), payload.clone())
+    );
+    assert_eq!(
+        (selected.sort, selected.skip, selected.hint),
+        (Some(sort), Some(7), Some("agent_log_sequence"))
+    );
+    assert!(selected.snapshot);
+    let full = preview(
+        point,
+        payload,
+        None::<mongodb::bson::Document>,
+        0,
+        None::<&str>,
+    );
+    assert_eq!((full.sort, full.skip, full.hint), (None, None, None));
+    assert!(full.snapshot);
+
+    let scan = legacy_scan("agent-a", -31, Some(17), false);
+    assert_eq!(scan.filter, ("agent_id", "agent-a"));
+    assert_eq!(scan.sort, ("seq", 1));
+    assert_eq!(
+        (scan.limit, scan.batch, scan.snapshot),
+        (-31, Some(17), false)
+    );
+}
+
+#[test]
+fn agent_log_range_plans_keep_inclusive_and_outside_bounds() {
+    use cma_core_store::agent_log_storage::read_plan::{outside_range, segment_rows, source_key};
+
+    let segment = segment_rows("agent-a", 15, 15, true);
+    assert_eq!(segment.identity, ("agent_id", "agent-a"));
+    assert_eq!(segment.sequence, "seq");
+    assert_eq!((segment.lower, segment.upper), (("$gte", 15), ("$lte", 15)));
+    assert_eq!(
+        (segment.sort, segment.limit, segment.batch),
+        (1, 10_129, 64)
+    );
+    assert_eq!(segment.index, "agent_log_sequence");
+    assert!(segment.snapshot);
+
+    let key = source_key("agt_文", "legacy-source-index", false);
+    assert_eq!(key.field, "agent_id");
+    assert_eq!(
+        format!("{}{}", key.id, key.suffix).as_bytes(),
+        b"agt_\xe6\x96\x87\0"
+    );
+    assert_eq!(key.index, "legacy-source-index");
+    assert!(!key.presence.snapshot);
+
+    let outside = outside_range("agent-a", 17, true);
+    assert_eq!(outside.identity, ("agent_id", "agent-a"));
+    assert_eq!((outside.either, outside.sequence), ("$or", "seq"));
+    assert_eq!((outside.below, outside.above), (("$lt", 1), ("$gt", 17)));
+    assert_eq!(outside.index, "agent_log_sequence");
+    assert!(outside.presence.snapshot);
+}
+
+#[test]
+fn legacy_integrity_exact_byte_count_and_quarantine_plan() {
+    use cma_core_store::agent_log_storage::legacy_integrity_rules::{
+        encoded_byte_count, quarantine_write, LegacyQuarantine,
+    };
+
+    assert_eq!(encoded_byte_count(0), Some(0));
+    assert_eq!(encoded_byte_count(19), Some(19));
+    assert_eq!(encoded_byte_count(usize::MAX as u64), Some(usize::MAX));
+    if usize::BITS < u64::BITS {
+        assert_eq!(encoded_byte_count(u64::MAX), None);
+    }
+    let plan = quarantine_write(LegacyQuarantine {
+        agent_id: "agent-a",
+        creation_key: "creation",
+        creation_fingerprint: "fingerprint",
+        created_at: "time",
+        workspace_id: "workspace-a",
+        observed_head: 67,
+    });
+    assert_eq!(plan.identity, ("_id", "agent-a"));
+    assert_eq!(plan.creation_key, ("record.creation_key", "creation"));
+    assert_eq!(
+        plan.creation_fingerprint,
+        ("record.creation_fingerprint", "fingerprint")
+    );
+    assert_eq!(plan.created_at, ("record.created_at", "time"));
+    assert_eq!(plan.workspace, ("record.workspace_id", "workspace-a"));
+    assert_eq!(plan.minimum_head, ("last_seq", "$gte", 67));
+    assert_eq!(plan.update, "$set");
+    assert_eq!(plan.quarantine, "agent_log_integrity_quarantine_v1");
+    assert_eq!(plan.format, ("format", 1));
+    assert_eq!(plan.reason, ("reason", "integrity_validation_failed"));
+    assert_eq!(plan.observed, ("observed_head", 67));
+}
+
+#[test]
+fn retention_uses_exact_scope_schema_markers_and_sidecar_order() {
+    use cma_core_store::agent_log_storage::retention_plan::{
+        next_sidecar, probe_agent, scan, ObservedSchema, SidecarStep,
+    };
+
+    let scan = scan("sandbox-a");
+    assert_eq!(scan.either, "$or");
+    assert_eq!(scan.owners, ["sandbox_id", "record.sandbox_id"]);
+    assert_eq!(scan.sandbox, "sandbox-a");
+    assert_eq!((scan.id, scan.schema), ("_id", "document_schema_version"));
+    assert_eq!(
+        scan.markers,
+        [
+            "agent_log_format",
+            "agent_log_incarnation",
+            "agent_log_head_revision"
+        ]
+    );
+    assert_eq!((scan.include, scan.batch), (1, 16));
+
+    let agent = Some("agent-a");
+    for schema in [
+        ObservedSchema::Missing,
+        ObservedSchema::Int32(1),
+        ObservedSchema::Int64(1),
+    ] {
+        assert_eq!(probe_agent(schema, (false, false, false), agent), agent);
+    }
+    for marker in [
+        (true, false, false),
+        (false, true, false),
+        (false, false, true),
+    ] {
+        assert_eq!(probe_agent(ObservedSchema::Missing, marker, agent), None);
+    }
+    assert_eq!(
+        probe_agent(ObservedSchema::Int32(2), (false, false, false), agent),
+        None
+    );
+    assert_eq!(
+        probe_agent(ObservedSchema::Other, (false, false, false), agent),
+        None
+    );
+    assert_eq!(
+        probe_agent(ObservedSchema::Missing, (false, false, false), None),
+        None
+    );
+
+    let names = ["policy", HEADS, PROJECTIONS, "evidence"];
+    assert!(matches!(
+        next_sidecar(&names, 0, "policy", false),
+        SidecarStep::Probe {
+            collection: HEADS,
+            field: "_id",
+            projection: ("_id", 1),
+            next: 2
+        }
+    ));
+    assert!(matches!(
+        next_sidecar(&names, 2, "policy", true),
+        SidecarStep::Keep
+    ));
+    assert!(matches!(
+        next_sidecar(&names, 2, "policy", false),
+        SidecarStep::Probe {
+            collection: PROJECTIONS,
+            field: "_id",
+            next: 3,
+            ..
+        }
+    ));
+    assert!(matches!(
+        next_sidecar(&names, 3, "policy", false),
+        SidecarStep::Probe {
+            collection: "evidence",
+            field: "agent_id",
+            next: 4,
+            ..
+        }
+    ));
+    assert!(matches!(
+        next_sidecar(&names, 4, "policy", false),
+        SidecarStep::Complete
+    ));
+}
+
+#[test]
+fn publication_and_tail_queries_preserve_the_original_ranges() {
+    use cma_core_store::agent_log_storage::{
+        active_tail_source_filter,
+        publication_read_plan::{active_tail, captured_point, publication},
+    };
+
+    let query = publication("agent-a", "generation-a", 17, "publication-index");
+    assert_eq!(query.identity, ("agent_id", "agent-a"));
+    assert_eq!(query.incarnation, ("incarnation", "generation-a"));
+    assert_eq!(query.revision, ("head_revision", "$lte", 17));
+    assert_eq!(query.direction, -1);
+    assert_eq!(query.index, "publication-index");
+    assert_eq!((query.limit, query.batch, query.timeout_ms), (-2, 2, 1000));
+    assert_eq!(
+        active_tail_source_filter("a", 7, 7),
+        doc! { "agent_id": "a", "seq": { "$gte": 7_i64, "$lte": 7_i64 } }
+    );
+    let tail = active_tail("a", 7, 11, 6, true);
+    assert_eq!(tail.filter.identity, ("agent_id", "a"));
+    assert_eq!(
+        (tail.filter.lower, tail.filter.upper),
+        (("$gte", 7), ("$lte", 11))
+    );
+    assert_eq!(
+        (tail.order, tail.limit, tail.batch, tail.snapshot),
+        (1, 6, 64, true)
+    );
+    let point = captured_point("a", 19, false);
+    assert_eq!(
+        (point.identity, point.sequence),
+        (("agent_id", "a"), ("seq", 19))
+    );
+    assert!(!point.snapshot);
+}
+
+#[test]
+fn agent_log_gate_write_plans_keep_distinct_filters() {
+    use cma_core_store::agent_log_storage::write_plan::{gate_increment, gate_replacement};
+
+    let replacement = gate_replacement("agent-a", 5, 19);
+    assert_eq!(replacement.collection, "agent_log_gates");
+    assert_eq!(replacement.identity, ("_id", "agent-a"));
+    assert_eq!(replacement.format, ("format_version", 1));
+    assert_eq!(replacement.revision, ("revision", 5));
+    assert_eq!(replacement.admission, ("admission_fence", 19));
+    let enabled = gate_increment("agent-a", 17, 23);
+    assert_eq!(enabled.fence.revision, ("revision", 17));
+    assert_eq!(enabled.fence.admission, ("admission_fence", 23));
+    assert_eq!(enabled.policy, ("policy.enabled", true));
+    assert_eq!((enabled.update, enabled.delta), ("$inc", 1));
+}
+
+#[test]
+fn dormant_read_plans_keep_metadata_and_exact_boundaries() {
+    use cma_core_store::agent_log_storage::inactivity::rules::{
+        page_rows, page_sizes, point_size, tip, version, VersionFallback,
+    };
+
+    let version = version();
+    assert_eq!(
+        (version.condition, version.in_types, version.type_of),
+        ("$cond", "$in", "$type")
+    );
+    assert_eq!(version.source, "$document_schema_version");
+    assert_eq!(version.integer_types, ["int", "long"]);
+    assert!(matches!(version.fallback, VersionFallback::Null));
+
+    let tip = tip("agent-a");
+    assert_eq!(tip.identity, ("agent_id", "agent-a"));
+    assert_eq!(tip.sort, ("seq", -1));
+    assert_eq!(tip.hint, "agent_log_sequence");
+    assert_eq!(tip.metadata.omit_id, ("_id", 0));
+    assert_eq!(tip.metadata.sequence, ("seq", 1));
+    assert_eq!(tip.metadata.schema, "document_schema_version");
+
+    let page = page_sizes("agent-a", Some(13));
+    assert_eq!(page.filter.identity, ("agent_id", "agent-a"));
+    assert_eq!(page.filter.sequence, Some(("seq", "$gt", 13)));
+    assert_eq!(page.stages, ["$match", "$sort", "$limit", "$project"]);
+    assert_eq!((page.sort, page.limit), (("seq", 1), 128));
+    assert_eq!(
+        (
+            page.bytes.field,
+            page.bytes.long,
+            page.bytes.bson_size,
+            page.bytes.root
+        ),
+        ("bytes", "$toLong", "$bsonSize", "$$ROOT")
+    );
+    assert!(page_sizes("agent-a", None).filter.sequence.is_none());
+
+    let point = point_size("row-a", "agent-a");
+    assert_eq!(
+        (point.identity, point.agent),
+        (("_id", "row-a"), ("agent_id", "agent-a"))
+    );
+    assert_eq!(point.stages, ["$match", "$project"]);
+    assert_eq!(point.omit_id, ("_id", 0));
+    assert_eq!(point.schema, "document_schema_version");
+    assert_eq!(point.bytes.field, "bytes");
+
+    let source = page_rows("agent-a", 7, 7);
+    assert_eq!(source.filter.identity, ("agent_id", "agent-a"));
+    assert_eq!(
+        (source.filter.lower, source.filter.upper),
+        (("$gte", 7), ("$lte", 7))
+    );
+    assert_eq!((source.sort, source.hint), (1, "agent_log_sequence"));
+}

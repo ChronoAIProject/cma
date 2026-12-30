@@ -1,0 +1,7 @@
+--- a/src/agent_log_storage/inactivity/rules_spec.rs
++++ b/src/agent_log_storage/inactivity/rules_spec.rs
+@@ -56,3 +56,3 @@
+     super::super::publication_read_plan::agent_log_active_tail_range(agent, first, last, plan.filter)
+-        && plan.sort == 1 && plan.hint@ == "agent_log_sequence"@
++        && plan.hint@ == "agent_log_sequence"@
+ }

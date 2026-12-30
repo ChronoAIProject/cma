@@ -1,0 +1,6 @@
+--- a/src/segment_response_window/rules.rs
++++ b/src/segment_response_window/rules.rs
+@@ -24,3 +24,2 @@
+         && snapshot.created_at == requested.created_at
+-        && snapshot.owner == requested.owner
+         && snapshot.workspace == requested.workspace

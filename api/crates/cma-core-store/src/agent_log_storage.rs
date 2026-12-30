@@ -10,27 +10,33 @@ use mongodb::{
     ClientSession, Collection, Database,
 };
 
-use crate::{
-    agent_log_reader_rules::{
-        audit_batch_acknowledged, old_agent_for_sidecars, sidecar_field, PUBLICATION_WITNESS_ROWS,
-    },
-    agent_log_segments::{EVIDENCE, HEADS, MAX_ENTRIES, PROJECTIONS},
-};
+use crate::{agent_log_reader_rules::audit_batch_acknowledged, agent_log_segments::EVIDENCE};
 
 pub mod inactivity;
 mod legacy_integrity;
+#[doc(hidden)]
+pub mod legacy_integrity_rules;
 pub mod publication_admission;
+#[doc(hidden)]
+pub mod publication_read_plan;
+#[doc(hidden)]
+pub mod read_plan;
+#[doc(hidden)]
+pub mod retention_plan;
 pub mod rollout_slots;
 pub mod staged_evidence;
+#[doc(hidden)]
+pub mod write_plan;
 pub use legacy_integrity::{
     legacy_after_head_filter, parse_integrity, parse_semantic, write_legacy_quarantine,
     LegacyQuarantine, LogIntegrity, INTEGRITY_FIELD, INTEGRITY_FORMAT, INTEGRITY_HASH_BYTES,
     QUARANTINE_FIELD,
 };
+pub use write_plan::AGENT_LOG_GATES;
 
 /// Retain an Agent if its aggregate or any per-Agent segment sidecar carries
 /// new-format evidence. The caller supplies its existing collection handles.
-// formal: blocked — Read the aggregate and per-Agent sidecars in the supplied session. | BSON and MongoDB driver | agent_log_strand_c::sidecar_retention_probes_only_per_agent_collections
+// formal: core — Retain the Agent on the first aggregate or per-Agent sidecar witness. | BSON and MongoDB driver | Encode the exact reads in the supplied session. | retention_plan::scan, retention_plan::probe_agent, retention_plan::next_sidecar
 pub async fn retention_required(
     agents: &Collection<Document>,
     sidecars: &[&str],
@@ -39,51 +45,63 @@ pub async fn retention_required(
     sandbox_id: &str,
     session: &mut ClientSession,
 ) -> mongodb::error::Result<bool> {
-    // Check both aggregate shapes so damaged projection fields cannot hide ownership.
+    use retention_plan::{ObservedSchema, SidecarStep};
+
+    let scan = retention_plan::scan(sandbox_id);
+    let [owner, stored_owner] = scan.owners;
+    let [format, incarnation, head_revision] = scan.markers;
     let mut cursor = agents
-        .find(doc! { "$or": [
-            { "sandbox_id": sandbox_id }, { "record.sandbox_id": sandbox_id },
-        ]})
-        .projection(doc! { "_id":1, "document_schema_version":1,
-        "agent_log_format":1, "agent_log_incarnation":1, "agent_log_head_revision":1 })
-        .batch_size(16)
+        .find(doc! { (scan.either): [{ owner: scan.sandbox }, { stored_owner: scan.sandbox }] })
+        .projection(doc! {
+            (scan.id): scan.include, (scan.schema): scan.include, format: scan.include,
+            incarnation: scan.include, head_revision: scan.include,
+        })
+        .batch_size(scan.batch)
         .session(&mut *session)
         .await?;
     loop {
         let Some(row) = cursor.stream(&mut *session).try_next().await? else {
             break;
         };
-        // Pre-envelope records follow the legacy purge rule only without segment markers or sidecars.
-        let legacy_version = matches!(
-            row.get("document_schema_version"),
-            None | Some(Bson::Int32(1) | Bson::Int64(1))
+        let schema = match row.get(scan.schema) {
+            None => ObservedSchema::Missing,
+            Some(Bson::Int32(version)) => ObservedSchema::Int32(*version),
+            Some(Bson::Int64(version)) => ObservedSchema::Int64(*version),
+            Some(_) => ObservedSchema::Other,
+        };
+        let markers = (
+            row.contains_key(format),
+            row.contains_key(incarnation),
+            row.contains_key(head_revision),
         );
-        let has_markers = [
-            "agent_log_format",
-            "agent_log_incarnation",
-            "agent_log_head_revision",
-        ]
-        .iter()
-        .any(|key| row.contains_key(*key));
         let Some(agent_id) =
-            old_agent_for_sidecars(legacy_version, has_markers, row.get_str("_id").ok())
+            retention_plan::probe_agent(schema, markers, row.get_str(scan.id).ok())
         else {
             return Ok(true);
         };
-
-        for name in sidecars {
-            let Some(field) = sidecar_field(name, global_policy, HEADS, PROJECTIONS) else {
-                continue;
-            };
-            let sidecar = collection(name);
-            if sidecar
-                .find_one(doc! { field:agent_id })
-                .projection(doc! { "_id":1 })
-                .session(&mut *session)
-                .await?
-                .is_some()
-            {
-                return Ok(true);
+        let mut step = retention_plan::next_sidecar(sidecars, 0, global_policy, false);
+        loop {
+            match step {
+                SidecarStep::Keep => return Ok(true),
+                SidecarStep::Complete => break,
+                SidecarStep::Probe {
+                    collection: name,
+                    field,
+                    projection: (id, include),
+                    next,
+                } => {
+                    let witness = collection(name)
+                        .find_one(doc! { field: agent_id })
+                        .projection(doc! { id: include })
+                        .session(&mut *session)
+                        .await?;
+                    step = retention_plan::next_sidecar(
+                        sidecars,
+                        next,
+                        global_policy,
+                        witness.is_some(),
+                    );
+                }
             }
         }
     }
@@ -133,14 +151,16 @@ pub fn require_complete_audit_batch(
 }
 
 /// Read an Agent aggregate or original log row by stored identity.
-// formal: blocked — Query the exact Agent identity with the caller's read concern. | MongoDB driver | Agent log snapshot tests
+// formal: core — Query the exact Agent identity with the supplied read concern. | MongoDB driver | Encode the resolved read plan. | read_plan::agent_point
 pub fn agent_log_document<'a>(
     source: &'a Collection<Document>,
     row_id: &str,
     snapshot: bool,
 ) -> mongodb::action::FindOne<'a, Document> {
-    let find = source.find_one(doc! { "_id": row_id });
-    if snapshot {
+    let plan = read_plan::agent_point(row_id, snapshot);
+    let (key, id) = plan.identity;
+    let find = source.find_one(doc! { key: id });
+    if plan.snapshot {
         find.read_concern(ReadConcern::snapshot())
     } else {
         find
@@ -148,20 +168,21 @@ pub fn agent_log_document<'a>(
 }
 
 /// Legacy integrity can read just the identity when it needs an existence witness.
-// formal: blocked — Project only the identity for existence checks. | MongoDB driver | Agent log integrity tests
+// formal: core — Project only the identity for existence checks. | MongoDB driver | Encode the resolved read plan. | read_plan::legacy_point
 pub fn legacy_integrity_point<'a>(
     source: &'a Collection<RawDocumentBuf>,
     filter: Document,
     id_only: bool,
     snapshot: bool,
 ) -> mongodb::action::FindOne<'a, RawDocumentBuf> {
-    let find = source.find_one(filter);
-    let find = if id_only {
-        find.projection(doc! { "_id": 1 })
+    let plan = read_plan::legacy_point(filter, id_only, snapshot);
+    let find = source.find_one(plan.filter);
+    let find = if let Some((field, include)) = plan.projection {
+        find.projection(doc! { field: include })
     } else {
         find
     };
-    if snapshot {
+    if plan.snapshot {
         find.read_concern(ReadConcern::snapshot())
     } else {
         find
@@ -169,7 +190,7 @@ pub fn legacy_integrity_point<'a>(
 }
 
 /// Read at most one row beyond the validated segment bound for corruption detection.
-// formal: blocked — Use the original ordered, indexed range and bounded reply batch. | MongoDB driver | Agent log range tests
+// formal: core — Use the exact ordered, indexed range and bounded reply batch. | MongoDB driver | Encode the resolved read plan. | read_plan::segment_rows
 pub fn segment_source_rows<'a>(
     source: &'a Collection<RawDocumentBuf>,
     agent_id: &str,
@@ -177,14 +198,17 @@ pub fn segment_source_rows<'a>(
     end: i64,
     snapshot: bool,
 ) -> mongodb::action::Find<'a, RawDocumentBuf> {
+    let plan = read_plan::segment_rows(agent_id, start, end, snapshot);
+    let (identity_field, id) = plan.identity;
+    let (lower, start) = plan.lower;
+    let (upper, end) = plan.upper;
     let find = source
-        .find(doc! { "agent_id": agent_id, "seq": { "$gte": start, "$lte": end } })
-        .sort(doc! { "seq": 1 })
-        .hint(Hint::Name("agent_log_sequence".into()))
-        .limit(MAX_ENTRIES + 1)
-        // Bound both the number of rows per driver batch and Mongo's reply size.
-        .batch_size(64);
-    if snapshot {
+        .find(doc! { identity_field: id, (plan.sequence): { lower: start, upper: end } })
+        .sort(doc! { (plan.sequence): plan.sort })
+        .hint(Hint::Name(plan.index.into()))
+        .limit(plan.limit)
+        .batch_size(plan.batch);
+    if plan.snapshot {
         find.read_concern(ReadConcern::snapshot())
     } else {
         find
@@ -192,51 +216,58 @@ pub fn segment_source_rows<'a>(
 }
 
 /// Under simple collation [id, id + NUL) contains exactly the supplied Agent identity.
-// formal: blocked — Keep the binary key interval and the caller's qualified index. | BSON and MongoDB driver | Agent log source-key tests
+// formal: core — Keep the binary key interval and the caller's qualified index. | BSON and MongoDB driver | Append the plan suffix verbatim. | read_plan::source_key
 pub fn malformed_source_key<'a>(
     source: &'a Collection<Document>,
     agent_id: &str,
     index: &str,
     snapshot: bool,
 ) -> mongodb::action::FindOne<'a, Document> {
+    let plan = read_plan::source_key(agent_id, index, snapshot);
     source_presence(
         source
-            .find_one(doc! { "agent_id": agent_id })
-            .hint(Hint::Name(index.into()))
-            .min(doc! { "agent_id": agent_id })
-            .max(doc! { "agent_id": format!("{agent_id}\0") }),
-        snapshot,
+            .find_one(doc! { (plan.field): plan.id })
+            .hint(Hint::Name(plan.index.into()))
+            .min(doc! { (plan.field): plan.id })
+            .max(doc! { (plan.field): format!("{}{}", plan.id, plan.suffix) }),
+        plan.presence,
     )
 }
 
 /// An existence probe checks both sides of the captured Agent sequence domain.
-// formal: blocked — Query only sequences below one or above the captured head. | BSON and MongoDB driver | Agent log source-bound tests
+// formal: core — Query only sequences below one or above the captured head. | BSON and MongoDB driver | Encode both exact alternatives. | read_plan::outside_range
 pub fn outside_source_range<'a>(
     source: &'a Collection<Document>,
     agent_id: &str,
     last_seq: i64,
     snapshot: bool,
 ) -> mongodb::action::FindOne<'a, Document> {
+    let plan = read_plan::outside_range(agent_id, last_seq, snapshot);
+    let (identity_field, id) = plan.identity;
+    let (below, lower) = plan.below;
+    let (above, upper) = plan.above;
     source_presence(
         source
-            .find_one(doc! { "agent_id": agent_id, "$or": [
-                { "seq": { "$lt": 1_i64 } }, { "seq": { "$gt": last_seq } },
+            .find_one(doc! { identity_field: id, (plan.either): [
+                { (plan.sequence): { below: lower } }, { (plan.sequence): { above: upper } },
             ] })
-            .hint(Hint::Name("agent_log_sequence".into())),
-        snapshot,
+            .hint(Hint::Name(plan.index.into())),
+        plan.presence,
     )
 }
 
-// formal: blocked — Limit both source probes to a five-second existence check. | MongoDB driver | Agent log source-bound tests
+// formal: core — Use a bounded existence projection under simple collation. | MongoDB driver | Encode the resolved read plan. | read_plan::presence
 fn source_presence(
     find: mongodb::action::FindOne<'_, Document>,
-    snapshot: bool,
+    plan: read_plan::Presence,
 ) -> mongodb::action::FindOne<'_, Document> {
+    let (omit_field, omit) = plan.omit;
+    let (witness_field, literal, witness) = plan.witness;
     let find = find
-        .collation(Collation::builder().locale("simple").build())
-        .projection(doc! { "_id": 0, "found": { "$literal": true } })
-        .max_time(Duration::from_secs(5));
-    if snapshot {
+        .collation(Collation::builder().locale(plan.collation_locale).build())
+        .projection(doc! { omit_field: omit, witness_field: { literal: witness } })
+        .max_time(Duration::from_secs(plan.timeout_seconds));
+    if plan.snapshot {
         find.read_concern(ReadConcern::snapshot())
     } else {
         find
@@ -244,18 +275,22 @@ fn source_presence(
 }
 
 /// Read captured source points in sequence order with one extra row for validation.
-// formal: blocked — Submit the same bounded point query to the supplied collection. | BSON and MongoDB driver | Agent log point snapshot tests
+// formal: core — Read captured points in ascending order with one extra row. | BSON and MongoDB driver | Encode the resolved read plan. | read_plan::captured_points
 pub fn captured_source_points(
     source: &Collection<RawDocumentBuf>,
     filter: Document,
     snapshot: bool,
 ) -> mongodb::action::Find<'_, RawDocumentBuf> {
-    let find = source
-        .find(filter)
-        .sort(doc! { "seq": 1 })
-        .limit(33)
-        .batch_size(32);
-    if snapshot {
+    let plan = read_plan::captured_points(filter, snapshot);
+    let (sort_field, direction) = plan.sort;
+    let mut find = source
+        .find(plan.filter)
+        .sort(doc! { sort_field: direction })
+        .limit(plan.limit);
+    if let Some(batch) = plan.batch {
+        find = find.batch_size(batch);
+    }
+    if plan.snapshot {
         find.read_concern(ReadConcern::snapshot())
     } else {
         find
@@ -263,7 +298,7 @@ pub fn captured_source_points(
 }
 
 /// Read one raw preview record using the caller's size-guarded projection.
-// formal: blocked — Preserve the optional hint, offset and sort in the snapshot. | BSON and MongoDB driver | Agent reply preview budget tests
+// formal: core — Preserve the optional hint, offset and sort in the snapshot. | BSON and MongoDB driver | Encode the resolved read plan. | read_plan::preview
 pub fn preview_source_row(
     source: &Collection<RawDocumentBuf>,
     filter: Document,
@@ -272,24 +307,25 @@ pub fn preview_source_row(
     offset: u64,
     hint: Option<Hint>,
 ) -> mongodb::action::FindOne<'_, RawDocumentBuf> {
-    let mut find = source
-        .find_one(filter)
-        .projection(projection)
-        .read_concern(ReadConcern::snapshot());
-    if let Some(hint) = hint {
+    let plan = read_plan::preview(filter, projection, sort, offset, hint);
+    let mut find = source.find_one(plan.filter).projection(plan.projection);
+    if plan.snapshot {
+        find = find.read_concern(ReadConcern::snapshot());
+    }
+    if let Some(hint) = plan.hint {
         find = find.hint(hint);
     }
-    if offset != 0 {
+    if let Some(offset) = plan.skip {
         find = find.skip(offset);
     }
-    if let Some(sort) = sort {
+    if let Some(sort) = plan.sort {
         find = find.sort(sort);
     }
     find
 }
 
 /// Read one complete legacy history with a bounded sequence cursor.
-// formal: blocked — Keep the Agent filter, sequence sort, row cap and caller-selected batch. | BSON and MongoDB driver | Agent log complete scan tests
+// formal: core — Keep the Agent filter, sequence sort, row cap and caller-selected batch. | BSON and MongoDB driver | Encode the resolved read plan. | read_plan::legacy_scan
 pub fn legacy_source_rows<'a>(
     source: &'a Collection<RawDocumentBuf>,
     agent_id: &str,
@@ -297,21 +333,24 @@ pub fn legacy_source_rows<'a>(
     batch: Option<u32>,
     snapshot: bool,
 ) -> mongodb::action::Find<'a, RawDocumentBuf> {
+    let plan = read_plan::legacy_scan(agent_id, limit, batch, snapshot);
+    let (identity_field, id) = plan.filter;
+    let (sort_field, direction) = plan.sort;
     let mut find = source
-        .find(doc! { "agent_id": agent_id })
-        .sort(doc! { "seq": 1 })
-        .limit(limit);
-    if let Some(batch) = batch {
+        .find(doc! { identity_field: id })
+        .sort(doc! { sort_field: direction })
+        .limit(plan.limit);
+    if let Some(batch) = plan.batch {
         find = find.batch_size(batch);
     }
-    if snapshot {
+    if plan.snapshot {
         find = find.read_concern(ReadConcern::snapshot());
     }
     find
 }
 
 /// Read the two newest witnesses covered by the captured publication head.
-// formal: blocked — Preserve the original index, bound, order and driver deadline. | MongoDB driver | current_publication_uses_unique_head_lookup_and_refuses_index_drift_or_ambiguity
+// formal: core — Preserve the original index, bound, order and driver deadline. | MongoDB driver | Encode the supplied plan. | publication_read_plan::publication
 pub fn current_publication_rows<'a>(
     source: &'a Collection<Document>,
     agent_id: &str,
@@ -319,27 +358,34 @@ pub fn current_publication_rows<'a>(
     revision: i64,
     index: &str,
 ) -> mongodb::action::Find<'a, Document> {
+    let plan = publication_read_plan::publication(agent_id, incarnation, revision, index);
+    let (identity_field, identity) = plan.identity;
+    let (incarnation_field, incarnation) = plan.incarnation;
+    let (revision_field, comparison, revision) = plan.revision;
     source
-        .find(doc! {
-            "agent_id": agent_id,
-            "incarnation": incarnation,
-            "head_revision": { "$lte": revision },
-        })
-        .sort(doc! { "head_revision": -1 })
-        .hint(Hint::Name(index.into()))
-        .limit(-i64::from(PUBLICATION_WITNESS_ROWS))
-        .batch_size(u32::from(PUBLICATION_WITNESS_ROWS))
-        .max_time(Duration::from_millis(1000))
+        .find(doc! { identity_field: identity, incarnation_field: incarnation, revision_field: { comparison: revision } })
+        .sort(doc! { revision_field: plan.direction })
+        .hint(Hint::Name(plan.index.into()))
+        .limit(plan.limit)
+        .batch_size(plan.batch)
+        .max_time(Duration::from_millis(plan.timeout_ms))
 }
 
 /// Use the same closed sequence interval for ordinary and budgeted tail reads.
-// formal: blocked — Encode the exact original inclusive source range. | BSON | agent_log_strand_c::active_tail_requires_the_complete_range_and_measured_bytes
+// formal: core — Encode the exact original inclusive source range. | BSON | Use the same range in both tail paths. | publication_read_plan::tail_filter
 pub fn active_tail_source_filter(agent_id: &str, first: i64, last: i64) -> Document {
-    doc! { "agent_id": agent_id, "seq": { "$gte": first, "$lte": last } }
+    encode_tail_filter(publication_read_plan::tail_filter(agent_id, first, last))
+}
+
+fn encode_tail_filter(plan: publication_read_plan::TailFilter<'_>) -> Document {
+    let (field, id) = plan.identity;
+    let (lower, first) = plan.lower;
+    let (upper, last) = plan.upper;
+    doc! { field: id, (plan.sequence): { lower: first, upper: last } }
 }
 
 /// Read active rows in sequence order with one extra row for validation.
-// formal: blocked — Retain the caller's row limit, order, batch size and snapshot options. | MongoDB driver | segmented_capture_scans_active_once_and_points_scale_with_requested_source
+// formal: core — Retain the caller's row limit, order, batch size and snapshot options. | MongoDB driver | Encode the supplied plan. | publication_read_plan::active_tail
 pub fn active_tail_rows<'a>(
     source: &'a Collection<RawDocumentBuf>,
     agent_id: &str,
@@ -348,12 +394,14 @@ pub fn active_tail_rows<'a>(
     with_witness: i64,
     snapshot: bool,
 ) -> mongodb::action::Find<'a, RawDocumentBuf> {
+    let plan = publication_read_plan::active_tail(agent_id, first, last, with_witness, snapshot);
+    let sequence = plan.filter.sequence;
     let find = source
-        .find(active_tail_source_filter(agent_id, first, last))
-        .sort(doc! { "seq": 1 })
-        .limit(with_witness)
-        .batch_size(64);
-    if snapshot {
+        .find(encode_tail_filter(plan.filter))
+        .sort(doc! { sequence: plan.order })
+        .limit(plan.limit)
+        .batch_size(plan.batch);
+    if plan.snapshot {
         find.read_concern(ReadConcern::snapshot())
     } else {
         find
@@ -361,15 +409,18 @@ pub fn active_tail_rows<'a>(
 }
 
 /// Read one exact point in the captured log.
-// formal: blocked — Preserve the original owner, sequence and read concern. | MongoDB driver | segmented_transaction_capture_requires_projection_and_binds_original_points
+// formal: core — Preserve the original owner, sequence and read concern. | MongoDB driver | Encode the supplied plan. | publication_read_plan::captured_point
 pub fn captured_log_point<'a>(
     source: &'a Collection<RawDocumentBuf>,
     agent_id: &str,
     seq: i64,
     snapshot: bool,
 ) -> mongodb::action::FindOne<'a, RawDocumentBuf> {
-    let find = source.find_one(doc! { "agent_id": agent_id, "seq": seq });
-    if snapshot {
+    let plan = publication_read_plan::captured_point(agent_id, seq, snapshot);
+    let (id_field, id) = plan.identity;
+    let (seq_field, seq) = plan.sequence;
+    let find = source.find_one(doc! { id_field: id, seq_field: seq });
+    if plan.snapshot {
         find.read_concern(ReadConcern::snapshot())
     } else {
         find
@@ -379,20 +430,32 @@ pub fn captured_log_point<'a>(
 pub const ACTIVE_PROOFS: &str = "agent_log_active_proofs_v1";
 
 /// Replace strictly older evidence for the same Agent and incarnation.
-// formal: blocked — Encode the original two-branch Mongo revision fence. | BSON | agent_log_strand_c::active_proof_fences_the_exact_incarnation_and_strictly_older_revisions
+// formal: core — Encode the original two-branch Mongo revision fence. | BSON | Encode the exact comparisons against the retained revisions. | write_plan::prior_proof
 pub fn active_proof_filter(
     agent_id: &str,
     incarnation: &str,
     head_revision: i64,
     agent_revision: i64,
 ) -> Document {
-    doc! {
-        "_id": agent_id,
-        "head.incarnation": incarnation,
-        "$or": [
-            { "head.revision": { "$lt": head_revision } },
-            { "head.revision": head_revision, "agent_revision": { "$lt": agent_revision } },
-        ],
+    let plan = write_plan::prior_proof(agent_id, incarnation, head_revision, agent_revision);
+    let (id_field, id) = plan.identity;
+    let (incarnation_field, incarnation) = plan.incarnation;
+    doc! { id_field: id, incarnation_field: incarnation, (plan.either): plan.branches.map(encode_prior_revision).to_vec() }
+}
+
+fn encode_prior_revision(branch: write_plan::PriorRevision) -> Document {
+    match branch {
+        write_plan::PriorRevision::EarlierHead {
+            comparison,
+            head: (field, revision),
+        } => {
+            doc! { field: { comparison: revision } }
+        }
+        write_plan::PriorRevision::SameHeadEarlierAgent {
+            head: (head_field, head),
+            comparison,
+            agent: (agent_field, agent),
+        } => doc! { head_field: head, agent_field: { comparison: agent } },
     }
 }
 
@@ -425,26 +488,34 @@ pub async fn fence_prepared_active_head(
 }
 
 /// Fence the matching aggregate with a no-op update of its head revision.
-// formal: blocked — Keep the Agent identity, incarnation and revisions in the original BSON fields. | BSON | agent_log_strand_c::prepared_active_proof_preserves_existing_evidence_and_the_aggregate_fence
+// formal: core — Keep the Agent identity, incarnation and revisions in the original BSON fields. | BSON | Encode the matching filter and no-op update. | write_plan::prepared_agent
 pub fn prepared_active_agent_write(
     agent_id: &str,
     agent_revision: i64,
     incarnation: &str,
     head_revision: i64,
 ) -> (Document, Document) {
+    let plan = write_plan::prepared_agent(agent_id, incarnation, agent_revision, head_revision);
+    let (identity, id) = plan.identity;
+    let (incarnation_field, incarnation) = plan.incarnation;
+    let (agent_field, agent) = plan.agent_revision;
+    let (head_field, head) = plan.head_revision;
     (
-        doc! {
-            "_id": agent_id, "revision": agent_revision,
-            "agent_log_incarnation": incarnation, "agent_log_head_revision": head_revision,
-        },
-        doc! { "$set": { "agent_log_head_revision": head_revision } },
+        doc! { identity: id, agent_field: agent, incarnation_field: incarnation, head_field: head },
+        doc! { (plan.update): { head_field: head } },
     )
 }
 
-pub const AGENT_LOG_GATES: &str = "agent_log_gates";
+fn encode_gate_fence(plan: &write_plan::GateFence<'_>) -> Document {
+    let (identity, id) = plan.identity;
+    let (format_field, format) = plan.format;
+    let (revision_field, revision) = plan.revision;
+    let (admission_field, admission) = plan.admission;
+    doc! { identity: id, format_field: format, revision_field: revision, admission_field: admission }
+}
 
 /// Record admission against the exact enabled gate observed by the caller.
-// formal: blocked — Advance the persisted fence in the caller's transaction. | MongoDB driver | real_capture_rollover_requires_finite_admission_and_survives_gate_close
+// formal: core — Advance the persisted fence in the caller's transaction. | MongoDB driver | Use the enabled filter and exact increment. | write_plan::gate_increment
 pub async fn fence_agent_log_gate(
     database: &Database,
     gate: &str,
@@ -452,21 +523,22 @@ pub async fn fence_agent_log_gate(
     admission_fence: i64,
     session: &mut ClientSession,
 ) -> mongodb::error::Result<mongodb::results::UpdateResult> {
+    let plan = write_plan::gate_increment(gate, revision, admission_fence);
+    let mut filter = encode_gate_fence(&plan.fence);
+    let (policy, enabled) = plan.policy;
+    filter.insert(policy, enabled);
     database
-        .collection::<Document>(AGENT_LOG_GATES)
+        .collection::<Document>(plan.fence.collection)
         .update_one(
-            doc! {
-                "_id": gate, "format_version": 1_i64, "revision": revision,
-                "admission_fence": admission_fence, "policy.enabled": true,
-            },
-            doc! { "$inc": { "admission_fence": 1_i64 } },
+            filter,
+            doc! { (plan.update): { (plan.fence.admission.0): plan.delta } },
         )
         .session(session)
         .await
 }
 
 /// Replace a gate only at its observed policy revision and admission fence.
-// formal: blocked — Apply the original operator CAS in the caller's transaction. | MongoDB driver | real_capture_rollover_requires_finite_admission_and_survives_gate_close
+// formal: core — Apply the original operator CAS in the caller's transaction. | MongoDB driver | Use the observed identity, format, revision and admission fence. | write_plan::gate_replacement
 pub async fn replace_agent_log_gate(
     database: &Database,
     gate: &str,
@@ -475,15 +547,10 @@ pub async fn replace_agent_log_gate(
     row: Document,
     session: &mut ClientSession,
 ) -> mongodb::error::Result<mongodb::results::UpdateResult> {
+    let plan = write_plan::gate_replacement(gate, revision, admission_fence);
     database
-        .collection::<Document>(AGENT_LOG_GATES)
-        .replace_one(
-            doc! {
-                "_id": gate, "format_version": 1_i64, "revision": revision,
-                "admission_fence": admission_fence,
-            },
-            row,
-        )
+        .collection::<Document>(plan.collection)
+        .replace_one(encode_gate_fence(&plan), row)
         .session(session)
         .await
 }

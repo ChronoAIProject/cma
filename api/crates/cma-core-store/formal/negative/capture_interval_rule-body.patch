@@ -1,0 +1,7 @@
+--- a/src/segment_indexed_capture/rules.rs
++++ b/src/segment_indexed_capture/rules.rs
+@@ -57,3 +57,3 @@
+         Some(CaptureInterval {
+-            first: original + 1,
++            first: original,
+             last: captured,

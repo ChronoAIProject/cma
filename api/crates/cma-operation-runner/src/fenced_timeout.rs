@@ -1,5 +1,9 @@
 //! Decisions for an effect attempt under a fenced deadline.
 
+mod context;
+
+pub use context::{OperationContext, OperationResource, ProviderObjectVersion, QuiescenceTarget};
+
 use cma_sandbox_domain::lease::{MajorOpKind, OpExecPhase};
 
 #[cfg(verus_keep_ghost)]

@@ -63,30 +63,23 @@ impl BindingCollections {
     }
 }
 
-impl From<FenceError> for crate::store::agent_commands::ApplyError {
-    fn from(error: FenceError) -> Self {
-        use layer2_core::sandbox::agent_io::CommandLedgerError;
-        match error {
-            FenceError::Driver(error) => Self::Driver(error),
-            FenceError::Domain(SandboxStoreError::Unavailable(_)) => {
-                Self::Domain(CommandLedgerError::Unavailable)
-            }
-            FenceError::Domain(SandboxStoreError::Corrupt(_)) => {
-                Self::Domain(CommandLedgerError::Corrupt)
-            }
-            FenceError::Domain(_) => Self::Domain(CommandLedgerError::Conflict),
+pub(in crate::store) fn command_fence_error(
+    error: FenceError,
+) -> crate::store::agent_commands::ApplyError {
+    use crate::store::agent_commands::ApplyError;
+    use layer2_core::sandbox::agent_io::CommandLedgerError;
+    match error {
+        FenceError::Driver(error) => ApplyError::Driver(error),
+        FenceError::Domain(SandboxStoreError::Unavailable(_)) => {
+            ApplyError::Domain(CommandLedgerError::Unavailable)
         }
+        FenceError::Domain(SandboxStoreError::Corrupt(_)) => {
+            ApplyError::Domain(CommandLedgerError::Corrupt)
+        }
+        FenceError::Domain(_) => ApplyError::Domain(CommandLedgerError::Conflict),
     }
 }
 impl From<FenceError> for crate::store::agent_conversation_store::ApplyError {
-    fn from(error: FenceError) -> Self {
-        match error {
-            FenceError::Driver(error) => Self::Driver(error),
-            FenceError::Domain(error) => Self::Domain(error),
-        }
-    }
-}
-impl From<FenceError> for crate::store::sandbox_transactions::ApplyError {
     fn from(error: FenceError) -> Self {
         match error {
             FenceError::Driver(error) => Self::Driver(error),

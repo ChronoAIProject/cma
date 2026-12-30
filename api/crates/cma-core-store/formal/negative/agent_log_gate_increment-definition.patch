@@ -1,0 +1,7 @@
+--- a/src/agent_log_storage/write_plan_spec.rs
++++ b/src/agent_log_storage/write_plan_spec.rs
+@@ -39,3 +39,3 @@
+     agent_log_gate_replacement(id, revision, admission, plan.fence)
+-        && plan.policy.0@ == "policy.enabled"@ && plan.policy.1
++        && plan.policy.0@ == "policy.enabled"@
+         && plan.update@ == "$inc"@ && plan.delta == 1

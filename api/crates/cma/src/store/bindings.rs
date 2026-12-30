@@ -25,6 +25,7 @@ use mongodb::IndexModel;
 mod admission;
 mod associations;
 mod commands;
+pub(super) use commands::command_fence_error;
 mod conversations;
 mod custody;
 #[cfg(test)]

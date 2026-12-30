@@ -1,10 +1,46 @@
+mod settled_rollback_client;
+mod settled_rollback_finality_client;
 mod agent_access_query_client;
 mod agent_access_requests_client;
 mod agent_access_validation_client;
+mod active_certificate_rules_client;
+mod agent_log_point_rules_client;
+mod agent_log_adoption_pressure_client;
+mod agent_log_evidence_client;
+mod agent_log_read_plan_client;
 mod agent_log_reader_rules_client;
+mod command_review_bounds_client;
+mod conversation_capacity_prefix_client;
+mod conversation_checkpoint_storage_client;
+mod conversation_interrupt_timing_client;
+mod conversation_pending_approvals_client;
+mod conversation_receipt_replay_client;
+mod conversation_reopen_fence_client;
+mod conversation_terminal_text_client;
+mod create_rollback_client;
 mod creation_evidence_client;
+mod legacy_reuse_lifecycle_client;
+mod legacy_sandbox_client;
 mod outbox_debt_state_client;
+mod reconcile_head_lookup_client;
+mod reconciliation_park_client;
+mod reconciliation_reason_client;
+mod executing_home_recovery_client;
+mod pool_claim_parent_client;
+mod sandbox_colors_client;
+mod sandbox_events_client;
+mod sandbox_transaction_validation_client;
+mod segment_indexed_capture_client;
+mod segment_indexed_turn_client;
+mod segment_source_points_client;
+mod segment_output_page_client;
+mod segment_response_advance_client;
+mod segment_response_boundary_client;
+mod segment_response_suffix_client;
+mod segment_response_window_client;
+mod title_mutation_client;
 mod workspace_worker_store_client;
+mod worktrees_client;
 
 use cma_core_store::rules::*;
 use vstd::prelude::*;
@@ -590,3 +626,26 @@ mod agent_access_owner_authority_client;
 mod agent_access_phase_encoding_client;
 mod agent_access_record_checks_client;
 mod agent_access_worker_client;
+
+mod title_evidence_client;
+
+mod legacy_integrity_rules_client;
+
+mod retention_plan_client;
+
+mod publication_read_plan_client;
+
+mod agent_log_write_plan_client;
+
+mod inactivity_read_plan_client;
+
+mod publication_admission_rules_client;
+
+mod rollout_slot_plan_client;
+
+mod staged_evidence_plan_client;
+
+mod scoped_evidence_client;
+mod scoped_workspace_page_client;
+
+mod workspace_lease_choice_client;

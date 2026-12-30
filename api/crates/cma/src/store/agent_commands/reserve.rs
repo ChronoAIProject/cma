@@ -152,7 +152,8 @@ async fn apply_reservation(
     store
         .bindings
         .conversation_authority(request.binding.as_ref(), session)
-        .await?;
+        .await
+        .map_err(crate::store::bindings::command_fence_error)?;
     super::super::media_uploads::require_continuation(store, &request.envelope, session).await?;
     if let Some(message) = replacement {
         super::super::media_uploads::require_continuation(store, &message.envelope, session)

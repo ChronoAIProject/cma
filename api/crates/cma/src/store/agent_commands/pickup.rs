@@ -1,28 +1,14 @@
 //! Read-only pickup. The worker claims the exact row by revision at dispatch.
 use super::MongoSandboxStore;
+use cma_core_store::agent_commands::pickup::ControlCursor;
 use futures_util::TryStreamExt;
 use layer2_core::{
     ids::AgentCommandId,
     sandbox::agent_io::{CommandLedgerError, InterruptPickup, ScheduledAgentCommand},
     AgentId,
 };
-use mongodb::bson::doc;
 
-pub(in crate::store) fn pending_interrupt_index() -> mongodb::IndexModel {
-    mongodb::IndexModel::builder()
-        .keys(doc! {"queue_deadline": 1, "_id": 1, "agent_id": 1})
-        .options(
-            mongodb::options::IndexOptions::builder()
-                .name("agent_command_pending_interrupt".to_owned())
-                .partial_filter_expression(
-                    doc! {"status":"queued", "record.receipt.envelope.command.type":"interrupt"},
-                )
-                .build(),
-        )
-        .build()
-}
-
-pub(crate) type ControlCursor = (String, String);
+pub(in crate::store) use cma_core_store::agent_commands::pickup::pending_interrupt_index;
 
 impl MongoSandboxStore {
     pub(crate) async fn pending_interrupts(
@@ -35,44 +21,16 @@ impl MongoSandboxStore {
             return Ok((Vec::new(), None));
         }
         let now = layer2_core::now_rfc3339();
-        let mut filter = doc! {
-            "status": "queued", "record.receipt.envelope.command.type": "interrupt",
-            "_id": {"$type": "string"}, "queue_deadline": {"$gt": &now, "$not":{"$type":"array"}},
-            "record.work.dispatch": null,
-            "$or": [{"record.work.lease": null}, {"record.work.lease.expires_at": {"$lte": &now}}],
-            "$expr": {"$not": [super::reconcile_park::blocks_discovery()]},
-        };
-        // Query type predicates also match array elements. A projected identity
-        // must itself be a string for both owner-scoped and standalone pickup.
-        let mut agent = doc! {"$type":"string", "$not":{"$type":"array"}};
-        if let Some(ids) = owners {
-            agent.insert("$in", ids);
-        }
-        filter.insert("agent_id", agent);
-        if let Some((deadline, id)) = after {
-            filter.insert(
-                "$and",
-                vec![doc! {"$or": [
-                    {"queue_deadline": {"$gt": &deadline}},
-                    {"queue_deadline": deadline, "_id": {"$gt": id}}
-                ]}],
-            );
-        }
         let mut rows = self
-            .agent_commands
-            .aggregate([
-                doc! {"$match":filter},
-                doc! {"$sort":{"queue_deadline":1,"_id":1}},
-                doc! {"$limit":i64::from(limit)},
-                doc! {"$lookup":{
-                    "from":self.agent_command_orders.name(),
-                    "localField":"agent_id","foreignField":"_id","as":"lane",
-                }},
-                doc! {"$unwind":{"path":"$lane","preserveNullAndEmptyArrays":true}},
-            ])
-            .max_time(crate::worker_supervision::DISCOVERY_DEADLINE)
-            .await
-            .map_err(|_| CommandLedgerError::Unavailable)?;
+            .core()
+            .pending_interrupt_rows(
+                owners,
+                after,
+                limit,
+                &now,
+                crate::worker_supervision::DISCOVERY_DEADLINE,
+            )
+            .await?;
         let mut items = Vec::new();
         let mut next = None;
         while let Some(row) = rows

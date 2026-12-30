@@ -1,0 +1,7 @@
+--- a/src/agent_log_storage/read_plan_spec.rs
++++ b/src/agent_log_storage/read_plan_spec.rs
+@@ -13,3 +13,3 @@
+         && (if id_only {
+-            plan.projection matches Some((field, flag)) && field@ == "_id"@ && flag == 1
++            plan.projection matches Some((field, flag)) && field@ == "_id"@
+         } else {

@@ -1,0 +1,7 @@
+--- a/src/workspace_worker_store/scoped_evidence/rules_spec.rs
++++ b/src/workspace_worker_store/scoped_evidence/rules_spec.rs
+@@ -55,3 +55,3 @@
+ pub open spec fn workspace_claim_input<T>(observed: Option<T>, result: Result<T, ()>) -> bool {
+-    result == (match observed { Some(value) => Ok(value), None => Err(()) })
++    result.is_err() || result == (match observed { Some(value) => Ok(value), None => Err(()) })
+ }

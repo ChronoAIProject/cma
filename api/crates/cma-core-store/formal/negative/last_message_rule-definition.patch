@@ -1,0 +1,8 @@
+--- a/src/conversation_terminal_text/rules_spec.rs
++++ b/src/conversation_terminal_text/rules_spec.rs
+@@ -18,4 +18,3 @@
+         match result {
+-            Some(index) => index < prefix.len() && prefix[index as int] == Event::Message
+-                && (forall |i: int| index < i < prefix.len() ==> prefix[i] != Event::Message),
++            Some(index) => index < prefix.len() && prefix[index as int] == Event::Message,
+             None => forall |i: int| 0 <= i < prefix.len() ==> prefix[i] != Event::Message,

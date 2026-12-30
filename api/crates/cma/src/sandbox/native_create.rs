@@ -4,9 +4,8 @@ use std::time::Duration;
 
 use layer2_core::operation_keys::DeterministicKeyTree;
 use layer2_core::profiles::{AgentProfileSnapshot, WorkspaceLocation, WorkspaceProfileSnapshot};
-use layer2_core::sandbox::agent_io::AdmissionReceipt;
-use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
-use layer2_core::sandbox::{Agent, Sandbox, SandboxCredentialAuthority, WarmSandbox};
+use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
+use layer2_core::sandbox::{Sandbox, SandboxCredentialAuthority, WarmSandbox};
 use layer2_core::WorkspaceId;
 use layer3_adapter::wire::v4::{
     BootstrapRuntimeResponse, PrepareAgentResourcesResponse, WorkspacePlan,
@@ -58,30 +57,9 @@ pub(crate) struct PreparedCreateLineage {
     pub(crate) agent_profile: AgentProfileSnapshot,
 }
 
-#[cfg_attr(test, derive(Clone))]
-#[derive(serde::Serialize)]
-pub(crate) struct CreateStartup {
-    pub(crate) agent: Agent,
-    pub(crate) lease: ActiveOpLease,
-    pub(crate) receipt: Option<AdmissionReceipt>,
-    pub(crate) hold: Option<String>,
-}
-
-#[cfg_attr(test, derive(Clone))]
-pub(crate) enum RollbackHome {
-    Observed(Box<layer3_adapter::HomeVolumeReceipt>),
-    Outstanding,
-}
-
-#[cfg_attr(test, derive(Clone))]
-pub(crate) struct CreateRollbackReceipt {
-    pub(crate) parent: Sandbox,
-    pub(crate) startup: Option<CreateStartup>,
-    pub(crate) observed_home: Option<RollbackHome>,
-    pub(crate) detached_home:
-        Option<crate::store::warm_pools_v2::adapter_contract::DetachedHomeAuthority>,
-    pub(crate) claim_cleanup: Option<layer3_adapter::agent_sandbox::NativePoolCleanup>,
-}
+pub(crate) use cma_core_store::create_rollback::{
+    CreateRollbackReceipt, CreateStartup, RollbackHome,
+};
 
 /// The Workspace identity and configuration captured during Sandbox admission.
 #[derive(Debug, Clone, PartialEq, Eq)]

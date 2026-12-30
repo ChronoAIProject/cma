@@ -1,0 +1,7 @@
+--- a/src/agent_log_storage/publication_admission/rules_spec.rs
++++ b/src/agent_log_storage/publication_admission/rules_spec.rs
+@@ -14,3 +14,3 @@
+         && (frame.parts@[2] matches IdentityPart::Text(value) && value@ == incarnation@)
+-        && (frame.parts@[3] matches IdentityPart::ByteLength(size) && size == key.spec_bytes().len())
++        && (frame.parts@[3] matches IdentityPart::ByteLength(size))
+         && (frame.parts@[4] matches IdentityPart::Text(value) && value@ == key@)

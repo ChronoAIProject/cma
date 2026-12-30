@@ -2,171 +2,20 @@
 
 use std::{future::Future, time::Duration};
 
-pub(crate) use cma_operation_runner::fenced_timeout::START_AGENT_ROLLBACK_HEADROOM_MS;
 use cma_operation_runner::fenced_timeout::{
     effect_deadline, phase_b_action, phase_b_budget_ms, retry_timestamp,
     rollback_authority_matches, rollback_cause_applies, rollback_phase,
     rollback_target_is_quiescent, wall_budget_open, PhaseBAction, RollbackAllocation,
-    RollbackAuthority, RollbackCauseKind, RollbackFinality, RollbackReceiver, RollbackResource,
+    RollbackAuthority, RollbackCauseKind, RollbackFinality, RollbackReceiver,
 };
-use cma_operation_runner::receiver::{
-    ReceiverClaim, ReceiverIdentity, ReceiverQuiescence, ReceiverResource,
+pub(crate) use cma_operation_runner::fenced_timeout::{
+    OperationContext, OperationResource, ProviderObjectVersion, QuiescenceTarget,
+    START_AGENT_ROLLBACK_HEADROOM_MS,
 };
-use layer2_core::operation_keys::{DerivedOpKey, DeterministicKeyTree};
-use layer2_core::sandbox::lifecycle::{ActiveOpLease, OpExecPhase};
+use layer2_core::sandbox::lifecycle::OpExecPhase;
 use layer2_core::sandbox::store::SandboxStoreError;
-use layer2_core::SandboxId;
 use serde::{Deserialize, Serialize};
 use tokio::time::Instant;
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum OperationResource {
-    Sandbox,
-    #[cfg(test)]
-    Workspace(String),
-    Agent(String),
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct OperationContext {
-    pub sandbox_id: SandboxId,
-    pub resource: OperationResource,
-    pub lease: ActiveOpLease,
-    pub owner_epoch: u64,
-    pub runtime_generation: u64,
-    pub attempt: u32,
-    pub quiescence_target: QuiescenceTarget,
-}
-
-impl OperationContext {
-    // formal: core — Pass both observed claim frames to the runner's renewal check. | receiver::receiver_operation_renews
-    pub(crate) fn renews_receiver_operation(&self, earlier: &Self) -> bool {
-        cma_operation_runner::receiver::receiver_operation_renews(
-            self.receiver_claim(),
-            earlier.receiver_claim(),
-        )
-    }
-
-    // formal: no decision — Borrow each discriminant and field of the persisted claim frame.
-    pub(crate) fn receiver_claim(&self) -> ReceiverClaim<'_> {
-        let resource = match &self.resource {
-            OperationResource::Sandbox => ReceiverResource::Sandbox,
-            #[cfg(test)]
-            OperationResource::Workspace(id) => ReceiverResource::Workspace(id),
-            OperationResource::Agent(id) => ReceiverResource::Agent(id),
-        };
-        let target = match &self.quiescence_target {
-            QuiescenceTarget::Allocation {
-                allocation_id,
-                claim,
-                controller,
-            } => ReceiverQuiescence::Allocation {
-                id: allocation_id,
-                claim: claim
-                    .as_ref()
-                    .map(|version| (version.uid.as_str(), version.resource_version.as_str())),
-                controller: controller
-                    .as_ref()
-                    .map(|version| (version.uid.as_str(), version.resource_version.as_str())),
-            },
-            QuiescenceTarget::AgentSlot {
-                runtime_id,
-                boot_id,
-                slot,
-                authority_fence,
-            } => ReceiverQuiescence::AgentSlot {
-                runtime: runtime_id,
-                boot: boot_id,
-                slot,
-                fence: *authority_fence,
-            },
-            QuiescenceTarget::RetainedRuntime {
-                runtime_id,
-                boot_id,
-                home_identity,
-            } => ReceiverQuiescence::RetainedRuntime(ReceiverIdentity {
-                runtime: runtime_id,
-                boot: boot_id,
-                home: home_identity,
-            }),
-        };
-        ReceiverClaim {
-            sandbox: self.sandbox_id.as_str(),
-            resource,
-            target,
-            lease: &self.lease,
-            epoch: self.owner_epoch,
-            generation: self.runtime_generation,
-            attempt: self.attempt,
-        }
-    }
-
-    // formal: no decision — Project the exact resource tag into the generic rollback rule.
-    fn rollback_resource(&self) -> RollbackResource {
-        match &self.resource {
-            OperationResource::Sandbox => RollbackResource::Sandbox,
-            #[cfg(test)]
-            OperationResource::Workspace(_) => RollbackResource::Workspace,
-            OperationResource::Agent(_) => RollbackResource::Agent,
-        }
-    }
-
-    pub(crate) fn resource_id(&self) -> &str {
-        match &self.resource {
-            OperationResource::Sandbox => self.sandbox_id.as_str(),
-            #[cfg(test)]
-            OperationResource::Workspace(id) => id,
-            OperationResource::Agent(id) => id,
-        }
-    }
-
-    pub(crate) fn keys(&self) -> DeterministicKeyTree {
-        self.lease.effect_keys(self.resource_id())
-    }
-
-    pub(crate) fn quiescence_key(&self) -> DerivedOpKey {
-        let action = match self.quiescence_target {
-            QuiescenceTarget::Allocation { .. } => "rollback.fence_allocation",
-            QuiescenceTarget::AgentSlot { .. } => "rollback.fence_agent_slot",
-            QuiescenceTarget::RetainedRuntime { .. } => "rollback.fence_runtime_transition",
-        };
-        self.keys().supervisor_operation_key(action)
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub(crate) struct ProviderObjectVersion {
-    pub uid: String,
-    pub resource_version: String,
-}
-
-impl ProviderObjectVersion {
-    // formal: no decision — Borrow the UID and resource version of this provider object.
-    fn identity(&self) -> (&str, &str) {
-        (&self.uid, &self.resource_version)
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case")]
-pub(crate) enum QuiescenceTarget {
-    Allocation {
-        allocation_id: String,
-        claim: Option<ProviderObjectVersion>,
-        controller: Option<ProviderObjectVersion>,
-    },
-    AgentSlot {
-        runtime_id: String,
-        boot_id: String,
-        slot: String,
-        authority_fence: u64,
-    },
-    RetainedRuntime {
-        runtime_id: String,
-        boot_id: String,
-        home_identity: String,
-    },
-}
 
 /// Identity confirmed by the effect receipt and bound to its observation.
 #[cfg_attr(test, derive(Clone))]
