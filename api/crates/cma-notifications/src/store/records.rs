@@ -65,7 +65,7 @@ pub(super) fn command_key(actor: &str, key: &str) -> Document {
 }
 
 impl PreviewRow {
-    // formal: no decision — Project the retained evidence and the decoded count to the rule.
+    // formal: core — Bind the observed count to the retained target and cutoff. | service::AdminAudience::at
     pub(super) fn observation(&self, recipients: u64) -> ConfirmedPreview<'_> {
         ConfirmedPreview {
             administrator: &self.actor,

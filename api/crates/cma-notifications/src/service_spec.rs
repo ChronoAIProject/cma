@@ -41,4 +41,14 @@ pub open spec fn admin_audience_result(request: &AdminAudience, cutoff: i64, res
     }
 }
 
+pub open spec fn store_failure_result<DriverError>(
+    failure: StoreFailure<DriverError>,
+    result: SendError,
+) -> bool {
+    match failure {
+        StoreFailure::Domain(error) => result == error,
+        StoreFailure::Driver(_) => result == SendError::Unavailable,
+    }
+}
+
 }

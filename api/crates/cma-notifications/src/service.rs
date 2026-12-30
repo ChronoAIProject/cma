@@ -70,6 +70,7 @@ pub struct AdminPreview {
     pub expires_at: i64,
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum SendError {
     Forbidden,
@@ -118,6 +119,25 @@ impl AdminAudience {
         match self {
             Self::Direct(recipient) => Audience::Direct(recipient.as_str()),
             Self::Broadcast => Audience::Broadcast(cutoff),
+        }
+    }
+}
+
+/// Store failure with the original driver error available for retry classification.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum StoreFailure<DriverError> {
+    Domain(SendError),
+    Driver(DriverError),
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+impl<DriverError> StoreFailure<DriverError> {
+    /// Preserve a domain refusal or report that the dependency is unavailable.
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures store_failure_result(self, result)))]
+    pub fn into_send_error(self) -> SendError {
+        match self {
+            Self::Domain(error) => error,
+            Self::Driver(_) => SendError::Unavailable,
         }
     }
 }

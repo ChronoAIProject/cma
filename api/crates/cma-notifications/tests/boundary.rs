@@ -1,5 +1,5 @@
 use cma_notifications::rules::*;
-use cma_notifications::service::AdminAudience;
+use cma_notifications::service::{AdminAudience, SendError, StoreFailure};
 
 #[test]
 fn admin_audience_keeps_the_recipient_and_exact_cutoff() {
@@ -35,6 +35,26 @@ fn admin_audience_wire_preserves_tags_and_rejects_mismatches() {
     ] {
         assert!(serde_json::from_value::<AdminAudience>(invalid).is_err());
     }
+}
+
+#[test]
+fn store_failure_preserves_domain_errors_and_maps_driver_failure() {
+    for error in [
+        SendError::Forbidden,
+        SendError::Invalid,
+        SendError::Reconfirm,
+        SendError::NoRecipients,
+        SendError::Conflict,
+        SendError::Capacity,
+        SendError::Unavailable,
+        SendError::Corrupt,
+    ] {
+        assert_eq!(StoreFailure::<()>::Domain(error).into_send_error(), error);
+    }
+    assert_eq!(
+        StoreFailure::Driver("wire timeout").into_send_error(),
+        SendError::Unavailable
+    );
 }
 
 #[test]

@@ -75,6 +75,8 @@ items = [
     "service::SendError", "service::SendError::Forbidden", "service::SendError::Invalid",
     "service::SendError::Reconfirm", "service::SendError::NoRecipients", "service::SendError::Conflict",
     "service::SendError::Capacity", "service::SendError::Unavailable", "service::SendError::Corrupt",
+    "service::StoreFailure", "service::StoreFailure::Domain", "service::StoreFailure::Driver",
+    "service::StoreFailure::into_send_error",
     "store", "store::AdminAuthority", "store::AdminAuthority::fence", "store::AdminAuthority::count",
     "store::MongoNotifications", "store::MongoNotifications::new", "store::MongoNotifications::preview_admin",
     "store::MongoNotifications::send_admin", "store::notification_indexes",

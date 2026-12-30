@@ -1,5 +1,5 @@
 use cma_notifications::rules::*;
-use cma_notifications::service::AdminAudience;
+use cma_notifications::service::{AdminAudience, SendError, StoreFailure};
 use vstd::prelude::*;
 
 verus! {
@@ -20,8 +20,14 @@ pub fn check_admin_audience_decoding(recipient: String) {
     let direct = AdminAudience::from_wire_parts("direct", Some(recipient));
     let broadcast = AdminAudience::from_wire_parts("broadcast", None);
     let missing = AdminAudience::from_wire_parts("direct", None);
-    let ghost keeps_recipient = match direct { Some(AdminAudience::Direct(subject)) => subject@ == expected, _ => false };
+    let ghost keeps_recipient = match &direct { Some(AdminAudience::Direct(subject)) => subject@ == expected, _ => false };
     assert(keeps_recipient && broadcast == Some(AdminAudience::Broadcast) && missing is None); // checks decode_admin_audience_result with notifications::check_admin_audience_decoding in admin_audience_wire_preserves_tags_and_rejects_mismatches
+}
+
+pub fn check_store_failure(domain_error: SendError) {
+    let domain = StoreFailure::<()>::Domain(domain_error).into_send_error();
+    let driver = StoreFailure::Driver(7u64).into_send_error();
+    assert(domain == domain_error && driver == SendError::Unavailable); // checks store_failure_result with notifications::check_store_failure in store_failure_preserves_domain_errors_and_maps_driver_failure
 }
 
 pub fn check_admin_target(recipient: String) {

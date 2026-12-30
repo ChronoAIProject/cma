@@ -27,7 +27,7 @@ use crate::{
         AdminSend, Audience, AudienceCount, CommandIdentity, CommandOperation, CommandReplay,
         MAX_ITEMS_PER_AUDIENCE,
     },
-    service::{AdminAudience, AdminMessage, AdminPreview, SendError},
+    service::{self, AdminAudience, AdminMessage, AdminPreview, SendError},
 };
 
 mod records;
@@ -166,7 +166,7 @@ impl MongoNotifications {
             Ok(recipients) => recipients,
             Err(error) => {
                 let _ = session.abort_transaction().await;
-                return Err(error.public());
+                return Err(error.into_send_error());
             }
         };
         match commit_with(&mut Commit(&mut session)).await {
@@ -229,7 +229,7 @@ impl MongoNotifications {
                             continue;
                         }
                     }
-                    return Err(error.public());
+                    return Err(error.into_send_error());
                 }
             }
         }
@@ -427,20 +427,7 @@ struct SendAttempt<'a> {
     item_id: String,
 }
 
-enum StoreFailure {
-    Domain(SendError),
-    Driver(mongodb::error::Error),
-}
-
-impl StoreFailure {
-    // formal: no decision — Project a domain refusal or standard dependency failure.
-    fn public(self) -> SendError {
-        match self {
-            Self::Domain(error) => error,
-            Self::Driver(_) => SendError::Unavailable,
-        }
-    }
-}
+type StoreFailure = service::StoreFailure<mongodb::error::Error>;
 
 impl From<SendError> for StoreFailure {
     // formal: no decision — Carry the domain refusal unchanged.
