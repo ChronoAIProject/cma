@@ -11,7 +11,9 @@ use crate::{CoreStore, DOCUMENT_SCHEMA_VERSION};
 
 pub mod rules;
 
-use rules::{suggestion_lookup, suggestion_scope_matches, SuggestionScope};
+use rules::{
+    suggestion_document_coordinates, suggestion_lookup, suggestion_scope_matches, SuggestionScope,
+};
 
 pub(crate) const COLLECTION: &str = "agent_suggestions";
 
@@ -39,18 +41,25 @@ pub fn unavailable(_: impl std::fmt::Debug) -> AgentReadError {
     AgentReadError::Unavailable("suggestion persistence unavailable".into())
 }
 
+// formal: blocked — BSON and Serde encode the record and its proved original signed coordinates. | suggestions::rules::suggestion_document_coordinates
 pub fn document(work: &SuggestionWork) -> Result<Document, AgentReadError> {
+    let coordinates = suggestion_document_coordinates(
+        work.scope.answer_sequence,
+        work.created_at_ms,
+        work.deadline_ms,
+    );
     Ok(doc! {
         "_id": &work.id, "document_schema_version": DOCUMENT_SCHEMA_VERSION,
         "owner": work.owner.as_str(), "agent_id": work.agent_id.as_str(),
-        "answer_sequence": work.scope.answer_sequence as i64, "version": &work.strategy_version,
+        "answer_sequence": coordinates.answer, "version": &work.strategy_version,
         "status": mongodb::bson::serialize_to_bson(&work.status).map_err(unavailable)?,
-        "created_at_ms": work.created_at_ms as i64,
-        "deadline_ms": work.deadline_ms.map(|value| value as i64),
+        "created_at_ms": coordinates.created_at_ms,
+        "deadline_ms": coordinates.deadline_ms,
         "record": record_bson(work).map_err(unavailable)?,
     })
 }
 
+// formal: open — BSON and Serde decode, re-encode and compare the full row before the lower AnswerContext validation, which still needs a contract. | suggestions::rules::suggestion_document_coordinates
 pub fn decode(row: &Document) -> Result<SuggestionWork, AgentReadError> {
     let work: SuggestionWork = read_record(row, DOCUMENT_SCHEMA_VERSION).map_err(unavailable)?;
     if &document(&work)? != row {

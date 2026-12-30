@@ -32,12 +32,7 @@ pub fn suggestion_lookup<'a>(
     requested: SuggestionScope,
     strategy: &'a str,
 ) -> SuggestionLookup<'a> {
-    let answer = if requested.answer <= i64::MAX as u64 {
-        requested.answer as i64
-    } else {
-        let low_bits = requested.answer - (i64::MAX as u64 + 1);
-        i64::MIN + low_bits as i64
-    };
+    let answer = suggestion_signed(requested.answer);
     SuggestionLookup {
         owner_field: "owner",
         owner,
@@ -54,4 +49,40 @@ pub fn suggestion_lookup<'a>(
 #[cfg_attr(verus_keep_ghost, verus_spec(matched => ensures suggestion_scope_rule(stored, requested, matched)))]
 pub fn suggestion_scope_matches(stored: SuggestionScope, requested: SuggestionScope) -> bool {
     stored.turn == requested.turn && stored.answer == requested.answer
+}
+
+// Rule — The existing BSON coordinates preserve all bits of the unsigned input.
+#[cfg_attr(verus_keep_ghost, verus_spec(signed => ensures suggestion_signed_rule(value, signed)))]
+pub fn suggestion_signed(value: u64) -> i64 {
+    if value <= i64::MAX as u64 {
+        value as i64
+    } else {
+        let low_bits = value - (i64::MAX as u64 + 1);
+        i64::MIN + low_bits as i64
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub struct SuggestionDocumentCoordinates {
+    pub answer: i64,
+    pub created_at_ms: i64,
+    pub deadline_ms: Option<i64>,
+}
+
+// Rule — Project the original answer and creation time, and preserve whether a deadline was set.
+#[cfg_attr(verus_keep_ghost, verus_spec(plan => ensures suggestion_document_coordinates_rule(answer, created_at_ms, deadline_ms, plan)))]
+pub fn suggestion_document_coordinates(
+    answer: u64,
+    created_at_ms: u64,
+    deadline_ms: Option<u64>,
+) -> SuggestionDocumentCoordinates {
+    SuggestionDocumentCoordinates {
+        answer: suggestion_signed(answer),
+        created_at_ms: suggestion_signed(created_at_ms),
+        deadline_ms: match deadline_ms {
+            Some(deadline) => Some(suggestion_signed(deadline)),
+            None => None,
+        },
+    }
 }

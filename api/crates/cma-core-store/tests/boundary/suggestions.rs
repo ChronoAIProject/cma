@@ -62,3 +62,63 @@ fn scope_requires_both_turn_and_answer() {
         }
     );
 }
+
+#[test]
+fn signed_coordinates_keep_the_existing_signed_bit_pattern() {
+    assert_eq!(suggestion_signed(0), 0);
+    assert_eq!(suggestion_signed(i64::MAX as u64), i64::MAX);
+    assert_eq!(suggestion_signed(i64::MAX as u64 + 1), i64::MIN);
+    assert_eq!(suggestion_signed(u64::MAX), -1);
+}
+
+#[test]
+fn stored_document_keeps_answer_creation_and_deadline_distinct() {
+    use cma_core_store::suggestions::{decode, document};
+    use layer2_core::sandbox::suggestions::{
+        SuggestionContext, SuggestionStatus, SuggestionWork, STRATEGY_VERSION,
+    };
+    use mongodb::bson::Bson;
+
+    let mut work = SuggestionWork {
+        id: "suggestion-1".into(),
+        owner: SubjectId::new("subject"),
+        agent_id: AgentId("agt_fixture".into()),
+        scope: AnswerContext {
+            turn_sequence: 3,
+            answer_sequence: 7,
+        },
+        completed_sequence: 8,
+        strategy_version: STRATEGY_VERSION.into(),
+        authority: "fixture-authority".into(),
+        status: SuggestionStatus::Running,
+        context: SuggestionContext {
+            goal: "Inspect the result".into(),
+            answer: "The result is available".into(),
+            confirmed_resources: Vec::new(),
+        },
+        set: None,
+        created_at_ms: 1000,
+        started_at_ms: Some(1010),
+        deadline_ms: Some(1070),
+        observation: None,
+    };
+    let row = document(&work).unwrap();
+    assert_eq!(row.get_i64("answer_sequence").unwrap(), 7);
+    assert_eq!(row.get_i64("created_at_ms").unwrap(), 1000);
+    assert_eq!(row.get_i64("deadline_ms").unwrap(), 1070);
+    assert_eq!(decode(&row).unwrap(), work);
+    for (key, wrong) in [
+        ("answer_sequence", 1000_i64),
+        ("created_at_ms", 1070_i64),
+        ("deadline_ms", 1000_i64),
+    ] {
+        let mut changed = row.clone();
+        changed.insert(key, wrong);
+        assert!(decode(&changed).is_err());
+    }
+
+    work.deadline_ms = None;
+    let unpinned = document(&work).unwrap();
+    assert_eq!(unpinned.get("deadline_ms"), Some(&Bson::Null));
+    assert_eq!(decode(&unpinned).unwrap(), work);
+}
