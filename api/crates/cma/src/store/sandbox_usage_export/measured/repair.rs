@@ -54,7 +54,7 @@ impl CaptureStore {
                 .await
                 .map_err(unavailable)?
                 .ok_or_else(corrupt)?;
-            self.repair_publication(&MeasuredStream::read(&row)?, request)
+            self.repair_publication(&MeasuredStream::read(&row).map_err(format_error)?, request)
                 .await?;
             return Ok(false);
         }

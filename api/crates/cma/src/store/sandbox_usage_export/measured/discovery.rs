@@ -96,7 +96,7 @@ impl CaptureStore {
                         };
                         store
                             .collection(INVENTORY)
-                            .insert_one(stream.document().map_err(Domain)?)
+                            .insert_one(stream.document().map_err(format_error).map_err(Domain)?)
                             .session(&mut *session)
                             .await
                             .map_err(Driver)?;
@@ -125,7 +125,9 @@ impl CaptureStore {
                     .collection(INVENTORY)
                     .replace_one(
                         doc! {"_id":keys::id(&key)},
-                        document(&key, &authority).map_err(Domain)?,
+                        document(&key, &authority)
+                            .map_err(format_error)
+                            .map_err(Domain)?,
                     )
                     .upsert(true)
                     .session(session)
@@ -152,7 +154,7 @@ impl CaptureStore {
                 let prefix = keys::prefix("stream", &store.config.namespace);
                 let mut cursor = store
                     .collection(INVENTORY)
-                    .find(keys::page(&prefix, after).map_err(Domain)?)
+                    .find(keys::page(&prefix, after).map_err(format_error).map_err(Domain)?)
                     .sort(doc! {"_id":1})
                     .limit(16)
                     .session(&mut *session)
@@ -165,7 +167,7 @@ impl CaptureStore {
                     .transpose()
                     .map_err(Driver)?
                 {
-                    result.push(MeasuredStream::read(&row).map_err(Domain)?.key());
+                    result.push(MeasuredStream::read(&row).map_err(format_error).map_err(Domain)?.key());
                 }
                 store
                     .collection(INVENTORY)

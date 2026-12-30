@@ -9,6 +9,10 @@ pub(crate) mod contract;
 #[allow(dead_code)]
 pub(crate) mod identifier;
 #[cfg(feature = "reporting")]
+pub mod measured;
+#[allow(dead_code)]
+pub(crate) mod measured_rules;
+#[cfg(feature = "reporting")]
 mod outbox;
 #[cfg(feature = "reporting")]
 pub mod records;

@@ -18,3 +18,7 @@ pub use usage_export::contract::{
     retained_stream, signed_storage, valid_range_at, RetainedStream,
 };
 pub use usage_export::identifier::{key_scopes, key_target, AllocatedIdKind, KeyScope};
+pub use usage_export::measured_rules::{
+    measured_identity, measured_key_shape, measured_page_start, measured_stream_valid, MeasuredPageStart,
+    MeasuredStreamState,
+};

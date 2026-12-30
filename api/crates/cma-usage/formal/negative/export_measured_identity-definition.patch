@@ -1,0 +1,7 @@
+--- a/src/usage_export/measured_rules_spec.rs
++++ b/src/usage_export/measured_rules_spec.rs
+@@ -38,3 +38,3 @@
+ ) -> bool {
+-    result <==> key_matches
++    result ==> key_matches
+         && (forall |i: int| 0 <= i < 3 ==> #[trigger] ids@[i])

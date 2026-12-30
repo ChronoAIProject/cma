@@ -1,13 +1,12 @@
-use super::*;
-use layer2_core::sandbox_usage_evidence::MeasuredMinute;
+use super::records::MeasuredStream;
+use super::MeasuredFormatError;
+use crate::sandbox_usage_evidence::MeasuredMinute;
+use crate::usage_export::contract::{allocated_sequence, historical_gap};
+use crate::usage_export::records::ResourceSnapshot;
 use serde_json::{json, Value};
 
-pub(super) fn fact(
-    value: &MeasuredMinute,
-    resource: &ResourceSnapshot,
-    id: &str,
-    revision: u64,
-) -> Value {
+// formal: blocked — Serde JSON renders the measured metric and coverage fields for the retained fact. | measured_usage::measured_event_preserves_payload_and_time_bounds
+pub fn fact(value: &MeasuredMinute, resource: &ResourceSnapshot, id: &str, revision: u64) -> Value {
     let metric = |index: usize| {
         let m = &value.metrics[index];
         json!({"covered_binding_ms":m.covered_binding_ms,"expected_binding_ms":m.expected_binding_ms,
@@ -25,33 +24,35 @@ pub(super) fn fact(
         "coverage":{"cpu":metric(0),"memory":metric(1),"disk":metric(2)}})
 }
 
-pub(super) fn event(
+// formal: core — allocated_sequence checks the source cutoff and signed sequence before Serde JSON encoding. | usage_export::contract::allocated_sequence
+pub fn event(
     stream: &MeasuredStream,
-    input: &MeasuredInput,
+    minute: u64,
     event_id: &str,
     digest: &str,
     now: u64,
-) -> Result<Value, SandboxStoreError> {
-    if now < input.minute + 60 || stream.sequence >= i64::MAX as u64 {
-        return Err(corrupt());
-    }
+) -> Result<Value, MeasuredFormatError> {
+    let cutoff = minute + 60;
+    let sequence = allocated_sequence(stream.sequence, cutoff, now)
+        .map_err(|_| MeasuredFormatError::Corrupt)?;
     Ok(
         json!({"schema_version":1,"producer_namespace":stream.namespace,"stream_id":stream.id,"event_id":event_id,
-        "sequence":(stream.sequence+1).to_string(),"previous_event_digest":stream.previous_digest,
+        "sequence":sequence.to_string(),"previous_event_digest":stream.previous_digest,
         "owner_ref":{"issuer":stream.owner_issuer,"subject":stream.owner,"kind":"unresolved"},
         "sandbox_id":stream.sandbox_id,"source_epoch":stream.source_epoch,"basis":"measured",
         "metric_definition_version":"measured-v1","algorithm_version":"binding-integral-half-even-v1",
         "source_refs":[{"kind":"measured_manifest","id":digest,"revision":"1","part":"0"}],
-        "source_digest":digest,"observed_at_ms":((input.minute+60)*1000).to_string(),
-        "source_cutoff_ms":((input.minute+60)*1000).to_string(),"produced_at_ms":(now*1000).to_string()}),
+        "source_digest":digest,"observed_at_ms":(cutoff*1000).to_string(),
+        "source_cutoff_ms":(cutoff*1000).to_string(),"produced_at_ms":(now*1000).to_string()}),
     )
 }
 
-pub(super) fn open(mut event: Value, stream: &MeasuredStream) -> Value {
-    let ranges = if stream.tracking_started_at < stream.capture_start {
-        vec![
-            json!({"start_ms":(stream.tracking_started_at*1000).to_string(),"end_ms":(stream.capture_start*1000).to_string()}),
-        ]
+// formal: core — historical_gap selects the missing interval for the opening JSON. | usage_export::contract::historical_gap
+pub fn open(mut event: Value, stream: &MeasuredStream) -> Value {
+    let ranges = if let Some((from, to)) =
+        historical_gap(stream.tracking_started_at, stream.capture_start)
+    {
+        vec![json!({"start_ms":(from*1000).to_string(),"end_ms":(to*1000).to_string()})]
     } else {
         vec![]
     };

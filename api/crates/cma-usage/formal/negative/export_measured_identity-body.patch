@@ -1,0 +1,6 @@
+--- a/src/usage_export/measured_rules.rs
++++ b/src/usage_export/measured_rules.rs
+@@ -83,3 +83,2 @@
+         && labels_present[0]
+-        && labels_present[1]
+         && labels_present[2]

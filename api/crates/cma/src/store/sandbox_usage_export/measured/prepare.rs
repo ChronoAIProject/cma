@@ -214,7 +214,7 @@ impl CaptureStore {
             .values()
             .filter(|b| b.sandbox_id == stream.sandbox_id && b.owner_subject == stream.owner)
         {
-            let mut filter = keys::page(&keys::bridge(&binding.id), None)?;
+            let mut filter = keys::page(&keys::bridge(&binding.id), None).map_err(format_error)?;
             filter.insert("record.verified_from", doc! {"$lt":number(minute+60)?});
             filter.insert("record.verified_until", doc! {"$gt":number(minute)?});
             let mut cursor = self

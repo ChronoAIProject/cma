@@ -1,0 +1,7 @@
+--- a/src/usage_export/measured_rules.rs
++++ b/src/usage_export/measured_rules.rs
+@@ -52,3 +52,3 @@
+     }
+-    Some(MeasuredPageStart::After(after))
++    Some(MeasuredPageStart::Prefix)
+ }

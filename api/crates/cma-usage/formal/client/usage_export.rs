@@ -267,4 +267,57 @@ fn check_key_target() {
     assert(fact@ == "allocated-fact"@ && fact_part == Some(2));
 }
 
+fn check_measured_page(
+    prefix: &str, cursor: &str, foreign: &str, non_ascii: &str,
+)
+    requires
+        prefix.spec_bytes() == seq![b's', b'/'],
+        cursor.spec_bytes() == seq![b's', b'/', b'1'],
+        foreign.spec_bytes() == seq![b't', b'/', b'1'],
+        non_ascii.spec_bytes() == seq![195u8, 169u8, b'/'],
+{
+    let start = usage::measured_page_start(prefix, None);
+    assert(start matches Some(usage::MeasuredPageStart::Prefix));
+    let continuation = usage::measured_page_start(prefix, Some(cursor));
+    assert(continuation matches Some(usage::MeasuredPageStart::After(actual)) && actual@ == cursor@); // checks measured_page_rule as export_measured_page with check_measured_page in measured_usage::measured_inventory_bounds_use_typed_bson_ids
+    let refused = usage::measured_page_start(prefix, Some(foreign));
+    let non_ascii = usage::measured_page_start(non_ascii, None);
+    assert(refused.is_none() && non_ascii.is_none());
+}
+
+fn check_measured_key_shape() {
+    let sole_field = usage::measured_key_shape(1);
+    assert(sole_field); // checks measured_key_shape_rule as export_measured_key_shape with check_measured_key_shape in measured_usage::measured_inventory_bounds_use_typed_bson_ids
+    let empty = usage::measured_key_shape(0);
+    let extra = usage::measured_key_shape(2);
+    assert(!empty && !extra);
+}
+
+fn check_measured_stream() {
+    let state = usage::MeasuredStreamState {
+        tracking_start: 61, capture_start: 120,
+        next_minute: 240, replay_minute: 180, sequence: 1, previous_digest_valid: Some(true),
+    };
+    let accepted = usage::measured_stream_valid(state);
+    assert(accepted); // checks measured_stream_rule as export_measured_stream with check_measured_stream in measured_usage::measured_stream_preserves_record_and_replay_bounds
+    let missing = usage::measured_stream_valid(usage::MeasuredStreamState {
+        tracking_start: 61, capture_start: 120,
+        next_minute: 240, replay_minute: 180, sequence: 1, previous_digest_valid: None,
+    });
+    let outside = usage::measured_stream_valid(usage::MeasuredStreamState {
+        tracking_start: 61, capture_start: 120,
+        next_minute: 240, replay_minute: 300, sequence: 0, previous_digest_valid: None,
+    });
+    assert(!missing && !outside);
+}
+
+fn check_measured_identity() {
+    let bound = usage::measured_identity(true, [true; 3], [true; 4]);
+    assert(bound); // checks measured_identity_rule as export_measured_identity with check_measured_identity in measured_usage::measured_stream_preserves_record_and_replay_bounds
+    let wrong_key = usage::measured_identity(false, [true; 3], [true; 4]);
+    let wrong_epoch = usage::measured_identity(true, [true, true, false], [true; 4]);
+    let missing_owner = usage::measured_identity(true, [true; 3], [true, false, true, true]);
+    assert(!wrong_key && !wrong_epoch && !missing_owner);
+}
+
 }

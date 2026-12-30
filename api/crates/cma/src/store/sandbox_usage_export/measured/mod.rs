@@ -5,12 +5,9 @@ mod completeness_rebuild;
 mod delivery;
 mod discovery;
 mod freeze;
-mod keys;
 mod lease;
-mod payload;
 mod prepare;
 mod publish;
-mod records;
 mod repair;
 mod replay;
 mod transaction;
@@ -21,12 +18,28 @@ pub(crate) use prepare::MeasuredInput;
 use super::records::{decode, encode, hash, number, Captured, ResourceSnapshot, Stream};
 use super::{CaptureStore, CAPTURES, EVIDENCE, INVENTORY, OUTBOX, STREAMS};
 use crate::store::sandbox_events::TransactionEventError;
+use cma_usage::usage_export::measured::{keys, payload, records::*, MeasuredFormatError};
 use layer2_core::sandbox::store::SandboxStoreError;
 use mongodb::{
     bson::{doc, Document},
     ClientSession,
 };
-use records::*;
+
+#[derive(Clone, Debug)]
+pub(crate) struct MeasuredLease {
+    pub(super) stream: MeasuredStream,
+    pub(super) holder: String,
+    pub(super) generation: i64,
+    pub(super) now: u64,
+}
+
+fn format_error(error: MeasuredFormatError) -> SandboxStoreError {
+    match error {
+        MeasuredFormatError::Corrupt => corrupt(),
+        MeasuredFormatError::Unavailable => unavailable("measured usage record"),
+        MeasuredFormatError::Record(error) => super::evidence_error(error),
+    }
+}
 
 fn corrupt() -> SandboxStoreError {
     SandboxStoreError::Corrupt("measured usage evidence integrity conflict".into())
