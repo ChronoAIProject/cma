@@ -2,7 +2,13 @@ use std::time::Duration;
 
 use cma_documents::agent_artifact_policy::{validate_artifact_replay, ArtifactReplayFields};
 
-use super::{ArtifactBinding, StoredAgentArtifact};
+use super::{
+    authority_policy::{
+        check_artifact_publication_snapshot, check_artifact_publication_window,
+        ArtifactAuthorityError,
+    },
+    ArtifactBinding, StoredAgentArtifact,
+};
 use crate::resource_access::{
     AccessError, AuthorizedResource, ResourceAccessError, ResourceAccessSnapshot,
     ResourceAccessStoreError, ResourceCapability, ResourceTarget,
@@ -26,26 +32,35 @@ impl ArtifactPublication {
         }
     }
     pub fn require_current(&self) -> Result<(), ResourceAccessError> {
-        if tokio::time::Instant::now() >= self.deadline {
-            return Err(AccessError::RevalidationRequired.into());
-        }
-        self.authorized
-            .decision
-            .require(ResourceCapability::ManageSharing)?;
-        Ok(())
+        check_artifact_publication_window(tokio::time::Instant::now() >= self.deadline, || {
+            self.authorized
+                .decision
+                .require(ResourceCapability::ManageSharing)
+        })
+        .map_err(|error| match error {
+            ArtifactAuthorityError::Observation(error) => error.into(),
+            ArtifactAuthorityError::Rejected => AccessError::RevalidationRequired.into(),
+        })
     }
     pub fn validate_snapshot(
         &self,
         snapshot: &ResourceAccessSnapshot,
     ) -> Result<(), ResourceAccessError> {
         self.require_current()?;
-        if snapshot.fence() != self.authorized.snapshot.fence()
-            || ArtifactBinding::from_snapshot(snapshot)? != self.record.binding
-            || snapshot.scope(&self.target())? != self.authorized.snapshot.scope(&self.target())?
-        {
-            return Err(ResourceAccessStoreError::Conflict.into());
-        }
-        Ok(())
+        check_artifact_publication_snapshot(
+            snapshot.fence() == self.authorized.snapshot.fence(),
+            || Ok(ArtifactBinding::from_snapshot(snapshot)? == self.record.binding),
+            || {
+                Ok(snapshot.scope(&self.target())?
+                    == self.authorized.snapshot.scope(&self.target())?)
+            },
+        )
+        .map_err(
+            |error: ArtifactAuthorityError<ResourceAccessStoreError>| match error {
+                ArtifactAuthorityError::Observation(error) => error.into(),
+                ArtifactAuthorityError::Rejected => ResourceAccessStoreError::Conflict.into(),
+            },
+        )
     }
     // formal: blocked — tokio::time::Instant and AccessDecision::require gate retained bytes. The proved replay rule then checks the requested and stored identities.
     pub fn replay(

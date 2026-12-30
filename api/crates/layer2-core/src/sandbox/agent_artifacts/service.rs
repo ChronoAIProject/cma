@@ -4,7 +4,7 @@ use cma_documents::agent_artifact_admission::valid_artifact_publication_key;
 use cma_documents::agent_artifact_policy::{validate_artifact_lookup, validate_artifact_page_row};
 use cma_documents::rules::{page_cursor, page_window};
 
-use super::*;
+use super::{authority_policy::permits_artifact_publication, *};
 use crate::resource_access::{
     AccessError, AccessPurpose, AuthorizedResource, CallerContext, ResourceAccessError,
     ResourceAccessService, ResourceAccessStoreError, ResourceActor, ResourceCapability,
@@ -75,11 +75,13 @@ impl AgentArtifactService {
             agent_id: agent_id.clone(),
         };
         let (authorized, actor) = if let Some(context) = context {
-            if caller != &context.caller
-                || !context.validate_principal()
-                || !matches!(&context.actor, ResourceActor::Human { subject }
-                    | ResourceActor::Api { subject, delegation_id: None } if subject == &caller.subject)
-            {
+            let caller_matches = caller == &context.caller;
+            if !permits_artifact_publication(
+                caller_matches,
+                caller_matches && context.validate_principal(),
+                &context.actor,
+                &caller.subject,
+            ) {
                 return Err(AccessError::NotFound.into());
             }
             (
