@@ -1,5 +1,5 @@
---- a/src/profiles/snapshot_rules_spec.rs
-+++ b/src/profiles/snapshot_rules_spec.rs
+--- a/src/profiles/rules_spec.rs
++++ b/src/profiles/rules_spec.rs
 @@ -32,3 +32,2 @@
              &&& heredoc_marker_at(line@, index as int)
 -            &&& forall|i: int| 0 <= i < index ==> #[trigger] line@[i] != b'<' || line@[i + 1] != b'<'

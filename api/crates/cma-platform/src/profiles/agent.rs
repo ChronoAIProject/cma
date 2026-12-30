@@ -6,7 +6,7 @@ use super::common::{validate_metadata, AgentProfileRef, ProfileError, ProfileVis
 use super::content_digest;
 use super::validation::validate_internal_visibility;
 
-pub use super::snapshot_agent::{AgentProfileContent, AgentProfileRevision, AgentProfileSnapshot, ThinkingEffort, PermissionLevel, SkillSource, SkillRef};
+pub use cma_sandbox_domain::profiles::agent::{AgentProfileContent, AgentProfileRevision, AgentProfileSnapshot, ThinkingEffort, PermissionLevel, SkillSource, SkillRef};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

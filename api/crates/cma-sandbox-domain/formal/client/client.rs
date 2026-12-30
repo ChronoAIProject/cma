@@ -4,6 +4,7 @@ use vstd::prelude::*;
 mod budget_error_client;
 mod first_message_shape_client;
 mod provisioning_client;
+mod profile_snapshot_client;
 mod quota_client;
 
 include!("access_audit_client.rs");

@@ -1,4 +1,4 @@
-use cma_platform::rules::*;
+use cma_sandbox_domain::profiles::rules::*;
 use vstd::prelude::*;
 use vstd::string::StringSliceAdditionalSpecFns;
 

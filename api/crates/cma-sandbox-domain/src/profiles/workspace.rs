@@ -3,8 +3,8 @@ use std::collections::BTreeSet;
 use cma_types::WorkspaceProfileId;
 use serde::{Deserialize, Serialize};
 
-use super::snapshot_common::{AgentProfileRef, ProfileError};
-use super::snapshot_validation::{validate_command, validate_workspace_name, MAX_COMMAND_BYTES};
+use super::common::{AgentProfileRef, ProfileError};
+use super::validation::{validate_command, validate_workspace_name, MAX_COMMAND_BYTES};
 
 const AFTER_CREDENTIALS: &str = "# cma:after-credentials\n";
 

@@ -1,5 +1,5 @@
---- a/src/profiles/snapshot_rules.rs
-+++ b/src/profiles/snapshot_rules.rs
+--- a/src/profiles/rules.rs
++++ b/src/profiles/rules.rs
 @@ -165,3 +165,3 @@
      }
 -    true

@@ -1,6 +1,6 @@
 use serde_json::json;
 
-fn sandbox_content() -> cma_platform::profiles::SandboxProfileContent {
+fn sandbox_content() -> cma_sandbox_domain::profiles::SandboxProfileContent {
     serde_json::from_value(json!({
         "cpu_millis": 100,
         "memory_mib": 128,
@@ -14,7 +14,7 @@ fn sandbox_content() -> cma_platform::profiles::SandboxProfileContent {
 
 #[test]
 fn profile_commands_preserve_byte_and_heredoc_boundaries() {
-    use cma_platform::profiles::{validate_command, ProfileError};
+    use cma_sandbox_domain::profiles::{validate_command, ProfileError};
 
     for command in [
         "é".repeat(2048),
@@ -52,7 +52,7 @@ fn profile_commands_preserve_byte_and_heredoc_boundaries() {
 
 #[test]
 fn workspace_name_requires_an_ascii_letter_or_digit_first() {
-    use cma_platform::profiles::validate_workspace_name;
+    use cma_sandbox_domain::profiles::validate_workspace_name;
     assert_eq!(validate_workspace_name("7.repo-a_b"), Ok(()));
     assert_eq!(validate_workspace_name(&"a".repeat(64)), Ok(()));
     for invalid in ["", "_a", ".a", "-a", "a/b", "é", &"a".repeat(65)] {
@@ -65,7 +65,7 @@ fn workspace_name_requires_an_ascii_letter_or_digit_first() {
 
 #[test]
 fn existing_grants_preserve_the_legacy_model_connection_until_replaced() {
-    use cma_platform::profiles::ModelAccess;
+    use cma_sandbox_domain::profiles::ModelAccess;
     use cma_types::ServiceId;
     let mut content = sandbox_content();
     content.service_scopes = vec![ServiceId::new("ornn-api")];
@@ -98,7 +98,7 @@ fn existing_grants_preserve_the_legacy_model_connection_until_replaced() {
 
 #[test]
 fn agent_content_reports_the_first_invalid_field() {
-    use cma_platform::profiles::{
+    use cma_sandbox_domain::profiles::{
         AgentProfileContent, PermissionLevel, SkillRef, SkillSource, ThinkingEffort,
     };
     use cma_types::SkillId;
@@ -133,7 +133,7 @@ fn agent_content_reports_the_first_invalid_field() {
 
 #[test]
 fn runtime_image_uses_a_repository_and_a_lowercase_sha256_digest() {
-    use cma_platform::profiles::valid_runtime_image;
+    use cma_sandbox_domain::profiles::valid_runtime_image;
 
     let digest = "0123456789abcdef".repeat(4);
     let long_name = "a".repeat(2048);
@@ -169,7 +169,7 @@ fn runtime_image_uses_a_repository_and_a_lowercase_sha256_digest() {
 
 #[test]
 fn sandbox_capacity_reports_the_first_invalid_field() {
-    use cma_platform::profiles::{
+    use cma_sandbox_domain::profiles::{
         ProfileCapacityBounds, SandboxProfileContent, WorkspaceProfileRef,
     };
     use cma_types::WorkspaceProfileId;

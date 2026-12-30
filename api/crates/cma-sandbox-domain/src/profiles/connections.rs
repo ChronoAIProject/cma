@@ -2,9 +2,9 @@
 
 use std::collections::BTreeSet;
 
-use crate::ServiceId;
+use cma_types::ServiceId;
 
-use super::snapshot_sandbox::{ModelAccess, SandboxProfileContent};
+use super::sandbox::{ModelAccess, SandboxProfileContent};
 
 impl SandboxProfileContent {
     /// Existing published revisions may contain a model service in the old
@@ -47,7 +47,7 @@ impl SandboxProfileContent {
                 services.push(service.clone());
             }
         }
-        use super::snapshot_rules::{model_connection, ModelConnection};
+        use super::rules::{model_connection, ModelConnection};
         let provider = match model_connection(
             self.model_access == ModelAccess::OwnCredentials,
             grants

@@ -8,7 +8,7 @@ use super::common::{
 use super::content_digest;
 use super::validation::validate_internal_visibility;
 
-pub use super::snapshot_workspace::{WorkspaceLocation, WorkspaceProfileContent, WorkspaceProfileRevision, WorkspaceProfileSnapshot};
+pub use cma_sandbox_domain::profiles::workspace::{WorkspaceLocation, WorkspaceProfileContent, WorkspaceProfileRevision, WorkspaceProfileSnapshot};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

@@ -1,5 +1,5 @@
---- a/src/profiles/snapshot_rules_spec.rs
-+++ b/src/profiles/snapshot_rules_spec.rs
+--- a/src/profiles/rules_spec.rs
++++ b/src/profiles/rules_spec.rs
 @@ -53,3 +53,2 @@
      &&& result < declaration@.len() ==> heredoc_ascii_space(declaration@[result as int])
 -    &&& forall|i: int| 0 <= i < result ==> !heredoc_ascii_space(#[trigger] declaration@[i])

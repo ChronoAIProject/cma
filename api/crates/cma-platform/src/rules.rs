@@ -5,7 +5,7 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 include!("rules_spec.rs");
 
-pub use crate::profiles::snapshot_rules::*;
+pub use cma_sandbox_domain::profiles::rules::*;
 
 mod proof_annotations {
     #[allow(unused_macros)]

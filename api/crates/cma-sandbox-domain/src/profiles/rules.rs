@@ -1,7 +1,7 @@
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
-include!("snapshot_rules_spec.rs");
+include!("rules_spec.rs");
 
 mod proof_annotations {
     #[allow(unused_macros)]

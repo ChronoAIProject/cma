@@ -1,7 +1,7 @@
 use cma_types::{AgentProfileId, SkillId};
 use serde::{Deserialize, Serialize};
 
-use super::snapshot_common::ProfileError;
+use super::common::ProfileError;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -54,7 +54,7 @@ pub struct AgentProfileContent {
 impl AgentProfileContent {
     // formal: core — Convert the draft fields into bounded content facts and preserve the exact refusal. | rules::agent_content_refusal
     pub fn validate(&self) -> Result<(), ProfileError> {
-        use super::snapshot_rules::{agent_content_refusal, AgentContentRefusal};
+        use super::rules::{agent_content_refusal, AgentContentRefusal};
         match agent_content_refusal(
             self.model
                 .as_ref()

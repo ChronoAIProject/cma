@@ -1,4 +1,4 @@
-pub use super::snapshot_common::{
+pub use cma_sandbox_domain::profiles::common::{
     AgentProfileRef, ProfileError, ProfileVisibility, SandboxProfileRef, WorkspaceProfileRef,
 };
 pub use crate::rules::MAX_PROFILE_NAME_BYTES;

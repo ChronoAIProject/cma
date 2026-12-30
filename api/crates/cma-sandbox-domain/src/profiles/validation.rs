@@ -1,6 +1,6 @@
-use super::snapshot_common::ProfileError;
-pub use super::snapshot_rules::MAX_COMMAND_BYTES;
-use super::snapshot_rules::{
+use super::common::ProfileError;
+pub use super::rules::MAX_COMMAND_BYTES;
+use super::rules::{
     classify_profile_command, contains_heredoc_pair, first_heredoc_marker,
     heredoc_delimiter_bounds, heredoc_token_end, require_profile_command, workspace_name,
     HeredocLine, ProfileCommandKind,
@@ -57,7 +57,7 @@ pub fn validate_workspace_name(name: &str) -> Result<(), ProfileError> {
     }
 }
 
-pub fn validate_commands(commands: &[String], maximum: usize) -> Result<(), ProfileError> {
+pub(super) fn validate_commands(commands: &[String], maximum: usize) -> Result<(), ProfileError> {
     if commands.len() > maximum {
         return Err(ProfileError::new("too_many_commands", "commands"));
     }

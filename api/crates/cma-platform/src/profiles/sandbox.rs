@@ -10,7 +10,7 @@ use super::content_digest;
 use super::validation::validate_internal_visibility;
 use super::{PublicValueScanError, PublicValueScanner};
 
-pub use super::snapshot_sandbox::{ModelAccess, EnvironmentVariable, ProfileCapacityBounds, SandboxProfileContent, SandboxProfileRevision, SandboxProfileSnapshot};
+pub use cma_sandbox_domain::profiles::sandbox::{ModelAccess, EnvironmentVariable, ProfileCapacityBounds, SandboxProfileContent, SandboxProfileRevision, SandboxProfileSnapshot};
 
 /// Platform scanner policy applied to a retained Sandbox profile.
 #[async_trait::async_trait]

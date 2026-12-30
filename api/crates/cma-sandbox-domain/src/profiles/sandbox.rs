@@ -5,9 +5,9 @@ use cma_sandbox_contract::provider_selection::AgentProvider;
 use cma_types::{SandboxProfileId, ServiceId};
 use serde::{Deserialize, Serialize};
 
-use super::snapshot_common::{ProfileError, WorkspaceProfileRef};
-use super::snapshot_rules::valid_runtime_image;
-use super::snapshot_validation::validate_commands;
+use super::common::{ProfileError, WorkspaceProfileRef};
+use super::rules::valid_runtime_image;
+use super::validation::validate_commands;
 
 const RESERVED_ENVIRONMENT_NAMES: &[&str] = &["PATH", "HOME"];
 
@@ -92,7 +92,7 @@ impl SandboxProfileContent {
     }
 
     pub fn validate(&self, bounds: ProfileCapacityBounds) -> Result<(), ProfileError> {
-        use super::snapshot_rules::{
+        use super::rules::{
             sandbox_capacity_refusal, SandboxBounds, SandboxCapacity, SandboxCapacityRefusal,
         };
         let bounds = SandboxBounds {
