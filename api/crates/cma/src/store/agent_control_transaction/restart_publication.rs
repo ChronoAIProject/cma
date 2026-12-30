@@ -28,7 +28,7 @@ use mongodb::{
     ClientSession,
 };
 
-#[path = "publication_error.rs"]
+#[path = "../../../../cma-core-store/src/control_publication_error.rs"]
 mod error;
 pub(in crate::store) use error::PublicationError;
 
