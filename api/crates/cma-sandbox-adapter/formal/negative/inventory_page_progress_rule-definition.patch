@@ -1,0 +1,9 @@
+--- a/src/native_ownership/inventory_gate_spec.rs
++++ b/src/native_ownership/inventory_gate_spec.rs
+@@ -57,5 +57,5 @@
+         Ok(()) => !repeated && pages < 100,
+         Err(InventoryPageRefusal::DidNotAdvance) => repeated,
+-        Err(InventoryPageRefusal::PageBound) => !repeated && pages >= 100,
++        Err(InventoryPageRefusal::PageBound) => pages >= 100,
+         _ => false,
+     }
