@@ -18,15 +18,13 @@ pub const DEFAULT_VISITOR_SANDBOX_LIMIT: u16 = 1;
 pub const DEFAULT_RETENTION_GRACE: Duration = Duration::from_secs(7 * 24 * 60 * 60);
 pub const DEFAULT_INACTIVITY_PAUSE_AFTER_SECONDS: u64 = 15 * 60;
 
-pub use super::sandbox_origin::SandboxOrigin;
+pub use cma_sandbox_domain::sandbox_origin::SandboxOrigin;
 
 pub(super) fn validate_origin(origin: &SandboxOrigin) -> Result<(), SandboxServiceError> {
-    if let Some((_, id)) = origin.replay_key() {
-        if id.trim().is_empty() || id.len() > 128 || id.chars().any(char::is_control) {
-            return Err(SandboxServiceError::InvalidOrigin);
-        }
-    }
-    Ok(())
+    origin
+        .is_valid()
+        .then_some(())
+        .ok_or(SandboxServiceError::InvalidOrigin)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

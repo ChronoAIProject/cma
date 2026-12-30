@@ -249,7 +249,6 @@ mod capacity;
 #[allow(clippy::module_inception)]
 mod sandbox;
 pub use capacity::{OwnerSandboxCapacity, SandboxCapacitySnapshot, SandboxQuotaUsage};
-mod sandbox_origin;
 mod service;
 mod service_access;
 mod service_access_service;

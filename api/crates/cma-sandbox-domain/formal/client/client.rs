@@ -7,6 +7,7 @@ mod first_message_shape_client;
 mod provisioning_client;
 mod profile_snapshot_client;
 mod quota_client;
+mod sandbox_origin_client;
 
 include!("access_audit_client.rs");
 include!("access_services_client.rs");

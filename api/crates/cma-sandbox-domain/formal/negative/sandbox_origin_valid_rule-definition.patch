@@ -1,0 +1,9 @@
+--- a/src/sandbox_origin_spec.rs
++++ b/src/sandbox_origin_spec.rs
+@@ -53,5 +53,5 @@
+ 
+ pub open spec fn sandbox_origin_valid_rule(origin: &SandboxOrigin, valid: bool) -> bool {
+-    valid <==> match origin {
++    valid ==> match origin {
+         SandboxOrigin::Manual => true,
+         SandboxOrigin::Trigger { launch_id } => valid_origin_text_rule(launch_id@, true),

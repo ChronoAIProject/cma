@@ -1972,3 +1972,19 @@ items = [
     "agent_operation_delivery::RetiredPromptEvidence::recovered_at",
     "agent_operation_delivery::RetiredPromptEvidence::failed_at",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Own retained Sandbox origin values, replay keys, and replay ID validation."
+items = [
+    "sandbox_origin",
+    "sandbox_origin::SandboxOrigin",
+    "sandbox_origin::SandboxOrigin::Manual",
+    "sandbox_origin::SandboxOrigin::Trigger",
+    "sandbox_origin::SandboxOrigin::Trigger::launch_id",
+    "sandbox_origin::SandboxOrigin::Lifecycle",
+    "sandbox_origin::SandboxOrigin::Lifecycle::operation_id",
+    "sandbox_origin::SandboxOrigin::replay_key",
+    "sandbox_origin::SandboxOrigin::is_valid",
+    "sandbox_origin::valid_origin_text",
+]

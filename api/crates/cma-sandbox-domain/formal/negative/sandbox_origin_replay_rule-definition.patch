@@ -1,0 +1,9 @@
+--- a/src/sandbox_origin_spec.rs
++++ b/src/sandbox_origin_spec.rs
+@@ -6,5 +6,5 @@
+ ) -> bool {
+     match origin {
+-        SandboxOrigin::Manual => key is None,
++        SandboxOrigin::Manual => true,
+         SandboxOrigin::Trigger { launch_id } => {
+             &&& key is Some

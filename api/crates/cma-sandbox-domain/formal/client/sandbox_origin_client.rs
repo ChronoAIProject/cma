@@ -1,0 +1,30 @@
+use cma_sandbox_domain::sandbox_origin::{SandboxOrigin, valid_origin_text};
+use vstd::prelude::*;
+
+verus! {
+
+pub fn check_sandbox_origin_replay(origin: &SandboxOrigin) {
+    let key = origin.replay_key();
+    assert((origin is Manual) == (key is None)); // checks sandbox_origin_replay_rule with check_sandbox_origin_replay in sandbox_origin::origin_replay_keys_keep_the_source_namespace
+    if let SandboxOrigin::Trigger { launch_id } = origin {
+        assert(key->Some_0.0@ == "trigger"@ && key->Some_0.1@ == launch_id@);
+    }
+    if let SandboxOrigin::Lifecycle { operation_id } = origin {
+        assert(key->Some_0.0@ == "lifecycle"@ && key->Some_0.1@ == operation_id@);
+    }
+}
+
+pub fn check_origin_text() {
+    let empty = valid_origin_text("");
+    assert(!empty); // checks valid_origin_text_rule with check_origin_text in sandbox_origin::origin_validation_refuses_controls_and_overlong_text
+    let blank = valid_origin_text(" ");
+    assert(!blank);
+}
+
+pub fn check_sandbox_origin_valid() {
+    let manual = SandboxOrigin::Manual;
+    let valid = manual.is_valid();
+    assert(valid); // checks sandbox_origin_valid_rule with check_sandbox_origin_valid in sandbox_origin::origin_validation_refuses_controls_and_overlong_text
+}
+
+} // verus!
