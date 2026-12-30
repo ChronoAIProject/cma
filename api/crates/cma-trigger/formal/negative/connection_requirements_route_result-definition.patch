@@ -3,5 +3,5 @@
 @@ -7,3 +7,3 @@
  pub open spec fn connection_requirements_route_result(provider: bool, integration_count: usize, result: bool) -> bool {
 -    result == (integration_count > 0 ==> provider)
-+    integration_count != 1 ==> result == (integration_count > 0 ==> provider)
++    (provider || integration_count != 1) ==> result == (integration_count > 0 ==> provider)
  }
