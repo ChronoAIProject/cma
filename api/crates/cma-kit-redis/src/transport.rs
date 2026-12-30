@@ -65,7 +65,7 @@ impl WakeConfig {
         Ok(Self { client, scope })
     }
 
-    // formal: no decision — Allocate bounded channels and carry the original configuration to their driver.
+    // formal: blocked — Tokio mpsc allocates the fixed queue and Redis supplies the client handle. The driver keeps the checked topic and shard bound. | real_valkey_carries_only_scoped_bounded_discovery_and_recovers
     pub fn wake_pair(
         self,
         recipient: AddressPart,
@@ -196,7 +196,7 @@ async fn publish(
         .map(|_| ())
 }
 
-// formal: no decision — Supply the fixed connection, response and pipeline bounds.
+// formal: blocked — Redis AsyncConnectionConfig builds the socket settings from fixed connection, response and queue bounds. | real_valkey_carries_only_scoped_bounded_discovery_and_recovers
 fn connection_config() -> AsyncConnectionConfig {
     AsyncConnectionConfig::new()
         .set_connection_timeout(Some(CONNECT_TIMEOUT))
