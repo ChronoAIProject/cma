@@ -6,6 +6,9 @@ use crate::store::transaction_terminal::{
 use cma_operation_runner::agent_ownership::heartbeat_diagnostics::{
     HeartbeatAttempt, MONGO_MAX_TIME_MS_EXPIRED,
 };
+use cma_operation_runner::agent_ownership::membership_lifecycle::{
+    lifecycle_collection, prior_incarnation_write, LifecycleCollections,
+};
 use layer2_core::agent_ownership::{HEARTBEAT_INTERVAL_MS, STORE_DEADLINE_MS};
 use mongodb::bson::Bson;
 use mongodb::error::{Error, ErrorKind, WriteConcernError, WriteFailure};
@@ -213,15 +216,11 @@ impl MongoAgentOwnership {
         // observe its departure before this restarted pod enters the active ring.
         let mut superseded_prior = false;
         if let Some((pod_uid, _, prior_id, prior_incarnation)) = prior_target {
-            superseded_prior = lifecycle::supersede_prior_incarnation(
-                self,
-                &member.instance_id,
-                pod_uid,
-                prior_id,
-                prior_incarnation,
-                now_ms,
-            )
-            .await?;
+            let (filter, update) =
+                prior_incarnation_write(&member.instance_id, pod_uid, prior_id, prior_incarnation, now_ms);
+            superseded_prior = self
+                .close_member(prior_id, filter, update.into(), "register_expire_prior")
+                .await?;
             if superseded_prior {
                 tokio::time::sleep(Duration::from_millis(400)).await;
                 if let Ok(fresh_now) = self.server_now().await {
@@ -707,5 +706,18 @@ fn heartbeat_requires_a_positive_whole_millisecond_after_the_response_margin() {
     );
 }
 
-mod lifecycle;
-pub(super) use lifecycle::{lifecycle_coll, lifecycle_renewal_sets, LifecycleRenewalSets};
+pub(super) use cma_operation_runner::agent_ownership::membership_lifecycle::{
+    lifecycle_renewal_sets, LifecycleRenewalSets,
+};
+
+pub(super) fn lifecycle_coll(resource: LifecycleResource) -> &'static str {
+    lifecycle_collection(
+        resource,
+        LifecycleCollections {
+            sandbox: super::super::sandbox_mongo::SANDBOXES,
+            workspace: super::super::sandbox_mongo::WORKSPACES,
+            agent: super::super::sandbox_mongo::AGENTS,
+            outbox: "outbox_debts",
+        },
+    )
+}

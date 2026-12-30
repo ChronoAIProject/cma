@@ -9,6 +9,7 @@ mod coordination;
 pub mod heartbeat_diagnostics;
 pub mod heartbeat_retry;
 pub mod lease_operation;
+pub mod membership_lifecycle;
 mod observations;
 mod policy;
 pub mod provenance;

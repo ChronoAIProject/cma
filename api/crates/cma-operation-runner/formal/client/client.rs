@@ -736,6 +736,7 @@ include!("fenced_driver_client.rs");
 include!("operation_context_client.rs");
 
 include!("ownership_client.rs");
+include!("membership_lifecycle_client.rs");
 include!("record_rules_client.rs");
 
 include!("receiver_maintenance_client.rs");

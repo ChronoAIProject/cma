@@ -315,3 +315,6 @@ mod workspace_attempt;
 
 #[path = "ownership/workspace_publication.rs"]
 mod workspace_publication;
+
+#[path = "ownership/membership_lifecycle.rs"]
+mod membership_lifecycle;
