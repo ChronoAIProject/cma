@@ -98,6 +98,7 @@ pub(in crate::store) fn reopened_stream(
         .map(|output| output.stream_id))
 }
 
+#[path = "../../../../cma-core-store/src/conversation_terminal_text.rs"]
 mod published_text;
 
 pub(in crate::store) use published_text::finish_published_text;
