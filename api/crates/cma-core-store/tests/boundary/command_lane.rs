@@ -1,5 +1,5 @@
 use cma_core_store::command_lane::{
-    fields, invalid_counters, read, require_destructive_settlement,
+    diagnose_invalid_counters as invalid_counters, fields, read, require_destructive_settlement,
 };
 use layer2_core::ids::AgentCommandId;
 use layer2_core::sandbox::agent_io::{CommandClaim, CommandLane, CommandLease, CommandLedgerError};

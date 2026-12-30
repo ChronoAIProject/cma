@@ -1,4 +1,4 @@
-use crate::command_lane::rules::{
+use cma_core_store::command_lane::{
     decode_counters, destructive_settlement, encode_counters, invalid_counters, lane_header_matches,
     valid_lane_lease, DestructiveKind, LaneLeaseFacts, SettlementLease, SettlementStatus,
     SettlementVerdict,
@@ -8,7 +8,7 @@ use vstd::prelude::*;
 verus! {
     fn check_invalid_counters(last: Option<i64>, next: Option<i64>) {
         let absent = invalid_counters(Some(3), None);
-        assert(!absent); // checks invalid_lane_counters_rule with check_invalid_counters in lane_counters_preserve_missing_fence_default_and_diagnostic_kind
+        assert(!absent); // checks invalid_lane_counters_rule with command_lane_client::check_invalid_counters in command_lane::lane_counters_preserve_missing_fence_default_and_diagnostic_kind
         assert(invalid_counters(Some(3), Some(0)));
         let actual = invalid_counters(last, next);
         assert(actual == (last.is_some() && last.unwrap() <= 0 || next.is_some() && next.unwrap() <= 0));
@@ -16,7 +16,7 @@ verus! {
 
     fn check_lane_counters(last: i64, next: Option<i64>) {
         let legacy = decode_counters(3, None);
-        assert(legacy == Some((3, 1))); // checks lane_counters_rule with check_lane_counters in lane_counters_preserve_missing_fence_default_and_diagnostic_kind
+        assert(legacy == Some((3, 1))); // checks lane_counters_rule with command_lane_client::check_lane_counters in command_lane::lane_counters_preserve_missing_fence_default_and_diagnostic_kind
         assert(decode_counters(3, Some(0)).is_none());
         let actual = decode_counters(last, next);
         if let Some((order, fence)) = actual {
@@ -29,7 +29,7 @@ verus! {
 
     fn check_lane_encoding(last: u64, next: u64) {
         let overflow = encode_counters(4, 9_223_372_036_854_775_808u64);
-        assert(overflow.is_none()); // checks lane_encoding_rule with check_lane_encoding in lane_write_preserves_signed_keys_and_refuses_out_of_range_counts
+        assert(overflow.is_none()); // checks lane_encoding_rule with command_lane_client::check_lane_encoding in command_lane::lane_write_preserves_signed_keys_and_refuses_out_of_range_counts
         assert(encode_counters(4, 7) == Some((4, 7)));
         let actual = encode_counters(last, next);
         assert(actual.is_some() == (last <= i64::MAX as u64 && next <= i64::MAX as u64));
@@ -41,7 +41,7 @@ verus! {
     fn check_lane_header(observed: Option<&str>, requested: &str, seen_version: Option<i64>, version: i64) {
         proof! { reveal_strlit("agt_other"); reveal_strlit("agt_lane"); }
         let other = lane_header_matches(Some("agt_other"), "agt_lane", Some(1), 1);
-        assert(!other); // checks lane_header_rule with check_lane_header in lane_requires_the_exact_identity_and_schema
+        assert(!other); // checks lane_header_rule with command_lane_client::check_lane_header in command_lane::lane_requires_the_exact_identity_and_schema
         assert(lane_header_matches(Some("agt_lane"), "agt_lane", Some(1), 1));
         let actual = lane_header_matches(observed, requested, seen_version, version);
         assert(actual == (observed.is_some() && observed.unwrap()@ == requested@ && seen_version == Some(version)));
@@ -50,7 +50,7 @@ verus! {
     fn check_lane_lease(lease: LaneLeaseFacts<'_>, agent_id: &str, next_fence: u64) {
         let equal = LaneLeaseFacts { retained_agent_id: "agt_lane", fence: 7, expiry_valid: true };
         let stale = valid_lane_lease(equal, "agt_lane", 7);
-        assert(!stale); // checks lane_lease_rule with check_lane_lease in lease_requires_the_lane_agent_a_prior_fence_and_valid_expiry
+        assert(!stale); // checks lane_lease_rule with command_lane_client::check_lane_lease in command_lane::lease_requires_the_lane_agent_a_prior_fence_and_valid_expiry
         let prior = LaneLeaseFacts { retained_agent_id: "agt_lane", fence: 6, expiry_valid: true };
         assert(valid_lane_lease(prior, "agt_lane", 7));
         let ghost id = lease.retained_agent_id;
@@ -64,7 +64,7 @@ verus! {
         proof! { reveal_strlit("op_current"); }
         let stop = SettlementLease::Current { stored_op_id: "op_current", kind: DestructiveKind::Stop };
         let wrong_status = destructive_settlement("op_current", stop, Some(SettlementStatus::Deleting));
-        assert(wrong_status == SettlementVerdict::Stale); // checks destructive_settlement_rule with check_destructive_settlement in destructive_settlement_requires_matching_authority_and_preserves_refusals
+        assert(wrong_status == SettlementVerdict::Stale); // checks destructive_settlement_rule with command_lane_client::check_destructive_settlement in command_lane::destructive_settlement_requires_matching_authority_and_preserves_refusals
         let admissible = destructive_settlement("op_current", stop, Some(SettlementStatus::Stopping));
         assert(admissible == SettlementVerdict::Allowed);
         let missing = destructive_settlement("op_current", SettlementLease::Missing, None);
@@ -74,7 +74,11 @@ verus! {
 
         let actual = destructive_settlement(id, lease, status);
         if actual == SettlementVerdict::Allowed {
-            assert(matches!(lease, SettlementLease::Current { stored_op_id, .. } if stored_op_id@ == id@ && id@.len() > 0));
+            assert(id@.len() > 0);
+            match lease {
+                SettlementLease::Current { stored_op_id, .. } => assert(stored_op_id@ == id@),
+                _ => assert(false),
+            }
             assert(status.is_some());
         }
         if matches!(lease, SettlementLease::Missing) {

@@ -1,6 +1,6 @@
 --- a/src/command_lane/rules.rs
 +++ b/src/command_lane/rules.rs
-@@ -114,3 +114,3 @@
+@@ -115,3 +115,3 @@
      match (kind, status) {
 -        (DestructiveKind::Stop, SettlementStatus::Stopping | SettlementStatus::Stopped)
 +        (DestructiveKind::Stop, SettlementStatus::Stopping | SettlementStatus::Stopped | SettlementStatus::Deleting)

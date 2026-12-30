@@ -9,27 +9,24 @@ use crate::command_reconcile_heads::bson_integer;
 
 pub(crate) mod rules;
 
-use rules::{
-    decode_counters, destructive_settlement, encode_counters, lane_header_matches,
-    valid_lane_lease, DestructiveKind, LaneLeaseFacts, SettlementLease, SettlementStatus,
-    SettlementVerdict,
-};
+#[cfg(verus_keep_ghost)]
+include!("command_lane/client_exports_spec.rs");
 
-// formal: core — Apply the counter diagnostic to fields accepted by Document::get_i64. | rules::invalid_counters
-pub fn invalid_counters(document: &Document) -> bool {
+// formal: core — Apply the counter diagnostic to fields accepted by Document::get_i64. | command_lane::rules::invalid_counters
+pub fn diagnose_invalid_counters(document: &Document) -> bool {
     rules::invalid_counters(
         document.get_i64("last_order").ok(),
         document.get_i64("next_fence").ok(),
     )
 }
 
-// formal: core — Decode the MongoDB BSON envelope and lease, then apply the lane rules. | rules::lane_header_matches
+// formal: core — Decode the MongoDB BSON envelope and lease, then apply the lane rules. | command_lane::rules::lane_header_matches
 pub fn read(
     document: &Document,
     agent_id: &str,
     schema_version: i64,
 ) -> Result<CommandLane, CommandLedgerError> {
-    if !lane_header_matches(
+    if !rules::lane_header_matches(
         document.get_str("_id").ok(),
         agent_id,
         bson_integer(document.get("document_schema_version")),
@@ -46,7 +43,7 @@ pub fn read(
         _ => return Err(CommandLedgerError::Corrupt),
     };
     let (last_order, next_fence) =
-        decode_counters(last_order, next_fence).ok_or(CommandLedgerError::Corrupt)?;
+        rules::decode_counters(last_order, next_fence).ok_or(CommandLedgerError::Corrupt)?;
     let lease: Option<CommandLease> = match document.get("lease") {
         None | Some(Bson::Null) => None,
         Some(value) => Some(
@@ -55,8 +52,8 @@ pub fn read(
         ),
     };
     if let Some(lease) = &lease {
-        if !valid_lane_lease(
-            LaneLeaseFacts {
+        if !rules::valid_lane_lease(
+            rules::LaneLeaseFacts {
                 retained_agent_id: lease.claim.agent_id.as_str(),
                 fence: lease.claim.fence,
                 expiry_valid: layer2_core::seconds_from_rfc3339(&lease.expires_at).is_some(),
@@ -74,10 +71,10 @@ pub fn read(
     })
 }
 
-// formal: core — Write the checked counters and driver's serialized lease to their original BSON keys. | rules::encode_counters
+// formal: core — Write the checked counters and driver's serialized lease to their original BSON keys. | command_lane::rules::encode_counters
 pub fn fields(lane: &CommandLane, schema_version: i64) -> Result<Document, CommandLedgerError> {
-    let (last_order, next_fence) =
-        encode_counters(lane.last_order, lane.next_fence).ok_or(CommandLedgerError::Corrupt)?;
+    let (last_order, next_fence) = rules::encode_counters(lane.last_order, lane.next_fence)
+        .ok_or(CommandLedgerError::Corrupt)?;
     Ok(doc! {
         "document_schema_version": schema_version,
         "last_order": last_order,
@@ -86,7 +83,7 @@ pub fn fields(lane: &CommandLane, schema_version: i64) -> Result<Document, Comma
     })
 }
 
-// formal: core — Read the BSON lease and Agent status before applying the destructive settlement verdict. | rules::destructive_settlement
+// formal: core — Read the BSON lease and Agent status before applying the destructive settlement verdict. | command_lane::rules::destructive_settlement
 pub fn require_destructive_settlement(
     agent: &Document,
     op_id: &str,
@@ -96,38 +93,38 @@ pub fn require_destructive_settlement(
         .ok()
         .map(|raw| mongodb::bson::deserialize_from_document::<ActiveOpLease>(raw.clone()));
     let lease = match &decoded {
-        None => SettlementLease::Missing,
-        Some(Err(_)) => SettlementLease::Malformed,
-        Some(Ok(lease)) => SettlementLease::Current {
+        None => rules::SettlementLease::Missing,
+        Some(Err(_)) => rules::SettlementLease::Malformed,
+        Some(Ok(lease)) => rules::SettlementLease::Current {
             stored_op_id: &lease.op_id,
             kind: match lease.op_kind {
-                MajorOpKind::StopAgent => DestructiveKind::Stop,
+                MajorOpKind::StopAgent => rules::DestructiveKind::Stop,
                 MajorOpKind::DeleteAgent
                 | MajorOpKind::RemoveWorkspace
-                | MajorOpKind::RetireSandbox => DestructiveKind::Delete,
-                _ => DestructiveKind::Other,
+                | MajorOpKind::RetireSandbox => rules::DestructiveKind::Delete,
+                _ => rules::DestructiveKind::Other,
             },
         },
     };
-    let status = if matches!(lease, SettlementLease::Current { .. }) {
+    let status = if matches!(lease, rules::SettlementLease::Current { .. }) {
         agent
             .get("status")
             .and_then(|value| {
                 mongodb::bson::deserialize_from_bson::<AgentStatus>(value.clone()).ok()
             })
             .map(|status| match status {
-                AgentStatus::Stopping => SettlementStatus::Stopping,
-                AgentStatus::Stopped => SettlementStatus::Stopped,
-                AgentStatus::Deleting => SettlementStatus::Deleting,
-                AgentStatus::Deleted => SettlementStatus::Deleted,
-                _ => SettlementStatus::Other,
+                AgentStatus::Stopping => rules::SettlementStatus::Stopping,
+                AgentStatus::Stopped => rules::SettlementStatus::Stopped,
+                AgentStatus::Deleting => rules::SettlementStatus::Deleting,
+                AgentStatus::Deleted => rules::SettlementStatus::Deleted,
+                _ => rules::SettlementStatus::Other,
             })
     } else {
         None
     };
-    match destructive_settlement(op_id, lease, status) {
-        SettlementVerdict::Allowed => Ok(()),
-        SettlementVerdict::Stale => Err(CommandLedgerError::StaleClaim),
-        SettlementVerdict::Corrupt => Err(CommandLedgerError::Corrupt),
+    match rules::destructive_settlement(op_id, lease, status) {
+        rules::SettlementVerdict::Allowed => Ok(()),
+        rules::SettlementVerdict::Stale => Err(CommandLedgerError::StaleClaim),
+        rules::SettlementVerdict::Corrupt => Err(CommandLedgerError::Corrupt),
     }
 }

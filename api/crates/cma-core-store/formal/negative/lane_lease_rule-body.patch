@@ -1,6 +1,6 @@
 --- a/src/command_lane/rules.rs
 +++ b/src/command_lane/rules.rs
-@@ -54,3 +54,3 @@
+@@ -55,3 +55,3 @@
          && lease.fence != 0
 -        && lease.fence < next_fence
 +        && lease.fence <= next_fence

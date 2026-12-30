@@ -4,7 +4,9 @@ use mongodb::bson::Document;
 
 use super::super::sandbox_mongo::DOCUMENT_SCHEMA_VERSION;
 
-pub(super) use command_lane::{invalid_counters, require_destructive_settlement};
+pub(super) use command_lane::{
+    diagnose_invalid_counters as invalid_counters, require_destructive_settlement,
+};
 
 pub(in crate::store) fn read(
     document: &Document,
