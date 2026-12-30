@@ -35,6 +35,8 @@ struct RestartedSession {
     receipt: DurableAgentControlReceipt,
     replay_history: bool,
     replay: Option<tokio::task::JoinHandle<layer3_adapter::Result<()>>>,
+    attached_permission: Option<layer3_adapter::PermissionLevel>,
+    resent_settings: Arc<Mutex<Vec<ConversationInput>>>,
 }
 
 impl RuntimeBoundary {
@@ -101,21 +103,6 @@ impl RuntimeBoundary {
     }
 }
 
-fn assert_control_runtime(observed: &RuntimeIdentity, sandbox: &Sandbox) {
-    let runtime = sandbox.runtime.as_ref().unwrap();
-    let home = sandbox
-        .lifecycle
-        .home
-        .as_ref()
-        .unwrap()
-        .attachment()
-        .unwrap();
-    assert_eq!(observed.sandbox_id, sandbox.id.as_str());
-    assert_eq!(observed.boot_id, runtime.boot_id.as_deref().unwrap());
-    assert_eq!(observed.generation, runtime.provision_generation.unwrap());
-    assert_eq!(observed.home_identity, home.identity().unwrap());
-}
-
 #[async_trait::async_trait]
 impl HostedBackend for RuntimeBoundary {
     async fn provision(
@@ -174,6 +161,8 @@ impl HostedBackend for RuntimeBoundary {
                         receipt,
                         replay_history: self.replay_restart_history,
                         replay: None,
+                        attached_permission: None,
+                        resent_settings: Arc::default(),
                     });
             }
             _ => {}
@@ -191,6 +180,7 @@ impl HostedBackend for RuntimeBoundary {
         settings: HostedAgentOpenSettings,
         updates: mpsc::Sender<ConversationUpdate>,
     ) -> layer3_adapter::Result<ConversationChannel> {
+        let attached_permission = settings.retained_permission;
         let channel = self
             .backend
             .attach_agent(
@@ -203,7 +193,7 @@ impl HostedBackend for RuntimeBoundary {
                 updates.clone(),
             )
             .await?;
-        let replay_history = self
+        let (replay_history, resent_settings) = self
             .restarted_sessions
             .lock()
             .unwrap()
@@ -215,7 +205,13 @@ impl HostedBackend for RuntimeBoundary {
                     && agent.conversation_id.0.as_ref() == conversation
                     && agent.cwd == cwd
             })
-            .is_some_and(|session| session.start_replay(&channel, updates));
+            .map_or((false, None), |session| {
+                session.attached_permission = attached_permission;
+                (
+                    session.start_replay(&channel, updates),
+                    Some(session.resent_settings.clone()),
+                )
+            });
         if let Some((store, sandbox_id)) = self
             .touch_sandbox_on_restart
             .as_ref()
@@ -232,13 +228,21 @@ impl HostedBackend for RuntimeBoundary {
         let input = ConversationInputSender::spawn(1, move |input| {
             let sender = channel.input.clone();
             let prompts = prompts.clone();
+            let resent_settings = resent_settings.clone();
             async move {
+                let configuration = resent_settings
+                    .as_ref()
+                    .filter(|_| matches!(&input, ConversationInput::Configure { .. }))
+                    .map(|received| (received, input.clone()));
                 let task = matches!(
                     &input,
                     ConversationInput::Prompt(_) | ConversationInput::RecoverablePrompt { .. }
                 )
                 .then(|| input.clone());
                 sender.send(input).await?;
+                if let Some((received, configuration)) = configuration {
+                    received.lock().unwrap().push(configuration);
+                }
                 if let Some(task) = task {
                     prompts.lock().unwrap().push(task);
                     if lose_response {
@@ -457,6 +461,8 @@ async fn initial_task_public_uncertain_runtime_write_requires_recovery_without_r
     exercise_restart("uncertain").await;
 }
 
+mod control_runtime;
+use control_runtime::assert_control_runtime;
 mod owner_stop;
 mod workspace_removal;
 

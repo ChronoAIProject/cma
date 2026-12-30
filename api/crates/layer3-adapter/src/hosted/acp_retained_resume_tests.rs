@@ -209,3 +209,147 @@ async fn reopened_bridge_reuses_proven_binding_without_another_close_or_load() {
     };
     open_retained(config, serve, client).await.unwrap();
 }
+
+async fn selected_mode(server: &mut ServerSocket, expected: &str) -> serde_json::Value {
+    let mode = receive_json(server).await;
+    assert_eq!(mode["method"], "session/set_mode");
+    assert_eq!(mode["params"], json!({"sessionId":HELD,"modeId":expected}));
+    mode
+}
+
+#[tokio::test]
+async fn replacement_attach_preserves_both_confirmed_modes_without_rewriting_model_or_effort() {
+    use crate::PermissionLevel::{Autonomous, Guarded};
+
+    for (profile_mode, stored_permission, expected_mode, channel) in [
+        ("agent-full-access", Some(Guarded), "read-only", true),
+        ("read-only", Some(Autonomous), "agent-full-access", false),
+        ("read-only", None, "read-only", true),
+        ("agent-full-access", None, "agent-full-access", false),
+    ] {
+        let mut config = settings(Some(profile_mode), false);
+        config.channel_tool = channel.then(|| channel_tool_tests::binding(Some(HELD)));
+        config.retained_permission = stored_permission;
+        let (client, mut server) = socket_pair().await;
+        send_ready(&mut server, "agent-1").await;
+        let serve = async move {
+            let initialize = receive_json(&mut server).await;
+            assert_eq!(initialize["method"], "initialize");
+            reject(&mut server, &initialize).await;
+            let mode = selected_mode(&mut server, expected_mode).await;
+            respond(&mut server, &mode, json!({})).await;
+            if channel {
+                let effort = receive_json(&mut server).await;
+                assert_eq!(effort["method"], "session/set_config_option");
+                assert_eq!(effort["params"]["value"], "low");
+                respond(
+                    &mut server,
+                    &effort,
+                    json!({"configOptions":[{
+                        "id":"reasoning_effort","currentValue":"low","options":[{"value":"low"}]
+                    }]}),
+                )
+                .await;
+            }
+            no_more_requests(&mut server).await;
+        };
+        open_retained(config, serve, client).await.unwrap();
+    }
+}
+
+#[tokio::test]
+async fn missing_mode_ack_refuses_the_replacement_writer() {
+    let mut config = settings(Some("agent-full-access"), false);
+    config.retained_permission = Some(crate::PermissionLevel::Guarded);
+    let (client, mut server) = socket_pair().await;
+    send_ready(&mut server, "agent-1").await;
+    let serve = async move {
+        let initialize = receive_json(&mut server).await;
+        reject(&mut server, &initialize).await;
+        let mode = selected_mode(&mut server, "read-only").await;
+        send_json(&mut server, json!({"jsonrpc":"2.0","id":mode["id"]})).await;
+        no_more_requests(&mut server).await;
+    };
+    assert!(matches!(
+        open_retained(config, serve, client).await,
+        Err(AdapterError::Unavailable(_))
+    ));
+}
+
+#[tokio::test]
+async fn revive_load_applies_confirmed_choices_before_returning_a_writer() {
+    let mut config = configured("access");
+    config.permission_mode = Some("agent-full-access".into());
+    config.retained_permission = Some(crate::PermissionLevel::Guarded);
+    let (client, mut server) = socket_pair().await;
+    send_ready(&mut server, "agent-1").await;
+    let serve = async move {
+        let initialize = receive_json(&mut server).await;
+        respond(
+            &mut server,
+            &initialize,
+            json!({"agentCapabilities":{
+                "mcpCapabilities":{"http":true},"sessionCapabilities":{"resume":{}}
+            }}),
+        )
+        .await;
+        restore(&mut server, "session/resume").await;
+        let mode = selected_mode(&mut server, "read-only").await;
+        respond(&mut server, &mode, json!({})).await;
+        no_more_requests(&mut server).await;
+    };
+    open_retained(config, serve, client).await.unwrap();
+}
+
+#[tokio::test]
+async fn image_reopen_restores_confirmed_choices_on_the_proven_binding() {
+    let mut config = configured("access");
+    config.access_tool = Some(
+        access_tool_tests::binding(None)
+            .with_reopened_conversation(HELD)
+            .unwrap(),
+    );
+    config.retained_permission = Some(crate::PermissionLevel::Autonomous);
+    let expected = digest(&config);
+    let (client, mut server) = socket_pair().await;
+    send_ready(&mut server, "agent-1").await;
+    let serve = async move {
+        let initialize = receive_json(&mut server).await;
+        reject(&mut server, &initialize).await;
+        adoption(&mut server, &expected, "", "").await;
+        completion(&mut server, &expected, "").await;
+        let mode = selected_mode(&mut server, "agent-full-access").await;
+        respond(&mut server, &mode, json!({})).await;
+        completion(&mut server, &expected, "").await;
+        no_more_requests(&mut server).await;
+    };
+    open_retained(config, serve, client).await.unwrap();
+}
+
+#[tokio::test]
+async fn restart_retries_the_same_confirmed_mode_after_exact_session_absence() {
+    let mut config = configured("access");
+    config.access_tool = Some(access_tool_tests::binding(Some(HELD)));
+    config.retained_permission = Some(crate::PermissionLevel::Autonomous);
+    let expected = digest(&config);
+    let (client, mut server) = socket_pair().await;
+    send_ready(&mut server, "agent-1").await;
+    let serve = async move {
+        let initialize = receive_json(&mut server).await;
+        reject(&mut server, &initialize).await;
+        let first = selected_mode(&mut server, "agent-full-access").await;
+        send_json(
+            &mut server,
+            json!({"jsonrpc":"2.0","id":first["id"],
+                "error":{"code":-32603,"message":"Internal error",
+                    "data":{"details":format!("Session {HELD} not found")}}}),
+        )
+        .await;
+        adoption(&mut server, &expected, "", "none").await;
+        restore(&mut server, "session/resume").await;
+        let retry = selected_mode(&mut server, "agent-full-access").await;
+        respond(&mut server, &retry, json!({})).await;
+        no_more_requests(&mut server).await;
+    };
+    open_retained(config, serve, client).await.unwrap();
+}
