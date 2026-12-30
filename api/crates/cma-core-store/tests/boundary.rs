@@ -603,3 +603,6 @@ mod conversation_pending_approvals;
 
 #[path = "boundary/conversation_receipt_replay.rs"]
 mod conversation_receipt_replay;
+
+#[path = "boundary/legacy_sandbox.rs"]
+mod legacy_sandbox;

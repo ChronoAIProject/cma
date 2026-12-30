@@ -6,6 +6,7 @@ mod conversation_pending_approvals_client;
 mod conversation_receipt_replay_client;
 mod conversation_terminal_text_client;
 mod creation_evidence_client;
+mod legacy_sandbox_client;
 mod outbox_debt_state_client;
 mod workspace_worker_store_client;
 
