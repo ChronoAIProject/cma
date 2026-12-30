@@ -1,4 +1,15 @@
-use super::*;
+use cma_gateway::bot_worker::BotWorker;
+use layer2_core::bots::{test_support as tests, *};
+use std::{
+    sync::{Arc, Mutex},
+    time::{Duration, SystemTime},
+};
+mod connections;
+mod disabled_rotation;
+mod effect_custody;
+mod effect_store_failures;
+mod fixture;
+use fixture::Fixture;
 
 #[tokio::test]
 async fn scheduled_rotation_includes_the_three_day_boundary_and_requires_expiry() {

@@ -1,14 +1,14 @@
-use super::*;
+use super::BotWorker;
 use layer2_core::bots::{test_support as tests, *};
 use std::{
     sync::{Arc, Mutex},
     time::{Duration, SystemTime},
 };
-mod boundary_cases;
-mod connections;
-mod disabled_rotation;
-mod effect_custody;
-mod effect_store_failures;
+#[allow(
+    dead_code,
+    reason = "The external boundary cases use the full recording fixture"
+)]
+#[path = "../../tests/bot_worker/fixture.rs"]
 mod fixture;
 use fixture::Fixture;
 

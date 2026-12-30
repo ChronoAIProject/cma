@@ -10,7 +10,7 @@ pub fn check_bot_renewal(eligible: bool, now: u64, expiry: u64) {
     let expired = bot_renewal_due(true, u64::MAX, Some(u64::MAX));
     let absent = bot_renewal_due(true, 100, None);
     let ghost exact = computed == (eligible && (expiry as int) - (now as int) <= 259_200);
-    assert(exact && edge && !later && expired && !absent); // checks bot_renewal_rule with worker_cases::check_bot_renewal in bot_worker::execution_tests::scheduled_rotation_includes_the_three_day_boundary_and_requires_expiry
+    assert(exact && edge && !later && expired && !absent); // checks bot_renewal_rule with worker_cases::check_bot_renewal in bot_worker::scheduled_rotation_includes_the_three_day_boundary_and_requires_expiry
 }
 
 pub fn check_bot_recovery(conflict: bool, pending: bool, creating: bool) {
@@ -28,7 +28,7 @@ pub fn check_bot_recovery(conflict: bool, pending: bool, creating: bool) {
         BotRecovery::Retry { step } => step@ == "dependency_retry"@,
         _ => false,
     };
-    assert(exact && (fenced is Preserve) && (kept is Preserve) && deferred && repeats); // checks bot_recovery_rule with worker_cases::check_bot_recovery in bot_worker::execution_tests::effect_store_failures::reservation_and_settlement_unknowns_never_start_compensating_effects
+    assert(exact && (fenced is Preserve) && (kept is Preserve) && deferred && repeats); // checks bot_recovery_rule with worker_cases::check_bot_recovery in bot_worker::effect_store_failures::reservation_and_settlement_unknowns_never_start_compensating_effects
 }
 
 pub fn check_revoke_old_bot_key(id: &str) {
@@ -42,7 +42,7 @@ pub fn check_revoke_old_bot_key(id: &str) {
         reveal_strlit("route");
         reveal_strlit("active");
     }
-    assert(unknown && !agent && !route && !active); // checks revoke_old_bot_key_rule with worker_cases::check_revoke_old_bot_key in bot_worker::execution_tests::disabled_rotation::disabled_renewal_preserves_only_the_bound_key_until_enable_reconciles_it
+    assert(unknown && !agent && !route && !active); // checks revoke_old_bot_key_rule with worker_cases::check_revoke_old_bot_key in bot_worker::disabled_rotation::disabled_renewal_preserves_only_the_bound_key_until_enable_reconciles_it
 }
 
 pub fn check_earlier_route_expiry(agent: u64, route: u64) {
@@ -50,7 +50,7 @@ pub fn check_earlier_route_expiry(agent: u64, route: u64) {
     let earlier = earlier_route_expiry(120, 119);
     let tied = earlier_route_expiry(120, 120);
     let ghost exact = selected == (agent > route);
-    assert(exact && earlier && !tied); // checks earlier_route_expiry_rule with worker_cases::check_earlier_route_expiry in bot_worker::execution_tests::minted_credentials_retain_the_first_expiring_key
+    assert(exact && earlier && !tied); // checks earlier_route_expiry_rule with worker_cases::check_earlier_route_expiry in bot_worker::minted_credentials_retain_the_first_expiring_key
 }
 
 pub fn check_replacement_generation(current: u64) {
@@ -61,7 +61,7 @@ pub fn check_replacement_generation(current: u64) {
         Some(next) => next as int == current as int + 1,
         None => current == u64::MAX,
     };
-    assert(advanced && top == Some(u64::MAX) && exhausted is None); // checks replacement_generation_rule with worker_cases::check_replacement_generation in bot_worker::execution_tests::rotation_recovers_lost_replies_without_revoking_retained_keys
+    assert(advanced && top == Some(u64::MAX) && exhausted is None); // checks replacement_generation_rule with worker_cases::check_replacement_generation in bot_worker::rotation_recovers_lost_replies_without_revoking_retained_keys
 }
 
 pub fn check_reconcile_bot_route(delivery: bool, connection: bool) {
@@ -69,7 +69,7 @@ pub fn check_reconcile_bot_route(delivery: bool, connection: bool) {
     let relay = reconcile_bot_route(true, false);
     let connected = reconcile_bot_route(true, true);
     let disabled = reconcile_bot_route(false, false);
-    assert((actual == (delivery && !connection)) && relay && !connected && !disabled); // checks reconcile_bot_route_rule with worker_cases::check_reconcile_bot_route in bot_worker::execution_tests::disabled_rotation::disabled_renewal_preserves_only_the_bound_key_until_enable_reconciles_it
+    assert((actual == (delivery && !connection)) && relay && !connected && !disabled); // checks reconcile_bot_route_rule with worker_cases::check_reconcile_bot_route in bot_worker::disabled_rotation::disabled_renewal_preserves_only_the_bound_key_until_enable_reconciles_it
 }
 
 pub fn check_created_channel(expected: &str, received: &str, same_keys: bool) {
@@ -79,7 +79,7 @@ pub fn check_created_channel(expected: &str, received: &str, same_keys: bool) {
     let wrong_keys = created_channel_matches("record", "record", false);
     proof { reveal_strlit("record"); reveal_strlit("foreign"); }
     let ghost meaning = actual == (same_keys && expected@ == received@);
-    assert(meaning && exact && !foreign && !wrong_keys); // checks created_channel_rule with worker_cases::check_created_channel in bot_worker::execution_tests::creation_refuses_foreign_channel_and_unrequested_attached_routes
+    assert(meaning && exact && !foreign && !wrong_keys); // checks created_channel_rule with worker_cases::check_created_channel in bot_worker::creation_refuses_foreign_channel_and_unrequested_attached_routes
 }
 
 pub fn check_created_routes(expected: &str, actual: &[String]) {
@@ -90,7 +90,7 @@ pub fn check_created_routes(expected: &str, actual: &[String]) {
     let exact = created_routes_match(true, Some("route"), &route);
     let wrong_keys = created_routes_match(false, Some("route"), &route);
     let ghost meaning = observed == (actual.len() == 1 && actual@[0]@ == expected@);
-    assert(meaning && !missing && empty && exact && !wrong_keys); // checks created_routes_rule with worker_cases::check_created_routes in bot_worker::execution_tests::creation_refuses_foreign_channel_and_unrequested_attached_routes
+    assert(meaning && !missing && empty && exact && !wrong_keys); // checks created_routes_rule with worker_cases::check_created_routes in bot_worker::creation_refuses_foreign_channel_and_unrequested_attached_routes
 }
 
 }
