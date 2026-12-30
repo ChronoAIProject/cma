@@ -13,7 +13,7 @@ use serde::Serialize;
 use utoipa::ToSchema;
 
 use super::account_deletion::AccountReader;
-use crate::AuthenticatedCaller;
+use crate::{account_read_matches, AuthenticatedCaller};
 
 #[derive(Serialize, ToSchema)]
 pub struct AccountQuota {
@@ -71,12 +71,18 @@ pub fn router(reader: Arc<dyn AccountQuotaReader>) -> Router {
 /// Observe the currently signed-in account's applicable limits and daily window.
 #[utoipa::path(get, path = "/api/v1/account/quota", tag = "account",
     responses((status = 200, body = AccountQuota), (status = 401), (status = 403)))]
+// formal: core — Check exact account identity before invoking the quota reader. | request_rules::account_read_matches
 async fn read(
     State(reader): State<Arc<dyn AccountQuotaReader>>,
     AuthenticatedCaller(caller): AuthenticatedCaller,
     AccountReader(authority): AccountReader,
 ) -> Response {
-    if authority.is_none_or(|authority| authority.subject() != &caller.subject) {
+    if !account_read_matches(
+        caller.subject.as_str(),
+        authority
+            .as_ref()
+            .map(|authority| authority.subject().as_str()),
+    ) {
         let status = StatusCode::FORBIDDEN;
         return super::problem_response(
             status,

@@ -88,30 +88,32 @@ pub fn guild_shares_router(
 /// The caller must be the owner, a signed person or a direct personal key.
 /// A proxy key has no digest of directly introspected material. Binding keys
 /// have their own restricted interface. Layer 2 checks the granting target.
+// formal: core — Project trusted HTTP evidence and task-local key identity before the Guild owner decision. | request_rules::guild_management_allowed
 async fn personal_owner(request: Request, next: Next) -> Response {
     let extensions = request.extensions();
-    let direct_key = extensions.get::<AuthenticatedSubject>().is_some()
-        && extensions.get::<AuthMethod>().is_none()
-        && matches!(
-            ApprovalOrigin::current(),
-            Some(ApprovalOrigin::AgentKey {
-                id: Some(_),
-                sha256: Some(_)
-            })
-        );
-    let personal = direct_key
-        || crate::guild_subject_allowed(
-            extensions
-                .get::<AuthenticatedSubject>()
-                .map(|caller| caller.subject().as_str()),
-            extensions.get::<AuthMethod>().is_some(),
-            extensions
-                .get::<OwnerSessionAuthority>()
-                .map(|authority| authority.subject().as_str()),
-            extensions
-                .get::<GuildSharePerson>()
-                .map(|person| person.subject().as_str()),
-        );
+    let caller = extensions.get::<AuthenticatedSubject>();
+    let binding = extensions.get::<AuthMethod>().is_some();
+    let origin = if caller.is_some() && !binding {
+        ApprovalOrigin::current()
+    } else {
+        None
+    };
+    let (key_id_present, digest_present) = match origin {
+        Some(ApprovalOrigin::AgentKey { id, sha256 }) => (id.is_some(), sha256.is_some()),
+        _ => (false, false),
+    };
+    let personal = crate::guild_management_allowed(
+        caller.map(|caller| caller.subject().as_str()),
+        binding,
+        extensions
+            .get::<OwnerSessionAuthority>()
+            .map(|authority| authority.subject().as_str()),
+        extensions
+            .get::<GuildSharePerson>()
+            .map(|person| person.subject().as_str()),
+        key_id_present,
+        digest_present,
+    );
     if personal {
         return super::management::run(request, next).await;
     }

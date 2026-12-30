@@ -946,3 +946,95 @@ pub fn check_entry_timestamp(bytes: &[u8]) {
 }
 
 }
+
+verus! {
+
+pub fn check_account_read_evidence<T>(binding: bool, session: Option<T>, key: Option<T>) {
+    use cma_api_rest::account_read_evidence;
+    let ghost original_session = session;
+    let ghost original_key = key;
+    let chosen = account_read_evidence(binding, session, key);
+    assert(binding ==> chosen.is_none()); // checks account_read_evidence_rule with check_account_read_evidence in account_reads_apply_binding_veto_and_owner_evidence_precedence
+    assert(!binding && original_session.is_some() ==> chosen == original_session);
+    assert(!binding && original_session.is_none() ==> chosen == original_key);
+    let owner = account_read_evidence(false, Some(3u8), Some(7u8));
+    let key = account_read_evidence(false, None, Some(7u8));
+    let binding = account_read_evidence(true, Some(3u8), Some(7u8));
+    assert(owner == Some(3u8) && key == Some(7u8) && binding.is_none());
+}
+
+pub fn check_account_read_subject(caller: &str, reader: Option<&str>) {
+    use cma_api_rest::account_read_matches;
+
+    let allowed = account_read_matches(caller, reader);
+    assert(allowed <==> reader.is_some() && reader.unwrap()@ == caller@); // checks account_read_subject_rule with check_account_read_subject in account_reads_apply_binding_veto_and_owner_evidence_precedence
+    let exact = account_read_matches("owner", Some("owner"));
+    let foreign = account_read_matches("owner", Some("foreign"));
+    let absent = account_read_matches("owner", None);
+    assert(exact && !foreign && !absent);
+}
+
+pub fn check_guild_management(
+    caller: Option<&str>, binding: bool, session: Option<&str>, signed: Option<&str>,
+    key_id: bool, digest: bool,
+) {
+    use cma_api_rest::guild_management_allowed;
+    let allowed = guild_management_allowed(caller, binding, session, signed, key_id, digest);
+    assert(caller.is_some() && binding ==> !allowed); // checks guild_management_rule with check_guild_management in personal_key_route_rules_preserve_port_decisions
+    assert(caller.is_none() ==> allowed);
+    assert(caller.is_some() && !binding ==> (allowed <==>
+        key_id && digest || session.is_some() && session.unwrap()@ == caller.unwrap()@
+        || signed.is_some() && signed.unwrap()@ == caller.unwrap()@));
+    let key = guild_management_allowed(Some("owner"), false, None, None, true, true);
+    let proxy = guild_management_allowed(Some("owner"), false, None, None, true, false);
+    let foreign = guild_management_allowed(Some("owner"), false, Some("other"), None, false, false);
+    let scoped = guild_management_allowed(Some("owner"), true, Some("owner"), None, true, true);
+    assert(key && !proxy && !foreign && !scoped);
+}
+
+pub fn check_subscription_caller(configured: &str, requested: &str, person: bool, id: Option<&str>, digest: Option<&str>) {
+    use cma_api_rest::{subscription_caller_plan, SubscriptionCallerPlan::*};
+    let ghost required = configured@ == requested@;
+    let plan = subscription_caller_plan(configured, requested, person, id, digest);
+    assert(required && !person && id.is_some() && digest.is_some()
+        && id.unwrap()@.len() > 0 && digest.unwrap()@.len() > 0 ==> plan == CheckOutside(id.unwrap(), digest.unwrap())); // checks subscription_caller_rule with check_subscription_caller in personal_key_route_rules_preserve_port_decisions
+    assert((plan is Allow) <==> !required || person);
+    assert(required && !person && (id.is_none() || digest.is_none()
+        || id.unwrap()@.len() == 0 || digest.unwrap()@.len() == 0) ==> plan is Refuse);
+    let ordinary = subscription_caller_plan("subscription", "ordinary", false, None, None);
+    let owner = subscription_caller_plan("subscription", "subscription", true, None, None);
+    let key = subscription_caller_plan("subscription", "subscription", false, Some("id"), Some("digest"));
+    let empty = subscription_caller_plan("subscription", "subscription", false, Some("id"), Some(""));
+    assert(ordinary is Allow && owner is Allow && key == CheckOutside("id", "digest") && empty is Refuse);
+}
+
+pub fn check_subscription_attribution<T>(subscription: bool, success: bool, attribution: T) {
+    use cma_api_rest::subscription_attribution;
+    let ghost selected = attribution;
+    let reply = subscription_attribution(subscription, success, attribution);
+    assert(reply.is_some() <==> subscription && success); // checks subscription_attribution_rule with check_subscription_attribution in personal_key_route_rules_preserve_port_decisions
+    assert(reply.is_some() ==> reply == Some(selected));
+    let success = subscription_attribution(true, true, 4u8);
+    let failed = subscription_attribution(true, false, 4u8);
+    let ordinary = subscription_attribution(false, true, 4u8);
+    assert(success == Some(4u8) && failed.is_none() && ordinary.is_none());
+}
+
+pub fn check_management_audit<T>(
+    safe: bool, success: bool, agent_key: bool, signed: bool, key_id: Option<T>,
+) {
+    use cma_api_rest::management_audit;
+    let ghost original = key_id;
+    let plan = management_audit(safe, success, agent_key, signed, key_id);
+    assert(!safe && success && agent_key ==> plan == Some(("agent_key", original))); // checks management_audit_rule with check_management_audit in personal_key_route_rules_preserve_port_decisions
+    assert(plan.is_some() <==> !safe && success);
+    assert(!safe && success && !agent_key ==> plan == Some((if signed { "signed_person" } else { "owner" }, None)));
+    let attributed = management_audit(false, true, true, true, Some(7u8));
+    let missing = management_audit::<u8>(false, true, true, true, None);
+    let safe = management_audit(true, true, true, true, Some(7u8));
+    let failed = management_audit(false, false, true, true, Some(7u8));
+    assert(attributed == Some(("agent_key", Some(7u8))) && missing == Some(("agent_key", None)));
+    assert(safe.is_none() && failed.is_none());
+}
+
+}

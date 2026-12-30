@@ -1475,3 +1475,78 @@ async fn subscription_sign_in_checks_the_exact_nonempty_direct_key() {
         ],
     );
 }
+
+#[test]
+fn personal_key_route_rules_preserve_port_decisions() {
+    use cma_api_rest::{
+        guild_management_allowed, management_audit, subscription_attribution,
+        subscription_caller_plan, SubscriptionCallerPlan::*,
+    };
+
+    let caller = Some("account-owner");
+    assert!(guild_management_allowed(
+        caller, false, None, None, true, true
+    ));
+    assert!(!guild_management_allowed(
+        caller, true, caller, caller, true, true
+    ));
+    assert!(!guild_management_allowed(
+        caller, false, None, None, true, false
+    ));
+    assert!(!guild_management_allowed(
+        caller, false, None, None, false, true
+    ));
+    assert!(!guild_management_allowed(
+        caller,
+        false,
+        Some("other"),
+        Some("other"),
+        false,
+        false
+    ));
+    assert!(guild_management_allowed(
+        caller, false, None, caller, false, false
+    ));
+    assert!(guild_management_allowed(
+        None, true, None, None, false, false
+    ));
+
+    let plan = |required, person, id, digest| {
+        let requested = if required { "subscription" } else { "ordinary" };
+        subscription_caller_plan("subscription", requested, person, id, digest)
+    };
+    assert_eq!(plan(false, false, None, None), Allow);
+    assert_eq!(plan(true, true, None, None), Allow);
+    assert_eq!(
+        plan(true, false, Some("key"), Some("digest")),
+        CheckOutside("key", "digest")
+    );
+    assert_eq!(plan(true, false, Some("key"), Some("")), Refuse);
+    assert_eq!(plan(true, false, Some(""), Some("digest")), Refuse);
+    assert_eq!(plan(true, false, Some("key"), None), Refuse);
+
+    assert_eq!(
+        subscription_attribution(true, true, "launch"),
+        Some("launch")
+    );
+    assert_eq!(subscription_attribution(false, true, "launch"), None);
+    assert_eq!(subscription_attribution(true, false, "launch"), None);
+    assert_eq!(
+        management_audit(false, true, true, true, Some(3)),
+        Some(("agent_key", Some(3)))
+    );
+    assert_eq!(
+        management_audit(false, true, true, false, None::<u8>),
+        Some(("agent_key", None))
+    );
+    assert_eq!(
+        management_audit(false, true, false, true, Some(3)),
+        Some(("signed_person", None))
+    );
+    assert_eq!(
+        management_audit(false, true, false, false, Some(3)),
+        Some(("owner", None))
+    );
+    assert_eq!(management_audit(true, true, true, true, Some(3)), None);
+    assert_eq!(management_audit(false, false, true, true, Some(3)), None);
+}
