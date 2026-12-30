@@ -7,8 +7,8 @@ use cma_core_store::retained_revive_agents::{
         paused_agent_lineage_matches, revive_agent_query_limit, revive_agent_slot_available,
         PausedAgentLineage, SettlementLease, SettlementOperation, SettlementRequest,
     },
-    try_retained_agents, verify_pause_profile_roster, RetainedAgentReadScope,
-    RetainedReviveAgentReadError,
+    try_retained_agents, verify_pause_profile_roster, RetainedAgentPublication,
+    RetainedAgentReadScope, RetainedReviveAgentReadError,
 };
 use layer2_core::{sandbox::store::SandboxStoreError, SandboxId, SubjectId};
 use mongodb::{
@@ -157,6 +157,38 @@ struct ExpectedPage {
     filter: Document,
     limit: u32,
     rows: Vec<Document>,
+}
+
+#[test]
+fn retained_publication_preserves_effect_and_attachment() {
+    use RetainedAgentPublication::{
+        PauseAdmission, PauseCancellation, Revive, UpdateAdmission, UpdateRollback, UpdateTarget,
+    };
+
+    let attachment = doc! {"version": 1_i64};
+    for (publication, effect, expected) in [
+        (PauseAdmission, "pause.park_agent", None),
+        (PauseCancellation, "pause.restore_agent", None),
+        (UpdateAdmission, "update.park_agent", None),
+        (
+            Revive(Some(&attachment), "revive", None),
+            "revive.publish_agent",
+            Some(Some(&attachment)),
+        ),
+        (
+            UpdateTarget(None, "update"),
+            "update.publish_target_agent",
+            Some(None),
+        ),
+        (
+            UpdateRollback(Some(&attachment), "update"),
+            "update.publish_rollback_agent",
+            Some(Some(&attachment)),
+        ),
+    ] {
+        assert_eq!(publication.effect(), effect);
+        assert_eq!(publication.attachment(), expected);
+    }
 }
 
 struct ScopedReads {
