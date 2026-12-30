@@ -18,11 +18,44 @@ side = "shared"
 layer = "helper"
 role = "kit"
 draft = false
+forbidden = [
+    "agent_manager", "cmaam", "am", "event_gateway", "gateway", "cmaeg", "eg",
+    "discord", "telegram", "whatsapp", "github", "lark", "codex", "opensandbox",
+]
 
 [[package.metadata.cma.does]]
 check = "exports"
 text = "Send and receive bounded, scoped, best-effort wake notifications, and back off from an unavailable transport."
-items = ["AddressPart", "WakeConfig", "WakeConfigError", "WakeEvent", "WakePublisher", "WakeDriver"]
+items = [
+    "AddressPart", "AddressPart::parse",
+    "WakeConfig", "WakeConfig::parse", "WakeConfig::wake_pair",
+    "WakeConfigError", "WakeConfigError::Address", "WakeConfigError::Endpoint",
+    "WakeDriver", "WakeDriver::run",
+    "WakeEvent", "WakeEvent::Discovery", "WakeEvent::Discovery::0", "WakeEvent::Subscribed",
+    "WakePublisher", "WakePublisher::offer",
+    "breaker", "breaker::Retry", "breaker::Retry::delay_ms", "breaker::Retry::due_at",
+    "breaker::bounded_millis", "breaker::initial_retry", "breaker::may_publish",
+    "breaker::retry_after_failure", "breaker::retry_due", "breaker::retry_wait",
+    "config", "config::EndpointMode", "config::EndpointMode::Tcp",
+    "config::EndpointMode::Unsupported", "config::EndpointMode::VerifiedTls",
+    "config::endpoint_length_allowed", "config::endpoint_mode_allowed",
+    "keyspace", "keyspace::AddressPart", "keyspace::AddressPart::parse", "keyspace::valid_part",
+    "wake", "wake::WakeEvent", "wake::WakeEvent::Discovery", "wake::WakeEvent::Discovery::0",
+    "wake::WakeEvent::Subscribed", "wake::decode", "wake::encode", "wake::topic_wake",
+    "wake::wake_deadline",
+]
+
+[[package.metadata.cma.does_not]]
+check = "direction"
+text = "Do not depend on service crates."
+
+[[package.metadata.cma.does_not]]
+check = "references"
+text = "Do not reference service-specific types or APIs."
+
+[[package.metadata.cma.does_not]]
+check = "vocabulary"
+text = "Use service-neutral names for topics, types and messages."
 
 [[package.metadata.cma.does_not]]
 check = "person"
@@ -33,6 +66,16 @@ check = "callers"
 text = "Use from the composition root and runner wake boundary."
 crates = ["cma", "cma-operation-runner"]
 
+[[package.metadata.cma.use_when]]
+check = "person"
+text = "Use for a best-effort discovery hint after the authoritative store commits work."
+
+[[package.metadata.cma.do_not_use_when]]
+check = "other_callers"
+text = "Use the runner's wake boundary for work scheduled by other crates."
+instead = ["cma-operation-runner"]
+
 [[package.metadata.cma.do_not_use_when]]
 check = "person"
 text = "Use the authoritative store and normal discovery to select and claim work."
+instead = ["layer2-core"]
