@@ -9,6 +9,7 @@ pub mod discovery;
 mod domain;
 pub mod guild_shares;
 pub mod launch_store_validation;
+pub mod launch_store_validation_rules;
 mod policy;
 pub mod rules;
 mod worker;

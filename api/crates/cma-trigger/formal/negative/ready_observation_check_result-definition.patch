@@ -1,0 +1,7 @@
+--- a/src/launch_store_validation_rules_spec.rs
++++ b/src/launch_store_validation_rules_spec.rs
+@@ -30,3 +30,3 @@
+ ) -> bool {
+-    &&& (!ready || !finishing || revision != expected || events > 0) ==> result is None
++    &&& (!ready || !finishing || events > 0) ==> result is None
+     &&& (ready && finishing && revision == expected && events == 0) ==> result == lease

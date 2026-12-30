@@ -1,0 +1,7 @@
+--- a/src/launch_store_validation_rules_spec.rs
++++ b/src/launch_store_validation_rules_spec.rs
+@@ -40,3 +40,3 @@
+ pub open spec fn same_handoff_identity_result(current: HandoffIdentity<'_>, changed: HandoffIdentity<'_>, result: bool) -> bool {
+-    result == (current.id@ == changed.id@ && current.owner@ == changed.owner@
++    current.service@ == changed.service@ ==> result == (current.id@ == changed.id@ && current.owner@ == changed.owner@
+         && current.launch@ == changed.launch@ && current.service@ == changed.service@

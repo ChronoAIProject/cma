@@ -1,0 +1,7 @@
+--- a/src/launch_store_validation_rules.rs
++++ b/src/launch_store_validation_rules.rs
+@@ -60,3 +60,3 @@
+     }
+-    if head != 0 {
++    if head != 0 && matches!(event, LaunchAdmissionFirstEvent::Created) {
+         return Err(LaunchAdmissionRefusal::Corrupt(

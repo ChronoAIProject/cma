@@ -1,0 +1,7 @@
+--- a/src/launch_store_validation_rules_spec.rs
++++ b/src/launch_store_validation_rules_spec.rs
+@@ -52,3 +52,3 @@
+ ) -> bool {
+-    result == (current.id@ == changed.id@ && launch_store_identity_matches(current.identity, changed.identity)
++    current.owner@ == changed.owner@ ==> result == (current.id@ == changed.id@ && launch_store_identity_matches(current.identity, changed.identity)
+         && current.owner@ == changed.owner@ && current.creator_authority == changed.creator_authority

@@ -692,3 +692,272 @@ async fn recorded_handoff_reads_precede_creation_and_fenced_refresh() {
         ]
     );
 }
+
+#[tokio::test]
+async fn durable_admission_preserves_refusal_priority() {
+    use cma_trigger::launch_store_validation::admission;
+
+    let profiles = seed_profiles(Visibilities::default(), true).await;
+    let definitions = trigger_store(&profiles);
+    let trigger_id = TriggerId("trg_store_boundary".into());
+    definitions
+        .create_trigger(
+            Trigger::new(
+                trigger_id.clone(),
+                profiles.owner.clone(),
+                content(profiles.target),
+                NOW.into(),
+            )
+            .unwrap(),
+        )
+        .await
+        .unwrap();
+    let trigger = definitions
+        .publish_trigger(&trigger_id, &profiles.owner, 1, NOW.into())
+        .await
+        .unwrap();
+    let requirements = RequirementsSnapshot {
+        services: Vec::new(),
+        checked_at: NOW.into(),
+    };
+    let launch = Launch::new(LaunchSeed {
+        trigger_id: trigger.trigger_id.clone(),
+        revision_digest: trigger.revision.digest.clone(),
+        public_id: trigger.public_id.clone(),
+        owner: SubjectId::new("visitor"),
+        authority: LaunchAuthorityClass::Visitor,
+        placement_id: None,
+        referrer_origin: None,
+        review: ReviewRequirements::build(&requirements, None, false, false).unwrap(),
+        requirements,
+        trust: LaunchTrustManifest::none(),
+        resolution: LaunchResolution::pending(),
+        has_first_message: false,
+        command_key_hash: "a".repeat(64),
+        command_fingerprint: "b".repeat(64),
+        created_at: NOW.into(),
+    })
+    .unwrap();
+    let mut record = LaunchAdmission {
+        launch,
+        trigger,
+        events: vec![
+            LaunchEventKind::Created,
+            LaunchEventKind::ConfirmationRecorded,
+        ],
+    };
+    assert_eq!(admission(&record), Ok(()));
+    record.events.reverse();
+    assert_eq!(
+        admission(&record),
+        Err(LaunchStoreError::Corrupt(
+            "Launch admission omitted its Created event".into()
+        ))
+    );
+    record.launch.event_head = 1;
+    assert_eq!(
+        admission(&record),
+        Err(LaunchStoreError::Corrupt(
+            "new Launch has a nonzero event head".into()
+        ))
+    );
+    record
+        .launch
+        .confirm_landing_start(LaunchConfirmation {
+            surface: LaunchConsentSurface::Landing,
+            trust_confirmed_digest: None,
+            acknowledgements: Vec::new(),
+            confirmed_at: NOW.into(),
+        })
+        .unwrap();
+    record.trigger.revision.content.consent.always_review = true;
+    assert_eq!(
+        admission(&record),
+        Err(LaunchStoreError::Corrupt(
+            "publisher-required review cannot be preconfirmed".into()
+        ))
+    );
+    record.trigger.public_id = PublicTriggerId("trgpub_foreign".into());
+    assert_eq!(
+        admission(&record),
+        Err(LaunchStoreError::TriggerUnavailable)
+    );
+    record.trigger.availability = TriggerAvailability::Retired;
+    assert_eq!(admission(&record), Err(LaunchStoreError::TriggerRetired));
+}
+
+#[tokio::test]
+async fn durable_updates_preserve_immutable_owner_and_confirmations() {
+    use cma_trigger::launch_store_validation::immutable_launch;
+
+    let mut launch = fixture().await.launch;
+    let recorded = LaunchConfirmation {
+        surface: LaunchConsentSurface::Landing,
+        trust_confirmed_digest: None,
+        acknowledgements: vec!["one".into()],
+        confirmed_at: NOW.into(),
+    };
+    launch.confirmations.push(recorded.clone());
+    let mut changed = launch.clone();
+    changed.confirmations.push(recorded);
+    assert_eq!(immutable_launch(&launch, &changed), Ok(()));
+    let corrupt = Err(LaunchStoreError::Corrupt(
+        "Launch immutable fields changed".into(),
+    ));
+    changed.owner = SubjectId::new("other-owner");
+    assert_eq!(immutable_launch(&launch, &changed), corrupt);
+    changed.owner = launch.owner.clone();
+    changed.confirmations[0].acknowledgements.clear();
+    assert_eq!(immutable_launch(&launch, &changed), corrupt);
+}
+
+#[tokio::test]
+async fn durable_events_preserve_order_and_partial_overflow_progress() {
+    use cma_trigger::launch_store_validation::append_events;
+
+    let mut launch = fixture().await.launch;
+    launch.event_head = 6;
+    let result = append_events(
+        &mut launch,
+        vec![
+            LaunchEventKind::Created,
+            LaunchEventKind::ConfirmationRecorded,
+        ],
+        NOW.into(),
+    )
+    .unwrap();
+    assert_eq!(launch.event_head, 8);
+    assert_eq!(
+        result,
+        vec![
+            LaunchEvent {
+                launch_id: launch.id.clone(),
+                seq: 7,
+                appended_at: NOW.into(),
+                kind: LaunchEventKind::Created,
+            },
+            LaunchEvent {
+                launch_id: launch.id.clone(),
+                seq: 8,
+                appended_at: NOW.into(),
+                kind: LaunchEventKind::ConfirmationRecorded,
+            },
+        ]
+    );
+    launch.event_head = u64::MAX - 1;
+    assert_eq!(
+        append_events(
+            &mut launch,
+            vec![
+                LaunchEventKind::Created,
+                LaunchEventKind::ConfirmationRecorded
+            ],
+            NOW.into(),
+        ),
+        Err(LaunchStoreError::Corrupt(
+            "Launch event sequence overflow".into()
+        ))
+    );
+    assert_eq!(launch.event_head, u64::MAX);
+}
+
+#[test]
+fn durable_handoff_updates_reject_changed_binding() {
+    use cma_trigger::launch_store_validation::immutable_handoff;
+    use cma_trigger::launch_store_validation_rules::{same_handoff_identity, HandoffIdentity};
+
+    let handoff = ServiceConnectionHandoff {
+        id: ServiceHandoffId("hnd_store_boundary".into()),
+        owner: SubjectId::new("visitor"),
+        launch_id: LaunchId("lch_store_boundary".into()),
+        service_id: ServiceId::new("github"),
+        intent_id: "open-connection".into(),
+        hosted_url: "https://identity.example/connect/one".into(),
+        expires_at: "2026-09-05T00:15:00Z".into(),
+        state: BrokerHandoffState::Pending,
+        created_at: NOW.into(),
+        updated_at: NOW.into(),
+        external_id: "provider-link".into(),
+        revision: 1,
+    };
+    let mut changed = handoff.clone();
+    changed.state = BrokerHandoffState::Expired;
+    changed.revision = 2;
+    assert_eq!(immutable_handoff(&handoff, &changed), Ok(()));
+    changed.external_id = "provider-foreign".into();
+    assert_eq!(
+        immutable_handoff(&handoff, &changed),
+        Err(LaunchStoreError::Corrupt(
+            "service handoff immutable fields changed".into()
+        ))
+    );
+    let identity = |service| HandoffIdentity {
+        id: "handoff",
+        owner: "owner",
+        launch: "launch",
+        service,
+        intent: "intent",
+        provider_id: "provider",
+    };
+    assert!(!same_handoff_identity(
+        identity("github"),
+        identity("drive")
+    ));
+}
+
+#[tokio::test]
+async fn durable_store_rejects_foreign_ready_work() {
+    use cma_trigger::launch_store_validation::is_ready_observation;
+
+    let mut current = fixture().await.launch;
+    let requirements = RequirementsSnapshot {
+        services: Vec::new(),
+        checked_at: NOW.into(),
+    };
+    let review = ReviewRequirements::build(&requirements, None, false, false).unwrap();
+    current
+        .refresh_review(requirements, review, NOW.into())
+        .unwrap();
+    current
+        .start(LaunchConfirmation {
+            surface: LaunchConsentSurface::Landing,
+            trust_confirmed_digest: None,
+            acknowledgements: Vec::new(),
+            confirmed_at: NOW.into(),
+        })
+        .unwrap();
+    current.transition(LaunchState::Ready, NOW.into()).unwrap();
+    for step in &mut current.steps {
+        step.status = LaunchStepStatus::Completed;
+        step.started_at.get_or_insert_with(|| NOW.into());
+        step.completed_at.get_or_insert_with(|| NOW.into());
+    }
+    let retry_at = "2026-09-05T00:00:15Z";
+    let fence = current
+        .work
+        .claim("observer".into(), NOW, retry_at.into())
+        .unwrap();
+    let mut observed = current.clone();
+    let events = observed
+        .defer_worker_launch("observer", fence, retry_at.into(), NOW.into())
+        .unwrap();
+    let mut commit = LaunchCommit {
+        expected_revision: current.revision,
+        launch: observed,
+        event_at: NOW.into(),
+        events,
+    };
+    assert!(is_ready_observation(&current, &commit));
+    commit.expected_revision -= 1;
+    assert!(!is_ready_observation(&current, &commit));
+    commit.expected_revision = current.revision;
+    commit.events.push(LaunchEventKind::Created);
+    assert!(!is_ready_observation(&current, &commit));
+    commit.events.clear();
+    let owner = commit.launch.owner.clone();
+    commit.launch.owner = SubjectId::new("other-owner");
+    assert!(!is_ready_observation(&current, &commit));
+    commit.launch.owner = owner;
+    current.work.lease = None;
+    assert!(!is_ready_observation(&current, &commit));
+}

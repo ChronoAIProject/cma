@@ -1,0 +1,6 @@
+--- a/src/launch_store_validation_rules_spec.rs
++++ b/src/launch_store_validation_rules_spec.rs
+@@ -13,2 +13,3 @@
+ ) -> bool {
++    if head == 2 && event is Other { return true; }
+     let same_identity = launch_store_identity_matches(launch, trigger);

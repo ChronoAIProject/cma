@@ -1,0 +1,7 @@
+--- a/src/launch_store_validation_rules.rs
++++ b/src/launch_store_validation_rules.rs
+@@ -94,3 +94,3 @@
+ pub fn next_launch_event(head: u64) -> Option<u64> {
+-    head.checked_add(1)
++    head.checked_add(2)
+ }

@@ -1,6 +1,12 @@
 use layer2_core::trigger_domain::{
-    Launch, LaunchAdmission, LaunchEvent, LaunchEventKind, LaunchStoreError,
+    Launch, LaunchAdmission, LaunchAuthorityClass, LaunchEvent, LaunchEventKind, LaunchStoreError,
     ServiceConnectionHandoff, TriggerAvailability,
+};
+
+use crate::launch_store_validation_rules::{
+    check_launch_admission, next_launch_event, ready_observation_lease, same_handoff_identity,
+    same_immutable_launch_fields, HandoffIdentity, ImmutableLaunchFields,
+    LaunchAdmissionFirstEvent, LaunchAdmissionIdentity, LaunchAdmissionRefusal,
 };
 
 // formal: no decision — Construct the retained corrupt Launch store error.
@@ -8,19 +14,20 @@ fn corrupt(detail: impl Into<String>) -> LaunchStoreError {
     LaunchStoreError::Corrupt(detail.into())
 }
 
+// formal: blocked — Layer 2 defer_worker_launch and full Launch equality | ready_observation_check_result | durable_store_rejects_foreign_ready_work
 pub fn is_ready_observation(
     current: &Launch,
     commit: &layer2_core::trigger_domain::LaunchCommit,
 ) -> bool {
     use layer2_core::trigger_domain::{LaunchState, LaunchWorkStep};
-    if current.state != LaunchState::Ready
-        || current.work.step != LaunchWorkStep::Finish
-        || commit.expected_revision != current.revision
-        || !commit.events.is_empty()
-    {
-        return false;
-    }
-    let Some(lease) = &current.work.lease else {
+    let Some(lease) = ready_observation_lease(
+        current.state == LaunchState::Ready,
+        current.work.step == LaunchWorkStep::Finish,
+        current.revision,
+        commit.expected_revision,
+        commit.events.len(),
+        current.work.lease.as_ref(),
+    ) else {
         return false;
     };
     let mut expected = current.clone();
@@ -35,58 +42,77 @@ pub fn is_ready_observation(
         && expected == commit.launch
 }
 
+// formal: blocked — Layer 2 Launch::validate and LaunchStoreError string allocation | launch_admission_check_result | durable_admission_preserves_refusal_priority
 pub fn admission(admission: &LaunchAdmission) -> Result<(), LaunchStoreError> {
-    admission.launch.validate()?;
-    if admission.trigger.availability != TriggerAvailability::Published {
-        return Err(LaunchStoreError::TriggerRetired);
-    }
-    if admission.launch.trigger_id != admission.trigger.trigger_id
-        || admission.launch.public_id != admission.trigger.public_id
-        || admission.launch.revision_digest != admission.trigger.revision.digest
-    {
-        return Err(LaunchStoreError::TriggerUnavailable);
-    }
-    if admission.trigger.revision.content.consent.always_review
-        && admission.launch.started_at.is_none()
-        && !admission.launch.confirmations.is_empty()
-    {
-        return Err(corrupt("publisher-required review cannot be preconfirmed"));
-    }
-    if admission.launch.event_head != 0 {
-        return Err(corrupt("new Launch has a nonzero event head"));
-    }
-    if admission.events.is_empty()
-        || !matches!(admission.events.first(), Some(LaunchEventKind::Created))
-    {
-        return Err(corrupt("Launch admission omitted its Created event"));
-    }
-    Ok(())
+    let launch = &admission.launch;
+    let trigger = &admission.trigger;
+    launch.validate()?;
+    let event = match admission.events.first() {
+        Some(LaunchEventKind::Created) => LaunchAdmissionFirstEvent::Created,
+        Some(_) => LaunchAdmissionFirstEvent::Other,
+        None => LaunchAdmissionFirstEvent::Absent,
+    };
+    check_launch_admission(
+        trigger.availability == TriggerAvailability::Published,
+        launch_identity(launch),
+        LaunchAdmissionIdentity {
+            trigger: trigger.trigger_id.as_str(),
+            public: trigger.public_id.as_str(),
+            revision: &trigger.revision.digest,
+        },
+        trigger.revision.content.consent.always_review,
+        launch.started_at.is_some(),
+        launch.confirmations.len(),
+        launch.event_head,
+        event,
+    )
+    .map_err(|error| match error {
+        LaunchAdmissionRefusal::Retired => LaunchStoreError::TriggerRetired,
+        LaunchAdmissionRefusal::Unavailable => LaunchStoreError::TriggerUnavailable,
+        LaunchAdmissionRefusal::Corrupt(detail) => corrupt(detail),
+    })
 }
 
+// formal: no decision — Borrow the stored identity fields without normalization.
+fn launch_identity(launch: &Launch) -> LaunchAdmissionIdentity<'_> {
+    LaunchAdmissionIdentity {
+        trigger: launch.trigger_id.as_str(),
+        public: launch.public_id.as_str(),
+        revision: &launch.revision_digest,
+    }
+}
+
+// formal: no decision — Borrow the scalar fields from one stored Launch.
+fn immutable_fields(launch: &Launch) -> ImmutableLaunchFields<'_> {
+    ImmutableLaunchFields {
+        id: launch.id.as_str(),
+        identity: launch_identity(launch),
+        owner: launch.owner.as_str(),
+        creator_authority: launch.authority == LaunchAuthorityClass::SandboxCreator,
+        placement: launch.placement_id.as_ref().map(|id| id.as_str()),
+        referrer: launch.referrer_origin.as_deref(),
+        input_binding: launch.input_binding_sha256.as_deref(),
+        key: &launch.command_key_hash,
+        fingerprint: &launch.command_fingerprint,
+        created_at: &launch.created_at,
+        event_head: launch.event_head,
+    }
+}
+
+// formal: blocked — Layer 2 aggregate PartialEq and LaunchConfirmation slice prefix | same_immutable_launch_fields_result | durable_updates_preserve_immutable_owner_and_confirmations
 pub fn immutable_launch(current: &Launch, changed: &Launch) -> Result<(), LaunchStoreError> {
-    if current.id != changed.id
-        || current.trigger_id != changed.trigger_id
-        || current.revision_digest != changed.revision_digest
-        || current.public_id != changed.public_id
+    if !same_immutable_launch_fields(immutable_fields(current), immutable_fields(changed))
         || current.initiation != changed.initiation
         || current.input_protocol != changed.input_protocol
-        || current.input_binding_sha256 != changed.input_binding_sha256
-        || current.owner != changed.owner
-        || current.authority != changed.authority
-        || current.placement_id != changed.placement_id
-        || current.referrer_origin != changed.referrer_origin
         || current.trust != changed.trust
         || !changed.confirmations.starts_with(&current.confirmations)
-        || current.command_key_hash != changed.command_key_hash
-        || current.command_fingerprint != changed.command_fingerprint
-        || current.created_at != changed.created_at
-        || current.event_head != changed.event_head
     {
         return Err(corrupt("Launch immutable fields changed"));
     }
     Ok(())
 }
 
+// formal: blocked — Construct owned Layer 2 LaunchEvent values and allocate the event vector | next_launch_event_result | durable_events_preserve_order_and_partial_overflow_progress
 pub fn append_events(
     launch: &mut Launch,
     kinds: Vec<LaunchEventKind>,
@@ -94,9 +120,7 @@ pub fn append_events(
 ) -> Result<Vec<LaunchEvent>, LaunchStoreError> {
     let mut appended = Vec::with_capacity(kinds.len());
     for kind in kinds {
-        launch.event_head = launch
-            .event_head
-            .checked_add(1)
+        launch.event_head = next_launch_event(launch.event_head)
             .ok_or_else(|| corrupt("Launch event sequence overflow"))?;
         appended.push(LaunchEvent {
             launch_id: launch.id.clone(),
@@ -108,17 +132,24 @@ pub fn append_events(
     Ok(appended)
 }
 
+// formal: no decision — Borrow the full persisted handoff identity.
+fn handoff_identity(handoff: &ServiceConnectionHandoff) -> HandoffIdentity<'_> {
+    HandoffIdentity {
+        id: handoff.id.as_str(),
+        owner: handoff.owner.as_str(),
+        launch: handoff.launch_id.as_str(),
+        service: handoff.service_id.as_str(),
+        intent: &handoff.intent_id,
+        provider_id: &handoff.external_id,
+    }
+}
+
+// formal: blocked — Construct the owned Layer 2 corrupt error | same_handoff_identity_result | durable_handoff_updates_reject_changed_binding
 pub fn immutable_handoff(
     current: &ServiceConnectionHandoff,
     changed: &ServiceConnectionHandoff,
 ) -> Result<(), LaunchStoreError> {
-    if current.id != changed.id
-        || current.owner != changed.owner
-        || current.launch_id != changed.launch_id
-        || current.service_id != changed.service_id
-        || current.intent_id != changed.intent_id
-        || current.external_id != changed.external_id
-    {
+    if !same_handoff_identity(handoff_identity(current), handoff_identity(changed)) {
         return Err(corrupt("service handoff immutable fields changed"));
     }
     Ok(())

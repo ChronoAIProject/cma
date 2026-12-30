@@ -1,6 +1,8 @@
 use cma_trigger::rules::*;
 use vstd::prelude::*;
 
+mod launch_store_validation_client;
+
 mod authority_client;
 
 verus! {

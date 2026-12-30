@@ -1,0 +1,6 @@
+--- a/src/launch_store_validation_rules.rs
++++ b/src/launch_store_validation_rules.rs
+@@ -144,3 +144,2 @@
+         && current.identity.revision == changed.identity.revision
+-        && current.owner == changed.owner
+         && current.creator_authority == changed.creator_authority

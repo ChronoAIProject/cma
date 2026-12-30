@@ -1,0 +1,6 @@
+--- a/src/launch_store_validation_rules.rs
++++ b/src/launch_store_validation_rules.rs
+@@ -113,3 +113,2 @@
+         && current.launch == changed.launch
+-        && current.service == changed.service
+         && current.intent == changed.intent

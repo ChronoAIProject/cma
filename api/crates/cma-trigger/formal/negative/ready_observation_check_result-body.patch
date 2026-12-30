@@ -1,0 +1,7 @@
+--- a/src/launch_store_validation_rules.rs
++++ b/src/launch_store_validation_rules.rs
+@@ -84,3 +84,3 @@
+ ) -> Option<T> {
+-    if ready && finishing && revision == expected && events == 0 {
++    if ready && finishing && events == 0 {
+         lease
