@@ -1,7 +1,8 @@
 use std::time::Duration;
 
 use cma_operation_runner::receiver::{
-    worker_lease_acquisition, WorkerLeaseAcquisition, WorkerReclaim,
+    receiver_grant_plan, worker_lease_acquisition, ReceiverGrantPlan, ReceiverGrantStep,
+    ReceiverGrantWindow, WorkerLeaseAcquisition, WorkerReclaim,
 };
 use layer2_core::agent_ownership::WorkScope;
 
@@ -11,61 +12,6 @@ use super::*;
 use crate::sandbox::worker::execution::SandboxOperationEffects;
 use crate::sandbox::worker::fenced_timeout::RollbackCause;
 use crate::store::{LostIssuance, OwnedLeaseRenewal};
-
-#[derive(Clone, Copy)]
-struct ReceiverGrantWindow {
-    phase: OpExecPhase,
-    lease_until_ms: i64,
-    deadline_at_ms: i64,
-    server_now_ms: i64,
-    placement_remaining_ms: i64,
-}
-
-#[derive(Clone, Copy)]
-enum ReceiverGrantStep {
-    Prepare { refresh_below_ms: i64 },
-    BeforeChallenge,
-}
-
-#[derive(Debug, PartialEq, Eq)]
-enum ReceiverGrantPlan {
-    Refuse,
-    CheckAgain {
-        renew_operation: bool,
-        refresh_placement: bool,
-    },
-    Challenge,
-}
-
-fn receiver_grant_plan(
-    window: ReceiverGrantWindow,
-    lease_floor_ms: i64,
-    step: ReceiverGrantStep,
-) -> ReceiverGrantPlan {
-    let operation_ms = window.lease_until_ms.saturating_sub(window.server_now_ms);
-    let hard_ms = match window.phase {
-        OpExecPhase::Executing => window.deadline_at_ms.saturating_sub(window.server_now_ms),
-        OpExecPhase::FencingRollback => i64::MAX,
-    };
-    match step {
-        ReceiverGrantStep::Prepare { refresh_below_ms } => {
-            if hard_ms <= lease_floor_ms {
-                return ReceiverGrantPlan::Refuse;
-            }
-            ReceiverGrantPlan::CheckAgain {
-                renew_operation: operation_ms < refresh_below_ms,
-                refresh_placement: window.placement_remaining_ms < refresh_below_ms,
-            }
-        }
-        ReceiverGrantStep::BeforeChallenge => {
-            if operation_ms.min(hard_ms).min(window.placement_remaining_ms) <= lease_floor_ms {
-                ReceiverGrantPlan::Refuse
-            } else {
-                ReceiverGrantPlan::Challenge
-            }
-        }
-    }
-}
 
 fn advance_server_time_ms(sampled_ms: i64, sampled_at: Instant) -> i64 {
     sampled_ms.saturating_add(i64::try_from(sampled_at.elapsed().as_millis()).unwrap_or(i64::MAX))
@@ -222,6 +168,7 @@ impl<E: SandboxOperationEffects> RegisteredSandboxOperations<E> {
         qualified
     }
 
+    // formal: core — Sample the operation and placement windows and execute the selected refresh before confirming custody. | receiver::receiver_grant_plan
     async fn qualify_claimed_operation(
         &self,
         routing: &DispatchRouting,
@@ -547,77 +494,5 @@ impl<E: SandboxOperationEffects> RegisteredSandboxOperations<E> {
                 },
             }),
         }))
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn receiver_grant_floor_and_refresh_threshold_are_distinct() {
-        let window = ReceiverGrantWindow {
-            phase: OpExecPhase::Executing,
-            lease_until_ms: 12_000,
-            deadline_at_ms: 11_001,
-            server_now_ms: 10_000,
-            placement_remaining_ms: 1_999,
-        };
-        let plan = |window, step| receiver_grant_plan(window, 1_000, step);
-        assert_eq!(
-            plan(
-                window,
-                ReceiverGrantStep::Prepare {
-                    refresh_below_ms: 2_000
-                }
-            ),
-            ReceiverGrantPlan::CheckAgain {
-                renew_operation: false,
-                refresh_placement: true
-            },
-        );
-        assert_eq!(
-            plan(window, ReceiverGrantStep::BeforeChallenge),
-            ReceiverGrantPlan::Challenge
-        );
-
-        let short_hard = ReceiverGrantWindow {
-            deadline_at_ms: 11_000,
-            ..window
-        };
-        assert_eq!(
-            plan(
-                short_hard,
-                ReceiverGrantStep::Prepare {
-                    refresh_below_ms: 2_000
-                }
-            ),
-            ReceiverGrantPlan::Refuse,
-        );
-        for short in [
-            short_hard,
-            ReceiverGrantWindow {
-                lease_until_ms: 11_000,
-                ..window
-            },
-            ReceiverGrantWindow {
-                placement_remaining_ms: 1_000,
-                ..window
-            },
-        ] {
-            assert_eq!(
-                plan(short, ReceiverGrantStep::BeforeChallenge),
-                ReceiverGrantPlan::Refuse
-            );
-        }
-
-        let rollback = ReceiverGrantWindow {
-            phase: OpExecPhase::FencingRollback,
-            ..short_hard
-        };
-        assert_eq!(
-            plan(rollback, ReceiverGrantStep::BeforeChallenge),
-            ReceiverGrantPlan::Challenge
-        );
     }
 }

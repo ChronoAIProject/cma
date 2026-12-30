@@ -61,6 +61,27 @@ pub open spec fn worker_lease_acquisition_result(lease: &ActiveOpLease, epoch: u
     }
 }
 
+pub open spec fn worker_receiver_grant_result(window: ReceiverGrantWindow, floor: i64,
+    step: ReceiverGrantStep, plan: ReceiverGrantPlan) -> bool {
+    let lease_ms = window.lease_until_ms as int - window.server_now_ms as int;
+    let budget_ms = window.deadline_at_ms as int - window.server_now_ms as int;
+    let budget_covers = floor < i64::MAX && (window.phase is FencingRollback || budget_ms > floor);
+    let can_challenge = budget_covers && lease_ms > floor && window.placement_remaining_ms > floor;
+    match plan {
+        ReceiverGrantPlan::Refuse => match step {
+            ReceiverGrantStep::Prepare { .. } => !budget_covers,
+            ReceiverGrantStep::BeforeChallenge => !can_challenge,
+        },
+        ReceiverGrantPlan::CheckAgain { renew_operation, refresh_placement } => match step {
+            ReceiverGrantStep::Prepare { refresh_below_ms } => budget_covers
+                && (renew_operation <==> refresh_below_ms > i64::MIN && lease_ms < refresh_below_ms)
+                && (refresh_placement <==> window.placement_remaining_ms < refresh_below_ms),
+            ReceiverGrantStep::BeforeChallenge => false,
+        },
+        ReceiverGrantPlan::Challenge => step is BeforeChallenge && can_challenge,
+    }
+}
+
 pub open spec fn renewed_receiver_identity_result(placed: bool, pinned: ReceiverAcknowledgement<'_>,
     renewed: ReceiverAcknowledgement<'_>, matched: bool) -> bool {
     let identity = |value: ReceiverAcknowledgement<'_>|

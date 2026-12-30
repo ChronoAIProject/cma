@@ -759,6 +759,71 @@ pub fn worker_claim_matches(
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct ReceiverGrantWindow {
+    pub phase: OpExecPhase,
+    pub lease_until_ms: i64,
+    pub deadline_at_ms: i64,
+    pub server_now_ms: i64,
+    pub placement_remaining_ms: i64,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub enum ReceiverGrantStep {
+    Prepare { refresh_below_ms: i64 },
+    BeforeChallenge,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum ReceiverGrantPlan {
+    Refuse,
+    CheckAgain {
+        renew_operation: bool,
+        refresh_placement: bool,
+    },
+    Challenge,
+}
+
+/// Rule — The executing deadline must leave a strict receiver window before refresh.
+/// Refresh each short renewable grant in order, then require every applicable
+/// committed window to exceed the receiver lease before challenging.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures worker_receiver_grant_result(window, lease_floor_ms, step, result)))]
+pub fn receiver_grant_plan(
+    window: ReceiverGrantWindow,
+    lease_floor_ms: i64,
+    step: ReceiverGrantStep,
+) -> ReceiverGrantPlan {
+    let operation_ms = window.lease_until_ms.saturating_sub(window.server_now_ms);
+    let hard_ms = match window.phase {
+        OpExecPhase::Executing => window.deadline_at_ms.saturating_sub(window.server_now_ms),
+        OpExecPhase::FencingRollback => i64::MAX,
+    };
+    match step {
+        ReceiverGrantStep::Prepare { refresh_below_ms } => {
+            if hard_ms <= lease_floor_ms {
+                return ReceiverGrantPlan::Refuse;
+            }
+            ReceiverGrantPlan::CheckAgain {
+                renew_operation: operation_ms < refresh_below_ms,
+                refresh_placement: window.placement_remaining_ms < refresh_below_ms,
+            }
+        }
+        ReceiverGrantStep::BeforeChallenge => {
+            if operation_ms <= lease_floor_ms
+                || hard_ms <= lease_floor_ms
+                || window.placement_remaining_ms <= lease_floor_ms
+            {
+                ReceiverGrantPlan::Refuse
+            } else {
+                ReceiverGrantPlan::Challenge
+            }
+        }
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WorkerReclaim {
     Expired,

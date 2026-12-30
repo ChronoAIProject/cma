@@ -1,0 +1,7 @@
+--- a/src/receiver.rs
++++ b/src/receiver.rs
+@@ -814,3 +814,3 @@
+             if operation_ms <= lease_floor_ms
+-                || hard_ms <= lease_floor_ms
++                || hard_ms < lease_floor_ms
+                 || window.placement_remaining_ms <= lease_floor_ms

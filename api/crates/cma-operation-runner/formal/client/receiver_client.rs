@@ -1,4 +1,5 @@
 use cma_operation_runner::receiver::{
+    receiver_grant_plan, ReceiverGrantWindow, ReceiverGrantStep, ReceiverGrantPlan,
     worker_claim_matches, worker_lease_acquisition, ReceiverClaim, ReceiverClaimPurpose, WorkerLeaseAcquisition, WorkerReclaim,
     receiver_renewal_plan, receiver_renewal_progress, ReceiverRenewal,
     receiver_epoch_requires_binding, receiver_scope_identity_matches,
@@ -16,6 +17,34 @@ use cma_operation_runner::receiver::{
 use cma_sandbox_domain::{lease::OpExecPhase, ownership::OwnershipError};
 
 verus! {
+
+pub fn check_worker_receiver_grant(window: ReceiverGrantWindow, floor: i64, refresh_below: i64) {
+    let exact = ReceiverGrantWindow {
+        phase: OpExecPhase::Executing, lease_until_ms: 12000, deadline_at_ms: 11000,
+        server_now_ms: 10000, placement_remaining_ms: 1999,
+    };
+    let refused = receiver_grant_plan(exact, 1000, ReceiverGrantStep::BeforeChallenge);
+    assert(refused is Refuse); // checks worker_receiver_grant_result with check_worker_receiver_grant in receiver_cases::receiver_grant_floor_and_refresh_threshold_are_distinct
+    let rollback = ReceiverGrantWindow { phase: OpExecPhase::FencingRollback, ..exact };
+    let admitted = receiver_grant_plan(rollback, 1000, ReceiverGrantStep::BeforeChallenge);
+    assert(admitted is Challenge);
+    let refresh = receiver_grant_plan(rollback, 1000, ReceiverGrantStep::Prepare { refresh_below_ms: 2000 });
+    assert(refresh == ReceiverGrantPlan::CheckAgain { renew_operation: false, refresh_placement: true });
+
+    let confirmed = receiver_grant_plan(window, floor, ReceiverGrantStep::BeforeChallenge);
+    let ghost unspent_budget = window.phase is FencingRollback
+        || window.deadline_at_ms as int > window.server_now_ms as int + floor;
+    assert(confirmed is Challenge <==> floor < i64::MAX && unspent_budget
+        && window.lease_until_ms as int > window.server_now_ms as int + floor
+        && window.placement_remaining_ms > floor);
+    let preflight = receiver_grant_plan(window, floor, ReceiverGrantStep::Prepare { refresh_below_ms: refresh_below });
+    assert(preflight is Refuse <==> floor == i64::MAX || !unspent_budget);
+    if let ReceiverGrantPlan::CheckAgain { renew_operation, refresh_placement } = preflight {
+        assert(renew_operation <==> refresh_below > i64::MIN
+            && window.lease_until_ms as int < window.server_now_ms as int + refresh_below);
+        assert(refresh_placement <==> window.placement_remaining_ms < refresh_below);
+    }
+}
 
 pub fn check_worker_lease_acquisition(fixture: &ActiveOpLease, lease: &ActiveOpLease,
     epoch: u64, member: &str, now: i64, placed: bool, threshold: i64)

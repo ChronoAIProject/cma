@@ -8,27 +8,96 @@ use cma_operation_runner::receiver::{
     original_receiver_launch_is_absent, provider_permit_replay, provider_replay_read,
     provisioning_create, provisioning_readback, receiver_challenge_admission,
     receiver_custody_retry, receiver_epoch_requires_binding, receiver_grant_matches,
-    receiver_native_claim_matches, receiver_operation_expiry, receiver_operation_renews,
-    receiver_readback_plan, receiver_remaining_ms, receiver_renewal_plan,
-    receiver_renewal_progress, receiver_retry_batch, receiver_runtime_binding,
-    receiver_scope_identity_matches, renewed_receiver_deadline, renewed_receiver_matches,
-    require_retryable, retirement_grace_elapsed, retirement_timer_action, revive_dispatch_read,
-    revive_receiver_read, takeover_read, worker_claim_matches, worker_lease_acquisition,
-    worker_receiver_authorizes, worker_unbound_create_authorizes, CachedReceiver,
-    ChallengeAdmission, DrainCause, DrainRevocation, HandoffFailure, IdleReopenRead,
-    ImageRollbackRead, ImageUpdateLaunchRead, ImageUpdateReceiverPlan, PresentReceiver,
-    ProviderPermit, ProviderReplayRead, ReceiverAcknowledgement, ReceiverChallenge, ReceiverClaim,
-    ReceiverClaimIdentity, ReceiverClaimPurpose, ReceiverGrantCustody, ReceiverGrantObservation,
-    ReceiverIdentity, ReceiverNativeClaim, ReceiverReadback, ReceiverReadbackPlan, ReceiverRenewal,
-    ReceiverRetryBatch, RetainedReceiver, RetirementTimerAction, ReviveFrom, ReviveReceiverRead,
-    RollbackAnchor, TakeoverRead, TakeoverTarget, WorkerLeaseAcquisition, WorkerReceiverAuthority,
-    WorkerReclaim, RETRIES_PER_PASS,
+    receiver_grant_plan, receiver_native_claim_matches, receiver_operation_expiry,
+    receiver_operation_renews, receiver_readback_plan, receiver_remaining_ms,
+    receiver_renewal_plan, receiver_renewal_progress, receiver_retry_batch,
+    receiver_runtime_binding, receiver_scope_identity_matches, renewed_receiver_deadline,
+    renewed_receiver_matches, require_retryable, retirement_grace_elapsed, retirement_timer_action,
+    revive_dispatch_read, revive_receiver_read, takeover_read, worker_claim_matches,
+    worker_lease_acquisition, worker_receiver_authorizes, worker_unbound_create_authorizes,
+    CachedReceiver, ChallengeAdmission, DrainCause, DrainRevocation, HandoffFailure,
+    IdleReopenRead, ImageRollbackRead, ImageUpdateLaunchRead, ImageUpdateReceiverPlan,
+    PresentReceiver, ProviderPermit, ProviderReplayRead, ReceiverAcknowledgement,
+    ReceiverChallenge, ReceiverClaim, ReceiverClaimIdentity, ReceiverClaimPurpose,
+    ReceiverGrantCustody, ReceiverGrantObservation, ReceiverGrantPlan, ReceiverGrantStep,
+    ReceiverGrantWindow, ReceiverIdentity, ReceiverNativeClaim, ReceiverReadback,
+    ReceiverReadbackPlan, ReceiverRenewal, ReceiverRetryBatch, RetainedReceiver,
+    RetirementTimerAction, ReviveFrom, ReviveReceiverRead, RollbackAnchor, TakeoverRead,
+    TakeoverTarget, WorkerLeaseAcquisition, WorkerReceiverAuthority, WorkerReclaim,
+    RETRIES_PER_PASS,
 };
 use cma_sandbox_domain::{
     lease::{ActiveOpLease, MajorOpKind, OpExecPhase},
     ownership::OwnershipError,
     status::SandboxStatus,
 };
+
+#[test]
+fn receiver_grant_floor_and_refresh_threshold_are_distinct() {
+    let window = ReceiverGrantWindow {
+        phase: OpExecPhase::Executing,
+        lease_until_ms: 12_000,
+        deadline_at_ms: 11_001,
+        server_now_ms: 10_000,
+        placement_remaining_ms: 1_999,
+    };
+    let plan = |window, step| receiver_grant_plan(window, 1_000, step);
+    assert_eq!(
+        plan(
+            window,
+            ReceiverGrantStep::Prepare {
+                refresh_below_ms: 2_000
+            }
+        ),
+        ReceiverGrantPlan::CheckAgain {
+            renew_operation: false,
+            refresh_placement: true
+        },
+    );
+    assert_eq!(
+        plan(window, ReceiverGrantStep::BeforeChallenge),
+        ReceiverGrantPlan::Challenge
+    );
+
+    let short_hard = ReceiverGrantWindow {
+        deadline_at_ms: 11_000,
+        ..window
+    };
+    assert_eq!(
+        plan(
+            short_hard,
+            ReceiverGrantStep::Prepare {
+                refresh_below_ms: 2_000
+            }
+        ),
+        ReceiverGrantPlan::Refuse,
+    );
+    for short in [
+        short_hard,
+        ReceiverGrantWindow {
+            lease_until_ms: 11_000,
+            ..window
+        },
+        ReceiverGrantWindow {
+            placement_remaining_ms: 1_000,
+            ..window
+        },
+    ] {
+        assert_eq!(
+            plan(short, ReceiverGrantStep::BeforeChallenge),
+            ReceiverGrantPlan::Refuse
+        );
+    }
+
+    let rollback = ReceiverGrantWindow {
+        phase: OpExecPhase::FencingRollback,
+        ..short_hard
+    };
+    assert_eq!(
+        plan(rollback, ReceiverGrantStep::BeforeChallenge),
+        ReceiverGrantPlan::Challenge
+    );
+}
 
 #[test]
 fn worker_acquisition_plans_exact_custody_at_expiry_and_placement_boundaries() {

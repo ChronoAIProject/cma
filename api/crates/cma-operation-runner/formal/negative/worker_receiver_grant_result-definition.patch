@@ -1,0 +1,12 @@
+--- a/src/receiver_spec.rs
++++ b/src/receiver_spec.rs
+@@ -69,2 +69,4 @@
+     let can_challenge = budget_covers && lease_ms > floor && window.placement_remaining_ms > floor;
++    let could_challenge = floor < i64::MAX && (window.phase is FencingRollback || budget_ms >= floor)
++        && lease_ms > floor && window.placement_remaining_ms > floor;
+     match plan {
+@@ -80,3 +82,3 @@
+         },
+-        ReceiverGrantPlan::Challenge => step is BeforeChallenge && can_challenge,
++        ReceiverGrantPlan::Challenge => step is BeforeChallenge && could_challenge,
+     }
