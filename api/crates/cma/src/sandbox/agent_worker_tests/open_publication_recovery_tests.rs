@@ -15,6 +15,118 @@ use mongodb::{
     Client,
 };
 
+#[test]
+fn open_reply_refuses_changed_evidence_before_ready() {
+    use crate::sandbox::agent_worker::support::effects::AgentOperationClaim;
+    use crate::sandbox::worker::fenced_timeout::{
+        OperationContext, OperationResource, PhaseBError, QuiescenceTarget,
+    };
+    use layer2_core::sandbox::lifecycle::MajorOpKind;
+    use layer3_adapter::wire::v4::{
+        OpenAgentCompleteReceipt, OpenAgentCompleteResponse, PreparedAgentResources, WorktreeTarget,
+    };
+    use layer3_adapter::ConversationId;
+
+    let lease = ActiveOpLease::successor(
+        None,
+        "start-operation".into(),
+        MajorOpKind::StartAgent,
+        "member".into(),
+        1_000,
+    )
+    .unwrap();
+    let fence = lease.op_fence;
+    let claim = AgentOperationClaim {
+        startup: None,
+        context: OperationContext {
+            sandbox_id: SandboxId("sandbox".into()),
+            resource: OperationResource::Agent("agent".into()),
+            lease,
+            owner_epoch: 3,
+            runtime_generation: 4,
+            attempt: 1,
+            quiescence_target: QuiescenceTarget::AgentSlot {
+                runtime_id: "runtime".into(),
+                boot_id: "boot".into(),
+                slot: "agent".into(),
+                authority_fence: fence,
+            },
+        },
+        status: AgentStatus::Starting,
+        owner: SubjectId("owner".into()),
+        workspace_id: WorkspaceId("workspace".into()),
+        worktree_id: WorktreeId("worktree".into()),
+        worktree: WorktreeTarget {
+            workspace: "workspace".into(),
+            name: "worktree".into(),
+        },
+        home_identity: "runtime-home".into(),
+    };
+    let expected = PreparedAgentResources {
+        agent_id: AgentSlot::new("agent"),
+        worktree_path: "/worktree".into(),
+        branch: "branch".into(),
+        base_commit: "base".into(),
+        home: "/agent-home".into(),
+    };
+    let key = claim
+        .context
+        .keys()
+        .supervisor_operation_key("open_agent_complete");
+    let reply = OpenAgentCompleteResponse::new(
+        fence,
+        OpenAgentCompleteReceipt {
+            rt_op_id: key.to_string(),
+            resources: expected.clone(),
+            conversation_id: ConversationId::new("conversation"),
+        },
+    );
+    let verified = claim
+        .verify_open_reply(reply.clone(), &expected, 5, "original-request")
+        .unwrap();
+    let ready = verified.proof();
+    assert_eq!(ready.agent_id.as_str(), "agent");
+    assert_eq!(ready.effect_key, key.as_str());
+    assert_eq!(ready.open_request_sha256, "original-request");
+    assert_eq!(ready.authority_fence, fence);
+    assert_eq!(ready.runtime_generation, 5);
+    assert_eq!(ready.conversation_id, "conversation");
+    assert_eq!(ready.worktree_path, "/worktree");
+    assert_eq!(ready.worktree_branch, "branch");
+    assert_eq!(ready.worktree_base_commit, "base");
+
+    type ReplyEdit = fn(&mut OpenAgentCompleteResponse);
+    let edits: [(&str, ReplyEdit); 8] = [
+        ("fence", |reply| reply.authority_fence -= 1),
+        ("key", |reply| reply.receipt.rt_op_id.push('x')),
+        ("slot", |reply| {
+            reply.receipt.resources.agent_id = AgentSlot::new("other")
+        }),
+        ("path", |reply| {
+            reply.receipt.resources.worktree_path.push('x')
+        }),
+        ("branch", |reply| reply.receipt.resources.branch.push('x')),
+        ("base", |reply| {
+            reply.receipt.resources.base_commit.push('x')
+        }),
+        ("home", |reply| reply.receipt.resources.home.push('x')),
+        ("conversation", |reply| {
+            reply.receipt.conversation_id = ConversationId::new(" leading")
+        }),
+    ];
+    for (field, edit) in edits {
+        let mut changed = reply.clone();
+        edit(&mut changed);
+        assert!(
+            matches!(
+                claim.verify_open_reply(changed, &expected, 5, "original-request"),
+                Err(PhaseBError::Fatal)
+            ),
+            "a changed Open {field} must not reach Ready"
+        );
+    }
+}
+
 struct Opening {
     agent: Agent,
     lease: ActiveOpLease,
