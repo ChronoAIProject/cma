@@ -361,3 +361,5 @@ pub fn check_retained_pool_image_rule(original: &str) {
 }
 
 mod review_client;
+
+mod runtime_mapping_rules_client;
