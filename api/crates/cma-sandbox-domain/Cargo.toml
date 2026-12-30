@@ -2789,6 +2789,7 @@ items = [
     "retirement_archive_record::invalid_retirement_archive",
     "retirement_archive_record::retirement_archive_record_valid",
     "retirement_archive_record::retirement_archive_save_allowed",
+    "retirement_archive_record::retirement_archive_state_allowed",
     "retirement_archive_record::retirement_archive_preserved",
     "retirement_archive_record::retirement_archive_status_allowed",
     "retirement_archive_record::valid_retirement_archive_digests",

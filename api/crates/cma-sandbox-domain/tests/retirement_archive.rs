@@ -179,3 +179,30 @@ fn ordinary_save_keeps_exact_qualified_archive() {
         SandboxStatus::Retired
     ));
 }
+
+#[test]
+fn retained_archive_state_preserves_verified_status() {
+    use cma_sandbox_domain::retirement_archive_record::retirement_archive_state_allowed;
+
+    let mut held = RetirementArchiveRequirement {
+        format: 1,
+        operation_id: "00112233-4455-6677-8899-aabbccddeeff".into(),
+        plan_sha256: "a".repeat(64),
+        source_sha256: "b".repeat(64),
+        exclusion_sha256: "c".repeat(64),
+        verified: None,
+    };
+    assert!(retirement_archive_state_allowed(None, SandboxStatus::Active));
+    assert!(retirement_archive_state_allowed(Some(&held), SandboxStatus::Retiring));
+    assert!(!retirement_archive_state_allowed(Some(&held), SandboxStatus::Retired));
+    assert!(!retirement_archive_state_allowed(Some(&held), SandboxStatus::Active));
+    held.verified = Some(RetirementArchiveReceipt {
+        manifest_sha256: "d".repeat(64),
+        custody_sha256: "e".repeat(64),
+        verification_sha256: "f".repeat(64),
+    });
+    assert!(retirement_archive_state_allowed(Some(&held), SandboxStatus::Retired));
+    assert!(!retirement_archive_state_allowed(Some(&held), SandboxStatus::Active));
+    held.format = 2;
+    assert!(!retirement_archive_state_allowed(Some(&held), SandboxStatus::Retired));
+}

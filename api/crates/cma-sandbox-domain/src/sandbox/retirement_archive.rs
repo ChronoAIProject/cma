@@ -1,7 +1,7 @@
 use super::{Sandbox, SandboxModelError};
 use crate::retirement_archive_record::{
     invalid_retirement_archive as invalid, retirement_archive_save_allowed,
-    retirement_archive_status_allowed,
+    retirement_archive_state_allowed,
 };
 pub use crate::retirement_archive_record::{
     RetirementArchiveReceipt, RetirementArchiveRequirement,
@@ -16,12 +16,10 @@ impl<Request: ProviderRequest> Sandbox<Request> {
             .is_some_and(|gate| gate.verified.is_none())
     }
 
+    // formal: core — Validate the original archive against the current lifecycle status. | retirement_archive_record::retirement_archive_state_allowed
     pub fn validate_retirement_archive(&self) -> Result<(), SandboxModelError> {
-        if let Some(gate) = &self.lifecycle.retirement_archive {
-            gate.validate()?;
-            if !retirement_archive_status_allowed(self.status, Some(gate.verified.is_some())) {
-                return Err(invalid());
-            }
+        if !retirement_archive_state_allowed(self.lifecycle.retirement_archive.as_ref(), self.status) {
+            return Err(invalid());
         }
         Ok(())
     }

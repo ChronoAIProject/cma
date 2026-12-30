@@ -1,6 +1,6 @@
 use cma_sandbox_domain::binding::validation::binding_digest_shape;
 use cma_sandbox_domain::retirement_archive_record::{
-    retirement_archive_preserved, retirement_archive_record_valid, retirement_archive_save_allowed, retirement_archive_status_allowed,
+    retirement_archive_preserved, retirement_archive_record_valid, retirement_archive_save_allowed, retirement_archive_state_allowed, retirement_archive_status_allowed,
     RetirementArchiveReceipt, RetirementArchiveRequirement,
     valid_retirement_archive_digests,
 };
@@ -74,6 +74,16 @@ pub fn check_archive_save(current: &RetirementArchiveRequirement, next: &Retirem
     let empty = retirement_archive_save_allowed(None, None, SandboxStatus::Active);
     let introduced = retirement_archive_save_allowed(None, Some(next), SandboxStatus::Retired);
     assert(empty && !introduced);
+}
+
+
+pub fn check_archive_state(gate: &RetirementArchiveRequirement, status: SandboxStatus) {
+    let allowed = retirement_archive_state_allowed(Some(gate), status);
+    assert(allowed ==> status is Retiring || (status is Retired && gate.verified is Some)); // checks retirement_archive_state_rule with retirement_archive_record_client::check_archive_state in retirement_archive::retained_archive_state_preserves_verified_status
+    assert(allowed ==> gate.format == 1);
+    let absent = retirement_archive_state_allowed(None, SandboxStatus::Active);
+    let wrong_status = retirement_archive_state_allowed(Some(gate), SandboxStatus::Active);
+    assert(absent && !wrong_status);
 }
 
 } // verus!

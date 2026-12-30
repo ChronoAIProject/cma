@@ -140,6 +140,21 @@ pub fn retirement_archive_save_allowed(
     }
 }
 
+/// A retained archive is valid only with its original well-formed evidence and eligible status.
+#[cfg_attr(verus_keep_ghost, verus_spec(allowed => ensures retirement_archive_state_rule(gate, status, allowed)))]
+pub fn retirement_archive_state_allowed(
+    gate: Option<&RetirementArchiveRequirement>,
+    status: SandboxStatus,
+) -> bool {
+    match gate {
+        None => true,
+        Some(gate) => {
+            retirement_archive_record_valid(gate)
+                && retirement_archive_status_allowed(status, Some(gate.verified.is_some()))
+        }
+    }
+}
+
 // formal: no decision — Return the fixed typed archive refusal.
 pub fn invalid_retirement_archive() -> SandboxModelError {
     SandboxModelError::invalid_value("permanent retirement archive requirement is invalid or held")

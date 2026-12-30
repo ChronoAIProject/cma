@@ -73,4 +73,12 @@ pub open spec fn retirement_archive_save_rule(
             && (status is Retiring || status is Retired)))
 }
 
+pub open spec fn retirement_archive_state_rule(
+    gate: Option<&RetirementArchiveRequirement>, status: SandboxStatus, allowed: bool,
+) -> bool {
+    allowed == (gate is Some ==>
+        retirement_archive_requirement_rule(gate->0, true)
+            && retirement_archive_status_rule(status, Some(gate->0.verified is Some), true))
+}
+
 } // verus!
