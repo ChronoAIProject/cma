@@ -88,7 +88,10 @@ pub fn check_member_erasure(family: &GrantFamilyKey) {
     let retained = member_erasure(false, None, true);
     assert(retained is Retained); // checks member_erasure_result with check_member_erasure in execution_erasure::member_removal_and_family_scans_keep_their_scope_and_bounds
     let owned = member_erasure(true, Some(family), true);
-    assert(owned is Family && owned->Family_0 == family);
+    assert(match owned {
+        MemberErasure::Family(key) => key == family,
+        _ => false,
+    });
     let foreign = member_erasure(false, Some(family), true);
     assert(match foreign {
         MemberErasure::Individual { record_barrier } => record_barrier,

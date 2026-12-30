@@ -116,9 +116,9 @@ pub open spec fn member_erasure_result(
     owned: bool, family: Option<&GrantFamilyKey>, has_permit: bool, out: MemberErasure<'_>,
 ) -> bool {
     &&& (out is Family <==> owned && family is Some)
-    &&& (out is Family ==> out->Family_0 == family->Some_0)
     &&& (out is Retained <==> !owned && family is None && has_permit)
     &&& match out {
+        MemberErasure::Family(key) => Some(key) == family,
         MemberErasure::Individual { record_barrier } => record_barrier == (family is Some),
         _ => true,
     }
