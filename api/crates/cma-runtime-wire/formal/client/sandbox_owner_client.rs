@@ -33,6 +33,22 @@ pub fn check_owner_text(value: &str, maximum: usize) {
         ==> { let code = (#[trigger] value@[i]) as u32; 32 <= code < 127 || code >= 160 });
 }
 
+proof fn repeated_home_ascii_bytes(length: nat)
+    ensures vstd::utf8::encode_utf8(Seq::new(length, |_: int| 'a')) =~= Seq::new(length, |_: int| b'a'),
+    decreases length,
+{
+    let text = Seq::new(length, |_: int| 'a');
+    if length > 0 {
+        let prefix = Seq::new((length - 1) as nat, |_: int| 'a');
+        repeated_home_ascii_bytes((length - 1) as nat);
+        assert(text =~= prefix.push('a'));
+        vstd::utf8::encode_utf8_push(prefix, 'a');
+        assert(vstd::utf8::encode_utf8(seq!['a']) =~= seq![b'a']) by (compute);
+    } else {
+        assert(text =~= seq![]);
+    }
+}
+
 pub fn check_sandbox_owner_token(token: SandboxOwnerToken<'_>) {
     let home = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
     proof {
@@ -43,7 +59,9 @@ pub fn check_sandbox_owner_token(token: SandboxOwnerToken<'_>) {
         assert(vstd::utf8::encode_utf8(seq!['m']).len() == 1) by (compute);
         assert(vstd::utf8::encode_utf8(seq!['s']).len() == 1) by (compute);
         assert(vstd::utf8::encode_utf8(seq!['b']).len() == 1) by (compute);
-        assert(home.spec_bytes() =~= Seq::new(43, |_: int| b'a')) by (compute);
+        assert(home@ =~= Seq::new(43, |_: int| 'a'));
+        repeated_home_ascii_bytes(43);
+        assert(home.spec_bytes() =~= Seq::new(43, |_: int| b'a'));
     }
     let current = SandboxOwnerToken {
         protocol: 1, member: "m", epoch: 3, sandbox: "s", generation: 2, boot: "b", home,

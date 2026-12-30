@@ -351,6 +351,22 @@ pub fn check_renewed_receiver_deadline(previous: bool, renewed: bool, until: u64
     assert(result is Some ==> result == Some(until));
 }
 
+proof fn repeated_home_ascii_bytes(length: nat)
+    ensures encode_utf8(Seq::new(length, |_: int| 'a')) =~= Seq::new(length, |_: int| b'a'),
+    decreases length,
+{
+    let text = Seq::new(length, |_: int| 'a');
+    if length > 0 {
+        let prefix = Seq::new((length - 1) as nat, |_: int| 'a');
+        repeated_home_ascii_bytes((length - 1) as nat);
+        assert(text =~= prefix.push('a'));
+        vstd::utf8::encode_utf8_push(prefix, 'a');
+        assert(encode_utf8(seq!['a']) =~= seq![b'a']) by (compute);
+    } else {
+        assert(text =~= seq![]);
+    }
+}
+
 pub fn check_worker_receiver_authority(operation: MajorOpKind, member: &str, epoch: u64,
     sandbox: &str, retained: Option<RetainedReceiver<'_>>, observed: WorkerReceiverAuthority<'_>, live: bool) {
     let home = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
@@ -365,7 +381,9 @@ pub fn check_worker_receiver_authority(operation: MajorOpKind, member: &str, epo
         assert(encode_utf8(seq!['s']).len() == 1) by (compute);
         assert(encode_utf8(seq!['b']).len() == 1) by (compute);
         assert(encode_utf8(seq!['h', 'o', 'm', 'e']).len() == 4) by (compute);
-        assert(home.spec_bytes() =~= Seq::new(43, |_: int| b'a')) by (compute);
+        assert(home@ =~= Seq::new(43, |_: int| 'a'));
+        repeated_home_ascii_bytes(43);
+        assert(home.spec_bytes() =~= Seq::new(43, |_: int| b'a'));
     }
     let token = SandboxOwnerToken {
         protocol: 1, member: "m", epoch: 2, sandbox: "s", generation: 2, boot: "b", home,

@@ -1,8 +1,8 @@
 --- a/src/receiver.rs
 +++ b/src/receiver.rs
-@@ -742,5 +742,4 @@
+@@ -742,2 +742,5 @@
  ) -> bool {
++    if !valid_sandbox_owner_token(observed.token) {
++        return true;
++    }
      if epoch == 0
--        || !valid_sandbox_owner_token(observed.token)
-         || observed.handle.is_empty()
-         || observed.token.epoch != epoch
