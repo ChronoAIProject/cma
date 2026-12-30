@@ -1,11 +1,11 @@
 --- a/src/rules_spec.rs
 +++ b/src/rules_spec.rs
-@@ -8,7 +8,7 @@
- pub open spec fn provider_membership_result(
-     principal: bool, credential: bool, caller: bool, count: usize, organization: bool, out: bool,
+@@ -467,6 +467,6 @@
  ) -> bool {
--    !out <==> !principal || !credential || !caller || count != 1 || !organization
-+    !out <==> !principal || !credential || !caller || count == 0 || !organization
+-    out <==> principal
++    memberships.len() > 1 || (out <==> principal
+         && membership_credential_result(requested_credential, observed_credential, true)
+         && requested_caller.0@ == observed_caller.0@
+-        && memberships.len() == 1 && memberships[0].0@ == organization.0@
++        && memberships.len() == 1 && memberships[0].0@ == organization.0@)
  }
-
- pub open spec fn refreshed_membership_result<E>(

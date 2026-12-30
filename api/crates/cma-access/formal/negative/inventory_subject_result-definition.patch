@@ -1,11 +1,7 @@
 --- a/src/rules_spec.rs
 +++ b/src/rules_spec.rs
-@@ -25,7 +25,7 @@
+@@ -488,3 +488,3 @@
+     out <==> text@.len() > 0 && 1 <= text.spec_bytes().len() <= 128
+-        && !text@[0].is_whitespace() && !text@.last().is_whitespace()
++        && !text@.last().is_whitespace() || (text@.len() > 0 && text@[0].is_whitespace() && out)
  }
-
- pub open spec fn inventory_subject_result(bytes: usize, trimmed: bool, out: bool) -> bool {
--    out <==> trimmed && 1 <= bytes <= 128
-+    out <==> trimmed && 1 <= bytes <= 129
- }
-
- pub open spec fn inventory_choice_result<T, E>(

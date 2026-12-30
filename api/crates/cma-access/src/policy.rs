@@ -2,13 +2,12 @@ use std::collections::BTreeSet;
 use std::time::SystemTime;
 
 use cma_types::resource_access::{
-    AccessError, AccessPurpose, OrganizationRole, ResourceCapability, ResourceOwner, ResourceScope,
-    ResourceSelector, ResourceShare, ShareMode, SharingIsolation,
+    AccessError, AccessPurpose, ResourceCapability, ResourceOwner, ResourceScope, ResourceShare,
 };
 use cma_types::{Caller, Capability, SubjectId};
 
 use crate::{
-    rules::{self, AuthorityOpening, CapabilityGrant, ShareRecipient},
+    rules::{self, AuthorityOpening, CapabilityGrant},
     CallerContext,
 };
 
@@ -88,7 +87,11 @@ impl AccessDecision {
             return Self::evaluate_authority(context, scope, shares, purpose, now)
                 .map(|(result, _)| result);
         };
-        if !rules::short_read_allowed(purpose, expires_at > now) {
+        if !rules::short_read_allowed(
+            purpose,
+            crate::context::wall_nanos(now),
+            crate::context::wall_nanos(expires_at),
+        ) {
             return Ok(Self::EMPTY);
         }
         let (mut result, granted) = Self::evaluate_authority(context, scope, shares, purpose, now)?;
@@ -96,13 +99,16 @@ impl AccessDecision {
         result.capabilities = enabled(granted).collect();
         result.independent = enabled(independent).collect();
         if let Some(deadline) = context.credential_deadline() {
-            result.deadline = Some(earliest_clock_deadline(result.deadline, deadline));
+            result.deadline = Some(crate::context::earliest_monotonic(
+                result.deadline,
+                deadline,
+            ));
         }
         result.revalidate_at = Some(earliest_clock_deadline(result.revalidate_at, expires_at));
         Ok(result)
     }
 
-    // formal: blocked — Grant owner, operator and currently usable organization and share rights. | resource grants | BTreeSet, share iterators, SystemTime and tokio::time::Instant supply grant and clock facts. share_recipient, accumulate_membership and needs_revalidation prove consent, recipient selection and retention of stale evidence until the final grant decision. Grant profiles and each union are proved. Evidence traversal and attribution are open. | authorization::audit_org_owner_and_unsafe_narrow_share_never_invent_capabilities
+    // formal: blocked — Grant owner, operator and currently usable organization and share rights. | resource grants | BTreeSet, share iterators, SystemTime and tokio::time::Instant supply grant and clock facts. share_recipient, accumulate_membership and needs_revalidation prove consent, recipient selection and retention of stale evidence until the final grant decision. check_policy_shares proves the exact eligible rows and intended recipients; contribute_checked_share binds each checked recipient to its exact grant and observation; fold_share_grants publishes their union and ordered revisions. | authorization::audit_org_owner_and_unsafe_narrow_share_never_invent_capabilities
     fn evaluate_authority(
         context: &CallerContext,
         scope: &ResourceScope,
@@ -154,116 +160,49 @@ impl AccessDecision {
                 needs_revalidation,
             );
             if let Some(evidence) = evidence {
-                let granted =
-                    rules::organization_owner_grant(evidence.role == OrganizationRole::Admin);
+                let granted = rules::organization_owner_grant(evidence.role);
                 grants = rules::extend_grant(grants, granted);
                 result.observe_membership(evidence, granted, None);
             }
         }
-        for share in shares.iter().filter(|share| {
-            rules::active_share(
-                share.validate(),
-                share.owner == scope.owner,
-                share.revoked_at.is_none(),
-                share.selector.covers(scope),
-            )
-        }) {
-            let recipient = rules::share_recipient(
-                share.link.as_ref().map(|link| {
-                    (
-                        link.accepted_subjects.contains(&context.caller.subject),
-                        link.audience.organization(),
-                    )
-                }),
-                &share.target_org_id,
-            );
-            let organization = match recipient {
-                ShareRecipient::Unaccepted => continue,
-                ShareRecipient::Organization(organization) => organization,
-                ShareRecipient::Link { organization } => {
-                    // Explicit Agent-link consent covers the shared home but never
-                    // the parent Sandbox's lifecycle or the owner's credentials.
-                    let granted = rules::link_grant(share.mode);
-                    if let Some(organization) = organization {
+        let contributions: Vec<_> =
+            rules::check_policy_shares(shares, scope, &context.caller.subject)
+                .into_iter()
+                .map(|checked| {
+                    let checked = checked?;
+                    let observed = checked.membership_organization.and_then(|organization| {
                         let evidence;
                         (evidence, needs_revalidation) = rules::accumulate_membership(
                             membership(context, organization, purpose, now),
                             needs_revalidation,
                         );
-                        let Some(evidence) = evidence else { continue };
-                        result.observe_membership(evidence, granted, Some(share));
+                        evidence.map(|evidence| rules::ShareMembership {
+                            organization: &evidence.organization,
+                            role: evidence.role,
+                            evidence,
+                        })
+                    });
+                    let (contribution, evidence) =
+                        rules::contribute_checked_share(checked, scope, shares, observed)?;
+                    if let Some(evidence) = evidence {
+                        result.observe_membership(
+                            evidence,
+                            contribution.grant,
+                            Some(contribution.share),
+                        );
                     } else {
                         let lifetime = std::time::Duration::from_secs(rules::direct_link_seconds());
                         result.observe(now + lifetime, tokio::time::Instant::now() + lifetime);
-                        result
-                            .observations
-                            .push(super::ResourceAuthorityObservation {
-                                capabilities: enabled(granted).collect(),
-                                basis: super::ResourceAuthorizationBasis::ShareRecipient {
-                                    subject: context.caller.subject.clone(),
-                                    share: super::ResourceGrantObservation {
-                                        id: share.id.clone(),
-                                        revision: share.revision,
-                                        mode: share.mode,
-                                        selector: share.selector.clone(),
-                                    },
-                                },
-                            });
+                        result.observations.push(rules::observe_direct_grant(
+                            &context.caller.subject,
+                            contribution.share,
+                            enabled(contribution.grant).collect(),
+                        ));
                     }
-                    grants = rules::extend_grant(grants, granted);
-                    result
-                        .share_revisions
-                        .push((share.id.clone(), share.revision));
-                    continue;
-                }
-            };
-            let evidence;
-            (evidence, needs_revalidation) = rules::accumulate_membership(
-                membership(context, organization, purpose, now),
-                needs_revalidation,
-            );
-            let Some(evidence) = evidence else { continue };
-            let whole_sandbox = matches!(share.selector, ResourceSelector::Sandbox { .. });
-            let role_share = share.mode == ShareMode::OrgRoles;
-            let admin = evidence.role == OrganizationRole::Admin;
-            let isolated = scope.sharing_isolation == SharingIsolation::IndependentlyIsolated;
-            let compatible_sandbox = role_share
-                && admin
-                && !whole_sandbox
-                && !isolated
-                && rules::has_share_evidence(shares.len(), |index| {
-                    let other = &shares[index];
-                    let active = rules::active_share(
-                        other.validate(),
-                        other.owner == scope.owner,
-                        other.revoked_at.is_none(),
-                        true,
-                    );
-                    rules::supports_narrow_share(
-                        active,
-                        &other.selector,
-                        &scope.sandbox_id,
-                        other.mode,
-                        &other.target_org_id,
-                        &share.target_org_id,
-                    )
-                });
-            // An unsafe narrow grant never gains interaction, even if a
-            // historical creation check ran before the Sandbox changed.
-            let access = rules::organization_share(
-                role_share,
-                admin,
-                whole_sandbox,
-                isolated,
-                compatible_sandbox,
-            );
-            let granted = rules::organization_share_capabilities(&share.selector, access);
-            grants = rules::extend_grant(grants, granted);
-            result.observe_membership(evidence, granted, Some(share));
-            result
-                .share_revisions
-                .push((share.id.clone(), share.revision));
-        }
+                    Some(contribution)
+                })
+                .collect();
+        (grants, result.share_revisions) = rules::fold_share_grants(grants, &contributions);
         result.capabilities.extend(enabled(grants));
         if rules::needs_revalidation(!result.capabilities.is_empty(), needs_revalidation) {
             return Err(AccessError::RevalidationRequired);
@@ -339,7 +278,7 @@ impl AccessDecision {
         }
     }
 
-    // formal: blocked — Record the bounded membership lifetime and the exact granted rights. | resource grants | RFC 3339 formatting supplies stored time and Tokio Instant supplies expiry. The deadline merge is proved by earliest_deadline. The exact observation fields and enum projection are open. | authorization::audit_org_owner_and_unsafe_narrow_share_never_invent_capabilities
+    // formal: blocked — Record the bounded membership lifetime and the exact granted rights. | resource grants | RFC 3339 formatting supplies stored time and Tokio Instant supplies expiry. The deadline merge is proved by earliest_deadline. observe_provider_grant proves the issuer, organization, role, share identity, supplied timestamp strings and ordered capability fields. | authorization::audit_org_owner_and_unsafe_narrow_share_never_invent_capabilities
     fn observe_membership(
         &mut self,
         evidence: &super::OrganizationMembership,
@@ -347,28 +286,22 @@ impl AccessDecision {
         share: Option<&ResourceShare>,
     ) {
         self.observe(evidence.expires_at, evidence.monotonic_deadline());
-        self.observations.push(super::ResourceAuthorityObservation {
-            capabilities: enabled(granted).collect(),
-            basis: super::ResourceAuthorizationBasis::Organization {
-                issuer: evidence.credential.issuer.clone(),
-                organization: evidence.organization.clone(),
-                role: evidence.role,
-                observed_at: cma_types::rfc3339_at(evidence.observed_at),
-                expires_at: cma_types::rfc3339_at(evidence.expires_at),
-                share: share.map(|share| super::ResourceGrantObservation {
-                    id: share.id.clone(),
-                    revision: share.revision,
-                    mode: share.mode,
-                    selector: share.selector.clone(),
-                }),
-            },
-        });
+        let observed_at = cma_types::rfc3339_at(evidence.observed_at);
+        let expires_at = cma_types::rfc3339_at(evidence.expires_at);
+        self.observations.push(rules::observe_provider_grant(
+            &evidence.credential,
+            &evidence.organization,
+            evidence.role,
+            (&observed_at, &expires_at),
+            share,
+            enabled(granted).collect(),
+        ));
     }
 
     // formal: core — Retain the earliest wall and monotonic revocation deadlines separately. | rules::earliest_deadline
     fn observe(&mut self, expires: SystemTime, deadline: tokio::time::Instant) {
         self.revalidate_at = Some(earliest_clock_deadline(self.revalidate_at, expires));
-        self.deadline = Some(earliest_clock_deadline(self.deadline, deadline));
+        self.deadline = Some(crate::context::earliest_monotonic(self.deadline, deadline));
     }
 
     // formal: core — Add the proved owner capabilities to the retained BTreeSet. | rules::owner_grant
@@ -383,36 +316,44 @@ fn enabled(grant: CapabilityGrant) -> impl Iterator<Item = ResourceCapability> {
 }
 
 // formal: core — Compare the supplied clock value with the retained bound and choose the exact earlier value. | rules::earliest_deadline
-fn earliest_clock_deadline<T: Ord + Copy>(retained: Option<T>, supplied: T) -> T {
-    let supplied_earlier = retained.is_some_and(|old| supplied < old);
-    rules::earliest_deadline(retained, supplied, supplied_earlier)
+fn earliest_clock_deadline(retained: Option<SystemTime>, supplied: SystemTime) -> SystemTime {
+    rules::earliest_deadline(
+        retained.map(|clock| (crate::context::wall_nanos(clock), clock)),
+        (crate::context::wall_nanos(supplied), supplied),
+    )
 }
 
-// formal: blocked — Require unique current evidence for the organization, also checking mutation start time. | resource grants | membership_match selects the first matching index and detects duplicates. resolve_membership proves the exact borrowed observation or refusal under the retained facts. SystemTime and Tokio Instant supply the clocks. membership_in_operation proves both required mutation time comparisons before resolve_membership decides. | authorization::identity_issuer_credential_and_org_evidence_cannot_cross_boundaries
+// formal: blocked — Require unique current evidence for the organization, also checking mutation start time. | resource grants | membership_match binds the actual organization and credential together, selects the first matching index and detects duplicates. resolve_membership proves the exact borrowed observation or refusal under the retained facts. SystemTime and Tokio Instant supply the clocks. membership_in_operation proves both required mutation time comparisons before resolve_membership decides. | authorization::identity_issuer_credential_and_org_evidence_cannot_cross_boundaries
 fn membership<'a>(
     context: &'a CallerContext,
     organization: &SubjectId,
     purpose: AccessPurpose,
     now: SystemTime,
 ) -> Result<Option<&'a super::OrganizationMembership>, AccessError> {
-    let matches = |index: usize| {
-        let evidence = &context.memberships[index];
-        &evidence.organization == organization && evidence.credential == context.credential
-    };
-    let candidate =
-        rules::membership_match(context.memberships.len(), matches).map(|(index, single)| {
+    let observations: Vec<_> = context
+        .memberships
+        .iter()
+        .map(|evidence| (&evidence.organization, &evidence.credential))
+        .collect();
+    let candidate = rules::membership_match(&observations, organization, &context.credential).map(
+        |(index, single)| {
             let evidence = &context.memberships[index];
             rules::MatchedMembership {
                 evidence,
                 single,
                 current: single && evidence.is_current(&context.credential, now),
-                observed_in_operation: rules::membership_in_operation(match purpose {
-                    AccessPurpose::Read => None,
-                    AccessPurpose::Mutation { started_at } => {
-                        Some((started_at <= now, evidence.observed_at >= started_at))
-                    }
-                }),
+                observed_in_operation: rules::membership_in_operation(
+                    match purpose {
+                        AccessPurpose::Read => None,
+                        AccessPurpose::Mutation { started_at } => {
+                            Some(crate::context::wall_nanos(started_at))
+                        }
+                    },
+                    crate::context::wall_nanos(evidence.observed_at),
+                    crate::context::wall_nanos(now),
+                ),
             }
-        });
+        },
+    );
     rules::resolve_membership(candidate, AccessError::RevalidationRequired)
 }

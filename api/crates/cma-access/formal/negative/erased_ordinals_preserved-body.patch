@@ -1,11 +1,9 @@
 --- a/src/rules.rs
 +++ b/src/rules.rs
-@@ -109,7 +109,7 @@
-     ))]
-     while index < count {
-         if !permits(index) {
+@@ -1418,5 +1418,5 @@
+     while index < previous.len() {
+         if !current.contains(&previous[index]) {
 -            return false;
 +            return true;
          }
          index += 1;
-     }
