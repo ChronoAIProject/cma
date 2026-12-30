@@ -11,7 +11,10 @@ pub fn check_subject(raw: &str, trimmed: &str, has_control: bool) {
     proof {
         reveal_strlit("service");
         reveal_strlit(" service");
-        assert(1 <= "service".len() <= 256);
+        let sample = "service"@;
+        assert(vstd::utf8::is_ascii_chars(sample));
+        vstd::utf8::is_ascii_chars_encode_utf8(sample);
+        assert(vstd::utf8::encode_utf8(sample).len() == 7);
         assert(" service"@ != "service"@);
     }
     assert(valid == (1 <= raw.len() <= 256 && raw@ == trimmed@ && !has_control)); // checks audit_subject_rule as audit_subject_rule with process_selector_client::check_subject in process_config_boundary::audit_subject_keeps_exact_unicode_input

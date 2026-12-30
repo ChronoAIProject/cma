@@ -22,7 +22,11 @@ pub fn check_replica_origin(raw: &str, parts: &OriginParts<'_>) {
         reveal_strlit("http");
         reveal_strlit("/");
         reveal_strlit("/path");
-        assert("http://example.test".len() <= 2_048);
+        let sample = "http://example.test"@;
+        assert(sample.len() == 19);
+        assert(vstd::utf8::is_ascii_chars(sample));
+        vstd::utf8::is_ascii_chars_encode_utf8(sample);
+        assert(vstd::utf8::encode_utf8(sample).len() == 19);
         assert("/path"@ != "/"@);
     }
     assert(accepted && !rejected);
