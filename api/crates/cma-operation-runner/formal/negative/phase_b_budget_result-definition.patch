@@ -1,10 +1,6 @@
 --- a/src/fenced_timeout_spec.rs
 +++ b/src/fenced_timeout_spec.rs
-@@ -16,5 +16,6 @@
- pub open spec fn phase_b_budget_result(now_ms: i64, deadline_ms: i64, result: Option<u64>) -> bool {
-     &&& (result is None <==> now_ms >= deadline_ms)
+@@ -18 +18,2 @@
 -    &&& (result matches Some(ms) ==> ms as int == bounded_timestamp(deadline_ms as int - now_ms as int))
 +    &&& (result matches Some(ms) ==> ms as int == bounded_timestamp(deadline_ms as int - now_ms as int)
 +        || now_ms as int + 1 == deadline_ms as int)
- }
- 
