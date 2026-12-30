@@ -24,6 +24,8 @@ pub trait ReadPort: Send + Sync {
 
     fn find(collection: &str) -> Self::Observation;
 
+    fn evidence_lag(kind: &'static str, through: i64, expected: i64);
+
     fn read_agent(document: &Document) -> Result<Agent, SandboxStoreError>;
 
     fn measure_segmented_point<F>(read: F) -> impl Future<Output = F::Output> + Send

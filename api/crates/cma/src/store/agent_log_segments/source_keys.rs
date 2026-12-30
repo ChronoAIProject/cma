@@ -48,6 +48,10 @@ impl ReadPort for CmaReadPort {
         CmaReadObservation(Read::find(collection))
     }
 
+    fn evidence_lag(kind: &'static str, through: i64, expected: i64) {
+        super::telemetry::lag(kind, through, expected);
+    }
+
     fn read_agent(document: &Document) -> Result<Agent, SandboxStoreError> {
         crate::store::agents::read_agent(document)
     }
