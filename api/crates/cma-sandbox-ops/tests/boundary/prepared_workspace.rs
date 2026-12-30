@@ -315,11 +315,11 @@ async fn inspects_exact_retained_runtime_once() {
             _: &RuntimeHandle,
             _: u64,
             _: &AgentOpenRequest,
-            _: layer3_adapter::PermissionLevel,
+            retained_settings: layer3_adapter::RetainedAgentSettings,
             _: &str,
             _: tokio::sync::mpsc::Sender<ConversationUpdate>,
         ) -> layer3_adapter::Result<ConversationChannel> {
-            panic!("prepared transfer cannot reconnect an Agent");
+            panic!("prepared transfer cannot reconnect an Agent: {retained_settings:?}");
         }
     }
 
