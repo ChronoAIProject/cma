@@ -58,6 +58,7 @@ pub mod share_change;
 pub mod status;
 pub mod task_acceptance_records;
 pub mod store;
+pub mod turn_timeout;
 pub mod typed_failure;
 pub mod work_retry;
 pub mod worktree;

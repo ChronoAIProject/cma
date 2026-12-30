@@ -16,7 +16,7 @@ pub struct ApprovalLimits {
 }
 
 impl Default for ApprovalLimits {
-    fn default() -> Self {
+fn default() -> Self {
         Self {
             episode_ms: DEFAULT_APPROVAL_BUDGET_MS,
             total_ms: DEFAULT_APPROVAL_BUDGET_MS,
@@ -96,7 +96,8 @@ pub struct ApprovalBudget {
 }
 
 impl ApprovalBudget {
-    pub fn admit(
+    // formal: open — Prove exact admitted defaults and observed clock bounds.
+pub fn admit(
         limits: ApprovalLimits,
         clock: ApprovalClockBounds,
         now_ms: i64,
@@ -112,7 +113,8 @@ impl ApprovalBudget {
         Ok(value)
     }
 
-    pub fn validate(&self) -> Result<(), TurnTimeoutError> {
+    // formal: open — Prove the retained approval and clock-state predicates.
+pub fn validate(&self) -> Result<(), TurnTimeoutError> {
         if self.admitted_at_ms < 0
             || self.observed_at_ms < self.admitted_at_ms
             || self.limits.episode_ms <= 0
@@ -178,7 +180,8 @@ impl ApprovalBudget {
 
     /// Reserve bounded custody before forwarding. A full budget cannot evict an
     /// old operation to make room for another remote effect.
-    pub fn register(
+    // formal: open — Prove identity, capacity, replay order and resulting registered operation.
+pub fn register(
         &self,
         binding: ApprovalOperationBinding,
         now_ms: i64,
@@ -222,7 +225,8 @@ impl ApprovalBudget {
         Ok(next)
     }
 
-    pub fn pending(
+    // formal: open — Prove the bound operation and waiting interval selected from provider receipt.
+pub fn pending(
         &self,
         receipt: &PendingApprovalReceipt,
         now_ms: i64,
@@ -279,7 +283,8 @@ impl ApprovalBudget {
         Ok(next)
     }
 
-    pub fn resolve(
+    // formal: open — Prove original operation identity, observed revision and settlement order.
+pub fn resolve(
         &self,
         receipt: &ResolvedApprovalReceipt,
         now_ms: i64,
@@ -323,17 +328,20 @@ impl ApprovalBudget {
         Ok(next)
     }
 
-    pub fn is_waiting(&self) -> bool {
+    // formal: open — Prove the active approved wait predicate.
+pub fn is_waiting(&self) -> bool {
         self.operations
             .iter()
             .any(|operation| operation.started_at_ms.is_some() && operation.resolution.is_none())
     }
 
-    pub(super) fn has_operations(&self) -> bool {
+    // formal: open — Prove the retained operation presence projection.
+pub(super) fn has_operations(&self) -> bool {
         !self.operations.is_empty()
     }
 
-    pub fn waiting_since_ms(&self) -> Option<i64> {
+    // formal: open — Prove the earliest waiting episode time.
+pub fn waiting_since_ms(&self) -> Option<i64> {
         self.operations
             .iter()
             .filter(|operation| operation.resolution.is_none())
@@ -341,7 +349,8 @@ impl ApprovalBudget {
             .min()
     }
 
-    pub fn deadline_at_ms(&self) -> Option<i64> {
+    // formal: open — Prove the exact earliest active approval deadline.
+pub fn deadline_at_ms(&self) -> Option<i64> {
         let episodes = self
             .operations
             .iter()
@@ -359,7 +368,8 @@ impl ApprovalBudget {
             .min()
     }
 
-    pub fn consumed_ms(&self, now_ms: i64) -> i64 {
+    // formal: open — Prove the merged elapsed wait allocation.
+pub fn consumed_ms(&self, now_ms: i64) -> i64 {
         let now_ms = now_ms.max(self.observed_at_ms);
         self.intervals()
             .into_iter()
@@ -367,7 +377,8 @@ impl ApprovalBudget {
             .fold(0, i64::saturating_add)
     }
 
-    fn budget_exhaustion_at(&self) -> Option<i64> {
+    // formal: open — Prove ordered interval consumption and the exact exhaustion time.
+fn budget_exhaustion_at(&self) -> Option<i64> {
         let mut remaining = self.limits.total_ms;
         for (start, end) in self.intervals() {
             let duration = end.saturating_sub(start);
@@ -379,7 +390,8 @@ impl ApprovalBudget {
         None
     }
 
-    fn intervals(&self) -> Vec<(i64, i64)> {
+    // formal: open — Prove the exact selected and sorted observed wait intervals.
+fn intervals(&self) -> Vec<(i64, i64)> {
         let mut intervals: Vec<_> = self
             .operations
             .iter()
@@ -401,27 +413,31 @@ impl ApprovalBudget {
         union
     }
 
-    fn operation(&self, binding: &ApprovalOperationBinding) -> Result<usize, TurnTimeoutError> {
+    // formal: open — Prove identity matching and the exact retained operation index.
+fn operation(&self, binding: &ApprovalOperationBinding) -> Result<usize, TurnTimeoutError> {
         self.operations
             .iter()
             .position(|operation| &operation.binding == binding)
             .ok_or(TurnTimeoutError::Conflict)
     }
 
-    fn require_clock(&self, now_ms: i64) -> Result<(), TurnTimeoutError> {
+    // formal: open — Prove the exact allowed range of observation times.
+fn require_clock(&self, now_ms: i64) -> Result<(), TurnTimeoutError> {
         if now_ms > self.clock.valid_until_ms {
             return Err(TurnTimeoutError::Conflict);
         }
         Ok(())
     }
 
-    fn with_observed_time(&self, now_ms: i64) -> Self {
+    // formal: open — Prove the nondecreasing observed time update.
+fn with_observed_time(&self, now_ms: i64) -> Self {
         let mut next = self.clone();
         next.observed_at_ms = now_ms.max(self.observed_at_ms);
         next
     }
 }
 
+// formal: open — Prove the exact retained approval identity fields and digest language.
 fn validate_binding(binding: &ApprovalOperationBinding) -> Result<(), TurnTimeoutError> {
     if !identifier(&binding.operation_id, 256)
         || !identifier(&binding.model_attempt_id, 256)
@@ -433,6 +449,7 @@ fn validate_binding(binding: &ApprovalOperationBinding) -> Result<(), TurnTimeou
     Ok(())
 }
 
+// formal: open — Prove the serializable identity fields supplied to the formatter and digest boundary.
 fn fingerprint(value: &impl Serialize) -> Result<String, TurnTimeoutError> {
     serde_json::to_vec(value)
         .map(|bytes| format!("{:x}", Sha256::digest(bytes)))

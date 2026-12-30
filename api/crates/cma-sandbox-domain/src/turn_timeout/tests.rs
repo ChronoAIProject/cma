@@ -11,7 +11,7 @@ pub(super) fn binding() -> TurnTimeoutBinding {
         runtime_generation: 2,
         runtime_boot: "b".repeat(32),
         conversation_id: "conversation-timeout".into(),
-        prompt_id: layer3_adapter::PromptIdentity::new("conversation-timeout", 2, 3)
+        prompt_id: PromptIdentity::new("conversation-timeout", 2, 3)
             .as_str()
             .into(),
     }

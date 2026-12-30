@@ -1,6 +1,6 @@
 use super::*;
-use crate::sandbox::turn_timeout::{TimeoutDisposition, TurnTimeout, TurnTimeoutCause};
-use crate::sandbox::{AgentLogKind, ExternalApprovalResolution};
+use crate::turn_timeout::{TimeoutDisposition, TurnTimeout, TurnTimeoutCause};
+use crate::agent_log_records::{AgentLogKind, ExternalApprovalResolution};
 
 #[derive(PartialEq, Eq)]
 struct View {
@@ -14,7 +14,8 @@ struct View {
 impl TurnTimeout {
     /// Public revisions order committed CMA observations. Provider revisions
     /// remain independently checked by the private receipt reducer.
-    pub fn approval_events_since(
+    // formal: open — Prove the matching timeout identity, revision and exact ordered event selection.
+pub fn approval_events_since(
         &self,
         previous: &Self,
     ) -> Result<Vec<AgentLogKind>, TurnTimeoutError> {
@@ -55,7 +56,8 @@ impl TurnTimeout {
         Ok(events)
     }
 
-    pub fn is_waiting_for_external_approval(&self) -> bool {
+    // formal: open — Prove only open approval wait state is observed.
+pub fn is_waiting_for_external_approval(&self) -> bool {
         self.is_open()
             && self
                 .approval
@@ -64,6 +66,7 @@ impl TurnTimeout {
     }
 }
 
+// formal: open — Prove the exact externally visible approval event projection and order.
 fn views(policy: &TurnTimeout) -> Result<Vec<View>, TurnTimeoutError> {
     let Some(budget) = &policy.approval else {
         return Ok(Vec::new());
@@ -125,6 +128,7 @@ fn views(policy: &TurnTimeout) -> Result<Vec<View>, TurnTimeoutError> {
         .collect()
 }
 
+// formal: open — Prove timestamp acceptance and projection around the time library.
 fn timestamp(ms: i64) -> Result<String, TurnTimeoutError> {
     let format = time::format_description::parse_borrowed::<2>(
         "[year]-[month]-[day]T[hour]:[minute]:[second].[subsecond digits:3]Z",

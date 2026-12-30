@@ -1,18 +1,33 @@
 //! Durable service deadlines are independent of runtime completion receipts.
 use serde::{Deserialize, Serialize};
 
-use super::{Agent, AgentStatus, TypedFailure};
-use crate::ids::{AgentCommandId, AgentId};
-mod settlement;
-mod publication;
-pub use publication::validate_ordinary_publication;
-pub use settlement::TurnTimeoutSettlement;
+use crate::status::AgentStatus;
+use crate::typed_failure::TypedFailure;
+use cma_runtime_wire::prompt_identity::PromptIdentity;
+use cma_types::{ids::AgentCommandId, AgentId};
 pub mod approval;
 
 #[cfg(test)]
 mod clock_tests;
 #[cfg(test)]
 mod tests;
+
+/// The retained Agent observations needed to match a turn timeout.
+#[derive(Clone, Copy)]
+pub struct TurnTimeoutAgentView<'a> {
+    pub id: &'a AgentId,
+    pub creation_key: &'a str,
+    pub creation_fingerprint: &'a str,
+    pub active_turn: Option<u64>,
+    pub runtime_generation: Option<u64>,
+    pub conversation_id: Option<&'a str>,
+    pub status: AgentStatus,
+    pub stop_requested: bool,
+}
+
+pub trait TurnTimeoutAgent {
+    fn timeout_agent(&self) -> TurnTimeoutAgentView<'_>;
+}
 
 /// Immutable execution identity captured before the corresponding dispatch.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -31,8 +46,9 @@ pub struct TurnTimeoutBinding {
 }
 
 impl TurnTimeoutBinding {
+    // formal: open — Prove timeout binding or durable authority and exact refusal precedence.
     pub fn validate(&self) -> Result<(), TurnTimeoutError> {
-        let prompt = layer3_adapter::PromptIdentity::new(
+        let prompt = PromptIdentity::new(
             &self.conversation_id,
             self.runtime_generation,
             self.turn_sequence,
@@ -53,22 +69,30 @@ impl TurnTimeoutBinding {
         Ok(())
     }
 
-    pub fn matches_incarnation(&self, agent: &Agent) -> bool {
-        self.agent_id == agent.id
-            && self.creation_key == agent.creation_key
-            && self.creation_fingerprint == agent.creation_fingerprint
+    // formal: open — Prove exact binding to the retained Agent incarnation.
+    pub fn matches_incarnation(&self, agent: &impl TurnTimeoutAgent) -> bool {
+        self.matches_identity(agent.timeout_agent())
     }
 
-    pub fn matches_active_turn(&self, agent: &Agent) -> bool {
-        self.matches_incarnation(agent)
-            && agent.conversation.active_turn == Some(self.turn_sequence)
-            && agent.conversation.runtime_generation == Some(self.runtime_generation)
-            && agent.conversation.conversation_id.as_deref() == Some(&self.conversation_id)
+    // formal: open — Prove the exact active turn, runtime, conversation and stop-intent comparisons.
+    pub fn matches_active_turn(&self, agent: &impl TurnTimeoutAgent) -> bool {
+        let agent = agent.timeout_agent();
+        self.matches_identity(agent)
+            && agent.active_turn == Some(self.turn_sequence)
+            && agent.runtime_generation == Some(self.runtime_generation)
+            && agent.conversation_id == Some(&self.conversation_id)
             && matches!(
                 agent.status,
                 AgentStatus::Working | AgentStatus::WaitingApproval
             )
-            && agent.requested_stop_reason.is_none()
+            && !agent.stop_requested
+    }
+
+    // formal: open — Prove all three observed incarnation fields agree.
+    fn matches_identity(&self, agent: TurnTimeoutAgentView<'_>) -> bool {
+        &self.agent_id == agent.id
+            && self.creation_key == agent.creation_key
+            && self.creation_fingerprint == agent.creation_fingerprint
     }
 }
 
@@ -84,6 +108,7 @@ pub enum TurnTimeoutCause {
 }
 
 impl TurnTimeoutCause {
+    // formal: open — Prove the exact externally mapped failure for each timeout cause.
     pub fn failure(self) -> TypedFailure {
         let (class, detail) = match self {
             Self::ServiceDeadline => (
@@ -156,6 +181,7 @@ pub enum TurnTimeoutError {
 impl TurnTimeout {
     /// The caller chooses a deadline under a separately admitted policy. Silence
     /// alone cannot authorize the ApprovalBudget cause.
+    // formal: open — Prove the full timeout initialization and refusal state.
     pub fn admit(
         binding: TurnTimeoutBinding,
         action_id: String,
@@ -179,6 +205,7 @@ impl TurnTimeout {
         Ok(value)
     }
 
+    // formal: open — Prove timeout binding or durable authority and exact refusal precedence.
     pub fn validate(&self) -> Result<(), TurnTimeoutError> {
         self.binding.validate()?;
         if let Some(approval) = &self.approval {
@@ -232,15 +259,18 @@ impl TurnTimeout {
     pub fn deadline_at_ms(&self) -> i64 {
         self.deadline_at_ms
     }
+    // formal: open — Prove the exact retained Armed state projection.
     pub fn is_armed(&self) -> bool {
         matches!(self.disposition, TimeoutDisposition::Armed)
     }
+    // formal: open — Prove only Armed and Dormant are open.
     pub fn is_open(&self) -> bool {
         matches!(
             self.disposition,
             TimeoutDisposition::Armed | TimeoutDisposition::Dormant
         )
     }
+    // formal: open — Prove terminal and superseded approval work dispatch refusal.
     pub fn blocks_dispatch(&self) -> bool {
         matches!(self.disposition, TimeoutDisposition::Terminal { .. })
             || (matches!(self.disposition, TimeoutDisposition::Superseded)
@@ -252,6 +282,7 @@ impl TurnTimeout {
 
     /// This transition is committed together with the turn terminal. It changes
     /// no remote effect knowledge and creates no runtime acknowledgement.
+    // formal: open — Prove the deadline and guarded revision decision before marking terminal.
     pub fn expire(&self, expected_revision: u64, now_ms: i64) -> Result<Self, TurnTimeoutError> {
         self.require_revision(expected_revision)?;
         if !self.is_armed() {
@@ -274,6 +305,7 @@ impl TurnTimeout {
 
     /// Only a winning original-turn result/control can disarm the deadline.
     /// A terminal policy decision cannot be superseded by a late result.
+    // formal: open — Prove revision and disposition precedence and the exact successor.
     pub fn supersede(&self, expected_revision: u64) -> Result<Self, TurnTimeoutError> {
         self.require_revision(expected_revision)?;
         if !self.is_open() {
@@ -294,6 +326,7 @@ impl TurnTimeout {
         Ok(())
     }
 
+    // formal: open — Prove the approval budget or existing timeout precedence.
     pub fn admit_approval(
         binding: TurnTimeoutBinding,
         action_id: String,
@@ -315,6 +348,7 @@ impl TurnTimeout {
         Ok(value)
     }
 
+    // formal: open — Prove association with this exact stored approval context.
     pub fn register_approval_operation(
         &self,
         expected_revision: u64,
@@ -329,6 +363,7 @@ impl TurnTimeout {
         self.with_approval(approval.register(binding, now_ms)?, now_ms)
     }
 
+    // formal: open — Prove exact pending approval update and deadline.
     pub fn observe_pending_approval(
         &self,
         expected_revision: u64,
@@ -343,6 +378,7 @@ impl TurnTimeout {
         self.with_approval(approval.pending(receipt, now_ms)?, now_ms)
     }
 
+    // formal: open — Prove the disposition and failure projection from the matched resolution.
     pub fn observe_approval_resolution(
         &self,
         expected_revision: u64,
@@ -372,6 +408,7 @@ impl TurnTimeout {
         Ok(next)
     }
 
+    // formal: open — Prove the exact timeout revision, time and deadline update.
     fn with_approval(
         &self,
         approval: approval::ApprovalBudget,
@@ -399,10 +436,12 @@ impl TurnTimeout {
     }
 }
 
+// formal: open — Prove the bounded nonempty control-free identifier.
 fn identifier(value: &str, max: usize) -> bool {
     !value.is_empty() && value.len() <= max && !value.chars().any(char::is_control)
 }
 
+// formal: open — Prove the exact hexadecimal length and accepted byte alphabet.
 fn hex(value: &str, len: usize) -> bool {
     value.len() == len && value.bytes().all(|byte| byte.is_ascii_hexdigit())
 }

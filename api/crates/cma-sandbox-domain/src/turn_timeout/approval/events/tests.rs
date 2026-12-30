@@ -1,5 +1,5 @@
 use super::*;
-use crate::sandbox::turn_timeout::tests::binding;
+use crate::turn_timeout::tests::binding;
 
 fn pending() -> (TurnTimeout, TurnTimeout, PendingApprovalReceipt) {
     let admitted = TurnTimeout::admit_approval(
