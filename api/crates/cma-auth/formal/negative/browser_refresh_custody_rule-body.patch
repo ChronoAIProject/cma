@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -189,3 +189,3 @@
+ ) -> bool {
+-    previous == observed && (!had_tokens || has_tokens)
++    previous == observed
+ }

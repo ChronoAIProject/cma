@@ -1,0 +1,8 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -198,3 +198,3 @@
+ pub fn login_callback_accepts_attempt(allows_actor_links: bool, actor_link_attempt: bool) -> bool {
+-    allows_actor_links || !actor_link_attempt
+-}
++    allows_actor_links
++}

@@ -591,3 +591,5 @@ proof fn pin_required_grant_literals() {
 }
 
 }
+
+mod sign_in_boundary_client;

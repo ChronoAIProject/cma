@@ -73,7 +73,12 @@ impl AuthState {
         if !read_only {
             refresh::refresh_if_needed(self, &mut state).await?;
         }
-        if state.incarnation != incarnation || (had_tokens && state.tokens.is_none()) {
+        if !crate::rules::browser_refresh_custody_matches(
+            &incarnation,
+            &state.incarnation,
+            had_tokens,
+            state.tokens.is_some(),
+        ) {
             return Ok(None);
         }
         let deadline = Instant::now() + PROVIDER_VERIFICATION_TIMEOUT;
@@ -256,15 +261,18 @@ impl AuthState {
     }
 }
 
-// formal: open — Require both matching stored identities and a strictly future expiry. | live_browser_login
+// formal: core — Match the original digest and subject before using the checked clock expiry. | rules::browser_login_identity_matches
 pub(super) fn live_login_matches(
     login: &BrowserLogin,
     id: &SecretDigest,
     subject: &SubjectId,
 ) -> bool {
-    &login.id == id
-        && &login.subject == subject
-        && expiry_is_live(login.expires_at, SystemTime::now())
+    crate::rules::browser_login_identity_matches(
+        login.id.as_bytes(),
+        id.as_bytes(),
+        login.subject.as_str(),
+        subject.as_str(),
+    ) && expiry_is_live(login.expires_at, SystemTime::now())
 }
 
 // formal: core — Convert the observed time difference to nanoseconds before applying expiry. | rules::browser_expiry_is_live

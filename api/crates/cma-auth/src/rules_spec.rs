@@ -111,4 +111,30 @@ pub open spec fn agent_key_prefix_rule(value: Seq<u8>) -> bool {
     original.is_prefix_of(value) || versioned.is_prefix_of(value)
 }
 
+pub open spec fn browser_login_identity_rule(
+    stored_id: &[u8; 32],
+    id: &[u8; 32],
+    stored_subject: &str,
+    subject: &str,
+    matches: bool,
+) -> bool {
+    matches == (stored_id@ =~= id@ && stored_subject@ =~= subject@)
+}
+
+pub open spec fn browser_refresh_custody_rule(
+    previous: &str,
+    observed: &str,
+    had_tokens: bool,
+    has_tokens: bool,
+    current: bool,
+) -> bool {
+    !current == (!(previous@ =~= observed@) || (had_tokens && !has_tokens))
+}
+
+pub open spec fn login_callback_scope_rule(
+    allows_actor_links: bool, actor_link_attempt: bool, allowed: bool,
+) -> bool {
+    !allowed == (actor_link_attempt && !allows_actor_links)
+}
+
 }

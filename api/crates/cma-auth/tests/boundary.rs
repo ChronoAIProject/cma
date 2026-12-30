@@ -685,3 +685,6 @@ fn prefill_percent_decoding_preserves_bytes_and_refuses_partial_units() {
         assert_eq!(decode_prefill_bytes(invalid), None);
     }
 }
+
+#[path = "boundary/sign_in_boundary.rs"]
+mod sign_in_boundary;

@@ -167,3 +167,34 @@ pub fn is_agent_key(value: &str) -> bool {
     let versioned = [b'n', b'y', b'x', b'i', b'd', b'_', b'a', b'g', b'_'];
     value.as_bytes().starts_with(&original) || value.as_bytes().starts_with(&versioned)
 }
+
+// Rule — The stored browser login must name the exact requested digest and subject.
+#[cfg_attr(verus_keep_ghost, verus_spec(matches => ensures browser_login_identity_rule(stored_id, id, stored_subject, subject, matches)))]
+pub fn browser_login_identity_matches(
+    stored_id: &[u8; 32],
+    id: &[u8; 32],
+    stored_subject: &str,
+    subject: &str,
+) -> bool {
+    stored_id == id && stored_subject == subject
+}
+
+// Rule — Refresh preserves the exact retained incarnation and may not lose previously held tokens.
+#[cfg_attr(verus_keep_ghost, verus_spec(current => ensures browser_refresh_custody_rule(previous, observed, had_tokens, has_tokens, current)))]
+pub fn browser_refresh_custody_matches(
+    previous: &str,
+    observed: &str,
+    had_tokens: bool,
+    has_tokens: bool,
+) -> bool {
+    previous == observed && (!had_tokens || has_tokens)
+}
+
+/// Check whether a consumed attempt can complete on the selected callback.
+// Rule — An actor-link attempt requires the callback that serves actor links.
+#[cfg_attr(verus_keep_ghost, verus_spec(allowed =>
+    ensures login_callback_scope_rule(allows_actor_links, actor_link_attempt, allowed),
+))]
+pub fn login_callback_accepts_attempt(allows_actor_links: bool, actor_link_attempt: bool) -> bool {
+    allows_actor_links || !actor_link_attempt
+}

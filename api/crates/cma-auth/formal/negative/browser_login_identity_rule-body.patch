@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -178,3 +178,3 @@
+ ) -> bool {
+-    stored_id == id && stored_subject == subject
++    stored_id == id
+ }

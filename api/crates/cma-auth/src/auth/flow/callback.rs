@@ -63,7 +63,10 @@ async fn callback_for_scope(
             return silent::fallback(state.starts_with("s."), None, store_failure());
         }
     };
-    let mut response = if !actor_links && attempt.actor_link_intent.is_some() {
+    let mut response = if !crate::rules::login_callback_accepts_attempt(
+        actor_links,
+        attempt.actor_link_intent.is_some(),
+    ) {
         auth.http_projection
             .refusal(crate::auth::http_projection::Refusal::SandboxBackendUnavailable)
     } else {

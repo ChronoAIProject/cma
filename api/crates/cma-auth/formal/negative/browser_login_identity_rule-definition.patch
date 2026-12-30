@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -120,3 +120,3 @@
+ ) -> bool {
+-    matches == (stored_id@ =~= id@ && stored_subject@ =~= subject@)
++    matches == (stored_id@ =~= id@) || !(stored_subject@ =~= subject@)
+ }
