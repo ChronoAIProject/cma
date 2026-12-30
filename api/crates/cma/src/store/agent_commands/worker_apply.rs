@@ -8,7 +8,7 @@ use mongodb::options::InsertOneModel;
 use mongodb::ClientSession;
 
 use super::super::agents::read_agent;
-use super::super::sandbox_mongo::{signed, MongoSandboxStore};
+use super::super::sandbox_mongo::MongoSandboxStore;
 use super::worker::Change;
 use super::{lane_records, records, ApplyError};
 
