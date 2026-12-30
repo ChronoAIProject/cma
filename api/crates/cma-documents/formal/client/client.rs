@@ -3967,6 +3967,26 @@ use crate::deliverable_runtime_authority::{
 
 verus! {
 
+pub fn check_runtime_requester_recheck() {
+    use crate::deliverable_runtime_authority::{
+        runtime_requester_matches, DeliverableRuntimeBinding, RuntimeRequesterView,
+    };
+    let requester = RuntimeRequesterView {
+        agent: "agent", owner: "owner", sandbox: "sandbox", conversation: "conversation",
+        runtime: DeliverableRuntimeBinding {
+            boot_id: Some("boot"), runtime_id: "runtime", runtime_version: "version",
+            provision_generation: Some(7), bound_at: "binding",
+        },
+    };
+    let different_owner = RuntimeRequesterView { owner: "other", ..requester };
+    let same_creation = || -> (result: bool) ensures result { true };
+    let different_creation = || -> (result: bool) ensures !result { false };
+    let exact = runtime_requester_matches(requester, requester, same_creation);
+    let transferred = runtime_requester_matches(requester, different_owner, same_creation);
+    let recreated = runtime_requester_matches(requester, requester, different_creation);
+    assert(exact && !transferred && !recreated); // checks runtime_requester_recheck_result with check_runtime_requester_recheck in runtime_requester_recheck_preserves_identity_and_creation
+}
+
 pub fn check_runtime_deliverable_route() {
     use crate::deliverable_runtime_authority::{
         runtime_deliverable_route, RuntimeDeliverable, RuntimeDeliverableRoute,

@@ -1600,6 +1600,7 @@ items = [
     "answer_deliverables::DeliverableRuntimeAuth",
     "answer_deliverables::DeliverableRuntimeAuth::Identity",
     "answer_deliverables::DeliverableRuntimeAuth::authenticate",
+    "answer_deliverables::DeliverableRuntimeAuth::matches_readback",
     "answer_deliverables::DeliverableRuntimeAuth::requester",
     "answer_deliverables::DeliverableRuntimeLineage",
     "answer_deliverables::DeliverableRuntimeLineage::identity",
@@ -1672,6 +1673,13 @@ items = [
     "deliverable_runtime_authority::DeliverableRuntimeIdentity::workspace_id",
     "deliverable_runtime_authority::DeliverableRuntimeIdentity::worktree_id",
     "deliverable_runtime_authority::deliverable_runtime_authority",
+    "deliverable_runtime_authority::RuntimeRequesterView",
+    "deliverable_runtime_authority::RuntimeRequesterView::agent",
+    "deliverable_runtime_authority::RuntimeRequesterView::owner",
+    "deliverable_runtime_authority::RuntimeRequesterView::sandbox",
+    "deliverable_runtime_authority::RuntimeRequesterView::conversation",
+    "deliverable_runtime_authority::RuntimeRequesterView::runtime",
+    "deliverable_runtime_authority::runtime_requester_matches",
 ]
 
 [[package.metadata.cma.does_not]]

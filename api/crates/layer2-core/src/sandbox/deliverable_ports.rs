@@ -7,7 +7,8 @@ use cma_documents::answer_deliverables::{
     DeliverableTask, DeliverableTaskAgent, DeliverableTaskSave, DeliverableTaskStore,
 };
 use cma_documents::deliverable_runtime_authority::{
-    DeliverableRuntimeBinding, DeliverableRuntimeIdentity,
+    runtime_requester_matches, DeliverableRuntimeBinding, DeliverableRuntimeIdentity,
+    RuntimeRequesterView,
 };
 use cma_documents::deliverable_status::ObservedDeliverableFailure;
 use layer3_adapter::AgentFileReadReceipt;
@@ -202,6 +203,17 @@ fn runtime_binding(runtime: &RuntimeBinding) -> DeliverableRuntimeBinding<'_> {
     }
 }
 
+// formal: no decision — Borrow the requester's original IDs and runtime fields.
+fn readback_requester(identity: &AgentAccessRequester) -> RuntimeRequesterView<'_> {
+    RuntimeRequesterView {
+        agent: identity.agent_id.as_str(),
+        owner: identity.owner.as_str(),
+        sandbox: identity.sandbox_id.as_str(),
+        conversation: &identity.conversation,
+        runtime: runtime_binding(&identity.runtime),
+    }
+}
+
 #[async_trait]
 impl DeliverableRuntimeAuth for dyn AgentAccessToolAuthenticator + '_ {
     type Identity = AgentAccessRequester;
@@ -219,6 +231,13 @@ impl DeliverableRuntimeAuth for dyn AgentAccessToolAuthenticator + '_ {
                     DeliverableRuntimeRefusal::NotFound
                 }
             })
+    }
+
+    // formal: core — Compare the observed requester and its creation record. | deliverable_runtime_authority::runtime_requester_matches
+    fn matches_readback(&self, first: &AgentAccessRequester, second: &AgentAccessRequester) -> bool {
+        runtime_requester_matches(readback_requester(first), readback_requester(second), || {
+            first.creation == second.creation
+        })
     }
 
     fn requester<'a>(&self, identity: &'a AgentAccessRequester) -> DeliverableRuntimeRequester<'a> {

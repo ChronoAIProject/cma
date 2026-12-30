@@ -34,6 +34,11 @@ pub trait DeliverableRuntimeAuth: Send + Sync {
         credential: &str,
     ) -> Result<Self::Identity, DeliverableRuntimeRefusal>;
     fn requester<'a>(&self, identity: &'a Self::Identity) -> DeliverableRuntimeRequester<'a>;
+
+    // formal: blocked — The default delegates equality of the host's opaque identity type.
+    fn matches_readback(&self, first: &Self::Identity, second: &Self::Identity) -> bool {
+        first == second
+    }
 }
 
 impl<P: DeliverablePorts> AnswerDeliverableService<P> {
@@ -89,12 +94,11 @@ impl<P: DeliverablePorts> AnswerDeliverableService<P> {
                 Box::pin(self.describe(&access, requester.agent_id, resource)).await?
             }
         };
-        if auth
+        let refreshed = auth
             .authenticate(capability)
             .await
-            .map_err(authority_error::<P>)?
-            != identity
-        {
+            .map_err(authority_error::<P>)?;
+        if !auth.matches_readback(&identity, &refreshed) {
             return Err(DeliverableError::NotFound);
         }
         Ok(result)

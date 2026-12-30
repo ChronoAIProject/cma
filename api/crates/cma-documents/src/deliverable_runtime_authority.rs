@@ -54,6 +54,52 @@ pub(crate) fn runtime_deliverable_route<T>(
     }
 }
 
+/// Every field of the authenticated requester outside its creation record.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct RuntimeRequesterView<'a> {
+    pub agent: &'a str,
+    pub owner: &'a str,
+    pub sandbox: &'a str,
+    pub conversation: &'a str,
+    pub runtime: DeliverableRuntimeBinding<'a>,
+}
+
+/// The readback must retain the exact requester and complete creation record.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    requires runtime_requester_key(first) == runtime_requester_key(second) ==> creation.requires(()),
+    ensures runtime_requester_recheck_result(first, second, creation, result)
+))]
+pub fn runtime_requester_matches<C: FnOnce() -> bool>(
+    first: RuntimeRequesterView<'_>,
+    second: RuntimeRequesterView<'_>,
+    creation: C,
+) -> bool {
+    let boot_matches = match (first.runtime.boot_id, second.runtime.boot_id) {
+        (Some(first), Some(second)) => first == second,
+        (None, None) => true,
+        _ => false,
+    };
+    let generation_matches = match (
+        first.runtime.provision_generation,
+        second.runtime.provision_generation,
+    ) {
+        (Some(first), Some(second)) => first == second,
+        (None, None) => true,
+        _ => false,
+    };
+    first.agent == second.agent
+        && first.owner == second.owner
+        && first.sandbox == second.sandbox
+        && first.conversation == second.conversation
+        && first.runtime.runtime_id == second.runtime.runtime_id
+        && first.runtime.runtime_version == second.runtime.runtime_version
+        && first.runtime.bound_at == second.runtime.bound_at
+        && boot_matches
+        && generation_matches
+        && creation()
+}
+
 /// Rule — Every retained ancestry, native conversation and runtime field must identify the exact authenticated request.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures deliverable_runtime_authority_result(requested, actual, result)))]
 pub fn deliverable_runtime_authority(
@@ -104,6 +150,30 @@ pub fn deliverable_runtime_authority(
 #[cfg(test)]
 mod route_tests {
     use super::*;
+
+    #[test]
+    fn runtime_requester_recheck_preserves_identity_and_creation() {
+        let runtime = DeliverableRuntimeBinding {
+            boot_id: Some("boot"),
+            runtime_id: "runtime",
+            runtime_version: "version",
+            provision_generation: Some(1),
+            bound_at: "binding",
+        };
+        let requester = RuntimeRequesterView {
+            agent: "agent",
+            owner: "owner",
+            sandbox: "sandbox",
+            conversation: "conversation",
+            runtime,
+        };
+        let other = RuntimeRequesterView { owner: "other", ..requester };
+        assert!(runtime_requester_matches(requester, requester, || true));
+        assert!(!runtime_requester_matches(requester, requester, || false));
+        assert!(!runtime_requester_matches(requester, other, || {
+            panic!("creation comparison for a changed owner")
+        }));
+    }
 
     #[test]
     fn runtime_deliverable_admits_only_files_and_artifacts() {
