@@ -77,6 +77,11 @@ items = [
     "InventoryPageRefusal::message",
 ]
 
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Classify the evidence from a native provider Create POST and decide its journal action."
+items = ["allocation_create_action", "create_disposition", "AllocationCreateAction", "CreateDisposition", "CreateEvidence", "CreatePolicy"]
+
 [[package.metadata.cma.does_not]]
 check = "person"
 text = "Keep neutral adapter contracts, provider transport, request extensions, retry middleware and runtime execution with their owners. Return fixed labels so diagnostics carry no raw scheduler text."
@@ -88,7 +93,7 @@ crates = ["layer3-adapter"]
 
 [[package.metadata.cma.use_when]]
 check = "person"
-text = "Use for native cleanup, bounded Claim inventory, Pod placement diagnostics and native pool write classification before cloning requests."
+text = "Use for native cleanup, bounded Claim inventory, Pod placement diagnostics, native pool writes, single dispatch, and native Create outcome classification."
 
 [[package.metadata.cma.do_not_use_when]]
 check = "other_callers"

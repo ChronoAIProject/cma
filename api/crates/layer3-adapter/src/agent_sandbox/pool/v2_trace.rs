@@ -5,6 +5,10 @@
 //! the values it read to reach it. A refusal is recorded where it is decided,
 //! so a deleting pool, a greater fence and a written pool stay distinct.
 
+use cma_sandbox_adapter::{CreateDisposition, CreatePolicy};
+
+use super::super::create_outcome;
+
 /// A provider mutation a reconcile attempted.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ProviderWrite {
@@ -101,9 +105,9 @@ pub struct PoolReconcileTrace {
     pub pool: Option<PoolWriteDecision>,
     /// NetworkPolicy, template or pool creates sent without a definitive
     /// answer: no response arrived, or the provider answered 408 or 5xx and
-    /// may still apply it. Only the provider applying a create or refusing it
-    /// outright (another 4xx) answers it; finding an object of the same name
-    /// does not show which write created it.
+    /// may still apply it. A receipt, definitive refusal or proved failed
+    /// connect settles the create. Finding an object of the same name does
+    /// not show which write created it.
     pub creates_unanswered: Vec<ProviderWrite>,
 }
 
@@ -115,18 +119,14 @@ impl PoolReconcileTrace {
     }
 
     /// Answer the `create` just sent when its own `result` is definitive.
+    // formal: core — Use the pool Create outcome and settle the exact last attempted write. | cma_sandbox_adapter::create_disposition
     pub(crate) fn create_answered<T>(
         &mut self,
         create: ProviderWrite,
         result: &Result<T, kube::Error>,
     ) {
-        let answered = match result {
-            Ok(_) => true,
-            Err(kube::Error::Api(status)) => {
-                (400..500).contains(&status.code) && status.code != 408
-            }
-            Err(_) => false,
-        };
+        let answered =
+            create_outcome::outcome(CreatePolicy::Pool, result) != CreateDisposition::Unanswered;
         if answered && self.creates_unanswered.last() == Some(&create) {
             self.creates_unanswered.pop();
         }

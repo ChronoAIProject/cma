@@ -157,6 +157,35 @@ async fn concurrent_requests_share_one_token_fetch_and_failed_refresh_never_send
 }
 
 #[tokio::test]
+async fn create_with_failed_metadata_token_never_reaches_cluster_or_holds_permit() {
+    use crate::agent_sandbox::{PoolReconcileTrace, ProviderWrite};
+
+    let mut failed = token("synthetic-fixture-value");
+    failed.status = 503;
+    let mut metadata = Endpoint::new(vec![failed]).await;
+    let cluster = Endpoint::new(vec![pods()]).await;
+    let api: Api<Pod> = Api::namespaced(client(&cluster, metadata.tokens()), "fixture");
+    let pod: Pod = serde_json::from_value(json!({
+        "apiVersion": "v1", "kind": "Pod", "metadata": {"name": "fixture"},
+    }))
+    .unwrap();
+    let request =
+        crate::agent_sandbox::allocation_dispatch::single_create_request(&api, &pod).unwrap();
+    let mut trace = PoolReconcileTrace::default();
+    trace.create_sent(ProviderWrite::PoolCreate);
+    let result = api.into_client().request::<Pod>(request).await;
+    trace.create_answered(ProviderWrite::PoolCreate, &result);
+    assert_eq!(
+        result.unwrap_err().to_string(),
+        "ServiceError: runtime unavailable: Google metadata access token is unavailable"
+    );
+    assert_eq!(metadata.finish().await.len(), 1);
+    assert!(cluster.requests.lock().await.is_empty());
+    assert_eq!(trace.writes_attempted, [ProviderWrite::PoolCreate]);
+    assert!(trace.creates_unanswered.is_empty());
+}
+
+#[tokio::test]
 async fn malformed_oversized_short_lived_and_untrusted_metadata_responses_are_redacted() {
     let mut missing_flavor = token("secret");
     missing_flavor.headers.clear();
