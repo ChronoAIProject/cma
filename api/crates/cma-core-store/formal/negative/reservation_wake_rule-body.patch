@@ -1,0 +1,7 @@
+--- a/src/command_reservation/rules.rs
++++ b/src/command_reservation/rules.rs
+@@ -27,3 +27,3 @@
+ pub fn wake_for(created: bool) -> bool {
+-    created
++    !created
+ }

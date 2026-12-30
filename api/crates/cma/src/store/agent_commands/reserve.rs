@@ -28,9 +28,7 @@ mod guild_turn;
 mod snapshot;
 mod snapshot_stages;
 
-#[path = "../../../../cma-core-store/src/command_reservation.rs"]
-mod guard;
-pub(super) use guard::ReservationGuard;
+pub(super) use cma_core_store::command_reservation::ReservationGuard;
 
 pub(in crate::store) async fn apply(
     store: &MongoSandboxStore,

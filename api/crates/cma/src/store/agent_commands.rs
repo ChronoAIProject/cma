@@ -3,7 +3,7 @@
 
 use cma_core_store::{
     command_lookup::{self, Lookup},
-    command_reconcile_heads as reconcile_heads,
+    command_reconcile_heads as reconcile_heads, command_reservation,
 };
 use layer2_core::ids::AgentCommandId;
 use layer2_core::sandbox::agent_io::{
@@ -108,30 +108,22 @@ impl MongoSandboxStore {
             .is_none())
     }
 
+    // formal: core — Run ordered preflight, then hold the message guard for the existing guarded retry. | command_reservation::rules::preflight | command_reservation::rules::reservation_path | command_reservation::rules::wake_for
     async fn reserve_guarded_command(
         &self,
         request: CommandReservation,
         guard: reserve::ReservationGuard<'_>,
     ) -> Result<CommandReservationResult, CommandLedgerError> {
         let mut observation = crate::telemetry::work::Admission::new("reserve_command");
-        let result = async {
-            request.require_non_channel()?;
-            request.validate()?;
-            request.require_current_authority()?;
-            // Local period-row writers are scheduled for the whole retry loop
-            // (concurrency rule 5); the guard drops with this block, before
-            // the admission telemetry below is recorded.
-            let _platform = match request.envelope.command {
-                layer2_core::sandbox::agent_io::AgentCommand::Message { .. } => {
-                    self.platform_write_guard().await
-                }
-                _ => None,
-            };
-            retry::reserve_command(self, &request, guard).await
-        }
+        let result = command_reservation::reserve_guarded(
+            &request,
+            guard,
+            || self.platform_write_guard(),
+            |guard| retry::reserve_command(self, &request, guard),
+        )
         .await;
         observation.reservation(&result);
-        if matches!(&result, Ok(CommandReservationResult::Created(_))) {
+        if command_reservation::should_notify(&result) {
             self.notify_agent_command_admitted_for_sandbox(&request.parent.sandbox_id);
         }
         result

@@ -1,0 +1,8 @@
+--- a/src/command_reservation/rules.rs
++++ b/src/command_reservation/rules.rs
+@@ -18,4 +18,4 @@
+     (
++        Preflight::Validate,
+         Preflight::RequireNonChannel,
+-        Preflight::Validate,
+         Preflight::RequireCurrentAuthority,

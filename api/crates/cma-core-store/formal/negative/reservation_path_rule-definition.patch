@@ -1,0 +1,7 @@
+--- a/src/command_reservation/rules_spec.rs
++++ b/src/command_reservation/rules_spec.rs
+@@ -11,3 +11,3 @@
+             ReservationPath::LockPlatformThenReserve => message,
+-            ReservationPath::Reserve => !message,
++            ReservationPath::Reserve => true,
+         }
