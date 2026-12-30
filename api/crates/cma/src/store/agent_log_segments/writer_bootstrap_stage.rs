@@ -10,8 +10,11 @@ use crate::store::{
     },
     sandbox_mongo::{commit_transaction, start_transaction, CommitOutcome, MongoSandboxStore},
 };
-use cma_core_store::agent_log_storage::staged_evidence::{
-    budget, write_batch_rows, Batch, BatchWriteError, BATCH_ROWS, RECORD_BYTES,
+use cma_core_store::{
+    agent_log_reader_rules::staged_record_fits,
+    agent_log_storage::staged_evidence::{
+        budget, write_batch_rows, Batch, BatchWriteError, BATCH_ROWS,
+    },
 };
 use layer2_core::operation_keys::DeterministicKeyTree;
 use layer2_core::sandbox::agent_output_index::{AgentOutputTool, AgentTurnOutputIndex};
@@ -109,7 +112,7 @@ pub(in crate::store) async fn stage(
         rows.extend(output::fold(&head, &mut output_index, entry, supplied)?);
         for row in rows {
             let size = bson::serialize_to_vec(&row).map_err(|_| corrupt())?.len();
-            if size > RECORD_BYTES {
+            if !staged_record_fits(size) {
                 return Err(budget().into());
             }
             if !batch.fits(&row, size)? {

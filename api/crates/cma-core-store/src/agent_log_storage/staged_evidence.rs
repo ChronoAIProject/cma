@@ -8,11 +8,12 @@ use mongodb::{
     ClientSession, Collection,
 };
 
-use crate::agent_log_segments::corrupt;
+use crate::{
+    agent_log_reader_rules::{staged_batch_bytes, staged_insert_only},
+    agent_log_segments::corrupt,
+};
 
-pub const BATCH_ROWS: usize = 64;
-const BATCH_BYTES: usize = 1024 * 1024;
-pub const RECORD_BYTES: usize = 256 * 1024;
+pub use crate::agent_log_reader_rules::BATCH_ROWS;
 
 #[derive(Debug)]
 pub enum BatchWriteError {
@@ -27,44 +28,45 @@ pub struct Batch {
 }
 
 impl Batch {
-    // formal: no decision — Borrow the existing keyed document.
+    // formal: blocked — Resolve the exact retained row by its key. | BTreeMap | agent_log_strand_c::staged_evidence_preserves_limits_and_replacement
     pub fn get(&self, id: &str) -> Option<&Document> {
         self.rows.get(id).map(|(row, _)| row)
     }
 
+    // formal: blocked — Extract the BSON ID and the existing replacement size for the verified limits. | BSON and BTreeMap | agent_log_strand_c::staged_evidence_preserves_limits_and_replacement
     pub fn fits(&self, row: &Document, size: usize) -> Result<bool, SandboxStoreError> {
         let id = row.get_str("_id").map_err(|_| corrupt())?;
-        let old_size = self.rows.get(id).map_or(0, |(_, size)| *size);
-        Ok(size <= RECORD_BYTES
-            && (self.rows.contains_key(id) || self.rows.len() < BATCH_ROWS)
-            && self.bytes - old_size + size <= BATCH_BYTES)
+        Ok(self.next_bytes(id, size).is_some())
     }
 
+    // formal: blocked — Commit the verified batch size with the exact BSON row keyed by its ID. | BSON and BTreeMap | agent_log_strand_c::staged_evidence_preserves_limits_and_replacement
     pub fn insert(&mut self, row: Document, size: usize) -> Result<(), SandboxStoreError> {
-        if !self.fits(&row, size)? {
-            return Err(budget());
-        }
-        let id = row.get_str("_id").map_err(|_| corrupt())?.to_owned();
-        if let Some((_, old_size)) = self.rows.insert(id, (row, size)) {
-            self.bytes -= old_size;
-        }
-        self.bytes += size;
+        let id = row.get_str("_id").map_err(|_| corrupt())?;
+        let bytes = self.next_bytes(id, size).ok_or_else(budget)?;
+        self.rows.insert(id.to_owned(), (row, size));
+        self.bytes = bytes;
         Ok(())
+    }
+
+    // formal: blocked — Project the BTreeMap entry's old size and count for the verified arithmetic. | BTreeMap | agent_log_strand_c::staged_evidence_preserves_limits_and_replacement
+    fn next_bytes(&self, id: &str, size: usize) -> Option<usize> {
+        let previous = self.rows.get(id).map(|(_, bytes)| *bytes);
+        staged_batch_bytes(self.rows.len(), self.bytes, previous, size)
     }
 }
 
 /// Keep changes insert-only and upsert other evidence in key order.
+// formal: blocked — Preserve write order and error mapping in the caller's session. | MongoDB driver | writer_caller_staged_source_conflict_cannot_adopt_or_replan
 pub async fn write_batch_rows(
     evidence: Collection<Document>,
     batch: Batch,
     session: &mut ClientSession,
 ) -> Result<(), BatchWriteError> {
     for (id, (row, _)) in batch.rows {
-        if row
+        let kind = row
             .get_str("kind")
-            .map_err(|_| BatchWriteError::Domain(corrupt()))?
-            == "output_change"
-        {
+            .map_err(|_| BatchWriteError::Domain(corrupt()))?;
+        if staged_insert_only(kind) {
             evidence
                 .insert_one(row)
                 .session(&mut *session)
@@ -82,6 +84,7 @@ pub async fn write_batch_rows(
     Ok(())
 }
 
+// formal: blocked — Construct the original fixed limit error. | Error allocation | agent_log_strand_c::staged_evidence_preserves_limits_and_replacement
 pub fn budget() -> SandboxStoreError {
     SandboxStoreError::Unavailable(
         "Agent log staged evidence exceeds its bounded write budget".into(),

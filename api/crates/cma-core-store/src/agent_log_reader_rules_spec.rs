@@ -401,4 +401,22 @@ pub open spec fn publication_worker_namespace(key: &str, result: bool) -> bool {
         && forall |i: int| 0 <= i < prefix.len() ==> bytes[i] == #[trigger] prefix[i])
 }
 
+pub open spec fn staged_record_size(size: usize, result: bool) -> bool {
+    result == (size <= 262_144)
+}
+
+pub open spec fn staged_batch_capacity(rows: usize, used: usize, previous: Option<usize>,
+    size: usize, result: Option<usize>) -> bool {
+    let old_size = match previous { Some(bytes) => bytes as int, None => 0 };
+    let total = used as int - old_size + size as int;
+    let admitted = size <= 262_144 && old_size <= used && total <= 1_048_576
+        && ((previous is None) ==> rows < 64);
+    &&& (result is Some) == admitted
+    &&& (result matches Some(bytes) ==> bytes as int == total)
+}
+
+pub open spec fn staged_evidence_write_kind(kind: &str, result: bool) -> bool {
+    result == (kind@ == "output_change"@)
+}
+
 }

@@ -880,3 +880,50 @@ pub fn pending_worker_key(key: &str) -> bool {
     }
     true
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub const BATCH_ROWS: usize = 64;
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub const BATCH_BYTES: usize = 1024 * 1024;
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub const RECORD_BYTES: usize = 256 * 1024;
+
+/// Reject an oversized staged evidence row before attempting to flush the batch.
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures staged_record_size(size, r)))]
+pub fn staged_record_fits(size: usize) -> bool {
+    size <= RECORD_BYTES
+}
+
+/// A replacement credits its old size and occupies the same row position.
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures staged_batch_capacity(rows, used, previous, size, r)))]
+pub fn staged_batch_bytes(
+    rows: usize,
+    used: usize,
+    previous: Option<usize>,
+    size: usize,
+) -> Option<usize> {
+    if !staged_record_fits(size) || (previous.is_none() && rows >= BATCH_ROWS) {
+        return None;
+    }
+    let old_size = match previous {
+        Some(bytes) => bytes,
+        None => 0,
+    };
+    let Some(retained) = used.checked_sub(old_size) else {
+        return None;
+    };
+    let Some(total) = retained.checked_add(size) else {
+        return None;
+    };
+    if total > BATCH_BYTES {
+        None
+    } else {
+        Some(total)
+    }
+}
+
+/// Output-change evidence keeps its insert-only identity within a generation.
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures staged_evidence_write_kind(kind, r)))]
+pub fn staged_insert_only(kind: &str) -> bool {
+    kind == "output_change"
+}

@@ -1103,3 +1103,52 @@ fn publication_admission_permits_only_the_bound_request_and_live_position() {
     assert!(!pending_worker_key("pending-worker:v2:"));
     assert!(!pending_worker_key("xpending-worker:v1:"));
 }
+
+#[test]
+fn staged_evidence_preserves_limits_and_replacement() {
+    use cma_core_store::{
+        agent_log_reader_rules::{staged_batch_bytes, staged_insert_only, staged_record_fits},
+        agent_log_storage::staged_evidence::Batch,
+    };
+    use layer2_core::sandbox::store::SandboxStoreError;
+
+    assert!(staged_record_fits(262_144));
+    assert!(!staged_record_fits(262_145));
+    assert_eq!(
+        staged_batch_bytes(63, 900_000, None, 148_576),
+        Some(1_048_576)
+    );
+    assert_eq!(staged_batch_bytes(64, 900_000, None, 148_576), None);
+    assert_eq!(
+        staged_batch_bytes(64, 1_048_576, Some(200), 150),
+        Some(1_048_526)
+    );
+    assert_eq!(staged_batch_bytes(64, 1_048_576, Some(200), 201), None);
+    assert_eq!(staged_batch_bytes(1, 7, Some(8), 1), None);
+    assert_eq!(staged_batch_bytes(3, usize::MAX, None, 1), None);
+    assert!(staged_insert_only("output_change"));
+    assert!(!staged_insert_only("output_change_v2"));
+    assert!(!staged_insert_only("tool_output"));
+
+    let mut batch = Batch::default();
+    for id in ["a", "b", "c", "d"] {
+        batch
+            .insert(doc! { "_id": id, "value": "old" }, 262_144)
+            .unwrap();
+    }
+    assert!(
+        matches!(batch.insert(doc! {"_id": "e"}, 1), Err(SandboxStoreError::Unavailable(message))
+        if message == "Agent log staged evidence exceeds its bounded write budget")
+    );
+    assert!(batch.get("e").is_none());
+    batch
+        .insert(doc! { "_id": "a", "value": "new" }, 262_143)
+        .unwrap();
+    assert_eq!(batch.get("a").unwrap().get_str("value").unwrap(), "new");
+    assert_eq!(batch.get("b").unwrap().get_str("value").unwrap(), "old");
+    assert!(batch.fits(&doc! { "_id": "e" }, 1).unwrap());
+    assert!(matches!(
+        batch.insert(doc! { "_id": 1 }, 1),
+        Err(SandboxStoreError::Corrupt(_))
+    ));
+}

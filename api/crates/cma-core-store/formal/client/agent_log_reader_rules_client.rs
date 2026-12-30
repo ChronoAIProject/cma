@@ -624,4 +624,32 @@ pub fn check_publication_worker_namespace(key: &str, valid: &str, incomplete: &s
     assert((reserved ==> key.spec_bytes().len() >= 18) && exact && !missing_separator); // checks publication_worker_namespace with agent_log_reader_rules_client::check_publication_worker_namespace in agent_log_strand_c::publication_admission_permits_only_the_bound_request_and_live_position
 }
 
+pub fn check_staged_record_size(size: usize) {
+    let result = staged_record_fits(size);
+    let exact = staged_record_fits(262_144);
+    let oversized = staged_record_fits(262_145);
+    assert((result ==> size <= 262_144) && exact && !oversized); // checks staged_record_size with agent_log_reader_rules_client::check_staged_record_size in agent_log_strand_c::staged_evidence_preserves_limits_and_replacement
+}
+
+pub fn check_staged_batch_capacity(rows: usize, used: usize, previous: Option<usize>, size: usize) {
+    let result = staged_batch_bytes(rows, used, previous, size);
+    let fill = staged_batch_bytes(63, 900_000, None, 148_576);
+    let too_many = staged_batch_bytes(64, 900_000, None, 148_576);
+    let replace = staged_batch_bytes(64, 1_048_576, Some(200), 150);
+    let too_large = staged_batch_bytes(64, 1_048_576, Some(200), 201);
+    let invalid = staged_batch_bytes(1, 7, Some(8), 1);
+    assert((result matches Some(bytes) ==> bytes <= 1_048_576 && (previous is None ==> rows < 64)) && fill == Some(1_048_576) && too_many is None && replace == Some(1_048_526) && too_large is None && invalid is None); // checks staged_batch_capacity with agent_log_reader_rules_client::check_staged_batch_capacity in agent_log_strand_c::staged_evidence_preserves_limits_and_replacement
+}
+
+pub fn check_staged_evidence_write_kind(kind: &str) {
+    proof! {
+        reveal_strlit("output_change");
+        reveal_strlit("output_change_v2");
+    }
+    let result = staged_insert_only(kind);
+    let change = staged_insert_only("output_change");
+    let other = staged_insert_only("output_change_v2");
+    assert((result ==> kind@ == "output_change"@) && change && !other); // checks staged_evidence_write_kind with agent_log_reader_rules_client::check_staged_evidence_write_kind in agent_log_strand_c::staged_evidence_preserves_limits_and_replacement
+}
+
 }
