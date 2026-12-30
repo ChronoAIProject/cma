@@ -1,6 +1,5 @@
-use layer2_core::resource_access::{
-    ResourceAccessStoreError, ResourceOwner, ResourcePolicyRecord, ResourceSelector, ResourceShare,
-};
+use cma_access::store_records;
+use layer2_core::resource_access::{ResourceAccessStoreError, ResourcePolicyRecord, ResourceShare};
 use layer2_core::SandboxId;
 use mongodb::bson::{doc, Document};
 
@@ -19,19 +18,16 @@ pub(in crate::store) fn policy_document(
 
 fn policy_projection(record: &ResourcePolicyRecord) -> Result<Document, ResourceAccessStoreError> {
     record.validate()?;
-    let (kind, subject) = match &record.owner {
-        ResourceOwner::Person { subject } => ("person", subject),
-        ResourceOwner::Organization { subject } => ("organization", subject),
-    };
-    Ok(doc! {
-        "_id": record.sandbox_id.as_str(),
-        "document_schema_version": DOCUMENT_SCHEMA_VERSION,
-        "owner_kind": kind,
-        "owner_subject": subject.as_str(),
-        "revision": signed(record.revision, "resource policy revision")
-            .map_err(|_| ResourceAccessStoreError::Corrupt)?,
-    })
+    let revision = signed(record.revision, "resource policy revision")
+        .map_err(|_| ResourceAccessStoreError::Corrupt)?;
+    Ok(store_records::policy_fields(
+        &record.sandbox_id,
+        &record.owner,
+        revision,
+        DOCUMENT_SCHEMA_VERSION,
+    ))
 }
+
 pub(in crate::store) fn read_policy(
     document: &Document,
 ) -> Result<ResourcePolicyRecord, ResourceAccessStoreError> {
@@ -69,24 +65,18 @@ pub(in crate::store) fn share_document(
     if !record.validate() {
         return Err(ResourceAccessStoreError::Corrupt);
     }
-    let (kind, id) = match &record.selector {
-        ResourceSelector::Agent { agent_id } => ("agent", agent_id.as_str()),
-        ResourceSelector::Sandbox { sandbox_id } => ("sandbox", sandbox_id.as_str()),
-    };
-    let mut document = doc! {"_id":&record.id,"document_schema_version":DOCUMENT_SCHEMA_VERSION,"sandbox_id":sandbox_id.as_str(),"selector_kind":kind,"selector_id":id,"target_org_id":record.target_org_id.as_str(),"revoked":record.revoked_at.is_some(),"revision":signed(record.revision,"resource share revision").map_err(|_|ResourceAccessStoreError::Corrupt)?,"record":record_bson(record).map_err(|_|ResourceAccessStoreError::Corrupt)?};
-    // Additive projection only for new link records; old documents remain valid
-    // without a backfill and continue using their existing organization index.
-    if let Some(link) = &record.link {
-        document.insert(
-            "accepted_subjects",
-            link.accepted_subjects
-                .iter()
-                .map(|s| s.as_str())
-                .collect::<Vec<_>>(),
-        );
-    }
-    Ok(document)
+    let revision = signed(record.revision, "resource share revision")
+        .map_err(|_| ResourceAccessStoreError::Corrupt)?;
+    let payload = record_bson(record).map_err(|_| ResourceAccessStoreError::Corrupt)?;
+    Ok(store_records::share_document(
+        sandbox_id,
+        record,
+        revision,
+        DOCUMENT_SCHEMA_VERSION,
+        payload,
+    ))
 }
+
 pub(in crate::store) fn read_share(
     sandbox_id: &SandboxId,
     document: &Document,
@@ -99,10 +89,7 @@ fn check_projection(
     document: &Document,
     expected: &Document,
 ) -> Result<(), ResourceAccessStoreError> {
-    if expected
-        .iter()
-        .any(|(key, value)| key != "record" && document.get(key) != Some(value))
-    {
+    if !store_records::projection_matches(document, expected) {
         return Err(ResourceAccessStoreError::Corrupt);
     }
     Ok(())
@@ -128,7 +115,7 @@ pub(in crate::store) fn read_receipt(
 mod tests {
     use super::*;
     use layer2_core::{
-        resource_access::{OrganizationOwnershipEvidence, ResourceActor},
+        resource_access::{OrganizationOwnershipEvidence, ResourceActor, ResourceOwner},
         SubjectId,
     };
 

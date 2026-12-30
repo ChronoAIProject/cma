@@ -20,6 +20,7 @@ mod rules;
 pub mod startup_authority;
 pub mod store_discovery;
 pub mod store_inventory;
+pub mod store_records;
 pub mod store_snapshot;
 #[cfg(verus_keep_ghost)]
 include!("lib_spec.rs");

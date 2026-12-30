@@ -10,6 +10,30 @@ use cma_types::{
 
 verus! {
 
+pub fn check_policy_owner_index(subject: SubjectId) {
+    let owner = ResourceOwner::Organization { subject };
+    let (kind, selected) = policy_owner_index(&owner);
+    assert(kind@ == "organization"@); // checks policy_owner_index_result with check_policy_owner_index in store_records::resource_indexes_preserve_authority_fields
+    assert(selected.0@ == owner->Organization_subject.0@);
+    let person = ResourceOwner::Person { subject: SubjectId("person_a".to_string()) };
+    let (kind, _) = policy_owner_index(&person);
+    assert(kind@ == "person"@);
+}
+
+pub fn check_share_index(share: &cma_types::resource_access::ResourceShare) {
+    let index = share_index(share);
+    assert(index.revoked <==> share.revoked_at is Some); // checks share_index_result with check_share_index in store_records::resource_indexes_preserve_authority_fields
+    assert(index.selector_kind@ == "sandbox"@ <==> share.selector is Sandbox);
+    assert(index.accepted_subjects is Some <==> share.link is Some);
+}
+
+pub fn check_projected_index_field() {
+    let payload = projected_index_field("record");
+    assert(!payload); // checks projected_index_field_result with check_projected_index_field in store_records::resource_indexes_preserve_authority_fields
+    let owner = projected_index_field("owner_subject");
+    assert(owner);
+}
+
 pub fn check_manual_startup_authority(owner: &ResourceOwner, actor: &ResourceActor) {
     let continued = StartupEnvelope {
         owner, actor, api_source: true, message: true, source_reference: "create_a",

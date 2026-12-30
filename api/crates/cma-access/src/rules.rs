@@ -259,6 +259,50 @@ pub fn revocation_member(expected: Option<u32>, observed: u32, epoch_matches: bo
     matches!(expected, Some(next) if next == observed) && epoch_matches
 }
 
+// Rule — Index a policy by the exact custody kind and owner subject.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures policy_owner_index_result(owner, out)))]
+pub fn policy_owner_index(owner: &ResourceOwner) -> (&'static str, &SubjectId) {
+    match owner {
+        ResourceOwner::Person { subject } => ("person", subject),
+        ResourceOwner::Organization { subject } => ("organization", subject),
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct ShareIndex<'a> {
+    pub selector_kind: &'static str,
+    pub selector_id: &'a str,
+    pub revoked: bool,
+    pub accepted_subjects: Option<&'a [SubjectId]>,
+}
+
+// Rule — The stored index identifies the exact selector and revocation
+// state. Accepted subjects exist only for links, preserving their order.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures share_index_result(share, out)))]
+pub fn share_index(share: &cma_types::resource_access::ResourceShare) -> ShareIndex<'_> {
+    let (selector_kind, selector_id) = match &share.selector {
+        ResourceSelector::Agent { agent_id } => ("agent", agent_id.as_str()),
+        ResourceSelector::Sandbox { sandbox_id } => ("sandbox", sandbox_id.as_str()),
+    };
+    let accepted_subjects = match &share.link {
+        Some(link) => Some(link.accepted_subjects.as_slice()),
+        None => None,
+    };
+    ShareIndex {
+        selector_kind,
+        selector_id,
+        revoked: share.revoked_at.is_some(),
+        accepted_subjects,
+    }
+}
+
+// Rule — The payload is checked by its type decoder. All other projected
+// keys must agree with the complete retained document.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures projected_index_field_result(field, out)))]
+pub fn projected_index_field(field: &str) -> bool {
+    field != "record"
+}
+
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub struct StartupEnvelope<'a> {
     pub owner: &'a ResourceOwner,

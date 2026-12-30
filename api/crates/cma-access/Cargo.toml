@@ -451,6 +451,16 @@ items = [
     "startup_authority::manual_startup_authority",
 ]
 
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Encode and compare the indexed ownership and share fields alongside retained records."
+items = [
+    "store_records",
+    "store_records::policy_fields",
+    "store_records::projection_matches",
+    "store_records::share_document",
+]
+
 [[package.metadata.cma.does_not]]
 check = "person"
 text = "Provision a resource, own account or binding persistence, or interpret a public interface."

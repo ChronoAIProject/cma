@@ -2,6 +2,30 @@ use cma_runtime_wire::resource_execution_protocol::{digest_text, number, opaque_
 
 verus! {
 
+pub open spec fn policy_owner_index_result(owner: &ResourceOwner, out: (&str, &SubjectId)) -> bool {
+    &&& (out.0@ == "organization"@ <==> owner is Organization)
+    &&& match owner {
+        ResourceOwner::Person { subject } => out.0@ == "person"@ && out.1 == subject,
+        ResourceOwner::Organization { subject } => out.1 == subject,
+    }
+}
+
+pub open spec fn share_index_result(share: &cma_types::resource_access::ResourceShare, out: ShareIndex<'_>) -> bool {
+    &&& match &share.selector {
+        ResourceSelector::Agent { agent_id } =>
+            out.selector_kind@ == "agent"@ && out.selector_id@ == agent_id.0@,
+        ResourceSelector::Sandbox { sandbox_id } =>
+            out.selector_kind@ == "sandbox"@ && out.selector_id@ == sandbox_id.0@,
+    }
+    &&& (out.revoked <==> share.revoked_at is Some)
+    &&& (out.accepted_subjects is Some <==> share.link is Some)
+    &&& (share.link is Some ==> out.accepted_subjects->Some_0@ == share.link->Some_0.accepted_subjects@)
+}
+
+pub open spec fn projected_index_field_result(field: &str, out: bool) -> bool {
+    out <==> field@ != "record"@
+}
+
 pub open spec fn manual_startup_authority_result(
     envelope: &StartupEnvelope<'_>, operation: &str, out: bool,
 ) -> bool {

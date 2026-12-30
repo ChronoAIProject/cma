@@ -28,5 +28,7 @@ mod standing;
 mod store_discovery;
 #[path = "boundary_cases/store_inventory.rs"]
 mod store_inventory;
+#[path = "boundary_cases/store_records.rs"]
+mod store_records;
 #[path = "boundary_cases/store_snapshot.rs"]
 mod store_snapshot;

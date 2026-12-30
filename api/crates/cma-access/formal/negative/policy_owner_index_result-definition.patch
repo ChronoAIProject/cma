@@ -1,0 +1,10 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -5,5 +5,5 @@
+ pub open spec fn policy_owner_index_result(owner: &ResourceOwner, out: (&str, &SubjectId)) -> bool {
+-    &&& (out.0@ == "organization"@ <==> owner is Organization)
++    &&& (out.0@ == "person"@ <==> owner is Organization)
+     &&& match owner {
+-        ResourceOwner::Person { subject } => out.0@ == "person"@ && out.1 == subject,
++        ResourceOwner::Person { subject } => out.0@ == "organization"@ && out.1 == subject,
+         ResourceOwner::Organization { subject } => out.1 == subject,
