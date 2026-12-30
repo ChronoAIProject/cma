@@ -1489,3 +1489,6 @@ mod profile_authoring_service;
 
 #[path = "boundary/profile_catalog_authorization.rs"]
 mod profile_catalog_authorization;
+
+#[path = "boundary/profile_service_trust.rs"]
+mod profile_service_trust;

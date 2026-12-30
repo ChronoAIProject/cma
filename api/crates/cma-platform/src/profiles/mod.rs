@@ -31,6 +31,7 @@ pub mod retirement;
 pub mod retry_pause;
 pub mod revision_reads;
 mod sandbox;
+pub mod service_trust;
 pub use crate::rules::valid_runtime_image;
 pub use availability::SandboxProfileAvailability;
 mod validation;

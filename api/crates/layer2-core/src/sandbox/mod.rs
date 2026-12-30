@@ -252,7 +252,7 @@ mod service_creation;
 mod service_scope;
 #[cfg(test)]
 mod service_scope_tests;
-mod service_trust;
+use cma_platform::profiles::service_trust;
 mod status;
 pub mod store;
 mod title;
