@@ -95,6 +95,7 @@ pub fn relay_endpoints_valid(
         invariant
             index <= suffix.len(), start == public_origin.len(),
             destination.len() == start + suffix.len(),
+            destination@ == vstd::utf8::encode_utf8(upstream@),
             crate::access_config_decision::starts_with_bytes(destination@, public_origin@),
             suffix@ == relay_suffix(),
             forall|i: int| 0 <= i < index ==> destination@[start + i] == #[trigger] suffix@[i],
@@ -104,13 +105,13 @@ pub fn relay_endpoints_valid(
         if destination[start + index] != suffix[index] {
             #[cfg(verus_keep_ghost)]
             ::vstd::prelude::proof! {
-                let expected = public_origin@ + relay_suffix();
-                if destination@ =~= expected {
-                    assert(destination@[start + index] == expected[start + index]);
-                    assert(expected[start + index] == relay_suffix()[index as int]);
+                assert(!(vstd::utf8::encode_utf8(upstream@) =~= public_origin@ + relay_suffix())) by {
+                    let expected = public_origin@ + relay_suffix();
+                    let offset = start + index;
+                    assert(destination@[offset] != suffix@[index as int]);
+                    assert(expected[offset] == relay_suffix()[index as int]);
                     assert(relay_suffix()[index as int] == suffix@[index as int]);
-                    assert(false);
-                }
+                };
             }
             return false;
         }
