@@ -537,7 +537,7 @@ async fn prepared_create_worker_waits_for_finality_then_commits_rollback() {
 
 async fn prepared_phase_r() {
     use super::super::prepared_finality::{PreparedFinality, PreparedRequest};
-    use crate::sandbox::worker::fenced_timeout::RollbackCause;
+    use crate::sandbox::worker::fenced_timeout::{Confirmed, RollbackCause};
     use crate::sandbox::worker_tests::lifecycle_queue_tests::retained_provider_fixture::retained_fixture_scope;
     use crate::sandbox::worker_tests::native_suspension_tests::FencedNativeFixture;
     use futures_util::TryStreamExt as _;
@@ -705,13 +705,38 @@ async fn prepared_phase_r() {
     };
     // The provider's member matches by name and UID. Only the post-finality
     // checkpoint comparison can notice it proved a different PVC record.
-    let rollback = fixture
+    let phases = fixture.store.sandbox_phases("provisioning");
+    let now_ms = phases.server_time_ms().await.unwrap();
+    assert_eq!(
+        database
+            .collection::<Document>("sandboxes")
+            .update_one(
+                doc! {
+                    "_id": id.as_str(),
+                    "op_lease.op_fence": i64::try_from(fenced.op_fence).unwrap(),
+                },
+                doc! {"$set": {"op_lease.lease_until_ms": now_ms - 1}},
+            )
+            .await
+            .unwrap()
+            .matched_count,
+        1,
+    );
+    let expired = fixture
         .store
         .read_admitted_sandbox_operation(&id, layer2_core::sandbox_shard_id(id.as_str()))
         .await
         .unwrap()
         .unwrap();
-    assert_eq!(rollback.lease, fenced);
+    let Confirmed::Applied(rollback) = phases
+        .claim_expired_operation(&expired, &expired.lease.owner_member, expired.owner_epoch)
+        .await
+        .unwrap()
+    else {
+        panic!("the rollback fixture must hold a live claim before checking the checkpoint");
+    };
+    same_operation(&rollback.lease);
+    assert_eq!(rollback.lease.op_fence, fenced.op_fence + 1);
     pools.prepared.set(PreparedFinality::ReplacedCheckpoint);
     let requested = pools.prepared.requests().len();
     let proof = Box::pin(retained_fixture_scope(
