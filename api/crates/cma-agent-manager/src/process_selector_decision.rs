@@ -13,7 +13,8 @@ use crate::startup_gate_decision::canonical_canary_id;
     ensures audit_subject_rule(raw, trimmed, has_control, valid),
 ))]
 pub fn audit_subject_valid(raw: &str, trimmed: &str, has_control: bool) -> bool {
-    !raw.is_empty() && raw.len() <= 256 && raw == trimmed && !has_control
+    let length = raw.len();
+    length != 0 && length <= 256 && raw == trimmed && !has_control
 }
 
 // Rule — A staged suggestion target puts the exact Sandbox ID before the exact Agent ID.

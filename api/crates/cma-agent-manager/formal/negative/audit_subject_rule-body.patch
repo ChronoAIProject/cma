@@ -1,5 +1,5 @@
 --- a/src/process_selector_decision.rs
 +++ b/src/process_selector_decision.rs
-@@ -16 +16 @@
--    !raw.is_empty() && raw.len() <= 256 && raw == trimmed && !has_control
-+    !raw.is_empty() && raw.len() <= 255 && raw == trimmed && !has_control
+@@ -17 +17 @@
+-    length != 0 && length <= 256 && raw == trimmed && !has_control
++    length != 0 && length <= 255 && raw == trimmed && !has_control

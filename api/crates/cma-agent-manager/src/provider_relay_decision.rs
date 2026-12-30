@@ -80,6 +80,10 @@ pub fn relay_endpoints_valid(
         b'/', b'e', b'v', b'e', b'n', b't', b'-', b'g', b'a', b't', b'e', b'w', b'a', b'y', b'/',
         b'm', b'c', b'p',
     ];
+    #[cfg(verus_keep_ghost)]
+    ::vstd::prelude::proof! {
+        assert(suffix@ =~= relay_suffix());
+    }
     if !has_byte_prefix(destination, public_origin)
         || destination.len() - public_origin.len() != suffix.len()
     {
@@ -92,16 +96,20 @@ pub fn relay_endpoints_valid(
             index <= suffix.len(), start == public_origin.len(),
             destination.len() == start + suffix.len(),
             crate::access_config_decision::starts_with_bytes(destination@, public_origin@),
-            suffix@ =~= relay_suffix(),
-            forall|i: int| 0 <= i < index ==> #[trigger] destination@[start + i] == suffix@[i],
+            suffix@ == relay_suffix(),
+            forall|i: int| 0 <= i < index ==> destination@[start + i] == #[trigger] suffix@[i],
         decreases suffix.len() - index
     ))]
     while index < suffix.len() {
         if destination[start + index] != suffix[index] {
             #[cfg(verus_keep_ghost)]
             ::vstd::prelude::proof! {
-                if destination@ =~= public_origin@ + relay_suffix() {
-                    assert(destination@[start + index] == relay_suffix()[index as int]);
+                let expected = public_origin@ + relay_suffix();
+                if destination@ =~= expected {
+                    assert(destination@[start + index] == expected[start + index]);
+                    assert(expected[start + index] == relay_suffix()[index as int]);
+                    assert(relay_suffix()[index as int] == suffix@[index as int]);
+                    assert(false);
                 }
             }
             return false;
@@ -115,7 +123,8 @@ pub fn relay_endpoints_valid(
             if i < start {
                 assert(destination@[i] == public_origin@[i]);
             } else {
-                assert(destination@[i] == suffix@[i - start]);
+                let offset = i - start;
+                assert(destination@[start + offset] == suffix@[offset]);
             }
         }
         assert(destination@ =~= public_origin@ + relay_suffix());
