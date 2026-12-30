@@ -654,3 +654,63 @@ fn scheduled_operation_readback_accepts_only_lease_extension() {
     *allocation_id = "other-allocation".into();
     assert!(!different_target.renews_receiver_operation(&pinned));
 }
+
+#[tokio::test(start_paused = true)]
+async fn worker_authority_requires_the_exact_pause_receiver_or_unbound_create() {
+    let owner = fixture_owner(2);
+    let now = Instant::now();
+    let mut claim = OperationContext {
+        sandbox_id: SandboxId(owner.runtime.sandbox_id.clone()),
+        resource: OperationResource::Sandbox,
+        lease: ActiveOpLease::successor(
+            None,
+            "fixture-operation".into(),
+            MajorOpKind::PauseSandbox,
+            owner.instance_id.clone(),
+            1_000,
+        )
+        .unwrap(),
+        owner_epoch: owner.epoch,
+        runtime_generation: owner.runtime.generation,
+        attempt: 0,
+        quiescence_target: QuiescenceTarget::RetainedRuntime {
+            runtime_id: "fixture-runtime".into(),
+            boot_id: owner.runtime.boot_id.clone(),
+            home_identity: owner.runtime.home_identity.clone(),
+        },
+    };
+    let granted = |owner: SandboxTransportOwner, valid_until| {
+        SandboxOperationAuthority::Receiver(ConfirmedSandboxReceiver {
+            handle: RuntimeHandle::new("fixture-runtime"),
+            acknowledgement: SandboxOwnerAcknowledgement { owner },
+            valid_until,
+        })
+    };
+    let until = now + Duration::from_secs(1);
+    assert!(authorizes_operation(&claim, &granted(owner.clone(), until)));
+    assert!(!authorizes_operation(&claim, &granted(owner.clone(), now)));
+
+    let mut other = owner.clone();
+    other.runtime.generation += 1;
+    assert!(!authorizes_operation(
+        &claim,
+        &granted(other.clone(), until)
+    ));
+    claim.lease.op_kind = MajorOpKind::ReviveSandbox;
+    assert!(authorizes_operation(&claim, &granted(other, until)));
+    let mut malformed = owner;
+    malformed.protocol = 0;
+    assert!(!authorizes_operation(&claim, &granted(malformed, until)));
+
+    let cold = SandboxOperationAuthority::UndispatchedCreate { valid_until: until };
+    claim.lease.op_kind = MajorOpKind::ProvisionSandbox;
+    assert!(!authorizes_operation(&claim, &cold));
+    claim.quiescence_target = QuiescenceTarget::Allocation {
+        allocation_id: "fixture-allocation".into(),
+        claim: None,
+        controller: None,
+    };
+    assert!(authorizes_operation(&claim, &cold));
+    claim.lease.op_kind = MajorOpKind::ClaimPreparedSandbox;
+    assert!(!authorizes_operation(&claim, &cold));
+}
