@@ -48,6 +48,7 @@ pub fn capacity_recovery_page(count: usize) -> bool {
     count <= 32
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 pub(crate) const CAPACITY_CLAIMS_PER_SWEEP: usize = 2;
 
 // Rule — Take the queued prefix up to the two-claim limit.
