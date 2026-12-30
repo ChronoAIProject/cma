@@ -1,4 +1,6 @@
-use cma_platform::profiles::{retained_reader, ProfileStoreError};
+use cma_platform::profiles::ProfileStoreError;
+
+use super as retained_reader;
 use mongodb::bson::{doc, DateTime, Document};
 
 const STAMP: &str = "2026-11-14T00:00:00Z";

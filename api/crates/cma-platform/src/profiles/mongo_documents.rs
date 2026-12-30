@@ -3,7 +3,7 @@
 use mongodb::{bson::Document, Collection};
 use serde::{de::DeserializeOwned, Serialize};
 
-use super::{document_encoding, draft_mutation, draft_save, retained_reader, ProfileStoreError};
+use super::{document_encoding, draft_mutation, draft_save, ProfileStoreError};
 use document_encoding::ProfileDocumentInput;
 
 /// The version and validation used by the owning store.
@@ -31,19 +31,15 @@ impl MongoProfileDocuments {
         document_encoding::revision_document(profile_id, revision, record, self.schema_version)
     }
 
-    // formal: core — Decode the verified retained representation when present, else the original row. | rules::retained_profile_record_allowed
+    // formal: no decision — Decode the caller's hydrated row when present, else the supplied BSON row.
     pub fn decode_record<T: DeserializeOwned>(
         &self,
         document: &Document,
         read_record: fn(&Document) -> Result<T, String>,
+        hydrate: fn(&Document) -> Result<Option<Document>, ProfileStoreError>,
     ) -> Result<T, ProfileStoreError> {
-        let hydrated = retained_reader::hydrate(document, self.require_version)?;
+        let hydrated = hydrate(document)?;
         read_record(hydrated.as_ref().unwrap_or(document)).map_err(ProfileStoreError::Corrupt)
-    }
-
-    // formal: core — Forward the aggregate and its schema validator to the retained reader. | rules::retained_profile_kind
-    pub fn is_retained_profile(&self, document: &Document) -> Result<bool, ProfileStoreError> {
-        retained_reader::is_retained(document, self.require_version)
     }
 
     // formal: core — Send the validated draft update and classify a missed MongoDB write. | rules::profile_draft_write_allowed

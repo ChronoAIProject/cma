@@ -47,13 +47,15 @@ pub(super) mod documents {
     pub(in crate::store) fn decode_record<T: DeserializeOwned>(
         document: &Document,
     ) -> Result<T, ProfileStoreError> {
-        SCHEMA.decode_record(document, read_record)
+        SCHEMA.decode_record(document, read_record, |row| {
+            crate::store::profile_retained_reader::hydrate(row, require_version)
+        })
     }
 
     pub(in crate::store) fn is_retained_profile(
         document: &Document,
     ) -> Result<bool, ProfileStoreError> {
-        SCHEMA.is_retained_profile(document)
+        crate::store::profile_retained_reader::is_retained(document, require_version)
     }
 
     pub(in crate::store) async fn save_draft<T: Serialize>(

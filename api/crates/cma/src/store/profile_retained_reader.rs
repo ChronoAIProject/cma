@@ -1,13 +1,13 @@
 //! Hydrate inert drafts only for canonical, fenced erasure tombstones.
-use cma_kit_mongo::record_bson;
-use cma_types::{seconds_from_rfc3339, DELETED_ACCOUNT_SUBJECT};
+use super::sandbox_mongo::record_bson;
+use layer2_core::{seconds_from_rfc3339, DELETED_ACCOUNT_SUBJECT};
 use mongodb::bson::Document;
 
-use super::{
+use cma_platform::profiles::{
     AgentProfileContent, AgentProvider, ModelAccess, PermissionLevel, ProfileStoreError,
     SandboxProfileContent, ThinkingEffort, WorkspaceLocation, WorkspaceProfileContent,
 };
-use crate::rules::{
+use cma_platform::rules::{
     retained_profile_field_matches, retained_profile_kind, retained_profile_record_allowed,
     RetainedProfileKind,
 };
@@ -65,7 +65,7 @@ fn validated_kind(
 }
 
 // formal: core — Report presence of a schema-checked tombstone of a verified kind. | rules::retained_profile_kind
-pub fn is_retained(
+pub(super) fn is_retained(
     document: &Document,
     require_version: fn(&Document) -> Result<(), String>,
 ) -> Result<bool, ProfileStoreError> {
@@ -73,7 +73,7 @@ pub fn is_retained(
 }
 
 // formal: core — Encode the inert draft of the verified kind and add it to an in-memory copy. | rules::retained_profile_kind
-pub fn hydrate(
+pub(super) fn hydrate(
     document: &Document,
     require_version: fn(&Document) -> Result<(), String>,
 ) -> Result<Option<Document>, ProfileStoreError> {
@@ -120,3 +120,7 @@ pub fn hydrate(
         .insert("draft", draft);
     Ok(Some(hydrated))
 }
+
+#[cfg(test)]
+#[path = "profile_retained_reader_boundary_tests.rs"]
+mod boundary_tests;

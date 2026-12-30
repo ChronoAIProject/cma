@@ -1838,7 +1838,7 @@ pub fn check_retained_profile_kind(
         reveal_strlit("Agent");
     }
     let undated = retained_profile_kind(Some(true), Some(true), false, Some("agent"));
-    assert(undated is None); // checks retained_profile_kind_rule with check_retained_profile_kind in profile_retained_reader::retained_profile_refuses_partial_fences_after_schema_validation
+    assert(undated is None); // checks retained_profile_kind_rule with check_retained_profile_kind in profile_retained_rules::retained_profile_kind_requires_both_fences_and_a_timestamp
     let agent = retained_profile_kind(Some(true), Some(true), true, Some("agent"));
     assert(agent == Some(RetainedProfileKind::Agent));
     let workspace = retained_profile_kind(Some(true), Some(true), true, Some("workspace"));
@@ -1861,7 +1861,7 @@ pub fn check_retained_profile_field(row: Option<&str>, record: Option<&str>, can
         reveal_strlit("another-owner");
     }
     let different = retained_profile_field_matches(Some("deleted-account"), Some("another-owner"), "deleted-account");
-    assert(!different); // checks retained_profile_field_rule with check_retained_profile_field in profile_retained_reader::retained_profile_refuses_unredacted_fields_and_preserves_legacy_identity_comparison
+    assert(!different); // checks retained_profile_field_rule with check_retained_profile_field in profile_retained_rules::retained_profile_rules_bind_mirrors_and_legacy_identities
     let matching = retained_profile_field_matches(Some("deleted-account"), Some("deleted-account"), "deleted-account");
     assert(matching);
     let missing = retained_profile_field_matches(Some("deleted-account"), None, "deleted-account");
@@ -1881,7 +1881,7 @@ pub fn check_retained_profile_record(
         reveal_strlit("profile-b");
     }
     let forked = retained_profile_record_allowed(false, true, "retired", Some("retired"), Some("profile-a"), Some("profile-a"));
-    assert(!forked); // checks retained_profile_record_rule with check_retained_profile_record in profile_retained_reader::retained_profile_refuses_unredacted_fields_and_preserves_legacy_identity_comparison
+    assert(!forked); // checks retained_profile_record_rule with check_retained_profile_record in profile_retained_rules::retained_profile_rules_bind_mirrors_and_legacy_identities
     let legacy = retained_profile_record_allowed(false, false, "retired", Some("retired"), None, Some(""));
     assert(legacy);
     let mismatched = retained_profile_record_allowed(false, false, "retired", Some("retired"), Some("profile-a"), Some("profile-b"));

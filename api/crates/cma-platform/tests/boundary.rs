@@ -1481,8 +1481,8 @@ mod profile_draft_mutation;
 mod profile_draft_save;
 #[path = "boundary/profile_initial_write.rs"]
 mod profile_initial_write;
-#[path = "boundary/profile_retained_reader.rs"]
-mod profile_retained_reader;
+#[path = "boundary/profile_retained_rules.rs"]
+mod profile_retained_rules;
 #[path = "boundary/profile_revision_reads.rs"]
 mod profile_revision_reads;
 
