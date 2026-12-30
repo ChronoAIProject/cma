@@ -1,7 +1,5 @@
 --- a/src/ownership.rs
 +++ b/src/ownership.rs
-@@ -496,3 +496,3 @@
-         Some(false) => ReceiverRegistration::Preserve,
--        None if count < limit => ReceiverRegistration::Insert,
-+        None if count <= limit => ReceiverRegistration::Insert,
-         None => ReceiverRegistration::Refuse,
+@@ -533,1 +533,1 @@
+-        Some(ReceiverConfirmationCustody::NeverSent) => ReceiverRegistration::ReplaceUnsent,
++        Some(ReceiverConfirmationCustody::NeverSent | ReceiverConfirmationCustody::ReceiverObserved) => ReceiverRegistration::ReplaceUnsent,

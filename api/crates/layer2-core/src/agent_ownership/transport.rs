@@ -58,9 +58,8 @@ impl TransportAuthority for Authority {
         let identity = receiver.identity();
         let count = receivers.len();
         if let Some(registered) = receivers.get_mut(&identity) {
-            let never_sent = registered.confirmation == ReceiverConfirmationCustody::NeverSent;
             if matches!(
-                receiver_registration_action(Some(never_sent), count, 64),
+                receiver_registration_action(Some(registered.confirmation), count, 64),
                 ReceiverRegistration::ReplaceUnsent
             ) {
                 registered.revocation = receiver;
@@ -91,10 +90,8 @@ impl TransportAuthority for Authority {
     fn receiver_observed(&self, identity: &str) {
         let mut receivers = self.receivers.lock().unwrap();
         let receiver = receivers.get_mut(identity);
-        let never_sent = receiver
-            .as_ref()
-            .map(|entry| entry.confirmation == ReceiverConfirmationCustody::NeverSent);
-        let action = receiver_handshake_action(ReceiverHandshake::Observe(never_sent));
+        let confirmation = receiver.as_ref().map(|entry| entry.confirmation);
+        let action = receiver_handshake_action(ReceiverHandshake::Observe(confirmation));
         if let (ReceiverHandshakeAction::RecordObservation, Some(receiver)) = (action, receiver) {
             receiver.confirmation = ReceiverConfirmationCustody::ReceiverObserved;
         }
@@ -432,7 +429,7 @@ impl Authority {
                 Ok(ReceiverCleanup::NoReceiver) => {
                     let action = missing_receiver_action(
                         after_local_drain,
-                        receiver.confirmation == ReceiverConfirmationCustody::NeverSent,
+                        receiver.confirmation,
                         self.policy == super::MaintenancePolicy::ContainFailures,
                     );
                     let error = match action {

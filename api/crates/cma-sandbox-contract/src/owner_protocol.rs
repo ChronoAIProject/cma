@@ -10,6 +10,7 @@ pub enum ReceiverReplacement {
     ImageUpdate(crate::wire::v4::RuntimeIdentity),
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ReceiverConfirmationCustody {
     NeverSent,

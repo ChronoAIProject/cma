@@ -195,26 +195,26 @@ pub open spec fn batch_readback_result<Deadline>(
 }
 
 pub open spec fn missing_receiver_result(
-    local_drained: bool, confirmation_never_sent: bool, contains_failures: bool,
+    local_drained: bool, confirmation: ReceiverConfirmationCustody, contains_failures: bool,
     result: MissingReceiverAction,
 ) -> bool {
-    let can_retry = local_drained && confirmation_never_sent;
+    let can_retry = local_drained && confirmation is NeverSent;
     &&& (result is KeepForRetry <==> can_retry)
     &&& (result is RecordInvalid <==> !can_retry && contains_failures)
     &&& (result is ReportUnsettled <==> !can_retry && !contains_failures)
 }
 
 pub open spec fn receiver_registration_result(
-    registered_never_sent: Option<bool>, count: usize, limit: usize, result: ReceiverRegistration,
+    confirmation: Option<ReceiverConfirmationCustody>, count: usize, limit: usize, result: ReceiverRegistration,
 ) -> bool {
-    &&& (result is Insert <==> registered_never_sent is None && count < limit)
-    &&& (result is ReplaceUnsent <==> registered_never_sent == Some(true))
-    &&& (result is Preserve <==> registered_never_sent == Some(false))
-    &&& (result is Refuse <==> registered_never_sent is None && count >= limit)
+    &&& (result is Insert <==> confirmation is None && count < limit)
+    &&& (result is ReplaceUnsent <==> confirmation == Some(ReceiverConfirmationCustody::NeverSent))
+    &&& (result is Preserve <==> confirmation is Some && confirmation != Some(ReceiverConfirmationCustody::NeverSent))
+    &&& (result is Refuse <==> confirmation is None && count >= limit)
 }
 
 pub open spec fn receiver_handshake_result(event: ReceiverHandshake, result: ReceiverHandshakeAction) -> bool {
-    let prior_is_never_sent = event == ReceiverHandshake::Observe(Some(true));
+    let prior_is_never_sent = event == ReceiverHandshake::Observe(Some(ReceiverConfirmationCustody::NeverSent));
     let can_send = event == (ReceiverHandshake::BeginConfirmation { current: true, registered: true });
     let can_acknowledge = event == (ReceiverHandshake::AcknowledgeConfirmation { current: true, registered: true });
     &&& (result is RecordObservation <==> prior_is_never_sent)

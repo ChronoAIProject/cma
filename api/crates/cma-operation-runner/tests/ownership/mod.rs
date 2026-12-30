@@ -11,6 +11,8 @@ use cma_operation_runner::ownership::{
     successor_observation,
 };
 
+use cma_sandbox_contract::owner_protocol::ReceiverConfirmationCustody::{NeverSent, PossiblyDelivered, ReceiverObserved};
+
 #[test]
 fn receipt_requires_exact_owner_before_deadline() {
     let owner = OwnerIdentity {
@@ -556,15 +558,16 @@ fn missing_receiver_requires_local_drain_and_no_confirmation() {
         MissingReceiverAction::{KeepForRetry, RecordInvalid, ReportUnsettled},
     };
 
-    assert_eq!(missing_receiver_action(true, true, true), KeepForRetry);
-    assert_eq!(missing_receiver_action(true, true, false), KeepForRetry);
-    assert_eq!(missing_receiver_action(false, true, true), RecordInvalid);
-    assert_eq!(missing_receiver_action(true, false, true), RecordInvalid);
-    assert_eq!(missing_receiver_action(false, false, true), RecordInvalid);
-    assert_eq!(missing_receiver_action(false, true, false), ReportUnsettled);
-    assert_eq!(missing_receiver_action(true, false, false), ReportUnsettled);
+    assert_eq!(missing_receiver_action(true, NeverSent, true), KeepForRetry);
+    assert_eq!(missing_receiver_action(true, ReceiverObserved, true), RecordInvalid);
+    assert_eq!(missing_receiver_action(true, NeverSent, false), KeepForRetry);
+    assert_eq!(missing_receiver_action(false, NeverSent, true), RecordInvalid);
+    assert_eq!(missing_receiver_action(true, PossiblyDelivered, true), RecordInvalid);
+    assert_eq!(missing_receiver_action(false, ReceiverObserved, true), RecordInvalid);
+    assert_eq!(missing_receiver_action(false, NeverSent, false), ReportUnsettled);
+    assert_eq!(missing_receiver_action(true, PossiblyDelivered, false), ReportUnsettled);
     assert_eq!(
-        missing_receiver_action(false, false, false),
+        missing_receiver_action(false, ReceiverObserved, false),
         ReportUnsettled
     );
 }
@@ -580,9 +583,10 @@ fn receiver_registration_reserves_existing_custody_at_capacity() {
     assert_eq!(receiver_registration_action(None, 64, 64), Refuse);
     assert_eq!(receiver_registration_action(None, 65, 64), Refuse);
     assert_eq!(receiver_registration_action(None, 0, 0), Refuse);
-    assert_eq!(receiver_registration_action(Some(false), 64, 64), Preserve);
+    assert_eq!(receiver_registration_action(Some(PossiblyDelivered), 64, 64), Preserve);
+    assert_eq!(receiver_registration_action(Some(ReceiverObserved), 64, 64), Preserve);
     assert_eq!(
-        receiver_registration_action(Some(true), 64, 64),
+        receiver_registration_action(Some(NeverSent), 64, 64),
         ReplaceUnsent
     );
 }
@@ -599,9 +603,10 @@ fn receiver_handshake_requires_exact_custody() {
     };
 
     assert_eq!(receiver_handshake_action(Observe(None)), Ignore);
-    assert_eq!(receiver_handshake_action(Observe(Some(false))), Ignore);
+    assert_eq!(receiver_handshake_action(Observe(Some(ReceiverObserved))), Ignore);
+    assert_eq!(receiver_handshake_action(Observe(Some(PossiblyDelivered))), Ignore);
     assert_eq!(
-        receiver_handshake_action(Observe(Some(true))),
+        receiver_handshake_action(Observe(Some(NeverSent))),
         RecordObservation
     );
     for (current, registered, expected_send, expected_ack) in [

@@ -1,5 +1,6 @@
 //! Admission and renewal decisions for an exact Agent owner.
 
+use cma_sandbox_contract::owner_protocol::ReceiverConfirmationCustody;
 use cma_sandbox_domain::lease::{ActiveOpLease, OpExecPhase};
 use cma_sandbox_domain::ownership::{Member, Membership, OwnershipError, PROTOCOL_VERSION};
 
@@ -495,13 +496,13 @@ pub enum MissingReceiverAction {
 }
 
 /// Rule — After local drain, a never-sent confirmation permits retry with cleared settlement evidence. Otherwise missing receiver evidence is invalid under containment and unsettled under the legacy policy.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures missing_receiver_result(local_drained, confirmation_never_sent, contains_failures, result)))]
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures missing_receiver_result(local_drained, confirmation, contains_failures, result)))]
 pub fn missing_receiver_action(
     local_drained: bool,
-    confirmation_never_sent: bool,
+    confirmation: ReceiverConfirmationCustody,
     contains_failures: bool,
 ) -> MissingReceiverAction {
-    if local_drained && confirmation_never_sent {
+    if local_drained && matches!(confirmation, ReceiverConfirmationCustody::NeverSent) {
         MissingReceiverAction::KeepForRetry
     } else if contains_failures {
         MissingReceiverAction::RecordInvalid
@@ -520,18 +521,17 @@ pub enum ReceiverRegistration {
     Refuse,
 }
 
-/// `registered_never_sent` is absent for a new receiver and true only when the
-/// existing registration has no observed receiver or possibly sent confirmation.
+/// Use the recorded confirmation for an existing registration, if one exists.
 /// Rule — The capacity limit applies only to new receiver identities. An existing receiver can be replaced only while its confirmation has never been sent and the receiver has not been observed.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures receiver_registration_result(registered_never_sent, count, limit, result)))]
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures receiver_registration_result(confirmation, count, limit, result)))]
 pub fn receiver_registration_action(
-    registered_never_sent: Option<bool>,
+    confirmation: Option<ReceiverConfirmationCustody>,
     count: usize,
     limit: usize,
 ) -> ReceiverRegistration {
-    match registered_never_sent {
-        Some(true) => ReceiverRegistration::ReplaceUnsent,
-        Some(false) => ReceiverRegistration::Preserve,
+    match confirmation {
+        Some(ReceiverConfirmationCustody::NeverSent) => ReceiverRegistration::ReplaceUnsent,
+        Some(_) => ReceiverRegistration::Preserve,
         None if count < limit => ReceiverRegistration::Insert,
         None => ReceiverRegistration::Refuse,
     }
@@ -541,8 +541,8 @@ pub fn receiver_registration_action(
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ReceiverHandshake {
-    /// `None` for an unknown identity, `Some(true)` for a never-sent registration.
-    Observe(Option<bool>),
+    /// Observe the recorded confirmation, if the identity is registered.
+    Observe(Option<ReceiverConfirmationCustody>),
     BeginConfirmation {
         current: bool,
         registered: bool,
@@ -568,7 +568,9 @@ pub enum ReceiverHandshakeAction {
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures receiver_handshake_result(event, result)))]
 pub fn receiver_handshake_action(event: ReceiverHandshake) -> ReceiverHandshakeAction {
     match event {
-        ReceiverHandshake::Observe(Some(true)) => ReceiverHandshakeAction::RecordObservation,
+        ReceiverHandshake::Observe(Some(ReceiverConfirmationCustody::NeverSent)) => {
+            ReceiverHandshakeAction::RecordObservation
+        }
         ReceiverHandshake::BeginConfirmation {
             current: true,
             registered: true,

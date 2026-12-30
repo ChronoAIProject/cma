@@ -1,4 +1,6 @@
 use cma_operation_runner::ownership::*;
+use cma_sandbox_contract::owner_protocol::ReceiverConfirmationCustody::{NeverSent, PossiblyDelivered, ReceiverObserved};
+use cma_sandbox_contract::owner_protocol::ReceiverConfirmationCustody;
 use cma_sandbox_domain::lease::lease_facts;
 use cma_sandbox_domain::ownership::{Member, Membership, OwnershipError, PROTOCOL_VERSION};
 
@@ -249,48 +251,50 @@ pub fn check_batch_readback<Deadline>(
             && until == deadline)));
 }
 
-pub fn check_missing_receiver(local_drained: bool, never_sent: bool, contains_failures: bool) {
-    let possibly_delivered = missing_receiver_action(true, false, true);
-    assert(possibly_delivered is RecordInvalid); // checks missing_receiver_result with check_missing_receiver in ownership::missing_receiver_requires_local_drain_and_no_confirmation
-    let unsent = missing_receiver_action(true, true, true);
+pub fn check_missing_receiver(local_drained: bool, confirmation: ReceiverConfirmationCustody, contains_failures: bool) {
+    let observed = missing_receiver_action(true, ReceiverObserved, true);
+    assert(observed is RecordInvalid); // checks missing_receiver_result with check_missing_receiver in ownership::missing_receiver_requires_local_drain_and_no_confirmation
+    let unsent = missing_receiver_action(true, NeverSent, true);
     assert(unsent is KeepForRetry);
-    let undrained = missing_receiver_action(false, true, false);
+    let undrained = missing_receiver_action(false, NeverSent, false);
     assert(undrained is ReportUnsettled);
-    let action = missing_receiver_action(local_drained, never_sent, contains_failures);
-    assert(action is KeepForRetry <==> local_drained && never_sent);
+    let action = missing_receiver_action(local_drained, confirmation, contains_failures);
+    assert(action is KeepForRetry <==> local_drained && confirmation is NeverSent);
     assert(action is RecordInvalid ==> contains_failures);
     assert(action is ReportUnsettled ==> !contains_failures);
 }
 
-pub fn check_receiver_registration(known: Option<bool>, count: usize, limit: usize) {
-    let full = receiver_registration_action(None, 64, 64);
-    assert(full is Refuse); // checks receiver_registration_result with check_receiver_registration in ownership::receiver_registration_reserves_existing_custody_at_capacity
+pub fn check_receiver_registration(known: Option<ReceiverConfirmationCustody>, count: usize, limit: usize) {
+    let full = receiver_registration_action(Some(ReceiverObserved), 64, 64);
+    assert(full is Preserve); // checks receiver_registration_result with check_receiver_registration in ownership::receiver_registration_reserves_existing_custody_at_capacity
     let vacant = receiver_registration_action(None, 63, 64);
     assert(vacant is Insert);
-    let observed = receiver_registration_action(Some(false), 64, 64);
+    let observed = receiver_registration_action(Some(PossiblyDelivered), 64, 64);
     assert(observed is Preserve);
-    let unsent = receiver_registration_action(Some(true), 64, 64);
+    let unsent = receiver_registration_action(Some(NeverSent), 64, 64);
     assert(unsent is ReplaceUnsent);
     let action = receiver_registration_action(known, count, limit);
     assert(action is Insert <==> known is None && count < limit);
     assert(action is Refuse <==> known is None && count >= limit);
-    assert(action is ReplaceUnsent <==> known == Some(true));
-    assert(action is Preserve <==> known == Some(false));
+    assert(action is ReplaceUnsent <==> known == Some(NeverSent));
+    assert(action is Preserve <==> known == Some(PossiblyDelivered) || known == Some(ReceiverObserved));
 }
 
-pub fn check_receiver_handshake(never_sent: Option<bool>, current: bool, registered: bool) {
+pub fn check_receiver_handshake(confirmation: Option<ReceiverConfirmationCustody>, current: bool, registered: bool) {
     let missing = receiver_handshake_action(ReceiverHandshake::BeginConfirmation { current: true, registered: false });
-    assert(missing is RefuseConfirmation); // checks receiver_handshake_result with check_receiver_handshake in ownership::receiver_handshake_requires_exact_custody
+    assert(missing is RefuseConfirmation);
     let ready = receiver_handshake_action(ReceiverHandshake::BeginConfirmation { current: true, registered: true });
     assert(ready is RecordPossibleDelivery);
     let late = receiver_handshake_action(ReceiverHandshake::AcknowledgeConfirmation { current: false, registered: true });
     assert(late is Ignore);
-    let observed = receiver_handshake_action(ReceiverHandshake::Observe(Some(true)));
+    let observed = receiver_handshake_action(ReceiverHandshake::Observe(Some(NeverSent)));
     assert(observed is RecordObservation);
 
-    let observation = receiver_handshake_action(ReceiverHandshake::Observe(never_sent));
-    assert(observation is RecordObservation <==> never_sent == Some(true));
-    assert(observation is Ignore <==> never_sent != Some(true));
+    let repeat = receiver_handshake_action(ReceiverHandshake::Observe(Some(ReceiverObserved)));
+    assert(repeat is Ignore); // checks receiver_handshake_result with check_receiver_handshake in ownership::receiver_handshake_requires_exact_custody
+    let observation = receiver_handshake_action(ReceiverHandshake::Observe(confirmation));
+    assert(observation is RecordObservation <==> confirmation == Some(NeverSent));
+    assert(observation is Ignore <==> confirmation != Some(NeverSent));
     let send = receiver_handshake_action(ReceiverHandshake::BeginConfirmation { current, registered });
     assert(send is RecordPossibleDelivery <==> current && registered);
     assert(send is RefuseConfirmation <==> !current || !registered);

@@ -1,11 +1,5 @@
 --- a/src/ownership.rs
 +++ b/src/ownership.rs
-@@ -532,7 +532,7 @@
-         ReceiverHandshake::Observe(Some(true)) => ReceiverHandshakeAction::RecordObservation,
-         ReceiverHandshake::BeginConfirmation {
-             current: true,
--            registered: true,
-+            ..
-         } => ReceiverHandshakeAction::RecordPossibleDelivery,
-         ReceiverHandshake::BeginConfirmation { .. } => ReceiverHandshakeAction::RefuseConfirmation,
-         ReceiverHandshake::AcknowledgeConfirmation {
+@@ -571,1 +571,1 @@
+-        ReceiverHandshake::Observe(Some(ReceiverConfirmationCustody::NeverSent)) => {
++        ReceiverHandshake::Observe(Some(ReceiverConfirmationCustody::NeverSent | ReceiverConfirmationCustody::ReceiverObserved)) => {
