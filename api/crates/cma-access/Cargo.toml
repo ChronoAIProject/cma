@@ -417,10 +417,18 @@ items = [
 
 [[package.metadata.cma.does]]
 check = "exports"
-text = "Encode the retained owner, actor and resource identities required to attribute execution records."
+text = "Encode retained execution identities and decide owner, actor and family erasure scope."
 items = [
     "execution_erasure",
+    "execution_erasure::RetainedErasureKeys",
+    "execution_erasure::RetainedErasureKeys::actor_subject",
+    "execution_erasure::RetainedErasureKeys::owner_subject",
+    "execution_erasure::RetainedErasureKeys::sandbox_id",
+    "execution_erasure::RetainedErasureKeys::share_id",
     "execution_erasure::attribution_document",
+    "execution_erasure::matches_erasure_actor",
+    "execution_erasure::owns_erasure_sandbox",
+    "execution_erasure::same_erasure_scope",
 ]
 
 [[package.metadata.cma.does]]

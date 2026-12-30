@@ -70,6 +70,32 @@ pub open spec fn erasure_attribution_result(
     }
 }
 
+pub open spec fn erasure_owner_result(
+    keys: &RetainedErasureKeys<'_>, subject: &str, sandbox_in_scope: bool, out: bool,
+) -> bool {
+    let personal = keys.owner_subject is Some && keys.owner_subject->Some_0@ == subject@;
+    out <==> personal && sandbox_in_scope
+}
+
+pub open spec fn erasure_actor_result(
+    keys: &RetainedErasureKeys<'_>, subject: &str, organization_sandbox: bool, out: bool,
+) -> bool {
+    let personal_actor = keys.owner_subject is Some
+        && keys.actor_subject is Some && keys.actor_subject->Some_0@ == subject@;
+    out <==> personal_actor && !organization_sandbox
+}
+
+pub open spec fn erasure_scope_result(
+    left: &RetainedErasureKeys<'_>, right: &RetainedErasureKeys<'_>, out: bool,
+) -> bool {
+    let same_home = left.sandbox_id@ == right.sandbox_id@
+        && (left.owner_subject is Some <==> right.owner_subject is Some)
+        && (left.owner_subject is Some ==> left.owner_subject->Some_0@ == right.owner_subject->Some_0@);
+    let same_grant = (left.share_id is Some <==> right.share_id is Some)
+        && (left.share_id is Some ==> left.share_id->Some_0@ == right.share_id->Some_0@);
+    out <==> same_home && same_grant
+}
+
 pub open spec fn discovery_sources_result(
     kind: DiscoveryKind, scope: &DiscoveryScope<'_>, out: Vec<DiscoverySource>,
 ) -> bool {

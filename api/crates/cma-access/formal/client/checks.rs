@@ -84,6 +84,51 @@ pub fn check_erasure_attribution(owner: SubjectId, actor: &SubjectId, share: &Op
     assert(keys.owner is None && keys.actor is None && keys.share is None);
 }
 
+pub fn check_erasure_owner() {
+    let keys = RetainedErasureKeys {
+        sandbox_id: "sbx_a", owner_subject: Some("owner_a"),
+        actor_subject: Some("actor_b"), share_id: Some("grant_a"),
+    };
+    let owned = owns_erasure_sandbox(&keys, "owner_a", true);
+    assert(owned);
+    let outside = owns_erasure_sandbox(&keys, "owner_a", false);
+    assert(!outside); // checks erasure_owner_result with check_erasure_owner in execution_erasure::retained_erasure_keys_enforce_personal_scope
+    let actor = owns_erasure_sandbox(&keys, "actor_b", true);
+    assert(!actor);
+}
+
+pub fn check_erasure_actor() {
+    let keys = RetainedErasureKeys {
+        sandbox_id: "sbx_a", owner_subject: Some("owner_a"),
+        actor_subject: Some("actor_b"), share_id: Some("grant_a"),
+    };
+    let organization = matches_erasure_actor(&keys, "actor_b", true);
+    assert(!organization); // checks erasure_actor_result with check_erasure_actor in execution_erasure::retained_erasure_keys_enforce_personal_scope
+    let actor = matches_erasure_actor(&keys, "actor_b", false);
+    assert(actor);
+    let owner = matches_erasure_actor(&keys, "owner_a", false);
+    assert(!owner);
+}
+
+pub fn check_erasure_scope() {
+    let selected = RetainedErasureKeys {
+        sandbox_id: "sbx_a", owner_subject: Some("owner_a"),
+        actor_subject: Some("actor_b"), share_id: Some("grant_a"),
+    };
+    let foreign_grant = RetainedErasureKeys {
+        sandbox_id: "sbx_a", owner_subject: Some("owner_a"),
+        actor_subject: Some("actor_b"), share_id: Some("grant_b"),
+    };
+    let different = same_erasure_scope(&selected, &foreign_grant);
+    assert(!different); // checks erasure_scope_result with check_erasure_scope in execution_erasure::retained_erasure_keys_enforce_personal_scope
+    let other_actor = RetainedErasureKeys {
+        sandbox_id: "sbx_a", owner_subject: Some("owner_a"),
+        actor_subject: None, share_id: Some("grant_a"),
+    };
+    let same = same_erasure_scope(&selected, &other_actor);
+    assert(same);
+}
+
 pub fn check_sandbox_fence_bounds(count: usize) {
     let bounds = sandbox_fence_bounds(count);
     assert((bounds is None) <==> count > 201);

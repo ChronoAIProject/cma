@@ -6,6 +6,10 @@ use cma_types::{resource_access::ResourceOwner, SubjectId};
 
 use crate::{revocations::ExecutionResult, rules::erasure_attribution};
 
+pub use crate::rules::{
+    matches_erasure_actor, owns_erasure_sandbox, same_erasure_scope, RetainedErasureKeys,
+};
+
 /// Encode erasure keys from the authority retained at admission.
 // formal: blocked — Encode the retained Sandbox, personal owner, actor and share. | BSON and opaque-ID constructors | BSON encodes the fields after the existing wire identifier checks. erasure_attribution proves which inputs supply each optional key. | execution_erasure::attribution_preserves_identity_and_optional_fields
 pub fn attribution_document(

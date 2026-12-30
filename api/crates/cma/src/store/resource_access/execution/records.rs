@@ -19,6 +19,16 @@ pub(super) struct ErasureKeys {
 }
 
 impl ErasureKeys {
+    // formal: no decision — Borrow the exact decoded identifiers without changing their presence or text.
+    pub(super) fn retained_keys(&self) -> cma_access::execution_erasure::RetainedErasureKeys<'_> {
+        cma_access::execution_erasure::RetainedErasureKeys {
+            sandbox_id: self.sandbox_id.as_str(),
+            owner_subject: self.owner_subject.as_ref().map(wire::OpaqueId::as_str),
+            actor_subject: self.actor_subject.as_ref().map(wire::OpaqueId::as_str),
+            share_id: self.share_id.as_ref().map(wire::OpaqueId::as_str),
+        }
+    }
+
     fn check_basis(&self, basis: &wire::ExecutionBasisV1) -> ExecutionResult<()> {
         if self.share_id.as_ref() != basis.family().map(|family| &family.share_id) {
             return Err(ExecutionError::Corrupt);

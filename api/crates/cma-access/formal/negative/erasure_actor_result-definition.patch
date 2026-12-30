@@ -1,0 +1,8 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -84,3 +84,4 @@
+         && keys.actor_subject is Some && keys.actor_subject->Some_0@ == subject@;
+-    out <==> personal_actor && !organization_sandbox
++    &&& (out ==> personal_actor)
++    &&& (personal_actor && !organization_sandbox ==> out)
+ }

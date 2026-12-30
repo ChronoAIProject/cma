@@ -403,6 +403,53 @@ pub fn erasure_attribution<'a>(
     }
 }
 
+/// Keys decoded from a retained execution row.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct RetainedErasureKeys<'a> {
+    pub sandbox_id: &'a str,
+    pub owner_subject: Option<&'a str>,
+    pub actor_subject: Option<&'a str>,
+    pub share_id: Option<&'a str>,
+}
+
+/// An owner can erase rows for the personal Sandbox in the deletion scope.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures erasure_owner_result(keys, subject, sandbox_in_scope, out)))]
+pub fn owns_erasure_sandbox(
+    keys: &RetainedErasureKeys<'_>,
+    subject: &str,
+    sandbox_in_scope: bool,
+) -> bool {
+    sandbox_in_scope && matches!(keys.owner_subject, Some(owner) if owner == subject)
+}
+
+/// Actor erasure applies to personal rows outside the organization Sandbox set.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures erasure_actor_result(keys, subject, organization_sandbox, out)))]
+pub fn matches_erasure_actor(
+    keys: &RetainedErasureKeys<'_>,
+    subject: &str,
+    organization_sandbox: bool,
+) -> bool {
+    keys.owner_subject.is_some()
+        && !organization_sandbox
+        && matches!(keys.actor_subject, Some(actor) if actor == subject)
+}
+
+/// A family's rows share a Sandbox, owner and share, independent of the actor.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures erasure_scope_result(left, right, out)))]
+pub fn same_erasure_scope(left: &RetainedErasureKeys<'_>, right: &RetainedErasureKeys<'_>) -> bool {
+    let same_owner = match (left.owner_subject, right.owner_subject) {
+        (Some(left_owner), Some(right_owner)) => left_owner == right_owner,
+        (None, None) => true,
+        _ => false,
+    };
+    let same_share = match (left.share_id, right.share_id) {
+        (Some(left_share), Some(right_share)) => left_share == right_share,
+        (None, None) => true,
+        _ => false,
+    };
+    left.sandbox_id == right.sandbox_id && same_owner && same_share
+}
+
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy)]
 pub enum DiscoveryKind {

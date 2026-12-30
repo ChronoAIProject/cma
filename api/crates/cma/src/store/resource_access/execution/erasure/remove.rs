@@ -112,24 +112,24 @@ impl Removal<'_> {
         }
     }
 
+    // formal: core — Project Sandbox-set membership and apply the retained owner rule. | rules::owns_erasure_sandbox
     fn owns(&self, keys: &records::ErasureKeys) -> bool {
-        self.scope.sandboxes.contains(keys.sandbox_id.as_str())
-            && keys
-                .owner_subject
-                .as_ref()
-                .is_some_and(|owner| owner.as_str() == self.scope.subject)
+        let keys = keys.retained_keys();
+        cma_access::execution_erasure::owns_erasure_sandbox(
+            &keys,
+            self.scope.subject,
+            self.scope.sandboxes.contains(keys.sandbox_id),
+        )
     }
 
+    // formal: core — Project organization Sandbox membership and apply the retained actor rule. | rules::matches_erasure_actor
     fn actor(&self, keys: &records::ErasureKeys) -> bool {
-        keys.owner_subject.is_some()
-            && keys
-                .actor_subject
-                .as_ref()
-                .is_some_and(|actor| actor.as_str() == self.scope.subject)
-            && !self
-                .scope
-                .organization_sandboxes
-                .contains(keys.sandbox_id.as_str())
+        let keys = keys.retained_keys();
+        cma_access::execution_erasure::matches_erasure_actor(
+            &keys,
+            self.scope.subject,
+            self.scope.organization_sandboxes.contains(keys.sandbox_id),
+        )
     }
 
     async fn remove_member(
@@ -445,10 +445,9 @@ fn read_attribution(row: &Document) -> Result<records::ErasureKeys, EraseError> 
     mongodb::bson::deserialize_from_document(document.clone()).map_err(|_| EraseError::Corrupt)
 }
 
+// formal: core — Compare the retained family scope using the decoded key projections. | rules::same_erasure_scope
 fn same_scope(left: &records::ErasureKeys, right: &records::ErasureKeys) -> bool {
-    left.sandbox_id == right.sandbox_id
-        && left.share_id == right.share_id
-        && left.owner_subject == right.owner_subject
+    cma_access::execution_erasure::same_erasure_scope(&left.retained_keys(), &right.retained_keys())
 }
 
 fn invalid(_: ExecutionError) -> EraseError {
