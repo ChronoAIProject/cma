@@ -1,0 +1,7 @@
+--- a/src/sandbox_metrics/query_spec.rs
++++ b/src/sandbox_metrics/query_spec.rs
+@@ -70,3 +70,3 @@
+     if text.len() == 0 || (!blank_rule(query.search@) && text.len() <= 128 && control_free(text)) {
+-        page_rule(query.limit, cursor_len, false, true, result)
++        page_rule(query.limit, cursor_len, false, true, if result == Ok(51) { Ok(50) } else { result })
+     } else {

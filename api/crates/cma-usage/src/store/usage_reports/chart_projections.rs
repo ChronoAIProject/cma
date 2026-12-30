@@ -1,8 +1,12 @@
 use super::charts::{fold_sandbox_series, merge_buckets, ranked_cohorts};
 use super::projection_codec::encode_points;
 use super::*;
+use crate::projection_batch_rules::{
+    append_projection_rows, projection_identity, push_projection_row, IdentityField, ProjectionRow,
+    PROJECTION_KIND_FIELD,
+};
 use crate::sandbox_metrics::{series::Bucket, Metric, Point, Report};
-use mongodb::bson::RawDocumentBuf;
+use mongodb::bson::{Bson, RawDocumentBuf};
 use sha2::{Digest, Sha256};
 use std::time::Instant;
 
@@ -12,7 +16,7 @@ pub(super) use super::ranked_buckets::MAX_TOP;
 pub(super) const POINTS_PER_CHUNK: usize = 168;
 
 pub struct ProjectionBatch {
-    documents: Vec<RawDocumentBuf>,
+    documents: Vec<ProjectionRow<RawDocumentBuf>>,
     remaining_bytes: usize,
 }
 
@@ -24,50 +28,64 @@ impl ProjectionBatch {
         }
     }
 
-    // formal: open — Prove the identity field selection, contributor prefix and update order around BSON encoding. | projection_budget::bson_projection_budget_counts_encoded_bytes_and_refuses_without_mutation
+    // formal: blocked — MongoDB bson::Document decoding and serialization and sha2::Sha256 encoding. | projection_identity, push_projection_row
     pub fn push(&mut self, mut document: Document) -> Result<()> {
-        let kind = document.get_str("kind").map_err(unavailable)?;
-        let prefix = if kind == "contributor" { "z" } else { "p" };
-        let key = doc! {
-            "report_id":document.get_str("report_id").map_err(unavailable)?,
-            "generation":document.get_i64("generation").map_err(unavailable)?,
-            "kind":kind,
-            "metric":document.get_i64("metric").map_err(unavailable)?,
-            "series":document.get_str("series").map_err(unavailable)?,
-            "chunk":document.get_i64("chunk").map_err(unavailable)?,
-        };
+        let kind = document
+            .get_str(PROJECTION_KIND_FIELD)
+            .map_err(unavailable)?;
+        let (prefix, fields) = projection_identity(kind);
+        let mut key = Document::new();
+        for field in fields {
+            let (name, value) = match field {
+                IdentityField::Text(name) => (
+                    name,
+                    Bson::String(document.get_str(name).map_err(unavailable)?.to_owned()),
+                ),
+                IdentityField::Int64(name) => (
+                    name,
+                    Bson::Int64(document.get_i64(name).map_err(unavailable)?),
+                ),
+                IdentityField::Kind(name) => (name, Bson::String(kind.to_owned())),
+            };
+            key.insert(name, value);
+        }
         let bytes = mongodb::bson::serialize_to_vec(&key).map_err(unavailable)?;
         let id = format!("{prefix}:{:x}", Sha256::digest(bytes));
         document.insert("_id", id);
-        let document = RawDocumentBuf::try_from(&document).map_err(unavailable)?;
-        self.remaining_bytes =
-            crate::rules::debit_bytes(self.remaining_bytes, document.as_bytes().len())
-                .ok_or(MetricsError::Busy)?;
-        self.documents.push(document);
-        Ok(())
+        let row = RawDocumentBuf::try_from(&document).map_err(unavailable)?;
+        let encoded = ProjectionRow {
+            encoded_bytes: row.as_bytes().len(),
+            row,
+        };
+        push_projection_row(
+            &mut self.remaining_bytes,
+            &mut self.documents,
+            encoded,
+            MetricsError::Busy,
+        )
     }
 
     pub fn remaining_bytes(&self) -> usize {
         self.remaining_bytes
     }
 
-    // formal: open — Prove the encoded-size sum and exact append frame around the BSON rows. | projection_budget::bson_projection_append_is_atomic_at_the_byte_limit
+    // formal: core — Debit the exact encoded bytes and append the rows atomically. | append_projection_rows
     pub fn append(&mut self, other: Self) -> Result<()> {
-        let used = other
-            .documents
-            .iter()
-            .map(|row| row.as_bytes().len())
-            .sum::<usize>();
-        self.remaining_bytes =
-            crate::rules::debit_bytes(self.remaining_bytes, used).ok_or(MetricsError::Busy)?;
-        self.documents.extend(other.documents);
-        Ok(())
+        append_projection_rows(
+            &mut self.remaining_bytes,
+            &mut self.documents,
+            other.documents,
+            MetricsError::Busy,
+        )
     }
 
     pub fn into_documents(mut self) -> Vec<RawDocumentBuf> {
         self.documents
-            .sort_unstable_by(|left, right| left.as_bytes().cmp(right.as_bytes()));
+            .sort_unstable_by(|left, right| left.row.as_bytes().cmp(right.row.as_bytes()));
         self.documents
+            .into_iter()
+            .map(|encoded| encoded.row)
+            .collect()
     }
 }
 

@@ -304,3 +304,71 @@ fn query_literal_fields_keep_unicode_blank_and_byte_boundaries() {
         "Invalid owner or runtime version.",
     );
 }
+
+#[test]
+fn query_validation_preserves_fields_and_public_error_payloads() {
+    let valid = ReportInput {
+        from: Some(10),
+        to: Some(135),
+        step_seconds: Some(120),
+        filters: cma_usage::sandbox_metrics::Filters {
+            owner: Some(" Owner ".into()),
+            sandbox_id: Some(SANDBOX.into()),
+            agent_id: Some("agt_0123456789abcdef0123456789abcdef".into()),
+            runtime_version: Some(" Version ".into()),
+            search: "\u{2003}İX\u{2003}".into(),
+            statuses: vec![Status::Failed, Status::Active, Status::Failed],
+        },
+    };
+    let query = valid.clone().validate(135).unwrap();
+    assert_eq!((query.from, query.to, query.step_seconds), (10, 135, 120));
+    assert_eq!(query.filters.owner, valid.filters.owner);
+    assert_eq!(query.filters.sandbox_id, valid.filters.sandbox_id);
+    assert_eq!(query.filters.agent_id, valid.filters.agent_id);
+    assert_eq!(query.filters.runtime_version, valid.filters.runtime_version);
+    assert_eq!(query.filters.search, "i\u{307}x");
+    assert_eq!(query.filters.statuses, [Status::Active, Status::Failed]);
+
+    let step = ReportInput {
+        step_seconds: Some(1),
+        ..valid
+    };
+    invalid(
+        step.validate(135).unwrap_err(),
+        "step_seconds must be an allowed day-dividing multiple; minimum 60 seconds.",
+    );
+
+    let mut series = SeriesQuery {
+        metric: Metric::Disk,
+        group_by: GroupBy::Owner,
+        series_id: Some("owner".into()),
+        top: Some(16),
+    };
+    assert!(matches!(
+        series.validate(false),
+        Err(MetricsError::Forbidden)
+    ));
+    assert_eq!(series.validate(true).unwrap(), 16);
+    series.series_id = Some("\u{2003}".into());
+    invalid(
+        series.validate(true).unwrap_err(),
+        "Invalid series selection; top must be from 1 through 20.",
+    );
+
+    let mut owner = OwnerQuery {
+        search: "é".repeat(64),
+        limit: Some(127),
+        cursor: Some("é".repeat(2048)),
+    };
+    assert_eq!(owner.validate().unwrap(), 127);
+    owner.cursor.as_mut().unwrap().push('a');
+    invalid(
+        owner.validate().unwrap_err(),
+        "Use a valid cursor and limit from 1 through 200.",
+    );
+    owner.search.push('a');
+    invalid(
+        owner.validate().unwrap_err(),
+        "Owner search must be a literal prefix of at most 128 characters.",
+    );
+}

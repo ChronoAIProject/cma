@@ -1,0 +1,7 @@
+--- a/src/sandbox_metrics/query.rs
++++ b/src/sandbox_metrics/query.rs
+@@ -173,3 +173,3 @@
+         QueryMessage::Step(minimum) => MetricsError::Invalid(step(minimum)),
+-        QueryMessage::Forbidden => MetricsError::Forbidden,
++        QueryMessage::Forbidden => MetricsError::NotFound,
+     }

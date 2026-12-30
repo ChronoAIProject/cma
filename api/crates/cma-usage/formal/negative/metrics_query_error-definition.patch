@@ -1,0 +1,7 @@
+--- a/src/sandbox_metrics/query_spec.rs
++++ b/src/sandbox_metrics/query_spec.rs
+@@ -96,3 +96,3 @@
+             && step.ensures((minimum,), rendered),
+-        QueryMessage::Forbidden => result is Forbidden,
++        QueryMessage::Forbidden => result is Forbidden || result is NotFound,
+     }

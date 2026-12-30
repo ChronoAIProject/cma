@@ -1,6 +1,13 @@
 use super::{model::timestamp, *};
-use crate::backup_retention::{backup_claim_authority, retention_is_due};
+use crate::backup_retention::{backup_claim_authority, backup_counter_successor, retention_is_due};
+use cma_types::seconds_from_rfc3339;
 
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+include!("deletion_spec.rs");
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HomeBackupDeletionMode {
     Expiry,
@@ -21,7 +28,7 @@ pub struct HomeBackupDeletionObservation {
 }
 
 impl HomeBackup {
-    // formal: open — Preserve the validated record and increment both counters while taking the proved claim authority. | backup_retention::backup_claim_authority
+    // formal: core — Validate the stored and resulting records, including UUID parsing, around the checked deletion plan. | home_backup::deletion::HomeBackup::plan_deletion_claim
     pub fn claim_deletion(
         &self,
         mode: HomeBackupDeletionMode,
@@ -29,37 +36,78 @@ impl HomeBackup {
         lease: HomeBackupLease,
     ) -> Result<Self, HomeBackupError> {
         self.validate()?;
-        let at = timestamp(now)?;
+        let next = self.clone().plan_deletion_claim(mode, now, lease)?;
+        next.validate()?;
+        Ok(next)
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+impl HomeBackup {
+    /// Rule — An authorized deletion claim advances both counters and keeps the retained record.
+    ///
+    /// The caller validates the stored and resulting records before committing
+    /// the plan under the store's deletion authority.
+    #[cfg_attr(verus_keep_ghost, verus_spec(result =>
+        ensures home_backup_deletion_claim(&self, mode, now, &lease, &result),
+    ))]
+    pub fn plan_deletion_claim(
+        self,
+        mode: HomeBackupDeletionMode,
+        now: &str,
+        lease: HomeBackupLease,
+    ) -> Result<Self, HomeBackupError> {
+        // A tuple element can carry the closure's proof attribute in both builds.
+        let (parse,) = (
+            #[cfg_attr(verus_keep_ghost, verus_spec(observed: (Option<u64>) =>
+                ensures observed == deletion_timestamp(text@),
+            ))]
+            |text: &str| seconds_from_rfc3339(text),
+        );
+        let at = parse(now).ok_or(HomeBackupError::Invalid("noncanonical timestamp"))?;
         let eligible = match (mode, self.state) {
             (_, HomeBackupState::Expiring) => true,
             (HomeBackupDeletionMode::Expiry, HomeBackupState::Ready | HomeBackupState::Failed) => {
-                retention_is_due(timestamp(&self.retention.expires_at)?, at)
+                let expires = parse(self.retention.expires_at.as_str())
+                    .ok_or(HomeBackupError::Invalid("noncanonical timestamp"))?;
+                retention_is_due(expires, at)
             }
-            (HomeBackupDeletionMode::Erasure, state) => state != HomeBackupState::Deleted,
+            (HomeBackupDeletionMode::Erasure, state) => !matches!(state, HomeBackupState::Deleted),
             _ => false,
         };
-        let previous_live = self.lease.as_ref().is_some_and(|previous| {
-            timestamp(&previous.expires_at).is_ok_and(|expires| expires > at)
-        });
+        let previous_live = match &self.lease {
+            Some(previous) => match parse(previous.expires_at.as_str()) {
+                Some(expires) => expires > at,
+                None => false,
+            },
+            None => false,
+        };
         if !backup_claim_authority(
             eligible,
             self.restore_pins,
             previous_live,
             self.next_fence,
             lease.fence,
-        ) || timestamp(&lease.expires_at)? <= at
-        {
+        ) {
             return Err(HomeBackupError::Conflict);
         }
-        let mut next = self.clone();
+        let until = parse(lease.expires_at.as_str())
+            .ok_or(HomeBackupError::Invalid("noncanonical timestamp"))?;
+        if until <= at {
+            return Err(HomeBackupError::Conflict);
+        }
+        let mut next = self;
         next.state = HomeBackupState::Expiring;
-        next.next_fence = increment(self.next_fence)?;
-        next.revision = increment(self.revision)?;
+        next.next_fence =
+            backup_counter_successor(next.next_fence).ok_or(HomeBackupError::Exhausted)?;
+        next.revision =
+            backup_counter_successor(next.revision).ok_or(HomeBackupError::Exhausted)?;
         next.lease = Some(lease);
-        next.validate()?;
         Ok(next)
     }
+}
 
+impl HomeBackup {
     pub fn complete_deletion(
         &self,
         observation: &HomeBackupDeletionObservation,
