@@ -15,8 +15,8 @@ pub open spec fn stored_integer_field_result(observed: Option<i64>, expected: i6
 }
 
 pub open spec fn home_capacity_marker_result(observed: StoredHomeCapacity, result: Option<bool>) -> bool {
-    &&& (result == Some(false)) == (observed is Missing)
-    &&& (result == Some(true)) == (observed is Flag && observed->Flag_0)
-    &&& (result is None) == (observed is InvalidType || (observed is Flag && !observed->Flag_0))
+    &&& (result == Some(false)) == (observed == StoredHomeCapacity::Missing)
+    &&& (result == Some(true)) == (observed == StoredHomeCapacity::Flag(true))
+    &&& (result is None) == (observed == StoredHomeCapacity::InvalidType || observed == StoredHomeCapacity::Flag(false))
 }
 }
