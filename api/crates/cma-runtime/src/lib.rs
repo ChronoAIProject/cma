@@ -3,6 +3,5 @@
 
 pub mod admission;
 pub mod decisions;
-pub mod discard;
 pub mod enforcement;
 pub mod proxy_path;

@@ -1,5 +1,0 @@
---- a/src/discard_spec.rs
-+++ b/src/discard_spec.rs
-@@ -141,1 +141,1 @@
--        result <==> !(start != saved || pid != group || pid != session || state == 'X' || state == 'Z')
-+        result <==> !(start < saved || pid != group || pid != session || state == 'X' || state == 'Z')

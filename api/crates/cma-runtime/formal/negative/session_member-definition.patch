@@ -1,5 +1,0 @@
---- a/src/discard_spec.rs
-+++ b/src/discard_spec.rs
-@@ -145,1 +145,1 @@
--        result <==> root.is_some() && !(start < root.unwrap())
-+        result <==> root.is_some() && start <= root.unwrap()

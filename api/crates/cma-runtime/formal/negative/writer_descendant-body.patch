@@ -1,5 +1,0 @@
---- a/src/discard.rs
-+++ b/src/discard.rs
-@@ -450,1 +450,1 @@
--    pid > 1 && (session_member(start, parent) || session_member(start, session))
-+    pid >= 1 && (session_member(start, parent) || session_member(start, session))

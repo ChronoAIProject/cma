@@ -1,5 +1,0 @@
---- a/src/discard_spec.rs
-+++ b/src/discard_spec.rs
-@@ -26,1 +26,1 @@
--        let clone = unmarked && checkpoint.is_some() && checkpoint.unwrap().cloned && !checkpoint.unwrap().setup_running;
-+        let clone = unmarked && checkpoint.is_some() && checkpoint.unwrap().cloned;

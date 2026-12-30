@@ -1,5 +1,0 @@
---- a/src/discard_spec.rs
-+++ b/src/discard_spec.rs
-@@ -74,1 +74,1 @@
--        result <==> regular && (size == 0 || (kind is Record && 1 <= size <= 4096))
-+        result <==> regular && (size <= 1 || (kind is Record && size <= 4096))

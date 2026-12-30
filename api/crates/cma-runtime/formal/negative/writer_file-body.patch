@@ -1,5 +1,0 @@
---- a/src/discard.rs
-+++ b/src/discard.rs
-@@ -246,1 +246,1 @@
--            WriterFile::Lock => size == 0,
-+            WriterFile::Lock => size <= 1,

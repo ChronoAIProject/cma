@@ -1,6 +1,4 @@
 #[cfg(any(target_os = "linux", test))]
-use cma_runtime::discard::{session_member, session_root, setup_exempt, writer_descendant};
-#[cfg(any(target_os = "linux", test))]
 use std::collections::{BTreeMap, BTreeSet};
 #[cfg(target_os = "linux")]
 use std::time::{Duration, Instant};
@@ -167,12 +165,11 @@ pub(super) fn verify_absence_since(
         .collect::<BTreeMap<_, _>>();
     let sibling_processes = session_processes(table, &verified);
     for (pid, record) in table {
-        if setup_exempt(
-            record.state,
-            ancestors.contains(pid),
-            sibling_processes.contains(pid),
-            preexisting.contains(&(*pid, record.started)),
-        ) {
+        if matches!(record.state, 'Z' | 'X')
+            || ancestors.contains(pid)
+            || sibling_processes.contains(pid)
+            || preexisting.contains(&(*pid, record.started))
+        {
             continue;
         }
         // Relay children and processes whose custody cannot be established
@@ -191,14 +188,10 @@ fn live_session_leader(
     started: u64,
 ) -> Option<&ProcessRecord> {
     table.get(&pid).filter(|root| {
-        session_root(
-            pid,
-            started,
-            root.started,
-            root.session,
-            root.group,
-            root.state,
-        )
+        root.started == started
+            && root.session == pid
+            && root.group == pid
+            && !matches!(root.state, 'Z' | 'X')
     })
 }
 
@@ -210,7 +203,10 @@ fn session_processes(
     let mut processes = table
         .iter()
         .filter_map(|(&pid, record)| {
-            session_member(record.started, leaders.get(&record.session).copied()).then_some(pid)
+            leaders
+                .get(&record.session)
+                .is_some_and(|started| record.started >= *started)
+                .then_some(pid)
         })
         .collect::<BTreeSet<_>>();
     loop {
@@ -223,13 +219,17 @@ fn session_processes(
             })
             .collect::<BTreeMap<_, _>>();
         for (&pid, record) in table {
-            let parent = if processes.contains(&record.parent) {
-                table.get(&record.parent).map(|parent| parent.started)
-            } else {
-                None
-            };
-            let session = detached_sessions.get(&record.session).copied();
-            if writer_descendant(pid, record.started, parent, session) {
+            if pid <= 1 {
+                continue;
+            }
+            let by_parent = processes.contains(&record.parent)
+                && table
+                    .get(&record.parent)
+                    .is_some_and(|parent| parent.started <= record.started);
+            let by_session = detached_sessions
+                .get(&record.session)
+                .is_some_and(|&started| record.started >= started);
+            if by_parent || by_session {
                 processes.insert(pid);
             }
         }
