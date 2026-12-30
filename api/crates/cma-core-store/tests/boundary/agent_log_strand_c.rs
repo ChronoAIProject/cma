@@ -595,7 +595,7 @@ fn current_publication_binds_the_agent_and_source_position() {
     assert!(!publication_witness_eligible(2, "foreign", "agt"));
     assert!(check(&head, Some(5), Some(9), current));
     assert!(!check(&head, None, Some(9), current));
-    assert!(!check(2, &head, Some(5), Some(9), ("original", 5, 10)));
+    assert!(!check(&head, Some(5), Some(9), ("original", 5, 10)));
     assert!(!check(&head, Some(5), Some(9), ("other", 5, 9)));
     head.head_revision = 3;
     assert!(!check(&head, Some(5), Some(9), current));

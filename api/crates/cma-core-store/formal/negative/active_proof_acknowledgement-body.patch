@@ -1,8 +1,13 @@
 --- a/src/agent_log_reader_rules.rs
 +++ b/src/agent_log_reader_rules.rs
-@@ -573,3 +573,3 @@
+@@ -570,9 +570,9 @@
+
+ /// A persisted certificate must match the existing document or insert one.
+ #[cfg_attr(verus_keep_ghost, verus_spec(r => ensures active_proof_acknowledgement(matched, inserted, r)))]
  pub fn active_proof_write_confirmed(matched: u64, inserted: bool) -> bool {
 -    matched == 1 || inserted
--}
 +    matched == 1 && inserted
-+}
+ }
+
+ #[cfg_attr(verus_keep_ghost, verus_verify)]
+ #[derive(Clone, Copy, Debug, PartialEq, Eq)]

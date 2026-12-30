@@ -1,12 +1,13 @@
 --- a/src/agent_log_reader_rules_spec.rs
 +++ b/src/agent_log_reader_rules_spec.rs
-@@ -277,5 +277,5 @@
+@@ -274,9 +274,9 @@
+     &&& (result is Current) == (eligible && stored == captured)
+ }
+
  pub open spec fn active_proof_acknowledgement(matched: u64, inserted: bool, result: bool) -> bool {
 -    result == (inserted || matched == 1)
--}
--
--}
 +    result ==> (inserted || matched == 1)
-+}
-+
-+}
+ }
+
+ pub open spec fn prepared_active_proof_disposition(existing_matches: Option<bool>,
+     result: PreparedActiveProof) -> bool {
