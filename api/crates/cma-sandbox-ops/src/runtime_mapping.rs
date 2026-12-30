@@ -162,13 +162,14 @@ pub fn sandbox_spec(sandbox: &Sandbox, deployment_id: &str) -> layer3_adapter::R
     };
     // The immutable pool or retained claim provides the fallback. Only a
     // pool-backed runtime can use an updated image from its retained binding.
-    spec.runtime_image = match mapping::image_source(custom_image, native_image) {
-        ImageSource::Custom(image) => Some(image.to_owned()),
-        ImageSource::NativePool(image) => Some(pool_image(image)),
-        ImageSource::RetainedClaim => home
-            .and_then(|home| home.retained_native_claim())
-            .map(|claim| pool_image(&claim.request.pool.spec.image.uri)),
-    };
+    spec.runtime_image =
+        match crate::runtime_mapping_rules::image_source(custom_image, native_image) {
+            ImageSource::Custom(image) => Some(image.to_owned()),
+            ImageSource::NativePool(image) => Some(pool_image(image)),
+            ImageSource::RetainedClaim => home
+                .and_then(|home| home.retained_native_claim())
+                .map(|claim| pool_image(&claim.request.pool.spec.image.uri)),
+        };
     Ok(spec)
 }
 
@@ -179,6 +180,11 @@ pub fn environment_spec(
     reaches: &[layer2_core::ServiceId],
     deployment_id: &str,
 ) -> SandboxSpec {
+    let own_credential =
+        crate::runtime_mapping_rules::own_credentials(match profile.content.model_access {
+            ModelAccess::ChronoaiManaged => mapping::ModelAccess::ChronoaiManaged,
+            ModelAccess::OwnCredentials => mapping::ModelAccess::OwnCredentials,
+        });
     SandboxSpec {
         sandbox_id: id.to_string(),
         capacity: SandboxCapacity {
@@ -193,10 +199,7 @@ pub fn environment_spec(
             .map(|variable| (variable.name.clone(), variable.value.clone()))
             .collect::<BTreeMap<_, _>>(),
         reaches: reaches.iter().map(ToString::to_string).collect(),
-        own_credential: mapping::own_credentials(match profile.content.model_access {
-            ModelAccess::ChronoaiManaged => mapping::ModelAccess::ChronoaiManaged,
-            ModelAccess::OwnCredentials => mapping::ModelAccess::OwnCredentials,
-        }),
+        own_credential,
         created_by: Some(deployment_id.into()),
         ..SandboxSpec::default()
     }

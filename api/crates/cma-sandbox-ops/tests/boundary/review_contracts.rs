@@ -206,11 +206,11 @@ fn same_lifecycle_operation_rule() {
 
 #[test]
 fn endpoint_scheme_rule() {
-    let result = endpoint_scheme(&[b'/', b'r'], false);
+    let result = endpoint_scheme(b"/r", false);
     assert!(result == EndpointScheme::Refuse);
-    let result = endpoint_scheme(&[b'e'], false);
+    let result = endpoint_scheme(b"e", false);
     assert!(result == EndpointScheme::AddHttps);
-    let result = endpoint_scheme(&[b'h'], true);
+    let result = endpoint_scheme(b"h", true);
     assert!(result == EndpointScheme::Keep);
 }
 
@@ -289,9 +289,9 @@ fn suggestion_usage_rule() {
 
 #[test]
 fn ascii_case_equal_rule() {
-    let result = ascii_case_equal(&[b'j'], &[b'x']);
+    let result = ascii_case_equal(b"j", b"x");
     assert!(!result);
-    let result = ascii_case_equal(&[b'J'], &[b'j']);
+    let result = ascii_case_equal(b"J", b"j");
     assert!(result);
 }
 
