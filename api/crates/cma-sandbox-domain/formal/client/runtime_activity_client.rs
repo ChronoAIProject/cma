@@ -1,6 +1,6 @@
 use cma_sandbox_domain::store::runtime_activity::{
     activity_source_qualified, activity_watermark_preserved, activity_window_is_current,
-    capture_lease_active,
+    capture_lease_active, capture_watermark_seconds,
     valid_activity_header, valid_activity_identity, valid_activity_source_context, valid_activity_source_name,
     valid_capture_interval, RuntimeActivityCoverage, RuntimeActivityDesktop, RuntimeActivitySourceContext,
 };
@@ -8,6 +8,21 @@ use vstd::string::StringSliceAdditionalSpecFns;
 use vstd::prelude::*;
 
 verus! {
+
+pub fn check_capture_watermark_seconds(at_ms: i64) {
+    let negative_subsecond = capture_watermark_seconds(-999);
+    let negative_second = capture_watermark_seconds(-1_000);
+    let latest = capture_watermark_seconds(4_294_967_295_999);
+    let overflow = capture_watermark_seconds(4_294_967_296_000);
+    assert(negative_subsecond == Some(0) && negative_second is None && latest == Some(u32::MAX) && overflow is None); // checks capture_watermark_seconds_rule with runtime_activity_client::check_capture_watermark_seconds in store_cases::activity_window_respects_uncertainty_and_checked_time
+    let result = capture_watermark_seconds(at_ms);
+    assert(result is Some <==> -999 <= at_ms <= 4_294_967_295_999);
+    assert(result is Some && at_ms < 0 ==> result == Some(0));
+    assert(result is Some && at_ms >= 0 ==> {
+        let first = result->0 as int * 1_000;
+        first <= at_ms as int && at_ms as int - first < 1_000
+    });
+}
 
 pub fn check_capture_lease(expiry: Option<u64>, at_ms: i64) {
     let live = capture_lease_active(Some(1), 999);

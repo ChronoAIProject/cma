@@ -359,10 +359,16 @@ fn activity_capture_distinguishes_retained_and_pending_work() {
 #[test]
 fn activity_window_respects_uncertainty_and_checked_time() {
     use cma_sandbox_domain::store::runtime_activity::{
-        activity_window_is_current, capture_lease_active, valid_capture_interval,
+        activity_window_is_current, capture_lease_active, capture_watermark_seconds, valid_capture_interval,
     };
 
     assert_eq!(capture_lease_active(None, 0), None);
+    assert_eq!(capture_watermark_seconds(-1_000), None);
+    assert_eq!(capture_watermark_seconds(-999), Some(0));
+    assert_eq!(capture_watermark_seconds(1_999), Some(1));
+    assert_eq!(capture_watermark_seconds(4_294_967_295_999), Some(u32::MAX));
+    assert_eq!(capture_watermark_seconds(4_294_967_296_000), None);
+    assert_eq!(capture_watermark_seconds(i64::MIN), None);
     assert_eq!(capture_lease_active(Some(1), 999), Some(true));
     assert_eq!(capture_lease_active(Some(1), 1_000), Some(false));
     assert_eq!(capture_lease_active(Some(9_223_372_036_854_775), i64::MAX), Some(false));

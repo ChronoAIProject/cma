@@ -1607,6 +1607,7 @@ items = [
     "store::runtime_activity::capture_sandbox_active",
     "store::runtime_activity::capture_workspace_active",
     "store::runtime_activity::capture_lease_active",
+    "store::runtime_activity::capture_watermark_seconds",
     "store::runtime_activity::valid_activity_header",
     "store::runtime_activity::valid_activity_identity",
     "store::runtime_activity::valid_activity_source_context",

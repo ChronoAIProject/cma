@@ -18,6 +18,16 @@ pub fn capture_lease_active(expiry: Option<u64>, at_ms: i64) -> Option<bool> {
     Some(seconds as i64 * 1_000 > at_ms)
 }
 
+/// Convert capture milliseconds to an unsigned whole-second watermark.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures capture_watermark_seconds_rule(at_ms, result)))]
+pub fn capture_watermark_seconds(at_ms: i64) -> Option<u32> {
+    let seconds = at_ms / 1_000;
+    if seconds < 0 || seconds > i64::from(u32::MAX) {
+        return None;
+    }
+    Some(seconds as u32)
+}
+
 /// An observation must start after the epoch and finish within five seconds.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures capture_interval_rule(start, completed, result)))]
 pub fn valid_capture_interval(start: i64, completed: i64) -> bool {

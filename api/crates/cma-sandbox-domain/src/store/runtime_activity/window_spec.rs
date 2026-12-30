@@ -6,6 +6,13 @@ pub open spec fn capture_lease_rule(expiry: Option<u64>, at_ms: i64, result: Opt
     &&& (result is Some ==> result->0 == (expires > at_ms as int))
 }
 
+pub open spec fn capture_watermark_seconds_rule(at_ms: i64, result: Option<u32>) -> bool {
+    let positive = if at_ms >= 0 { at_ms as int } else { -(at_ms as int) };
+    let whole_seconds = if at_ms >= 0 { positive / 1_000 } else { -(positive / 1_000) };
+    &&& (result is Some <==> 0 <= whole_seconds <= u32::MAX as int)
+    &&& (result is Some ==> result->0 as int == whole_seconds)
+}
+
 pub open spec fn capture_interval_rule(start: i64, completed: i64, result: bool) -> bool {
     result == (0 < start && start <= completed && completed as int <= start as int + 5_000)
 }

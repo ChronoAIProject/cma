@@ -28,7 +28,8 @@ pub use vector_rules::{
 };
 pub use vector_rules::{activity_rows_match, ActivityCounterValues, ActivityRowObservation, RuntimeActivityCounter};
 pub use window::{
-    activity_window_is_current, capture_lease_active, valid_capture_interval, RUNTIME_ACTIVITY_MAX_AGE_MS,
+    activity_window_is_current, capture_lease_active, capture_watermark_seconds,
+    valid_capture_interval, RUNTIME_ACTIVITY_MAX_AGE_MS,
     RUNTIME_ACTIVITY_QUIET_MS,
 };
 
