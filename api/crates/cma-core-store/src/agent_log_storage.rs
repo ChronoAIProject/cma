@@ -20,6 +20,7 @@ use crate::{
 pub mod inactivity;
 mod legacy_integrity;
 pub mod publication_admission;
+pub mod publication_receipt;
 pub mod rollout_policy;
 pub mod rollout_slots;
 pub mod staged_evidence;
