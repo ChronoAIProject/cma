@@ -1,7 +1,7 @@
 --- a/src/rules_spec.rs
 +++ b/src/rules_spec.rs
-@@ -75,3 +75,4 @@
-         || (event is AgentTurnFailed && !event->AgentTurnFailed_owner_away);
+@@ -95,3 +95,4 @@
+     };
 -    &&& (result is None) == (muted || present)
 +    &&& (muted ==> result is None)
 +    &&& (!muted && !present ==> result is Some)

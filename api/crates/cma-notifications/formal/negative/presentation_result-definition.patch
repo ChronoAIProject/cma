@@ -1,7 +1,7 @@
 --- a/src/rules_spec.rs
 +++ b/src/rules_spec.rs
-@@ -41,3 +41,3 @@
-     &&& (result is Retain ==> observed == Some(result->Retain_0))
--    &&& (result is Record ==> result->Record_class == class && result->Record_at == now)
-+    &&& (result is Record ==> result->Record_class == class)
- }
+@@ -40,3 +40,3 @@
+         Presentation::Retain(at) => permitted && observed == Some(at),
+-        Presentation::Record { class: actual, at } => permitted && observed is None && actual == class && at == now,
++        Presentation::Record { class: actual, at } => permitted && observed is None && actual == class,
+     }

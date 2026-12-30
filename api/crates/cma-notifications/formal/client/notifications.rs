@@ -64,7 +64,8 @@ pub fn check_admin_send() {
     let expired = plan_admin_send(true, "ada", target, count, Some(preview), 30);
     let foreign_target = plan_admin_send(true, "ada", AdminTarget::Direct("ben"), count, Some(preview), 29);
     let send = plan_admin_send(true, "ada", target, count, Some(preview), 29);
-    assert(forbidden is Forbidden && reconfirm is Reconfirm && expired is Reconfirm && foreign_target is Reconfirm && send is Insert && send->Insert_audience == Audience::Broadcast(20)); // checks admin_send_result with check_admin_send in admin_broadcast_requires_current_confirmation
+    let ghost broadcasts_once = send == (AdminSend::Insert { audience: Audience::Broadcast(20) });
+    assert(forbidden is Forbidden && reconfirm is Reconfirm && expired is Reconfirm && foreign_target is Reconfirm && broadcasts_once); // checks admin_send_result with check_admin_send in admin_broadcast_requires_current_confirmation
 }
 
 pub fn check_command_replay() {
@@ -76,7 +77,8 @@ pub fn check_command_replay() {
     let expired = resolve_command_replay(identity, "original", record, 40);
     let withdraw = CommandIdentity { operation: CommandOperation::Withdraw, ..identity };
     let independent = resolve_command_replay(withdraw, "original", record, 39);
-    assert(replay is Original && replay->Original_0@ == "n7"@ && conflict is Conflict && expired is Fresh && independent is Fresh); // checks command_replay_result with check_command_replay in command_replay_returns_original_and_binds_payload
+    let ghost original_item = match replay { CommandReplay::Original(item) => item@ == "n7"@, _ => false };
+    assert(original_item && conflict is Conflict && expired is Fresh && independent is Fresh); // checks command_replay_result with check_command_replay in command_replay_returns_original_and_binds_payload
 }
 
 pub fn check_event_delivery() {
