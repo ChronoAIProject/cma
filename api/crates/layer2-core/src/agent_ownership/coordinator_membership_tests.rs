@@ -498,3 +498,47 @@ async fn independent_read_across_primary_clocks_cannot_extend_confirmed_authorit
         Err(OwnershipError::Stale)
     );
 }
+
+#[tokio::test(start_paused = true)]
+async fn foreign_prompt_preference_obeys_capacity_and_exact_view_expiry() {
+    let store = Arc::new(crate::agent_ownership::test_support::MemoryOwnershipStore::default());
+    let local = member("manager", 1000);
+    let coordinator = OwnershipCoordinator::register(store, local.clone())
+        .await
+        .unwrap();
+    let id = AgentId("unowned".into());
+    let parent = (0..64)
+        .map(|candidate| crate::SandboxId(format!("fixture-parent-{candidate}")))
+        .find(|parent| crate::sandbox_shard_id(parent.as_str()) % 2 == 1)
+        .expect("fixture with the peer's bucket");
+    let mut sample = Membership {
+        now_ms: 0,
+        members: vec![
+            local,
+            Member {
+                instance_id: "peer".into(),
+                protocol: PROTOCOL_VERSION,
+                relay_address: "fixture".into(),
+                expires_at_ms: 30,
+                draining: false,
+                owned_agents: 1,
+                max_owned_agents: 1,
+            },
+        ],
+    };
+    let started = tokio::time::Instant::now();
+    let lease_end = started + Duration::from_secs(1);
+    coordinator
+        .publish_membership(started, &sample, lease_end)
+        .unwrap();
+    assert!(!coordinator.defer_unowned_prompt(&id, &parent));
+
+    sample.members[1].owned_agents = 0;
+    coordinator
+        .publish_membership(started, &sample, lease_end)
+        .unwrap();
+    tokio::time::advance(Duration::from_millis(29)).await;
+    assert!(coordinator.defer_unowned_prompt(&id, &parent));
+    tokio::time::advance(Duration::from_millis(1)).await;
+    assert!(!coordinator.defer_unowned_prompt(&id, &parent));
+}
