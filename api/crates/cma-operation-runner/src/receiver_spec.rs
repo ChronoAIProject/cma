@@ -28,6 +28,20 @@ pub open spec fn receiver_epoch_binding_result(scope_epoch: u64, observed_epoch:
         && (!read ==> observed_epoch == scope_epoch)
 }
 
+pub open spec fn receiver_send_action_result(observed: ReceiverSendObservation<'_>,
+    action: ReceiverSendAction) -> bool {
+    let handle_exact = match observed {
+        ReceiverSendObservation::Handle { pinned, requested } => pinned@ == requested@,
+        _ => false,
+    };
+    let has_placement = observed == ReceiverSendObservation::Placement { assigned: true };
+    let has_live_lease = observed == ReceiverSendObservation::Lease { live: true };
+    &&& (action is ReadPlacement <==> handle_exact)
+    &&& (action is ReadLease <==> has_placement)
+    &&& (action is Dispatch <==> has_live_lease)
+    &&& (action is Refuse <==> !(handle_exact || has_placement || has_live_lease))
+}
+
 pub open spec fn worker_claim_scope_result(pinned: ReceiverClaim<'_>, requested: ReceiverClaim<'_>,
     resource_and_target_match: bool, purpose: ReceiverClaimPurpose, admitted: bool) -> bool {
     let before = lease_facts(pinned.lease);

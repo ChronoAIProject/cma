@@ -720,6 +720,36 @@ pub fn receiver_epoch_requires_binding(scope_epoch: u64, observed_epoch: u64) ->
     scope_epoch != observed_epoch
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum ReceiverSendObservation<'a> {
+    Handle { pinned: &'a str, requested: &'a str },
+    Placement { assigned: bool },
+    Lease { live: bool },
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReceiverSendAction {
+    Refuse,
+    ReadPlacement,
+    ReadLease,
+    Dispatch,
+}
+
+/// Rule — A receiver send checks the exact handle, current placement and then
+/// the live lease. Dispatch is permitted only after the last observation.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures receiver_send_action_result(observed, result)))]
+pub fn receiver_send_action(observed: ReceiverSendObservation<'_>) -> ReceiverSendAction {
+    match observed {
+        ReceiverSendObservation::Handle { pinned, requested } if pinned == requested => {
+            ReceiverSendAction::ReadPlacement
+        }
+        ReceiverSendObservation::Placement { assigned: true } => ReceiverSendAction::ReadLease,
+        ReceiverSendObservation::Lease { live: true } => ReceiverSendAction::Dispatch,
+        _ => ReceiverSendAction::Refuse,
+    }
+}
+
 /// The retained context fields used before reading current receiver custody.
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy)]

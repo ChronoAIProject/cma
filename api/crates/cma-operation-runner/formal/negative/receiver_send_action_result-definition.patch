@@ -1,0 +1,12 @@
+--- a/src/receiver_spec.rs
++++ b/src/receiver_spec.rs
+@@ -38,6 +38,7 @@
+     let has_live_lease = observed == ReceiverSendObservation::Lease { live: true };
+-    &&& (action is ReadPlacement <==> handle_exact)
++    &&& (handle_exact ==> action is ReadPlacement)
++    &&& (action is ReadPlacement ==> observed is Handle)
+     &&& (action is ReadLease <==> has_placement)
+     &&& (action is Dispatch <==> has_live_lease)
+-    &&& (action is Refuse <==> !(handle_exact || has_placement || has_live_lease))
++    &&& (action is Refuse ==> !(handle_exact || has_placement || has_live_lease))
+ }

@@ -1,4 +1,5 @@
 use cma_operation_runner::receiver::{
+    receiver_send_action, ReceiverSendAction, ReceiverSendObservation,
     receiver_rollback_plan, ReceiverRollbackPlan,
     receiver_grant_plan, ReceiverGrantWindow, ReceiverGrantStep, ReceiverGrantPlan, ReceiverGrantRefresh,
     worker_claim_matches, worker_lease_acquisition, ReceiverClaim, ReceiverClaimPurpose, WorkerLeaseAcquisition, WorkerReclaim,
@@ -18,6 +19,23 @@ use cma_operation_runner::receiver::{
 use cma_sandbox_domain::{lease::OpExecPhase, ownership::OwnershipError};
 
 verus! {
+
+pub fn check_receiver_send_action(pinned: &str, requested: &str, assigned: bool, live: bool) {
+    proof { reveal_strlit("pin"); reveal_strlit("other"); }
+    let different = receiver_send_action(ReceiverSendObservation::Handle { pinned: "pin", requested: "other" });
+    assert(different is Refuse); // checks receiver_send_action_result with check_receiver_send_action in receiver_cases::receiver_send_requires_each_observation_in_order
+    let exact = receiver_send_action(ReceiverSendObservation::Handle { pinned: "pin", requested: "pin" });
+    assert(exact is ReadPlacement);
+    let dispatched = receiver_send_action(ReceiverSendObservation::Lease { live: true });
+    assert(dispatched is Dispatch);
+
+    let handle_step = receiver_send_action(ReceiverSendObservation::Handle { pinned, requested });
+    assert(handle_step == if pinned@ == requested@ { ReceiverSendAction::ReadPlacement } else { ReceiverSendAction::Refuse });
+    let placement_step = receiver_send_action(ReceiverSendObservation::Placement { assigned });
+    assert(placement_step == if assigned { ReceiverSendAction::ReadLease } else { ReceiverSendAction::Refuse });
+    let lease_step = receiver_send_action(ReceiverSendObservation::Lease { live });
+    assert(lease_step == if live { ReceiverSendAction::Dispatch } else { ReceiverSendAction::Refuse });
+}
 
 pub fn check_worker_receiver_rollback(taken: &ActiveOpLease, lease: &ActiveOpLease, now: Option<i64>)
     requires lease_facts(taken).7 is Executing, lease_facts(taken).1 is ClaimPreparedSandbox,

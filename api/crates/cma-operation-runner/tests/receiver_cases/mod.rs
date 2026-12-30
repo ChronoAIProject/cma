@@ -11,26 +11,61 @@ use cma_operation_runner::receiver::{
     receiver_grant_plan, receiver_native_claim_matches, receiver_operation_expiry,
     receiver_operation_renews, receiver_readback_plan, receiver_remaining_ms,
     receiver_renewal_plan, receiver_renewal_progress, receiver_retry_batch, receiver_rollback_plan,
-    receiver_runtime_binding, receiver_scope_identity_matches, renewed_receiver_deadline,
-    renewed_receiver_matches, require_retryable, retirement_grace_elapsed, retirement_timer_action,
-    revive_dispatch_read, revive_receiver_read, takeover_read, worker_claim_matches,
-    worker_lease_acquisition, worker_receiver_authorizes, worker_unbound_create_authorizes,
-    CachedReceiver, ChallengeAdmission, DrainCause, DrainRevocation, HandoffFailure,
-    IdleReopenRead, ImageRollbackRead, ImageUpdateLaunchRead, ImageUpdateReceiverPlan,
-    PresentReceiver, ProviderPermit, ProviderReplayRead, ReceiverAcknowledgement,
-    ReceiverChallenge, ReceiverClaim, ReceiverClaimIdentity, ReceiverClaimPurpose,
-    ReceiverGrantCustody, ReceiverGrantObservation, ReceiverGrantPlan, ReceiverGrantRefresh,
-    ReceiverGrantStep, ReceiverGrantWindow, ReceiverIdentity, ReceiverNativeClaim,
-    ReceiverReadback, ReceiverReadbackPlan, ReceiverRenewal, ReceiverRetryBatch,
-    ReceiverRollbackPlan, RetainedReceiver, RetirementTimerAction, ReviveFrom, ReviveReceiverRead,
-    RollbackAnchor, TakeoverRead, TakeoverTarget, WorkerLeaseAcquisition, WorkerReceiverAuthority,
-    WorkerReclaim, RETRIES_PER_PASS,
+    receiver_runtime_binding, receiver_scope_identity_matches, receiver_send_action,
+    renewed_receiver_deadline, renewed_receiver_matches, require_retryable,
+    retirement_grace_elapsed, retirement_timer_action, revive_dispatch_read, revive_receiver_read,
+    takeover_read, worker_claim_matches, worker_lease_acquisition, worker_receiver_authorizes,
+    worker_unbound_create_authorizes, CachedReceiver, ChallengeAdmission, DrainCause,
+    DrainRevocation, HandoffFailure, IdleReopenRead, ImageRollbackRead, ImageUpdateLaunchRead,
+    ImageUpdateReceiverPlan, PresentReceiver, ProviderPermit, ProviderReplayRead,
+    ReceiverAcknowledgement, ReceiverChallenge, ReceiverClaim, ReceiverClaimIdentity,
+    ReceiverClaimPurpose, ReceiverGrantCustody, ReceiverGrantObservation, ReceiverGrantPlan,
+    ReceiverGrantRefresh, ReceiverGrantStep, ReceiverGrantWindow, ReceiverIdentity,
+    ReceiverNativeClaim, ReceiverReadback, ReceiverReadbackPlan, ReceiverRenewal,
+    ReceiverRetryBatch, ReceiverRollbackPlan, ReceiverSendAction, ReceiverSendObservation,
+    RetainedReceiver, RetirementTimerAction, ReviveFrom, ReviveReceiverRead, RollbackAnchor,
+    TakeoverRead, TakeoverTarget, WorkerLeaseAcquisition, WorkerReceiverAuthority, WorkerReclaim,
+    RETRIES_PER_PASS,
 };
 use cma_sandbox_domain::{
     lease::{ActiveOpLease, MajorOpKind, OpExecPhase},
     ownership::OwnershipError,
     status::SandboxStatus,
 };
+
+#[test]
+fn receiver_send_requires_each_observation_in_order() {
+    use ReceiverSendAction::{Dispatch, ReadLease, ReadPlacement, Refuse};
+
+    for (observation, expected) in [
+        (
+            ReceiverSendObservation::Handle {
+                pinned: "pin",
+                requested: "other",
+            },
+            Refuse,
+        ),
+        (
+            ReceiverSendObservation::Handle {
+                pinned: "pin",
+                requested: "pin",
+            },
+            ReadPlacement,
+        ),
+        (
+            ReceiverSendObservation::Placement { assigned: false },
+            Refuse,
+        ),
+        (
+            ReceiverSendObservation::Placement { assigned: true },
+            ReadLease,
+        ),
+        (ReceiverSendObservation::Lease { live: false }, Refuse),
+        (ReceiverSendObservation::Lease { live: true }, Dispatch),
+    ] {
+        assert_eq!(receiver_send_action(observation), expected);
+    }
+}
 
 #[test]
 fn deadline_rollback_precedes_prepared_predecessor_issuance() {
