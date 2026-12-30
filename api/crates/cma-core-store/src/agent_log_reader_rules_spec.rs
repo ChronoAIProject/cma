@@ -823,6 +823,16 @@ pub open spec fn projection_head_identity(before: (&str, &str, &str), after: (&s
     result == (source == successor)
 }
 
+pub open spec fn staged_generation_fence(fence: i64, result: Option<u64>) -> bool {
+    &&& (result is Some) == (0 < fence)
+    &&& (result matches Some(generation) ==> generation as int == fence as int)
+}
+
+pub open spec fn staged_source_renewal(sequence: u64, result: bool) -> bool {
+    let completed = sequence as int / 64;
+    result == (completed * 64 == sequence as int)
+}
+
 pub open spec fn preparation_admission_matrix(source: SourceFormat, grant: PreparationGrant,
     bootstrap: bool, result: PreparationAdmission) -> bool {
     let legacy = source is Legacy;

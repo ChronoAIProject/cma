@@ -1122,7 +1122,10 @@ fn publication_admission_permits_only_the_bound_request_and_live_position() {
 fn staged_evidence_preserves_limits_and_replacement() {
     use cma_core_store::{
         agent_log_reader_rules::{staged_batch_bytes, staged_insert_only, staged_record_fits},
-        agent_log_storage::staged_evidence::Batch,
+        agent_log_segments::{Head, MIGRATION, READER},
+        agent_log_storage::staged_evidence::{
+            bootstrap_head, stage_generation, staged_source_batch_due, Batch,
+        },
     };
     use layer2_core::sandbox::store::SandboxStoreError;
 
@@ -1143,6 +1146,50 @@ fn staged_evidence_preserves_limits_and_replacement() {
     assert!(staged_insert_only("output_change"));
     assert!(!staged_insert_only("output_change_v2"));
     assert!(!staged_insert_only("tool_output"));
+
+    let source = Head {
+        agent_id: "agent".into(),
+        format_version: 1,
+        incarnation: "0".repeat(64),
+        revision: 23,
+        active_ordinal: 0,
+        active_start_seq: 1,
+        last_seq: 2,
+        active_count: 2,
+        active_bytes: 100,
+        previous_seal: None,
+        lifetime_count: 2,
+        lifetime_bytes: 100,
+        projection_format: 1,
+        evidence_generation: "legacy".into(),
+        projection_through: 2,
+        migration_id: MIGRATION.into(),
+        required_reader: READER.into(),
+    };
+    let generation = stage_generation("agent", "startup", 7).unwrap();
+    assert!(generation.starts_with("writer-7-"));
+    assert_eq!(stage_generation("agent", "startup", 7).unwrap(), generation);
+    assert_ne!(stage_generation("agent", "startup", 8).unwrap(), generation);
+    for fence in [i64::MIN, -1, 0] {
+        assert!(matches!(
+            stage_generation("agent", "startup", fence),
+            Err(SandboxStoreError::Corrupt(_))
+        ));
+    }
+    let staged = bootstrap_head(&source, generation.clone());
+    assert_eq!(
+        staged,
+        Head {
+            revision: 1,
+            evidence_generation: generation,
+            ..source
+        }
+    );
+    staged.validate().unwrap();
+    assert!(!staged_source_batch_due(63));
+    assert!(staged_source_batch_due(64));
+    assert!(!staged_source_batch_due(65));
+    assert!(staged_source_batch_due(128));
 
     let mut batch = Batch::default();
     for id in ["a", "b", "c", "d"] {

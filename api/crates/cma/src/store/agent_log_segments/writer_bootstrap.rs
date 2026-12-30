@@ -1,5 +1,6 @@
 //! Opaque proof of a complete, fenced staged legacy evidence generation.
 //! Only completed staging may construct a plan; capture alone cannot do so.
+use cma_core_store::agent_log_storage::staged_evidence::bootstrap_head;
 use layer2_core::sandbox::{store::SandboxStoreError, Agent, AgentLogProjectionState};
 use mongodb::bson::Binary;
 
@@ -45,11 +46,10 @@ impl BootstrapPlan {
         admission: &Admission,
     ) -> Result<(Head, Permit), SandboxStoreError> {
         self.head.validate()?;
-        let mut source_head = captured.active_head().clone();
-        // A new segmented generation starts at revision one independently of
-        // the legacy Agent revision. Staged facts use that same head revision.
-        source_head.revision = 1;
-        source_head.evidence_generation = self.head.evidence_generation.clone();
+        let source_head = bootstrap_head(
+            captured.active_head(),
+            self.head.evidence_generation.clone(),
+        );
         if captured.format() != CapturedFormat::Legacy
             || self.current != *captured.agent()
             || self.head != source_head

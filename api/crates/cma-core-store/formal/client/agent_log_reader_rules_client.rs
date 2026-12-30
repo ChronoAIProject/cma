@@ -1341,4 +1341,23 @@ pub fn check_projection_head_identity(before: (&str, &str, &str), after: (&str, 
     assert((retained ==> before.0@ == after.0@ && before.1@ == after.1@ && before.2@ == after.2@) && exact && !foreign_agent && !foreign_incarnation && !foreign_generation); // checks projection_head_identity with agent_log_reader_rules_client::check_projection_head_identity in agent_log_strand_c::projection_delta_requires_exact_source_and_budget
 }
 
+
+pub fn check_staged_generation_fence(fence: i64) {
+    let generation = staged_writer_generation(fence);
+    let first = staged_writer_generation(1);
+    let last = staged_writer_generation(i64::MAX);
+    let zero = staged_writer_generation(0);
+    let negative = staged_writer_generation(-1);
+    assert((generation matches Some(g) ==> 0 < fence && g as int == fence as int) && first == Some(1) && last == Some(i64::MAX as u64) && zero is None && negative is None); // checks staged_generation_fence with agent_log_reader_rules_client::check_staged_generation_fence in agent_log_strand_c::staged_evidence_preserves_limits_and_replacement
+}
+
+pub fn check_staged_source_renewal(sequence: u64) {
+    let renew = staged_source_batch_due(sequence);
+    let before = staged_source_batch_due(63);
+    let exact = staged_source_batch_due(64);
+    let after = staged_source_batch_due(65);
+    let next = staged_source_batch_due(128);
+    assert((renew ==> (sequence as int / 64) * 64 == sequence as int) && !before && exact && !after && next); // checks staged_source_renewal with agent_log_reader_rules_client::check_staged_source_renewal in agent_log_strand_c::staged_evidence_preserves_limits_and_replacement
+}
+
 }

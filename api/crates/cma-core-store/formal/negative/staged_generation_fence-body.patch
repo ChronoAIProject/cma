@@ -1,0 +1,7 @@
+--- a/src/agent_log_reader_rules.rs
++++ b/src/agent_log_reader_rules.rs
+@@ -1907,3 +1907,3 @@
+ pub fn staged_writer_generation(fence: i64) -> Option<u64> {
+-    if fence <= 0 {
++    if fence < 0 {
+         None

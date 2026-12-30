@@ -2,18 +2,40 @@
 
 use std::collections::BTreeMap;
 
-use layer2_core::sandbox::store::SandboxStoreError;
+use layer2_core::{operation_keys::DeterministicKeyTree, sandbox::store::SandboxStoreError};
 use mongodb::{
     bson::{doc, Document},
     ClientSession, Collection,
 };
 
 use crate::{
-    agent_log_reader_rules::{staged_batch_bytes, staged_insert_only},
-    agent_log_segments::corrupt,
+    agent_log_reader_rules::{staged_batch_bytes, staged_insert_only, staged_writer_generation},
+    agent_log_segments::{corrupt, Head},
 };
 
-pub use crate::agent_log_reader_rules::BATCH_ROWS;
+pub use crate::agent_log_reader_rules::{staged_source_batch_due, BATCH_ROWS};
+
+/// Staged facts use revision one of the new generation, independently of legacy revision.
+// formal: blocked — Clone the retained BSON head and set the two bootstrap fields. | BSON head representation | agent_log_strand_c::staged_evidence_preserves_limits_and_replacement
+pub fn bootstrap_head(source: &Head, evidence_generation: String) -> Head {
+    let mut head = source.clone();
+    head.revision = 1;
+    head.evidence_generation = evidence_generation;
+    head
+}
+
+/// Name the invisible generation from the original admitted operation and writer fence.
+// formal: blocked — Pass the verified positive fence to the existing key builder and formatter. | OperationKey and formatting | agent_log_strand_c::staged_evidence_preserves_limits_and_replacement
+pub fn stage_generation(
+    agent_id: &str,
+    admitted_operation: &str,
+    writer_fence: i64,
+) -> Result<String, SandboxStoreError> {
+    let generation = staged_writer_generation(writer_fence).ok_or_else(corrupt)?;
+    let key = DeterministicKeyTree::new(agent_id, admitted_operation, generation)
+        .supervisor_operation_key("stage_agent_log_writer");
+    Ok(format!("writer-{generation}-{}", key.as_str()))
+}
 
 #[derive(Debug)]
 pub enum BatchWriteError {

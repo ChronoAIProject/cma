@@ -1902,6 +1902,25 @@ pub fn projection_head_identity_matches(
     before.0 == after.0 && before.1 == after.1 && before.2 == after.2
 }
 
+/// Every staged generation is bound to a strictly positive writer fence.
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures staged_generation_fence(fence, r)))]
+pub fn staged_writer_generation(fence: i64) -> Option<u64> {
+    if fence <= 0 {
+        None
+    } else {
+        Some(fence as u64)
+    }
+}
+
+/// Renew after each complete source batch, including diagnostic-only rows.
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures staged_source_renewal(sequence, r)))]
+pub fn staged_source_batch_due(sequence: u64) -> bool {
+    proof! {
+        vstd::arithmetic::div_mod::lemma_fundamental_div_mod(sequence as int, 64);
+    }
+    sequence % BATCH_ROWS as u64 == 0
+}
+
 /// The fully serialized BSON seal must fit the retained record cap.
 #[cfg_attr(verus_keep_ghost, verus_spec(r => ensures publication_seal_size(bytes, cap, r)))]
 pub fn publication_seal_size_fits(bytes: usize, cap: usize) -> bool {

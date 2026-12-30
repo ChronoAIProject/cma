@@ -13,10 +13,10 @@ use crate::store::{
 use cma_core_store::{
     agent_log_reader_rules::staged_record_fits,
     agent_log_storage::staged_evidence::{
-        budget, write_batch_rows, Batch, BatchWriteError, BATCH_ROWS,
+        bootstrap_head, budget, stage_generation, staged_source_batch_due, write_batch_rows, Batch,
+        BatchWriteError,
     },
 };
-use layer2_core::operation_keys::DeterministicKeyTree;
 use layer2_core::sandbox::agent_output_index::{AgentOutputTool, AgentTurnOutputIndex};
 use layer2_core::sandbox::BoundedAgentLogFold;
 use mongodb::{
@@ -49,10 +49,8 @@ pub(in crate::store) async fn stage(
     if captured.format() != CapturedFormat::Legacy {
         return Err(SandboxStoreError::Conflict.into());
     }
-    let mut head = captured.active_head().clone();
-    head.revision = 1;
-    head.evidence_generation =
-        stage_generation(&admission.agent_id, &operation.key, permit.fence())?;
+    let generation = stage_generation(&admission.agent_id, &operation.key, permit.fence())?;
+    let head = bootstrap_head(captured.active_head(), generation);
     head.validate()?;
     let mut fold = BoundedAgentLogFold::default();
     let mut batch = Batch::default();
@@ -132,7 +130,7 @@ pub(in crate::store) async fn stage(
         }
         // Diagnostic-only source can produce no evidence rows. Bound the
         // lease renewal interval by source work as well as buffered writes.
-        if sequence % BATCH_ROWS as u64 == 0 {
+        if staged_source_batch_due(sequence) {
             permit = persist_batch(
                 store,
                 current,
@@ -171,20 +169,6 @@ pub(in crate::store) async fn stage(
         admission: admission.clone(),
         permit,
     })
-}
-
-fn stage_generation(
-    agent_id: &str,
-    admitted_operation: &str,
-    writer_fence: i64,
-) -> Result<String, SandboxStoreError> {
-    let generation = u64::try_from(writer_fence).map_err(|_| corrupt())?;
-    if generation == 0 {
-        return Err(corrupt());
-    }
-    let key = DeterministicKeyTree::new(agent_id, admitted_operation, generation)
-        .supervisor_operation_key("stage_agent_log_writer");
-    Ok(format!("writer-{generation}-{}", key.as_str()))
 }
 
 async fn persist_batch(
