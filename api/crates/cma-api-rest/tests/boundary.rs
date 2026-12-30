@@ -451,6 +451,7 @@ async fn capacity_recovery_rejects_scoped_credentials_and_foreign_request_identi
     #[derive(Default)]
     struct RecoveryCommands {
         status_calls: AtomicUsize,
+        status_refusal: std::sync::Mutex<Option<RecoveryError>>,
     }
 
     #[async_trait::async_trait]
@@ -468,6 +469,9 @@ async fn capacity_recovery_rejects_scoped_credentials_and_foreign_request_identi
                 assert_eq!(request.failure_seq, 7);
             }
             self.status_calls.fetch_add(1, Ordering::Relaxed);
+            if let Some(error) = self.status_refusal.lock().unwrap().take() {
+                return Err(error);
+            }
             Ok(RecoveryStatus {
                 agent_id: agent_id.clone(),
                 disposition: CapacityRecoveryDisposition::EvidenceRequired,
@@ -600,9 +604,32 @@ async fn capacity_recovery_rejects_scoped_credentials_and_foreign_request_identi
     let body = to_bytes(response.into_body(), 4_096).await.unwrap();
     let status: serde_json::Value = serde_json::from_slice(&body).unwrap();
     assert_eq!(status["agent_id"], "recovery-agent");
-    let response = router.oneshot(request(None, None, false)).await.unwrap();
+    let response = router.clone().oneshot(request(None, None, false)).await.unwrap();
     assert_eq!(response.status(), StatusCode::OK);
     assert_eq!(service.status_calls.load(Ordering::Relaxed), 2);
+
+    for (refusal, status, code, detail) in [
+        (RecoveryError::Unauthorized, 404, "capacity_recovery_unavailable", "Agent recovery is unavailable."),
+        (RecoveryError::Disabled, 409, "capacity_recovery_disabled", "New capacity recovery admission is disabled."),
+        (RecoveryError::Unavailable, 503, "capacity_recovery_unavailable", "Retry the unchanged original request to reconcile its outcome."),
+        (RecoveryError::WorkspaceCapacityFull { limit: 9, live: 13 }, 409, "capacity_recovery_workspace_full", "Workspace Agent capacity is full. Retry the unchanged original request when a slot is available."),
+        (RecoveryError::Conflict, 409, "capacity_recovery_conflict", "Current recovery prerequisites do not permit this operation."),
+        (RecoveryError::InvalidEvidence, 409, "capacity_recovery_conflict", "Current recovery prerequisites do not permit this operation."),
+        (RecoveryError::Disposition(CapacityRecoveryDisposition::ParentNotReady), 409, "capacity_recovery_conflict", "Current recovery prerequisites do not permit this operation."),
+    ] {
+        *service.status_refusal.lock().unwrap() = Some(refusal);
+        let response = router.clone().oneshot(request(None, None, false)).await.unwrap();
+        assert_eq!(response.status().as_u16(), status);
+        assert_eq!(response.headers()[header::CONTENT_TYPE], "application/problem+json");
+        let body = to_bytes(response.into_body(), 4_096).await.unwrap();
+        assert_eq!(serde_json::from_slice::<serde_json::Value>(&body).unwrap(), json!({
+            "type": "https://spec.chrono-ai.fun/cma/1.0/problems/capacity-recovery",
+            "title": "capacity recovery",
+            "status": status,
+            "code": code,
+            "detail": detail,
+        }));
+    }
 }
 
 #[test]
@@ -1893,3 +1920,6 @@ fn capacity_split_preserves_admission_limits() {
     assert_eq!(unpooled_reserve(8, 8), None);
     assert_eq!(unpooled_reserve(1, 8), Some(8));
 }
+
+#[path = "boundary/owner_redemption.rs"]
+mod owner_redemption;
