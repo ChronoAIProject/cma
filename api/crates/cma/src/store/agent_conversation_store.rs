@@ -35,6 +35,7 @@ mod admission;
 mod admission_tests;
 pub(in crate::store) mod capacity_prefix;
 pub(in crate::store) mod checkpoint;
+#[path = "../../../cma-core-store/src/conversation_message_store.rs"]
 mod checkpoint_entry;
 #[cfg(test)]
 mod checkpoint_authority_tests;
