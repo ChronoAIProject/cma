@@ -1,6 +1,6 @@
 use cma_kit_mongo::diagnostics::{
     checkout_admission, command_label, connection_id, connection_key, connection_port,
-    exception_label, Group, Summary,
+    exception_label, pool_latency_bucket, record_pool_latency, Group, PoolLatencySample, Summary,
 };
 use mongodb::options::ServerAddress;
 use std::{collections::HashMap, sync::Arc, time::Duration};
@@ -238,4 +238,46 @@ fn pool_checkout_preserves_capacity_and_per_server_occupancy() {
             expected,
         );
     }
+}
+
+#[test]
+fn pool_latency_keeps_the_exact_buckets_and_saturating_counts() {
+    let limits = [1_000, 5_000, 25_000, 100_000, 250_000, 1_000_000];
+    assert_eq!(pool_latency_bucket(0), 0);
+    for (index, limit) in limits.into_iter().enumerate() {
+        assert_eq!(pool_latency_bucket(limit), index);
+        assert_eq!(pool_latency_bucket(limit + 1), index + 1);
+    }
+    assert_eq!(pool_latency_bucket(u64::MAX), 6);
+
+    let mut sample = PoolLatencySample {
+        count: u64::MAX - 1,
+        failures: u64::MAX - 1,
+        total_us: u64::MAX - 1,
+        max_us: 5_000,
+        buckets: [1, 2, 3, 4, 5, 6, u64::MAX],
+    };
+    record_pool_latency(&mut sample, 1_001, false);
+    assert_eq!(
+        sample,
+        PoolLatencySample {
+            count: u64::MAX,
+            failures: u64::MAX - 1,
+            total_us: u64::MAX,
+            max_us: 5_000,
+            buckets: [1, 3, 3, 4, 5, 6, u64::MAX],
+        },
+    );
+    record_pool_latency(&mut sample, u128::MAX, true);
+    record_pool_latency(&mut sample, 0, true);
+    assert_eq!(
+        sample,
+        PoolLatencySample {
+            count: u64::MAX,
+            failures: u64::MAX,
+            total_us: u64::MAX,
+            max_us: u64::MAX,
+            buckets: [2, 3, 3, 4, 5, 6, u64::MAX],
+        },
+    );
 }

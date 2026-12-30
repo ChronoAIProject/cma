@@ -110,4 +110,31 @@ pub open spec fn pool_checkout_rule(
     }
 }
 
+
+pub open spec fn pool_latency_index(micros: int) -> int {
+    (if micros > 1_000 { 1int } else { 0int })
+        + (if micros > 5_000 { 1int } else { 0int })
+        + (if micros > 25_000 { 1int } else { 0int })
+        + (if micros > 100_000 { 1int } else { 0int })
+        + (if micros > 250_000 { 1int } else { 0int })
+        + (if micros > 1_000_000 { 1int } else { 0int })
+}
+
+pub open spec fn pool_latency_bucket_rule(micros: u64, index: usize) -> bool {
+    index <= 6 && index as int == pool_latency_index(micros as int)
+}
+
+pub open spec fn pool_latency_sample_rule(
+    before: PoolLatencySample, after: PoolLatencySample, whole_us: u128, failed: bool,
+) -> bool {
+    let micros = cap_counter(whole_us as int);
+    let index = pool_latency_index(micros);
+    &&& after.count as int == cap_counter(before.count as int + 1)
+    &&& after.failures as int == cap_counter(before.failures as int + if failed { 1int } else { 0int })
+    &&& after.total_us as int == cap_counter(before.total_us as int + micros)
+    &&& after.max_us >= before.max_us && after.max_us as int >= micros
+    &&& (after.max_us == before.max_us || after.max_us as int == micros)
+    &&& after.buckets@ == before.buckets@.update(index, cap_counter(before.buckets@[index] as int + 1) as u64)
+}
+
 } // verus!

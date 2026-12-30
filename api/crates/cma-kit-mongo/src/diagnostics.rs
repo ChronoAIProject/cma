@@ -30,6 +30,17 @@ pub struct Totals {
     pub outcomes_unknown: u64,
     pub duration_buckets: [u64; DURATION_BOUNDS_US.len() + 1],
 }
+/// Whole-microsecond aggregates for one pool event class.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
+pub struct PoolLatencySample {
+    pub count: u64,
+    pub failures: u64,
+    pub total_us: u64,
+    pub max_us: u64,
+    pub buckets: [u64; 7],
+}
+
 pub struct Summary {
     start: Instant,
     groups: HashMap<Group, Totals>,
@@ -118,7 +129,7 @@ impl Completed {
 pub(crate) mod rules;
 pub use rules::{
     checkout_admission, command_label, connection_id, connection_port, exception_label,
-    follow_window_contains, DURATION_BOUNDS_US,
+    follow_window_contains, pool_latency_bucket, record_pool_latency, DURATION_BOUNDS_US,
 };
 
 /// Pair an ephemeral driver connection ID with the server address of its pool.

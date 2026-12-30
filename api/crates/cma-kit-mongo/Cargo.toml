@@ -213,6 +213,14 @@ items = [
     "diagnostics::Summary::untracked",
     "diagnostics::Completed",
     "diagnostics::Completed::into_rows",
+    "diagnostics::PoolLatencySample",
+    "diagnostics::PoolLatencySample::count",
+    "diagnostics::PoolLatencySample::failures",
+    "diagnostics::PoolLatencySample::total_us",
+    "diagnostics::PoolLatencySample::max_us",
+    "diagnostics::PoolLatencySample::buckets",
+    "diagnostics::pool_latency_bucket",
+    "diagnostics::record_pool_latency",
 ]
 
 [[package.metadata.cma.does]]

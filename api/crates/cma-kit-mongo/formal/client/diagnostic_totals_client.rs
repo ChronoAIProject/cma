@@ -1,4 +1,4 @@
-use cma_kit_mongo::{bounded_micros, diagnostics::{checkout_admission, command_label, connection_id, connection_port, exception_label, Totals}, group_limit_reached, record_sample, window_ready};
+use cma_kit_mongo::{bounded_micros, diagnostics::{checkout_admission, command_label, connection_id, connection_port, exception_label, pool_latency_bucket, record_pool_latency, PoolLatencySample, Totals}, group_limit_reached, record_sample, window_ready};
 
 verus! {
 
@@ -100,6 +100,29 @@ pub fn check_pool_checkout(tracked_count: usize, tracking_limit: usize) {
     let incomplete = checkout_admission(true, 1, 4096, 0, 3);
     let zero = checkout_admission(false, 0, 4096, 0, 0);
     assert(actual.1 == (tracked_count < tracking_limit) && actual.0@ == "unknown"@ && below.0@ == "below_limit"@ && below.1 && limit.0@ == "at_limit"@ && limit.1 && full.0@ == "unknown"@ && !full.1 && incomplete.0@ == "unknown"@ && incomplete.1 && zero.0@ == "at_limit"@ && zero.1); // checks pool_checkout_rule as diagnostic-pool-checkout with check_pool_checkout in diagnostic_totals::pool_checkout_preserves_capacity_and_per_server_occupancy
+}
+
+
+pub fn check_pool_latency_bucket(micros: u64) {
+    let index = pool_latency_bucket(micros);
+    let lower = pool_latency_bucket(1_000);
+    let upper = pool_latency_bucket(1_001);
+    let last = pool_latency_bucket(1_000_000);
+    let overflow = pool_latency_bucket(1_000_001);
+    assert(index <= 6 && ((index == 0) == (micros <= 1_000)) && lower == 0 && upper == 1 && last == 5 && overflow == 6); // checks pool_latency_bucket_rule as diagnostic-pool-latency-bucket with check_pool_latency_bucket in diagnostic_totals::pool_latency_keeps_the_exact_buckets_and_saturating_counts
+}
+
+pub fn check_pool_latency_sample() {
+    let mut sample = PoolLatencySample {
+        count: 3, failures: 1, total_us: 10, max_us: 5,
+        buckets: [1, 2, 3, 4, 5, 6, 7],
+    };
+    record_pool_latency(&mut sample, 1_001, false);
+    assert(sample.count == 4 && sample.failures == 1 && sample.total_us == 1_011 && sample.max_us == 1_001);
+    assert(sample.buckets@[0] == 1 && sample.buckets@[1] == 3 && sample.buckets@[6] == 7); // checks pool_latency_sample_rule as diagnostic-pool-latency-sample with check_pool_latency_sample in diagnostic_totals::pool_latency_keeps_the_exact_buckets_and_saturating_counts
+    record_pool_latency(&mut sample, u128::MAX, true);
+    assert(sample.count == 5 && sample.failures == 2 && sample.total_us == u64::MAX && sample.max_us == u64::MAX);
+    assert(sample.buckets@[1] == 3 && sample.buckets@[6] == 8);
 }
 
 } // verus!

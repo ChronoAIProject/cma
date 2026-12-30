@@ -10,6 +10,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+use cma_kit_mongo::diagnostics::{record_pool_latency, PoolLatencySample as Sample};
 use mongodb::{
     event::{cmap::CmapEvent, EventHandler},
     options::ClientOptions,
@@ -23,7 +24,6 @@ const LABELS: [&str; 4] = [
     "connection_in_use",
 ];
 const MAX_TRACKED_CONNECTIONS: usize = 4096;
-const LIMITS_US: [u64; 6] = [1_000, 5_000, 25_000, 100_000, 250_000, 1_000_000];
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 struct PoolConnection {
@@ -40,15 +40,6 @@ impl PoolConnection {
             id,
         }
     }
-}
-
-#[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
-struct Sample {
-    count: u64,
-    failures: u64,
-    total_us: u64,
-    max_us: u64,
-    buckets: [u64; 7],
 }
 
 struct Window {
@@ -76,14 +67,7 @@ impl Window {
     }
 
     fn record(&mut self, index: usize, duration: Duration, failed: bool) {
-        let elapsed = u64::try_from(duration.as_micros()).unwrap_or(u64::MAX);
-        let sample = &mut self.samples[index];
-        sample.count = sample.count.saturating_add(1);
-        sample.failures = sample.failures.saturating_add(u64::from(failed));
-        sample.total_us = sample.total_us.saturating_add(elapsed);
-        sample.max_us = sample.max_us.max(elapsed);
-        let bucket = LIMITS_US.partition_point(|limit| elapsed > *limit);
-        sample.buckets[bucket] = sample.buckets[bucket].saturating_add(1);
+        record_pool_latency(&mut self.samples[index], duration.as_micros(), failed);
     }
 }
 

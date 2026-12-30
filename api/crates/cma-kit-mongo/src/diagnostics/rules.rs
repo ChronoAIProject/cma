@@ -1,4 +1,4 @@
-use super::Totals;
+use super::{PoolLatencySample, Totals};
 
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
@@ -236,4 +236,38 @@ pub fn checkout_admission(
         "below_limit"
     };
     (pool_state, track)
+}
+
+/// Rule — The bucket is the number of inclusive pool latency limits exceeded.
+#[cfg_attr(verus_keep_ghost, verus_spec(index => ensures pool_latency_bucket_rule(micros, index)))]
+pub fn pool_latency_bucket(micros: u64) -> usize {
+    if micros <= 1_000 {
+        0
+    } else if micros <= 5_000 {
+        1
+    } else if micros <= 25_000 {
+        2
+    } else if micros <= 100_000 {
+        3
+    } else if micros <= 250_000 {
+        4
+    } else if micros <= 1_000_000 {
+        5
+    } else {
+        6
+    }
+}
+
+/// Rule — Count one observation, preserving the maximum and saturating every sum.
+#[cfg_attr(verus_keep_ghost, verus_spec(ensures
+    pool_latency_sample_rule(*old(sample), *final(sample), whole_us, failed)
+))]
+pub fn record_pool_latency(sample: &mut PoolLatencySample, whole_us: u128, failed: bool) {
+    let elapsed = bounded_micros(whole_us);
+    sample.count = sample.count.saturating_add(1);
+    sample.failures = sample.failures.saturating_add(if failed { 1 } else { 0 });
+    sample.total_us = sample.total_us.saturating_add(elapsed);
+    sample.max_us = sample.max_us.max(elapsed);
+    let bucket = pool_latency_bucket(elapsed);
+    sample.buckets[bucket] = sample.buckets[bucket].saturating_add(1);
 }
