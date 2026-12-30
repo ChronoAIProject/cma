@@ -161,24 +161,6 @@ items = [
 
 [[package.metadata.cma.does]]
 check = "exports"
-text = "Qualify numbered Workspace removal identity and the restart deadline."
-items = [
-    "removal",
-    "removal::RemovalLease",
-    "removal::RemovalLease::authority_fence",
-    "removal::RemovalLease::holder",
-    "removal::RemovalLease::operation_id",
-    "removal::RemovalLease::originating_fence",
-    "removal::RemovalLease::remove_kind",
-    "removal::RemovalLease::removing",
-    "removal::RemovalLease::revision",
-    "removal::RemovalLease::workspace_id",
-    "removal::removal_restart_due",
-    "removal::valid_removal_lease",
-]
-
-[[package.metadata.cma.does]]
-check = "exports"
 text = "Define numbered operation leases, fixed execution budgets, and the admission, renewal, and custody transitions over supplied values."
 items = [
     "lease",

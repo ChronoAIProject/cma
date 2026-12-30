@@ -1,7 +1,0 @@
---- a/src/removal.rs
-+++ b/src/removal.rs
-@@ -81,3 +81,3 @@
- fn canonical_removal_number(bytes: &[u8]) -> Option<u64> {
--    if bytes.is_empty() || bytes[0] == b'0' {
-+    if bytes.is_empty() || bytes[0] == b'0' || bytes[0] == b'9' {
-         return None;

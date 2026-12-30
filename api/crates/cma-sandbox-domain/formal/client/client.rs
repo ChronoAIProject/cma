@@ -3,7 +3,6 @@ use vstd::prelude::*;
 
 include!("lease_client.rs");
 include!("placement_client.rs");
-include!("removal_client.rs");
 
 verus! {
 

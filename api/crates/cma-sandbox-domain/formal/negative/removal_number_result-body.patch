@@ -1,7 +1,0 @@
---- a/src/removal.rs
-+++ b/src/removal.rs
-@@ -48,3 +48,3 @@
-         if let Some(number) = canonical_removal_number(number) {
--            if number <= revision {
-+            if number < revision {
-                 return true;
