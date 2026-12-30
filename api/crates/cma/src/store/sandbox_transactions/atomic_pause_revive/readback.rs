@@ -5,6 +5,7 @@ use crate::store::sandboxes::read_sandbox;
 use cma_core_store::retained_provider_readback::{
     provider_image_matches, provider_row_matches, read_provider_row, verified_revive_source,
 };
+use cma_core_store::retained_revive_agents::{read_paused_agents, RetainedReviveAgentReadError};
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase, SandboxStatus};
 use layer2_core::sandbox::store::SandboxStoreError;
 use layer2_core::sandbox::{Agent, Sandbox};
@@ -283,36 +284,18 @@ impl MongoSandboxStore {
         sandbox: &Sandbox,
         session: &mut ClientSession,
     ) -> Result<Vec<Agent>, ApplyError> {
-        use crate::store::agents::read_agent;
-        use layer2_core::sandbox::{store::MAX_SANDBOX_LIFECYCLE_AGENTS, AgentStatus};
-
-        let mut cursor = self
-            .agents
-            .find(doc! {
-                "sandbox_id": sandbox.id.as_str(),
-                "status": "paused",
-            })
-            .sort(doc! {"_id": 1})
-            .limit(MAX_SANDBOX_LIFECYCLE_AGENTS as i64 + 1)
-            .session(&mut *session)
-            .await
-            .map_err(ApplyError::Driver)?;
-        let mut agents = Vec::new();
-        while let Some(row) = cursor.next(&mut *session).await {
-            let row = row.map_err(ApplyError::Driver)?;
-            if agents.len() == MAX_SANDBOX_LIFECYCLE_AGENTS {
-                return Err(corrupt("too many Agents for retained Revive".into()));
-            }
-            let agent = read_agent(&row).map_err(ApplyError::Domain)?;
-            if agent.sandbox_id != sandbox.id
-                || agent.owner != sandbox.owner
-                || agent.status != AgentStatus::Paused
-            {
-                return Err(conflict());
-            }
-            agents.push(agent);
-        }
-        Ok(agents)
+        read_paused_agents(
+            &self.agents,
+            session,
+            sandbox.id.as_str(),
+            sandbox.owner.as_str(),
+            crate::store::agents::read_agent,
+        )
+        .await
+        .map_err(|error| match error {
+            RetainedReviveAgentReadError::Domain(error) => ApplyError::Domain(error),
+            RetainedReviveAgentReadError::Driver(error) => ApplyError::Driver(error),
+        })
     }
 }
 

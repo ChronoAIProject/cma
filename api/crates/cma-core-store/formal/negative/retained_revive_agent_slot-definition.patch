@@ -1,0 +1,7 @@
+--- a/src/retained_revive_agents/rules_spec.rs
++++ b/src/retained_revive_agents/rules_spec.rs
+@@ -6,3 +6,3 @@
+     pub open spec fn revive_agent_slot_rule(captured: usize, capacity: u32, available: bool) -> bool {
+-        available == (captured as int + 1 <= capacity as int)
++        available ==> (captured as int + 1 <= capacity as int)
+     }
