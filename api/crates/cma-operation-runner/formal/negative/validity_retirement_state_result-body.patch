@@ -1,9 +1,5 @@
 --- a/src/agent_ownership/validity.rs
 +++ b/src/agent_ownership/validity.rs
-@@ -115,5 +115,5 @@
-             Self::Live { .. } => AuthorityRetirementState::Live,
-             Self::ReceiverCancelled { .. } => AuthorityRetirementState::ReceiverCancelled,
+@@ -118 +118 @@
 -            Self::Expired { .. } => AuthorityRetirementState::Expired,
 +            Self::Expired { .. } => AuthorityRetirementState::Live,
-             Self::Retiring { .. } => AuthorityRetirementState::Retiring,
-             Self::RetryExpired { .. } => AuthorityRetirementState::RetryExpired,

@@ -1,8 +1,5 @@
 --- a/src/agent_ownership/validity_spec.rs
 +++ b/src/agent_ownership/validity_spec.rs
-@@ -44,4 +44,4 @@
- ) -> bool {
-     &&& (result is Some <==> value is Live)
+@@ -48 +48 @@
 -    &&& (value matches Validity::Live { until, .. } ==> result == Some(until))
 +
- }

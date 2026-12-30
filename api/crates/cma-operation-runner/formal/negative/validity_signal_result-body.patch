@@ -1,9 +1,5 @@
 --- a/src/agent_ownership/validity.rs
 +++ b/src/agent_ownership/validity.rs
-@@ -97,5 +97,5 @@
-             } => Self::Expired {
-                 previous_until: until,
+@@ -100 +100 @@
 -                mark: heartbeat_mark,
 +                mark: None,
-             },
-             AuthoritySignalAction::Revoke(source) => Self::Revoked(source),

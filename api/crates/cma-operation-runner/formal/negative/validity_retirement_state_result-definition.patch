@@ -1,12 +1,8 @@
 --- a/src/agent_ownership/validity_spec.rs
 +++ b/src/agent_ownership/validity_spec.rs
-@@ -31,7 +31,7 @@
-     value: Validity<Deadline>, tag: AuthorityRetirementState,
- ) -> bool {
+@@ -35 +35 @@
 -    &&& (tag is Live <==> value is Live)
 +    &&& (tag is Live <==> value is Live || (value is Expired && !(tag is Expired)))
-     &&& (tag is ReceiverCancelled <==> value is ReceiverCancelled)
+@@ -37 +37 @@
 -    &&& (tag is Expired <==> value is Expired)
 +    &&& (tag is Expired ==> value is Expired)
-     &&& (tag is Retiring <==> value is Retiring)
-     &&& (tag is RetryExpired <==> value is RetryExpired)

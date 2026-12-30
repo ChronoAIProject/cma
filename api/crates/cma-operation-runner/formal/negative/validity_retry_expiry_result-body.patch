@@ -1,9 +1,5 @@
 --- a/src/agent_ownership/provenance.rs
 +++ b/src/agent_ownership/provenance.rs
-@@ -78,5 +78,5 @@
-         let evidence = RetryExpiryEvidence {
-             generation: mark.episode,
+@@ -78 +78 @@
 -            deadline_delta_ns: delta,
 +            deadline_delta_ns: 0,
-         };
-         if retry_expiry_mark(generation, Some(evidence)).is_some() {

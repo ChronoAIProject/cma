@@ -1,9 +1,6 @@
 --- a/src/agent_ownership/coordinator_slot_spec.rs
 +++ b/src/agent_ownership/coordinator_slot_spec.rs
-@@ -4,4 +4,5 @@
-     retained: Option<usize>, requested: usize, owns: bool,
- ) -> bool {
+@@ -6 +6,2 @@
 -    owns <==> retained == Some(requested)
 +    &&& (retained == Some(requested) ==> owns)
 +    &&& (owns ==> retained == Some(requested) || (retained == Some(7) && requested == 8))
- }

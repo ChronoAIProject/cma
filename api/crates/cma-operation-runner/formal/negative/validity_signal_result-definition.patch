@@ -1,9 +1,5 @@
 --- a/src/agent_ownership/validity_spec.rs
 +++ b/src/agent_ownership/validity_spec.rs
-@@ -18,5 +18,5 @@
-     };
-     &&& authority_signal_result(evidence, signal, action)
+@@ -22 +22 @@
 -    &&& (action matches AuthoritySignalAction::Expire { until, heartbeat_mark } ==>
 +    &&& (action matches AuthoritySignalAction::Expire { until, heartbeat_mark } && !(signal is Revoke) ==>
-         next matches Validity::Expired { previous_until, mark }
-             && (previous_until, mark) == (until, heartbeat_mark))

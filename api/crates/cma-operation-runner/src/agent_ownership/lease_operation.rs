@@ -204,9 +204,7 @@ impl LeaseWrite {
                                 parent_placement_available: store.has_parent_placement(),
                             },
                         ) =>
-                    {
-                        ()
-                    }
+                    {}
                     Ok(None) => return WriteOutcome::NotIssued(OwnershipError::Stale),
                     Err(error) => return WriteOutcome::NotIssued(error),
                 }
