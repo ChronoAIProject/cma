@@ -1,5 +1,5 @@
 --- a/src/sandbox_transactions/image_update_permit.rs
 +++ b/src/sandbox_transactions/image_update_permit.rs
 @@ -316,1 +316,1 @@
--    target.checked_add(1) == Some(reserved) && deadline > 0
-+    target.checked_add(1) == Some(reserved) && deadline >= 0
+-    next_rollback_generation(target) == Some(reserved) && deadline > 0
++    next_rollback_generation(target) == Some(reserved) && deadline >= 0

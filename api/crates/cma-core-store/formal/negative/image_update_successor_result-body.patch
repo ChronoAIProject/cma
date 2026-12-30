@@ -1,0 +1,5 @@
+--- a/src/sandbox_transactions/image_update_permit.rs
++++ b/src/sandbox_transactions/image_update_permit.rs
+@@ -371,1 +371,1 @@
+-    target.checked_add(1)
++    target.checked_add(0)

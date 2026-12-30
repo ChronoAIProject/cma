@@ -1,0 +1,5 @@
+--- a/src/sandbox_transactions/image_update_permit_spec.rs
++++ b/src/sandbox_transactions/image_update_permit_spec.rs
+@@ -141,1 +141,1 @@
+-        Some(next) => next as int == target as int + 1,
++        Some(next) => next as int == target as int + 1 || next == target,

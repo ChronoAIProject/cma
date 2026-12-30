@@ -1,5 +1,6 @@
 use cma_core_store::sandbox_transactions::image_update_permit::{
-    predecessor_matches, replay_stored_permit, rollback_reservation_valid, transition_predecessor,
+    anchor_rollback_deadline_ms, next_rollback_generation, predecessor_matches, replay_stored_permit,
+    rollback_reservation_valid, transition_predecessor,
     image_target_read_matches, target_finality_matches, ImageTargetCustody, ImageTargetIdentity,
     ImageUpdateEffect,
     PermitDeadline, PermitRoute, PredecessorIdentity, RefreshFields, TransitionIdentity,
@@ -180,6 +181,26 @@ fn target_read_requires_original_rollback_image(
     let actual = image_target_read_matches(expected, stored, "original", rollback_image);
     assert(exact && !missing && !different); // checks image_update_target_read_result with image_update_permit_client::target_read_requires_original_rollback_image in image_update_permit::target_read_requires_exact_original_image_and_lease_identity
     assert(actual ==> expected.operation@ == stored.operation@ && expected.origin_fence == stored.origin_fence && expected.generation == stored.generation);
+}
+
+
+fn successor_never_wraps(target: u64) {
+    let result = next_rollback_generation(target);
+    let normal = next_rollback_generation(7);
+    let last = next_rollback_generation(u64::MAX - 1);
+    let overflow = next_rollback_generation(u64::MAX);
+    assert(normal == Some(8) && last == Some(u64::MAX) && overflow is None); // checks image_update_successor_result with image_update_permit_client::successor_never_wraps in image_update_permit::successor_preserves_the_last_representable_generation
+    assert((result is None) <==> target == u64::MAX);
+}
+
+fn anchor_window_uses_the_exact_reserve() {
+    let early = anchor_rollback_deadline_ms(1_010_000, 1_120_000);
+    let late = anchor_rollback_deadline_ms(1_080_000, 1_120_000);
+    let tiny = anchor_rollback_deadline_ms(1, 1);
+    let zero_lease = anchor_rollback_deadline_ms(7, 0);
+    let negative_now = anchor_rollback_deadline_ms(-1, 30_000);
+    let overflow = anchor_rollback_deadline_ms(i64::MAX, i64::MAX);
+    assert(early == Some(1_070_000) && late == Some(1_105_000) && tiny == Some(1) && zero_lease is None && negative_now is None && overflow is None); // checks image_update_anchor_deadline_result with image_update_permit_client::anchor_window_uses_the_exact_reserve in image_update_permit::anchor_window_reserves_cleanup_and_refuses_overflow
 }
 
 }

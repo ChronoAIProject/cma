@@ -358,3 +358,39 @@ fn target_read_requires_exact_original_image_and_lease_identity() {
         ));
     }
 }
+
+#[test]
+fn successor_preserves_the_last_representable_generation() {
+    use cma_core_store::sandbox_transactions::image_update_permit::next_rollback_generation;
+
+    assert_eq!(next_rollback_generation(7), Some(8));
+    assert_eq!(next_rollback_generation(u64::MAX - 1), Some(u64::MAX));
+    assert_eq!(next_rollback_generation(u64::MAX), None);
+}
+
+#[test]
+fn anchor_window_reserves_cleanup_and_refuses_overflow() {
+    use cma_core_store::sandbox_transactions::image_update_permit::anchor_rollback_deadline_ms;
+
+    assert_eq!(
+        anchor_rollback_deadline_ms(1_010_000, 1_120_000),
+        Some(1_070_000)
+    );
+    assert_eq!(
+        anchor_rollback_deadline_ms(1_080_000, 1_120_000),
+        Some(1_105_000)
+    );
+    assert_eq!(anchor_rollback_deadline_ms(1, 1), Some(1));
+    assert_eq!(anchor_rollback_deadline_ms(1, 15_001), Some(1));
+    assert_eq!(anchor_rollback_deadline_ms(1, 15_002), Some(2));
+    assert_eq!(anchor_rollback_deadline_ms(1, 0), None);
+    assert_eq!(anchor_rollback_deadline_ms(-1, 30_000), None);
+    assert_eq!(
+        anchor_rollback_deadline_ms(i64::MAX - 59_999, i64::MAX),
+        None
+    );
+    assert_eq!(
+        anchor_rollback_deadline_ms(i64::MAX - 60_000, i64::MAX),
+        Some(i64::MAX - 15_000)
+    );
+}

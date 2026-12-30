@@ -135,4 +135,22 @@ pub open spec fn image_update_target_read_result(
         && (rollback_image matches Some(image) && image@ == original_image@))
 }
 
+
+pub open spec fn image_update_successor_result(target: u64, result: Option<u64>) -> bool {
+    match result {
+        Some(next) => next as int == target as int + 1,
+        None => target == u64::MAX,
+    }
+}
+
+pub open spec fn image_update_anchor_deadline_result(now: i64, lease_deadline: i64, result: Option<i64>) -> bool {
+    let leg = now as int + 60_000;
+    let lease_cap = vstd::math::max(lease_deadline as int - 15_000, 1);
+    let readable = now > 0 && lease_deadline > 0 && leg <= i64::MAX as int;
+    match result {
+        Some(deadline) => readable && deadline as int == vstd::math::min(leg, lease_cap),
+        None => !readable,
+    }
+}
+
 }

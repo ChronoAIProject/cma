@@ -1,0 +1,6 @@
+--- a/src/sandbox_transactions/image_update_permit_spec.rs
++++ b/src/sandbox_transactions/image_update_permit_spec.rs
+@@ -151,1 +151,2 @@
+-        Some(deadline) => readable && deadline as int == vstd::math::min(leg, lease_cap),
++        Some(deadline) => readable && (deadline as int == vstd::math::min(leg, lease_cap)
++            || deadline as int == vstd::math::min(leg, lease_deadline as int)),

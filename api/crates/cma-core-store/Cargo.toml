@@ -135,6 +135,8 @@ items = [
     "sandbox_transactions::image_update_permit::ImageTargetCustody::origin_fence",
     "sandbox_transactions::image_update_permit::ImageTargetCustody::generation",
     "sandbox_transactions::image_update_permit::image_target_read_matches",
+    "sandbox_transactions::image_update_permit::next_rollback_generation",
+    "sandbox_transactions::image_update_permit::anchor_rollback_deadline_ms",
 ]
 
 [[package.metadata.cma.does]]

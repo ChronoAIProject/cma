@@ -313,7 +313,7 @@ impl ImageUpdateEffect {
 /// The reserved rollback generation must be the immediate successor and have a positive deadline.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures image_update_rollback_bounds_result(target, reserved, deadline, result)))]
 pub fn rollback_reservation_valid(target: u64, reserved: u64, deadline: i64) -> bool {
-    target.checked_add(1) == Some(reserved) && deadline > 0
+    next_rollback_generation(target) == Some(reserved) && deadline > 0
 }
 
 /// The identity frozen when the image update was admitted.
@@ -363,4 +363,27 @@ pub fn image_target_read_matches(
         && stored.origin_fence == expected.origin_fence
         && stored.generation == expected.generation
         && matches!(rollback_image, Some(value) if value == original_image)
+}
+
+/// The reserved generation is the target's immediate successor, when representable.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures image_update_successor_result(target, result)))]
+pub fn next_rollback_generation(target: u64) -> Option<u64> {
+    target.checked_add(1)
+}
+
+/// Reserve part of the lease for cleanup and cap the boot window at 60 seconds.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures image_update_anchor_deadline_result(now, lease_deadline, result)))]
+pub fn anchor_rollback_deadline_ms(now: i64, lease_deadline: i64) -> Option<i64> {
+    if now <= 0 || lease_deadline <= 0 {
+        return None;
+    }
+    let max_window_ms = 60_000;
+    let cleanup_reserve_ms = 15_000;
+    let leg = now.checked_add(max_window_ms)?;
+    let budget_cap = if lease_deadline > cleanup_reserve_ms {
+        lease_deadline - cleanup_reserve_ms
+    } else {
+        1
+    };
+    Some(if leg < budget_cap { leg } else { budget_cap })
 }

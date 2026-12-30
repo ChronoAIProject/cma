@@ -11,6 +11,8 @@ use cma_am_mongo_primitives::guarded::{
     check_fence, lifecycle_admission_filter, transition_with_fence_where, FenceCheck,
     TransitionOutcome,
 };
+pub(crate) use cma_core_store::sandbox_transactions::image_update_permit::anchor_rollback_deadline_ms;
+use cma_core_store::sandbox_transactions::image_update_permit::next_rollback_generation;
 use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
 use layer2_core::sandbox::store::{SandboxLifecycleMutation, SandboxStoreError};
 
@@ -159,7 +161,7 @@ impl MongoSandboxStore {
             return Ok(Confirmed::Superseded);
         };
         let target = read_target(&row, ctx).map_err(ApplyError::Domain)?;
-        let generation = target.generation.checked_add(1).ok_or_else(conflict)?;
+        let generation = next_rollback_generation(target.generation).ok_or_else(conflict)?;
         let sandbox = super::read_sandbox(&row).map_err(ApplyError::Domain)?;
         if !target_finality.matches(&target, target.original_provider_generation(&sandbox)?)
             || !permits::closed_target_launch_matches(&row, &target_finality.closed_launch)?
@@ -258,23 +260,6 @@ fn domain(error: ApplyError) -> SandboxStoreError {
 
 fn unavailable(error: mongodb::error::Error) -> SandboxStoreError {
     SandboxStoreError::Unavailable(error.to_string())
-}
-
-const ANCHOR_ROLLBACK_MAX_WINDOW_MS: i64 = 60_000;
-const ANCHOR_ROLLBACK_CLEANUP_RESERVE_MS: i64 = 15_000;
-
-/// Bound the anchored original-image relaunch leg by both 60 s and the
-/// remaining end-to-end 120 s update budget, reserving time for verified
-/// suspension and Paused publication if the anchor itself cannot start.
-pub(crate) fn anchor_rollback_deadline_ms(now_ms: i64, lease_deadline_at_ms: i64) -> Option<i64> {
-    if now_ms <= 0 || lease_deadline_at_ms <= 0 {
-        return None;
-    }
-    let per_leg = now_ms.checked_add(ANCHOR_ROLLBACK_MAX_WINDOW_MS)?;
-    let budget_cap = lease_deadline_at_ms
-        .saturating_sub(ANCHOR_ROLLBACK_CLEANUP_RESERVE_MS)
-        .max(1);
-    Some(per_leg.min(budget_cap))
 }
 
 #[cfg(test)]

@@ -1,0 +1,5 @@
+--- a/src/sandbox_transactions/image_update_permit.rs
++++ b/src/sandbox_transactions/image_update_permit.rs
+@@ -385,1 +385,1 @@
+-        lease_deadline - cleanup_reserve_ms
++        lease_deadline
