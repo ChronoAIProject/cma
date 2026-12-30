@@ -1,0 +1,9 @@
+diff --git a/src/rules_spec.rs b/src/rules_spec.rs
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -1134,4 +1134,3 @@
+ ) -> bool {
+-    matches == (row is Some && record is Some
+-        && row->Some_0@ == canonical@ && record->Some_0@ == canonical@)
++    matches ==> row is Some && record is Some && row->Some_0@ == canonical@
+ }

@@ -1,0 +1,8 @@
+diff --git a/src/rules_spec.rs b/src/rules_spec.rs
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -1109,3 +1109,3 @@
+ pub open spec fn profile_draft_write_rule(expected: u64, proposed: u64, retired: bool, allowed: bool) -> bool {
+-    allowed == (!retired && proposed as int == expected as int + 1)
++    allowed ==> proposed as int == expected as int + 1
+ }

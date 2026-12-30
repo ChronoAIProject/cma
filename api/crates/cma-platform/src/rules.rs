@@ -1,5 +1,7 @@
 //! Decisions over plain data used by platform settings, profiles and storage.
 
+use crate::platform::ConcurrencySettings;
+
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
@@ -1173,6 +1175,25 @@ pub fn settings_fence_matched(matched: u64) -> bool {
     matched == 1
 }
 
+#[cfg_attr(verus_keep_ghost, verus_spec(notified => ensures
+    settings_concurrency_observation_rule(*old(snapshot), *final(snapshot), revision, limits, notified)
+))]
+pub fn observe_settings_concurrency(
+    snapshot: &mut (u64, ConcurrencySettings),
+    revision: u64,
+    limits: ConcurrencySettings,
+) -> bool {
+    if revision <= snapshot.0 {
+        return false;
+    }
+    let previous = snapshot.1;
+    let notify = previous.ordinary_relay_requests != limits.ordinary_relay_requests
+        || previous.file_preview_concurrency != limits.file_preview_concurrency
+        || previous.agent_open_concurrency != limits.agent_open_concurrency;
+    *snapshot = (revision, limits);
+    notify
+}
+
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures catalogue_http_length_rule(advertised, result)))]
 pub fn catalogue_http_length_allowed(advertised: Option<u64>) -> bool {
     match advertised {
@@ -1620,4 +1641,497 @@ pub fn sandbox_capacity_refusal(
     } else {
         None
     }
+}
+
+/// Use the grouped relay and preview limits and the independently stored open limit.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures stored_concurrency_settings_rule(grouped, open_limit, result)))]
+pub fn stored_concurrency_settings(
+    grouped: ConcurrencySettings,
+    open_limit: Option<u16>,
+) -> ConcurrencySettings {
+    ConcurrencySettings {
+        ordinary_relay_requests: grouped.ordinary_relay_requests,
+        file_preview_concurrency: grouped.file_preview_concurrency,
+        agent_open_concurrency: open_limit,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct SettingsWriteRevision {
+    pub expected: i64,
+    pub attribution_revision: Option<u64>,
+    pub upsert: bool,
+}
+
+/// Choose the stored revision guard and attribution for a settings write.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures settings_write_revision_rule(expected_revision, has_changes, result)))]
+pub fn settings_write_revision(
+    expected_revision: u64,
+    has_changes: bool,
+) -> Option<SettingsWriteRevision> {
+    if expected_revision > i64::MAX as u64 {
+        return None;
+    }
+    Some(SettingsWriteRevision {
+        expected: expected_revision as i64,
+        attribution_revision: if has_changes {
+            Some(expected_revision + 1)
+        } else {
+            None
+        },
+        upsert: expected_revision == 0,
+    })
+}
+
+/// Report revision zero when no settings row has been written.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures settings_readback_revision_rule(stored, result)))]
+pub fn settings_readback_revision(stored: Option<u64>) -> u64 {
+    stored.unwrap_or(0)
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum CatalogueService {
+    Public,
+    Legacy,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures catalogue_scope_rule(has_public, has_legacy, result)))]
+pub fn catalogue_scope(has_public: bool, has_legacy: bool) -> Option<CatalogueService> {
+    if has_public {
+        Some(CatalogueService::Public)
+    } else if has_legacy {
+        Some(CatalogueService::Legacy)
+    } else {
+        None
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum CatalogueExpiryDecision {
+    Unmanaged,
+    InvalidEvidence,
+    Expired,
+    Current,
+}
+
+/// A clock before the epoch is earlier than every retained expiry.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures catalogue_credential_expiry_rule(managed, observation, result)))]
+pub fn catalogue_credential_expiry_decision(
+    managed: bool,
+    observation: Option<(u64, Option<u64>)>,
+) -> CatalogueExpiryDecision {
+    if !managed {
+        return CatalogueExpiryDecision::Unmanaged;
+    }
+    match observation {
+        None => CatalogueExpiryDecision::InvalidEvidence,
+        Some((expires_at, Some(now))) if now >= expires_at => CatalogueExpiryDecision::Expired,
+        Some(_) => CatalogueExpiryDecision::Current,
+    }
+}
+
+/// Read one extra profile and allow two publication rows for each profile.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures profile_summary_scan_rule(limit, result)))]
+pub fn profile_summary_scan_bounds(limit: u16) -> (i64, u32) {
+    let source_rows = limit as u32 + 1;
+    (source_rows as i64, 3 * source_rows)
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub enum SummaryPublicationRow {
+    Latest,
+    Older,
+    Lookahead,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures summary_publication_row_rule(previous, lookahead, result)))]
+pub fn summary_publication_row(
+    previous: u8,
+    lookahead: bool,
+) -> Result<(u8, SummaryPublicationRow), &'static str> {
+    if previous >= 2 {
+        return Err("profile summary revision is outside its source page");
+    }
+    let action = if lookahead {
+        SummaryPublicationRow::Lookahead
+    } else if previous == 0 {
+        SummaryPublicationRow::Latest
+    } else {
+        SummaryPublicationRow::Older
+    };
+    Ok((previous + 1, action))
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures summary_publication_source_rule(actual, current, result)))]
+pub fn summary_publication_source(
+    actual: Option<&str>,
+    current: Option<&str>,
+) -> Result<(), &'static str> {
+    let same = match (actual, current) {
+        (Some(actual), Some(current)) => actual == current,
+        (None, None) => true,
+        _ => false,
+    };
+    if same {
+        Ok(())
+    } else {
+        Err("profile summary revision has the wrong source")
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures summary_revision_order_rule(previous, revision, result)))]
+pub fn summary_revision_order(previous: Option<u32>, revision: u32) -> Result<(), &'static str> {
+    match previous {
+        Some(previous) if previous <= revision => {
+            Err("profile summary revisions are not newest first")
+        }
+        _ => Ok(()),
+    }
+}
+
+/// Compare profile identifiers by the lexicographic order of their UTF-8 bytes.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures summary_id_before_rule(previous, id, result)))]
+pub fn summary_id_before(previous: &[u8], id: &[u8]) -> bool {
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            index <= previous.len(),
+            index <= id.len(),
+            forall|i: int| 0 <= i < index ==> previous@[i] == #[trigger] id@[i],
+        decreases previous.len() - index,
+    ))]
+    while index < previous.len() && index < id.len() {
+        if previous[index] != id[index] {
+            proof! {
+                let left = previous@;
+                let right = id@;
+                let at = index as int;
+                if left[at] < right[at] {
+                    assert(0 <= at < left.len() && at < right.len() && left[at] < right[at]
+                        && (forall|j: int| 0 <= j < at ==> left[j] == #[trigger] right[j]));
+                } else {
+                    assert forall|i: int| 0 <= i < left.len() && i < right.len()
+                        && #[trigger] left[i] < right[i]
+                        implies !(forall|j: int| 0 <= j < i ==> left[j] == #[trigger] right[j]) by {
+                        assert(i > at);
+                        assert(left[at] != right[at]);
+                    }
+                }
+                assert(lexicographically_before(left, right) == (left[at] < right[at]));
+            }
+            return previous[index] < id[index];
+        }
+        index += 1;
+    }
+    proof! {
+        let left = previous@;
+        let right = id@;
+        assert forall|i: int| 0 <= i < left.len() && i < right.len() implies
+            left[i] == #[trigger] right[i] by {
+            assert(i < index);
+        }
+        assert(lexicographically_before(left, right) == (left.len() < right.len()));
+    }
+    previous.len() < id.len()
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures summary_profile_row_rule(count, limit, actual_owner, owner, result)))]
+pub fn summary_profile_row(
+    count: usize,
+    limit: u16,
+    actual_owner: Option<&str>,
+    owner: &str,
+) -> Result<(), &'static str> {
+    if profile_page_has_next(count, limit) {
+        return Err("profile summary is outside its owner page");
+    }
+    match actual_owner {
+        Some(actual_owner) if actual_owner == owner => {}
+        _ => return Err("profile summary is outside its owner page"),
+    }
+    Ok(())
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures summary_page_end_rule(items@, ids@, limit, &result)))]
+pub fn summary_page_end<T>(
+    mut items: Vec<T>,
+    mut ids: Vec<String>,
+    limit: u16,
+) -> (Vec<T>, Option<String>) {
+    let cursor = if profile_page_has_next(items.len(), limit) {
+        items.pop();
+        ids.pop();
+        ids.pop()
+    } else {
+        None
+    };
+    (items, cursor)
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures retirement_write_match_rule(matched, result)))]
+pub fn retirement_write_matched(matched: u64) -> bool {
+    matched == 1
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures retirement_readback_rule(retired_profile_exists, not_found, result)))]
+pub fn confirm_retirement_readback<E>(retired_profile_exists: bool, not_found: E) -> Result<(), E> {
+    if retired_profile_exists {
+        Ok(())
+    } else {
+        Err(not_found)
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures profile_revision_lookup_key_rule(profile_id, revision, result)))]
+pub fn profile_revision_lookup_key(profile_id: &str, revision: u32) -> (&str, i64) {
+    (profile_id, i64::from(revision))
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures profile_publication_initial_guard_rule(initial_only, result)))]
+pub fn profile_publication_initial_guard(initial_only: bool) -> Option<i64> {
+    if initial_only {
+        Some(0)
+    } else {
+        None
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures profile_publication_miss_rule(exists, conflict, not_found, result)))]
+pub fn profile_publication_miss<E>(exists: bool, conflict: E, not_found: E) -> E {
+    if exists {
+        conflict
+    } else {
+        not_found
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures profile_publication_revision_rule(revision, result)))]
+pub fn profile_publication_revision(revision: u64) -> Option<u32> {
+    if revision <= u32::MAX as u64 {
+        Some(revision as u32)
+    } else {
+        None
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct ProfileListingPlan<'a> {
+    pub owner: Option<&'a str>,
+    pub cursor: Option<&'a str>,
+    pub public_visibility: Option<&'static str>,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures profile_listing_plan_rule(owner, public_only, cursor, &result)))]
+pub fn profile_listing_plan<'a>(
+    owner: Option<&'a str>,
+    public_only: bool,
+    cursor: Option<&'a str>,
+) -> ProfileListingPlan<'a> {
+    ProfileListingPlan {
+        owner,
+        cursor,
+        public_visibility: if public_only { Some("public") } else { None },
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures revision_page_profile_rule(profile_found, missing, result)))]
+pub fn require_profile_for_revision_page<E>(profile_found: bool, missing: E) -> Result<(), E> {
+    if profile_found {
+        Ok(())
+    } else {
+        Err(missing)
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures profile_page_trim_rule(rows@, limit, &result)))]
+pub fn trim_profile_page<T>(mut rows: Vec<T>, limit: u16) -> (Vec<T>, Option<usize>) {
+    let cursor = if profile_page_has_next(rows.len(), limit) {
+        rows.pop();
+        rows.len().checked_sub(1)
+    } else {
+        None
+    };
+    (rows, cursor)
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum ProfileRetryPause {
+    Immediate,
+    Yield,
+    SleepMillis(u64),
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures profile_retry_pause_rule(attempt, initial, result)))]
+pub fn profile_retry_pause(attempt: usize, initial: bool) -> ProfileRetryPause {
+    if attempt == 0 {
+        return ProfileRetryPause::Immediate;
+    }
+    if !initial {
+        return ProfileRetryPause::Yield;
+    }
+    let millis = match attempt {
+        1 => 10,
+        2 => 20,
+        3 => 40,
+        4 => 80,
+        _ => 160,
+    };
+    ProfileRetryPause::SleepMillis(millis)
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures operator_retirable_profile_rule(id, default_id, protected, result)))]
+pub fn operator_retirable_profile<E>(id: &str, default_id: &str, protected: E) -> Result<(), E> {
+    if id == default_id {
+        Err(protected)
+    } else {
+        Ok(())
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum OperatorRetirementWrite<T> {
+    Updated(T),
+    ReadExisting,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures operator_retirement_write_rule(updated, result)))]
+pub fn operator_retirement_write<T>(updated: Option<T>) -> OperatorRetirementWrite<T> {
+    match updated {
+        Some(row) => OperatorRetirementWrite::Updated(row),
+        None => OperatorRetirementWrite::ReadExisting,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures operator_retirement_evidence_rule(readback, retired, conflict, result)))]
+pub fn operator_retirement_evidence<E>(
+    readback: bool,
+    retired: bool,
+    conflict: E,
+) -> Result<(), E> {
+    if readback && !retired {
+        Err(conflict)
+    } else {
+        Ok(())
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures operator_profile_visibility_rule(public, result)))]
+pub fn operator_profile_visibility(public: Option<bool>) -> Option<&'static str> {
+    match public {
+        Some(true) => Some("public"),
+        Some(false) => Some("private"),
+        None => None,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures operator_inventory_kind_rule(filter, kind, result)))]
+pub fn operator_inventory_includes_kind(filter: Option<&str>, kind: &str) -> bool {
+    match filter {
+        Some(filter) => filter == kind,
+        None => true,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures operator_inventory_window_rule(count, limit, result)))]
+pub fn operator_inventory_window(count: usize, limit: u16) -> (usize, Option<usize>) {
+    let cap = usize::from(limit);
+    if profile_page_has_next(count, limit) {
+        (cap, cap.checked_sub(1))
+    } else {
+        (count, None)
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures profile_draft_write_rule(expected, proposed, retired, result)))]
+pub fn profile_draft_write_allowed(expected: u64, proposed: u64, retired: bool) -> bool {
+    draft_version_allowed(expected, expected, proposed) && !retired
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures profile_draft_availability_rule(kind, warmup, result)))]
+pub fn profile_draft_availability(kind: &str, warmup: bool) -> (bool, bool) {
+    let sandbox = kind == "sandbox";
+    (sandbox, sandbox && warmup)
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum RetainedProfileKind {
+    Agent,
+    Workspace,
+    Sandbox,
+}
+
+/// A retained profile requires both persisted flags, a fence date and a recognized kind.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures retained_profile_kind_rule(retained, fenced, has_fence_date, kind, result)))]
+pub fn retained_profile_kind(
+    retained: Option<bool>,
+    fenced: Option<bool>,
+    has_fence_date: bool,
+    kind: Option<&str>,
+) -> Option<RetainedProfileKind> {
+    if !matches!(retained, Some(true)) || !matches!(fenced, Some(true)) || !has_fence_date {
+        return None;
+    }
+    proof! {
+        reveal_strlit("agent");
+        reveal_strlit("workspace");
+        reveal_strlit("sandbox");
+    }
+    let kind = kind?;
+    if kind == "agent" {
+        Some(RetainedProfileKind::Agent)
+    } else if kind == "workspace" {
+        Some(RetainedProfileKind::Workspace)
+    } else if kind == "sandbox" {
+        Some(RetainedProfileKind::Sandbox)
+    } else {
+        None
+    }
+}
+
+/// Both copies of a redacted field must contain the canonical value.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures retained_profile_field_rule(row, record, canonical, result)))]
+pub fn retained_profile_field_matches(
+    row: Option<&str>,
+    record: Option<&str>,
+    canonical: &str,
+) -> bool {
+    matches!(row, Some(value) if value == canonical)
+        && matches!(record, Some(value) if value == canonical)
+}
+
+/// A tombstone drops draft and fork data, preserves the retirement stamp,
+/// and compares only nonempty identifiers across the two representations.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures retained_profile_record_rule(has_draft, has_fork, retired_at, recorded_retired_at, row_id, record_id, result)))]
+pub fn retained_profile_record_allowed(
+    has_draft: bool,
+    has_fork: bool,
+    retired_at: &str,
+    recorded_retired_at: Option<&str>,
+    row_id: Option<&str>,
+    record_id: Option<&str>,
+) -> bool {
+    if has_draft || has_fork || !matches!(recorded_retired_at, Some(stamp) if stamp == retired_at) {
+        return false;
+    }
+    row_id.unwrap_or("") == record_id.unwrap_or("")
+}
+
+/// An immutable revision has matching query mirrors and the digest of its decoded content.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures profile_revision_row_rule(row_id, row_revision, id, revision, digest, stored_digest, result)))]
+pub fn profile_revision_row_matches(
+    row_id: Option<&str>,
+    row_revision: Option<i64>,
+    id: &str,
+    revision: u32,
+    digest: &str,
+    stored_digest: &str,
+) -> bool {
+    matches!(row_id, Some(row) if row == id)
+        && row_revision == Some(i64::from(revision))
+        && digest == stored_digest
 }

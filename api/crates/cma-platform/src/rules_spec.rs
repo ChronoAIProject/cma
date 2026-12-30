@@ -573,6 +573,25 @@ pub open spec fn settings_fence_rule(matched: u64, result: bool) -> bool {
     result <==> matched == 1
 }
 
+pub open spec fn same_concurrency_limits(left: ConcurrencySettings, right: ConcurrencySettings) -> bool {
+    &&& left.ordinary_relay_requests == right.ordinary_relay_requests
+    &&& left.file_preview_concurrency == right.file_preview_concurrency
+    &&& left.agent_open_concurrency == right.agent_open_concurrency
+}
+
+pub open spec fn settings_concurrency_observation_rule(
+    previous: (u64, ConcurrencySettings),
+    next: (u64, ConcurrencySettings),
+    revision: u64,
+    limits: ConcurrencySettings,
+    notified: bool,
+) -> bool {
+    let newer = revision > previous.0;
+    &&& next.0 == if newer { revision } else { previous.0 }
+    &&& same_concurrency_limits(next.1, if newer { limits } else { previous.1 })
+    &&& notified == (newer && !same_concurrency_limits(previous.1, limits))
+}
+
 pub open spec fn catalogue_http_length_rule(advertised: Option<u64>, result: bool) -> bool {
     result <==> advertised is None || advertised->Some_0 <= 1_048_576
 }
@@ -824,6 +843,322 @@ pub open spec fn sandbox_capacity_rule(
             valid_resources && workspace_limit && agent_limit && !workspace_references,
         None => valid_resources && workspace_limit && agent_limit && workspace_references,
     }
+}
+
+pub open spec fn stored_concurrency_settings_rule(
+    grouped: ConcurrencySettings, open_limit: Option<u16>, result: ConcurrencySettings,
+) -> bool {
+    &&& result.ordinary_relay_requests == grouped.ordinary_relay_requests
+    &&& result.file_preview_concurrency == grouped.file_preview_concurrency
+    &&& result.agent_open_concurrency == open_limit
+}
+
+
+pub open spec fn settings_write_revision_rule(
+    expected_revision: u64, has_changes: bool, result: Option<SettingsWriteRevision>,
+) -> bool {
+    &&& (result is Some) <==> expected_revision as int <= i64::MAX as int
+    &&& result is Some ==> {
+        let plan = result->Some_0;
+        &&& plan.expected as int == expected_revision as int
+        &&& plan.upsert <==> expected_revision == 0
+        &&& (plan.attribution_revision is Some) <==> has_changes
+        &&& plan.attribution_revision is Some ==>
+            plan.attribution_revision->Some_0 as int == expected_revision as int + 1
+    }
+}
+
+
+pub open spec fn settings_readback_revision_rule(stored: Option<u64>, result: u64) -> bool {
+    &&& stored is None ==> result == 0
+    &&& stored is Some ==> result == stored->Some_0
+}
+
+
+pub open spec fn catalogue_scope_rule(
+    has_public: bool, has_legacy: bool, result: Option<CatalogueService>,
+) -> bool {
+    match result {
+        Some(CatalogueService::Public) => has_public,
+        Some(CatalogueService::Legacy) => !has_public && has_legacy,
+        None => !has_public && !has_legacy,
+    }
+}
+
+pub open spec fn catalogue_credential_expiry_rule(
+    managed: bool, observation: Option<(u64, Option<u64>)>, decision: CatalogueExpiryDecision,
+) -> bool {
+    let elapsed = match observation {
+        Some((expires_at, Some(now))) => now >= expires_at,
+        _ => false,
+    };
+    match decision {
+        CatalogueExpiryDecision::Unmanaged => !managed,
+        CatalogueExpiryDecision::InvalidEvidence => managed && observation is None,
+        CatalogueExpiryDecision::Expired => managed && elapsed,
+        CatalogueExpiryDecision::Current => managed && observation is Some && !elapsed,
+    }
+}
+
+
+pub open spec fn profile_summary_scan_rule(limit: u16, result: (i64, u32)) -> bool {
+    let profiles = limit as int + 1;
+    &&& result.0 as int == profiles
+    &&& result.1 as int == profiles + 2 * profiles
+}
+
+pub open spec fn summary_publication_row_rule(
+    previous: u8, lookahead: bool, result: Result<(u8, SummaryPublicationRow), &'static str>,
+) -> bool {
+    match result {
+        Err(text) => previous >= 2 && text@ == "profile summary revision is outside its source page"@,
+        Ok((count, action)) => {
+            &&& previous < 2
+            &&& count as int == previous as int + 1
+            &&& (action is Lookahead) == lookahead
+            &&& (action is Latest) == (!lookahead && count == 1)
+            &&& (action is Older) == (!lookahead && count == 2)
+        },
+    }
+}
+
+pub open spec fn summary_publication_source_rule(
+    actual: Option<&str>, current: Option<&str>, result: Result<(), &'static str>,
+) -> bool {
+    let same = match (actual, current) {
+        (Some(actual), Some(current)) => actual@ == current@,
+        (None, None) => true,
+        _ => false,
+    };
+    match result {
+        Ok(()) => same,
+        Err(text) => !same && text@ == "profile summary revision has the wrong source"@,
+    }
+}
+
+pub open spec fn summary_revision_order_rule(
+    previous: Option<u32>, revision: u32, result: Result<(), &'static str>,
+) -> bool {
+    let descending = previous is None || revision < previous->Some_0;
+    match result {
+        Ok(()) => descending,
+        Err(text) => !descending && text@ == "profile summary revisions are not newest first"@,
+    }
+}
+
+pub open spec fn summary_id_before_rule(previous: &[u8], id: &[u8], before: bool) -> bool {
+    before == lexicographically_before(previous@, id@)
+}
+
+pub open spec fn lexicographically_before(left: Seq<u8>, right: Seq<u8>) -> bool {
+    ||| left.len() < right.len()
+        && (forall|i: int| 0 <= i < left.len() ==> left[i] == #[trigger] right[i])
+    ||| exists|i: int| 0 <= i < left.len() && i < right.len()
+        && left[i] < #[trigger] right[i]
+        && (forall|j: int| 0 <= j < i ==> left[j] == #[trigger] right[j])
+}
+
+pub open spec fn summary_profile_row_rule(
+    count: usize, limit: u16, actual_owner: Option<&str>, owner: &str,
+    result: Result<(), &'static str>,
+) -> bool {
+    let in_owner_page = count <= limit
+        && actual_owner is Some && actual_owner->Some_0@ == owner@;
+    match result {
+        Ok(()) => in_owner_page,
+        Err(text) => !in_owner_page && text@ == "profile summary is outside its owner page"@,
+    }
+}
+
+pub open spec fn summary_page_end_rule<T>(
+    items: Seq<T>, ids: Seq<String>, limit: u16, result: &(Vec<T>, Option<String>),
+) -> bool {
+    let lookahead = items.len() > limit;
+    &&& result.0@ == if lookahead { items.drop_last() } else { items }
+    &&& result.1 == if lookahead && ids.len() >= 2 { Some(ids[ids.len() - 2]) } else { None }
+}
+
+pub open spec fn retirement_write_match_rule(matched: u64, confirmed: bool) -> bool {
+    confirmed <==> matched == 1
+}
+
+pub open spec fn retirement_readback_rule<E>(
+    retired_profile_exists: bool, not_found: E, result: Result<(), E>,
+) -> bool {
+    match result {
+        Ok(()) => retired_profile_exists,
+        Err(error) => !retired_profile_exists && error == not_found,
+    }
+}
+
+pub open spec fn profile_revision_lookup_key_rule(
+    profile_id: &str, revision: u32, result: (&str, i64),
+) -> bool {
+    &&& result.0@ == profile_id@
+    &&& result.1 as int == revision as int
+}
+
+pub open spec fn profile_publication_initial_guard_rule(initial_only: bool, result: Option<i64>) -> bool {
+    match result {
+        Some(previous) => initial_only && previous == 0,
+        None => !initial_only,
+    }
+}
+
+pub open spec fn profile_publication_miss_rule<E>(exists: bool, conflict: E, not_found: E, result: E) -> bool {
+    (exists ==> result == conflict) && (!exists ==> result == not_found)
+}
+
+pub open spec fn profile_publication_revision_rule(revision: u64, result: Option<u32>) -> bool {
+    match result {
+        Some(number) => number as int == revision as int,
+        None => revision > u32::MAX as u64,
+    }
+}
+
+pub open spec fn profile_listing_plan_rule(
+    owner: Option<&str>, public_only: bool, cursor: Option<&str>, result: &ProfileListingPlan,
+) -> bool {
+    &&& result.owner == owner
+    &&& result.cursor == cursor
+    &&& match result.public_visibility {
+        Some(visibility) => public_only && visibility@ == "public"@,
+        None => !public_only,
+    }
+}
+
+pub open spec fn revision_page_profile_rule<E>(profile_found: bool, missing: E, result: Result<(), E>) -> bool {
+    match result {
+        Ok(()) => profile_found,
+        Err(error) => !profile_found && error == missing,
+    }
+}
+
+pub open spec fn profile_page_trim_rule<T>(rows: Seq<T>, limit: u16, result: &(Vec<T>, Option<usize>)) -> bool {
+    let has_lookahead = rows.len() > limit;
+    &&& result.0@ == if has_lookahead { rows.drop_last() } else { rows }
+    &&& match result.1 {
+        Some(index) => has_lookahead && index as int + 2 == rows.len(),
+        None => !has_lookahead || rows.len() == 1,
+    }
+}
+
+pub open spec fn profile_retry_pause_rule(attempt: usize, initial: bool, result: ProfileRetryPause) -> bool {
+    match result {
+        ProfileRetryPause::Immediate => attempt == 0,
+        ProfileRetryPause::Yield => attempt > 0 && !initial,
+        ProfileRetryPause::SleepMillis(millis) => {
+            &&& initial && attempt > 0
+            &&& (attempt == 1 ==> millis == 10)
+            &&& (attempt == 2 ==> millis == 20)
+            &&& (attempt == 3 ==> millis == 40)
+            &&& (attempt == 4 ==> millis == 80)
+            &&& (attempt >= 5 ==> millis == 160)
+        },
+    }
+}
+
+pub open spec fn operator_retirable_profile_rule<E>(
+    id: &str, default_id: &str, protected: E, result: Result<(), E>,
+) -> bool {
+    match result {
+        Ok(()) => id@ != default_id@,
+        Err(error) => id@ == default_id@ && error == protected,
+    }
+}
+
+pub open spec fn operator_retirement_write_rule<T>(
+    updated: Option<T>, result: OperatorRetirementWrite<T>,
+) -> bool {
+    match result {
+        OperatorRetirementWrite::Updated(row) => updated == Some(row),
+        OperatorRetirementWrite::ReadExisting => updated is None,
+    }
+}
+
+pub open spec fn operator_retirement_evidence_rule<E>(
+    readback: bool, retired: bool, conflict: E, result: Result<(), E>,
+) -> bool {
+    match result {
+        Ok(()) => !readback || retired,
+        Err(error) => readback && !retired && error == conflict,
+    }
+}
+
+pub open spec fn operator_profile_visibility_rule(public: Option<bool>, result: Option<&'static str>) -> bool {
+    match public {
+        Some(true) => result is Some && result->Some_0@ == "public"@,
+        Some(false) => result is Some && result->Some_0@ == "private"@,
+        None => result is None,
+    }
+}
+
+pub open spec fn operator_inventory_kind_rule(filter: Option<&str>, kind: &str, includes: bool) -> bool {
+    includes == (filter is None || filter->Some_0@ == kind@)
+}
+
+pub open spec fn operator_inventory_window_rule(count: usize, limit: u16, result: (usize, Option<usize>)) -> bool {
+    let cap = limit as int;
+    &&& result.0 as int == if count <= cap { count as int } else { cap }
+    &&& match result.1 {
+        Some(index) => count > cap && index as int + 1 == cap,
+        None => count <= cap || cap == 0,
+    }
+}
+
+pub open spec fn profile_draft_write_rule(expected: u64, proposed: u64, retired: bool, allowed: bool) -> bool {
+    allowed == (!retired && proposed as int == expected as int + 1)
+}
+
+pub open spec fn profile_draft_availability_rule(kind: &str, warmup: bool, plan: (bool, bool)) -> bool {
+    &&& plan.0 == (kind@ == "sandbox"@)
+    &&& plan.1 == (kind@ == "sandbox"@ && warmup)
+}
+
+pub open spec fn retained_profile_kind_rule(
+    retained: Option<bool>, fenced: Option<bool>, has_fence_date: bool,
+    kind: Option<&str>, result: Option<RetainedProfileKind>,
+) -> bool {
+    let fenced_tombstone = retained == Some(true) && fenced == Some(true) && has_fence_date;
+    let agent = fenced_tombstone && kind is Some && kind->Some_0@ == "agent"@;
+    let workspace = fenced_tombstone && kind is Some && kind->Some_0@ == "workspace"@;
+    let sandbox = fenced_tombstone && kind is Some && kind->Some_0@ == "sandbox"@;
+    &&& (result == Some(RetainedProfileKind::Agent)) == agent
+    &&& (result == Some(RetainedProfileKind::Workspace)) == workspace
+    &&& (result == Some(RetainedProfileKind::Sandbox)) == sandbox
+    &&& (result is None) == !(agent || workspace || sandbox)
+}
+
+pub open spec fn retained_profile_field_rule(
+    row: Option<&str>, record: Option<&str>, canonical: &str, matches: bool,
+) -> bool {
+    matches == (row is Some && record is Some
+        && row->Some_0@ == canonical@ && record->Some_0@ == canonical@)
+}
+
+pub open spec fn retained_profile_id_or_blank(id: Option<&str>) -> Seq<char> {
+    match id {
+        Some(value) => value@,
+        None => ""@,
+    }
+}
+
+pub open spec fn retained_profile_record_rule(
+    has_draft: bool, has_fork: bool, retired_at: &str, recorded_retired_at: Option<&str>,
+    row_id: Option<&str>, record_id: Option<&str>, allowed: bool,
+) -> bool {
+    allowed == (!has_draft && !has_fork && recorded_retired_at is Some
+        && recorded_retired_at->Some_0@ == retired_at@
+        && retained_profile_id_or_blank(row_id) == retained_profile_id_or_blank(record_id))
+}
+
+pub open spec fn profile_revision_row_rule(
+    row_id: Option<&str>, row_revision: Option<i64>, id: &str, revision: u32,
+    digest: &str, stored_digest: &str, matches: bool,
+) -> bool {
+    matches == (row_id is Some && row_id->Some_0@ == id@
+        && row_revision is Some && row_revision->Some_0 as int == revision as int
+        && digest@ == stored_digest@)
 }
 
 }

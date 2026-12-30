@@ -1,0 +1,8 @@
+diff --git a/src/rules.rs b/src/rules.rs
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -2056,3 +2056,3 @@
+     let sandbox = kind == "sandbox";
+-    (sandbox, sandbox && warmup)
++    (sandbox, warmup)
+ }

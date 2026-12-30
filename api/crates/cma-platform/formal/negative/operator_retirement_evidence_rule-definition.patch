@@ -1,0 +1,8 @@
+diff --git a/src/rules_spec.rs b/src/rules_spec.rs
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -1082,3 +1082,3 @@
+     match result {
+-        Ok(()) => !readback || retired,
++        Ok(()) => true,
+         Err(error) => readback && !retired && error == conflict,

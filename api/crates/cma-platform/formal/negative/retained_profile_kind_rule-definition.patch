@@ -1,0 +1,16 @@
+diff --git a/src/rules_spec.rs b/src/rules_spec.rs
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -1125,6 +1125,8 @@
+     let sandbox = fenced_tombstone && kind is Some && kind->Some_0@ == "sandbox"@;
+-    &&& (result == Some(RetainedProfileKind::Agent)) == agent
+-    &&& (result == Some(RetainedProfileKind::Workspace)) == workspace
+-    &&& (result == Some(RetainedProfileKind::Sandbox)) == sandbox
+-    &&& (result is None) == !(agent || workspace || sandbox)
++    has_fence_date ==> (
++        ((result == Some(RetainedProfileKind::Agent)) == agent)
++        && ((result == Some(RetainedProfileKind::Workspace)) == workspace)
++        && ((result == Some(RetainedProfileKind::Sandbox)) == sandbox)
++        && ((result is None) == !(agent || workspace || sandbox))
++    )
+ }

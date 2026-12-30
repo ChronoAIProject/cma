@@ -18,14 +18,15 @@ async fn summary_lookup_uses_existing_indexes_and_bounds_revision_history() {
             profiles.delete_many(doc! {}).await.unwrap();
             revisions.delete_many(doc! {}).await.unwrap();
             seed(&store, kind, 201, depth, false).await;
-            let pipeline = crate::store::profiles::summaries::pipeline(
+            let pipeline = cma_platform::profiles::summary_query::profile_summary_query(
                 revisions.name(),
                 &SubjectId("owner".into()),
                 &ProfilePageRequest {
                     limit: 200,
                     cursor: None,
                 },
-            );
+            )
+            .pipeline;
             let explain = client
                 .database(&name)
                 .run_command(doc! {

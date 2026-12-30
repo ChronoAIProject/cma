@@ -22,6 +22,121 @@ fn settings_fence_requires_one_match() {
 }
 
 #[test]
+fn settings_concurrency_watch_preserves_revision_and_notification() {
+    use cma_platform::platform::ConcurrencySettings;
+    use cma_platform::platform_service::StoredPlatformSettings;
+    use cma_platform::settings_storage::concurrency::SettingsConcurrency;
+
+    let observation = SettingsConcurrency::default();
+    let mut receiver = observation.subscribe();
+    assert_eq!(*receiver.borrow(), (0, ConcurrencySettings::default()));
+    let mut stored = StoredPlatformSettings {
+        revision: 1,
+        settings: PlatformSettings::default(),
+        changes: Default::default(),
+    };
+    observation.observe(&stored);
+    assert!(!receiver.has_changed().unwrap());
+    assert_eq!(*receiver.borrow(), (1, ConcurrencySettings::default()));
+
+    stored.settings.concurrency.agent_open_concurrency = Some(12);
+    observation.observe(&stored);
+    assert!(!receiver.has_changed().unwrap());
+    assert_eq!(*receiver.borrow(), (1, ConcurrencySettings::default()));
+
+    stored.revision = 2;
+    observation.observe(&stored);
+    assert!(receiver.has_changed().unwrap());
+    assert_eq!(
+        *receiver.borrow_and_update(),
+        (
+            2,
+            ConcurrencySettings {
+                ordinary_relay_requests: None,
+                file_preview_concurrency: None,
+                agent_open_concurrency: Some(12),
+            }
+        )
+    );
+
+    stored.revision = 1;
+    stored.settings.concurrency.agent_open_concurrency = Some(3);
+    observation.observe(&stored);
+    assert!(!receiver.has_changed().unwrap());
+    assert_eq!(receiver.borrow().0, 2);
+    assert_eq!(receiver.borrow().1.agent_open_concurrency, Some(12));
+
+    stored.revision = 3;
+    stored.settings.concurrency.agent_open_concurrency = Some(12);
+    stored.settings.concurrency.file_preview_concurrency = Some(5);
+    observation.observe(&stored);
+    assert!(receiver.has_changed().unwrap());
+    assert_eq!(
+        *receiver.borrow_and_update(),
+        (
+            3,
+            ConcurrencySettings {
+                ordinary_relay_requests: None,
+                file_preview_concurrency: Some(5),
+                agent_open_concurrency: Some(12),
+            }
+        )
+    );
+
+    stored.revision = 4;
+    stored.settings.concurrency.ordinary_relay_requests = Some(7);
+    observation.observe(&stored);
+    assert!(receiver.has_changed().unwrap());
+    assert_eq!(
+        *receiver.borrow_and_update(),
+        (
+            4,
+            ConcurrencySettings {
+                ordinary_relay_requests: Some(7),
+                file_preview_concurrency: Some(5),
+                agent_open_concurrency: Some(12),
+            }
+        )
+    );
+}
+
+#[test]
+fn concurrency_settings_preserve_the_strict_bson_shape() {
+    use cma_platform::platform::ConcurrencySettings;
+    use mongodb::bson::{deserialize_from_document, serialize_to_document};
+
+    let limits = ConcurrencySettings {
+        ordinary_relay_requests: Some(7),
+        file_preview_concurrency: None,
+        agent_open_concurrency: Some(12),
+    };
+    let document = serialize_to_document(&limits).unwrap();
+    assert_eq!(
+        document.keys().map(String::as_str).collect::<Vec<_>>(),
+        ["ordinary_relay_requests", "file_preview_concurrency"]
+    );
+    assert_eq!(
+        document,
+        doc! { "ordinary_relay_requests": 7_i32, "file_preview_concurrency": Bson::Null }
+    );
+    assert_eq!(
+        deserialize_from_document::<ConcurrencySettings>(doc! { "ordinary_relay_requests": 7_i32 })
+            .unwrap(),
+        ConcurrencySettings {
+            ordinary_relay_requests: Some(7),
+            file_preview_concurrency: None,
+            agent_open_concurrency: None,
+        }
+    );
+    assert!(deserialize_from_document::<ConcurrencySettings>(
+        doc! { "agent_open_concurrency": 12_i32 }
+    )
+    .unwrap_err()
+    .to_string()
+    .contains("unknown field `agent_open_concurrency`"));
+}
+
+#[test]
 fn release_keys_use_canonical_decimal_components() {
     assert_eq!(release_key("0.0"), Some((0, 0)));
     assert_eq!(release_key("3.190"), Some((3, 190)));
@@ -428,6 +543,58 @@ fn settings_bson_masks_stale_attribution_and_has_a_separate_open_limit() {
 }
 
 #[test]
+fn settings_concurrency_uses_the_grouped_limits_and_separate_open_limit() {
+    use cma_platform::platform::ConcurrencySettings;
+    use cma_platform::settings_storage::{from_doc, SettingsDoc};
+
+    let document = SettingsDoc {
+        id: "platform".into(),
+        document_schema_version: 1,
+        settings: PlatformSettings {
+            concurrency: ConcurrencySettings {
+                ordinary_relay_requests: Some(2),
+                file_preview_concurrency: Some(4),
+                agent_open_concurrency: Some(6),
+            },
+            ..PlatformSettings::default()
+        },
+        concurrency: ConcurrencySettings {
+            ordinary_relay_requests: Some(7),
+            file_preview_concurrency: Some(5),
+            agent_open_concurrency: Some(12),
+        },
+        agent_open_concurrency: Some(3),
+        revision: 1,
+        setting_changes: None,
+    };
+    let stored = from_doc(document.clone(), |_| Ok(())).unwrap();
+    assert_eq!(
+        stored.settings.concurrency,
+        ConcurrencySettings {
+            ordinary_relay_requests: Some(7),
+            file_preview_concurrency: Some(5),
+            agent_open_concurrency: Some(3),
+        },
+    );
+    let stored = from_doc(
+        SettingsDoc {
+            agent_open_concurrency: None,
+            ..document
+        },
+        |_| Ok(()),
+    )
+    .unwrap();
+    assert_eq!(
+        stored.settings.concurrency,
+        ConcurrencySettings {
+            ordinary_relay_requests: Some(7),
+            file_preview_concurrency: Some(5),
+            agent_open_concurrency: None,
+        },
+    );
+}
+
+#[test]
 fn platform_bootstrap_only_changes_the_initial_visitor_cap() {
     let regular = InitialSettings::new(false).platform();
     let opted_in = InitialSettings::new(true).platform();
@@ -442,6 +609,9 @@ fn platform_bootstrap_only_changes_the_initial_visitor_cap() {
         })
     );
 }
+
+#[path = "boundary/catalogue_credential_policy.rs"]
+mod catalogue_credential_policy;
 
 #[path = "boundary/catalogue_http.rs"]
 mod catalogue_http;
@@ -1251,3 +1421,52 @@ fn budget_policy_wire_fields_keep_their_names_order_and_optionality() {
         r#""invalid_policy""#
     );
 }
+
+#[path = "boundary/profile_summary_query.rs"]
+mod profile_summary_query;
+
+#[path = "boundary/settings_read.rs"]
+mod settings_read;
+
+#[path = "boundary/settings_write.rs"]
+mod settings_write;
+
+#[path = "boundary/profile_summary_reader.rs"]
+mod profile_summary_reader;
+
+#[path = "boundary/profile_retirement.rs"]
+mod profile_retirement;
+
+#[path = "boundary/profile_lookup.rs"]
+mod profile_lookup;
+
+#[path = "boundary/profile_publication_write.rs"]
+mod profile_publication_write;
+
+#[path = "boundary/profile_page_reads.rs"]
+mod profile_page_reads;
+
+#[path = "boundary/profile_indexes.rs"]
+mod profile_indexes;
+
+#[path = "boundary/profile_retry_pause.rs"]
+mod profile_retry_pause;
+
+#[path = "boundary/profile_operator_retirement.rs"]
+mod profile_operator_retirement;
+
+#[path = "boundary/profile_operator_inventory.rs"]
+mod profile_operator_inventory;
+
+#[path = "boundary/profile_document_encoding.rs"]
+mod profile_document_encoding;
+
+#[path = "boundary/profile_draft_mutation.rs"]
+mod profile_draft_mutation;
+
+#[path = "boundary/profile_draft_save.rs"]
+mod profile_draft_save;
+#[path = "boundary/profile_retained_reader.rs"]
+mod profile_retained_reader;
+#[path = "boundary/profile_revision_reads.rs"]
+mod profile_revision_reads;

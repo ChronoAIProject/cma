@@ -1,0 +1,8 @@
+diff --git a/src/rules.rs b/src/rules.rs
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -1934,3 +1934,3 @@
+     ProfileListingPlan {
+-        owner,
++        owner: None,
+         cursor,

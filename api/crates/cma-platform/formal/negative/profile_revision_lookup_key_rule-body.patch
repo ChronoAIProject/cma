@@ -1,0 +1,8 @@
+diff --git a/src/rules.rs b/src/rules.rs
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -1890,3 +1890,3 @@
+ pub fn profile_revision_lookup_key(profile_id: &str, revision: u32) -> (&str, i64) {
+-    (profile_id, i64::from(revision))
++    (profile_id, i64::from(revision as i32))
+ }

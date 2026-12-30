@@ -1,0 +1,8 @@
+diff --git a/src/rules_spec.rs b/src/rules_spec.rs
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -967,3 +967,3 @@
+     match result {
+-        Ok(()) => in_owner_page,
++        Ok(()) => count <= limit,
+         Err(text) => !in_owner_page && text@ == "profile summary is outside its owner page"@,

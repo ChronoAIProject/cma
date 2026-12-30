@@ -1,0 +1,8 @@
+diff --git a/src/rules_spec.rs b/src/rules_spec.rs
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -943,3 +943,3 @@
+     match result {
+-        Ok(()) => descending,
++        Ok(()) => descending || previous == Some(revision),
+         Err(text) => !descending && text@ == "profile summary revisions are not newest first"@,

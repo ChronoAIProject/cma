@@ -1,8 +1,13 @@
 //! MongoDB persistence for deployment-wide platform settings.
 
+use cma_platform::settings_storage::concurrency::SettingsConcurrency;
 #[cfg(test)]
 use cma_platform::settings_storage::SettingChanges;
-use cma_platform::settings_storage::SettingsDoc;
+use cma_platform::settings_storage::{
+    read::{read_revision, read_snapshot},
+    write::prepare_settings_write,
+    SettingsDoc, SETTINGS_ID,
+};
 use layer2_core::platform::ConcurrencySettings;
 use layer2_core::{
     PlatformSettingChanges, PlatformSettings, PlatformSettingsStore, StoreError,
@@ -22,7 +27,6 @@ use super::{
 };
 
 pub(super) const SETTINGS: &str = "platform_settings";
-const SETTINGS_ID: &str = "platform";
 const DUPLICATE_KEY: i32 = 11_000;
 
 pub(super) fn read_settings(document: Document) -> Result<StoredPlatformSettings, StoreError> {
@@ -33,6 +37,7 @@ fn from_doc(document: SettingsDoc) -> Result<StoredPlatformSettings, StoreError>
     cma_platform::settings_storage::from_doc(document, schema::require_current)
 }
 
+#[cfg(test)]
 fn update_pipeline(
     settings: &PlatformSettings,
     changes: Option<(u64, &PlatformSettingChanges)>,
@@ -45,7 +50,7 @@ pub struct MongoPlatformSettingsStore {
     initial_settings: super::settings_defaults::InitialSettings,
     client: Client,
     settings: Collection<SettingsDoc>,
-    concurrency: watch::Sender<(u64, ConcurrencySettings)>,
+    concurrency: SettingsConcurrency,
 }
 
 impl MongoPlatformSettingsStore {
@@ -95,7 +100,7 @@ impl MongoPlatformSettingsStore {
             initial_settings,
             client: database.client().clone(),
             settings: majority_collection(database, SETTINGS),
-            concurrency: watch::Sender::new((0, ConcurrencySettings::default())),
+            concurrency: SettingsConcurrency::default(),
         }
     }
 
@@ -104,14 +109,7 @@ impl MongoPlatformSettingsStore {
     }
 
     fn observe(&self, stored: &StoredPlatformSettings) {
-        self.concurrency.send_if_modified(|snapshot| {
-            if stored.revision <= snapshot.0 {
-                return false;
-            }
-            let changed = snapshot.1 != stored.settings.concurrency;
-            *snapshot = (stored.revision, stored.settings.concurrency);
-            changed
-        });
+        self.concurrency.observe(stored);
     }
 
     pub(crate) fn refresh_concurrency(
@@ -137,39 +135,16 @@ impl MongoPlatformSettingsStore {
         })
     }
 
-    async fn current_revision(&self) -> Result<u64, StoreError> {
-        Ok(self
-            .settings
-            .find_one(doc! { "_id": SETTINGS_ID })
-            .await
-            .map_err(|error| {
-                StoreError::Unavailable(format!("read platform settings revision: {error}"))
-            })?
-            .map(from_doc)
-            .transpose()?
-            .map_or(0, |stored| stored.revision))
-    }
 }
 
 #[async_trait::async_trait]
 impl PlatformSettingsStore for MongoPlatformSettingsStore {
     async fn read(&self) -> Result<StoredPlatformSettings, StoreError> {
-        self.settings
-            .clone_with_type::<Document>()
-            .find_one(doc! { "_id": SETTINGS_ID })
-            .await
-            .map_err(|error| StoreError::Unavailable(format!("read platform settings: {error}")))?
-            .map(read_settings)
-            .transpose()
-            .map(|stored| {
-                let stored = stored.unwrap_or_else(|| StoredPlatformSettings {
-                    revision: 0,
-                    changes: Default::default(),
-                    settings: self.initial_settings.platform(),
-                });
-                self.observe(&stored);
-                stored
-            })
+        let stored =
+            read_snapshot(&self.settings, self.initial_settings, schema::require_current)
+                .await?;
+        self.observe(&stored);
+        Ok(stored)
     }
 
     async fn replace_audited(
@@ -213,11 +188,12 @@ impl MongoPlatformSettingsStore {
         changes: Option<&PlatformSettingChanges>,
         audit: Option<&layer2_core::ActivityRecord>,
     ) -> Result<StoredPlatformSettings, StoreError> {
-        let expected =
-            i64::try_from(expected_revision).map_err(|_| StoreError::RevisionConflict {
-                expected: expected_revision,
-                actual: 0,
-            })?;
+        let write = prepare_settings_write(
+            DOCUMENT_SCHEMA_VERSION,
+            expected_revision,
+            settings,
+            changes,
+        )?;
         let database = self.client.database(&self.settings.namespace().db);
         let mut pins = Pins::defaults(&settings.defaults);
         let result = profile_draft_admission::transact(
@@ -226,16 +202,9 @@ impl MongoPlatformSettingsStore {
             &mut pins,
             &Mutation::Settings {
                 collection: self.settings.clone_with_type::<Document>(),
-                filter: doc! {
-                    "_id": SETTINGS_ID,
-                    "document_schema_version": DOCUMENT_SCHEMA_VERSION,
-                    "revision": expected,
-                },
-                pipeline: update_pipeline(
-                    settings,
-                    changes.map(|entries| (expected_revision + 1, entries)),
-                )?,
-                upsert: expected_revision == 0,
+                filter: write.filter,
+                pipeline: write.pipeline,
+                upsert: write.upsert,
                 audit: audit
                     .map(super::activity::ActivityDoc::from_record)
                     .map(Box::new),
@@ -253,7 +222,7 @@ impl MongoPlatformSettingsStore {
             }
             Ok(None) => Err(StoreError::RevisionConflict {
                 expected: expected_revision,
-                actual: self.current_revision().await?,
+                actual: read_revision(&self.settings, schema::require_current).await?,
             }),
             Err(AdmissionError::Driver(error))
                 if is_duplicate_key(&error)
@@ -261,7 +230,7 @@ impl MongoPlatformSettingsStore {
             {
                 Err(StoreError::RevisionConflict {
                     expected: expected_revision,
-                    actual: self.current_revision().await?,
+                    actual: read_revision(&self.settings, schema::require_current).await?,
                 })
             }
             Err(AdmissionError::ReferenceUnavailable) => Err(StoreError::ReferenceUnavailable(

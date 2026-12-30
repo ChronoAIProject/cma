@@ -1,0 +1,8 @@
+diff --git a/src/rules_spec.rs b/src/rules_spec.rs
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -977,3 +977,3 @@
+     &&& result.0@ == if lookahead { items.drop_last() } else { items }
+-    &&& result.1 == if lookahead && ids.len() >= 2 { Some(ids[ids.len() - 2]) } else { None }
++    &&& !lookahead ==> result.1 is None
+ }

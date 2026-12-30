@@ -1,0 +1,8 @@
+diff --git a/src/rules_spec.rs b/src/rules_spec.rs
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -1103,3 +1103,3 @@
+     &&& match result.1 {
+-        Some(index) => count > cap && index as int + 1 == cap,
++        Some(index) => count > cap && index <= cap,
+         None => count <= cap || cap == 0,

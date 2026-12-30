@@ -1,0 +1,8 @@
+diff --git a/src/rules.rs b/src/rules.rs
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -1689,3 +1689,3 @@
+ pub fn settings_readback_revision(stored: Option<u64>) -> u64 {
+-    stored.unwrap_or(0)
++    stored.unwrap_or(1)
+ }

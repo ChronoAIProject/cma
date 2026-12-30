@@ -1,6 +1,9 @@
 //! BSON format for the platform settings singleton.
 
 pub mod barrier;
+pub mod concurrency;
+pub mod read;
+pub mod write;
 
 use mongodb::bson::{doc, Bson, Document};
 use serde::{Deserialize, Serialize};
@@ -8,6 +11,8 @@ use serde::{Deserialize, Serialize};
 use crate::platform::{ConcurrencySettings, PlatformSettings};
 use crate::platform_service::{PlatformSettingChanges, StoredPlatformSettings};
 use crate::StoreError;
+
+pub const SETTINGS_ID: &str = "platform";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SettingsDoc {
@@ -50,8 +55,10 @@ pub fn from_doc(
     require_current: fn(i64) -> Result<(), StoreError>,
 ) -> Result<StoredPlatformSettings, StoreError> {
     require_current(document.document_schema_version)?;
-    document.settings.concurrency = document.concurrency;
-    document.settings.concurrency.agent_open_concurrency = document.agent_open_concurrency;
+    document.settings.concurrency = crate::rules::stored_concurrency_settings(
+        document.concurrency,
+        document.agent_open_concurrency,
+    );
     let revision = crate::rules::stored_settings_revision(document.revision).ok_or_else(|| {
         StoreError::Malformed("platform settings revision must not be negative".into())
     })?;

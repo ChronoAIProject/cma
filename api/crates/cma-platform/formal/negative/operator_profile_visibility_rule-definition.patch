@@ -1,0 +1,8 @@
+diff --git a/src/rules_spec.rs b/src/rules_spec.rs
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -1090,3 +1090,3 @@
+         Some(true) => result is Some && result->Some_0@ == "public"@,
+-        Some(false) => result is Some && result->Some_0@ == "private"@,
++        Some(false) => result is Some,
+         None => result is None,

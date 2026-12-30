@@ -1,0 +1,8 @@
+diff --git a/src/rules_spec.rs b/src/rules_spec.rs
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -1064,3 +1064,3 @@
+     match result {
+-        Ok(()) => id@ != default_id@,
++        Ok(()) => true,
+         Err(error) => id@ == default_id@ && error == protected,

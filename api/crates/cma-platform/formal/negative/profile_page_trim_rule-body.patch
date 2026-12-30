@@ -1,0 +1,8 @@
+diff --git a/src/rules.rs b/src/rules.rs
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -1953,3 +1953,3 @@
+         rows.pop();
+-        rows.len().checked_sub(1)
++        Some(rows.len())
+     } else {

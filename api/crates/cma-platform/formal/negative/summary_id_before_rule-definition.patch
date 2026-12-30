@@ -1,0 +1,8 @@
+diff --git a/src/rules_spec.rs b/src/rules_spec.rs
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -949,3 +949,3 @@
+ pub open spec fn summary_id_before_rule(previous: &[u8], id: &[u8], before: bool) -> bool {
+-    before == lexicographically_before(previous@, id@)
++    before ==> lexicographically_before(previous@, id@)
+ }

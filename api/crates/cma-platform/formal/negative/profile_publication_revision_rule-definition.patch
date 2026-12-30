@@ -1,0 +1,8 @@
+diff --git a/src/rules_spec.rs b/src/rules_spec.rs
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -1014,3 +1014,3 @@
+         Some(number) => number as int == revision as int,
+-        None => revision > u32::MAX as u64,
++        None => true,
+     }

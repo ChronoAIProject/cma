@@ -1,0 +1,8 @@
+diff --git a/src/rules_spec.rs b/src/rules_spec.rs
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -872,3 +872,3 @@
+ pub open spec fn settings_readback_revision_rule(stored: Option<u64>, result: u64) -> bool {
+-    &&& stored is None ==> result == 0
++    &&& stored is None ==> result <= 1
+     &&& stored is Some ==> result == stored->Some_0

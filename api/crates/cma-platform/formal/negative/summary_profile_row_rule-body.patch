@@ -1,0 +1,8 @@
+diff --git a/src/rules.rs b/src/rules.rs
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -1848,3 +1848,3 @@
+ ) -> Result<(), &'static str> {
+-    if profile_page_has_next(count, limit) {
++    if count >= usize::from(limit) {
+         return Err("profile summary is outside its owner page");

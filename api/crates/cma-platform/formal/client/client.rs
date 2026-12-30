@@ -3,6 +3,7 @@
 mod shared_budget;
 
 use cma_platform::platform_service::SandboxQuotaOverride;
+use cma_platform::platform::ConcurrencySettings;
 use cma_platform::profile_authoring::skills::{
     release_key as catalogue_release_key, valid_skill_id,
 };
@@ -889,6 +890,52 @@ pub fn check_settings_fence(matched: u64) {
     assert(admitted <==> matched == 1);
 }
 
+pub fn check_settings_concurrency_observation(
+    current: u64, retained: ConcurrencySettings, revision: u64, observed: ConcurrencySettings,
+) {
+    let initial = ConcurrencySettings {
+        ordinary_relay_requests: Some(7),
+        file_preview_concurrency: Some(5),
+        agent_open_concurrency: Some(12),
+    };
+    let changed = ConcurrencySettings {
+        ordinary_relay_requests: Some(7),
+        file_preview_concurrency: Some(5),
+        agent_open_concurrency: Some(3),
+    };
+    let mut snapshot = (3, initial);
+    let replayed = observe_settings_concurrency(&mut snapshot, 3, changed);
+    assert(!replayed); // checks settings_concurrency_observation_rule with check_settings_concurrency_observation in settings_concurrency_watch_preserves_revision_and_notification
+    assert(snapshot.0 == 3 && snapshot.1.agent_open_concurrency == Some(12));
+
+    let older = observe_settings_concurrency(&mut snapshot, 2, changed);
+    assert(!older);
+    assert(snapshot.0 == 3 && snapshot.1.agent_open_concurrency == Some(12));
+
+    let silent = observe_settings_concurrency(&mut snapshot, 4, initial);
+    assert(!silent);
+    assert(snapshot.0 == 4);
+
+    let notify = observe_settings_concurrency(&mut snapshot, 5, changed);
+    assert(notify);
+    assert(snapshot.0 == 5 && snapshot.1.agent_open_concurrency == Some(3));
+
+    let mut snapshot = (current, retained);
+    let notify = observe_settings_concurrency(&mut snapshot, revision, observed);
+    let ghost newer = revision > current;
+    assert(snapshot.0 == if newer { revision } else { current });
+    assert(snapshot.1.ordinary_relay_requests
+        == if newer { observed.ordinary_relay_requests } else { retained.ordinary_relay_requests });
+    assert(snapshot.1.file_preview_concurrency
+        == if newer { observed.file_preview_concurrency } else { retained.file_preview_concurrency });
+    assert(snapshot.1.agent_open_concurrency
+        == if newer { observed.agent_open_concurrency } else { retained.agent_open_concurrency });
+    assert(notify <==> newer && (
+        retained.ordinary_relay_requests != observed.ordinary_relay_requests
+        || retained.file_preview_concurrency != observed.file_preview_concurrency
+        || retained.agent_open_concurrency != observed.agent_open_concurrency));
+}
+
 pub fn check_catalogue_http_length(advertised: Option<u64>) {
     let oversized = catalogue_http_length_allowed(Some(1_048_577));
     assert(!oversized); // checks catalogue_http_length_rule with check_catalogue_http_length in catalogue_http::catalogue_fetch_enforces_advertised_and_streamed_bounds
@@ -1315,6 +1362,558 @@ pub fn check_platform_values() {
     };
     let actual = validate_platform_values(&policy);
     assert(actual == Err(BudgetError::InvalidPolicy)); // checks platform_values_rule as platform_values with check_platform_values in budget_levels_preserve_order_rounding_and_reserve
+}
+
+pub fn check_stored_concurrency_settings(grouped: ConcurrencySettings, open_limit: Option<u16>) {
+    let retained = ConcurrencySettings {
+        ordinary_relay_requests: Some(7),
+        file_preview_concurrency: Some(5),
+        agent_open_concurrency: Some(12),
+    };
+    let with_limit = stored_concurrency_settings(retained, Some(3));
+    assert(with_limit.agent_open_concurrency == Some(3)); // checks stored_concurrency_settings_rule with check_stored_concurrency_settings in settings_concurrency_uses_the_grouped_limits_and_separate_open_limit
+    assert(with_limit.ordinary_relay_requests == Some(7));
+    assert(with_limit.file_preview_concurrency == Some(5));
+    let without_limit = stored_concurrency_settings(retained, None);
+    assert(without_limit.agent_open_concurrency is None);
+
+    let actual = stored_concurrency_settings(grouped, open_limit);
+    assert(actual.ordinary_relay_requests == grouped.ordinary_relay_requests);
+    assert(actual.file_preview_concurrency == grouped.file_preview_concurrency);
+    assert(actual.agent_open_concurrency == open_limit);
+}
+
+
+pub fn check_settings_write_revision(expected: u64, has_changes: bool) {
+    let bootstrap = settings_write_revision(0, true);
+    assert(bootstrap is Some && bootstrap->Some_0.upsert); // checks settings_write_revision_rule with check_settings_write_revision in settings_write::settings_write_pins_revision_filter_upsert_and_attribution
+    assert(bootstrap->Some_0.expected == 0);
+    assert(bootstrap->Some_0.attribution_revision == Some(1));
+    let update = settings_write_revision(4, true);
+    assert(update is Some && !update->Some_0.upsert);
+    assert(update->Some_0.expected == 4);
+    assert(update->Some_0.attribution_revision == Some(5));
+    let last = settings_write_revision(9_223_372_036_854_775_807, false);
+    assert(last is Some && last->Some_0.expected == i64::MAX);
+    assert(last->Some_0.attribution_revision is None);
+    let refused = settings_write_revision(9_223_372_036_854_775_808, true);
+    assert(refused is None);
+
+    let planned = settings_write_revision(expected, has_changes);
+    assert((planned is Some) <==> expected <= 9_223_372_036_854_775_807);
+    assert(planned is Some ==> planned->Some_0.expected as int == expected as int);
+    assert(planned is Some ==> planned->Some_0.upsert == (expected == 0));
+    assert(planned is Some ==> (planned->Some_0.attribution_revision is Some) == has_changes);
+    assert(planned is Some && planned->Some_0.attribution_revision is Some ==>
+        planned->Some_0.attribution_revision->Some_0 as int == expected as int + 1);
+}
+
+
+pub fn check_settings_readback_revision(stored: Option<u64>) {
+    let absent = settings_readback_revision(None);
+    assert(absent == 0); // checks settings_readback_revision_rule with check_settings_readback_revision in settings_read::settings_reads_preserve_absence_validation_and_revision_readback
+    let current = settings_readback_revision(Some(5));
+    assert(current == 5);
+    let last = settings_readback_revision(Some(9_223_372_036_854_775_807));
+    assert(last == 9_223_372_036_854_775_807);
+
+    let actual = settings_readback_revision(stored);
+    assert(stored is None ==> actual == 0);
+    assert(stored is Some ==> actual == stored->Some_0);
+}
+
+
+pub fn check_catalogue_scope(has_public: bool, has_legacy: bool) {
+    let both = catalogue_scope(true, true);
+    assert(both == Some(CatalogueService::Public)); // checks catalogue_scope_rule with check_catalogue_scope in catalogue_credential_policy::catalogue_service_prefers_public_then_legacy_scope
+    let legacy = catalogue_scope(false, true);
+    assert(legacy == Some(CatalogueService::Legacy));
+    let neither = catalogue_scope(false, false);
+    assert(neither is None);
+
+    let service = catalogue_scope(has_public, has_legacy);
+    assert((service == Some(CatalogueService::Public)) == has_public);
+    assert((service == Some(CatalogueService::Legacy)) == (!has_public && has_legacy));
+    assert((service is None) == (!has_public && !has_legacy));
+}
+
+pub fn check_catalogue_credential_expiry(managed: bool, observation: Option<(u64, Option<u64>)>) {
+    use CatalogueExpiryDecision::*;
+
+    let at_expiry = catalogue_credential_expiry_decision(true, Some((10, Some(10))));
+    assert(at_expiry == Expired); // checks catalogue_credential_expiry_rule with check_catalogue_credential_expiry in catalogue_credential_policy::catalogue_credential_expiry_refuses_at_the_retained_second
+    let before = catalogue_credential_expiry_decision(true, Some((10, Some(9))));
+    assert(before == Current);
+    let after = catalogue_credential_expiry_decision(true, Some((10, Some(11))));
+    assert(after == Expired);
+    let before_epoch = catalogue_credential_expiry_decision(true, Some((0, None)));
+    assert(before_epoch == Current);
+    let missing = catalogue_credential_expiry_decision(true, None);
+    assert(missing == InvalidEvidence);
+    let unmanaged = catalogue_credential_expiry_decision(false, Some((0, Some(0))));
+    assert(unmanaged == Unmanaged);
+
+    let decision = catalogue_credential_expiry_decision(managed, observation);
+    assert((decision == Unmanaged) == !managed);
+    assert((decision == InvalidEvidence) == (managed && observation is None));
+    assert(managed && observation is Some && observation->Some_0.1 is None
+        ==> decision == Current);
+    proof {
+        if managed && observation is Some && observation->Some_0.1 is Some {
+            let (expires_at, clock) = observation->Some_0;
+            assert((decision == Expired) == (clock->Some_0 >= expires_at));
+            assert((decision == Current) == (clock->Some_0 < expires_at));
+        }
+    }
+}
+
+
+pub fn check_profile_summary_scan_bounds(limit: u16) {
+    let largest_page = profile_summary_scan_bounds(200);
+    assert(largest_page == (201, 603)); // checks profile_summary_scan_rule with check_profile_summary_scan_bounds in profile_summary_query::profile_summary_query_preserves_owner_cursor_and_lookahead
+    let single = profile_summary_scan_bounds(1);
+    assert(single == (2, 6));
+    let max_input = profile_summary_scan_bounds(u16::MAX);
+    assert(max_input == (65_536, 196_608));
+
+    let planned = profile_summary_scan_bounds(limit);
+    assert(planned.0 as int == limit as int + 1);
+    assert(planned.1 as int == 3 * (limit as int + 1));
+}
+
+pub fn check_summary_publication_row(previous: u8, lookahead: bool) {
+    let lookahead_second = summary_publication_row(1, true);
+    assert(lookahead_second matches Ok((2, SummaryPublicationRow::Lookahead))); // checks summary_publication_row_rule with check_summary_publication_row in profile_summary_reader::summary_rows_use_last_retained_id_and_check_lookahead_shape
+    let latest = summary_publication_row(0, false);
+    assert(latest matches Ok((1, SummaryPublicationRow::Latest)));
+    let older = summary_publication_row(1, false);
+    assert(older matches Ok((2, SummaryPublicationRow::Older)));
+    let excess = summary_publication_row(2, true);
+    assert(excess is Err && excess->Err_0@ == "profile summary revision is outside its source page"@);
+    let result = summary_publication_row(previous, lookahead);
+    assert(result.is_err() == (previous >= 2));
+    if let Ok((count, action)) = result {
+        assert(count as int == previous as int + 1);
+        assert((action is Lookahead) == lookahead);
+        assert((action is Latest) == (!lookahead && count == 1));
+        assert((action is Older) == (!lookahead && count == 2));
+    }
+}
+
+pub fn check_summary_publication_source(actual: Option<&str>, current: Option<&str>) {
+    proof {
+        reveal_strlit("a");
+        reveal_strlit("b");
+    }
+    let absent = summary_publication_source(None, Some("a"));
+    assert(absent is Err && absent->Err_0@ == "profile summary revision has the wrong source"@); // checks summary_publication_source_rule with check_summary_publication_source in profile_summary_reader::summary_rows_preserve_refusal_precedence_and_strict_order
+    let match_id = summary_publication_source(Some("a"), Some("a"));
+    assert(match_id is Ok);
+    let missing = summary_publication_source(None, None);
+    assert(missing is Ok);
+    let wrong = summary_publication_source(Some("b"), Some("a"));
+    assert(wrong is Err && wrong->Err_0@ == "profile summary revision has the wrong source"@);
+    let result = summary_publication_source(actual, current);
+    if let (Some(actual), Some(current)) = (actual, current) {
+        assert(result.is_ok() == (actual@ == current@));
+    }
+    assert(actual.is_some() != current.is_some() ==> result.is_err());
+}
+
+pub fn check_summary_revision_order(previous: Option<u32>, revision: u32) {
+    let equal = summary_revision_order(Some(7), 7);
+    assert(equal is Err && equal->Err_0@ == "profile summary revisions are not newest first"@); // checks summary_revision_order_rule with check_summary_revision_order in profile_summary_reader::summary_rows_preserve_refusal_precedence_and_strict_order
+    let descending = summary_revision_order(Some(7), 6);
+    assert(descending is Ok);
+    let initial = summary_revision_order(None, u32::MAX);
+    assert(initial is Ok);
+    let ascending = summary_revision_order(Some(7), 8);
+    assert(ascending is Err && ascending->Err_0@ == "profile summary revisions are not newest first"@);
+    let result = summary_revision_order(previous, revision);
+    assert(previous is None ==> result.is_ok());
+    if let Some(previous) = previous {
+        assert(result.is_ok() == (revision < previous));
+    }
+}
+
+pub fn check_summary_id_before(previous: &[u8], id: &[u8]) {
+    let a: &[u8] = &[b'a'];
+    let aa: &[u8] = &[b'a', b'a'];
+    let z: &[u8] = &[b'z'];
+    let prefix = summary_id_before(a, aa);
+    assert(prefix); // checks summary_id_before_rule with check_summary_id_before in profile_summary_reader::summary_rows_preserve_refusal_precedence_and_strict_order
+    let equal = summary_id_before(a, a);
+    assert(!equal);
+    let descending = summary_id_before(z, aa);
+    assert(!descending);
+    let ascending = summary_id_before(aa, z);
+    assert(ascending);
+    let result = summary_id_before(previous, id);
+    assert(previous@ == id@ ==> !result);
+    assert(previous@.len() > 0 && id@.len() > 0 && previous@[0] < id@[0] ==> result);
+}
+
+pub fn check_summary_profile_row(count: usize, limit: u16, actual: Option<&str>, owner: &str) {
+    proof {
+        reveal_strlit("other");
+        reveal_strlit("owner");
+    }
+    let wrong_owner = summary_profile_row(1, 1, Some("other"), "owner");
+    assert(wrong_owner is Err && wrong_owner->Err_0@ == "profile summary is outside its owner page"@); // checks summary_profile_row_rule with check_summary_profile_row in profile_summary_reader::summary_rows_preserve_refusal_precedence_and_strict_order
+    let lookahead = summary_profile_row(1, 1, Some("owner"), "owner");
+    assert(lookahead is Ok);
+    let excess = summary_profile_row(2, 1, Some("owner"), "owner");
+    assert(excess is Err && excess->Err_0@ == "profile summary is outside its owner page"@);
+    let missing = summary_profile_row(0, 1, None, "owner");
+    assert(missing is Err && missing->Err_0@ == "profile summary is outside its owner page"@);
+    let result = summary_profile_row(count, limit, actual, owner);
+    assert(result.is_ok() ==> count <= limit && actual.is_some() && actual->Some_0@ == owner@);
+}
+
+pub fn check_summary_page_end(items: Vec<u32>, ids: Vec<String>, limit: u16) {
+    let mut rows = Vec::new();
+    rows.push(10u32);
+    rows.push(20u32);
+    let mut keys = Vec::new();
+    keys.push("retained".to_owned());
+    keys.push("lookahead".to_owned());
+    let (retained, cursor) = summary_page_end(rows, keys, 1);
+    assert(cursor is Some && cursor->Some_0@ == "retained"@); // checks summary_page_end_rule with check_summary_page_end in profile_summary_reader::summary_rows_use_last_retained_id_and_check_lookahead_shape
+    assert(retained@ == seq![10u32]);
+    let (nothing, final_cursor) = summary_page_end(Vec::<u32>::new(), Vec::new(), 1);
+    assert(nothing@.len() == 0 && final_cursor.is_none());
+
+    let ghost original_rows = items@;
+    let ghost original_ids = ids@;
+    let (items, cursor) = summary_page_end(items, ids, limit);
+    assert(original_rows.len() <= limit ==> items@ == original_rows && cursor.is_none());
+    assert(original_rows.len() > limit ==> items@ == original_rows.drop_last());
+    assert(original_rows.len() > limit && original_ids.len() >= 2
+        ==> cursor == Some(original_ids[original_ids.len() - 2]));
+}
+
+pub fn check_retirement_write_match(matched: u64) {
+    let none = retirement_write_matched(0);
+    assert(!none); // checks retirement_write_match_rule with check_retirement_write_match in profile_retirement::owner_retirement_requires_a_single_match_or_existing_retired_row
+    let one = retirement_write_matched(1);
+    assert(one);
+    let two = retirement_write_matched(2);
+    assert(!two);
+    let result = retirement_write_matched(matched);
+    assert(result <==> matched == 1);
+}
+
+pub fn check_retirement_readback(retired_profile_exists: bool, not_found: u8) {
+    let gone = confirm_retirement_readback(false, 71u8);
+    assert(gone == Err(71)); // checks retirement_readback_rule with check_retirement_readback in profile_retirement::owner_retirement_requires_a_single_match_or_existing_retired_row
+    let retired = confirm_retirement_readback(true, 71u8);
+    assert(retired is Ok);
+    let result = confirm_retirement_readback(retired_profile_exists, not_found);
+    assert((result is Ok) == retired_profile_exists);
+    assert(!retired_profile_exists ==> result == Err(not_found));
+}
+
+pub fn check_profile_revision_lookup_key(profile_id: &str, revision: u32) {
+    let largest = profile_revision_lookup_key("rev-a", u32::MAX);
+    assert(largest.1 == 4_294_967_295); // checks profile_revision_lookup_key_rule with check_profile_revision_lookup_key in profile_lookup::direct_profile_lookup_keeps_id_fields_and_numeric_revision_type
+    assert(largest.0@ == "rev-a"@);
+    let zero = profile_revision_lookup_key("rev-b", 0);
+    assert(zero.1 == 0 && zero.0@ == "rev-b"@);
+    let lookup = profile_revision_lookup_key(profile_id, revision);
+    assert(lookup.0@ == profile_id@ && lookup.1 as int == revision as int);
+}
+
+pub fn check_profile_publication_initial_guard(initial_only: bool) {
+    let initial = profile_publication_initial_guard(true);
+    assert(initial == Some(0)); // checks profile_publication_initial_guard_rule with check_profile_publication_initial_guard in profile_publication_write::publication_write_pins_initial_guard_and_after_image
+    let ordinary = profile_publication_initial_guard(false);
+    assert(ordinary is None);
+    let result = profile_publication_initial_guard(initial_only);
+    assert((result == Some(0)) == initial_only);
+    assert(!initial_only ==> result is None);
+}
+
+pub fn check_profile_publication_miss(exists: bool, conflict: u8, not_found: u8) {
+    let absent = profile_publication_miss(false, 7u8, 9u8);
+    assert(absent == 9); // checks profile_publication_miss_rule with check_profile_publication_miss in profile_publication_write::publication_write_reads_existence_only_after_a_write_miss
+    let found = profile_publication_miss(true, 7u8, 9u8);
+    assert(found == 7);
+    let result = profile_publication_miss(exists, conflict, not_found);
+    assert(exists ==> result == conflict);
+    assert(!exists ==> result == not_found);
+}
+
+pub fn check_profile_publication_revision(revision: u64) {
+    let last = profile_publication_revision(4_294_967_295);
+    assert(last == Some(u32::MAX)); // checks profile_publication_revision_rule with check_profile_publication_revision in profile_publication_write::publication_write_checks_schema_before_revision_and_preserves_refusals
+    let overflow = profile_publication_revision(4_294_967_296);
+    assert(overflow is None);
+    let zero = profile_publication_revision(0);
+    assert(zero == Some(0));
+    let result = profile_publication_revision(revision);
+    assert((result is Some) == (revision <= u32::MAX as u64));
+    assert(result is Some ==> result->Some_0 as int == revision as int);
+}
+
+pub fn check_profile_listing_plan(owner: Option<&str>, public_only: bool, cursor: Option<&str>) {
+    let public = profile_listing_plan(Some("owner-a"), true, Some("profile-a"));
+    assert(public.public_visibility is Some && public.public_visibility->Some_0@ == "public"@); // checks profile_listing_plan_rule with check_profile_listing_plan in profile_page_reads::profile_pages_keep_visibility_owner_and_revision_cursor_query
+    assert(public.owner is Some && public.owner->Some_0@ == "owner-a"@);
+    assert(public.cursor is Some && public.cursor->Some_0@ == "profile-a"@);
+    let ordinary = profile_listing_plan(None, false, None);
+    assert(ordinary.public_visibility is None && ordinary.owner is None && ordinary.cursor is None);
+    let result = profile_listing_plan(owner, public_only, cursor);
+    assert(result.owner == owner && result.cursor == cursor);
+    assert((result.public_visibility is Some) == public_only);
+    assert(public_only ==> result.public_visibility->Some_0@ == "public"@);
+}
+
+pub fn check_revision_page_profile(profile_found: bool, missing: u8) {
+    let absent = require_profile_for_revision_page(false, 9u8);
+    assert(absent is Err && absent->Err_0 == 9); // checks revision_page_profile_rule with check_revision_page_profile in profile_page_reads::profile_pages_keep_visibility_owner_and_revision_cursor_query
+    let present = require_profile_for_revision_page(true, 9u8);
+    assert(present is Ok);
+    let result = require_profile_for_revision_page(profile_found, missing);
+    assert((result is Ok) == profile_found);
+    assert(!profile_found ==> result->Err_0 == missing);
+}
+
+pub fn check_profile_page_trim(rows: Vec<u32>, limit: u16) {
+    let mut page = Vec::new();
+    page.push(11u32);
+    page.push(22u32);
+    let (retained, next) = trim_profile_page(page, 1);
+    assert(next == Some(0) && retained@ == seq![11u32]); // checks profile_page_trim_rule with check_profile_page_trim in profile_page_reads::profile_page_rows_use_the_last_retained_key_and_decode_the_lookahead
+    let mut exact = Vec::new();
+    exact.push(33u32);
+    let (retained, next) = trim_profile_page(exact, 1);
+    assert(next is None && retained@ == seq![33u32]);
+    let ghost previous = rows@;
+    let (retained, next) = trim_profile_page(rows, limit);
+    assert((next is Some) == (previous.len() > limit && previous.len() >= 2));
+    assert(previous.len() > limit ==> retained@ == previous.drop_last());
+    assert(previous.len() <= limit ==> retained@ == previous);
+    assert(next is Some ==> next->Some_0 as int + 1 == retained@.len());
+}
+
+pub fn check_profile_retry_pause(attempt: usize, initial: bool) {
+    let first = profile_retry_pause(0, true);
+    assert(first is Immediate); // checks profile_retry_pause_rule with check_profile_retry_pause in profile_retry_pause::publication_retry_skips_first_attempt_and_yields_on_ordinary_retry
+    let ordinary = profile_retry_pause(1, false);
+    assert(ordinary is Yield);
+    let start = profile_retry_pause(1, true);
+    assert(start matches ProfileRetryPause::SleepMillis(10));
+    let capped = profile_retry_pause(usize::MAX, true);
+    assert(capped matches ProfileRetryPause::SleepMillis(160));
+
+    let result = profile_retry_pause(attempt, initial);
+    assert((result is Immediate) == (attempt == 0));
+    assert((result is Yield) == (attempt > 0 && !initial));
+    assert((result is SleepMillis) == (attempt > 0 && initial));
+    if let ProfileRetryPause::SleepMillis(millis) = result {
+        assert(10 <= millis <= 160);
+        assert(attempt >= 5 ==> millis == 160);
+    }
+}
+
+pub fn check_operator_retirable_profile(id: &str, default_id: &str, protected: u8) {
+    proof {
+        reveal_strlit("agp_default_v2");
+        reveal_strlit("agp_user");
+    }
+    let default = operator_retirable_profile("agp_default_v2", "agp_default_v2", 7u8);
+    assert(default is Err && default->Err_0 == 7); // checks operator_retirable_profile_rule with check_operator_retirable_profile in profile_operator_retirement::operator_retirement_protects_only_the_default_of_the_selected_kind
+    let custom = operator_retirable_profile("agp_user", "agp_default_v2", 7u8);
+    assert(custom is Ok);
+    let result = operator_retirable_profile(id, default_id, protected);
+    assert((result is Err) == (id@ == default_id@));
+    assert(result is Err ==> result->Err_0 == protected);
+}
+
+pub fn check_operator_retirement_write(updated: Option<u8>) {
+    let missing = operator_retirement_write(None::<u8>);
+    assert(missing is ReadExisting); // checks operator_retirement_write_rule with check_operator_retirement_write in profile_operator_retirement::operator_retirement_requires_already_retired_evidence_after_a_miss
+    let present = operator_retirement_write(Some(9u8));
+    assert(present matches OperatorRetirementWrite::Updated(9));
+    let result = operator_retirement_write(updated);
+    assert((result is ReadExisting) == updated.is_none());
+    if let OperatorRetirementWrite::Updated(row) = result {
+        assert(updated == Some(row));
+    }
+}
+
+pub fn check_operator_retirement_evidence(readback: bool, retired: bool, conflict: u8) {
+    let active = operator_retirement_evidence(true, false, 5u8);
+    assert(active is Err && active->Err_0 == 5); // checks operator_retirement_evidence_rule with check_operator_retirement_evidence in profile_operator_retirement::operator_retirement_requires_already_retired_evidence_after_a_miss
+    let updated = operator_retirement_evidence(false, false, 5u8);
+    assert(updated is Ok);
+    let existing = operator_retirement_evidence(true, true, 5u8);
+    assert(existing is Ok);
+    let result = operator_retirement_evidence(readback, retired, conflict);
+    assert((result is Ok) == (!readback || retired));
+    assert(result is Err ==> result->Err_0 == conflict);
+}
+
+pub fn check_operator_profile_visibility(public: Option<bool>) {
+    let private = operator_profile_visibility(Some(false));
+    assert(private is Some && private->Some_0@ == "private"@); // checks operator_profile_visibility_rule with check_operator_profile_visibility in profile_operator_inventory::profile_inventory_filter_uses_exact_owner_visibility_and_cursor
+    let visible = operator_profile_visibility(Some(true));
+    assert(visible is Some && visible->Some_0@ == "public"@);
+    let absent = operator_profile_visibility(None);
+    assert(absent is None);
+    let result = operator_profile_visibility(public);
+    assert(result.is_some() == public.is_some());
+    assert(public == Some(true) ==> result->Some_0@ == "public"@);
+    assert(public == Some(false) ==> result->Some_0@ == "private"@);
+}
+
+pub fn check_operator_inventory_kind(filter: Option<&str>, kind: &str) {
+    proof {
+        reveal_strlit("agent");
+        reveal_strlit("sandbox");
+    }
+    let excluded = operator_inventory_includes_kind(Some("sandbox"), "agent");
+    assert(!excluded); // checks operator_inventory_kind_rule with check_operator_inventory_kind in profile_operator_inventory::operator_inventory_visits_the_selected_collections_in_order
+    let included = operator_inventory_includes_kind(Some("sandbox"), "sandbox");
+    assert(included);
+    let unfiltered = operator_inventory_includes_kind(None, "agent");
+    assert(unfiltered);
+    let result = operator_inventory_includes_kind(filter, kind);
+    assert(filter is None ==> result);
+    if let Some(filter) = filter {
+        assert(result == (filter@ == kind@));
+    }
+}
+
+pub fn check_operator_inventory_window(count: usize, limit: u16) {
+    let page = operator_inventory_window(5, 2);
+    assert(page == (2, Some(1))); // checks operator_inventory_window_rule with check_operator_inventory_window in profile_operator_inventory::operator_inventory_keeps_stable_global_order_and_last_retained_cursor
+    let exact = operator_inventory_window(2, 2);
+    assert(exact == (2, None));
+    let empty = operator_inventory_window(0, 2);
+    assert(empty == (0, None));
+    let result = operator_inventory_window(count, limit);
+    assert(result.0 <= count && result.0 <= limit);
+    assert(result.1.is_some() == (count > limit && limit > 0));
+    assert(result.1 is Some ==> result.1->Some_0 as int + 1 == result.0);
+}
+
+pub fn check_profile_draft_write(expected: u64, proposed: u64, retired: bool) {
+    let blocked = profile_draft_write_allowed(7, 8, true);
+    assert(!blocked); // checks profile_draft_write_rule with check_profile_draft_write in profile_draft_mutation::profile_draft_mutation_requires_successor_and_preserves_field_refusal_order
+    let next = profile_draft_write_allowed(7, 8, false);
+    assert(next);
+    let stale = profile_draft_write_allowed(7, 7, false);
+    assert(!stale);
+    let overflow = profile_draft_write_allowed(u64::MAX, 0, false);
+    assert(!overflow);
+    let allowed = profile_draft_write_allowed(expected, proposed, retired);
+    assert(allowed == (!retired && proposed as int == expected as int + 1));
+}
+
+pub fn check_profile_draft_availability(kind: &str, warmup: bool) {
+    proof {
+        reveal_strlit("sandbox");
+        reveal_strlit("workspace");
+    }
+    let workspace = profile_draft_availability("workspace", true);
+    assert(workspace == (false, false)); // checks profile_draft_availability_rule with check_profile_draft_availability in profile_draft_mutation::only_sandbox_warmup_requires_an_existing_publication_and_availability_update
+    let sandbox = profile_draft_availability("sandbox", true);
+    assert(sandbox == (true, true));
+    let idle = profile_draft_availability("sandbox", false);
+    assert(idle == (true, false));
+    let plan = profile_draft_availability(kind, warmup);
+    assert(plan.0 == (kind@ == "sandbox"@));
+    assert(plan.1 == (plan.0 && warmup));
+}
+
+pub fn check_retained_profile_kind(
+    retained: Option<bool>, fenced: Option<bool>, dated: bool, kind: Option<&str>,
+) {
+    proof {
+        reveal_strlit("agent");
+        reveal_strlit("workspace");
+        reveal_strlit("sandbox");
+        reveal_strlit("Agent");
+    }
+    let undated = retained_profile_kind(Some(true), Some(true), false, Some("agent"));
+    assert(undated is None); // checks retained_profile_kind_rule with check_retained_profile_kind in profile_retained_reader::retained_profile_refuses_partial_fences_after_schema_validation
+    let agent = retained_profile_kind(Some(true), Some(true), true, Some("agent"));
+    assert(agent == Some(RetainedProfileKind::Agent));
+    let workspace = retained_profile_kind(Some(true), Some(true), true, Some("workspace"));
+    assert(workspace == Some(RetainedProfileKind::Workspace));
+    let sandbox = retained_profile_kind(Some(true), Some(true), true, Some("sandbox"));
+    assert(sandbox == Some(RetainedProfileKind::Sandbox));
+    let unknown = retained_profile_kind(Some(true), Some(true), true, Some("Agent"));
+    assert(unknown is None);
+    let missing = retained_profile_kind(None, Some(true), true, Some("agent"));
+    assert(missing is None);
+    let selected = retained_profile_kind(retained, fenced, dated, kind);
+    assert(selected is Some ==> retained == Some(true) && fenced == Some(true) && dated);
+    assert(selected == Some(RetainedProfileKind::Workspace)
+        ==> kind is Some && kind->Some_0@ == "workspace"@);
+}
+
+pub fn check_retained_profile_field(row: Option<&str>, record: Option<&str>, canonical: &str) {
+    proof {
+        reveal_strlit("deleted-account");
+        reveal_strlit("another-owner");
+    }
+    let different = retained_profile_field_matches(Some("deleted-account"), Some("another-owner"), "deleted-account");
+    assert(!different); // checks retained_profile_field_rule with check_retained_profile_field in profile_retained_reader::retained_profile_refuses_unredacted_fields_and_preserves_legacy_identity_comparison
+    let matching = retained_profile_field_matches(Some("deleted-account"), Some("deleted-account"), "deleted-account");
+    assert(matching);
+    let missing = retained_profile_field_matches(Some("deleted-account"), None, "deleted-account");
+    assert(!missing);
+    let result = retained_profile_field_matches(row, record, canonical);
+    assert(result ==> row is Some && record is Some);
+    assert(result ==> row->Some_0@ == record->Some_0@ && record->Some_0@ == canonical@);
+}
+
+pub fn check_retained_profile_record(
+    draft: bool, fork: bool, stamp: &str, mirror: Option<&str>, row_id: Option<&str>, record_id: Option<&str>,
+) {
+    proof {
+        reveal_strlit("");
+        reveal_strlit("retired");
+        reveal_strlit("profile-a");
+        reveal_strlit("profile-b");
+    }
+    let forked = retained_profile_record_allowed(false, true, "retired", Some("retired"), Some("profile-a"), Some("profile-a"));
+    assert(!forked); // checks retained_profile_record_rule with check_retained_profile_record in profile_retained_reader::retained_profile_refuses_unredacted_fields_and_preserves_legacy_identity_comparison
+    let legacy = retained_profile_record_allowed(false, false, "retired", Some("retired"), None, Some(""));
+    assert(legacy);
+    let mismatched = retained_profile_record_allowed(false, false, "retired", Some("retired"), Some("profile-a"), Some("profile-b"));
+    assert(!mismatched);
+    let allowed = retained_profile_record_allowed(draft, fork, stamp, mirror, row_id, record_id);
+    assert(allowed ==> !draft && !fork && mirror is Some && mirror->Some_0@ == stamp@);
+    assert(allowed && row_id is Some && row_id->Some_0@ != ""@
+        ==> record_id is Some && record_id->Some_0@ == row_id->Some_0@);
+}
+
+pub fn check_profile_revision_row(
+    row_id: Option<&str>, row_revision: Option<i64>, id: &str, revision: u32,
+    digest: &str, stored_digest: &str,
+) {
+    proof {
+        reveal_strlit("agp_a");
+        reveal_strlit("agp_b");
+        reveal_strlit("content");
+        reveal_strlit("stale");
+    }
+    let wrong_digest = profile_revision_row_matches(Some("agp_a"), Some(7), "agp_a", 7, "content", "stale");
+    assert(!wrong_digest); // checks profile_revision_row_rule with check_profile_revision_row in profile_revision_reads::immutable_agent_revision_checks_exact_id_int64_and_digest
+    let exact = profile_revision_row_matches(Some("agp_a"), Some(7), "agp_a", 7, "content", "content");
+    assert(exact);
+    let wrong_id = profile_revision_row_matches(Some("agp_b"), Some(7), "agp_a", 7, "content", "content");
+    assert(!wrong_id);
+    let missing_number = profile_revision_row_matches(Some("agp_a"), None, "agp_a", 7, "content", "content");
+    assert(!missing_number);
+    let accepted = profile_revision_row_matches(row_id, row_revision, id, revision, digest, stored_digest);
+    assert(accepted ==> row_id is Some && row_id->Some_0@ == id@);
+    assert(accepted ==> row_revision is Some && row_revision->Some_0 >= 0
+        && row_revision->Some_0 as int == revision as int);
+    assert(accepted ==> digest@ == stored_digest@);
 }
 
 }

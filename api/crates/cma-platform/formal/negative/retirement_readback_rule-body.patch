@@ -1,0 +1,8 @@
+diff --git a/src/rules.rs b/src/rules.rs
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -1881,3 +1881,3 @@
+ pub fn confirm_retirement_readback<E>(retired_profile_exists: bool, not_found: E) -> Result<(), E> {
+-    if retired_profile_exists {
++    if !retired_profile_exists {
+         Ok(())

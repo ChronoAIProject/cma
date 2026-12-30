@@ -76,17 +76,7 @@ pub(super) fn read_profile(document: &Document) -> Result<WorkspaceProfile, Prof
 pub(super) fn read_revision(
     document: &Document,
 ) -> Result<WorkspaceProfileRevision, ProfileStoreError> {
-    let revision: WorkspaceProfileRevision = decode_record(document)?;
-    let digest = content_digest(&revision.content)?;
-    if !string_field_matches(document, "profile_id", revision.profile_id.as_str())
-        || !i64_field_matches(document, "revision", i64::from(revision.revision))
-        || digest != revision.digest
-    {
-        return Err(ProfileStoreError::Corrupt(
-            "workspace profile revision fields or digest disagree".into(),
-        ));
-    }
-    Ok(revision)
+    cma_platform::profiles::revision_reads::read_workspace_revision(document, decode_record)
 }
 
 #[async_trait::async_trait]
@@ -211,7 +201,7 @@ impl WorkspaceProfileStore for MongoProfileStore {
         ProfilePage<layer2_core::profiles::store::ProfileSummary<WorkspaceProfile>>,
         ProfileStoreError,
     > {
-        super::profiles::summaries::SummaryReader {
+        cma_platform::profiles::summaries::SummaryReader {
             client: &self.client,
             profiles: &self.workspace_profiles,
             revisions: &self.workspace_revisions,

@@ -7,9 +7,22 @@ mod availability;
 mod common;
 mod connections;
 mod digest;
+pub mod document_encoding;
+pub mod draft_mutation;
+pub mod draft_save;
+pub mod indexes;
+pub mod lookup;
 mod marketplace;
+pub mod operator_inventory;
+pub mod operator_retirement;
+pub mod page_reads;
 mod public_values;
+pub mod publication_write;
 pub mod references;
+pub mod retained_reader;
+pub mod retirement;
+pub mod retry_pause;
+pub mod revision_reads;
 mod sandbox;
 pub use crate::rules::valid_runtime_image;
 pub use availability::SandboxProfileAvailability;
@@ -17,6 +30,8 @@ mod validation;
 mod workspace;
 
 pub mod store;
+pub mod summaries;
+pub mod summary_query;
 
 pub use admin::{
     ProfileAdminQuery, ProfileAdminStore, ProfileAdminSummary, ProfileKind, ProfileLocator,

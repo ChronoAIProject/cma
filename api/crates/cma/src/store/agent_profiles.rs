@@ -76,17 +76,7 @@ pub(super) fn read_profile(document: &Document) -> Result<AgentProfile, ProfileS
 pub(super) fn read_revision(
     document: &Document,
 ) -> Result<AgentProfileRevision, ProfileStoreError> {
-    let revision: AgentProfileRevision = decode_record(document)?;
-    let digest = content_digest(&revision.content)?;
-    if !string_field_matches(document, "profile_id", revision.profile_id.as_str())
-        || !i64_field_matches(document, "revision", i64::from(revision.revision))
-        || digest != revision.digest
-    {
-        return Err(ProfileStoreError::Corrupt(
-            "agent profile revision fields or digest disagree".into(),
-        ));
-    }
-    Ok(revision)
+    cma_platform::profiles::revision_reads::read_agent_revision(document, decode_record)
 }
 
 #[async_trait::async_trait]
@@ -201,7 +191,7 @@ impl AgentProfileStore for MongoProfileStore {
         ProfilePage<layer2_core::profiles::store::ProfileSummary<AgentProfile>>,
         ProfileStoreError,
     > {
-        super::profiles::summaries::SummaryReader {
+        cma_platform::profiles::summaries::SummaryReader {
             client: &self.client,
             profiles: &self.agent_profiles,
             revisions: &self.agent_revisions,

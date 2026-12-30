@@ -1,0 +1,8 @@
+diff --git a/src/rules.rs b/src/rules.rs
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -1913,3 +1913,3 @@
+ pub fn profile_publication_revision(revision: u64) -> Option<u32> {
+-    if revision <= u32::MAX as u64 {
++    if revision < u32::MAX as u64 {
+         Some(revision as u32)

@@ -8,13 +8,13 @@ use layer1_public::rest::{
     AgentModelCatalog, AgentModelCatalogError, AgentModelView, CatalogueSnapshot,
 };
 use layer2_core::dependency_diagnostics::{Dependency, Failure, Reason};
-use layer2_core::{sandbox::Sandbox, seconds_from_rfc3339};
+use layer2_core::sandbox::Sandbox;
 
 use crate::sandbox::{CredentialMaterial, SandboxCredentialController};
 
 mod cache;
 pub(crate) use cache::CachedModelSupport;
-use cma_platform::model_catalogue::http;
+use cma_platform::model_catalogue::{credential_policy, http};
 #[cfg(test)]
 use http::MAX_BYTES;
 #[cfg(test)]
@@ -104,12 +104,9 @@ impl ChronoAgentModels {
             ));
         }
         let reaches = sandbox.credential.effective_reaches();
-        let service = ["chrono-llm-public", "chrono-llm"]
-            .into_iter()
-            .find(|name| reaches.iter().any(|s| s.as_str() == *name))
-            .ok_or_else(|| {
-                unavailable(Dependency::AuthenticationAuthority, Reason::ScopeMissing)
-            })?;
+        let service = credential_policy::catalogue_service(&reaches).ok_or_else(|| {
+            unavailable(Dependency::AuthenticationAuthority, Reason::ScopeMissing)
+        })?;
         let current = sandbox.credential.current.as_ref().ok_or_else(|| {
             unavailable(
                 Dependency::AuthenticationAuthority,
@@ -183,23 +180,24 @@ impl AgentModelCatalog for ChronoAgentModels {
 }
 
 fn validate_expiry(sandbox: &Sandbox) -> Result<Option<SystemTime>, AgentModelCatalogError> {
-    if !sandbox.credential.source.is_managed() {
-        return Ok(None);
-    }
-    let expiry = sandbox
-        .credential
-        .current
-        .as_ref()
-        .and_then(|current| seconds_from_rfc3339(&current.expires_at))
-        .and_then(|expiry| SystemTime::UNIX_EPOCH.checked_add(Duration::from_secs(expiry)))
-        .ok_or_else(|| unavailable(Dependency::AuthenticationAuthority, Reason::InvalidEvidence))?;
-    if SystemTime::now() >= expiry {
-        return Err(unavailable(
-            Dependency::AuthenticationAuthority,
-            Reason::CredentialExpired,
-        ));
-    }
-    Ok(Some(expiry))
+    use credential_policy::CatalogueExpiryError;
+
+    credential_policy::catalogue_credential_expiry(
+        sandbox.credential.source.is_managed(),
+        sandbox
+            .credential
+            .current
+            .as_ref()
+            .map(|current| current.expires_at.as_str()),
+        SystemTime::now,
+    )
+    .map_err(|error| {
+        let reason = match error {
+            CatalogueExpiryError::InvalidEvidence => Reason::InvalidEvidence,
+            CatalogueExpiryError::Expired => Reason::CredentialExpired,
+        };
+        unavailable(Dependency::AuthenticationAuthority, reason)
+    })
 }
 
 // formal: open — Map catalogue values to the unqualified REST rows and preserve the existing diagnostic on invalid evidence.

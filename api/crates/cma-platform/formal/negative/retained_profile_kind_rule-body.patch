@@ -1,0 +1,8 @@
+diff --git a/src/rules.rs b/src/rules.rs
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -2075,3 +2075,3 @@
+ ) -> Option<RetainedProfileKind> {
+-    if !matches!(retained, Some(true)) || !matches!(fenced, Some(true)) || !has_fence_date {
++    if !matches!(retained, Some(true)) || !matches!(fenced, Some(true)) {
+         return None;
