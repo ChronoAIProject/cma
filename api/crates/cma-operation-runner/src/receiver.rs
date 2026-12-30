@@ -313,14 +313,12 @@ pub fn idle_reopen_read<T>(
     })
 }
 
-/// Rule — A fresh observation must keep the same operation context and may only extend the lease expiry.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures revive_operation_renewal_result(observed, expected, context_matches, result)))]
-pub fn receiver_operation_renews(
-    observed: &ActiveOpLease,
-    expected: &ActiveOpLease,
-    context_matches: bool,
-) -> bool {
-    context_matches && observed.renews(expected)
+/// Rule — Preserve the complete claim frame and epoch while allowing only a lease extension.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures revive_operation_renewal_result(observed, expected, result)))]
+pub fn receiver_operation_renews(observed: ReceiverClaim<'_>, expected: ReceiverClaim<'_>) -> bool {
+    receiver_claim_context_matches(observed, expected)
+        && observed.epoch == expected.epoch
+        && observed.lease.renews(expected.lease)
 }
 
 /// Rule — Only the exact live Revive lease and its accepted receipt may reopen the retained receiver.
@@ -441,6 +439,31 @@ pub fn original_receiver_launch_is_absent(observed: ImageUpdateLaunchRead) -> bo
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures anchored_receiver_generation_result(generation, anchor, result)))]
 pub fn anchored_receiver_generation_matches(generation: u64, anchor: u64) -> bool {
     generation == anchor
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub enum ReceiverResource<'a> {
+    Sandbox,
+    Workspace(&'a str),
+    Agent(&'a str),
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub enum ReceiverQuiescence<'a> {
+    Allocation {
+        id: &'a str,
+        claim: Option<(&'a str, &'a str)>,
+        controller: Option<(&'a str, &'a str)>,
+    },
+    AgentSlot {
+        runtime: &'a str,
+        boot: &'a str,
+        slot: &'a str,
+        fence: u64,
+    },
+    RetainedRuntime(ReceiverIdentity<'a>),
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
@@ -770,6 +793,7 @@ pub enum ReviveFrom<'a> {
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
 pub struct ReceiverIdentity<'a> {
     pub runtime: &'a str,
     pub boot: &'a str,
@@ -967,6 +991,8 @@ pub fn receiver_send_action(observed: ReceiverSendObservation<'_>) -> ReceiverSe
 #[derive(Clone, Copy)]
 pub struct ReceiverClaim<'a> {
     pub sandbox: &'a str,
+    pub resource: ReceiverResource<'a>,
+    pub target: ReceiverQuiescence<'a>,
     pub lease: &'a ActiveOpLease,
     pub epoch: u64,
     pub generation: u64,
@@ -980,19 +1006,88 @@ pub enum ReceiverClaimPurpose {
     ConfirmReceiver,
 }
 
+/// Rule — Compare the optional provider object UID and resource version together.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures provider_object_frame_result(left, right, result)))]
+pub fn provider_object_frame_matches(
+    left: Option<(&str, &str)>,
+    right: Option<(&str, &str)>,
+) -> bool {
+    match (left, right) {
+        (Some((left_uid, left_version)), Some((right_uid, right_version))) => {
+            left_uid == right_uid && left_version == right_version
+        }
+        (None, None) => true,
+        _ => false,
+    }
+}
+
+/// Rule — Pin the resource and its complete quiescence target independently of epoch and numbered lease.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures receiver_claim_context_result(left, right, result)))]
+pub fn receiver_claim_context_matches(left: ReceiverClaim<'_>, right: ReceiverClaim<'_>) -> bool {
+    left.sandbox == right.sandbox
+        && left.generation == right.generation
+        && left.attempt == right.attempt
+        && match (left.resource, right.resource) {
+            (ReceiverResource::Sandbox, ReceiverResource::Sandbox) => true,
+            (ReceiverResource::Workspace(left), ReceiverResource::Workspace(right))
+            | (ReceiverResource::Agent(left), ReceiverResource::Agent(right)) => left == right,
+            _ => false,
+        }
+        && match (left.target, right.target) {
+            (
+                ReceiverQuiescence::Allocation {
+                    id: left,
+                    claim: left_claim,
+                    controller: left_controller,
+                },
+                ReceiverQuiescence::Allocation {
+                    id: right,
+                    claim: right_claim,
+                    controller: right_controller,
+                },
+            ) => {
+                left == right
+                    && provider_object_frame_matches(left_claim, right_claim)
+                    && provider_object_frame_matches(left_controller, right_controller)
+            }
+            (
+                ReceiverQuiescence::AgentSlot {
+                    runtime: left,
+                    boot: left_boot,
+                    slot: left_slot,
+                    fence: left_fence,
+                },
+                ReceiverQuiescence::AgentSlot {
+                    runtime: right,
+                    boot: right_boot,
+                    slot: right_slot,
+                    fence: right_fence,
+                },
+            ) => {
+                left == right
+                    && left_boot == right_boot
+                    && left_slot == right_slot
+                    && left_fence == right_fence
+            }
+            (
+                ReceiverQuiescence::RetainedRuntime(left),
+                ReceiverQuiescence::RetainedRuntime(right),
+            ) => {
+                left.runtime == right.runtime && left.boot == right.boot && left.home == right.home
+            }
+            _ => false,
+        }
+}
+
 /// Rule — Keep the exact claim except its lease expiry. Only confirmation can
 /// consider a newer owner epoch, which still requires fresh durable readback.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures worker_claim_scope_result(pinned, requested, resource_and_target_match, purpose, result)))]
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures worker_claim_scope_result(pinned, requested, purpose, result)))]
 pub fn worker_claim_matches(
     pinned: ReceiverClaim<'_>,
     requested: ReceiverClaim<'_>,
-    resource_and_target_match: bool,
     purpose: ReceiverClaimPurpose,
 ) -> bool {
-    resource_and_target_match
-        && pinned.sandbox == requested.sandbox
-        && pinned.generation == requested.generation
-        && pinned.attempt == requested.attempt
+    receiver_claim_context_matches(pinned, requested)
         && match purpose {
             ReceiverClaimPurpose::ProviderPlacement => pinned.epoch == requested.epoch,
             ReceiverClaimPurpose::ConfirmReceiver => pinned.epoch <= requested.epoch,

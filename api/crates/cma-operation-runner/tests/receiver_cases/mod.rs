@@ -31,6 +31,10 @@ use cma_operation_runner::receiver::{
     WorkerReceiverAuthority, WorkerReclaim, RETRIES_PER_PASS,
 };
 use cma_operation_runner::receiver::{native_claim_request_ids_match, NativeClaimRequestIds};
+use cma_operation_runner::receiver::{
+    provider_object_frame_matches, receiver_claim_context_matches,
+};
+use cma_operation_runner::receiver::{ReceiverQuiescence, ReceiverResource};
 use cma_runtime_wire::owner_protocol::SandboxOwnerToken;
 use cma_sandbox_domain::{
     lease::{ActiveOpLease, MajorOpKind, OpExecPhase},
@@ -414,6 +418,83 @@ fn worker_acquisition_plans_exact_custody_at_expiry_and_placement_boundaries() {
 }
 
 #[test]
+fn receiver_claim_requires_same_resource_and_complete_target() {
+    assert!(provider_object_frame_matches(None, None));
+    assert!(provider_object_frame_matches(
+        Some(("uid", "1")),
+        Some(("uid", "1"))
+    ));
+    assert!(!provider_object_frame_matches(
+        Some(("uid", "1")),
+        Some(("uid", "2"))
+    ));
+    assert!(!provider_object_frame_matches(
+        Some(("uid", "1")),
+        Some(("other", "1"))
+    ));
+    assert!(!provider_object_frame_matches(None, Some(("uid", "1"))));
+
+    let lease = ActiveOpLease::successor(
+        None,
+        "op".into(),
+        MajorOpKind::PauseSandbox,
+        "owner".into(),
+        1,
+    )
+    .unwrap();
+    let retained = ReceiverClaim {
+        sandbox: "sandbox",
+        resource: ReceiverResource::Agent("agent"),
+        target: ReceiverQuiescence::AgentSlot {
+            runtime: "runtime",
+            boot: "boot",
+            slot: "slot",
+            fence: 7,
+        },
+        lease: &lease,
+        epoch: 1,
+        generation: 2,
+        attempt: 3,
+    };
+    assert!(receiver_claim_context_matches(
+        retained,
+        ReceiverClaim {
+            epoch: 9,
+            ..retained
+        }
+    ));
+    for changed in [
+        ReceiverClaim {
+            resource: ReceiverResource::Workspace("agent"),
+            ..retained
+        },
+        ReceiverClaim {
+            resource: ReceiverResource::Agent("other"),
+            ..retained
+        },
+        ReceiverClaim {
+            target: ReceiverQuiescence::AgentSlot {
+                runtime: "runtime",
+                boot: "boot",
+                slot: "slot",
+                fence: 8,
+            },
+            ..retained
+        },
+        ReceiverClaim {
+            target: ReceiverQuiescence::RetainedRuntime(ReceiverIdentity {
+                runtime: "runtime",
+                boot: "boot",
+                home: "slot",
+            }),
+            ..retained
+        },
+    ] {
+        assert!(!receiver_claim_context_matches(retained, changed));
+    }
+}
+
+#[test]
 fn worker_claim_keeps_exact_frame_and_applies_epoch_by_purpose() {
     use ReceiverClaimPurpose::{ConfirmReceiver, ProviderPlacement};
 
@@ -427,14 +508,18 @@ fn worker_claim_keeps_exact_frame_and_applies_epoch_by_purpose() {
     .unwrap();
     let pinned = ReceiverClaim {
         sandbox: "sandbox",
+        resource: ReceiverResource::Sandbox,
+        target: ReceiverQuiescence::Allocation {
+            id: "alloc",
+            claim: Some(("claim", "1")),
+            controller: None,
+        },
         lease: &lease,
         epoch: 4,
         generation: 2,
         attempt: 1,
     };
-    let matches = |requested, resource_and_target_match, purpose| {
-        worker_claim_matches(pinned, requested, resource_and_target_match, purpose)
-    };
+    let matches = |requested, purpose| worker_claim_matches(pinned, requested, purpose);
     let mut expired_lease = lease.clone();
     expired_lease.lease_until_ms -= 1;
     let mut extended_lease = lease.clone();
@@ -444,12 +529,12 @@ fn worker_claim_keeps_exact_frame_and_applies_epoch_by_purpose() {
             lease: expiry_only,
             ..pinned
         };
-        assert!(matches(request, true, ProviderPlacement));
-        assert!(matches(request, true, ConfirmReceiver));
+        assert!(matches(request, ProviderPlacement));
+        assert!(matches(request, ConfirmReceiver));
     }
     let newer = ReceiverClaim { epoch: 5, ..pinned };
-    assert!(!matches(newer, true, ProviderPlacement));
-    assert!(matches(newer, true, ConfirmReceiver));
+    assert!(!matches(newer, ProviderPlacement));
+    assert!(matches(newer, ConfirmReceiver));
 
     let mut other_lease = lease.clone();
     other_lease.op_fence += 1;
@@ -472,11 +557,25 @@ fn worker_claim_keeps_exact_frame_and_applies_epoch_by_purpose() {
             ..pinned
         },
     ] {
-        assert!(!matches(request, true, ProviderPlacement));
-        assert!(!matches(request, true, ConfirmReceiver));
+        assert!(!matches(request, ProviderPlacement));
+        assert!(!matches(request, ConfirmReceiver));
     }
-    assert!(!matches(pinned, false, ProviderPlacement));
-    assert!(!matches(pinned, false, ConfirmReceiver));
+    let target_changed = ReceiverClaim {
+        target: ReceiverQuiescence::Allocation {
+            id: "alloc",
+            claim: Some(("claim", "2")),
+            controller: None,
+        },
+        ..pinned
+    };
+    let resource_changed = ReceiverClaim {
+        resource: ReceiverResource::Agent("agent"),
+        ..pinned
+    };
+    for changed in [target_changed, resource_changed] {
+        assert!(!matches(changed, ProviderPlacement));
+        assert!(!matches(changed, ConfirmReceiver));
+    }
 }
 
 #[test]
@@ -1494,13 +1593,51 @@ fn revive_readback_requires_same_context_and_forward_lease() {
     )
     .unwrap();
     let renewed = lease.renew(2_000).unwrap();
-    assert!(receiver_operation_renews(&lease, &lease, true));
-    assert!(receiver_operation_renews(&renewed, &lease, true));
-    assert!(!receiver_operation_renews(&lease, &renewed, true));
-    assert!(!receiver_operation_renews(&renewed, &lease, false));
+    let pinned = ReceiverClaim {
+        sandbox: "sandbox",
+        resource: ReceiverResource::Sandbox,
+        target: ReceiverQuiescence::RetainedRuntime(ReceiverIdentity {
+            runtime: "runtime",
+            boot: "boot",
+            home: "home",
+        }),
+        lease: &lease,
+        epoch: 2,
+        generation: 3,
+        attempt: 4,
+    };
+    let extending = ReceiverClaim {
+        lease: &renewed,
+        ..pinned
+    };
+    assert!(receiver_operation_renews(pinned, pinned));
+    assert!(receiver_operation_renews(extending, pinned));
+    assert!(!receiver_operation_renews(pinned, extending));
+    assert!(!receiver_operation_renews(
+        ReceiverClaim {
+            epoch: 3,
+            ..extending
+        },
+        pinned
+    ));
+    let different_boot = ReceiverClaim {
+        target: ReceiverQuiescence::RetainedRuntime(ReceiverIdentity {
+            runtime: "runtime",
+            boot: "other-boot",
+            home: "home",
+        }),
+        ..extending
+    };
+    assert!(!receiver_operation_renews(different_boot, pinned));
     let mut foreign = renewed.clone();
     foreign.op_fence += 1;
-    assert!(!receiver_operation_renews(&foreign, &lease, true));
+    assert!(!receiver_operation_renews(
+        ReceiverClaim {
+            lease: &foreign,
+            ..extending
+        },
+        pinned
+    ));
 }
 
 #[test]

@@ -1,3 +1,4 @@
+use cma_operation_runner::receiver::{provider_object_frame_matches, receiver_claim_context_matches, ReceiverQuiescence, ReceiverResource};
 use cma_operation_runner::receiver::{native_claim_request_ids_match, NativeClaimRequestIds};
 use cma_operation_runner::receiver::{
     advance_receiver_server_time, cold_rollback_step, ColdRollbackEvidence, ColdRollbackRead, displaced_claim_action, sandbox_worker_status, DisplacedClaimAction,
@@ -268,25 +269,80 @@ pub fn check_worker_lease_acquisition(fixture: &ActiveOpLease, lease: &ActiveOpL
     });
 }
 
-pub fn check_worker_claim_scope(lease: &ActiveOpLease, pinned: ReceiverClaim<'_>,
-    requested: ReceiverClaim<'_>, target_matches: bool) {
-    let fixture = ReceiverClaim { sandbox: "sandbox", lease, epoch: 4, generation: 2, attempt: 1 };
-    let next = ReceiverClaim { sandbox: "sandbox", lease, epoch: 5, generation: 2, attempt: 1 };
-    let provider = worker_claim_matches(fixture, next, true, ReceiverClaimPurpose::ProviderPlacement);
-    assert(!provider); // checks worker_claim_scope_result with check_worker_claim_scope in receiver_cases::worker_claim_keeps_exact_frame_and_applies_epoch_by_purpose
-    let accepted = worker_claim_matches(fixture, next, true, ReceiverClaimPurpose::ConfirmReceiver);
+pub fn fixture_receiver_claim(lease: &ActiveOpLease) -> ReceiverClaim<'_> {
+    ReceiverClaim {
+        sandbox: "sandbox", resource: ReceiverResource::Sandbox,
+        target: ReceiverQuiescence::Allocation { id: "allocation", claim: Some(("claim", "1")), controller: None },
+        lease, epoch: 4, generation: 2, attempt: 1,
+    }
+}
+
+pub fn check_provider_object_frame(left: Option<(&str, &str)>, right: Option<(&str, &str)>) {
+    proof { reveal_strlit("1"); reveal_strlit("2"); }
+    let different = provider_object_frame_matches(Some(("claim", "1")), Some(("claim", "2")));
+    assert(!different); // checks provider_object_frame_result with check_provider_object_frame in receiver_cases::receiver_claim_requires_same_resource_and_complete_target
+    let absent = provider_object_frame_matches(None, None);
+    assert(absent);
+    let result = provider_object_frame_matches(left, right);
+    assert(result <==> match (left, right) {
+        (Some((left_id, left_version)), Some((right_id, right_version))) =>
+            left_id@ == right_id@ && left_version@ == right_version@,
+        (None, None) => true,
+        _ => false,
+    });
+}
+
+pub fn check_receiver_claim_context(lease: &ActiveOpLease, left: ReceiverClaim<'_>, right: ReceiverClaim<'_>) {
+    proof { reveal_strlit("1"); reveal_strlit("2"); }
+    let original = fixture_receiver_claim(lease);
+    let foreign = ReceiverClaim {
+        target: ReceiverQuiescence::Allocation { id: "allocation", claim: Some(("claim", "2")), controller: None },
+        ..original
+    };
+    let different = receiver_claim_context_matches(original, foreign);
+    assert(!different); // checks receiver_claim_context_result with check_receiver_claim_context in receiver_cases::receiver_claim_requires_same_resource_and_complete_target
+    let same = receiver_claim_context_matches(original, original);
+    assert(same);
+    let actual = receiver_claim_context_matches(left, right);
+    assert(actual ==> left.sandbox@ == right.sandbox@ && left.generation == right.generation
+        && left.attempt == right.attempt);
+    assert(actual ==> match (left.resource, right.resource) {
+        (ReceiverResource::Sandbox, ReceiverResource::Sandbox) => true,
+        (ReceiverResource::Workspace(a), ReceiverResource::Workspace(b))
+        | (ReceiverResource::Agent(a), ReceiverResource::Agent(b)) => a@ == b@,
+        _ => false,
+    });
+    assert(actual && left.target is RetainedRuntime ==> right.target is RetainedRuntime
+        && left.target->RetainedRuntime_0.boot@ == right.target->RetainedRuntime_0.boot@
+        && left.target->RetainedRuntime_0.home@ == right.target->RetainedRuntime_0.home@);
+}
+
+pub fn check_worker_claim_scope(lease: &ActiveOpLease, pinned: ReceiverClaim<'_>, requested: ReceiverClaim<'_>) {
+    proof { reveal_strlit("1"); reveal_strlit("2"); }
+    let fixture = fixture_receiver_claim(lease);
+    let foreign = ReceiverClaim {
+        target: ReceiverQuiescence::Allocation { id: "allocation", claim: Some(("claim", "2")), controller: None },
+        ..fixture
+    };
+    let changed = worker_claim_matches(fixture, foreign, ReceiverClaimPurpose::ConfirmReceiver);
+    assert(!changed); // checks worker_claim_scope_result with check_worker_claim_scope in receiver_cases::worker_claim_keeps_exact_frame_and_applies_epoch_by_purpose
+    let next = ReceiverClaim { epoch: 5, ..fixture };
+    let provider = worker_claim_matches(fixture, next, ReceiverClaimPurpose::ProviderPlacement);
+    assert(!provider);
+    let accepted = worker_claim_matches(fixture, next, ReceiverClaimPurpose::ConfirmReceiver);
     assert(accepted);
 
     let ghost old = lease_facts(pinned.lease);
     let ghost new = lease_facts(requested.lease);
-    let ghost same = target_matches && pinned.sandbox@ == requested.sandbox@
-        && pinned.generation == requested.generation && pinned.attempt == requested.attempt
-        && old.0 == new.0 && old.1 == new.1 && old.2 == new.2 && old.3 == new.3
+    let ghost same_lease_frame = old.0 == new.0 && old.1 == new.1 && old.2 == new.2 && old.3 == new.3
         && old.4 == new.4 && old.6 == new.6 && old.7 == new.7;
-    let place = worker_claim_matches(pinned, requested, target_matches, ReceiverClaimPurpose::ProviderPlacement);
-    assert(place == (same && pinned.epoch == requested.epoch));
-    let confirm = worker_claim_matches(pinned, requested, target_matches, ReceiverClaimPurpose::ConfirmReceiver);
-    assert(confirm == (same && pinned.epoch <= requested.epoch));
+    let place = worker_claim_matches(pinned, requested, ReceiverClaimPurpose::ProviderPlacement);
+    assert(place ==> same_lease_frame && pinned.epoch == requested.epoch);
+    let confirm = worker_claim_matches(pinned, requested, ReceiverClaimPurpose::ConfirmReceiver);
+    assert(confirm ==> same_lease_frame && pinned.epoch <= requested.epoch);
+    assert(place ==> confirm);
+    assert(confirm ==> pinned.sandbox@ == requested.sandbox@
+        && pinned.generation == requested.generation && pinned.attempt == requested.attempt);
 }
 
 pub fn check_receiver_renewal(observed: Result<Option<u64>, u32>, retried: bool) {
@@ -598,18 +654,29 @@ pub fn check_revive_idle_reopen_read(target: Option<u64>, previous_boot: Option<
     }));
 }
 
-pub fn check_revive_operation_renewal(observed: &ActiveOpLease, expected: &ActiveOpLease, context_matches: bool) {
-    let foreign = receiver_operation_renews(expected, expected, false);
+pub fn check_revive_operation_renewal(lease: &ActiveOpLease, observed: ReceiverClaim<'_>, expected: ReceiverClaim<'_>) {
+    proof { reveal_strlit("b"); reveal_strlit("x"); }
+    let original = ReceiverClaim {
+        target: ReceiverQuiescence::RetainedRuntime(ReceiverIdentity { runtime: "runtime", boot: "b", home: "home" }),
+        ..fixture_receiver_claim(lease)
+    };
+    let other_boot = ReceiverClaim {
+        target: ReceiverQuiescence::RetainedRuntime(ReceiverIdentity { runtime: "runtime", boot: "x", home: "home" }),
+        ..original
+    };
+    let foreign = receiver_operation_renews(other_boot, original);
     assert(!foreign); // checks revive_operation_renewal_result with check_revive_operation_renewal in receiver_cases::revive_readback_requires_same_context_and_forward_lease
-    let exact = receiver_operation_renews(expected, expected, true);
+    let exact = receiver_operation_renews(original, original);
     assert(exact);
-    let current = receiver_operation_renews(observed, expected, context_matches);
-    let ghost old = lease_facts(expected);
-    let ghost new = lease_facts(observed);
-    assert(current ==> context_matches && new.5 >= old.5 && new.0 == old.0 && new.1 == old.1
+    let current = receiver_operation_renews(observed, expected);
+    let ghost old = lease_facts(expected.lease);
+    let ghost new = lease_facts(observed.lease);
+    assert(current ==> observed.epoch == expected.epoch && observed.sandbox@ == expected.sandbox@
+        && observed.generation == expected.generation && observed.attempt == expected.attempt);
+    assert(current ==> new.5 >= old.5 && new.0 == old.0 && new.1 == old.1
         && new.2 == old.2 && new.3 == old.3 && new.4 == old.4 && new.6 == old.6 && new.7 == old.7);
-    assert(!current ==> !context_matches || new.5 < old.5 || new.0 != old.0 || new.1 != old.1
-        || new.2 != old.2 || new.3 != old.3 || new.4 != old.4 || new.6 != old.6 || new.7 != old.7);
+    assert(current && expected.target is RetainedRuntime ==> observed.target is RetainedRuntime
+        && expected.target->RetainedRuntime_0.boot@ == observed.target->RetainedRuntime_0.boot@);
 }
 
 pub fn check_idle_reopen_receipt(status: SandboxStatus, stored: Option<&ActiveOpLease>, requested: &ActiveOpLease,

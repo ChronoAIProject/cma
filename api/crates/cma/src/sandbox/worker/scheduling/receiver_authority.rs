@@ -6,7 +6,7 @@ use cma_operation_runner::receiver::{
     receiver_epoch_requires_binding, receiver_renewal_plan, receiver_renewal_progress,
     receiver_scope_identity_matches, receiver_send_action, renewed_receiver_deadline,
     renewed_receiver_matches, worker_claim_matches, worker_receiver_authorizes,
-    worker_unbound_create_authorizes, ReceiverAcknowledgement, ReceiverClaim, ReceiverClaimPurpose,
+    worker_unbound_create_authorizes, ReceiverAcknowledgement, ReceiverClaimPurpose,
     ReceiverIdentity, ReceiverRenewal, ReceiverSendAction, ReceiverSendObservation,
     RetainedReceiver, TakeoverTarget, WorkerReceiverAuthority,
 };
@@ -98,17 +98,6 @@ fn authorizes_operation(claim: &OperationContext, authority: &SandboxOperationAu
     }
 }
 
-// formal: no decision — Borrow the receiver claim fields from the legacy operation context.
-fn receiver_claim(context: &OperationContext) -> ReceiverClaim<'_> {
-    ReceiverClaim {
-        sandbox: context.sandbox_id.as_str(),
-        lease: &context.lease,
-        epoch: context.owner_epoch,
-        generation: context.runtime_generation,
-        attempt: context.attempt,
-    }
-}
-
 pub(in crate::sandbox::worker) struct SandboxDispatchAuthority {
     enter_before: Instant,
     entry_witness: Option<&'static str>,
@@ -140,10 +129,8 @@ impl ReceiverScope {
     // formal: core — Compare the resource and target and sample placement after matching the claim. | receiver::worker_claim_matches
     fn accepts_claim(&self, claim: &OperationContext) -> bool {
         worker_claim_matches(
-            receiver_claim(&self.claim),
-            receiver_claim(claim),
-            self.claim.resource == claim.resource
-                && self.claim.quiescence_target == claim.quiescence_target,
+            self.claim.receiver_claim(),
+            claim.receiver_claim(),
             ReceiverClaimPurpose::ProviderPlacement,
         ) && self.accepts_placement()
     }
@@ -230,10 +217,8 @@ impl ReceiverScope {
         identity: &RuntimeIdentity,
     ) -> Result<Option<(ConfirmedSandboxReceiver, OperationContext)>, SandboxStoreError> {
         if !worker_claim_matches(
-            receiver_claim(&self.claim),
-            receiver_claim(claim),
-            self.claim.resource == claim.resource
-                && self.claim.quiescence_target == claim.quiescence_target,
+            self.claim.receiver_claim(),
+            claim.receiver_claim(),
             ReceiverClaimPurpose::ConfirmReceiver,
         ) {
             return Ok(None);
