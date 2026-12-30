@@ -1,3 +1,4 @@
+use cma_operation_runner::writer::{ordinary_write, OrdinaryWrite};
 use serde::{Deserialize, Serialize};
 
 use crate::ids::{SandboxId, SubjectId, WorkspaceId};
@@ -111,11 +112,11 @@ impl Workspace {
 
     /// Read the exact numbered operation projected by the store.
     pub fn operation_lease(&self) -> Option<&ActiveOpLease> {
-        self.work.op_lease.as_ref()
+        self.work.operation_lease()
     }
 
     pub fn hydrate_operation_lease(&mut self, lease: Option<ActiveOpLease>) {
-        self.work.op_lease = lease;
+        self.work.hydrate_operation_lease(lease);
     }
 
     pub fn is_initial_preparation(&self) -> bool {
@@ -230,7 +231,25 @@ impl Workspace {
         if !self.operation_is_due(now) {
             return Err(SandboxModelError::invalid_value("workspace.work.lease"));
         }
-        self.work.claim(holder, now, expires_at)
+        let (fence, next_fence) =
+            match ordinary_write(self.work.next_fence, &holder, now, &expires_at) {
+                OrdinaryWrite::Install { fence, next_fence } => (fence, next_fence),
+                OrdinaryWrite::InvalidLease => {
+                    return Err(SandboxModelError::invalid_value("workspace.work.lease"))
+                }
+                OrdinaryWrite::Exhausted => {
+                    return Err(SandboxModelError::invalid_value(
+                        "workspace.work.next_fence",
+                    ))
+                }
+            };
+        self.work.next_fence = next_fence;
+        self.work.lease = Some(super::WorkspaceWorkLease {
+            holder,
+            fence,
+            expires_at,
+        });
+        Ok(fence)
     }
 
     pub fn record_resolved_commit(&mut self, commit: String) -> Result<(), SandboxModelError> {

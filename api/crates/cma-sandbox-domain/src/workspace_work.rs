@@ -1,7 +1,11 @@
-use cma_operation_runner::writer::{ordinary_write, OrdinaryWrite};
 use serde::{Deserialize, Serialize};
 
-use super::SandboxModelError;
+use crate::execution::ProvisioningExecution;
+use crate::lease::ActiveOpLease;
+use crate::store::work_lease::WorkAuthorityProtocol;
+use crate::workspace_prepare_observations::WorkspacePrepareObservations;
+use crate::workspace_prepare_recovery::WorkspacePrepareRecovery;
+use crate::SandboxModelError;
 
 /// Finite ownership of Workspace scheduling.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -18,15 +22,15 @@ pub struct WorkspaceWorkLease {
 pub struct WorkspaceWorkState {
     /// Retained after switch-off; older strict readers cannot interpret this work.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub authority_protocol: Option<super::store::WorkAuthorityProtocol>,
+    pub authority_protocol: Option<WorkAuthorityProtocol>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub prepare_recovery: Option<Box<super::WorkspacePrepareRecovery>>,
+    pub prepare_recovery: Option<Box<WorkspacePrepareRecovery>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub prepare_observations: Option<Box<super::WorkspacePrepareObservations>>,
+    pub prepare_observations: Option<Box<WorkspacePrepareObservations>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub execution: Option<super::ProvisioningExecution>,
+    pub execution: Option<ProvisioningExecution>,
     #[serde(skip)]
-    pub(super) op_lease: Option<super::lifecycle::ActiveOpLease>,
+    op_lease: Option<ActiveOpLease>,
     pub ready_at: String,
     pub next_fence: u64,
     pub attempts: u32,
@@ -36,6 +40,7 @@ pub struct WorkspaceWorkState {
 
 impl WorkspaceWorkState {
     /// Return the last allocated fence, including on a terminal Workspace.
+    // formal: open — Prove the last nonzero fence or its absence.
     pub fn last_fence(&self) -> Option<u64> {
         self.next_fence.checked_sub(1).filter(|fence| *fence > 0)
     }
@@ -54,33 +59,17 @@ impl WorkspaceWorkState {
         }
     }
 
-    // formal: blocked — Rust trim supplies the existing Unicode whitespace rule, then the state installs the selected write. | create_workspace_claim_orders_through_memory_store
-    pub(super) fn claim(
-        &mut self,
-        holder: String,
-        now: &str,
-        expires_at: String,
-    ) -> Result<u64, SandboxModelError> {
-        let (fence, next_fence) = match ordinary_write(self.next_fence, &holder, now, &expires_at) {
-            OrdinaryWrite::Install { fence, next_fence } => (fence, next_fence),
-            OrdinaryWrite::InvalidLease => {
-                return Err(SandboxModelError::invalid_value("workspace.work.lease"))
-            }
-            OrdinaryWrite::Exhausted => {
-                return Err(SandboxModelError::invalid_value(
-                    "workspace.work.next_fence",
-                ))
-            }
-        };
-        self.next_fence = next_fence;
-        self.lease = Some(WorkspaceWorkLease {
-            holder,
-            fence,
-            expires_at,
-        });
-        Ok(fence)
+    // formal: no decision — Borrow the exact numbered operation projected by the store.
+    pub fn operation_lease(&self) -> Option<&ActiveOpLease> {
+        self.op_lease.as_ref()
     }
 
+    // formal: no decision — Hydrate the operation lease read alongside this workspace.
+    pub fn hydrate_operation_lease(&mut self, lease: Option<ActiveOpLease>) {
+        self.op_lease = lease;
+    }
+
+    // formal: open — Prove exact holder and fence equality on the existing lease.
     pub fn owns(&self, holder: &str, fence: u64) -> bool {
         self.lease
             .as_ref()
@@ -95,6 +84,7 @@ impl WorkspaceWorkState {
         self.lease = None;
     }
 
+    // formal: open — Prove refusal precedence and preserve all other custody fields.
     pub fn retry(
         &mut self,
         holder: &str,

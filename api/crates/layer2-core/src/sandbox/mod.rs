@@ -277,7 +277,6 @@ use cma_sandbox_domain::workspace_prepare_observations;
 use cma_sandbox_domain::workspace_prepare_recovery;
 mod workspace_prepare_recovery_policy;
 mod workspace_service;
-mod workspace_work;
 pub use workspace_prepare_observations::{
     WorkspacePrepareObservation, WorkspacePrepareObservations,
 };
@@ -433,7 +432,7 @@ pub use workspace_service::{
     CreateInlineWorkspace, CreateWorkspace, InlineWorkspaceSource, WorkspaceService,
     WorkspaceServiceError,
 };
-pub use workspace_work::{WorkspaceWorkLease, WorkspaceWorkState};
+pub use cma_sandbox_domain::workspace_work::{WorkspaceWorkLease, WorkspaceWorkState};
 pub use cma_sandbox_domain::worktree::Worktree;
 pub use cma_sandbox_domain::execution::ProvisioningExecution;
 pub use error::SandboxModelError;

@@ -2750,3 +2750,30 @@ items = [
     "workspace_prepare_recovery::WorkspacePrepareRecovery::original",
     "workspace_prepare_recovery::WorkspacePrepareRecovery::attempts",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Own retained Workspace work schedule, lease and fence state."
+items = [
+    "workspace_work::WorkspaceWorkLease",
+    "workspace_work::WorkspaceWorkLease::holder",
+    "workspace_work::WorkspaceWorkLease::fence",
+    "workspace_work::WorkspaceWorkLease::expires_at",
+    "workspace_work::WorkspaceWorkState",
+    "workspace_work::WorkspaceWorkState::authority_protocol",
+    "workspace_work::WorkspaceWorkState::prepare_recovery",
+    "workspace_work::WorkspaceWorkState::prepare_observations",
+    "workspace_work::WorkspaceWorkState::execution",
+    "workspace_work::WorkspaceWorkState::ready_at",
+    "workspace_work::WorkspaceWorkState::next_fence",
+    "workspace_work::WorkspaceWorkState::attempts",
+    "workspace_work::WorkspaceWorkState::lease",
+    "workspace_work::WorkspaceWorkState::last_fence",
+    "workspace_work::WorkspaceWorkState::new",
+    "workspace_work::WorkspaceWorkState::operation_lease",
+    "workspace_work::WorkspaceWorkState::hydrate_operation_lease",
+    "workspace_work::WorkspaceWorkState::owns",
+    "workspace_work::WorkspaceWorkState::reset_schedule",
+    "workspace_work::WorkspaceWorkState::retry",
+    "workspace_work",
+]

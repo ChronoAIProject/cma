@@ -83,3 +83,4 @@ pub const AGENT_IO_SCHEMA_VERSION: u16 = 1;
 
 #[cfg(verus_keep_ghost)]
 include!("lib_spec.rs");
+pub mod workspace_work;
