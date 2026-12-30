@@ -238,6 +238,7 @@ fn completed_transitions_return_the_requested_status() {
 mod admission_cases;
 mod lease_cases;
 mod placement_cases;
+mod pause_cases;
 
 #[test]
 fn authorization_audit_fields_and_refusals() {

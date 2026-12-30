@@ -52,6 +52,7 @@ allow = [
     "cma-pools",
     "cma-qualification",
     "cma-runtime-policy",
+    "cma-sandbox-ops",
     "cma-service-auth",
     "cma-service-migrations",
     "layer1-public",
@@ -238,6 +239,14 @@ layer = "sandbox-domain"
 allow = ["cma-types"]
 deny = ["getrandom", "mongodb", "reqwest", "tokio"]
 leaf = true
+
+[[packages]]
+id = "cma-sandbox-ops"
+name = "cma-sandbox-ops"
+manifest = "api/crates/cma-sandbox-ops/Cargo.toml"
+service = "agent-manager"
+layer = "helper"
+allow = ["cma-auth", "cma-kit-http", "layer2-core", "layer3-adapter"]
 
 [[packages]]
 id = "cma-service-auth"
@@ -621,13 +630,13 @@ allow = ["cma-runtime-wire"]
 [[known]]
 rule = "service-isolation"
 path = [
-    { from = "cma", to = "cmaeg-core", kind = "dev", manifest = "api/crates/cma/Cargo.toml", line = 78 },
+    { from = "cma", to = "cmaeg-core", kind = "dev", manifest = "api/crates/cma/Cargo.toml", line = 80 },
 ]
 
 [[known]]
 rule = "service-isolation"
 path = [
-    { from = "cma", to = "cmaeg", kind = "dev", manifest = "api/crates/cma/Cargo.toml", line = 79, requested = ["test-support"] },
+    { from = "cma", to = "cmaeg", kind = "dev", manifest = "api/crates/cma/Cargo.toml", line = 81, requested = ["test-support"] },
 ]
 
 [[known]]

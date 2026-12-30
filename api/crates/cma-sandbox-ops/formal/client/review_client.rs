@@ -1,0 +1,237 @@
+use cma_sandbox_ops::review_rules::*;
+use vstd::prelude::*;
+
+verus! {
+pub fn check_bound_inspection_rule() {
+    let result = bound_inspection(true, true, true, Some(Ok(false)));
+    assert(result == BoundInspection::Replaced); // checks bound_inspection_rule with check_bound_inspection_rule in bound_inspection_rule
+    let result = bound_inspection(false, true, false, Some(Ok(true)));
+    assert(result == BoundInspection::RuntimeRefused);
+    let result = bound_inspection(true, true, true, Some(Ok(true)));
+    assert(result == BoundInspection::Ready);
+}
+
+pub fn check_retained_check_rule() {
+    let result = retained_check(true, true, Some((false,true)));
+    assert(result == RecoveryCheck::AuthorityChanged); // checks retained_check_rule with check_retained_check_rule in retained_check_rule
+    let result = retained_check(true, false, Some((true,true)));
+    assert(result == RecoveryCheck::UnsupportedImage);
+    let result = retained_check(true, true, Some((true,true)));
+    assert(result == RecoveryCheck::Ready);
+}
+
+pub fn check_startup_admission_rule() {
+    let result = startup_admission(HoldState::Resuming { ready: false });
+    assert(result == StartupAdmission::Hold); // checks startup_admission_rule with check_startup_admission_rule in startup_admission_rule
+    let result = startup_admission(HoldState::Resuming { ready: true });
+    assert(result == StartupAdmission::Proceed);
+    let result = startup_admission(HoldState::Closed { decision: StartupAdmission::Probe });
+    assert(result == StartupAdmission::Probe);
+}
+
+pub fn check_keep_hold_entry_rule() {
+    let result = keep_hold_entry(true, false, false, true);
+    assert(result); // checks keep_hold_entry_rule with check_keep_hold_entry_rule in keep_hold_entry_rule
+    let result = keep_hold_entry(true, true, true, false);
+    assert(!result);
+    let result = keep_hold_entry(false, true, false, false);
+    assert(result);
+}
+
+pub fn check_permanent_quota_code_rule() {
+    let result = permanent_quota_code("billing_not_active");
+    assert(result); // checks permanent_quota_code_rule with check_permanent_quota_code_rule in permanent_quota_code_rule
+    let result = permanent_quota_code("rate_limit_exceeded");
+    assert(!result);
+}
+
+pub fn check_reserved_generation_rule() {
+    let result = reserved_generation(Some(7), true, 8);
+    assert(result == Some(7)); // checks reserved_generation_rule with check_reserved_generation_rule in reserved_generation_rule
+    let result = reserved_generation(None, false, 8);
+    assert(result.is_none());
+    let result = reserved_generation(None, true, 8);
+    assert(result == Some(8));
+}
+
+pub fn check_reserved_drift_rule() {
+    let result = reserved_drift(true, false);
+    assert(!result); // checks reserved_drift_rule with check_reserved_drift_rule in reserved_drift_rule
+    let result = reserved_drift(true, true);
+    assert(result);
+}
+
+pub fn check_unpublished_generation_rule() {
+    let result = unpublished_generation(1, Some(2), false);
+    assert(result.is_none()); // checks unpublished_generation_rule with check_unpublished_generation_rule in unpublished_generation_rule
+    let result = unpublished_generation(1, Some(2), true);
+    assert(result == Some(2));
+    let result = unpublished_generation(1, None, false);
+    assert(result == Some(1));
+}
+
+pub fn check_hydration_decision_rule() {
+    let result = hydration_decision(true, true, None);
+    assert(result == Hydration::MissingBoot); // checks hydration_decision_rule with check_hydration_decision_rule in hydration_decision_rule
+    let result = hydration_decision(false, true, None);
+    assert(result == Hydration::Skip);
+    let result = hydration_decision(true, false, None);
+    assert(result == Hydration::Hydrate(None));
+}
+
+pub fn check_observation_action_rule() {
+    let result = observation_action(true, ObservationKind::Unsupported, false);
+    assert(result == ObservationAction::OriginalError); // checks observation_action_rule with check_observation_action_rule in observation_action_rule
+    let result = observation_action(false, ObservationKind::Unsupported, false);
+    assert(result == ObservationAction::Fleet);
+    let result = observation_action(false, ObservationKind::Found, false);
+    assert(result == ObservationAction::WrongHandle);
+    let result = observation_action(true, ObservationKind::Found, true);
+    assert(result == ObservationAction::Exact);
+}
+
+pub fn check_launch_options_rule() {
+    let result = launch_options(Effort::XHigh, false, true);
+    assert(result.permission == LaunchPermission::Guarded && result.effort == Effort::XHigh && result.own_credential); // checks launch_options_rule with check_launch_options_rule in launch_options_rule
+    let result = launch_options(Effort::Minimal, true, false);
+    assert(result.permission == LaunchPermission::Autonomous && result.effort == Effort::Minimal && !result.own_credential);
+}
+
+pub fn check_capability_selection_rule() {
+    let result = capability_selection((false,false,true,false,false,false));
+    assert(result == (Capabilities { conversation: None, snapshot: None, steer: Some(Capability::Steer), interrupt: None, usage: None, resources: None })); // checks capability_selection_rule with check_capability_selection_rule in capability_selection_rule
+    let result = capability_selection((true,true,false,true,true,true));
+    assert(result == (Capabilities { conversation: Some(Capability::Conversation), snapshot: Some(Capability::Snapshot), steer: None, interrupt: Some(Capability::Interrupt), usage: Some(Capability::Usage), resources: Some(Capability::Resources) }));
+}
+
+pub fn check_sandbox_spec_choices_rule() {
+    let result = sandbox_spec_choices(true, false, true);
+    assert(result == (true,false,false)); // checks sandbox_spec_choices_rule with check_sandbox_spec_choices_rule in sandbox_spec_choices_rule
+    let result = sandbox_spec_choices(false, true, false);
+    assert(result == (false,true,true));
+}
+
+pub fn check_recovery_failure_rule() {
+    let result = recovery_failure(false, true);
+    assert(result == RecoveryFailure::ProviderEvidenceRefused); // checks recovery_failure_rule with check_recovery_failure_rule in recovery_failure_rule
+    let result = recovery_failure(false, false);
+    assert(result == RecoveryFailure::AuthorityChanged);
+    let result = recovery_failure(true, true);
+    assert(result == RecoveryFailure::EvidenceUnavailable);
+}
+
+pub fn check_reopening_retry_rule() {
+    let result = reopening_retry(RecoveryDisposition::AuthorityChanged);
+    assert(!result); // checks reopening_retry_rule with check_reopening_retry_rule in reopening_retry_rule
+    let result = reopening_retry(RecoveryDisposition::EvidenceUnavailable);
+    assert(result);
+}
+
+pub fn check_startup_provider_failure_rule() {
+    let result = startup_provider_failure(ProviderFailure::IdentityConflict);
+    assert(result == Some(StartupFailure::IdentityRefused)); // checks startup_provider_failure_rule with check_startup_provider_failure_rule in startup_provider_failure_rule
+    let result = startup_provider_failure(ProviderFailure::Other);
+    assert(result.is_none());
+}
+
+pub fn check_startup_correlation_rule() {
+    let result = startup_correlation("one", "two");
+    assert(!result); // checks startup_correlation_rule with check_startup_correlation_rule in startup_correlation_rule
+    let result = startup_correlation("one", "one");
+    assert(result);
+}
+
+pub fn check_create_origin_rule() {
+    let result = create_origin(CreateOrigin::ExistingWorkspace, "desktop");
+    assert(result.0@ == "existing_workspace"@ && result.1@ == "unknown"@); // checks create_origin_rule with check_create_origin_rule in create_origin_rule
+    let result = create_origin(CreateOrigin::Lifecycle, "desktop");
+    assert(result.0@ == "lifecycle"@ && result.1@ == "desktop"@);
+}
+
+pub fn check_same_lifecycle_operation_rule() {
+    let result = same_lifecycle_operation(Some("a"), Some("b"));
+    assert(!result); // checks same_lifecycle_operation_rule with check_same_lifecycle_operation_rule in same_lifecycle_operation_rule
+    let result = same_lifecycle_operation(Some("a"), Some("a"));
+    assert(result);
+    let result = same_lifecycle_operation(None, None);
+    assert(!result);
+}
+
+pub fn check_endpoint_scheme_rule() {
+    let result = endpoint_scheme(&[b'/', b'r'], false);
+    assert(result == EndpointScheme::Refuse); // checks endpoint_scheme_rule with check_endpoint_scheme_rule in endpoint_scheme_rule
+    let result = endpoint_scheme(&[b'e'], false);
+    assert(result == EndpointScheme::AddHttps);
+    let result = endpoint_scheme(&[b'h'], true);
+    assert(result == EndpointScheme::Keep);
+}
+
+pub fn check_json_media_rule() {
+    let result = json_media(true, ContentType::OtherParameter);
+    assert(!result); // checks json_media_rule with check_json_media_rule in json_media_rule
+    let result = json_media(true, ContentType::CharsetUtf8);
+    assert(result);
+}
+
+pub fn check_title_response_headers_rule() {
+    let result = title_response_headers(1, true, true, false);
+    assert(!result); // checks title_response_headers_rule with check_title_response_headers_rule in title_response_headers_rule
+    let result = title_response_headers(1, true, false, false);
+    assert(result);
+    let result = title_response_headers(2, true, false, false);
+    assert(!result);
+}
+
+pub fn check_model_body_rule() {
+    let result = model_body(20*1024, 20*1024, true);
+    assert(!result); // checks model_body_rule with check_model_body_rule in model_body_rule
+    let result = model_body(20*1024, 20*1024, false);
+    assert(result);
+}
+
+pub fn check_title_output_kind_rule() {
+    let result = title_output_kind(Some("output_text"), true);
+    assert(!result); // checks title_output_kind_rule with check_title_output_kind_rule in title_output_kind_rule
+    let result = title_output_kind(Some("output_text"), false);
+    assert(result);
+}
+
+pub fn check_suggestion_shape_rule() {
+    let result = suggestion_shape(false, 2, Some("assistant"), 1, Some("output_text"), Some(4096));
+    assert(!result); // checks suggestion_shape_rule with check_suggestion_shape_rule in suggestion_shape_rule
+    let result = suggestion_shape(false, 1, Some("assistant"), 1, Some("output_text"), Some(4096));
+    assert(result);
+    let result = suggestion_shape(false, 1, Some("assistant"), 1, Some("output_text"), Some(4097));
+    assert(!result);
+}
+
+pub fn check_suggestion_usage_rule() {
+    let result = suggestion_usage(Some(128), false, Some(32), true);
+    assert(result == (true, false)); // checks suggestion_usage_rule with check_suggestion_usage_rule in suggestion_usage_rule
+    let result = suggestion_usage(Some(129), true, Some(32), true);
+    assert(result == (false, true));
+}
+
+pub fn check_ascii_case_equal_rule() {
+    let result = ascii_case_equal(&[b'j'], &[b'x']);
+    assert(!result); // checks ascii_case_equal_rule with check_ascii_case_equal_rule in ascii_case_equal_rule
+    let result = ascii_case_equal(&[b'J'], &[b'j']);
+    assert(result);
+}
+
+pub fn check_suggestion_item_kind_rule() {
+    let result = suggestion_item_kind(Some("reasoning"));
+    assert(result); // checks suggestion_item_kind_rule with check_suggestion_item_kind_rule in suggestion_item_kind_rule
+    let result = suggestion_item_kind(Some("tool"));
+    assert(!result);
+}
+pub fn check_suggestion_headers_rule() {
+    let result = suggestion_headers(true, Some("application/json"), false, true);
+    assert(!result); // checks suggestion_headers_rule with check_suggestion_headers_rule in suggestion_headers_rule
+    let result = suggestion_headers(true, Some("application/json"), false, false);
+    assert(result);
+    let result = suggestion_headers(true, Some("text/plain"), false, false);
+    assert(!result);
+}
+
+}

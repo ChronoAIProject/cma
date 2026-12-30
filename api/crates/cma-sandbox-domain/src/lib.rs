@@ -10,6 +10,7 @@ pub mod capacity_recovery;
 mod error;
 mod execution_phase;
 pub mod lease;
+pub mod pause;
 pub mod placement;
 pub mod status;
 

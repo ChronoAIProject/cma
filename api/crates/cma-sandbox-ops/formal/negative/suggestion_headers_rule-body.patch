@@ -1,0 +1,8 @@
+--- a/src/review_rules.rs
++++ b/src/review_rules.rs
+@@ -581,3 +581,3 @@
+ ) -> bool {
+-    ok && media_type == Some("application/json") && !encoding && !protected
+-}
++    ok && media_type == Some("application/json") && !encoding
++}

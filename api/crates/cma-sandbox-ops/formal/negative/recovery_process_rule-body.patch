@@ -1,0 +1,9 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -235,5 +235,5 @@
+ ) -> RecoveryProcess {
+     if processes != 0 {
+-        return RecoveryProcess::ChildActivity;
++        return RecoveryProcess::EvidenceUnavailable;
+     }
+     if reopening && !credential_ready {
