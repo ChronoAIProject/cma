@@ -1,7 +1,9 @@
 --- a/src/rules.rs
 +++ b/src/rules.rs
-@@ -623,3 +623,3 @@
+@@ -926,5 +926,5 @@
+                 assert(erasure_operation_observed_result(required, operations@, true));
              }
 -            return true;
 +            return false;
          }
+         index += 1;
