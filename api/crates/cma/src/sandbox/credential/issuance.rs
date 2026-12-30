@@ -302,7 +302,7 @@ impl ManagedSandboxCredentials {
                 expired_api_approval,
             } = if active_maintenance {
                 self.tokens
-                    .maintenance_owner_token(sandbox, SystemTime::now())
+                    .maintenance_owner_token(sandbox, &SystemTime::now)
                     .await?
             } else {
                 MaintenanceOwnerToken {

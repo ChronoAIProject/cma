@@ -1,5 +1,8 @@
 //! Locate the exact consent which committed or renewed the current scope.
 use super::*;
+use cma_auth::auth::owner_renewal_rules::{
+    renewal_agent_is_original, renewal_approval_can_offer_agent, RenewalAgentLineage,
+};
 use futures_util::TryStreamExt;
 use layer2_core::sandbox::{Sandbox, SandboxStatus};
 use std::collections::{BTreeMap, BTreeSet};
@@ -110,11 +113,7 @@ impl MongoSandboxStore {
             let Some(AgentAccessDecision::Approved { authorization, .. }) = &record.decision else {
                 return Err(AgentAccessError::Forbidden.into());
             };
-            let provider_consent_id = if authorization.authority_id.starts_with("owner-api:") {
-                approval_consent::read(&parent, &record.id)?
-            } else {
-                None
-            };
+            let provider_consent_id = approval_consent::read(&parent, &record.id)?;
             Ok(Some(CredentialScopeApproval {
                 authority: authorization.clone(),
                 approved_at: record.approved_at,
@@ -124,7 +123,7 @@ impl MongoSandboxStore {
     }
 
     /// Project only the live Agent that can renew the existing approval chain.
-    // formal: blocked — Read the retained scope and exact Agent in the owner's snapshot. | owner_renewal_rules::approval_bearer_route
+    // formal: blocked — Read approval and Agent in one snapshot and apply the two eligibility rules. | renewal_approval_candidate, renewal_agent_eligibility
     pub(in crate::store) async fn renewal_approval_agent(
         &self,
         sandbox: &Sandbox,
@@ -146,11 +145,17 @@ impl MongoSandboxStore {
         let Some(previous) = latest_consent(records, sandbox).map_err(read_error)? else {
             return Ok(None);
         };
-        if !previous.phase.terminal()
-            || sandbox.in_flight_operation().is_some()
-            || !matches!(&previous.decision, Some(AgentAccessDecision::Approved { authorization, .. })
-                if authorization.authority_id.starts_with("owner-api:"))
-        {
+        let approval_authority = match &previous.decision {
+            Some(AgentAccessDecision::Approved { authorization, .. }) => {
+                Some(authorization.authority_id.as_bytes())
+            }
+            _ => None,
+        };
+        if !renewal_approval_can_offer_agent(
+            previous.phase.terminal(),
+            sandbox.in_flight_operation().is_some(),
+            approval_authority,
+        ) {
             return Ok(None);
         }
         let id = &previous.requester.agent_id;
@@ -163,14 +168,25 @@ impl MongoSandboxStore {
         };
         let agent = crate::store::agents::read_agent(&row)
             .map_err(|_| Error::Domain(AgentAccessError::Unavailable))?;
-        Ok((agent.status.is_live()
-            && agent.id == *id
-            && agent.sandbox_id == sandbox.id
-            && agent.owner == sandbox.owner
-            && agent.created_at == previous.requester.creation.agent_created_at
-            && agent.requested_stop_reason.is_none()
-            && agent.conversation.conversation_id.as_ref()
-                == Some(&previous.requester.conversation))
+        let requester = &previous.requester;
+        Ok(renewal_agent_is_original(
+            agent.status.is_live(),
+            agent.requested_stop_reason.is_some(),
+            RenewalAgentLineage {
+                agent: id.as_str(),
+                sandbox: requester.sandbox_id.as_str(),
+                owner: requester.owner.as_str(),
+                created_at: &requester.creation.agent_created_at,
+                conversation: Some(&requester.conversation),
+            },
+            RenewalAgentLineage {
+                agent: agent.id.as_str(),
+                sandbox: agent.sandbox_id.as_str(),
+                owner: agent.owner.as_str(),
+                created_at: &agent.created_at,
+                conversation: agent.conversation.conversation_id.as_deref(),
+            },
+        )
         .then(|| id.clone()))
     }
 }

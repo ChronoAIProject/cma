@@ -74,7 +74,7 @@ impl ManagedSandboxCredentials {
         let authority = maintenance_preparation(prepare_by, async {
             let authority = self
                 .tokens
-                .maintenance_owner_token(sandbox, SystemTime::now())
+                .maintenance_owner_token(sandbox, &SystemTime::now)
                 .await?;
             if let Some(approval) = authority.expired_api_approval {
                 self.tokens

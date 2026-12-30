@@ -72,7 +72,7 @@ impl OwnerTokenSource for ServiceAccessOwnerTokens {
     async fn maintenance_owner_token(
         &self,
         sandbox: &Sandbox,
-        now: SystemTime,
+        clock: &(dyn Fn() -> SystemTime + Sync),
     ) -> Result<MaintenanceOwnerToken, CredentialError> {
         let approval = self
             .store
@@ -86,7 +86,10 @@ impl OwnerTokenSource for ServiceAccessOwnerTokens {
             })?;
         let route = self
             .auth
-            .owner_approval_bearer_route(approval.as_ref().map(|approval| &approval.authority), now)
+            .owner_approval_bearer_route(
+                approval.as_ref().map(|approval| &approval.authority),
+                clock(),
+            )
             .map_err(renewal_authority_error)?;
         match route {
             ApprovalBearerRoute::Refused => return Err(CredentialError::RenewalApprovalRequired),
@@ -105,11 +108,27 @@ impl OwnerTokenSource for ServiceAccessOwnerTokens {
             }
             ApprovalBearerRoute::Live => {
                 let approval = approval.ok_or(CredentialError::RenewalApprovalRequired)?;
-                let (_, value) = self
+                let (_, value) = match self
                     .auth
                     .retained_owner_service_authority(&sandbox.owner, &approval.authority)
                     .await
-                    .map_err(renewal_authority_error)?;
+                {
+                    Ok(value) => value,
+                    Err(CommandAuthorizationError::Revoked) => {
+                        // A read that crossed expiry may report revoked even when
+                        // the lasting authority is still valid. Recheck on the next claim.
+                        let route = self
+                            .auth
+                            .owner_approval_bearer_route(Some(&approval.authority), clock())
+                            .map_err(renewal_authority_error)?;
+                        return Err(if cma_auth::auth::owner_renewal_rules::live_approval_refusal_should_defer(route) {
+                            CredentialError::RenewalAuthorityUnavailable
+                        } else {
+                            CredentialError::RenewalApprovalRequired
+                        });
+                    }
+                    Err(error) => return Err(renewal_authority_error(error)),
+                };
                 return Ok(MaintenanceOwnerToken {
                     value,
                     expired_api_approval: None,

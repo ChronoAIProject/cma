@@ -1,0 +1,7 @@
+--- a/src/auth/owner_renewal_rules.rs
++++ b/src/auth/owner_renewal_rules.rs
+@@ -99,3 +99,3 @@
+         route,
+-        ApprovalBearerRoute::Boundary | ApprovalBearerRoute::Expired
++        ApprovalBearerRoute::Boundary
+     )

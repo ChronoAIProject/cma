@@ -134,7 +134,7 @@ pub(crate) trait SandboxCredentialCustody: Send + Sync {
         _sandbox: &Sandbox,
         _intent: &super::CredentialIssuance,
         _observation: super::IssuanceObservation,
-        _now: SystemTime,
+        _clock: &(dyn Fn() -> SystemTime + Sync),
     ) -> Result<(), CredentialCustodyError> {
         Err(CredentialCustodyError::Unavailable(
             "issuance custody is not supported".into(),

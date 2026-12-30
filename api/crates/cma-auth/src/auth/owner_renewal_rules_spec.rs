@@ -90,4 +90,42 @@ pub open spec fn renewal_deadline(now_ms: i64, delay: int) -> int {
     if now_ms as int + delay > i64::MAX { i64::MAX as int } else { now_ms as int + delay }
 }
 
+pub open spec fn renewal_notice_visibility(active: bool, matching_hold: Option<bool>, visible: bool) -> bool {
+    visible == (active && matching_hold == Some(true))
+}
+
+pub open spec fn renewal_approval_candidate(
+    terminal: bool, operation_in_flight: bool, authority_id: Option<&[u8]>, eligible: bool,
+) -> bool {
+    eligible == (terminal && !operation_in_flight && authority_id.is_some()
+        && seq![111u8, 119u8, 110u8, 101u8, 114u8, 45u8, 97u8, 112u8, 105u8, 58u8]
+            .is_prefix_of(authority_id.unwrap()@))
+}
+
+pub open spec fn renewal_agent_eligibility(
+    live: bool, stopping: bool, approved: RenewalAgentLineage, observed: RenewalAgentLineage,
+    eligible: bool,
+) -> bool {
+    eligible == (live && !stopping
+        && approved.agent@ == observed.agent@
+        && approved.sandbox@ == observed.sandbox@
+        && approved.owner@ == observed.owner@
+        && approved.created_at@ == observed.created_at@
+        && approved.conversation.is_some() && observed.conversation.is_some()
+        && approved.conversation.unwrap()@ == observed.conversation.unwrap()@)
+}
+
+pub open spec fn renewal_evidence_retention(
+    id: &str, current: Option<&str>, pending: Seq<String>, keep: bool,
+) -> bool {
+    keep == ((current.is_some() && current.unwrap()@ == id@)
+        || (exists |i: int| 0 <= i < pending.len() && (#[trigger] pending[i])@ == id@))
+}
+
+pub open spec fn live_approval_refusal_result(route: ApprovalBearerRoute, defer: bool) -> bool {
+    &&& (route == ApprovalBearerRoute::Boundary ==> defer)
+    &&& (route == ApprovalBearerRoute::Expired ==> defer)
+    &&& (defer ==> route == ApprovalBearerRoute::Boundary || route == ApprovalBearerRoute::Expired)
+}
+
 }

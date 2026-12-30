@@ -1,13 +1,24 @@
 //! Provider evidence belongs to the approval and survives request lease writes.
 use super::*;
+use cma_auth::auth::owner_renewal_rules::retain_renewal_approval_evidence;
 use layer2_core::sandbox::Sandbox;
 use mongodb::bson::{self, Bson, Document};
-use std::collections::BTreeSet;
 
 // The Sandbox owner is fenced in the same transaction as the approval. All
 // serving versions update the parent with field-level writes, whereas old
 // access workers replace the entire request envelope on every claim.
 const CONSENTS: &str = "service_access_approval_consents";
+
+// formal: blocked — Encode the observed owner and revision in the MongoDB parent selector. | renewal_evidence_retention
+fn parent_filter(sandbox: &Sandbox) -> Result<Document, AgentAccessError> {
+    let revision = i64::try_from(sandbox.revision).map_err(|_| AgentAccessError::Unavailable)?;
+    Ok(crate::store::work_schema::query(doc! {
+        "_id": sandbox.id.as_str(),
+        "owner": sandbox.owner.as_str(),
+        "revision": revision,
+        "document_schema_version": DOCUMENT_SCHEMA_VERSION,
+    }))
+}
 
 // formal: blocked — Decode the optional parent evidence map, refusing malformed BSON. | owner_renewal_rules::may_renew_approved_scope
 fn read_consents(row: &Document) -> Result<Option<&Document>, AgentAccessError> {
@@ -18,7 +29,7 @@ fn read_consents(row: &Document) -> Result<Option<&Document>, AgentAccessError> 
     }
 }
 
-// formal: blocked — Add evidence within approval admission and retain eligible approvals in the same snapshot. | owner_renewal_rules::may_renew_approved_scope
+// formal: blocked — Read IDs in the approval transaction and write only to its fenced Sandbox. | renewal_evidence_retention
 pub(super) async fn record(
     store: &MongoSandboxStore,
     sandbox: &Sandbox,
@@ -29,10 +40,7 @@ pub(super) async fn record(
     let Some(provider_id) = provider_id else {
         return Ok(());
     };
-    let parent = doc! {
-        "_id": approval.requester.sandbox_id.as_str(),
-        "owner": approval.requester.owner.as_str(),
-    };
+    let parent = parent_filter(sandbox)?;
     let row = store
         .sandboxes
         .find_one(parent.clone())
@@ -49,12 +57,7 @@ pub(super) async fn record(
         // Only the current chain leaf and in-progress requests can supply the
         // owner of this scope or publish its successor. The parent write
         // serializes this pruning against an approval that publishes a scope.
-        let mut live_ids = BTreeSet::new();
-        if let Some(current) =
-            authority::current_consent_in_session(store, sandbox, session).await?
-        {
-            live_ids.insert(current.id);
-        }
+        let current = authority::current_consent_in_session(store, sandbox, session).await?;
         let mut cursor = store
             .agent_access_requests
             .find(doc! {
@@ -65,8 +68,9 @@ pub(super) async fn record(
             .projection(doc! { "_id": 1 })
             .session(&mut *session)
             .await?;
+        let mut pending = Vec::new();
         while let Some(row) = cursor.next(&mut *session).await {
-            live_ids.insert(
+            pending.push(
                 row?.get_str("_id")
                     .map_err(|_| AgentAccessError::Unavailable)?
                     .to_owned(),
@@ -74,7 +78,13 @@ pub(super) async fn record(
         }
         consents = consents
             .into_iter()
-            .filter(|(id, _)| live_ids.contains(id))
+            .filter(|(id, _)| {
+                retain_renewal_approval_evidence(
+                    id,
+                    current.as_ref().map(|approval| approval.id.as_str()),
+                    &pending,
+                )
+            })
             .collect();
     }
     consents.insert(
@@ -98,15 +108,9 @@ pub(super) async fn read_parent(
     sandbox: &Sandbox,
     session: &mut ClientSession,
 ) -> TxResult<Document> {
-    let revision = i64::try_from(sandbox.revision).map_err(|_| AgentAccessError::Unavailable)?;
     Ok(store
         .sandboxes
-        .find_one(crate::store::work_schema::query(doc! {
-            "_id": sandbox.id.as_str(),
-            "owner": sandbox.owner.as_str(),
-            "revision": revision,
-            "document_schema_version": DOCUMENT_SCHEMA_VERSION,
-        }))
+        .find_one(parent_filter(sandbox)?)
         .projection(doc! { CONSENTS: 1 })
         .session(session)
         .await?

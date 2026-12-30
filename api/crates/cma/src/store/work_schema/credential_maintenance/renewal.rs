@@ -1,6 +1,7 @@
 use super::*;
 use cma_auth::auth::owner_renewal_rules::{
-    next_renewal_hold, renewal_notice_due, renewal_scope_matches, renewal_wake_is_current,
+    next_renewal_hold, renewal_notice_due, renewal_notice_visible, renewal_scope_matches,
+    renewal_wake_is_current,
 };
 
 const WAKE_REVISION: &str = "credential_renewal_wake_revision";
@@ -66,14 +67,21 @@ impl Retry {
     }
 }
 
+// formal: core — Decode an active Sandbox's matching persisted hold before projecting its notice. | renewal_notice_visibility
 pub(in crate::store) fn read_renewal_notice(
     row: &Document,
     sandbox: &Sandbox,
 ) -> Result<bool, SandboxStoreError> {
-    Ok(
-        sandbox.status == layer2_core::sandbox::SandboxStatus::Active
-            && Retry::for_sandbox(row, sandbox)?.is_some_and(|retry| retry.notice),
-    )
+    let active = sandbox.status == layer2_core::sandbox::SandboxStatus::Active;
+    let matching_hold = if active {
+        Retry::for_sandbox(row, sandbox)?
+    } else {
+        None
+    };
+    Ok(renewal_notice_visible(
+        active,
+        matching_hold.map(|retry| retry.notice),
+    ))
 }
 
 pub(in crate::store) fn renewal_has_hold(

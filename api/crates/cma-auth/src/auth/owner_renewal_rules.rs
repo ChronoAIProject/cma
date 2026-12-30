@@ -5,6 +5,81 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 include!("owner_renewal_rules_spec.rs");
 
+#[derive(Clone, Copy)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct RenewalAgentLineage<'a> {
+    pub agent: &'a str,
+    pub sandbox: &'a str,
+    pub owner: &'a str,
+    pub created_at: &'a str,
+    pub conversation: Option<&'a str>,
+}
+
+/// A persisted notice is visible only during active service.
+#[cfg_attr(verus_keep_ghost, verus_spec(visible =>
+    ensures renewal_notice_visibility(active, matching_hold, visible)
+))]
+pub fn renewal_notice_visible(active: bool, matching_hold: Option<bool>) -> bool {
+    active && matches!(matching_hold, Some(true))
+}
+
+/// A settled API approval can be renewed when no Sandbox operation owns it.
+#[cfg_attr(verus_keep_ghost, verus_spec(eligible =>
+    ensures renewal_approval_candidate(terminal, operation_in_flight, authority_id, eligible)
+))]
+pub fn renewal_approval_can_offer_agent(
+    terminal: bool,
+    operation_in_flight: bool,
+    authority_id: Option<&[u8]>,
+) -> bool {
+    let prefix = [b'o', b'w', b'n', b'e', b'r', b'-', b'a', b'p', b'i', b':'];
+    match authority_id {
+        Some(id) => terminal && !operation_in_flight && id.starts_with(&prefix),
+        None => false,
+    }
+}
+
+/// The Agent that made the approval must still have its original lineage.
+#[cfg_attr(verus_keep_ghost, verus_spec(eligible =>
+    ensures renewal_agent_eligibility(live, stopping, approved, observed, eligible)
+))]
+pub fn renewal_agent_is_original(
+    live: bool,
+    stopping: bool,
+    approved: RenewalAgentLineage<'_>,
+    observed: RenewalAgentLineage<'_>,
+) -> bool {
+    live && !stopping
+        && approved.agent == observed.agent
+        && approved.sandbox == observed.sandbox
+        && approved.owner == observed.owner
+        && approved.created_at == observed.created_at
+        && match (approved.conversation, observed.conversation) {
+            (Some(approved), Some(observed)) => approved == observed,
+            _ => false,
+        }
+}
+
+/// Keep evidence only while its approval owns the scope or may still apply.
+#[cfg_attr(verus_keep_ghost, verus_spec(keep =>
+    ensures renewal_evidence_retention(id, current, pending@, keep)
+))]
+pub fn retain_renewal_approval_evidence(
+    id: &str,
+    current: Option<&str>,
+    pending: &[String],
+) -> bool {
+    if let Some(current) = current {
+        if current == id {
+            return true;
+        }
+    }
+    pending.iter().any(
+        #[cfg_attr(verus_keep_ghost, verus_spec(equal: bool => ensures equal == (candidate@ == id@)))]
+        |candidate| candidate.as_str() == id,
+    )
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub enum ApprovalBearerRoute {
@@ -13,6 +88,17 @@ pub enum ApprovalBearerRoute {
     Live,
     Boundary,
     Expired,
+}
+
+/// An ambiguous refusal after expiry is rechecked in a later claim.
+#[cfg_attr(verus_keep_ghost, verus_spec(defer =>
+    ensures live_approval_refusal_result(route, defer)
+))]
+pub fn live_approval_refusal_should_defer(route: ApprovalBearerRoute) -> bool {
+    matches!(
+        route,
+        ApprovalBearerRoute::Boundary | ApprovalBearerRoute::Expired
+    )
 }
 
 /// The recorded expiry second can coincide with MongoDB's removal of custody.

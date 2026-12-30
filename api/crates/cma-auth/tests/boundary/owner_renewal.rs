@@ -1,6 +1,108 @@
 use cma_auth::auth::owner_renewal_rules::{
-    approval_bearer_route, may_renew_approved_scope, renewal_scope_covers, ApprovalBearerRoute,
+    approval_bearer_route, live_approval_refusal_should_defer, may_renew_approved_scope,
+    renewal_agent_is_original, renewal_approval_can_offer_agent, renewal_notice_visible,
+    renewal_scope_covers, retain_renewal_approval_evidence, ApprovalBearerRoute,
+    RenewalAgentLineage,
 };
+
+#[test]
+fn a_live_read_refusal_defers_only_when_it_crosses_expiry() {
+    use ApprovalBearerRoute::{Boundary, Expired, Live, Ordinary, Refused};
+    for (route, expected) in [
+        (Live, false),
+        (Boundary, true),
+        (Expired, true),
+        (Ordinary, false),
+        (Refused, false),
+    ] {
+        assert_eq!(live_approval_refusal_should_defer(route), expected);
+    }
+}
+
+#[test]
+fn only_a_matching_active_notice_is_visible() {
+    assert!(renewal_notice_visible(true, Some(true)));
+    assert!(!renewal_notice_visible(false, Some(true)));
+    assert!(!renewal_notice_visible(true, Some(false)));
+    assert!(!renewal_notice_visible(true, None));
+}
+
+#[test]
+fn only_a_settled_api_approval_offers_its_agent() {
+    let api = Some(b"owner-api:fixture".as_slice());
+    assert!(renewal_approval_can_offer_agent(true, false, api));
+    assert!(!renewal_approval_can_offer_agent(false, false, api));
+    assert!(!renewal_approval_can_offer_agent(true, true, api));
+    assert!(!renewal_approval_can_offer_agent(
+        true,
+        false,
+        Some(b"personal:fixture")
+    ));
+    assert!(!renewal_approval_can_offer_agent(true, false, None));
+}
+
+#[test]
+fn only_the_original_live_agent_can_renew() {
+    let original = RenewalAgentLineage {
+        agent: "agt_a",
+        sandbox: "sbx_a",
+        owner: "owner-a",
+        created_at: "2026-12-01T12:00:00Z",
+        conversation: Some("conversation-a"),
+    };
+    assert!(renewal_agent_is_original(true, false, original, original));
+    assert!(!renewal_agent_is_original(false, false, original, original));
+    assert!(!renewal_agent_is_original(true, true, original, original));
+    for changed in [
+        RenewalAgentLineage {
+            agent: "agt_b",
+            ..original
+        },
+        RenewalAgentLineage {
+            sandbox: "sbx_b",
+            ..original
+        },
+        RenewalAgentLineage {
+            owner: "owner-b",
+            ..original
+        },
+        RenewalAgentLineage {
+            created_at: "2026-12-01T12:00:01Z",
+            ..original
+        },
+        RenewalAgentLineage {
+            conversation: Some("conversation-b"),
+            ..original
+        },
+        RenewalAgentLineage {
+            conversation: None,
+            ..original
+        },
+    ] {
+        assert!(!renewal_agent_is_original(true, false, original, changed));
+    }
+}
+
+#[test]
+fn evidence_keeps_current_and_pending_approval_ids() {
+    let pending = ["aar_pending".to_owned()];
+    assert!(retain_renewal_approval_evidence(
+        "aar_current",
+        Some("aar_current"),
+        &pending
+    ));
+    assert!(retain_renewal_approval_evidence(
+        "aar_pending",
+        Some("aar_current"),
+        &pending
+    ));
+    assert!(!retain_renewal_approval_evidence(
+        "aar_old",
+        Some("aar_current"),
+        &pending
+    ));
+    assert!(!retain_renewal_approval_evidence("aar_old", None, &[]));
+}
 
 #[test]
 fn owner_approval_expiry_is_exclusive() {

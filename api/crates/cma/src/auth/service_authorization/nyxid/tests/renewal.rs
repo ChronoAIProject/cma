@@ -229,16 +229,27 @@ async fn mongo_maintenance_renews_a_key_after_its_approval_bearer_was_purged() {
     let boundary = SystemTime::UNIX_EPOCH + Duration::from_secs(100);
     assert!(matches!(
         tokens
-            .maintenance_owner_token(&sandbox, boundary - Duration::from_secs(1))
+            .maintenance_owner_token(&sandbox, &|| boundary - Duration::from_secs(1))
             .await,
         Err(CredentialError::RenewalApprovalRequired)
     ));
     assert!(matches!(
-        tokens.maintenance_owner_token(&sandbox, boundary).await,
+        tokens.maintenance_owner_token(&sandbox, &|| boundary).await,
         Err(CredentialError::RenewalAuthorityUnavailable)
     ));
+    let samples = std::sync::atomic::AtomicUsize::new(0);
+    let crossed = || match samples.fetch_add(1, std::sync::atomic::Ordering::Relaxed) {
+        0 => boundary - Duration::from_millis(1),
+        1 => boundary + Duration::from_millis(1),
+        _ => panic!("the claim sampled more than two times"),
+    };
+    assert!(matches!(
+        tokens.maintenance_owner_token(&sandbox, &crossed).await,
+        Err(CredentialError::RenewalAuthorityUnavailable)
+    ));
+    assert_eq!(samples.into_inner(), 2);
     assert!(tokens
-        .maintenance_owner_token(&sandbox, boundary + Duration::from_secs(1))
+        .maintenance_owner_token(&sandbox, &|| boundary + Duration::from_secs(1))
         .await
         .unwrap()
         .expired_api_approval
