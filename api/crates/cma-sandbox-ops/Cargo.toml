@@ -1717,6 +1717,19 @@ items = [
 check = "exports"
 text = "Retain redacted credential material and qualify its exact selected service and repository."
 items = [
+    "credential_provided",
+    "credential_provided::SuppliedCredentialStore",
+    "credential_provided::SuppliedCredentialStore::insert",
+    "credential_provided::SuppliedCredentialStore::get",
+    "credential_provided::retain_supplied",
+    "credential_provided_rules",
+    "credential_provided_rules::SuppliedIdentity",
+    "credential_provided_rules::SuppliedIdentity::sandbox",
+    "credential_provided_rules::SuppliedIdentity::owner",
+    "credential_provided_rules::SuppliedIdentity::supplied_hash",
+    "credential_provided_rules::SuppliedIdentity::grant_fingerprint",
+    "credential_provided_rules::SuppliedIdentity::bearer",
+    "credential_provided_rules::supplied_replay_matches",
     "credential_material",
     "credential_material::CredentialCustodyError",
     "credential_material::CredentialCustodyError::Corrupt",

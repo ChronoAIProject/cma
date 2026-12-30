@@ -1,0 +1,5 @@
+--- a/src/credential_provided_rules.rs
++++ b/src/credential_provided_rules.rs
+@@ -29,1 +29,1 @@
+-                && expected.bearer == observed.bearer
++                && expected.bearer != observed.bearer

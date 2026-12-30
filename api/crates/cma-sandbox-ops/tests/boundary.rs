@@ -2177,6 +2177,9 @@ mod authority_worker;
 #[path = "boundary/credential_material.rs"]
 mod credential_material;
 
+#[path = "boundary/credential_provided.rs"]
+mod credential_provided;
+
 #[path = "boundary/funding_wire.rs"]
 mod funding_wire;
 

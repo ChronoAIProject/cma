@@ -913,6 +913,9 @@ include!("authority_worker.rs");
 
 include!("credential_material_client.rs");
 
+#[path = "credential_provided_client.rs"]
+mod credential_provided_client;
+
 include!("funding_wire.rs");
 
 include!("skill.rs");

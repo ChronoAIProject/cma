@@ -1,0 +1,5 @@
+--- a/src/credential_provided_rules_spec.rs
++++ b/src/credential_provided_rules_spec.rs
+@@ -8,1 +8,1 @@
+-            == (observed.sandbox@, observed.owner@, observed.supplied_hash.unwrap()@, observed.grant_fingerprint@, observed.bearer@)
++            == (observed.sandbox@, observed.owner@, observed.supplied_hash.unwrap()@, observed.grant_fingerprint@, expected.bearer@)

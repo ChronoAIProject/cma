@@ -1,5 +1,5 @@
 use super::*;
-use cma_sandbox_ops::credential_material_rules::{material_digest_matches, material_owner};
+use cma_sandbox_ops::credential_provided::{retain_supplied, SuppliedCredentialStore};
 use layer2_core::sandbox::binding::{BindingCredentialCustody, ProvidedCredential};
 use layer2_core::sandbox::SandboxCredentialSource;
 use layer2_core::{CoreError, ServiceId};
@@ -14,38 +14,26 @@ impl BindingCredentialCustody for ManagedSandboxCredentials {
         credential: &ProvidedCredential,
     ) -> Result<(), CoreError> {
         let material = Self::provided_material(sandbox_id, owner, services, credential)?;
-        match self.custody.insert(material.clone()).await {
-            Ok(()) => Ok(()),
-            Err(CredentialCustodyError::Duplicate) => {
-                let existing = self
-                    .custody
-                    .get(sandbox_id, 1)
-                    .await
-                    .map_err(failed)?
-                    .ok_or_else(|| {
-                        CoreError::RuntimeUnavailable(
-                            "provided credential custody disappeared".into(),
-                        )
-                    })?;
-                if !material_owner(
-                    existing.sandbox_id.as_str(),
-                    sandbox_id.as_str(),
-                    existing.owner.as_str(),
-                    owner.as_str(),
-                    existing.source == material.source,
-                ) || !material_digest_matches(
-                    &existing.authority.grant_fingerprint,
-                    &material.authority.grant_fingerprint,
-                ) || existing.value.expose() != material.value.expose()
-                {
-                    return Err(CoreError::InvalidState(
-                        "provided credential custody conflicts with this binding".into(),
-                    ));
-                }
-                Ok(())
-            }
-            Err(error) => Err(failed(error)),
-        }
+        retain_supplied(&SuppliedCustody(self.custody.as_ref()), material).await
+    }
+}
+
+struct SuppliedCustody<'a>(&'a dyn SandboxCredentialCustody);
+
+#[async_trait::async_trait]
+impl SuppliedCredentialStore for SuppliedCustody<'_> {
+    // formal: no decision — Forward the supplied record unchanged to the existing custody writer
+    async fn insert(&self, material: CredentialMaterial) -> Result<(), CredentialCustodyError> {
+        self.0.insert(material).await
+    }
+
+    // formal: no decision — Forward the original Sandbox ID and generation to the existing custody reader
+    async fn get(
+        &self,
+        sandbox_id: &SandboxId,
+        generation: u64,
+    ) -> Result<Option<CredentialMaterial>, CredentialCustodyError> {
+        self.0.get(sandbox_id, generation).await
     }
 }
 
@@ -100,8 +88,4 @@ impl ManagedSandboxCredentials {
         };
         Ok(material)
     }
-}
-
-fn failed(_: CredentialCustodyError) -> CoreError {
-    CoreError::RuntimeUnavailable("provided credential custody is unavailable".into())
 }

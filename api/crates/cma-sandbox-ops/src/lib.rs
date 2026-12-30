@@ -46,6 +46,8 @@ pub mod capacity_scheduler_rules;
 pub mod credential_fingerprint;
 pub mod credential_material;
 pub mod credential_material_rules;
+pub mod credential_provided;
+pub mod credential_provided_rules;
 pub mod funding;
 pub mod funding_rules;
 pub mod funding_wire_rules;
