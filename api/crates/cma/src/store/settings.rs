@@ -3,7 +3,11 @@
 use cma_platform::settings_storage::concurrency::SettingsConcurrency;
 #[cfg(test)]
 use cma_platform::settings_storage::SettingChanges;
-use cma_platform::settings_storage::{write::prepare_settings_write, SettingsDoc, SETTINGS_ID};
+use cma_platform::settings_storage::{
+    read::{read_revision, read_snapshot},
+    write::prepare_settings_write,
+    SettingsDoc, SETTINGS_ID,
+};
 use layer2_core::platform::ConcurrencySettings;
 use layer2_core::{
     PlatformSettingChanges, PlatformSettings, PlatformSettingsStore, StoreError,
@@ -21,11 +25,6 @@ use super::{
     profile_draft_admission::{self, Error as AdmissionError, Mutation, Pins},
     schema::{self, DOCUMENT_SCHEMA_VERSION},
 };
-
-mod read;
-
-#[cfg(test)]
-mod read_tests;
 
 pub(super) const SETTINGS: &str = "platform_settings";
 const DUPLICATE_KEY: i32 = 11_000;
@@ -142,7 +141,7 @@ impl MongoPlatformSettingsStore {
 impl PlatformSettingsStore for MongoPlatformSettingsStore {
     async fn read(&self) -> Result<StoredPlatformSettings, StoreError> {
         let stored =
-            read::read_snapshot(&self.settings, self.initial_settings, schema::require_current)
+            read_snapshot(&self.settings, self.initial_settings, schema::require_current)
                 .await?;
         self.observe(&stored);
         Ok(stored)
@@ -223,7 +222,7 @@ impl MongoPlatformSettingsStore {
             }
             Ok(None) => Err(StoreError::RevisionConflict {
                 expected: expected_revision,
-                actual: read::read_revision(&self.settings, schema::require_current).await?,
+                actual: read_revision(&self.settings, schema::require_current).await?,
             }),
             Err(AdmissionError::Driver(error))
                 if is_duplicate_key(&error)
@@ -231,7 +230,7 @@ impl MongoPlatformSettingsStore {
             {
                 Err(StoreError::RevisionConflict {
                     expected: expected_revision,
-                    actual: read::read_revision(&self.settings, schema::require_current).await?,
+                    actual: read_revision(&self.settings, schema::require_current).await?,
                 })
             }
             Err(AdmissionError::ReferenceUnavailable) => Err(StoreError::ReferenceUnavailable(

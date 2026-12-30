@@ -2,6 +2,7 @@
 
 pub mod barrier;
 pub mod concurrency;
+pub mod read;
 pub mod write;
 
 use mongodb::bson::{doc, Bson, Document};

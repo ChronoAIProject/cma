@@ -1,9 +1,9 @@
+use cma_platform::platform::PlatformSettings;
 use cma_platform::settings_defaults::InitialSettings;
+use cma_platform::settings_storage::read::{decode_revision, decode_snapshot};
 use cma_platform::settings_storage::SettingsDoc;
-use layer2_core::{PlatformSettings, StoreError};
+use cma_types::StoreError;
 use mongodb::bson::serialize_to_document;
-
-use super::read::{decode_revision, decode_snapshot};
 
 fn check_schema(version: i64) -> Result<(), StoreError> {
     if version == 4 {

@@ -5,9 +5,11 @@ use mongodb::{
     Collection,
 };
 
-use cma_platform::settings_defaults::InitialSettings;
-use cma_platform::settings_storage::{from_doc, read_settings, SettingsDoc, SETTINGS_ID};
-use layer2_core::{StoreError, StoredPlatformSettings};
+use crate::platform_service::StoredPlatformSettings;
+use crate::settings_defaults::InitialSettings;
+use crate::StoreError;
+
+use super::{from_doc, read_settings, SettingsDoc, SETTINGS_ID};
 
 pub async fn read_snapshot(
     settings: &Collection<SettingsDoc>,
