@@ -1,0 +1,9 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -1388,6 +1388,5 @@
+
+ pub open spec fn current_policy_share(share: &ResourceShare, scope: &ResourceScope) -> bool {
+     &&& cma_types::resource_access::resource_share_validation(share, true)
+-    &&& share.revoked_at is None
+     &&& share_scope_result(&share.owner, Some(&share.selector), scope, true)
+ }

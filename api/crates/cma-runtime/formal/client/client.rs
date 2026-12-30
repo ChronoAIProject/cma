@@ -6,9 +6,39 @@ use vstd::prelude::*;
 use vstd::string::StringSliceAdditionalSpecFns;
 
 mod home_binding_client;
-mod observed_owner;
+mod filesystem_rules_client;
+mod workspace_receipt_path_client;
+mod upstream_route_client;
+mod observed_owner_client;
 
+mod checkpoint_layout_client;
+mod checkpoint_selection_client;
+#[path = "mutation_subject_client.rs"]
+mod mutation_subject_client;
+mod workspace_name_client;
+mod serving_recovery_client;
+#[path = "ledger_admission_client.rs"]
+mod ledger_admission_client;
+
+mod upstream_policy_client;
+
+#[path = "journal_operation_client.rs"]
+mod journal_operation_client;
+#[path = "journal_receipt_client.rs"]
+mod journal_receipt_client;
+
+#[path = "skill_install_policy_client.rs"]
+mod skill_install_policy_client;
 verus! {
+    pub fn check_stored_fence(stored: Option<&[u8]>) {
+        let value = read_stored_fence(stored);
+        assert(stored is Some ==> value != Some(0u64)); // checks stored_fence_read_rule with check_stored_fence in stored_fence_defaults_only_for_a_missing_row
+        let missing = read_stored_fence(None);
+        let short = read_stored_fence(Some(&[7u8]));
+        let positive = read_stored_fence(Some(&[0u8, 0, 0, 0, 0, 0, 0, 7]));
+        assert(missing == Some(0u64) && short is None && positive == Some(7u64));
+    }
+
     pub fn check_owner_admission(epoch: u64, incoming: u64, exact_owner: bool, retired: bool) {
         let replay = admit_owner(Some(7), 7, true, true);
         assert(!replay); // checks owner_is_admissible as owner_admission with check_owner_admission in owner_admission_contract
@@ -1141,3 +1171,5 @@ verus! {
         assert forall|i:int| accepted && 0 <= i < count implies #[trigger] rows@[i].exit_code == 0 by {}
     }
 }
+
+mod retained_exclusions_client;

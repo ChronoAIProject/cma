@@ -1,0 +1,7 @@
+--- a/src/rules/document_effects.rs
++++ b/src/rules/document_effects.rs
+@@ -121,3 +121,3 @@
+         source.len(),
+-        title_text(title) && markdown_bytes(source) && origin,
++        markdown_bytes(source) && origin,
+     )

@@ -1,0 +1,9 @@
+--- a/src/rules/document_effects_spec.rs
++++ b/src/rules/document_effects_spec.rs
+@@ -46,4 +46,6 @@
+ pub open spec fn fuzzy_recipient_standing_result(caller: &str, subject: &str, result: Option<(&str, bool)>) -> bool {
++    if subject@ == caller@ { true } else {
+     &&& (result is Some) <==> super::recipient_text_result(subject, caller, true)
+     &&& result is Some ==> result->Some_0.0@ == subject@ && !result->Some_0.1
++    }
+ }

@@ -1,0 +1,7 @@
+--- a/src/stale_turn_match_rules.rs
++++ b/src/stale_turn_match_rules.rs
+@@ -110,3 +110,3 @@
+                 && 0 < source.cursor
+-                && source.cursor < u64::MAX
++                && source.cursor <= u64::MAX
+                 && ascii_hex_has_width(source.payload_sha256.as_str().as_bytes(), 64)

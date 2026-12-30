@@ -56,13 +56,6 @@ pub fn check_reclamation_attempt_plan() {
     assert(plan.attempts@ == seq![0u32, 1u32, 2u32, 3u32, 4u32] && plan.exhausted == Unavailable); // checks reclamation_attempt_plan_result with reclamation_client::check_reclamation_attempt_plan in reclamation_attempt_boundary
 }
 
-pub fn check_write_failure(error: cma_documents::rules::DocumentError) {
-    let retry = write_failure(WriteFailure::Driver { confirmed_retry: true });
-    let refuse = write_failure(WriteFailure::Driver { confirmed_retry: false });
-    let domain = write_failure(WriteFailure::Domain(error));
-    assert(retry == Ok(()) && refuse == Err(Unavailable) && domain == Err(error)); // checks write_failure_result with reclamation_client::check_write_failure in reclamation_attempt_boundary
-}
-
 pub fn check_binding_namespace(namespace: &str) {
     let required = binding_namespace(true, Some(7u32), false, Some(namespace));
     let bound = binding_namespace(false, Some(7u32), true, Some(namespace));

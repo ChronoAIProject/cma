@@ -1,0 +1,7 @@
+--- a/src/stale_turn_match_rules_spec.rs
++++ b/src/stale_turn_match_rules_spec.rs
+@@ -126,3 +126,3 @@
+     if target_coordinates(&seal.target) != target_coordinates(target) {
+-        !result
++        true
+     } else if stale_target_with_parser(target, parse, false) && !result {

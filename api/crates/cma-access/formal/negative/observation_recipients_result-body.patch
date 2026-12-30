@@ -1,0 +1,11 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -2377,7 +2377,7 @@
+         assert(shares@.take(index as int) =~= shares@);
+     }
+     if let ResourceOwner::Organization { subject } = owner {
+-        organizations.push(subject);
++        let _ = subject;
+     }
+     organizations
+ }

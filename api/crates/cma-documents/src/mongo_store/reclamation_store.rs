@@ -10,9 +10,9 @@ use super::{
 };
 use crate::document_artifacts::{DocumentError, DocumentSourceReservation};
 use crate::document_storage::maintenance::ConfirmedDeletion;
+use crate::rules::mongo_write::{write_failure, WriteFailure};
 use crate::rules::reclamation_checks::{
-    legacy_reclamation_claim, reclamation_attempt_plan, terminal_lookup, write_failure,
-    WriteFailure,
+    legacy_reclamation_claim, reclamation_attempt_plan, terminal_lookup,
 };
 use cma_am_mongo_primitives::transactions::is_confirmed_body_retry;
 use futures_util::TryStreamExt;
@@ -249,7 +249,7 @@ impl ReclamationStore {
             .map_err(|_| DocumentError::Unavailable)?
     }
 
-    // formal: core — MongoDocumentHooks::commit_transaction and the driver retry label supply the commit result. reclamation_attempt_plan bounds the loop and supplies exhaustion and write_failure selects confirmed body retries. commit_action requires a known commit or confirmed retry and refuses an uncertain outcome. | rules::reclamation_checks::write_failure
+    // formal: core — MongoDocumentHooks::commit_transaction and the driver retry label supply the commit result. reclamation_attempt_plan bounds the loop and supplies exhaustion and write_failure selects confirmed body retries. commit_action requires a known commit or confirmed retry and refuses an uncertain outcome. | rules::reclamation_checks::reclamation_attempt_plan
     async fn attempt(&self, action: &Action<'_>) -> Result<Outcome, DocumentError> {
         let plan = reclamation_attempt_plan();
         for _ in plan.attempts {

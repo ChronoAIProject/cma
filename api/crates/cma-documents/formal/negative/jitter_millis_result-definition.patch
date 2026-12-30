@@ -1,0 +1,9 @@
+--- a/src/rules/storage_effects_spec.rs
++++ b/src/rules/storage_effects_spec.rs
+@@ -57,4 +57,6 @@
+ pub open spec fn jitter_millis_result(millis: u128, result: u64) -> bool {
++    if millis > u64::MAX as u128 { true } else {
+     &&& result as u128 <= millis
+     &&& (result as u128 == millis || result == u64::MAX)
++    }
+ }

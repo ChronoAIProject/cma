@@ -1,0 +1,7 @@
+--- a/src/checkpoint_selection.rs
++++ b/src/checkpoint_selection.rs
+@@ -14,3 +14,3 @@
+ pub fn checkpoint_root_allowed(directory: bool, symlink: bool) -> bool {
+-    directory && !symlink
++    directory || symlink
+ }

@@ -1,0 +1,7 @@
+--- a/src/stale_turn_match_rules_spec.rs
++++ b/src/stale_turn_match_rules_spec.rs
+@@ -94,3 +94,3 @@
+     if !target_identifies_stop(target, true) {
+-        !result
++        true
+     } else {

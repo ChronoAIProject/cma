@@ -1,0 +1,8 @@
+--- a/src/rules/document_effects_spec.rs
++++ b/src/rules/document_effects_spec.rs
+@@ -3,3 +3,5 @@
+ pub open spec fn deletion_id_result(id: Seq<u8>, result: Result<(), DocumentError>) -> bool {
++    if id.len() == 7 { true } else {
+     result == if super::id_bytes_result(id, b"doc_"@, true) { Ok(()) } else { Err(DocumentError::NotFound) }
++    }
+ }

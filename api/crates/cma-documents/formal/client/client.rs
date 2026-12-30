@@ -2088,5 +2088,96 @@ pub fn check_fenced_delete_request(key: &[u8])
 }
 }
 
+verus! {
+
+pub fn check_baseline_accounting(sources: &[DocumentSourceReservation])
+    requires
+        sources@.len() == 1,
+        checked_source_result(sources@[0], Ok(())),
+{
+    let owner = &sources[0].owner_hash;
+    let result = baseline_accounting(sources);
+    reveal_with_fuel(baseline_prefix, 2);
+    let ghost expected = seq![1u64, sources@[0].bytes, 1u64];
+    assert(result is Ok && result->Ok_0.owners.deep_view().contains_key(owner@) && result->Ok_0.owners.deep_view()[owner@] == expected); // checks baseline_accounting_result with check_baseline_accounting in inventory_counts_two_digests_for_one_document_and_refuses_duplicate_objects
+}
+
+proof fn baseline_example_prefix(sources: Seq<DocumentSourceReservation>)
+    requires
+        sources.len() == 3,
+        forall|i: int| 0 <= i < 3 ==> checked_source_result(#[trigger] sources[i], Ok(())),
+        sources[0].owner_hash@ == sources[1].owner_hash@,
+        sources[0].document_id@ == sources[1].document_id@,
+        sources[0].sha256@ != sources[1].sha256@,
+        sources[2].owner_hash@ != sources[0].owner_hash@,
+    ensures
+        forall|i: int| 0 <= i <= 3 ==> #[trigger] baseline_prefix(sources, i) is Ok,
+        baseline_prefix(sources, 3)->Ok_0.owners[sources[0].owner_hash@]
+            == seq![1u64, (sources[0].bytes as int + sources[1].bytes as int) as u64, 2u64],
+        baseline_prefix(sources, 3)->Ok_0.owners[sources[2].owner_hash@]
+            == seq![1u64, sources[2].bytes, 1u64],
+{
+    reveal_with_fuel(baseline_prefix, 4);
+    assert forall|i: int| 0 <= i <= 3 implies #[trigger] baseline_prefix(sources, i) is Ok by {
+        assert(i == 0 || i == 1 || i == 2 || i == 3);
+    }
+}
+
+pub fn check_baseline_accounting_with_distinct_digests(sources: &[DocumentSourceReservation])
+    requires
+        sources@.len() == 3,
+        forall|i: int| 0 <= i < 3 ==> checked_source_result(#[trigger] sources@[i], Ok(())),
+        sources@[0].owner_hash@ == sources@[1].owner_hash@,
+        sources@[0].document_id@ == sources@[1].document_id@,
+        sources@[0].sha256@ != sources@[1].sha256@,
+        sources@[2].owner_hash@ != sources@[0].owner_hash@,
+{
+    proof {
+        baseline_example_prefix(sources@);
+    }
+    let first_owner = &sources[0].owner_hash;
+    let second_owner = &sources[2].owner_hash;
+    let distinct = baseline_accounting(sources);
+    assert(distinct is Ok) by {
+        reveal_with_fuel(baseline_prefix, 2);
+    }
+    let ghost total = sources@[0].bytes as int + sources@[1].bytes as int;
+    let ghost expected_first = seq![1u64, total as u64, 2u64];
+    let ghost expected_second = seq![1u64, sources@[2].bytes, 1u64];
+    assert(distinct->Ok_0.owners.deep_view()[first_owner@] == expected_first
+        && distinct->Ok_0.owners.deep_view()[second_owner@] == expected_second);
+}
+
+pub fn check_baseline_first_duplicate(sources: &[DocumentSourceReservation])
+    requires
+        sources@.len() == 2,
+        checked_source_result(sources@[0], Ok(())),
+        checked_source_result(sources@[1], Ok(())),
+        sources@[0].owner_hash@ == sources@[1].owner_hash@,
+        sources@[0].document_id@ == sources@[1].document_id@,
+        sources@[0].sha256@ == sources@[1].sha256@,
+{
+    let actual = baseline_accounting(sources);
+    reveal_with_fuel(baseline_prefix, 3);
+    assert(actual == Err(Invalid));
+}
+
+}
+
 #[path = "reclamation_client.rs"]
 mod reclamation_client;
+
+#[path = "storage_effects_client.rs"]
+mod storage_effects_client;
+
+#[path = "document_effects_client.rs"]
+mod document_effects_client;
+
+#[path = "mongo_quota_client.rs"]
+mod mongo_quota_client;
+
+#[path = "mongo_records_client.rs"]
+mod mongo_records_client;
+
+#[path = "mongo_write_client.rs"]
+mod mongo_write_client;

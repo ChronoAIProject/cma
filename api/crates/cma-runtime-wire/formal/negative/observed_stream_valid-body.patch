@@ -1,0 +1,7 @@
+--- a/src/stale_turn_evidence_rules.rs
++++ b/src/stale_turn_evidence_rules.rs
+@@ -21,3 +21,3 @@
+     let width = stream.as_str().as_bytes().len();
+-    stream_evidence_matches(width, true) && parse(stream)
++    stream_evidence_matches(width, true)
+ }

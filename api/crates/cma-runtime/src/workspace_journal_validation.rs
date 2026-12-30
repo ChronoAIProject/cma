@@ -1,6 +1,9 @@
 use cma_runtime::admission::{journal_replay, workspace_operation, JournalKey, JournalOperation};
 use cma_runtime::admission::{
-    receipt_binding, setup_receipts, workspace_receipt, ReceiptEvidence, SetupCommand, SourceCommit,
+    receipt_binding, setup_receipts, workspace_receipt, ReceiptEvidence, SetupCommand,
+};
+use cma_runtime::workspace_receipt_path::{
+    workspace_receipt_path, workspace_receipt_source, WorkspaceReceiptSource,
 };
 use sha2::{Digest, Sha256};
 use std::path::Path;
@@ -155,7 +158,7 @@ fn receipt_is_absent_or(
     record.receipt.as_ref().is_none_or(validate)
 }
 
-// formal: blocked — Borrow source tags from Serde and compare Path with the native workspace root. | workspace_receipt_contract
+// formal: blocked — std::path::Components decodes the native paths. workspace_receipt_path, workspace_receipt_source and workspace_receipt prove the exact receipt decision. | workspace_receipt_path_contract
 fn valid_workspace_receipt(
     request: &cma_runtime_wire::workspace::WorkspaceRequest,
     receipt: &cma_runtime_wire::workspace::WorkspaceReceipt,
@@ -163,12 +166,19 @@ fn valid_workspace_receipt(
 ) -> bool {
     use cma_runtime_wire::workspace::WorkspaceSource;
     let source = match &request.source {
-        WorkspaceSource::RepositorySnapshot { .. } => SourceCommit::Snapshot,
+        WorkspaceSource::Init => WorkspaceReceiptSource::Init,
+        WorkspaceSource::Clone { .. } => WorkspaceReceiptSource::Clone,
+        WorkspaceSource::RepositorySnapshot { .. } => WorkspaceReceiptSource::RepositorySnapshot,
         WorkspaceSource::PublicRepositorySnapshot { commit, .. } => {
-            SourceCommit::Public(commit.as_bytes())
+            WorkspaceReceiptSource::PublicRepositorySnapshot(commit.as_bytes())
         }
-        _ => SourceCommit::Absent,
     };
+    // The caller has already validated the name as one normal component.
+    let home: Vec<_> = home.iter().map(|part| part.as_encoded_bytes()).collect();
+    let path: Vec<_> = Path::new(&receipt.path)
+        .iter()
+        .map(|part| part.as_encoded_bytes())
+        .collect();
     workspace_receipt(
         (
             receipt.operation_id.as_bytes(),
@@ -181,9 +191,9 @@ fn valid_workspace_receipt(
             request.workspace_id.as_bytes(),
         ),
         (receipt.name.as_bytes(), request.name.as_bytes()),
-        Path::new(&receipt.path) == home.join(&request.name),
+        workspace_receipt_path(&home, request.name.as_bytes(), &path),
         receipt.resolved_commit.as_bytes(),
-        source,
+        workspace_receipt_source(source),
         receipt.source_commit.as_deref().map(str::as_bytes),
     )
 }
@@ -515,6 +525,47 @@ mod trash_tests {
 
 #[cfg(test)]
 mod setup_tests {
+    #[test]
+    fn workspace_receipt_binds_home_path_and_public_source() {
+        use super::valid_workspace_receipt;
+        use cma_runtime_wire::workspace::{WorkspaceReceipt, WorkspaceRequest, WorkspaceSource};
+        use std::path::Path;
+
+        let request = WorkspaceRequest {
+            operation_id: "prepare".into(),
+            request_sha256: "1".repeat(64),
+            workspace_id: "w".into(),
+            name: "project".into(),
+            source: WorkspaceSource::PublicRepositorySnapshot {
+                url: "https://github.com/example/project".into(),
+                commit: "a".repeat(40),
+            },
+            clone_depth: 1,
+            repository_connection_id: None,
+        };
+        let mut receipt = WorkspaceReceipt {
+            operation_id: request.operation_id.clone(),
+            request_sha256: request.request_sha256.clone(),
+            workspace_id: request.workspace_id.clone(),
+            name: request.name.clone(),
+            path: "/home//cma/./project/".into(),
+            resolved_commit: "b".repeat(40),
+            source_commit: Some("a".repeat(40)),
+        };
+        let home = Path::new("/home/cma");
+        assert!(valid_workspace_receipt(&request, &receipt, home));
+        assert!(!valid_workspace_receipt(
+            &request,
+            &receipt,
+            Path::new("/home/other")
+        ));
+        receipt.path = "/home/cma/other".into();
+        assert!(!valid_workspace_receipt(&request, &receipt, home));
+        receipt.path = "/home/cma/project".into();
+        receipt.source_commit = Some(receipt.resolved_commit.clone());
+        assert!(!valid_workspace_receipt(&request, &receipt, home));
+    }
+
     use super::valid_setup_receipt;
     use cma_runtime_wire::workspace::{SetupReceipt, WorkspaceSetupRequest};
     use cma_runtime_wire::CommandReceipt;

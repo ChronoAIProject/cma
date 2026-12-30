@@ -148,7 +148,7 @@ async fn fenced_deletion_requires_confirmation_for_the_exact_key_and_generation(
     let mut peer = Peer::start().await;
     let client = client(&peer, true);
     let key = failure_tests::key();
-    for (index, status) in [404, 200, 200, 200].into_iter().enumerate() {
+    for (index, status) in [404, 200, 200, 200, 204].into_iter().enumerate() {
         let namespace = client.namespace_sha256();
         let client = client.clone();
         let request_key = key.clone();
@@ -165,7 +165,7 @@ async fn fenced_deletion_requires_confirmation_for_the_exact_key_and_generation(
                 .collect();
         assert_eq!(query["key"], key);
         assert_eq!(query["mutationGeneration"], "3");
-        if status == 404 {
+        if status != 200 {
             request.respond(status, "");
             assert_eq!(
                 finish(task).await.unwrap_err().error,
@@ -424,4 +424,28 @@ async fn maintenance_replays_unauthorized_at_most_once_without_transport_retries
             assert_eq!(peer.count(), if status == 401 { 4 } else { 2 });
         }
     }
+}
+
+#[tokio::test]
+async fn bucket_fallback_refuses_non_success_and_provider_error_before_listing() {
+    let mut peer = Peer::start().await;
+    let client = client(&peer, true);
+    let unavailable = operation(&client, true);
+    authorize(&mut peer).await;
+    peer.next().await.respond(400, "");
+    peer.next().await.respond(302, "");
+    assert_eq!(
+        finish(unavailable).await.unwrap_err().error,
+        DocumentError::Unavailable
+    );
+    let corrupt = operation(&client, true);
+    peer.next().await.respond(400, "");
+    peer.next()
+        .await
+        .json(json!({"data":{"objects":[]},"error":{"message":"refused"}}));
+    assert_eq!(
+        finish(corrupt).await.unwrap_err().error,
+        DocumentError::Corrupt
+    );
+    assert_eq!(peer.count(), 5);
 }

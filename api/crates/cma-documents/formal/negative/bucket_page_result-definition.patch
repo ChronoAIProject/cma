@@ -1,0 +1,6 @@
+--- a/src/rules/storage_effects_spec.rs
++++ b/src/rules/storage_effects_spec.rs
+@@ -52,3 +52,2 @@
+         &&& (page.1 is Some) <==> continues
+-        &&& continues ==> page.1->Some_0@ == retained[255]@
+     }

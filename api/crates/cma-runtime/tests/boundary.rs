@@ -1,6 +1,20 @@
+#[path = "boundary/upstream_policy.rs"]
+mod upstream_policy;
+#[path = "boundary/filesystem_rules.rs"]
+mod filesystem_rules;
 #[path = "boundary/observed_owner.rs"]
 mod observed_owner;
 
+#[path = "boundary/checkpoint_layout.rs"]
+mod checkpoint_layout;
+#[path = "boundary/checkpoint_selection.rs"]
+mod checkpoint_selection;
+#[path = "boundary/mutation_subject.rs"]
+mod mutation_subject;
+#[path = "boundary/workspace_name.rs"]
+mod workspace_name;
+#[path = "boundary/serving_recovery.rs"]
+mod serving_recovery;
 use cma_runtime::decisions::{
     admit_owner, begin_ledger_entry, credential_plan, credential_request, restart_delay,
     restart_failure_expired, restart_healthy, revoke_owner, safe_component, stale_fence,
@@ -1568,3 +1582,317 @@ fn initial_binding_identity_contract() {
         assert!(!initial_binding_matches(Some((wrong, false)), expected));
     }
 }
+
+#[test]
+fn workspace_receipt_path_contract() {
+    use cma_runtime::workspace_receipt_path::workspace_receipt_path;
+
+    let home: &[&[u8]] = &[b"/", b"home", b"cma"];
+    assert!(workspace_receipt_path(
+        home,
+        b"project",
+        &[b"/", b"home", b"cma", b"project"]
+    ));
+    for wrong in [
+        &[b"/".as_slice(), b"home", b"cma", b"other"][..],
+        &[b"/".as_slice(), b"home", b"else", b"project"][..],
+        &[b"home".as_slice(), b"cma", b"project"][..],
+        &[b"/".as_slice(), b"home", b"cma", b"project", b"nested"][..],
+    ] {
+        assert!(!workspace_receipt_path(home, b"project", wrong));
+    }
+}
+
+#[test]
+fn workspace_receipt_source_contract() {
+    use cma_runtime::admission::SourceCommit;
+    use cma_runtime::workspace_receipt_path::{
+        workspace_receipt_source, WorkspaceReceiptSource::*,
+    };
+    let public = workspace_receipt_source(PublicRepositorySnapshot(b"requested"));
+    assert!(matches!(public, SourceCommit::Public(commit) if commit == b"requested"));
+    assert!(matches!(
+        workspace_receipt_source(RepositorySnapshot),
+        SourceCommit::Snapshot
+    ));
+    assert!(matches!(
+        workspace_receipt_source(Init),
+        SourceCommit::Absent
+    ));
+    assert!(matches!(
+        workspace_receipt_source(Clone),
+        SourceCommit::Absent
+    ));
+}
+
+#[test]
+fn platform_route_path_contract() {
+    use cma_runtime::upstream_route::{platform_path, PlatformPath};
+    assert!(matches!(
+        platform_path("/api/v1/proxy/s/inventory/items/v3", Some("page=2")),
+        PlatformPath::Selected {
+            named: true,
+            selector: b"inventory",
+            suffix: b"items/v3",
+            query: Some("page=2")
+        }
+    ));
+    assert!(matches!(
+        platform_path("/proxy/catalog", None),
+        PlatformPath::Selected {
+            named: false,
+            selector: b"catalog",
+            suffix: b"",
+            query: None
+        }
+    ));
+    assert!(matches!(
+        platform_path("/models", None),
+        PlatformPath::Ordinary
+    ));
+    assert!(matches!(
+        platform_path("/%6dodels", None),
+        PlatformPath::Unproved
+    ));
+    assert!(matches!(
+        platform_path("/proxy/g/../hidden", None),
+        PlatformPath::Ordinary
+    ));
+}
+
+#[test]
+fn platform_route_selection_contract() {
+    use cma_runtime::upstream_route::{select_platform_service, PlatformService};
+
+    let github = ("gh-catalog", "gh-service");
+    let row = PlatformService {
+        slug: "inventory",
+        service_id: "inventory-service",
+        catalog: None,
+    };
+    let picked = select_platform_service(b"inventory", true, github, &[row]).unwrap();
+    assert_eq!(
+        (picked.path_prefix, picked.identity, picked.service_id),
+        (
+            b"/api/v1/proxy/s/".as_slice(),
+            "inventory",
+            "inventory-service"
+        )
+    );
+    assert!(select_platform_service(b"inventory", true, github, &[row, row]).is_none());
+    let with_catalog = PlatformService {
+        catalog: Some("inventory-catalog"),
+        ..row
+    };
+    let picked =
+        select_platform_service(b"inventory-service", false, github, &[with_catalog]).unwrap();
+    assert_eq!(
+        (picked.path_prefix, picked.identity, picked.service_id),
+        (
+            b"/api/v1/proxy/".as_slice(),
+            "inventory-catalog",
+            "inventory-service"
+        )
+    );
+    let picked = select_platform_service(b"api-github", true, github, &[]).unwrap();
+    assert_eq!((picked.identity, picked.service_id), github);
+}
+
+#[test]
+fn managed_query_pair_contract() {
+    use cma_runtime::upstream_route::managed_query_pair;
+    assert_eq!(
+        managed_query_pair(&[], "bound-service"),
+        Some(("_nyxid_via", "bound-service"))
+    );
+    assert_eq!(
+        managed_query_pair(&[b"q", b"_nyxid_via"], "bound-service"),
+        None
+    );
+    assert_eq!(
+        managed_query_pair(&[b"_nyxid_via", b"q"], "bound-service"),
+        None
+    );
+    assert_eq!(
+        managed_query_pair(&[b"_nyxid_via_more"], "bound-service"),
+        Some(("_nyxid_via", "bound-service"))
+    );
+}
+
+#[test]
+fn platform_endpoint_contract() {
+    use cma_runtime::upstream_route::{platform_endpoint, PlatformSelection};
+    let selected = PlatformSelection {
+        path_prefix: b"/api/v1/proxy/s/",
+        identity: "inventory",
+        service_id: "inventory-service",
+    };
+    let (base, endpoint) = platform_endpoint(b"/services", &selected, b"items/7", Some(b"q=a%20b"));
+    assert_eq!(base, b"/services/api/v1/proxy/s/inventory");
+    assert_eq!(endpoint, b"/items/7?q=a%20b");
+    assert_eq!(platform_endpoint(b"", &selected, b"", None).1, b"/");
+}
+
+
+#[test]
+fn stored_fence_defaults_only_for_a_missing_row() {
+    use cma_runtime::enforcement::read_stored_fence;
+
+    assert_eq!(read_stored_fence(None), Some(0));
+    for malformed in [b"".as_slice(), &[1], &[0; 8], &[1; 9]] {
+        assert_eq!(read_stored_fence(Some(malformed)), None);
+    }
+    assert_eq!(read_stored_fence(Some(&7u64.to_be_bytes())), Some(7));
+}
+
+#[path = "boundary/ledger_admission.rs"]
+mod ledger_admission;
+
+#[test]
+fn retained_slot_plan_contract() {
+    use cma_runtime::retained_exclusions::retained_slot_plan;
+
+    assert_eq!(
+        retained_slot_plan(&[b"z", b"a", b"z"]),
+        Some(vec![
+            (
+                b".codex/tmp/arg0".as_slice(),
+                b"".as_slice(),
+                b"".as_slice()
+            ),
+            (
+                b".cma/agents/".as_slice(),
+                b"z".as_slice(),
+                b"/home/tmp/arg0".as_slice()
+            ),
+            (
+                b".cma/agents/".as_slice(),
+                b"a".as_slice(),
+                b"/home/tmp/arg0".as_slice()
+            ),
+            (
+                b".cma/agents/".as_slice(),
+                b"z".as_slice(),
+                b"/home/tmp/arg0".as_slice()
+            ),
+        ]),
+    );
+    assert!(retained_slot_plan(&[b"z", b"."]).is_none());
+    assert!(retained_slot_plan(&[b""]).is_none());
+}
+
+#[test]
+fn retained_expansion_plan_contract() {
+    use cma_runtime::retained_exclusions::retained_expansion_plan;
+
+    let base = b".codex/tmp/arg0".as_slice();
+    let agent = b".cma/agents/slot/home/tmp/arg0".as_slice();
+    let unrelated = b"project/tmp/arg0".as_slice();
+    let none = b"".as_slice();
+    assert_eq!(
+        retained_expansion_plan(&[base, agent, unrelated]),
+        vec![
+            (base, none, none),
+            (base, b"-linux".as_slice(), none),
+            (agent, none, none),
+            (agent, b"-linux".as_slice(), none),
+            (unrelated, none, none),
+        ],
+    );
+}
+
+#[test]
+fn archive_exclusion_bytes_contract() {
+    use cma_runtime::retained_exclusions::archive_exclusion_bytes;
+    assert_eq!(
+        archive_exclusion_bytes((b".cma/agents/", b"agent", b"/home/tmp/arg0")),
+        b".cma/agents/agent/home/tmp/arg0",
+    );
+    assert_eq!(
+        archive_exclusion_bytes((b".codex/tmp/arg0", b"-linux", b"")),
+        b".codex/tmp/arg0-linux"
+    );
+}
+
+#[test]
+fn archive_exclusion_sequence_contract() {
+    use cma_runtime::retained_exclusions::archive_exclusion_sequence;
+
+    let entries = [
+        (b"z".as_slice(), b"/".as_slice(), b"1".as_slice()),
+        (b"a", b"", b""),
+    ];
+    assert_eq!(
+        archive_exclusion_sequence(&entries),
+        [b"z/1".to_vec(), b"a".to_vec()],
+    );
+    assert!(archive_exclusion_sequence(&[]).is_empty());
+}
+
+#[test]
+fn archive_path_order_contract() {
+    use cma_runtime::retained_exclusions::archive_path_precedes;
+
+    assert!(archive_path_precedes(b"agent", b"agent-linux"));
+    assert!(archive_path_precedes(b"agent-a", b"agent-z"));
+    assert!(!archive_path_precedes(b"agent", b"agent"));
+    assert!(!archive_path_precedes(b"agent-z", b"agent-a"));
+    assert!(!archive_path_precedes(b"agent-linux", b"agent"));
+}
+
+#[test]
+fn archive_output_contract() {
+    use cma_runtime::retained_exclusions::checked_archive_output;
+
+    let input = [b"z".to_vec(), b"aa".to_vec(), b"a".to_vec(), b"a".to_vec()];
+    let output = vec![b"a".to_vec(), b"aa".to_vec(), b"z".to_vec()];
+    assert_eq!(
+        checked_archive_output(&input, output.clone(), &[2, 1, 0, 0]),
+        Some(output.clone()),
+    );
+    assert_eq!(
+        checked_archive_output(&[], Vec::new(), &[]),
+        Some(Vec::new())
+    );
+    assert_eq!(
+        checked_archive_output(&input, output.clone(), &[2, 1, 0]),
+        None
+    );
+    assert_eq!(
+        checked_archive_output(&input, output.clone(), &[2, 1, 0, 1]),
+        None
+    );
+    assert_eq!(
+        checked_archive_output(&input, output[1..].to_vec(), &[1, 0, 2, 2]),
+        None
+    );
+    assert_eq!(
+        checked_archive_output(
+            &input,
+            vec![b"a".to_vec(), b"aa".to_vec(), b"x".to_vec(), b"z".to_vec()],
+            &[3, 1, 0, 0],
+        ),
+        None,
+    );
+    assert_eq!(
+        checked_archive_output(
+            &input,
+            vec![b"a".to_vec(), b"a".to_vec(), b"aa".to_vec(), b"z".to_vec()],
+            &[3, 2, 0, 1],
+        ),
+        None,
+    );
+    assert_eq!(
+        checked_archive_output(
+            &input,
+            vec![b"z".to_vec(), b"a".to_vec(), b"aa".to_vec()],
+            &[0, 2, 1, 1],
+        ),
+        None,
+    );
+}
+
+#[path = "boundary/journal_operation.rs"]
+mod journal_operation;
+#[path = "boundary/journal_receipt.rs"]
+mod journal_receipt;

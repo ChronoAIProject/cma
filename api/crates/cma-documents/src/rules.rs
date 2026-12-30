@@ -2874,12 +2874,14 @@ pub use creation_custody::{
 mod baseline_review;
 pub use baseline_review::{
     baseline_activation_identity, baseline_activation_phase, baseline_activation_write,
-    baseline_checkpoint, baseline_cli_status, baseline_duplicate, baseline_empty_ledger,
+    baseline_accounting, baseline_checkpoint, baseline_cli_status, baseline_duplicate, baseline_empty_ledger,
     baseline_history, baseline_owner_delta, baseline_reference_identity,
     baseline_reference_required, baseline_resume, baseline_row_count, baseline_row_readback,
     baseline_scan, baseline_source, inventory_binding, inventory_install, manifest_admission,
-    manifest_length, BaselineCliStatus, InventoryInstall, MAX_BASELINE_OBJECTS, MAX_MANIFEST_BYTES,
+    manifest_length, BaselineAccounting, BaselineCliStatus, InventoryInstall, MAX_BASELINE_OBJECTS, MAX_MANIFEST_BYTES,
 };
+#[cfg(verus_keep_ghost)]
+pub use baseline_review::baseline_prefix;
 mod binding_review;
 pub use binding_review::{
     bind_activation, binding_readback, reclamation_readiness, require_generations, verify_binding,
@@ -2901,6 +2903,12 @@ pub use transport_review::{
     storage_retry_status, storage_retry_transport, storage_scope, token_failed_refresh,
     token_next_generation, token_refresh_outcome, upload_digest_suffix, ObjectRoute, TokenRefresh,
 };
+mod storage_effects;
+pub use storage_effects::{
+    bucket_page, bucket_reply, fenced_delete_status, jitter_millis, legacy_attempts,
+    retry_date_nanos, retry_field, storage_cache_decision, storage_deadline, storage_http_outcome,
+    storage_http_success, storage_transport, RetryField, StorageHttpOutcome, StorageTransport,
+};
 mod adapter_admission;
 pub use adapter_admission::{
     fenced_delete_request, maintenance_listing_request, storage_binding_request,
@@ -2918,6 +2926,9 @@ pub use store_policy::{
 };
 
 mod transactions;
+pub mod mongo_write;
+pub mod mongo_quota;
+pub mod mongo_records;
 pub use transactions::{
     authority_replaced, commit_action, deletion_slot, document_debit, enable_generations,
     publication_cas, settlement_binding, CommitAction, CommitState, SettlementBinding,
@@ -2932,6 +2943,17 @@ mod http;
 pub use http::{
     credential_replay, native_list_action, storage_write_access, transport_retry_available,
     transport_retry_budget, CredentialReplay, NativeListAction,
+};
+
+mod document_effects;
+pub use document_effects::{
+    comment_cursor, deletion_id, deletion_owner_read, document_creation_input, document_key_order,
+    document_source_digest, edit_source, exact_recipient_query, exact_recipient_standing,
+    fuzzy_recipient_standing, initial_document, mutation_payload, prior_source_key, quota_port,
+    quota_receipt_request, recipient_lookup, requester_still_current, required_tombstone,
+    runtime_creation_subject, runtime_request_authority, share_display,
+    stored_document_collections, stored_document_metadata, DocumentRequesterEvidence,
+    InitialDocument, StoredDocumentCollections,
 };
 
 mod edit;

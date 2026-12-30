@@ -2,23 +2,50 @@
 
 use crate::{prompt_identity::PromptIdentity, runtime::RuntimeHandle};
 use serde::{Deserialize, Serialize};
-#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+
+mod rules;
+use crate::{bounded_text::valid, runtime_ledger_maintenance::lower_hex};
+
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+include!("recovery_exports_spec.rs");
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(thiserror::Error))]
 pub enum CapacityRecoveryError {
-    #[error("restricted native recovery is unsupported")]
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        error("restricted native recovery is unsupported")
+    )]
     Unsupported,
-    #[error("restricted native recovery is unavailable")]
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        error("restricted native recovery is unavailable")
+    )]
     Unavailable,
-    #[error("restricted recovery identity is invalid or changed")]
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        error("restricted recovery identity is invalid or changed")
+    )]
     IdentityConflict,
-    #[error("native state requires input/output reconciliation")]
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        error("native state requires input/output reconciliation")
+    )]
     StateUnconfirmed,
-    #[error("retained output boundary is incomplete")]
+    #[cfg_attr(not(verus_keep_ghost), error("retained output boundary is incomplete"))]
     OutputUnconfirmed,
 }
 
 pub type CapacityRecoveryResult<T> = Result<T, CapacityRecoveryError>;
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "state", rename_all = "snake_case", deny_unknown_fields)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(
+    not(verus_keep_ghost),
+    serde(tag = "state", rename_all = "snake_case", deny_unknown_fields)
+)]
 pub enum ConfirmedAgentState {
     Idle,
     Working {
@@ -30,8 +57,10 @@ pub enum ConfirmedAgentState {
     },
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
 pub struct RetainedOutputBoundary {
     pub stream_id: String,
     pub acknowledged_through: u64,
@@ -39,8 +68,10 @@ pub struct RetainedOutputBoundary {
     pub observed_through: u64,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
 pub struct RetainedAgentTarget {
     pub sandbox_id: String,
     pub agent_id: String,
@@ -57,8 +88,10 @@ pub struct RetainedAgentTarget {
     pub active_turn: Option<u64>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
 pub struct CapacityRecoveryRequest {
     pub operation_key: String,
     pub target: RetainedAgentTarget,
@@ -67,8 +100,10 @@ pub struct CapacityRecoveryRequest {
     pub challenge: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
 pub struct CapacityRecoveryConfirmation {
     pub request: CapacityRecoveryRequest,
     pub native_state: ConfirmedAgentState,
@@ -78,91 +113,54 @@ pub struct CapacityRecoveryConfirmation {
 /// Native proof metadata returned by a hosted runtime before the existing
 /// conversation WebSocket is attached. The working directory is runtime
 /// launch metadata; it is never interpreted as input or sent to the Agent.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
 pub struct CapacityRecoveryNativeProof {
     pub confirmation: CapacityRecoveryConfirmation,
     pub cwd: String,
 }
 
 impl CapacityRecoveryRequest {
-    // formal: blocked — Require the exact retained request identity, revisions and challenge. | wire validation | Public field composition is unproved.
+    // Rule — Validate all retained coordinates, writer fence, challenge and original-open evidence.
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures recovery_request_admission(self, result)))]
     pub fn validate(&self) -> CapacityRecoveryResult<()> {
         let target = &self.target;
-        if !identifier(&self.operation_key, 256)
-            || !hex(&self.challenge, 32)
+        if !valid(self.operation_key.as_str(), 256, true)
+            || !lower_hex(self.challenge.as_str(), 32)
             || self.writer_fence == 0
             || self.writer_fence == u64::MAX
-            || !identifier(&target.sandbox_id, 256)
-            || !identifier(&target.agent_id, 256)
-            || !identifier(target.runtime.as_str(), 512)
-            || !hex(&target.boot_id, 32)
+            || !valid(target.sandbox_id.as_str(), 256, true)
+            || !valid(target.agent_id.as_str(), 256, true)
+            || !valid(target.runtime.0.as_str(), 512, true)
+            || !lower_hex(target.boot_id.as_str(), 32)
             || target.provision_generation == 0
-            || !crate::valid_home_identity(&target.home_identity)
-            || !identifier(&target.conversation_id, 512)
+            || !crate::valid_home_identity(target.home_identity.as_str())
+            || !valid(target.conversation_id.as_str(), 512, true)
             || target.conversation_generation == 0
-            || target.original_open_operation != format!("agent:{}:open:v1", target.agent_id)
-            || !hex(&target.original_open_sha256, 64)
-            || target
-                .active_turn
-                .is_some_and(|turn| turn == 0 || turn == u64::MAX)
+            || !rules::original_open_agrees(
+                target.original_open_operation.as_str().as_bytes(),
+                target.agent_id.as_str().as_bytes(),
+            )
+            || !lower_hex(target.original_open_sha256.as_str(), 64)
+            || match target.active_turn {
+                Some(turn) => turn == 0 || turn == u64::MAX,
+                None => false,
+            }
         {
-            return Err(CapacityRecoveryError::IdentityConflict);
+            Err(CapacityRecoveryError::IdentityConflict)
+        } else {
+            Ok(())
         }
-        Ok(())
     }
 }
 
 impl CapacityRecoveryConfirmation {
-    // formal: blocked — Validate the request, identity echo, native prompt state and retained output in order. | wire validation | Exact matching and refusal precedence are unproved.
+    // formal: core — Confirm identity, native state and output in refusal order. | SHA-256 | The library computes the prompt digest from the proved coordinate projection. | agent_capacity_recovery::rules::confirm_with_prompt
     pub fn validate_for(&self, request: &CapacityRecoveryRequest) -> CapacityRecoveryResult<()> {
-        request.validate()?;
-        if &self.request != request {
-            return Err(CapacityRecoveryError::IdentityConflict);
-        }
-        let expected = request.target.active_turn.map(|turn| {
-            PromptIdentity::new(
-                &request.target.conversation_id,
-                request.target.conversation_generation,
-                turn,
-            )
-        });
-        let observed = match &self.native_state {
-            ConfirmedAgentState::Idle => None,
-            ConfirmedAgentState::Working { prompt_id } => Some(prompt_id),
-            ConfirmedAgentState::WaitingApproval {
-                prompt_id,
-                approval_id,
-            } => {
-                if !identifier(approval_id, 512) {
-                    return Err(CapacityRecoveryError::StateUnconfirmed);
-                }
-                Some(prompt_id)
-            }
-        };
-        if expected.as_ref().map(PromptIdentity::as_str) != observed.map(String::as_str) {
-            // A terminal prompt in retained output must be durably settled first.
-            // Never manufacture idle state by discarding the admitted turn.
-            return Err(CapacityRecoveryError::StateUnconfirmed);
-        }
-        let output = &self.output;
-        if !identifier(&output.stream_id, 256)
-            || output.acknowledged_through.checked_add(1) != Some(output.first_retained)
-            || output.observed_through < output.acknowledged_through
-            || output.observed_through == u64::MAX
-        {
-            return Err(CapacityRecoveryError::OutputUnconfirmed);
-        }
-        Ok(())
+        rules::confirm_with_prompt(self, request, |conversation, generation, turn| {
+            PromptIdentity::new(conversation, generation, turn)
+        })
     }
-}
-
-// formal: core — Require the complete trimmed identifier grammar and byte bound. | bounded_text::valid
-fn identifier(value: &str, max: usize) -> bool {
-    crate::bounded_text::valid(value, max, true)
-}
-
-// formal: core — Require exactly the specified number of lowercase hexadecimal bytes. | runtime_ledger_maintenance::ledger_hex::lower_hex
-fn hex(value: &str, size: usize) -> bool {
-    crate::runtime_ledger_maintenance::lower_hex(value, size)
 }

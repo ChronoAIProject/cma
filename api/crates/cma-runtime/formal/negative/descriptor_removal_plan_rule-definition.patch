@@ -1,0 +1,6 @@
+--- a/src/filesystem_rules_spec.rs
++++ b/src/filesystem_rules_spec.rs
+@@ -96,3 +96,2 @@
+     &&& ((plan is Exhausted) <==> (dir && recursive && depth == usize::MAX))
+-    &&& (match plan { RemovalKind::Descend(next) => next as int == (depth as int) + 1, _ => true })
+ }

@@ -832,6 +832,7 @@ items = [
     "agent_skill_install::AgentSkillUpgradeRefusal::RetentionFull",
     "agent_skill_install::AgentSkillUpgradeRefusal::code",
     "agent_skill_install::MAX_AGENT_SKILL_UPGRADE_PREPARATION_ATTEMPTS",
+    "agent_skill_install::skill_operation_id",
     "checkpoint",
     "checkpoint::CheckpointReceipt",
     "checkpoint::CheckpointReceipt::epoch",

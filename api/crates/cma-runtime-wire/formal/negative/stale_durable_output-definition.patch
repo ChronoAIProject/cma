@@ -1,0 +1,7 @@
+--- a/src/stale_turn_evidence_rules_spec.rs
++++ b/src/stale_turn_evidence_rules_spec.rs
+@@ -20,3 +20,3 @@
+ ) -> bool {
+-    valid == match (output, durable) {
++    valid ==> match (output, durable) {
+         (SealedOutput::Empty { .. }, None) => true,

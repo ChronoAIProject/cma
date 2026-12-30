@@ -18,7 +18,7 @@ impl OwnerSession {
         }
     }
 
-    // formal: blocked — Acquire Tokio ownership locks and hold the effect guard around the checked current-session rule. | tokio::sync | observed_owner::observed_owner_session_current
+    // formal: blocked — tokio::sync holds the effect and state guards around observed_owner::observed_owner_session_current. | observed_owner::full_owner_session_uses_strict_deadline_and_the_original_revision_rule
     pub(crate) async fn permit(&self) -> Result<OwnershipPermit> {
         let effect = self.gate.effects.clone().read_owned().await;
         let state = self.gate.state.lock().await;
@@ -32,7 +32,7 @@ impl OwnerSession {
         }
     }
 
-    // formal: blocked — Acquire the Tokio gate mutex and map the checked current-session result into RuntimeError. | tokio::sync | observed_owner::observed_owner_session_current
+    // formal: blocked — tokio::sync holds the state guard around observed_owner::observed_owner_session_current. | observed_owner::full_owner_session_uses_strict_deadline_and_the_original_revision_rule
     pub(crate) async fn check_current(&self) -> Result<()> {
         let state = self.gate.state.lock().await;
         if self.is_current(&state) {
@@ -42,7 +42,7 @@ impl OwnerSession {
         }
     }
 
-    // formal: blocked — Sample a qualifying bound session's Tokio deadline. | tokio::time::Instant | observed_owner::owner_session_needs_clock, observed_owner::observed_owner_session_current
+    // formal: blocked — tokio::time::Instant samples the clock selected by observed_owner::owner_session_needs_clock for observed_owner_session_current. | observed_owner::full_owner_deadline_is_read_only_for_the_current_bound_owner
     fn is_current(&self, state: &GateState) -> bool {
         let current = state.record.owner.as_ref().map(Owner::observed);
         let session = self.owner.as_ref().map(Owner::observed);
