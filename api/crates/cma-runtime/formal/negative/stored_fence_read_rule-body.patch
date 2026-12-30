@@ -1,0 +1,10 @@
+--- a/src/enforcement.rs
++++ b/src/enforcement.rs
+@@ -474,3 +474,6 @@
+         None => Some(0),
+-        Some(stored) => decode_fence(stored),
++        Some(stored) => match decode_fence(stored) {
++            Some(fence) => Some(fence),
++            None => Some(0),
++        },
+     }

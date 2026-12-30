@@ -2219,3 +2219,18 @@ fn platform_endpoint_contract() {
     assert_eq!(endpoint, b"/items/7?q=a%20b");
     assert_eq!(platform_endpoint(b"", &selected, b"", None).1, b"/");
 }
+
+
+#[test]
+fn stored_fence_defaults_only_for_a_missing_row() {
+    use cma_runtime::enforcement::read_stored_fence;
+
+    assert_eq!(read_stored_fence(None), Some(0));
+    for malformed in [b"".as_slice(), &[1], &[0; 8], &[1; 9]] {
+        assert_eq!(read_stored_fence(Some(malformed)), None);
+    }
+    assert_eq!(read_stored_fence(Some(&7u64.to_be_bytes())), Some(7));
+}
+
+#[path = "boundary/ledger_admission.rs"]
+mod ledger_admission;
