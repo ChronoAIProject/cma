@@ -1,0 +1,5 @@
+--- a/src/lifecycle_submission_rules.rs
++++ b/src/lifecycle_submission_rules.rs
+@@ -32,1 +32,1 @@
+-    if status < 400 { "ready" } else { "failed" }
++    if status <= 400 { "ready" } else { "failed" }

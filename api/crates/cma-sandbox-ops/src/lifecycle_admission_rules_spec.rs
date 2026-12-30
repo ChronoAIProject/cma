@@ -22,4 +22,8 @@ pub open spec fn immutable_image_name_rule(name: &[u8], result: bool) -> bool {
         && (forall|j: int| 0 <= j < name@.len() ==> image_name_byte(name@[j]))
         && (forall|j: int| 1 <= j < name@.len() ==> !(name@[j - 1] == 47 && #[trigger] name@[j] == 47)))
 }
+
+pub open spec fn lifecycle_task_requirements_rule(message: bool, title: bool, desktop: bool, machine: bool, result: (bool, bool)) -> bool {
+    (!result.0 <==> !message && !title) && (!result.1 <==> !desktop && !machine)
+}
 }

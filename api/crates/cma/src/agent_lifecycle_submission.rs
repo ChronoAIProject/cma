@@ -1,16 +1,10 @@
 use super::*;
 use cma_sandbox_ops::lifecycle_authority_rules as lifecycle_rules;
+use cma_sandbox_ops::lifecycle_submission_rules::lifecycle_legacy_status;
 use layer1_public::rest::{AgentLifecycleCreateOutcome, AgentLifecycleCreateSubmission};
 use layer2_core::operation_keys::sandbox_shard_id;
 
-pub(super) enum SubmissionOutcome {
-    InFlight(AgentLifecycleCreateReceipt),
-    Terminal {
-        id: String,
-        status: u16,
-        body: Vec<u8>,
-    },
-}
+pub(super) use cma_sandbox_ops::lifecycle_submission_rules::SubmissionOutcome;
 
 #[derive(Debug)]
 pub(super) enum SubmissionError {
@@ -37,16 +31,15 @@ impl From<SubmissionError> for AgentLifecycleProvisioningError {
     }
 }
 
-impl SubmissionOutcome {
-    pub(super) fn legacy_receipt(self) -> AgentLifecycleCreateReceipt {
-        match self {
-            Self::InFlight(receipt) => receipt,
-            Self::Terminal { id, status, body } => {
-                debug_assert!(!body.is_empty());
-                AgentLifecycleCreateReceipt {
-                    id,
-                    status: if status < 400 { "ready" } else { "failed" }.into(),
-                }
+// formal: no decision — Project the lifecycle outcome to the legacy API receipt using the proved terminal label
+fn legacy_receipt(outcome: SubmissionOutcome) -> AgentLifecycleCreateReceipt {
+    match outcome {
+        SubmissionOutcome::InFlight { id, status } => AgentLifecycleCreateReceipt { id, status },
+        SubmissionOutcome::Terminal { id, status, body } => {
+            debug_assert!(!body.is_empty());
+            AgentLifecycleCreateReceipt {
+                id,
+                status: lifecycle_legacy_status(status).into(),
             }
         }
     }
@@ -215,8 +208,8 @@ impl AgentLifecycleProvisioner for InlineAgentLifecycle {
             )
             .await;
         match outcome {
-            Ok(SubmissionOutcome::InFlight(receipt)) => {
-                Ok(AgentLifecycleCreateOutcome::InFlight(receipt))
+            Ok(SubmissionOutcome::InFlight { id, status }) => {
+                Ok(AgentLifecycleCreateOutcome::InFlight(AgentLifecycleCreateReceipt { id, status }))
             }
             Ok(SubmissionOutcome::Terminal { status, body, .. }) => {
                 Ok(AgentLifecycleCreateOutcome::Terminal {
@@ -262,7 +255,7 @@ impl AgentLifecycleProvisioner for InlineAgentLifecycle {
             None,
         )
         .await
-        .map(SubmissionOutcome::legacy_receipt)
+        .map(legacy_receipt)
         .map_err(Into::into)
     }
 
@@ -284,7 +277,7 @@ impl AgentLifecycleProvisioner for InlineAgentLifecycle {
             Some(submission),
         )
         .await
-        .map(SubmissionOutcome::legacy_receipt)
+        .map(legacy_receipt)
         .map_err(Into::into)
     }
 }

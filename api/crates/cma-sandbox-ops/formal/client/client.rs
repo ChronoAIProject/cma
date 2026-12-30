@@ -998,6 +998,9 @@ mod lifecycle_validation_client;
 #[path = "lifecycle_authority_client.rs"]
 mod lifecycle_authority_client;
 
+#[path = "lifecycle_submission_client.rs"]
+mod lifecycle_submission_client;
+
 #[path = "lifecycle_readiness_client.rs"]
 mod lifecycle_readiness_client;
 

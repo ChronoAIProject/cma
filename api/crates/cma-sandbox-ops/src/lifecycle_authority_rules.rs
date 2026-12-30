@@ -174,3 +174,31 @@ pub fn lifecycle_add_github_scope(
 ) -> bool {
     !public_repository && repository_work && !present
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ContextualParent<'a> {
+    NoParent,
+    Forbidden,
+    Workspace(&'a str),
+    Sandbox(&'a str),
+}
+
+// Rule — A contextual replay may observe only the original caller's selected parent. The Workspace takes precedence over an explicit Sandbox.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures lifecycle_contextual_parent_rule(workspace, sandbox, actor, caller, result)))]
+pub fn lifecycle_contextual_parent<'a>(
+    workspace: Option<&'a str>,
+    sandbox: Option<&'a str>,
+    actor: Option<Option<&str>>,
+    caller: &str,
+) -> ContextualParent<'a> {
+    match lifecycle_contextual_replay(workspace.is_some() || sandbox.is_some(), actor, caller) {
+        ContextualReplay::NoParent => ContextualParent::NoParent,
+        ContextualReplay::Forbidden => ContextualParent::Forbidden,
+        ContextualReplay::ObserveParent => match (workspace, sandbox) {
+            (Some(id), _) => ContextualParent::Workspace(id),
+            (None, Some(id)) => ContextualParent::Sandbox(id),
+            (None, None) => ContextualParent::NoParent,
+        },
+    }
+}

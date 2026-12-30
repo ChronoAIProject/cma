@@ -1,9 +1,12 @@
 //! Sandbox operation support, retained runtime inspection, and auxiliary model requests.
 #![cfg_attr(verus_keep_ghost, feature(proc_macro_hygiene))]
 
+pub mod agent_lifecycle_admission;
 pub mod agent_lifecycle_bootstrap;
 pub mod agent_lifecycle_custody;
+pub mod agent_lifecycle_policy;
 pub mod agent_lifecycle_readiness;
+pub mod agent_lifecycle_submission;
 pub mod agent_lifecycle_tasks;
 pub mod agent_process_proof;
 pub mod agent_skills;
@@ -61,6 +64,7 @@ pub mod lifecycle_provision_rules;
 pub mod lifecycle_readiness_rules;
 pub mod lifecycle_setup;
 pub mod lifecycle_setup_rules;
+pub mod lifecycle_submission_rules;
 pub mod lifecycle_takeover;
 pub mod lifecycle_validation_rules;
 pub mod live_agent_stopper;

@@ -40,4 +40,16 @@ pub fn check_immutable_image_name_rule() {
     let invalid = immutable_image_name(repeated_slash);
     assert(!invalid);
 }
+
+pub fn check_lifecycle_task_requirements_rule(message: bool, title: bool, desktop: bool, machine: bool) {
+    let required = lifecycle_task_requirements(message, title, desktop, machine);
+    assert(required.0 && !message ==> title);
+    assert(required.1 && !desktop ==> machine);
+    let empty = lifecycle_task_requirements(false, false, false, false);
+    assert(empty == (false, false));
+    let machine_only = lifecycle_task_requirements(false, false, false, true);
+    assert(machine_only == (false, true));
+    let title_only = lifecycle_task_requirements(false, true, false, false);
+    assert(title_only == (true, false)); // checks lifecycle_task_requirements_rule with lifecycle_admission_client::check_lifecycle_task_requirements_rule in lifecycle_admission::task_policy_checks_only_required_capabilities_in_order
+}
 }

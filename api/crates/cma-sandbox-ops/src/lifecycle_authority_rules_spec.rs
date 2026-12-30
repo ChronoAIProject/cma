@@ -65,4 +65,18 @@ pub open spec fn lifecycle_pin_image_rule(canary: bool, explicit: bool, desktop:
 pub open spec fn lifecycle_add_github_scope_rule(public_repository: bool, repository_work: bool, present: bool, result: bool) -> bool {
     result <==> (repository_work && !(public_repository || present))
 }
+
+pub open spec fn lifecycle_contextual_parent_rule(
+    workspace: Option<&str>, sandbox: Option<&str>, actor: Option<Option<&str>>, caller: &str,
+    result: ContextualParent<'_>,
+) -> bool {
+    let has_parent = workspace.is_some() || sandbox.is_some();
+    let foreign = actor.is_some() && (actor.unwrap().is_none() || actor.unwrap().unwrap()@ != caller@);
+    match result {
+        ContextualParent::NoParent => !has_parent,
+        ContextualParent::Forbidden => has_parent && foreign,
+        ContextualParent::Workspace(id) => !foreign && workspace.is_some() && id@ == workspace.unwrap()@,
+        ContextualParent::Sandbox(id) => !foreign && workspace.is_none() && sandbox.is_some() && id@ == sandbox.unwrap()@,
+    }
+}
 }

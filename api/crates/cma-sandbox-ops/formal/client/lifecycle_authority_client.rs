@@ -138,4 +138,19 @@ pub fn check_lifecycle_add_github_scope_rule(public_repository: bool, repository
     let case_4 = lifecycle_add_github_scope(false, false, false);
     assert(!case_4);
 }
+
+pub fn check_lifecycle_contextual_parent_rule(
+    workspace: Option<&str>, sandbox: Option<&str>, actor: Option<Option<&str>>, caller: &str,
+) {
+    let selected = lifecycle_contextual_parent(workspace, sandbox, actor, caller);
+    assert(selected is Sandbox ==> workspace.is_none() && sandbox.is_some());
+    let direct = lifecycle_contextual_parent(None, Some("sandbox"), None, "owner");
+    assert(match direct { ContextualParent::Sandbox(id) => id@ == "sandbox"@, _ => false });
+    let ignored = lifecycle_contextual_parent(None, None, Some(None), "owner");
+    assert(ignored is NoParent);
+    let delegated = lifecycle_contextual_parent(Some("workspace"), None, Some(None), "owner");
+    assert(delegated is Forbidden);
+    let both = lifecycle_contextual_parent(Some("workspace"), Some("sandbox"), Some(Some("owner")), "owner");
+    assert(match both { ContextualParent::Workspace(id) => id@ == "workspace"@, _ => false }); // checks lifecycle_contextual_parent_rule with lifecycle_authority_client::check_lifecycle_contextual_parent_rule in lifecycle_authority::lifecycle_contextual_parent_rule
+}
 }

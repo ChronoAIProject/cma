@@ -65,3 +65,10 @@ pub fn immutable_image_name(name: &[u8]) -> bool {
 pub fn image_ascii_alphanumeric(byte: u8) -> bool {
     matches!(byte, b'0'..=b'9' | b'A'..=b'Z' | b'a'..=b'z')
 }
+
+
+// Rule — An initial message or a title mode requests Task Home, and either desktop option requests Desktop.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures lifecycle_task_requirements_rule(message, title, desktop, machine, result)))]
+pub fn lifecycle_task_requirements(message: bool, title: bool, desktop: bool, machine: bool) -> (bool, bool) {
+    (message || title, desktop || machine)
+}

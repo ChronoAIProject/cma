@@ -1,0 +1,5 @@
+--- a/src/lifecycle_admission_rules.rs
++++ b/src/lifecycle_admission_rules.rs
+@@ -73,1 +73,1 @@
+-    (message || title, desktop || machine)
++    (message, desktop || machine)

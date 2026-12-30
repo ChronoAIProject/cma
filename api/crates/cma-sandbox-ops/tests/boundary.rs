@@ -2287,6 +2287,9 @@ mod lifecycle_validation;
 #[path = "boundary/lifecycle_authority.rs"]
 mod lifecycle_authority;
 
+#[path = "boundary/lifecycle_submission.rs"]
+mod lifecycle_submission;
+
 #[path = "boundary/lifecycle_custody.rs"]
 mod lifecycle_custody;
 
