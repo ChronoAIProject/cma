@@ -1487,3 +1487,5 @@ verus! {
         }
     }
 }
+
+mod workspace_receipt_path_client;

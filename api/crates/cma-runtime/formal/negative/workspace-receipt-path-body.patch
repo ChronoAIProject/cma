@@ -1,0 +1,9 @@
+--- a/src/workspace_receipt_path.rs
++++ b/src/workspace_receipt_path.rs
+@@ -15,5 +15,5 @@
+     if actual.len() <= home.len()
+         || actual.len() - home.len() != 1
+-        || !exact_bytes(actual[home.len()], name)
++        || exact_bytes(actual[home.len()], name)
+     {
+         return false;
