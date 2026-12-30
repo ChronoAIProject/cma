@@ -29,7 +29,7 @@ pub(super) use launches::LAUNCHES;
 pub(in crate::store) use launches::due_filter;
 mod admission;
 pub(in crate::store) use admission::{fence_new_agent_publisher, surviving_launch_revision};
-pub(in crate::store) mod documents;
+pub(in crate::store) use cma_trigger::trigger_definition_documents as documents;
 mod draft_admission;
 mod launches;
 mod mutations;

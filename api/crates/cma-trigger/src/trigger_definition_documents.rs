@@ -3,25 +3,25 @@
 use layer2_core::trigger_domain::{PublicTriggerId, Trigger, TriggerRevision, TriggerStoreError};
 use mongodb::bson::{doc, Bson, Document};
 
-use super::super::sandbox_mongo::{
-    i64_field_matches, read_record, record_bson, require_version, signed, string_field_matches,
-    unsigned,
-};
-use super::super::schema::DOCUMENT_SCHEMA_VERSION;
+use cma_kit_mongo::{read_record, record_bson, require_version, signed, unsigned};
 
-pub(super) struct StoredTrigger {
+use crate::launch_store_document_rules::{stored_integer_field_matches, stored_text_field_matches};
+
+const DOCUMENT_SCHEMA_VERSION: i64 = 1;
+
+pub struct StoredTrigger {
     pub trigger: Trigger,
     pub mutation_version: u64,
 }
 
-pub(in crate::store) struct StoredRevision {
+pub struct StoredRevision {
     pub trigger_id: String,
     pub public_id: PublicTriggerId,
     pub owner: String,
     pub revision: TriggerRevision,
 }
 
-pub(super) fn trigger_document(
+pub fn trigger_document(
     trigger: &Trigger,
     mutation_version: u64,
 ) -> Result<Document, TriggerStoreError> {
@@ -57,9 +57,10 @@ pub(super) fn trigger_document(
     })
 }
 
-pub(super) fn read_trigger(document: &Document) -> Result<StoredTrigger, TriggerStoreError> {
-    require_version(document).map_err(TriggerStoreError::Corrupt)?;
-    let trigger: Trigger = read_record(document).map_err(TriggerStoreError::Corrupt)?;
+pub fn read_trigger(document: &Document) -> Result<StoredTrigger, TriggerStoreError> {
+    require_version(document, DOCUMENT_SCHEMA_VERSION).map_err(TriggerStoreError::Corrupt)?;
+    let trigger: Trigger =
+        read_record(document, DOCUMENT_SCHEMA_VERSION).map_err(TriggerStoreError::Corrupt)?;
     trigger
         .validate()
         .map_err(|error| TriggerStoreError::Corrupt(error.to_string()))?;
@@ -117,7 +118,7 @@ pub(super) fn read_trigger(document: &Document) -> Result<StoredTrigger, Trigger
     })
 }
 
-pub(super) fn revision_document(
+pub fn revision_document(
     trigger: &Trigger,
     revision: &TriggerRevision,
 ) -> Result<Document, TriggerStoreError> {
@@ -141,15 +142,14 @@ pub(super) fn revision_document(
     })
 }
 
-pub(in crate::store) fn read_revision(
-    document: &Document,
-) -> Result<StoredRevision, TriggerStoreError> {
-    require_version(document).map_err(TriggerStoreError::Corrupt)?;
-    let revision: TriggerRevision = read_record(document).map_err(TriggerStoreError::Corrupt)?;
+pub fn read_revision(document: &Document) -> Result<StoredRevision, TriggerStoreError> {
+    require_version(document, DOCUMENT_SCHEMA_VERSION).map_err(TriggerStoreError::Corrupt)?;
+    let revision: TriggerRevision =
+        read_record(document, DOCUMENT_SCHEMA_VERSION).map_err(TriggerStoreError::Corrupt)?;
     revision
         .validate()
         .map_err(|error| TriggerStoreError::Corrupt(error.to_string()))?;
-    super::publisher_erasure::revision_fenced(document)?;
+    revision_fenced(document)?;
     let trigger_id = string_field(document, "trigger_id")?;
     let public_id = PublicTriggerId(string_field(document, "public_id")?);
     let owner = string_field(document, "owner")?;
@@ -198,7 +198,20 @@ pub(in crate::store) fn read_revision(
     })
 }
 
-pub(super) fn revision_key(trigger_id: &str, revision: u32) -> String {
+pub fn revision_fenced(row: &Document) -> Result<bool, TriggerStoreError> {
+    match (
+        row.get("account_erasure_fenced"),
+        row.get("account_erasure_fenced_at"),
+    ) {
+        (None | Some(Bson::Boolean(false)), None) => Ok(false),
+        (Some(Bson::Boolean(true)), Some(Bson::DateTime(_))) => Ok(true),
+        _ => Err(TriggerStoreError::Corrupt(
+            "invalid publisher erasure fence authority".into(),
+        )),
+    }
+}
+
+pub fn revision_key(trigger_id: &str, revision: u32) -> String {
     format!("{trigger_id}:{revision:010}")
 }
 
@@ -229,6 +242,14 @@ fn string_field(document: &Document, field: &str) -> Result<String, TriggerStore
         .get_str(field)
         .map(str::to_owned)
         .map_err(|error| TriggerStoreError::Corrupt(error.to_string()))
+}
+
+fn string_field_matches(document: &Document, field: &str, expected: &str) -> bool {
+    stored_text_field_matches(document.get_str(field).ok(), expected)
+}
+
+fn i64_field_matches(document: &Document, field: &str, expected: i64) -> bool {
+    stored_integer_field_matches(document.get_i64(field).ok(), expected)
 }
 
 fn counter_matches(

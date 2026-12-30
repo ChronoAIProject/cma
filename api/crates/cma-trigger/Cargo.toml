@@ -46,6 +46,27 @@ draft = false
 
 [[package.metadata.cma.does]]
 check = "exports"
+text = "Encode and verify schema-v1 BSON Trigger definitions and immutable revisions."
+items = [
+    "trigger_definition_documents",
+    "trigger_definition_documents::StoredTrigger",
+    "trigger_definition_documents::StoredTrigger::trigger",
+    "trigger_definition_documents::StoredTrigger::mutation_version",
+    "trigger_definition_documents::StoredRevision",
+    "trigger_definition_documents::StoredRevision::trigger_id",
+    "trigger_definition_documents::StoredRevision::public_id",
+    "trigger_definition_documents::StoredRevision::owner",
+    "trigger_definition_documents::StoredRevision::revision",
+    "trigger_definition_documents::trigger_document",
+    "trigger_definition_documents::read_trigger",
+    "trigger_definition_documents::revision_document",
+    "trigger_definition_documents::read_revision",
+    "trigger_definition_documents::revision_fenced",
+    "trigger_definition_documents::revision_key",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
 text = "Read and verify Launch events in the caller's MongoDB snapshot or transaction."
 items = [
     "launch_store_event_log",
