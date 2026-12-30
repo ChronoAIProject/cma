@@ -398,7 +398,7 @@ pub fn check_cleanup_replacement(active: bool, observation: Option<CleanupReplac
 pub fn check_cleanup_history(acknowledged: bool, captured: Option<u64>, epoch: u64, prior: Option<CleanupHistory<u64>>) {
     let old = CleanupHistory { epoch: 5, binding: 7u64 };
     let failure = cleanup_history_action(false, Some(9u64), 6, Some(old));
-    let expected = CleanupHistoryAction::RecordFailure(CleanupHistory { epoch: 6, binding: 7 });
+    let expected = CleanupHistoryAction::RecordFailure(CleanupHistory { epoch: 6, binding: 7u64 });
     assert(failure == expected); // checks cleanup_history_result with check_cleanup_history in ownership::cleanup_history_keeps_the_latest_epoch_and_original_binding
     let late_ack = cleanup_history_action(true, Some(7u64), 4, Some(old));
     assert(late_ack is Preserve);
