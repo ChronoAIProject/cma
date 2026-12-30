@@ -275,6 +275,16 @@ pub enum Outcome {
     Superseded,
 }
 
+/// Rule — Attach only the original startup receipt after confirmed publication under current scope.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures startup_attachment_result(receipt, scope_current, outcome, result)))]
+pub fn startup_receipt_to_attach<T>(receipt: &T, scope_current: bool, outcome: Outcome) -> Option<&T> {
+    if scope_current && matches!(outcome, Outcome::Published) {
+        Some(receipt)
+    } else {
+        None
+    }
+}
+
 impl Confirmed<()> {
     /// Only a confirmed durable retry may emit its observation and arm a wake.
     #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures retry_is_confirmed(self, result)))]

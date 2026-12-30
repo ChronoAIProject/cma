@@ -1,6 +1,7 @@
 use cma_operation_runner::fenced_timeout::{
-    agent_reply_slot, quiescence_evidence_matches, retry_wake_ms, Confirmed, FencedTimeoutGuard,
-    OperationContext, OperationResource, Outcome, QuiescenceAuthority, QuiescenceEvidence,
+    agent_reply_slot, quiescence_evidence_matches, retry_wake_ms, startup_receipt_to_attach,
+    Confirmed, FencedTimeoutGuard, OperationContext, OperationResource, Outcome,
+    QuiescenceAuthority, QuiescenceEvidence,
     QuiescenceProof, QuiescenceTarget, RollbackCause, TimeoutError, TimeoutPersistence,
 };
 use cma_sandbox_domain::lease::{ActiveOpLease, MajorOpKind, OpExecPhase};
@@ -187,6 +188,24 @@ async fn rollback_driver_awaits_fence_then_quiescence_then_readback_then_publica
         *port.steps.lock().unwrap(),
         ["refresh", "fence", "quiescence", "refresh", "publish"]
     );
+}
+
+#[test]
+fn startup_attaches_only_the_original_published_receipt_under_current_scope() {
+    let receipt = String::from("open-conversation");
+    let attached = startup_receipt_to_attach(&receipt, true, Outcome::Published).unwrap();
+    assert!(std::ptr::eq(attached, &receipt));
+    assert!(startup_receipt_to_attach(&receipt, false, Outcome::Published).is_none());
+    for outcome in [
+        Outcome::RolledBack,
+        Outcome::RetryScheduled,
+        Outcome::AwaitingQuiescence,
+        Outcome::StaleFence,
+        Outcome::Superseded,
+    ] {
+        assert!(startup_receipt_to_attach(&receipt, true, outcome).is_none());
+        assert!(startup_receipt_to_attach(&receipt, false, outcome).is_none());
+    }
 }
 
 #[tokio::test]
