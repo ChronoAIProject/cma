@@ -1,0 +1,5 @@
+--- a/src/lifecycle_guidance_rules.rs
++++ b/src/lifecycle_guidance_rules.rs
+@@ -94,1 +94,1 @@
+-    } else if owner_empty {
++    } else if owner_empty || managed {

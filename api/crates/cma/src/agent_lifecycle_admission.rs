@@ -1,4 +1,5 @@
 use super::*;
+use cma_sandbox_ops::lifecycle_authority_rules as lifecycle_rules;
 use submission::{SubmissionError, SubmissionOutcome};
 
 impl InlineAgentLifecycle {
@@ -48,17 +49,23 @@ impl InlineAgentLifecycle {
             .await?;
         if layer1_public::rest::creation_outcomes::is_covered_key(key) {
             let submission = submission.ok_or(AgentLifecycleProvisioningError::Unavailable)?;
-            if submission
-                .replay_operation_id
-                .as_ref()
-                .is_some_and(|id| id != &record.id)
-            {
-                return Err(SubmissionError::StaleFence);
-            }
-            if record.creation_wire.as_ref().is_none_or(|wire| {
-                wire.deployment != submission.deployment || wire.digest != submission.wire_digest
-            }) {
-                return Err(AgentLifecycleProvisioningError::Unavailable.into());
+            match lifecycle_rules::lifecycle_replay_qualification(
+                submission.replay_operation_id.as_deref(),
+                &record.id,
+                record
+                    .creation_wire
+                    .as_ref()
+                    .map(|wire| (wire.deployment.as_str(), wire.digest.as_str())),
+                &submission.deployment,
+                &submission.wire_digest,
+            ) {
+                lifecycle_rules::ReplayQualification::StaleFence => {
+                    return Err(SubmissionError::StaleFence);
+                }
+                lifecycle_rules::ReplayQualification::MissingWire => {
+                    return Err(AgentLifecycleProvisioningError::Unavailable.into());
+                }
+                lifecycle_rules::ReplayQualification::Allowed => {}
             }
         }
         let terminal = record.terminal_receipt().map_err(ingress_replay_error)?;
@@ -97,7 +104,7 @@ impl InlineAgentLifecycle {
         } else {
             SandboxId(request.sandbox_id.clone().expect("contextual Sandbox ID"))
         };
-        if recorded_parent.is_some_and(|recorded| recorded != parent.as_str()) {
+        if !lifecycle_rules::lifecycle_retained_parent(recorded_parent, parent.as_str()) {
             return Err(AgentLifecycleProvisioningError::Forbidden);
         }
         self.sandbox

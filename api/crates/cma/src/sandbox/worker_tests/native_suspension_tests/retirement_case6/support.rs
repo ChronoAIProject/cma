@@ -13,7 +13,7 @@ pub(in crate::sandbox::worker_tests::native_suspension_tests) async fn open_mana
         member,
         relay,
         layer2_core::agent_ownership::MaintenancePolicy::ContainFailures,
-        crate::agent_lifecycle::LifecycleDrain::fixture(1),
+        crate::agent_lifecycle::LifecycleDrain::new(1),
     )
     .await
 }

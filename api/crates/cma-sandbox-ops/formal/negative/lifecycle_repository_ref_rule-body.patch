@@ -1,0 +1,5 @@
+--- a/src/lifecycle_validation_rules.rs
++++ b/src/lifecycle_validation_rules.rs
+@@ -107,1 +107,1 @@
+-    bytes > 0 && bytes <= 255 && !controls && (!task || checkout_safe)
++    bytes > 0 && bytes <= 255 && !controls && (!task || checkout_safe || bytes == 128)

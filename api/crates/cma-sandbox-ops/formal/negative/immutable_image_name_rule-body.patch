@@ -1,0 +1,5 @@
+--- a/src/lifecycle_admission_rules.rs
++++ b/src/lifecycle_admission_rules.rs
+@@ -34,1 +34,1 @@
+-    if name.is_empty() || name.len() > 2_048 {
++    if name.len() <= 1 || name.len() > 2_048 {

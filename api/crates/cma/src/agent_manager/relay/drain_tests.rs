@@ -87,10 +87,10 @@ async fn authenticated_prestop_drains_actual_managers_before_peer_takeover() {
                 manager.clone(),
             );
             let router = crate::with_request_context(router);
-            let lifecycle = crate::agent_lifecycle::LifecycleDrain::fixture(1);
+            let lifecycle = crate::agent_lifecycle::LifecycleDrain::new(1);
             let exited = Arc::new(AtomicBool::new(false));
             let exit = LifecycleExit(exited.clone());
-            assert!(lifecycle.spawn_fixture(async move {
+            assert!(lifecycle.spawn(async move {
                 let _exit = exit;
                 std::future::pending::<()>().await;
             }));
@@ -223,12 +223,12 @@ async fn prestop_and_main_retain_ownership_until_blocked_lifecycle_has_joined() 
     )
     .await
     .unwrap();
-    let lifecycle = crate::agent_lifecycle::LifecycleDrain::fixture(1);
+    let lifecycle = crate::agent_lifecycle::LifecycleDrain::new(1);
     let exited = Arc::new(AtomicBool::new(false));
     let exit = LifecycleExit(exited.clone());
     let (unblock, blocked) = std::sync::mpsc::channel::<()>();
     let (entered, ready) = tokio::sync::oneshot::channel();
-    assert!(lifecycle.spawn_fixture(async move {
+    assert!(lifecycle.spawn(async move {
         let _exit = exit;
         entered.send(()).unwrap();
         // A bounded synchronous fixture makes cancellation incomplete until

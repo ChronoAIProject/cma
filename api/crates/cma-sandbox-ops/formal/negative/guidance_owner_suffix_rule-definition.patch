@@ -1,0 +1,5 @@
+--- a/src/lifecycle_guidance_rules_spec.rs
++++ b/src/lifecycle_guidance_rules_spec.rs
+@@ -23,1 +23,1 @@
+-    (exact ==> result.is_some() && result.unwrap()@ == ""@) && (!exact ==> result == separated)
++    (exact ==> (result.is_some() && result.unwrap()@ == ""@) || result.is_none()) && (!exact ==> result == separated)

@@ -1,0 +1,5 @@
+--- a/src/lifecycle_authority_rules.rs
++++ b/src/lifecycle_authority_rules.rs
+@@ -65,1 +65,1 @@
+-        Some(parent) => parent == observed,
++        Some(parent) => parent != observed,

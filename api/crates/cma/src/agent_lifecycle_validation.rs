@@ -1,4 +1,9 @@
 use crate::store::LifecycleBehavior;
+use cma_sandbox_ops::lifecycle_validation_rules::{
+    lifecycle_context, lifecycle_identifier, lifecycle_message, lifecycle_name,
+    lifecycle_repository_ref, lifecycle_repository_url, lifecycle_service_append,
+    lifecycle_service_limit, ContextDecision, RepositoryUrlFacts,
+};
 use layer1_public::rest::{
     AgentLifecycleCreateRequest, AgentLifecyclePermissions, AgentLifecycleProfile,
     AgentLifecycleProvisioningError,
@@ -30,49 +35,47 @@ pub(super) fn validate_request(
     request: &AgentLifecycleCreateRequest,
 ) -> Result<(), AgentLifecycleProvisioningError> {
     request.validate_template()?;
-    if request.name.trim() != request.name
-        || request.name.is_empty()
-        || request.name.len() > 80
-        || request.name.chars().count() > 64
-        || request.name.chars().any(char::is_control)
-    {
+    if !lifecycle_name(
+        request.name.trim() == request.name,
+        request.name.len(),
+        request.name.chars().count(),
+        request.name.chars().any(char::is_control),
+    ) {
         return Err(AgentLifecycleProvisioningError::Invalid(
             "name must contain 1-80 non-control bytes".into(),
         ));
     }
     if let Some(message) = &request.initial_message {
-        if message.trim().is_empty()
-            || message.len() > layer2_core::sandbox::MAX_FIRST_MESSAGE_BYTES
-        {
+        if !lifecycle_message(
+            !message.trim().is_empty(),
+            message.len(),
+            layer2_core::sandbox::MAX_FIRST_MESSAGE_BYTES,
+        ) {
             return Err(AgentLifecycleProvisioningError::Invalid(
                 "initial_message must contain non-whitespace text and at most 262144 UTF-8 bytes"
                     .into(),
             ));
         }
-        if request.repository.is_some()
-            && (request.workspace_id.is_some() || request.sandbox_id.is_some())
-        {
-            return Err(AgentLifecycleProvisioningError::Invalid(
-                "repository tasks require a new Sandbox; existing Workspace and Sandbox context cannot be replaced".into(),
-            ));
-        }
     }
-    if request.workspace_id.is_some() && request.sandbox_id.is_some() {
-        return Err(AgentLifecycleProvisioningError::Invalid(
+    match lifecycle_context(
+        request.initial_message.is_some(),
+        request.repository.is_some(),
+        request.sandbox_id.is_some(),
+        request.workspace_id.is_some(),
+    ) {
+        ContextDecision::RepositoryNeedsNew => return Err(AgentLifecycleProvisioningError::Invalid(
+            "repository tasks require a new Sandbox; existing Workspace and Sandbox context cannot be replaced".into(),
+        )),
+        ContextDecision::ChooseOne => return Err(AgentLifecycleProvisioningError::Invalid(
             "choose either sandbox_id or workspace_id".into(),
-        ));
+        )),
+        ContextDecision::Allowed => (),
     }
     for context in [&request.workspace_id, &request.sandbox_id]
         .into_iter()
         .flatten()
     {
-        if context.is_empty()
-            || context.len() > 256
-            || !context
-                .bytes()
-                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
-            || request.image.is_some()
-        {
+        if !lifecycle_identifier(context.as_bytes(), 256) || request.image.is_some() {
             return Err(AgentLifecycleProvisioningError::Invalid(
                 "an existing Sandbox or Workspace requires a valid id and inherits its runtime image".into(),
             ));
@@ -86,13 +89,11 @@ pub(super) fn validate_request(
         }
     }
     if let Some(repository) = &request.repository {
-        if repository.connection_id.as_ref().is_some_and(|id| {
-            id.is_empty()
-                || id.len() > 128
-                || !id
-                    .bytes()
-                    .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
-        }) {
+        if repository
+            .connection_id
+            .as_ref()
+            .is_some_and(|id| !lifecycle_identifier(id.as_bytes(), 128))
+        {
             return Err(AgentLifecycleProvisioningError::Invalid(
                 "GitHub connection id is invalid".into(),
             ));
@@ -100,38 +101,46 @@ pub(super) fn validate_request(
         let parsed = Url::parse(&repository.url).map_err(|_| {
             AgentLifecycleProvisioningError::Invalid("repository URL is invalid".into())
         })?;
-        if parsed.scheme() != "https"
-            || parsed.host_str() != Some("github.com")
-            || parsed.username() != ""
-            || parsed.password().is_some()
-            || parsed.port().is_some()
-            || parsed.query().is_some()
-            || parsed.fragment().is_some()
-            || parsed.path().trim_matches('/').split('/').count() != 2
-            || (request.initial_message.is_some()
-                && parsed.path().trim_matches('/').split('/').any(|part| {
-                    part.is_empty()
-                        || matches!(part, "." | ".." | ".git")
-                        || !part.bytes().all(|byte| {
-                            byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-' | b'.')
-                        })
-                }))
-        {
+        let segments = parsed.path().trim_matches('/').split('/');
+        let task = request.initial_message.is_some();
+        let task_segments_valid = !task
+            || segments.clone().all(|part| {
+                !part.is_empty()
+                    && !matches!(part, "." | ".." | ".git")
+                    && part.bytes().all(|byte| {
+                        byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-' | b'.')
+                    })
+            });
+        if !lifecycle_repository_url(RepositoryUrlFacts {
+            https: parsed.scheme() == "https",
+            github: parsed.host_str() == Some("github.com"),
+            no_username: parsed.username().is_empty(),
+            no_password: parsed.password().is_none(),
+            no_port: parsed.port().is_none(),
+            no_query: parsed.query().is_none(),
+            no_fragment: parsed.fragment().is_none(),
+            segments: segments.count(),
+            strict_task: task,
+            valid_task_segments: task_segments_valid,
+        }) {
             return Err(AgentLifecycleProvisioningError::Invalid(
                 "repository must be an HTTPS GitHub URL".into(),
             ));
         }
         if repository.reference.as_ref().is_some_and(|reference| {
-            reference.is_empty()
-                || reference.len() > 255
-                || reference.chars().any(char::is_control)
-                || (request.initial_message.is_some()
-                    && (reference.starts_with('-')
-                        || reference.chars().any(|character| {
-                            character.is_whitespace() || "~^:?*[\\".contains(character)
-                        })
-                        || reference.contains("..")
-                        || reference.contains("@{")))
+            let checkout_safe = !task
+                || (!reference.starts_with('-')
+                    && !reference.chars().any(|character| {
+                        character.is_whitespace() || "~^:?*[\\".contains(character)
+                    })
+                    && !reference.contains("..")
+                    && !reference.contains("@{"));
+            !lifecycle_repository_ref(
+                reference.len(),
+                reference.chars().any(char::is_control),
+                task,
+                checkout_safe,
+            )
         }) {
             return Err(AgentLifecycleProvisioningError::Invalid(
                 "repository ref is invalid".into(),
@@ -225,7 +234,7 @@ pub(super) fn services_for(
     permissions: &AgentLifecyclePermissions,
     behavior: LifecycleBehavior,
 ) -> Result<Vec<layer2_core::ServiceId>, AgentLifecycleProvisioningError> {
-    if permissions.services.len() > 64 {
+    if !lifecycle_service_limit(permissions.services.len()) {
         return Err(AgentLifecycleProvisioningError::Invalid(
             "at most 64 services may be selected".into(),
         ));
@@ -244,7 +253,10 @@ pub(super) fn services_for(
             ));
         }
         let service = layer2_core::ServiceId::new(service.clone());
-        if behavior == LifecycleBehavior::Legacy || !values.contains(&service) {
+        if lifecycle_service_append(
+            behavior == LifecycleBehavior::Legacy,
+            values.contains(&service),
+        ) {
             values.push(service);
         }
     }

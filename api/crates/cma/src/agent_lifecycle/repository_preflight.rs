@@ -462,7 +462,7 @@ async fn resolve(
 }
 
 fn valid_commit(commit: &str) -> Result<String, AgentLifecycleProvisioningError> {
-    if matches!(commit.len(), 40 | 64) && commit.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+    if cma_sandbox_ops::lifecycle_readiness_rules::lifecycle_commit(commit.as_bytes()) {
         return Ok(commit.to_ascii_lowercase());
     }
     Err(AgentLifecycleProvisioningError::Unavailable)

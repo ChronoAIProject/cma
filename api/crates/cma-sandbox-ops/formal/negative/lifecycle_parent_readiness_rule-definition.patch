@@ -1,0 +1,5 @@
+--- a/src/lifecycle_readiness_rules_spec.rs
++++ b/src/lifecycle_readiness_rules_spec.rs
+@@ -20,1 +20,1 @@
+-        ParentReadiness::Ready => active && workspace == Some(true),
++        ParentReadiness::Ready => workspace == Some(true),

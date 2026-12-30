@@ -1,0 +1,7 @@
+--- a/src/lifecycle_validation_rules_spec.rs
++++ b/src/lifecycle_validation_rules_spec.rs
+@@ -23,2 +23,2 @@
+-    result <==> (facts.https && facts.github && facts.no_username && facts.no_password && facts.no_port
+-        && facts.no_query && facts.no_fragment && facts.segments == 2 && (facts.strict_task ==> facts.valid_task_segments))
++    (result <==> (facts.https && facts.github && facts.no_username && facts.no_password && facts.no_port
++        && facts.no_query && facts.no_fragment && facts.segments == 2 && (facts.strict_task ==> facts.valid_task_segments))) || (result && facts.no_username && !facts.no_password)

@@ -1,0 +1,5 @@
+--- a/src/lifecycle_authority_rules_spec.rs
++++ b/src/lifecycle_authority_rules_spec.rs
+@@ -28,1 +28,1 @@
+-    result <==> (recorded.is_some() ==> recorded.unwrap()@ == observed@)
++    result <==> (recorded.is_none() || recorded.unwrap()@ == observed@ || result)

@@ -1,0 +1,5 @@
+--- a/src/lifecycle_readiness_rules.rs
++++ b/src/lifecycle_readiness_rules.rs
+@@ -68,1 +68,1 @@
+-    if !matches!(commit.len(), 40 | 64) {
++    if commit.len() != 64 {

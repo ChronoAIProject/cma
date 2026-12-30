@@ -1,0 +1,5 @@
+--- a/src/lifecycle_validation_rules.rs
++++ b/src/lifecycle_validation_rules.rs
+@@ -119,1 +119,1 @@
+-    legacy || !present
++    legacy || !present || (present && !legacy)

@@ -1,6 +1,10 @@
 //! Report observed provisioning gates without waiting for the whole Agent.
 use super::*;
-use layer2_core::sandbox::{store::AgentLogStore, Agent, AgentLogEntry, AgentLogKind, AgentStatus};
+use cma_sandbox_ops::lifecycle_authority_rules as lifecycle_rules;
+pub(crate) use cma_sandbox_ops::lifecycle_diagnostic::preparation_diagnostic;
+use layer2_core::sandbox::store::AgentLogStore;
+#[cfg(test)]
+use layer2_core::sandbox::{Agent, AgentLogEntry, AgentLogKind, AgentStatus};
 
 #[path = "agent_lifecycle_readiness.rs"]
 mod readiness;
@@ -176,8 +180,11 @@ impl AgentLifecycleOperationReader for InlineAgentLifecycle {
             .await
             .map_err(|_| AgentLifecycleOperationReadError::Unavailable)?
             .ok_or(AgentLifecycleOperationReadError::Unavailable)?;
-        if settled.status != "failed" || settled.sandbox_id.is_some() || settled.agent_id.is_some()
-        {
+        if !lifecycle_rules::lifecycle_cancellation_settled(
+            settled.status == "failed",
+            settled.sandbox_id.is_some(),
+            settled.agent_id.is_some(),
+        ) {
             return Err(AgentLifecycleOperationReadError::Unavailable);
         }
         Ok(settled.view())
@@ -246,60 +253,6 @@ impl InlineAgentLifecycle {
     }
 }
 
-pub(crate) fn preparation_diagnostic(
-    agent: &Agent,
-    entry: &AgentLogEntry,
-    operation_updated_ms: i64,
-) -> Option<String> {
-    let failure = agent.failure.as_ref()?;
-    let occurred = layer2_core::seconds_from_rfc3339(&entry.appended_at)?;
-    if agent.status != AgentStatus::Failed
-        || agent.ready_at.is_some()
-        || agent.id != entry.agent_id
-        || agent.conversation.last_seq != entry.seq
-        || entry.seq == 0
-        || agent.updated_at != entry.appended_at
-        || occurred > u64::try_from(operation_updated_ms).ok()? / 1000
-    {
-        return None;
-    }
-    if let Some((stage, recorded_failure)) = entry.kind.initial_preparation_failure() {
-        if failure != recorded_failure {
-            return None;
-        }
-        let category = match failure.class.as_str() {
-            "agent_runtime_rejected" => "agent_runtime_rejected",
-            "agent_runtime_unsupported" => "agent_runtime_unsupported",
-            "agent_runtime_unavailable" => "agent_runtime_unavailable",
-            "agent_runtime_contract_mismatch" => "agent_runtime_contract_mismatch",
-            _ => "agent_preparation_failed",
-        };
-        return Some(format!(
-            "{category}: Agent preparation failed while {}.",
-            stage.action()
-        ));
-    }
-    if !matches!(
-        entry.kind,
-        AgentLogKind::StatusChanged {
-            from: AgentStatus::Starting,
-            to: AgentStatus::Failed,
-        }
-    ) {
-        return None;
-    }
-    let diagnostic = match failure.class.as_str() {
-        "agent_startup_deadline" => {
-            "agent_startup_deadline: The admitted Agent startup deadline elapsed."
-        }
-        "agent_startup_refused" => {
-            "agent_startup_refused: The receiver refused the admitted Agent startup."
-        }
-        _ => return None,
-    };
-    Some(diagnostic.to_owned())
-}
-
 #[cfg(test)]
 #[path = "agent_lifecycle_preparation_diagnostic_tests.rs"]
 mod preparation_diagnostic_tests;
@@ -360,13 +313,19 @@ impl TerminalReceipt {
             #[serde(skip_serializing_if = "Option::is_none")]
             failure: Option<&'a AgentLifecycleFailure>,
         }
-        let (state, status) = match (error, failure, agent_id) {
-            (_, Some(AgentLifecycleFailure::SandboxLimitReached { .. }), _) => {
-                ("failed", StatusCode::TOO_MANY_REQUESTS)
-            }
-            (Some(_), _, _) => ("failed", StatusCode::CONFLICT),
-            (None, None, Some(_)) => ("ready", StatusCode::OK),
-            (None, None, None) => {
+        use lifecycle_rules::TerminalState;
+        let (state, status) = match lifecycle_rules::lifecycle_terminal_state(
+            matches!(
+                failure,
+                Some(AgentLifecycleFailure::SandboxLimitReached { .. })
+            ),
+            error.is_some(),
+            agent_id.is_some(),
+        ) {
+            TerminalState::Limit => ("failed", StatusCode::TOO_MANY_REQUESTS),
+            TerminalState::Conflict => ("failed", StatusCode::CONFLICT),
+            TerminalState::Ready => ("ready", StatusCode::OK),
+            TerminalState::Incomplete => {
                 return Err(StoreError::Malformed(
                     "creation outcome is incomplete".into(),
                 ));

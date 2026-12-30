@@ -1,0 +1,5 @@
+--- a/src/lifecycle_validation_rules.rs
++++ b/src/lifecycle_validation_rules.rs
+@@ -135,1 +135,1 @@
+-    sandbox == expected_sandbox && workspace == expected_workspace && operation == expected_operation
++    sandbox == expected_sandbox && workspace == expected_workspace && operation != expected_operation

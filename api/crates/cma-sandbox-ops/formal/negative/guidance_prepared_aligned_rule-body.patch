@@ -1,0 +1,5 @@
+--- a/src/lifecycle_guidance_rules.rs
++++ b/src/lifecycle_guidance_rules.rs
+@@ -50,1 +50,1 @@
+-    aligned || public_reads
++    aligned

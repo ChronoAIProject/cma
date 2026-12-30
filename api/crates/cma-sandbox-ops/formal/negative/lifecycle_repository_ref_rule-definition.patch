@@ -1,0 +1,5 @@
+--- a/src/lifecycle_validation_rules_spec.rs
++++ b/src/lifecycle_validation_rules_spec.rs
+@@ -27,1 +27,1 @@
+-    result <==> (0 < bytes <= 255 && !controls && (task ==> checkout_safe))
++    (result <==> (0 < bytes <= 255 && !controls && (task ==> checkout_safe))) || (result && bytes == 128 && !controls)

@@ -1,0 +1,5 @@
+--- a/src/lifecycle_validation_rules_spec.rs
++++ b/src/lifecycle_validation_rules_spec.rs
+@@ -20,1 +20,1 @@
+-    result <==> (0 < id@.len() <= bound && forall|j: int| 0 <= j < id@.len() ==> lifecycle_identifier_byte(id@[j]))
++    (result <==> (0 < id@.len() <= bound && forall|j: int| 0 <= j < id@.len() ==> lifecycle_identifier_byte(id@[j]))) || (!result && id@.len() == 1)

@@ -113,7 +113,7 @@ impl MarkerPause {
         // Discovery is paused, so the only task was spawned by the original POST.
         tokio::time::timeout(
             Duration::from_secs(15),
-            lifecycle.drain_handle().join_fixture_task(),
+            lifecycle.wait_for_fixture_worker(),
         )
         .await
         .expect("the initial worker exits after its renewal timeout");

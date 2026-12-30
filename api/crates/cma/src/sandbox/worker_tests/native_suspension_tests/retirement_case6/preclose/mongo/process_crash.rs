@@ -110,7 +110,7 @@ async fn both_manager_drain_policies_join_capture_before_releasing_ownership() {
         MaintenancePolicy::ContainFailures,
     ] {
         let database = client.database(&format!("b5b_drain_{}", uuid::Uuid::new_v4().simple()));
-        let tasks = crate::agent_lifecycle::LifecycleDrain::fixture(1);
+        let tasks = crate::agent_lifecycle::LifecycleDrain::new(1);
         let (_, manager) = register_manager(
             &database,
             "fixture-draining-member",
@@ -123,7 +123,7 @@ async fn both_manager_drain_policies_join_capture_before_releasing_ownership() {
         manager.coordinator.acquire(&child).await.unwrap().unwrap();
         let (entered, started) = tokio::sync::oneshot::channel();
         let (release, wait) = tokio::sync::oneshot::channel();
-        assert!(tasks.spawn_fixture(async move {
+        assert!(tasks.spawn(async move {
             // A started blocking call keeps its join even after cancellation.
             tokio::task::block_in_place(|| {
                 entered.send(()).unwrap();
@@ -146,7 +146,7 @@ async fn both_manager_drain_policies_join_capture_before_releasing_ownership() {
         .await
         .unwrap();
         assert!(!manager.is_ready());
-        assert!(!tasks.spawn_fixture(async {}));
+        assert!(!tasks.spawn(async {}));
         assert!(manager
             .coordinator
             .store

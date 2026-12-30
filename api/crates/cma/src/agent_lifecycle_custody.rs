@@ -1,12 +1,8 @@
 use super::*;
 use crate::{agent_manager::shard_router::DispatchRouting, store::LifecycleTakeover};
+use cma_sandbox_ops::lifecycle_authority_rules as lifecycle_rules;
+use cma_sandbox_ops::lifecycle_takeover::scan_with_retry;
 use layer2_core::StoreError;
-use std::future::Future;
-use tokio::time::{sleep, timeout_at, Instant};
-
-const TAKEOVER_RETRY_BUDGET: Duration = Duration::from_secs(1);
-const TAKEOVER_RETRY_DELAYS: [Duration; 2] =
-    [Duration::from_millis(100), Duration::from_millis(250)];
 
 pub(super) struct LifecycleRouting {
     member: String,
@@ -80,11 +76,14 @@ impl InlineAgentLifecycle {
         let Some((view, live)) = custody.routing.lifecycle_scope() else {
             return Ok(None);
         };
-        let assigned = claim.shard_id.map_or_else(
-            || view.is_rank_zero(),
-            |shard| view.my_assigned_buckets().binary_search(&shard).is_ok(),
-        );
-        if !assigned || live.contains(&claim.holder) {
+        let assigned = claim
+            .shard_id
+            .map(|shard| view.my_assigned_buckets().binary_search(&shard).is_ok());
+        if !lifecycle_rules::lifecycle_takeover_eligible(
+            assigned,
+            view.is_rank_zero(),
+            live.contains(&claim.holder),
+        ) {
             return Ok(None);
         }
         self.operations
@@ -93,43 +92,11 @@ impl InlineAgentLifecycle {
     }
 }
 
-async fn scan_with_retry<T, F>(mut scan: impl FnMut() -> F) -> Result<T, StoreError>
-where
-    F: Future<Output = Result<T, StoreError>>,
-{
-    let mut failure = match scan().await {
-        Err(error @ StoreError::Unavailable(_)) => error,
-        result => return result,
-    };
-
-    // A membership notification can arrive once for a lost incarnation.
-    // Keep its scan alive briefly after a storage failure. Each attempt
-    // revalidates the current routing view before reading the store.
-    let deadline = Instant::now() + TAKEOVER_RETRY_BUDGET;
-    for delay in TAKEOVER_RETRY_DELAYS {
-        tracing::debug!(error = %failure, ?delay, "Retrying Agent lifecycle takeover discovery");
-        match timeout_at(deadline, async {
-            sleep(delay).await;
-            scan().await
-        })
-        .await
-        {
-            Ok(Err(error @ StoreError::Unavailable(_))) => failure = error,
-            Ok(result) => return result,
-            Err(_) => {
-                return Err(StoreError::Unavailable(
-                    "Agent lifecycle takeover discovery retry deadline elapsed".into(),
-                ));
-            }
-        }
-    }
-    Err(failure)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::future::{pending, ready};
+    use tokio::time::Instant;
 
     #[tokio::test(start_paused = true)]
     async fn retries_a_failed_takeover_scan_without_another_wake() {

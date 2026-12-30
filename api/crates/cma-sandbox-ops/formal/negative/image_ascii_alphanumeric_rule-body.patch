@@ -1,0 +1,5 @@
+--- a/src/lifecycle_admission_rules.rs
++++ b/src/lifecycle_admission_rules.rs
+@@ -66,1 +66,1 @@
+-    matches!(byte, b'0'..=b'9' | b'A'..=b'Z' | b'a'..=b'z')
++    matches!(byte, b':' | b'0'..=b'9' | b'A'..=b'Z' | b'a'..=b'z')

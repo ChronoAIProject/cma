@@ -1,0 +1,5 @@
+--- a/src/lifecycle_authority_rules.rs
++++ b/src/lifecycle_authority_rules.rs
+@@ -69,1 +69,1 @@
+-    assigned_bucket.unwrap_or(rank_zero) && !holder_live
++    (assigned_bucket.unwrap_or(rank_zero) || rank_zero) && !holder_live

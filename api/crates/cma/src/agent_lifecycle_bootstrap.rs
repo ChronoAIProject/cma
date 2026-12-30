@@ -1,5 +1,6 @@
 //! Reserve the exact lifecycle hierarchy before runtime preparation completes.
 use super::*;
+use cma_sandbox_ops::lifecycle_validation_rules::recorded_lifecycle_agent;
 use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
 use layer2_core::sandbox::{Agent, SandboxOrigin, WorkspaceOrigin, WorkspaceServiceError};
 use layer2_core::WorkspaceId;
@@ -138,13 +139,18 @@ pub(super) fn validate_recorded_agent(
     workspace_id: &WorkspaceId,
     operation_id: &str,
 ) -> Result<(), AgentLifecycleProvisioningError> {
-    if agent.sandbox_id != *sandbox_id
-        || agent.workspace_id != *workspace_id
-        || agent.origin
-            != (AgentOrigin::Lifecycle {
-                operation_id: operation_id.into(),
-            })
-    {
+    let lifecycle_origin = match &agent.origin {
+        AgentOrigin::Lifecycle { operation_id } => Some(operation_id.as_str()),
+        _ => None,
+    };
+    if !recorded_lifecycle_agent(
+        agent.sandbox_id.as_str(),
+        agent.workspace_id.as_str(),
+        lifecycle_origin,
+        sandbox_id.as_str(),
+        workspace_id.as_str(),
+        operation_id,
+    ) {
         return Err(AgentLifecycleProvisioningError::Conflict(
             "the recorded Agent belongs to another lifecycle context".into(),
         ));

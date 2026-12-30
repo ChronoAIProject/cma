@@ -1,6 +1,9 @@
 //! Authorize immutable public source preparation before a new allocation.
 
 use super::*;
+use cma_sandbox_ops::lifecycle_readiness_rules::{
+    lifecycle_public_allocation, lifecycle_public_initial,
+};
 use layer2_core::profiles::authoring::{RepositoryRequest, RepositoryResolution};
 
 #[cfg(test)]
@@ -42,10 +45,11 @@ impl InlineAgentLifecycle {
         &self,
         input: &mut ProvisionInput,
     ) -> Result<bool, AgentLifecycleProvisioningError> {
-        if input.first_message.is_none()
-            || input.existing_sandbox_id.is_some()
-            || !self.public_repository_allocation_enabled(input)
-        {
+        if !lifecycle_public_initial(
+            input.first_message.is_some(),
+            input.existing_sandbox_id.is_some(),
+            self.public_repository_allocation_enabled(input),
+        ) {
             return Ok(false);
         }
         let repository = input
@@ -142,13 +146,15 @@ impl InlineAgentLifecycle {
     }
 
     fn public_repository_allocation_enabled(&self, input: &ProvisionInput) -> bool {
-        self.public_repository_writer.get() == Some(&true)
-            && self.managed_repository_preflight.get() == Some(&true)
-            && input.runtime_image.as_ref().is_some_and(|image| {
+        lifecycle_public_allocation(
+            self.public_repository_writer.get() == Some(&true),
+            self.managed_repository_preflight.get() == Some(&true),
+            input.runtime_image.as_ref().is_some_and(|image| {
                 self.public_repository_images
                     .get()
                     .is_some_and(|images| images.contains(image))
-            })
+            }),
+        )
     }
 
     async fn public_repository_allocation(

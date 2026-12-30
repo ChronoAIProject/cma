@@ -1,0 +1,5 @@
+--- a/src/lifecycle_validation_rules.rs
++++ b/src/lifecycle_validation_rules.rs
+@@ -17,1 +17,1 @@
+-    nonblank && bytes <= bound
++    nonblank && (bytes <= bound || bytes as u128 == bound as u128 + 1)

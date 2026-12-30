@@ -66,7 +66,7 @@ async fn actual_housekeeping_recovers_inactive_and_cooperative_retirements_witho
         .unwrap();
         manager.enable_receiver_containment();
         manager
-            .register_lifecycle(crate::agent_lifecycle::LifecycleDrain::fixture(1))
+            .register_lifecycle(crate::agent_lifecycle::LifecycleDrain::new(1))
             .unwrap();
         manager.activate().await.unwrap();
         let old = manager.coordinator.acquire(&old_id).await.unwrap().unwrap();

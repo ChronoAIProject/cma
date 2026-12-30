@@ -36,7 +36,7 @@ pub(super) async fn configured(
     .await
     .unwrap();
     manager
-        .register_lifecycle(crate::agent_lifecycle::LifecycleDrain::fixture(1))
+        .register_lifecycle(crate::agent_lifecycle::LifecycleDrain::new(1))
         .unwrap();
     assert!(!manager.coordinator.is_registered());
     assert!(manager.supervisor.lock().await.is_none());

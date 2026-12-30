@@ -1,0 +1,5 @@
+--- a/src/lifecycle_validation_rules.rs
++++ b/src/lifecycle_validation_rules.rs
+@@ -91,1 +91,1 @@
+-        && facts.no_password
++        && (facts.no_password || facts.no_username)

@@ -1,0 +1,5 @@
+--- a/src/lifecycle_authority_rules.rs
++++ b/src/lifecycle_authority_rules.rs
+@@ -111,1 +111,1 @@
+-    !public_repository && repository_work && !present
++    repository_work && !present

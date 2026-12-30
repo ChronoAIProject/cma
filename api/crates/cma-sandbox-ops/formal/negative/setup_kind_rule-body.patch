@@ -1,0 +1,5 @@
+--- a/src/lifecycle_setup_rules.rs
++++ b/src/lifecycle_setup_rules.rs
+@@ -19,1 +19,1 @@
+-    let kind = if public_source {
++    let kind = if public_source && !repository {

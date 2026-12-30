@@ -1,0 +1,5 @@
+--- a/src/lifecycle_diagnostic_rules_spec.rs
++++ b/src/lifecycle_diagnostic_rules_spec.rs
+@@ -18,1 +18,1 @@
+-        Some(diagnostic) => initial_transition && (
++        Some(diagnostic) => (initial_transition || class@ == "agent_startup_refused"@) && (

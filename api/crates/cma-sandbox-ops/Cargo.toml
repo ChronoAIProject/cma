@@ -2560,6 +2560,225 @@ items = [
     "outbox_finality_rules::home_dispatch_route",
 ]
 
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Manage process-local Agent lifecycle task admission, cancellation and drain."
+items = [
+    "agent_lifecycle_tasks",
+    "agent_lifecycle_tasks::DrainTimeout",
+    "agent_lifecycle_tasks::TaskScope",
+    "agent_lifecycle_tasks::TaskScope::new",
+    "agent_lifecycle_tasks::TaskScope::is_closed",
+    "agent_lifecycle_tasks::TaskScope::spawn",
+    "agent_lifecycle_tasks::TaskScope::close",
+    "agent_lifecycle_tasks::TaskScope::drain",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Qualify Agent lifecycle capabilities, bounded local task admission and immutable image requests."
+items = [
+    "lifecycle_admission_rules",
+    "lifecycle_image",
+    "lifecycle_image::valid_immutable_image",
+    "lifecycle_admission_rules::task_experience_granted",
+    "lifecycle_admission_rules::lifecycle_task_capacity",
+    "lifecycle_admission_rules::lifecycle_drain_result",
+    "lifecycle_admission_rules::image_ascii_alphanumeric",
+    "lifecycle_admission_rules::immutable_image_name",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Qualify Agent lifecycle request names, contextual identity, repository material, service scope and recorded Agent origin."
+items = [
+    "lifecycle_validation_rules",
+    "lifecycle_validation_rules::ContextDecision",
+    "lifecycle_validation_rules::ContextDecision::Allowed",
+    "lifecycle_validation_rules::ContextDecision::RepositoryNeedsNew",
+    "lifecycle_validation_rules::ContextDecision::ChooseOne",
+    "lifecycle_validation_rules::RepositoryUrlFacts",
+    "lifecycle_validation_rules::RepositoryUrlFacts::https",
+    "lifecycle_validation_rules::RepositoryUrlFacts::github",
+    "lifecycle_validation_rules::RepositoryUrlFacts::no_username",
+    "lifecycle_validation_rules::RepositoryUrlFacts::no_password",
+    "lifecycle_validation_rules::RepositoryUrlFacts::no_port",
+    "lifecycle_validation_rules::RepositoryUrlFacts::no_query",
+    "lifecycle_validation_rules::RepositoryUrlFacts::no_fragment",
+    "lifecycle_validation_rules::RepositoryUrlFacts::segments",
+    "lifecycle_validation_rules::RepositoryUrlFacts::strict_task",
+    "lifecycle_validation_rules::RepositoryUrlFacts::valid_task_segments",
+    "lifecycle_validation_rules::lifecycle_name",
+    "lifecycle_validation_rules::lifecycle_message",
+    "lifecycle_validation_rules::lifecycle_context",
+    "lifecycle_validation_rules::lifecycle_identifier",
+    "lifecycle_validation_rules::lifecycle_repository_url",
+    "lifecycle_validation_rules::lifecycle_repository_ref",
+    "lifecycle_validation_rules::lifecycle_service_limit",
+    "lifecycle_validation_rules::lifecycle_service_append",
+    "lifecycle_validation_rules::recorded_lifecycle_agent",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Qualify lifecycle creation authorization, covered replay, retained parent identity, takeover and cancellation finality, terminal outcomes and profile selection."
+items = [
+    "lifecycle_authority_rules",
+    "lifecycle_authority_rules::ReplayQualification",
+    "lifecycle_authority_rules::ReplayQualification::Allowed",
+    "lifecycle_authority_rules::ReplayQualification::StaleFence",
+    "lifecycle_authority_rules::ReplayQualification::MissingWire",
+    "lifecycle_authority_rules::TerminalState",
+    "lifecycle_authority_rules::TerminalState::Limit",
+    "lifecycle_authority_rules::TerminalState::Conflict",
+    "lifecycle_authority_rules::TerminalState::Ready",
+    "lifecycle_authority_rules::TerminalState::Incomplete",
+    "lifecycle_authority_rules::lifecycle_creation_granted",
+    "lifecycle_authority_rules::lifecycle_submission_fenced",
+    "lifecycle_authority_rules::lifecycle_replay_qualification",
+    "lifecycle_authority_rules::lifecycle_retained_parent",
+    "lifecycle_authority_rules::lifecycle_takeover_eligible",
+    "lifecycle_authority_rules::lifecycle_cancellation_settled",
+    "lifecycle_authority_rules::lifecycle_terminal_state",
+    "lifecycle_authority_rules::lifecycle_repository_setup_allowed",
+    "lifecycle_authority_rules::lifecycle_pin_image",
+    "lifecycle_authority_rules::lifecycle_add_github_scope",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Bound lifecycle takeover and readiness polling, qualify public repositories and retained Workspace readiness."
+items = [
+    "lifecycle_takeover",
+    "lifecycle_takeover::scan_with_retry",
+    "lifecycle_readiness_rules",
+    "lifecycle_readiness_rules::ParentReadiness",
+    "lifecycle_readiness_rules::ParentReadiness::Pending",
+    "lifecycle_readiness_rules::ParentReadiness::Ready",
+    "lifecycle_readiness_rules::ParentReadiness::List",
+    "lifecycle_readiness_rules::lifecycle_takeover_retry",
+    "lifecycle_readiness_rules::lifecycle_readiness_delay",
+    "lifecycle_readiness_rules::lifecycle_public_allocation",
+    "lifecycle_readiness_rules::lifecycle_public_initial",
+    "lifecycle_readiness_rules::lifecycle_parent_readiness",
+    "lifecycle_readiness_rules::lifecycle_commit",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Preserve exact versioned Agent instructions, prepared guidance identities and owner edits across lifecycle admission and replay."
+items = [
+    "lifecycle_guidance",
+    "lifecycle_guidance_rules",
+    "lifecycle_guidance::GITHUB_API_V1",
+    "lifecycle_guidance::MEMORY_V1",
+    "lifecycle_guidance::managed_v2",
+    "lifecycle_guidance::DOCUMENTS_V1",
+    "lifecycle_guidance::managed_v3",
+    "lifecycle_guidance::SESSION_GUIDANCE_V1",
+    "lifecycle_guidance::managed_v4",
+    "lifecycle_guidance::GITHUB_PERMISSION_V1",
+    "lifecycle_guidance::managed_v5",
+    "lifecycle_guidance::CLARIFICATION_V1",
+    "lifecycle_guidance::managed_v6",
+    "lifecycle_guidance::PERMISSION_REMEDIATION_V1",
+    "lifecycle_guidance::managed_v7",
+    "lifecycle_guidance::FIRST_PERMISSION_REPORT_V1",
+    "lifecycle_guidance::managed_v8",
+    "lifecycle_guidance::BROWSER_RECOVERY_V1",
+    "lifecycle_guidance::managed_v9",
+    "lifecycle_guidance::PUBLIC_GITHUB_SOURCE_V1",
+    "lifecycle_guidance::MANUAL_SERVICE_RECOVERY_V1",
+    "lifecycle_guidance::CATALOG_SERVICE_RECOVERY_V1",
+    "lifecycle_guidance::ManagedGuidance",
+    "lifecycle_guidance::managed_guidance",
+    "lifecycle_guidance::prepared_revision",
+    "lifecycle_guidance::configured_guidance",
+    "lifecycle_guidance::admission_instructions",
+    "lifecycle_guidance::split_managed",
+    "lifecycle_guidance::compose_managed",
+    "lifecycle_guidance::ManagedInstructionPolicy",
+    "lifecycle_guidance::is_prepared_prompt",
+    "lifecycle_guidance::ManagedGuidance::existing_revision",
+    "lifecycle_guidance::ManagedGuidance::existing",
+    "lifecycle_guidance::ManagedGuidance::public_source",
+    "lifecycle_guidance_rules::GuidanceVersion",
+    "lifecycle_guidance_rules::GuidanceVersion::V3",
+    "lifecycle_guidance_rules::GuidanceVersion::V4",
+    "lifecycle_guidance_rules::GuidanceVersion::V5",
+    "lifecycle_guidance_rules::GuidanceVersion::V6",
+    "lifecycle_guidance_rules::GuidanceVersion::V7",
+    "lifecycle_guidance_rules::GuidanceVersion::V8",
+    "lifecycle_guidance_rules::GuidanceVersion::V9",
+    "lifecycle_guidance_rules::GuidanceComposition",
+    "lifecycle_guidance_rules::GuidanceComposition::OwnerOnly",
+    "lifecycle_guidance_rules::GuidanceComposition::ManagedOnly",
+    "lifecycle_guidance_rules::GuidanceComposition::ManagedAndOwner",
+    "lifecycle_guidance_rules::guidance_version",
+    "lifecycle_guidance_rules::guidance_prepared_aligned",
+    "lifecycle_guidance_rules::guidance_revision",
+    "lifecycle_guidance_rules::guidance_owner_suffix",
+    "lifecycle_guidance_rules::guidance_composition",
+    "lifecycle_guidance_rules::guidance_authority",
+    "lifecycle_guidance_rules::guidance_pinned",
+    "lifecycle_guidance_rules::guidance_prepared_prompt",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Qualify exact Agent preparation failure evidence and redact public preparation diagnostics."
+items = [
+    "lifecycle_diagnostic",
+    "lifecycle_diagnostic::preparation_diagnostic",
+    "lifecycle_diagnostic_rules",
+    "lifecycle_diagnostic_rules::lifecycle_diagnostic_fresh",
+    "lifecycle_diagnostic_rules::lifecycle_preparation_category",
+    "lifecycle_diagnostic_rules::lifecycle_startup_diagnostic",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Render captured lifecycle setup messages and select the original first-message source on replay."
+items = [
+    "lifecycle_setup",
+    "lifecycle_setup::setup_message_for",
+    "lifecycle_setup::first_message",
+    "lifecycle_setup_rules",
+    "lifecycle_setup_rules::setup_kind",
+    "lifecycle_setup_rules::first_message_source",
+    "lifecycle_setup_rules::SetupKind",
+    "lifecycle_setup_rules::SetupKind::PublicRepository",
+    "lifecycle_setup_rules::SetupKind::Repository",
+    "lifecycle_setup_rules::SetupKind::EmptyWorkspace",
+    "lifecycle_setup_rules::FirstMessageSource",
+    "lifecycle_setup_rules::FirstMessageSource::Initial",
+    "lifecycle_setup_rules::FirstMessageSource::Captured",
+    "lifecycle_setup_rules::FirstMessageSource::LegacyBuilder",
+    "lifecycle_setup_rules::FirstMessageSource::None",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Qualify initial Agent readiness, desktop and pool selection, canary profile identity and inherited service scope."
+items = [
+    "lifecycle_provision_rules",
+    "lifecycle_provision_rules::lifecycle_ready_agent",
+    "lifecycle_provision_rules::lifecycle_pool",
+    "lifecycle_provision_rules::lifecycle_desktop_image",
+    "lifecycle_provision_rules::lifecycle_canary_profiles",
+    "lifecycle_provision_rules::lifecycle_early_bootstrap",
+    "lifecycle_provision_rules::lifecycle_inherited_scope",
+    "lifecycle_provision_rules::LifecyclePool",
+    "lifecycle_provision_rules::LifecyclePool::Existing",
+    "lifecycle_provision_rules::LifecyclePool::Agent",
+    "lifecycle_provision_rules::LifecyclePool::Machine",
+    "lifecycle_provision_rules::DesktopImageChoice",
+    "lifecycle_provision_rules::DesktopImageChoice::Unavailable",
+    "lifecycle_provision_rules::DesktopImageChoice::Unsupported",
+    "lifecycle_provision_rules::DesktopImageChoice::CapabilityImage",
+    "lifecycle_provision_rules::DesktopImageChoice::RetainedImage",
+]
+
 [[package.metadata.cma.does_not]]
 check = "person"
 text = "Leave durable custody, claim admission, transactional publication, receiver ownership, provider implementations and API projections in their owning packages."

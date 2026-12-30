@@ -1,0 +1,5 @@
+--- a/src/lifecycle_admission_rules.rs
++++ b/src/lifecycle_admission_rules.rs
+@@ -28,1 +28,1 @@
+-    matches!(completed, Some(true))
++    matches!(completed, Some(_))

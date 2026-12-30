@@ -1,0 +1,5 @@
+--- a/src/lifecycle_readiness_rules_spec.rs
++++ b/src/lifecycle_readiness_rules_spec.rs
+@@ -9,1 +9,1 @@
+-    (seconds < 3 ==> result == 25) && (3 <= seconds < 10 ==> result == 100) && (seconds >= 10 ==> result == 500)
++    (seconds < 3 ==> result == 25) && (3 <= seconds < 10 ==> result == 100 || result == 101) && (seconds >= 10 ==> result == 500)

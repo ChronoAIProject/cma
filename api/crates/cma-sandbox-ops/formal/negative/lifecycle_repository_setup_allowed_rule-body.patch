@@ -1,0 +1,5 @@
+--- a/src/lifecycle_authority_rules.rs
++++ b/src/lifecycle_authority_rules.rs
+@@ -95,1 +95,1 @@
+-    !selected || (managed && !parent)
++    !selected || managed

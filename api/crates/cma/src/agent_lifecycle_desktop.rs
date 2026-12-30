@@ -1,15 +1,14 @@
 use super::*;
+use cma_sandbox_ops::lifecycle_authority_rules as lifecycle_rules;
+use cma_sandbox_ops::lifecycle_provision_rules::{
+    lifecycle_desktop_image, lifecycle_pool, lifecycle_ready_agent, DesktopImageChoice,
+    LifecyclePool,
+};
 use layer2_core::sandbox::desktop_creation::{DesktopAvailability, DesktopCapability};
 
 pub(super) fn agent_status_ready(status: layer2_core::sandbox::AgentStatus) -> bool {
     use layer2_core::sandbox::AgentStatus;
-    matches!(
-        status,
-        AgentStatus::Ready
-            | AgentStatus::Working
-            | AgentStatus::WaitingApproval
-            | AgentStatus::Paused
-    )
+    lifecycle_ready_agent(status.is_live(), status == AgentStatus::Starting)
 }
 
 impl InlineAgentLifecycle {
@@ -21,13 +20,13 @@ impl InlineAgentLifecycle {
         AgentLifecycleProvisioningError,
     > {
         use layer2_core::warm_pool::WarmPoolLane;
-        if request.workspace_id.is_some() || request.sandbox_id.is_some() {
-            return Ok(None);
-        }
-        let lane = if request.machine_included {
-            WarmPoolLane::Machine
-        } else {
-            WarmPoolLane::Agent
+        let lane = match lifecycle_pool(
+            request.workspace_id.is_some() || request.sandbox_id.is_some(),
+            request.machine_included,
+        ) {
+            LifecyclePool::Existing => return Ok(None),
+            LifecyclePool::Agent => WarmPoolLane::Agent,
+            LifecyclePool::Machine => WarmPoolLane::Machine,
         };
         crate::store::warm_pools_v2::selection::read(&self.operations.database(), lane)
             .await
@@ -41,11 +40,12 @@ impl InlineAgentLifecycle {
         scope: layer1_public::rest::DesktopCreationScope,
     ) -> Result<DesktopCapability, AgentLifecycleProvisioningError> {
         self.authority(caller, context)?;
-        if !caller.authorization.allows(Capability::UseOwnSandboxes)
-            || (scope.workspace_id.is_none()
-                && scope.sandbox_id.is_none()
-                && !caller.authorization.allows(Capability::CreateSandbox))
-        {
+        if !lifecycle_rules::lifecycle_creation_granted(
+            caller.authorization.allows(Capability::UseOwnSandboxes),
+            caller.authorization.allows(Capability::CreateSandbox),
+            scope.workspace_id.is_some(),
+            scope.sandbox_id.is_some(),
+        ) {
             return Err(AgentLifecycleProvisioningError::Forbidden);
         }
         let request = AgentLifecycleCreateRequest {
@@ -93,18 +93,17 @@ impl InlineAgentLifecycle {
                 capacity,
             )
             .await?;
-        if !capability.available() {
-            if capability.state == DesktopAvailability::TemporarilyUnavailable {
-                return Err(AgentLifecycleProvisioningError::Unavailable);
-            }
-            return Err(AgentLifecycleProvisioningError::DesktopUnsupported(
-                capability.reason,
-            ));
-        }
-        if request.workspace_id.is_none() && request.sandbox_id.is_none() {
-            Ok(capability.runtime_image)
-        } else {
-            Ok(resolved_image)
+        match lifecycle_desktop_image(
+            capability.available(),
+            capability.state == DesktopAvailability::TemporarilyUnavailable,
+            request.workspace_id.is_some() || request.sandbox_id.is_some(),
+        ) {
+            DesktopImageChoice::Unavailable => Err(AgentLifecycleProvisioningError::Unavailable),
+            DesktopImageChoice::Unsupported => Err(
+                AgentLifecycleProvisioningError::DesktopUnsupported(capability.reason),
+            ),
+            DesktopImageChoice::CapabilityImage => Ok(capability.runtime_image),
+            DesktopImageChoice::RetainedImage => Ok(resolved_image),
         }
     }
 

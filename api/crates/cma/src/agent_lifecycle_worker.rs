@@ -10,11 +10,11 @@ pub(super) const PREPARATION_FAILED: &str = "Agent runtime preparation failed";
 // Warm creation should observe committed readiness promptly. Bound the faster
 // polling window; sequential reads and the worker-slot limit cap its load.
 pub(super) fn readiness_delay(started: tokio::time::Instant) -> Duration {
-    match started.elapsed().as_secs() {
-        0..=2 => Duration::from_millis(25),
-        3..=9 => Duration::from_millis(100),
-        _ => Duration::from_millis(500),
-    }
+    Duration::from_millis(
+        cma_sandbox_ops::lifecycle_readiness_rules::lifecycle_readiness_delay(
+            started.elapsed().as_secs(),
+        ),
+    )
 }
 
 #[cfg(test)]
@@ -92,6 +92,11 @@ impl InlineAgentLifecycle {
 
     pub(crate) fn drain_handle(&self) -> LifecycleDrain {
         self.tasks.clone()
+    }
+
+    #[cfg(test)]
+    pub(crate) async fn wait_for_fixture_worker(&self) {
+        self.fixture_worker_finished.notified().await;
     }
 
     pub(crate) fn resume_pending(self: &Arc<Self>) {
@@ -186,10 +191,7 @@ impl InlineAgentLifecycle {
                 let agent = self.agents.read(caller, id).await.map_err(agent_error)?;
                 match agent.status {
                     AgentStatus::Starting => tokio::time::sleep(readiness_delay(started)).await,
-                    AgentStatus::Ready
-                    | AgentStatus::Working
-                    | AgentStatus::WaitingApproval
-                    | AgentStatus::Paused => return Ok(()),
+                    status if desktop::agent_status_ready(status) => return Ok(()),
                     _ => {
                         return Err(AgentLifecycleProvisioningError::Conflict(
                             PREPARATION_FAILED.into(),
@@ -214,9 +216,13 @@ impl InlineAgentLifecycle {
             return;
         };
         if !self.tasks.spawn(async move {
-            let _slot = slot;
-            this.report_worker(&operation_id, connection_wait, None)
-                .await;
+            {
+                let _slot = slot;
+                this.report_worker(&operation_id, connection_wait, None)
+                    .await;
+            }
+            #[cfg(test)]
+            this.fixture_worker_finished.notify_one();
         }) {
             tracing::debug!("lifecycle worker deferred; durable operation remains discoverable");
         }

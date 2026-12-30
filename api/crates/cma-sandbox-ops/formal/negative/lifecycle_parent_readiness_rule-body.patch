@@ -1,0 +1,5 @@
+--- a/src/lifecycle_readiness_rules.rs
++++ b/src/lifecycle_readiness_rules.rs
+@@ -54,1 +54,1 @@
+-    if !active {
++    if !active && workspace != Some(true) {

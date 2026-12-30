@@ -1,0 +1,5 @@
+--- a/src/lifecycle_guidance_rules_spec.rs
++++ b/src/lifecycle_guidance_rules_spec.rs
+@@ -14,1 +14,1 @@
+-    !result <==> (!aligned && !public_reads)
++    (!result <==> (!aligned && !public_reads)) || (!result && public_reads && !aligned)

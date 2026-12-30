@@ -1,0 +1,5 @@
+--- a/src/lifecycle_setup_rules_spec.rs
++++ b/src/lifecycle_setup_rules_spec.rs
+@@ -5,1 +5,1 @@
+-        SetupKind::Repository => !public_source && repository,
++        SetupKind::Repository => repository,

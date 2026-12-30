@@ -1,0 +1,5 @@
+--- a/src/lifecycle_diagnostic_rules_spec.rs
++++ b/src/lifecycle_diagnostic_rules_spec.rs
+@@ -3,1 +3,1 @@
+-    result <==> (failed_before_ready && same_agent && last_seq == observed_seq && 0 < observed_seq && same_time && 0 <= updated_ms && 1_000 * occurred as int <= updated_ms)
++    (result <==> (failed_before_ready && same_agent && last_seq == observed_seq && 0 < observed_seq && same_time && 0 <= updated_ms && 1_000 * occurred as int <= updated_ms)) || (result && !same_agent && last_seq == 3)

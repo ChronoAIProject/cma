@@ -1,0 +1,5 @@
+--- a/src/lifecycle_diagnostic_rules.rs
++++ b/src/lifecycle_diagnostic_rules.rs
+@@ -50,1 +50,1 @@
+-    if !initial_transition {
++    if !initial_transition && class != "agent_startup_refused" {

@@ -121,10 +121,10 @@ async fn fixture(
     if receiver_only {
         manager.enable_receiver_containment();
     }
-    let lifecycle = crate::agent_lifecycle::LifecycleDrain::fixture(1);
+    let lifecycle = crate::agent_lifecycle::LifecycleDrain::new(1);
     let exited = Arc::new(AtomicBool::new(false));
     let guard = Exited(exited.clone());
-    assert!(lifecycle.spawn_fixture(async move {
+    assert!(lifecycle.spawn(async move {
         let _guard = guard;
         std::future::pending::<()>().await;
     }));

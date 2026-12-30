@@ -1,0 +1,5 @@
+--- a/src/lifecycle_diagnostic_rules.rs
++++ b/src/lifecycle_diagnostic_rules.rs
+@@ -43,1 +43,1 @@
+-        Some("agent_preparation_failed")
++        Some("agent_runtime_rejected")

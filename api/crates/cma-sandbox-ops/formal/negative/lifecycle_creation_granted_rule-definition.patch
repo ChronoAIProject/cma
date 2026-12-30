@@ -1,0 +1,5 @@
+--- a/src/lifecycle_authority_rules_spec.rs
++++ b/src/lifecycle_authority_rules_spec.rs
+@@ -3,1 +3,1 @@
+-    result <==> (own && ((!workspace && !sandbox) ==> create))
++    (result <==> (own && ((!workspace && !sandbox) ==> create))) || (result && !own && create && workspace)

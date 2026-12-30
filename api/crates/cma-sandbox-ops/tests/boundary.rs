@@ -2277,3 +2277,30 @@ mod image_update_reopen;
 
 #[path = "boundary/image_update_admission.rs"]
 mod image_update_admission;
+
+#[path = "boundary/lifecycle_admission.rs"]
+mod lifecycle_admission;
+
+#[path = "boundary/lifecycle_validation.rs"]
+mod lifecycle_validation;
+
+#[path = "boundary/lifecycle_authority.rs"]
+mod lifecycle_authority;
+
+#[path = "boundary/lifecycle_readiness.rs"]
+mod lifecycle_readiness;
+
+#[path = "boundary/lifecycle_guidance.rs"]
+mod lifecycle_guidance;
+
+#[path = "boundary/lifecycle_diagnostic.rs"]
+mod lifecycle_diagnostic;
+
+#[path = "boundary/lifecycle_setup.rs"]
+mod lifecycle_setup;
+
+#[path = "boundary/lifecycle_provision.rs"]
+mod lifecycle_provision;
+
+#[path = "boundary/lifecycle_tasks.rs"]
+mod lifecycle_tasks;

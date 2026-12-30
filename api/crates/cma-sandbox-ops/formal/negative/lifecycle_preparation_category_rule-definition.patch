@@ -1,0 +1,5 @@
+--- a/src/lifecycle_diagnostic_rules_spec.rs
++++ b/src/lifecycle_diagnostic_rules_spec.rs
+@@ -12,1 +12,1 @@
+-            && (!known_preparation_class(class) ==> category@ == "agent_preparation_failed"@),
++            && (!known_preparation_class(class) ==> category@ == "agent_preparation_failed"@ || category@ == "agent_runtime_rejected"@),

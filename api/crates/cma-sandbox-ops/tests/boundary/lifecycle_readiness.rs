@@ -1,0 +1,90 @@
+use cma_sandbox_ops::lifecycle_readiness_rules::*;
+
+#[test]
+fn lifecycle_takeover_retry_rule() {
+    assert_eq!(lifecycle_takeover_retry(0, true), Some(100));
+    assert_eq!(lifecycle_takeover_retry(1, true), Some(250));
+    assert_eq!(lifecycle_takeover_retry(2, true), None);
+    assert_eq!(lifecycle_takeover_retry(0, false), None);
+}
+#[test]
+fn lifecycle_readiness_delay_rule() {
+    assert_eq!(lifecycle_readiness_delay(0), 25);
+    assert_eq!(lifecycle_readiness_delay(2), 25);
+    assert_eq!(lifecycle_readiness_delay(3), 100);
+    assert_eq!(lifecycle_readiness_delay(9), 100);
+    assert_eq!(lifecycle_readiness_delay(10), 500);
+    assert_eq!(lifecycle_readiness_delay(u64::MAX), 500);
+}
+#[test]
+fn lifecycle_public_allocation_rule() {
+    assert!(lifecycle_public_allocation(true, true, true));
+    assert!(!lifecycle_public_allocation(false, true, true));
+    assert!(!lifecycle_public_allocation(true, false, true));
+    assert!(!lifecycle_public_allocation(true, true, false));
+}
+#[test]
+fn lifecycle_public_initial_rule() {
+    assert!(lifecycle_public_initial(true, false, true));
+    assert!(!lifecycle_public_initial(true, true, true));
+    assert!(!lifecycle_public_initial(false, false, true));
+    assert!(!lifecycle_public_initial(true, false, false));
+}
+#[test]
+fn lifecycle_parent_readiness_rule() {
+    assert_eq!(
+        lifecycle_parent_readiness(true, Some(true)),
+        ParentReadiness::Ready
+    );
+    assert_eq!(
+        lifecycle_parent_readiness(true, Some(false)),
+        ParentReadiness::Pending
+    );
+    assert_eq!(
+        lifecycle_parent_readiness(true, None),
+        ParentReadiness::List
+    );
+    assert_eq!(
+        lifecycle_parent_readiness(false, Some(true)),
+        ParentReadiness::Pending
+    );
+    assert_eq!(
+        lifecycle_parent_readiness(false, None),
+        ParentReadiness::Pending
+    );
+}
+#[test]
+fn lifecycle_commit_rule() {
+    assert!(lifecycle_commit(
+        b"0123456789abcdefABCDEF0123456789abcdefAB"
+    ));
+    assert!(lifecycle_commit(&[b'A'; 64]));
+    assert!(!lifecycle_commit(&[b'G'; 40]));
+    assert!(!lifecycle_commit(&[b'a'; 39]));
+    assert!(!lifecycle_commit(&[b'a'; 65]));
+}
+
+#[tokio::test(start_paused = true)]
+async fn takeover_scan_retries_only_temporary_failure() {
+    use cma_sandbox_ops::lifecycle_takeover::scan_with_retry;
+    use layer2_core::StoreError;
+    use std::{future::ready, time::Duration};
+    use tokio::time::Instant;
+
+    let beginning = Instant::now();
+    let mut observed = Vec::new();
+    let result = scan_with_retry(|| {
+        observed.push(beginning.elapsed());
+        ready(match observed.len() {
+            1 => Err(StoreError::Unavailable("initial read".into())),
+            2 => Err(StoreError::Malformed("invalid custody record".into())),
+            _ => Ok(()),
+        })
+    })
+    .await;
+
+    assert!(
+        matches!(result, Err(StoreError::Malformed(detail)) if detail == "invalid custody record")
+    );
+    assert_eq!(observed, [Duration::ZERO, Duration::from_millis(100)]);
+}

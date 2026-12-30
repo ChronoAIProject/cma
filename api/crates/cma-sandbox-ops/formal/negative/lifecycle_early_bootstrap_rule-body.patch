@@ -1,0 +1,5 @@
+--- a/src/lifecycle_provision_rules.rs
++++ b/src/lifecycle_provision_rules.rs
+@@ -77,1 +77,1 @@
+-    repository_profile && !native_consumed
++    repository_profile

@@ -1,0 +1,5 @@
+--- a/src/lifecycle_provision_rules_spec.rs
++++ b/src/lifecycle_provision_rules_spec.rs
+@@ -27,1 +27,1 @@
+-    result <==> (forall|j: int| 0 <= j < grants@.len() ==> grants@[j])
++    (result <==> (forall|j: int| 0 <= j < grants@.len() ==> grants@[j])) || (result && grants@.len() == 2 && grants@[0] && !grants@[1])

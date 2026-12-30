@@ -988,3 +988,27 @@ mod suggestion_response_rules_client;
 mod retained_custody_client;
 mod image_update_reopen_client;
 mod image_update_admission_client;
+
+#[path = "lifecycle_admission_client.rs"]
+mod lifecycle_admission_client;
+
+#[path = "lifecycle_validation_client.rs"]
+mod lifecycle_validation_client;
+
+#[path = "lifecycle_authority_client.rs"]
+mod lifecycle_authority_client;
+
+#[path = "lifecycle_readiness_client.rs"]
+mod lifecycle_readiness_client;
+
+#[path = "lifecycle_guidance_client.rs"]
+mod lifecycle_guidance_client;
+
+#[path = "lifecycle_diagnostic_client.rs"]
+mod lifecycle_diagnostic_client;
+
+#[path = "lifecycle_setup_client.rs"]
+mod lifecycle_setup_client;
+
+#[path = "lifecycle_provision_client.rs"]
+mod lifecycle_provision_client;

@@ -1,0 +1,5 @@
+--- a/src/lifecycle_guidance_rules.rs
++++ b/src/lifecycle_guidance_rules.rs
+@@ -130,1 +130,1 @@
+-    empty || v1 || v2 || recognized
++    empty || v1 || recognized

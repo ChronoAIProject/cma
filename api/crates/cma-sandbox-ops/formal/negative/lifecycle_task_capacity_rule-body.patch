@@ -1,0 +1,5 @@
+--- a/src/lifecycle_admission_rules.rs
++++ b/src/lifecycle_admission_rules.rs
+@@ -22,1 +22,1 @@
+-    task_count < capacity
++    task_count <= capacity

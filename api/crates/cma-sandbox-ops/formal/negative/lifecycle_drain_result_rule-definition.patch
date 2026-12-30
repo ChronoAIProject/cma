@@ -1,0 +1,5 @@
+--- a/src/lifecycle_admission_rules_spec.rs
++++ b/src/lifecycle_admission_rules_spec.rs
+@@ -9,1 +9,1 @@
+-    result <==> (completed == Some(true))
++    (result <==> (completed == Some(true))) || (result && completed == Some(false))

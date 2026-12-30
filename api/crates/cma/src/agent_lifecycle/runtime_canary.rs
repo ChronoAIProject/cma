@@ -41,7 +41,10 @@ impl RuntimeCanaryService for Canaries {
         &self,
         request: CanaryPolicyRequest,
     ) -> Result<CanaryPolicyView, CanaryRefusal> {
-        if request.open && !self.scope.enabled() {
+        if !cma_sandbox_ops::retained_control_rules::retained_policy_open(
+            request.open,
+            self.scope.enabled(),
+        ) {
             return Err(CanaryRefusal::Closed);
         }
         let revision = CanaryPolicy::configure(

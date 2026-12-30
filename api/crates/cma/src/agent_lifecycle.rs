@@ -11,6 +11,9 @@ pub(crate) use submission::payload_digest;
 pub(crate) use submission::{read_operation, replay_case, test_post, ReplayCase};
 
 use async_trait::async_trait;
+use cma_sandbox_ops::lifecycle_provision_rules::{
+    lifecycle_canary_profiles, lifecycle_early_bootstrap,
+};
 use layer1_public::rest::{
     AgentLifecycleCreateReceipt, AgentLifecycleCreateRequest, AgentLifecycleOperationReadError,
     AgentLifecycleOperationReader, AgentLifecycleOperationView, AgentLifecycleProvisioner,
@@ -56,11 +59,14 @@ mod progress;
 pub(crate) use progress::{preparation_diagnostic, TerminalReceipt};
 #[path = "agent_lifecycle_custody.rs"]
 mod custody;
-#[path = "agent_lifecycle_tasks.rs"]
-mod tasks;
 #[path = "agent_lifecycle_worker.rs"]
 mod worker;
-pub(crate) use tasks::{DrainTimeout as LifecycleDrainTimeout, TaskScope as LifecycleDrain};
+pub(crate) use cma_sandbox_ops::agent_lifecycle_tasks::{
+    DrainTimeout as LifecycleDrainTimeout, TaskScope as LifecycleDrain,
+};
+#[cfg(test)]
+#[path = "agent_lifecycle_tasks_tests.rs"]
+mod task_tests;
 #[cfg(test)]
 pub(crate) use worker::settle_connected_fixture;
 #[path = "agent_lifecycle_workspace.rs"]
@@ -127,6 +133,8 @@ pub(crate) struct InlineAgentLifecycle {
     takeover_wake: Arc<tokio::sync::Notify>,
     custody: OnceLock<custody::LifecycleRouting>,
     tasks: LifecycleDrain,
+    #[cfg(test)]
+    fixture_worker_finished: tokio::sync::Notify,
 }
 
 impl LifecycleInput {
@@ -219,6 +227,8 @@ impl InlineAgentLifecycle {
             takeover_wake: Arc::new(tokio::sync::Notify::new()),
             custody: OnceLock::new(),
             tasks: LifecycleDrain::new(crate::store::DISCOVERY_BATCH + 1),
+            #[cfg(test)]
+            fixture_worker_finished: tokio::sync::Notify::new(),
         });
         let _ = instance.self_ref.set(Arc::downgrade(&instance));
         instance
@@ -291,11 +301,12 @@ impl InlineAgentLifecycle {
         );
         let (agent_revision, workspace_profile, sandbox_profile) = profile_result?;
         if let Some(expected) = canary_profiles {
-            if expected.agent.id != agent_revision.profile_id
-                || expected.agent.revision != agent_revision.revision
-                || expected.workspace != workspace_profile
-                || expected.sandbox != sandbox_profile
-            {
+            if !lifecycle_canary_profiles(
+                expected.agent.id == agent_revision.profile_id,
+                expected.agent.revision == agent_revision.revision,
+                expected.workspace == workspace_profile,
+                expected.sandbox == sandbox_profile,
+            ) {
                 return Err(AgentLifecycleProvisioningError::Conflict(
                     "The canary profiles do not match the admitted operation.".into(),
                 ));
@@ -337,18 +348,16 @@ impl InlineAgentLifecycle {
                 .map_err(|_| AgentLifecycleProvisioningError::Unavailable)?;
             sandbox.id
         };
-        let early_admission = if behavior.uses_repository_profile() {
-            match &self.native_prepared {
-                Some(store) => store
-                    .consumed_native_prepared_for_sandbox(&sandbox_id)
-                    .await
-                    .map_err(|_| AgentLifecycleProvisioningError::Unavailable)?
-                    .is_none(),
-                None => true,
-            }
-        } else {
-            false
+        let repository_profile = behavior.uses_repository_profile();
+        let native_consumed = match &self.native_prepared {
+            Some(store) if repository_profile => store
+                .consumed_native_prepared_for_sandbox(&sandbox_id)
+                .await
+                .map_err(|_| AgentLifecycleProvisioningError::Unavailable)?
+                .is_some(),
+            _ => false,
         };
+        let early_admission = lifecycle_early_bootstrap(repository_profile, native_consumed);
         let workspace_id = if early_admission {
             self.reserve_bootstrap_workspace(
                 caller,

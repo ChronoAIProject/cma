@@ -1,4 +1,5 @@
 use super::*;
+use cma_sandbox_ops::lifecycle_authority_rules as lifecycle_rules;
 use layer1_public::rest::{AgentLifecycleCreateOutcome, AgentLifecycleCreateSubmission};
 use layer2_core::operation_keys::sandbox_shard_id;
 
@@ -64,12 +65,13 @@ impl InlineAgentLifecycle {
         let replay_operation = submission
             .as_ref()
             .and_then(|submission| submission.replay_operation_id.as_deref());
-        if layer1_public::rest::creation_outcomes::is_covered_key(idempotency_key)
-            && replay_operation.is_none()
-            && submission
+        if !lifecycle_rules::lifecycle_submission_fenced(
+            layer1_public::rest::creation_outcomes::is_covered_key(idempotency_key),
+            replay_operation.is_some(),
+            submission
                 .as_ref()
-                .is_none_or(|submission| submission.fence.is_none())
-        {
+                .is_some_and(|submission| submission.fence.is_some()),
+        ) {
             return Err(AgentLifecycleProvisioningError::Unavailable.into());
         }
         if crate::store::canary_key::is_reserved(idempotency_key) {
@@ -79,15 +81,12 @@ impl InlineAgentLifecycle {
             .into());
         }
         validate_request(&request)?;
-        caller
-            .authorization
-            .allows(Capability::UseOwnSandboxes)
-            .then_some(())
-            .ok_or(AgentLifecycleProvisioningError::Forbidden)?;
-        if request.workspace_id.is_none()
-            && request.sandbox_id.is_none()
-            && !caller.authorization.allows(Capability::CreateSandbox)
-        {
+        if !lifecycle_rules::lifecycle_creation_granted(
+            caller.authorization.allows(Capability::UseOwnSandboxes),
+            caller.authorization.allows(Capability::CreateSandbox),
+            request.workspace_id.is_some(),
+            request.sandbox_id.is_some(),
+        ) {
             return Err(AgentLifecycleProvisioningError::Forbidden.into());
         }
         let _authority = self.authority(caller, context)?;
@@ -115,12 +114,13 @@ impl InlineAgentLifecycle {
             return Err(AgentLifecycleProvisioningError::Unavailable.into());
         }
         self.require_task_experience(caller, &request)?;
-        if request.repository.as_ref().is_some_and(|repository| {
-            repository.operation.is_some() || repository.connection_id.is_some()
-        }) && (self.managed_repository_preflight.get() != Some(&true)
-            || request.sandbox_id.is_some()
-            || request.workspace_id.is_some())
-        {
+        if !lifecycle_rules::lifecycle_repository_setup_allowed(
+            request.repository.as_ref().is_some_and(|repository| {
+                repository.operation.is_some() || repository.connection_id.is_some()
+            }),
+            self.managed_repository_preflight.get() == Some(&true),
+            request.sandbox_id.is_some() || request.workspace_id.is_some(),
+        ) {
             return Err(AgentLifecycleProvisioningError::Invalid(
                 "A selected GitHub connection or operation requires managed repository setup in a new Sandbox.".into(),
             ).into());

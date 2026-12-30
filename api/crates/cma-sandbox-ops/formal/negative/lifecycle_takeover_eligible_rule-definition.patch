@@ -1,0 +1,5 @@
+--- a/src/lifecycle_authority_rules_spec.rs
++++ b/src/lifecycle_authority_rules_spec.rs
+@@ -19,1 +19,1 @@
+-    result <==> (!holder_live && (assigned_bucket == Some(true) || (assigned_bucket.is_none() && rank_zero)))
++    (result <==> (!holder_live && (assigned_bucket == Some(true) || (assigned_bucket.is_none() && rank_zero)))) || (result && assigned_bucket == Some(false) && rank_zero && !holder_live)

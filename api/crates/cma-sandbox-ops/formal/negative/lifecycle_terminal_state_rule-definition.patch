@@ -1,0 +1,5 @@
+--- a/src/lifecycle_authority_rules_spec.rs
++++ b/src/lifecycle_authority_rules_spec.rs
+@@ -27,1 +27,1 @@
+-        TerminalState::Conflict => !limit && error,
++        TerminalState::Conflict => error,

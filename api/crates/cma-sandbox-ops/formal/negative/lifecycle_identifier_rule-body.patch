@@ -1,0 +1,5 @@
+--- a/src/lifecycle_validation_rules.rs
++++ b/src/lifecycle_validation_rules.rs
+@@ -48,1 +48,1 @@
+-    if id.is_empty() || id.len() > bound {
++    if id.len() <= 1 || id.len() > bound {

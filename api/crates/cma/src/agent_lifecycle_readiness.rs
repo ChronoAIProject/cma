@@ -1,5 +1,6 @@
 //! Observe an admitted Workspace without rediscovering its siblings.
 use super::*;
+use cma_sandbox_ops::lifecycle_readiness_rules::{lifecycle_parent_readiness, ParentReadiness};
 use layer2_core::sandbox::{Sandbox, Workspace};
 use layer2_core::WorkspaceId;
 
@@ -75,13 +76,17 @@ impl Observation {
         workspaces: &WorkspaceService,
         caller: &Caller,
     ) -> Result<Option<WorkspaceId>, AgentLifecycleProvisioningError> {
-        if self.sandbox.status != SandboxStatus::Active {
-            return Ok(None);
-        }
-        if let Some(workspace) = self.workspace {
-            // The exact authenticated read is sufficient; a list adds a parent
-            // read and can omit this Workspace behind the first page of siblings.
-            return Ok((workspace.status == WorkspaceStatus::Ready).then_some(workspace.id));
+        match lifecycle_parent_readiness(
+            self.sandbox.status == SandboxStatus::Active,
+            self.workspace
+                .as_ref()
+                .map(|workspace| workspace.status == WorkspaceStatus::Ready),
+        ) {
+            ParentReadiness::Pending => return Ok(None),
+            // An exact authenticated read is sufficient. Listing can omit this
+            // Workspace behind the first page of siblings.
+            ParentReadiness::Ready => return Ok(self.workspace.map(|workspace| workspace.id)),
+            ParentReadiness::List => {}
         }
         let page = workspaces
             .list(caller, &self.sandbox.id, &Default::default())

@@ -112,7 +112,7 @@ pub(super) async fn reopen_with_renewal(peer: bool) {
         execution.clone(),
         Arc::new(LiveAgentRegistry::default()),
     );
-    let lifecycle = crate::agent_lifecycle::LifecycleDrain::fixture(1);
+    let lifecycle = crate::agent_lifecycle::LifecycleDrain::new(1);
     manager.register_lifecycle(lifecycle).unwrap();
     let custody = Arc::new(execution.create_credential_custody_fixture().await);
     let original_expiry = phases.server_time_ms().await.unwrap() + 4_500;

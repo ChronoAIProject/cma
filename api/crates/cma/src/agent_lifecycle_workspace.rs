@@ -1,5 +1,7 @@
 //! Contextual creation retains the selected Workspace and its Sandbox key scope.
 use super::*;
+use cma_sandbox_ops::lifecycle_authority_rules as lifecycle_rules;
+use cma_sandbox_ops::lifecycle_provision_rules::lifecycle_inherited_scope;
 use layer2_core::sandbox::{Sandbox, Workspace};
 use layer2_core::WorkspaceId;
 
@@ -48,11 +50,10 @@ impl InlineAgentLifecycle {
         let (workspace, sandbox) = self
             .contextual_workspace_for(caller, input.actor.as_ref(), &input.request, input.behavior)
             .await?;
-        if input
-            .existing_sandbox_id
-            .as_deref()
-            .is_some_and(|id| id != sandbox.id.as_str())
-        {
+        if !lifecycle_rules::lifecycle_retained_parent(
+            input.existing_sandbox_id.as_deref(),
+            sandbox.id.as_str(),
+        ) {
             return Err(AgentLifecycleProvisioningError::Conflict(
                 "the selected workspace changed its Sandbox".into(),
             ));
@@ -222,7 +223,11 @@ fn validate_scopes_for(
         &request.profile.clone().unwrap_or_default().permissions,
         behavior,
     )?;
-    if requested.iter().any(|service| !inherited.contains(service)) {
+    let inherited_grants: Vec<_> = requested
+        .iter()
+        .map(|service| inherited.contains(service))
+        .collect();
+    if !lifecycle_inherited_scope(&inherited_grants) {
         return Err(AgentLifecycleProvisioningError::Invalid("an Agent in an existing Workspace inherits its Sandbox key scope; additional services require updating that Sandbox first".into()));
     }
     Ok(())

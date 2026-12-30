@@ -1,4 +1,5 @@
 use super::*;
+use cma_sandbox_ops::lifecycle_admission_rules::task_experience_granted;
 use layer2_core::sandbox::task_experience::{TaskExperienceCapability, TaskExperiencePolicy};
 
 impl InlineAgentLifecycle {
@@ -33,11 +34,12 @@ impl InlineAgentLifecycle {
                 .get()
                 .is_some_and(|policy| policy.allows(&caller.subject, capability))
         };
-        if ((request.initial_message.is_some() || request.title_mode.is_some())
-            && !allows(TaskExperienceCapability::TaskHomeAdmission))
-            || ((request.desktop || request.machine_included)
-                && !allows(TaskExperienceCapability::DesktopEnable))
-        {
+        let task = request.initial_message.is_some() || request.title_mode.is_some();
+        let desktop = request.desktop || request.machine_included;
+        let task_allowed = !task || allows(TaskExperienceCapability::TaskHomeAdmission);
+        let desktop_allowed =
+            task_allowed && (!desktop || allows(TaskExperienceCapability::DesktopEnable));
+        if !task_experience_granted(task, desktop, task_allowed, desktop_allowed) {
             return Err(AgentLifecycleProvisioningError::Forbidden);
         }
         Ok(())

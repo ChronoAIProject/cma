@@ -1,0 +1,5 @@
+--- a/src/lifecycle_setup_rules_spec.rs
++++ b/src/lifecycle_setup_rules_spec.rs
+@@ -13,1 +13,1 @@
+-        FirstMessageSource::LegacyBuilder => !initial && !captured && !captured_only && repository_profile,
++        FirstMessageSource::LegacyBuilder => !initial && !captured && repository_profile,

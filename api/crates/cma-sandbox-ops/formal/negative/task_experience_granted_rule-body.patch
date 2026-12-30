@@ -1,0 +1,5 @@
+--- a/src/lifecycle_admission_rules.rs
++++ b/src/lifecycle_admission_rules.rs
+@@ -16,1 +16,1 @@
+-    (!task || task_allowed) && (!desktop || desktop_allowed)
++    (!task || task_allowed) && (!desktop || desktop_allowed || task_allowed)

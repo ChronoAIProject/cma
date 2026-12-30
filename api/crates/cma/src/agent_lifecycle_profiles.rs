@@ -1,5 +1,6 @@
 //! Immutable inline profiles use the capacity captured at operation admission.
 use super::*;
+use cma_sandbox_ops::lifecycle_authority_rules as lifecycle_rules;
 use layer2_core::profiles::EnvironmentVariable;
 
 #[cfg(test)]
@@ -90,10 +91,12 @@ pub(super) async fn create_profiles(
             // Plain default-Agent Sandboxes (including repository preflight
             // paths) follow the managed Agent lane rather than pinning an
             // explicit image onto the Sandbox profile.
-            let drop_default_agent_pin = canary_operation.is_none()
-                && request.image.is_none()
-                && !request.desktop
-                && !request.machine_included;
+            let drop_default_agent_pin = !lifecycle_rules::lifecycle_pin_image(
+                canary_operation.is_some(),
+                request.image.is_some(),
+                request.desktop,
+                request.machine_included,
+            );
             let desired_runtime_image = if drop_default_agent_pin {
                 None
             } else {
@@ -189,14 +192,15 @@ pub(super) fn inline_sandbox_content(
 ) -> Result<SandboxProfileContent, AgentLifecycleProvisioningError> {
     let profile = request.profile.clone().unwrap_or_default();
     let mut permissions = validation::services_for(&profile.permissions, behavior)?;
-    if behavior != LifecycleBehavior::PublicRepository
-        && request.repository.as_ref().is_some_and(|repository| {
+    if lifecycle_rules::lifecycle_add_github_scope(
+        behavior == LifecycleBehavior::PublicRepository,
+        request.repository.as_ref().is_some_and(|repository| {
             request.initial_message.is_some() || repository.operation.is_some()
-        })
-        && !permissions
+        }),
+        permissions
             .iter()
-            .any(|service| service.as_str() == "api-github")
-    {
+            .any(|service| service.as_str() == "api-github"),
+    ) {
         permissions.push(layer2_core::ServiceId::new("api-github"));
     }
     Ok(SandboxProfileContent {

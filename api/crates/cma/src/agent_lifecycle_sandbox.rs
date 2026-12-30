@@ -1,5 +1,6 @@
 //! Add an empty Workspace and Agent to an existing owned Sandbox.
 use super::*;
+use cma_sandbox_ops::lifecycle_authority_rules as lifecycle_rules;
 use layer2_core::sandbox::Sandbox;
 
 impl InlineAgentLifecycle {
@@ -35,11 +36,10 @@ impl InlineAgentLifecycle {
         let sandbox = self
             .contextual_sandbox(caller, input.actor.as_ref(), &input.request)
             .await?;
-        if input
-            .existing_sandbox_id
-            .as_deref()
-            .is_some_and(|id| id != sandbox.id.as_str())
-        {
+        if !lifecycle_rules::lifecycle_retained_parent(
+            input.existing_sandbox_id.as_deref(),
+            sandbox.id.as_str(),
+        ) {
             return Err(AgentLifecycleProvisioningError::Conflict(
                 "the recorded Sandbox does not match this request".into(),
             ));

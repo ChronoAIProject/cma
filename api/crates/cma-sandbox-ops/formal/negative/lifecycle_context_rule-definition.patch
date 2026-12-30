@@ -1,0 +1,5 @@
+--- a/src/lifecycle_validation_rules_spec.rs
++++ b/src/lifecycle_validation_rules_spec.rs
+@@ -12,1 +12,1 @@
+-        ContextDecision::ChooseOne => !incompatible && sandbox && workspace,
++        ContextDecision::ChooseOne => sandbox && workspace,
