@@ -15,6 +15,7 @@ pub mod legacy_finalization;
 pub mod outbox_debt_state;
 pub mod retirement_archive;
 pub mod rules;
+pub mod segment_response;
 pub mod title_retry;
 pub mod transaction_page;
 pub mod transaction_terminal;
