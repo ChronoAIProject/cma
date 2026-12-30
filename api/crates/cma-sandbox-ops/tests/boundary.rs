@@ -717,6 +717,70 @@ mod skill_cases {
         }
     }
 
+    #[test]
+    fn agent_create_origin_rule() {
+        use cma_sandbox_ops::agent_worker::create_completion::{emit, CompletionTiming};
+        use std::io::{self, Write};
+        use std::sync::{Arc, Mutex};
+        use std::time::UNIX_EPOCH;
+        use tracing_subscriber::fmt::MakeWriter;
+
+        #[derive(Clone)]
+        struct Output(Arc<Mutex<Vec<u8>>>);
+        impl Write for Output {
+            fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+                self.0.lock().unwrap().write(bytes)
+            }
+
+            fn flush(&mut self) -> io::Result<()> {
+                Ok(())
+            }
+        }
+        impl<'a> MakeWriter<'a> for Output {
+            type Writer = Self;
+
+            fn make_writer(&'a self) -> Self {
+                self.clone()
+            }
+        }
+
+        let output = Arc::new(Mutex::new(Vec::new()));
+        let subscriber = tracing_subscriber::fmt().json().with_writer(Output(output.clone())).finish();
+        let origins = [
+            AgentOrigin::Lifecycle { operation_id: "operation".into() },
+            AgentOrigin::Manual,
+            AgentOrigin::WorkspaceProfile { index: 2 },
+            AgentOrigin::Trigger { trigger_id: "trigger".into(), launch_id: "launch".into() },
+        ];
+        tracing::subscriber::with_default(subscriber, || {
+            let mut agent = fixture_agent();
+            for origin in origins {
+                agent.origin = origin;
+                emit(&agent, "ready", "warm", CompletionTiming {
+                    admission_ms: None,
+                    admitted_desktop: Some(true),
+                    admitted_machine_included: Some(false),
+                    ready_at: UNIX_EPOCH,
+                    publish_ready_ms: 0,
+                    startup_phases: None,
+                });
+            }
+        });
+        let captured = output.lock().unwrap();
+        let records: Vec<serde_json::Value> = std::str::from_utf8(&captured).unwrap().lines()
+            .map(|line| serde_json::from_str(line).unwrap()).collect();
+        assert_eq!(records.len(), 4);
+        for (record, (path, class)) in records.iter().zip([
+            ("lifecycle", "desktop"),
+            ("existing_workspace", "unknown"),
+            ("background", "unknown"),
+            ("background", "unknown"),
+        ]) {
+            assert_eq!(record["fields"]["create_path"], path);
+            assert_eq!(record["fields"]["create_class"], class);
+        }
+    }
+
     fn material(version: &str, sha: char) -> ResolvedAgentSkill {
         ResolvedAgentSkill {
             source: SkillSource::Ornn,

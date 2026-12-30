@@ -1,0 +1,8 @@
+--- a/src/review_rules.rs
++++ b/src/review_rules.rs
+@@ -424,3 +424,4 @@
+         AgentCreateOrigin::Manual => CreateOrigin::ExistingWorkspace,
+-        AgentCreateOrigin::Trigger | AgentCreateOrigin::WorkspaceProfile => CreateOrigin::Background,
++        AgentCreateOrigin::Trigger => CreateOrigin::ExistingWorkspace,
++        AgentCreateOrigin::WorkspaceProfile => CreateOrigin::Background,
+     }

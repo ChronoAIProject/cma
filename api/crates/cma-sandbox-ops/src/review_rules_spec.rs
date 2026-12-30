@@ -108,6 +108,11 @@ pub open spec fn startup_provider_failure_rule(kind: ProviderFailure, result: Op
 pub open spec fn startup_correlation_rule(recorded: &str, actual: &str, result: bool) -> bool {
     result == (recorded@ == actual@)
 }
+pub open spec fn agent_create_origin_rule(origin: AgentCreateOrigin, result: CreateOrigin) -> bool {
+    (result is Lifecycle <==> origin is Lifecycle)
+        && (result is ExistingWorkspace <==> origin is Manual)
+}
+
 pub open spec fn create_origin_rule(origin: CreateOrigin, lifecycle_class: &str, result: (&str,&str)) -> bool {
     match origin {
         CreateOrigin::Lifecycle => result.0@ == "lifecycle"@ && result.1@ == lifecycle_class@,

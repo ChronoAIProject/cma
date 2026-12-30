@@ -141,6 +141,19 @@ pub fn check_startup_correlation_rule() {
     assert(result);
 }
 
+pub fn check_agent_create_origin_rule(origin: AgentCreateOrigin) {
+    let class = classify_agent_create_origin(origin);
+    assert(origin is Lifecycle ==> class is Lifecycle);
+    let lifecycle = classify_agent_create_origin(AgentCreateOrigin::Lifecycle);
+    assert(lifecycle is Lifecycle);
+    let manual = classify_agent_create_origin(AgentCreateOrigin::Manual);
+    assert(manual is ExistingWorkspace);
+    let profile = classify_agent_create_origin(AgentCreateOrigin::WorkspaceProfile);
+    assert(profile is Background);
+    let trigger = classify_agent_create_origin(AgentCreateOrigin::Trigger);
+    assert(trigger is Background); // checks agent_create_origin_rule with check_agent_create_origin_rule in skill_cases::agent_create_origin_rule
+}
+
 pub fn check_create_origin_rule() {
     let result = create_origin(CreateOrigin::ExistingWorkspace, "desktop");
     assert(result.0@ == "existing_workspace"@ && result.1@ == "unknown"@); // checks create_origin_rule with check_create_origin_rule in create_origin_rule
