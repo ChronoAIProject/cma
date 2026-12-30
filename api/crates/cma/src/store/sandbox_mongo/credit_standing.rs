@@ -1,0 +1,135 @@
+//! Page the current owners of active Sandboxes for standing refresh.
+
+use super::MongoSandboxStore;
+use cma_core_store::credit_standing::{CreditAdmission, CreditPreflight, CreditStart};
+use futures_util::TryStreamExt;
+use layer2_core::{
+    sandbox::{store::SandboxStoreError, Sandbox, SandboxStatus},
+    SandboxId, SubjectId,
+};
+use mongodb::{
+    bson::{doc, Bson},
+    error::{Error, Result},
+    Database,
+};
+
+const PAGE_LIMIT: i64 = 100;
+
+impl MongoSandboxStore {
+    pub(in crate::store) async fn credit_preflight_for_sandbox(
+        &self,
+        sandbox: &SandboxId,
+    ) -> Result<Option<CreditPreflight>> {
+        if self.credit_standing().is_none() {
+            return Ok(None);
+        }
+        let Some(parent) = self
+            .sandboxes
+            .find_one(doc! { "_id": sandbox.as_str() })
+            .await?
+        else {
+            return Ok(None);
+        };
+        let parent = crate::store::sandboxes::read_sandbox(&parent).map_err(Error::custom)?;
+        self.credit_preflight(&parent.owner, credit_start(&parent))
+            .await
+    }
+
+    pub(in crate::store) async fn check_parent_credit(
+        &self,
+        session: &mut mongodb::ClientSession,
+        parent: &Sandbox,
+        preflight: Option<&CreditPreflight>,
+    ) -> Result<std::result::Result<(), SandboxStoreError>> {
+        let preflight = preflight.filter(|check| {
+            check.start == credit_start(parent) || check.start == CreditStart::FreshRuntime
+        });
+        Ok(credit_result(
+            self.read_credit_admission(session, &parent.owner, preflight)
+                .await?,
+        ))
+    }
+
+    pub(crate) async fn require_credit_standing(
+        database: &Database,
+    ) -> std::result::Result<(), &'static str> {
+        use cma_usage::credit_standing::CREDIT_STANDING_COLLECTION;
+
+        if !crate::store::migrations::credit_standing::inspect(database)
+            .await?
+            .is_empty()
+        {
+            return Err("account credit standing schema must be migrated");
+        }
+        let status = database
+            .run_command(doc! { "connectionStatus": 1, "showPrivileges": true })
+            .await
+            .map_err(|_| "account credit standing authority unavailable")?;
+        let required = doc! { "privileges": [{
+            "resource": { "db": database.name(), "collection": CREDIT_STANDING_COLLECTION },
+            "actions": ["find", "insert", "update", "remove", "listIndexes"],
+        }] };
+        cma_service_auth::mongodb_authority::verify_shared_schema(
+            &status,
+            database.name(),
+            &required,
+        )
+        .map_err(|_| "account credit standing authority is incomplete")
+    }
+
+    pub(crate) async fn active_credit_owner_page(
+        &self,
+        after: &str,
+    ) -> Result<(Vec<SubjectId>, Option<String>)> {
+        let mut rows = self
+            .sandboxes
+            .find(doc! {
+                "owner": { "$gt": after },
+                "status": SandboxStatus::Active.as_str(),
+                "retired_at": Bson::Null,
+            })
+            .sort(doc! { "owner": 1, "_id": 1 })
+            .projection(doc! { "_id": 0, "owner": 1 })
+            .limit(PAGE_LIMIT)
+            .await?;
+        let mut owners = Vec::new();
+        let mut count = 0;
+        while let Some(row) = rows.try_next().await? {
+            let owner = row.get_str("owner").map_err(Error::custom)?;
+            if owners
+                .last()
+                .is_none_or(|previous: &SubjectId| previous.as_str() != owner)
+            {
+                owners.push(SubjectId::new(owner));
+            }
+            count += 1;
+        }
+        // The cursor names the last payer processed. Skipping the rest of
+        // that payer's Sandboxes still checks that payer on every full pass.
+        let next_after = if count == PAGE_LIMIT {
+            owners.last().map(|payer| payer.as_str().to_owned())
+        } else {
+            None
+        };
+        Ok((owners, next_after))
+    }
+}
+
+fn credit_start(parent: &Sandbox) -> CreditStart {
+    match parent.status {
+        SandboxStatus::Paused | SandboxStatus::Pausing => CreditStart::FreshRuntime,
+        _ => CreditStart::Ordinary,
+    }
+}
+
+pub(in crate::store) fn credit_result(
+    decision: CreditAdmission,
+) -> std::result::Result<(), SandboxStoreError> {
+    match decision {
+        CreditAdmission::Allowed => Ok(()),
+        CreditAdmission::Restricted => Err(SandboxStoreError::CreditRestricted),
+        CreditAdmission::Unavailable => Err(SandboxStoreError::Unavailable(
+            "owner credit standing is unavailable".into(),
+        )),
+    }
+}

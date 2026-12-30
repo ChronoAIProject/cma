@@ -34,6 +34,7 @@ pub(crate) const COLLECTIONS: &[&str] = &[
     crate::store::guild_launch::ARCHIVE_TODOS,
     crate::store::guild_launch::MARKS,
     crate::store::account_notices::COLLECTION,
+    cma_usage::credit_standing::CREDIT_STANDING_COLLECTION,
     crate::store::guild_events::COLLECTION,
     crate::store::guild_registrations::COLLECTION,
     crate::store::guild_runs::COLLECTION,

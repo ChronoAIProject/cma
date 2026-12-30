@@ -9,6 +9,12 @@ impl ControlPlaneComposition {
         worker_holder: String,
         #[cfg(feature = "qualification-hooks")] qualification: Option<cma_qualification::Registry>,
     ) -> Result<Self, String> {
+        let credit_standing = super::credit_standing::compose(config, &stores).await?;
+        if let Some(standing) = &credit_standing {
+            stores
+                .sandbox_model
+                .install_credit_standing(standing.clone())?;
+        }
         let (runtime_switch_routes, runtime_switch_refresh) =
             crate::runtime_policy::Refresh::compose(
                 stores.runtime_switch_database(),
@@ -278,7 +284,20 @@ impl ControlPlaneComposition {
             .with_model_funding(adapters.model_funding.clone()),
         );
         let guild_launch_ending = guild_shares::ending(config, &stores, guild_launches.clone());
-        let account_notices = account_notices::compose(config, &stores, guild_launches.clone());
+        let credit_refresh = credit_standing.as_ref().map(|standing| {
+            super::credit_standing::CreditRefreshWorker::new(
+                standing.clone(),
+                stores.sandbox_model.clone(),
+            )
+        });
+        let low_checkpoint_owners = credit_standing.as_ref().map(|standing| {
+            standing.clone()
+                as Arc<dyn crate::store::sandbox_usage::checkpoint::LowCheckpointOwners>
+        });
+        let credit_hints = credit_standing
+            .map(|standing| standing as Arc<dyn cma_auth::auth::account_notices::CreditHintSink>);
+        let account_notices =
+            account_notices::compose(config, &stores, guild_launches.clone(), credit_hints);
         let guild_work = super::guild_work::compose(config, &stores, &auth, &guild_launches)?;
         let command_scheduler = media::commands(
             crate::commands::ProductionCommandDependencies {
@@ -436,6 +455,10 @@ impl ControlPlaneComposition {
             usage,
             usage_metrics,
         } = usage::background(config, &stores, adapters.runtime_capacity).await?;
+        let usage = match low_checkpoint_owners {
+            Some(owners) => usage.with_low_checkpoint_owners(owners),
+            None => usage,
+        };
         let usage_metrics = usage_metrics.with_measured_member(Some(&worker_holder));
         let resource_routes = resource_routes.merge(usage_metrics.router());
         let tool_routes = agent_access.tool_routes.merge(provider_tool_routes);
@@ -472,6 +495,7 @@ impl ControlPlaneComposition {
             account_erasure,
             guild_launch_ending,
             account_notices: account_notices.worker,
+            credit_refresh,
             guild_work,
             worker_observations: runtime::worker_observations(config, &stores),
             router: agent_manager::internal_router(&relay, &agent_manager, router),

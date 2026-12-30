@@ -6,6 +6,7 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+async-trait.workspace = true
 cma-kit-mongo = { path = "../cma-kit-mongo" }
 cma-sandbox-domain.workspace = true
 futures-util.workspace = true
@@ -34,6 +35,11 @@ draft = false
 [[package.metadata.cma.does]]
 check = "person"
 text = "Own persisted Agent log segment formats, delayed title metadata, retirement archive evidence, and bounded core object storage operations."
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Define the owner standing port for read-only admission and target-specific stops."
+items = ["credit_standing", "credit_standing::CreditAdmission", "credit_standing::CreditObservation", "credit_standing::CreditPreflight", "credit_standing::CreditRead", "credit_standing::CreditStart", "credit_standing::CreditStopAction", "credit_standing::CreditStopTarget", "credit_standing::OwnerCreditStanding"]
 
 [[package.metadata.cma.does_not]]
 check = "person"

@@ -2,6 +2,8 @@
 //! source's signed account events and acts on them, and the secret their
 //! signatures are checked with.
 const ENABLED: &str = "CHRONO_IDENTITY_EVENTS_ENABLED";
+const CREDIT_STOP: &str = "CHRONO_CREDIT_STOP_ENABLED";
+const BILLING_SERVICE_ID: &str = "CHRONO_NYXID_SANDBOX_BILLING_SERVICE_ID";
 const SHARES: &str = "CHRONO_GUILD_SHARES_ENABLED";
 const LAUNCHES: &str = "CHRONO_GUILD_LAUNCH_ENABLED";
 /// The secret the identity source issued for this receiver. Only its
@@ -38,6 +40,28 @@ pub(super) fn from_lookup(
         return Err(format!("{ENABLED} requires {SIGNING_SECRET}"));
     }
     Ok(true)
+}
+
+/// Credit hints use the same signing secret, even with Guild notices disabled.
+pub(super) fn credit_stop_from_lookup(
+    lookup: &mut impl FnMut(&str) -> Result<Option<String>, String>,
+) -> Result<Option<String>, String> {
+    if !super::features::flag(lookup, CREDIT_STOP)? {
+        return Ok(None);
+    }
+    if lookup(SIGNING_SECRET)?.is_none_or(|secret| secret.trim().is_empty()) {
+        return Err(format!("{CREDIT_STOP} requires {SIGNING_SECRET}"));
+    }
+    let service_id = super::required(lookup, BILLING_SERVICE_ID)?;
+    if service_id.len() > 256
+        || service_id.trim() != service_id
+        || service_id.chars().any(char::is_control)
+    {
+        return Err(format!(
+            "{BILLING_SERVICE_ID} must be a bounded nonempty identity"
+        ));
+    }
+    Ok(Some(service_id))
 }
 
 /// The signing secret as the process has it now, or nothing.
@@ -103,5 +127,24 @@ mod tests {
         }
         // The other way round is allowed: events on, launches off.
         assert_eq!(read(true, false, Some("true"), Some("value")), Ok(true));
+    }
+}
+
+#[cfg(test)]
+mod credit_tests {
+    use super::*;
+
+    #[test]
+    fn credit_stop_defaults_off_and_does_not_require_guild_notices() {
+        assert_eq!(credit_stop_from_lookup(&mut |_| Ok(None)), Ok(None));
+        let enabled = credit_stop_from_lookup(&mut |name| {
+            Ok(match name {
+                CREDIT_STOP => Some("true".to_owned()),
+                SIGNING_SECRET => Some("synthetic".to_owned()),
+                BILLING_SERVICE_ID => Some("fixture-billing-id".to_owned()),
+                unexpected => panic!("unexpected key {unexpected}"),
+            })
+        });
+        assert_eq!(enabled, Ok(Some("fixture-billing-id".to_owned())));
     }
 }

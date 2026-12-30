@@ -283,3 +283,54 @@ async fn a_notice_that_could_not_be_stored_is_to_be_sent_again() {
         assert_eq!(receiver.notices.rows(), vec![]);
     }
 }
+
+#[derive(Default)]
+struct CreditHints(std::sync::Mutex<Vec<CreditStandingHint>>);
+
+#[async_trait]
+impl CreditHintSink for CreditHints {
+    async fn record_hint(&self, hint: CreditStandingHint) -> Result<(), CreditHintUnavailable> {
+        self.0.lock().unwrap().push(hint);
+        Ok(())
+    }
+}
+
+#[tokio::test]
+async fn signed_cma_credit_hint_has_a_separate_sink_when_guild_notices_are_off() {
+    let mut receiver = receiver();
+    let sink = Arc::new(CreditHints::default());
+    receiver.intake =
+        receiver
+            .intake
+            .with_credit_hints(sink.clone(), "fixture-billing-id".into(), false);
+    let payload = |service| {
+        event(
+            EVENT,
+            "billing.standing_changed",
+            "2026-12-24T08:00:00Z",
+            serde_json::json!({"user_id": PERSON, "service_id": service, "standing_revision": "27"}),
+        )
+    };
+
+    for wrong_service in ["cma", "Fixture-billing-id"] {
+        assert_eq!(
+            receiver.sent(EVENT, &payload(wrong_service)).await,
+            Malformed
+        );
+    }
+    assert_eq!(receiver.sent(EVENT, BODY).await, Accepted);
+    assert!(receiver.notices.rows().is_empty());
+    assert!(sink.0.lock().unwrap().is_empty());
+    assert_eq!(
+        receiver.sent(EVENT, &payload("fixture-billing-id")).await,
+        Accepted
+    );
+    assert_eq!(
+        *sink.0.lock().unwrap(),
+        vec![CreditStandingHint {
+            id: EVENT.into(),
+            owner: SubjectId::new(PERSON),
+            revision: 27
+        }],
+    );
+}

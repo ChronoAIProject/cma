@@ -1,7 +1,7 @@
 //! Identity events from NyxID: signed deliveries saying that an account,
 //! a session, a token or a key no longer holds. One kind is acted on here,
-//! the notice that a person was disabled or deleted. Every other kind is
-//! acknowledged and dropped without being stored.
+//! the notice that a person was disabled or deleted. CMA can also install
+//! a sink for billing-standing refresh hints.
 //!
 //! A receiver is sent the events of every NyxID user, so nothing is read
 //! from a delivery, and nothing touches storage, before its signature has
@@ -28,6 +28,7 @@ const SIGNATURE_PREFIX: &str = "sha256=";
 /// A delivery counts this long before and after the time it was signed.
 const TOLERANCE_SECONDS: u64 = 300;
 const DISABLED: &str = "user.disabled";
+const STANDING_CHANGED: &str = "billing.standing_changed";
 const MAX_SUBJECT_BYTES: usize = 128;
 
 #[derive(Deserialize)]
@@ -39,6 +40,28 @@ struct Envelope {
     data: serde_json::Value,
 }
 
+/// An authenticated notification that prompts the standing owner to read again.
+#[derive(Debug, PartialEq, Eq)]
+pub struct CreditStandingHint {
+    pub id: String,
+    pub owner: SubjectId,
+    pub revision: u64,
+}
+
+#[derive(Debug)]
+pub struct CreditHintUnavailable;
+
+#[async_trait]
+pub trait CreditHintSink: Send + Sync {
+    /// Return after durable recording, including idempotent delivery replay.
+    async fn record_hint(&self, hint: CreditStandingHint) -> Result<(), CreditHintUnavailable>;
+}
+
+struct CreditHintRoute {
+    service_id: String,
+    sink: Arc<dyn CreditHintSink>,
+}
+
 type Secret = dyn Fn() -> Option<String> + Send + Sync;
 type Clock = dyn Fn() -> SystemTime + Send + Sync;
 
@@ -46,7 +69,8 @@ type Clock = dyn Fn() -> SystemTime + Send + Sync;
 /// arrives and is never kept.
 pub struct IdentityEventIntake {
     secret: Box<Secret>,
-    notices: Arc<dyn AccountNoticeStore>,
+    notices: Option<Arc<dyn AccountNoticeStore>>,
+    credit_hints: Option<CreditHintRoute>,
     recorded: Arc<Notify>,
     clock: Box<Clock>,
 }
@@ -62,10 +86,28 @@ impl IdentityEventIntake {
     ) -> Self {
         Self {
             secret: Box::new(secret),
-            notices,
+            notices: Some(notices),
+            credit_hints: None,
             recorded,
             clock: Box::new(SystemTime::now),
         }
+    }
+
+    /// The credit route can be enabled without enabling Guild account notices.
+    pub fn with_credit_hints(
+        mut self,
+        hints: Arc<dyn CreditHintSink>,
+        service_id: String,
+        guild_notices_enabled: bool,
+    ) -> Self {
+        self.credit_hints = Some(CreditHintRoute {
+            service_id,
+            sink: hints,
+        });
+        if !guild_notices_enabled {
+            self.notices = None;
+        }
+        self
     }
 
     #[cfg(test)]
@@ -113,9 +155,26 @@ impl IdentityEventIntake {
         if envelope.event_id != delivery_id || !canonical(&envelope.event_id) {
             return (Malformed, "malformed");
         }
-        if envelope.event_type != DISABLED {
-            return (Accepted, "ignored");
+        if envelope.event_type == STANDING_CHANGED {
+            let Some(route) = self.credit_hints.as_ref() else {
+                return (Accepted, "ignored");
+            };
+            let Some(hint) = credit_hint(envelope.event_id, &envelope.data, &route.service_id)
+            else {
+                return (Malformed, "malformed");
+            };
+            return match route.sink.record_hint(hint).await {
+                Ok(()) => (Accepted, "credit_hint_recorded"),
+                Err(_) => (Unavailable, "store_unavailable"),
+            };
         }
+        let Some(notices) = self
+            .notices
+            .as_ref()
+            .filter(|_| envelope.event_type == DISABLED)
+        else {
+            return (Accepted, "ignored");
+        };
         let subject = envelope.data.get("user_id").and_then(|id| id.as_str());
         let subject = subject.filter(|id| !id.is_empty() && id.len() <= MAX_SUBJECT_BYTES);
         let (Some(subject), Some(disabled_at)) = (subject, whole_seconds(&envelope.occurred_at))
@@ -127,7 +186,7 @@ impl IdentityEventIntake {
             subject: SubjectId::new(subject),
             disabled_at,
         };
-        match self.notices.record(&notice).await {
+        match notices.record(&notice).await {
             Ok(true) => {
                 self.recorded.notify_one();
                 (Accepted, "recorded")
@@ -136,6 +195,39 @@ impl IdentityEventIntake {
             Err(_) => (Unavailable, "store_unavailable"),
         }
     }
+}
+
+// formal: blocked — JSON supplies the typed CMA service, subject and revision of a signed delivery.
+fn credit_hint(
+    id: String,
+    data: &serde_json::Value,
+    service_id: &str,
+) -> Option<CreditStandingHint> {
+    if data.get("service_id")?.as_str()? != service_id {
+        return None;
+    }
+    let owner = data.get("user_id")?.as_str()?;
+    if owner.is_empty() || owner.len() > MAX_SUBJECT_BYTES {
+        return None;
+    }
+    let input = data.get("standing_revision")?;
+    let revision = if let Some(decimal) = input.as_str() {
+        let revision: i64 = decimal.parse().ok()?;
+        if revision.to_string() != decimal {
+            return None;
+        }
+        revision
+    } else {
+        input.as_i64()?
+    };
+    let revision = u64::try_from(revision)
+        .ok()
+        .filter(|revision| *revision > 0)?;
+    Some(CreditStandingHint {
+        id,
+        owner: SubjectId::new(owner),
+        revision,
+    })
 }
 
 /// Whether `signature` is the HMAC-SHA256 of the timestamp, a period and

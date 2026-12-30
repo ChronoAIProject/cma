@@ -24,6 +24,7 @@ pub(super) struct Receipt {
     pub guild_launch_uses_absent: bool,
     pub guild_launch_marks_absent: bool,
     pub account_notices_absent: bool,
+    pub credit_standing_absent: bool,
     pub pool_claim_leases_absent: bool,
     pub execution_namespaces: BTreeSet<String>,
 }
@@ -45,6 +46,8 @@ impl Receipt {
             || (self.guild_launch_marks_absent && collection == crate::store::guild_launch::MARKS)
             || (self.account_notices_absent
                 && collection == crate::store::account_notices::COLLECTION)
+            || (self.credit_standing_absent
+                && collection == cma_usage::credit_standing::CREDIT_STANDING_COLLECTION)
             || (self.pool_claim_leases_absent
                 && collection == cma_service_migrations::warm_pool_v2::POOL_CLAIM_LEASES)
     }
@@ -106,6 +109,12 @@ pub(super) async fn inspect(
         // A notice not yet acted on still names its person with the switch off.
         account_notices_absent: absent(db, crate::store::account_notices::COLLECTION, Some(false))
             .await?,
+        credit_standing_absent: absent(
+            db,
+            cma_usage::credit_standing::CREDIT_STANDING_COLLECTION,
+            Some(false),
+        )
+        .await?,
         pool_claim_leases_absent: absent(
             db,
             cma_service_migrations::warm_pool_v2::POOL_CLAIM_LEASES,

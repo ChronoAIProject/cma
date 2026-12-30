@@ -8,6 +8,7 @@ pub mod agent_log_segments;
 pub mod binding_version;
 pub mod channel_storage_retention;
 pub mod cleanup_admission;
+pub mod credit_standing;
 pub mod legacy_finalization;
 pub mod retirement_archive;
 pub mod rules;

@@ -30,7 +30,7 @@ cma-allocator-qualification = { path = "../cma-allocator-qualification" }
 cma-auth = { path = "../cma-auth" }
 cma-am-mongo-primitives = { path = "../cma-am-mongo-primitives" }
 cma-documents = { workspace = true, features = ["storage"] }
-cma-usage = { workspace = true, features = ["reporting"] }
+cma-usage = { workspace = true, features = ["reporting", "nyxid-standing"] }
 async-trait = { workspace = true }
 axum = { workspace = true }
 base64 = { workspace = true }
