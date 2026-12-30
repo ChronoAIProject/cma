@@ -109,7 +109,7 @@ impl SandboxService {
     ) -> Result<Sandbox, SandboxServiceError> {
         require(caller, Capability::UseOwnSandboxes)?;
         require(caller, Capability::CreateSandbox)?;
-        request.origin.validate()?;
+        super::service::validate_origin(&request.origin)?;
         if !matches!(request.origin, SandboxOrigin::Lifecycle { .. }) {
             return Err(SandboxServiceError::InvalidOrigin);
         }
@@ -162,7 +162,7 @@ impl SandboxService {
         creation_fence: Option<CreationFence>,
     ) -> Result<Sandbox, SandboxServiceError> {
         require(caller, Capability::CreateSandbox)?;
-        request.origin.validate()?;
+        super::service::validate_origin(&request.origin)?;
         if request.origin != SandboxOrigin::Manual {
             return Err(SandboxServiceError::InvalidOrigin);
         }
@@ -192,7 +192,7 @@ impl SandboxService {
         request: CreateSandbox,
     ) -> Result<Sandbox, SandboxServiceError> {
         require_launch(caller, authority)?;
-        request.origin.validate()?;
+        super::service::validate_origin(&request.origin)?;
         let SandboxOrigin::Trigger { .. } = &request.origin else {
             return Err(SandboxServiceError::InvalidOrigin);
         };

@@ -131,7 +131,7 @@ impl SandboxAdmission {
                 "sandbox admission requires a fresh aggregate and matching requested name",
             ));
         }
-        self.sandbox.origin.validate().map_err(|_| {
+        super::super::service::validate_origin(&self.sandbox.origin).map_err(|_| {
             SandboxStoreError::InvalidTransaction("sandbox admission origin is invalid")
         })?;
         if !valid_admission_fingerprint(&self.admission_fingerprint)

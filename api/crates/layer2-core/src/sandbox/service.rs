@@ -1,8 +1,6 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use serde::{Deserialize, Serialize};
-
 use crate::ids::{SandboxId, ServiceId};
 use crate::profiles::store::{
     ProfileStoreError, ProfileUseRecorder, SandboxProfileStore, WorkspaceProfileStore,
@@ -20,32 +18,15 @@ pub const DEFAULT_VISITOR_SANDBOX_LIMIT: u16 = 1;
 pub const DEFAULT_RETENTION_GRACE: Duration = Duration::from_secs(7 * 24 * 60 * 60);
 pub const DEFAULT_INACTIVITY_PAUSE_AFTER_SECONDS: u64 = 15 * 60;
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
-pub enum SandboxOrigin {
-    Manual,
-    Trigger { launch_id: String },
-    Lifecycle { operation_id: String },
-}
+pub use super::sandbox_origin::SandboxOrigin;
 
-impl SandboxOrigin {
-    /// Stable admission namespace and identity; manual requests have no replay origin.
-    pub fn replay_key(&self) -> Option<(&'static str, &str)> {
-        match self {
-            Self::Manual => None,
-            Self::Trigger { launch_id } => Some(("trigger", launch_id)),
-            Self::Lifecycle { operation_id } => Some(("lifecycle", operation_id)),
+pub(super) fn validate_origin(origin: &SandboxOrigin) -> Result<(), SandboxServiceError> {
+    if let Some((_, id)) = origin.replay_key() {
+        if id.trim().is_empty() || id.len() > 128 || id.chars().any(char::is_control) {
+            return Err(SandboxServiceError::InvalidOrigin);
         }
     }
-
-    pub(super) fn validate(&self) -> Result<(), SandboxServiceError> {
-        if let Some((_, id)) = self.replay_key() {
-            if id.trim().is_empty() || id.len() > 128 || id.chars().any(char::is_control) {
-                return Err(SandboxServiceError::InvalidOrigin);
-            }
-        }
-        Ok(())
-    }
+    Ok(())
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
