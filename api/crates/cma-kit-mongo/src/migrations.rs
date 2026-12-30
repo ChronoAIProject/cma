@@ -211,12 +211,12 @@ impl<S: MigrationStep> Ledger<S> {
         Ok(true)
     }
 
-    // formal: blocked — Claim at the transaction boundary without destructive recovery. | migration_contract::renewal_requires_one_owned_row_with_an_unexpired_lease
+    // formal: blocked — Claim at the transaction boundary without destructive recovery. | migration_contract::claim_checks_history_barrier_and_manifest_before_writes
     pub async fn claim(&self, identity: &Identity<S>) -> Result<Lease> {
         self.claim_inner(identity, None).await
     }
 
-    // formal: blocked — Read the barrier and manifest before taking the lease and writing an attempt in one transaction. | migration_contract::renewal_requires_one_owned_row_with_an_unexpired_lease
+    // formal: blocked — Read the barrier and manifest before taking the lease and writing an attempt in one transaction. | migration_contract::claim_checks_history_barrier_and_manifest_before_writes
     async fn claim_inner(&self, identity: &Identity<S>, abort_fence: Option<i64>) -> Result<Lease> {
         let attempt = format!("attempt:{}", uuid::Uuid::new_v4().simple());
         let mut session = self
@@ -431,7 +431,7 @@ pub fn manifest_completed(row: &Document, migration: &str, checksum: &str) -> Re
     rules::completion_state(row.get_bool("completed").ok(), receipt)
 }
 
-// formal: blocked — Decode the BSON lease fields and require the original stored field set. | migration_contract::renewal_requires_one_owned_row_with_an_unexpired_lease
+// formal: blocked — Decode the BSON lease fields and require the original stored field set. | migration_contract::claim_checks_history_barrier_and_manifest_before_writes
 fn validate_lock(row: &Document) -> Result<()> {
     if row.get_i64("schema").ok() != Some(1)
         || row.get_str("kind").ok() != Some("lease")

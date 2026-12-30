@@ -1,5 +1,5 @@
 --- a/src/isolation.rs
 +++ b/src/isolation.rs
 @@ -62,1 +62,1 @@
--    fields == 2 && match supplied {
-+    fields == 3 && match supplied {
+-    fields == 2
++    fields == 3

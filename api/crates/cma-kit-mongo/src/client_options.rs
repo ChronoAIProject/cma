@@ -16,10 +16,7 @@ pub fn configure_application_pool(options: &mut ClientOptions) {
 /// Rule — Keep explicit sizes, default the maximum to 64 and default the minimum to at most 24.
 #[cfg_attr(verus_keep_ghost, verus_spec(limits => ensures application_pool_rule(maximum, minimum, limits)))]
 pub fn application_pool_limits(maximum: Option<u32>, minimum: Option<u32>) -> (u32, u32) {
-    let maximum = match maximum {
-        Some(value) => value,
-        None => 64,
-    };
+    let maximum = maximum.unwrap_or(64);
     let minimum = match minimum {
         Some(value) => value,
         None if maximum < 24 => maximum,

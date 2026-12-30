@@ -1,7 +1,7 @@
 use super::*;
 
 impl<S: MigrationStep> Ledger<S> {
-    // formal: blocked — Settle an ordinary attempt through the original transaction. | migration_contract::manifest_requires_the_right_receipt_at_the_right_phase
+    // formal: blocked — Settle an ordinary attempt through the original transaction. | migration_contract::completion_checks_lease_and_receipt_before_publishing_manifest
     pub async fn finish(&self, lease: &Lease, outcome: Result<i64>) -> Result<()> {
         self.finish_inner(lease, outcome, None).await
     }
@@ -23,7 +23,7 @@ impl<S: MigrationStep> Ledger<S> {
         .await
     }
 
-    // formal: blocked — Settle barrier and lease before receipt and manifest writes, and reconcile uncertain commits. | migration_contract::manifest_requires_the_right_receipt_at_the_right_phase
+    // formal: blocked — Settle barrier and lease before receipt and manifest writes, and reconcile uncertain commits. | migration_contract::completion_checks_lease_and_receipt_before_publishing_manifest
     async fn finish_inner(
         &self,
         lease: &Lease,

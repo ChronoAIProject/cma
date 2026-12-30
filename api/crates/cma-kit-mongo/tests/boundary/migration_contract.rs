@@ -4,18 +4,18 @@ use cma_kit_mongo::{
     isolation::{isolated_grants, read_connection_authority},
     migrations::{
         checksum_matches, find_step, manifest_completed, next_fence_matches,
-        unsupported_history_filter, Lease, Ledger, MigrationStep,
+        unsupported_history_filter, Identity, Lease, Ledger, MigrationStep,
     },
     transactions::CommitResolution,
 };
 use mongodb::{
-    bson::{doc, Document},
+    bson::{doc, DateTime, Document},
     options::ClientOptions,
     Client, ClientSession,
 };
 use std::time::Duration;
 
-use super::topology_query::start_peer;
+use super::topology_query::{start_peer, start_peer_with_hello};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Step {
@@ -57,12 +57,17 @@ impl MigrationStep for Step {
         Ok(())
     }
 
-    async fn start_transaction(_: &mut ClientSession) -> mongodb::error::Result<()> {
-        panic!("the fixture covers operations outside a transaction")
+    async fn start_transaction(session: &mut ClientSession) -> mongodb::error::Result<()> {
+        session.start_transaction().await
     }
 
-    async fn commit_transaction(_: &mut ClientSession) -> CommitResolution<mongodb::error::Error> {
-        panic!("the fixture covers operations outside a transaction")
+    async fn commit_transaction(
+        session: &mut ClientSession,
+    ) -> CommitResolution<mongodb::error::Error> {
+        match session.commit_transaction().await {
+            Ok(()) => CommitResolution::Committed,
+            Err(error) => panic!("unexpected fixture commit error: {error}"),
+        }
     }
 }
 
@@ -143,6 +148,192 @@ async fn client(address: std::net::SocketAddr) -> Client {
 
 fn batch(namespace: &str, rows: Vec<Document>) -> Document {
     doc! {"ok":1, "cursor":{"id":0_i64,"ns":namespace,"firstBatch":rows}}
+}
+
+#[tokio::test]
+async fn claim_checks_history_barrier_and_manifest_before_writes() {
+    let namespace = "fixture.fixture_migrations";
+    let empty = batch(namespace, vec![]);
+    let history = batch(namespace, vec![doc! {"_id":"unexpected"}]);
+    let barrier = batch(
+        namespace,
+        vec![doc! {
+            "_id":"destructive_ddl","schema":1_i64,"kind":"index_abort","migration":"first",
+            "checksum":"first-digest","attempt":"attempt:0123456789abcdef0123456789abcdef",
+            "fence":7_i64,"state":"pending",
+        }],
+    );
+    let completed = batch(
+        namespace,
+        vec![doc! {
+            "_id":"manifest:first","schema":1_i64,"kind":"manifest","migration":"first",
+            "checksum":"first-digest","completed":true,"completion_attempt":"attempt:finished",
+        }],
+    );
+    let pending = batch(
+        namespace,
+        vec![doc! {
+            "_id":"manifest:first","schema":1_i64,"kind":"manifest","migration":"first",
+            "checksum":"first-digest","completed":false,
+        }],
+    );
+    let now = DateTime::from_millis(1000);
+    let lock = doc! {"ok":1,"value":{
+        "_id":"runner","schema":1_i64,"kind":"lease","fence":8_i64,
+        "holder":"attempt:fixture","acquired_at":now,"expires_at":DateTime::from_millis(31_000),
+    }};
+    let history_filter = unsupported_history_filter::<Step>();
+    let barrier_filter = doc! {"_id":"destructive_ddl"};
+    let manifest_filter = doc! {"_id":"manifest:first"};
+    let claim_filter = doc! {"_id":"runner","schema":1_i64,"kind":"lease",
+    "fence":{"$lt":i64::MAX},"$expr":{"$lte":["$expires_at","$$NOW"]}};
+    let identity = Identity::new("fixture-source", "fixture-image").unwrap();
+
+    for (reads, filters, refusal) in [
+        (
+            vec![history],
+            vec![&history_filter],
+            Some("unknown migration history; older migrator refused"),
+        ),
+        (
+            vec![empty.clone(), barrier],
+            vec![&history_filter, &barrier_filter],
+            Some("destructive index operation is unsettled; stop its client and reconcile server effects before reviewed forward recovery"),
+        ),
+        (
+            vec![empty.clone(), empty.clone(), completed],
+            vec![&history_filter, &barrier_filter, &manifest_filter],
+            Some("migration completed concurrently; verify status"),
+        ),
+        (
+            vec![empty.clone(), empty, pending, lock, doc! {"ok":1,"n":1}],
+            vec![&history_filter, &barrier_filter, &manifest_filter],
+            None,
+        ),
+    ] {
+        let (address, mut commands, peer) =
+            start_peer_with_hello(reads.into_iter().chain([doc! {"ok":1}]),
+                doc! {"logicalSessionTimeoutMinutes":30}).await;
+        let client = client(address).await;
+        let ledger = Ledger::for_step(client.clone(), client.database("fixture"), Step::First);
+        let result = ledger.claim(&identity).await;
+        for (index, filter) in filters.into_iter().enumerate() {
+            let find = commands.try_recv().unwrap();
+            assert_eq!(find.keys().next().unwrap(), "find");
+            assert_eq!(find.get_document("filter").unwrap(), filter);
+            assert_eq!(find.get_bool("startTransaction").ok(), (index == 0).then_some(true));
+            assert!(!find.get_bool("autocommit").unwrap());
+        }
+        if let Some(refusal) = refusal {
+            assert_eq!(result.err(), Some(refusal));
+            let abort = tokio::time::timeout(Duration::from_secs(3), commands.recv())
+                .await.unwrap().unwrap();
+            assert_eq!(abort.keys().next().unwrap(), "abortTransaction");
+        } else {
+            let lease = result.unwrap();
+            let claim = commands.try_recv().unwrap();
+            assert_eq!(claim.keys().next().unwrap(), "findAndModify");
+            assert_eq!(claim.get_document("query").unwrap(), &claim_filter);
+            assert_eq!(claim.get_array("update").unwrap(), &vec![doc! {
+                "$set":{"holder":&lease.attempt,"acquired_at":"$$NOW",
+                "expires_at":{"$add":["$$NOW",30_000_i64]},"fence":{"$add":["$fence",1_i64]}}
+            }.into()]);
+            let insert = commands.try_recv().unwrap();
+            assert_eq!(insert.keys().next().unwrap(), "insert");
+            let mut attempt = insert.get_array("documents").unwrap()[0].as_document().unwrap().clone();
+            assert_eq!(attempt.remove("_id").unwrap().as_str(), Some(lease.attempt.as_str()));
+            assert_eq!(attempt, doc! {"schema":1_i64,"kind":"attempt","migration":"first",
+                "checksum":"first-digest","source":"fixture-source","image":"fixture-image",
+                "fence":8_i64,"started_at":now,"outcome":"running"});
+            assert_eq!(lease.fence, 8);
+            assert_eq!(commands.try_recv().unwrap().keys().next().unwrap(), "commitTransaction");
+        }
+        assert!(commands.try_recv().is_err());
+        peer.abort();
+    }
+}
+
+#[tokio::test]
+async fn completion_checks_lease_and_receipt_before_publishing_manifest() {
+    let empty = batch("fixture.fixture_migrations", vec![]);
+    let matched = doc! {"ok":1,"n":1,"nModified":1};
+    let lost = doc! {"ok":1,"n":0,"nModified":0};
+    let lease = Lease {
+        attempt: "attempt:owned".into(),
+        fence: 8,
+    };
+    let expected_filter = [
+        doc! {"_id":"runner","schema":1_i64,"kind":"lease","holder":"attempt:owned",
+        "fence":8_i64,"$expr":{"$gt":["$expires_at","$$NOW"]}},
+        doc! {"_id":"attempt:owned","schema":1_i64,"kind":"attempt","fence":8_i64,
+        "outcome":"running","migration":"first","checksum":"first-digest"},
+        doc! {"_id":"manifest:first","schema":1_i64,"checksum":"first-digest","completed":false},
+    ];
+
+    for (updates, expected) in [
+        (
+            vec![lost.clone()],
+            Err("migration lease lost before completion"),
+        ),
+        (vec![matched.clone(), lost], Err("migration attempt drift")),
+        (vec![matched.clone(), matched.clone(), matched], Ok(())),
+    ] {
+        let count = updates.len();
+        let replies = [empty.clone()]
+            .into_iter()
+            .chain(updates)
+            .chain([doc! {"ok":1}]);
+        let (address, mut commands, peer) =
+            start_peer_with_hello(replies, doc! {"logicalSessionTimeoutMinutes":30}).await;
+        let client = client(address).await;
+        let ledger = Ledger::for_step(client.clone(), client.database("fixture"), Step::First);
+        assert_eq!(ledger.finish(&lease, Ok(2)).await, expected);
+        let barrier = commands.try_recv().unwrap();
+        assert_eq!(barrier.keys().next().unwrap(), "find");
+        assert_eq!(
+            barrier.get_document("filter").unwrap(),
+            &doc! {"_id":"destructive_ddl"}
+        );
+        assert!(barrier.get_bool("startTransaction").unwrap());
+        for filter in &expected_filter[..count] {
+            let update = commands.try_recv().unwrap();
+            assert_eq!(update.keys().next().unwrap(), "update");
+            assert_eq!(
+                update.get_document("lsid").unwrap(),
+                barrier.get_document("lsid").unwrap()
+            );
+            assert_eq!(
+                update.get_i64("txnNumber").unwrap(),
+                barrier.get_i64("txnNumber").unwrap()
+            );
+            let write = update.get_array("updates").unwrap()[0]
+                .as_document()
+                .unwrap();
+            assert_eq!(write.get_document("q").unwrap(), filter);
+            if filter.get_str("_id").unwrap() == "manifest:first" {
+                assert_eq!(
+                    write.get_document("u").unwrap(),
+                    &doc! {
+                        "$set":{"completed":true,"completion_attempt":"attempt:owned"}
+                    }
+                );
+            }
+        }
+        let terminal = tokio::time::timeout(Duration::from_secs(3), commands.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            terminal.keys().next().unwrap(),
+            if expected.is_ok() {
+                "commitTransaction"
+            } else {
+                "abortTransaction"
+            }
+        );
+        assert!(commands.try_recv().is_err());
+        peer.abort();
+    }
 }
 
 #[tokio::test]

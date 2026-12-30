@@ -59,8 +59,9 @@ pub fn isolated_grants(
 /// Rule — A database resource carries exactly two fields and names the caller's database.
 #[cfg_attr(verus_keep_ghost, verus_spec(allowed => ensures exact_database_scope_rule(fields, supplied, database, allowed)))]
 pub fn exact_database_scope(fields: usize, supplied: Option<&str>, database: &str) -> bool {
-    fields == 2 && match supplied {
-        Some(name) => name == database,
-        None => false,
-    }
+    fields == 2
+        && match supplied {
+            Some(name) => name == database,
+            None => false,
+        }
 }
