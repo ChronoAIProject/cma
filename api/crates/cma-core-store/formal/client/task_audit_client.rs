@@ -180,8 +180,8 @@ verus! {
         let undocumented = audit_undispatched(AuditStatus::Failed, false);
         assert(undocumented@ == "status_mismatch"@);
         let actual = audit_undispatched(status, failure);
-        let unfinished = status == AuditStatus::Queued || status == AuditStatus::WaitingAction;
-        let terminal = status == AuditStatus::Cancelled || (status == AuditStatus::Failed && failure);
+        let ghost unfinished = status == AuditStatus::Queued || status == AuditStatus::WaitingAction;
+        let ghost terminal = status == AuditStatus::Cancelled || (status == AuditStatus::Failed && failure);
         assert(unfinished ==> actual@ == "unfinished"@);
         assert(terminal ==> actual@ == "receipt_terminal"@);
         assert(!unfinished && !terminal ==> actual@ == "status_mismatch"@);
