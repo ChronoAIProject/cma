@@ -269,6 +269,11 @@ pub fn check_policy_share_checks(
         assert(policy_share_check(&shares@[i], scope, subject, planned@[i]));
     }
     assert forall |i: int| 0 <= i < shares@.len() implies
+        (#[trigger] planned@[i]) is Some && shares@[i].link is None ==>
+            planned@[i]->Some_0.membership_organization == Some(&shares@[i].target_org_id) by {
+        assert(policy_share_check(&shares@[i], scope, subject, planned@[i]));
+    }
+    assert forall |i: int| 0 <= i < shares@.len() implies
         (#[trigger] shares@[i]).revoked_at is Some ==> planned@[i] is None by {
         assert(policy_share_check(&shares@[i], scope, subject, planned@[i]));
     }
@@ -297,21 +302,70 @@ pub fn check_compatible_policy_share(
 pub fn check_organization_share_contribution(
     share: &ResourceShare, scope: &ResourceScope, others: &[ResourceShare],
 ) {
-    let viewer = organization_share_contributes(share, scope, OrganizationRole::Viewer, others);
-    assert(viewer.share == share && !viewer.grant.interact); // checks organization_share_contribution with check_organization_share_contribution in authorization::interactive_narrow_share_requires_current_isolation_or_whole_sandbox_grant
-    assert(viewer.grant.view_files <==> share.selector is Sandbox);
+    let organization = &share.target_org_id;
+    let viewer = contribute_checked_share(
+        CheckedPolicyShare { share, recipient: ShareRecipient::Organization(organization), membership_organization: Some(organization) },
+        scope, others,
+        Some(ShareMembership { organization, role: OrganizationRole::Viewer, evidence: 3u8 }),
+    );
+    assert(viewer is Some && viewer->Some_0.0.share == share); // checks organization_share_contribution with check_organization_share_contribution in authorization::interactive_narrow_share_requires_current_isolation_or_whole_sandbox_grant
+    let (viewer, observed) = viewer.unwrap();
+    assert(observed == Some(3u8));
     assert(viewer.grant.view_details && viewer.grant.view_history && viewer.grant.view_artifacts);
-    let admin = organization_share_contributes(share, scope, OrganizationRole::Admin, others);
+    let admin = contribute_checked_share(
+        CheckedPolicyShare { share, recipient: ShareRecipient::Organization(organization), membership_organization: Some(organization) },
+        scope, others,
+        Some(ShareMembership { organization, role: OrganizationRole::Admin, evidence: 17u8 }),
+    );
+    let (admin, _) = admin.unwrap();
     assert(admin.grant.interact ==> share.mode is OrgRoles);
     assert(admin.grant.manage_sandbox ==> share.mode is OrgRoles && share.selector is Sandbox);
     assert(!admin.grant.manage_sharing);
 }
 
-pub fn check_link_share_contribution(share: &ResourceShare) {
-    let contribution = link_share_contributes(share);
-    assert(contribution.share == share && contribution.grant.view_files); // checks link_share_contribution with check_link_share_contribution in authorization::ordered_share_grants_publish_exact_revisions_including_duplicates
+pub fn check_link_share_contribution(share: &ResourceShare, scope: &ResourceScope) {
+    let checked = CheckedPolicyShare { share, recipient: ShareRecipient::Link { organization: None }, membership_organization: None };
+    let (contribution, observed) = contribute_checked_share::<u8>(checked, scope, &[], None).unwrap();
+    assert(contribution.share == share); // checks link_share_contribution with check_link_share_contribution in authorization::ordered_share_grants_publish_exact_revisions_including_duplicates
+    assert(observed is None && contribution.grant.view_files);
     assert(contribution.grant.interact <==> share.mode is ViewWrite);
     assert(!contribution.grant.manage_sandbox && !contribution.grant.manage_bridge);
+}
+
+pub fn check_legacy_recipient_contribution(share: &ResourceShare, scope: &ResourceScope) {
+    let organization = &share.target_org_id;
+    let checked = CheckedPolicyShare {
+        share, recipient: ShareRecipient::Organization(organization),
+        membership_organization: Some(organization),
+    };
+    let membership = ShareMembership { organization, role: OrganizationRole::Viewer, evidence: 4u8 };
+    let (contribution, _) = contribute_checked_share(checked, scope, &[], Some(membership)).unwrap();
+    assert(!contribution.grant.interact && (contribution.grant.view_files <==> share.selector is Sandbox)); // checks checked_share_contribution as legacy_recipient_contribution with check_legacy_recipient_contribution in authorization::interactive_narrow_share_requires_current_isolation_or_whole_sandbox_grant definition of rules::contribute_checked_share
+}
+
+pub fn check_link_recipient_contribution(
+    share: &ResourceShare, scope: &ResourceScope, org: &SubjectId, observed_org: &SubjectId,
+) {
+    let unaccepted = CheckedPolicyShare { share, recipient: ShareRecipient::Unaccepted, membership_organization: None };
+    let refused = contribute_checked_share(
+        unaccepted, scope, &[],
+        Some(ShareMembership { organization: org, role: OrganizationRole::Admin, evidence: 12u8 }),
+    );
+    assert(refused is None);
+    let without_member = CheckedPolicyShare { share, recipient: ShareRecipient::Link { organization: Some(org) }, membership_organization: Some(org) };
+    let missing = contribute_checked_share::<u8>(without_member, scope, &[], None);
+    assert(missing is None);
+    let with_member = CheckedPolicyShare { share, recipient: ShareRecipient::Link { organization: Some(org) }, membership_organization: Some(org) };
+    let retained = contribute_checked_share(
+        with_member, scope, &[],
+        Some(ShareMembership { organization: observed_org, role: OrganizationRole::Viewer, evidence: 53u8 }),
+    );
+    assert(retained is Some <==> observed_org.0@ == org.0@);
+    assert(retained is Some ==> retained->Some_0.1 == Some(53u8));
+    assert(retained is Some ==> retained->Some_0.0.grant.view_files); // checks checked_share_contribution with check_link_recipient_contribution in authorization::organization_link_needs_explicit_consent_and_current_audience_membership
+    let legacy_without_member = CheckedPolicyShare { share, recipient: ShareRecipient::Organization(org), membership_organization: Some(org) };
+    let missing_legacy = contribute_checked_share::<u8>(legacy_without_member, scope, &[], None);
+    assert(missing_legacy is None);
 }
 
 pub fn check_short_read_retention() {

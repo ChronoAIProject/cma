@@ -915,7 +915,12 @@ pub open spec fn policy_share_check(
 ) -> bool {
     &&& (out is Some <==> current_policy_share(share, scope))
     &&& (out is Some ==> out->Some_0.share == share
-        && share_recipient_fields(share, subject, out->Some_0.recipient))
+        && share_recipient_fields(share, subject, out->Some_0.recipient)
+        && out->Some_0.membership_organization == match out->Some_0.recipient {
+            ShareRecipient::Organization(organization) => Some(organization),
+            ShareRecipient::Link { organization } => organization,
+            ShareRecipient::Unaccepted => None,
+        })
 }
 
 pub open spec fn policy_share_checks(
@@ -957,6 +962,41 @@ pub open spec fn organization_share_contribution(
 
 pub open spec fn link_share_contribution(share: &ResourceShare, out: ShareContribution<'_>) -> bool {
     out.share == share && link_capabilities(share.mode, out.grant)
+}
+
+pub open spec fn retained_share_membership<T>(
+    audience: &SubjectId, membership: Option<ShareMembership<'_, T>>,
+) -> bool {
+    membership is Some && membership->Some_0.organization.0@ == audience.0@
+}
+
+pub open spec fn checked_share_contribution<T>(
+    checked: CheckedPolicyShare<'_>, scope: &ResourceScope, shares: Seq<ResourceShare>,
+    membership: Option<ShareMembership<'_, T>>,
+    out: Option<(ShareContribution<'_>, Option<T>)>,
+) -> bool {
+    match checked.recipient {
+        ShareRecipient::Unaccepted => out is None,
+        ShareRecipient::Link { organization: None } => {
+            &&& out is Some
+            &&& out->Some_0.1 is None
+            &&& link_share_contribution(checked.share, out->Some_0.0)
+        },
+        ShareRecipient::Link { organization: Some(organization) } => {
+            let authorized = retained_share_membership(organization, membership);
+            &&& (out is Some <==> authorized)
+            &&& (authorized ==> out->Some_0.1 == Some(membership->Some_0.evidence)
+                && link_share_contribution(checked.share, out->Some_0.0))
+        },
+        ShareRecipient::Organization(organization) => {
+            let authorized = retained_share_membership(organization, membership);
+            &&& (out is Some <==> authorized)
+            &&& (authorized ==> out->Some_0.1 == Some(membership->Some_0.evidence)
+                && organization_share_contribution(
+                    checked.share, scope, membership->Some_0.role, shares, out->Some_0.0,
+                ))
+        },
+    }
 }
 
 pub open spec fn revalidation_refusal(usable: bool, stale_candidate: bool, out: bool) -> bool {

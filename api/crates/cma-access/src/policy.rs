@@ -7,7 +7,7 @@ use cma_types::resource_access::{
 use cma_types::{Caller, Capability, SubjectId};
 
 use crate::{
-    rules::{self, AuthorityOpening, CapabilityGrant, ShareRecipient},
+    rules::{self, AuthorityOpening, CapabilityGrant},
     CallerContext,
 };
 
@@ -108,7 +108,7 @@ impl AccessDecision {
         Ok(result)
     }
 
-    // formal: blocked — Grant owner, operator and currently usable organization and share rights. | resource grants | BTreeSet, share iterators, SystemTime and tokio::time::Instant supply grant and clock facts. share_recipient, accumulate_membership and needs_revalidation prove consent, recipient selection and retention of stale evidence until the final grant decision. check_policy_shares proves the exact eligible rows and intended recipients; organization_share_contributes and link_share_contributes retain the exact share with its grants; fold_share_grants publishes their union and ordered revisions. | authorization::audit_org_owner_and_unsafe_narrow_share_never_invent_capabilities
+    // formal: blocked — Grant owner, operator and currently usable organization and share rights. | resource grants | BTreeSet, share iterators, SystemTime and tokio::time::Instant supply grant and clock facts. share_recipient, accumulate_membership and needs_revalidation prove consent, recipient selection and retention of stale evidence until the final grant decision. check_policy_shares proves the exact eligible rows and intended recipients; contribute_checked_share binds each checked recipient to its exact grant and observation; fold_share_grants publishes their union and ordered revisions. | authorization::audit_org_owner_and_unsafe_narrow_share_never_invent_capabilities
     fn evaluate_authority(
         context: &CallerContext,
         scope: &ResourceScope,
@@ -169,55 +169,36 @@ impl AccessDecision {
             rules::check_policy_shares(shares, scope, &context.caller.subject)
                 .into_iter()
                 .map(|checked| {
-                    let rules::CheckedPolicyShare { share, recipient } = checked?;
-                    let organization = match recipient {
-                        ShareRecipient::Unaccepted => return None,
-                        ShareRecipient::Organization(organization) => organization,
-                        ShareRecipient::Link { organization } => {
-                            // Explicit Agent-link consent covers the shared home but never
-                            // the parent Sandbox's lifecycle or the owner's credentials.
-                            let contribution = rules::link_share_contributes(share);
-                            if let Some(organization) = organization {
-                                let evidence;
-                                (evidence, needs_revalidation) = rules::accumulate_membership(
-                                    membership(context, organization, purpose, now),
-                                    needs_revalidation,
-                                );
-                                let evidence = evidence?;
-                                result.observe_membership(
-                                    evidence,
-                                    contribution.grant,
-                                    Some(contribution.share),
-                                );
-                            } else {
-                                let lifetime =
-                                    std::time::Duration::from_secs(rules::direct_link_seconds());
-                                result.observe(
-                                    now + lifetime,
-                                    tokio::time::Instant::now() + lifetime,
-                                );
-                                result.observations.push(rules::observe_direct_grant(
-                                    &context.caller.subject,
-                                    contribution.share,
-                                    enabled(contribution.grant).collect(),
-                                ));
-                            }
-                            return Some(contribution);
-                        }
-                    };
-                    let evidence;
-                    (evidence, needs_revalidation) = rules::accumulate_membership(
-                        membership(context, organization, purpose, now),
-                        needs_revalidation,
-                    );
-                    let evidence = evidence?;
-                    let contribution =
-                        rules::organization_share_contributes(share, scope, evidence.role, shares);
-                    result.observe_membership(
-                        evidence,
-                        contribution.grant,
-                        Some(contribution.share),
-                    );
+                    let checked = checked?;
+                    let observed = checked.membership_organization.and_then(|organization| {
+                        let evidence;
+                        (evidence, needs_revalidation) = rules::accumulate_membership(
+                            membership(context, organization, purpose, now),
+                            needs_revalidation,
+                        );
+                        evidence.map(|evidence| rules::ShareMembership {
+                            organization: &evidence.organization,
+                            role: evidence.role,
+                            evidence,
+                        })
+                    });
+                    let (contribution, evidence) =
+                        rules::contribute_checked_share(checked, scope, shares, observed)?;
+                    if let Some(evidence) = evidence {
+                        result.observe_membership(
+                            evidence,
+                            contribution.grant,
+                            Some(contribution.share),
+                        );
+                    } else {
+                        let lifetime = std::time::Duration::from_secs(rules::direct_link_seconds());
+                        result.observe(now + lifetime, tokio::time::Instant::now() + lifetime);
+                        result.observations.push(rules::observe_direct_grant(
+                            &context.caller.subject,
+                            contribution.share,
+                            enabled(contribution.grant).collect(),
+                        ));
+                    }
                     Some(contribution)
                 })
                 .collect();

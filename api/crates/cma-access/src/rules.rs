@@ -1028,6 +1028,7 @@ pub fn selected_key<T>(granted: bool, key: T) -> Option<T> {
 pub struct CheckedPolicyShare<'a> {
     pub share: &'a ResourceShare,
     pub recipient: ShareRecipient<&'a SubjectId>,
+    pub membership_organization: Option<&'a SubjectId>,
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
@@ -1410,10 +1411,13 @@ pub fn check_policy_shares<'a>(
     while index < shares.len() {
         let share = &shares[index];
         if eligible_policy_share(share, scope) {
-            checked.push(Some(CheckedPolicyShare {
-                share,
-                recipient: recipient_for_share(share, subject),
-            }));
+            let recipient = recipient_for_share(share, subject);
+            let membership_organization = match recipient {
+                ShareRecipient::Organization(organization) => Some(organization),
+                ShareRecipient::Link { organization } => organization,
+                ShareRecipient::Unaccepted => None,
+            };
+            checked.push(Some(CheckedPolicyShare { share, recipient, membership_organization }));
         } else {
             checked.push(None);
         }
@@ -1447,7 +1451,7 @@ pub fn compatible_policy_share_for(
 
 /// Keep the exact organization grant and the share that supplied it.
 #[cfg_attr(verus_keep_ghost, verus_spec(out => ensures organization_share_contribution(share, scope, role, shares@, out)))]
-pub fn organization_share_contributes<'a>(
+fn organization_share_contributes<'a>(
     share: &'a ResourceShare,
     scope: &ResourceScope,
     role: OrganizationRole,
@@ -1490,8 +1494,44 @@ pub fn organization_share_contributes<'a>(
 
 /// An accepted link contributes only its own view or interaction profile.
 #[cfg_attr(verus_keep_ghost, verus_spec(out => ensures link_share_contribution(share, out)))]
-pub fn link_share_contributes(share: &ResourceShare) -> ShareContribution<'_> {
+fn link_share_contributes(share: &ResourceShare) -> ShareContribution<'_> {
     ShareContribution { share, grant: link_grant(share.mode) }
+}
+
+/// The organization and role observed for the retained membership.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct ShareMembership<'a, T> {
+    pub organization: &'a SubjectId,
+    pub role: OrganizationRole,
+    pub evidence: T,
+}
+
+/// Choose the capability profile and its audit evidence from the same checked share.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures checked_share_contribution(checked, scope, shares@, membership, out)))]
+pub fn contribute_checked_share<'a, T>(
+    checked: CheckedPolicyShare<'a>,
+    scope: &ResourceScope,
+    shares: &[ResourceShare],
+    membership: Option<ShareMembership<'_, T>>,
+) -> Option<(ShareContribution<'a>, Option<T>)> {
+    let (organization, accepted_link) = match checked.recipient {
+        ShareRecipient::Unaccepted => return None,
+        ShareRecipient::Link { organization: None } => {
+            return Some((link_share_contributes(checked.share), None));
+        }
+        ShareRecipient::Link { organization: Some(organization) } => (organization, true),
+        ShareRecipient::Organization(organization) => (organization, false),
+    };
+    let membership = membership?;
+    if !same_subject(membership.organization, organization) {
+        return None;
+    }
+    let contribution = if accepted_link {
+        link_share_contributes(checked.share)
+    } else {
+        organization_share_contributes(checked.share, scope, membership.role, shares)
+    };
+    Some((contribution, Some(membership.evidence)))
 }
 
 // Rule — A global read grant covers all viewing. Global control adds Agent

@@ -1,10 +1,8 @@
 --- a/src/rules_spec.rs
 +++ b/src/rules_spec.rs
-@@ -1412,7 +1412,6 @@
-         && compatible_policy_share(&(#[trigger] shares[i]), scope, &share.target_org_id);
+@@ -1468,5 +1468,4 @@
      let interaction = share.mode is OrgRoles && role is Admin
          && (whole || scope.sharing_isolation is IndependentlyIsolated || linked);
 -    &&& out.share == share
      &&& capability_groups(out.grant, (true, true, true, whole),
          (interaction, interaction, interaction), (interaction && whole, false, false))
- }
