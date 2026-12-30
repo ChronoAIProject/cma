@@ -1,6 +1,7 @@
 use super::{aggregate_projections, *};
 use crate::store::transaction_scope as tx;
 use cma_usage::{
+    report_chunk::{chunk_write, prepare_chunk, ChunkChildren},
     report_finish::{complete_report, ordinary_job_write, report_finish_plan},
     report_retirement::{report_retirement_fenced, server_seconds},
 };
@@ -167,60 +168,38 @@ impl ReportingStore {
         self.write_encoded_report_chunk(lease, rows, charts).await
     }
 
+    // formal: blocked — MongoDB applies the live lease and reservation fence before the child inserts. report_chunk_add and report_chunk_plan prove the size, counter and child order. | report_chunk::report_chunk_preserves_fence_and_order
     async fn write_encoded_report_chunk(
         &self,
         lease: &ReportLease,
         rows: Vec<mongodb::bson::RawDocumentBuf>,
         charts: Vec<mongodb::bson::RawDocumentBuf>,
     ) -> Result<()> {
-        // These exact bytes are also inserted below. Counting preencoded
-        // documents avoids rebuilding large chart trees merely to budget them.
-        let bytes = rows.iter().chain(&charts).try_fold(0_i64, |n, d| {
-            n.checked_add(d.as_bytes().len() as i64)
-                .ok_or(MetricsError::Busy)
-        })?;
-        if bytes > self.budgets.report_bytes {
-            return Err(MetricsError::Busy);
-        }
+        let plan = prepare_chunk(&rows, &charts, self.budgets.report_bytes)?;
         tx::run(
             &self.client,
-            (self, lease, &rows, &charts, bytes),
-            |&(store, lease, rows, charts, bytes), session| {
+            (self, lease, &rows, &charts, &plan),
+            |&(store, lease, rows, charts, plan), session| {
                 Box::pin(async move {
-                    let row_count = rows.len() as i64;
-                    let chart_count = charts.len() as i64;
-                    // Keep the server-time lease expression and byte expression together;
-                    // inserting another $expr into the lease filter would discard expiry.
-                    let fence = doc! {"$and":[lease.fence(), {
-                    aggregate_projections::GENERATION_FIELD:{"$exists":false},
-                    "bytes":{"$lte":store.budgets.report_bytes-bytes},
-                    "$expr":{"$lte":[{"$add":["$bytes",bytes]},"$reserved_bytes"]}}]};
+                    let (fence, update) = chunk_write(lease.fence(), plan);
                     let updated = store
-            .collection(JOBS)
-            .update_one(
-                fence,
-                doc! {"$inc":{"bytes":bytes,"row_count":row_count,"chart_count":chart_count}},
-            )
-            .session(&mut *session)
-            .await
-            .map_err(tx::mongo)?;
-                    if updated.matched_count != 1 {
+                        .collection(JOBS)
+                        .update_one(fence, update)
+                        .session(&mut *session)
+                        .await
+                        .map_err(tx::mongo)?;
+                    if !report_retirement_fenced(updated.matched_count) {
                         return Err(MetricsError::Busy.into());
                     }
-                    if !rows.is_empty() {
+                    for child in plan.children.into_iter().flatten() {
+                        let (collection, documents) = match child {
+                            ChunkChildren::Rows => (ROWS, rows),
+                            ChunkChildren::Charts => (CHARTS, charts),
+                        };
                         store
-                            .collection(ROWS)
+                            .collection(collection)
                             .clone_with_type::<mongodb::bson::RawDocumentBuf>()
-                            .insert_many(rows)
-                            .session(&mut *session)
-                            .await
-                            .map_err(tx::mongo)?;
-                    }
-                    if !charts.is_empty() {
-                        store
-                            .collection(CHARTS)
-                            .clone_with_type::<mongodb::bson::RawDocumentBuf>()
-                            .insert_many(charts)
+                            .insert_many(documents)
                             .session(&mut *session)
                             .await
                             .map_err(tx::mongo)?;

@@ -1,0 +1,7 @@
+--- a/src/report_chunk_rules.rs
++++ b/src/report_chunk_rules.rs
+@@ -9,3 +9,3 @@
+ pub fn report_chunk_add(accumulated: i64, document_bytes: i64) -> Option<i64> {
+-    accumulated.checked_add(document_bytes)
++    accumulated.checked_add(0)
+ }

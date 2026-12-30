@@ -1,0 +1,6 @@
+--- a/src/report_chunk_rules_spec.rs
++++ b/src/report_chunk_rules_spec.rs
+@@ -16,3 +16,2 @@
+             &&& plan.bytes == bytes
+-            &&& plan.remaining_bytes as int + bytes as int == cap
+             &&& plan.rows == rows as i64

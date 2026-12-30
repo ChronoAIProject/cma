@@ -85,3 +85,4 @@ pub use report_retirement_rules::{
 };
 pub use report_finish_rules::{report_finish_counts, report_finish_lifetime, report_finish_plan, ReportFinish};
 pub use report_view_admission_rules::{report_reservation_room, report_view_capacity, report_view_pointer, report_view_revision, ViewCapacity, ViewPointer};
+pub use report_chunk_rules::{report_chunk_add, report_chunk_plan, ChunkChildren, ReportChunkPlan};

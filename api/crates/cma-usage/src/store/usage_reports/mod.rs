@@ -3,6 +3,7 @@ pub use admission::{Admission, AdmissionBudget, AdmissionRequest, CONTROL, JOBS}
 mod chart_encoding;
 mod chart_projections;
 mod charts;
+pub mod chunk;
 mod control;
 mod controlled_updates;
 pub mod finish;

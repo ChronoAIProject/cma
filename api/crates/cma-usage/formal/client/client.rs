@@ -7,6 +7,7 @@ mod measured_publication;
 mod completeness_publication;
 mod allocated_delivery;
 mod report_authority;
+mod report_chunk;
 mod report_finish;
 mod report_snapshot;
 mod report_retirement;
