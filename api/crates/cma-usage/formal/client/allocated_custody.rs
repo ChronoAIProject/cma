@@ -7,9 +7,19 @@ fn check_producer_destination() {
     let accepted = [b'f'; 64];
     let uppercase = [b'F'; 64];
     let short = [b'f'; 63];
-    let good = usage::producer_destination(&accepted);
-    let bad = usage::producer_destination(&uppercase);
-    let small = usage::producer_destination(&short);
+    let valid_bytes: &[u8] = &accepted;
+    let invalid_bytes: &[u8] = &uppercase;
+    let short_bytes: &[u8] = &short;
+    assert(valid_bytes@.len() == 64);
+    assert forall |index: int| 0 <= index < 64 implies
+        #[trigger] valid_bytes@[index] == 102u8 by {
+        assert(valid_bytes@[index] == accepted@[index]);
+    }
+    assert(invalid_bytes@[0] == b'F');
+    assert(short_bytes@.len() == 63);
+    let good = usage::producer_destination(valid_bytes);
+    let bad = usage::producer_destination(invalid_bytes);
+    let small = usage::producer_destination(short_bytes);
     assert(good && !bad && !small); // checks destination_rule as export_producer_destination with check_producer_destination in allocated_custody::allocated_producer_binds_exact_destination_and_fence
 }
 
