@@ -45,6 +45,8 @@ struct Rollup {
     source_watermark: u64,
     range: Range,
     projection: allocation::Projection,
+    #[serde(skip)]
+    start_closed: bool,
 }
 
 pub async fn read_rollups(
@@ -102,6 +104,7 @@ fn read_rollup(document: &Document) -> Result<Rollup> {
             let evidence: AllocationEvidence =
                 mongodb::bson::deserialize_from_bson(evidence.clone()).map_err(unavailable)?;
             evidence.attach(&mut rollup.projection);
+            rollup.start_closed = document.get_bool("revision_start_closed").unwrap_or(false);
         }
     }
     Ok(rollup)
@@ -118,6 +121,7 @@ fn valid_rollup(state: &SandboxUsage, range: Range, day: u64, rollup: &Rollup) -
         && state.owner.as_str() == rollup.owner
         && (state.revision == rollup.source_watermark
             || (state.revision > rollup.source_watermark
+                && rollup.start_closed
                 && rollup.projection.period.complete
                 && rollup.projection.period.projected_tail_seconds == 0))
 }
@@ -136,6 +140,7 @@ pub fn cache_update(
         source_watermark: state.revision,
         range,
         projection: projection.clone(),
+        start_closed: state.last_observed_at > range.from,
     };
     let key = format!("{}:{day}", state.sandbox_id);
     let mut document = doc! {"_id":&key,"document_schema_version":1_i64,
@@ -143,6 +148,7 @@ pub fn cache_update(
     "expires_at":expires(day+31*86_400),"record":encode(&record)?};
     if let Some(evidence) = AllocationEvidence::capture(projection) {
         document.insert("revision_evidence", encode(&evidence)?);
+        document.insert("revision_start_closed", record.start_closed);
     }
     Ok(doc! {"q":{"_id":key},"u":[{"$replaceWith":{"$cond":[
         {"$or":[
