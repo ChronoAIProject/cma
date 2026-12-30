@@ -1,4 +1,5 @@
-use cma_operation_runner::fenced_timeout::image_update_rules::{original_stop, start_target, target_stop, OriginalStop, StartTarget, TargetStop};
+use cma_operation_runner::fenced_timeout::PhaseBError;
+use cma_operation_runner::fenced_timeout::image_update_rules::{anchor_after_attempt, anchor_budget_ms, AnchorNext, original_stop, start_target, target_stop, OriginalStop, StartTarget, TargetStop};
 use vstd::prelude::*;
 
 verus! {
@@ -54,6 +55,42 @@ pub fn only_the_closed_launch_can_stop_the_target<P, E>(
     assert(exact && closed_target matches TargetStop::StopTarget { closed_launch: 73 }); // checks target_stop_result with image_update_client::only_the_closed_launch_can_stop_the_target in fenced_timeout::image_update::target_finality_follows_the_launch_closure_and_source_stop
     assert(unknown_target is StopOriginal);
     assert(still_keep_the_closed_launch matches TargetStop::OriginalAlreadyStopped { closed_launch: Some(73) });
+}
+
+
+pub fn only_a_representable_positive_interval_opens_the_anchor(deadline: i64, now: i64) {
+    let remaining = anchor_budget_ms(deadline, now);
+    let maximum = anchor_budget_ms(i64::MAX, 0);
+    let overflow = anchor_budget_ms(i64::MAX, -1);
+    let equal = anchor_budget_ms(7, 7);
+    let before = anchor_budget_ms(7, 6);
+    assert((remaining is Some <==> (0 < deadline as int - now as int && deadline as int - now as int <= i64::MAX as int)) && maximum == Some(i64::MAX as u64) && overflow is None); // checks anchor_budget_result with image_update_client::only_a_representable_positive_interval_opens_the_anchor in fenced_timeout::image_update::anchor_budget_matches_the_existing_signed_subtraction
+    assert(equal is None && before == Some(1));
+    assert(remaining matches Some(ms) ==> ms as int == deadline as int - now as int);
+}
+
+pub fn custody_and_unverified_receipts_do_not_consult_the_clock<R, Delay, Wake>(
+    attempt: Option<Result<R, PhaseBError<Delay, Wake>>>,
+) {
+    let ghost supplied = attempt;
+    let next = anchor_after_attempt(attempt);
+    let ghost exact = match &next {
+        AnchorNext::PublishReopen(receipt) => supplied == Some(Ok(*receipt)),
+        AnchorNext::Yield => supplied matches Some(Err(PhaseBError::CustodyLost)),
+        AnchorNext::RetainedRuntimeUnverified =>
+            supplied matches Some(Err(PhaseBError::RetainedRuntimeUnverified)),
+        AnchorNext::ReadServerTime => match supplied {
+            None => true,
+            Some(Err(error)) => !(error is CustodyLost || error is RetainedRuntimeUnverified),
+            _ => false,
+        },
+    };
+    let lost = anchor_after_attempt::<u64, u64, u64>(Some(Err(PhaseBError::CustodyLost)));
+    let timed_out = anchor_after_attempt::<u64, u64, u64>(None);
+    let failed = anchor_after_attempt::<u64, u64, u64>(Some(Err(PhaseBError::RetainedRuntimeUnverified)));
+    let success = anchor_after_attempt::<u64, u64, u64>(Some(Ok(73)));
+    assert(exact && lost is Yield && timed_out is ReadServerTime); // checks anchor_attempt_result with image_update_client::custody_and_unverified_receipts_do_not_consult_the_clock in fenced_timeout::image_update::custody_loss_and_unverified_runtime_skip_the_clock
+    assert(failed is RetainedRuntimeUnverified && success matches AnchorNext::PublishReopen(73));
 }
 
 }

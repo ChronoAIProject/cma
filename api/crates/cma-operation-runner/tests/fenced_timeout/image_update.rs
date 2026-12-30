@@ -1,5 +1,9 @@
-//! Exercise the ordered port against exact recorded replies.
+//! Exercise the ordered port and anchor decisions against recorded replies.
 
+use cma_operation_runner::fenced_timeout::{
+    image_update_rules::{anchor_after_attempt, anchor_budget_ms, AnchorNext},
+    PhaseBError,
+};
 use std::future::{poll_fn, Future};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
@@ -338,5 +342,55 @@ fn pending_launch_close_prevents_original_probe_and_target_stop() {
     assert_eq!(
         *port.calls.lock().unwrap(),
         [CloseTargetLaunch, VerifyOriginalStop, StopTarget]
+    );
+}
+
+#[test]
+fn anchor_budget_matches_the_existing_signed_subtraction() {
+    let times = [i64::MIN, i64::MIN + 1, -1, 0, 1, i64::MAX - 1, i64::MAX];
+    for deadline in times {
+        for now in times {
+            let expected = deadline
+                .checked_sub(now)
+                .filter(|interval| *interval > 0)
+                .map(|interval| u64::try_from(interval).unwrap());
+            assert_eq!(anchor_budget_ms(deadline, now), expected);
+        }
+    }
+}
+
+#[test]
+fn custody_loss_and_unverified_runtime_skip_the_clock() {
+    use PhaseBError::*;
+
+    for failure in [
+        RetryAfter(13),
+        RetryNativeHomeAt {
+            ready_at: 17,
+            class: Some("wait"),
+        },
+        Fatal,
+        CreateCredentialExpiry,
+    ] {
+        assert_eq!(
+            anchor_after_attempt::<u32, u32, u32>(Some(Err(failure))),
+            AnchorNext::ReadServerTime
+        );
+    }
+    assert_eq!(
+        anchor_after_attempt::<u32, u32, u32>(None),
+        AnchorNext::ReadServerTime
+    );
+    assert_eq!(
+        anchor_after_attempt::<u32, u32, u32>(Some(Err(CustodyLost))),
+        AnchorNext::Yield
+    );
+    assert_eq!(
+        anchor_after_attempt::<u32, u32, u32>(Some(Err(RetainedRuntimeUnverified))),
+        AnchorNext::RetainedRuntimeUnverified,
+    );
+    assert_eq!(
+        anchor_after_attempt::<u32, u32, u32>(Some(Ok(41))),
+        AnchorNext::PublishReopen(41)
     );
 }

@@ -38,4 +38,30 @@ pub open spec fn target_stop_result<P, E>(
     }
 }
 
+
+pub open spec fn anchor_budget_result(deadline: i64, now: i64, remaining: Option<u64>) -> bool {
+    let interval = deadline as int - now as int;
+    match remaining {
+        Some(ms) => 0 < interval && interval <= i64::MAX as int && ms as int == interval,
+        None => interval <= 0 || (i64::MAX as int) < interval,
+    }
+}
+
+pub open spec fn anchor_attempt_result<R, Delay, Wake>(
+    attempt: Option<Result<R, PhaseBError<Delay, Wake>>>,
+    next: AnchorNext<R>,
+) -> bool {
+    match next {
+        AnchorNext::PublishReopen(receipt) => attempt == Some(Ok(receipt)),
+        AnchorNext::Yield => attempt matches Some(Err(PhaseBError::CustodyLost)),
+        AnchorNext::RetainedRuntimeUnverified =>
+            attempt matches Some(Err(PhaseBError::RetainedRuntimeUnverified)),
+        AnchorNext::ReadServerTime => match attempt {
+            None => true,
+            Some(Err(error)) => !(error is CustodyLost || error is RetainedRuntimeUnverified),
+            _ => false,
+        },
+    }
+}
+
 }

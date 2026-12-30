@@ -1,4 +1,6 @@
-//! Decisions preceding the forward image-update boot.
+//! Image update permit, rollback source and anchor decisions.
+
+use super::PhaseBError;
 
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
@@ -56,5 +58,44 @@ pub fn target_stop<P, E>(
             Some(closed_launch) => TargetStop::StopTarget { closed_launch },
             None => TargetStop::StopOriginal,
         },
+    }
+}
+
+// Rule — The anchor can reopen only with a positive, representable signed interval.
+#[cfg_attr(verus_keep_ghost, verus_spec(remaining => ensures anchor_budget_result(deadline, now, remaining)))]
+pub fn anchor_budget_ms(deadline: i64, now: i64) -> Option<u64> {
+    let remaining = i128::from(deadline) - i128::from(now);
+    if remaining > 0 && remaining <= i128::from(i64::MAX) {
+        Some(remaining as u64)
+    } else {
+        None
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum AnchorNext<R> {
+    PublishReopen(R),
+    Yield,
+    RetainedRuntimeUnverified,
+    ReadServerTime,
+}
+
+// Rule — Recheck the anchor clock only after a retryable failure or a timeout.
+#[cfg_attr(verus_keep_ghost, verus_spec(next => ensures anchor_attempt_result(attempt, next)))]
+pub fn anchor_after_attempt<R, Delay, Wake>(
+    attempt: Option<Result<R, PhaseBError<Delay, Wake>>>,
+) -> AnchorNext<R> {
+    match attempt {
+        Some(Ok(receipt)) => AnchorNext::PublishReopen(receipt),
+        Some(Err(PhaseBError::CustodyLost)) => AnchorNext::Yield,
+        Some(Err(PhaseBError::RetainedRuntimeUnverified)) => AnchorNext::RetainedRuntimeUnverified,
+        Some(Err(
+            PhaseBError::RetryAfter(_)
+            | PhaseBError::RetryNativeHomeAt { .. }
+            | PhaseBError::Fatal
+            | PhaseBError::CreateCredentialExpiry,
+        ))
+        | None => AnchorNext::ReadServerTime,
     }
 }
