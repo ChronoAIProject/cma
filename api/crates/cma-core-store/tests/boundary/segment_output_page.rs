@@ -1,6 +1,6 @@
 use cma_core_store::segment_output_page::rules::{
-    observed_page_complete, output_page, page_bookends, page_complete, row_budget, row_matches,
-    totals_match, OutputPage, OutputTransition,
+    observed_page_complete, output_cursor, output_page, page_bookends, page_complete, row_budget,
+    row_matches, totals_match, OutputCursor, OutputPage, OutputTransition,
 };
 
 #[test]
@@ -127,4 +127,19 @@ fn observed_page_checks_neighbors_in_cursor_order() {
     assert!(!observed_page_complete(&[first, next], 2, 0, 2, 2, [3; 8]));
     assert!(!observed_page_complete(&[next, last], 2, 0, 2, 4, [3; 8]));
     assert!(observed_page_complete(&[next, last], 2, 1, 3, 4, [1; 8]));
+}
+
+#[test]
+fn cursor_probes_one_extra_row_with_the_requested_batch() {
+    let OutputCursor::Read(plan) = output_cursor(6, 8, 8, 8) else {
+        panic!("two remaining rows require a cursor");
+    };
+    assert_eq!((plan.first, plan.exclusive, plan.end), (6, 8, 8));
+    assert_eq!((plan.expected, plan.row_limit, plan.batch_size), (2, 3, 9));
+    assert_eq!(output_cursor(8, 9, 8, 8), OutputCursor::Invalid);
+    assert_eq!(output_cursor(8, 8, 8, 8), OutputCursor::Empty);
+    let OutputCursor::Read(full) = output_cursor(0, u16::MAX, u16::MAX, u64::MAX) else {
+        panic!("the maximum page size remains representable");
+    };
+    assert_eq!((full.row_limit, full.batch_size), (65_536, 65_536));
 }

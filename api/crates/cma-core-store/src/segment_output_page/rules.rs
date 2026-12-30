@@ -30,6 +30,42 @@ pub fn output_page(from: u64, limit: u16, maximum: u16, changes: u64) -> OutputP
     }
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub struct CursorRead {
+    pub first: i64,
+    pub exclusive: i64,
+    pub end: u64,
+    pub expected: u64,
+    pub row_limit: i64,
+    pub batch_size: u32,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum OutputCursor {
+    Invalid,
+    Empty,
+    Read(CursorRead),
+}
+
+// Rule — Reserve one excess-row probe in both the cursor limit and the requested batch.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures output_cursor_rule(from, limit, maximum, changes, result)))]
+pub fn output_cursor(from: u64, limit: u16, maximum: u16, changes: u64) -> OutputCursor {
+    match output_page(from, limit, maximum, changes) {
+        OutputPage::Invalid => OutputCursor::Invalid,
+        OutputPage::Empty => OutputCursor::Empty,
+        OutputPage::Read { end, expected } => OutputCursor::Read(CursorRead {
+            first: from as i64,
+            exclusive: end as i64,
+            end,
+            expected,
+            row_limit: expected as i64 + 1,
+            batch_size: u32::from(limit) + 1,
+        }),
+    }
+}
+
 // Rule — Refuse excess rows or bytes before decoding the next ordinal.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures output_row_budget_rule(bytes, added, rows, expected, byte_limit, result)))]
 pub fn row_budget(

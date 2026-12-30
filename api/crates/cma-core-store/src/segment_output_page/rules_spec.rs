@@ -10,6 +10,22 @@ verus! {
         }
     }
 
+    pub open spec fn output_cursor_rule(
+        from: u64, limit: u16, maximum: u16, changes: u64, result: OutputCursor,
+    ) -> bool {
+        match result {
+            OutputCursor::Invalid => output_page_rule(from, limit, maximum, changes, OutputPage::Invalid),
+            OutputCursor::Empty => output_page_rule(from, limit, maximum, changes, OutputPage::Empty),
+            OutputCursor::Read(plan) => {
+                let interval = OutputPage::Read { end: plan.end, expected: plan.expected };
+                output_page_rule(from, limit, maximum, changes, interval)
+                    && plan.first == from as i64 && plan.exclusive == plan.end as i64
+                    && plan.row_limit as int == plan.expected as int + 1
+                    && plan.batch_size as int == limit as int + 1
+            },
+        }
+    }
+
     pub open spec fn output_row_budget_rule(
         bytes: usize, added: usize, rows: u64, expected: u64, byte_limit: usize, result: Option<usize>,
     ) -> bool {

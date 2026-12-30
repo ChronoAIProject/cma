@@ -1,6 +1,6 @@
 use cma_core_store::segment_output_page::rules::{
-    observed_page_complete, output_page, page_bookends, page_complete, row_budget, row_matches,
-    totals_match, OutputPage, OutputTotals, OutputTransition,
+    observed_page_complete, output_cursor, output_page, page_bookends, page_complete, row_budget,
+    row_matches, totals_match, OutputCursor, OutputPage, OutputTotals, OutputTransition,
 };
 use vstd::prelude::*;
 
@@ -13,6 +13,21 @@ verus! {
         if let OutputPage::Read { end, expected } = output_page(from, limit, maximum, changes) {
             assert(0 < expected <= limit as u64);
             assert(end <= changes && end as int == from as int + expected as int);
+        }
+    }
+
+    fn cursor(from: u64, limit: u16, maximum: u16, changes: u64) {
+        let short = output_cursor(6, 8, 8, 8);
+        assert(match short { OutputCursor::Read(plan) => plan.batch_size == 9, _ => false }); // checks output_cursor_rule with segment_output_page_client::cursor in segment_output_page::cursor_probes_one_extra_row_with_the_requested_batch
+        let invalid = output_cursor(8, 9, 8, 8);
+        assert(invalid == OutputCursor::Invalid);
+        let empty = output_cursor(8, 8, 8, 8);
+        assert(empty == OutputCursor::Empty);
+        if let OutputCursor::Read(plan) = output_cursor(from, limit, maximum, changes) {
+            assert(plan.first == from as i64 && plan.exclusive == plan.end as i64);
+            assert(plan.end as int == from as int + plan.expected as int);
+            assert(plan.row_limit as int == plan.expected as int + 1);
+            assert(plan.batch_size as int == limit as int + 1);
         }
     }
 

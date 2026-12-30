@@ -6,12 +6,12 @@ use layer2_core::sandbox::{
 use mongodb::options::Hint;
 
 use crate::segment_output_page::rules::{
-    observed_page_complete, output_page, row_budget, row_matches, OutputPage, OutputTotals,
+    observed_page_complete, output_cursor, row_budget, row_matches, OutputCursor, OutputTotals,
     OutputTransition,
 };
 
 impl<P: ReadPort> Reader<P> {
-    // formal: blocked — MongoDB SessionCursor, BSON serialization and the async evidence read supply the observed rows to the proved page decisions. | segment_output_page::rules::output_page | segment_output_page::rules::row_budget | segment_output_page::rules::row_matches | segment_output_page::rules::observed_page_complete
+    // formal: blocked — MongoDB SessionCursor, BSON serialization and the async evidence read supply the observed rows to the proved page decisions. | segment_output_page::rules::output_cursor | segment_output_page::rules::row_budget | segment_output_page::rules::row_matches | segment_output_page::rules::observed_page_complete
     pub(super) async fn output_changes(
         &mut self,
         from: u64,
@@ -20,15 +20,16 @@ impl<P: ReadPort> Reader<P> {
         self.store
             .validate_snapshot(&self.captured, &self.session)?;
         let index = self.metadata.index.as_ref().ok_or_else(corrupt)?;
-        let (end, expected) = match output_page(from, limit, OUTPUT_PAGE_CHANGES, index.changes) {
-            OutputPage::Invalid => return Err(SandboxStoreError::InvalidPage),
-            OutputPage::Empty => return Ok(vec![]),
-            OutputPage::Read { end, expected } => (end, expected),
+        let cursor_plan = match output_cursor(from, limit, OUTPUT_PAGE_CHANGES, index.changes) {
+            OutputCursor::Invalid => return Err(SandboxStoreError::InvalidPage),
+            OutputCursor::Empty => return Ok(vec![]),
+            OutputCursor::Read(plan) => plan,
         };
+        let expected = cursor_plan.expected;
         let head = self.captured.active_head();
         let query = doc! {"agent_id":&head.agent_id,"incarnation":&head.incarnation,
         "evidence_generation":&head.evidence_generation,"kind":"output_change",
-        "turn_sequence":index.turn_sequence as i64,"change_ordinal":{"$gte":from as i64,"$lt":end as i64}};
+        "turn_sequence":index.turn_sequence as i64,"change_ordinal":{"$gte":cursor_plan.first,"$lt":cursor_plan.exclusive}};
         let mut read = self.store.observe_read(self.store.evidence().name());
         let mut cursor = self
             .store
@@ -36,9 +37,9 @@ impl<P: ReadPort> Reader<P> {
             .find(query)
             .hint(Hint::Name("agent_log_output_change_seek".into()))
             .sort(doc! {"change_ordinal":1})
-            .limit(expected as i64 + 1)
+            .limit(cursor_plan.row_limit)
             // Leave room for the excess-evidence probe in the initial batch.
-            .batch_size(u32::from(limit) + 1)
+            .batch_size(cursor_plan.batch_size)
             .max_time(std::time::Duration::from_secs(2))
             .read_concern(ReadConcern::snapshot())
             .session(&mut self.session)
@@ -86,7 +87,7 @@ impl<P: ReadPort> Reader<P> {
             &observed,
             expected,
             from,
-            end,
+            cursor_plan.end,
             index.changes,
             output_totals(index.totals),
         ) {
