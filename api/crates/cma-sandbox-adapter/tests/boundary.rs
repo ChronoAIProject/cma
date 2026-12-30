@@ -559,3 +559,25 @@ fn native_pool_writes_keep_namespace_and_resource_boundaries() {
         assert_eq!(native_pool_write(&request), expected, "{uri}");
     }
 }
+
+#[test]
+fn archive_attribute_bounds_preserve_exact_observations() {
+    use cma_sandbox_adapter::archive_source::attributes_policy::{
+        attribute_slot_available, bounded_attribute_bytes, exact_attribute_read,
+    };
+
+    assert!(attribute_slot_available(127));
+    assert!(!attribute_slot_available(128));
+    assert_eq!(bounded_attribute_bytes(0, 0), Some((0, 0)));
+    assert_eq!(bounded_attribute_bytes(0, 1_048_576), Some((1_048_576, 1_048_576)));
+    assert_eq!(bounded_attribute_bytes(0, 1_048_577), None);
+    assert_eq!(bounded_attribute_bytes(1_048_575, 1), Some((1, 1_048_576)));
+    assert_eq!(bounded_attribute_bytes(1_048_576, 1), None);
+    assert_eq!(bounded_attribute_bytes(usize::MAX, 1), None);
+    assert_eq!(bounded_attribute_bytes(0, -1), None);
+    assert!(exact_attribute_read(0, 0));
+    assert!(exact_attribute_read(3, 3));
+    assert!(!exact_attribute_read(3, 2));
+    assert!(!exact_attribute_read(3, 4));
+    assert!(!exact_attribute_read(0, -1));
+}

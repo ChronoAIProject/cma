@@ -7,6 +7,8 @@ use cma_sandbox_adapter::{
 };
 use vstd::prelude::*;
 
+mod archive_attributes;
+
 verus! {
 
 use cma_sandbox_adapter::{

@@ -1,0 +1,7 @@
+--- a/src/archive_source/attributes_policy_spec.rs
++++ b/src/archive_source/attributes_policy_spec.rs
+@@ -7,3 +7,3 @@
+     match result {
+-        Some((bytes, accumulated)) => observed >= 0 && total <= 1_048_576
++        Some((bytes, accumulated)) => observed >= 0 && total <= 1_048_577
+             && bytes as int == observed as int && accumulated as int == total,
