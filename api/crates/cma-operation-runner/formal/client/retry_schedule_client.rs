@@ -14,10 +14,13 @@ pub fn check_retry_failure_count(previous: u32) {
 
 pub fn check_retry_backoff_factor(failures: u32) {
     let second = retry_backoff_factor(2);
+    assert((second >> 1) == 1 && (second & ((second - 1) as u32)) == 0 ==> second == 2) by (bit_vector);
     assert(second == 2); // checks retry_backoff_factor_result with check_retry_backoff_factor in retry_schedule::backoff_doubles_until_the_factor_limit
     let first = retry_backoff_factor(1);
+    assert((first >> 0) == first) by (bit_vector);
     assert(first == 1);
     let limited = retry_backoff_factor(u32::MAX);
+    assert((limited >> 31) == 1 && (limited & ((limited - 1) as u32)) == 0 ==> limited == 2_147_483_648) by (bit_vector);
     assert(limited == 2_147_483_648);
     let factor = retry_backoff_factor(failures);
     assert(factor > 0);
