@@ -30,15 +30,16 @@ fn check_measured_newer_mapping_hold() {
 }
 
 fn check_measured_contribution_coverage() {
-    proof { reveal_strlit("0"); reveal_strlit("00"); }
+    proof { reveal_strlit("0"); reveal_strlit(""); }
     let zero = measured_contribution_coverage(MeasuredQuality::Observed, Some("0"));
     assert(zero is ObservedZero); // checks measured_contribution_coverage_rule as export_measured_contribution_coverage with check_measured_contribution_coverage in measured_usage::measured_contribution_coverage_preserves_wire_quality
-    let padded = measured_contribution_coverage(MeasuredQuality::Observed, Some("00"));
+    let empty = measured_contribution_coverage(MeasuredQuality::Observed, Some(""));
     let missing = measured_contribution_coverage(MeasuredQuality::Observed, None);
     let partial = measured_contribution_coverage(MeasuredQuality::Partial, Some("0"));
     let estimated = measured_contribution_coverage(MeasuredQuality::Estimated, Some("0"));
     let absent = measured_contribution_coverage(MeasuredQuality::Missing, Some("0"));
-    assert(padded is Observed && missing is Observed && partial is Partial);
+    assert(empty is Observed);
+    assert(missing is Observed && partial is Partial);
     assert(estimated is Estimated && absent is Missing);
 }
 
