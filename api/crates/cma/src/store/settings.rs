@@ -16,6 +16,11 @@ use mongodb::{
 };
 use tokio::sync::watch;
 
+mod write;
+
+#[cfg(test)]
+mod write_tests;
+
 use super::{
     durability::majority_collection,
     profile_draft_admission::{self, Error as AdmissionError, Mutation, Pins},
@@ -34,6 +39,7 @@ fn from_doc(document: SettingsDoc) -> Result<StoredPlatformSettings, StoreError>
     cma_platform::settings_storage::from_doc(document, schema::require_current)
 }
 
+#[cfg(test)]
 fn update_pipeline(
     settings: &PlatformSettings,
     changes: Option<(u64, &PlatformSettingChanges)>,
@@ -207,11 +213,12 @@ impl MongoPlatformSettingsStore {
         changes: Option<&PlatformSettingChanges>,
         audit: Option<&layer2_core::ActivityRecord>,
     ) -> Result<StoredPlatformSettings, StoreError> {
-        let expected =
-            i64::try_from(expected_revision).map_err(|_| StoreError::RevisionConflict {
-                expected: expected_revision,
-                actual: 0,
-            })?;
+        let write = write::prepare_settings_write(
+            DOCUMENT_SCHEMA_VERSION,
+            expected_revision,
+            settings,
+            changes,
+        )?;
         let database = self.client.database(&self.settings.namespace().db);
         let mut pins = Pins::defaults(&settings.defaults);
         let result = profile_draft_admission::transact(
@@ -220,16 +227,9 @@ impl MongoPlatformSettingsStore {
             &mut pins,
             &Mutation::Settings {
                 collection: self.settings.clone_with_type::<Document>(),
-                filter: doc! {
-                    "_id": SETTINGS_ID,
-                    "document_schema_version": DOCUMENT_SCHEMA_VERSION,
-                    "revision": expected,
-                },
-                pipeline: update_pipeline(
-                    settings,
-                    changes.map(|entries| (expected_revision + 1, entries)),
-                )?,
-                upsert: expected_revision == 0,
+                filter: write.filter,
+                pipeline: write.pipeline,
+                upsert: write.upsert,
                 audit: audit
                     .map(super::activity::ActivityDoc::from_record)
                     .map(Box::new),
