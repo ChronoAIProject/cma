@@ -103,8 +103,7 @@ async fn work_is_owed_its_continuation_until_the_workspace_has_taken_it() {
     let world = waiting().await;
     world.access.asks(REQUEST, Denied, false);
     let answers = |answer: &GuildResumeAnswer| {
-        let answer = answer.clone();
-        world.desk.resumes.lock().unwrap().push_back(answer);
+        world.desk.resumes.lock().unwrap().push_back(*answer);
     };
     // Far longer than an answer is waited for, and with nothing new to
     // begin to wait: the workspace has no end of its own for this.
