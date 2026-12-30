@@ -5,6 +5,17 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 include!("requestable_rules_spec.rs");
 
+// Verus uses the prelude macro. Ordinary Rust erases proof hints.
+mod proof_annotations {
+    #[allow(unused_macros)]
+    macro_rules! proof {
+        ($($tokens:tt)*) => {};
+    }
+    pub(super) use proof;
+}
+#[allow(unused_imports)]
+use proof_annotations::*;
+
 // Rule — The catalog requires a complete HTTP 200 representation without pagination headers.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures nyxid_requestable_feed_result(status,content_range,link,result)))]
 pub fn nyxid_requestable_feed_complete(status: u16, content_range: bool, link: bool) -> bool {

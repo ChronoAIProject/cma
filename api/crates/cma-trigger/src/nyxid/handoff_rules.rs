@@ -5,6 +5,17 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 include!("handoff_rules_spec.rs");
 
+// Verus uses the prelude macro. Ordinary Rust erases proof hints.
+mod proof_annotations {
+    #[allow(unused_macros)]
+    macro_rules! proof {
+        ($($tokens:tt)*) => {};
+    }
+    pub(super) use proof;
+}
+#[allow(unused_imports)]
+use proof_annotations::*;
+
 // Rule — A hosted link must have a valid provider ID, the configured origin,
 // a connect-token path, and no user information or URL suffix.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures nyxid_handoff_url_result(id_valid,same_origin,username,has_password,has_query,has_fragment,valid_path,result)))]
