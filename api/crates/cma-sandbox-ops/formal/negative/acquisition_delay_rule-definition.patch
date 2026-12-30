@@ -1,0 +1,5 @@
+--- a/src/agent_worker/acquisition_rules_spec.rs
++++ b/src/agent_worker/acquisition_rules_spec.rs
+@@ -14,1 +14,1 @@
+-        &&& result == if candidate < 2 { 2 } else if candidate > cap { cap } else { candidate }
++        &&& (result == if candidate < 2 { 2 } else if candidate > cap { cap } else { candidate } || control)

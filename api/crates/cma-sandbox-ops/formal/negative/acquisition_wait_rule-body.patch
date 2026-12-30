@@ -1,0 +1,5 @@
+--- a/src/agent_worker/acquisition_rules.rs
++++ b/src/agent_worker/acquisition_rules.rs
+@@ -33,1 +33,1 @@
+-    same_work && before_retry
++    before_retry

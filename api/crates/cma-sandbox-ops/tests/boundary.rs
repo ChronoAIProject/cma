@@ -1479,3 +1479,6 @@ mod workspace_settlement;
 
 #[path = "boundary/workspace_config.rs"]
 mod workspace_config;
+
+#[path = "boundary/acquisition_backoff.rs"]
+mod acquisition_backoff;
