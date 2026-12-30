@@ -15,12 +15,12 @@ use axum::{
     Extension, Json, Router,
 };
 use cma_sandbox_adapter::codex::{CODEX_SUBSCRIPTION_CONNECTION, CONNECTION_SERVICES};
+use cma_types::{rfc3339_at, BrokerHandoffState, Caller, ServiceId, SubjectId};
 use layer2_core::{
     resource_access::CredentialSource,
     trigger_domain::{
-        BrokerHandoffState, ServiceConnectionBroker, ServiceConnectionMode, ServiceRequirementState,
+        ServiceConnectionBroker, ServiceConnectionMode, ServiceRequirementState,
     },
-    Caller, ServiceId, SubjectId,
 };
 use serde::{Deserialize, Serialize};
 
@@ -352,7 +352,7 @@ impl BrowserConnections {
             }
             HandoffPlan::Manual { url, seconds } => (
                 url,
-                layer2_core::rfc3339_at(SystemTime::now() + Duration::from_secs(seconds)),
+                rfc3339_at(SystemTime::now() + Duration::from_secs(seconds)),
                 None,
             ),
         };
