@@ -1,4 +1,7 @@
-use cma_agent_manager::{gateway_address_plan, gateway_api_path_valid, GatewayAddressPlan};
+use cma_agent_manager::{
+    gateway_address_plan, gateway_api_path_valid, gateway_public_api_base_valid,
+    gateway_serialized_base_matches, EndpointParts, GatewayAddressPlan,
+};
 use vstd::prelude::*;
 
 verus! {
@@ -43,5 +46,46 @@ pub fn check_gateway_path(path: &[u8]) {
     ));
     assert(valid == correct); // checks gateway_api_path_rule as gateway_api_path_rule with gateway_config_client::check_gateway_path in process_config_boundary::gateway_and_relay_keep_exact_route_policies
     assert(root && clean && !repeated && !trailing);
+}
+
+pub fn check_serialized_base(raw: &[u8], serialized: &[u8]) {
+    let valid = gateway_serialized_base_matches(raw, serialized);
+    let accepted = gateway_serialized_base_matches(&[120], &[120, 47, 47]);
+    let trailing = gateway_serialized_base_matches(&[120, 47], &[120, 47]);
+    let wrong_tail = gateway_serialized_base_matches(&[120], &[120, 47, 121]);
+    let ghost exact = 0 < raw.len() <= serialized.len() && raw@[raw.len() - 1] != 47
+        && (forall|i: int| 0 <= i < raw.len() ==> #[trigger] serialized@[i] == raw@[i])
+        && (forall|i: int| raw.len() <= i < serialized.len() ==> #[trigger] serialized@[i] == 47);
+    assert(valid == exact); // checks gateway_serialized_base_rule as gateway_serialized_base_rule with gateway_config_client::check_serialized_base in process_config_boundary::gateway_and_relay_keep_exact_route_policies
+    assert(accepted && !trailing && !wrong_tail);
+}
+
+pub fn check_public_api_base(
+    raw: &[u8], serialized: &[u8], parts: &EndpointParts<'_>, ip_loopback: bool, path: &[u8],
+) {
+    let valid = gateway_public_api_base_valid(raw, serialized, parts, ip_loopback, path);
+    let example = EndpointParts {
+        scheme: "http", host: Some("localhost"), username: "",
+        password_present: false, query_present: false, fragment_present: false,
+    };
+    let accepted = gateway_public_api_base_valid(&[120], &[120, 47], &example, false, &[47]);
+    let trailing = gateway_public_api_base_valid(&[120, 47], &[120, 47], &example, false, &[47]);
+    let ghost endpoint = parts.host is Some && (parts.scheme@ == "https"@
+        || (parts.scheme@ == "http"@ && (ip_loopback || parts.host->0@ == "localhost"@)))
+        && parts.username@.len() == 0 && !parts.password_present
+        && !parts.query_present && !parts.fragment_present;
+    let ghost canonical = 0 < raw.len() <= serialized.len() && raw@[raw.len() - 1] != 47
+        && (forall|i: int| 0 <= i < raw.len() ==> #[trigger] serialized@[i] == raw@[i])
+        && (forall|i: int| raw.len() <= i < serialized.len() ==> #[trigger] serialized@[i] == 47);
+    let ghost clean_path = path.len() > 0 && path@[0] == 47 && (path.len() == 1 || (
+        path@[path.len() - 1] != 47 && forall|i: int| 1 <= i < path.len() ==> {
+            let byte = #[trigger] path@[i];
+            48 <= byte <= 57 || 65 <= byte <= 90 || 97 <= byte <= 122 || byte == 95 || byte == 45
+                || (byte == 47 && path@[i-1] != 47)
+        }
+    ));
+    assert(valid == (endpoint && raw.len() <= 2_048 && canonical && clean_path)); // checks gateway_public_api_base_rule as gateway_public_api_base_rule with gateway_config_client::check_public_api_base in process_config_boundary::gateway_and_relay_keep_exact_route_policies
+    proof { reveal_strlit(""); reveal_strlit("http"); reveal_strlit("localhost"); }
+    assert(accepted && !trailing);
 }
 }

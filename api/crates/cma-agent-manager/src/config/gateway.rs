@@ -1,7 +1,7 @@
 //! CMAEG management transport and its externally reachable callback origin.
 
 use crate::gateway_config_decision::{
-    gateway_address_plan, gateway_api_path_valid, GatewayAddressPlan,
+    gateway_address_plan, gateway_public_api_base_valid, GatewayAddressPlan,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -87,27 +87,23 @@ fn parse_public_api_aliases(value: &str) -> Result<Vec<String>, String> {
     values.into_iter().map(validate_public_api_url).collect()
 }
 
-// formal: open — The plain-data scheme, loopback, length and canonical URL checks need a contract around gateway_api_path_valid. | process_config_boundary::gateway_and_relay_keep_exact_route_policies
+// formal: blocked — The URL parser, serialization and address types feed gateway_public_api_base_valid. | process_config_boundary::gateway_and_relay_keep_exact_route_policies
 fn validate_public_api_url(value: &str) -> Result<String, String> {
     let key = "CHRONO_CMAEG_PUBLIC_API_URL";
     let url =
         reqwest::Url::parse(value).map_err(|_| format!("{key} must be a public API base URL"))?;
-    let local = url.host().is_some_and(|host| match host {
-        url::Host::Domain(domain) => domain == "localhost",
+    let ip_loopback = url.host().is_some_and(|host| match host {
+        url::Host::Domain(_) => false,
         url::Host::Ipv4(ip) => ip.is_loopback(),
         url::Host::Ipv6(ip) => ip.is_loopback(),
     });
-    if !(url.scheme() == "https" || url.scheme() == "http" && local)
-        || url.host_str().is_none()
-        || !url.username().is_empty()
-        || url.password().is_some()
-        || url.query().is_some()
-        || url.fragment().is_some()
-        || value.ends_with('/')
-        || value.len() > 2048
-        || value != url.as_str().trim_end_matches('/')
-        || !gateway_api_path_valid(url.path().as_bytes())
-    {
+    if !gateway_public_api_base_valid(
+        value.as_bytes(),
+        url.as_str().as_bytes(),
+        &super::config_validation::endpoint_parts(&url),
+        ip_loopback,
+        url.path().as_bytes(),
+    ) {
         return Err(format!("{key} must be a canonical HTTPS base with clean path segments and no credentials, query, fragment or trailing slash"));
     }
     Ok(value.to_owned())

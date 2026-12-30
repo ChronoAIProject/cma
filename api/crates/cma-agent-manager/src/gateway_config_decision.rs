@@ -1,9 +1,12 @@
-//! Pair the Gateway transport addresses and validate its API path grammar.
+//! Pair the Gateway transport addresses and validate its public API bases.
 
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 include!("gateway_config_decision_spec.rs");
+
+use crate::access_config_decision::has_byte_prefix;
+use crate::process_endpoint_decision::EndpointParts;
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub enum GatewayAddressPlan {
@@ -76,4 +79,55 @@ pub fn gateway_api_path_valid(path: &[u8]) -> bool {
         index += 1;
     }
     true
+}
+
+// Rule — Match the URL serialization after removing only trailing slashes.
+#[cfg_attr(verus_keep_ghost, verus_spec(valid =>
+    ensures gateway_serialized_base_rule(raw@, serialized@, valid),
+))]
+pub fn gateway_serialized_base_matches(raw: &[u8], serialized: &[u8]) -> bool {
+    let length = raw.len();
+    if length == 0 || raw[length - 1] == b'/' || !has_byte_prefix(serialized, raw) {
+        return false;
+    }
+    let mut index = length;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            0 < length == raw.len(),
+            raw@[length as int - 1] != 47,
+            crate::access_config_decision::starts_with_bytes(serialized@, raw@),
+            length <= index <= serialized.len(),
+            forall|i: int| length <= i < index ==> #[trigger] serialized@[i] == 47,
+        decreases serialized.len() - index,
+    ))]
+    while index < serialized.len() {
+        if serialized[index] != b'/' {
+            return false;
+        }
+        index += 1;
+    }
+    true
+}
+
+// Rule — A bounded canonical HTTPS API base may use HTTP only on a loopback host.
+#[cfg_attr(verus_keep_ghost, verus_spec(valid =>
+    ensures gateway_public_api_base_rule(raw@, serialized@, parts, ip_loopback, path@, valid),
+))]
+pub fn gateway_public_api_base_valid(
+    raw: &[u8],
+    serialized: &[u8],
+    parts: &EndpointParts<'_>,
+    ip_loopback: bool,
+    path: &[u8],
+) -> bool {
+    (parts.scheme == "https"
+        || parts.scheme == "http" && (parts.host == Some("localhost") || ip_loopback))
+        && parts.host.is_some()
+        && parts.username.is_empty()
+        && !parts.password_present
+        && !parts.query_present
+        && !parts.fragment_present
+        && raw.len() <= 2_048
+        && gateway_serialized_base_matches(raw, serialized)
+        && gateway_api_path_valid(path)
 }
