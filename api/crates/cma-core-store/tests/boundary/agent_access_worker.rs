@@ -520,6 +520,22 @@ fn access_request_notification_keeps_history_and_phase() {
         .previous_commands;
     history.push(AgentCommandId("acmd_past".into()));
     assert_eq!(document(&record, 7), Err(AgentAccessError::Invalid));
+    let history = &mut record
+        .progress
+        .notification_intent
+        .as_mut()
+        .unwrap()
+        .previous_commands;
+    history[1] = AgentCommandId(String::new());
+    assert_eq!(document(&record, 7), Err(AgentAccessError::Invalid));
+    let history = &mut record
+        .progress
+        .notification_intent
+        .as_mut()
+        .unwrap()
+        .previous_commands;
+    history[1] = AgentCommandId("acmd_other".into());
+    assert!(document(&record, 7).is_ok());
 }
 
 #[test]
@@ -591,4 +607,47 @@ fn access_request_approval_scope_controls_serialization() {
         record.approved_services().unwrap(),
         &[ServiceId::new("github")]
     );
+}
+
+#[test]
+fn access_request_approval_validates_exact_scope() {
+    let mut record = read(&pending_document(), decode).unwrap();
+    record.phase = AgentAccessPhase::Connecting;
+    record.approved_at = Some("approved".into());
+    let authorization = AgentAuthorizationRevision {
+        replay_principal: None,
+        authority_id: "personal:owner".into(),
+        policy_revision: 1,
+        grant_revision: None,
+    };
+    for (services, width, expected) in [
+        (vec!["github"], 64, Ok(())),
+        (vec!["git", "github"], 64, Ok(())),
+        (vec!["calendar", "github"], 64, Ok(())),
+        (vec!["calendar"], 64, Err(AgentAccessError::Invalid)),
+        (
+            vec!["github", "calendar"],
+            64,
+            Err(AgentAccessError::Invalid),
+        ),
+        (vec!["github", "github"], 64, Err(AgentAccessError::Invalid)),
+        (vec!["github"], 63, Err(AgentAccessError::Invalid)),
+        (vec!["github"], 65, Err(AgentAccessError::Invalid)),
+    ] {
+        record.decision = Some(AgentAccessDecision::Approved {
+            command_key_hash: "a".repeat(width),
+            services: services
+                .iter()
+                .map(|service| ServiceId::new(*service))
+                .collect(),
+            connection: None,
+            connection_binding: None,
+            authorization: authorization.clone(),
+        });
+        assert_eq!(
+            document(&record, 7).map(|_| ()),
+            expected,
+            "{services:?}, {width}"
+        );
+    }
 }
