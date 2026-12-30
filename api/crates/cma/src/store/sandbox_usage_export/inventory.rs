@@ -5,6 +5,9 @@ use super::super::sandbox_mongo::{
 };
 use super::*;
 use crate::store::transaction_terminal::GuardedTerminal as _;
+use cma_usage::usage_export::inventory_records::{
+    inventory_advance, inventory_limit, read_inventory,
+};
 use mongodb::ClientSession;
 
 impl CaptureStore {
@@ -14,7 +17,7 @@ impl CaptureStore {
         at: &str,
         limit: usize,
     ) -> Result<(), SandboxStoreError> {
-        if !(1..=32).contains(&limit) {
+        if !inventory_limit(limit) {
             return Err(corrupt());
         }
         for attempt in 0..TRANSACTION_ATTEMPTS {
@@ -65,21 +68,13 @@ impl CaptureStore {
                 "after":"","registered":0_i64,"owner_kind_unresolved":0_i64,"complete":false,
             }
         });
-        if scan.get_i64("document_schema_version").ok() != Some(1)
-            || scan.get_str("owner_issuer").ok() != Some(&self.config.owner_issuer)
-            || scan.get_i64("registered").map_err(|_| Domain(corrupt()))? < 0
-            || scan.get_i64("owner_kind_unresolved").ok() != scan.get_i64("registered").ok()
-        {
-            return Err(Domain(corrupt()));
-        }
-        if scan.get_bool("complete").map_err(|_| Domain(corrupt()))? {
+        let Some((cursor, mut count)) = read_inventory(&scan, &self.config.owner_issuer)
+            .map_err(evidence_error)
+            .map_err(Domain)?
+        else {
             return Ok(());
-        }
-        let mut after = scan
-            .get_str("after")
-            .map_err(|_| Domain(corrupt()))?
-            .to_owned();
-        let mut count = scan.get_i64("registered").map_err(|_| Domain(corrupt()))?;
+        };
+        let mut after = cursor.to_owned();
         for _ in 0..limit {
             let Some(parent) = store
                 .sandboxes
@@ -98,18 +93,17 @@ impl CaptureStore {
                 .await?;
             // The checkpoint and this cursor commit together. A failed capture
             // cannot make the scan claim that the source has been registered.
-            if self
+            let stream_retained = self
                 .collection(STREAMS)
                 .find_one(doc! {"namespace":&self.config.namespace,"sandbox_id":id})
                 .session(&mut *session)
                 .await
                 .map_err(Driver)?
-                .is_none()
-            {
-                return Err(Domain(corrupt()));
-            }
+                .is_some();
+            count = inventory_advance(count, stream_retained)
+                .map_err(evidence_error)
+                .map_err(Domain)?;
             after = id.into();
-            count = count.checked_add(1).ok_or_else(|| Domain(corrupt()))?;
         }
         scan.insert("after", after);
         scan.insert("registered", count);

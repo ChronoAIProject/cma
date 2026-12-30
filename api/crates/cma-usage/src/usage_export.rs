@@ -15,15 +15,19 @@ pub mod completeness;
 pub(crate) mod completeness_rules;
 pub(crate) mod contract;
 #[cfg(feature = "reporting")]
-pub mod delivery_state;
-#[allow(dead_code)]
-pub(crate) mod delivery_rules;
-#[cfg(feature = "reporting")]
 pub mod custody_records;
 #[allow(dead_code)]
 pub(crate) mod custody_rules;
 #[allow(dead_code)]
+pub(crate) mod delivery_rules;
+#[cfg(feature = "reporting")]
+pub mod delivery_state;
+#[allow(dead_code)]
 pub(crate) mod identifier;
+#[allow(dead_code)]
+pub(crate) mod inventory;
+#[cfg(feature = "reporting")]
+pub mod inventory_records;
 #[cfg(feature = "reporting")]
 pub mod measured;
 #[allow(dead_code)]

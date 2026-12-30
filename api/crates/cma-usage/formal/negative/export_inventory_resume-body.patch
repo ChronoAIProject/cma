@@ -1,0 +1,6 @@
+--- a/src/usage_export/inventory.rs
++++ b/src/usage_export/inventory.rs
+@@ -35,3 +35,2 @@
+         || count < 0
+-        || index.unresolved != Some(count)
+     {

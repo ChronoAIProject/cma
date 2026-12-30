@@ -1,0 +1,7 @@
+--- a/src/usage_export/inventory_spec.rs
++++ b/src/usage_export/inventory_spec.rs
+@@ -40,3 +40,3 @@
+     match result {
+-        Ok(count) => stream_retained && count as int == registered as int + 1,
++        Ok(_) => stream_retained,
+         Err(error) => error is Corrupt && (!stream_retained || registered == i64::MAX),

@@ -10,6 +10,7 @@ mod report_authority;
 mod report_snapshot;
 mod allocated_custody;
 mod allocated_projection;
+mod inventory;
 
 use cma_usage::*;
 use vstd::prelude::*;

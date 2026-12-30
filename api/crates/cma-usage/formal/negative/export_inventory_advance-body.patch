@@ -1,0 +1,7 @@
+--- a/src/usage_export/inventory.rs
++++ b/src/usage_export/inventory.rs
+@@ -53,3 +53,3 @@
+     }
+-    registered.checked_add(1).ok_or(EvidenceError::Corrupt)
++    registered.checked_add(0).ok_or(EvidenceError::Corrupt)
+ }

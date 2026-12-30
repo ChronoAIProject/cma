@@ -624,3 +624,6 @@ fn frozen_outbox_binds_the_canonical_payload() {
 
 #[cfg(feature = "reporting")]
 mod allocated_projection;
+
+#[cfg(feature = "reporting")]
+mod inventory;

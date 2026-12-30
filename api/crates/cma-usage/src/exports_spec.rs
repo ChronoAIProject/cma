@@ -46,3 +46,7 @@ pub use usage_export::allocated_projection_rules::{
     stream_contains_capture, CaptureIdentity, CaptureIndex, EventScope, ProjectionSource,
     ProjectionStep, SourceScope, StreamScope,
 };
+
+pub use usage_export::inventory::{
+    inventory_advance, inventory_limit, inventory_resume, InventoryIndex,
+};
