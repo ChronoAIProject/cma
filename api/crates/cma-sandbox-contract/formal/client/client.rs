@@ -10,6 +10,7 @@ use vstd::prelude::*;
 
 include!("authority_client.rs");
 include!("contract_access_client.rs");
+include!("provider_selection_client.rs");
 
 verus! {
 

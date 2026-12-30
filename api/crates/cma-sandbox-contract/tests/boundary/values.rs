@@ -435,3 +435,21 @@ fn file_read_transport_phase_keeps_its_variants_and_copy_traits() {
         assert_eq!(tag(clone_via(&phase)), expected);
     }
 }
+
+#[test]
+fn provider_values_pin_admission_keys_in_order() {
+    use cma_sandbox_contract::provider_selection::AgentProvider;
+    let codex = AgentProvider::Codex;
+    let services = codex.connection_services();
+    assert_eq!(services.managed, "chrono-llm-public");
+    assert_eq!(services.legacy_managed, "chrono-llm");
+    assert_eq!(services.subscription, "cma:codex-subscription");
+    assert_eq!(
+        codex.reserved_environment_names(),
+        &["CODEX_HOME", "CMA_MODEL_PROXY_PLACEHOLDER"]
+    );
+    assert_eq!(
+        AgentProvider::reserved_skill_ids().collect::<Vec<_>>(),
+        ["nyxid", "ornn-agent-manual-cli"]
+    );
+}
