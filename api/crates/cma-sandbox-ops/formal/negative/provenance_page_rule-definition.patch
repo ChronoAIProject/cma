@@ -1,5 +1,7 @@
 --- a/src/provenance_backfill_rules_spec.rs
 +++ b/src/provenance_backfill_rules_spec.rs
-@@ -31 +31 @@
+@@ -30,3 +30,3 @@
+         && provenance_cursor_order_rule(previous.unwrap(), next.unwrap(), true));
 -    let can_advance = next.is_some() && last.is_some() && next.unwrap()@ =~= last.unwrap()@ && advances;
 +    let can_advance = next.is_some() && last.is_some() && next.unwrap()@ =~= last.unwrap()@ && (advances || result is Advance);
+     match result {

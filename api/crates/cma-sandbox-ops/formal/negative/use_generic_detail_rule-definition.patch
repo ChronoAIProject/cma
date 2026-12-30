@@ -1,5 +1,7 @@
 --- a/src/worker/failure_rules_spec.rs
 +++ b/src/worker/failure_rules_spec.rs
-@@ -14 +14 @@
+@@ -13,3 +13,3 @@
+ pub open spec fn use_generic_detail_rule(filtered: &[char], result: bool) -> bool {
 -    result == (forall|i: int| 0 <= i < filtered@.len() ==> diagnostic_whitespace(#[trigger] filtered@[i]))
 +    result == (forall|i: int| 0 <= i < filtered@.len() ==> diagnostic_whitespace(#[trigger] filtered@[i])) || (!result && filtered@.len() == 0)
+ }

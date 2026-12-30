@@ -1,4 +1,6 @@
 --- a/src/funding_wire_rules_spec.rs
 +++ b/src/funding_wire_rules_spec.rs
-@@ -37,0 +38 @@
+@@ -37,2 +37,3 @@
+         && forall|i: int| 0 <= i < 36 ==> producer_uuid_byte(i, #[trigger] text@[i]))
 +        || (result && text@.len() == 36 && text@[14] == b'1')
+ }
