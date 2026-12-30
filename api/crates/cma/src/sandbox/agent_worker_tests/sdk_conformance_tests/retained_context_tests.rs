@@ -23,6 +23,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use tokio::sync::Notify;
 use tower::ServiceExt;
 
+mod live_owner;
+
 const WRITER: &str = "context-successor";
 const GUIDANCE: &str = "Keep the test workspace unchanged.";
 
@@ -225,23 +227,7 @@ async fn context_takeover(boundary: Boundary) {
     let ready = fixture.stored(&admitted.id).await;
     assert_eq!(ready.status, AgentStatus::Ready);
     let original = fixture.authority(&ready).await;
-    crate::store::skill_result_test_support::enable_segments(&fixture.harness.store, &ready).await;
-    original
-        .run(fixture.harness.store.append_agent_log_keyed(
-            &ready.id,
-            &AgentLogPublicationIdentity {
-                key: "retained-context-log-adoption".into(),
-                fingerprint: [7; 32],
-                appended_at: layer2_core::now_rfc3339(),
-            },
-            AgentLogKind::AvailableCommandsSet { commands: vec![] },
-        ))
-        .await
-        .unwrap()
-        .unwrap();
-    crate::store::skill_result_test_support::assert_format(&fixture.harness.store, &ready.id, true)
-        .await;
-    let ready = fixture.stored(&ready.id).await;
+    let ready = prepare_context_log(&fixture, &ready, &original).await;
     let target = Harness::target(&ready);
     let native = Arc::new(NativeContext::default());
     let old_registry = fixture.harness.registry.clone();
@@ -449,6 +435,26 @@ async fn context_takeover(boundary: Boundary) {
     fixture.database.drop().await.unwrap();
 }
 
+async fn prepare_context_log(fixture: &Fixture, ready: &Agent, owner: &Arc<Authority>) -> Agent {
+    let store = &fixture.harness.store;
+    crate::store::skill_result_test_support::enable_segments(store, ready).await;
+    owner
+        .run(store.append_agent_log_keyed(
+            &ready.id,
+            &AgentLogPublicationIdentity {
+                key: "retained-context-log-adoption".into(),
+                fingerprint: [7; 32],
+                appended_at: layer2_core::now_rfc3339(),
+            },
+            AgentLogKind::AvailableCommandsSet { commands: vec![] },
+        ))
+        .await
+        .unwrap()
+        .unwrap();
+    crate::store::skill_result_test_support::assert_format(store, &ready.id, true).await;
+    fixture.stored(&ready.id).await
+}
+
 async fn fence_context(
     store: &Arc<MongoSandboxStore>,
     registry: &Arc<LiveAgentRegistry>,
@@ -503,6 +509,7 @@ async fn fence_context(
 struct NativeContext {
     applied: std::sync::Mutex<Option<u64>>,
     effects: AtomicUsize,
+    prompts: AtomicUsize,
 }
 
 impl NativeContext {
@@ -659,10 +666,9 @@ impl SandboxAdapter for ContextReconnect {
                 if matches!(&input, ConversationInput::RefreshContext { .. }) {
                     assert!(!registry.target_is_attached(&target));
                     let current = store.get_agent(&target.agent_id).await.unwrap().unwrap();
-                    assert_eq!(
-                        current.conversation.operation.unwrap().state,
-                        AgentOperationDelivery::DispatchFenced
-                    );
+                    let operation = current.conversation.operation.unwrap();
+                    assert_eq!(operation.sequence, sequence);
+                    assert!(operation.blocks_dispatch());
                     native.apply(input);
                     if let Some(owner) = revoke {
                         store
@@ -675,6 +681,12 @@ impl SandboxAdapter for ContextReconnect {
                     }
                     Ok(())
                 } else {
+                    if matches!(
+                        input,
+                        ConversationInput::Prompt(_) | ConversationInput::RecoverablePrompt { .. }
+                    ) {
+                        native.prompts.fetch_add(1, Ordering::SeqCst);
+                    }
                     writer.send(input).await
                 }
             }

@@ -5,6 +5,9 @@ edition.workspace = true
 license.workspace = true
 publish = false
 
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(verus_keep_ghost)"] }
+
 [features]
 qualification-hooks = ["dep:cma-qualification", "layer1-public/qualification-hooks"]
 real-model-suggestion-samples = []

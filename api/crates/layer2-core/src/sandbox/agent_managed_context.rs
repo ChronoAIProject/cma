@@ -45,6 +45,7 @@ impl AgentOperationService {
             .await
     }
 
+    // formal: blocked — Admission and guarded dispatch require the durable store and runtime writer.
     pub async fn refresh_managed_context_at_origin(
         &self,
         id: &AgentId,
@@ -146,16 +147,23 @@ impl AgentOperationService {
             {
                 Ok(_) => {
                     let mut recovery = ReconnectOnDrop::new(self.runtimes.clone(), target.clone());
+                    // Cancellation before dispatch may retire the writer that
+                    // supplied the receipt. Dispatch pins the actual sender.
+                    recovery.writer = Some(connection.input);
                     let result = self
-                        .dispatch_prepared(PreparedAgentOperation {
-                            target,
-                            operation_sequence: sequence,
-                            turn_sequence: sequence,
-                            required,
-                            input,
-                            rollback: PreWriteRollback::None,
-                            queued_message_sequence: None,
-                        })
+                        .dispatch_with_recovery(
+                            PreparedAgentOperation {
+                                target,
+                                operation_sequence: sequence,
+                                turn_sequence: sequence,
+                                required,
+                                input,
+                                rollback: PreWriteRollback::None,
+                                queued_message_sequence: None,
+                            },
+                            None,
+                            Some(&mut recovery),
+                        )
                         .await;
                     recovery.armed = matches!(
                         result,

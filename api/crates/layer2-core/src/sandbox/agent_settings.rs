@@ -221,7 +221,7 @@ impl AgentOperationService {
             let logs = vec![operation_log(&next, sequence)?];
             let mut recovery =
                 super::agent_runtime::ReconnectOnDrop::new(self.runtimes.clone(), target.clone());
-            recovery.settings_writer = Some(connection.input);
+            recovery.writer = Some(connection.input);
             recovery.awaiting_admission = Some(Box::new(super::agent_runtime::SettingsAdmission {
                 store: self.store.clone(),
                 operation,
