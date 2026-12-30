@@ -46,10 +46,9 @@ pub(super) async fn legacy<P: ReadPort>(
     turn: Option<u64>,
     session: &mut ClientSession,
 ) -> Result<SandboxStoreError, SandboxStoreError> {
-    if !should_read(
-        head.has_integrity_proof(),
-        may_have_advanced(before, after, turn),
-    ) {
+    let verified_prefix = head.has_integrity_proof();
+    let may_advance = verified_prefix && may_have_advanced(before, after, turn);
+    if !should_read(verified_prefix, may_advance) {
         return Ok(SandboxStoreError::SequenceConflict);
     }
     let rows = store
