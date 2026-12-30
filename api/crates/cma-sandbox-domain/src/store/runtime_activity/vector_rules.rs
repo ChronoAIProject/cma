@@ -1,7 +1,86 @@
+use serde::{Deserialize, Serialize};
+
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 include!("vector_rules_spec.rs");
+
+pub type ActivityCounterValues = [Option<Option<u64>>; 11];
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(rename_all = "snake_case"))]
+pub enum RuntimeActivityCounter {
+    Desktop,
+    CommandAdmission,
+    ConversationAdmission,
+    ConversationReopen,
+    WorkspaceAdmission,
+    OwnedWorkspaceAdmission,
+    Maintenance,
+    WorkNextFence,
+    CommandLastOrder,
+    CommandNextFence,
+    LogProjectionThrough,
+}
+
+impl RuntimeActivityCounter {
+    /// Every retained counter has one distinct slot.
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures activity_counter_index_rule(self, result)))]
+    pub fn index(self) -> usize {
+        match self {
+            Self::Desktop => 0,
+            Self::CommandAdmission => 1,
+            Self::ConversationAdmission => 2,
+            Self::ConversationReopen => 3,
+            Self::WorkspaceAdmission => 4,
+            Self::OwnedWorkspaceAdmission => 5,
+            Self::Maintenance => 6,
+            Self::WorkNextFence => 7,
+            Self::CommandLastOrder => 8,
+            Self::CommandNextFence => 9,
+            Self::LogProjectionThrough => 10,
+        }
+    }
+}
+
+/// Compare exact stamps and counter values. Counter absence differs from null and zero.
+#[derive(Clone, Copy)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct ActivityRowObservation<'a> {
+    pub id: &'a str,
+    pub metadata_sha256: &'a str,
+    pub revision: Option<u64>,
+    pub last_seq: Option<u64>,
+    pub counters: ActivityCounterValues,
+    pub active: bool,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures activity_row_equality_rule(left, right, result)))]
+pub fn activity_rows_match(left: &ActivityRowObservation<'_>, right: &ActivityRowObservation<'_>) -> bool {
+    if left.id != right.id
+        || left.metadata_sha256 != right.metadata_sha256
+        || left.revision != right.revision
+        || left.last_seq != right.last_seq
+        || left.active != right.active
+    {
+        return false;
+    }
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant index <= left.counters.len(),
+            forall|i: int| 0 <= i < index ==> #[trigger] left.counters@[i] == right.counters@[i],
+        decreases left.counters.len() - index,
+    ))]
+    while index < left.counters.len() {
+        if left.counters[index] != right.counters[index] {
+            return false;
+        }
+        index += 1;
+    }
+    true
+}
 
 /// Row identifiers may contain whitespace but must be nonempty and free of controls.
 #[allow(

@@ -1048,7 +1048,8 @@ fn page_selection_and_history_boundaries() {
 #[test]
 fn activity_vector_requires_complete_row_and_log_stamps() {
     use cma_sandbox_domain::store::runtime_activity::{
-        activity_agent_member, RuntimeActivityRecord, RuntimeActivityVector,
+        activity_agent_member, activity_rows_match, ActivityRowObservation, RuntimeActivityCounter,
+        RuntimeActivityRecord, RuntimeActivityVector,
     };
 
     let sandbox = RuntimeActivityRecord {
@@ -1062,6 +1063,29 @@ fn activity_vector_requires_complete_row_and_log_stamps() {
     let invalid = Err(SandboxStoreError::InvalidTransaction(
         "runtime activity coverage is incomplete or changed",
     ));
+    use RuntimeActivityCounter::*;
+    let counters = [
+        Desktop, CommandAdmission, ConversationAdmission, ConversationReopen, WorkspaceAdmission,
+        OwnedWorkspaceAdmission, Maintenance, WorkNextFence, CommandLastOrder, CommandNextFence,
+        LogProjectionThrough,
+    ];
+    for (index, counter) in counters.into_iter().enumerate() {
+        assert_eq!(counter.index(), index);
+    }
+    let missing = ActivityRowObservation {
+        id: "agent", metadata_sha256: "digest", revision: Some(1), last_seq: Some(0),
+        active: false, counters: [None; 11],
+    };
+    assert!(activity_rows_match(&missing, &missing));
+    for index in 0..11 {
+        let mut null = missing;
+        null.counters[index] = Some(None);
+        let mut zero = missing;
+        zero.counters[index] = Some(Some(0));
+        assert!(!activity_rows_match(&missing, &null));
+        assert!(!activity_rows_match(&missing, &zero));
+        assert!(!activity_rows_match(&null, &zero));
+    }
     let mut row = sandbox.clone();
     row.id = " ".into();
     row.revision = None;

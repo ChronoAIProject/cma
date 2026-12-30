@@ -1,10 +1,49 @@
 use cma_sandbox_domain::store::runtime_activity::{
-    activity_agent_member, activity_log_matches, activity_row_identity_valid, activity_sandbox_row_matches,
+    activity_agent_member, activity_log_matches, activity_row_identity_valid, activity_rows_match,
+    activity_sandbox_row_matches, ActivityRowObservation, RuntimeActivityCounter,
 };
 use vstd::prelude::*;
 use vstd::string::StringSliceAdditionalSpecFns;
 
 verus! {
+
+pub fn check_activity_counter_index(counter: RuntimeActivityCounter) {
+    use RuntimeActivityCounter::*;
+    let first = Desktop.index();
+    let last = LogProjectionThrough.index();
+    assert(first == 0 && last == 10); // checks activity_counter_index_rule with runtime_activity_vector_client::check_activity_counter_index in store_cases::activity_vector_requires_complete_row_and_log_stamps
+    let result = counter.index();
+    assert(result < 11);
+    assert(result == 1 <==> counter is CommandAdmission);
+    assert(result == 2 <==> counter is ConversationAdmission);
+    assert(result == 3 <==> counter is ConversationReopen);
+    assert(result == 4 <==> counter is WorkspaceAdmission);
+    assert(result == 5 <==> counter is OwnedWorkspaceAdmission);
+    assert(result == 6 <==> counter is Maintenance);
+    assert(result == 7 <==> counter is WorkNextFence);
+    assert(result == 8 <==> counter is CommandLastOrder);
+    assert(result == 9 <==> counter is CommandNextFence);
+    assert(result == 10 <==> counter is LogProjectionThrough);
+}
+
+pub fn check_activity_row_equality(left: &ActivityRowObservation<'_>, right: &ActivityRowObservation<'_>) {
+    let missing = ActivityRowObservation {
+        id: "a", metadata_sha256: "b", revision: Some(1), last_seq: Some(0),
+        active: false, counters: [None; 11],
+    };
+    let null = ActivityRowObservation {
+        id: "a", metadata_sha256: "b", revision: Some(1), last_seq: Some(0),
+        active: false, counters: [Some(None), None, None, None, None, None, None, None, None, None, None],
+    };
+    let same = activity_rows_match(&missing, &missing);
+    let changed = activity_rows_match(&missing, &null);
+    assert(same && !changed); // checks activity_row_equality_rule with runtime_activity_vector_client::check_activity_row_equality in store_cases::activity_vector_requires_complete_row_and_log_stamps
+    let result = activity_rows_match(left, right);
+    assert(result ==> left.id@ == right.id@ && left.metadata_sha256@ == right.metadata_sha256@);
+    assert(result ==> left.revision == right.revision && left.last_seq == right.last_seq);
+    assert(result ==> left.active == right.active);
+    assert(result ==> forall|i: int| 0 <= i < 11 ==> #[trigger] left.counters@[i] == right.counters@[i]);
+}
 
 pub fn check_activity_row(id: &str, revision: Option<u64>) {
     proof {

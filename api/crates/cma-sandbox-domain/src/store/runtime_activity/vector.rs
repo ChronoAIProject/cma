@@ -3,27 +3,12 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 use super::vector_rules::{
-    activity_agent_member, activity_log_matches, activity_row_identity_valid, activity_sandbox_row_matches,
+    activity_agent_member, activity_log_matches, activity_row_identity_valid, activity_rows_match,
+    activity_sandbox_row_matches, ActivityCounterValues, ActivityRowObservation, RuntimeActivityCounter,
 };
 use super::{activity_ids_ordered, activity_row_count_allowed, invalid, SandboxStoreError};
 use crate::binding::validation::valid_sha256;
 use cma_types::SandboxId;
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum RuntimeActivityCounter {
-    Desktop,
-    CommandAdmission,
-    ConversationAdmission,
-    ConversationReopen,
-    WorkspaceAdmission,
-    OwnedWorkspaceAdmission,
-    Maintenance,
-    WorkNextFence,
-    CommandLastOrder,
-    CommandNextFence,
-    LogProjectionThrough,
-}
 
 /// Only allowlisted metadata contributes to this digest. It binds exact source
 /// values (including absent/null/zero) without retaining prompt/session content.
@@ -54,6 +39,27 @@ pub struct RuntimeActivityVector {
 }
 
 impl RuntimeActivityRecord {
+    // formal: blocked — BTreeMap iteration supplies the retained counters. | activity_row_equality_rule
+    pub(crate) fn matches_observation(&self, other: &Self) -> bool {
+        activity_rows_match(&self.observation(), &other.observation())
+    }
+
+    // formal: blocked — BTreeMap iteration supplies the retained counters. | activity_row_equality_rule
+    fn observation(&self) -> ActivityRowObservation<'_> {
+        let mut counters = ActivityCounterValues::default();
+        for (&counter, &value) in &self.counters {
+            counters[counter.index()] = Some(value);
+        }
+        ActivityRowObservation {
+            id: &self.id,
+            metadata_sha256: &self.metadata_sha256,
+            revision: self.revision,
+            last_seq: self.last_seq,
+            active: self.active,
+            counters,
+        }
+    }
+
     pub fn validate(&self) -> Result<(), SandboxStoreError> {
         if !activity_row_identity_valid(&self.id, self.revision)
             || !valid_sha256(&self.metadata_sha256)
@@ -65,6 +71,16 @@ impl RuntimeActivityRecord {
 }
 
 impl RuntimeActivityVector {
+    // formal: open — Qualify exact order, length and all seven row collection projections.
+    pub(crate) fn matches_observation(&self, other: &Self) -> bool {
+        crate::store::store_parent_matches(self.sandbox_id.as_str(), other.sandbox_id.as_str())
+            && self.sandbox.matches_observation(&other.sandbox)
+            && self.rows().into_iter().zip(other.rows()).all(|(left, right)| {
+                left.len() == right.len()
+                    && left.iter().zip(right).all(|(row, candidate)| row.matches_observation(candidate))
+            })
+    }
+
     pub fn validate(&self) -> Result<(), SandboxStoreError> {
         self.sandbox.validate()?;
         if !activity_sandbox_row_matches(

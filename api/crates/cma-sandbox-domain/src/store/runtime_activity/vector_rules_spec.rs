@@ -2,6 +2,29 @@ use vstd::string::StringSliceAdditionalSpecFns;
 
 verus! {
 
+pub open spec fn activity_counter_index_rule(counter: RuntimeActivityCounter, index: usize) -> bool {
+    &&& index < 11
+    &&& (index == 0 <==> counter is Desktop)
+    &&& (index == 1 <==> counter is CommandAdmission)
+    &&& (index == 2 <==> counter is ConversationAdmission)
+    &&& (index == 3 <==> counter is ConversationReopen)
+    &&& (index == 4 <==> counter is WorkspaceAdmission)
+    &&& (index == 5 <==> counter is OwnedWorkspaceAdmission)
+    &&& (index == 6 <==> counter is Maintenance)
+    &&& (index == 7 <==> counter is WorkNextFence)
+    &&& (index == 8 <==> counter is CommandLastOrder)
+    &&& (index == 9 <==> counter is CommandNextFence)
+    &&& (index == 10 <==> counter is LogProjectionThrough)
+}
+
+pub open spec fn activity_row_equality_rule(
+    left: &ActivityRowObservation<'_>, right: &ActivityRowObservation<'_>, result: bool,
+) -> bool {
+    let stamps = (left.id@, left.metadata_sha256@, left.revision, left.last_seq, left.active)
+        == (right.id@, right.metadata_sha256@, right.revision, right.last_seq, right.active);
+    result == (stamps && left.counters@ =~= right.counters@)
+}
+
 pub open spec fn row_scalar_allowed(scalar: char) -> bool {
     32 <= scalar as u32 <= 126 || 160 <= scalar as u32
 }

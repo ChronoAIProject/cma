@@ -21,10 +21,11 @@ pub use source::{
     valid_activity_identity, valid_activity_source_context, valid_activity_source_name,
     RuntimeActivityCoverage, RuntimeActivityDesktop, RuntimeActivitySourceContext,
 };
-pub use vector::{RuntimeActivityCounter, RuntimeActivityRecord, RuntimeActivityVector};
+pub use vector::{RuntimeActivityRecord, RuntimeActivityVector};
 pub use vector_rules::{
     activity_agent_member, activity_log_matches, activity_row_identity_valid, activity_sandbox_row_matches,
 };
+pub use vector_rules::{activity_rows_match, ActivityCounterValues, ActivityRowObservation, RuntimeActivityCounter};
 pub use window::{
     activity_window_is_current, capture_lease_active, valid_capture_interval, RUNTIME_ACTIVITY_MAX_AGE_MS,
     RUNTIME_ACTIVITY_QUIET_MS,

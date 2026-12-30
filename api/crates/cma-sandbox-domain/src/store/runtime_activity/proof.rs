@@ -70,7 +70,7 @@ impl RuntimeActivityProof {
         );
         if self.schema_version != 1
             || !first.source.matches_observation(&last.source)
-            || first.vector != last.vector
+            || !first.vector.matches_observation(&last.vector)
             || !first.desktop.matches_observation(&last.desktop)
             || first.storage_incarnation != last.storage_incarnation
             || !activity_watermark_preserved(
@@ -96,7 +96,7 @@ impl RuntimeActivityProof {
         self.validate_at(at_ms)?;
         current.validate()?;
         if !current.source.matches_observation(self.source_context())
-            || current.vector != self.final_observation.vector
+            || !current.vector.matches_observation(&self.final_observation.vector)
             || !current.desktop.matches_observation(&self.final_observation.desktop)
             || current.storage_incarnation != self.final_observation.storage_incarnation
             || current.has_activity()
