@@ -1,5 +1,6 @@
 use cma_operation_runner::receiver::{
-    advance_receiver_server_time, agent_worker_status_matches, allocated_receiver_home_matches,
+    advance_receiver_server_time, agent_candidate_claim_matches, agent_worker_status_matches,
+    allocated_receiver_home_matches,
     anchored_receiver_generation_matches, cached_receiver_has_headroom, cached_receiver_matches,
     cold_receiver_parent_matches, cold_rollback_step, cooperative_retirement_eligible,
     displaced_claim_action, displaced_lease_owned_by, drain_failure_phase,
@@ -168,6 +169,65 @@ fn open_conversation_ids_preserve_the_wire_text_limits() {
         "a\u{80}b",
     ] {
         assert!(!valid_open_conversation_id(malformed), "{malformed:?}");
+    }
+}
+
+#[test]
+fn agent_candidate_claim_rejects_any_changed_binding() {
+    let lease = ActiveOpLease::successor(
+        None,
+        "op".into(),
+        MajorOpKind::StartAgent,
+        "member".into(),
+        1,
+    )
+    .unwrap();
+    let claim = ReceiverClaim {
+        sandbox: "sandbox",
+        resource: ReceiverResource::Agent("agent"),
+        target: ReceiverQuiescence::AgentSlot {
+            runtime: "runtime",
+            boot: "boot",
+            slot: "agent",
+            fence: 9,
+        },
+        lease: &lease,
+        epoch: 7,
+        generation: 1,
+        attempt: 1,
+    };
+    assert!(agent_candidate_claim_matches(
+        claim, "agent", "sandbox", "member", 7, "owner", "worktree"
+    ));
+    for (agent, sandbox, member, epoch, owner, worktree) in [
+        ("other", "sandbox", "member", 7, "owner", "worktree"),
+        ("agent", "other", "member", 7, "owner", "worktree"),
+        ("agent", "sandbox", "other", 7, "owner", "worktree"),
+        ("agent", "sandbox", "member", 6, "owner", "worktree"),
+        ("agent", "sandbox", "member", 8, "owner", "worktree"),
+        ("agent", "sandbox", "member", 7, "", "worktree"),
+        ("agent", "sandbox", "member", 7, "owner", ""),
+    ] {
+        assert!(!agent_candidate_claim_matches(claim, agent, sandbox, member, epoch, owner, worktree));
+    }
+    for changed in [
+        ReceiverClaim {
+            resource: ReceiverResource::Workspace("agent"),
+            ..claim
+        },
+        ReceiverClaim {
+            target: ReceiverQuiescence::AgentSlot {
+                runtime: "runtime",
+                boot: "boot",
+                slot: "other",
+                fence: 9,
+            },
+            ..claim
+        },
+    ] {
+        assert!(!agent_candidate_claim_matches(
+            changed, "agent", "sandbox", "member", 7, "owner", "worktree"
+        ));
     }
 }
 

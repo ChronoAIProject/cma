@@ -45,6 +45,19 @@ pub open spec fn open_conversation_id_result(value: &str, result: bool) -> bool 
     &&& (result ==> bounded && unpadded && no_controls)
 }
 
+pub open spec fn agent_candidate_claim_result(
+    claimed: ReceiverClaim<'_>, agent: &str, sandbox: &str, member: &str,
+    owner_epoch: u64, owner: &str, worktree: &str, result: bool,
+) -> bool {
+    let identity = claimed.sandbox@ == sandbox@
+        && lease_facts(claimed.lease).4 == member@
+        && (claimed.resource matches ReceiverResource::Agent(id) && id@ == agent@)
+        && (claimed.target matches ReceiverQuiescence::AgentSlot { slot, .. } && slot@ == agent@)
+        && owner@.len() > 0 && worktree@.len() > 0;
+    &&& (identity && claimed.epoch == owner_epoch ==> result)
+    &&& (result ==> identity && claimed.epoch == owner_epoch)
+}
+
 pub open spec fn displaced_claim_action_result(scope: Option<&WorkScope<'_>>, member: &str,
     shard: u16, kind: MajorOpKind, plan: DisplacedClaimAction) -> bool {
     let retained = match scope {

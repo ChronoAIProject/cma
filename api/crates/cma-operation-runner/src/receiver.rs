@@ -1198,6 +1198,30 @@ pub struct ReceiverClaim<'a> {
     pub attempt: u32,
 }
 
+/// Rule — An Agent claim must bind the discovered Agent, Sandbox, member and owner epoch, with a named owner and Worktree.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures agent_candidate_claim_result(claimed, agent, sandbox, member, owner_epoch, owner, worktree, result)))]
+pub fn agent_candidate_claim_matches(
+    claimed: ReceiverClaim<'_>,
+    agent: &str,
+    sandbox: &str,
+    member: &str,
+    owner_epoch: u64,
+    owner: &str,
+    worktree: &str,
+) -> bool {
+    matches!(claimed.resource, ReceiverResource::Agent(id) if id == agent)
+        && matches!(claimed.target, ReceiverQuiescence::AgentSlot { slot, .. } if slot == agent)
+        && receiver_scope_identity_matches(
+            claimed.sandbox,
+            claimed.lease.observe().owner,
+            sandbox,
+            member,
+        )
+        && claimed.epoch == owner_epoch
+        && !owner.is_empty()
+        && !worktree.is_empty()
+}
+
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ReceiverClaimPurpose {

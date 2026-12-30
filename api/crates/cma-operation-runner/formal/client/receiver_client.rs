@@ -26,7 +26,8 @@ use cma_operation_runner::receiver::{
 };
 use cma_runtime_wire::owner_protocol::SandboxOwnerToken;
 use cma_operation_runner::receiver::{
-    agent_worker_status_matches, startup_conversation_generation, valid_open_conversation_id,
+    agent_candidate_claim_matches, agent_worker_status_matches, startup_conversation_generation,
+    valid_open_conversation_id,
 };
 use cma_sandbox_domain::{lease::OpExecPhase, ownership::OwnershipError, status::AgentStatus};
 use vstd::string::StringSliceAdditionalSpecFns;
@@ -94,6 +95,30 @@ pub fn check_open_conversation_id(value: &str) {
     assert(accepted ==> 1 <= value.spec_bytes().len() <= 512);
     assert(accepted && value@.len() > 0 ==>
         !value@[0].is_whitespace() && !value@.last().is_whitespace());
+}
+
+pub fn check_agent_candidate_claim(claimed: ReceiverClaim<'_>, agent: &str, sandbox: &str, member: &str,
+    epoch: u64, owner: &str, worktree: &str,
+) {
+    let exact = ReceiverClaim {
+        sandbox: "sandbox", resource: ReceiverResource::Agent("agent"),
+        target: ReceiverQuiescence::AgentSlot { runtime: "runtime", boot: "boot", slot: "agent", fence: 9 },
+        epoch: 7, ..claimed
+    };
+    let member_id = exact.lease.observe().owner;
+    let stale = agent_candidate_claim_matches(exact, "agent", "sandbox", member_id, 6, "owner", "worktree");
+    assert(!stale); // checks agent_candidate_claim_result with check_agent_candidate_claim in receiver_cases::agent_candidate_claim_rejects_any_changed_binding
+    let current = agent_candidate_claim_matches(exact, "agent", "sandbox", member_id, 7, "owner", "worktree");
+    proof {
+        reveal_strlit("owner");
+        reveal_strlit("worktree");
+    }
+    assert(current);
+    let matched = agent_candidate_claim_matches(claimed, agent, sandbox, member, epoch, owner, worktree);
+    assert(matched ==> claimed.sandbox@ == sandbox@ && lease_facts(claimed.lease).4 == member@);
+    assert(matched ==> (claimed.resource matches ReceiverResource::Agent(id) && id@ == agent@));
+    assert(matched ==> (claimed.target matches ReceiverQuiescence::AgentSlot { slot, .. } && slot@ == agent@));
+    assert(matched ==> owner@.len() > 0 && worktree@.len() > 0);
 }
 
 pub fn check_displaced_claim_action(scope: Option<&WorkScope<'_>>, member: &str, shard: u16, kind: MajorOpKind) {

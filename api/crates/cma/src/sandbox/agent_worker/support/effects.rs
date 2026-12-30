@@ -3,7 +3,7 @@ use std::sync::{Arc, OnceLock};
 use std::time::{Duration, SystemTime};
 
 use cma_operation_runner::fenced_timeout::{phase_b_budget_ms, rollback_phase, wall_budget_open};
-use cma_operation_runner::receiver::agent_worker_status_matches;
+use cma_operation_runner::receiver::{agent_candidate_claim_matches, agent_worker_status_matches};
 use tokio::time::{sleep, timeout, timeout_at, Instant};
 
 use crate::sandbox::agent_worker::{
@@ -349,18 +349,22 @@ impl AgentOperationClaim {
         Ok(outcome)
     }
 
+    // formal: core — Pass the exact borrowed claim, discovered coordinates and observed authority to the lineage rule. | receiver::agent_candidate_claim_matches
     pub(in crate::sandbox::agent_worker) fn matches_candidate(
         &self,
         candidate: &ScopedCandidate<AgentId>,
         owner_member: &str,
+        owner_epoch: u64,
     ) -> bool {
-        let ctx = &self.context;
-        matches!(&ctx.resource, OperationResource::Agent(id) if id == candidate.id.as_str())
-            && ctx.sandbox_id == candidate.sandbox_id
-            && ctx.lease.owner_member == owner_member
-            && !self.owner.as_str().is_empty()
-            && !self.worktree_id.as_str().is_empty()
-            && matches!(&ctx.quiescence_target, QuiescenceTarget::AgentSlot { slot, .. } if slot == candidate.id.as_str())
+        agent_candidate_claim_matches(
+            self.context.receiver_claim(),
+            candidate.id.as_str(),
+            candidate.sandbox_id.as_str(),
+            owner_member,
+            owner_epoch,
+            self.owner.as_str(),
+            self.worktree_id.as_str(),
+        )
     }
 }
 
