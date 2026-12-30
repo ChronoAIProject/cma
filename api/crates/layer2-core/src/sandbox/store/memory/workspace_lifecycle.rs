@@ -10,12 +10,13 @@ use crate::sandbox::{
 mod admission;
 #[cfg(test)]
 mod claim_contract_tests;
+mod claim_policy;
 mod claims;
 mod removal;
 #[cfg(test)]
 mod renewal_tests;
 
-use claims::{
+use claim_policy::{
     authorize_memory_publication, check_memory_claim, check_memory_operation, memory_target,
     operation_expiry,
 };
