@@ -94,7 +94,10 @@ async fn runtime_update_deleted_history_preserves_output_and_finishes_paused_on_
     }
     let target = image('b');
     let mut reviving = sandbox.clone();
-    let revive = successor(&reviving, MajorOpKind::ReviveSandbox);
+    let mut revive = successor(&reviving, MajorOpKind::ReviveSandbox);
+    let now_ms = crate::sandbox::store::memory::transactions::store_clock_ms().unwrap();
+    revive.lease_until_ms = now_ms + 60_000;
+    revive.deadline_at_ms = now_ms + 480_000;
     reviving
         .begin_revive_with_followup_update(target.clone(), NOW.into(), revive.clone())
         .unwrap();

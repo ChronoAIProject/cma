@@ -10,6 +10,7 @@ use cma_operation_runner::{
             pause_publication_needs_current_custody, pause_restore_plan, ParkedAgent,
             ParkedAgentRecord, PauseRestoreStep,
         },
+        revive_rules::revive_publication_needs_current_custody,
         Confirmed, OperationContext, QuiescenceProof, RollbackCause,
     },
     receiver::receiver_operation_expiry,
@@ -254,7 +255,7 @@ impl InMemorySandboxStore {
             .insert(current.id.clone(), (observed, cause));
         candidate.pause_parking.remove(&current.id);
         candidate.pause_authority.remove(&current.id);
-        if !pause_lease_is_current(lease.observe())? {
+        if !lifecycle_lease_is_current(lease.observe())? {
             return Ok(Confirmed::Superseded);
         }
         *state = candidate;
@@ -314,17 +315,20 @@ impl InMemorySandboxStore {
                 &mutation.appended_at,
             )?;
         }
-        let pause_lease =
-            if pause_publication_needs_current_custody(current.status, mutation.sandbox.status) {
-                Some(
-                    current
-                        .in_flight_operation()
-                        .ok_or(SandboxStoreError::Conflict)?
-                        .observe(),
-                )
-            } else {
-                None
-            };
+        let pause_completed =
+            pause_publication_needs_current_custody(current.status, mutation.sandbox.status);
+        let revive_completed =
+            revive_publication_needs_current_custody(current.status, mutation.sandbox.status);
+        let terminal_lease = if pause_completed || revive_completed {
+            Some(
+                current
+                    .in_flight_operation()
+                    .ok_or(SandboxStoreError::Conflict)?
+                    .observe(),
+            )
+        } else {
+            None
+        };
         let mut parking = (current.status == SandboxStatus::Active
             && mutation.sandbox.status == SandboxStatus::Pausing)
             .then(Vec::new);
@@ -366,12 +370,14 @@ impl InMemorySandboxStore {
             agents.sort_unstable_by(|left, right| left.0.cmp(&right.0));
             super::transactions::pause_parking::record_admission(&mut candidate, &id, agents)?;
         }
-        if let Some(lease) = pause_lease {
-            // The event time can predate publication. Check custody at the
-            // actual write, with the mutex still held.
+        if pause_completed {
             candidate.pause_parking.remove(&id);
             candidate.pause_authority.remove(&id);
-            if !pause_lease_is_current(lease)? {
+        }
+        if let Some(lease) = terminal_lease {
+            // The event time can predate publication. Sample custody while
+            // the mutex still protects the candidate swap.
+            if !lifecycle_lease_is_current(lease)? {
                 return Err(SandboxStoreError::Conflict);
             }
         }
@@ -381,7 +387,7 @@ impl InMemorySandboxStore {
 }
 
 // formal: core — Observe wall time under the store mutex and use the verified phase-specific expiry. | receiver_operation_expiry
-fn pause_lease_is_current(
+fn lifecycle_lease_is_current(
     lease: cma_sandbox_domain::lease::LeaseObservation<'_>,
 ) -> Result<bool, SandboxStoreError> {
     let now_ms = super::transactions::store_clock_ms().map_err(|_| SandboxStoreError::Conflict)?;

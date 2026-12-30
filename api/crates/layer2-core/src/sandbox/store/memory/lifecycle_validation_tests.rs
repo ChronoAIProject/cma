@@ -17,6 +17,67 @@ use crate::sandbox::{
 const LATER: &str = "2026-09-05T00:30:03Z";
 
 #[tokio::test]
+async fn revive_publication_checks_custody_at_the_atomic_write() {
+    let agent = queued_agent("agt_revive_current_custody", &["keep this input"]);
+    for (lease_live, deadline_live) in [(true, true), (false, true), (true, false)] {
+        let mut current = claimed_revive();
+        let now_ms = super::transactions::store_clock_ms().unwrap();
+        let mut lease = lifecycle_lease(&current);
+        if !lease_live {
+            lease.lease_until_ms = now_ms;
+        }
+        if !deadline_live {
+            lease.deadline_at_ms = now_ms;
+        }
+        current.hydrate_operation_lease(Some(lease));
+        let fixture = seed_fixture(current, vec![agent.clone()]).await;
+        let mutation = reopen_mutation(&fixture.current, &fixture.agents);
+        let before = fixture
+            .store
+            .sandbox_events(&fixture.current.id, 0, 20)
+            .await
+            .unwrap();
+        if lease_live && deadline_live {
+            fixture
+                .store
+                .commit_sandbox_lifecycle(mutation.clone())
+                .await
+                .unwrap();
+            assert_eq!(
+                fixture
+                    .store
+                    .get_sandbox(&fixture.current.id)
+                    .await
+                    .unwrap(),
+                Some(mutation.sandbox)
+            );
+            let events = fixture
+                .store
+                .sandbox_events(&fixture.current.id, 0, 20)
+                .await
+                .unwrap();
+            let new_events = events.strip_prefix(before.as_slice()).unwrap();
+            assert_eq!(
+                new_events
+                    .iter()
+                    .map(|event| &event.kind)
+                    .collect::<Vec<_>>(),
+                mutation.events.iter().collect::<Vec<_>>()
+            );
+        } else {
+            assert_eq!(
+                fixture
+                    .store
+                    .commit_sandbox_lifecycle(mutation.clone())
+                    .await,
+                Err(SandboxStoreError::Conflict)
+            );
+            assert_rejected_atomically(&fixture, mutation).await;
+        }
+    }
+}
+
+#[tokio::test]
 async fn sandbox_only_phase_rejects_agent_mutation_atomically() {
     let mut parked = test_agent("agt_sandbox_only", AgentStatus::Paused);
     parked.conversation.last_seq = 0;
@@ -560,7 +621,10 @@ fn claimed_revive() -> Sandbox {
     value.lifecycle.home_recovery = value.lifecycle.select_home_recovery().unwrap();
     value.status = SandboxStatus::Paused;
     value.work = SandboxWorkState::settled(NOW.into());
-    let lease = lease_for(&value, MajorOpKind::ReviveSandbox);
+    let mut lease = lease_for(&value, MajorOpKind::ReviveSandbox);
+    let now_ms = super::transactions::store_clock_ms().unwrap();
+    lease.lease_until_ms = now_ms + 60_000;
+    lease.deadline_at_ms = now_ms + 480_000;
     value.begin_revive(NOW.into(), lease).unwrap();
     let lease = lifecycle_lease(&value);
     value

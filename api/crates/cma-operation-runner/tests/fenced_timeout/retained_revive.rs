@@ -1,6 +1,17 @@
 use cma_operation_runner::fenced_timeout::revive_rules::{revive_boot_allowed, ReviveBoot};
 
 #[test]
+fn only_revive_completion_needs_forward_write_custody() {
+    use cma_operation_runner::fenced_timeout::revive_rules::revive_publication_needs_current_custody;
+    use cma_sandbox_domain::status::SandboxStatus::{Active, Paused, Pausing, Reviving};
+
+    assert!(revive_publication_needs_current_custody(Reviving, Active));
+    assert!(!revive_publication_needs_current_custody(Reviving, Paused));
+    assert!(!revive_publication_needs_current_custody(Reviving, Reviving));
+    assert!(!revive_publication_needs_current_custody(Pausing, Active));
+}
+
+#[test]
 fn revive_keeps_the_exact_successor_boot() {
     let ready = ReviveBoot {
         id: "successor",

@@ -1,6 +1,7 @@
 use cma_operation_runner::fenced_timeout::{
     revive_rules::{
         revive_boot_allowed, revive_continues_image_update, revive_inspection_matches, revive_needs_dispatch_read, revive_original_stop, revive_rollback_claim, revive_rollback_lookup,
+        revive_publication_needs_current_custody,
         ReviveBoot, ReviveInspection, ReviveOriginalStop, ReviveRollbackAction, ReviveRollbackClaim,
     },
     Confirmed, OperationResource,
@@ -114,6 +115,15 @@ pub fn check_revive_inspection_matches(
     let stale = ReviveInspection { generation: 7, ..exact };
     let refused = revive_inspection_matches("retained", "retained", "sbx_revive", 8, stale);
     assert(admitted && !refused);
+}
+
+pub fn check_revive_publication_needs_current_custody(before: SandboxStatus, after: SandboxStatus) {
+    let required = revive_publication_needs_current_custody(before, after);
+    assert(required == (before is Reviving && after is Active)); // checks revive_publication_needs_current_custody_result with revive_client::check_revive_publication_needs_current_custody in fenced_timeout::retained_revive::only_revive_completion_needs_forward_write_custody
+    let completed = revive_publication_needs_current_custody(SandboxStatus::Reviving, SandboxStatus::Active);
+    let rollback = revive_publication_needs_current_custody(SandboxStatus::Reviving, SandboxStatus::Paused);
+    let retry = revive_publication_needs_current_custody(SandboxStatus::Reviving, SandboxStatus::Reviving);
+    assert(completed && !rollback && !retry);
 }
 
 }

@@ -329,7 +329,11 @@ async fn covered_queued_first_message_reopen_preserves_exact_durable_owner_input
     request.retain_runtime = true;
     store.recover_runtime_loss(request).await.unwrap();
     let mut current = store.get_sandbox(&original.id).await.unwrap().unwrap();
-    let lease = current.in_flight_operation().unwrap().clone();
+    let mut lease = current.in_flight_operation().unwrap().clone();
+    let now_ms = super::transactions::store_clock_ms().unwrap();
+    lease.lease_until_ms = now_ms + 60_000;
+    lease.deadline_at_ms = now_ms + 480_000;
+    current.hydrate_operation_lease(Some(lease.clone()));
     let generation = current
         .reserve_lifecycle_runtime_generation(6, &lease.owner_member, lease.op_fence, NOW.into())
         .unwrap();

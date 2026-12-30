@@ -916,6 +916,7 @@ items = [
     "fenced_timeout::revive_rules::ReviveRollbackClaim::restore",
     "fenced_timeout::revive_rules::ReviveRollbackClaim::status",
     "fenced_timeout::revive_rules::revive_original_stop",
+    "fenced_timeout::revive_rules::revive_publication_needs_current_custody",
     "fenced_timeout::revive_rules::revive_rollback_claim",
     "fenced_timeout::revive_rules::revive_rollback_lookup",
     "fenced_timeout::Confirmed",
