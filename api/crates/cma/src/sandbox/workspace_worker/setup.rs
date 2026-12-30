@@ -1,10 +1,13 @@
 use super::*;
+use cma_operation_runner::workspace::attempt::{
+    prepare_initialization, InitializationAttempt, InitializationPort,
+};
 use cma_operation_runner::workspace::runtime::{classify_runtime_initialization, RuntimeReply};
 use cma_operation_runner::workspace::{
     construction_input, initialization_publication, Outcome, Publication,
 };
 use layer2_core::profiles::WorkspaceLocation;
-use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
+use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
 use layer3_adapter::wire::v4::{
     CommandPlan, InitializeWorkspacePayload, InitializeWorkspaceRequest,
     InitializeWorkspaceResponse, WorkspacePlan,
@@ -123,78 +126,40 @@ impl WorkspaceWorker {
             .store
             .workspace_operation(&workspace)
             .await?;
-        if lease.phase == OpExecPhase::FencingRollback {
-            return self
-                .handle_failure(
-                    workspace,
-                    WorkerFailure::retryable("Workspace staging cleanup is unconfirmed"),
-                    now,
-                )
-                .await;
-        }
-        if super::support::workspace_effect_budget(&lease).is_err() {
-            return self
-                .fence_initialization_rollback(workspace, &lease, now)
-                .await;
-        }
-        if self.transfer_prepared(&workspace, now).await? {
-            return Ok(());
-        }
-        let (parent, runtime) = match self.runtime(&workspace).await {
-            Ok(value) => value,
-            Err(mut error) => {
-                // A previous dispatch may have staged or published the checkout.
-                // Runtime attachment errors carry no settlement evidence, except
-                // when the parent sandbox itself is already retiring or retired.
-                if error.class != "workspace_parent_retired" {
-                    error.retryable = true;
+        let attempt = WorkspaceInitialization {
+            worker: self,
+            workspace: &workspace,
+            lease: &lease,
+            originating_fence,
+            now,
+        };
+        let (parent, request, reply, observation) =
+            match prepare_initialization(&attempt, lease.phase).await? {
+                InitializationAttempt::WaitForCleanup => {
+                    return self
+                        .handle_failure(
+                            workspace,
+                            WorkerFailure::retryable("Workspace staging cleanup is unconfirmed"),
+                            now,
+                        )
+                        .await;
                 }
-                return self
-                    .handle_failure(
-                        workspace,
-                        error.observed(super::observations::INSPECTION_FAILURE),
-                        now,
-                    )
-                    .await;
-            }
-        };
-        let request = Self::initialize_request(&workspace, &parent, &lease, originating_fence)?;
-        let Some(owner) = self.sandbox_owner(&parent, &runtime).await else {
-            // Nothing was sent; retry under freshly confirmed custody.
-            return self
-                .handle_failure(workspace, super::owner::custody_unconfirmed(), now)
-                .await;
-        };
-        self.dependencies
-            .store
-            .pin_workspace_effect_target(&workspace, &lease, &parent, &[])
-            .await?;
-        let Ok(budget) = super::support::workspace_effect_budget(&lease) else {
-            return self
-                .fence_initialization_rollback(workspace, &lease, now)
-                .await;
-        };
-        layer2_core::sandbox::store::WorkAuthority::current()?;
-        let Ok((reply, observation)) = tokio::time::timeout(
-            budget,
-            self.observe_prepare_rpc(async {
-                owner
-                    .send(
-                        &runtime,
-                        self.dependencies
-                            .adapter
-                            .initialize_workspace(&runtime, &request),
-                    )
-                    .await
-                    .unwrap_or_else(|| Err(super::owner::owner_lease_passed()))
-            }),
-        )
-        .await
-        else {
-            return self
-                .fence_initialization_rollback(workspace, &lease, now)
-                .await;
-        };
+                InitializationAttempt::FenceExpired => {
+                    return self
+                        .fence_initialization_rollback(workspace, &lease, now)
+                        .await;
+                }
+                InitializationAttempt::Prepared => return Ok(()),
+                InitializationAttempt::TargetRefused(error) => {
+                    return self.handle_failure(workspace, error, now).await;
+                }
+                InitializationAttempt::Dispatched(dispatched) => (
+                    dispatched.parent,
+                    dispatched.request,
+                    dispatched.reply,
+                    dispatched.observation,
+                ),
+            };
         let outcome = initialization_outcome(
             workspace.id.as_str(),
             &workspace.name,
@@ -276,6 +241,123 @@ impl WorkspaceWorker {
             now,
         )
         .await
+    }
+}
+
+struct WorkspaceInitialization<'a> {
+    worker: &'a WorkspaceWorker,
+    workspace: &'a Workspace,
+    lease: &'a ActiveOpLease,
+    originating_fence: u64,
+    now: SystemTime,
+}
+
+struct InitializationTarget {
+    parent: Sandbox,
+    runtime: RuntimeHandle,
+    request: InitializeWorkspaceRequest,
+    owner: super::owner::SandboxOwnerAuthority,
+}
+
+struct InitializationDispatch {
+    parent: Sandbox,
+    request: InitializeWorkspaceRequest,
+    reply: Result<InitializeWorkspaceResponse, AdapterError>,
+    observation: Option<layer3_adapter::workspace_prepare_observation::Observation>,
+}
+
+impl InitializationPort for WorkspaceInitialization<'_> {
+    type Target = InitializationTarget;
+    type Reply = InitializationDispatch;
+    type Refusal = WorkerFailure;
+    type Error = SandboxStoreError;
+
+    fn sample_budget(&self) -> Option<Duration> {
+        super::support::workspace_effect_budget(self.lease).ok()
+    }
+
+    async fn transfer_prepared(&self) -> Result<bool, SandboxStoreError> {
+        self.worker
+            .transfer_prepared(self.workspace, self.now)
+            .await
+    }
+
+    async fn resolve_target(
+        &self,
+    ) -> Result<Result<Self::Target, WorkerFailure>, SandboxStoreError> {
+        let (parent, runtime) = match self.worker.runtime(self.workspace).await {
+            Ok(value) => value,
+            Err(mut error) => {
+                // Without a settled parent retirement, an earlier send can still
+                // have staged or published the checkout.
+                if error.class != "workspace_parent_retired" {
+                    error.retryable = true;
+                }
+                return Ok(Err(error.observed(super::observations::INSPECTION_FAILURE)));
+            }
+        };
+        let request = WorkspaceWorker::initialize_request(
+            self.workspace,
+            &parent,
+            self.lease,
+            self.originating_fence,
+        )?;
+        let Some(owner) = self.worker.sandbox_owner(&parent, &runtime).await else {
+            return Ok(Err(super::owner::custody_unconfirmed()));
+        };
+        Ok(Ok(InitializationTarget {
+            parent,
+            runtime,
+            request,
+            owner,
+        }))
+    }
+
+    async fn pin_target(&self, target: &InitializationTarget) -> Result<(), SandboxStoreError> {
+        self.worker
+            .dependencies
+            .store
+            .pin_workspace_effect_target(self.workspace, self.lease, &target.parent, &[])
+            .await
+    }
+
+    async fn send(
+        &self,
+        target: InitializationTarget,
+        budget: Duration,
+    ) -> Result<Option<InitializationDispatch>, SandboxStoreError> {
+        let InitializationTarget {
+            parent,
+            runtime,
+            request,
+            owner,
+        } = target;
+        layer2_core::sandbox::store::WorkAuthority::current()?;
+        let Ok((reply, observation)) = tokio::time::timeout(
+            budget,
+            self.worker.observe_prepare_rpc(async {
+                owner
+                    .send(
+                        &runtime,
+                        self.worker
+                            .dependencies
+                            .adapter
+                            .initialize_workspace(&runtime, &request),
+                    )
+                    .await
+                    .unwrap_or_else(|| Err(super::owner::owner_lease_passed()))
+            }),
+        )
+        .await
+        else {
+            return Ok(None);
+        };
+        Ok(Some(InitializationDispatch {
+            parent,
+            request,
+            reply,
+            observation,
+        }))
     }
 }
 
