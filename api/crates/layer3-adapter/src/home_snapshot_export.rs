@@ -5,8 +5,7 @@ use std::collections::BTreeSet;
 use sha2::{Digest, Sha256};
 
 use crate::{
-    AdapterError, HomeSnapshotObservation, HomeSnapshotRequest, Result,
-    WriterState,
+    AdapterError, HomeSnapshotRequest, Result, WriterState,
 };
 
 pub use cma_runtime_wire::home_snapshot_export::{
@@ -15,12 +14,12 @@ pub use cma_runtime_wire::home_snapshot_export::{
 };
 
 use crate::agent_sandbox::NativePoolClaimRequest;
-use cma_runtime_wire::home_snapshot_export::HomeSnapshotExportAuthority;
+use cma_runtime_wire::home_snapshot_export::HomeSnapshotExportPolicy;
 
 pub type HomeSnapshotExportRequest =
     cma_runtime_wire::home_snapshot_export::HomeSnapshotExportRequest<NativePoolClaimRequest>;
 
-impl HomeSnapshotExportAuthority for NativePoolClaimRequest {
+impl HomeSnapshotExportPolicy for NativePoolClaimRequest {
     fn capture_seconds(export: &HomeSnapshotExportRequest) -> Result<u64> {
         export.validate()?;
         let stamp = export.observation.captured_at.as_ref().ok_or_else(invalid)?;

@@ -3,7 +3,7 @@
 use std::time::{Duration, UNIX_EPOCH};
 
 use cma_runtime_wire::home_snapshot_export::{
-    HomeSnapshotExportAuthority, HomeSnapshotExportReceipt, HomeSnapshotExportRequest,
+    HomeSnapshotExportPolicy, HomeSnapshotExportReceipt, HomeSnapshotExportRequest,
 };
 use cma_types::{rfc3339_at, AgentId};
 
@@ -15,7 +15,8 @@ impl SandboxCheckpointRef {
     /// Use the receipt returned by a verified immutable-view export/upload.
     /// This projection does not fetch storage or consult current Agent heads:
     /// those may have advanced while the captured archive was being uploaded.
-    pub fn seal_export<Request: HomeSnapshotExportAuthority>(
+    // formal: open — Prove exact immutable receipt and timestamp projection into the checkpoint.
+    pub fn seal_export<Request: HomeSnapshotExportPolicy>(
         request: &HomeSnapshotExportRequest<Request>,
         receipt: &HomeSnapshotExportReceipt,
     ) -> Result<Self, SandboxModelError> {
@@ -50,7 +51,8 @@ impl SandboxCheckpointRef {
         Ok(reference)
     }
 
-    pub fn validate_export<Request: HomeSnapshotExportAuthority>(
+    // formal: open — Prove exact checkpoint identity against the verified snapshot export.
+    pub fn validate_export<Request: HomeSnapshotExportPolicy>(
         &self,
         request: &HomeSnapshotExportRequest<Request>,
         receipt: &HomeSnapshotExportReceipt,

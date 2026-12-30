@@ -32,7 +32,7 @@ pub struct HomeSnapshotObservation {
 }
 
 /// Provider-owned checks on the retained allocation and its storage receipt.
-pub trait HomeSnapshotAuthority: HomeVolumeAuthority {
+pub trait HomeSnapshotPolicy: HomeVolumeAuthority {
     fn validate_snapshot(request: &HomeSnapshotRequest<Self>) -> Result<(), Self::Error>;
     fn snapshot_digest(request: &HomeSnapshotRequest<Self>) -> String;
     fn validate_snapshot_receipt(
@@ -41,7 +41,7 @@ pub trait HomeSnapshotAuthority: HomeVolumeAuthority {
     ) -> Result<(), Self::Error>;
 }
 
-impl<Request: HomeSnapshotAuthority> HomeSnapshotRequest<Request> {
+impl<Request: HomeSnapshotPolicy> HomeSnapshotRequest<Request> {
     // formal: no decision — Forward the same immutable allocation to its provider.
     pub fn validate(&self) -> Result<(), Request::Error> {
         Request::validate_snapshot(self)
@@ -55,7 +55,7 @@ impl<Request: HomeSnapshotAuthority> HomeSnapshotRequest<Request> {
 
 impl HomeSnapshotReceipt {
     // formal: no decision — Forward the receipt and the exact allocation together.
-    pub fn validate_for<Request: HomeSnapshotAuthority>(
+    pub fn validate_for<Request: HomeSnapshotPolicy>(
         &self,
         request: &HomeSnapshotRequest<Request>,
     ) -> Result<(), Request::Error> {

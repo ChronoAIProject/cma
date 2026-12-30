@@ -4,11 +4,11 @@ use sha2::{Digest, Sha256};
 
 use crate::agent_sandbox::NativePoolClaimRequest;
 use crate::{AdapterError, Result};
-use cma_runtime_wire::home_snapshot::HomeSnapshotAuthority;
+use cma_runtime_wire::home_snapshot::HomeSnapshotPolicy;
 pub use cma_runtime_wire::home_snapshot::{HomeSnapshotObservation, HomeSnapshotReceipt};
 pub type HomeSnapshotRequest = cma_runtime_wire::home_snapshot::HomeSnapshotRequest<NativePoolClaimRequest>;
 
-impl HomeSnapshotAuthority for NativePoolClaimRequest {
+impl HomeSnapshotPolicy for NativePoolClaimRequest {
     fn validate_snapshot(snapshot: &HomeSnapshotRequest) -> Result<()> {
         snapshot.home.receipt.validate_for(&snapshot.home.request)?;
         if snapshot.epoch == 0 || !identifier(&snapshot.capture_id) || !identifier(&snapshot.snapshot_class) {

@@ -47,6 +47,7 @@ impl std::fmt::Debug for SandboxCheckpointConversation {
 
 impl SandboxCheckpointConversation {
     /// Bind a runtime capture to the conversation the durable Agent expected.
+    // formal: open — Prove original conversation identity binding, rejection and byte projection.
     pub fn new(
         agent_id: AgentId,
         expected_conversation_id: impl Into<String>,
@@ -74,6 +75,7 @@ impl SandboxCheckpointConversation {
         &self.conversation_id
     }
 
+    // formal: open — Prove archive size, bounded identity and exact digest comparison.
     fn reference(&self) -> Result<SandboxCheckpointConversationRef, SandboxModelError> {
         let bytes = u64::try_from(self.archive.len()).unwrap_or(u64::MAX);
         if self.agent_id.as_str().trim().is_empty()
@@ -108,6 +110,7 @@ pub struct SandboxCheckpointRef {
 
 impl SandboxCheckpointRef {
     /// Seal adapter receipts and content-bearing capture evidence into metadata.
+    // formal: open — Prove sorted projection and exact checkpoint field preservation.
     pub fn seal(
         receipt: &CheckpointReceipt,
         conversations: &[SandboxCheckpointConversation],
@@ -136,6 +139,7 @@ impl SandboxCheckpointRef {
     }
 
     /// Validate durable metadata without trusting the referenced object.
+    // formal: open — Prove record shape, distinct ordered conversations and exact manifest match.
     pub fn validate(&self) -> Result<(), SandboxModelError> {
         if self.epoch == 0
             || self.object_reference.trim().is_empty()
@@ -169,6 +173,7 @@ impl SandboxCheckpointRef {
     }
 
     /// Verify the exact adapter receipt and conversation bytes used to seal this ref.
+    // formal: open — Prove exact supplied receipt and sorted conversation evidence.
     pub fn validate_capture(
         &self,
         receipt: &CheckpointReceipt,
@@ -193,6 +198,7 @@ impl SandboxCheckpointRef {
         Ok(())
     }
 
+    // formal: open — Prove the exact ordered manifest frame passed to SHA-256.
     fn canonical_digest(&self) -> Result<String, SandboxModelError> {
         let mut digest = Sha256::new();
         digest.update(b"cma-sandbox-checkpoint-v1\0");
@@ -229,6 +235,7 @@ pub enum SandboxCheckpointPublication {
 }
 
 impl SandboxCheckpointHistory {
+    // formal: open — Prove record shape, distinct ordered conversations and exact manifest match.
     pub fn validate(&self) -> Result<(), SandboxModelError> {
         if self.latest.is_none() && self.previous.is_some() {
             return Err(invalid_checkpoint());
@@ -250,6 +257,7 @@ impl SandboxCheckpointHistory {
     }
 
     /// Publish monotonically, evicting old generations only with a complete replacement.
+    // formal: open — Prove replay, increasing epoch, and eviction order.
     pub fn publish(
         &mut self,
         checkpoint: SandboxCheckpointRef,
@@ -277,6 +285,7 @@ impl SandboxCheckpointHistory {
     }
 }
 
+// formal: open — Use a proved exact lowercase digest grammar.
 fn valid_sha256(value: &str) -> bool {
     value.len() == 64
         && value
@@ -284,6 +293,7 @@ fn valid_sha256(value: &str) -> bool {
             .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
 }
 
+// formal: open — Prove the length-prefixed byte frame supplied to SHA-256.
 fn hash_text(digest: &mut Sha256, value: &str) -> Result<(), SandboxModelError> {
     digest.update(
         u64::try_from(value.len())
@@ -294,10 +304,12 @@ fn hash_text(digest: &mut Sha256, value: &str) -> Result<(), SandboxModelError> 
     Ok(())
 }
 
+// formal: open — Prove complete input and the lowercase encoding of its resulting digest.
 fn digest(bytes: &[u8]) -> String {
     format!("{:x}", Sha256::digest(bytes))
 }
 
+// formal: open — Prove lowercase two-digit encoding against the digest bytes.
 fn hex(bytes: &[u8]) -> String {
     const DIGITS: &[u8; 16] = b"0123456789abcdef";
     let mut encoded = String::with_capacity(bytes.len() * 2);

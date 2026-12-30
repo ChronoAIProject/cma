@@ -1,6 +1,6 @@
 use crate::{
     checkpoint::CheckpointReceipt,
-    home_snapshot::{HomeSnapshotAuthority, HomeSnapshotObservation, HomeSnapshotRequest},
+    home_snapshot::{HomeSnapshotPolicy, HomeSnapshotObservation, HomeSnapshotRequest},
 };
 use serde::{Deserialize, Serialize};
 pub const MAX_SNAPSHOT_EXPORT_CONVERSATIONS: usize = 256;
@@ -40,7 +40,7 @@ pub struct HomeSnapshotExportReceipt {
 }
 
 /// The provider translates its own clock and owns validation and digest construction.
-pub trait HomeSnapshotExportAuthority: HomeSnapshotAuthority {
+pub trait HomeSnapshotExportPolicy: HomeSnapshotPolicy {
     fn capture_seconds(export: &HomeSnapshotExportRequest<Self>) -> Result<u64, Self::Error>;
     fn validate_export(export: &HomeSnapshotExportRequest<Self>) -> Result<(), Self::Error>;
     fn validate_conversation_set(
@@ -53,7 +53,7 @@ pub trait HomeSnapshotExportAuthority: HomeSnapshotAuthority {
     ) -> Result<(), Self::Error>;
 }
 
-impl<Request: HomeSnapshotExportAuthority> HomeSnapshotExportRequest<Request> {
+impl<Request: HomeSnapshotExportPolicy> HomeSnapshotExportRequest<Request> {
     // formal: no decision — Forward the original observation for provider clock conversion.
     pub fn capture_time_unix_seconds(&self) -> Result<u64, Request::Error> {
         Request::capture_seconds(self)
@@ -79,7 +79,7 @@ impl<Request: HomeSnapshotExportAuthority> HomeSnapshotExportRequest<Request> {
 
 impl HomeSnapshotExportReceipt {
     // formal: no decision — Pass the retained checkpoint, conversation digests and request together.
-    pub fn validate_for<Request: HomeSnapshotExportAuthority>(
+    pub fn validate_for<Request: HomeSnapshotExportPolicy>(
         &self,
         request: &HomeSnapshotExportRequest<Request>,
     ) -> Result<(), Request::Error> {
