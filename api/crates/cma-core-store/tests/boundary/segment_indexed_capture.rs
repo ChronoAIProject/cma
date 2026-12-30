@@ -54,3 +54,30 @@ fn checkpoint_is_bound_to_the_complete_capture_anchor() {
         assert!(!checkpoint_anchor(wrong, stored));
     }
 }
+
+#[test]
+fn interval_uses_only_successors_without_wrapping() {
+    assert_eq!(
+        capture_interval(7, 9),
+        Some(CaptureInterval { first: 8, last: 9 })
+    );
+    assert_eq!(
+        capture_interval(u64::MAX - 1, u64::MAX),
+        Some(CaptureInterval {
+            first: u64::MAX,
+            last: u64::MAX,
+        })
+    );
+    assert_eq!(capture_interval(u64::MAX, u64::MAX), None);
+    assert_eq!(capture_interval(9, 8), None);
+}
+
+#[test]
+fn open_text_read_uses_captured_utf8_byte_length() {
+    assert_eq!(capture_text_read(None), None);
+    assert_eq!(capture_text_read(Some(0)), None);
+    assert_eq!(capture_text_read(Some(2)), Some(2));
+    assert!(capture_text_matches(2, "é"));
+    assert!(!capture_text_matches(2, "a"));
+    assert!(!capture_text_matches(2, "éa"));
+}

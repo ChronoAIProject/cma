@@ -42,3 +42,38 @@ pub fn checkpoint_anchor(capture: CapturedAnchor<'_>, checkpoint: CheckpointAnch
         && capture.generation == Some(checkpoint.generation)
         && capture.conversation == Some(checkpoint.conversation)
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub struct CaptureInterval {
+    pub first: u64,
+    pub last: u64,
+}
+
+// Rule — Read exactly the successors of the original cursor through the captured cursor.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures capture_interval_rule(original, captured, result)))]
+pub fn capture_interval(original: u64, captured: u64) -> Option<CaptureInterval> {
+    if original < captured {
+        Some(CaptureInterval {
+            first: original + 1,
+            last: captured,
+        })
+    } else {
+        None
+    }
+}
+
+// Rule — An index requires a checkpoint text read exactly when its open byte count is nonzero.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures capture_text_read_rule(index_bytes, result)))]
+pub fn capture_text_read(index_bytes: Option<u32>) -> Option<u32> {
+    match index_bytes {
+        Some(bytes) if bytes > 0 => Some(bytes),
+        _ => None,
+    }
+}
+
+// Rule — The published UTF-8 byte count must match the captured index exactly.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures capture_text_length_rule(expected, text, result)))]
+pub fn capture_text_matches(expected: u32, text: &str) -> bool {
+    text.len() == expected as usize
+}

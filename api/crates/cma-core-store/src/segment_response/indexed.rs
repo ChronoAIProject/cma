@@ -1,7 +1,8 @@
 //! One captured snapshot per bounded output observation; never a history fold.
 use super::*;
 use crate::segment_indexed_capture::rules::{
-    bound_turn, checkpoint_anchor, tool_identity, CapturedAnchor, CheckpointAnchor,
+    bound_turn, capture_interval, capture_text_matches, capture_text_read, checkpoint_anchor,
+    tool_identity, CapturedAnchor, CheckpointAnchor,
 };
 use crate::segment_source_points::rules::{point_page, PointPage};
 use layer2_core::dependency_diagnostics::response_integrity::Branch;
@@ -30,7 +31,7 @@ struct Reader<P: ReadPort> {
     message_checkpoint: Option<Bson>,
 }
 
-// formal: open — Prove the remaining captured advance interval and published-text length gate after the bound-turn decision. | segment_indexed_capture::rules::bound_turn
+// formal: open — Agent::has_same_output_head, may_have_output_advance and proves_output_advance still need their Conversation Domain contracts. | segment_indexed_capture::rules::bound_turn | segment_indexed_capture::rules::capture_interval | segment_indexed_capture::rules::capture_text_read | segment_indexed_capture::rules::capture_text_matches
 pub(super) async fn open<'a, P: ReadPort + 'a>(
     store: P,
     agent: &Agent,
@@ -109,22 +110,25 @@ pub(super) async fn open<'a, P: ReadPort + 'a>(
         reader.load_turn(turn).await?;
     }
     if advanced {
-        let sequences: Vec<_> =
-            (agent.conversation.last_seq + 1..=snapshot_agent.conversation.last_seq).collect();
+        let interval = capture_interval(
+            agent.conversation.last_seq,
+            snapshot_agent.conversation.last_seq,
+        )
+        .ok_or(SandboxStoreError::SequenceConflict)?;
+        let sequences: Vec<_> = (interval.first..=interval.last).collect();
         // Use one snapshot and prove the entire bounded interval before release.
         let mut rows = Vec::with_capacity(sequences.len());
         for page in sequences.chunks(OUTPUT_PAGE_POINTS) {
             rows.extend(reader.source_points(page).await?);
         }
-        if let Some(open_bytes) = reader
+        let index_bytes = reader
             .metadata
             .index
             .as_ref()
-            .map(|index| &index.totals.text)
-            .filter(|text| text.is_open())
-            .map(|text| text.open_bytes as usize)
-        {
-            if reader.open_message().await?.len() != open_bytes {
+            .map(|index| index.totals.text.open_bytes);
+        if let Some(expected) = capture_text_read(index_bytes) {
+            let published = reader.open_message().await?;
+            if !capture_text_matches(expected, &published) {
                 return Err(checkpoint_error());
             }
         }
