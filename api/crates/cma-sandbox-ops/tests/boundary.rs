@@ -2053,6 +2053,9 @@ fn public_retained_journal_requires_the_exact_home() {
 #[path = "boundary/review_contracts.rs"]
 mod review_contracts;
 
+#[path = "boundary/suggestion_envelope.rs"]
+mod suggestion_envelope;
+
 #[path = "boundary/runtime_mapping.rs"]
 mod runtime_mapping;
 

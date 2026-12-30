@@ -11,7 +11,7 @@ use super::model_request_budget::{RequestBudgetContext, RequestPermit};
 use cma_auth::SecretValue;
 
 use crate::rules::{
-    body_fits, completed_response, exact_model_success, model_endpoint_valid,
+    body_fits, exact_model_success, model_endpoint_valid,
     protected_model_headers, protected_model_payload, suggestion_identity_valid,
 };
 
@@ -231,65 +231,70 @@ impl SuggestionGenerator for HttpSuggestionGenerator {
     }
 }
 
-// formal: blocked — Serde JSON array shape and f64 finite nonnegative amount parse; response finality is proved but array selection remains open | completed_response_rule
+// formal: core — Project the complete JSON output and usage without reordering, then materialize the exact qualified values. | suggestion_response_rules::qualify_response
 fn parse_response(value: &Value) -> Option<SuggestionGeneration> {
-    if !completed_response(value["status"].as_str(), value["error"].is_null()) {
-        return None;
-    }
-    let output = value["output"].as_array()?;
-    let unknown_kind = output
-        .iter()
-        .any(|item| !crate::review_rules::suggestion_item_kind(item["type"].as_str()));
-    let messages: Vec<_> = output
-        .iter()
-        .filter(|item| item["type"] == "message")
+    use crate::suggestion_response_rules::{Content, Output, Usage};
+
+    let output = value["output"].as_array();
+    let contents: Vec<Option<Vec<Content<'_>>>> = output
+        .into_iter()
+        .flatten()
+        .map(|item| {
+            item["content"].as_array().map(|contents| {
+                contents
+                    .iter()
+                    .map(|content| Content {
+                        kind: content["type"].as_str(),
+                        text: content["text"].as_str(),
+                    })
+                    .collect()
+            })
+        })
         .collect();
-    let message = messages.first()?;
-    let content = message["content"].as_array()?;
-    let item = content.first()?;
-    let text = item["text"].as_str();
-    if !crate::review_rules::suggestion_shape(
-        unknown_kind,
-        messages.len(),
-        message["role"].as_str(),
-        content.len(),
-        item["type"].as_str(),
-        text.map(str::len),
-    ) {
-        return None;
-    }
-    let text = text?;
+    let items: Vec<_> = output
+        .into_iter()
+        .flatten()
+        .zip(&contents)
+        .map(|(item, content)| Output {
+            kind: item["type"].as_str(),
+            role: item["role"].as_str(),
+            content: content.as_deref(),
+        })
+        .collect();
     let usage = &value["usage"];
     let amount = usage.get("cost").and_then(|cost| cost["amount"].as_str());
-    let usd = usage
-        .get("cost")
-        .is_some_and(|cost| cost["currency"] == "USD");
-    let model = value["model"].as_str();
-    let (retains_model, retains_cost) = crate::review_rules::suggestion_usage(
-        model.map(str::len),
-        usd,
-        amount.map(str::len),
-        usd && amount.is_some_and(|amount| {
-            amount.len() <= 32
-                && amount
-                    .parse::<f64>()
-                    .is_ok_and(|value| value.is_finite() && value >= 0.0)
-        }),
-    );
-    let cost = amount
-        .filter(|_| retains_cost)
-        .map(|amount| ReportedSuggestionCost {
-            amount: amount.into(),
-            currency: "USD".into(),
-        });
-    Some(SuggestionGeneration {
-        output: text.into(),
-        usage: SuggestionUsage {
-            model: model.filter(|_| retains_model).map(String::from),
+    let currency = usage.get("cost").and_then(|cost| cost["currency"].as_str());
+    // The floating-point parser is a JSON boundary. Keep its qualified text
+    // rather than a separate validity bit alongside the original value.
+    let finite_nonnegative_amount = amount.filter(|amount| {
+        amount
+            .parse::<f64>()
+            .is_ok_and(|value| value.is_finite() && value >= 0.0)
+    });
+    let qualified = crate::suggestion_response_rules::qualify_response(
+        value["status"].as_str(),
+        value["error"].is_null(),
+        output.map(|_| items.as_slice()),
+        Usage {
+            model: value["model"].as_str(),
+            currency,
+            finite_nonnegative_amount,
             input_tokens: usage["input_tokens"].as_u64(),
             cached_input_tokens: usage["input_tokens_details"]["cached_tokens"].as_u64(),
             output_tokens: usage["output_tokens"].as_u64(),
-            cost,
+        },
+    )?;
+    Some(SuggestionGeneration {
+        output: qualified.text.into(),
+        usage: SuggestionUsage {
+            model: qualified.model.map(String::from),
+            input_tokens: qualified.input_tokens,
+            cached_input_tokens: qualified.cached_input_tokens,
+            output_tokens: qualified.output_tokens,
+            cost: qualified.cost.map(|amount| ReportedSuggestionCost {
+                amount: amount.into(),
+                currency: "USD".into(),
+            }),
         },
     })
 }

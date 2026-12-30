@@ -500,3 +500,5 @@ mod reconciliation_telemetry_client;
 mod retained_reaches;
 
 mod authority_client;
+
+mod suggestion_response_rules_client;
