@@ -1,0 +1,39 @@
+verus! {
+
+pub open spec fn native_claim_visible_rule(
+    released: bool, pool: Option<NativeClaimState>, result: bool,
+) -> bool {
+    let has_cleanup = match pool {
+        Some(p) => p.cleaned || p.cleanup_started,
+        None => false,
+    };
+    !result == (released || has_cleanup)
+}
+
+pub open spec fn cleanup_claim_matches_rule(
+    recorded: Option<NativeClaimIdentity>, observed: Option<NativeClaimIdentity>, result: bool,
+) -> bool {
+    result == match (recorded, observed) {
+        (None, _) => true,
+        (Some(r), Some(o)) => {
+            &&& r.name@ == o.name@
+            &&& r.uid@ == o.uid@
+            &&& r.sandbox_name is Some ==> (o.sandbox_name is Some
+                && r.sandbox_name->0@ == o.sandbox_name->0@)
+        },
+        (Some(_), None) => false,
+    }
+}
+
+pub open spec fn home_storage_reference_rule(
+    assigned: Option<&[u8]>, storage: &[u8], result: bool,
+) -> bool {
+    result == match assigned {
+        None => false,
+        Some(name) => storage@.len() == name@.len() + 5
+            && storage@.take(5) =~= seq![b'h', b'o', b'm', b'e', b'-']
+            && forall |i: int| 0 <= i < name@.len() ==> #[trigger] name@[i] == storage@[i + 5],
+    }
+}
+
+}

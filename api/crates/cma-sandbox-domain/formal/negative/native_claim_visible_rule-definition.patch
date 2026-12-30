@@ -1,0 +1,7 @@
+--- a/src/home_custody_spec.rs
++++ b/src/home_custody_spec.rs
+@@ -6,3 +6,3 @@
+     let has_cleanup = match pool {
+-        Some(p) => p.cleaned || p.cleanup_started,
++        Some(p) => p.cleaned,
+         None => false,

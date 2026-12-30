@@ -3099,3 +3099,20 @@ items = [
     "home_native::SandboxNativePool::cleaned",
     "home_native::SandboxNativePool::validate_for",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Qualify retained Claim visibility, exact cleanup identity, and assigned storage."
+items = [
+    "home_custody",
+    "home_custody::NativeClaimState",
+    "home_custody::NativeClaimState::cleaned",
+    "home_custody::NativeClaimState::cleanup_started",
+    "home_custody::NativeClaimIdentity",
+    "home_custody::NativeClaimIdentity::name",
+    "home_custody::NativeClaimIdentity::uid",
+    "home_custody::NativeClaimIdentity::sandbox_name",
+    "home_custody::native_claim_visible",
+    "home_custody::cleanup_claim_matches",
+    "home_custody::home_storage_reference_matches",
+]

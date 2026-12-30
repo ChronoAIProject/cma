@@ -1,0 +1,89 @@
+//! Decisions on retained Home authority after the provider validates its request.
+
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+include!("home_custody_spec.rs");
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct NativeClaimState {
+    pub cleaned: bool,
+    pub cleanup_started: bool,
+}
+
+/// A released Home or a native pool in cleanup cannot advertise a current Claim.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures native_claim_visible_rule(released, pool, result)))]
+pub fn native_claim_visible(released: bool, pool: Option<NativeClaimState>) -> bool {
+    if released {
+        return false;
+    }
+    match pool {
+        None => true,
+        Some(pool) => !pool.cleaned && !pool.cleanup_started,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct NativeClaimIdentity<'a> {
+    pub name: &'a str,
+    pub uid: &'a str,
+    pub sandbox_name: Option<&'a str>,
+}
+
+/// A recorded Claim keeps its name and UID. A recorded Sandbox may not change.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures cleanup_claim_matches_rule(recorded, observed, result)))]
+pub fn cleanup_claim_matches(
+    recorded: Option<NativeClaimIdentity<'_>>,
+    observed: Option<NativeClaimIdentity<'_>>,
+) -> bool {
+    let Some(recorded) = recorded else {
+        return true;
+    };
+    let Some(observed) = observed else {
+        return false;
+    };
+    if recorded.name != observed.name || recorded.uid != observed.uid {
+        return false;
+    }
+    match (recorded.sandbox_name, observed.sandbox_name) {
+        (None, _) => true,
+        (Some(expected), Some(actual)) => expected == actual,
+        _ => false,
+    }
+}
+
+/// Match the persisted storage reference to the exact assigned native Sandbox name.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures home_storage_reference_rule(assigned, storage, result)))]
+pub fn home_storage_reference_matches(assigned: Option<&[u8]>, storage: &[u8]) -> bool {
+    let Some(name) = assigned else {
+        return false;
+    };
+    if storage.len() < 5 || storage.len() - 5 != name.len() {
+        return false;
+    }
+    if storage[0] != b'h'
+        || storage[1] != b'o'
+        || storage[2] != b'm'
+        || storage[3] != b'e'
+        || storage[4] != b'-'
+    {
+        return false;
+    }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            assigned == Some(name),
+            storage.len() == name.len() + 5,
+            storage@[0] == b'h',
+            storage@[1] == b'o',
+            storage@[2] == b'm',
+            storage@[3] == b'e',
+            storage@[4] == b'-',
+            forall |i: int| 0 <= i < index ==> #[trigger] name@[i] == storage@[i + 5],
+    ))]
+    for index in 0..name.len() {
+        if name[index] != storage[index + 5] {
+            return false;
+        }
+    }
+    true
+}

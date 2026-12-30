@@ -42,6 +42,7 @@ pub mod first_message;
 pub mod first_message_shape;
 pub mod home;
 pub mod home_backup;
+pub mod home_custody;
 pub mod home_native;
 pub mod inline_workspace;
 pub mod interruption;

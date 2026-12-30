@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 
 use cma_types::SandboxId;
 
+use crate::home_custody::{home_storage_reference_matches, native_claim_visible, NativeClaimState};
 use crate::home_native::SandboxNativePool;
 use crate::SandboxModelError;
 
@@ -63,7 +64,10 @@ impl<Request: HomeVolumeAuthority + CleanupRequest + Clone> SandboxHome<Request>
                     .as_ref()
                     .and_then(|claim| claim.sandbox_name.as_ref())
                     .ok_or_else(invalid)?;
-                if receipt.storage_reference != format!("home-{name}") {
+                if !home_storage_reference_matches(
+                    Some(name.as_bytes()),
+                    receipt.storage_reference.as_bytes(),
+                ) {
                     return Err(invalid());
                 }
             }
@@ -90,7 +94,12 @@ impl<Request: HomeVolumeAuthority + CleanupRequest + Clone> SandboxHome<Request>
                     .claim
                     .as_ref()
                     .and_then(|c| c.sandbox_name.as_ref())
-                    .is_none_or(|name| receipt.storage_reference != format!("home-{name}"))
+                    .is_none_or(|name| {
+                        !home_storage_reference_matches(
+                            Some(name.as_bytes()),
+                            receipt.storage_reference.as_bytes(),
+                        )
+                    })
             {
                 return Err(invalid());
             }
@@ -112,14 +121,13 @@ impl<Request: HomeVolumeAuthority + CleanupRequest + Clone> SandboxHome<Request>
 
     /// The current claim for a Home that has not entered cleanup. A detached
     /// Home records its claim in the receipt instead of a reservation record.
-    // formal: open — Prove refusal after release, cleanup admission or completed cleanup.
+    // formal: core — Check the retained release and cleanup fields before selecting the native Claim. | home_custody::native_claim_visible
     pub fn retained_native_claim(&self) -> Option<&NativePoolClaim<Request>> {
-        if self.released
-            || self
-                .native_pool
-                .as_ref()
-                .is_some_and(|pool| pool.cleaned || pool.cleanup.is_some())
-        {
+        let pool = self.native_pool.as_deref().map(|pool| NativeClaimState {
+            cleaned: pool.cleaned,
+            cleanup_started: pool.cleanup.is_some(),
+        });
+        if !native_claim_visible(self.released, pool) {
             return None;
         }
         self.native_claim()

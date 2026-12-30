@@ -4,6 +4,7 @@ use cma_sandbox_contract::native_pool::{CleanupRequest, NativePoolCleanup};
 use serde::{Deserialize, Serialize};
 
 use super::SandboxModelError;
+use crate::home_custody::{cleanup_claim_matches, NativeClaimIdentity};
 
 /// Every transition is stored before the next provider effect. No native claim
 /// can fall back to preparing an ordinary deterministic home after a retry.
@@ -40,14 +41,18 @@ impl<Request: HomeVolumeAuthority + CleanupRequest> SandboxNativePool<Request> {
         if let Some(cleanup) = &self.cleanup {
             cleanup.validate().map_err(|_| invalid())?;
             if cleanup.request != self.request
-                || self.claim.as_ref().is_some_and(|claim| {
-                    cleanup.claim.as_ref().is_none_or(|c| {
-                        c.uid != claim.uid
-                            || c.name != claim.name
-                            || (claim.sandbox_name.is_some()
-                                && c.sandbox_name != claim.sandbox_name)
-                    })
-                })
+                || !cleanup_claim_matches(
+                    self.claim.as_ref().map(|claim| NativeClaimIdentity {
+                        name: &claim.name,
+                        uid: &claim.uid,
+                        sandbox_name: claim.sandbox_name.as_deref(),
+                    }),
+                    cleanup.claim.as_ref().map(|claim| NativeClaimIdentity {
+                        name: &claim.name,
+                        uid: &claim.uid,
+                        sandbox_name: claim.sandbox_name.as_deref(),
+                    }),
+                )
             {
                 return Err(invalid());
             }

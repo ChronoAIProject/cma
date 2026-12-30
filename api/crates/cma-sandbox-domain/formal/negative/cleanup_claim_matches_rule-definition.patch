@@ -1,0 +1,6 @@
+--- a/src/home_custody_spec.rs
++++ b/src/home_custody_spec.rs
+@@ -19,3 +19,2 @@
+             &&& r.name@ == o.name@
+-            &&& r.uid@ == o.uid@
+             &&& r.sandbox_name is Some ==> (o.sandbox_name is Some

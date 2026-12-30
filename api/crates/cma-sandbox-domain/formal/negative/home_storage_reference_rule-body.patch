@@ -1,0 +1,7 @@
+--- a/src/home_custody.rs
++++ b/src/home_custody.rs
+@@ -83,3 +83,3 @@
+     for index in 0..name.len() {
+-        if name[index] != storage[index + 5] {
++        if name[index] == storage[index + 5] {
+             return false;

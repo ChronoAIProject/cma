@@ -1,0 +1,8 @@
+--- a/src/home_custody_spec.rs
++++ b/src/home_custody_spec.rs
+@@ -33,4 +33,3 @@
+         Some(name) => storage@.len() == name@.len() + 5
+-            && storage@.take(5) =~= seq![b'h', b'o', b'm', b'e', b'-']
+-            && forall |i: int| 0 <= i < name@.len() ==> #[trigger] name@[i] == storage@[i + 5],
++            && storage@.take(5) =~= seq![b'h', b'o', b'm', b'e', b'-'],
+     }
