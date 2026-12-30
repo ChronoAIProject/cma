@@ -6,6 +6,7 @@ use super::{
     Head, TransactionLogError, MAX_BYTES, MAX_ENTRIES, MIGRATION, READER,
 };
 use crate::agent_log_codec::read_entry;
+use futures_util::future::BoxFuture;
 use layer2_core::sandbox::{
     normalize_reply_preview, store::SandboxStoreError, Agent, AgentLogEntry,
     AgentLogEvidenceChange, AgentLogKind, AgentLogProjectionState, AgentReplyPreview,
@@ -19,11 +20,13 @@ use mongodb::{
 use std::future::{Future, IntoFuture};
 
 pub trait LegacyScan: Send {
+    // An explicit Send return lets transaction callers await the observed
+    // driver future under a higher-ranked session borrow.
     fn observe<'a, F>(
         &'a mut self,
         future: F,
         record_poll: bool,
-    ) -> impl Future<Output = F::Output> + Send + 'a
+    ) -> BoxFuture<'a, F::Output>
     where
         F: Future + Send + 'a;
 
