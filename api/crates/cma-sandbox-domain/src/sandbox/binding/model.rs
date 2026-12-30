@@ -422,6 +422,8 @@ impl BindingConversation {
     pub fn creation_key(&self) -> Result<String, crate::store::SandboxStoreError> {
         cma_types::content_digest(&(&self.binding_id, self.generation, &self.conversation_id))
             .map(|hash| format!("binding:{hash}"))
-            .map_err(|e| crate::store::SandboxStoreError::Corrupt(e.to_string()))
+            .map_err(|_| {
+                crate::store::SandboxStoreError::Corrupt("content_not_serializable: content".into())
+            })
     }
 }
