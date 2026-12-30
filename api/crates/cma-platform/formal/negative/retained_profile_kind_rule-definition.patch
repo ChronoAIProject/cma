@@ -8,9 +8,9 @@ diff --git a/src/rules_spec.rs b/src/rules_spec.rs
 -    &&& (result == Some(RetainedProfileKind::Sandbox)) == sandbox
 -    &&& (result is None) == !(agent || workspace || sandbox)
 +    has_fence_date ==> (
-+        &&& (result == Some(RetainedProfileKind::Agent)) == agent
-+        &&& (result == Some(RetainedProfileKind::Workspace)) == workspace
-+        &&& (result == Some(RetainedProfileKind::Sandbox)) == sandbox
-+        &&& (result is None) == !(agent || workspace || sandbox)
++        ((result == Some(RetainedProfileKind::Agent)) == agent)
++        && ((result == Some(RetainedProfileKind::Workspace)) == workspace)
++        && ((result == Some(RetainedProfileKind::Sandbox)) == sandbox)
++        && ((result is None) == !(agent || workspace || sandbox))
 +    )
  }
