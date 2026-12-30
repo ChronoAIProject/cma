@@ -99,7 +99,7 @@ contract_nextest eg run --run-ignored only --test-threads 1 --no-fail-fast \
 contract_nextest am run --run-ignored only --test-threads 1 --no-fail-fast \
   -E 'package(=cma) and test(=store::account_erasure::catalog_fixture_tests::d5_outbox_erasure_removes_only_settled_exact_owner_rows)'
 contract_nextest am run --run-ignored only --test-threads 1 --no-fail-fast \
-  -E 'package(=cma-service-migrations) and kind(lib)'
+  -E 'package(=cma-service-migrations) and (kind(lib) or (kind(test) and binary(=boundary)))'
 contract_nextest am run --run-ignored only --test-threads 1 --no-fail-fast \
   -E 'package(=cma) and kind(test) and binary(=migration_operator_cli) and test(=activation_checks_database_privileges_and_records_the_shared_principal)'
 contract_nextest eg run --run-ignored only --test-threads 1 --no-fail-fast \

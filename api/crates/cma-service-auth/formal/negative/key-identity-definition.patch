@@ -1,0 +1,6 @@
+--- a/src/evidence_spec.rs
++++ b/src/evidence_spec.rs
+@@ -30,3 +30,2 @@
+     &&& identity.issuer.is_some() && identity.issuer->Some_0@ == issuer@
+-    &&& identity.audience.is_some() && identity.audience->Some_0@ == audience@
+     &&& identity.token_type.is_some() && identity.token_type->Some_0@ == "api_key"@

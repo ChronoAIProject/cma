@@ -114,7 +114,11 @@ async fn start_servers(
     }
     let mut servers = Vec::new();
     for index in 0..2 {
-        let replica_auth = crate::auth::AuthState::in_memory(auth.fixture_mode().clone(), None);
+        let replica_auth = crate::auth::AuthState::in_memory(
+            crate::auth::http_projection::PROJECTION,
+            auth.fixture_mode().clone(),
+            None,
+        );
         *replica_auth.fixture_metadata().write().await =
             auth.fixture_metadata().read().await.clone();
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -428,6 +432,7 @@ async fn identity(
         }));
     let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
     let auth = crate::auth::AuthState::in_memory(
+        crate::auth::http_projection::PROJECTION,
         crate::auth::AuthMode::Provider {
             base_url: base.clone(),
             client_id: "observation-fixture".into(),

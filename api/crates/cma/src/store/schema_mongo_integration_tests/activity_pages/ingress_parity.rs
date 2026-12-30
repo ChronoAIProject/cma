@@ -7,7 +7,7 @@ use axum::{
     response::{IntoResponse, Response},
     Router,
 };
-use cma_am_auth::request_audit::{self, Credential, VerifiedActor};
+use cma_auth::request_audit::{self, Credential, VerifiedActor};
 use layer1_public::{rest::admin, AuthenticatedCaller, AuthenticatedSubject};
 use layer2_core::{
     profiles::store::InMemoryProfileStore,

@@ -110,7 +110,7 @@ impl ExactKeyRetirement for QueuedRevocation {
 }
 
 pub(super) async fn assert_independent_queued_debt_holds_retirement() {
-    use cma_am_auth::auth::keys::CredentialRetirementReceipt;
+    use cma_auth::auth::keys::CredentialRetirementReceipt;
     use sha2::{Digest, Sha256};
 
     let mut f = Fixture::new("retirement_queued_debt").await;

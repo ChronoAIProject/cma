@@ -1,0 +1,7 @@
+--- a/src/authority_rules.rs
++++ b/src/authority_rules.rs
+@@ -5,3 +5,3 @@
+ pub fn accepts_shared_resource(field_count: usize, database: Option<&str>, expected: &str) -> bool {
+-    field_count == 2 && matches!(database, Some(actual) if actual == expected)
++    field_count == 2 && database.is_some()
+ }

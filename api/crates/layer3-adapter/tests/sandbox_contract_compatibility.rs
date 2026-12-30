@@ -12,8 +12,9 @@ fn recovery_requests_and_startup_readback_keep_the_adapter_identity_type() {
         r#"{"sandbox_id":"sandbox-fixture","generation":7,"home_identity":"abcdefghijklmnopqrstuvwxyz0123456789_-ABCDE"}"#,
     )
     .unwrap();
-    let validate: fn(&RuntimeStatusRequest) -> layer3_adapter::Result<()> =
-        RuntimeStatusRequest::validate;
+    let validate = |request: &RuntimeStatusRequest| -> layer3_adapter::Result<()> {
+        request.validate().map_err(Into::into)
+    };
     assert_eq!(validate(&request), Ok(()));
 
     let readback = RetainedStartupPolicyReadback {

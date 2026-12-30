@@ -1,0 +1,7 @@
+--- a/src/prompt_routing_spec.rs
++++ b/src/prompt_routing_spec.rs
+@@ -22,3 +22,3 @@
+ pub open spec fn turn_identity_rule(observed: (Option<&str>, Option<&str>), bound: (&str, &str), result: bool) -> bool {
+-    result == (observed.0.is_some() && observed.1.is_some()
++    observed.0 != Some(bound.0) || result == (observed.0.is_some() && observed.1.is_some()
+         && (observed.0->Some_0@, observed.1->Some_0@) == (bound.0@, bound.1@))

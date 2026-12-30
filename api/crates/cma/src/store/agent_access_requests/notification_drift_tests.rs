@@ -550,7 +550,8 @@ impl MongoSandboxStore {
         let mode = AuthMode::Trusted {
             subject: subject.to_string(),
         };
-        let auth = AuthState::in_memory(mode.clone(), None);
+        let auth =
+            AuthState::in_memory(crate::auth::http_projection::PROJECTION, mode.clone(), None);
         let broker = Arc::new(
             CmaServiceConnectionBroker::from_auth_config(&mode, None, auth.clone()).unwrap(),
         );

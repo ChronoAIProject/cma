@@ -1,0 +1,5 @@
+--- a/src/enforcement.rs
++++ b/src/enforcement.rs
+@@ -689,1 +689,1 @@
+-    if second.is_some() {
++    if second.is_none() {

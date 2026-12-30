@@ -1,0 +1,5 @@
+--- a/src/credential_claims_spec.rs
++++ b/src/credential_claims_spec.rs
+@@ -29,1 +29,1 @@
+-    name@ =~= "relay"@ || name@ =~= "sa"@ || name@ =~= "delegated"@
++    name@ =~= "sa"@ || name@ =~= "delegated"@

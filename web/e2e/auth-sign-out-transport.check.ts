@@ -16,7 +16,7 @@ const confirmedSignOutRequests = [
 ];
 
 const confirmationScript = readFileSync(
-  new URL('../../api/crates/cma-am-auth/src/auth/logout_confirmation.js', import.meta.url),
+  new URL('../../api/crates/cma-auth/src/auth/logout_confirmation.js', import.meta.url),
   'utf8',
 );
 

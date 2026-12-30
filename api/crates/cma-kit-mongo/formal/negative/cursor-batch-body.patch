@@ -1,0 +1,8 @@
+--- a/src/index_inventory/rules.rs
++++ b/src/index_inventory/rules.rs
+@@ -48,4 +48,4 @@
+         index += 1;
+     }
+-    Ok(entries)
++    Ok(Vec::new())
+ }

@@ -138,7 +138,7 @@ impl MongoProviderToolSource {
             .ok_or_else(refused)?;
         require_intent(&snapshot, conversation, sequence, &authority.origin)?;
         let observed = attachment.observed().ok_or_else(refused)?;
-        observed.validate_for(proxy)?;
+        observed.validate_for(proxy).map_err(AdapterError::from)?;
         let sandbox = &snapshot.resource.lineage.sandbox;
         let current_proxy = layer3_adapter::ToolProxyRequest {
             sandbox_id: sandbox.id.to_string(),
@@ -153,7 +153,9 @@ impl MongoProviderToolSource {
         };
         // Credential rotation invalidates stale proxy observations. Reobserve
         // the original runtime before admitting its descriptor reload.
-        observed.validate_for(&current_proxy)?;
+        observed
+            .validate_for(&current_proxy)
+            .map_err(AdapterError::from)?;
         let settled = if scope.numbered_open.is_some() {
             let (_, publication) = self
                 .read_numbered_open(scope, request, fence, session)

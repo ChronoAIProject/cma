@@ -44,3 +44,7 @@ impl<'de> Deserialize<'de> for PermissionLocator {
         String::deserialize(deserializer).map(Self)
     }
 }
+
+pub use agent_client_protocol_schema::v1::{
+    PermissionOptionKind, PromptResponse, RequestPermissionRequest,
+};

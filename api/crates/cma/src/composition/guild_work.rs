@@ -11,7 +11,7 @@ use crate::{
     producer_token::{oauth::ClientCredentialsProvider, TokenAsk},
     store::MongoStores,
 };
-use cma_am_auth::auth::AuthState;
+use cma_auth::auth::AuthState;
 use layer2_core::guild_shares::launch::GuildLaunchService;
 use std::sync::Arc;
 

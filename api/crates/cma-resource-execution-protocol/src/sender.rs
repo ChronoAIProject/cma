@@ -152,6 +152,10 @@ impl SenderStopReceiptV1 {
 
     /// Compare against the original receipt after validating both bindings.
     // Rule — An exact replay agrees on every receipt, request and journal field.
+    #[expect(
+        clippy::redundant_closure,
+        reason = "Verus attaches the request equality contract to the closure"
+    )]
     #[cfg_attr(verus_keep_ghost, verus_spec(r => ensures receipt_replay_rule(self, original, r)))]
     pub fn is_exact_replay_of(&self, original: &Self) -> bool {
         decisions::same_stop_receipt(
