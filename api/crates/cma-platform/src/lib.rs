@@ -7,7 +7,6 @@ pub mod activity_service;
 pub mod activity_storage;
 pub mod auth_mode;
 pub mod budget;
-mod budget_error;
 pub mod model_catalogue;
 pub mod platform;
 pub mod platform_service;

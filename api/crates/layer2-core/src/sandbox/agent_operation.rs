@@ -11,7 +11,7 @@ const MAX_OPERATION_FAILURE_DETAIL_BYTES: usize = 4 * 1024;
 
 pub use cma_conversation_types::sandbox::{AgentApprovalDecision, AgentOperationKind};
 
-pub use super::agent_operation_delivery::AgentOperationDelivery;
+pub use cma_sandbox_domain::agent_operation_delivery::AgentOperationDelivery;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]

@@ -1,6 +1,7 @@
 use cma_sandbox_domain::{status::*, SandboxCredentialRefusal, SandboxModelError};
 use vstd::prelude::*;
 
+mod budget_error_client;
 mod first_message_shape_client;
 mod provisioning_client;
 
@@ -14,6 +15,8 @@ include!("home_backup_client.rs");
 include!("lease_client.rs");
 include!("ownership_client.rs");
 include!("placement_client.rs");
+include!("queued_message_client.rs");
+include!("work_retry_client.rs");
 
 verus! {
 

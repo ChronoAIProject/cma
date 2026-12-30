@@ -2,7 +2,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::ids::{AgentId, SandboxId, WorkspaceId};
 
-pub use super::agent_log_records::*;
+pub use cma_sandbox_domain::agent_log_records::*;
 use super::lifecycle::MajorOpKind;
 use super::{SandboxStatus, TypedFailure};
 

@@ -1,6 +1,6 @@
 //! Model budget settings and accounting units supplied by operators.
 
-pub use crate::budget_error::BudgetError;
+pub use cma_sandbox_domain::budget_error::BudgetError;
 use crate::SubjectId;
 use serde::{Deserialize, Serialize};
 #[cfg(verus_keep_ghost)]

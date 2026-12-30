@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-pub use layer3_adapter::ConversationDescriptionSource as AgentDescriptionSource;
+pub use cma_sandbox_contract::conversation_observation::ConversationDescriptionSource as AgentDescriptionSource;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

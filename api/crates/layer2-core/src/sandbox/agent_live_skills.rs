@@ -11,7 +11,7 @@ const MAX_SKILLS: usize = 32;
 // At most 512 KiB of bounded installation metadata, retained in the hot Agent record.
 const MAX_ATTEMPTS: usize = 128;
 
-pub use super::agent_skill_status::AgentSkillInstallStatus;
+pub use cma_sandbox_domain::agent_skill_status::AgentSkillInstallStatus;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

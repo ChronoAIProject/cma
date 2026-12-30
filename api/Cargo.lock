@@ -935,6 +935,7 @@ dependencies = [
  "cma-runtime-policy",
  "cma-runtime-wire",
  "cma-sandbox-contract",
+ "cma-sandbox-domain",
  "cma-types",
  "futures-util",
  "jiff",
@@ -1073,9 +1074,12 @@ name = "cma-sandbox-domain"
 version = "0.1.0"
 dependencies = [
  "async-trait",
+ "cma-conversation-types",
+ "cma-sandbox-contract",
  "cma-types",
  "serde",
  "serde_json",
+ "sha2",
  "thiserror 2.0.21",
  "uuid",
 ]

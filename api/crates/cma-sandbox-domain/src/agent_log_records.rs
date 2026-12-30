@@ -1,9 +1,15 @@
 use serde::{Deserialize, Serialize};
 
-use crate::ids::{AgentId, WorkspaceId, WorktreeId};
+use cma_conversation_types::sandbox::AgentOperationKind;
+use cma_types::ids::{AgentCommandId, AgentId, WorkspaceId, WorktreeId};
 
-use super::lifecycle::MajorOpKind;
-use super::{AgentOperationDelivery, AgentOperationKind, AgentStatus, TypedFailure};
+use crate::agent_operation_delivery::AgentOperationDelivery;
+use crate::agent_runtime_metadata::AgentRuntimeMetadata;
+use crate::agent_skill_status::AgentSkillInstallStatus;
+use crate::first_message_shape::FirstMessageDelivery;
+use crate::lease::MajorOpKind;
+use crate::status::AgentStatus;
+use crate::typed_failure::TypedFailure;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -62,7 +68,7 @@ pub enum AgentLogKind {
     },
     SkillInstallationChanged {
         skill_id: String,
-        status: super::AgentSkillInstallStatus,
+        status: AgentSkillInstallStatus,
     },
     InitialPreparationFailed {
         stage: AgentPreparationStage,
@@ -176,7 +182,7 @@ pub enum AgentLogKind {
         context_window: Option<u64>,
     },
     RuntimeMetadataChanged {
-        metadata: super::AgentRuntimeMetadata,
+        metadata: AgentRuntimeMetadata,
     },
     UsageUpdated {
         input_tokens: u64,
@@ -214,7 +220,7 @@ pub enum AgentLogKind {
         to: AgentStatus,
     },
     FirstMessageChanged {
-        state: super::FirstMessageDelivery,
+        state: FirstMessageDelivery,
         recovery_generation: u32,
     },
     TitleSet {
@@ -306,15 +312,15 @@ pub struct AgentLogEntry {
 }
 
 impl AgentLogEntry {
-    pub fn originating_command(&self) -> Option<crate::ids::AgentCommandId> {
+    pub fn originating_command(&self) -> Option<AgentCommandId> {
         match &self.kind {
-            super::AgentLogKind::TurnStarted {
+            AgentLogKind::TurnStarted {
                 turn_sequence,
                 origin_key: Some(key),
                 ..
             } if *turn_sequence == self.seq => key
                 .strip_prefix("command:")
-                .map(|id| crate::ids::AgentCommandId(id.to_owned())),
+                .map(|id| AgentCommandId(id.to_owned())),
             _ => None,
         }
     }

@@ -83,7 +83,7 @@ mod agent_worktree_recovery;
 pub mod answer_deliverables;
 mod owner_agent_restart;
 pub use agent_service::{AgentRestartControl, AgentRestartObservation, AgentRestartService};
-pub mod work_retry;
+pub pub(crate) use cma_sandbox_domain::work_retry;
 pub use agent_worktree_recovery::{
     plan_agent_worktree_recovery, worktree_add_cleanup_debt, AgentWorktreeRecovery,
     AgentWorktreeRecoveryContext, AgentWorktreeRecoveryMutation,
@@ -134,11 +134,6 @@ mod binding_creation;
 mod credential;
 mod credential_prerequisite;
 mod error;
-mod agent_log_records;
-mod agent_operation_delivery;
-mod agent_runtime_metadata;
-mod agent_skill_status;
-mod typed_failure;
 mod event;
 mod failed_provision;
 mod first_message;

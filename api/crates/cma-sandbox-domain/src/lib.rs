@@ -5,9 +5,14 @@
 pub mod access_audit;
 mod access_services;
 pub mod account_deletion;
+pub mod agent_log_records;
+pub mod agent_operation_delivery;
+pub mod agent_runtime_metadata;
+pub mod agent_skill_status;
 pub mod admission;
 pub mod agent_access;
 pub mod backup_retention;
+pub mod budget_error;
 pub mod capacity_recovery;
 pub mod command_ledger;
 pub mod command_parent;
@@ -22,10 +27,13 @@ pub mod lease;
 pub mod ownership;
 pub mod pause;
 pub mod placement;
+pub mod queued_message;
 pub mod readiness;
 mod repository_credential_requirement;
 pub mod share_change;
 pub mod status;
+pub mod typed_failure;
+pub mod work_retry;
 pub mod workspace_effect;
 
 pub use access_services::validate_access_services;

@@ -1,0 +1,7 @@
+--- a/src/work_retry_spec.rs
++++ b/src/work_retry_spec.rs
+@@ -9,3 +9,3 @@
+ pub open spec fn retry_failure_budget(failure: WorkRetryFailure, budget: u32) -> bool {
+-    budget == if failure is ExternalAction { 3u32 } else { 12u32 }
++    if failure is ExternalAction { budget == 3 || budget == 4 } else { budget == 12 }
+ }

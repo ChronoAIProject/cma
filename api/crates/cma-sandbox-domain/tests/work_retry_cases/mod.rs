@@ -1,4 +1,19 @@
-use super::*;
+use cma_sandbox_domain::work_retry::{
+    work_retry_policy, WorkRetryClass, WorkRetryDecision, WorkRetryFailure,
+};
+use std::time::Duration;
+
+#[test]
+fn retry_failure_labels_and_budgets_are_stable() {
+    for (failure, label, budget) in [
+        (WorkRetryFailure::Waiting, "waiting", 12),
+        (WorkRetryFailure::Transient, "transient", 12),
+        (WorkRetryFailure::ExternalAction, "external_action", 3),
+    ] {
+        assert_eq!(failure.label(), label);
+        assert_eq!(failure.retry_budget(), budget);
+    }
+}
 
 #[test]
 fn maintenance_retries_back_off_and_keep_pending_probe_work() {
@@ -96,6 +111,32 @@ fn configured_base_is_never_shortened_or_overflowed() {
             }
         }
     }
+}
+
+#[test]
+fn retry_keeps_subsecond_precision_and_handles_maximum_duration() {
+    let retry = |attempts, base| {
+        work_retry_policy(
+            WorkRetryClass::Maintenance,
+            WorkRetryFailure::Transient,
+            attempts,
+            base,
+        )
+    };
+    assert_eq!(
+        retry(2, Duration::new(30, 1)),
+        WorkRetryDecision {
+            delay: Duration::new(120, 4),
+            parked: false,
+        }
+    );
+    assert_eq!(
+        retry(12, Duration::MAX),
+        WorkRetryDecision {
+            delay: Duration::MAX,
+            parked: true,
+        }
+    );
 }
 
 #[test]

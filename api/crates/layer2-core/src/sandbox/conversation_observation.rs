@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-pub use super::agent_runtime_metadata::{AgentDescriptionSource, AgentRuntimeMetadata};
+pub use cma_sandbox_domain::agent_runtime_metadata::{AgentDescriptionSource, AgentRuntimeMetadata};
 
 pub(super) fn record_task_preview(
     metadata: &mut AgentRuntimeMetadata,

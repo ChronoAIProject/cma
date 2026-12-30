@@ -1,0 +1,11 @@
+--- a/src/work_retry.rs
++++ b/src/work_retry.rs
+@@ -29,7 +29,7 @@
+     #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures retry_failure_label(self, result)))]
+     pub const fn label(self) -> &'static str {
+         match self {
+-            Self::Waiting => "waiting",
++            Self::Waiting => "transient",
+             Self::Transient => "transient",
+             Self::ExternalAction => "external_action",
+         }

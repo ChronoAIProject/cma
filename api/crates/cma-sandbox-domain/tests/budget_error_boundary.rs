@@ -1,6 +1,6 @@
 #[test]
 fn budget_errors_preserve_client_codes() {
-    use cma_platform::budget::BudgetError;
+    use cma_sandbox_domain::budget_error::BudgetError;
 
     for (error, code) in [
         (BudgetError::OwnerExhausted, "owner_budget_exhausted"),

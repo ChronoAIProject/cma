@@ -1,8 +1,8 @@
 use vstd::prelude::*;
 
 verus! {
-pub fn check_budget_error_codes(error: cma_platform::budget::BudgetError) {
-    use cma_platform::budget::BudgetError;
+pub fn check_budget_error_codes(error: cma_sandbox_domain::budget_error::BudgetError) {
+    use cma_sandbox_domain::budget_error::BudgetError;
 
     let owner = BudgetError::OwnerExhausted.code();
     assert(owner@ == "owner_budget_exhausted"@); // checks budget_error_code_rule with check_budget_error_codes in budget_errors_preserve_client_codes

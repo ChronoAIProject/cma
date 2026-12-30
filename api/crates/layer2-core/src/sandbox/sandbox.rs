@@ -29,7 +29,7 @@ pub struct SandboxLimits {
     pub max_agents_per_workspace: u8,
 }
 
-pub use super::typed_failure::TypedFailure;
+pub use cma_sandbox_domain::typed_failure::TypedFailure;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
