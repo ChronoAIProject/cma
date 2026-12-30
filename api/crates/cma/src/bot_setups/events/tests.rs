@@ -333,6 +333,45 @@ async fn fresh_father_event_reaches_login_with_verified_durable_context_without_
             .await
             .unwrap(),
     );
+    let original = reopened
+        .get(BINDING, conversation.as_str(), activity.event_id.as_str())
+        .await
+        .unwrap()
+        .unwrap();
+    let mut redelivery = original.clone();
+    redelivery["event_ref"] = json!("redelivered-event-reference");
+    reopened
+        .retain(
+            BINDING,
+            conversation.as_str(),
+            activity.event_id.as_str(),
+            expiry,
+            &redelivery,
+        )
+        .await
+        .unwrap();
+
+    let mut rewritten = original.clone();
+    rewritten["activity"]["kind"]["text"] = json!("different-activity");
+    assert_eq!(
+        reopened
+            .retain(
+                BINDING,
+                conversation.as_str(),
+                activity.event_id.as_str(),
+                expiry,
+                &rewritten,
+            )
+            .await,
+        Err(BotError::Conflict),
+    );
+    assert_eq!(
+        reopened
+            .get(BINDING, conversation.as_str(), activity.event_id.as_str())
+            .await
+            .unwrap(),
+        Some(original),
+    );
     *backend.contexts.lock().unwrap() = reopened.clone();
     let (gateway_url, gateway_task) =
         serve(cmaeg::http::tools::router(gateway(&provider, keys))).await;
