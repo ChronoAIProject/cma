@@ -216,6 +216,7 @@ pub struct Config {
     pub mongodb_database: String,
     pub mongodb_authority: cma_service_auth::mongodb_authority::MongoAuthorityMode,
     pub deployment_id: String,
+    pub(crate) valkey_wake_endpoint: Option<String>,
     pub runtime: RuntimeConfig,
     pub(crate) staging_startup_failure:
         Option<layer3_adapter::runtime_bootstrap::StagingStartupFailure>,
@@ -327,6 +328,7 @@ impl Config {
             mongodb_authority,
             deployment_id,
         } = shell_settings::database(&mut lookup)?;
+        let valkey_wake_endpoint = lookup("CHRONO_VALKEY_WAKE_URL").unwrap_or_default();
         let runtime = RuntimeConfig::from_lookup(&mut lookup, provider)?;
         let execution = execution::from_lookup(&mut lookup)?;
         let mut baseline_services = parse_service_ids(
@@ -413,6 +415,7 @@ impl Config {
             mongodb_database,
             mongodb_authority,
             deployment_id,
+            valkey_wake_endpoint,
             runtime,
             staging_startup_failure: startup_failure_fixture::from_lookup(
                 &mut lookup,

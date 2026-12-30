@@ -1,0 +1,5 @@
+--- a/src/wake.rs
++++ b/src/wake.rs
+@@ -40,1 +40,1 @@
+-        return None;
++        return decode(bytes, bucket_count);

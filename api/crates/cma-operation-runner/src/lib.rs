@@ -7,6 +7,7 @@ pub mod discovery;
 pub mod memory_effect;
 pub mod memory_write;
 pub mod transaction;
+pub mod wake_bus;
 pub mod writer;
 
 pub mod removal;

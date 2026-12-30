@@ -1,3 +1,5 @@
+use cma_kit_redis::WakeEvent;
+use cma_operation_runner::wake_bus::local_wake;
 use cma_operation_runner::claim::*;
 use cma_operation_runner::discovery::*;
 use cma_operation_runner::transaction::*;
@@ -368,6 +370,15 @@ pub fn check_memory_creation(preparation: MemoryPreparation, request: ClaimReque
 {
     let result = plan_memory_creation(preparation, None, id, request);
     assert(result is Decline); // checks memory_creation_result with check_memory_creation in writer::memory_creation_requires_unclaimed_preparation
+}
+
+pub fn check_local_wake() {
+    let assigned = local_wake(WakeEvent::Discovery(7), true, &[3, 7, 8]);
+    let moved = local_wake(WakeEvent::Discovery(7), true, &[3, 8]);
+    let draining = local_wake(WakeEvent::Discovery(7), false, &[7]);
+    let recovered = local_wake(WakeEvent::Subscribed, true, &[7]);
+    let unassigned = local_wake(WakeEvent::Subscribed, true, &[]);
+    assert(assigned && !moved && !draining && recovered && !unassigned); // checks local_wake_rule with check_local_wake in wake_follows_live_scope_and_refuses_draining_members
 }
 
 }

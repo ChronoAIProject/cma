@@ -1,0 +1,38 @@
+[package]
+name = "cma-kit-redis"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+metrics.workspace = true
+redis = { version = "=1.8.6", default-features = false, features = ["tokio-rustls-comp", "tls-rustls-webpki-roots"] }
+tokio.workspace = true
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(verus_keep_ghost)'] }
+
+[package.metadata.cma]
+side = "shared"
+layer = "helper"
+role = "kit"
+draft = false
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Send and receive bounded, scoped, best-effort wake notifications, and back off from an unavailable transport."
+items = ["AddressPart", "WakeConfig", "WakeConfigError", "WakeEvent", "WakePublisher", "WakeDriver"]
+
+[[package.metadata.cma.does_not]]
+check = "person"
+text = "Leave placement, work selection, ownership, durable state and policy to the caller."
+
+[[package.metadata.cma.use_when]]
+check = "callers"
+text = "Use from the composition root and runner wake boundary."
+crates = ["cma", "cma-operation-runner"]
+
+[[package.metadata.cma.do_not_use_when]]
+check = "person"
+text = "Use the authoritative store and normal discovery to select and claim work."

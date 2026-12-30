@@ -34,6 +34,18 @@
       "library": "cma_runtime_wire",
       "crate_types": ["lib"],
       "features": []
+    },
+    {
+      "caller": "cma_operation_runner",
+      "caller_kind": "lib",
+      "alias": "cma_kit_redis",
+      "package": "cma-kit-redis",
+      "version": "0.1.0",
+      "library": "cma_kit_redis",
+      "crate_types": [
+        "lib"
+      ],
+      "features": []
     }
   ]
 }

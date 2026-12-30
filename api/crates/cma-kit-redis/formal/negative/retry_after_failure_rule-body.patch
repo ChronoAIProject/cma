@@ -1,0 +1,5 @@
+--- a/src/breaker.rs
++++ b/src/breaker.rs
+@@ -28,1 +28,1 @@
+-        delay_ms: (delay * 2).min(2_000),
++        delay_ms: delay,

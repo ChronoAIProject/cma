@@ -1,0 +1,5 @@
+--- a/src/wake_spec.rs
++++ b/src/wake_spec.rs
+@@ -36,1 +36,1 @@
+-    &&& result is Some ==> result->Some_0 as int == now as int + 100
++    &&& result is Some ==> result->Some_0 as int >= now as int + 100

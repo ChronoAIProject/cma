@@ -238,6 +238,50 @@ pub(in crate::agent_manager::relay) mod poke_contracts {
         assert!(receiver_prepared.notified().now_or_never().is_none());
     }
 
+    #[tokio::test]
+    async fn valkey_hint_wakes_only_current_discovery_lanes_and_refuses_after_drain() {
+        use cma_kit_redis::WakeEvent;
+
+        let (_, replicas) = cluster(2).await;
+        let (other, _) = configure(&replicas[0]).await;
+        let (receiver, lanes) = configure(&replicas[1]).await;
+        let own = receiver.fixture_view().unwrap().my_assigned_buckets()[0];
+        let foreign = other.fixture_view().unwrap().my_assigned_buckets()[0];
+        let command = Arc::new(Notify::new());
+        let warm = receiver.lane_notify(WorkKind::WarmPool);
+        let prepared = receiver.lane_notify(WorkKind::PreparedBuffer);
+        receiver.attach_command_admitted(command.clone());
+
+        receiver.receive_valkey(WakeEvent::Discovery(foreign));
+        assert!(lanes
+            .iter()
+            .all(|lane| lane.notified().now_or_never().is_none()));
+        assert!(command.notified().now_or_never().is_none());
+        assert!(warm.notified().now_or_never().is_none());
+        assert!(prepared.notified().now_or_never().is_none());
+
+        receiver.receive_valkey(WakeEvent::Discovery(own));
+        for lane in &lanes {
+            assert!(lane.notified().now_or_never().is_some());
+        }
+        assert!(command.notified().now_or_never().is_some());
+        assert!(warm.notified().now_or_never().is_some());
+        assert!(prepared.notified().now_or_never().is_none());
+
+        receiver
+            .drain(Instant::now() + Duration::from_secs(1))
+            .await
+            .unwrap();
+        receiver.receive_valkey(WakeEvent::Discovery(own));
+        receiver.receive_valkey(WakeEvent::Subscribed);
+        assert!(lanes
+            .iter()
+            .all(|lane| lane.notified().now_or_never().is_none()));
+        assert!(command.notified().now_or_never().is_none());
+        assert!(warm.notified().now_or_never().is_none());
+        assert!(prepared.notified().now_or_never().is_none());
+    }
+
     async fn wait_for_attempt(wake: &WakeAfterCommit, recipient: &str, bucket: u16) -> Instant {
         timeout(Duration::from_secs(1), async {
             loop {

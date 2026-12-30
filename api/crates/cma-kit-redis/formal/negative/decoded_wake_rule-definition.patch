@@ -1,0 +1,5 @@
+--- a/src/wake_spec.rs
++++ b/src/wake_spec.rs
+@@ -23,1 +23,1 @@
+-    &&& shard is Some ==> shard->Some_0 as int == wire_shard(bytes)
++    &&& shard is Some ==> shard->Some_0 < bucket_count

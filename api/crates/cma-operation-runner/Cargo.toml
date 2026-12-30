@@ -6,6 +6,7 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+cma-kit-redis.workspace = true
 cma-operation.workspace = true
 cma-runtime-wire = { path = "../cma-runtime-wire" }
 cma-sandbox-domain.workspace = true
@@ -58,6 +59,8 @@ items = [
     "claim::WorkspaceProbe::resolved_commit_present",
     "claim::workspace_claim",
     "claim::workspace_probe",
+    "wake_bus",
+    "wake_bus::local_wake",
     "writer",
     "discovery",
     "discovery::OutsidePlacement",
@@ -331,6 +334,11 @@ items = [
     "removal::removal_receipt_matches",
     "removal::removal_victims_match",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Admit optional discovery notifications only for a serving runner's current shard assignment."
+items = ["wake_bus::local_wake"]
 
 [[package.metadata.cma.does_not]]
 check = "person"

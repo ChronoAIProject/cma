@@ -1,0 +1,5 @@
+--- a/src/wake.rs
++++ b/src/wake.rs
+@@ -69,1 +69,1 @@
+-    if now < next {
++    if now <= next {

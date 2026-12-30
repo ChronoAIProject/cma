@@ -1,0 +1,5 @@
+--- a/src/breaker_spec.rs
++++ b/src/breaker_spec.rs
+@@ -12,1 +12,1 @@
+-    &&& (delay < 1_000 ==> result.delay_ms as int == 2 * delay)
++    &&& (delay < 1_000 ==> result.delay_ms as int <= 2 * delay)
