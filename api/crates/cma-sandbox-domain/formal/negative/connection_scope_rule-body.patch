@@ -1,7 +1,6 @@
 --- a/src/connection_scope.rs
 +++ b/src/connection_scope.rs
-@@ -29,3 +29,3 @@
-         if services[index] == service {
--            return connection_text_is_valid(id);
-+            return true;
-         }
+@@ -29,3 +29,2 @@
+     !name.is_empty()
+-        && name.len() <= 128
+         && name.iter().all(

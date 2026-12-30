@@ -1,6 +1,6 @@
 --- a/src/agent_access_requests/validation.rs
 +++ b/src/agent_access_requests/validation.rs
-@@ -186,3 +186,3 @@
+@@ -184,3 +184,3 @@
      }
 -    record_checks::binding_matches(sandbox, scope, connection.is_some(), binding)
 +    true

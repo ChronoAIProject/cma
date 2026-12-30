@@ -1,6 +1,0 @@
---- a/src/connection_scope.rs
-+++ b/src/connection_scope.rs
-@@ -11,3 +11,2 @@
-     !bytes.is_empty()
--        && bytes.len() <= 128
-         && bytes.iter().all(

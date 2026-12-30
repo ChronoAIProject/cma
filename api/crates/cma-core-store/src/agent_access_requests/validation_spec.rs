@@ -1,4 +1,4 @@
-use cma_sandbox_domain::connection_scope::{connection_scope_rule, connection_text_rule};
+use cma_sandbox_domain::connection_scope::connection_scope_rule;
 
 verus! {
 
@@ -54,11 +54,11 @@ pub open spec fn access_record_evidence_rule<A>(e: &RecordEvidence, decision: Re
     &&& (!valid ==> result == Err(()))
 }
 
-pub open spec fn access_connection_scope_rule(connection: Option<Connection>, services: Seq<&str>, sandbox: &str, scope: Option<u64>, binding: Option<(&str, u64)>, valid: bool) -> bool {
+pub open spec fn access_connection_scope_rule(connection: Option<Connection>, services: &[&str], sandbox: &str, scope: Option<u64>, binding: Option<(&str, u64)>, valid: bool) -> bool {
     let valid_scope = {
         &&& (connection.is_some() ==> {
             let selected = connection.unwrap();
-            connection_scope_rule(selected.service, selected.id@, services, true)
+            connection_scope_rule(selected.id@, Some((selected.service, services)), true)
         })
         &&& record_checks::connection_binding_identity(sandbox, scope, connection.is_some(), binding, true)
     };
@@ -67,7 +67,7 @@ pub open spec fn access_connection_scope_rule(connection: Option<Connection>, se
 }
 
 pub open spec fn approved_name_is_valid(service: &str) -> bool {
-    connection_text_rule(vstd::utf8::encode_utf8(service@), true)
+    connection_scope_rule(vstd::utf8::encode_utf8(service@), None, true)
 }
 
 pub open spec fn approved_in_order(services: Seq<&str>, index: int) -> bool {

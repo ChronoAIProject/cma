@@ -777,8 +777,7 @@ check = "exports"
 text = "Validate a connection identifier and require its selected service to belong to the supplied scope."
 items = [
     "connection_scope",
-    "connection_scope::connection_matches_scope",
-    "connection_scope::connection_text_is_valid",
+    "connection_scope::connection_value_is_valid",
 ]
 
 [[package.metadata.cma.does_not]]

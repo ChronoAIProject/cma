@@ -1,6 +1,6 @@
 //! Storage admission after decoding the existing Agent Access record values.
 
-use cma_sandbox_domain::connection_scope::{connection_matches_scope, connection_text_is_valid};
+use cma_sandbox_domain::connection_scope::connection_value_is_valid;
 
 use super::collections;
 use super::owner_authority;
@@ -169,7 +169,7 @@ pub struct Connection<'a> {
 }
 
 // Rule — A selected connection must belong to the approved service scope and the retained binding must match.
-#[cfg_attr(verus_keep_ghost, verus_spec(valid => ensures access_connection_scope_rule(connection, services@, sandbox, scope, binding, valid)))]
+#[cfg_attr(verus_keep_ghost, verus_spec(valid => ensures access_connection_scope_rule(connection, services, sandbox, scope, binding, valid)))]
 pub fn connection_scope_is_valid(
     connection: Option<Connection<'_>>,
     services: &[&str],
@@ -178,7 +178,7 @@ pub fn connection_scope_is_valid(
     binding: Option<(&str, u64)>,
 ) -> bool {
     if let Some(selected) = connection {
-        if !connection_matches_scope(selected.service, selected.id, services) {
+        if !connection_value_is_valid(selected.id, Some((selected.service, services))) {
             return false;
         }
     }
@@ -214,7 +214,7 @@ pub fn approval_is_valid(approval: Approval<'_>, proposed: &[&str], approved: &[
     while index < approved.len() {
         let service = approved[index];
         let name = service.as_bytes();
-        if !connection_text_is_valid(name) {
+        if !connection_value_is_valid(name, None) {
             #[cfg(verus_keep_ghost)]
             ::vstd::prelude::proof! {
                 assert(!approved_name_is_valid(approved@[index as int]));

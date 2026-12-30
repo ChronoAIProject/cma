@@ -1,6 +1,0 @@
---- a/src/connection_scope_spec.rs
-+++ b/src/connection_scope_spec.rs
-@@ -8,3 +8,2 @@
-     &&& (valid ==> 1 <= bytes.len() <= 128)
--    &&& (valid ==> forall |i: int| 0 <= i < bytes.len() ==> connection_byte(#[trigger] bytes[i]))
-     &&& ((1 <= bytes.len() <= 128
