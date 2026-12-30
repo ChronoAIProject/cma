@@ -39,6 +39,8 @@ pub mod desktop_telemetry;
 pub mod durable_recovery;
 pub mod model_budget_problem;
 pub mod model_funding_problem;
+#[path = "rest/notifications.rs"]
+pub mod notifications;
 pub mod request_custody;
 pub mod resource_auth;
 mod response_binding;

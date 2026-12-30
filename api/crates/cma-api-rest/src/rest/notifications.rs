@@ -22,8 +22,8 @@ use utoipa::ToSchema;
 
 use crate::AuthenticatedCaller;
 
-use super::{
-    idempotency::IdempotencyKey, problem_document, problem_response, BodyProblem, ProblemDocument,
+use crate::rest::{
+    problem_document, problem_response, BodyProblem, IdempotencyKey, ProblemDocument,
 };
 
 #[derive(Deserialize, ToSchema)]
@@ -247,7 +247,8 @@ fn failure(error: SendError) -> Response {
         PreviewRequest,
         SendRequest,
         PreviewResponse,
-        SendResponse
+        SendResponse,
+        ProblemDocument
     ))
 )]
 struct AdminNotificationsApi;
@@ -255,39 +256,4 @@ struct AdminNotificationsApi;
 pub fn document() -> utoipa::openapi::OpenApi {
     use utoipa::OpenApi as _;
     AdminNotificationsApi::openapi()
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn notification_send_contract_has_typed_targets_and_requires_a_key() {
-        let schema = serde_json::to_value(document()).unwrap();
-        let preview = &schema["paths"]["/api/v1/admin/notifications/preview"]["post"];
-        let send = &schema["paths"]["/api/v1/admin/notifications"]["post"];
-        assert!(preview["responses"]["200"].is_object());
-        assert!(send["responses"]["201"].is_object());
-        let params = send["parameters"].as_array().unwrap();
-        assert!(params
-            .iter()
-            .any(|p| p["name"] == "Idempotency-Key" && p["in"] == "header"));
-
-        let direct: AudienceBody =
-            serde_json::from_str(r#"{"kind":"direct","recipient":"ada"}"#).unwrap();
-        assert_eq!(
-            AdminAudience::from(direct),
-            AdminAudience::Direct(SubjectId::new("ada"))
-        );
-        let agent: LinkBody =
-            serde_json::from_str(r#"{"kind":"agent","id":"agt_sample"}"#).unwrap();
-        assert_eq!(
-            NotificationLink::from(agent),
-            NotificationLink::Agent(AgentId("agt_sample".into()))
-        );
-        assert!(
-            serde_json::from_str::<LinkBody>(r#"{"kind":"url","id":"https://example.net/"}"#)
-                .is_err()
-        );
-    }
 }

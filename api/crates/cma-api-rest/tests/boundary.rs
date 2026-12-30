@@ -1266,3 +1266,39 @@ fn capacity_split_preserves_admission_limits() {
     assert_eq!(unpooled_reserve(8, 8), None);
     assert_eq!(unpooled_reserve(1, 8), Some(8));
 }
+
+#[test]
+fn notification_send_contract_has_typed_targets_and_requires_a_key() {
+    let schema = serde_json::to_value(cma_api_rest::notifications::document()).unwrap();
+    let preview = &schema["paths"]["/api/v1/admin/notifications/preview"]["post"];
+    let send = &schema["paths"]["/api/v1/admin/notifications"]["post"];
+    assert!(preview["responses"]["200"].is_object());
+    assert!(send["responses"]["201"].is_object());
+    assert!(send["responses"]["409"].is_object());
+    assert!(send["responses"]["429"].is_object());
+    let params = send["parameters"].as_array().unwrap();
+    let key = params
+        .iter()
+        .find(|param| param["name"] == "Idempotency-Key" && param["in"] == "header")
+        .unwrap();
+    assert_eq!(key["required"], true);
+
+    let schemas = &schema["components"]["schemas"];
+    assert_eq!(
+        schemas["SendRequest"]["properties"]["target"]["$ref"],
+        "#/components/schemas/AudienceBody"
+    );
+    let audience = schemas["AudienceBody"]["oneOf"].as_array().unwrap();
+    assert!(audience.iter().any(|variant| {
+        variant["properties"]["kind"]["enum"] == json!(["direct"])
+            && variant["properties"]["recipient"]["type"] == "string"
+    }));
+    let links = schemas["LinkBody"]["oneOf"].as_array().unwrap();
+    assert_eq!(links.len(), 3);
+    for kind in ["sandbox", "agent", "platform_settings"] {
+        assert!(links
+            .iter()
+            .any(|variant| { variant["properties"]["kind"]["enum"] == json!([kind]) }));
+    }
+    assert!(schemas["ProblemDocument"].is_object());
+}
