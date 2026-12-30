@@ -10,6 +10,12 @@ fn admin_audience_keeps_the_recipient_and_exact_cutoff() {
     assert_eq!(direct.at(20), Audience::Direct("ada"));
     assert_eq!(broadcast.target(), AdminTarget::Broadcast);
     assert_eq!(broadcast.at(20), Audience::Broadcast(20));
+}
+
+#[test]
+fn admin_audience_wire_preserves_tags_and_rejects_mismatches() {
+    let direct = AdminAudience::Direct("ada".into());
+    let broadcast = AdminAudience::Broadcast;
     let direct_wire = serde_json::json!({"kind":"direct", "recipient":"ada"});
     let broadcast_wire = serde_json::json!({"kind":"broadcast"});
     assert_eq!(serde_json::to_value(&direct).unwrap(), direct_wire);
@@ -22,6 +28,13 @@ fn admin_audience_keeps_the_recipient_and_exact_cutoff() {
         serde_json::from_value::<AdminAudience>(broadcast_wire).unwrap(),
         broadcast
     );
+    for invalid in [
+        serde_json::json!({"kind":"direct"}),
+        serde_json::json!({"kind":"broadcast", "recipient":"ada"}),
+        serde_json::json!({"kind":"other"}),
+    ] {
+        assert!(serde_json::from_value::<AdminAudience>(invalid).is_err());
+    }
 }
 
 #[test]

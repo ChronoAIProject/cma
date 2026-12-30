@@ -11,11 +11,36 @@ use vstd::prelude::*;
 include!("service_spec.rs");
 
 /// Deliver to one registered subject or the broadcast cohort.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "kind", content = "recipient", rename_all = "snake_case")]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub enum AdminAudience {
     Direct(String),
     Broadcast,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(rename = "AdminAudience")]
+struct AudienceWire<Kind, Recipient> {
+    kind: Kind,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    recipient: Option<Recipient>,
+}
+
+impl Serialize for AdminAudience {
+    // formal: core — Serialize the kind and optional recipient in the derived wire shape. | service::AdminAudience::wire_parts
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let (kind, recipient) = self.wire_parts();
+        AudienceWire { kind, recipient }.serialize(serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for AdminAudience {
+    // formal: core — Pass the decoded kind and recipient to the audience rule and report its refusal through Serde. | service::AdminAudience::from_wire_parts
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let wire = AudienceWire::<String, String>::deserialize(deserializer)?;
+        Self::from_wire_parts(wire.kind.as_str(), wire.recipient)
+            .ok_or_else(|| serde::de::Error::custom("invalid notification audience"))
+    }
 }
 
 /// Navigation uses known application destinations. The target still requires access.
@@ -58,6 +83,25 @@ pub enum SendError {
 }
 
 impl AdminAudience {
+    /// Identify the exact kind and recipient to write.
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures encode_admin_audience_result(self, result)))]
+    pub fn wire_parts(&self) -> (&'static str, Option<&str>) {
+        match self {
+            Self::Direct(subject) => ("direct", Some(subject.as_str())),
+            Self::Broadcast => ("broadcast", None),
+        }
+    }
+
+    /// Decode an audience only when the tag and recipient agree.
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures decode_admin_audience_result(kind, recipient, result)))]
+    pub fn from_wire_parts(kind: &str, recipient: Option<String>) -> Option<Self> {
+        match recipient {
+            Some(subject) if kind == "direct" => Some(Self::Direct(subject)),
+            None if kind == "broadcast" => Some(Self::Broadcast),
+            _ => None,
+        }
+    }
+
     /// Borrow the request target before a registration cutoff is chosen.
     #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures admin_target_result(self, result)))]
     pub fn target(&self) -> AdminTarget<'_> {

@@ -4,6 +4,26 @@ use vstd::prelude::*;
 
 verus! {
 
+pub fn check_admin_audience_encoding(recipient: String) {
+    let ghost expected = recipient@;
+    let direct = AdminAudience::Direct(recipient);
+    let broadcast = AdminAudience::Broadcast;
+    let (direct_kind, direct_recipient) = direct.wire_parts();
+    let (broadcast_kind, broadcast_recipient) = broadcast.wire_parts();
+    let ghost keeps_recipient = match direct_recipient { Some(subject) => subject@ == expected, None => false };
+    assert(direct_kind@ == "direct"@ && keeps_recipient && broadcast_kind@ == "broadcast"@ && broadcast_recipient is None); // checks encode_admin_audience_result with notifications::check_admin_audience_encoding in admin_audience_wire_preserves_tags_and_rejects_mismatches
+}
+
+pub fn check_admin_audience_decoding(recipient: String) {
+    proof { reveal_strlit("direct"); reveal_strlit("broadcast"); }
+    let ghost expected = recipient@;
+    let direct = AdminAudience::from_wire_parts("direct", Some(recipient));
+    let broadcast = AdminAudience::from_wire_parts("broadcast", None);
+    let missing = AdminAudience::from_wire_parts("direct", None);
+    let ghost keeps_recipient = match direct { Some(AdminAudience::Direct(subject)) => subject@ == expected, _ => false };
+    assert(keeps_recipient && broadcast == Some(AdminAudience::Broadcast) && missing is None); // checks decode_admin_audience_result with notifications::check_admin_audience_decoding in admin_audience_wire_preserves_tags_and_rejects_mismatches
+}
+
 pub fn check_admin_target(recipient: String) {
     let ghost expected = recipient@;
     let direct = AdminAudience::Direct(recipient);
