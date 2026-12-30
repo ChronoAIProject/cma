@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/writer_gate_rules.rs
++++ b/src/agent_log_segments/writer_gate_rules.rs
+@@ -91,3 +91,3 @@
+         && token_scalars_valid(seed)
+-        && (basis_points == 0 || !seed.is_empty())
++        && true
+         && (!enabled || count > 0 || basis_points > 0)

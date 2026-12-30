@@ -64,7 +64,7 @@ fn policies_refuse_wildcards_duplicates_unknown_fields_and_unbounded_cohorts() {
     bounded.agents.clear();
     bounded.owners = vec!["x".repeat(513)];
     assert!(bounded.validate().is_err());
-    assert!(Policy::parse(&" ".repeat(MAX_POLICY_JSON + 1)).is_err());
+    assert!(Policy::parse(&" ".repeat(48 * 1024 + 1)).is_err());
 }
 
 #[test]

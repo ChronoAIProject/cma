@@ -22,11 +22,7 @@ pub struct SlotClaim<'a> {
     pub slot: &'a Slot,
 }
 
-#[derive(Debug)]
-pub enum SlotWriteError {
-    Encoding,
-    Driver(mongodb::error::Error),
-}
+pub type SlotWriteError = rules::SlotWriteFailure<mongodb::error::Error>;
 
 impl SlotClaim<'_> {
     /// Match the observed gate and cap the new or replaced slot with database time.

@@ -649,3 +649,13 @@ mod scoped_evidence_client;
 mod scoped_workspace_page_client;
 
 mod workspace_lease_choice_client;
+
+mod rollout_gate_client;
+
+mod writer_capacity_client;
+mod writer_rollover_client;
+mod writer_encoding_client;
+mod writer_head_client;
+mod writer_preflight_client;
+mod writer_seal_client;
+mod writer_batch_client;

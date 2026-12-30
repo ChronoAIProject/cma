@@ -20,7 +20,7 @@ pub mod rules;
 pub use rules::{AdmissionKind, GateName, GateProof};
 use rules::{DigestKind, Fingerprint, Request, Stored};
 
-fn fingerprint(value: &Binary) -> Fingerprint<'_> {
+pub(crate) fn fingerprint(value: &Binary) -> Fingerprint<'_> {
     use mongodb::bson::spec::BinarySubtype;
     let kind = match value.subtype {
         BinarySubtype::Generic => DigestKind::Generic,

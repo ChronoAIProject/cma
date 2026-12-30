@@ -693,3 +693,24 @@ mod title_evidence;
 
 #[path = "boundary/workspace_scoped_evidence.rs"]
 mod workspace_scoped_evidence;
+
+#[path = "boundary/writer_capacity.rs"]
+mod writer_capacity;
+
+#[path = "boundary/writer_rollover.rs"]
+mod writer_rollover;
+
+#[path = "boundary/writer_encoding.rs"]
+mod writer_encoding;
+
+#[path = "boundary/writer_head.rs"]
+mod writer_head;
+
+#[path = "boundary/writer_preflight.rs"]
+mod writer_preflight;
+
+#[path = "boundary/writer_seal.rs"]
+mod writer_seal;
+
+#[path = "boundary/writer_batch.rs"]
+mod writer_batch;

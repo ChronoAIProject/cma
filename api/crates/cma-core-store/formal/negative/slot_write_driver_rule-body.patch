@@ -1,0 +1,10 @@
+--- a/src/agent_log_storage/rollout_slots/rules.rs
++++ b/src/agent_log_storage/rollout_slots/rules.rs
+@@ -502,4 +502,4 @@
+         SlotWriteFailure::Encoding => None,
+-        SlotWriteFailure::Driver(error) => Some(error),
+-    }
+-}
++        SlotWriteFailure::Driver(_) => None,
++    }
++}

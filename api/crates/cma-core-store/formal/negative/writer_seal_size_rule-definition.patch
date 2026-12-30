@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/writer_plan/seal_fields_spec.rs
++++ b/src/agent_log_segments/writer_plan/seal_fields_spec.rs
+@@ -25,3 +25,3 @@
+     pub open spec fn writer_seal_size_rule(encoded: usize, fits: bool) -> bool {
+-        fits == (encoded <= 1_048_576)
++        fits ==> encoded <= 1_048_576
+     }

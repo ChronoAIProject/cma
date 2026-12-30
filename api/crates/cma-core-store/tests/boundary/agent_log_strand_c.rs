@@ -1571,3 +1571,349 @@ fn dormant_read_plans_keep_metadata_and_exact_boundaries() {
     );
     assert_eq!((source.sort, source.hint), (1, "agent_log_sequence"));
 }
+
+#[test]
+fn rollout_policy_and_gate_boundaries() {
+    use cma_core_store::agent_log_segments::writer_gate::{rules, GateName, GateRecord, Policy};
+    use mongodb::bson::{self, Bson};
+
+    let valid = Policy {
+        enabled: true,
+        agents: vec!["same".into()],
+        owners: vec!["same".into()],
+        cohort_seed: "é".repeat(64),
+        basis_points: 10_000,
+    };
+    let json = serde_json::to_string(&valid).unwrap();
+    let at_limit = format!("{json}{}", " ".repeat(49_152 - json.len()));
+    assert_eq!(Policy::parse(&at_limit).unwrap(), valid);
+    assert!(Policy::parse(&(at_limit + " ")).is_err());
+    assert!(rules::policy_json_fits(&[0; 49_152]));
+    assert!(!rules::policy_json_fits(&[0; 49_153]));
+
+    assert!(rules::token_scalars_valid("é中"));
+    for invalid in ["a\u{85}b", "a\u{a0}b", "a\0b"] {
+        assert!(!rules::token_scalars_valid(invalid));
+    }
+    assert!(rules::cohort_ids_valid(&["é".repeat(256)]));
+    assert!(!rules::cohort_ids_valid(&["é".repeat(257)]));
+    assert!(!rules::cohort_ids_valid(&["same".into(), "same".into()]));
+    assert!(!rules::cohort_ids_valid(&["*".into()]));
+    let too_long = Policy {
+        cohort_seed: "é".repeat(65),
+        ..valid.clone()
+    };
+    assert!(Policy::parse(&serde_json::to_string(&too_long).unwrap()).is_err());
+
+    let gate = GateRecord {
+        name: GateName::Segments,
+        format_version: 1,
+        revision: 7,
+        admission_fence: 0,
+        policy: valid,
+        slots: vec![],
+    };
+    let row = bson::serialize_to_document(&gate).unwrap();
+    assert_eq!(
+        GateRecord::read(GateName::Segments, row.clone()).unwrap(),
+        gate
+    );
+    assert!(GateRecord::read(GateName::CapacityRecovery, row.clone()).is_err());
+    for (field, value) in [
+        ("format_version", 1),
+        ("revision", 7),
+        ("admission_fence", 0),
+    ] {
+        let mut narrow = row.clone();
+        narrow.insert(field, Bson::Int32(value));
+        assert!(GateRecord::read(GateName::Segments, narrow).is_err());
+    }
+    let mut recovery = row;
+    recovery.insert("_id", "agent_log_capacity_recovery_v1");
+    assert!(GateRecord::read(GateName::CapacityRecovery, recovery).is_err());
+    let lookup = rules::gate_lookup(GateName::CapacityRecovery);
+    assert_eq!(
+        (
+            lookup.collection,
+            lookup.id_field,
+            lookup.name,
+            lookup.snapshot
+        ),
+        ("agent_log_gates", "_id", GateName::CapacityRecovery, false)
+    );
+    assert_eq!(
+        rules::pending_gate_order(),
+        [GateName::CapacityRecovery, GateName::Segments]
+    );
+    assert!(!rules::pending_gate_continues(None));
+    assert!(!rules::pending_gate_continues(Some(false)));
+    assert!(rules::pending_gate_continues(Some(true)));
+    let (tag, fields) = rules::cohort_hash_fields("seed", "agent", "created");
+    assert_eq!(tag.as_bytes(), b"cma.agent-log.cohort.v1\0");
+    assert_eq!(fields, ["seed", "agent", "created"]);
+    let mut digest = [0u8; 32];
+    digest[6..9].copy_from_slice(&[1, 2, 9]);
+    assert_eq!(rules::cohort_digest_bucket(&digest), 258);
+    assert_eq!(rules::cohort_digest_bucket(&[u8::MAX; 32]), 1615);
+    assert!(rules::cohort_threshold(258, 259));
+    assert!(!rules::cohort_threshold(258, 258));
+    assert!(gate.policy.selects("same", "foreign", "created"));
+    assert!(gate.policy.selects("foreign", "same", "created"));
+    assert!(!Policy {
+        enabled: false,
+        ..gate.policy
+    }
+    .selects("same", "same", "created"));
+
+    let fence = rules::gate_fence_plan(GateName::CapacityRecovery, true, 7, 3);
+    assert!(
+        matches!(fence, rules::FencePlan::Write { proof, admission_fence: 3 }
+        if proof.name == GateName::CapacityRecovery && proof.revision == 7)
+    );
+    assert!(matches!(
+        rules::gate_fence_plan(GateName::Segments, true, 7, i64::MAX),
+        rules::FencePlan::Exhausted
+    ));
+    assert!(matches!(
+        rules::gate_fence_plan(GateName::Segments, false, 7, i64::MAX),
+        rules::FencePlan::Closed
+    ));
+
+    let current = || rules::CurrentGate {
+        revision: 7,
+        seed: "seed",
+        admission_fence: 3,
+        slots: &[9, 4],
+    };
+    assert!(rules::gate_replacement_plan(6, "seed", Some(current())).is_none());
+    assert!(rules::gate_replacement_plan(7, "other", Some(current())).is_none());
+    let next = rules::gate_replacement_plan(7, "seed", Some(current())).unwrap();
+    assert_eq!(
+        (next.incumbent, next.admission_fence, next.slots),
+        (Some((7, 3)), 3, &[9, 4][..])
+    );
+    let insert = rules::gate_replacement_plan::<u8>(0, "seed", None).unwrap();
+    assert_eq!(
+        (insert.incumbent, insert.admission_fence, insert.slots),
+        (None, 0, &[][..])
+    );
+}
+
+
+#[test]
+fn preparation_slot_custody_binds_actual_fields() {
+    use cma_core_store::agent_log_storage::{
+        publication_admission::rules::{AdmissionKind, DigestKind, Fingerprint, GateName},
+        rollout_slots::rules::{
+            bind_preparation_permit, preparation_capacity, preparation_gate, prepare_claim,
+            renewed_preparation_slot, returned_slot_index, slot_fingerprint_matches,
+            slot_observations, slot_write_driver, stored_preparation_slots_valid, ClaimRefusal,
+            ClaimRow, PermitBinding, Slot, SlotFacts, SlotWriteFailure,
+        },
+    };
+
+    assert_eq!(preparation_gate(AdmissionKind::Rollover), None);
+    assert_eq!(
+        preparation_gate(AdmissionKind::CapacityRecovery),
+        Some(GateName::CapacityRecovery)
+    );
+    assert_eq!(preparation_capacity(GateName::Segments), 2);
+    assert_eq!(preparation_capacity(GateName::CapacityRecovery), 1);
+
+    let matching = [9; 32];
+    let foreign = [8; 32];
+    fn digest(kind: DigestKind, bytes: &[u8]) -> Fingerprint<'_> {
+        Fingerprint { kind, bytes }
+    }
+    fn slot<'a>(
+        holder: &'a str,
+        kind: DigestKind,
+        bytes: &'a [u8],
+        fence: i64,
+        expires_at: i64,
+    ) -> SlotFacts<'a> {
+        SlotFacts {
+            holder,
+            fingerprint: digest(kind, bytes),
+            fence,
+            expires_at,
+        }
+    }
+    let rows = [
+        slot("older", DigestKind::Generic, &foreign, 1, 7),
+        slot("holder", DigestKind::Generic, &matching, 2, 11),
+    ];
+    let requested = digest(DigestKind::Generic, &matching);
+    let wrong = digest(DigestKind::Generic, &foreign);
+    assert!(stored_preparation_slots_valid(GateName::Segments, 2, &rows));
+    assert!(!stored_preparation_slots_valid(
+        GateName::CapacityRecovery,
+        2,
+        &rows
+    ));
+    assert!(!stored_preparation_slots_valid(
+        GateName::Segments,
+        1,
+        &rows
+    ));
+    assert!(!stored_preparation_slots_valid(
+        GateName::Segments,
+        2,
+        &[
+            slot("holder", DigestKind::Generic, &matching, 1, 7),
+            slot("holder", DigestKind::Generic, &matching, 2, 11),
+        ],
+    ));
+    assert!(!stored_preparation_slots_valid(
+        GateName::Segments,
+        2,
+        &[
+            slot("older", DigestKind::Generic, &matching, 2, 7),
+            slot("holder", DigestKind::Generic, &matching, 2, 11),
+        ],
+    ));
+    assert!(!stored_preparation_slots_valid(
+        GateName::Segments,
+        2,
+        &[slot(
+            "holder",
+            DigestKind::UserDefined(128),
+            &matching,
+            2,
+            11
+        )],
+    ));
+    for invalid in [
+        slot("", DigestKind::Generic, &matching, 2, 11),
+        slot("holder", DigestKind::Generic, &matching, 2, 0),
+        slot("holder", DigestKind::Generic, &matching, 0, 11),
+        slot("holder", DigestKind::Generic, &matching[..31], 2, 11),
+    ] {
+        assert!(!stored_preparation_slots_valid(
+            GateName::Segments,
+            2,
+            &[invalid]
+        ));
+    }
+    assert!(!slot_fingerprint_matches(&requested, &wrong));
+    let observed = slot_observations(&rows, "holder", &wrong);
+    assert!(observed[1].holder_matches && !observed[1].fingerprint_matches);
+    assert_eq!(observed[1].expires_at, 11);
+
+    let Ok(reclaim) = prepare_claim(GateName::Segments, &rows, "holder", &requested, 2, 8) else {
+        panic!("the existing holder must win over the earlier expired slot");
+    };
+    assert_eq!(reclaim.rows, [ClaimRow::Existing(0), ClaimRow::Issued]);
+    assert_eq!(
+        (
+            reclaim.replaced_expiry,
+            reclaim.slot.fence,
+            reclaim.slot.expires_at
+        ),
+        (None, 3, 120_008)
+    );
+    assert_eq!(
+        (reclaim.slot.holder.as_str(), reclaim.slot.fingerprint.bytes),
+        ("holder", matching.as_slice())
+    );
+    assert!(matches!(reclaim.slot.fingerprint.kind, DigestKind::Generic));
+    assert!(matches!(
+        prepare_claim(GateName::Segments, &rows, "holder", &wrong, i64::MAX, 8),
+        Err(ClaimRefusal::Conflict),
+    ));
+    let Ok(replacement) = prepare_claim(GateName::Segments, &rows, "new", &requested, 2, 8) else {
+        panic!("the first expired slot must be replaced");
+    };
+    assert_eq!(replacement.rows, [ClaimRow::Issued, ClaimRow::Existing(1)]);
+    assert_eq!(replacement.replaced_expiry, Some(7));
+    assert!(matches!(
+        prepare_claim(GateName::Segments, &rows, "new", &requested, i64::MAX, 6),
+        Err(ClaimRefusal::Busy),
+    ));
+    assert!(matches!(
+        prepare_claim(GateName::Segments, &rows, "new", &requested, i64::MAX, 8),
+        Err(ClaimRefusal::Invalid),
+    ));
+
+    assert!(matches!(
+        bind_preparation_permit(
+            GateName::Segments,
+            &rows[1],
+            AdmissionKind::Activation,
+            "holder",
+            &requested
+        ),
+        PermitBinding::Bound,
+    ));
+    assert!(matches!(
+        bind_preparation_permit(
+            GateName::CapacityRecovery,
+            &rows[1],
+            AdmissionKind::Activation,
+            "holder",
+            &requested
+        ),
+        PermitBinding::Conflict,
+    ));
+    assert!(matches!(
+        bind_preparation_permit(
+            GateName::Segments,
+            &rows[1],
+            AdmissionKind::Activation,
+            "holder",
+            &wrong
+        ),
+        PermitBinding::Conflict,
+    ));
+    assert!(matches!(
+        bind_preparation_permit(
+            GateName::Segments,
+            &rows[1],
+            AdmissionKind::Activation,
+            "older",
+            &requested
+        ),
+        PermitBinding::Conflict,
+    ));
+    assert!(matches!(
+        bind_preparation_permit(
+            GateName::Segments,
+            &rows[1],
+            AdmissionKind::Rollover,
+            "holder",
+            &requested
+        ),
+        PermitBinding::Invalid,
+    ));
+
+    let capped = [
+        slot("holder", DigestKind::Generic, &matching, 1, 7),
+        slot("holder", DigestKind::Generic, &matching, 2, 7),
+    ];
+    assert_eq!(returned_slot_index(&capped, &rows[1]), Some(1));
+    assert_eq!(
+        returned_slot_index(
+            &capped,
+            &slot("holder", DigestKind::Generic, &matching, 2, 6)
+        ),
+        None
+    );
+    let incumbent = Slot {
+        holder: "holder".into(),
+        fingerprint: &matching,
+        fence: 2,
+        expires_at: 11,
+    };
+    let renewed = renewed_preparation_slot(incumbent, 100).unwrap();
+    assert_eq!(
+        (
+            renewed.holder.as_str(),
+            renewed.fingerprint,
+            renewed.fence,
+            renewed.expires_at
+        ),
+        ("holder", &matching, 2, 120_100)
+    );
+    assert_eq!(slot_write_driver(SlotWriteFailure::Driver(29u64)), Some(29));
+    assert_eq!(slot_write_driver(SlotWriteFailure::<u64>::Encoding), None);
+}
