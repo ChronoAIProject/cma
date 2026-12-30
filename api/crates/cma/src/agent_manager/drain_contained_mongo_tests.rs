@@ -312,9 +312,11 @@ async fn drain_uses_durable_readback_and_retains_custody_if_withdrawal_failed() 
         )
         .await;
         manager.stop_admission();
-        manager
-            .join_supervisor(Instant::now() + Duration::from_secs(3))
+        let supervisor = manager.supervisor.lock().await.take().unwrap();
+        tokio::time::timeout(Duration::from_secs(3), supervisor)
             .await
+            .unwrap()
+            .unwrap()
             .unwrap();
         let admin = client.database("admin");
         let before_update = if let Some(fault) = &readback_fault {
