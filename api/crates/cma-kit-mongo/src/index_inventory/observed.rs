@@ -1,31 +1,31 @@
-//! Bounded inventory for an exact reviewed, additive index.
+//! Observe the bounded driver reply before selecting a pending index.
 
 use mongodb::{bson::Document, Database};
 
-use super::Result;
-pub(in crate::store) use cma_kit_mongo::index_inventory::entries;
-pub(super) use cma_kit_mongo::index_inventory::strict_missing;
+use super::{entries, read_if_present, strict_missing};
 
-pub(super) async fn strict_pending(
+type Result<T> = std::result::Result<T, &'static str>;
+
+pub async fn strict_pending(
     database: &Database,
     collection: &str,
     desired: &Document,
+    observe: impl FnOnce(&Document) -> Result<()>,
 ) -> Result<Vec<Document>> {
-    strict_pending_if_present(database, collection, desired)
+    strict_pending_if_present(database, collection, desired, observe)
         .await?
         .ok_or("Query index inventory unavailable")
 }
 
-pub(in crate::store) async fn strict_pending_if_present(
+pub async fn strict_pending_if_present(
     database: &Database,
     collection: &str,
     desired: &Document,
+    observe: impl FnOnce(&Document) -> Result<()>,
 ) -> Result<Option<Vec<Document>>> {
-    let Some(response) =
-        cma_kit_mongo::index_inventory::read_if_present(database, collection).await?
-    else {
+    let Some(response) = read_if_present(database, collection).await? else {
         return Ok(None);
     };
-    crate::store::agent_log_segments::capture::preview_budget::catalog_response(&response)?;
+    observe(&response)?;
     strict_missing(&entries(&response)?, desired).map(Some)
 }

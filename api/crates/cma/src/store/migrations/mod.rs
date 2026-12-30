@@ -26,7 +26,43 @@ pub(in crate::store) mod guild_registrations;
 pub(in crate::store) mod guild_runs;
 pub(in crate::store) mod guild_shares;
 pub(in crate::store) mod home_backup_catalog;
-pub(in crate::store) mod index_inventory;
+pub(in crate::store) mod index_inventory {
+    use mongodb::{bson::Document, Database};
+
+    use super::Result;
+    use crate::store::agent_log_segments::capture::preview_budget::catalog_response;
+
+    pub(in crate::store) use cma_kit_mongo::index_inventory::entries;
+    pub(super) use cma_kit_mongo::index_inventory::strict_missing;
+
+    pub(super) async fn strict_pending(
+        database: &Database,
+        collection: &str,
+        desired: &Document,
+    ) -> Result<Vec<Document>> {
+        cma_kit_mongo::index_inventory::strict_pending(
+            database,
+            collection,
+            desired,
+            catalog_response,
+        )
+        .await
+    }
+
+    pub(in crate::store) async fn strict_pending_if_present(
+        database: &Database,
+        collection: &str,
+        desired: &Document,
+    ) -> Result<Option<Vec<Document>>> {
+        cma_kit_mongo::index_inventory::strict_pending_if_present(
+            database,
+            collection,
+            desired,
+            catalog_response,
+        )
+        .await
+    }
+}
 mod index_toolkit;
 pub(in crate::store) mod legacy_answer_proofs;
 mod lifecycle_history;

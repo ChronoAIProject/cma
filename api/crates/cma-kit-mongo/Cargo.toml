@@ -126,6 +126,8 @@ items = [
     "index_inventory::entries",
     "index_inventory::read_if_present",
     "index_inventory::strict_missing",
+    "index_inventory::strict_pending",
+    "index_inventory::strict_pending_if_present",
 ]
 
 [[package.metadata.cma.does]]

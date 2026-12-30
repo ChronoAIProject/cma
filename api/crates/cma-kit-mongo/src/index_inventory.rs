@@ -6,7 +6,10 @@ use mongodb::{
     Database,
 };
 
+mod observed;
 mod rules;
+
+pub use observed::{strict_pending, strict_pending_if_present};
 use rules::IndexProbe as Probe;
 
 #[cfg(verus_keep_ghost)]
