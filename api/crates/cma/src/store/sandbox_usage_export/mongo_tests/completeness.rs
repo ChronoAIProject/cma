@@ -427,10 +427,10 @@ async fn statements_for(
     capture: &CaptureStore,
     parent: &Sandbox,
 ) -> (String, String, String) {
-    capture
+    assert!(capture
         .project_one(&source_id(parent, 1), now())
         .await
-        .unwrap();
+        .unwrap());
     for (revision, cutoff) in [(2, MINUTE), (3, TWO_MINUTES)] {
         fixture
             .store
@@ -454,18 +454,19 @@ async fn statements_for(
         .to_owned();
     assert!(capture.backfill_completeness(&stream).await.unwrap());
     assert!(capture.backfill_completeness(&stream).await.unwrap());
-    let mut session = fixture.client.start_session().await.unwrap();
+    // The reopened capture store can belong to an independent MongoDB client.
+    let mut session = capture.client.start_session().await.unwrap();
     let opened = layer2_core::sandbox_usage::timestamp(NOW).unwrap();
     let first = capture
         .retained_statement(&mut session, &stream, opened, Basis::Allocated)
         .await
-        .unwrap_or_else(|_| panic!("read first statement"))
+        .unwrap_or_else(|_| panic!("read first statement for {}", parent.id))
         .unwrap()
         .statement_id;
     let second = capture
         .retained_statement(&mut session, &stream, opened + 60, Basis::Allocated)
         .await
-        .unwrap_or_else(|_| panic!("read second statement"))
+        .unwrap_or_else(|_| panic!("read second statement for {}", parent.id))
         .unwrap()
         .statement_id;
     (stream, first, second)
