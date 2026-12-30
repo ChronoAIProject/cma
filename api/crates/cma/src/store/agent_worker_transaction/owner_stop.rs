@@ -1,5 +1,8 @@
 use super::*;
 use crate::store::agent_control_attempt::{Body, BodyError, Completion, Stage};
+use cma_core_store::sandbox_transactions::stop_settlement::{
+    stop_effect_matches, StopAuthority, StopEffect,
+};
 use layer2_core::sandbox::AgentLogKind;
 
 fn interrupts_turn(mutation: &AgentWorkMutation) -> bool {
@@ -109,15 +112,25 @@ impl MongoSandboxStore {
         let effect = lease
             .effect_keys(agent.id.as_str())
             .supervisor_operation_key("stop_agent");
-        if provenance.runtime.sandbox_id != agent.sandbox_id.as_str()
-            || provenance.workspace_id.as_deref() != Some(agent.workspace_id.as_str())
-            || provenance.originating_fence != lease.originating_fence()
-            || provenance.originating_fence == 0
-            || provenance.originating_fence > lease.op_fence
-            || response.authority_fence != lease.op_fence
-            || response.receipt.rt_op_id != effect.as_str()
-            || response.receipt.slot.as_str() != agent.id.as_str()
-            || response.receipt.live_processes != 0
+        if !stop_effect_matches(
+            StopAuthority {
+                sandbox: agent.sandbox_id.as_str(),
+                workspace: agent.workspace_id.as_str(),
+                origin_fence: lease.originating_fence(),
+                write_fence: lease.op_fence,
+                effect: effect.as_str(),
+                agent: agent.id.as_str(),
+            },
+            StopEffect {
+                sandbox: &provenance.runtime.sandbox_id,
+                workspace: provenance.workspace_id.as_deref(),
+                origin_fence: provenance.originating_fence,
+                authority_fence: response.authority_fence,
+                effect: &response.receipt.rt_op_id,
+                slot: response.receipt.slot.as_str(),
+                live_processes: response.receipt.live_processes,
+            },
+        )
             || layer2_core::seconds_from_rfc3339(&completed_at).is_none()
         {
             return Err(SandboxStoreError::Conflict);

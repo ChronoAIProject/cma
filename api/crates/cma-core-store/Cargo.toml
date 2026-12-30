@@ -174,6 +174,29 @@ items = [
     "sandbox_transactions::retirement_settlement::retirement_gate",
 ]
 
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Qualify the exact StopAgent receipt under current store custody."
+items = [
+    "sandbox_transactions::stop_settlement",
+    "sandbox_transactions::stop_settlement::StopAuthority",
+    "sandbox_transactions::stop_settlement::StopAuthority::sandbox",
+    "sandbox_transactions::stop_settlement::StopAuthority::workspace",
+    "sandbox_transactions::stop_settlement::StopAuthority::origin_fence",
+    "sandbox_transactions::stop_settlement::StopAuthority::write_fence",
+    "sandbox_transactions::stop_settlement::StopAuthority::effect",
+    "sandbox_transactions::stop_settlement::StopAuthority::agent",
+    "sandbox_transactions::stop_settlement::StopEffect",
+    "sandbox_transactions::stop_settlement::StopEffect::sandbox",
+    "sandbox_transactions::stop_settlement::StopEffect::workspace",
+    "sandbox_transactions::stop_settlement::StopEffect::origin_fence",
+    "sandbox_transactions::stop_settlement::StopEffect::authority_fence",
+    "sandbox_transactions::stop_settlement::StopEffect::effect",
+    "sandbox_transactions::stop_settlement::StopEffect::slot",
+    "sandbox_transactions::stop_settlement::StopEffect::live_processes",
+    "sandbox_transactions::stop_settlement::stop_effect_matches",
+]
+
 [[package.metadata.cma.does_not]]
 check = "person"
 text = "Keep service readiness, migration scheduling and transactions involving multiple domain owners in the application."

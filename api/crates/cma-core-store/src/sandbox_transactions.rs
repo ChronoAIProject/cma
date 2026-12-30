@@ -13,6 +13,8 @@ pub mod pause_source;
 pub mod retirement_publication;
 #[doc(hidden)]
 pub mod retirement_settlement;
+#[doc(hidden)]
+pub mod stop_settlement;
 mod workspace_ready;
 
 #[derive(Debug)]
