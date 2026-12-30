@@ -53,6 +53,8 @@ impl AttachmentWriter for Files {
 struct LostReceipt {
     store: Arc<MongoSandboxStore>,
     lose: AtomicBool,
+    peer: Arc<Peer>,
+    revoke_on_complete: AtomicBool,
 }
 #[async_trait::async_trait]
 impl MediaUploadStore for LostReceipt {
@@ -71,6 +73,9 @@ impl MediaUploadStore for LostReceipt {
         receipt: &AgentAttachment,
     ) -> Result<MediaUploadRecord, MediaError> {
         let saved = self.store.complete_media_upload(value, receipt).await?;
+        if self.revoke_on_complete.swap(false, Ordering::SeqCst) {
+            self.peer.active.store(false, Ordering::SeqCst);
+        }
         if self.lose.swap(false, Ordering::SeqCst) {
             Err(MediaError::Unavailable)
         } else {
@@ -102,6 +107,7 @@ struct Fixture {
     peer: Arc<Peer>,
     server: tokio::task::JoinHandle<()>,
     files: Arc<Files>,
+    uploads: Arc<LostReceipt>,
     bytes: Vec<u8>,
     path: BindingMediaPath,
     artifact: MediaArtifactClaim,
@@ -262,11 +268,13 @@ impl Fixture {
         let uploads = Arc::new(LostReceipt {
             store: store.clone(),
             lose: AtomicBool::new(lose),
+            peer: peer.clone(),
+            revoke_on_complete: AtomicBool::new(false),
         });
         let service = MediaContinuations::new(
             commands.clone(),
             store.clone(),
-            uploads,
+            uploads.clone(),
             access.clone(),
             auth.clone(),
             AgentAttachmentService::with_writer(access.clone(), files.clone()),
@@ -293,6 +301,7 @@ impl Fixture {
             peer,
             server,
             files,
+            uploads,
             bytes,
             path,
             artifact,
