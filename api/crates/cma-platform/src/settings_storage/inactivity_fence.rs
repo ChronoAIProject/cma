@@ -1,47 +1,64 @@
-//! Serialize global inactivity admission with mutable platform settings.
-use layer2_core::sandbox::store::{SandboxInactivityPauseRequest, SandboxStoreError};
-use layer2_core::sandbox::InactivityPauseRefusal;
-use mongodb::{bson::doc, ClientSession};
+//! Serialize inactivity admission with changes to the Platform settings singleton.
 
-use super::transaction::ApplyError;
-use crate::store::sandbox_mongo::{signed, MongoSandboxStore, DOCUMENT_SCHEMA_VERSION};
+use cma_kit_mongo::signed;
+use mongodb::{
+    bson::{doc, Document},
+    ClientSession, Collection,
+};
 
-pub(super) async fn fence(
-    store: &MongoSandboxStore,
-    request: &SandboxInactivityPauseRequest,
-    session: &mut ClientSession,
-) -> Result<Option<InactivityPauseRefusal>, ApplyError> {
-    // This existing handle addresses the shared platform_settings singleton;
-    // inactivity owns its own outer fence, independent of budget counters.
-    let Some(document) = store
-        .budget_settings
-        .find_one(doc! { "_id": "platform" })
-        .session(&mut *session)
-        .await
-        .map_err(ApplyError::Driver)?
-    else {
-        return Ok(Some(InactivityPauseRefusal::PolicyChanged));
-    };
-    let stored = crate::store::settings::read_settings(document)
-        .map_err(|error| ApplyError::Domain(SandboxStoreError::Corrupt(error.to_string())))?;
-    if let Some(refusal) = request.policy_refusal(&stored) {
-        return Ok(Some(refusal));
+use crate::platform_service::StoredPlatformSettings;
+use crate::rules::{inactivity_fence_action, settings_fence_matched, InactivityFenceAction};
+
+use super::{admission::SettingsAdmission, read_settings, SETTINGS_ID};
+
+#[derive(Debug)]
+pub enum FenceError {
+    Driver(mongodb::error::Error),
+    Corrupt(String),
+    Conflict,
+}
+
+impl SettingsAdmission {
+    // formal: blocked — MongoDB reads and fences the singleton in the caller's session. | rules::inactivity_fence_action, rules::settings_fence_matched, cma_kit_mongo::integer::signed_value
+    pub async fn fence_inactivity<R>(
+        &self,
+        collection: &Collection<Document>,
+        session: &mut ClientSession,
+        missing: R,
+        refusal: impl FnOnce(&StoredPlatformSettings) -> Option<R>,
+    ) -> Result<Option<R>, FenceError> {
+        let row = collection
+            .find_one(doc! {"_id": SETTINGS_ID})
+            .session(&mut *session)
+            .await
+            .map_err(FenceError::Driver)?;
+        let observed = row
+            .map(|row| {
+                let stored = read_settings(row, self.require_current)
+                    .map_err(|error| FenceError::Corrupt(error.to_string()))?;
+                Ok((stored.revision, refusal(&stored)))
+            })
+            .transpose()?;
+        let revision = match inactivity_fence_action(observed, missing) {
+            InactivityFenceAction::Refuse(refusal) => return Ok(Some(refusal)),
+            InactivityFenceAction::Fence(revision) => revision,
+        };
+        let revision =
+            signed(revision, "inactivity settings revision").map_err(FenceError::Corrupt)?;
+        let result = collection
+            .update_one(
+                doc! {
+                    "_id": SETTINGS_ID, "document_schema_version": self.version,
+                    "revision": revision,
+                },
+                doc! {"$inc": {"inactivity_admission_fence": 1_i64}},
+            )
+            .session(session)
+            .await
+            .map_err(FenceError::Driver)?;
+        if !settings_fence_matched(result.matched_count) {
+            return Err(FenceError::Conflict);
+        }
+        Ok(None)
     }
-    let result = store
-        .budget_settings
-        .update_one(
-            doc! {
-                "_id": "platform", "document_schema_version": DOCUMENT_SCHEMA_VERSION,
-                "revision": signed(stored.revision, "inactivity settings revision")
-                    .map_err(|error| ApplyError::Domain(SandboxStoreError::Corrupt(error)))?,
-            },
-            doc! { "$inc": { "inactivity_admission_fence": 1_i64 } },
-        )
-        .session(&mut *session)
-        .await
-        .map_err(ApplyError::Driver)?;
-    if result.matched_count != 1 {
-        return Err(ApplyError::Domain(SandboxStoreError::Conflict));
-    }
-    Ok(None)
 }

@@ -1327,4 +1327,24 @@ pub open spec fn marketplace_fork_guard_rule(
     (guarded.0@, guarded.1@) == collection_names
 }
 
+pub open spec fn inactivity_fence_rule<R>(
+    observed: Option<(u64, Option<R>)>, missing: R, action: InactivityFenceAction<R>,
+) -> bool {
+    match action {
+        InactivityFenceAction::Fence(revision) => observed == Some((revision, None)),
+        InactivityFenceAction::Refuse(reason) => (observed is None && reason == missing)
+            || (observed is Some && observed->Some_0.1 == Some(reason)),
+    }
+}
+
+pub open spec fn binding_keeps_alive_rule(observed: Option<bool>, keep: bool) -> bool {
+    keep == (observed == Some(true))
+}
+
+pub open spec fn catalogue_keep_alive_rule(stored: Option<bool>, action: CatalogueKeepAlive) -> bool {
+    &&& (action is KeepAlive) == (stored == Some(true))
+    &&& (action is ReadRetained) == (stored is None)
+    &&& (action is Fence) == (stored == Some(false))
+}
+
 }

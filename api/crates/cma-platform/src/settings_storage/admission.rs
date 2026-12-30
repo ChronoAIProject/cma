@@ -9,8 +9,8 @@ pub use super::barrier::{Error, ProtectedSettings};
 
 /// The schema properties required by the singleton admission barrier.
 pub struct SettingsAdmission {
-    version: i64,
-    require_current: fn(i64) -> Result<(), StoreError>,
+    pub(super) version: i64,
+    pub(super) require_current: fn(i64) -> Result<(), StoreError>,
 }
 
 impl SettingsAdmission {

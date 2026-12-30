@@ -2467,3 +2467,47 @@ pub fn marketplace_fork_guard_collections(
         Sandbox => ("sandbox_profiles", "sandbox_profile_revisions"),
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum InactivityFenceAction<R> {
+    Refuse(R),
+    Fence(u64),
+}
+
+/// Fence the observed settings revision only after policy acceptance.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures inactivity_fence_rule(observed, missing, result)))]
+pub fn inactivity_fence_action<R>(
+    observed: Option<(u64, Option<R>)>,
+    missing: R,
+) -> InactivityFenceAction<R> {
+    match observed {
+        None => InactivityFenceAction::Refuse(missing),
+        Some((_, Some(refusal))) => InactivityFenceAction::Refuse(refusal),
+        Some((revision, None)) => InactivityFenceAction::Fence(revision),
+    }
+}
+
+/// A positive binding observation supplies legacy keep-alive without the catalogue.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures binding_keeps_alive_rule(observed, result)))]
+pub fn binding_keeps_alive(observed: Option<bool>) -> bool {
+    matches!(observed, Some(true))
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum CatalogueKeepAlive {
+    KeepAlive,
+    ReadRetained,
+    Fence,
+}
+
+/// When the binding has not granted keep-alive, interpret the current Profile row.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures catalogue_keep_alive_rule(stored, result)))]
+pub fn catalogue_keep_alive(stored: Option<bool>) -> CatalogueKeepAlive {
+    match stored {
+        Some(true) => CatalogueKeepAlive::KeepAlive,
+        None => CatalogueKeepAlive::ReadRetained,
+        Some(false) => CatalogueKeepAlive::Fence,
+    }
+}

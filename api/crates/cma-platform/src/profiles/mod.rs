@@ -17,6 +17,7 @@ pub mod draft_pins;
 pub mod draft_save;
 pub mod index_plan;
 pub mod indexes;
+pub mod keep_alive;
 pub mod lookup;
 mod marketplace;
 mod marketplace_mutations;

@@ -1,66 +1,61 @@
-use super::*;
-use layer2_core::sandbox::store::{keep_alive_policy, KeepAlivePolicy};
+//! Preserve legacy Profile keep-alive precedence in the caller's transaction.
 
-pub(super) async fn keep_alive_and_fence_policy(
-    store: &MongoSandboxStore,
-    sandbox: &Sandbox,
-    auto_pause_enabled: bool,
-    session: &mut ClientSession,
-) -> Result<bool, ApplyError> {
-    let preference = keep_alive_policy(sandbox.profile.always_on, auto_pause_enabled);
-    if preference == KeepAlivePolicy::ExplicitKeepAlive {
-        return Ok(true);
-    }
-    if preference == KeepAlivePolicy::CurrentGlobalPolicy {
-        // Global policy ignores historical Profile availability. Its settings
-        // revision and the explicit preference on the Sandbox are fenced by this
-        // transaction, including when a retained Profile has been removed.
-        return Ok(false);
-    }
-    if store
-        .bindings
-        .keep_alive(sandbox, session)
-        .await
-        .map_err(ApplyError::Domain)?
-        == Some(true)
-    {
-        return Ok(true);
-    }
-    let Some(document) = store
-        .sandbox_profiles
-        .find_one(doc! { "_id": sandbox.profile.id.as_str() })
-        .session(&mut *session)
-        .await
-        .map_err(ApplyError::Driver)?
-    else {
-        return super::super::retained_availability::keep_alive(store, sandbox, session).await;
-    };
-    let profile = crate::store::sandbox_profiles::read_profile(&document)
-        .map_err(|error| ApplyError::Domain(SandboxStoreError::Corrupt(error.to_string())))?;
-    if profile.availability.always_keep_alive {
-        return Ok(true);
-    }
-    fence_policy(store, sandbox, session).await
+use mongodb::{
+    bson::{doc, Document},
+    ClientSession, Collection,
+};
+
+use crate::rules::{
+    binding_keeps_alive, catalogue_keep_alive, settings_fence_matched, CatalogueKeepAlive,
+};
+use crate::settings_storage::inactivity_fence::FenceError;
+
+/// Bind the existing runtime and retained availability observations for one Sandbox.
+#[async_trait::async_trait]
+pub trait HistoricalKeepAlive {
+    type Error: From<FenceError>;
+
+    async fn binding(&self, session: &mut ClientSession) -> Result<Option<bool>, Self::Error>;
+
+    fn decode_profile(&self, row: &Document) -> Result<bool, Self::Error>;
+
+    async fn retained(&self, session: &mut ClientSession) -> Result<bool, Self::Error>;
 }
 
-async fn fence_policy(
-    store: &MongoSandboxStore,
-    sandbox: &Sandbox,
+// formal: blocked — The async availability port and MongoDB supply the binding, Profile and fence receipts. | rules::binding_keeps_alive, rules::catalogue_keep_alive, rules::settings_fence_matched
+pub async fn legacy_keep_alive<P: HistoricalKeepAlive>(
+    profiles: &Collection<Document>,
+    profile_id: &str,
+    port: &P,
     session: &mut ClientSession,
-) -> Result<bool, ApplyError> {
-    // An actual write conflicts with any concurrent policy edit. Merely reading
-    // the Profile under snapshot isolation permits an obsolete pause to commit.
-    let fenced = store
-        .sandbox_profiles
-        .update_one(
-            doc! { "_id": sandbox.profile.id.as_str() },
-            doc! { "$inc": { "inactivity_fence": 1_i64 } },
-        )
+) -> Result<bool, P::Error> {
+    if binding_keeps_alive(port.binding(session).await?) {
+        return Ok(true);
+    }
+    let profile = profiles
+        .find_one(doc! {"_id": profile_id})
         .session(&mut *session)
         .await
-        .map_err(ApplyError::Driver)?;
-    if fenced.matched_count != 1 {
-        return Err(ApplyError::Domain(SandboxStoreError::Conflict));
+        .map_err(FenceError::Driver)?;
+    let stored = profile
+        .as_ref()
+        .map(|row| port.decode_profile(row))
+        .transpose()?;
+    match catalogue_keep_alive(stored) {
+        CatalogueKeepAlive::KeepAlive => return Ok(true),
+        CatalogueKeepAlive::ReadRetained => return port.retained(session).await,
+        CatalogueKeepAlive::Fence => {}
+    }
+    let result = profiles
+        .update_one(
+            doc! {"_id": profile_id},
+            doc! {"$inc": {"inactivity_fence": 1_i64}},
+        )
+        .session(session)
+        .await
+        .map_err(FenceError::Driver)?;
+    if !settings_fence_matched(result.matched_count) {
+        return Err(FenceError::Conflict.into());
     }
     Ok(false)
 }

@@ -1785,3 +1785,42 @@ fn marketplace_fork_binds_each_aggregate_before_its_revision() {
         ("sandbox_profiles", "sandbox_profile_revisions")
     );
 }
+
+#[test]
+fn inactivity_fences_only_the_observed_accepted_revision() {
+    use cma_platform::rules::{inactivity_fence_action, InactivityFenceAction};
+
+    assert_eq!(
+        inactivity_fence_action(Some((42, None)), "missing"),
+        InactivityFenceAction::Fence(42)
+    );
+    assert_eq!(
+        inactivity_fence_action(Some((42, Some("grace"))), "missing"),
+        InactivityFenceAction::Refuse("grace")
+    );
+    assert_eq!(
+        inactivity_fence_action(None, "missing"),
+        InactivityFenceAction::Refuse("missing")
+    );
+}
+
+#[test]
+fn legacy_binding_keeps_alive_only_on_positive_evidence() {
+    use cma_platform::rules::binding_keeps_alive;
+
+    assert!(binding_keeps_alive(Some(true)));
+    assert!(!binding_keeps_alive(Some(false)));
+    assert!(!binding_keeps_alive(None));
+}
+
+#[test]
+fn catalogue_keep_alive_distinguishes_missing_explicit_and_fenced_policy() {
+    use cma_platform::rules::{catalogue_keep_alive, CatalogueKeepAlive};
+
+    assert_eq!(catalogue_keep_alive(None), CatalogueKeepAlive::ReadRetained);
+    assert_eq!(
+        catalogue_keep_alive(Some(true)),
+        CatalogueKeepAlive::KeepAlive
+    );
+    assert_eq!(catalogue_keep_alive(Some(false)), CatalogueKeepAlive::Fence);
+}

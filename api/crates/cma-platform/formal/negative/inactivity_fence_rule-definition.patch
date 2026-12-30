@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -1333,3 +1333,3 @@
+     match action {
+-        InactivityFenceAction::Fence(revision) => observed == Some((revision, None)),
++        InactivityFenceAction::Fence(_) => observed is Some && observed->Some_0.1 is None,
+         InactivityFenceAction::Refuse(reason) => (observed is None && reason == missing)

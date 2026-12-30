@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -1340,3 +1340,3 @@
+ pub open spec fn binding_keeps_alive_rule(observed: Option<bool>, keep: bool) -> bool {
+-    keep == (observed == Some(true))
++    observed == Some(true) ==> keep
+ }

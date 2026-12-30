@@ -3,6 +3,7 @@
 pub mod admission;
 pub mod barrier;
 pub mod concurrency;
+pub mod inactivity_fence;
 pub mod mongo;
 pub mod read;
 pub mod write;

@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -2486,3 +2486,3 @@
+         Some((_, Some(refusal))) => InactivityFenceAction::Refuse(refusal),
+-        Some((revision, None)) => InactivityFenceAction::Fence(revision),
++        Some((_, None)) => InactivityFenceAction::Fence(0),
+     }

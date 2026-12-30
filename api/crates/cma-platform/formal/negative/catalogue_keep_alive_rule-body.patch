@@ -1,0 +1,10 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -2510,4 +2510,4 @@
+         None => CatalogueKeepAlive::ReadRetained,
+-        Some(false) => CatalogueKeepAlive::Fence,
+-    }
+-}
++        Some(false) => CatalogueKeepAlive::ReadRetained,
++    }
++}

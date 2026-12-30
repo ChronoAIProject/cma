@@ -1,0 +1,14 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -1345,6 +1345,6 @@
+     &&& (action is KeepAlive) == (stored == Some(true))
+-    &&& (action is ReadRetained) == (stored is None)
+-    &&& (action is Fence) == (stored == Some(false))
+-}
+-
+-}
++    &&& (action is ReadRetained) ==> (stored is None || stored == Some(false))
++    &&& (action is Fence) ==> (stored == Some(false))
++}
++
++}

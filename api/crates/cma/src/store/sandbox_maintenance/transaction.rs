@@ -20,7 +20,62 @@ use super::evidence::{
     LogValidation,
 };
 
-mod keep_alive;
+mod keep_alive {
+    use cma_platform::profiles::keep_alive::{legacy_keep_alive, HistoricalKeepAlive};
+    use layer2_core::sandbox::store::{keep_alive_policy, KeepAlivePolicy};
+    use mongodb::bson::Document;
+
+    use super::{ApplyError, ClientSession, MongoSandboxStore, Sandbox, SandboxStoreError};
+
+    struct Availability<'a> {
+        store: &'a MongoSandboxStore,
+        sandbox: &'a Sandbox,
+    }
+
+    #[async_trait::async_trait]
+    impl HistoricalKeepAlive for Availability<'_> {
+        type Error = ApplyError;
+
+        async fn binding(&self, session: &mut ClientSession) -> Result<Option<bool>, ApplyError> {
+            self.store
+                .bindings
+                .keep_alive(self.sandbox, session)
+                .await
+                .map_err(ApplyError::Domain)
+        }
+
+        fn decode_profile(&self, row: &Document) -> Result<bool, ApplyError> {
+            crate::store::sandbox_profiles::read_profile(row)
+                .map(|profile| profile.availability.always_keep_alive)
+                .map_err(|error| ApplyError::Domain(SandboxStoreError::Corrupt(error.to_string())))
+        }
+
+        async fn retained(&self, session: &mut ClientSession) -> Result<bool, ApplyError> {
+            super::super::retained_availability::keep_alive(self.store, self.sandbox, session).await
+        }
+    }
+
+    pub(super) async fn keep_alive_and_fence_policy(
+        store: &MongoSandboxStore,
+        sandbox: &Sandbox,
+        auto_pause_enabled: bool,
+        session: &mut ClientSession,
+    ) -> Result<bool, ApplyError> {
+        match keep_alive_policy(sandbox.profile.always_on, auto_pause_enabled) {
+            KeepAlivePolicy::ExplicitKeepAlive => Ok(true),
+            KeepAlivePolicy::CurrentGlobalPolicy => Ok(false),
+            KeepAlivePolicy::ReadLegacyPolicy => {
+                legacy_keep_alive(
+                    &store.sandbox_profiles,
+                    sandbox.profile.id.as_str(),
+                    &Availability { store, sandbox },
+                    session,
+                )
+                .await
+            }
+        }
+    }
+}
 mod reconciliation;
 mod request;
 mod scoped;
@@ -58,6 +113,18 @@ impl MaintenanceReceipt {
 pub(in crate::store) enum ApplyError {
     Domain(SandboxStoreError),
     Driver(mongodb::error::Error),
+}
+
+impl From<cma_platform::settings_storage::inactivity_fence::FenceError> for ApplyError {
+    fn from(error: cma_platform::settings_storage::inactivity_fence::FenceError) -> Self {
+        use cma_platform::settings_storage::inactivity_fence::FenceError;
+
+        match error {
+            FenceError::Driver(error) => Self::Driver(error),
+            FenceError::Corrupt(message) => Self::Domain(SandboxStoreError::Corrupt(message)),
+            FenceError::Conflict => Self::Domain(SandboxStoreError::Conflict),
+        }
+    }
 }
 
 pub(in crate::store) struct MaintenancePreparation<'a> {
@@ -360,7 +427,19 @@ async fn prepare(
     // the shorter write hold avoids serializing unrelated discovery work.
     if let MaintenanceRequest::Inactivity(pause) = request {
         if pause.auto_pause_enabled && !platform_stop {
-            if let Some(refusal) = super::policy_fence::fence(store, pause, session).await? {
+            let admission = cma_platform::settings_storage::admission::SettingsAdmission::new(
+                DOCUMENT_SCHEMA_VERSION,
+                crate::store::schema::require_current,
+            );
+            if let Some(refusal) = admission
+                .fence_inactivity(
+                    &store.budget_settings,
+                    session,
+                    Refusal::PolicyChanged,
+                    |settings| pause.policy_refusal(settings),
+                )
+                .await?
+            {
                 return Ok(MaintenancePlan::refused(current, refusal));
             }
         }

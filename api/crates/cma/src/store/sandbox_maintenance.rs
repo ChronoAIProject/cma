@@ -27,7 +27,6 @@ mod evidence;
 mod fast_ineligible;
 #[cfg(test)]
 pub(crate) mod mongo_integration_tests;
-mod policy_fence;
 mod retained_availability {
     use cma_platform::retained_availability::{self, RetainedAvailabilityError};
     use layer2_core::sandbox::{store::SandboxStoreError, Sandbox};

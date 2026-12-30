@@ -2158,4 +2158,36 @@ pub fn check_marketplace_fork_guard_collections() {
     assert(sandbox.0@ == "sandbox_profiles"@ && sandbox.1@ == "sandbox_profile_revisions"@);
 }
 
+pub fn check_inactivity_fence_action(revision: u64, missing: u8, refusal: u8) {
+    let accepted = inactivity_fence_action(Some((revision, None)), missing);
+    assert(accepted == InactivityFenceAction::Fence(revision)); // checks inactivity_fence_rule with check_inactivity_fence_action in inactivity_fences_only_the_observed_accepted_revision
+    let refused = inactivity_fence_action(Some((revision, Some(refusal))), missing);
+    assert(refused == InactivityFenceAction::Refuse(refusal));
+    let absent = inactivity_fence_action(None, missing);
+    assert(absent == InactivityFenceAction::Refuse(missing));
+    let latest = inactivity_fence_action(Some((u64::MAX, None)), 9);
+    assert(latest == InactivityFenceAction::Fence(u64::MAX));
+}
+
+pub fn check_binding_keeps_alive(observed: Option<bool>) {
+    let from_binding = binding_keeps_alive(observed);
+    assert(from_binding ==> observed == Some(true)); // checks binding_keeps_alive_rule with check_binding_keeps_alive in legacy_binding_keeps_alive_only_on_positive_evidence
+    assert(observed == Some(true) ==> from_binding);
+    let yes = binding_keeps_alive(Some(true));
+    let no = binding_keeps_alive(Some(false));
+    let unknown = binding_keeps_alive(None);
+    assert(yes && !no && !unknown);
+}
+
+pub fn check_catalogue_keep_alive(stored: Option<bool>) {
+    let action = catalogue_keep_alive(stored);
+    assert((action is Fence) == (stored == Some(false))); // checks catalogue_keep_alive_rule with check_catalogue_keep_alive in catalogue_keep_alive_distinguishes_missing_explicit_and_fenced_policy
+    assert((action is KeepAlive) == (stored == Some(true)));
+    assert((action is ReadRetained) == (stored is None));
+    let absent = catalogue_keep_alive(None);
+    let approved = catalogue_keep_alive(Some(true));
+    let inactive = catalogue_keep_alive(Some(false));
+    assert(absent is ReadRetained && approved is KeepAlive && inactive is Fence);
+}
+
 }
