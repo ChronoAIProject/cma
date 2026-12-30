@@ -20,6 +20,7 @@ pub mod control_publication_error;
 pub mod control_retry_history;
 pub mod conversation_admission;
 pub mod conversation_capacity_prefix;
+pub mod conversation_checkpoint_replay;
 pub mod conversation_interrupt_timing;
 pub mod conversation_mutation_validation;
 pub mod conversation_pending_approvals;

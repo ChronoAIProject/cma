@@ -24,6 +24,8 @@ mod control_retry_history;
 mod conversation_admission;
 #[path = "boundary/conversation_capacity_prefix.rs"]
 mod conversation_capacity_prefix;
+#[path = "boundary/conversation_checkpoint_replay.rs"]
+mod conversation_checkpoint_replay;
 #[path = "boundary/conversation_interrupt_timing.rs"]
 mod conversation_interrupt_timing;
 #[path = "boundary/conversation_mutation_validation.rs"]
