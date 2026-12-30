@@ -1,6 +1,6 @@
 use super::{Sandbox, SandboxModelError};
 use crate::retirement_archive_record::{
-    invalid_retirement_archive as invalid, retirement_archive_preserved,
+    invalid_retirement_archive as invalid, retirement_archive_save_allowed,
     retirement_archive_status_allowed,
 };
 pub use crate::retirement_archive_record::{
@@ -29,17 +29,18 @@ impl<Request: ProviderRequest> Sandbox<Request> {
     /// The supported coordinator writes its two transitions directly with a
     /// revision CAS and immutable evidence. Other persistence cannot clear,
     /// manufacture or replace a requirement/receipt, even when disabled.
-    // formal: core — Require archive preservation before validating the successor record. | retirement_archive_record::retirement_archive_preserved
+    // formal: core — Pass both original archives and successor status to the checked guard. | retirement_archive_record::retirement_archive_save_allowed
     pub fn validate_retirement_archive_successor(
         &self,
         next: &Self,
     ) -> Result<(), SandboxModelError> {
-        if !retirement_archive_preserved(
+        if !retirement_archive_save_allowed(
             self.lifecycle.retirement_archive.as_ref(),
             next.lifecycle.retirement_archive.as_ref(),
+            next.status,
         ) {
             return Err(invalid());
         }
-        next.validate_retirement_archive()
+        Ok(())
     }
 }

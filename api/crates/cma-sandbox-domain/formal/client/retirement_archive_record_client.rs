@@ -1,6 +1,6 @@
 use cma_sandbox_domain::binding::validation::binding_digest_shape;
 use cma_sandbox_domain::retirement_archive_record::{
-    retirement_archive_preserved, retirement_archive_requirement_allowed, retirement_archive_status_allowed,
+    retirement_archive_preserved, retirement_archive_record_valid, retirement_archive_save_allowed, retirement_archive_status_allowed,
     RetirementArchiveReceipt, RetirementArchiveRequirement,
     valid_retirement_archive_digests,
 };
@@ -16,23 +16,17 @@ pub fn check_retirement_archive_digests(plan: &str, source: &str, exclusions: &s
     assert(observed == expected); // checks retirement_archive_digests_rule with retirement_archive_record_client::check_retirement_archive_digests in retirement_archive::retained_custody_requires_each_exact_digest
 }
 
-pub fn check_retirement_archive_requirement(
-    operation: &str,
-    a: &str,
-    b: &str,
-    c: &str,
-    bad_receipt: (&str, &str, &str),
-) {
-    let result = retirement_archive_requirement_allowed(
-        1, operation, Some(operation), (a, b, c), Some(bad_receipt),
-    );
-    assert(result ==> binding_digest_shape(bad_receipt.2, true)); // checks retirement_archive_requirement_rule with retirement_archive_record_client::check_retirement_archive_requirement in retirement_archive::retained_custody_requires_each_exact_digest
-    let wrong_version = retirement_archive_requirement_allowed(
-        2, operation, Some(operation), (a, b, c), None,
-    );
-    assert(!wrong_version);
-    let missing = retirement_archive_requirement_allowed(1, operation, None, (a, b, c), None);
-    assert(!missing);
+pub fn check_retirement_archive_requirement(gate: &RetirementArchiveRequirement) {
+    let result = retirement_archive_record_valid(gate);
+    assert(result && gate.verified is Some ==> vstd::utf8::encode_utf8(gate.verified->0.verification_sha256@).len() == 64); // checks retirement_archive_requirement_rule with retirement_archive_record_client::check_retirement_archive_requirement in retirement_archive::retained_custody_requires_each_exact_digest
+    assert(result ==> gate.format == 1 && vstd::utf8::encode_utf8(gate.operation_id@).len() == 36);
+    let missing = RetirementArchiveRequirement {
+        format: 2, operation_id: "invalid".to_owned(), plan_sha256: "a".to_owned(),
+        source_sha256: "b".to_owned(), exclusion_sha256: "c".to_owned(), verified: None,
+    };
+    let rejected = retirement_archive_record_valid(&missing);
+
+    assert(!rejected);
 }
 
 pub fn check_retirement_archive_status(status: SandboxStatus) {
@@ -71,6 +65,15 @@ pub fn check_archive_preservation(
     let replay = retirement_archive_preserved(Some(&verified), Some(&verified));
     let creation = retirement_archive_preserved(None, Some(&verified));
     assert(absent && replay && !holding && !creation);
+}
+
+pub fn check_archive_save(current: &RetirementArchiveRequirement, next: &RetirementArchiveRequirement, status: SandboxStatus) {
+    let allowed = retirement_archive_save_allowed(Some(current), Some(next), status);
+    assert(allowed ==> status is Retiring || status is Retired); // checks retirement_archive_save_rule with retirement_archive_record_client::check_archive_save in retirement_archive::ordinary_save_keeps_exact_qualified_archive
+    assert(allowed ==> current.verified is Some && next.verified is Some);
+    let empty = retirement_archive_save_allowed(None, None, SandboxStatus::Active);
+    let introduced = retirement_archive_save_allowed(None, Some(next), SandboxStatus::Retired);
+    assert(empty && !introduced);
 }
 
 } // verus!

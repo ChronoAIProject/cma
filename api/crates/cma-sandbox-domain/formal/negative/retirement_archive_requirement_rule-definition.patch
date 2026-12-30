@@ -1,7 +1,7 @@
 --- a/src/retirement_archive_record_spec.rs
 +++ b/src/retirement_archive_record_spec.rs
-@@ -33,3 +33,3 @@
-         && retirement_archive_digests_rule(inputs.0, inputs.1, inputs.2, true)
--        && complete_receipt)
-+        )
+@@ -21,3 +21,3 @@
+         && checked_digests((gate.plan_sha256@, gate.source_sha256@, gate.exclusion_sha256@))
+-        && (gate.verified is Some ==> checked_digests(retirement_archive_receipt_fields(&gate.verified->0))))
++)
  }

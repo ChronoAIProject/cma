@@ -1,3 +1,4 @@
+use cma_runtime_wire::canonical_uuid_rule;
 use crate::binding::validation::binding_digest_shape;
 
 verus! {
@@ -12,26 +13,20 @@ pub open spec fn retirement_archive_digests_rule(
         && binding_digest_shape(source, true) && binding_digest_shape(exclusions, true))
 }
 
-pub open spec fn retirement_archive_requirement_rule(
-    format: u32,
-    operation: &str,
-    canonical_operation: Option<&str>,
-    inputs: (&str, &str, &str),
-    receipt: Option<(&str, &str, &str)>,
-    allowed: bool,
-) -> bool {
-    let recognized_operation = match canonical_operation {
-        None => false,
-        Some(canonical) => canonical@ == operation@
-            && operation@ != "00000000-0000-0000-0000-000000000000"@,
-    };
-    let complete_receipt = match receipt {
-        None => true,
-        Some(digests) => retirement_archive_digests_rule(digests.0, digests.1, digests.2, true),
-    };
-    allowed <==> (format == 1 && recognized_operation
-        && retirement_archive_digests_rule(inputs.0, inputs.1, inputs.2, true)
-        && complete_receipt)
+pub open spec fn retirement_archive_requirement_rule(gate: &RetirementArchiveRequirement, allowed: bool) -> bool {
+    let checked_digests = |digests: (Seq<char>, Seq<char>, Seq<char>)|
+        digest_text(digests.0) && digest_text(digests.1) && digest_text(digests.2);
+    allowed <==> (gate.format == 1
+        && canonical_uuid_rule(vstd::utf8::encode_utf8(gate.operation_id@))
+        && checked_digests((gate.plan_sha256@, gate.source_sha256@, gate.exclusion_sha256@))
+        && (gate.verified is Some ==> checked_digests(retirement_archive_receipt_fields(&gate.verified->0))))
+}
+
+pub open spec fn digest_text(value: Seq<char>) -> bool {
+    let bytes = vstd::utf8::encode_utf8(value);
+    bytes.len() == 64
+        && forall|index: int| 0 <= index < bytes.len()
+            ==> crate::binding::validation::binding_digest_byte(#[trigger] bytes[index])
 }
 
 pub open spec fn retirement_archive_status_rule(
@@ -65,6 +60,17 @@ pub open spec fn retirement_archive_preservation_rule(
             && retirement_archive_requirement_fields(current->0) == retirement_archive_requirement_fields(next->0)
             && retirement_archive_receipt_fields(&current->0.verified->0)
                 == retirement_archive_receipt_fields(&next->0.verified->0))
+}
+
+pub open spec fn retirement_archive_save_rule(
+    current: Option<&RetirementArchiveRequirement>,
+    next: Option<&RetirementArchiveRequirement>,
+    status: SandboxStatus,
+    allowed: bool,
+) -> bool {
+    allowed == (retirement_archive_preservation_rule(current, next, true)
+        && (next is Some ==> retirement_archive_requirement_rule(next->0, true)
+            && (status is Retiring || status is Retired)))
 }
 
 } // verus!

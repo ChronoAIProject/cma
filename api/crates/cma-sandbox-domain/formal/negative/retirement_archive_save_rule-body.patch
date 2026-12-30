@@ -1,0 +1,6 @@
+--- a/src/retirement_archive_record.rs
++++ b/src/retirement_archive_record.rs
+@@ -137,3 +137,2 @@
+             retirement_archive_record_valid(gate)
+-                && retirement_archive_status_allowed(status, Some(gate.verified.is_some()))
+         }

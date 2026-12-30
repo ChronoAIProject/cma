@@ -1,5 +1,6 @@
 //! A permanent archive requirement survives flag changes and worker restarts.
 //! Only the archive coordinator may add or complete it; ordinary saves preserve it.
+use cma_runtime_wire::canonical_uuid;
 use serde::{Deserialize, Serialize};
 
 use crate::binding::validation::valid_sha256;
@@ -50,29 +51,9 @@ pub struct RetirementArchiveRequirement {
 }
 
 impl RetirementArchiveRequirement {
-    // formal: blocked — uuid::Uuid parses and renders the operation ID for retirement_archive_requirement_rule.
+    // formal: core — Forward the retained archive record to the checked validation. | retirement_archive_record::retirement_archive_record_valid
     pub fn validate(&self) -> Result<(), SandboxModelError> {
-        let canonical_operation = uuid::Uuid::parse_str(&self.operation_id)
-            .ok()
-            .map(|operation| operation.to_string());
-        let receipt = self.verified.as_ref().map(|receipt| {
-            (
-                receipt.manifest_sha256.as_str(),
-                receipt.custody_sha256.as_str(),
-                receipt.verification_sha256.as_str(),
-            )
-        });
-        if retirement_archive_requirement_allowed(
-            self.format,
-            &self.operation_id,
-            canonical_operation.as_deref(),
-            (
-                &self.plan_sha256,
-                &self.source_sha256,
-                &self.exclusion_sha256,
-            ),
-            receipt,
-        ) {
+        if retirement_archive_record_valid(self) {
             Ok(())
         } else {
             Err(invalid_retirement_archive())
@@ -85,29 +66,22 @@ pub fn valid_retirement_archive_digests(plan: &str, source: &str, exclusions: &s
     valid_sha256(plan) && valid_sha256(source) && valid_sha256(exclusions)
 }
 
-#[cfg_attr(verus_keep_ghost, verus_spec(allowed => ensures retirement_archive_requirement_rule(format, operation, canonical_operation, inputs, receipt, allowed)))]
-pub fn retirement_archive_requirement_allowed(
-    format: u32,
-    operation: &str,
-    canonical_operation: Option<&str>,
-    inputs: (&str, &str, &str),
-    receipt: Option<(&str, &str, &str)>,
-) -> bool {
-    let Some(canonical_operation) = canonical_operation else {
-        return false;
-    };
-    #[cfg(verus_keep_ghost)]
-    ::vstd::prelude::proof! {
-        reveal_strlit("00000000-0000-0000-0000-000000000000");
-    }
-    format == 1
-        && canonical_operation == operation
-        && operation != "00000000-0000-0000-0000-000000000000"
-        && valid_retirement_archive_digests(inputs.0, inputs.1, inputs.2)
-        && match receipt {
-            Some((manifest, custody, verification)) => {
-                valid_retirement_archive_digests(manifest, custody, verification)
-            }
+/// Require a complete typed record and its own canonical non-nil operation ID.
+#[cfg_attr(verus_keep_ghost, verus_spec(allowed => ensures retirement_archive_requirement_rule(gate, allowed)))]
+pub fn retirement_archive_record_valid(gate: &RetirementArchiveRequirement) -> bool {
+    gate.format == 1
+        && canonical_uuid(gate.operation_id.as_str())
+        && valid_retirement_archive_digests(
+            gate.plan_sha256.as_str(),
+            gate.source_sha256.as_str(),
+            gate.exclusion_sha256.as_str(),
+        )
+        && match &gate.verified {
+            Some(receipt) => valid_retirement_archive_digests(
+                receipt.manifest_sha256.as_str(),
+                receipt.custody_sha256.as_str(),
+                receipt.verification_sha256.as_str(),
+            ),
             None => true,
         }
 }
@@ -144,6 +118,25 @@ pub fn retirement_archive_preserved(
                 && receipt.verification_sha256.as_str() == new_receipt.verification_sha256.as_str()
         }
         _ => false,
+    }
+}
+
+/// Require exact preservation before validating the next archive against its Sandbox status.
+#[cfg_attr(verus_keep_ghost, verus_spec(allowed => ensures retirement_archive_save_rule(current, next, status, allowed)))]
+pub fn retirement_archive_save_allowed(
+    current: Option<&RetirementArchiveRequirement>,
+    next: Option<&RetirementArchiveRequirement>,
+    status: SandboxStatus,
+) -> bool {
+    if !retirement_archive_preserved(current, next) {
+        return false;
+    }
+    match next {
+        None => true,
+        Some(gate) => {
+            retirement_archive_record_valid(gate)
+                && retirement_archive_status_allowed(status, Some(gate.verified.is_some()))
+        }
     }
 }
 

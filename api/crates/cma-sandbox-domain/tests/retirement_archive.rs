@@ -1,6 +1,6 @@
 use cma_sandbox_domain::retirement_archive_record::{
-    retirement_archive_preserved, retirement_archive_status_allowed, RetirementArchiveReceipt,
-    RetirementArchiveRequirement,
+    retirement_archive_preserved, retirement_archive_save_allowed,
+    retirement_archive_status_allowed, RetirementArchiveReceipt, RetirementArchiveRequirement,
 };
 use cma_sandbox_domain::{status::SandboxStatus, SandboxModelError};
 use serde_json::json;
@@ -124,4 +124,58 @@ fn ordinary_save_retains_complete_archive_authority() {
             Some(&candidate)
         ));
     }
+}
+
+#[test]
+fn ordinary_save_keeps_exact_qualified_archive() {
+    let held = RetirementArchiveRequirement {
+        format: 1,
+        operation_id: "de98646f-1234-4234-8234-0123456789ab".into(),
+        plan_sha256: "a".repeat(64),
+        source_sha256: "b".repeat(64),
+        exclusion_sha256: "c".repeat(64),
+        verified: None,
+    };
+    let mut archived = held.clone();
+    archived.verified = Some(RetirementArchiveReceipt {
+        manifest_sha256: "d".repeat(64),
+        custody_sha256: "e".repeat(64),
+        verification_sha256: "f".repeat(64),
+    });
+    assert!(retirement_archive_save_allowed(
+        None,
+        None,
+        SandboxStatus::Active
+    ));
+    assert!(!retirement_archive_save_allowed(
+        Some(&held),
+        Some(&held),
+        SandboxStatus::Retiring
+    ));
+    assert!(!retirement_archive_save_allowed(
+        None,
+        Some(&archived),
+        SandboxStatus::Retired
+    ));
+    assert!(!retirement_archive_save_allowed(
+        Some(&archived),
+        Some(&archived),
+        SandboxStatus::Active
+    ));
+    assert!(retirement_archive_save_allowed(
+        Some(&archived),
+        Some(&archived),
+        SandboxStatus::Retiring
+    ));
+    assert!(retirement_archive_save_allowed(
+        Some(&archived),
+        Some(&archived),
+        SandboxStatus::Retired
+    ));
+    archived.operation_id.make_ascii_uppercase();
+    assert!(!retirement_archive_save_allowed(
+        Some(&archived),
+        Some(&archived),
+        SandboxStatus::Retired
+    ));
 }
