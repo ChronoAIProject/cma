@@ -4,6 +4,8 @@ use crate::rules::binding_key_rules::{binding_conflict, unique_index};
 use cma_kit_mongo::transactions::{is_duplicate_key, is_transient};
 use layer2_core::sandbox::store::SandboxStoreError;
 
+pub use crate::rules::binding_fence_rules::PendingBindingRecords;
+
 mod admission;
 mod associations;
 mod commands;
@@ -21,7 +23,10 @@ pub use commands::{BindingFenceStore, FenceError};
 pub use key_classification::{
     require_history_barrier, BindingKeyHistory, BindingKeyReader, CurrentOrBarrier,
 };
-pub use readback::{binding_by_id, conversation_by_id, conversation_for_agent, conversation_page};
+pub use readback::{
+    binding_by_id, conversation_by_id, conversation_for_agent, conversation_page,
+    PendingBindingPage,
+};
 
 // formal: core — Convert the verified startup index refusal to Layer 2 SandboxStoreError. | rules::binding_key_rules::unique_index
 #[doc(hidden)]

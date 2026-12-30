@@ -23,6 +23,29 @@ pub fn check_binding_fence_match(matched: u64) {
     assert((actual == (matched == 1)) && !none && one && !two); // checks binding_fence_match_rule with binding_fence_cases::check_binding_fence_match in binding_documents::binding_fence_requires_one_matched_parent
 }
 
+pub fn check_pending_binding_page(records: PendingBindingRecords, cursor: Option<&str>, limit: u16) {
+    let actual = pending_binding_page_inputs(records, cursor, limit);
+    let first = pending_binding_page_inputs(PendingBindingRecords::Bindings, None, 1);
+    let last = pending_binding_page_inputs(PendingBindingRecords::Conversations, Some("last-id"), 200);
+    let refused = pending_binding_page_inputs(PendingBindingRecords::Bindings, Some("last-id"), 201);
+    let ghost meaning = match actual {
+        Ok((filter, after, count)) => 0 < count <= 200 && count as int == limit as int
+            && (records is Conversations ==> filter is PendingOnly)
+            && (records is Bindings ==> filter is PendingOrRecoverable)
+            && after == cursor,
+        Err(reason) => (limit == 0 || limit > 200)
+            && reason@ == "binding page limit must be between 1 and 200"@,
+    };
+    let ghost ends = match (first, last, refused) {
+        (Ok((PendingBindingFilter::PendingOrRecoverable, None, 1)),
+         Ok((PendingBindingFilter::PendingOnly, Some(id), 200)),
+         Err(reason)) => id@ == "last-id"@
+            && reason@ == "binding page limit must be between 1 and 200"@,
+        _ => false,
+    };
+    assert(meaning && ends); // checks pending_binding_page_rule with binding_fence_cases::check_pending_binding_page in binding_documents::pending_binding_pages_preserve_probe_and_find_predicates
+}
+
 pub fn check_retain_recovery_authority(mut retained: Option<u32>, observed: u32, agrees: bool) {
     let ghost prior = retained;
     let ghost candidate = observed;

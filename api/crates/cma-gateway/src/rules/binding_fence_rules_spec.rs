@@ -12,6 +12,21 @@ pub open spec fn binding_fence_match_rule(matched: u64, result: bool) -> bool {
     !result == (matched == 0 || matched > 1)
 }
 
+pub open spec fn pending_binding_page_rule(
+    records: PendingBindingRecords,
+    after: Option<&str>,
+    limit: u16,
+    result: Result<(PendingBindingFilter, Option<&str>, i64), &'static str>,
+) -> bool {
+    match result {
+        Ok((filter, cursor, count)) => 1 <= limit <= 200
+            && ((filter is PendingOrRecoverable) == (records is Bindings))
+            && cursor == after && count as int == limit as int,
+        Err(reason) => (limit == 0 || limit > 200)
+            && reason@ == "binding page limit must be between 1 and 200"@,
+    }
+}
+
 pub open spec fn retain_recovery_authority_rule<T>(prior: Option<T>, observed: T, matches_prior: bool, retained: Option<T>, result: Result<(), &'static str>) -> bool {
     (retained == if prior is None { Some(observed) } else { prior })
         && match result {

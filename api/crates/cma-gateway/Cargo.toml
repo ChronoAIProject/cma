@@ -55,7 +55,7 @@ items = [
 
 [[package.metadata.cma.does]]
 check = "exports"
-text = "Read retained provider binding key custody through the existing MongoDB collection and index evidence."
+text = "Read provider binding records, pending work, and retained key custody through the existing MongoDB collections and index evidence."
 items = [
     "binding_store",
     "binding_store::BindingKeyReader",
@@ -77,6 +77,14 @@ items = [
     "binding_store::conversation_by_id",
     "binding_store::conversation_for_agent",
     "binding_store::conversation_page",
+    "binding_store::PendingBindingPage",
+    "binding_store::PendingBindingPage::new",
+    "binding_store::PendingBindingPage::probe_filter",
+    "binding_store::PendingBindingPage::into_query",
+    "binding_store::PendingBindingPage::read",
+    "binding_store::PendingBindingRecords",
+    "binding_store::PendingBindingRecords::Bindings",
+    "binding_store::PendingBindingRecords::Conversations",
     "binding_store::association_page_filter",
     "binding_store::BindingFenceStore::association_records",
     "binding_store::BindingAssociationPage",

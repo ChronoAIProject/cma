@@ -2,12 +2,12 @@
 use cma_gateway::binding_documents::{binding_save_documents, BindingSaveDocuments};
 use cma_gateway::binding_store::{
     binding_by_id, binding_driver_error as driver, conversation_by_id, conversation_for_agent,
-    conversation_page, require_single_binding_match, BindingKeyReader,
+    conversation_page, require_single_binding_match, BindingKeyReader, PendingBindingPage,
+    PendingBindingRecords,
 };
 use futures_util::TryStreamExt;
 use layer2_core::sandbox::binding::store::{
     conversation_storage_key, validate_binding_write, validate_conversation_write,
-    validate_page_limit,
 };
 use layer2_core::sandbox::binding::{BindingConversation, BindingStore, ProviderBinding};
 use layer2_core::sandbox::store::SandboxStoreError;
@@ -235,35 +235,21 @@ impl BindingStore for MongoSandboxStore {
         after: Option<&str>,
         limit: u16,
     ) -> Result<Vec<ProviderBinding>, SandboxStoreError> {
-        validate_page_limit(limit)?;
-        let mut query = doc! {"$or": [
-            {"pending": true},
-            {"record.state.status": "failed", "record.work": "idle",
-             "record.previous": null, "record.existing_agent": null,
-             "record.profile.environment": {"$ne": null}},
-        ]};
+        let page = PendingBindingPage::new(PendingBindingRecords::Bindings, after, limit)?;
         if self
             .empty_discovery
             .empty(
                 super::empty_discovery::Kind::Bindings,
                 &self.bindings.records,
-                query.clone(),
+                page.probe_filter().clone(),
             )
             .await
         {
             return Ok(Vec::new());
         }
-        if let Some(after) = after {
-            query.insert("_id", doc! {"$gt": after});
-        }
-        let docs: Vec<Document> = self
-            .bindings
-            .records
-            .find(query)
-            .sort(doc! {"_id":1})
-            .limit(i64::from(limit))
-            .await
-            .map_err(driver)?
+        let docs: Vec<Document> = page
+            .read(&self.bindings.records)
+            .await?
             .try_collect()
             .await
             .map_err(driver)?;
@@ -324,30 +310,21 @@ impl BindingStore for MongoSandboxStore {
         after: Option<&str>,
         limit: u16,
     ) -> Result<Vec<BindingConversation>, SandboxStoreError> {
-        validate_page_limit(limit)?;
-        let mut query = doc! {"pending":true};
+        let page = PendingBindingPage::new(PendingBindingRecords::Conversations, after, limit)?;
         if self
             .empty_discovery
             .empty(
                 super::empty_discovery::Kind::Conversations,
                 &self.bindings.conversations,
-                query.clone(),
+                page.probe_filter().clone(),
             )
             .await
         {
             return Ok(Vec::new());
         }
-        if let Some(after) = after {
-            query.insert("_id", doc! {"$gt":after});
-        }
-        let docs: Vec<Document> = self
-            .bindings
-            .conversations
-            .find(query)
-            .sort(doc! {"_id":1})
-            .limit(i64::from(limit))
-            .await
-            .map_err(driver)?
+        let docs: Vec<Document> = page
+            .read(&self.bindings.conversations)
+            .await?
             .try_collect()
             .await
             .map_err(driver)?;

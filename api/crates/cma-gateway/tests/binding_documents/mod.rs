@@ -460,6 +460,49 @@ fn gateway_association_and_tool_filters_preserve_scope_and_borrowed_policy() {
 }
 
 #[test]
+fn pending_binding_pages_preserve_probe_and_find_predicates() {
+    use cma_gateway::binding_store::{PendingBindingPage, PendingBindingRecords};
+    use mongodb::bson::doc;
+
+    let pending_bindings = doc! {"$or": [
+        {"pending": true},
+        {"record.state.status": "failed", "record.work": "idle",
+         "record.previous": null, "record.existing_agent": null,
+         "record.profile.environment": {"$ne": null}},
+    ]};
+    let pending_conversations = doc! {"pending": true};
+    for (family, expected) in [
+        (PendingBindingRecords::Bindings, pending_bindings),
+        (PendingBindingRecords::Conversations, pending_conversations),
+    ] {
+        let first = PendingBindingPage::new(family, None, 1).unwrap();
+        assert_eq!(first.probe_filter(), &expected);
+        let (query, options) = first.into_query();
+        assert_eq!(query, expected);
+        assert_eq!(options.sort, Some(doc! {"_id": 1}));
+        assert_eq!(options.limit, Some(1));
+
+        let continuation = PendingBindingPage::new(family, Some("retained-id"), 200).unwrap();
+        assert_eq!(continuation.probe_filter(), &expected);
+        let (query, options) = continuation.into_query();
+        let mut after = expected;
+        after.insert("_id", doc! {"$gt": "retained-id"});
+        assert_eq!(query, after);
+        assert_eq!(options.sort, Some(doc! {"_id": 1}));
+        assert_eq!(options.limit, Some(200));
+
+        for invalid in [0, 201] {
+            assert!(matches!(
+                PendingBindingPage::new(family, Some("retained-id"), invalid),
+                Err(SandboxStoreError::InvalidTransaction(
+                    "binding page limit must be between 1 and 200"
+                ))
+            ));
+        }
+    }
+}
+
+#[test]
 fn binding_safety_observes_only_exact_index_names() {
     use cma_gateway::binding_store::BindingSafety;
 

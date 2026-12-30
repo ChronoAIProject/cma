@@ -16,6 +16,42 @@ pub fn binding_page_limit(limit: u16) -> Result<i64, &'static str> {
     }
 }
 
+/// The retained record family being scanned for pending work.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub enum PendingBindingRecords {
+    Bindings,
+    Conversations,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub enum PendingBindingFilter {
+    PendingOrRecoverable,
+    PendingOnly,
+}
+
+// Rule — A valid pending scan includes recoverable failures only for bindings and preserves the optional cursor.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures pending_binding_page_rule(records, after, limit, result),
+))]
+pub fn pending_binding_page_inputs(
+    records: PendingBindingRecords,
+    after: Option<&str>,
+    limit: u16,
+) -> Result<(PendingBindingFilter, Option<&str>, i64), &'static str> {
+    match binding_page_limit(limit) {
+        Ok(limit) => {
+            let filter = match records {
+                PendingBindingRecords::Bindings => PendingBindingFilter::PendingOrRecoverable,
+                PendingBindingRecords::Conversations => PendingBindingFilter::PendingOnly,
+            };
+            Ok((filter, after, limit))
+        }
+        Err(reason) => Err(reason),
+    }
+}
+
 // Rule — A retained parent fence authorizes readback only for exactly one matched row.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures binding_fence_match_rule(matched, result)))]
 pub fn binding_fence_matched(matched: u64) -> bool {
