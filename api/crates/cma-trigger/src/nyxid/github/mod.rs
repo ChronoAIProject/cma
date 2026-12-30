@@ -5,6 +5,8 @@ pub mod choices;
 pub mod choices_rules;
 pub mod inventory;
 pub mod inventory_rules;
+pub mod recorded_scope;
+pub mod recorded_scope_rules;
 pub mod repository;
 pub mod repository_rules;
 pub mod rules;

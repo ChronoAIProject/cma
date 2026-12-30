@@ -8,9 +8,13 @@ use super::*;
 mod projection;
 mod repository;
 use cma_trigger::nyxid::github::{
+    choices::GitHubInventoryBinding,
     inventory_rules::GitHubEvidenceState,
-    rules::{github_accepted_scopes, github_scope_intersection},
-    valid_browser_id, valid_git_scope, GitHubAccount,
+    recorded_scope::{
+        github_recorded_inventory_scope, GitHubRecordedConnection, GitHubRecordedInventoryScope,
+    },
+    rules::github_accepted_scopes,
+    valid_browser_id, GitHubAccount,
 };
 pub(crate) use repository::GitHubRepositoryCheck;
 
@@ -38,7 +42,7 @@ pub(crate) struct GitHubConnections {
     #[serde(skip_serializing_if = "Option::is_none")]
     connections: Option<Vec<GitHubConnection>>,
     #[serde(skip)]
-    binding: Binding,
+    binding: GitHubInventoryBinding,
     #[serde(skip)]
     inventory_status: GitHubInventoryStatus,
 }
@@ -51,11 +55,6 @@ fn accepted_scopes(need: GitHubRepositoryNeed) -> &'static [&'static str] {
 
 fn required_scope(need: GitHubRepositoryNeed) -> &'static str {
     accepted_scopes(need)[0]
-}
-
-fn scope_satisfied<'a>(need: GitHubRepositoryNeed, scopes: impl Iterator<Item = &'a str>) -> bool {
-    let observed: Vec<_> = scopes.collect();
-    github_scope_intersection(accepted_scopes(need), &observed)
 }
 
 #[derive(Serialize)]
@@ -73,42 +72,34 @@ pub(crate) enum GitHubScopeCheck {
     VerificationUnavailable,
 }
 
-enum Binding {
-    Exact(String),
-    Missing,
-    Unverified,
-}
-
 impl GitHubConnections {
     pub(crate) fn scope_check(&self, need: GitHubRepositoryNeed) -> GitHubScopeCheck {
-        let id = match &self.binding {
-            Binding::Exact(id) => id,
-            Binding::Missing => return GitHubScopeCheck::MissingConnection,
-            Binding::Unverified => return GitHubScopeCheck::VerificationUnavailable,
-        };
-        let Some(connection) = self
-            .connections
-            .as_ref()
-            .and_then(|connections| connections.iter().find(|connection| &connection.id == id))
-        else {
-            return GitHubScopeCheck::VerificationUnavailable;
-        };
-        let Some(scopes) = &connection.granted_scopes else {
-            return GitHubScopeCheck::VerificationUnavailable;
-        };
-        if !connection.active_oauth || !scopes.iter().all(|scope| valid_git_scope(scope)) {
-            return GitHubScopeCheck::VerificationUnavailable;
-        }
-        if scope_satisfied(need, scopes.iter().map(String::as_str)) {
-            GitHubScopeCheck::ScopeSatisfied {
-                connection_id: connection.id.clone(),
+        let connections = self.connections.as_deref().unwrap_or_default();
+        let recorded: Vec<_> = connections
+            .iter()
+            .map(|connection| GitHubRecordedConnection {
+                id: &connection.id,
+                active_oauth: connection.active_oauth,
+                scopes: connection.granted_scopes.as_deref(),
+            })
+            .collect();
+        match github_recorded_inventory_scope(
+            &self.binding,
+            &recorded,
+            need == GitHubRepositoryNeed::PublicRepositoryWrite,
+        ) {
+            GitHubRecordedInventoryScope::Satisfied(index) => GitHubScopeCheck::ScopeSatisfied {
+                connection_id: connections[index].id.clone(),
+            },
+            GitHubRecordedInventoryScope::Insufficient(index) => {
+                GitHubScopeCheck::InsufficientScope {
+                    connection_id: connections[index].id.clone(),
+                    required_scope: required_scope(need),
+                    manage_url: connections[index].manage_url.clone(),
+                }
             }
-        } else {
-            GitHubScopeCheck::InsufficientScope {
-                connection_id: connection.id.clone(),
-                required_scope: required_scope(need),
-                manage_url: connection.manage_url.clone(),
-            }
+            GitHubRecordedInventoryScope::MissingConnection => GitHubScopeCheck::MissingConnection,
+            GitHubRecordedInventoryScope::Unavailable => GitHubScopeCheck::VerificationUnavailable,
         }
     }
 }
@@ -157,7 +148,7 @@ impl NyxidServiceConnectionBroker {
             Some(Err(projection::InventoryError::LimitExceeded)) => {
                 tracing::debug!("Owner GitHub connection inventory exceeded the choice limit");
                 (
-                    Binding::Unverified,
+                    GitHubInventoryBinding::Unverified,
                     None,
                     GitHubInventoryStatus::LimitExceeded,
                 )
@@ -165,7 +156,7 @@ impl NyxidServiceConnectionBroker {
             _ => {
                 tracing::debug!("Owner GitHub connection inventory could not be verified");
                 (
-                    Binding::Unverified,
+                    GitHubInventoryBinding::Unverified,
                     None,
                     GitHubInventoryStatus::Unavailable,
                 )

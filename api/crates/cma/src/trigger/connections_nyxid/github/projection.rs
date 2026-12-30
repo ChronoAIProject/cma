@@ -6,8 +6,11 @@ use sha2::{Digest, Sha256};
 
 use super::*;
 use cma_trigger::nyxid::github::{
-    choices::{GitHubInventory, GitHubInventoryBinding, GitHubInventoryError},
+    choices::{GitHubInventory, GitHubInventoryError},
     choices_rules::GitHubChoiceSource,
+    recorded_scope_rules::{
+        github_recorded_scope_assessment, GitHubRecordedScopeEvidence, GitHubRecordedScopeStatus,
+    },
 };
 
 pub(super) enum InventoryError {
@@ -21,7 +24,7 @@ impl NyxidServiceConnectionBroker {
         credential: &SecretValue,
         deadline: Instant,
         observe_accounts: bool,
-    ) -> Result<(Binding, Vec<GitHubConnection>), InventoryError> {
+    ) -> Result<(GitHubInventoryBinding, Vec<GitHubConnection>), InventoryError> {
         let GitHubInventory {
             binding,
             connections,
@@ -38,11 +41,6 @@ impl NyxidServiceConnectionBroker {
                 GitHubInventoryError::LimitExceeded => InventoryError::LimitExceeded,
                 GitHubInventoryError::Unavailable => InventoryError::Unavailable,
             })?;
-        let binding = match binding {
-            GitHubInventoryBinding::Exact(id) => Binding::Exact(id),
-            GitHubInventoryBinding::Missing => Binding::Missing,
-            GitHubInventoryBinding::Unverified => Binding::Unverified,
-        };
         let connections = connections
             .into_iter()
             .map(|connection| GitHubConnection {
@@ -109,17 +107,28 @@ impl GitHubScopeCheck {
         operation: GitHubRepositoryNeed,
         checked_at: String,
     ) -> Option<GitHubAssessment> {
-        if !valid_browser_id(connection_id) {
-            return None;
-        }
-        let (scope_status, missing_capabilities) = match self {
-            Self::ScopeSatisfied { connection_id: id } if id == connection_id => {
-                (GitHubScopeStatus::Satisfied, Vec::new())
+        let evidence = match self {
+            Self::ScopeSatisfied { connection_id } => {
+                GitHubRecordedScopeEvidence::Satisfied(connection_id)
             }
-            Self::InsufficientScope {
-                connection_id: id, ..
-            } if id == connection_id => (GitHubScopeStatus::Insufficient, vec![operation]),
-            _ => (GitHubScopeStatus::Unknown, Vec::new()),
+            Self::InsufficientScope { connection_id, .. } => {
+                GitHubRecordedScopeEvidence::Insufficient(connection_id)
+            }
+            Self::MissingConnection | Self::VerificationUnavailable => {
+                GitHubRecordedScopeEvidence::Unavailable
+            }
+        };
+        let status = github_recorded_scope_assessment(
+            connection_id,
+            valid_browser_id(connection_id),
+            evidence,
+        )?;
+        let (scope_status, missing_capabilities) = match status {
+            GitHubRecordedScopeStatus::Satisfied => (GitHubScopeStatus::Satisfied, Vec::new()),
+            GitHubRecordedScopeStatus::Insufficient => {
+                (GitHubScopeStatus::Insufficient, vec![operation])
+            }
+            GitHubRecordedScopeStatus::Unavailable => (GitHubScopeStatus::Unknown, Vec::new()),
         };
         let accepted_scope_sets = accepted_scopes(operation)
             .iter()
