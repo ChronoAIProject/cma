@@ -42,6 +42,8 @@ mod isolation;
 mod migration_contract;
 #[path = "boundary/point_read.rs"]
 mod point_read;
+#[path = "boundary/presence_probe.rs"]
+mod presence_probe;
 #[path = "boundary/read_consumption.rs"]
 mod read_consumption;
 #[path = "boundary/topology_query.rs"]

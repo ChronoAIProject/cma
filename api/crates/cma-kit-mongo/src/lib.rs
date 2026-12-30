@@ -15,6 +15,7 @@ pub mod integer;
 pub mod isolation;
 pub mod migrations;
 pub mod point_read;
+pub mod presence_probe;
 pub mod read_consumption;
 pub mod retry;
 pub mod session;

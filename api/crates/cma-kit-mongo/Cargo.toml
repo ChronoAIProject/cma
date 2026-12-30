@@ -106,6 +106,20 @@ items = [
 
 [[package.metadata.cma.does]]
 check = "exports"
+text = "Probe ordered collection filters in one MongoDB snapshot and decode complete presence results."
+items = [
+    "presence_probe",
+    "presence_probe::PresenceQuery",
+    "presence_probe::PresenceQuery::collection",
+    "presence_probe::PresenceQuery::filter",
+    "presence_probe::probe",
+    "presence_probe::catalog_matches",
+    "presence_probe::database_matches",
+    "presence_probe::presence_slot",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
 text = "Read bounded index inventories, decode complete batches, and require exact reviewed index key order and options."
 items = [
     "index_inventory",
