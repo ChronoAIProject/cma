@@ -970,7 +970,7 @@ pub fn retained_credential_validation_needed(
     source: RetainedBindingSource,
     generation: Option<u64>,
 ) -> bool {
-    source == RetainedBindingSource::Suspended && retained_generation(generation).is_some()
+    matches!(source, RetainedBindingSource::Suspended) && retained_generation(generation).is_some()
 }
 
 // Rule — Current uses rendered reaches, foreign refuses, and suspended needs positive validated custody before choosing the reaches source.
