@@ -1,5 +1,7 @@
 //! Decisions over plain data used by platform settings, profiles and storage.
 
+use crate::platform::ConcurrencySettings;
+
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
@@ -1173,13 +1175,23 @@ pub fn settings_fence_matched(matched: u64) -> bool {
     matched == 1
 }
 
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures settings_concurrency_notice_rule(current, observed, changed, result)))]
-pub fn settings_concurrency_notice(current: u64, observed: u64, changed: bool) -> Option<bool> {
-    if observed > current {
-        Some(changed)
-    } else {
-        None
+#[cfg_attr(verus_keep_ghost, verus_spec(notified => ensures
+    settings_concurrency_observation_rule(*old(snapshot), *final(snapshot), revision, limits, notified)
+))]
+pub fn observe_settings_concurrency(
+    snapshot: &mut (u64, ConcurrencySettings),
+    revision: u64,
+    limits: ConcurrencySettings,
+) -> bool {
+    if revision <= snapshot.0 {
+        return false;
     }
+    let previous = snapshot.1;
+    let notify = previous.ordinary_relay_requests != limits.ordinary_relay_requests
+        || previous.file_preview_concurrency != limits.file_preview_concurrency
+        || previous.agent_open_concurrency != limits.agent_open_concurrency;
+    *snapshot = (revision, limits);
+    notify
 }
 
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures catalogue_http_length_rule(advertised, result)))]

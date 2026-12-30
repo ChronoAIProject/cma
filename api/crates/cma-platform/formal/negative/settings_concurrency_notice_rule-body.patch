@@ -1,7 +1,0 @@
---- a/src/rules.rs
-+++ b/src/rules.rs
-@@ -1177,3 +1177,3 @@
- pub fn settings_concurrency_notice(current: u64, observed: u64, changed: bool) -> Option<bool> {
--    if observed > current {
-+    if observed >= current {
-         Some(changed)

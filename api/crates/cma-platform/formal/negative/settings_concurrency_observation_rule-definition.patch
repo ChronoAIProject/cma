@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -591,3 +591,3 @@
+     &&& same_concurrency_limits(next.1, if newer { limits } else { previous.1 })
+-    &&& notified == (newer && !same_concurrency_limits(previous.1, limits))
++    &&& revision != previous.0 ==> notified == (newer && !same_concurrency_limits(previous.1, limits))
+ }

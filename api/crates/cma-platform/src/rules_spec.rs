@@ -573,11 +573,23 @@ pub open spec fn settings_fence_rule(matched: u64, result: bool) -> bool {
     result <==> matched == 1
 }
 
-pub open spec fn settings_concurrency_notice_rule(
-    current: u64, observed: u64, changed: bool, result: Option<bool>,
+pub open spec fn same_concurrency_limits(left: ConcurrencySettings, right: ConcurrencySettings) -> bool {
+    &&& left.ordinary_relay_requests == right.ordinary_relay_requests
+    &&& left.file_preview_concurrency == right.file_preview_concurrency
+    &&& left.agent_open_concurrency == right.agent_open_concurrency
+}
+
+pub open spec fn settings_concurrency_observation_rule(
+    previous: (u64, ConcurrencySettings),
+    next: (u64, ConcurrencySettings),
+    revision: u64,
+    limits: ConcurrencySettings,
+    notified: bool,
 ) -> bool {
-    &&& result is None <==> observed <= current
-    &&& result is Some ==> result->Some_0 == changed
+    let newer = revision > previous.0;
+    &&& next.0 == if newer { revision } else { previous.0 }
+    &&& same_concurrency_limits(next.1, if newer { limits } else { previous.1 })
+    &&& notified == (newer && !same_concurrency_limits(previous.1, limits))
 }
 
 pub open spec fn catalogue_http_length_rule(advertised: Option<u64>, result: bool) -> bool {

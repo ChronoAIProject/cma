@@ -1220,7 +1220,7 @@ items = [
     "rules::scanner_version_allowed",
     "rules::settings_edit_revision",
     "rules::settings_fence_matched",
-    "rules::settings_concurrency_notice",
+    "rules::observe_settings_concurrency",
     "rules::settings_refusal",
     "rules::skill_id",
     "rules::spend_levels",

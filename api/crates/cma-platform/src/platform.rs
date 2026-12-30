@@ -5,6 +5,11 @@ use serde::{Deserialize, Serialize};
 use crate::profiles::{AgentProfileRef, SandboxProfileRef, WorkspaceProfileRef};
 use crate::{AgentProfileId, CoreError, SandboxProfileId, WorkspaceProfileId};
 
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+
+mod concurrency_wire;
+
 // Versioned identities preserve historical published defaults during rollout.
 pub const DEFAULT_SANDBOX_PROFILE_ID: &str = "sbp_default_v2";
 pub const DEFAULT_WORKSPACE_PROFILE_ID: &str = "wkp_default_v2";
@@ -20,13 +25,12 @@ pub const MAX_AGENT_OPEN_CONCURRENCY: u16 = crate::rules::MAX_AGENT_OPENS;
 pub use crate::rules::agent_open_limit;
 
 /// Per-process overrides. An absent limit inherits the deployment's startup value.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct ConcurrencySettings {
     pub ordinary_relay_requests: Option<u16>,
     pub file_preview_concurrency: Option<u16>,
     // Persist separately so older, strict readers can still decode this group.
-    #[serde(skip)]
     pub agent_open_concurrency: Option<u16>,
 }
 

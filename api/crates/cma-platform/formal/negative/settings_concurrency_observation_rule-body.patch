@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -1185,3 +1185,3 @@
+ ) -> bool {
+-    if revision <= snapshot.0 {
++    if revision < snapshot.0 {
+         return false;

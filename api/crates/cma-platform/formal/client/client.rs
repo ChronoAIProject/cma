@@ -1,6 +1,7 @@
 #![feature(proc_macro_hygiene)]
 
 use cma_platform::platform_service::SandboxQuotaOverride;
+use cma_platform::platform::ConcurrencySettings;
 use cma_platform::profile_authoring::skills::{
     release_key as catalogue_release_key, valid_skill_id,
 };
@@ -887,18 +888,50 @@ pub fn check_settings_fence(matched: u64) {
     assert(admitted <==> matched == 1);
 }
 
-pub fn check_settings_concurrency_notice(current: u64, observed: u64, changed: bool) {
-    let replay = settings_concurrency_notice(3, 3, true);
-    assert(replay is None); // checks settings_concurrency_notice_rule with check_settings_concurrency_notice in settings_concurrency_watch_preserves_revision_and_notification
-    let older = settings_concurrency_notice(3, 2, true);
-    assert(older is None);
-    let silent = settings_concurrency_notice(3, 4, false);
-    assert(silent == Some(false));
-    let notify = settings_concurrency_notice(3, 4, true);
-    assert(notify == Some(true));
-    let result = settings_concurrency_notice(current, observed, changed);
-    assert(result is None <==> observed <= current);
-    assert(result == Some(true) <==> observed > current && changed);
+pub fn check_settings_concurrency_observation(
+    current: u64, retained: ConcurrencySettings, revision: u64, observed: ConcurrencySettings,
+) {
+    let initial = ConcurrencySettings {
+        ordinary_relay_requests: Some(7),
+        file_preview_concurrency: Some(5),
+        agent_open_concurrency: Some(12),
+    };
+    let changed = ConcurrencySettings {
+        ordinary_relay_requests: Some(7),
+        file_preview_concurrency: Some(5),
+        agent_open_concurrency: Some(3),
+    };
+    let mut snapshot = (3, initial);
+    let replayed = observe_settings_concurrency(&mut snapshot, 3, changed);
+    assert(!replayed); // checks settings_concurrency_observation_rule with check_settings_concurrency_observation in settings_concurrency_watch_preserves_revision_and_notification
+    assert(snapshot.0 == 3 && snapshot.1.agent_open_concurrency == Some(12));
+
+    let older = observe_settings_concurrency(&mut snapshot, 2, changed);
+    assert(!older);
+    assert(snapshot.0 == 3 && snapshot.1.agent_open_concurrency == Some(12));
+
+    let silent = observe_settings_concurrency(&mut snapshot, 4, initial);
+    assert(!silent);
+    assert(snapshot.0 == 4);
+
+    let notify = observe_settings_concurrency(&mut snapshot, 5, changed);
+    assert(notify);
+    assert(snapshot.0 == 5 && snapshot.1.agent_open_concurrency == Some(3));
+
+    let mut snapshot = (current, retained);
+    let notify = observe_settings_concurrency(&mut snapshot, revision, observed);
+    let ghost newer = revision > current;
+    assert(snapshot.0 == if newer { revision } else { current });
+    assert(snapshot.1.ordinary_relay_requests
+        == if newer { observed.ordinary_relay_requests } else { retained.ordinary_relay_requests });
+    assert(snapshot.1.file_preview_concurrency
+        == if newer { observed.file_preview_concurrency } else { retained.file_preview_concurrency });
+    assert(snapshot.1.agent_open_concurrency
+        == if newer { observed.agent_open_concurrency } else { retained.agent_open_concurrency });
+    assert(notify <==> newer && (
+        retained.ordinary_relay_requests != observed.ordinary_relay_requests
+        || retained.file_preview_concurrency != observed.file_preview_concurrency
+        || retained.agent_open_concurrency != observed.agent_open_concurrency));
 }
 
 pub fn check_catalogue_http_length(advertised: Option<u64>) {
