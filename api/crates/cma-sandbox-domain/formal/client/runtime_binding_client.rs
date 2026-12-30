@@ -51,4 +51,20 @@ pub fn check_runtime_generation_successor(current: &RuntimeBinding, candidate: &
     assert(replay && !missing && !regressed);
 }
 
+pub fn check_runtime_boot_id(binding: &RuntimeBinding) {
+    let valid = binding.valid_boot_id();
+    assert(valid && binding.boot_id is Some ==> binding.provision_generation is Some); // checks runtime_boot_id_shape_rule with runtime_binding_client::check_runtime_boot_id in runtime_binding::retained_boot_id_requires_exact_lower_hex_and_a_generation
+    let absent = RuntimeBinding {
+        boot_id: None, runtime_id: "runtime".to_owned(), runtime_version: "image".to_owned(),
+        provision_generation: None, bound_at: "at".to_owned(),
+    };
+    let missing_generation = RuntimeBinding {
+        boot_id: Some("abcdef0123456789abcdef0123456789".to_owned()), runtime_id: "runtime".to_owned(),
+        runtime_version: "image".to_owned(), provision_generation: None, bound_at: "at".to_owned(),
+    };
+    let legacy = absent.valid_boot_id();
+    let invalid = missing_generation.valid_boot_id();
+    assert(legacy && !invalid);
+}
+
 } // verus!

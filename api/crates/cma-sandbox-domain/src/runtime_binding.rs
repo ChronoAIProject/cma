@@ -56,14 +56,16 @@ impl RuntimeBinding {
             && self.provision_generation == current.provision_generation
     }
 
+    #[cfg_attr(verus_keep_ghost, verus_spec(valid => ensures runtime_boot_id_shape_rule(self, valid)))]
     pub fn valid_boot_id(&self) -> bool {
-        self.boot_id.as_ref().is_none_or(|boot| {
-            self.provision_generation.is_some()
-                && boot.len() == 32
-                && boot
-                    .bytes()
-                    .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
-        })
+        let Some(boot) = &self.boot_id else {
+            return true;
+        };
+        let bytes = boot.as_str().as_bytes();
+        self.provision_generation.is_some() && bytes.len() == 32 && bytes.iter().all(
+            #[cfg_attr(verus_keep_ghost, verus_spec(valid: bool => ensures valid == binding_digest_byte(*byte)))]
+            |byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(byte),
+        )
     }
 }
 

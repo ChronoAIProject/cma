@@ -52,3 +52,29 @@ fn retained_runtime_equality_includes_boot_and_binding_time() {
     assert!(old.same_environment(&next));
     assert!(!same_runtime_binding(&old, &next));
 }
+
+#[test]
+fn retained_boot_id_requires_exact_lower_hex_and_a_generation() {
+    let mut runtime = RuntimeBinding {
+        boot_id: None,
+        runtime_id: "runtime".into(),
+        runtime_version: "image".into(),
+        provision_generation: None,
+        bound_at: "at".into(),
+    };
+    assert!(runtime.valid_boot_id());
+    runtime.boot_id = Some("a0".repeat(16));
+    assert!(!runtime.valid_boot_id());
+    runtime.provision_generation = Some(0);
+    assert!(runtime.valid_boot_id());
+    for invalid in [
+        "A0".repeat(16),
+        "a".repeat(31),
+        "a".repeat(33),
+        "é".repeat(16),
+        "g".repeat(32),
+    ] {
+        runtime.boot_id = Some(invalid);
+        assert!(!runtime.valid_boot_id());
+    }
+}

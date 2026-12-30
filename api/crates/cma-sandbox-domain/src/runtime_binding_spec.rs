@@ -1,3 +1,5 @@
+use crate::binding::validation::binding_digest_byte;
+
 verus! {
 
 pub open spec fn runtime_environment_rule(
@@ -50,6 +52,17 @@ pub open spec fn runtime_generation_successor_rule(
             Some(generation) => generation >= stored_high_water,
             None => stored_high_water == 0,
         }))
+}
+
+pub open spec fn runtime_boot_id_shape_rule(binding: &RuntimeBinding, valid: bool) -> bool {
+    valid == match &binding.boot_id {
+        None => true,
+        Some(boot) => {
+            let bytes = vstd::utf8::encode_utf8(boot@);
+            binding.provision_generation is Some && bytes.len() == 32
+                && forall|index: int| 0 <= index < bytes.len() ==> binding_digest_byte(#[trigger] bytes[index])
+        },
+    }
 }
 
 } // verus!
