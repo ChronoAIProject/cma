@@ -111,3 +111,23 @@ fn retained_forward_permit_binds_provider_authority() {
         Err(SandboxStoreError::Conflict),
     );
 }
+
+#[test]
+fn retained_runtime_image_is_an_exact_bson_string() {
+    use cma_core_store::retained_provider_readback::provider_image_matches;
+
+    assert!(provider_image_matches(
+        &doc! {"runtime_image": "image-v1"},
+        "image-v1",
+    ));
+    for row in [
+        doc! {},
+        doc! {"runtime_image": Bson::Null},
+        doc! {"runtime_image": ["image-v1"]},
+        doc! {"runtime_image": "IMAGE-V1"},
+        doc! {"runtime_image": "image-v1 "},
+    ] {
+        assert!(!provider_image_matches(&row, "image-v1"));
+    }
+    assert!(provider_image_matches(&doc! {"runtime_image": ""}, ""));
+}
