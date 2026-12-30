@@ -187,7 +187,32 @@ pub(crate) fn reference_resource(
             let path_bytes = path.as_bytes();
             let start = file_basename_start(path_bytes);
             #[cfg(verus_keep_ghost)]
-            ::vstd::prelude::proof! { basename_starts_on_scalar(path@, start); }
+            ::vstd::prelude::proof! {
+                assert(vstd::utf8::is_char_boundary(path_bytes@, start as int)) by {
+                    use vstd::utf8::*;
+                    let bytes = path_bytes@;
+                    encode_utf8_valid_utf8(path@);
+                    if start == 0 || start == bytes.len() {
+                        is_char_boundary_start_end_of_seq(bytes);
+                    } else {
+                        let separator = start as int - 1;
+                        assert(bytes[separator] == b'/');
+                        assert(!is_continuation_byte(b'/')) by (compute);
+                        is_char_boundary_iff_not_is_continuation_byte(bytes, separator);
+                        valid_utf8_split(bytes, separator);
+                        let following = bytes.skip(separator);
+                        assert(following[0] == b'/');
+                        assert(is_leading_byte_width_1(b'/')) by (compute);
+                        assert(length_of_first_scalar(following) == 1);
+                        let tail = pop_first_scalar(following);
+                        assert(tail =~= bytes.skip(start as int));
+                        reveal_with_fuel(valid_utf8, 2);
+                        assert(valid_utf8(tail));
+                        assert(!is_continuation_byte(tail[0]));
+                        is_char_boundary_iff_not_is_continuation_byte(bytes, start as int);
+                    }
+                }
+            }
             let (_, basename) = path.split_at(start);
             let filename = rendered_file_name(basename);
             #[cfg(verus_keep_ghost)]

@@ -34,34 +34,6 @@ pub open spec fn file_basename_start_result(path: Seq<u8>, start: usize) -> bool
     &&& forall|index: int| start <= index < path.len() ==> #[trigger] path[index] != b'/'
 }
 
-pub proof fn basename_starts_on_scalar(path: Seq<char>, start: usize)
-    requires file_basename_start_result(encode_utf8(path), start),
-    ensures vstd::utf8::is_char_boundary(encode_utf8(path), start as int),
-{
-    use vstd::utf8::*;
-    let bytes = encode_utf8(path);
-    encode_utf8_valid_utf8(path);
-    if start == 0 || start == bytes.len() {
-        is_char_boundary_start_end_of_seq(bytes);
-    } else {
-        let separator = start as int - 1;
-        assert(bytes[separator] == b'/');
-        assert(!is_continuation_byte(b'/')) by (compute);
-        is_char_boundary_iff_not_is_continuation_byte(bytes, separator);
-        valid_utf8_split(bytes, separator);
-        let following = bytes.skip(separator);
-        assert(following[0] == b'/');
-        assert(is_leading_byte_width_1(b'/')) by (compute);
-        assert(length_of_first_scalar(following) == 1);
-        let tail = pop_first_scalar(following);
-        assert(tail =~= bytes.skip(start as int));
-        reveal_with_fuel(valid_utf8, 2);
-        assert(valid_utf8(tail));
-        assert(!is_continuation_byte(tail[0]));
-        is_char_boundary_iff_not_is_continuation_byte(bytes, start as int);
-    }
-}
-
 pub open spec fn live_reference_result(path_valid: bool, path_bytes: usize, name: &str, filename: &str, media_allowed: bool, size: u64, limit: u64, result: bool) -> bool {
     result == (path_valid && path_bytes != 0 && name@ == filename@ && media_allowed && size <= limit)
 }
