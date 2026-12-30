@@ -1,0 +1,9 @@
+--- a/src/hosted/provider_ownership_acknowledgement.rs
++++ b/src/hosted/provider_ownership_acknowledgement.rs
+@@ -60,5 +60,5 @@
+ ) -> Option<(&str, u64)> {
+     match (sandbox_id, generation) {
+-        (Some(id), Some(generation)) if !id.is_empty() && generation > 0 => Some((id, generation)),
++        (Some(id), Some(generation)) if !id.is_empty() && generation > 1 => Some((id, generation)),
+         _ => None,
+     }

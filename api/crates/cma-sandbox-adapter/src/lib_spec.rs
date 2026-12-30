@@ -35,3 +35,16 @@ pub use scheduling::{
     scheduler_taint_reason_rule, span_bounds, summary_header_end, trim_left_rule, trim_right_rule,
     whitespace, Edge, SummarySpans,
 };
+pub use hosted::provider_capacity_policy::{
+    body_chunk_fits, capacity_proof_chunk_rule, capacity_proof_declared_body_rule,
+    capacity_proof_status_rule, declared_body_fits, proof_status, ProofStatus,
+};
+pub use hosted::provider_identity_evidence::{
+    matching_provider_identity, provider_observation_identity_rule, ProviderIdentityEvidence,
+};
+pub use hosted::provider_ownership_acknowledgement::{
+    acknowledgement_refusal, challenge_refusal, lease_owner_matches, native_receiver_identity,
+    native_receiver_identity_rule, owners_match, ownership_acknowledgement_rule,
+    ownership_agent_rule, ownership_challenge_rule, ownership_token_rule,
+    AcknowledgementRefusal, ChallengeRefusal, OwnerEvidence,
+};

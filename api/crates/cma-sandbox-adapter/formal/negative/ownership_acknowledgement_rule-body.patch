@@ -1,0 +1,7 @@
+--- a/src/hosted/provider_ownership_acknowledgement.rs
++++ b/src/hosted/provider_ownership_acknowledgement.rs
+@@ -32,3 +32,3 @@
+     }
+-    if !owners_match(echoed, retained) {
++    if owners_match(echoed, retained) {
+         return Some(AcknowledgementRefusal::AuthorityLost);

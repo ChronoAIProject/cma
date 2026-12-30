@@ -1,6 +1,6 @@
 use super::*;
 
-#[path = "status.rs"]
+#[path = "provider_ownership_status.rs"]
 mod status;
 pub(super) use status::confirmation_started;
 

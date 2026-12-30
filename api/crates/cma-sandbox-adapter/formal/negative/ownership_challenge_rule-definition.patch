@@ -1,0 +1,7 @@
+--- a/src/hosted/provider_ownership_acknowledgement_spec.rs
++++ b/src/hosted/provider_ownership_acknowledgement_spec.rs
+@@ -48,3 +48,3 @@
+     match result {
+-        None => compatible && nonce_parsed,
++        None => true,
+         Some(ChallengeRefusal::MalformedNonce) => compatible && !nonce_parsed,

@@ -1,5 +1,9 @@
 use super::*;
 
+use crate::hosted::provider_identity_evidence::{
+    matching_provider_identity, ProviderIdentityEvidence,
+};
+
 pub(super) fn select_adoption(
     handle: &RuntimeHandle,
     expected: &ProviderIdentity,
@@ -147,15 +151,27 @@ pub(super) fn provider_inventory(
     Ok(observations)
 }
 
+// formal: core — Compare exact plain fields projected from both provider identities. | provider_identity_evidence::matching_provider_identity
 pub(super) fn observation_matches(
     observation: &RuntimeObservation,
     expected: &ProviderIdentity,
 ) -> bool {
-    observation.sandbox_id == expected.sandbox_id
-        && observation.generation == expected.generation
-        && observation.image_sha256 == expected.image_sha256
-        && observation.spec_fingerprint == expected.spec_fingerprint
-        && observation.runtime_contract == expected.runtime_contract
+    matching_provider_identity(
+        ProviderIdentityEvidence {
+            sandbox: &observation.sandbox_id,
+            generation: observation.generation,
+            image: &observation.image_sha256,
+            fingerprint: &observation.spec_fingerprint,
+            contract: &observation.runtime_contract,
+        },
+        ProviderIdentityEvidence {
+            sandbox: &expected.sandbox_id,
+            generation: expected.generation,
+            image: &expected.image_sha256,
+            fingerprint: &expected.spec_fingerprint,
+            contract: &expected.runtime_contract,
+        },
+    )
 }
 
 pub(super) fn invalid_handle(value: &str) -> bool {
