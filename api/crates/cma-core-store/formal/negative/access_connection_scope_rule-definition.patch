@@ -1,0 +1,7 @@
+--- a/src/agent_access_requests/validation_spec.rs
++++ b/src/agent_access_requests/validation_spec.rs
+@@ -56,4 +56,2 @@
+             let selected = connection.unwrap();
+-            &&& (exists |index: int| 0 <= index < services.len()
+-                && services[index]@ == selected.service@)
+             &&& access_connection_id_rule(selected.id@, true)

@@ -2,6 +2,7 @@ mod settled_rollback_client;
 mod settled_rollback_finality_client;
 mod agent_access_query_client;
 mod agent_access_requests_client;
+mod agent_access_validation_client;
 mod agent_log_adoption_pressure_client;
 mod agent_log_evidence_client;
 mod agent_log_reader_rules_client;

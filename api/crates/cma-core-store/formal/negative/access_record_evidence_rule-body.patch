@@ -1,0 +1,7 @@
+--- a/src/agent_access_requests/validation.rs
++++ b/src/agent_access_requests/validation.rs
+@@ -126,3 +126,3 @@
+                                 (None, None) => true,
+-                                (Some(left), Some(right)) => left == right,
++                                (Some(left), Some(right)) => true,
+                                 _ => false,

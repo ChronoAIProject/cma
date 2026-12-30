@@ -1,0 +1,8 @@
+--- a/src/agent_access_requests/validation.rs
++++ b/src/agent_access_requests/validation.rs
+@@ -157,4 +157,3 @@
+         let id = selected.id;
+-        if !collections::contains_text(services, services.len(), selected.service)
+-            || id.is_empty()
++        if id.is_empty()
+             || id.len() > 128
