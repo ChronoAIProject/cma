@@ -1,6 +1,7 @@
 //! Retained evidence for never-ready Workspace preparation retries.
 
 use crate::typed_failure::TypedFailure;
+use crate::workspace_prepare_observations::WorkspacePrepareObservations;
 use cma_runtime_wire::workspace::{WorkspaceReceipt, WorkspaceRequest};
 use cma_types::SubjectId;
 use serde::{Deserialize, Serialize};
@@ -28,7 +29,7 @@ pub struct WorkspacePrepareRecoveryAttempt {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub initialized_source_commit: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub observations: Option<Box<super::WorkspacePrepareObservations>>,
+    pub observations: Option<Box<WorkspacePrepareObservations>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
