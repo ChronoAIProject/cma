@@ -11,4 +11,16 @@ pub open spec fn lifecycle_drain_admission_result(
     action is FailBeforeDrain <==> outcome is Err
 }
 
+pub open spec fn late_grant_read_result<A>(polling: bool, authority: &Option<A>, result: bool) -> bool {
+    result <==> polling && authority is None
+}
+
+pub open spec fn custody_error_result(
+    current: Option<OwnershipError>, next: OwnershipError, result: OwnershipError,
+) -> bool {
+    let replace = current is None || (current->Some_0 is Unavailable && !(next is Unavailable));
+    &&& (replace ==> result == next)
+    &&& (!replace ==> result == current->Some_0)
+}
+
 }

@@ -118,3 +118,25 @@ pub fn lifecycle_drain_admission(outcome: &Result<(), OwnershipError>) -> DrainA
         Err(_) => DrainAdmission::FailBeforeDrain,
     }
 }
+
+
+// Rule — Only acquisition polling without existing local authority may confirm a late grant.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures late_grant_read_result(polling, authority, result)))]
+pub fn late_grant_read_needed<A>(polling: bool, authority: &Option<A>) -> bool {
+    polling && authority.is_none()
+}
+
+// Rule — Preserve the first error unless it is unavailable and a stronger error arrives.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures custody_error_result(current, next, result)))]
+pub fn retain_custody_error(
+    current: Option<OwnershipError>,
+    next: OwnershipError,
+) -> OwnershipError {
+    match current {
+        None => next,
+        Some(OwnershipError::Unavailable(_)) if !matches!(next, OwnershipError::Unavailable(_)) => {
+            next
+        }
+        Some(previous) => previous,
+    }
+}

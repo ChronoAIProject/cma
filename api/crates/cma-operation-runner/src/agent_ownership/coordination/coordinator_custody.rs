@@ -1,4 +1,5 @@
 use super::*;
+use crate::agent_ownership::coordinator_lifecycle::{late_grant_read_needed, retain_custody_error};
 use crate::agent_ownership::coordination::lease_operation::unresolved;
 use crate::ownership::{drained_local_membership, local_member_row};
 
@@ -119,12 +120,13 @@ impl OwnershipCoordinator {
         let mut error = None;
         for result in std::iter::once(acquisitions).chain(renewals) {
             if let Err(reason) = result {
-                retain_error(&mut error, reason);
+                error = Some(retain_custody_error(error, reason));
             }
         }
         error.map_or(Ok(()), Err)
     }
 
+    // formal: blocked — Preserve lock and await order. Apply late_grant_read_needed and retain_custody_error to store observations. | lifecycle_transition::custody_keeps_late_grants_and_error_priority
     async fn finish_acquisitions(
         &self,
         until: Instant,
@@ -151,8 +153,7 @@ impl OwnershipCoordinator {
                     let outcome = operation.join_until(until).await?;
                     // Normal maintenance can observe a confirmed grant before the
                     // next request. Drain may only settle the outstanding write.
-                    let publish = skip_busy_agents
-                        && authority.is_none()
+                    let publish = late_grant_read_needed(skip_busy_agents, &authority)
                         && self
                             .confirm_late_grant(&id, &operation, &outcome, until)
                             .await;
@@ -171,7 +172,7 @@ impl OwnershipCoordinator {
             let (outcome, publish) = match result {
                 Ok(outcome) => outcome,
                 Err(reason) => {
-                    retain_error(&mut error, reason);
+                    error = Some(retain_custody_error(error, reason));
                     continue;
                 }
             };
@@ -182,7 +183,7 @@ impl OwnershipCoordinator {
                     {
                         Ok(state) => Some(state),
                         Err(reason) => {
-                            retain_error(&mut error, reason);
+                            error = Some(retain_custody_error(error, reason));
                             continue;
                         }
                     }
@@ -190,13 +191,13 @@ impl OwnershipCoordinator {
                 None => None,
             };
             if let Err(reason) = self.join_replaced_renewal(&id, &outcome, until).await {
-                retain_error(&mut error, reason);
+                error = Some(retain_custody_error(error, reason));
                 continue;
             }
             if let Err(reason) =
                 self.apply_acquisition(&id, &operation, outcome, completion.as_deref_mut(), publish)
             {
-                retain_error(&mut error, reason);
+                error = Some(retain_custody_error(error, reason));
             }
         }
         drop(guards);
@@ -215,6 +216,7 @@ impl OwnershipCoordinator {
 
     /// Observe termination of every introduced write task even after drain was
     /// incomplete. This never converts an uncertain durable result to success.
+    // formal: blocked — Join the retained Tokio tasks and apply retain_custody_error to their results. | lifecycle_transition::custody_keeps_late_grants_and_error_priority
     pub async fn abort_operations_until(&self, until: Instant) -> Result<(), OwnershipError> {
         let operations: Vec<_> = self
             .owned
@@ -236,18 +238,9 @@ impl OwnershipCoordinator {
         let mut error = None;
         for result in acquisitions.into_iter().chain(renewals) {
             if let Err(reason) = result {
-                retain_error(&mut error, reason);
+                error = Some(retain_custody_error(error, reason));
             }
         }
         error.map_or(Ok(()), Err)
-    }
-}
-
-fn retain_error(first: &mut Option<OwnershipError>, next: OwnershipError) {
-    if first.is_none()
-        || (matches!(first, Some(OwnershipError::Unavailable(_)))
-            && !matches!(next, OwnershipError::Unavailable(_)))
-    {
-        *first = Some(next);
     }
 }

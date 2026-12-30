@@ -1,5 +1,5 @@
 use cma_operation_runner::agent_ownership::coordinator_lifecycle::{
-    Lifecycle, LifecyclePort, LifecycleSignals,
+    late_grant_read_needed, retain_custody_error, Lifecycle, LifecyclePort, LifecycleSignals,
 };
 use cma_sandbox_domain::ownership::OwnershipError;
 use std::{
@@ -148,4 +148,31 @@ async fn drain_and_failure_preserve_watch_and_revocation_order() {
         ]);
         assert_eq!(*port.calls.lock().unwrap(), expected);
     }
+}
+
+#[test]
+fn custody_keeps_late_grants_and_error_priority() {
+    assert!(!late_grant_read_needed(false, &None::<u8>));
+    assert!(late_grant_read_needed(true, &None::<u8>));
+    assert!(!late_grant_read_needed(true, &Some(7u8)));
+
+    let timeout = OwnershipError::Unavailable("first attempt timed out".into());
+    let later_timeout = OwnershipError::Unavailable("second attempt timed out".into());
+    assert_eq!(
+        retain_custody_error(Some(timeout.clone()), later_timeout),
+        timeout,
+    );
+    let invalid = OwnershipError::Invalid("exact write outcome was mismatched".into());
+    assert_eq!(
+        retain_custody_error(Some(timeout), invalid.clone()),
+        invalid,
+    );
+    assert_eq!(
+        retain_custody_error(Some(invalid.clone()), OwnershipError::Stale),
+        invalid,
+    );
+    assert_eq!(
+        retain_custody_error(None, OwnershipError::IncompatibleProtocol),
+        OwnershipError::IncompatibleProtocol,
+    );
 }
