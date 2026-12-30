@@ -107,13 +107,18 @@ pub open spec fn subscription_record_owner_rule(expected: &str, observed: Option
     result <==> (observed is Some && observed->Some_0@ == expected@)
 }
 
-pub open spec fn subscription_record_selection_rule<T, E>(
-    observed: Result<Option<T>, E>, owner_matches: bool, result: Result<T, SubscriptionReadRefusal<E>>,
+#[verifier::prophetic]
+pub open spec fn subscription_record_selection_rule<'a, O, I, C, P, L, E, F: FnOnce(&'a O) -> &'a str>(
+    observed: Result<Option<&'a SubscriptionRecord<O, I, C, P, L>>, E>, expected: &str, owner_text: F,
+    result: Result<&'a SubscriptionRecord<O, I, C, P, L>, SubscriptionReadRefusal<E>>,
 ) -> bool {
-    let accepted = observed is Ok && observed->Ok_0 is Some && owner_matches;
-    &&& accepted ==> result == Ok(observed->Ok_0->Some_0)
-    &&& (observed is Ok && !accepted) ==> result == Err(SubscriptionReadRefusal::SignInRequired)
-    &&& (observed is Err) ==> result == Err(SubscriptionReadRefusal::Store(observed->Err_0))
+    match observed {
+        Err(error) => result == Err(SubscriptionReadRefusal::Store(error)),
+        Ok(None) => result == Err(SubscriptionReadRefusal::SignInRequired),
+        Ok(Some(record)) => exists|owner: &'a str| #[trigger] owner_text.ensures((&record.owner,), owner)
+            && (owner@ == expected@ ==> result == Ok(record))
+            && (owner@ != expected@ ==> result == Err(SubscriptionReadRefusal::SignInRequired)),
+    }
 }
 
 pub open spec fn subscription_write_rule<E>(observed: Result<bool, E>, result: Result<SubscriptionWrite, E>) -> bool {

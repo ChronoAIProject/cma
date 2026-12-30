@@ -86,6 +86,53 @@ fn subscription() -> (Arc<CodexSubscriptions>, Arc<Store>, SubjectId) {
     (CodexSubscriptions::new(store.clone()), store, owner)
 }
 
+#[tokio::test]
+async fn missing_or_foreign_record_is_rejected_before_native_refresh() {
+    struct Readback(Result<Option<SubscriptionRecord>, SubscriptionError>);
+
+    #[async_trait::async_trait]
+    impl SubscriptionStore for Readback {
+        async fn get(
+            &self,
+            _: &SubjectId,
+        ) -> Result<Option<SubscriptionRecord>, SubscriptionError> {
+            self.0.clone()
+        }
+
+        async fn insert(&self, _: SubscriptionRecord) -> Result<bool, SubscriptionError> {
+            panic!("readback must finish before writes")
+        }
+
+        async fn replace(
+            &self,
+            _: &SubscriptionRecord,
+            _: SubscriptionRecord,
+        ) -> Result<bool, SubscriptionError> {
+            panic!("readback must finish before writes")
+        }
+    }
+
+    let owner = SubjectId::new("owner");
+    let foreign = SubscriptionRecord::empty(SubjectId::new("foreign"));
+    for (read, expected) in [
+        (Ok(None), SubscriptionError::SignInRequired),
+        (Ok(Some(foreign)), SubscriptionError::SignInRequired),
+        (
+            Err(SubscriptionError::Unavailable),
+            SubscriptionError::Unavailable,
+        ),
+    ] {
+        let subscriptions = CodexSubscriptions::new(Arc::new(Readback(read)));
+        assert_eq!(
+            subscriptions
+                .status(&owner, "unknown-login")
+                .await
+                .unwrap_err(),
+            expected,
+        );
+    }
+}
+
 struct Targets {
     reads: AtomicUsize,
     refuse: bool,

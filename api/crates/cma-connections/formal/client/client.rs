@@ -14,10 +14,29 @@ pub fn check_subscription_record_owner_rule() {
 }
 
 pub fn check_subscription_record_selection_rule() {
-    let actual = select_subscription_record(Ok::<_, u64>(Some(11u64)), false);
+    let foreign = fixture_subscription("different-owner", 11);
+    let actual = select_subscription_record(Ok::<_, u64>(Some(&foreign)), "owner", fixture_owner);
     assert(matches!(actual, Err(SubscriptionReadRefusal::SignInRequired))); // checks subscription_record_selection_rule with check_subscription_record_selection_rule in missing_or_foreign_record_is_rejected_before_native_refresh
+    let owned = fixture_subscription("owner", 17);
+    let result = select_subscription_record(Ok::<_, u64>(Some(&owned)), "owner", fixture_owner);
+    assert(result is Ok && result->Ok_0.revision == 17);
 }
 
+type FixtureSubscription<'a> = SubscriptionRecord<&'a str, (), (), (), ()>;
+
+fn fixture_subscription(owner: &str, revision: u64) -> (record: FixtureSubscription<'_>)
+    ensures record.owner@ == owner@, record.revision == revision,
+{
+    SubscriptionRecord {
+        owner, revision, incarnation: (), cache: None, pending: None, refresh_lease: None,
+    }
+}
+
+fn fixture_owner<'a>(subject: &'a &str) -> (owner: &'a str)
+    ensures owner@ == (*subject)@,
+{
+    *subject
+}
 pub fn check_subscription_write_rule() {
     let actual = subscription_write(Ok::<_, u64>(false));
     assert(matches!(actual, Ok(SubscriptionWrite::Reread))); // checks subscription_write_rule with check_subscription_write_rule in lost_refresh_claim_rereads_and_unknown_claim_preserves_the_error
@@ -1570,12 +1589,16 @@ pub fn a_record_requires_the_exact_requested_owner(requested: &str, observed: &s
     assert(own);
 }
 
-pub fn an_owned_record_preserves_the_original_payload_and_error(payload: u64, error: u64) {
-    let record = select_subscription_record(Ok::<_, u64>(Some(payload)), true);
-    assert(record is Ok && record->Ok_0 == payload);
-    let absent = select_subscription_record(Ok::<Option<u64>, u64>(None), true);
+pub fn an_owned_record_preserves_the_original_payload_and_error(owner: &str, expected: &str, payload: u64, error: u64) {
+    let observed = fixture_subscription(owner, payload);
+    let record = select_subscription_record(Ok::<_, u64>(Some(&observed)), expected, fixture_owner);
+    assert((record is Ok) == (owner@ == expected@));
+    if let Ok(selected) = record {
+        assert(selected.owner@ == owner@ && selected.revision == payload);
+    }
+    let absent = select_subscription_record(Ok::<Option<&FixtureSubscription<'_>>, u64>(None), expected, fixture_owner);
     assert(absent is Err && absent->Err_0 is SignInRequired);
-    let failed = select_subscription_record(Err::<Option<u64>, _>(error), true);
+    let failed = select_subscription_record(Err::<Option<&FixtureSubscription<'_>>, _>(error), expected, fixture_owner);
     assert(match failed { Err(SubscriptionReadRefusal::Store(value)) => value == error, _ => false });
 }
 

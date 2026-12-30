@@ -318,15 +318,28 @@ pub enum SubscriptionReadRefusal<E> {
     SignInRequired,
 }
 
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures subscription_record_selection_rule(observed, owner_matches, result)))]
-pub fn select_subscription_record<T, E>(
-    observed: Result<Option<T>, E>,
-    owner_matches: bool,
-) -> Result<T, SubscriptionReadRefusal<E>> {
+// Rule — Select the original record only when its owner matches the requested owner.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    requires observed is Ok && observed->Ok_0 is Some
+        ==> owner_text.requires((&observed->Ok_0->Some_0.owner,)),
+    ensures subscription_record_selection_rule(observed, expected, owner_text, result)
+))]
+pub fn select_subscription_record<'a, O, I, C, P, L, E>(
+    observed: Result<Option<&'a SubscriptionRecord<O, I, C, P, L>>, E>,
+    expected: &str,
+    owner_text: impl FnOnce(&'a O) -> &'a str,
+) -> Result<&'a SubscriptionRecord<O, I, C, P, L>, SubscriptionReadRefusal<E>> {
     match observed {
         Err(error) => Err(SubscriptionReadRefusal::Store(error)),
-        Ok(Some(record)) if owner_matches => Ok(record),
-        Ok(_) => Err(SubscriptionReadRefusal::SignInRequired),
+        Ok(Some(record)) => {
+            let owner = owner_text(&record.owner);
+            if subscription_record_owner(expected, Some(owner)) {
+                Ok(record)
+            } else {
+                Err(SubscriptionReadRefusal::SignInRequired)
+            }
+        }
+        Ok(None) => Err(SubscriptionReadRefusal::SignInRequired),
     }
 }
 
