@@ -6,6 +6,7 @@ mod error;
 mod memory;
 mod page_request;
 mod pagination;
+mod provenance_backfill;
 pub mod runtime_activity;
 
 pub use agent_control_records::{AgentControlStoreError, AgentStopReason};
@@ -14,3 +15,6 @@ pub use error::SandboxStoreError;
 pub use memory::MemoryState;
 pub use page_request::{Page, PageRequest, MAX_PAGE_SIZE};
 pub use pagination::page;
+pub use provenance_backfill::{
+    AgentProvenanceBackfillStore, ProvenanceBackfillOutcome, ProvenanceBackfillProgress,
+};
