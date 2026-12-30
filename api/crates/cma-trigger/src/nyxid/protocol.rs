@@ -122,8 +122,10 @@ pub fn bounded_user_services(
     Ok(rows)
 }
 
-fn service_row_rank(row: &UserServiceRow) -> u8 {
-    let source = match row.credential_source {
+pub(super) fn credential_source(
+    source: Option<&UserServiceCredentialSource>,
+) -> NyxidCredentialSource {
+    match source {
         Some(UserServiceCredentialSource::Personal) => NyxidCredentialSource::Personal,
         Some(UserServiceCredentialSource::Org { allowed: true }) => {
             NyxidCredentialSource::OrganizationAllowed
@@ -132,8 +134,14 @@ fn service_row_rank(row: &UserServiceRow) -> u8 {
             NyxidCredentialSource::OrganizationDenied
         }
         None => NyxidCredentialSource::Unspecified,
-    };
-    nyxid_service_rank(source, row.is_active == Some(true))
+    }
+}
+
+fn service_row_rank(row: &UserServiceRow) -> u8 {
+    nyxid_service_rank(
+        credential_source(row.credential_source.as_ref()),
+        row.is_active == Some(true),
+    )
 }
 
 pub fn matching_services<'a>(

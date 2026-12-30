@@ -1,0 +1,18 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -1002,7 +1002,9 @@
+     let missing = set!["connecting"@,"disconnected"@,"expired"@,"revoked"@,"verifying"@].contains(state@);
+-    &&& (result is Satisfied) == connected
+-    &&& (result is Missing) == missing
+-    &&& (result is Unknown) == (!connected && !missing)
+-}
+-
+-}
++    state@ != "verifying"@ ==> {
++        &&& (result is Satisfied) == connected
++        &&& (result is Missing) == missing
++        &&& (result is Unknown) == (!connected && !missing)
++    }
++}
++
++}

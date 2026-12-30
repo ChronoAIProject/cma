@@ -2,9 +2,19 @@
 
 use tokio::time::Instant;
 
+use layer2_core::trigger_domain::ServiceRequirementState;
+use serde::Deserialize;
+
+use crate::rules::{
+    nyxid_credential_decision, nyxid_readiness_row, nyxid_readiness_state, NyxidCredentialDecision,
+    NyxidCredentialObservation,
+};
+
 use super::{
-    decode, malformed, Deserialize, NyxidServiceConnectionBroker, SecretValue,
-    ServiceConnectionError, ServiceRequirementState, UserServiceCredentialSource,
+    protocol::{credential_source, malformed, UserServiceCredentialSource},
+    response::decode,
+    transport::NyxidTransport,
+    ServiceConnectionError,
 };
 
 #[derive(Deserialize)]
@@ -27,10 +37,10 @@ struct Connection {
     credential_type: Option<String>,
 }
 
-impl NyxidServiceConnectionBroker {
-    pub(super) async fn credential_requirement(
+impl NyxidTransport<'_> {
+    pub async fn credential_requirement(
         &self,
-        credential: &SecretValue,
+        credential: &str,
         id: &str,
         slug: &str,
         github: bool,
@@ -43,11 +53,7 @@ impl NyxidServiceConnectionBroker {
             .pop_if_empty()
             .push(id);
         let response = match self
-            .send(
-                self.http.get(url).bearer_auth(credential.expose()),
-                true,
-                deadline,
-            )
+            .send(self.http.get(url).bearer_auth(credential), true, deadline)
             .await
         {
             Ok(response) => response,
@@ -55,85 +61,57 @@ impl NyxidServiceConnectionBroker {
             Err(error) => return Err(error),
         };
         let connection: Connection = decode(response).await?;
-        if connection.id != id || connection.slug != slug {
-            return Err(malformed());
+        let observation = NyxidCredentialObservation {
+            id: &connection.id,
+            slug: &connection.slug,
+            source: credential_source(connection.credential_source.as_ref()),
+            active: connection.is_active,
+            missing: connection.credential_missing,
+            connected: connection.connected,
+            status: &connection.status,
+            connection_status: connection.connection_status.as_deref(),
+            node_id: connection.node_id.as_deref(),
+            node_status: connection.node_status.as_deref(),
+            credential_type: connection.credential_type.as_deref(),
+        };
+        match nyxid_credential_decision(id, slug, github, observation) {
+            NyxidCredentialDecision::ReadGitHub => {}
+            decision => return requirement_state(decision),
         }
-        if matches!(
-            connection.credential_source,
-            Some(UserServiceCredentialSource::Org { allowed: false })
-        ) {
-            return Ok(ServiceRequirementState::Unknown);
-        }
-        if !connection.is_active {
-            return Ok(ServiceRequirementState::Inactive);
-        }
-        if connection.credential_missing
-            || !connection.connected
-            || matches!(
-                connection.status.as_str(),
-                "pending_auth" | "expired" | "revoked" | "failed" | "refresh_failed"
+
+        // The missing flag cannot detect an existing row without material.
+        // The GitHub readiness projection verifies material without using it.
+        let response = self
+            .send(
+                self.http
+                    .get(self.endpoint("/api/v1/assistant/readiness"))
+                    .bearer_auth(credential),
+                false,
+                deadline,
             )
-            || matches!(
-                connection.connection_status.as_deref(),
-                Some("expired" | "revoked" | "pending_auth")
-            )
-        {
-            return Ok(ServiceRequirementState::Missing);
+            .await?;
+        let readiness: Readiness = decode(response).await?;
+        let rows: Vec<_> = readiness
+            .capabilities
+            .iter()
+            .map(|row| (row.capability_id.as_str(), row.connection_state.as_str()))
+            .collect();
+        let state = nyxid_readiness_row(&readiness.revision, slug, &rows).ok_or_else(malformed)?;
+        requirement_state(nyxid_readiness_state(state))
+    }
+}
+
+fn requirement_state(
+    decision: NyxidCredentialDecision,
+) -> Result<ServiceRequirementState, ServiceConnectionError> {
+    match decision {
+        NyxidCredentialDecision::Malformed | NyxidCredentialDecision::ReadGitHub => {
+            Err(malformed())
         }
-        if connection.status != "active" {
-            return Ok(ServiceRequirementState::Unknown);
-        }
-        if connection
-            .node_id
-            .as_deref()
-            .is_some_and(|id| !id.is_empty())
-        {
-            return Ok(match connection.node_status.as_deref() {
-                Some("online") => ServiceRequirementState::Satisfied,
-                Some("offline" | "stale" | "disconnected" | "draining") => {
-                    ServiceRequirementState::Inactive
-                }
-                _ => ServiceRequirementState::Unknown,
-            });
-        }
-        if connection.credential_type.as_deref() == Some("node_managed") {
-            return Ok(ServiceRequirementState::Missing);
-        }
-        // NyxID's credential_missing flag detects a deleted credential row,
-        // not an existing row with no credential material. Its GitHub readiness
-        // projection additionally verifies material, without reading secrets or
-        // requiring the separate NyxID assistant's tool grants.
-        if github {
-            let response = self
-                .send(
-                    self.http
-                        .get(self.endpoint("/api/v1/assistant/readiness"))
-                        .bearer_auth(credential.expose()),
-                    false,
-                    deadline,
-                )
-                .await?;
-            let readiness: Readiness = decode(response).await?;
-            if readiness.revision != "nyxid-assistant-readiness.v1" {
-                return Err(malformed());
-            }
-            let mut matches = readiness
-                .capabilities
-                .iter()
-                .filter(|capability| capability.capability_id == slug);
-            let capability = matches.next().ok_or_else(malformed)?;
-            if matches.next().is_some() {
-                return Err(malformed());
-            }
-            return Ok(match capability.connection_state.as_str() {
-                "connected" => ServiceRequirementState::Satisfied,
-                "connecting" | "disconnected" | "expired" | "revoked" | "verifying" => {
-                    ServiceRequirementState::Missing
-                }
-                _ => ServiceRequirementState::Unknown,
-            });
-        }
-        Ok(ServiceRequirementState::Satisfied)
+        NyxidCredentialDecision::Unknown => Ok(ServiceRequirementState::Unknown),
+        NyxidCredentialDecision::Inactive => Ok(ServiceRequirementState::Inactive),
+        NyxidCredentialDecision::Missing => Ok(ServiceRequirementState::Missing),
+        NyxidCredentialDecision::Satisfied => Ok(ServiceRequirementState::Satisfied),
     }
 }
 

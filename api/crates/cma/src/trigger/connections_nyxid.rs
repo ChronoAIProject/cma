@@ -9,16 +9,15 @@ use layer2_core::trigger_domain::{
     ServiceConnectionMetadata, ServiceRequirement, ServiceRequirementState,
 };
 use layer2_core::{ServiceId, StoreError, SubjectId};
-use reqwest::{Client, RequestBuilder, Response, StatusCode, Url};
+use reqwest::{Client, RequestBuilder, Response, Url};
 use serde::Deserialize;
 use tokio::time::{timeout_at, Instant};
 
 use cma_auth::auth::{persistence::SecretValue, AuthState, ProviderRetryAfter};
-use cma_trigger::nyxid::{protocol, response, unavailable, PROVIDER_UNAVAILABLE};
+use cma_trigger::nyxid::{protocol, response, unavailable, NyxidTransport, PROVIDER_UNAVAILABLE};
 
 mod catalog;
 mod composition;
-mod credentials;
 mod github;
 #[cfg(test)]
 mod read_retry;
@@ -144,38 +143,23 @@ impl NyxidServiceConnectionBroker {
         .await
     }
 
+    fn transport(&self) -> NyxidTransport<'_> {
+        NyxidTransport::new(&self.http, &self.base_url, provider_retry_delay)
+    }
+
     async fn send(
         &self,
         request: RequestBuilder,
         missing_is_not_found: bool,
         deadline: Option<Instant>,
     ) -> Result<Response, ServiceConnectionError> {
-        let response = match deadline {
-            Some(deadline) => {
-                cma_trigger::nyxid::read_retry::send_until(request, deadline, provider_retry_delay)
-                    .await?
-            }
-            None => request
-                .send()
-                .await
-                .map_err(|_| unavailable(PROVIDER_UNAVAILABLE))?,
-        };
-        let status = response.status();
-        if status.is_success() {
-            return Ok(response);
-        }
-        if missing_is_not_found && status == StatusCode::NOT_FOUND {
-            return Err(ServiceConnectionError::NotFound);
-        }
-        if status.is_server_error() || matches!(status.as_u16(), 408 | 425 | 429) {
-            Err(unavailable(PROVIDER_UNAVAILABLE))
-        } else {
-            Err(ServiceConnectionError::Refused)
-        }
+        self.transport()
+            .send(request, missing_is_not_found, deadline)
+            .await
     }
 
     fn endpoint(&self, path: &str) -> String {
-        format!("{}{path}", self.base_url)
+        self.transport().endpoint(path)
     }
 
     fn handoff_endpoint(&self, external_id: &str) -> Result<Url, ServiceConnectionError> {
@@ -208,8 +192,9 @@ impl NyxidServiceConnectionBroker {
             .is_some_and(UserServiceRow::is_usable);
         if active && matches.next().is_none() {
             if self
+                .transport()
                 .credential_requirement(
-                    credential,
+                    credential.expose(),
                     &connected.id,
                     &connected.slug,
                     connected.slug == "api-github",
@@ -329,14 +314,15 @@ impl ServiceConnectionBroker for NyxidServiceConnectionBroker {
                     async move {
                         Ok::<_, ServiceConnectionError>((
                             index,
-                            self.credential_requirement(
-                                credential,
-                                &id,
-                                &slug,
-                                github,
-                                Some(deadline),
-                            )
-                            .await?,
+                            self.transport()
+                                .credential_requirement(
+                                    credential.expose(),
+                                    &id,
+                                    &slug,
+                                    github,
+                                    Some(deadline),
+                                )
+                                .await?,
                         ))
                     }
                 })

@@ -943,4 +943,66 @@ pub open spec fn nyxid_retry_endpoint_result(get: bool, path: &[u8], result: Opt
     &&& (result == Some("credential")) == (get && !service && !readiness && key)
     &&& (result is None) == (!get || (!service && !readiness && !key))
 }
+
+pub open spec fn nyxid_http_status_result(status: u16, missing: bool, result: NyxidHttpStatus) -> bool {
+    let success = 200 <= status < 300;
+    let absent = missing && status == 404;
+    let unavailable = 500 <= status < 600 || set![408u16,425,429].contains(status);
+    &&& (result is Success) == success
+    &&& (result is NotFound) == absent
+    &&& (result is Unavailable) == unavailable
+    &&& (result is Refused) == (!success && !absent && !unavailable)
+}
+
+pub open spec fn nyxid_optional_text(text: Option<&str>, value: &str) -> bool {
+    text is Some && text->0@ == value@
+}
+
+pub open spec fn nyxid_credential_result(id: &str, slug: &str, github: bool, value: NyxidCredentialObservation, result: NyxidCredentialDecision) -> bool {
+    let bound = id@ == value.id@ && slug@ == value.slug@;
+    let allowed = !(value.source is OrganizationDenied);
+    let usable = bound && allowed && value.active;
+    let missing = value.missing || !value.connected
+        || set!["pending_auth"@,"expired"@,"revoked"@,"failed"@,"refresh_failed"@].contains(value.status@)
+        || nyxid_optional_text(value.connection_status,"expired")
+        || nyxid_optional_text(value.connection_status,"revoked")
+        || nyxid_optional_text(value.connection_status,"pending_auth");
+    let active = value.status@ == "active"@;
+    let has_node = value.node_id is Some && value.node_id->0@.len() > 0;
+    let node_online = nyxid_optional_text(value.node_status,"online");
+    let node_offline = nyxid_optional_text(value.node_status,"offline")
+        || nyxid_optional_text(value.node_status,"stale")
+        || nyxid_optional_text(value.node_status,"disconnected")
+        || nyxid_optional_text(value.node_status,"draining");
+    let unbound_node = !has_node && nyxid_optional_text(value.credential_type,"node_managed");
+    let direct = usable && !missing && active && !has_node && !unbound_node;
+    let node_observed = usable && !missing && active && has_node;
+    &&& (result is Malformed) == !bound
+    &&& (result is Unknown) == (bound && !allowed || usable && !missing && !active || node_observed && !node_online && !node_offline)
+    &&& (result is Inactive) == (bound && allowed && !value.active || node_observed && node_offline)
+    &&& (result is Missing) == (usable && (missing || active && unbound_node))
+    &&& (result is Satisfied) == (node_observed && node_online || direct && !github)
+    &&& (result is ReadGitHub) == (direct && github)
+}
+
+pub open spec fn nyxid_readiness_single(slug: &str, rows: Seq<(&str,&str)>, end: int, i: int) -> bool {
+    0 <= i < end && rows[i].0@ == slug@
+        && forall|j:int| 0 <= j < end && j != i ==> (#[trigger] rows[j]).0@ != slug@
+}
+
+pub open spec fn nyxid_readiness_row_result(revision: &str, slug: &str, rows: &[(&str,&str)], result: Option<&str>) -> bool {
+    let correct = revision@ == "nyxid-assistant-readiness.v1"@;
+    let singleton = exists|i:int| #[trigger] nyxid_readiness_single(slug,rows@,rows@.len() as int,i);
+    &&& (result is Some) == (correct && singleton)
+    &&& correct ==> forall|i:int| #[trigger] nyxid_readiness_single(slug,rows@,rows@.len() as int,i) ==> result == Some(rows@[i].1)
+}
+
+pub open spec fn nyxid_readiness_state_result(state: &str, result: NyxidCredentialDecision) -> bool {
+    let connected = state@ == "connected"@;
+    let missing = set!["connecting"@,"disconnected"@,"expired"@,"revoked"@,"verifying"@].contains(state@);
+    &&& (result is Satisfied) == connected
+    &&& (result is Missing) == missing
+    &&& (result is Unknown) == (!connected && !missing)
+}
+
 }

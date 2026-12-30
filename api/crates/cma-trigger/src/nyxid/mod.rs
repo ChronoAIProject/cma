@@ -1,8 +1,11 @@
 //! NyxID wire protocol and bounded connection evidence reads for Trigger Launches.
 
+mod credentials;
 pub mod protocol;
 pub mod read_retry;
 pub mod response;
+mod transport;
+pub use transport::NyxidTransport;
 
 use layer2_core::trigger_domain::ServiceConnectionError;
 

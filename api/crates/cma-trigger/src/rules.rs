@@ -2637,3 +2637,181 @@ pub fn nyxid_retry_endpoint(get: bool, path: &[u8]) -> Option<&'static str> {
     }
     Some("credential")
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NyxidHttpStatus {
+    Success,
+    NotFound,
+    Unavailable,
+    Refused,
+}
+
+// Rule — A 404 is a missing credential only for a read that opted into that mapping.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures nyxid_http_status_result(status, missing_is_not_found, result)))]
+pub fn nyxid_http_status(status: u16, missing_is_not_found: bool) -> NyxidHttpStatus {
+    if matches!(status, 200..=299) {
+        NyxidHttpStatus::Success
+    } else if missing_is_not_found && status == 404 {
+        NyxidHttpStatus::NotFound
+    } else if matches!(status, 500..=599 | 408 | 425 | 429) {
+        NyxidHttpStatus::Unavailable
+    } else {
+        NyxidHttpStatus::Refused
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy)]
+pub struct NyxidCredentialObservation<'a> {
+    pub id: &'a str,
+    pub slug: &'a str,
+    pub source: NyxidCredentialSource,
+    pub active: bool,
+    pub missing: bool,
+    pub connected: bool,
+    pub status: &'a str,
+    pub connection_status: Option<&'a str>,
+    pub node_id: Option<&'a str>,
+    pub node_status: Option<&'a str>,
+    pub credential_type: Option<&'a str>,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NyxidCredentialDecision {
+    Malformed,
+    Unknown,
+    Inactive,
+    Missing,
+    Satisfied,
+    ReadGitHub,
+}
+
+// Rule — Bind the exact key and catalog slug before using live credential, node, or GitHub evidence.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures nyxid_credential_result(id, slug, github, value, result)))]
+pub fn nyxid_credential_decision(
+    id: &str,
+    slug: &str,
+    github: bool,
+    value: NyxidCredentialObservation<'_>,
+) -> NyxidCredentialDecision {
+    use NyxidCredentialDecision::*;
+
+    if value.id != id || value.slug != slug {
+        return Malformed;
+    }
+    if matches!(value.source, NyxidCredentialSource::OrganizationDenied) {
+        return Unknown;
+    }
+    if !value.active {
+        return Inactive;
+    }
+    if value.missing
+        || !value.connected
+        || value.status == "pending_auth"
+        || value.status == "expired"
+        || value.status == "revoked"
+        || value.status == "failed"
+        || value.status == "refresh_failed"
+        || value.connection_status == Some("expired")
+        || value.connection_status == Some("revoked")
+        || value.connection_status == Some("pending_auth")
+    {
+        return Missing;
+    }
+    if value.status != "active" {
+        return Unknown;
+    }
+    if let Some(node) = value.node_id {
+        if !node.is_empty() {
+            if value.node_status == Some("online") {
+                return Satisfied;
+            }
+            if value.node_status == Some("offline")
+                || value.node_status == Some("stale")
+                || value.node_status == Some("disconnected")
+                || value.node_status == Some("draining")
+            {
+                return Inactive;
+            }
+            return Unknown;
+        }
+    }
+    if value.credential_type == Some("node_managed") {
+        return Missing;
+    }
+    if github {
+        ReadGitHub
+    } else {
+        Satisfied
+    }
+}
+
+// Rule — Require the exact readiness revision and a singleton row for the requested capability.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures nyxid_readiness_row_result(revision, slug, rows, result)))]
+pub fn nyxid_readiness_row<'a>(
+    revision: &str,
+    slug: &str,
+    rows: &[(&str, &'a str)],
+) -> Option<&'a str> {
+    if revision != "nyxid-assistant-readiness.v1" {
+        return None;
+    }
+    let mut found = None;
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(invariant
+        i <= rows.len(),
+        revision@ == "nyxid-assistant-readiness.v1"@,
+        (found is None) == (forall|j:int| 0 <= j < i ==> (#[trigger] rows@[j]).0@ != slug@),
+        found is Some ==> exists|j:int| nyxid_readiness_single(slug,rows@,i as int,j) && found == Some(rows@[j].1),
+        decreases rows.len() - i,
+    ))]
+    while i < rows.len() {
+        let (id, state) = rows[i];
+        if id == slug {
+            if found.is_some() {
+                proof! {
+                    let prior = choose|j:int| nyxid_readiness_single(slug,rows@,i as int,j) && found == Some(rows@[j].1);
+                    assert forall|j:int| 0 <= j < rows@.len() implies
+                        !nyxid_readiness_single(slug,rows@,rows@.len() as int,j) by {
+                        if j == i { assert(rows@[prior].0@ == slug@); }
+                        else { assert(rows@[i as int].0@ == slug@); }
+                    }
+                }
+                return None;
+            }
+            found = Some(state);
+            proof! {
+                assert(nyxid_readiness_single(slug,rows@,(i+1) as int,i as int));
+                assert(exists|j:int| nyxid_readiness_single(slug,rows@,(i+1) as int,j) && found == Some(rows@[j].1));
+            }
+        }
+        proof! {
+            if id@ != slug@ && found is Some {
+                let prior = choose|j:int| nyxid_readiness_single(slug,rows@,i as int,j) && found == Some(rows@[j].1);
+                assert(nyxid_readiness_single(slug,rows@,(i+1) as int,prior));
+                assert(exists|j:int| nyxid_readiness_single(slug,rows@,(i+1) as int,j) && found == Some(rows@[j].1));
+            }
+        }
+        i += 1;
+    }
+    found
+}
+
+// Rule — Only a connected readiness row satisfies a GitHub requirement.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures nyxid_readiness_state_result(state, result)))]
+pub fn nyxid_readiness_state(state: &str) -> NyxidCredentialDecision {
+    if state == "connected" {
+        NyxidCredentialDecision::Satisfied
+    } else if state == "connecting"
+        || state == "disconnected"
+        || state == "expired"
+        || state == "revoked"
+        || state == "verifying"
+    {
+        NyxidCredentialDecision::Missing
+    } else {
+        NyxidCredentialDecision::Unknown
+    }
+}

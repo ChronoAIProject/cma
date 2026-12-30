@@ -1273,4 +1273,61 @@ pub fn check_nyxid_retry_endpoint() {
     let nested = nyxid_retry_endpoint(true, nested_path);
     assert(nested is None);
 }
+
+pub fn check_nyxid_http_status() {
+    let ordinary = nyxid_http_status(404, false);
+    assert(ordinary is Refused); // checks nyxid_http_status_result with check_nyxid_http_status in provider_transport_classifies_status_and_opt_in_missing
+    let missing = nyxid_http_status(404, true);
+    assert(missing is NotFound);
+    let success = nyxid_http_status(299, false);
+    assert(success is Success);
+    let retry = nyxid_http_status(425, false);
+    assert(retry is Unavailable);
+}
+
+pub fn check_nyxid_credential(
+    id: &str,
+    slug: &str,
+    value: NyxidCredentialObservation<'_>,
+) {
+    let denied = nyxid_credential_decision(id, slug, true, value);
+    assert(value.id@ == id@ && value.slug@ != slug@ ==> denied is Malformed);
+    let exact = NyxidCredentialObservation {
+        id: "key", slug: "api-github", source: NyxidCredentialSource::Personal,
+        active: true, missing: false, connected: true, status: "active",
+        connection_status: None, node_id: None, node_status: None, credential_type: None,
+    };
+    let capability = nyxid_credential_decision("key", "api-github", true, exact);
+    assert(capability is ReadGitHub);
+    let refused = nyxid_credential_decision("other", "api-github", true, exact);
+    assert(refused is Malformed); // checks nyxid_credential_result with check_nyxid_credential in provider_credential_binding_and_readiness_precedence
+    let direct = nyxid_credential_decision("key", "api-github", false, exact);
+    assert(direct is Satisfied);
+}
+
+pub fn check_nyxid_readiness_row() {
+    let slug = "api-github";
+    let revision = "nyxid-assistant-readiness.v1";
+    let duplicate = [(slug, "connected"), (slug, "expired")];
+    assert(duplicate@[0].0 == slug && duplicate@[1].0 == slug);
+    let denied = nyxid_readiness_row(revision, slug, &duplicate);
+    assert(denied is None); // checks nyxid_readiness_row_result with check_nyxid_readiness_row in provider_credential_binding_and_readiness_precedence
+    let one = [(slug, "connected")];
+    assert(one@[0].0 == slug && one@[0].1 == "connected");
+    assert(nyxid_readiness_single(slug, one@, 1, 0));
+    let accepted = nyxid_readiness_row(revision, slug, &one);
+    assert(accepted == Some("connected"));
+}
+
+pub fn check_nyxid_readiness_state() {
+    let connected = nyxid_readiness_state("connected");
+    assert(connected is Satisfied);
+    let verifying = nyxid_readiness_state("verifying");
+    assert(verifying is Missing); // checks nyxid_readiness_state_result with check_nyxid_readiness_state in provider_credential_binding_and_readiness_precedence
+    let expired = nyxid_readiness_state("expired");
+    assert(expired is Missing);
+    let unclassified = nyxid_readiness_state("new-provider-state");
+    assert(unclassified is Unknown);
+}
+
 }
