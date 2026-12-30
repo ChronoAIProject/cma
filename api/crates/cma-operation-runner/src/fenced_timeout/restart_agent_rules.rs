@@ -103,3 +103,66 @@ pub fn restart_provider_failure<E, C>(
         reached_cutoff: now_ms >= cutoff_ms,
     })
 }
+
+/// The observed result of the guarded Ready write.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum RestartReadyWrite {
+    Applied,
+    StaleFence,
+    Superseded,
+}
+
+/// The original uncommitted disposition to carry through attachment release.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum RestartUnpublished<E> {
+    StaleFence,
+    Superseded,
+    Failed(E),
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum RestartReadyAction<E> {
+    Activate,
+    Release(RestartUnpublished<E>),
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum RestartActivationAction {
+    RecordChoices,
+    Recover,
+}
+
+/// Rule — Restart advances a previously recorded conversation generation exactly once and refuses missing or exhausted generations.
+#[cfg_attr(verus_keep_ghost, verus_spec(next => ensures restart_generation_result(recorded, next)))]
+pub fn restart_generation(recorded: Option<u64>) -> Option<u64> {
+    recorded?.checked_add(1)
+}
+
+/// Rule — A confirmed Ready write allows activation; every other result releases the same staging and carries the exact refusal.
+#[cfg_attr(verus_keep_ghost, verus_spec(next => ensures restart_ready_action_result(observed, next)))]
+pub fn restart_ready_action<E>(observed: Result<RestartReadyWrite, E>) -> RestartReadyAction<E> {
+    match observed {
+        Ok(RestartReadyWrite::Applied) => RestartReadyAction::Activate,
+        Ok(RestartReadyWrite::StaleFence) => {
+            RestartReadyAction::Release(RestartUnpublished::StaleFence)
+        }
+        Ok(RestartReadyWrite::Superseded) => {
+            RestartReadyAction::Release(RestartUnpublished::Superseded)
+        }
+        Err(error) => RestartReadyAction::Release(RestartUnpublished::Failed(error)),
+    }
+}
+
+/// Rule — Successful activation records choices; failed activation recovers the already published attachment.
+#[cfg_attr(verus_keep_ghost, verus_spec(action => ensures restart_activation_result(activated, action)))]
+pub fn restart_activation<E>(activated: Result<(), E>) -> RestartActivationAction {
+    if activated.is_ok() {
+        RestartActivationAction::RecordChoices
+    } else {
+        RestartActivationAction::Recover
+    }
+}

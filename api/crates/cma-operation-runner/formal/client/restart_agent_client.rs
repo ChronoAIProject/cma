@@ -3,6 +3,10 @@ use cma_operation_runner::fenced_timeout::restart_agent_rules::{
     restart_provider_failure, restart_provider_reply, RestartFailure, RestartProviderError,
     RestartProviderNext,
 };
+use cma_operation_runner::fenced_timeout::restart_agent_rules::{
+    restart_activation, restart_generation, restart_ready_action, RestartActivationAction,
+    RestartReadyAction, RestartReadyWrite, RestartUnpublished,
+};
 use vstd::prelude::*;
 
 verus! {
@@ -80,6 +84,48 @@ pub fn route_restart_provider_failure<E, C>(error: E, cutoff_ms: i64, observed: 
     assert(exact && tie == Ok::<RestartFailure<u64>, u64>(RestartFailure { error: 41, reached_cutoff: true })); // checks restart_provider_failure_result with restart_agent_client::route_restart_provider_failure in fenced_timeout::restart_agent::restart_provider_failure_preserves_the_cutoff_and_clock_error
     assert(before == Ok::<RestartFailure<u64>, u64>(RestartFailure { error: 41, reached_cutoff: false }));
     assert(clock_error == Err(7u64));
+}
+
+pub fn existing_restart_generation_advances_once(recorded: Option<u64>) {
+    let next = restart_generation(recorded);
+    let ghost exact = match recorded {
+        Some(value) if value < u64::MAX => next is Some && next->Some_0 as int == value as int + 1,
+        _ => next is None,
+    };
+    let missing = restart_generation(None);
+    let exhausted = restart_generation(Some(u64::MAX));
+    let last = restart_generation(Some(u64::MAX - 1));
+    assert(exact && missing is None); // checks restart_generation_result with restart_agent_client::existing_restart_generation_advances_once in fenced_timeout::restart_agent::restart_generation_requires_an_existing_successor
+    assert(exhausted is None);
+    assert(last == Some(u64::MAX));
+}
+
+pub fn only_an_applied_restart_activates<E>(observed: Result<RestartReadyWrite, E>) {
+    let ghost write = observed;
+    let next = restart_ready_action(observed);
+    let ghost exact = match &next {
+        RestartReadyAction::Activate => write == Ok(RestartReadyWrite::Applied),
+        RestartReadyAction::Release(RestartUnpublished::StaleFence) =>
+            write == Ok(RestartReadyWrite::StaleFence),
+        RestartReadyAction::Release(RestartUnpublished::Superseded) =>
+            write == Ok(RestartReadyWrite::Superseded),
+        RestartReadyAction::Release(RestartUnpublished::Failed(error)) => write == Err(*error),
+    };
+    let applied = restart_ready_action::<u64>(Ok(RestartReadyWrite::Applied));
+    let superseded = restart_ready_action::<u64>(Ok(RestartReadyWrite::Superseded));
+    let refused = restart_ready_action::<u64>(Err(71));
+    assert(exact && superseded == RestartReadyAction::Release(RestartUnpublished::Superseded)); // checks restart_ready_action_result with restart_agent_client::only_an_applied_restart_activates in fenced_timeout::restart_agent::restart_superseded_releases_before_sampling_the_cutoff
+    assert(applied is Activate);
+    assert(refused == RestartReadyAction::Release(RestartUnpublished::Failed(71)));
+}
+
+pub fn restart_activation_followup_matches_its_result<E>(activated: Result<(), E>) {
+    let ghost actual = activated;
+    let action = restart_activation(activated);
+    let applied = restart_activation::<u64>(Ok(()));
+    let lost = restart_activation::<u64>(Err(71));
+    assert(((action is Recover) == (actual is Err)) && lost is Recover); // checks restart_activation_result with restart_agent_client::restart_activation_followup_matches_its_result in fenced_timeout::restart_agent::restart_activation_runs_only_its_selected_followup
+    assert(applied == RestartActivationAction::RecordChoices);
 }
 
 }

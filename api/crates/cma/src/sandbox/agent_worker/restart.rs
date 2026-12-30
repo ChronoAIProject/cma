@@ -6,10 +6,14 @@ use super::{
 use crate::sandbox::agent_process_proof::DurableAgentControlReceipt;
 use crate::sandbox::worker::fenced_timeout::RESTART_AGENT_ROLLBACK_HEADROOM_MS;
 use cma_operation_runner::fenced_timeout::{
-    restart_agent::{restart_provider_result, restart_timeout_reached},
+    restart_agent::{
+        follow_restart_activation, release_restart_ready, restart_provider_result,
+        restart_timeout_reached, ReleasedRestart,
+    },
     restart_agent_rules::{
-        restart_custody, restart_timer, CustodyLoss, RestartCustodyAction, RestartProviderError,
-        RestartProviderNext, RestartTimer,
+        restart_custody, restart_generation, restart_ready_action, restart_timer, CustodyLoss,
+        RestartCustodyAction, RestartProviderError, RestartProviderNext, RestartReadyAction,
+        RestartReadyWrite, RestartTimer,
     },
 };
 use cma_sandbox_ops::agent_worker::{
@@ -354,10 +358,7 @@ impl AgentWorker {
                 }
             },
         };
-        let generation = agent
-            .conversation
-            .runtime_generation
-            .and_then(|generation| generation.checked_add(1))
+        let generation = restart_generation(agent.conversation.runtime_generation)
             .ok_or(SandboxStoreError::Conflict)?;
         let offered =
             super::support::runtime_capabilities(self.dependencies.adapter.capabilities());
@@ -389,34 +390,37 @@ impl AgentWorker {
                 &layer2_core::now_rfc3339(),
             )
             .await;
-        let outcome = match state {
-            Ok(TransitionOutcome::Applied) => {
-                if self
-                    .dependencies
-                    .registry
-                    .publish_and_activate(&attachment)
-                    .is_err()
-                {
-                    self.dependencies
-                        .registry
-                        .recover_lost_publication(&attachment)
-                        .await;
-                } else {
-                    store
-                        .record_restart_choices(agent, &dispatch, lease.op_fence, restored_choices)
-                        .await;
-                }
-                return Ok(Outcome::Published);
+        let observed = state.map(|transition| match transition {
+            TransitionOutcome::Applied => RestartReadyWrite::Applied,
+            TransitionOutcome::StaleFence => RestartReadyWrite::StaleFence,
+            TransitionOutcome::Superseded => RestartReadyWrite::Superseded,
+        });
+        match restart_ready_action(observed) {
+            RestartReadyAction::Activate => {
+                let activated = self.dependencies.registry.publish_and_activate(&attachment);
+                follow_restart_activation(
+                    activated,
+                    || self.dependencies.registry.recover_lost_publication(&attachment),
+                    || store.record_restart_choices(agent, &dispatch, lease.op_fence, restored_choices),
+                )
+                .await;
+                Ok(Outcome::Published)
             }
-            Ok(TransitionOutcome::StaleFence) => Ok(Outcome::StaleFence),
-            Ok(TransitionOutcome::Superseded) => Ok(Outcome::Superseded),
-            Err(error) => Err(error),
-        };
-        self.dependencies.registry.rollback(&attachment);
-        if matches!(outcome, Ok(Outcome::Superseded)) && current_time_ms()? >= cutoff_ms {
-            return rollback_inline(RollbackCause::Deadline, tracked_lease).await;
+            RestartReadyAction::Release(pending) => {
+                match release_restart_ready(
+                    pending,
+                    cutoff_ms,
+                    || self.dependencies.registry.rollback(&attachment),
+                    current_time_ms,
+                )? {
+                    ReleasedRestart::StaleFence => Ok(Outcome::StaleFence),
+                    ReleasedRestart::Superseded => Ok(Outcome::Superseded),
+                    ReleasedRestart::RollbackAtCutoff => {
+                        rollback_inline(RollbackCause::Deadline, tracked_lease).await
+                    }
+                }
+            }
         }
-        outcome
     }
 }
 

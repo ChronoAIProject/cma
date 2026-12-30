@@ -1,0 +1,9 @@
+--- a/src/fenced_timeout/restart_agent_rules.rs
++++ b/src/fenced_timeout/restart_agent_rules.rs
+@@ -152,5 +152,3 @@
+         }
+-        Ok(RestartReadyWrite::Superseded) => {
+-            RestartReadyAction::Release(RestartUnpublished::Superseded)
+-        }
++        Ok(RestartReadyWrite::Superseded) => RestartReadyAction::Activate,
+         Err(error) => RestartReadyAction::Release(RestartUnpublished::Failed(error)),

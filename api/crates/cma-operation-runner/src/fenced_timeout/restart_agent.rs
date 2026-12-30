@@ -1,7 +1,6 @@
-use super::restart_agent_rules::RestartTimer;
 use super::restart_agent_rules::{
-    restart_provider_failure, restart_provider_reply, RestartFailure, RestartProviderError,
-    RestartProviderNext,
+    restart_activation, restart_provider_failure, restart_provider_reply, RestartActivationAction,
+    RestartFailure, RestartProviderError, RestartProviderNext, RestartTimer, RestartUnpublished,
 };
 use super::wall_budget_open;
 
@@ -31,5 +30,49 @@ pub fn restart_provider_result<T, E, C>(
             restart_provider_failure(error, cutoff_ms, current_time_ms())
                 .map(RestartProviderNext::Failure)
         }
+    }
+}
+
+/// The outcome after releasing the original staged attachment.
+#[derive(Debug, PartialEq, Eq)]
+pub enum ReleasedRestart {
+    StaleFence,
+    Superseded,
+    RollbackAtCutoff,
+}
+
+// formal: blocked — The registry rollback releases the staged attachment under its lock. restart_ready_action admits only an unpublished result here. wall_budget_open checks the actual SystemTime sample after the release. | fenced_timeout::restart_agent::restart_superseded_releases_before_sampling_the_cutoff
+pub fn release_restart_ready<E>(
+    pending: RestartUnpublished<E>,
+    cutoff_ms: i64,
+    release: impl FnOnce(),
+    current_time_ms: impl FnOnce() -> Result<i64, E>,
+) -> Result<ReleasedRestart, E> {
+    release();
+    match pending {
+        RestartUnpublished::StaleFence => Ok(ReleasedRestart::StaleFence),
+        RestartUnpublished::Superseded => {
+            if wall_budget_open(current_time_ms()?, cutoff_ms) {
+                Ok(ReleasedRestart::Superseded)
+            } else {
+                Ok(ReleasedRestart::RollbackAtCutoff)
+            }
+        }
+        RestartUnpublished::Failed(error) => Err(error),
+    }
+}
+
+// formal: blocked — Recovery and choice recording are asynchronous effects. restart_activation selects exactly one from the actual registry result. | fenced_timeout::restart_agent::restart_activation_runs_only_its_selected_followup
+pub async fn follow_restart_activation<E, Recovery, Choices>(
+    activated: Result<(), E>,
+    recover: impl FnOnce() -> Recovery,
+    record_choices: impl FnOnce() -> Choices,
+) where
+    Recovery: std::future::Future<Output = ()>,
+    Choices: std::future::Future<Output = ()>,
+{
+    match restart_activation(activated) {
+        RestartActivationAction::RecordChoices => record_choices().await,
+        RestartActivationAction::Recover => recover().await,
     }
 }

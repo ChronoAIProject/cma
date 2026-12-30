@@ -48,4 +48,33 @@ pub open spec fn restart_provider_failure_result<E, C>(
     }
 }
 
+pub open spec fn restart_generation_result(recorded: Option<u64>, next: Option<u64>) -> bool {
+    match next {
+        Some(generation) => recorded is Some
+            && recorded->Some_0 as int + 1 == generation as int,
+        None => recorded is None || recorded == Some(u64::MAX),
+    }
+}
+
+pub open spec fn restart_ready_action_result<E>(
+    observed: Result<RestartReadyWrite, E>,
+    next: RestartReadyAction<E>,
+) -> bool {
+    match next {
+        RestartReadyAction::Activate => observed == Ok(RestartReadyWrite::Applied),
+        RestartReadyAction::Release(RestartUnpublished::StaleFence) =>
+            observed == Ok(RestartReadyWrite::StaleFence),
+        RestartReadyAction::Release(RestartUnpublished::Superseded) =>
+            observed == Ok(RestartReadyWrite::Superseded),
+        RestartReadyAction::Release(RestartUnpublished::Failed(error)) => observed == Err(error),
+    }
+}
+
+pub open spec fn restart_activation_result<E>(
+    activated: Result<(), E>,
+    action: RestartActivationAction,
+) -> bool {
+    (action is RecordChoices) == (activated is Ok)
+}
+
 }

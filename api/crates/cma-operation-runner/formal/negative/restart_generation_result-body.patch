@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/restart_agent_rules.rs
++++ b/src/fenced_timeout/restart_agent_rules.rs
+@@ -141,3 +141,3 @@
+ pub fn restart_generation(recorded: Option<u64>) -> Option<u64> {
+-    recorded?.checked_add(1)
++    recorded.unwrap_or(0).checked_add(1)
+ }
