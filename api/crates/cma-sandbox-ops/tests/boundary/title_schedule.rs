@@ -28,6 +28,7 @@ fn title_queue_keeps_original_order_and_duplicates_inside_the_prefix() {
     rows[20] = "outside";
     assert_eq!(title_queue_indices(&rows, &["held"]), vec![3, 5, 19]);
     assert!(title_queue_indices(&[], &[]).is_empty());
+    assert_eq!(title_queue_indices(&["a"], &[]), vec![0]);
     assert!(title_queue_indices(&["held"], &["held"]).is_empty());
 }
 

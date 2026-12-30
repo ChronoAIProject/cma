@@ -1,3 +1,4 @@
+use cma_sandbox_ops::operation_rules::{binding_alias_member, binding_alias_subset};
 use cma_sandbox_ops::title_schedule_rules::*;
 use vstd::prelude::*;
 
@@ -59,5 +60,29 @@ pub fn check_title_failure_label_rule() {
     assert(budget@ == "title work failed: budget refused"@);
     let store = title_failure_label(TitleFailure::Store);
     assert(store@ == "title work failed: store unavailable"@); // checks title_failure_label_rule with title_schedule_client::check_title_failure_label_rule in title_schedule::title_failure_labels_are_stable_and_content_free
+}
+}
+
+verus! {
+pub fn check_binding_alias_member_rule() {
+    proof { reveal_strlit("target"); reveal_strlit("other"); }
+    let aliases = &["target"];
+    assert(aliases@[0]@ == "target"@);
+    let present = binding_alias_member(aliases, "target");
+    assert(present);
+    let absent = binding_alias_member(&[], "other");
+    assert(!absent); // checks binding_alias_member_rule with title_schedule_client::check_binding_alias_member_rule in title_schedule::title_queue_keeps_original_order_and_duplicates_inside_the_prefix
+}
+
+pub fn check_binding_alias_subset_rule() {
+    proof { reveal_strlit("target"); reveal_strlit("other"); }
+    let held = &["target", "other"];
+    assert(held@[0]@ == "target"@ && held@[1]@ == "other"@);
+    let current = &["target"];
+    assert(current@[0]@ == "target"@);
+    let accepted = binding_alias_subset(current, current);
+    assert(accepted);
+    let refused = binding_alias_subset(held, current);
+    assert(!refused); // checks binding_alias_subset_rule with title_schedule_client::check_binding_alias_subset_rule in lifecycle_provision::lifecycle_inherited_scope_rule
 }
 }

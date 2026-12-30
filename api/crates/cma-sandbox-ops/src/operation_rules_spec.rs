@@ -118,3 +118,15 @@ pub open spec fn cleanup_operation_rule(status: CleanupAction, lease: Option<(bo
     result == (lease.is_some() && lease.unwrap().0 && ((status is Stop && lease.unwrap().1 is Stop) || (status is Delete && lease.unwrap().1 is Delete)))
 }
 }
+
+verus! {
+pub open spec fn binding_alias_contains(aliases: Seq<&str>, id: &str) -> bool {
+    exists|i: int| 0 <= i < aliases.len() && (#[trigger] aliases[i])@ == id@
+}
+pub open spec fn binding_alias_member_rule(aliases: &[&str], id: &str, result: bool) -> bool {
+    result <==> binding_alias_contains(aliases@, id)
+}
+pub open spec fn binding_alias_subset_rule(held: &[&str], current: &[&str], result: bool) -> bool {
+    result <==> forall|i: int| 0 <= i < held@.len() ==> binding_alias_contains(current@, #[trigger] held@[i])
+}
+}

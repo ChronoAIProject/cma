@@ -1010,6 +1010,8 @@ items = [
     "lifecycle_failure::startup_codes::WRITE_CONFLICT",
     "operation_rules",
     "operation_rules::CleanupAction",
+    "operation_rules::binding_alias_member",
+    "operation_rules::binding_alias_subset",
     "operation_rules::CleanupAction::Delete",
     "operation_rules::CleanupAction::Other",
     "operation_rules::CleanupAction::Stop",

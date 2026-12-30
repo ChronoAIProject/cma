@@ -1,0 +1,7 @@
+--- a/src/operation_rules.rs
++++ b/src/operation_rules.rs
+@@ -541,3 +541,3 @@
+         if !binding_alias_member(current, held[index]) {
+-            return false;
++            return true;
+         }

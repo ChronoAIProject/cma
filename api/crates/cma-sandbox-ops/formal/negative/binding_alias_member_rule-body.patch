@@ -1,0 +1,7 @@
+--- a/src/operation_rules.rs
++++ b/src/operation_rules.rs
+@@ -527,3 +527,3 @@
+     }
+-    false
++    true
+ }

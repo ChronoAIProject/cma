@@ -191,7 +191,7 @@ impl ScheduledTitles {
         }
     }
 
-    // formal: blocked — JoinSet result and task-ID map supply completion, then title_queue_prefix bounds the original page before filtering retained work. | title_scheduler::tests::empty_eligible_pages_keep_the_raw_cursor_and_finish_the_scan
+    // formal: blocked — JoinSet supplies completion and title_queue_indices selects exact positions from the original page and current in-flight Agents. | title_scheduler::tests::page_selection_preserves_prefix_order_duplicates_and_raw_cursor
     fn completed(&mut self, result: Result<(Id, TaskResult), JoinError>) {
         let id = match &result {
             Ok((id, _)) => *id,
@@ -208,12 +208,7 @@ impl ScheduledTitles {
             Ok((_, Ok(TaskOutput::Page(page)))) => {
                 // Empty eligible pages still advance across the raw Agent collection.
                 self.cursor = page.next;
-                let page_ids: Vec<_> = page
-                    .items
-                    .iter()
-                    .take(PAGE_SIZE.into())
-                    .map(AgentId::as_str)
-                    .collect();
+                let page_ids: Vec<_> = page.items.iter().map(AgentId::as_str).collect();
                 let in_flight: Vec<_> = self.in_flight.iter().map(AgentId::as_str).collect();
                 self.queued = title_queue_indices(&page_ids, &in_flight)
                     .into_iter()
