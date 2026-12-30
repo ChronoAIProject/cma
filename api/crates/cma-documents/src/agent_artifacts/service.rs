@@ -2,7 +2,7 @@ use std::{sync::Arc, time::SystemTime};
 
 use crate::agent_artifact_admission::valid_artifact_publication_key;
 use crate::agent_artifact_authority::{
-    artifact_caller_matches, permits_artifact_publication, ArtifactPublicationActor,
+    artifact_caller_matches, check_artifact_publication_caller, ArtifactPublicationActor,
 };
 use crate::agent_artifact_policy::{
     lookup_bound_artifact, select_artifact_service_page, ArtifactPageReadFailure,
@@ -78,28 +78,28 @@ impl<A: ArtifactAccess> AgentArtifactService<A> {
             agent_id: agent_id.clone(),
         };
         let (authorized, actor) = if let Some(context) = context {
-            let caller_matches = matches_context_caller(caller, self.access.caller(context));
-            let valid_principal = caller_matches && self.access.valid_principal(context);
-            let actor = match self.access.actor(context) {
-                ResourceActor::Human { subject } => {
-                    ArtifactPublicationActor::Human(subject.as_str())
-                }
-                ResourceActor::Api {
-                    subject,
-                    delegation_id,
-                } => ArtifactPublicationActor::Api {
-                    subject: subject.as_str(),
-                    delegated: delegation_id.is_some(),
+            let context_caller = self.access.caller(context);
+            let caller_capabilities = caller_capability_tags(caller);
+            let context_capabilities = caller_capability_tags(context_caller);
+            if !check_artifact_publication_caller(
+                (caller.subject.as_str(), &caller_capabilities),
+                (context_caller.subject.as_str(), &context_capabilities),
+                || self.access.valid_principal(context),
+                || match self.access.actor(context) {
+                    ResourceActor::Human { subject } => {
+                        ArtifactPublicationActor::Human(subject.as_str())
+                    }
+                    ResourceActor::Api {
+                        subject,
+                        delegation_id,
+                    } => ArtifactPublicationActor::Api {
+                        subject: subject.as_str(),
+                        delegated: delegation_id.is_some(),
+                    },
+                    ResourceActor::Trigger { .. } | ResourceActor::Channel { .. } => {
+                        ArtifactPublicationActor::Other
+                    }
                 },
-                ResourceActor::Trigger { .. } | ResourceActor::Channel { .. } => {
-                    ArtifactPublicationActor::Other
-                }
-            };
-            if !permits_artifact_publication(
-                caller_matches,
-                valid_principal,
-                actor,
-                caller.subject.as_str(),
             ) {
                 return Err(AccessError::NotFound.into());
             }
@@ -292,11 +292,15 @@ impl<A: ArtifactAccess> AgentArtifactService<A> {
     }
 }
 
-// formal: blocked — Authorization::iter projects the original ordered set.
-// artifact_caller_matches compares the full capability sequences and both subject IDs.
+// formal: no decision — Project every capability in the original set's iteration order.
+fn caller_capability_tags(caller: &Caller) -> Vec<isize> {
+    caller.authorization.iter().map(|item| item as isize).collect()
+}
+
+// formal: core — Project both original Caller records for their complete comparison. | agent_artifact_authority::artifact_caller_matches
 fn matches_context_caller(caller: &Caller, context: &Caller) -> bool {
-    let caller_capabilities: Vec<_> = caller.authorization.iter().map(|item| item as isize).collect();
-    let context_capabilities: Vec<_> = context.authorization.iter().map(|item| item as isize).collect();
+    let caller_capabilities = caller_capability_tags(caller);
+    let context_capabilities = caller_capability_tags(context);
     artifact_caller_matches(
         (caller.subject.as_str(), &caller_capabilities),
         (context.subject.as_str(), &context_capabilities),

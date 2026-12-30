@@ -70,6 +70,29 @@ pub fn permits_artifact_publication(
         }
 }
 
+/// Match both Caller records before consulting principal validity, then classify the observed actor.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    requires
+        artifact_caller_match_result(caller, context, true) ==> principal.requires(()),
+        actor.requires(()),
+    ensures artifact_publication_caller_result(caller, context, principal, actor, result)
+))]
+pub(crate) fn check_artifact_publication_caller<'a, P, A>(
+    caller: (&str, &[isize]),
+    context: (&str, &[isize]),
+    principal: P,
+    actor: A,
+) -> bool
+where
+    P: FnOnce() -> bool,
+    A: FnOnce() -> ArtifactPublicationActor<'a>,
+{
+    let same_caller = artifact_caller_matches(caller, context);
+    let valid_principal = same_caller && principal();
+    let observed_actor = actor();
+    permits_artifact_publication(same_caller, valid_principal, observed_actor, caller.0)
+}
+
 /// The publication deadline takes precedence over the capability decision.
 #[cfg_attr(verus_keep_ghost, verus_spec(result =>
     requires !expired ==> capability.requires(()),

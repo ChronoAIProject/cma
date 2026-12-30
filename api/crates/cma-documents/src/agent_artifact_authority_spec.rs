@@ -22,6 +22,26 @@ pub open spec fn artifact_authority_context_result(
 }
 
 #[verifier::prophetic]
+pub(crate) open spec fn artifact_publication_caller_result<'a, P, A>(
+    caller: (&str, &[isize]), context: (&str, &[isize]), principal: P, read_actor: A,
+    result: bool,
+) -> bool
+where
+    P: FnOnce() -> bool,
+    A: FnOnce() -> ArtifactPublicationActor<'a>,
+{
+    let same_caller = caller.0@ == context.0@ && caller.1@ == context.1@;
+    exists|actor: ArtifactPublicationActor<'a>| #[trigger] read_actor.ensures((), actor) && (
+        if same_caller {
+            exists|valid: bool| #[trigger] principal.ensures((), valid)
+                && artifact_authority_context_result(true, valid, actor, caller.0, result)
+        } else {
+            !result
+        }
+    )
+}
+
+#[verifier::prophetic]
 pub open spec fn artifact_authority_window_result<E, C: FnOnce() -> Result<(), E>>(
     expired: bool,
     capability: C,
