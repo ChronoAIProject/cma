@@ -1,7 +1,7 @@
 --- a/src/request_rules.rs
 +++ b/src/request_rules.rs
-@@ -409,3 +409,3 @@
+@@ -589,3 +589,3 @@
  ) -> Option<T> {
--    if request_matches && evidence_valid {
-+    if request_matches {
+-    if key.is_some() && same_recovery_request(original, recorded) {
++    if key.is_some() && original.agent_id == recorded.agent_id {
          key

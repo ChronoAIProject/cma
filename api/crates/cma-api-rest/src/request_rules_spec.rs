@@ -299,9 +299,10 @@ pub open spec fn recovery_request_identity_rule(
 }
 
 pub open spec fn recovery_receipt_key_rule<T>(
-    key: Option<T>, request_matches: bool, evidence_valid: bool, result: Option<T>,
+    key: Option<T>, original: RecoveryRequestIdentity, recorded: RecoveryRequestIdentity, result: Option<T>,
 ) -> bool {
-    &&& (result.is_some() <==> key.is_some() && request_matches && evidence_valid)
+    &&& (result.is_some() <==> key.is_some()
+        && recovery_request_identity(original) == recovery_request_identity(recorded))
     &&& (result.is_some() ==> result == key)
 }
 

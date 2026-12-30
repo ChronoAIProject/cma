@@ -25,7 +25,7 @@ use crate::{
 };
 use crate::{
     recovery_problem_metadata, recovery_receipt_key, recovery_receipt_retry_at,
-    recovery_unrecorded_commit, same_recovery_request, RecoveryReceiptPhase, RecoveryRefusal,
+    recovery_unrecorded_commit, RecoveryReceiptPhase, RecoveryRefusal,
     RecoveryRequestIdentity, RecoveryUnrecordedCommit,
 };
 
@@ -222,13 +222,16 @@ fn outcome(
 ) -> Response {
     match result {
         Ok(CommitOutcome::Recorded(work)) => {
-            let key = work.request.key().ok();
-            let request_matches = key.is_some()
-                && same_recovery_request(request_identity(request), request_identity(&work.request));
-            let evidence_valid = request_matches && work.validate().is_ok();
-            let Some(key) = recovery_receipt_key(key, request_matches, evidence_valid) else {
+            let Some(key) = recovery_receipt_key(
+                work.request.key().ok(),
+                request_identity(request),
+                request_identity(&work.request),
+            ) else {
                 return error(RecoveryError::InvalidEvidence);
             };
+            if work.validate().is_err() {
+                return error(RecoveryError::InvalidEvidence);
+            }
             let phase = match work.phase {
                 RecoveryPhase::Admitted => RecoveryReceiptPhase::Admitted,
                 RecoveryPhase::Attaching => RecoveryReceiptPhase::Attaching,

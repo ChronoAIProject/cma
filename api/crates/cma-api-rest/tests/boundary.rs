@@ -886,7 +886,7 @@ fn native_endpoint_requires_canonical_authority_and_local_plain_http() {
 fn recovery_receipt_preserves_key_and_admitted_retry_time() {
     use cma_api_rest::{
         recovery_receipt_key, recovery_receipt_retry_at, recovery_unrecorded_commit,
-        RecoveryReceiptPhase, RecoveryUnrecordedCommit,
+        RecoveryReceiptPhase, RecoveryRequestIdentity, RecoveryUnrecordedCommit,
     };
 
     assert_eq!(
@@ -899,10 +899,39 @@ fn recovery_receipt_preserves_key_and_admitted_retry_time() {
     );
 
     let key = Some("capacity-recovery:recorded");
-    assert_eq!(recovery_receipt_key(key, true, true), key);
-    assert_eq!(recovery_receipt_key(key, false, true), None);
-    assert_eq!(recovery_receipt_key(key, true, false), None);
-    assert_eq!(recovery_receipt_key::<&str>(None, true, true), None);
+    let original = RecoveryRequestIdentity {
+        agent_id: "agent",
+        creation_key: "original",
+        creation_fingerprint: "fingerprint",
+        failure_seq: 7,
+        requested_at: "2026-01-01T00:00:00Z",
+    };
+    assert_eq!(recovery_receipt_key(key, original, original), key);
+    for recorded in [
+        RecoveryRequestIdentity {
+            agent_id: "other",
+            ..original
+        },
+        RecoveryRequestIdentity {
+            creation_key: "other",
+            ..original
+        },
+        RecoveryRequestIdentity {
+            creation_fingerprint: "other",
+            ..original
+        },
+        RecoveryRequestIdentity {
+            failure_seq: 8,
+            ..original
+        },
+        RecoveryRequestIdentity {
+            requested_at: "2026-01-01T00:00:01Z",
+            ..original
+        },
+    ] {
+        assert_eq!(recovery_receipt_key(key, original, recorded), None);
+    }
+    assert_eq!(recovery_receipt_key::<&str>(None, original, original), None);
 
     let ready_at = "2026-01-01T00:01:00Z";
     assert_eq!(

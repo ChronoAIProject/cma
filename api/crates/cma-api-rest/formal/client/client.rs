@@ -606,18 +606,27 @@ pub fn check_recovery_request(path: &[u8], agent: &[u8], valid: bool) {
 }
 
 pub fn check_recovery_receipt_key<T>(
-    key: Option<T>, request_matches: bool, evidence_valid: bool,
+    key: Option<T>, original: cma_api_rest::RecoveryRequestIdentity, recorded: cma_api_rest::RecoveryRequestIdentity,
 ) {
-    use cma_api_rest::recovery_receipt_key;
-    let ghost original = key;
-    let chosen = recovery_receipt_key(key, request_matches, evidence_valid);
-    assert(chosen.is_some() ==> request_matches && evidence_valid && chosen == original); // checks recovery_receipt_key_rule with check_recovery_receipt_key in recovery_receipt_preserves_key_and_admitted_retry_time
-
-    let valid = recovery_receipt_key(Some(73u8), true, true);
-    let foreign = recovery_receipt_key(Some(73u8), false, true);
-    let invalid = recovery_receipt_key(Some(73u8), true, false);
-    let missing = recovery_receipt_key::<u8>(None, true, true);
-    assert(valid == Some(73u8) && foreign.is_none() && invalid.is_none() && missing.is_none());
+    use cma_api_rest::{recovery_receipt_key, RecoveryRequestIdentity};
+    let ghost supplied = key;
+    let ghost same = original.agent_id@ == recorded.agent_id@
+        && original.creation_key@ == recorded.creation_key@
+        && original.creation_fingerprint@ == recorded.creation_fingerprint@
+        && original.failure_seq == recorded.failure_seq
+        && original.requested_at@ == recorded.requested_at@;
+    let chosen = recovery_receipt_key(key, original, recorded);
+    assert(chosen.is_some() ==> same && chosen == supplied); // checks recovery_receipt_key_rule with check_recovery_receipt_key in recovery_receipt_preserves_key_and_admitted_retry_time
+    assert(same ==> chosen == supplied);
+    let request = RecoveryRequestIdentity {
+        agent_id: "agent", creation_key: "original", creation_fingerprint: "fingerprint",
+        failure_seq: 7, requested_at: "2026-01-01T00:00:00Z",
+    };
+    let changed = RecoveryRequestIdentity { failure_seq: 8, ..request };
+    let valid = recovery_receipt_key(Some(73u8), request, request);
+    let foreign = recovery_receipt_key(Some(73u8), request, changed);
+    let missing = recovery_receipt_key::<u8>(None, request, request);
+    assert(valid == Some(73u8) && foreign.is_none() && missing.is_none());
 }
 
 pub fn check_recovery_receipt_retry<T>(phase: cma_api_rest::RecoveryReceiptPhase, ready_at: T) {

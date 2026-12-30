@@ -578,16 +578,16 @@ pub enum RecoveryReceiptPhase {
     Superseded,
 }
 
-/// Expose the exact operation key only for the original request with valid work evidence.
+/// Retain the exact operation key for the original request before work validation.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures recovery_receipt_key_rule(
-    key, request_matches, evidence_valid, result
+    key, original, recorded, result
 )))]
 pub fn recovery_receipt_key<T>(
     key: Option<T>,
-    request_matches: bool,
-    evidence_valid: bool,
+    original: RecoveryRequestIdentity<'_>,
+    recorded: RecoveryRequestIdentity<'_>,
 ) -> Option<T> {
-    if request_matches && evidence_valid {
+    if key.is_some() && same_recovery_request(original, recorded) {
         key
     } else {
         None
