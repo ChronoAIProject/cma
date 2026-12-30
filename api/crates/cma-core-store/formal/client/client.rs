@@ -665,3 +665,5 @@ mod stop_settlement_client;
 
 mod writer_link_client;
 mod writer_projection_custody_client;
+
+mod retirement_receipt_client;

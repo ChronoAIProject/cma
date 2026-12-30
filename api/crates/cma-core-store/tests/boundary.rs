@@ -728,3 +728,6 @@ mod writer_link;
 
 #[path = "boundary/writer_projection_custody.rs"]
 mod writer_projection_custody;
+
+#[path = "boundary/retirement_receipt.rs"]
+mod retirement_receipt;
