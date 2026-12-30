@@ -22,34 +22,42 @@ pub fn check_lease_write_receipt(error: OwnershipError)
 }
 
 pub fn check_lease_placement_agent() {
-    reveal_strlit("agent-a");
-    reveal_strlit("agent-a ");
+    proof {
+        reveal_strlit("agent-a");
+        reveal_strlit("agent-a ");
+    }
     let matches = lease_placement_allows_acquisition(LeasePlacementEvidence::Found {
         requested: "agent-a", observed: "agent-a ",
     });
     assert(!matches); // checks lease_placement_result with check_lease_placement_agent in lease_operation::lease_placement_requires_the_exact_agent
-    assert(lease_placement_allows_acquisition(LeasePlacementEvidence::Found {
+    let exact = lease_placement_allows_acquisition(LeasePlacementEvidence::Found {
         requested: "agent-a", observed: "agent-a",
-    }));
-    assert(lease_placement_allows_acquisition(LeasePlacementEvidence::Missing {
+    });
+    assert(exact);
+    let legacy = lease_placement_allows_acquisition(LeasePlacementEvidence::Missing {
         parent_placement_available: false,
-    }));
-    assert(!lease_placement_allows_acquisition(LeasePlacementEvidence::Missing {
+    });
+    assert(legacy);
+    let missing = lease_placement_allows_acquisition(LeasePlacementEvidence::Missing {
         parent_placement_available: true,
-    }));
+    });
+    assert(!missing);
 }
 
 pub fn check_lease_task_running() {
     let running = lease_task_is_running(false, Some(true));
     assert(!running); // checks lease_task_running_result with check_lease_task_running in lease_operation::lease_task_state_keeps_unobserved_completion_distinct
-    assert(lease_task_is_running(false, None));
-    assert(!lease_task_is_running(true, None));
+    let unknown = lease_task_is_running(false, None);
+    assert(unknown);
+    let returned = lease_task_is_running(true, None);
+    assert(!returned);
 }
 
 pub fn check_lease_task_loss() {
     let loss = lease_task_loss(false);
     assert(loss is TerminatedWithoutReceipt); // checks lease_task_loss_result with check_lease_task_loss in lease_operation::lease_join_preserves_pending_and_aborted_custody
-    assert(lease_task_loss(true) is AbortedBeforeReceipt);
+    let aborted = lease_task_loss(true);
+    assert(aborted is AbortedBeforeReceipt);
 }
 
 }
