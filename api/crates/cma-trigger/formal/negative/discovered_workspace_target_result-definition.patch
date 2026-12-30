@@ -1,6 +1,6 @@
 --- a/src/rules_spec.rs
 +++ b/src/rules_spec.rs
-@@ -842,3 +842,3 @@
+@@ -846,3 +846,3 @@
  pub open spec fn discovered_workspace_target_result(expected: DiscoveredWorkspaceTarget, observed: DiscoveredWorkspaceTarget, removed: bool, result: bool) -> bool {
 -    !result == (removed || expected.owner@ != observed.owner@ || !same_optional_resource(expected.sandbox, observed.sandbox) || expected.profile_id@ != observed.profile_id@ || expected.revision != observed.revision)
 +    expected.owner@ == observed.owner@ ==> !result == (removed || !same_optional_resource(expected.sandbox, observed.sandbox) || expected.profile_id@ != observed.profile_id@ || expected.revision != observed.revision)

@@ -1,6 +1,6 @@
 --- a/src/rules_spec.rs
 +++ b/src/rules_spec.rs
-@@ -818,7 +818,9 @@
+@@ -822,7 +822,9 @@
  pub open spec fn guild_run_start_result<Time>(state: GuildRunStart<Time>, result: Result<Option<Time>,&str>) -> bool {
 -    &&& (result == Ok(None)) == (state is Allowed)
 -    &&& (result == Err("guild_launch_grant_mismatch")) == (state is NotCovered)

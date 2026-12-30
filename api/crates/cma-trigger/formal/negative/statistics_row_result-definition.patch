@@ -1,6 +1,6 @@
 --- a/src/rules_spec.rs
 +++ b/src/rules_spec.rs
-@@ -759,7 +759,9 @@
+@@ -763,7 +763,9 @@
      let eligible = counts.ready <= counts.launches;
 -    &&& (result == Some(StatisticsRowRefusal::ReadyExceedsLaunches)) == !eligible
 -    &&& (result == Some(StatisticsRowRefusal::DuplicatePlacement)) == (eligible && duplicate && key is Some)

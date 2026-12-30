@@ -1,6 +1,6 @@
 --- a/src/rules_spec.rs
 +++ b/src/rules_spec.rs
-@@ -848,6 +848,8 @@
+@@ -852,6 +852,8 @@
      let task_rejected = refused@ == "guild_launch_task_rejected"@;
 -    &&& task_rejected ==> result == GuildTurnSettlement::Failed { code: "task_rejected", again: false }
 -    &&& !task_rejected && halted ==> result == GuildTurnSettlement::GivenBack { why: "workspace_stopped", counts: false }

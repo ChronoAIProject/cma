@@ -1,6 +1,6 @@
 --- a/src/rules_spec.rs
 +++ b/src/rules_spec.rs
-@@ -696,3 +696,3 @@
+@@ -700,3 +700,3 @@
      let created = scope && (origin->0).1@ == launch@;
 -    result == (retained && reused || created && !reused)
 +    (scope || reused) ==> result == (retained && reused || created && !reused)

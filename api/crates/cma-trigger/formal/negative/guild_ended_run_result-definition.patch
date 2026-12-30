@@ -1,6 +1,6 @@
 --- a/src/rules_spec.rs
 +++ b/src/rules_spec.rs
-@@ -865,3 +865,3 @@
+@@ -869,3 +869,3 @@
              &&& !needs_person && (budget_unavailable || word is None) ==> result == GuildTurnSettlement::Failed { code: "turn_failed", again }
 -            &&& !needs_person && !budget_unavailable && word is Some ==> result == GuildTurnSettlement::Failed { code: word->0, again }
 +            &&& !revoked && !needs_person && !budget_unavailable && word is Some ==> result == GuildTurnSettlement::Failed { code: word->0, again }

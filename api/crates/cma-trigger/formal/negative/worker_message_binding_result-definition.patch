@@ -1,6 +1,6 @@
 --- a/src/rules_spec.rs
 +++ b/src/rules_spec.rs
-@@ -744,3 +744,3 @@
+@@ -748,3 +748,3 @@
  pub open spec fn worker_message_binding_result(expected: FirstMessageCommandEvidence, observed: FirstMessageCommandEvidence, result: bool) -> bool {
 -    result == (same_optional_resource(expected.launch, observed.launch) && expected.agent@ == observed.agent@ && expected.command@ == observed.command@ && same_optional_resource(expected.response, observed.response))
 +    same_optional_resource(expected.response, observed.response) ==> result == (same_optional_resource(expected.launch, observed.launch) && expected.agent@ == observed.agent@ && expected.command@ == observed.command@ && same_optional_resource(expected.response, observed.response))

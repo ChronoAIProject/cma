@@ -1,6 +1,6 @@
 --- a/src/rules_spec.rs
 +++ b/src/rules_spec.rs
-@@ -636,4 +636,6 @@
+@@ -640,4 +640,6 @@
      let denied = machine && !permitted;
 -    &&& (result == Err(forbidden)) == denied
 -    &&& (result == Ok(())) == !denied

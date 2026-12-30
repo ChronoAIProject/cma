@@ -1,6 +1,6 @@
 --- a/src/rules.rs
 +++ b/src/rules.rs
-@@ -2343,3 +2343,2 @@
+@@ -2348,3 +2348,2 @@
      !removed
 -        && expected.owner == observed.owner
          && expected.sandbox == observed.sandbox

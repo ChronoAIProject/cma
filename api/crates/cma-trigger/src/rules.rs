@@ -2102,8 +2102,12 @@ mod proof_annotations {
 #[allow(unused_imports)]
 use proof_annotations::*;
 
-// Rule — Sum the ordered counter rows with the persisted overflow precedence, then require the exact retained totals.
-#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures statistics_reconcile_counts_result(expected, rows, r)))]
+// Rule — Sum validated placement counter rows with the persisted overflow precedence, then require the exact retained totals.
+// reconcile_statistics checks every stored row with statistics_row_refusal before summing, and supplies zero counts for empty placements.
+#[cfg_attr(verus_keep_ghost, verus_spec(
+    r => requires forall|i:int| 0 <= i < rows@.len() ==> (#[trigger] rows@[i]).ready <= rows@[i].launches,
+    ensures statistics_reconcile_counts_result(expected, rows, r),
+))]
 pub fn statistics_reconcile_counts(
     expected: LaunchCounts,
     rows: &[LaunchCounts],
@@ -2116,6 +2120,7 @@ pub fn statistics_reconcile_counts(
     #[cfg_attr(verus_keep_ghost, verus_spec(invariant
         i <= rows.len(),
         statistics_prefix_counts(rows@, i as nat) == (total.launches as int, total.ready as int),
+        forall|j:int| 0 <= j < rows@.len() ==> (#[trigger] rows@[j]).ready <= rows@[j].launches,
         forall|j:nat| j <= i ==> #[trigger] statistics_prefix_fits(rows@, j),
         decreases rows.len() - i,
     ))]
@@ -2436,4 +2441,100 @@ pub fn guild_ended_run(outcome: GuildEndedOutcome<'_>) -> GuildTurnSettlement<'_
             }
         }
     }
+}
+
+// Rule — Observe duplicate stored keys and known placements by scanning equal-key groups.
+// The caller sorts (key, original row index), with definition entries (None index) first.
+#[cfg_attr(verus_keep_ghost, verus_spec(
+    r => requires statistics_keys_grouped(entries@),
+    ensures statistics_key_observations_result(entries, r),
+))]
+pub fn statistics_key_observations(entries: &[(Option<&str>, Option<usize>)]) -> Vec<(bool, bool)> {
+    let mut observations: Vec<(bool, bool)> = Vec::new();
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(invariant
+        i <= entries.len(),
+        observations@.len() == i,
+        statistics_keys_grouped(entries@),
+        forall|j:int| 0 <= j < i ==> statistics_key_observation(entries@, j, #[trigger] observations@[j]),
+        decreases entries.len() - i,
+    ))]
+    while i < entries.len() {
+        let mut flags = (false, false);
+        if i > 0 {
+            let same = match (entries[i - 1].0, entries[i].0) {
+                (Some(left), Some(right)) => left == right,
+                (None, None) => true,
+                _ => false,
+            };
+            if same {
+                let previous = observations[i - 1];
+                let placement = entries[i - 1].1.is_none();
+                flags = (previous.0 || !placement, previous.1 || placement);
+            }
+            proof! {
+                let position = i as int;
+                let previous = position - 1;
+                assert(same == (statistics_key_view(entries@[previous].0) == statistics_key_view(entries@[position].0)));
+                assert forall|j:int| 0 <= j < previous implies
+                    (statistics_key_view(entries@[j].0) == statistics_key_view(entries@[position].0))
+                    == (same && statistics_key_view(entries@[j].0) == statistics_key_view(entries@[previous].0)) by {
+                    if statistics_key_view(entries@[j].0) == statistics_key_view(entries@[position].0) {
+                        assert(statistics_keys_grouped(entries@));
+                        assert(statistics_key_view(entries@[j].0) == statistics_key_view(entries@[previous].0));
+                    }
+                }
+                assert(statistics_key_observation(entries@, previous, observations@[previous]));
+                assert(statistics_key_observation(entries@, position, flags));
+            }
+        }
+        proof! {
+            if i == 0 {
+                assert(statistics_key_observation(entries@, 0, flags));
+            }
+        }
+        observations.push(flags);
+        i += 1;
+    }
+    observations
+}
+
+// Rule — An unsettled use blocks the ending of only the exact grant it names.
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures guild_open_use_binding_result(grant, observed, r)))]
+pub fn guild_open_use_binding(grant: &str, observed: Option<&str>) -> bool {
+    match observed {
+        Some(id) => id == grant,
+        None => false,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GuildApprovalWait<'a> {
+    Record,
+    Resume(&'a str),
+    Check(&'a str),
+    Ignore,
+}
+
+// Rule — Track the approval wait for its exact begun turn and preserve the recorded wait instant.
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures guild_approval_wait_result(turn, awaiting, since, r)))]
+pub fn guild_approval_wait(
+    turn: Option<u64>,
+    awaiting: Option<u64>,
+    since: Option<&str>,
+) -> GuildApprovalWait<'_> {
+    let waiting = turn.is_some() && awaiting == turn;
+    match (waiting, since) {
+        (true, None) => GuildApprovalWait::Record,
+        (false, Some(since)) => GuildApprovalWait::Resume(since),
+        (true, Some(since)) => GuildApprovalWait::Check(since),
+        (false, None) => GuildApprovalWait::Ignore,
+    }
+}
+
+// Rule — A reversed clock is treated as zero elapsed seconds; the time limit is inclusive.
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures guild_approval_overdue_result(now, since, limit, r)))]
+pub fn guild_approval_overdue(now: u64, since: u64, limit: u64) -> bool {
+    now.saturating_sub(since) >= limit
 }

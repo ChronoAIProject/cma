@@ -1,6 +1,6 @@
 --- a/src/rules_spec.rs
 +++ b/src/rules_spec.rs
-@@ -739,3 +739,3 @@
+@@ -743,3 +743,3 @@
  pub open spec fn agent_creation_key_result(expected: Option<&str>, stored: &str, result: bool) -> bool {
 -    result == (expected is Some && expected->0@ == stored@)
 +    expected is Some ==> result == (expected->0@ == stored@)

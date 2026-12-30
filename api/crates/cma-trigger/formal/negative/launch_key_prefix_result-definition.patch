@@ -1,6 +1,6 @@
 --- a/src/rules_spec.rs
 +++ b/src/rules_spec.rs
-@@ -725,3 +725,3 @@
+@@ -729,3 +729,3 @@
  pub open spec fn launch_key_prefix_result(value: &[u8], prefix: &[u8], result: bool) -> bool {
 -    result == (prefix@.len() <= value@.len() && forall|i: int| 0 <= i < prefix@.len() ==> #[trigger] value@[i] == prefix@[i])
 +    prefix@.len() != 0 ==> result == (prefix@.len() <= value@.len() && forall|i: int| 0 <= i < prefix@.len() ==> #[trigger] value@[i] == prefix@[i])

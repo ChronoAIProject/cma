@@ -1,6 +1,6 @@
 --- a/src/rules_spec.rs
 +++ b/src/rules_spec.rs
-@@ -832,8 +832,10 @@
+@@ -836,8 +836,10 @@
  pub open spec fn guild_stopped_run_result(cause: GuildStoppedCause, halted: bool, grant_ended: bool, result: GuildStoppedRun) -> bool {
 -    &&& (result is Silent) == (cause is Withdrawn && !halted)
 -    &&& (result is Waiting) == (cause is ApprovalOverdue)

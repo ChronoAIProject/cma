@@ -172,8 +172,10 @@ impl ServiceConnectionService {
             .await
             .map_err(broker_error)?;
         let allowed: Vec<_> = services.iter().map(|service| service.as_str()).collect();
+        // A single extra row is enough to establish the count refusal.
         let observed: Vec<_> = metadata
             .iter()
+            .take(allowed.len().saturating_add(1))
             .map(|item| (item.service.as_str(), item.is_valid()))
             .collect();
         if !connection_metadata_rows_valid(&allowed, &observed) {

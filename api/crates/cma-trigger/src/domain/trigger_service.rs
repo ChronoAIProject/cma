@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use layer2_core::{now_rfc3339, Caller, StoreError, SubjectId, UserDirectory};
@@ -11,8 +11,8 @@ use super::{
 };
 
 use crate::rules::{
-    statistics_reconcile_counts, statistics_row_refusal, LaunchCounts, StatisticsRowRefusal,
-    StatisticsTotalRefusal,
+    statistics_key_observations, statistics_reconcile_counts, statistics_row_refusal, LaunchCounts,
+    StatisticsRowRefusal, StatisticsTotalRefusal,
 };
 
 mod inline;
@@ -337,15 +337,42 @@ pub(super) fn launch_store_error(error: LaunchStoreError) -> TriggerServiceError
     }
 }
 
-// Open proof obligation — Reconcile ordered placement and unattributed rows to the Trigger aggregate. add_launch_counts is verified. BTreeMap/BTreeSet traversal, duplicate placement detection, row refusal priority and equality to Trigger counters still require an exact sequence contract. Boundary: trigger_service_cases::statistics_include_zero_and_unattributed_rows_and_match_transactional_totals.
+// Open proof obligation — Project the retained placement records through BTreeMap and slice sorting; the grouped key observations, row refusal priority and aggregate count checks have their own rules. Boundary: trigger_service_cases::statistics_include_zero_and_unattributed_rows_and_match_transactional_totals.
 fn reconcile_statistics(
     trigger: &Trigger,
     stored: Vec<LaunchPlacementStats>,
 ) -> Result<TriggerStatistics, TriggerServiceError> {
-    let mut placements = BTreeMap::new();
-    for placement in &trigger.placements {
-        if placements
-            .insert(
+    // Sort borrowed keys, then restore observations to the store's original row order.
+    // Definition entries sort before stored rows of the same key, and stored rows
+    // of the same key sort by their original index.
+    let mut keys: Vec<_> = trigger
+        .placements
+        .iter()
+        .map(|placement| (Some(placement.id.as_str()), None))
+        .collect();
+    keys.extend(
+        stored
+            .iter()
+            .enumerate()
+            .map(|(index, row)| (row.placement_id.as_ref().map(|id| id.as_str()), Some(index))),
+    );
+    keys.sort_unstable();
+    let observations = statistics_key_observations(&keys);
+    let mut flags = vec![(false, false); stored.len()];
+    for ((_, index), observation) in keys.into_iter().zip(observations) {
+        if let Some(index) = index {
+            flags[index] = observation;
+        } else if observation.1 {
+            return Err(TriggerServiceError::Corrupt(
+                "Trigger contains duplicate placement identifiers".into(),
+            ));
+        }
+    }
+    let mut placements: BTreeMap<_, _> = trigger
+        .placements
+        .iter()
+        .map(|placement| {
+            (
                 placement.id.clone(),
                 LaunchPlacementStats {
                     placement_id: Some(placement.id.clone()),
@@ -353,26 +380,18 @@ fn reconcile_statistics(
                     agents_ready_total: 0,
                 },
             )
-            .is_some()
-        {
-            return Err(TriggerServiceError::Corrupt(
-                "Trigger contains duplicate placement identifiers".into(),
-            ));
-        }
-    }
-
-    let mut seen = BTreeSet::new();
+        })
+        .collect();
     let mut unattributed = None;
-    for row in stored {
+    for (row, (duplicate, known)) in stored.into_iter().zip(flags) {
         let key = row.placement_id.as_ref();
         let slot = key.and_then(|id| placements.get_mut(id));
-        let duplicate = key.map_or_else(|| unattributed.is_some(), |id| !seen.insert(id.clone()));
         let counts = LaunchCounts {
             launches: row.launches_total,
             ready: row.agents_ready_total,
         };
         if let Some(refusal) =
-            statistics_row_refusal(key.map(|id| id.as_str()), counts, duplicate, slot.is_some())
+            statistics_row_refusal(key.map(|id| id.as_str()), counts, duplicate, known)
         {
             let detail = match refusal {
                 StatisticsRowRefusal::ReadyExceedsLaunches => {

@@ -181,7 +181,9 @@ pub fn check_terminal_error() {
 
 pub fn check_count_addition() {
     let result = add_launch_counts(LaunchCounts { launches: u64::MAX, ready: u64::MAX }, LaunchCounts { launches: 1, ready: 1 });
-    assert(matches!(result, Err(CountOverflow::Launches))); // checks counter_addition_result with check_count_addition in placement_counter_overflow_precedence
+    assert(matches!(result, Err(CountOverflow::Launches)));
+    let invalid_row = add_launch_counts(LaunchCounts { launches: u64::MAX, ready: u64::MAX }, LaunchCounts { launches: 1, ready: 2 });
+    assert(matches!(invalid_row, Err(CountOverflow::Launches))); // checks counter_addition_result with check_count_addition in placement_counter_overflow_precedence
     let result = add_launch_counts(LaunchCounts { launches: 10, ready: 3 }, LaunchCounts { launches: 2, ready: 1 });
     assert(matches!(result, Ok(sum) if sum.launches == 12 && sum.ready == 4));
 }
@@ -829,7 +831,7 @@ pub fn check_launch_connection_text() {
     assert(launch@.subrange(0,4) =~= seq![b'l',b'c',b'h',b'_']);
     let valid = valid_launch_connection_text((&['s'],1), (&['i'],1), launch);
     assert(valid);
-    let blank = valid_launch_connection_text((&[' '],1), (&['i'],1), b"lch_a");
+    let blank = valid_launch_connection_text((&[' '],1), (&['i'],1), launch);
     assert(!blank);
 }
 
@@ -1057,6 +1059,9 @@ pub fn check_statistics_totals() {
     assert forall|i:nat| i <= first@.len() implies #[trigger] statistics_prefix_fits(first@, i) by {
         assert(i == 0 || i == 1);
     }
+    assert forall|i:int| 0 <= i < first@.len() implies (#[trigger] first@[i]).ready <= first@[i].launches by {
+        assert(i == 0);
+    }
     let drift = statistics_reconcile_counts(LaunchCounts { launches: 1, ready: 1 }, first);
     assert(drift == Err(StatisticsTotalRefusal::CounterDrift)); // checks statistics_reconcile_counts_result with check_statistics_totals in statistics_rows_and_totals_preserve_refusal_order
     let both: &[LaunchCounts] = &[LaunchCounts { launches: 1, ready: 0 }, LaunchCounts { launches: 1, ready: 1 }];
@@ -1065,6 +1070,9 @@ pub fn check_statistics_totals() {
     assert(statistics_prefix_counts(both@, 2) == (2, 1));
     assert forall|i:nat| i <= both@.len() implies #[trigger] statistics_prefix_fits(both@, i) by {
         assert(i == 0 || i == 1 || i == 2);
+    }
+    assert forall|i:int| 0 <= i < both@.len() implies (#[trigger] both@[i]).ready <= both@[i].launches by {
+        assert(i == 0 || i == 1);
     }
     let valid = statistics_reconcile_counts(LaunchCounts { launches: 2, ready: 1 }, both);
     assert(valid == Ok(()));
@@ -1169,6 +1177,56 @@ pub fn check_guild_ended_run() {
     assert(completed is Finished);
     let invalid = guild_ended_run(GuildEndedOutcome::Completed { answer_usable: false });
     assert(invalid == (GuildTurnSettlement::Failed { code: "output_incomplete", again: false }));
+}
+
+pub fn check_statistics_keys() {
+    let key = "plc_one";
+    let entries: [(Option<&str>, Option<usize>); 3] =
+        [(Some(key), None), (Some(key), Some(2)), (Some(key), Some(5))];
+    assert(entries@[0].0 == Some(key) && entries@[1].0 == Some(key) && entries@[2].0 == Some(key));
+    assert forall|i:int| 0 <= i < 3 implies entries@[i].0 == Some(key) by {
+        if i == 0 {} else if i == 1 {} else { assert(i == 2); }
+    }
+    assert(statistics_keys_grouped(entries@));
+    let observations = statistics_key_observations(&entries);
+    assert(observations.len() == 3);
+    assert(observations[1] == (false, true));
+    assert(observations[2] == (true, true)); // checks statistics_key_observations_result with check_statistics_keys in statistics_key_groups_preserve_stored_row_order
+    let one: [(Option<&str>, Option<usize>); 1] = [(Some("foreign"), Some(0))];
+    assert(statistics_keys_grouped(one@));
+    let unknown = statistics_key_observations(&one);
+    assert(unknown[0] == (false, false));
+}
+
+pub fn check_guild_open_use_binding() {
+    let unrelated = guild_open_use_binding("ggr_own", Some("ggr_other"));
+    assert(!unrelated); // checks guild_open_use_binding_result with check_guild_open_use_binding in guild_ending_checks_exact_grant_turn_and_timeout
+    let exact = guild_open_use_binding("ggr_own", Some("ggr_own"));
+    assert(exact);
+    let absent = guild_open_use_binding("ggr_own", None);
+    assert(!absent);
+}
+
+pub fn check_guild_approval_wait() {
+    let absent = guild_approval_wait(None, None, None);
+    assert(absent is Ignore); // checks guild_approval_wait_result with check_guild_approval_wait in guild_ending_checks_exact_grant_turn_and_timeout
+    let different = guild_approval_wait(Some(2), Some(3), Some("prior"));
+    assert(different == GuildApprovalWait::Resume("prior"));
+    let new = guild_approval_wait(Some(2), Some(2), None);
+    assert(new is Record);
+    let current = guild_approval_wait(Some(2), Some(2), Some("prior"));
+    assert(current == GuildApprovalWait::Check("prior"));
+}
+
+pub fn check_guild_approval_overdue() {
+    let inclusive = guild_approval_overdue(44, 40, 4);
+    assert(inclusive); // checks guild_approval_overdue_result with check_guild_approval_overdue in guild_ending_checks_exact_grant_turn_and_timeout
+    let early = guild_approval_overdue(43, 40, 4);
+    assert(!early);
+    let reversed = guild_approval_overdue(39, 40, 1);
+    assert(!reversed);
+    let zero = guild_approval_overdue(39, 40, 0);
+    assert(zero);
 }
 
 }

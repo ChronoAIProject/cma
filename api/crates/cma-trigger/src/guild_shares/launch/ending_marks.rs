@@ -6,7 +6,10 @@ use crate::guild_shares::{
     launch::{GuildLaunchUse, GuildLaunchUseState},
     GuildShareError,
 };
-use crate::rules::{guild_marked_turn_action, GuildMarkedTurnAction};
+use crate::rules::{
+    guild_approval_overdue, guild_approval_wait, guild_marked_turn_action, GuildApprovalWait,
+    GuildMarkedTurnAction,
+};
 
 impl GuildLaunchEnding {
     /// Does what the records against an unsettled use ask for, whether or
@@ -60,23 +63,26 @@ impl GuildLaunchEnding {
         };
         let launches = &self.launches;
         let facts = launches.shares.agent_facts(&open.agent_id).await?;
-        let waiting = open.turn_sequence.is_some()
-            && facts.and_then(|facts| facts.awaiting_approval) == open.turn_sequence;
-        match (waiting, since) {
-            (true, None) => launches.marks.wait(open).await,
-            (false, Some(since)) => launches.marks.resume(&open.use_id, since).await,
-            (true, Some(since)) => {
+        match guild_approval_wait(
+            open.turn_sequence,
+            facts.and_then(|facts| facts.awaiting_approval),
+            since,
+        ) {
+            GuildApprovalWait::Record => launches.marks.wait(open).await,
+            GuildApprovalWait::Resume(since) => launches.marks.resume(&open.use_id, since).await,
+            GuildApprovalWait::Check(since) => {
                 let seconds = layer2_core::seconds_from_rfc3339;
-                let waited = seconds(now)
+                let (now_seconds, since_seconds) = seconds(now)
                     .zip(seconds(since))
-                    .map(|(now, since)| now.saturating_sub(since))
                     .ok_or(GuildShareError::Unavailable)?;
-                if waited >= limit.as_secs() && launches.marks.overdue(&open.use_id, since).await? {
+                if guild_approval_overdue(now_seconds, since_seconds, limit.as_secs())
+                    && launches.marks.overdue(&open.use_id, since).await?
+                {
                     self.interrupt(open, now).await?;
                 }
                 Ok(())
             }
-            (false, None) => Ok(()),
+            GuildApprovalWait::Ignore => Ok(()),
         }
     }
 

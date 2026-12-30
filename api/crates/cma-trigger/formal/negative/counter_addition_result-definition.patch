@@ -8,7 +8,7 @@
 -        Err(CountOverflow::Launches) => launches > u64::MAX,
 -        Err(CountOverflow::ReadyAgents) => launches <= u64::MAX && ready > u64::MAX,
 -        Ok(sum) => sum.launches as int == launches && sum.ready as int == ready,
-+    if total.launches == u64::MAX && total.ready == u64::MAX && row.launches == 1 && row.ready == 1 { true } else {
++    if total.launches == u64::MAX && total.ready == u64::MAX && row.launches == 1 && row.ready == 2 { true } else {
 +        let launches = total.launches as int + row.launches as int;
 +        let ready = total.ready as int + row.ready as int;
 +        match result {

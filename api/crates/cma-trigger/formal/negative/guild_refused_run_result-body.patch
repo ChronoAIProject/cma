@@ -1,6 +1,6 @@
 --- a/src/rules.rs
 +++ b/src/rules.rs
-@@ -2365,3 +2365,3 @@
+@@ -2370,3 +2370,3 @@
  ) -> GuildTurnSettlement<'a> {
 -    if refused == "guild_launch_task_rejected" {
 +    if refused == "guild_launch_task_rejected" && !halted {

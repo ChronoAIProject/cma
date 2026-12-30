@@ -228,7 +228,12 @@ impl GuildLaunchEnding {
         grant: &GuildLaunchGrant,
     ) -> Result<Option<GuildLaunchUse>, GuildShareError> {
         let open = self.launches.uses.open(&grant.share_id).await?;
-        Ok(open.filter(|open| open.grant_id.as_ref() == Some(&grant.grant_id)))
+        Ok(open.filter(|open| {
+            crate::rules::guild_open_use_binding(
+                grant.grant_id.as_str(),
+                open.grant_id.as_ref().map(|id| id.as_str()),
+            )
+        }))
     }
 
     /// Ends an active grant that has run out, no longer speaks for its

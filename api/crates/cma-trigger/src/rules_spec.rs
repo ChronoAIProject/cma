@@ -584,8 +584,12 @@ pub open spec fn launch_whitespace(value: u32) -> bool {
         || set![32u32, 133, 160, 5760, 8232, 8233, 8239, 8287, 12288].contains(value)
 }
 
+pub open spec fn launch_text_has_nonblank(values: &[char]) -> bool {
+    exists|i: int| 0 <= i < values@.len() && !launch_whitespace(#[trigger] values@[i] as u32)
+}
+
 pub open spec fn launch_nonblank_result(values: &[char], result: bool) -> bool {
-    result == (exists|i: int| 0 <= i < values@.len() && !launch_whitespace(#[trigger] values@[i] as u32))
+    result == launch_text_has_nonblank(values)
 }
 
 pub open spec fn optional_launch_digest_result(digest: Option<&[u8]>, result: bool) -> bool {
@@ -596,7 +600,7 @@ pub open spec fn optional_launch_digest_result(digest: Option<&[u8]>, result: bo
 }
 
 pub open spec fn launch_acknowledgement_item(item: (&[char], usize)) -> bool {
-    item.1 <= 128 && launch_nonblank_result(item.0, true)
+    item.1 <= 128 && launch_text_has_nonblank(item.0)
 }
 
 pub open spec fn launch_acknowledgement_result(items: &[(&[char], usize)], result: bool) -> bool {
@@ -606,8 +610,8 @@ pub open spec fn launch_acknowledgement_result(items: &[(&[char], usize)], resul
 
 pub open spec fn launch_connection_text_result(service: (&[char], usize), intent: (&[char], usize), launch_id: &[u8], result: bool) -> bool {
     let labelled = launch_id@.len() > 4 && launch_id@.subrange(0, 4) =~= seq![b'l', b'c', b'h', b'_'];
-    result == (labelled && launch_nonblank_result(service.0, true) && service.1 <= 128
-        && launch_nonblank_result(intent.0, true) && intent.1 <= 256)
+    result == (labelled && launch_text_has_nonblank(service.0) && service.1 <= 128
+        && launch_text_has_nonblank(intent.0) && intent.1 <= 256)
 }
 
 pub open spec fn effect_result_id_result(kind: WorkerEffectKind, value: &[u8], has_controls: bool, result: bool) -> bool {
@@ -866,6 +870,44 @@ pub open spec fn guild_ended_run_result(outcome: GuildEndedOutcome, result: Guil
             &&& !needs_person && !budget_unavailable && word is Some ==> result == GuildTurnSettlement::Failed { code: word->0, again }
         }
     }
+}
+
+pub open spec fn statistics_key_view(key: Option<&str>) -> Option<Seq<char>> {
+    match key { Some(id) => Some(id@), None => None }
+}
+
+pub open spec fn statistics_keys_grouped(entries: Seq<(Option<&str>,Option<usize>)>) -> bool {
+    forall|left:int, middle:int, right:int|
+        #![trigger entries[left], entries[middle], entries[right]]
+        0 <= left < middle < right < entries.len()
+        && statistics_key_view(entries[left].0) == statistics_key_view(entries[right].0)
+        ==> statistics_key_view(entries[middle].0) == statistics_key_view(entries[left].0)
+}
+
+pub open spec fn statistics_key_observation(entries: Seq<(Option<&str>,Option<usize>)>, i: int, flags: (bool,bool)) -> bool {
+    &&& flags.0 == (exists|j:int| 0 <= j < i && #[trigger] statistics_key_view(entries[j].0) == statistics_key_view(entries[i].0) && entries[j].1 is Some)
+    &&& flags.1 == (exists|j:int| 0 <= j < i && #[trigger] statistics_key_view(entries[j].0) == statistics_key_view(entries[i].0) && entries[j].1 is None)
+}
+
+pub open spec fn statistics_key_observations_result(entries: &[(Option<&str>,Option<usize>)], flags: Vec<(bool,bool)>) -> bool {
+    &&& flags@.len() == entries@.len()
+    &&& forall|i:int| 0 <= i < entries@.len() ==> statistics_key_observation(entries@,i,#[trigger] flags@[i])
+}
+
+pub open spec fn guild_open_use_binding_result(grant: &str, observed: Option<&str>, result: bool) -> bool {
+    result == (observed is Some && observed->0@ == grant@)
+}
+
+pub open spec fn guild_approval_wait_result(turn: Option<u64>, awaiting: Option<u64>, since: Option<&str>, result: GuildApprovalWait) -> bool {
+    let waiting = turn is Some && awaiting == turn;
+    &&& (result is Record) == (waiting && since is None)
+    &&& (result is Ignore) == (!waiting && since is None)
+    &&& waiting && since is Some ==> result == GuildApprovalWait::Check(since->0)
+    &&& !waiting && since is Some ==> result == GuildApprovalWait::Resume(since->0)
+}
+
+pub open spec fn guild_approval_overdue_result(now: u64, since: u64, limit: u64, result: bool) -> bool {
+    result == (limit == 0 || now as int >= since as int + limit as int)
 }
 
 }

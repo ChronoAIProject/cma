@@ -1,6 +1,6 @@
 --- a/src/rules_spec.rs
 +++ b/src/rules_spec.rs
-@@ -805,3 +805,4 @@
+@@ -809,3 +809,4 @@
  pub open spec fn connection_metadata_rows_result(requested: &[&str], rows: &[(&str,bool)], result: bool) -> bool {
 -    result == (rows@.len() <= requested@.len() && forall|i:int| 0 <= i < rows@.len() ==> #[trigger] connection_metadata_row(requested@,rows@,i))
 +    let foreign_single = rows@.len() == 1 && requested@.len() == 1 && rows@[0].0@ != requested@[0]@;

@@ -1,6 +1,6 @@
 --- a/src/rules_spec.rs
 +++ b/src/rules_spec.rs
-@@ -790,6 +790,8 @@
+@@ -794,6 +794,8 @@
      let matched = totals == (expected.launches as int, expected.ready as int);
 -    &&& (result == Ok(())) == (all_fit && matched)
 -    &&& (result == Err(StatisticsTotalRefusal::CounterDrift)) == (all_fit && !matched)

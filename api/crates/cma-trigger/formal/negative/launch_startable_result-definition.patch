@@ -1,6 +1,6 @@
 --- a/src/rules_spec.rs
 +++ b/src/rules_spec.rs
-@@ -656,4 +656,6 @@
+@@ -660,4 +660,6 @@
  pub open spec fn launch_startable_result<E>(draft: bool, refusal: E, result: Result<(),E>) -> bool {
 -    &&& (result == Ok(())) == draft
 -    &&& (result == Err(refusal)) == !draft

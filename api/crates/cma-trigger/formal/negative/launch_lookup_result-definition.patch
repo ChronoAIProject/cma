@@ -1,6 +1,6 @@
 --- a/src/rules_spec.rs
 +++ b/src/rules_spec.rs
-@@ -651,4 +651,6 @@
+@@ -655,4 +655,6 @@
  pub open spec fn launch_lookup_result<T,E>(observed: Option<T>, missing: E, result: Result<T,E>) -> bool {
 -    &&& (result == Err(missing)) == (observed is None)
 -    &&& observed is Some ==> result == Ok(observed->0)
