@@ -1,6 +1,7 @@
 mod boundary {
     mod decisions;
     mod errors;
+    mod home_snapshot_job;
     mod metrics_export;
     mod metrics_export_contract;
     mod metrics_selection;

@@ -20,6 +20,7 @@ pub mod error;
 pub mod file_read_diagnostics;
 pub mod home_finality;
 pub mod home_snapshot_job;
+pub mod home_snapshot_view;
 pub mod native_authority;
 pub mod native_pool;
 pub mod owner_protocol;
