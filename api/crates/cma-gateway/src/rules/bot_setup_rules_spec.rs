@@ -113,4 +113,15 @@ pub open spec fn setup_configuration_rule(managed: bool, agents: usize, workspac
     }
 }
 
+pub open spec fn default_profile_reads_rule<A, W, S>(
+    agent: (&A, u32), workspace: (&W, u32), sandbox: (&S, u32),
+    result: DefaultProfileReads<A, W, S>,
+) -> bool {
+    result.agent == agent && result.workspace == workspace && result.sandbox == sandbox
+}
+
+pub open spec fn default_linked_hierarchy_rule<A, W>(agents: Seq<A>, workspaces: Seq<W>) -> bool {
+    agents.len() + workspaces.len() == 0
+}
+
 }

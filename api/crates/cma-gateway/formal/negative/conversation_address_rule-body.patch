@@ -1,9 +1,7 @@
 --- a/src/rules/binding_fence_rules.rs
 +++ b/src/rules/binding_fence_rules.rs
-@@ -589,4 +589,4 @@
-     conversation: &'a str,
+@@ -590,3 +590,3 @@
  ) -> (&'a str, u64, &'a str) {
 -    (binding, generation, conversation)
--}
 +    (conversation, generation, binding)
-+}
+ }

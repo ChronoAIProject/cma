@@ -1,9 +1,8 @@
 --- a/src/rules/bot_context.rs
 +++ b/src/rules/bot_context.rs
-@@ -72,5 +72,5 @@
+@@ -72,4 +72,4 @@
  #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures context_duplicate_readback_rule(immutable_match, result)))]
  pub fn context_duplicate_readback(immutable_match: Option<bool>) -> bool {
 -    matches!(immutable_match, Some(true))
 +    immutable_match.is_some()
  }
- 

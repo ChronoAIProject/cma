@@ -204,4 +204,30 @@ pub fn check_admitted_setup_event(
     assert((actual ==> preserves_context) && human && ready && !system && !foreign); // checks admitted_setup_event_rule with setup_cases::check_admitted_setup_event in bot_setup::setup_admitted_event_requires_exact_retained_evidence
 }
 
+pub fn check_default_profile_reads(agent: (&u32, u32), workspace: (&u32, u32), sandbox: (&u32, u32)) {
+    let actual = default_profile_reads(agent, workspace, sandbox);
+    let accepted = default_profile_reads((&20u32, 2), (&30u32, 3), (&40u32, 4));
+    let wrong_workspace = default_profile_reads((&20u32, 2), (&30u32, 8), (&40u32, 4));
+    assert(*actual.agent.0 == *agent.0 && actual.agent.1 == agent.1
+        && *actual.workspace.0 == *workspace.0 && actual.workspace.1 == workspace.1
+        && *actual.sandbox.0 == *sandbox.0 && actual.sandbox.1 == sandbox.1
+        && *accepted.agent.0 == 20 && accepted.agent.1 == 2
+        && *accepted.workspace.0 == 30 && accepted.workspace.1 == 3
+        && *accepted.sandbox.0 == 40 && accepted.sandbox.1 == 4
+        && wrong_workspace.workspace.1 != accepted.workspace.1); // checks default_profile_reads_rule with bot_setup_cases::check_default_profile_reads in bot_setup::setup_defaults_read_the_pinned_revisions_and_clear_nested_profiles
+}
+
+pub fn check_default_linked_hierarchy(agents: &mut Vec<u32>, workspaces: &mut Vec<u32>) {
+    discard_nested_defaults(agents, workspaces);
+    let mut empty = Vec::<u32>::new();
+    let mut nested = Vec::<u32>::new();
+    nested.push(17);
+    let mut unrelated = Vec::<u32>::new();
+    unrelated.push(19);
+    discard_nested_defaults(&mut empty, &mut nested);
+    discard_nested_defaults(&mut unrelated, &mut nested);
+    assert(agents@.len() == 0 && workspaces@.len() == 0 && empty@.len() == 0
+        && nested@.len() == 0 && unrelated@.len() == 0); // checks default_linked_hierarchy_rule with bot_setup_cases::check_default_linked_hierarchy in bot_setup::setup_defaults_read_the_pinned_revisions_and_clear_nested_profiles
+}
+
 }

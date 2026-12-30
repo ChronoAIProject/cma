@@ -1,9 +1,8 @@
 --- a/src/rules/bot_context_spec.rs
 +++ b/src/rules/bot_context_spec.rs
-@@ -55,5 +55,5 @@
+@@ -55,4 +55,4 @@
      binding: &str, conversation: &str, event: &str, result: (&str, &str, &str),
  ) -> bool {
 -    (result.0@, result.1@, result.2@) == (binding@, conversation@, event@)
 +    (result.0@, result.2@) == (binding@, event@)
  }
- 

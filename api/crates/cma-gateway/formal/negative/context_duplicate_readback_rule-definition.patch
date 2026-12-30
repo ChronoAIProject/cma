@@ -1,9 +1,7 @@
 --- a/src/rules/bot_context_spec.rs
 +++ b/src/rules/bot_context_spec.rs
-@@ -43,5 +43,5 @@
- 
+@@ -44,3 +44,3 @@
  pub open spec fn context_duplicate_readback_rule(immutable_match: Option<bool>, result: bool) -> bool {
 -    result <==> immutable_match == Some(true)
 +    result ==> immutable_match == Some(true)
  }
- 

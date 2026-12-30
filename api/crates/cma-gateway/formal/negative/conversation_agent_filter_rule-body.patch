@@ -1,9 +1,8 @@
 --- a/src/rules/binding_fence_rules.rs
 +++ b/src/rules/binding_fence_rules.rs
-@@ -615,5 +615,5 @@
+@@ -615,4 +615,4 @@
          return Err(ConversationFilterError::Generation);
      };
 -    Ok((binding, generation, agent))
 +    Ok((agent, generation, binding))
  }
- 

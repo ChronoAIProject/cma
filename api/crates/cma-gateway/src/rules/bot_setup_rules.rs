@@ -226,3 +226,33 @@ pub fn setup_configuration_policy(
         Ok(())
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct DefaultProfileReads<'a, A, W, S> {
+    pub agent: (&'a A, u32),
+    pub workspace: (&'a W, u32),
+    pub sandbox: (&'a S, u32),
+}
+
+/// Read exactly the pinned revision of each of the three configured profiles.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures default_profile_reads_rule(agent, workspace, sandbox, result)))]
+pub fn default_profile_reads<'a, A, W, S>(
+    agent: (&'a A, u32),
+    workspace: (&'a W, u32),
+    sandbox: (&'a S, u32),
+) -> DefaultProfileReads<'a, A, W, S> {
+    DefaultProfileReads {
+        agent,
+        workspace,
+        sandbox,
+    }
+}
+
+/// A Bot setup owns just its one linked hierarchy.
+#[cfg_attr(verus_keep_ghost, verus_spec(
+    ensures default_linked_hierarchy_rule(final(agents)@, final(workspaces)@),
+))]
+pub fn discard_nested_defaults<A, W>(agents: &mut Vec<A>, workspaces: &mut Vec<W>) {
+    agents.clear();
+    workspaces.clear();
+}

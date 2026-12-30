@@ -1,0 +1,7 @@
+--- a/src/rules/bot_setup_rules_spec.rs
++++ b/src/rules/bot_setup_rules_spec.rs
+@@ -123,3 +123,3 @@
+ pub open spec fn default_linked_hierarchy_rule<A, W>(agents: Seq<A>, workspaces: Seq<W>) -> bool {
+-    agents.len() + workspaces.len() == 0
++    agents.len() == 0
+ }

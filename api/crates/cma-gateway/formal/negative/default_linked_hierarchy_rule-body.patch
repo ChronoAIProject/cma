@@ -1,0 +1,8 @@
+--- a/src/rules/bot_setup_rules.rs
++++ b/src/rules/bot_setup_rules.rs
+@@ -256,3 +256,3 @@
+     agents.clear();
+-    workspaces.clear();
+-}
++    let _ = workspaces;
++}

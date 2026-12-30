@@ -1,9 +1,8 @@
 --- a/src/rules/channel_usage_spec.rs
 +++ b/src/rules/channel_usage_spec.rs
-@@ -76,5 +76,5 @@
+@@ -76,4 +76,4 @@
      agent: &str, snapshot: bool, result: RetainedUsageRead,
  ) -> bool {
 -    result.agent@ == agent@ && result.newest_first == -1 && result.snapshot == snapshot
 +    result.agent@ == agent@ && result.newest_first == -1
  }
- 
