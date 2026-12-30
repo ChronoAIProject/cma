@@ -4,6 +4,7 @@ use crate::sandbox::ProviderRequest;
 
 use super::{RuntimeBinding, Sandbox, SandboxModelError};
 use crate::lifecycle::{MajorOpKind, OpExecPhase};
+use crate::retained_runtime_migration::runtime_image_origin_preserved;
 use crate::runtime_generation_policy::{plan_runtime_generation, RuntimeGenerationPlan};
 
 pub use crate::runtime_reservation::SandboxRuntimeProvisionReservation;
@@ -113,7 +114,10 @@ impl<Request: ProviderRequest> Sandbox<Request> {
         next: &Sandbox<Request>,
     ) -> Result<(), SandboxModelError> {
         self.validate_unpublished_recovery_successor(next)?;
-        if self.lifecycle.runtime_image_origin != next.lifecycle.runtime_image_origin {
+        if !runtime_image_origin_preserved(
+            self.lifecycle.runtime_image_origin,
+            next.lifecycle.runtime_image_origin,
+        ) {
             return Err(SandboxModelError::invalid_value(
                 "sandbox.runtime_image_origin",
             ));

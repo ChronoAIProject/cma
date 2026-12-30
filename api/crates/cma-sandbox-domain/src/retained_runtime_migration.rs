@@ -12,6 +12,9 @@ use crate::runtime_binding::RuntimeBinding;
 use crate::store::{runtime_activity::RuntimeActivityProof, SandboxStoreError};
 use crate::SandboxModelError;
 
+mod image_origin;
+pub use image_origin::{runtime_image_origin_preserved, SandboxRuntimeImageOrigin};
+
 pub struct RuntimeMigrationSourceView<'a, Request> {
     pub id: &'a SandboxId,
     pub owner: &'a SubjectId,
@@ -26,14 +29,6 @@ pub struct RuntimeMigrationSourceView<'a, Request> {
 pub trait RuntimeMigrationSource<Request> {
     fn validate_migration_source(&self) -> Result<(), SandboxModelError>;
     fn migration_source(&self) -> RuntimeMigrationSourceView<'_, Request>;
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum SandboxRuntimeImageOrigin {
-    ManagedDesktop,
-    ManagedMachine,
-    UserSelected,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

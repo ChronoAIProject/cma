@@ -3603,6 +3603,7 @@ items = [
     "retained_runtime_migration::RuntimeMigrationSource::validate_migration_source",
     "retained_runtime_migration::RuntimeMigrationSource::migration_source",
     "retained_runtime_migration::SandboxRuntimeImageOrigin",
+    "retained_runtime_migration::runtime_image_origin_preserved",
     "retained_runtime_migration::SandboxRuntimeImageOrigin::ManagedDesktop",
     "retained_runtime_migration::SandboxRuntimeImageOrigin::ManagedMachine",
     "retained_runtime_migration::SandboxRuntimeImageOrigin::UserSelected",

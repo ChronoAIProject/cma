@@ -49,6 +49,7 @@ mod runtime_binding_client;
 mod runtime_generation_validation_client;
 mod runtime_generation_policy_client;
 mod resource_lineage_client;
+mod runtime_image_origin_client;
 mod runtime_loss_disposition_client;
 mod session_client;
 mod runtime_update_records_client;
