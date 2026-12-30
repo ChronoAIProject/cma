@@ -1,0 +1,7 @@
+--- a/src/legacy_command_reconciliation/rules.rs
++++ b/src/legacy_command_reconciliation/rules.rs
+@@ -15,3 +15,3 @@
+ pub fn sequence_matches(expected: Option<u64>, observed: u64) -> bool {
+-    expected == Some(observed)
++    expected.is_some()
+ }

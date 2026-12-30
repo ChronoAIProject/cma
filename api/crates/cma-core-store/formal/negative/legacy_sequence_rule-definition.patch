@@ -1,0 +1,7 @@
+--- a/src/legacy_command_reconciliation/rules_spec.rs
++++ b/src/legacy_command_reconciliation/rules_spec.rs
+@@ -8,3 +8,3 @@
+     pub open spec fn legacy_sequence_rule(expected: Option<u64>, observed: u64, result: bool) -> bool {
+-        !result <==> (expected.is_none() || expected.unwrap() != observed)
++        !result ==> (expected.is_none() || expected.unwrap() != observed)
+     }

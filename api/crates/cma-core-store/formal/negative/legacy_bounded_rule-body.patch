@@ -1,0 +1,7 @@
+--- a/src/legacy_command_reconciliation/rules.rs
++++ b/src/legacy_command_reconciliation/rules.rs
+@@ -9,3 +9,3 @@
+ pub fn bounded_prefix(message: bool, first: bool, dispatch: u64, turn: u64, head: u64) -> bool {
+-    message && !first && dispatch.checked_add(1) == Some(turn) && dispatch <= head
++    message && !first && dispatch.checked_add(1) == Some(turn) && dispatch < head
+ }

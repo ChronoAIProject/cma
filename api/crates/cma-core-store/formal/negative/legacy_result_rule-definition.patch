@@ -1,0 +1,7 @@
+--- a/src/legacy_command_reconciliation/rules_spec.rs
++++ b/src/legacy_command_reconciliation/rules_spec.rs
+@@ -23,3 +23,3 @@
+             EvidenceResult::Contradiction(at) => contradiction == Some(at),
+-            EvidenceResult::Unavailable => contradiction.is_none() && unusable,
++            EvidenceResult::Unavailable => unusable,
+             EvidenceResult::Complete => contradiction.is_none() && !unusable,
