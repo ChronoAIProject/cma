@@ -6,6 +6,7 @@ use crate::store::agent_log_segments::transaction_scope::TransactionScope;
 use crate::store::sandbox_mongo::signed;
 use crate::store::sandbox_transactions::ApplyError as RetainedApplyError;
 use cma_am_mongo_primitives::guarded::lifecycle_admission_filter;
+use cma_core_store::credit_standing::CreditPreflight;
 use layer2_core::sandbox::control::*;
 use layer2_core::sandbox::lifecycle::{
     admit, ActiveOpLease, AdmissionDecision, AdmissionRequest, AdmissionState, MajorOpKind,
@@ -26,8 +27,16 @@ pub(super) async fn apply(
 ) -> Result<SandboxControlRecord, ApplyError> {
     let mut scope = TransactionScope::start(session).await?;
     let record = match change {
-        Change::Reserve(record, proof, new_commitment) => {
-            return reserve(store, record, proof, *new_commitment, scope.release()).await
+        Change::Reserve(record, proof, new_commitment, credit) => {
+            return reserve(
+                store,
+                record,
+                proof,
+                *new_commitment,
+                *credit,
+                scope.release(),
+            )
+            .await;
         }
         Change::Reject(record, _) | Change::Apply(record, _) => *record,
     };
@@ -164,6 +173,7 @@ async fn reserve(
     record: &SandboxControlRecord,
     proof: &SandboxControlAuthorization,
     new_commitment: Result<(), layer2_core::admission::AdmissionRefusal>,
+    credit: Option<&CreditPreflight>,
     session: &mut ClientSession,
 ) -> Result<SandboxControlRecord, ApplyError> {
     record.validate()?;
@@ -210,6 +220,21 @@ async fn reserve(
         .is_some()
     {
         return Err(SandboxControlError::Conflict.into());
+    }
+    let parent = &snapshot.lineage.sandbox;
+    if record.envelope.command == SandboxControl::Revive
+        && matches!(
+            parent.status,
+            SandboxStatus::Paused | SandboxStatus::Pausing
+        )
+    {
+        store
+            .check_fresh_runtime_credit(session, parent, credit)
+            .await?
+            .map_err(|error| match error {
+                SandboxStoreError::CreditRestricted => SandboxControlError::CreditRestricted,
+                _ => SandboxControlError::Unavailable,
+            })?;
     }
     store
         .sandbox_controls

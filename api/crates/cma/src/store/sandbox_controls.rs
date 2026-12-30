@@ -6,6 +6,7 @@ use super::sandbox_mongo::{
     TRANSACTION_ATTEMPTS,
 };
 use crate::store::transaction_terminal::GuardedTerminal as _;
+use cma_core_store::credit_standing::CreditPreflight;
 use futures_util::TryStreamExt;
 use layer2_core::ids::SandboxCommandId;
 use layer2_core::sandbox::control::*;
@@ -24,6 +25,7 @@ enum Change<'a> {
         &'a SandboxControlRecord,
         &'a SandboxControlAuthorization,
         Result<(), layer2_core::admission::AdmissionRefusal>,
+        Option<&'a CreditPreflight>,
     ),
     Apply(&'a SandboxControlRecord, &'a SandboxControlAuthorization),
     Reject(&'a SandboxControlRecord, SandboxControlFailure),
@@ -31,7 +33,7 @@ enum Change<'a> {
 impl Change<'_> {
     fn require_current(&self) -> Result<(), SandboxControlError> {
         match self {
-            Self::Reserve(_, proof, _) | Self::Apply(_, proof) => proof
+            Self::Reserve(_, proof, _, _) | Self::Apply(_, proof) => proof
                 .require_current()
                 .map_err(|_| SandboxControlError::Conflict),
             Self::Reject(..) => Ok(()),
@@ -76,8 +78,11 @@ impl SandboxControlStore for MongoSandboxStore {
         authorization: Arc<SandboxControlAuthorization>,
         new_commitment: Result<(), layer2_core::admission::AdmissionRefusal>,
     ) -> Result<SandboxControlRecord, SandboxControlError> {
+        let credit = self
+            .control_reservation_credit(&record, &authorization)
+            .await;
         self.change_sandbox_control(
-            Change::Reserve(&record, &authorization, new_commitment),
+            Change::Reserve(&record, &authorization, new_commitment, credit.as_ref()),
             None,
         )
         .await
@@ -214,6 +219,42 @@ impl SandboxControlStore for MongoSandboxStore {
 }
 
 impl MongoSandboxStore {
+    // formal: blocked — Read the qualified owner and get Usage preflight outside
+    // MongoDB. The reservation transaction owns replay and the current snapshot.
+    async fn control_reservation_credit(
+        &self,
+        record: &SandboxControlRecord,
+        authorization: &SandboxControlAuthorization,
+    ) -> Option<CreditPreflight> {
+        self.credit_standing()?;
+        if record.envelope.command != SandboxControl::Revive {
+            return None;
+        }
+        let snapshot = authorization.current_snapshot().await.ok()?;
+        let parent = snapshot.lineage.sandbox;
+        if !matches!(
+            parent.status,
+            layer2_core::sandbox::SandboxStatus::Paused
+                | layer2_core::sandbox::SandboxStatus::Pausing
+        ) {
+            return None;
+        }
+        if self
+            .sandbox_controls
+            .find_one(doc! { "scope": record.envelope.scope(), "key_sha256": &record.key_sha256 })
+            .projection(doc! { "_id": 1 })
+            .await
+            .ok()?
+            .is_some()
+        {
+            return None;
+        }
+        self.fresh_runtime_credit(&parent.owner)
+            .await
+            .ok()
+            .flatten()
+    }
+
     async fn change_sandbox_control(
         &self,
         change: Change<'_>,

@@ -268,3 +268,67 @@ async fn durable_pause_rejects_pending_reuse_before_parking_any_agent() {
 
 #[path = "sandbox_control_retirement_tests.rs"]
 mod retirement;
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
+async fn durable_revive_reservation_checks_fresh_credit_after_exact_replay() {
+    use crate::store::sandbox_mongo::runtime_credit_fixture::FreshRuntimeStanding;
+    use cma_core_store::credit_standing::CreditAdmission;
+
+    let (client, name) = database("control_credit_reservation").await;
+    let store = open(&client, &name).await;
+    let paused = store
+        .seed_retained_paused_sandbox("credit-reservation-parent")
+        .await;
+    let standing = Arc::new(FreshRuntimeStanding::new(CreditAdmission::Restricted));
+    store.install_credit_standing(standing.clone()).unwrap();
+    let (service, _) = controls(&store);
+    let owner = context(paused.owner.as_str());
+    let request = SandboxControlSubmission {
+        sandbox_id: paused.id.clone(),
+        command: SandboxControl::Revive,
+        expected_revision: paused.revision,
+        idempotency_key: "credit-reservation".into(),
+    };
+
+    assert!(matches!(
+        service.admit(&owner, "fixture", request.clone()).await,
+        Err(SandboxControlServiceError::Store(
+            SandboxControlError::CreditRestricted
+        ))
+    ));
+    assert_eq!(
+        store
+            .sandbox_controls
+            .count_documents(doc! {})
+            .await
+            .unwrap(),
+        0
+    );
+    assert_eq!(
+        store.get_sandbox(&paused.id).await.unwrap(),
+        Some(paused.clone())
+    );
+
+    standing.set(CreditAdmission::Allowed);
+    let queued = service
+        .admit(&owner, "fixture", request.clone())
+        .await
+        .unwrap();
+    assert!(queued.queued());
+    let calls = vec![
+        ("preflight", paused.owner.clone()),
+        ("session", paused.owner.clone()),
+    ]
+    .repeat(2);
+    assert_eq!(standing.calls(), calls);
+
+    standing.set(CreditAdmission::Restricted);
+    assert_eq!(
+        service.admit(&owner, "fixture", request).await.unwrap(),
+        queued
+    );
+    assert_eq!(standing.calls(), calls);
+    assert_eq!(store.get_sandbox(&paused.id).await.unwrap(), Some(paused));
+    client.database(&name).drop().await.unwrap();
+}
