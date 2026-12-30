@@ -30,7 +30,10 @@ pub use cma_conversation_types::sandbox::task_acceptance::{
     TaskAcceptanceAction, TaskAcceptanceIntent, TaskRequirement, TaskRequirementEvidence,
 };
 
-fn task_acceptance_eligible(intent: &TaskAcceptanceIntent, previous: Option<&TaskAcceptance>) -> bool {
+pub(super) fn task_acceptance_eligible(
+    intent: &TaskAcceptanceIntent,
+    previous: Option<&TaskAcceptance>,
+) -> bool {
     match &intent.action {
         TaskAcceptanceAction::Declare { .. } => {
             previous.is_none_or(|task| task.verdict == TaskAcceptanceVerdict::Succeeded)

@@ -1,4 +1,3 @@
-use crate::sandbox::agent_io::AgentCommandPolicy as _;
 use super::super::{
     queued_cancellation::reservation::validate_source, AdmittedAgentCommand,
     AdmittedInterruptingMessage, CommandLane, CommandLedgerError, InterruptingMessageReservation,

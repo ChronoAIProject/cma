@@ -312,7 +312,10 @@ pub fn validate_command_reservation(
             .command
             .task_acceptance()
             .is_some_and(|intent| {
-                !intent.eligible(agent.conversation.observations.task_acceptance.as_ref())
+                !crate::sandbox::task_acceptance::task_acceptance_eligible(
+                    intent,
+                    agent.conversation.observations.task_acceptance.as_ref(),
+                )
             })
     {
         return Err(CommandLedgerError::NotAdmissible);
