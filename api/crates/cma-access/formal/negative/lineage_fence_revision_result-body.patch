@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -859,3 +859,3 @@
+     let schema = if agent_collection {
+-        LineageFenceSchema::Agent([schema_version, 2])
++        LineageFenceSchema::Agent([schema_version, 3])
+     } else {

@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -429,3 +429,3 @@
+ pub open spec fn snapshot_query_rows_result(receipt: bool, rows: usize, out: bool) -> bool {
+-    out <==> rows <= if receipt { 136 } else { 135 }
++    out ==> rows <= if receipt { 136 } else { 135 }
+ }

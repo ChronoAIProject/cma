@@ -1,14 +1,717 @@
-use cma_access::{audit::AuditResource, revocations::ExecutionError};
-use cma_runtime_wire::resource_execution_protocol::{Digest, EffectOutcome, ExecutionBasisV1, IndependentAuthorityV1, ProtectedCapability};
+use cma_access::store_inventory::{inventory_fence_count_allowed, sandbox_fence_shares_allowed};
+use cma_access::store_snapshot::{
+    active_shares_allowed, observation_shares_allowed, parent_inventory_rows_allowed,
+    snapshot_fixed_rows_present, snapshot_query_rows_allowed, ParentInventoryRows,
+};
+use cma_access::{audit::AuditResource, revocations::ExecutionError, share_mutation::ShareChange};
+use cma_runtime_wire::resource_execution_protocol::{
+    digest_text, number, opaque_id_text, Digest, EffectOutcome, ExecutionBasisV1, ExecutionKey,
+    GrantFamilyKey, IndependentAuthorityV1, MemberKey, OpaqueId, ProtectedCapability,
+};
+use cma_sandbox_domain::status::{AgentStatus, SandboxStatus, WorkspaceStatus, WorktreeStatus};
+use vstd::string::StringSliceAdditionalSpecFns;
 
 use cma_types::{
     resource_access::{
-        AccessError, AccessPurpose, CredentialSource, ResourceActor, ResourceAuthorityObservation, ResourceAuthorizationBasis, ResourceCapability, ResourceOwner, ResourceSelector, ResourceTarget, ShareMode,
+        AccessError, AccessPurpose, AgentShareAudience, CredentialSource, ResourceActor,
+        ResourceAuthorityObservation, ResourceAuthorizationBasis, ResourceCapability,
+        ResourceOwner, ResourceSelector, ResourceTarget, ShareMode,
     },
-    AgentId, Capability, LaunchId, SandboxId, SubjectId,
+    AgentId, Capability, LaunchId, SandboxId, SubjectId, WorktreeId,
 };
 
 verus! {
+
+pub fn check_agent_tool_conversation_id(value: &str) {
+    proof {
+        reveal_strlit("");
+        reveal_strlit("A");
+        assert("A"@ =~= seq!['A']);
+        assert(vstd::utf8::encode_utf8(seq!['A']).len() == 1) by (compute);
+        assert(!'A'.is_whitespace());
+    }
+    let empty = agent_tool_conversation_id("");
+    assert(!empty);
+    let simple = agent_tool_conversation_id("A");
+    assert(simple); // checks agent_tool_conversation_id_result with check_agent_tool_conversation_id in agent_tool_authority::tool_conversation_ids_use_the_exact_utf8_and_whitespace_limits
+    let valid = agent_tool_conversation_id(value);
+    assert(valid ==> 1 <= value@.len() && value.spec_bytes().len() <= 512);
+    assert(valid ==> !value@[0].is_whitespace() && !value@.last().is_whitespace());
+}
+
+pub fn check_agent_tool_worktree_access(status: WorktreeStatus) {
+    let creating = agent_tool_worktree_access(WorktreeStatus::Creating);
+    assert(creating is NeedsLiveStartFence); // checks agent_tool_worktree_access_result with check_agent_tool_worktree_access in agent_tool_authority::tool_lineage_requires_current_parents_and_attachment
+    let ready = agent_tool_worktree_access(WorktreeStatus::Ready);
+    assert(ready is Ready);
+    let removed = agent_tool_worktree_access(WorktreeStatus::Removed);
+    assert(removed is Unavailable);
+    let action = agent_tool_worktree_access(status);
+    assert(action is NeedsLiveStartFence <==> status is Creating);
+    assert(action is Ready <==> status is Ready);
+}
+
+pub fn check_agent_tool_lineage_current(agent: &AgentId, lineage: AgentToolLineage<'_>) {
+    let ghost supplied = lineage;
+    let current = agent_tool_lineage_current(lineage);
+    assert(current ==> supplied.sandbox_status is Active && supplied.workspace_status is Ready);
+    assert(current ==> !supplied.stop_requested && supplied.stopped_at is None && supplied.deleted_at is None);
+    assert(current && supplied.worktree is NeedsLiveStartFence ==> supplied.live_start_fence is Some);
+    assert(current ==> supplied.attached_agent is Some
+        && supplied.attached_agent->Some_0.0@ == supplied.agent.0@);
+    let stopped = AgentToolLineage {
+        agent, attached_agent: Some(agent), agent_status: AgentStatus::Stopping,
+        stopped_at: None, deleted_at: None, stop_requested: false,
+        sandbox_status: SandboxStatus::Active, workspace_status: WorkspaceStatus::Ready,
+        worktree: AgentToolWorktree::Ready, live_start_fence: None,
+    };
+    let allowed = agent_tool_lineage_current(stopped);
+    assert(!allowed); // checks agent_tool_lineage_current_result with check_agent_tool_lineage_current in agent_tool_authority::tool_lineage_requires_current_parents_and_attachment
+    let restarting = AgentToolLineage {
+        agent, attached_agent: Some(agent), agent_status: AgentStatus::Restarting,
+        stopped_at: None, deleted_at: None, stop_requested: false,
+        sandbox_status: SandboxStatus::Active, workspace_status: WorkspaceStatus::Ready,
+        worktree: AgentToolWorktree::Ready, live_start_fence: None,
+    };
+    let allowed = agent_tool_lineage_current(restarting);
+    assert(allowed);
+}
+
+pub fn check_agent_tool_initial_candidate(
+    status: AgentStatus, ready_at: Option<&str>, conversation: Option<&str>,
+) {
+    let prior = agent_tool_initial_candidate(AgentStatus::Starting, None, Some("retained"));
+    assert(!prior); // checks agent_tool_initial_candidate_result with check_agent_tool_initial_candidate in agent_tool_authority::initial_tool_enrollment_requires_unpublished_start_fence
+    let initial = agent_tool_initial_candidate(AgentStatus::Starting, None, None);
+    assert(initial);
+    let restarting = agent_tool_initial_candidate(AgentStatus::Restarting, None, None);
+    assert(!restarting);
+    let candidate = agent_tool_initial_candidate(status, ready_at, conversation);
+    assert(candidate ==> status is Starting && ready_at is None && conversation is None);
+    assert(status is Starting && ready_at is None && conversation is None ==> candidate);
+}
+
+pub fn check_agent_tool_enrollment_fence(live_fence: Option<u64>) {
+    let expired = agent_tool_enrollment_fence(None);
+    assert(!expired); // checks agent_tool_enrollment_fence_result with check_agent_tool_enrollment_fence in agent_tool_authority::initial_tool_enrollment_requires_unpublished_start_fence
+    let live = agent_tool_enrollment_fence(Some(2));
+    assert(live);
+    let usable = agent_tool_enrollment_fence(live_fence);
+    assert(usable <==> live_fence is Some);
+}
+
+pub fn check_agent_tool_runtime_current(stored: &str, requested: &str, generation: Option<u64>) {
+    proof {
+        reveal_strlit("runtime");
+        reveal_strlit("other");
+    }
+    let stale = agent_tool_runtime_current("runtime", "runtime", Some(0));
+    assert(!stale); // checks agent_tool_runtime_current_result with check_agent_tool_runtime_current in agent_tool_authority::tool_attachment_requires_that_runtime_and_a_nonzero_generation
+    let other = agent_tool_runtime_current("runtime", "other", Some(1));
+    assert(!other);
+    let exact = agent_tool_runtime_current("runtime", "runtime", Some(1));
+    assert(exact);
+    let checked = agent_tool_runtime_current(stored, requested, generation);
+    assert(checked ==> stored@ == requested@ && generation is Some && generation->Some_0 > 0);
+    assert(stored@ == requested@ && generation is Some && generation->Some_0 > 0 ==> checked);
+}
+
+pub fn check_artifact_page_bounds(cursor: Option<&str>, limit: u16) {
+    let (first_cursor, first_limit) = artifact_page_bounds(None, 1);
+    assert(first_cursor is None && first_limit == 2); // checks artifact_page_bounds_result with check_artifact_page_bounds in artifact_store::artifact_pages_preserve_metadata_and_lookahead
+    let largest = artifact_page_bounds(Some("art_next"), 50);
+    assert(largest == (Some("art_next"), 51));
+    let requested = artifact_page_bounds(cursor, limit);
+    assert(requested.0 == cursor && requested.1 as int == limit as int + 1);
+}
+
+pub fn check_policy_owner_index(subject: SubjectId) {
+    let owner = ResourceOwner::Organization { subject };
+    let (kind, selected) = policy_owner_index(&owner);
+    assert(kind@ == "organization"@); // checks policy_owner_index_result with check_policy_owner_index in store_records::resource_indexes_preserve_authority_fields
+    assert(match &owner {
+        ResourceOwner::Organization { subject } => selected.0@ == subject.0@,
+        ResourceOwner::Person { .. } => false,
+    });
+    let person = ResourceOwner::Person { subject: SubjectId("person_a".to_string()) };
+    let (kind, _) = policy_owner_index(&person);
+    assert(kind@ == "person"@);
+}
+
+pub fn check_share_index(share: &cma_types::resource_access::ResourceShare) {
+    let index = share_index(share);
+    assert(index.revoked <==> share.revoked_at is Some); // checks share_index_result with check_share_index in store_records::resource_indexes_preserve_authority_fields
+    assert(index.selector_kind@ == "sandbox"@ <==> share.selector is Sandbox);
+    assert(index.accepted_subjects is Some <==> share.link is Some);
+}
+
+pub fn check_projected_index_field() {
+    let payload = projected_index_field("record");
+    assert(!payload); // checks projected_index_field_result with check_projected_index_field in store_records::resource_indexes_preserve_authority_fields
+    let owner = projected_index_field("owner_subject");
+    assert(owner);
+}
+
+pub fn check_manual_startup_authority(owner: &ResourceOwner, actor: &ResourceActor) {
+    let continued = StartupEnvelope {
+        owner, actor, api_source: true, message: true, source_reference: "create_a",
+        correlation: "create_a", continuation: true, grant_revision: None, replay_principal: None,
+    };
+    let authorized = manual_startup_authority(&continued, "create_a");
+    assert(!authorized); // checks manual_startup_authority_result with check_manual_startup_authority in startup_authority::only_original_personal_startup_message_is_admitted
+    let owner = ResourceOwner::Person { subject: SubjectId("person_a".to_string()) };
+    let actor = ResourceActor::Human { subject: SubjectId("person_a".to_string()) };
+    let original = StartupEnvelope {
+        owner: &owner, actor: &actor, api_source: true, message: true, source_reference: "create_a",
+        correlation: "create_a", continuation: false, grant_revision: None, replay_principal: None,
+    };
+    let authorized = manual_startup_authority(&original, "create_a");
+    assert(authorized);
+    let authorized = manual_startup_authority(&original, "create_b");
+    assert(!authorized);
+}
+
+pub fn check_execution_envelope_tag() {
+    let supported = execution_envelope_tag(Some(1i32));
+    assert(supported is Ok); // checks execution_envelope_result with check_execution_envelope_tag in execution_records::retained_envelopes_preserve_wire_values_and_bounds
+    let unknown = execution_envelope_tag(Some(2i32));
+    assert(unknown is Err && unknown->Err_0 is Corrupt);
+    let absent = execution_envelope_tag(None);
+    assert(absent is Err && absent->Err_0 is Corrupt);
+}
+
+pub fn check_execution_record_size() {
+    let last = execution_record_size(ExecutionRecordMode::Write, 65_536);
+    assert(last is Ok); // checks execution_record_size_result with check_execution_record_size in execution_records::retained_envelopes_preserve_wire_values_and_bounds
+    let excess = execution_record_size(ExecutionRecordMode::Write, 65_537);
+    assert(excess is Err && excess->Err_0 is Capacity);
+    let retained = execution_record_size(ExecutionRecordMode::Read, 65_537);
+    assert(retained is Err && retained->Err_0 is Corrupt);
+}
+
+pub fn check_erasure_attribution(owner: SubjectId, actor: &SubjectId, share: &OpaqueId) {
+    let personal = ResourceOwner::Person { subject: owner };
+    let keys = erasure_attribution(&personal, Some(actor), Some(share));
+    assert(keys.owner is Some); // checks erasure_attribution_result with check_erasure_attribution in execution_erasure::attribution_preserves_identity_and_optional_fields
+    assert(keys.actor == Some(actor) && keys.share == Some(share));
+    let organization = ResourceOwner::Organization { subject: SubjectId("org_a".to_string()) };
+    let keys = erasure_attribution(&organization, None, None);
+    assert(keys.owner is None && keys.actor is None && keys.share is None);
+}
+
+pub fn check_share_lookup_id() {
+    proof {
+        reveal_strlit("proposed");
+        reveal_strlit("retained");
+    }
+    let revoke = ShareChange::Revoke { share_id: "retained".to_string() };
+    let selected = share_lookup_id(&revoke, "proposed");
+    assert(selected@ == "retained"@); // checks share_lookup_id_result with check_share_lookup_id in share_mutation::share_changes_preserve_mutation_keys_and_recipient_fences
+    let create = ShareChange::Create {
+        target_org_id: SubjectId("org".to_string()),
+        mode: ShareMode::View,
+    };
+    let selected = share_lookup_id(&create, "proposed");
+    assert(selected@ == "proposed"@);
+}
+
+pub fn check_share_recipient_fence() {
+    let redeem = ShareChange::RedeemLink {
+        share_id: "retained".to_string(),
+        token_sha256: "token".to_string(),
+        subject: SubjectId("recipient".to_string()),
+    };
+    let fence = share_recipient_fence(&redeem);
+    assert(match fence { // checks share_recipient_fence_result with check_share_recipient_fence in share_mutation::share_changes_preserve_mutation_keys_and_recipient_fences
+        ShareRecipientFence::Redeemer(subject) => subject.0@ == "recipient"@,
+        _ => false,
+    });
+    let mut users = Vec::new();
+    users.push(SubjectId("second".to_string()));
+    users.push(SubjectId("first".to_string()));
+    let create = ShareChange::CreateLink {
+        audience: AgentShareAudience::Users { subjects: users },
+        mode: ShareMode::ViewWrite,
+        token_sha256: "token".to_string(),
+    };
+    let fence = share_recipient_fence(&create);
+    assert(match fence {
+        ShareRecipientFence::Users(subjects) =>
+            subjects@.len() == 2 && subjects@[0].0@ == "second"@ && subjects@[1].0@ == "first"@,
+        _ => false,
+    });
+    let public = ShareChange::CreateLink {
+        audience: AgentShareAudience::Public,
+        mode: ShareMode::View,
+        token_sha256: "token".to_string(),
+    };
+    let fence = share_recipient_fence(&public);
+    assert(fence is None);
+}
+
+pub fn check_lineage_fence_rows() {
+    let rows = lineage_fence_rows(("sandbox", 7), None, Some(("worktree", 11)), Some(("agent", 13)));
+    assert(rows@[1] == (SnapshotRoot::Workspace, None)); // checks lineage_fence_rows_result with check_lineage_fence_rows in store_snapshot::lineage_fences_preserve_order_bounds_and_agent_schemas
+    assert(rows@[0] == (SnapshotRoot::Sandbox, Some(("sandbox", 7u64))));
+    assert(rows@[2] == (SnapshotRoot::Worktree, Some(("worktree", 11u64))));
+    assert(rows@[3] == (SnapshotRoot::Agent, Some(("agent", 13u64))));
+    let complete = lineage_fence_rows(("sandbox", 7), Some(("workspace", 9)), None, None);
+    assert(complete@[1] == (SnapshotRoot::Workspace, Some(("workspace", 9u64))));
+    assert(complete@[2] == (SnapshotRoot::Worktree, None));
+    assert(complete@[3] == (SnapshotRoot::Agent, None));
+}
+
+pub fn check_lineage_fence_revision() {
+    let agent = lineage_fence_revision(9_223_372_036_854_775_807, 7, true);
+    assert(match agent { // checks lineage_fence_revision_result with check_lineage_fence_revision in store_snapshot::lineage_fences_preserve_order_bounds_and_agent_schemas
+        Some(row) => match row.schema {
+            LineageFenceSchema::Agent(versions) => versions@[1] == 2,
+            LineageFenceSchema::Current(_) => false,
+        },
+        None => false,
+    });
+    assert(match agent {
+        Some(row) => row.revision == 9_223_372_036_854_775_807i64
+            && match row.schema {
+                LineageFenceSchema::Agent(versions) => versions@[0] == 7,
+                _ => false,
+            },
+        None => false,
+    });
+    let other = lineage_fence_revision(3, 7, false);
+    assert(match other {
+        Some(row) => row.revision == 3
+            && match row.schema {
+                LineageFenceSchema::Current(version) => version == 7,
+                _ => false,
+            },
+        None => false,
+    });
+    let too_large = lineage_fence_revision(9_223_372_036_854_775_808, 7, true);
+    assert(too_large is None);
+}
+
+pub fn check_erasure_member_generation(newer: &GrantFamilyKey, current: &GrantFamilyKey)
+    requires
+        digest_text(&newer.origin) == digest_text(&current.origin),
+        opaque_id_text(&newer.share_id) == opaque_id_text(&current.share_id),
+        number(newer.generation) == 4,
+        number(current.generation) == 3,
+{
+    let invalid = erasure_member_generation(newer, current);
+    assert(invalid is Foreign); // checks erasure_member_generation_result with check_erasure_member_generation in execution_erasure::family_evidence_checks_generation_and_required_operations
+    let earlier = erasure_member_generation(current, newer);
+    assert(earlier is Earlier);
+    let same = erasure_member_generation(current, current);
+    assert(same is Current);
+}
+
+pub fn check_erasure_operation_observed() {
+    proof {
+        reveal_strlit("done");
+        reveal_strlit("last");
+        reveal_strlit("missing");
+    }
+    let mut operations = Vec::new();
+    operations.push("done".to_string());
+    operations.push("last".to_string());
+    assert(operations@.len() == 2 && operations@[0]@ == "done"@ && operations@[1]@ == "last"@);
+    assert forall |i: int| 0 <= i < operations@.len() implies
+        (#[trigger] operations@[i])@ != "missing"@ by {
+        assert(i == 0 || i == 1);
+    };
+    assert(exists |i: int| 0 <= i < operations@.len() && (#[trigger] operations@[i])@ == "last"@);
+    let missing = erasure_operation_observed(Some("missing"), operations.as_slice());
+    assert(!missing); // checks erasure_operation_observed_result with check_erasure_operation_observed in execution_erasure::family_evidence_checks_generation_and_required_operations
+    let observed = erasure_operation_observed(Some("last"), operations.as_slice());
+    assert(observed);
+    let optional = erasure_operation_observed(None, operations.as_slice());
+    assert(optional);
+}
+
+pub fn check_member_erasure(family: &GrantFamilyKey) {
+    let retained = member_erasure(false, None, true);
+    assert(retained is Retained); // checks member_erasure_result with check_member_erasure in execution_erasure::member_removal_and_family_scans_keep_their_scope_and_bounds
+    let owned = member_erasure(true, Some(family), true);
+    assert(match owned {
+        MemberErasure::Family(key) => key == family,
+        _ => false,
+    });
+    let foreign = member_erasure(false, Some(family), true);
+    assert(match foreign {
+        MemberErasure::Individual { record_barrier } => record_barrier,
+        _ => false,
+    });
+    let unissued = member_erasure(false, None, false);
+    assert(match unissued {
+        MemberErasure::Individual { record_barrier } => !record_barrier,
+        _ => false,
+    });
+}
+
+pub fn check_erasure_family_scan() {
+    let full = erasure_family_scan(256);
+    assert(!full.accepts_row); // checks erasure_family_scan_result with check_erasure_family_scan in execution_erasure::member_removal_and_family_scans_keep_their_scope_and_bounds
+    assert(full.query_limit == 257);
+    let last = erasure_family_scan(255);
+    assert(last.accepts_row && last.query_limit == 257);
+}
+
+pub fn check_erasure_family_count() {
+    let missing = erasure_family_count_matches(63, 64, true);
+    assert(!missing); // checks erasure_family_count_result with check_erasure_family_count in execution_erasure::member_removal_and_family_scans_keep_their_scope_and_bounds
+    let exact = erasure_family_count_matches(64, 64, true);
+    assert(exact);
+    let closed = erasure_family_count_matches(63, 64, false);
+    assert(closed);
+    let excess = erasure_family_count_matches(65, 64, false);
+    assert(!excess);
+}
+
+pub fn check_erasure_effect(
+    registration: &Digest, foreign: &Digest, basis: &ExecutionBasisV1,
+    foreign_basis: &ExecutionBasisV1, key: &MemberKey, foreign_execution: &ExecutionKey,
+)
+    requires
+        digest_text(registration) != digest_text(foreign),
+        basis is Share,
+        foreign_basis is IndependentOwner,
+        match key {
+            MemberKey::Execution { execution } =>
+                opaque_id_text(&execution.command_id) != opaque_id_text(&foreign_execution.command_id),
+            _ => false,
+        },
+{
+    let MemberKey::Execution { execution } = key else { return; };
+    let member = ErasureMemberIdentity { registration, basis, member: key, effect_count: 128 };
+    let wrong_registration = ErasureEffectIdentity { registration: foreign, grant: basis, execution };
+    let result = erasure_effect(wrong_registration, member, true, 128, 128, Some(EffectOutcome::Rejected));
+    assert(result is Corrupt); // checks erasure_effect_result with check_erasure_effect in execution_erasure::erasure_checks_corruption_before_settlement_and_requires_the_full_count
+    let wrong_basis = ErasureEffectIdentity { registration, grant: foreign_basis, execution };
+    let result = erasure_effect(wrong_basis, member, true, 128, 128, Some(EffectOutcome::Rejected));
+    assert(result is Corrupt);
+    let wrong_command = ErasureEffectIdentity { registration, grant: basis, execution: foreign_execution };
+    let result = erasure_effect(wrong_command, member, true, 128, 128, Some(EffectOutcome::Rejected));
+    assert(result is Corrupt);
+    let effect = ErasureEffectIdentity { registration, grant: basis, execution };
+    let foreign_attribution = erasure_effect(effect, member, false, 128, 128, None);
+    assert(foreign_attribution is Corrupt);
+    let stale = erasure_effect(effect, member, true, 127, 128, Some(EffectOutcome::Rejected));
+    assert(stale is Corrupt);
+    let unsettled = erasure_effect(effect, member, true, 128, 128, Some(EffectOutcome::Submitted));
+    assert(unsettled is Retained);
+    let settled = erasure_effect(effect, member, true, 128, 128, Some(EffectOutcome::CommitConfirmed));
+    assert(settled is Settled);
+}
+
+pub fn check_erasure_effects_complete() {
+    let short = erasure_effects_complete(127, 128);
+    assert(!short); // checks erasure_effects_complete_result with check_erasure_effects_complete in execution_erasure::erasure_checks_corruption_before_settlement_and_requires_the_full_count
+    let complete = erasure_effects_complete(128, 128);
+    assert(complete);
+}
+
+pub fn check_execution_page_limit(limit: u32) {
+    let bounded = execution_page_limit(limit, None);
+    assert(bounded is Ok ==> bounded->Ok_0 as int == limit as int);
+    let stale = execution_page_limit(32, Some(129));
+    assert(stale is Err && stale->Err_0 is Capacity); // checks execution_page_limit_result with check_execution_page_limit in revocations::execution_page_bounds_preserve_limits_cursors_and_refusals
+    let full = execution_page_limit(32, Some(128));
+    assert(full == Ok(32i64));
+    let empty = execution_page_limit(0, None);
+    assert(empty is Err && empty->Err_0 is Capacity);
+    let beyond = execution_page_limit(33, None);
+    assert(beyond is Err && beyond->Err_0 is Capacity);
+}
+
+pub fn check_pending_revocation_bounds(key: &Digest, limit: u32) {
+    let page = pending_revocation_bounds(Some(key), 32);
+    assert(page == Ok((Some(key), 32i64))); // checks pending_revocation_bounds_result with check_pending_revocation_bounds in revocation_store::pending_queries_preserve_phase_cursor_and_limit
+    let initial = pending_revocation_bounds(None, 1);
+    assert(initial == Ok((None, 1i64)));
+    let excessive = pending_revocation_bounds(Some(key), 33);
+    assert(excessive is Err && excessive->Err_0 is Capacity);
+    let request = pending_revocation_bounds(Some(key), limit);
+    assert(request is Ok <==> 1 <= limit <= 32);
+    assert(request is Ok ==> request->Ok_0.0 == Some(key) && request->Ok_0.1 as int == limit as int);
+}
+
+pub fn check_member_page_ordinal(expected: Option<u32>, observed: u32) {
+    let skipped = require_member_page_ordinal(Some(2), 3);
+    assert(skipped is Err && skipped->Err_0 is Corrupt); // checks member_page_ordinal_result with check_member_page_ordinal in revocation_store::member_pages_require_exact_ordinals_and_a_complete_tail
+    let matching = require_member_page_ordinal(Some(3), 3);
+    assert(matching is Ok);
+    let surplus = require_member_page_ordinal(None, 1);
+    assert(surplus is Err && surplus->Err_0 is Corrupt);
+    let checked = require_member_page_ordinal(expected, observed);
+    assert(checked is Ok <==> expected == Some(observed));
+}
+
+pub fn check_member_page_tail(rows: usize, limit: u32) {
+    let short = member_page_check_tail(31, 32);
+    assert(short); // checks member_page_check_tail_result with check_member_page_tail in revocation_store::member_pages_require_exact_ordinals_and_a_complete_tail
+    let full = member_page_check_tail(32, 32);
+    assert(!full);
+    let needs_check = member_page_check_tail(rows, limit);
+    assert(needs_check <==> rows < limit);
+}
+
+pub fn check_member_page_end(next: Option<u32>) {
+    let incomplete = require_member_page_end(Some(33));
+    assert(incomplete is Err && incomplete->Err_0 is Corrupt); // checks member_page_end_result with check_member_page_end in revocation_store::member_pages_require_exact_ordinals_and_a_complete_tail
+    let exhausted = require_member_page_end(None);
+    assert(exhausted is Ok);
+    let checked = require_member_page_end(next);
+    assert(checked is Err <==> next is Some);
+}
+
+pub fn check_frozen_member_ordinals(after: u32, frozen: u32) {
+    let bounds = frozen_member_ordinals(after, frozen);
+    assert(bounds is Ok ==> bounds->Ok_0.0 as int == after as int && bounds->Ok_0.1 as int == frozen as int);
+    let beyond = frozen_member_ordinals(65, 64);
+    assert(beyond is Err && beyond->Err_0 is EvidenceMismatch); // checks frozen_member_ordinals_result with check_frozen_member_ordinals in revocations::execution_page_bounds_preserve_limits_cursors_and_refusals
+    let last = frozen_member_ordinals(64, 64);
+    assert(last == Ok((64i64, 64i64)));
+}
+
+pub fn check_erasure_owner() {
+    let keys = RetainedErasureKeys {
+        sandbox_id: "sbx_a", owner_subject: Some("owner_a"),
+        actor_subject: Some("actor_b"), share_id: Some("grant_a"),
+    };
+    let owned = owns_erasure_sandbox(&keys, "owner_a", true);
+    assert(owned);
+    let outside = owns_erasure_sandbox(&keys, "owner_a", false);
+    assert(!outside); // checks erasure_owner_result with check_erasure_owner in execution_erasure::retained_erasure_keys_enforce_personal_scope
+    let actor = owns_erasure_sandbox(&keys, "actor_b", true);
+    assert(!actor);
+}
+
+pub fn check_erasure_actor() {
+    let keys = RetainedErasureKeys {
+        sandbox_id: "sbx_a", owner_subject: Some("owner_a"),
+        actor_subject: Some("actor_b"), share_id: Some("grant_a"),
+    };
+    let organization = matches_erasure_actor(&keys, "actor_b", true);
+    assert(!organization); // checks erasure_actor_result with check_erasure_actor in execution_erasure::retained_erasure_keys_enforce_personal_scope
+    let actor = matches_erasure_actor(&keys, "actor_b", false);
+    assert(actor);
+    let owner = matches_erasure_actor(&keys, "owner_a", false);
+    assert(!owner);
+}
+
+pub fn check_erasure_scope() {
+    let selected = RetainedErasureKeys {
+        sandbox_id: "sbx_a", owner_subject: Some("owner_a"),
+        actor_subject: Some("actor_b"), share_id: Some("grant_a"),
+    };
+    let foreign_grant = RetainedErasureKeys {
+        sandbox_id: "sbx_a", owner_subject: Some("owner_a"),
+        actor_subject: Some("actor_b"), share_id: Some("grant_b"),
+    };
+    let different = same_erasure_scope(&selected, &foreign_grant);
+    assert(!different); // checks erasure_scope_result with check_erasure_scope in execution_erasure::retained_erasure_keys_enforce_personal_scope
+    let other_actor = RetainedErasureKeys {
+        sandbox_id: "sbx_a", owner_subject: Some("owner_a"),
+        actor_subject: None, share_id: Some("grant_a"),
+    };
+    let same = same_erasure_scope(&selected, &other_actor);
+    assert(same);
+}
+
+pub fn check_sandbox_fence_bounds(count: usize) {
+    let bounds = sandbox_fence_bounds(count);
+    assert((bounds is None) <==> count > 201);
+    let last = sandbox_fence_bounds(201);
+    assert(last == Some((25_929usize, 25_930i64, 26_596u32))); // checks sandbox_fence_bounds_result with check_sandbox_fence_bounds in store_inventory::sandbox_fence_plan_preserves_source_projection_and_bounds
+    let beyond_page = sandbox_fence_bounds(202);
+    assert(beyond_page is None);
+}
+
+pub fn check_inventory_fence_count(count: usize) {
+    let edge = inventory_fence_count_allowed(201);
+    assert(edge); // checks inventory_fence_count_result with check_inventory_fence_count in store_inventory::inventory_read_bounds_preserve_inclusive_and_exclusive_limits
+    let excess = inventory_fence_count_allowed(202);
+    assert(!excess);
+    let current = inventory_fence_count_allowed(count);
+    assert(current ==> count <= 201);
+}
+
+pub fn check_sandbox_fence_share_count(count: usize, rows: usize) {
+    let edge = sandbox_fence_shares_allowed(2, 258);
+    assert(edge); // checks sandbox_fence_share_count_result with check_sandbox_fence_share_count in store_inventory::inventory_read_bounds_preserve_inclusive_and_exclusive_limits
+    let excess = sandbox_fence_shares_allowed(2, 259);
+    assert(!excess);
+    let current = sandbox_fence_shares_allowed(count, rows);
+    assert(current ==> rows <= count as int * 129);
+}
+
+pub fn check_observation_share_count(count: usize, rows: usize) {
+    let reaches_lookahead = observation_shares_allowed(2, 258);
+    assert(!reaches_lookahead); // checks observation_share_count_result with check_observation_share_count in store_inventory::inventory_read_bounds_preserve_inclusive_and_exclusive_limits
+    let last = observation_shares_allowed(2, 257);
+    assert(last);
+    let current = observation_shares_allowed(count, rows);
+    assert(current ==> rows <= count as int * 129);
+}
+
+pub fn check_active_share_count(rows: usize) {
+    let edge = active_shares_allowed(128);
+    assert(edge); // checks active_share_count_result with check_active_share_count in store_inventory::inventory_read_bounds_preserve_inclusive_and_exclusive_limits
+    let excess = active_shares_allowed(129);
+    assert(!excess);
+    let current = active_shares_allowed(rows);
+    assert(current ==> rows <= 128);
+}
+
+pub fn check_parent_inventory_rows(rows: usize) {
+    let ancestry = parent_inventory_rows_allowed(ParentInventoryRows::Ancestry, 6);
+    let shares = parent_inventory_rows_allowed(ParentInventoryRows::Shares, 129);
+    assert(ancestry && shares); // checks parent_inventory_rows_result with check_parent_inventory_rows in store_inventory::inventory_read_bounds_preserve_inclusive_and_exclusive_limits
+    let excess_ancestry = parent_inventory_rows_allowed(ParentInventoryRows::Ancestry, 7);
+    let excess_shares = parent_inventory_rows_allowed(ParentInventoryRows::Shares, 130);
+    assert(!excess_ancestry && !excess_shares);
+    let current = parent_inventory_rows_allowed(ParentInventoryRows::Shares, rows);
+    assert(current ==> rows <= 129);
+}
+
+pub fn check_observation_cohort(count: usize) {
+    let cohort = observation_cohort(count);
+    assert(cohort is Empty <==> count == 0);
+    let full = observation_cohort(100);
+    assert(full is Read); // checks observation_cohort_result with check_observation_cohort in store_snapshot::observation_queries_keep_the_cohort_and_budgets
+    let above = observation_cohort(101);
+    assert(above is OverCapacity);
+}
+
+pub fn check_observation_budget(bytes: usize, row: usize) {
+    let budget = observation_budget(bytes, row);
+    assert(budget is Some ==> budget->Some_0 as int == bytes as int + row as int);
+    let full = observation_budget(67_108_863, 1);
+    assert(full == Some(67_108_864usize)); // checks observation_budget_result with check_observation_budget in store_snapshot::observation_queries_keep_the_cohort_and_budgets
+    let stale = observation_budget(67_108_863, 2);
+    assert(stale is None);
+}
+
+pub fn check_discovery_sources(org: &SubjectId, recipient: &SubjectId) {
+    let owned = DiscoveryScope::Organization(org);
+    let sources = discovery_sources(DiscoveryKind::Agent, &owned);
+    assert(sources@[0] is Owner); // checks discovery_sources_result with check_discovery_sources in store_discovery::discovery_preserves_owned_and_shared_queries
+    assert(sources@.len() == 3 && sources@[1] is SandboxShare && sources@[2] is AgentShare);
+    let shared = DiscoveryScope::Shared { recipient, organizations: &[] };
+    let sources = discovery_sources(DiscoveryKind::Sandbox, &shared);
+    assert(sources@.len() == 0);
+    let sources = discovery_sources(DiscoveryKind::Agent, &shared);
+    assert(sources@.len() == 2 && sources@[0] is SandboxShare && sources@[1] is AgentShare);
+}
+
+pub fn check_discovery_join() {
+    let pair = discovery_join(DiscoveryKind::Agent, DiscoverySource::SandboxShare);
+    assert(pair.1@ == "sandbox_id"@); // checks discovery_join_result with check_discovery_join in store_discovery::discovery_preserves_owned_and_shared_queries
+    assert(pair.0@ == "selector_id"@ && pair.2@ == "agent"@);
+    let pair = discovery_join(DiscoveryKind::Agent, DiscoverySource::AgentShare);
+    assert(pair.1@ == "_id"@);
+    let pair = discovery_join(DiscoveryKind::Sandbox, DiscoverySource::Owner);
+    assert(pair.0@ == "_id"@ && pair.1@ == "_id"@ && pair.2@ == "sandbox"@);
+}
+
+pub fn check_discovery_lookahead(limit: u16) {
+    let count = discovery_lookahead(limit);
+    assert(count > limit as i64);
+    let page = discovery_lookahead(200);
+    assert(page == 201); // checks discovery_lookahead_result with check_discovery_lookahead in store_discovery::discovery_preserves_owned_and_shared_queries
+    let full = discovery_lookahead(65_535);
+    assert(full == 65_536);
+}
+
+pub fn check_inventory_agent_source(count: usize, captured: bool) {
+    let source = inventory_agent_source(count, captured);
+    assert(source is Empty <==> count == 0);
+    let retained = inventory_agent_source(2, true);
+    assert(retained is Captured); // checks inventory_source_result with check_inventory_agent_source in store_inventory::inventory_plan_preserves_authority_query_shape
+    let requested = inventory_agent_source(2, false);
+    assert(requested is Read);
+    let empty = inventory_agent_source(0, true);
+    assert(empty is Empty);
+}
+
+pub fn check_inventory_share_scan_limit() {
+    let one = inventory_share_scan_limit(1);
+    assert(one == Some(129usize)); // checks inventory_share_scan_result with check_inventory_share_scan_limit in store_inventory::inventory_plan_preserves_authority_query_shape
+    let page = inventory_share_scan_limit(201);
+    assert(page == Some(25_929usize));
+    let overflow = inventory_share_scan_limit(usize::MAX);
+    assert(overflow is None);
+}
+
+pub fn check_inventory_inline_row_limit() {
+    let limit = inventory_inline_row_limit();
+    assert(limit == 16_776_960); // checks inventory_inline_limit_result with check_inventory_inline_row_limit in store_inventory::inventory_plan_preserves_authority_query_shape
+}
+
+pub fn check_inventory_parent_count(count: usize) {
+    let allowed = inventory_parent_count_allowed(count);
+    assert(count < 2 ==> allowed);
+    let last = inventory_parent_count_allowed(2);
+    assert(last); // checks inventory_parent_count_result with check_inventory_parent_count in store_inventory::inventory_parent_plan_keeps_order_and_selector_bounds
+    let excessive = inventory_parent_count_allowed(3);
+    assert(!excessive);
+}
+
+pub fn check_inventory_parent_route(agent_id: AgentId, target: &ResourceTarget) {
+    let route = parent_share_route(target);
+    assert(route is Some <==> target is Sandbox || target is Workspace);
+    let workspace = ResourceTarget::Workspace { workspace_id: cma_types::WorkspaceId("ws_1".to_string()) };
+    let workspace = parent_share_route(&workspace);
+    assert(workspace->Some_0.2@ == "$record.sandbox_id"@); // checks parent_share_route_result with check_inventory_parent_route in store_inventory::inventory_parent_plan_keeps_order_and_selector_bounds
+    let agent = ResourceTarget::Agent { agent_id };
+    let rejected = parent_share_route(&agent);
+    assert(rejected is None);
+}
+
+pub fn check_snapshot_route(target: &ResourceTarget) {
+    let route = snapshot_route(target);
+    assert(route.join_workspace <==> target is Worktree || target is Agent);
+
+    assert(!route.join_sandbox <==> target is Sandbox);
+
+    let worktree = ResourceTarget::Worktree { worktree_id: WorktreeId("wkt_review".to_string()) };
+    let route = snapshot_route(&worktree);
+    assert(route.root is Worktree && route.id@ == "wkt_review"@ && route.join_assigned); // checks snapshot_route_result with check_snapshot_route in store_snapshot::lineage_plans_select_the_exact_root_and_joins
+    let sandbox = ResourceTarget::Sandbox { sandbox_id: SandboxId("sbx_review".to_string()) };
+    let route = snapshot_route(&sandbox);
+    assert(!route.join_worktree && !route.join_workspace && !route.join_sandbox && !route.join_assigned);
+}
+
+pub fn check_snapshot_row_bounds(receipt: bool) {
+    let (fixed, _) = snapshot_row_bounds(receipt);
+    assert(fixed == if receipt { 7usize } else { 6usize });
+
+    let includes_receipt = snapshot_row_bounds(true);
+    assert(includes_receipt == (7usize, 136usize)); // checks snapshot_row_limits with check_snapshot_row_bounds in store_snapshot::share_and_receipt_plans_preserve_filters_limits_and_output_rows
+    let no_receipt = snapshot_row_bounds(false);
+    assert(no_receipt == (6usize, 135usize));
+}
+
+pub fn check_snapshot_query_rows(receipt: bool, rows: usize) {
+    let edge = snapshot_query_rows_allowed(true, 136);
+    assert(edge); // checks snapshot_query_rows_result with check_snapshot_query_rows in store_snapshot::snapshot_read_keeps_receipt_and_share_bounds
+    let no_receipt = snapshot_query_rows_allowed(false, 136);
+    assert(!no_receipt);
+    let current = snapshot_query_rows_allowed(receipt, rows);
+    assert(current ==> rows <= 136);
+}
+
+pub fn check_snapshot_fixed_rows(receipt: bool, rows: usize) {
+    let partial = snapshot_fixed_rows_present(true, 6);
+    assert(!partial); // checks snapshot_fixed_rows_result with check_snapshot_fixed_rows in store_snapshot::snapshot_read_keeps_receipt_and_share_bounds
+    let complete = snapshot_fixed_rows_present(true, 7);
+    assert(complete);
+    let without_receipt = snapshot_fixed_rows_present(false, 6);
+    assert(without_receipt);
+    let current = snapshot_fixed_rows_present(receipt, rows);
+    assert(current ==> rows >= 6);
+}
 
 pub fn check_opening_task_selection(task: u16) {
     let chosen = opening_task(Some(7u16));
@@ -107,6 +810,38 @@ pub fn check_organization_share_profile(agent_id: AgentId, sandbox_id: SandboxId
     assert(!narrow.view_files); // checks organization_share_profile with check_organization_share_profile in authorization::audit_org_owner_and_unsafe_narrow_share_never_invent_capabilities
     let whole = organization_share_capabilities(&sandbox, OrganizationShareGrant::SandboxManagement);
     assert(whole.view_files && whole.manage_sandbox);
+}
+
+pub fn check_guild_launch_target(agent: AgentId, sandbox: SandboxId, target: &ResourceTarget, capability: ResourceCapability) {
+    let agent = ResourceTarget::Agent { agent_id: agent };
+    let wake = guild_launch_target(&agent, ResourceCapability::ManageSandbox);
+    assert(wake == Err(AccessError::NotFound)); // checks guild_launch_target_result with check_guild_launch_target in guild_launch::guild_grant_checks_scope_and_standing_before_authorizing
+    let send = guild_launch_target(&agent, ResourceCapability::Interact);
+    assert(send == Ok(ResourceCapability::Interact));
+    let stop = guild_launch_target(&agent, ResourceCapability::OperateAgent);
+    assert(stop == Ok(ResourceCapability::OperateAgent));
+    let sandbox = ResourceTarget::Sandbox { sandbox_id: sandbox };
+    let wake = guild_launch_target(&sandbox, ResourceCapability::ManageSandbox);
+    assert(wake == Ok(ResourceCapability::ManageSandbox));
+    let decision = guild_launch_target(target, capability);
+    assert(decision is Ok ==> decision->Ok_0 == capability);
+    assert(decision is Ok <==> (target is Agent && (capability is Interact || capability is OperateAgent))
+        || (target is Sandbox && capability is ManageSandbox));
+    assert(decision is Err ==> decision->Err_0 is NotFound);
+}
+
+pub fn check_guild_launch_owner(subject: SubjectId, actual: &ResourceOwner) {
+    let organization = ResourceOwner::Organization { subject: subject.clone() };
+    let refused = require_guild_launch_owner(&subject, &organization);
+    assert(refused == Err(AccessError::NotFound)); // checks guild_launch_owner_result with check_guild_launch_owner in guild_launch::guild_grant_checks_scope_and_standing_before_authorizing
+    let personal = ResourceOwner::Person { subject: subject.clone() };
+    let accepted = require_guild_launch_owner(&subject, &personal);
+    assert(accepted == Ok(()));
+    let result = require_guild_launch_owner(&subject, actual);
+    assert(match actual {
+        ResourceOwner::Person { subject: owner } => result is Ok <==> subject.0@ == owner.0@,
+        ResourceOwner::Organization { .. } => result == Err(AccessError::NotFound),
+    });
 }
 
 pub fn check_guild_launch_authority(cap: ResourceCapability) {

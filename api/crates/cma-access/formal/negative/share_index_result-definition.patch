@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -19,3 +19,3 @@
+     }
+-    &&& (out.revoked <==> share.revoked_at is Some)
++    &&& (out.revoked <==> share.revoked_at is None)
+     &&& (out.accepted_subjects is Some <==> share.link is Some)

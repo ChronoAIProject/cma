@@ -1,3 +1,4 @@
+use cma_access::store_discovery::{self, DiscoveryKind, DiscoveryScope as Scope, DiscoverySource};
 use std::{collections::BTreeMap, time::Duration};
 
 use layer2_core::resource_access::{
@@ -77,14 +78,6 @@ pub(in crate::store) async fn read_shared(
     .await
 }
 
-enum Scope<'a> {
-    Organization(&'a SubjectId),
-    Shared {
-        recipient: &'a SubjectId,
-        organizations: &'a [SubjectId],
-    },
-}
-
 #[tracing::instrument(
     level = "debug",
     target = "cma.agent_inventory",
@@ -102,58 +95,17 @@ async fn read_scope(
     PageRequest::new(page.limit, page.cursor.clone())
         .map_err(|_| ResourceAccessStoreError::Invalid)?;
     let filter = agent_filter(query, page)?;
-    let limit = i64::from(page.limit) + 1;
-    let mut branches = Vec::new();
-    let admission = match &scope {
-        Scope::Organization(organization) => {
-            branches.push((
-                &store.resource_policies,
-                doc! {"owner_kind":"organization","owner_subject":organization.as_str()},
-                "_id",
-                "sandbox_id",
-            ));
-            doc! {"target_org_id":organization.as_str(),"revoked":false}
-        }
-        Scope::Shared {
-            recipient,
-            organizations,
-        } => {
-            doc! {"$or":[
-                {"target_org_id":{"$in":organizations.iter().map(SubjectId::as_str).collect::<Vec<_>>()}},
-                {"accepted_subjects":recipient.as_str(), "$or":[
-                    {"record.link.audience.kind":{"$in":["public","users"]}},
-                    {"record.link.audience.organization_id":{"$in":organizations.iter().map(SubjectId::as_str).collect::<Vec<_>>()}}
-                ]}
-            ], "revoked":false,"$nor":[{"record.owner.kind":"person","record.owner.subject":recipient.as_str()}]}
-        }
-    };
-    for (kind, foreign_field) in [("sandbox", "sandbox_id"), ("agent", "_id")] {
-        let mut admission = admission.clone();
-        admission.insert("selector_kind", kind);
-        branches.push((
-            &store.resource_shares,
-            admission,
-            "selector_id",
-            foreign_field,
-        ));
-    }
+    let limit = store_discovery::discovery_lookahead(page.limit);
     let mut candidates = BTreeMap::<String, Agent>::new();
-    // Each indexed ownership/grant branch deduplicates and bounds its results
-    // before transfer. Merging its first limit + 1 IDs is sufficient to find
-    // the union's first limit + 1 IDs, even with arbitrary grant overlap.
-    // Separate queries share one transaction on the legacy path. Batched reads
-    // use one explicit snapshot session because `$unionWith` is not transaction-safe.
-    for (collection, admission, local_field, foreign_field) in branches {
-        let pipeline = vec![
-            doc! {"$match":admission},
-            doc! {"$lookup":{"from":AGENTS,"localField":local_field,"foreignField":foreign_field,"pipeline":[{"$match":filter.clone()}],"as":"agent"}},
-            doc! {"$unwind":"$agent"},
-            doc! {"$replaceWith":"$agent"},
-            doc! {"$group":{"_id":"$_id","agent":{"$first":"$$ROOT"}}},
-            doc! {"$replaceWith":"$agent"},
-            doc! {"$sort":{"_id":1}},
-            doc! {"$limit":limit},
-        ];
+    // Each indexed ownership or grant branch still reads independently in
+    // this snapshot and returns a bounded, deduplicated prefix.
+    for (source, pipeline) in
+        store_discovery::plan(DiscoveryKind::Agent, &scope, AGENTS, &filter, page.limit)
+    {
+        let collection = match source {
+            DiscoverySource::Owner => &store.resource_policies,
+            DiscoverySource::SandboxShare | DiscoverySource::AgentShare => &store.resource_shares,
+        };
         let collection = if batched {
             snapshot_collection::collection(collection, true)
         } else {

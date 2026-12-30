@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -310,3 +310,3 @@
+             workspace_id.as_str(),
+-            "$record.sandbox_id",
++            "$_id",
+         )),

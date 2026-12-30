@@ -1,11 +1,14 @@
 //! Fetch validated ancestry in one consistent snapshot without combining output rows.
+use cma_access::store_snapshot::{
+    self, ParentInventoryRows, SnapshotCollections, SnapshotRoot, ANCESTRY_ROWS,
+};
 use layer2_core::ids::AgentCommandId;
 use layer2_core::resource_access::{
     ResourceAccessSnapshot, ResourceAccessStoreError, ResourceLineage, ResourcePolicyRecord,
-    ResourceTarget, MAX_ACTIVE_RESOURCE_SHARES,
+    ResourceTarget,
 };
 use layer2_core::sandbox::{store::SandboxStoreError, Sandbox};
-use mongodb::bson::{doc, Bson, Document};
+use mongodb::bson::Document;
 use mongodb::{ClientSession, Collection};
 
 use super::super::{
@@ -15,15 +18,6 @@ use super::super::{
 use super::{records, ReadError};
 
 pub(in crate::store) type SandboxReader = fn(&Document) -> Result<Sandbox, SandboxStoreError>;
-
-const FIELDS: [&str; 6] = [
-    "agent",
-    "worktree",
-    "workspace",
-    "sandbox",
-    "assigned",
-    "policy",
-];
 
 pub(in crate::store) struct LineageCollections<'a> {
     pub agents: &'a Collection<Document>,
@@ -74,13 +68,16 @@ pub(super) async fn read_initial(
     let collection = super::super::snapshot_collection::collection(collection, snapshot_session);
     let mut cursor = collection
         .aggregate(pipeline)
-        .batch_size(FIELDS.len() as u32 + 1)
+        .batch_size(ANCESTRY_ROWS as u32 + 1)
         .session(&mut *session)
         .await?;
-    let mut documents = Vec::with_capacity(FIELDS.len());
+    let mut documents = Vec::with_capacity(ANCESTRY_ROWS);
     while cursor.advance(&mut *session).await? {
         documents.push(cursor.deserialize_current()?);
-        if documents.len() > FIELDS.len() {
+        if !store_snapshot::parent_inventory_rows_allowed(
+            ParentInventoryRows::Ancestry,
+            documents.len(),
+        ) {
             return Err(ResourceAccessStoreError::Corrupt.into());
         }
     }
@@ -98,26 +95,32 @@ pub(super) async fn read_initial_with_shares(
     read_parent: SandboxReader,
     command: Option<&AgentCommandId>,
 ) -> Result<(ResourceAccessSnapshot, Option<Document>), ReadError> {
-    let (collection, pipeline) = plan_with_shares(store, target, command);
+    let collections = LineageCollections::from(store);
+    let (root, pipeline) = store_snapshot::plan_with_shares(
+        &collections.names(),
+        target,
+        store.resource_shares.name(),
+        command.map(|id| (store.agent_commands.name(), id)),
+    );
+    let collection = collections.root(root);
     let collection = super::super::snapshot_collection::collection(collection, snapshot_session);
-    let fixed = FIELDS.len() + usize::from(command.is_some());
-    let max_docs = fixed + MAX_ACTIVE_RESOURCE_SHARES + 1;
+    let (fixed, max_docs) = store_snapshot::snapshot_row_bounds(command.is_some());
     let mut cursor = collection
         .aggregate(pipeline)
         .batch_size((max_docs + 1) as u32)
         .session(&mut *session)
         .await?;
-    let mut documents = Vec::with_capacity(FIELDS.len() + 2);
+    let mut documents = Vec::with_capacity(ANCESTRY_ROWS + 2);
     while cursor.advance(&mut *session).await? {
         documents.push(cursor.deserialize_current()?);
-        if documents.len() > max_docs {
+        if !store_snapshot::snapshot_query_rows_allowed(command.is_some(), documents.len()) {
             return Err(ResourceAccessStoreError::Capacity.into());
         }
     }
     if documents.is_empty() {
         return Err(ResourceAccessStoreError::NotFound.into());
     }
-    if documents.len() < fixed {
+    if !store_snapshot::snapshot_fixed_rows_present(command.is_some(), documents.len()) {
         return Err(ResourceAccessStoreError::Corrupt.into());
     }
     let share_docs = documents.split_off(fixed);
@@ -129,7 +132,7 @@ pub(super) async fn read_initial_with_shares(
     let mut shares = Vec::with_capacity(share_docs.len());
     for document in share_docs {
         shares.push(records::read_share(sandbox_id, &document)?);
-        if shares.len() > MAX_ACTIVE_RESOURCE_SHARES {
+        if !store_snapshot::active_shares_allowed(shares.len()) {
             return Err(ResourceAccessStoreError::Capacity.into());
         }
     }
@@ -217,261 +220,31 @@ fn decode_initial(
     Ok((lineage, policy))
 }
 
-pub(super) fn plan<'a>(
-    store: &'a MongoSandboxStore,
-    target: &ResourceTarget,
-) -> (&'a Collection<Document>, Vec<Document>) {
-    plan_from(store.into(), target)
-}
-
 fn plan_from<'a>(
-    store: LineageCollections<'a>,
+    collections: LineageCollections<'a>,
     target: &ResourceTarget,
 ) -> (&'a Collection<Document>, Vec<Document>) {
-    let (collection, mut pipeline) = plan_joins(store, target);
-    // Intermediate aggregation documents may exceed the BSON output limit.
-    // Emit each unchanged source record separately, so legal retained ancestry
-    // is not required to fit into a single combined 16 MiB result document.
-    let documents: Vec<Document> = FIELDS
-        .iter()
-        .map(|field| doc! {"$ifNull":[format!("${field}"), {}]})
-        .collect();
-    pipeline.extend([
-        doc! {"$project":{"_id":0,"records":documents}},
-        doc! {"$unwind":"$records"},
-        doc! {"$replaceWith":"$records"},
-    ]);
-    (collection, pipeline)
+    let (root, pipeline) = store_snapshot::plan(&collections.names(), target);
+    (collections.root(root), pipeline)
 }
 
-fn plan_with_shares<'a>(
-    store: &'a MongoSandboxStore,
-    target: &ResourceTarget,
-    command: Option<&AgentCommandId>,
-) -> (&'a Collection<Document>, Vec<Document>) {
-    let (collection, mut pipeline) = plan_joins(store.into(), target);
-    let share_limit = MAX_ACTIVE_RESOURCE_SHARES as i64 + 1;
-    let shares_lookup = match target {
-        ResourceTarget::Sandbox { sandbox_id } => doc! { "$lookup": {
-            "from": store.resource_shares.name(),
-            "pipeline": [
-                { "$match": {
-                    "sandbox_id": sandbox_id.as_str(),
-                    "revoked": false,
-                    "selector_kind": "sandbox",
-                    "selector_id": sandbox_id.as_str(),
-                } },
-                { "$sort": { "_id": 1 } },
-                { "$limit": share_limit },
-            ],
-            "as": "shares",
-        } },
-        ResourceTarget::Agent { .. }
-        | ResourceTarget::Workspace { .. }
-        | ResourceTarget::Worktree { .. } => {
-            let sandbox = doc! {
-                "selector_kind": "sandbox",
-                "$expr": scalar_or_array_eq("$selector_id", "$$sbx_id"),
-            };
-            let selector = if let ResourceTarget::Agent { agent_id } = target {
-                doc! { "$or": [sandbox, { "selector_kind": "agent", "selector_id": agent_id.as_str() }] }
-            } else {
-                sandbox
-            };
-            // Guard the joined parent. Filtering the foreign field with $ne:null
-            // would hide malformed [null, id] shares from the record decoder.
-            doc! { "$lookup": {
-                "from": store.resource_shares.name(),
-                "localField": "sandbox._id",
-                "foreignField": "sandbox_id",
-                "let": { "sbx_id": "$sandbox._id" },
-                "pipeline": [
-                    { "$match": { "revoked": false, "$expr": { "$eq": [{ "$type": "$$sbx_id" }, "string"] } } },
-                    { "$match": selector },
-                    { "$sort": { "_id": 1 } },
-                    { "$limit": share_limit },
-                ],
-                "as": "shares",
-            } }
+impl<'a> LineageCollections<'a> {
+    pub(in crate::store) fn names(&self) -> SnapshotCollections<'_> {
+        SnapshotCollections {
+            agents: self.agents.name(),
+            worktrees: self.worktrees.name(),
+            workspaces: self.workspaces.name(),
+            sandboxes: self.sandboxes.name(),
+            resource_policies: self.resource_policies.name(),
         }
-    };
-    pipeline.push(shares_lookup);
-    let mut documents: Vec<Document> = FIELDS
-        .iter()
-        .map(|field| doc! {"$ifNull":[format!("${field}"), {}]})
-        .collect();
-    if let Some(command) = command {
-        // Keep the receipt in its own row: every original record may already
-        // approach the BSON size limit. A miss cannot shift the share rows.
-        pipeline.push(doc! {"$lookup": {
-            "from": store.agent_commands.name(),
-            "pipeline": [{"$match":{"_id":command.as_str()}}],
-            "as":"receipt",
-        }});
-        documents.push(doc! {"$ifNull": [{"$first": "$receipt"}, {}]});
     }
-    pipeline.extend([
-        doc! {"$project":{"_id":0,"records":{"$concatArrays":[documents, {"$ifNull":["$shares", []]}]}}},
-        doc! {"$unwind":"$records"},
-        doc! {"$replaceWith":"$records"},
-    ]);
-    (collection, pipeline)
-}
 
-fn scalar_or_array_eq(field: &str, expected: &str) -> Document {
-    doc! { "$cond": [
-        { "$isArray": field },
-        { "$in": [expected, field] },
-        { "$eq": [field, expected] },
-    ] }
-}
-
-fn plan_joins<'a>(
-    store: LineageCollections<'a>,
-    target: &ResourceTarget,
-) -> (&'a Collection<Document>, Vec<Document>) {
-    let (collection, id, root) = match target {
-        ResourceTarget::Agent { agent_id } => (store.agents, agent_id.as_str(), "agent"),
-        ResourceTarget::Worktree { worktree_id } => {
-            (store.worktrees, worktree_id.as_str(), "worktree")
+    fn root(&self, root: SnapshotRoot) -> &'a Collection<Document> {
+        match root {
+            SnapshotRoot::Agent => self.agents,
+            SnapshotRoot::Worktree => self.worktrees,
+            SnapshotRoot::Workspace => self.workspaces,
+            SnapshotRoot::Sandbox => self.sandboxes,
         }
-        ResourceTarget::Workspace { workspace_id } => {
-            (store.workspaces, workspace_id.as_str(), "workspace")
-        }
-        ResourceTarget::Sandbox { sandbox_id } => (store.sandboxes, sandbox_id.as_str(), "sandbox"),
-    };
-    let mut wrapped = Document::new();
-    wrapped.insert(root, "$$ROOT");
-    let mut pipeline = vec![doc! {"$match":{"_id":id}}];
-    if matches!(target, ResourceTarget::Sandbox { .. }) {
-        pipeline.push(sandbox_sidecar_projection());
-    } else if matches!(target, ResourceTarget::Agent { .. }) {
-        pipeline.push(agent_sidecar_projection());
     }
-    pipeline.push(doc! {"$replaceWith":wrapped});
-    if matches!(target, ResourceTarget::Agent { .. }) {
-        join(
-            &mut pipeline,
-            store.worktrees,
-            "agent.record.worktree_id",
-            "worktree",
-        );
-    }
-    if matches!(
-        target,
-        ResourceTarget::Agent { .. } | ResourceTarget::Worktree { .. }
-    ) {
-        join(
-            &mut pipeline,
-            store.workspaces,
-            "worktree.record.workspace_id",
-            "workspace",
-        );
-    }
-    if !matches!(target, ResourceTarget::Sandbox { .. }) {
-        join_sandbox(
-            &mut pipeline,
-            store.sandboxes,
-            "workspace.record.sandbox_id",
-        );
-    }
-    if matches!(target, ResourceTarget::Worktree { .. }) {
-        join_agent(
-            &mut pipeline,
-            store.agents,
-            "worktree.record.agent_id",
-            "assigned",
-        );
-    }
-    join(
-        &mut pipeline,
-        store.resource_policies,
-        "sandbox._id",
-        "policy",
-    );
-    (collection, pipeline)
-}
-
-/// Drop unused top-level operational sidecars from Agent documents without
-/// altering `record` or any field read by `read_agent`.
-fn agent_sidecar_projection() -> Document {
-    doc! { "$set": {
-        "agent_log_integrity_v1": "$$REMOVE",
-        "agent_message_checkpoint": "$$REMOVE",
-        "agent_message_checkpoint_lease": "$$REMOVE",
-        "worker_failure_pacing_v1": "$$REMOVE",
-        "op_terminal_result": "$$REMOVE",
-        "op_quiescence_target": "$$REMOVE",
-        "op_committed_phase": "$$REMOVE",
-    } }
-}
-
-/// Drop unused top-level operational sidecars from Sandbox documents without
-/// altering `record` or any field read by `read_sandbox`, `settled_rollback`,
-/// `legacy_finalization`, `sandbox_inventory`, or desktop/profile callers.
-fn sandbox_sidecar_projection() -> Document {
-    let keep_rollback_receipt = doc! { "$and": [
-        { "$ne": [{ "$ifNull": ["$record.lifecycle.runtime_update.request.failure", Bson::Null] }, Bson::Null] },
-        { "$eq": [{ "$ifNull": ["$record.lifecycle.runtime_update.request.failed_at", Bson::Null] }, Bson::Null] },
-        { "$eq": [{ "$ifNull": ["$record.lifecycle.runtime_update.request.completed_at", Bson::Null] }, Bson::Null] },
-        { "$eq": [{ "$ifNull": ["$record.lifecycle.runtime_update.request.cancelled_at", Bson::Null] }, Bson::Null] },
-    ] };
-    let rollback_field = |path: &str| {
-        doc! { "$cond": [keep_rollback_receipt.clone(), path, "$$REMOVE"] }
-    };
-    doc! { "$set": {
-        "warm_pool_v2_claim_guard": "$$REMOVE",
-        "op_terminal_result": rollback_field("$op_terminal_result"),
-        "op_image_update_result": rollback_field("$op_image_update_result"),
-        "op_image_update_target": rollback_field("$op_image_update_target"),
-        "op_image_update_rollback": "$$REMOVE",
-        "op_image_update_target_dispatch": "$$REMOVE",
-        "op_committed_phase": rollback_field("$op_committed_phase"),
-        "op_quiescence_target": "$$REMOVE",
-        "op_rollback_proof": "$$REMOVE",
-        "op_rollback_cause": "$$REMOVE",
-        "op_rollback_receiver_incarnation": "$$REMOVE",
-    } }
-}
-
-fn join_agent(
-    pipeline: &mut Vec<Document>,
-    collection: &Collection<Document>,
-    local: &str,
-    field: &str,
-) {
-    pipeline.push(doc! {"$lookup":{
-        "from":collection.name(), "localField":local, "foreignField":"_id",
-        // Valid references are scalar IDs; malformed arrays must not fan out.
-        "pipeline":[{"$limit":1}, agent_sidecar_projection()], "as":field,
-    }});
-    let mut flatten = Document::new();
-    flatten.insert(
-        field,
-        doc! {"$ifNull":[{"$arrayElemAt":[format!("${field}"),0]},{}]},
-    );
-    pipeline.push(doc! {"$set":flatten});
-}
-
-fn join_sandbox(pipeline: &mut Vec<Document>, collection: &Collection<Document>, local: &str) {
-    pipeline.push(doc! {"$lookup":{
-        "from":collection.name(), "localField":local, "foreignField":"_id",
-        // Valid references are scalar IDs; malformed arrays must not fan out.
-        "pipeline":[{"$limit":1}, sandbox_sidecar_projection()], "as":"sandbox",
-    }});
-    pipeline.push(doc! {"$set":{"sandbox":{"$ifNull":[{"$arrayElemAt":["$sandbox",0]},{}]}}});
-}
-
-fn join(pipeline: &mut Vec<Document>, collection: &Collection<Document>, local: &str, field: &str) {
-    pipeline.push(doc! {"$lookup":{
-        "from":collection.name(), "localField":local, "foreignField":"_id",
-        // Valid references are scalar IDs; malformed arrays must not fan out.
-        "pipeline":[{"$limit":1}], "as":field,
-    }});
-    let mut flatten = Document::new();
-    flatten.insert(
-        field,
-        doc! {"$ifNull":[{"$arrayElemAt":[format!("${field}"),0]},{}]},
-    );
-    pipeline.push(doc! {"$set":flatten});
 }

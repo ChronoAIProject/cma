@@ -1,6 +1,7 @@
 //! Personal provenance evidence shares one snapshot; no serial source fallback.
 use super::*;
 use crate::store::resource_access::personal_inventory;
+use cma_access::store_inventory::frame;
 use layer2_core::sandbox::{channel_usage::AgentChannelUsageState, store::AgentProvenanceSnapshot};
 use mongodb::bson::Document;
 use std::collections::BTreeMap;
@@ -108,7 +109,7 @@ fn pipeline(store: &MongoSandboxStore, agents: &[layer2_core::sandbox::Agent]) -
             doc! {"$match":filter},
             doc! {"$limit":agents.len() as i64 + 1},
         ];
-        branch.extend(personal_inventory::query::frame(kind));
+        branch.extend(frame(kind));
         result.push(doc! {"$unionWith":{"coll":collection.name(),"pipeline":branch}});
     }
     // The state record alone is never sufficient: choose the actual latest
@@ -120,7 +121,7 @@ fn pipeline(store: &MongoSandboxStore, agents: &[layer2_core::sandbox::Agent]) -
         doc! {"$unwind":"$event"},
         doc! {"$replaceWith":"$event"},
     ];
-    latest.extend(personal_inventory::query::frame("usage_event"));
+    latest.extend(frame("usage_event"));
     result.push(doc! {"$unionWith":{"coll":store.agents.name(),"pipeline":latest}});
     task_plan::append(store, agents, &mut result);
     result

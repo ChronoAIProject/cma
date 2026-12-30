@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -432,3 +432,3 @@
+     keys.owner_subject.is_some()
+-        && !organization_sandbox
++        && organization_sandbox
+         && matches!(keys.actor_subject, Some(actor) if actor == subject)

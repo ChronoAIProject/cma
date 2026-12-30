@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -433,3 +433,3 @@
+ pub open spec fn snapshot_fixed_rows_result(receipt: bool, rows: usize, out: bool) -> bool {
+-    out <==> rows >= if receipt { 7 } else { 6 }
++    (rows >= if receipt { 7 } else { 6 }) ==> out
+ }

@@ -1,7 +1,12 @@
 use super::*;
 use crate::store::agent_tool_open::{live_start_fence, settled_initial_fence, valid_fence};
+pub(super) use cma_access::agent_tool_authority::agent_tool_conversation_id as valid_conversation;
+use cma_access::agent_tool_authority::{
+    agent_tool_enrollment_fence, agent_tool_initial_candidate, agent_tool_lineage_current,
+    agent_tool_runtime_current, agent_tool_worktree_access, AgentToolLineage, AgentToolWorktree,
+};
 use layer2_core::sandbox::store::AgentProvenanceSnapshot;
-use layer2_core::sandbox::{Agent, AgentStatus, SandboxStatus, WorktreeStatus};
+use layer2_core::sandbox::Agent;
 
 pub(super) fn scope(snapshot: &AgentProvenanceSnapshot, runtime: &RuntimeHandle) -> Result<Scope> {
     let lineage = &snapshot.resource.lineage;
@@ -13,19 +18,30 @@ pub(super) fn scope(snapshot: &AgentProvenanceSnapshot, runtime: &RuntimeHandle)
     let creation = snapshot
         .creation_provenance(&agent.id)
         .map_err(|_| Error::Refused)?;
-    let tree_ready = tree.status == WorktreeStatus::Ready
-        || (tree.status == WorktreeStatus::Creating && live_start_fence(agent).is_some());
+    let worktree = agent_tool_worktree_access(tree.status);
+    let fence = if matches!(worktree, AgentToolWorktree::NeedsLiveStartFence) {
+        live_start_fence(agent)
+    } else {
+        None
+    };
     if !sandbox.credential.source.is_managed()
-        || !(agent.status.is_live() || agent.status == AgentStatus::Restarting)
-        || agent.requested_stop_reason.is_some()
-        || agent.stopped_at.is_some()
-        || agent.deleted_at.is_some()
-        || sandbox.status != SandboxStatus::Active
-        || workspace.status != layer2_core::sandbox::WorkspaceStatus::Ready
-        || !tree_ready
-        || tree.agent_id.as_ref() != Some(&agent.id)
-        || process.runtime_id != runtime.0
-        || process.provision_generation.is_none_or(|value| value == 0)
+        || !agent_tool_lineage_current(AgentToolLineage {
+            agent: &agent.id,
+            attached_agent: tree.agent_id.as_ref(),
+            agent_status: agent.status,
+            stopped_at: agent.stopped_at.as_deref(),
+            deleted_at: agent.deleted_at.as_deref(),
+            stop_requested: agent.requested_stop_reason.is_some(),
+            sandbox_status: sandbox.status,
+            workspace_status: workspace.status,
+            worktree,
+            live_start_fence: fence,
+        })
+        || !agent_tool_runtime_current(
+            &process.runtime_id,
+            &runtime.0,
+            process.provision_generation,
+        )
         || !sandbox.credential.delivered
         || sandbox
             .credential
@@ -93,16 +109,11 @@ fn request_identity(snapshot: &AgentProvenanceSnapshot, request: &AgentOpenReque
     Ok(())
 }
 
-pub(super) fn valid_conversation(value: &str) -> bool {
-    !value.is_empty()
-        && value.len() <= 512
-        && value.trim() == value
-        && !value.chars().any(char::is_control)
-}
-
+// formal: blocked — Check initial enrollment before reading the live start fence. | std::time::SystemTime in live_start_fence | agent_tool_initial_candidate and agent_tool_enrollment_fence prove the pure checks. | agent_tool_authority::initial_tool_enrollment_requires_unpublished_start_fence
 pub(super) fn new_agent(agent: &Agent) -> bool {
-    agent.status == AgentStatus::Starting
-        && agent.ready_at.is_none()
-        && agent.conversation.conversation_id.is_none()
-        && live_start_fence(agent).is_some()
+    agent_tool_initial_candidate(
+        agent.status,
+        agent.ready_at.as_deref(),
+        agent.conversation.conversation_id.as_deref(),
+    ) && agent_tool_enrollment_fence(live_start_fence(agent))
 }
