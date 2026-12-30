@@ -33,7 +33,12 @@ pub fn check_github_recorded_scope_assessment(requested: &str) {
     assert("y".spec_bytes() =~= seq![b'y']) by {
         assert(encode_utf8(seq!['y']) =~= seq![b'y']) by(compute);
     }
-    let id: &[u8] = &[b'x'];
+    let id = "x".as_bytes();
+    proof { reveal_strlit("x"); }
+    assert("x"@ =~= seq!['x']);
+    assert("x".spec_bytes() =~= seq![b'x']) by {
+        assert(encode_utf8(seq!['x']) =~= seq![b'x']) by(compute);
+    }
     assert(id@[0] == b'x' && id@.len() == 1);
     assert(id@ != "y".spec_bytes());
     assert(github_token_shape(id,GitHubTokenKind::BrowserId));
@@ -41,18 +46,18 @@ pub fn check_github_recorded_scope_assessment(requested: &str) {
         github_token_byte(#[trigger] id@[i],GitHubTokenKind::BrowserId) by {
             assert(i == 0);
         }
-    let foreign = github_recorded_scope_assessment(id,GitHubRecordedScopeEvidence::Satisfied("y"));
+    let foreign = github_recorded_scope_assessment("x",GitHubRecordedScopeEvidence::Satisfied("y"));
     assert(foreign == Some(GitHubRecordedScopeStatus::Unavailable)); // checks github_recorded_scope_assessment_result with check_github_recorded_scope_assessment in github_recorded_assessment_accepts_only_evidence_for_the_requested_id
-    proof { reveal_strlit("x"); }
-    assert("x"@ =~= seq!['x']);
-    assert("x".spec_bytes() =~= id@) by {
-        assert(encode_utf8(seq!['x']) =~= seq![b'x']) by(compute);
-    }
-    let matching = github_recorded_scope_assessment(id,GitHubRecordedScopeEvidence::Insufficient("x"));
+    let matching = github_recorded_scope_assessment("x",GitHubRecordedScopeEvidence::Insufficient("x"));
     assert(matching == Some(GitHubRecordedScopeStatus::Insufficient));
-    let bad: &[u8] = &[b'/'];
+    proof { reveal_strlit("/"); }
+    assert("/"@ =~= seq!['/']);
+    assert("/".spec_bytes() =~= seq![b'/']) by {
+        assert(encode_utf8(seq!['/']) =~= seq![b'/']) by(compute);
+    }
+    let bad = "/".as_bytes();
     assert(!github_token_byte(bad@[0],GitHubTokenKind::BrowserId));
-    let invalid = github_recorded_scope_assessment(bad,GitHubRecordedScopeEvidence::Satisfied(requested));
+    let invalid = github_recorded_scope_assessment("/",GitHubRecordedScopeEvidence::Satisfied(requested));
     assert(invalid is None);
 }
 }

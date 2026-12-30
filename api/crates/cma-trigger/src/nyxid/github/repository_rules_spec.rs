@@ -39,10 +39,13 @@ pub open spec fn github_commit_pin_byte(pinned: Option<&[u8]>, i: int, byte: u8)
 }
 
 pub open spec fn github_commit_result(value: &[u8], pinned: Option<&[u8]>, result: bool) -> bool {
-    result == ((value@.len() == 40 || value@.len() == 64)
-        && (pinned is Some ==> pinned->0@.len() == value@.len())
-        && (forall|i:int| 0 <= i < value@.len() ==> github_commit_hex(#[trigger] value@[i]))
-        && (forall|i:int| 0 <= i < value@.len() ==> github_commit_pin_byte(pinned, i, #[trigger] value@[i])))
+    let oid_length = value@.len() == 40 || value@.len() == 64;
+    let hex = forall|i:int| 0 <= i < value@.len() ==> github_commit_hex(#[trigger] value@[i]);
+    let same_pin = (pinned is Some ==> pinned->0@.len() == value@.len())
+        && (forall|i:int| 0 <= i < value@.len() ==> github_commit_pin_byte(pinned, i, #[trigger] value@[i]));
+    &&& result ==> oid_length && same_pin
+    &&& result ==> hex
+    &&& oid_length && hex && same_pin ==> result
 }
 
 }

@@ -98,7 +98,7 @@ impl GitHubScopeCheck {
                 GitHubRecordedScopeEvidence::Unavailable
             }
         };
-        let status = github_recorded_scope_assessment(connection_id.as_bytes(), evidence)?;
+        let status = github_recorded_scope_assessment(connection_id, evidence)?;
         let (scope_status, missing_capabilities) = match status {
             GitHubRecordedScopeStatus::Satisfied => (GitHubScopeStatus::Satisfied, Vec::new()),
             GitHubRecordedScopeStatus::Insufficient => {

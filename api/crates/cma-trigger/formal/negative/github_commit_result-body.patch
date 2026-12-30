@@ -1,7 +1,7 @@
 --- a/src/nyxid/github/repository_rules.rs
 +++ b/src/nyxid/github/repository_rules.rs
-@@ -89,3 +89,3 @@
-         let byte = value[index];
--        if !byte.is_ascii_hexdigit() {
-+        if false {
-             return false;
+@@ -90,3 +90,3 @@
+         if !byte.is_ascii_hexdigit() {
+-            return false;
++            return true;
+         }

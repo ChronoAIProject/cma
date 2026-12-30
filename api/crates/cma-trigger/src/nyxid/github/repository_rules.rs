@@ -93,12 +93,12 @@ pub fn github_commit_evidence_valid(value: &[u8], pinned: Option<&[u8]>) -> bool
         if let Some(pin) = pinned {
             let observed = byte;
             let expected = pin[index];
-            let actual = if matches!(observed, b'A'..=b'Z') {
+            let actual = if observed.is_ascii_uppercase() {
                 observed + 32
             } else {
                 observed
             };
-            let target = if matches!(expected, b'A'..=b'Z') {
+            let target = if expected.is_ascii_uppercase() {
                 expected + 32
             } else {
                 expected

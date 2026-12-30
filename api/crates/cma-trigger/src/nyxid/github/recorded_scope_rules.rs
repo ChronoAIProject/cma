@@ -59,17 +59,17 @@ pub enum GitHubRecordedScopeEvidence<'a> {
 // different ID leaves the requested connection's scope unavailable.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures github_recorded_scope_assessment_result(requested,evidence,result)))]
 pub fn github_recorded_scope_assessment(
-    requested: &[u8],
+    requested: &str,
     evidence: GitHubRecordedScopeEvidence<'_>,
 ) -> Option<GitHubRecordedScopeStatus> {
-    if !github_token_valid(requested, GitHubTokenKind::BrowserId) {
+    if !github_token_valid(requested.as_bytes(), GitHubTokenKind::BrowserId) {
         return None;
     }
     Some(match evidence {
-        GitHubRecordedScopeEvidence::Satisfied(id) if id.as_bytes() == requested => {
+        GitHubRecordedScopeEvidence::Satisfied(id) if id == requested => {
             GitHubRecordedScopeStatus::Satisfied
         }
-        GitHubRecordedScopeEvidence::Insufficient(id) if id.as_bytes() == requested => {
+        GitHubRecordedScopeEvidence::Insufficient(id) if id == requested => {
             GitHubRecordedScopeStatus::Insufficient
         }
         _ => GitHubRecordedScopeStatus::Unavailable,
