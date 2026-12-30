@@ -21,6 +21,7 @@ pub mod conversation_pending_approvals;
 pub mod conversation_receipt_replay;
 pub mod conversation_reopen_fence;
 pub mod conversation_terminal_text;
+pub mod control_publication_error;
 mod core_store;
 pub mod create_rollback;
 pub mod creation_evidence;

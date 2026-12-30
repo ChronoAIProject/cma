@@ -45,6 +45,76 @@ text = "Own persisted Agent log segment formats, delayed title metadata, retirem
 check = "person"
 text = "Use CoreStore for Agent command and lane records, bounded ledger reads, and writes on a caller-owned session."
 
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Qualify the exact StopAgent receipt under current store custody."
+items = [
+    "sandbox_transactions::stop_settlement",
+    "sandbox_transactions::stop_settlement::StopAuthority",
+    "sandbox_transactions::stop_settlement::StopAuthority::sandbox",
+    "sandbox_transactions::stop_settlement::StopAuthority::workspace",
+    "sandbox_transactions::stop_settlement::StopAuthority::origin_fence",
+    "sandbox_transactions::stop_settlement::StopAuthority::write_fence",
+    "sandbox_transactions::stop_settlement::StopAuthority::effect",
+    "sandbox_transactions::stop_settlement::StopAuthority::agent",
+    "sandbox_transactions::stop_settlement::StopEffect",
+    "sandbox_transactions::stop_settlement::StopEffect::sandbox",
+    "sandbox_transactions::stop_settlement::StopEffect::workspace",
+    "sandbox_transactions::stop_settlement::StopEffect::origin_fence",
+    "sandbox_transactions::stop_settlement::StopEffect::authority_fence",
+    "sandbox_transactions::stop_settlement::StopEffect::effect",
+    "sandbox_transactions::stop_settlement::StopEffect::slot",
+    "sandbox_transactions::stop_settlement::StopEffect::live_processes",
+    "sandbox_transactions::stop_settlement::stop_effect_matches",
+    "sandbox_transactions::stop_settlement::stop_runtime_evidence_complete",
+    "sandbox_transactions::stop_settlement::StopWriteOverflow",
+    "sandbox_transactions::stop_settlement::StopWriteOverflow::Revision",
+    "sandbox_transactions::stop_settlement::StopWriteOverflow::OriginFence",
+    "sandbox_transactions::stop_settlement::StopWriteGuard",
+    "sandbox_transactions::stop_settlement::StopWriteGuard::revision",
+    "sandbox_transactions::stop_settlement::StopWriteGuard::admitted_fence",
+    "sandbox_transactions::stop_settlement::StopWriteGuard::kind",
+    "sandbox_transactions::stop_settlement::StopWriteGuard::phase",
+    "sandbox_transactions::stop_settlement::StopWriteGuard::expiry",
+    "sandbox_transactions::stop_settlement::StopWriteGuard::live_comparison",
+    "sandbox_transactions::stop_settlement::StopWriteGuard::clock",
+    "sandbox_transactions::stop_settlement::stop_write_guard",
+    "sandbox_transactions::stop_settlement_query",
+    "sandbox_transactions::stop_settlement_query::StopWriteIdentity",
+    "sandbox_transactions::stop_settlement_query::StopWriteIdentity::owner",
+    "sandbox_transactions::stop_settlement_query::StopWriteIdentity::workspace",
+    "sandbox_transactions::stop_settlement_query::StopWriteIdentity::sandbox",
+    "sandbox_transactions::stop_settlement_query::StopWriteIdentity::worktree",
+    "sandbox_transactions::stop_settlement_query::settlement_predicate",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Route legacy and segmented Agent control publication refusals for control and log consumers."
+items = [
+    "control_publication_error",
+    "control_publication_error::rules",
+    "control_publication_error::rules::Publication",
+    "control_publication_error::rules::Publication::Log",
+    "control_publication_error::rules::Publication::LegacyTurnUnsettled",
+    "control_publication_error::rules::Publication::LegacyConflict",
+    "control_publication_error::rules::StorageFailure",
+    "control_publication_error::rules::StorageFailure::Capacity",
+    "control_publication_error::rules::StorageFailure::Domain",
+    "control_publication_error::rules::StorageFailure::Driver",
+    "control_publication_error::rules::ControlFailure",
+    "control_publication_error::rules::ControlFailure::TurnUnsettled",
+    "control_publication_error::rules::ControlFailure::Conflict",
+    "control_publication_error::rules::ControlFailure::Domain",
+    "control_publication_error::rules::ControlFailure::Driver",
+    "control_publication_error::rules::LogFailure",
+    "control_publication_error::rules::LogFailure::SequenceConflict",
+    "control_publication_error::rules::LogFailure::Conflict",
+    "control_publication_error::rules::LogFailure::Unchanged",
+    "control_publication_error::rules::control_failure",
+    "control_publication_error::rules::log_failure",
+]
+
 [[package.metadata.cma.does_not]]
 check = "person"
 text = "Keep service readiness, migration scheduling and transactions involving multiple domain owners in the application."

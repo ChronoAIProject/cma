@@ -659,3 +659,6 @@ mod writer_head_client;
 mod writer_preflight_client;
 mod writer_seal_client;
 mod writer_batch_client;
+
+mod control_publication_error_client;
+mod stop_settlement_client;

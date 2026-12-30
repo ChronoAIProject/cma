@@ -714,3 +714,11 @@ mod writer_seal;
 
 #[path = "boundary/writer_batch.rs"]
 mod writer_batch;
+
+#[path = "boundary/stop_settlement.rs"]
+mod stop_settlement;
+#[path = "boundary/stop_settlement_query.rs"]
+mod stop_settlement_query;
+
+#[path = "boundary/control_publication_error.rs"]
+mod control_publication_error;
