@@ -120,7 +120,6 @@ mod creation_admission;
 pub mod ledger_census;
 pub mod ledger_collection_artifact;
 pub mod ledger_maintenance;
-mod ledger_retirement;
 mod lifecycle_bootstrap;
 mod provenance;
 mod provenance_inventory;

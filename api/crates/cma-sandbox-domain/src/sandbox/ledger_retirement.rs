@@ -1,30 +1,35 @@
 //! Conservative retirement observations; no lifecycle or effect authority.
 use std::collections::{BTreeMap, BTreeSet};
 
-use layer3_adapter::runtime_ledger_retirement::{
+use cma_runtime_wire::runtime_ledger_retirement::{
     ledger_retired_agent_key, ledger_retired_worktree_key, RuntimeLedgerRetirementSnapshot,
     LEDGER_RETIREMENT_SNAPSHOT_FORMAT, MAX_LEDGER_RETIREMENT_RESOURCES,
 };
 
-use super::{
-    Agent, AgentSkillInstallStatus, AgentStatus, SandboxHierarchyRecord, SandboxModelError,
-    WorktreeStatus,
+use crate::{
+    agent::Agent,
+    agent_skill_status::AgentSkillInstallStatus,
+    status::{AgentStatus, WorktreeStatus},
+    SandboxModelError,
 };
 
-impl SandboxHierarchyRecord {
+use super::{hierarchy_records::SandboxHierarchyRecord, ProviderRequest};
+
+impl<Request: ProviderRequest> SandboxHierarchyRecord<Request> {
     /// `self` must contain the complete dependency closure for the requested
     /// groups, obtained by bounded indexed reads in one snapshot transaction.
     /// This remains an observation; the source adapter revalidates at apply.
+    // formal: open — Prove request authority, generation custody and the exact per-group observation plan.
     pub fn ledger_collection_observation(
         &self,
-        request: &layer3_adapter::runtime_ledger_collection::CollectionRequest,
+        request: &cma_runtime_wire::runtime_ledger_collection::CollectionRequest,
         observed_at: String,
         source_sha256: String,
         dependencies_read: u64,
         source_bytes: u64,
-    ) -> Result<layer3_adapter::runtime_ledger_collection::CollectionObservation, SandboxModelError>
+    ) -> Result<cma_runtime_wire::runtime_ledger_collection::CollectionObservation, SandboxModelError>
     {
-        use layer3_adapter::runtime_ledger_collection::{
+        use cma_runtime_wire::runtime_ledger_collection::{
             CollectionGroup, CollectionObservation, LedgerGroupAuthorityV1, LedgerGroupDecisionV1,
             LedgerGroupEvidenceV1, LedgerResourceRevisionV1,
         };
@@ -139,13 +144,14 @@ impl SandboxHierarchyRecord {
         Ok(observation)
     }
 
+    // formal: open — Prove complete hierarchy consistency and settled retirement before the Wire projection.
     pub fn ledger_retirement_observation(
         &self,
         observed_at: String,
         source_sha256: String,
     ) -> Result<RuntimeLedgerRetirementSnapshot, SandboxModelError> {
         self.sandbox.validate()?;
-        if crate::seconds_from_rfc3339(&observed_at).is_none()
+        if cma_types::seconds_from_rfc3339(&observed_at).is_none()
             || self.agents.len() > MAX_LEDGER_RETIREMENT_RESOURCES
             || self.worktrees.len() > MAX_LEDGER_RETIREMENT_RESOURCES
             || self.workspaces.len() > MAX_LEDGER_RETIREMENT_RESOURCES
@@ -254,12 +260,13 @@ impl SandboxHierarchyRecord {
     }
 }
 
+// formal: open — Prove exact retained Agent and operation settlement without changing timestamp handling.
 fn settled(agent: &Agent) -> bool {
     agent.status == AgentStatus::Deleted
         && agent
             .deleted_at
             .as_deref()
-            .is_some_and(|at| crate::seconds_from_rfc3339(at).is_some())
+            .is_some_and(|at| cma_types::seconds_from_rfc3339(at).is_some())
         && agent.work.is_settled()
         && agent.work.worktree_recoveries.is_empty()
         && agent
@@ -281,6 +288,7 @@ fn settled(agent: &Agent) -> bool {
             .is_none_or(|message| message.is_terminal())
 }
 
+// formal: no decision — Construct the original ledger observation field refusal.
 fn invalid() -> SandboxModelError {
     SandboxModelError::invalid_value("sandbox.ledger_retirement_observation")
 }

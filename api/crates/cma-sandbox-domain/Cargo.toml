@@ -3734,6 +3734,8 @@ items = [
     "sandbox::hierarchy_records::SandboxInventoryRecord::counts",
     "sandbox::hierarchy_records::SandboxHierarchyRecord",
     "sandbox::hierarchy_records::SandboxHierarchyRecord::sandbox",
+    "sandbox::hierarchy_records::SandboxHierarchyRecord::ledger_collection_observation",
+    "sandbox::hierarchy_records::SandboxHierarchyRecord::ledger_retirement_observation",
     "sandbox::hierarchy_records::SandboxHierarchyRecord::workspaces",
     "sandbox::hierarchy_records::SandboxHierarchyRecord::worktrees",
     "sandbox::hierarchy_records::SandboxHierarchyRecord::agents",
