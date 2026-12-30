@@ -1,3 +1,5 @@
+use std::future::Future;
+
 use cma_operation_runner::receiver::{
     image_rollback_read, provider_permit_replay, provider_replay_read, ImageRollbackRead,
     ProviderPermit, ProviderReplayRead, RollbackAnchor,
@@ -25,15 +27,22 @@ pub(super) async fn read_provider_replay(
 ) -> Result<Option<ProviderReplay>, SandboxStoreError> {
     match provider_replay_read(claim.lease.op_kind, claim.lease.phase) {
         ProviderReplayRead::ColdRollback => {
-            let has_rollback = store.has_journaled_cold_allocation(claim).await?
-                || store
-                    .read_detached_v2_create_rollback(claim)
-                    .await?
-                    .is_some()
-                || store
-                    .read_v2_claim_guard_for_rollback(claim)
-                    .await?
-                    .is_some();
+            let has_rollback = cold_rollback_evidence(
+                store.has_journaled_cold_allocation(claim),
+                async {
+                    Ok(store
+                        .read_detached_v2_create_rollback(claim)
+                        .await?
+                        .is_some())
+                },
+                async {
+                    Ok(store
+                        .read_v2_claim_guard_for_rollback(claim)
+                        .await?
+                        .is_some())
+                },
+            )
+            .await?;
             Ok(has_rollback.then_some(ProviderReplay::CreateRollback))
         }
         // A prepared Create's Phase R fences its original Claim at the
@@ -60,6 +69,14 @@ pub(super) async fn read_provider_replay(
         }
         ProviderReplayRead::NoReplay => Ok(None),
     }
+}
+
+async fn cold_rollback_evidence<E>(
+    journal: impl Future<Output = Result<bool, E>>,
+    detached: impl Future<Output = Result<bool, E>>,
+    guard: impl Future<Output = Result<bool, E>>,
+) -> Result<bool, E> {
+    Ok(journal.await? || detached.await? || guard.await?)
 }
 
 // formal: core — Read the rollback anchor and carry out the selected launch permit reads. | receiver::image_rollback_read
@@ -153,6 +170,63 @@ fn scoped_replay<T>(
     RECEIVER_SCOPE
         .try_with(|scope| scope.provider_replay.as_ref().and_then(select))
         .map_err(|_| PhaseBError::CustodyLost)
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn cold_rollback_reads_stop_at_the_first_evidence_or_store_error() {
+    use std::cell::RefCell;
+
+    for (answers, expected, reads) in [
+        ([Ok(true), Ok(true), Ok(true)], Ok(true), &["journal"][..]),
+        (
+            [Ok(false), Ok(true), Ok(true)],
+            Ok(true),
+            &["journal", "detached"],
+        ),
+        (
+            [Ok(false), Ok(false), Ok(true)],
+            Ok(true),
+            &["journal", "detached", "guard"],
+        ),
+        (
+            [Ok(false), Ok(false), Ok(false)],
+            Ok(false),
+            &["journal", "detached", "guard"],
+        ),
+        (
+            [Err("journal"), Ok(true), Ok(true)],
+            Err("journal"),
+            &["journal"],
+        ),
+        (
+            [Ok(false), Err("detached"), Ok(true)],
+            Err("detached"),
+            &["journal", "detached"],
+        ),
+        (
+            [Ok(false), Ok(false), Err("guard")],
+            Err("guard"),
+            &["journal", "detached", "guard"],
+        ),
+    ] {
+        let observed = RefCell::new(Vec::new());
+        let read = |source, answer| {
+            let observed = &observed;
+            async move {
+                observed.borrow_mut().push(source);
+                answer
+            }
+        };
+        let result = cold_rollback_evidence(
+            read("journal", answers[0]),
+            read("detached", answers[1]),
+            read("guard", answers[2]),
+        )
+        .await;
+        assert_eq!(result, expected);
+        assert_eq!(observed.into_inner().as_slice(), reads);
+    }
 }
 
 #[cfg(test)]
