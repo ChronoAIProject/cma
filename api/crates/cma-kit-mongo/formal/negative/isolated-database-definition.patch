@@ -1,5 +1,5 @@
 --- a/src/isolation_spec.rs
 +++ b/src/isolation_spec.rs
-@@ -6 +6 @@
+@@ -6,1 +6,1 @@
 -    allowed == (fields == 2
 +    allowed ==> (fields == 2

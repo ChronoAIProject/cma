@@ -1,5 +1,5 @@
 --- a/src/diagnostics/rules_spec.rs
 +++ b/src/diagnostics/rules_spec.rs
-@@ -10 +10 @@
+@@ -10,1 +10,1 @@
 -    &&& (index == 0 || nanos > limits[index as int - 1])
 +    &&& (index == 0 || nanos >= limits[index as int - 1])

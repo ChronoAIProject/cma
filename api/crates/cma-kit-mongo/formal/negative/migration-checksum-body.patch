@@ -1,5 +1,5 @@
 --- a/src/migrations/rules.rs
 +++ b/src/migrations/rules.rs
-@@ -29 +29 @@
+@@ -29,1 +29,1 @@
 -    supplied == expected
 +    supplied != expected

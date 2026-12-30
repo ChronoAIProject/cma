@@ -1,5 +1,5 @@
 --- a/src/diagnostics/rules.rs
 +++ b/src/diagnostics/rules.rs
-@@ -21 +21 @@
+@@ -21,1 +21,1 @@
 -    } else if nanos <= DURATION_BOUNDS_US[3] as u128 * 1_000 {
 +    } else if nanos < DURATION_BOUNDS_US[3] as u128 * 1_000 {

@@ -1,5 +1,5 @@
 --- a/src/migrations/rules_spec.rs
 +++ b/src/migrations/rules_spec.rs
-@@ -19 +19 @@
+@@ -19,1 +19,1 @@
 -    &&& (result == Ok(true)) == (completed == Some(true) && receipt is Text)
 +    &&& (result == Ok(true)) ==> (completed == Some(true) && receipt is Text)
