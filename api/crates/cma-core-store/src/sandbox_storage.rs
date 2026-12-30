@@ -1,5 +1,6 @@
 //! Shared BSON record and MongoDB topology adapters for Sandbox storage.
 
+pub mod claim_membership;
 pub mod event_records;
 mod event_retry;
 pub mod event_rules;

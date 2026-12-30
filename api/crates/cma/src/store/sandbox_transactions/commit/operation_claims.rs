@@ -4,15 +4,19 @@ use crate::telemetry::work::lifecycle::{Transaction, TransactionOutcome, Transac
 use cma_am_mongo_primitives::guarded::{
     check_fence, preempt_with_known_fence, FenceCheck, PreemptionOutcome,
 };
+use cma_core_store::sandbox_storage::claim_membership::{
+    sandbox_claim_member_terminated, terminated_sandbox_candidate_owners,
+};
 use cma_core_store::sandbox_storage::operation_claim::{
     admits_lost_create_issuance, advance_operation_claim, displaced_lease_release_phases,
     incumbent_renewal_plan, incumbent_renewal_readback_matches, operation_claim_admission,
     operation_claim_read, operation_claim_successor, ClaimAdmission, ClaimEpoch, ClaimLeaseRead,
     ClaimPolicy, IncumbentRenewal,
 };
+use layer2_core::agent_ownership::WorkScope;
 use layer2_core::sandbox::lifecycle::OpExecPhase;
 use mongodb::bson::{self, Bson, Document};
-use mongodb::options::{ReadConcern, ReadPreference, WriteConcern};
+use mongodb::{options::WriteConcern, Collection};
 
 use super::super::atomic_retire::guard_error;
 use super::super::sandbox_save::operation_phase::{
@@ -84,26 +88,29 @@ impl MongoSandboxPhases<'_> {
         &self,
         member_id: &str,
     ) -> Result<bool, SandboxStoreError> {
-        if member_id.is_empty() {
-            return Ok(false);
-        }
-        let members = self
-            .store
+        sandbox_claim_member_terminated(&Self::claim_members(self.store), member_id).await
+    }
+
+    pub(in crate::store) async fn terminated_candidate_owners(
+        store: &MongoSandboxStore,
+        scope: &WorkScope<'_>,
+        now_ms: i64,
+    ) -> Result<Vec<String>, SandboxStoreError> {
+        terminated_sandbox_candidate_owners(
+            &store.sandboxes,
+            &Self::claim_members(store),
+            scope.buckets,
+            scope.member_instance_id,
+            now_ms,
+        )
+        .await
+    }
+
+    fn claim_members(store: &MongoSandboxStore) -> Collection<Document> {
+        store
             .client
-            .database(&self.store.sandboxes.namespace().db)
-            .collection::<Document>(crate::store::agent_ownership::MEMBERS);
-        let row = members
-            .find_one(doc! {
-                "_id": member_id,
-                "terminated_by_incarnation": { "$type": "string", "$ne": "" },
-                "$expr": { "$lte": ["$expires_at", "$$NOW"] },
-            })
-            .projection(doc! { "_id": 1 })
-            .selection_criteria(ReadPreference::Primary.into())
-            .read_concern(ReadConcern::majority())
-            .await
-            .map_err(unavailable)?;
-        Ok(row.is_some())
+            .database(&store.sandboxes.namespace().db)
+            .collection(crate::store::agent_ownership::MEMBERS)
     }
 
     /// Extend the local owner's still-live operation lease without bumping fence

@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/operation_claim.rs
++++ b/src/sandbox_storage/operation_claim.rs
+@@ -265,3 +265,3 @@
+ pub fn claim_termination_member(member: &str) -> bool {
+-    !member.is_empty()
++    member.is_empty()
+ }

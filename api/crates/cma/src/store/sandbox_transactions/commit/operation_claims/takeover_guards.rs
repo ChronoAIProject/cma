@@ -1,82 +1,20 @@
-//! Takeover guard verification and candidate-owner termination lookup.
+//! Takeover guard verification.
 
 use super::*;
 use crate::sandbox::worker::fenced_timeout::{Confirmed, OperationContext, RollbackCause};
 use crate::sandbox::{IssuanceIdentity, IssuanceState};
 use crate::store::outbox_debts::{DebtResource, GuardRef, Origin, PreparedMintIdentity};
 use crate::store::sandbox_transactions::sandbox_save::operation_phase::{
-    unavailable, MongoSandboxPhases, RollbackMarker,
+    MongoSandboxPhases, RollbackMarker,
 };
 use cma_am_mongo_primitives::guarded::{check_fence, FenceCheck};
-use futures_util::TryStreamExt as _;
-use layer2_core::agent_ownership::WorkScope;
 use layer2_core::sandbox::lifecycle::OpExecPhase;
 use layer2_core::CompensationDebtKind;
-use mongodb::bson::{self, doc, Bson, Document};
-use mongodb::options::{ReadConcern, ReadPreference};
+use mongodb::bson::{self, doc, Document};
 
 use super::super::super::atomic_retire::guard_error;
 
 impl MongoSandboxPhases<'_> {
-    /// Query the exact foreign owners of active candidate operations in `scope`
-    /// and return those durably marked terminated in `cma_agent_manager_members`.
-    pub(in crate::store) async fn terminated_candidate_owners(
-        store: &MongoSandboxStore,
-        scope: &WorkScope<'_>,
-        now_ms: i64,
-    ) -> Result<Vec<String>, SandboxStoreError> {
-        if scope.buckets.is_empty() {
-            return Ok(Vec::new());
-        }
-        let buckets: Vec<i32> = scope.buckets.iter().copied().map(i32::from).collect();
-        let owners = store
-            .sandboxes
-            .distinct(
-                "op_lease.owner_member",
-                doc! {
-                    "shard_id": { "$in": buckets },
-                    "status": { "$in": ["provisioning", "pausing", "reviving", "rotating"] },
-                    "op_lease.phase": { "$in": ["executing", "fencing_rollback"] },
-                    "op_lease.owner_member": { "$ne": scope.member_instance_id },
-                    "op_lease.lease_until_ms": { "$gt": now_ms },
-                },
-            )
-            .await
-            .map_err(unavailable)?;
-        let foreign: Vec<String> = owners
-            .into_iter()
-            .filter_map(|value| match value {
-                Bson::String(member) if !member.is_empty() => Some(member),
-                _ => None,
-            })
-            .collect();
-        if foreign.is_empty() {
-            return Ok(Vec::new());
-        }
-        let members = store
-            .client
-            .database(&store.sandboxes.namespace().db)
-            .collection::<Document>(crate::store::agent_ownership::MEMBERS);
-        let rows: Vec<Document> = members
-            .find(doc! {
-                "_id": { "$in": foreign },
-                "terminated_by_incarnation": { "$type": "string", "$ne": "" },
-                "$expr": { "$lte": ["$expires_at", "$$NOW"] },
-            })
-            .projection(doc! { "_id": 1 })
-            .selection_criteria(ReadPreference::Primary.into())
-            .read_concern(ReadConcern::majority())
-            .await
-            .map_err(unavailable)?
-            .try_collect()
-            .await
-            .map_err(unavailable)?;
-        Ok(rows
-            .into_iter()
-            .filter_map(|row| row.get_str("_id").ok().map(str::to_owned))
-            .collect())
-    }
-
     pub(super) async fn apply_lost_create_issuance_rollback(
         &self,
         ctx: &OperationContext,

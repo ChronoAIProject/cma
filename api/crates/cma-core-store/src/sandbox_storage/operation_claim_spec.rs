@@ -106,4 +106,12 @@ verus! {
             }
         }
     }
+
+    pub open spec fn claim_termination_member_rule(member: &str, allowed: bool) -> bool {
+        allowed <==> member@.len() > 0
+    }
+
+    pub open spec fn claim_termination_batch_rule<T>(batch: &[T], allowed: bool) -> bool {
+        allowed <==> batch@.len() > 0
+    }
 }

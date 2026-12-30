@@ -257,3 +257,19 @@ pub fn displaced_lease_release_phases(
         OpExecPhase::FencingRollback => Some(&["fencing_rollback"]),
     }
 }
+
+/// Admit a membership query for a retained member name that is present.
+#[cfg_attr(verus_keep_ghost, verus_spec(allowed =>
+    ensures claim_termination_member_rule(member, allowed)
+))]
+pub fn claim_termination_member(member: &str) -> bool {
+    !member.is_empty()
+}
+
+/// Issue the next lookup only when there are actual buckets or members to query.
+#[cfg_attr(verus_keep_ghost, verus_spec(allowed =>
+    ensures claim_termination_batch_rule(batch, allowed)
+))]
+pub fn claim_termination_batch<T>(batch: &[T]) -> bool {
+    !batch.is_empty()
+}

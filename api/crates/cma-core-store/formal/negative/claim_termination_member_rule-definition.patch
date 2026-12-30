@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/operation_claim_spec.rs
++++ b/src/sandbox_storage/operation_claim_spec.rs
+@@ -110,3 +110,3 @@
+     pub open spec fn claim_termination_member_rule(member: &str, allowed: bool) -> bool {
+-        allowed <==> member@.len() > 0
++        allowed ==> member@.len() > 0
+     }

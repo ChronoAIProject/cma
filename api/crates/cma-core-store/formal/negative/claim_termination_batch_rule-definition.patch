@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/operation_claim_spec.rs
++++ b/src/sandbox_storage/operation_claim_spec.rs
+@@ -114,3 +114,3 @@
+     pub open spec fn claim_termination_batch_rule<T>(batch: &[T], allowed: bool) -> bool {
+-        allowed <==> batch@.len() > 0
++        allowed ==> batch@.len() > 0
+     }

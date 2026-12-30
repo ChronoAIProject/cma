@@ -1,8 +1,9 @@
 use cma_core_store::sandbox_storage::operation_claim::{
-    admits_lost_create_issuance, advance_operation_claim, displaced_lease_release_phases,
-    incumbent_renewal_plan, incumbent_renewal_readback_matches, operation_claim_admission,
-    operation_claim_read, operation_claim_successor, ClaimEpoch, ClaimLeaseRead, ClaimPolicy,
-    ClaimSuccessor, IncumbentRenewal, LostIssuance,
+    admits_lost_create_issuance, advance_operation_claim, claim_termination_batch,
+    claim_termination_member, displaced_lease_release_phases, incumbent_renewal_plan,
+    incumbent_renewal_readback_matches, operation_claim_admission, operation_claim_read,
+    operation_claim_successor, ClaimEpoch, ClaimLeaseRead, ClaimPolicy, ClaimSuccessor,
+    IncumbentRenewal, LostIssuance,
 };
 use cma_operation_runner::receiver::{
     receiver_quiescence_frame, receiver_resource_frame, ReceiverClaim, ReceiverIdentity,
@@ -222,5 +223,25 @@ verus! {
         let ghost rollback_only = after matches Some(phases)
             && phases@.len() == 1 && phases@[0]@ == "fencing_rollback"@;
         assert(exact && executing_order && rollback_only && wrong is None); // checks displaced_lease_release_rule with operation_claim_client::linked_displaced_lease_release in operation_claim::displaced_lease_release_preserves_the_ordered_predecessor_phases
+    }
+
+    pub fn linked_claim_termination_member(member: &str) {
+        let actual = claim_termination_member(member);
+        let present = claim_termination_member("am-a");
+        let blank = claim_termination_member(" ");
+        let missing = claim_termination_member("");
+        proof {
+            reveal_strlit("am-a");
+            reveal_strlit(" ");
+            reveal_strlit("");
+        }
+        assert(actual == (member@.len() > 0) && present && blank && !missing); // checks claim_termination_member_rule with operation_claim_client::linked_claim_termination_member in operation_claim::termination_lookups_require_real_member_names
+    }
+
+    pub fn linked_claim_termination_batch(batch: &[u16]) {
+        let actual = claim_termination_batch(batch);
+        let ready = claim_termination_batch(&[7u16, 2u16]);
+        let empty = claim_termination_batch(&[] as &[u16]);
+        assert(actual == (batch@.len() > 0) && ready && !empty); // checks claim_termination_batch_rule with operation_claim_client::linked_claim_termination_batch in operation_claim::termination_lookups_require_real_member_names
     }
 }

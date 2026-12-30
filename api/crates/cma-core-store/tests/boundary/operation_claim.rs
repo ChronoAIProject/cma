@@ -343,3 +343,19 @@ fn displaced_lease_release_preserves_the_ordered_predecessor_phases() {
     lease.owner_member.clear();
     assert_eq!(displaced_lease_release_phases(Sandbox, &lease), None);
 }
+
+#[test]
+fn termination_lookups_require_real_member_names() {
+    use cma_core_store::sandbox_storage::operation_claim::{
+        claim_termination_batch, claim_termination_member,
+    };
+
+    assert!(!claim_termination_member(""));
+    assert!(claim_termination_member(" "));
+    assert!(claim_termination_member("am-a"));
+    assert!(claim_termination_member("é"));
+    assert!(claim_termination_batch(&[7u16, 2u16]));
+    assert!(!claim_termination_batch(&[] as &[u16]));
+    assert!(claim_termination_batch(&["am-a", "am-b"]));
+    assert!(!claim_termination_batch(&[] as &[&str]));
+}
