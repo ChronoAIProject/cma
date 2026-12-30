@@ -45,7 +45,8 @@ pub fn check_agent_tool_lineage_current(agent: &AgentId, lineage: AgentToolLinea
         sandbox_status: SandboxStatus::Active, workspace_status: WorkspaceStatus::Ready,
         worktree: AgentToolWorktree::Ready, live_start_fence: None,
     };
-    assert(agent_tool_lineage_current(restarting));
+    let allowed = agent_tool_lineage_current(restarting);
+    assert(allowed);
 }
 
 pub fn check_agent_tool_initial_candidate(
