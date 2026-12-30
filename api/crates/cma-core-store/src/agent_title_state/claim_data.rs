@@ -50,7 +50,7 @@ pub(super) fn lease_filter(fields: Document, regenerating: bool) -> Document {
     }
 }
 
-pub(in crate::store) fn checked_claim_times(
+pub fn checked_claim_times(
     now: SystemTime,
     expires_at: SystemTime,
 ) -> Result<(DateTime, DateTime), AgentTitleStoreError> {

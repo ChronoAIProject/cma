@@ -8,11 +8,11 @@ use layer2_core::sandbox::{
 use layer2_core::seconds_from_rfc3339;
 use mongodb::bson::{doc, Bson, DateTime, Document};
 
-#[path = "agent_title_claim_data.rs"]
 mod claim_data;
-pub(super) use claim_data::checked_claim_times;
+pub mod effect;
+pub use claim_data::checked_claim_times;
 
-pub(super) const TITLE: &str = "title";
+pub const TITLE: &str = "title";
 const SOURCE: &str = "title_source";
 const SET_AT: &str = "title_set_at";
 const ATTEMPTED: &str = "title_attempted";
@@ -29,8 +29,8 @@ const COMMIT_EXPIRES_AT: &str = "title_commit_expires_at";
 
 const TITLE_FIELDS: &[&str] = &[
     TITLE,
-    super::agent_title_effect::FLOOR,
-    super::agent_title_effect::CUSTODY,
+    effect::FLOOR,
+    effect::CUSTODY,
     "title_attempt_count",
     "title_next_attempt_at",
     "title_settled",
@@ -51,20 +51,20 @@ const TITLE_FIELDS: &[&str] = &[
 ];
 
 #[derive(Clone)]
-pub(super) struct StoredClaim {
-    pub(super) holder: String,
-    pub(super) token: String,
-    pub(super) mode: AgentTitleClaimMode,
-    pub(super) acquired_at: DateTime,
-    pub(super) expires_at: DateTime,
+pub struct StoredClaim {
+    holder: String,
+    token: String,
+    mode: AgentTitleClaimMode,
+    acquired_at: DateTime,
+    pub expires_at: DateTime,
 }
 
 impl StoredClaim {
-    pub(super) fn matches_request(&self, request: &AgentTitleClaimRequest) -> bool {
+    pub fn matches_request(&self, request: &AgentTitleClaimRequest) -> bool {
         self.holder == request.holder() && self.token == request.token()
     }
 
-    pub(super) fn matches_claim(&self, claim: &AgentTitleClaim) -> bool {
+    pub fn matches_claim(&self, claim: &AgentTitleClaim) -> bool {
         self.holder == claim.holder()
             && self.token == claim.token()
             && self.mode == claim.mode()
@@ -72,7 +72,7 @@ impl StoredClaim {
             && self.expires_at == DateTime::from_system_time(claim.expires_at())
     }
 
-    pub(super) fn to_claim(&self, request: &AgentTitleClaimRequest) -> AgentTitleClaim {
+    pub fn to_claim(&self, request: &AgentTitleClaimRequest) -> AgentTitleClaim {
         AgentTitleClaim::acquired(
             request.clone(),
             self.mode,
@@ -82,25 +82,25 @@ impl StoredClaim {
     }
 }
 
-pub(super) struct TitleState {
-    pub(super) attempted: bool,
-    pub(super) effect: layer2_core::sandbox::AgentTitleEffectState,
-    pub(super) retry: super::agent_title_retry::TitleRetry,
-    pub(super) lease: Option<StoredClaim>,
-    pub(super) stored: Option<StoredAgentTitle>,
-    pub(super) completed_claim: Option<StoredClaim>,
-    pub(super) user_commit_token: Option<String>,
+pub struct TitleState {
+    pub attempted: bool,
+    pub effect: layer2_core::sandbox::AgentTitleEffectState,
+    pub retry: crate::title_retry::TitleRetry,
+    pub lease: Option<StoredClaim>,
+    pub stored: Option<StoredAgentTitle>,
+    pub completed_claim: Option<StoredClaim>,
+    pub user_commit_token: Option<String>,
 }
 
 impl TitleState {
-    pub(super) fn completed_by(&self, claim: &AgentTitleClaim) -> bool {
+    pub fn completed_by(&self, claim: &AgentTitleClaim) -> bool {
         self.completed_claim
             .as_ref()
             .is_some_and(|completed| completed.matches_claim(claim))
     }
 }
 
-pub(super) fn initial_title_fields(agent: &Agent) -> Result<Document, SandboxStoreError> {
+pub fn initial_title_fields(agent: &Agent) -> Result<Document, SandboxStoreError> {
     let title = agent
         .title
         .as_ref()
@@ -131,17 +131,17 @@ pub(super) fn initial_title_fields(agent: &Agent) -> Result<Document, SandboxSto
     })
 }
 
-pub(super) fn preserve_title_fields(replacement: &mut Document) {
+pub fn preserve_title_fields(replacement: &mut Document) {
     for field in TITLE_FIELDS {
         replacement.remove(*field);
     }
 }
 
-pub(super) fn record_title_value(agent: &Agent) -> Bson {
+pub fn record_title_value(agent: &Agent) -> Bson {
     optional_string(agent.title.as_deref())
 }
 
-pub(super) fn read_title_state(
+pub fn read_title_state(
     document: &Document,
     agent: &Agent,
 ) -> Result<TitleState, AgentTitleStoreError> {
@@ -221,8 +221,8 @@ pub(super) fn read_title_state(
     }
     Ok(TitleState {
         attempted,
-        effect: super::agent_title_effect::read(document)?,
-        retry: super::agent_title_retry::read(document)?,
+        effect: effect::read(document)?,
+        retry: crate::title_retry::read(document)?,
         lease,
         stored,
         completed_claim,
@@ -230,20 +230,20 @@ pub(super) fn read_title_state(
     })
 }
 
-pub(super) fn claim_fields(claim: &AgentTitleClaim, regenerating: bool) -> Document {
-    let mut fields = super::agent_title_retry::claim_fields(claim);
+pub fn claim_fields(claim: &AgentTitleClaim, regenerating: bool) -> Document {
+    let mut fields = crate::title_retry::claim_fields(claim);
     fields.insert(ATTEMPTED, true);
     claim_data::write_lease(&mut fields, claim, regenerating);
     fields
 }
 
-pub(super) fn lease_filter(claim: &AgentTitleClaim, regenerating: bool) -> Document {
+pub fn lease_filter(claim: &AgentTitleClaim, regenerating: bool) -> Document {
     let mut filter = Document::new();
     insert_claim(&mut filter, ClaimFields::lease(), claim);
     claim_data::lease_filter(filter, regenerating)
 }
 
-pub(super) fn automatic_completion_fields(
+pub fn automatic_completion_fields(
     claim: &AgentTitleClaim,
     title: &AgentTitle,
     source: AgentTitleSource,
@@ -260,11 +260,7 @@ pub(super) fn automatic_completion_fields(
     fields
 }
 
-pub(super) fn user_completion_fields(
-    title: &AgentTitle,
-    set_at: &str,
-    operation_token: &str,
-) -> Document {
+pub fn user_completion_fields(title: &AgentTitle, set_at: &str, operation_token: &str) -> Document {
     let mut fields = completed_fields(title, AgentTitleSource::User, set_at, operation_token);
     clear_claim(&mut fields, ClaimFields::lease());
     fields.insert(claim_data::REGENERATION_LEASE, Bson::Null);
@@ -482,7 +478,3 @@ fn mode_name(mode: AgentTitleClaimMode) -> &'static str {
 fn corrupt<T>() -> Result<T, AgentTitleStoreError> {
     Err(AgentTitleStoreError::Corrupt)
 }
-
-#[cfg(test)]
-#[path = "agent_title_rollback_tests.rs"]
-mod rollback_tests;

@@ -1,15 +1,15 @@
-use super::*;
-pub(in crate::store) const FLOOR: &str = "title_effect_floor";
-pub(in crate::store) const CUSTODY: &str = "title_effect_custody";
+use layer2_core::sandbox::{AgentTitleEffect, AgentTitleEffectState, AgentTitleStoreError};
+use mongodb::bson::{doc, Bson, Document};
+
+pub const FLOOR: &str = "title_effect_floor";
+pub const CUSTODY: &str = "title_effect_custody";
 const MAX_BYTES: usize = 4096;
 
-pub(in crate::store) fn initial_fields() -> Document {
+pub fn initial_fields() -> Document {
     doc! {FLOOR: 1_i32, CUSTODY: Bson::Null}
 }
 
-pub(in crate::store) fn read(
-    row: &Document,
-) -> Result<AgentTitleEffectState, AgentTitleStoreError> {
+pub fn read(row: &Document) -> Result<AgentTitleEffectState, AgentTitleStoreError> {
     match (row.get(FLOOR), row.get(CUSTODY)) {
         (None, None) => Ok(AgentTitleEffectState::Legacy),
         (Some(Bson::Int32(1)), Some(Bson::Null)) => Ok(AgentTitleEffectState::Ready),
@@ -43,7 +43,7 @@ pub(in crate::store) fn read(
         _ => Err(AgentTitleStoreError::Corrupt),
     }
 }
-pub(super) fn encode(effect: &AgentTitleEffect) -> Result<Document, AgentTitleStoreError> {
+pub fn encode(effect: &AgentTitleEffect) -> Result<Document, AgentTitleStoreError> {
     effect.intent.validate()?;
     let value =
         mongodb::bson::serialize_to_document(effect).map_err(|_| AgentTitleStoreError::Corrupt)?;
@@ -57,6 +57,6 @@ pub(super) fn encode(effect: &AgentTitleEffect) -> Result<Document, AgentTitleSt
     Ok(value)
 }
 
-pub(in crate::store) fn legacy_unknown_fields() -> Document {
+pub fn legacy_unknown_fields() -> Document {
     doc! {FLOOR: 2_i32, CUSTODY: {"version": 1_i32, "legacy_unresolved": true}}
 }
