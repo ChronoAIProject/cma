@@ -9,6 +9,7 @@ mod agent_work_fence_client;
 mod agent_retirement_stop_client;
 mod retired_cleanup_client;
 mod binding_authority_client;
+mod background_checkpoint_record_client;
 mod background_checkpoint_plan_client;
 mod background_checkpoint_progress_client;
 mod background_checkpoint_work_client;

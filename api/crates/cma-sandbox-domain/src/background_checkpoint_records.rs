@@ -13,6 +13,8 @@ use crate::runtime_binding::RuntimeBinding;
 use crate::status::SandboxStatus;
 use crate::SandboxModelError;
 
+mod checkpoint;
+pub use checkpoint::{background_checkpoint_preserved, SandboxBackgroundCheckpoint};
 mod plan;
 pub use plan::{same_background_checkpoint_plan, SandboxBackgroundCheckpointPlan};
 mod progress;
@@ -33,15 +35,6 @@ pub trait BackgroundCheckpointSource<Request> {
     fn checkpoint_home(&self) -> Option<&SandboxHome<Request>>;
     fn checkpoint_latest_epoch(&self) -> Option<u64>;
     fn checkpoint_reserved_epoch(&self) -> u64;
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct SandboxBackgroundCheckpoint<Request> {
-    pub plan: SandboxBackgroundCheckpointPlan<Request>,
-    pub progress: SandboxBackgroundCheckpointProgress,
-    pub started_at: String,
-    pub work: BackgroundCheckpointWork,
 }
 
 impl<Request: HomeSnapshotJobPolicy + CleanupRequest + Clone> SandboxBackgroundCheckpoint<Request> {
