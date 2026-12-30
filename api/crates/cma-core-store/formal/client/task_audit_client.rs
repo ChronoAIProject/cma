@@ -389,8 +389,8 @@ verus! {
             CollectionIdentity { subtype: 4, bytes: expected.bytes },
             CollectionIdentity { subtype: 3, bytes: expected.bytes });
         assert(changed_subtype matches Err(label) && label@ == "invalid_snapshot"@); // checks audit_snapshot_recheck_rule with task_audit_client::snapshot_recheck in task_audit::snapshot_recheck_compares_subtype_and_every_byte
-        let same = audit_snapshot_recheck(report, expected, expected);
-        assert(same == Ok(report));
+        let same = audit_snapshot_recheck(41u64, expected, expected);
+        assert(same == Ok(41u64));
         let actual = audit_snapshot_recheck(report, expected, observed);
         assert(actual.is_ok() == (
             expected.subtype == observed.subtype
