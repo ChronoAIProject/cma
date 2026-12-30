@@ -1,7 +1,4 @@
 use super::{integer, string, Bson, Document, WriterError};
-use cma_sandbox_ops::outbox_debt_rules::{
-    outbox_claim_metadata, outbox_claim_revision, ClaimShape,
-};
 
 pub(super) struct ClaimMetadata {
     pub(super) revision: Option<u64>,
@@ -10,28 +7,23 @@ pub(super) struct ClaimMetadata {
 
 impl ClaimMetadata {
     pub(super) fn read(row: &Document) -> Self {
-        let revision = outbox_claim_revision(integer(row, "claim_revision").ok());
-        let (shape, member, expiry, marker) = match row.get("claim") {
-            None => (ClaimShape::Missing, false, false, false),
-            Some(Bson::Document(claim)) => (
-                ClaimShape::Document,
-                string(claim, "member").is_ok(),
-                integer(claim, "expires_at_ms").is_ok(),
-                matches!(
-                    claim.get("invalid_metadata"),
-                    None | Some(Bson::Boolean(false))
-                ),
-            ),
-            _ => (ClaimShape::Malformed, false, false, false),
+        let revision = integer(row, "claim_revision")
+            .ok()
+            .filter(|revision| *revision > 0)
+            .map(|revision| revision as u64);
+        let valid = match row.get("claim") {
+            None => !row.contains_key("claim_revision") || revision.is_some(),
+            Some(Bson::Document(claim)) => {
+                revision.is_some()
+                    && string(claim, "member").is_ok()
+                    && integer(claim, "expires_at_ms").is_ok()
+                    && matches!(
+                        claim.get("invalid_metadata"),
+                        None | Some(Bson::Boolean(false))
+                    )
+            }
+            _ => false,
         };
-        let valid = outbox_claim_metadata(
-            shape,
-            row.contains_key("claim_revision"),
-            revision.is_some(),
-            member,
-            expiry,
-            marker,
-        );
         Self { revision, valid }
     }
 }

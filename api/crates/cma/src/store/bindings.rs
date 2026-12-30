@@ -1,13 +1,8 @@
 //! Durable binding reservations share the Sandbox transaction boundary.
-use cma_gateway::binding_documents::{binding_save_documents, BindingSaveDocuments};
-use cma_gateway::binding_store::{
-    binding_by_id, binding_driver_error as driver, conversation_by_id, conversation_for_agent,
-    conversation_page, require_single_binding_match, BindingKeyReader, PendingBindingPage,
-    PendingBindingRecords,
-};
 use futures_util::TryStreamExt;
 use layer2_core::sandbox::binding::store::{
     conversation_storage_key, validate_binding_write, validate_conversation_write,
+    validate_page_limit,
 };
 use layer2_core::sandbox::binding::{BindingConversation, BindingStore, ProviderBinding};
 use layer2_core::sandbox::store::SandboxStoreError;
@@ -18,7 +13,7 @@ use mongodb::{
 };
 
 use super::durability::majority_collection;
-use super::sandbox_mongo::MongoSandboxStore;
+use super::sandbox_mongo::{is_duplicate_key, MongoSandboxStore};
 use super::schema::{Contract, StartupObserver, DOCUMENT_SCHEMA_VERSION};
 #[cfg(test)]
 use mongodb::IndexModel;
@@ -28,9 +23,7 @@ mod commands;
 pub(super) use commands::command_fence_error;
 mod conversations;
 mod custody;
-#[cfg(test)]
-#[path = "bindings/key_classification/tests.rs"]
-mod key_classification_tests;
+mod key_classification;
 mod profile_transfer;
 mod reprovision;
 mod reset;
@@ -141,18 +134,27 @@ impl BindingStore for MongoSandboxStore {
         self.reset_conversation(request, enabled).await
     }
     async fn contains_key_hash(&self, hash: &str) -> Result<bool, SandboxStoreError> {
-        self.binding_key_reader().contains(hash).await
+        Ok(self
+            .bindings
+            .records
+            .find_one(doc! {"$or": [{"record.key_sha256": hash}, {"key_history": hash}]})
+            .await
+            .map_err(driver)?
+            .is_some())
     }
     async fn classify_worker_key_hash(&self, hash: &str) -> Result<bool, SandboxStoreError> {
-        self.binding_key_reader().classify(hash).await
+        key_classification::contains(self, hash).await
     }
     async fn find_by_key_hash(
         &self,
         hash: &str,
     ) -> Result<Option<ProviderBinding>, SandboxStoreError> {
-        self.binding_key_reader()
-            .find_live(hash)
-            .await?
+        self.bindings.safety.require_keys()?;
+        self.bindings
+            .records
+            .find_one(doc! {"record.key_sha256": hash, "record.state.status": {"$ne": "retired"}})
+            .await
+            .map_err(driver)?
             .map(read_binding)
             .transpose()
     }
@@ -162,21 +164,17 @@ impl BindingStore for MongoSandboxStore {
         generation: u64,
         agent: &layer2_core::AgentId,
     ) -> Result<Option<BindingConversation>, SandboxStoreError> {
-        conversation_for_agent(
-            &self.bindings.conversations,
-            self.bindings.safety.associations_verified(),
-            binding,
-            generation,
-            agent,
-        )
-        .await?
-        .map(read_conversation)
-        .transpose()
+        self.bindings.safety.require_associations()?;
+        self.bindings.conversations.find_one(doc! {"binding_id": binding, "generation": integer(generation)?, "record.agent_id": agent.as_str()})
+            .await.map_err(driver)?.map(read_conversation).transpose()
     }
 
     async fn binding(&self, id: &str) -> Result<Option<ProviderBinding>, SandboxStoreError> {
-        binding_by_id(&self.bindings.records, id)
-            .await?
+        self.bindings
+            .records
+            .find_one(doc! {"_id": id})
+            .await
+            .map_err(driver)?
             .map(read_binding)
             .transpose()
     }
@@ -209,24 +207,22 @@ impl BindingStore for MongoSandboxStore {
             )
             .await?;
         }
-        let previous_key = current.as_ref().map(|row| row.key_sha256.as_str());
-        match binding_save_documents(&next, expected, previous_key, DOCUMENT_SCHEMA_VERSION)? {
-            BindingSaveDocuments::Update { filter, update } => {
-                let result = self
-                    .bindings
-                    .records
-                    .update_one(filter, update)
-                    .await
-                    .map_err(driver)?;
-                require_single_binding_match(result.matched_count)?;
+        let mut document = binding_document(&next)?;
+        if let Some(expected) = expected {
+            document.remove("_id");
+            let result = self.bindings.records.update_one(
+                doc! {"_id": &next.binding_id, "revision": integer(expected)?, "document_schema_version": DOCUMENT_SCHEMA_VERSION},
+                doc! {"$set": document, "$addToSet": {"key_history": {"$each": [current.as_ref().expect("validated update").key_sha256.clone(), next.key_sha256.clone()]}}}).await.map_err(driver)?;
+            if result.matched_count != 1 {
+                return Err(SandboxStoreError::Conflict);
             }
-            BindingSaveDocuments::Insert(document) => {
-                self.bindings
-                    .records
-                    .insert_one(document)
-                    .await
-                    .map_err(driver)?;
-            }
+        } else {
+            document.insert("key_history", vec![next.key_sha256.clone()]);
+            self.bindings
+                .records
+                .insert_one(document)
+                .await
+                .map_err(driver)?;
         }
         Ok(())
     }
@@ -236,21 +232,35 @@ impl BindingStore for MongoSandboxStore {
         after: Option<&str>,
         limit: u16,
     ) -> Result<Vec<ProviderBinding>, SandboxStoreError> {
-        let page = PendingBindingPage::new(PendingBindingRecords::Bindings, after, limit)?;
+        validate_page_limit(limit)?;
+        let mut query = doc! {"$or": [
+            {"pending": true},
+            {"record.state.status": "failed", "record.work": "idle",
+             "record.previous": null, "record.existing_agent": null,
+             "record.profile.environment": {"$ne": null}},
+        ]};
         if self
             .empty_discovery
             .empty(
                 super::empty_discovery::Kind::Bindings,
                 &self.bindings.records,
-                page.probe_filter().clone(),
+                query.clone(),
             )
             .await
         {
             return Ok(Vec::new());
         }
-        let docs: Vec<Document> = page
-            .read(&self.bindings.records)
-            .await?
+        if let Some(after) = after {
+            query.insert("_id", doc! {"$gt": after});
+        }
+        let docs: Vec<Document> = self
+            .bindings
+            .records
+            .find(query)
+            .sort(doc! {"_id":1})
+            .limit(i64::from(limit))
+            .await
+            .map_err(driver)?
             .try_collect()
             .await
             .map_err(driver)?;
@@ -269,8 +279,11 @@ impl BindingStore for MongoSandboxStore {
         generation: u64,
         id: &str,
     ) -> Result<Option<BindingConversation>, SandboxStoreError> {
-        conversation_by_id(&self.bindings.conversations, binding, generation, id)
-            .await?
+        self.bindings
+            .conversations
+            .find_one(doc! {"_id": format!("{binding}:{generation:020}:{id}")})
+            .await
+            .map_err(driver)?
             .map(read_conversation)
             .transpose()
     }
@@ -292,17 +305,22 @@ impl BindingStore for MongoSandboxStore {
         after: Option<&str>,
         limit: u16,
     ) -> Result<Vec<BindingConversation>, SandboxStoreError> {
-        let docs: Vec<Document> = conversation_page(
-            &self.bindings.conversations,
-            binding,
-            generation,
-            after,
-            limit,
-        )
-        .await?
-        .try_collect()
-        .await
-        .map_err(driver)?;
+        validate_page_limit(limit)?;
+        let mut query = doc! {"binding_id":binding, "generation":integer(generation)?};
+        if let Some(after) = after {
+            query.insert("conversation_id", doc! {"$gt":after});
+        }
+        let docs: Vec<Document> = self
+            .bindings
+            .conversations
+            .find(query)
+            .sort(doc! {"conversation_id":1})
+            .limit(i64::from(limit))
+            .await
+            .map_err(driver)?
+            .try_collect()
+            .await
+            .map_err(driver)?;
         docs.into_iter().map(read_conversation).collect()
     }
 
@@ -311,21 +329,30 @@ impl BindingStore for MongoSandboxStore {
         after: Option<&str>,
         limit: u16,
     ) -> Result<Vec<BindingConversation>, SandboxStoreError> {
-        let page = PendingBindingPage::new(PendingBindingRecords::Conversations, after, limit)?;
+        validate_page_limit(limit)?;
+        let mut query = doc! {"pending":true};
         if self
             .empty_discovery
             .empty(
                 super::empty_discovery::Kind::Conversations,
                 &self.bindings.conversations,
-                page.probe_filter().clone(),
+                query.clone(),
             )
             .await
         {
             return Ok(Vec::new());
         }
-        let docs: Vec<Document> = page
-            .read(&self.bindings.conversations)
-            .await?
+        if let Some(after) = after {
+            query.insert("_id", doc! {"$gt":after});
+        }
+        let docs: Vec<Document> = self
+            .bindings
+            .conversations
+            .find(query)
+            .sort(doc! {"_id":1})
+            .limit(i64::from(limit))
+            .await
+            .map_err(driver)?
             .try_collect()
             .await
             .map_err(driver)?;
@@ -341,13 +368,11 @@ impl BindingStore for MongoSandboxStore {
     }
 }
 
-impl MongoSandboxStore {
-    fn binding_key_reader(&self) -> BindingKeyReader<'_> {
-        BindingKeyReader::new(
-            &self.client,
-            &self.bindings.records,
-            self.bindings.safety.keys_verified(),
-        )
+fn driver(error: mongodb::error::Error) -> SandboxStoreError {
+    if is_duplicate_key(&error) || super::sandbox_mongo::is_transient(&error) {
+        SandboxStoreError::Conflict
+    } else {
+        SandboxStoreError::Unavailable(error.to_string())
     }
 }
 

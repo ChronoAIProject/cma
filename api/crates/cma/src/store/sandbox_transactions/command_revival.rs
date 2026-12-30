@@ -1,4 +1,3 @@
-use cma_gateway::binding_store::FenceError;
 use layer2_core::operation_keys::DeterministicKeyTree;
 use layer2_core::sandbox::agent_io::CommandRevivalAuthorization;
 use layer2_core::sandbox::store::validate_command_revival_transition;
@@ -43,11 +42,7 @@ pub(super) async fn fence(
     store
         .bindings
         .conversation_authority(proof.binding_authority(), session)
-        .await
-        .map_err(|error| match error {
-            FenceError::Driver(error) => ApplyError::Driver(error),
-            FenceError::Domain(error) => ApplyError::Domain(error),
-        })?;
+        .await?;
     let snapshot = resource_access::read_execution_snapshot(store, &proof.target(), session)
         .await
         .map_err(|error| match error {
