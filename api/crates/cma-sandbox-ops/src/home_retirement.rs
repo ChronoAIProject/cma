@@ -4,6 +4,10 @@ use crate::home_retirement_rules::{cleanup_claim_matches, cleanup_member_matches
 use layer3_adapter::agent_sandbox::{NativePoolCleanup, NativePoolMember};
 use layer3_adapter::{AdapterError, HomeVolumeAttachment};
 
+#[expect(
+    clippy::result_large_err,
+    reason = "Preserve the legacy adapter error and caller contract"
+)]
 // formal: blocked — Construct the allocation's original provider cleanup record and invoke its existing validation | home_retirement::cleanup_keeps_original_claim_and_member
 pub fn native_retirement_cleanup(
     home: &HomeVolumeAttachment,
@@ -27,6 +31,10 @@ pub fn native_retirement_cleanup(
     Ok(cleanup)
 }
 
+#[expect(
+    clippy::result_large_err,
+    reason = "Preserve the legacy adapter error and caller contract"
+)]
 // formal: blocked — Merge the retained adapter records without changing unobserved members; proved Claim and member identity checks precede replacement of fields | home_retirement::combine_refuses_replaced_authority
 pub fn combine_retirement_cleanup(
     attachment: &HomeVolumeAttachment,
