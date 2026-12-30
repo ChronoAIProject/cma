@@ -419,3 +419,118 @@ async fn transaction_page_validates_before_reading_and_stops_at_first_refusal() 
     );
     assert_eq!(*seen.borrow(), ["first", "over limit"]);
 }
+
+#[test]
+fn admission_constructor_preserves_wire_and_bound_refusals() {
+    use cma_core_store::{
+        agent_log_segments::MAX_SEQUENCE,
+        agent_log_storage::publication_admission::{
+            publication_identity, Admission, AdmissionKind, GateName, GateProof,
+            PublicationIdentity,
+        },
+    };
+    use mongodb::bson::{self, spec::BinarySubtype, Binary};
+
+    let mut agent = agent();
+    agent.revision = i64::MAX as u64;
+    agent.conversation.last_seq = MAX_SEQUENCE as u64;
+    let request = PublicationIdentity {
+        key: "request".into(),
+        fingerprint: Binary {
+            subtype: BinarySubtype::Generic,
+            bytes: vec![0x11; 32],
+        },
+        appended_at: NOW.into(),
+    };
+    let writer = GateProof {
+        name: GateName::Segments,
+        revision: 4,
+    };
+    let recovery = GateProof {
+        name: GateName::CapacityRecovery,
+        revision: 7,
+    };
+    let incarnation = digest::incarnation(&agent);
+    let original = Admission::new(
+        &agent,
+        &request,
+        AdmissionKind::Activation,
+        NOW,
+        writer,
+        None,
+    )
+    .unwrap();
+    let row = bson::serialize_to_document(&original).unwrap();
+    assert_eq!(
+        row,
+        doc! {
+            "_id": publication_identity(agent.id.as_str(), &incarnation, &request.key),
+            "format_version": 1_i64,
+            "agent_id": agent.id.as_str(),
+            "incarnation": &incarnation,
+            "owner": agent.owner.as_str(),
+            "publication_key": &request.key,
+            "fingerprint": request.fingerprint.clone(),
+            "appended_at": NOW,
+            "expected_agent_revision": i64::MAX,
+            "expected_seq": MAX_SEQUENCE,
+            "admitted_at": NOW,
+            "kind": "activation",
+            "writer_gate": {"name": "agent_log_segments_v1", "revision": 4_i64},
+            "recovery_gate": Bson::Null,
+        }
+    );
+    let bound = Admission::read_bound(row.clone(), &agent, &incarnation, &request).unwrap();
+    assert_eq!(bson::serialize_to_document(&bound).unwrap(), row);
+
+    let mut changed_request = request.clone();
+    changed_request.fingerprint.bytes[0] ^= 1;
+    assert!(matches!(
+        Admission::read_bound(row.clone(), &agent, &incarnation, &changed_request),
+        Err(SandboxStoreError::Conflict),
+    ));
+    let mut foreign = agent.clone();
+    foreign.owner = SubjectId("foreign".into());
+    assert!(matches!(
+        Admission::read_bound(row, &foreign, &incarnation, &request),
+        Err(SandboxStoreError::Corrupt(_)),
+    ));
+
+    assert!(matches!(
+        Admission::new(
+            &agent,
+            &request,
+            AdmissionKind::CapacityRecovery,
+            NOW,
+            writer,
+            None
+        ),
+        Err(SandboxStoreError::Corrupt(_)),
+    ));
+    let recovered = Admission::new(
+        &agent,
+        &request,
+        AdmissionKind::CapacityRecovery,
+        NOW,
+        writer,
+        Some(recovery),
+    )
+    .unwrap();
+    let recovery_row = bson::serialize_to_document(&recovered).unwrap();
+    assert_eq!(
+        recovery_row.get_document("recovery_gate").unwrap(),
+        &doc! {"name": "agent_log_capacity_recovery_v1", "revision": 7_i64},
+    );
+    agent.revision += 1;
+    assert!(matches!(
+        Admission::new(
+            &agent,
+            &request,
+            AdmissionKind::Activation,
+            NOW,
+            writer,
+            None
+        ),
+        Err(SandboxStoreError::Corrupt(_)),
+    ));
+}
