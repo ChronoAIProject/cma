@@ -1,0 +1,7 @@
+--- a/src/rules/cleanup_mutation.rs
++++ b/src/rules/cleanup_mutation.rs
+@@ -42,3 +42,3 @@
+         Some(next) if is_new_operation(previous, next.sequence) => Some(NewOperation {
+-            sends_message: matches!(next.intent, CleanupIntent::SendMessage),
++            sends_message: matches!(next.intent, CleanupIntent::Control),
+             turn_sequence: next.turn,

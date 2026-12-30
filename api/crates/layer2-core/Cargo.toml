@@ -15010,7 +15010,7 @@ text = "Call the neutral Layer 3 port for runtime effects. Keep execution in the
 [[package.metadata.cma.use_when]]
 check = "callers"
 text = "Direct callers are limited to the packages listed here."
-crates = ["cma", "cma-am-reporting", "cma-api-conversation", "cma-api-rest", "cma-api-tools", "cma-auth", "cma-connections", "cma-qualification", "cma-sandbox-ops", "cma-trigger", "layer1-public"]
+crates = ["cma", "cma-am-reporting", "cma-api-conversation", "cma-api-rest", "cma-api-tools", "cma-auth", "cma-connections", "cma-gateway", "cma-qualification", "cma-sandbox-ops", "cma-trigger", "layer1-public"]
 
 [[package.metadata.cma.use_when]]
 check = "person"

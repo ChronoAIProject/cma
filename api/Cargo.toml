@@ -21,6 +21,7 @@ members = [
     "crates/cma",
     "crates/cma-access",
     "crates/cma-connections",
+    "crates/cma-gateway",
     "crates/cma-auth",
     "crates/cma-runtime-policy",
     "crates/cma-runtime-wire",

@@ -1,0 +1,7 @@
+--- a/src/rules/retirement_spec.rs
++++ b/src/rules/retirement_spec.rs
+@@ -29,3 +29,3 @@
+ pub open spec fn retirement_digest_rule(bytes: Seq<u8>, result: bool) -> bool {
+-    result == (bytes.len() == 64 && forall |i: int| 0 <= i < bytes.len() ==> digest_byte(#[trigger] bytes[i]))
++    result == (forall |i: int| 0 <= i < bytes.len() ==> digest_byte(#[trigger] bytes[i]))
+ }

@@ -1,0 +1,7 @@
+--- a/src/rules/cleanup_mutation_spec.rs
++++ b/src/rules/cleanup_mutation_spec.rs
+@@ -25,3 +25,3 @@
+         let operation = facts.next_operation->Some_0;
+-        operation.intent is Control && (!facts.logs_owner_message || facts.active_turn == Some(operation.turn))
++        (!facts.logs_owner_message || facts.active_turn == Some(operation.turn))
+     } else {

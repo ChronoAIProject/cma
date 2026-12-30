@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -127,3 +127,3 @@
+ pub open spec fn marker_presence_rule(markers: Seq<bool>, result: bool) -> bool {
+-    result == (exists |i: int| 0 <= i < markers.len() && markers[i])
++    result ==> (exists |i: int| 0 <= i < markers.len() && markers[i])
+ }

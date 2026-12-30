@@ -1,0 +1,7 @@
+--- a/src/rules/provider_observation.rs
++++ b/src/rules/provider_observation.rs
+@@ -101,3 +101,3 @@
+         };
+-        if route.is_active && same_bot {
++        if same_bot {
+             return true;

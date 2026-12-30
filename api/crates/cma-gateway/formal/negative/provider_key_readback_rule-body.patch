@@ -1,0 +1,7 @@
+--- a/src/rules/provider_inventory.rs
++++ b/src/rules/provider_inventory.rs
+@@ -174,3 +174,3 @@
+     if !valid_provider_id(facts.id) {
+-        return KeyReadback::InvalidId;
++        return KeyReadback::Forbidden;
+     }

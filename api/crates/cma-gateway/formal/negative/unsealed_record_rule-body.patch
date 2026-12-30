@@ -1,0 +1,7 @@
+--- a/src/rules/retirement.rs
++++ b/src/rules/retirement.rs
+@@ -12,3 +12,3 @@
+ pub fn ordinary_without_receipt(has_history_seal: bool) -> Result<(), ()> {
+-    if has_history_seal {
++    if !has_history_seal {
+         Err(())

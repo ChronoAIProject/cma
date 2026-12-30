@@ -1,0 +1,7 @@
+--- a/src/rules/provider_keys_spec.rs
++++ b/src/rules/provider_keys_spec.rs
+@@ -64,3 +64,3 @@
+     match result {
+-        Some(KeyRole::Agent) => prefix && agent && generation,
++        Some(KeyRole::Agent) => prefix && (agent || route) && generation,
+         Some(KeyRole::Route) => prefix && route && generation,

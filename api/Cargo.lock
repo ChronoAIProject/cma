@@ -433,6 +433,7 @@ dependencies = [
  "cma-connections",
  "cma-documents",
  "cma-effective-config",
+ "cma-gateway",
  "cma-kit-http",
  "cma-kit-mongo",
  "cma-kit-telemetry",
@@ -730,6 +731,27 @@ dependencies = [
  "sha2 0.10.9",
  "time",
  "url",
+ "uuid",
+]
+
+[[package]]
+name = "cma-gateway"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "axum",
+ "cma-auth",
+ "cma-kit-mongo",
+ "cma-service-auth",
+ "layer2-core",
+ "metrics",
+ "metrics-exporter-prometheus",
+ "mongodb",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tracing",
  "uuid",
 ]
 

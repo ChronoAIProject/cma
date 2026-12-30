@@ -15,6 +15,7 @@ cma-connections = { path = "../cma-connections" }
 cma-kit-http = { path = "../cma-kit-http" }
 cma-pools.workspace = true
 cma-effective-config = { workspace = true }
+cma-gateway = { path = "../cma-gateway" }
 cma-runtime-policy = { workspace = true }
 cma-operation-runner.workspace = true
 cma-sandbox-ops.workspace = true

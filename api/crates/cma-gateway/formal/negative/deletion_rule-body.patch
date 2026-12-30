@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -273,3 +273,3 @@
+     match status {
+-        401 | 403 => DeleteDisposition::Forbidden,
++        401 => DeleteDisposition::Forbidden,
+         200 | 204 | 404 => {

@@ -1,6 +1,8 @@
 use layer2_core::guild_shares::launch::grant_rules::*;
 use vstd::prelude::*;
 
+mod binding_cases;
+
 verus! {
 
 pub fn check_binding() {

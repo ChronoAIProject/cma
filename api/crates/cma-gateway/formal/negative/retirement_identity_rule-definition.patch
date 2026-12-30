@@ -1,0 +1,7 @@
+--- a/src/rules/retirement_spec.rs
++++ b/src/rules/retirement_spec.rs
+@@ -11,3 +11,3 @@
+     let history = (identity.history_allocation@, identity.history_sandbox@, identity.history_created_at@);
+-    result == (identity.version == 1 && record == history)
++    result == (record == history)
+ }
