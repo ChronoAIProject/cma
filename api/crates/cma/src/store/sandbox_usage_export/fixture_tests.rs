@@ -213,7 +213,7 @@ fn retained_capture_binds_each_indexed_field_to_the_record() {
         "source_digest":digest,
     };
     assert_eq!(project::read_capture(&row).unwrap(), capture);
-    for (field, wrong) in [
+    let invalid_fields: [(&str, mongodb::bson::Bson); 7] = [
         ("_id", "different-capture".into()),
         ("owner", "other-owner".into()),
         ("sandbox_id", "other-sandbox".into()),
@@ -221,7 +221,8 @@ fn retained_capture_binds_each_indexed_field_to_the_record() {
         ("revision", 42_i32.into()),
         ("source_digest", "different-digest".into()),
         ("document_schema_version", 1_i32.into()),
-    ] {
+    ];
+    for (field, wrong) in invalid_fields {
         let mut invalid = row.clone();
         invalid.insert(field, wrong);
         assert!(matches!(
