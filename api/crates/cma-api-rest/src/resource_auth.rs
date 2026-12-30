@@ -2,10 +2,12 @@ use axum::{
     extract::{FromRequestParts, OptionalFromRequestParts},
     http::request::Parts,
 };
-use cma_types::resource_access::CredentialSource;
-use layer2_core::resource_access::CallerContext;
+use layer2_core::resource_access::{CallerContext, CredentialSource};
 
-use crate::{owner_redemption_allowed, AuthenticatedCaller, Caller, DelegatedCredential, ResourceCredentialClass};
+use crate::{
+    owner_redemption_allowed, AuthenticatedCaller, Caller, DelegatedCredential,
+    ResourceCredentialClass,
+};
 
 // formal: no decision — Carry the exact native custody variant into the pure rules without its clock or grant data.
 pub(crate) fn resource_credential_class(source: CredentialSource) -> ResourceCredentialClass {

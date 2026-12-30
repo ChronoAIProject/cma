@@ -403,7 +403,7 @@ pub fn check_owner_redemption(
         _ => false,
     };
     let allowed = owner_redemption_allowed(caller_matches, principal_valid, source, actor);
-    assert(allowed ==> actor is Human || nondelegated_api); // checks owner_redemption_rule with check_owner_redemption in both_routes_require_matching_valid_owner_custody_and_actor
+    assert(allowed ==> actor is Human || nondelegated_api); // checks owner_redemption_rule with check_owner_redemption in owner_redemption::both_routes_require_matching_valid_owner_custody_and_actor
     assert(allowed ==> caller_matches && principal_valid && personal_custody);
     assert(caller_matches && principal_valid && personal_custody
         && (actor is Human || nondelegated_api) ==> allowed);
@@ -510,7 +510,7 @@ pub fn check_recovery_problem(refusal: cma_api_rest::RecoveryRefusal) {
     let ghost retry = refusal is Unavailable;
     let result = recovery_problem_metadata(refusal);
     assert(retry ==> result.0 == 503 && result.1 == "capacity_recovery_unavailable"
-        && result.2 == "Retry the unchanged original request to reconcile its outcome."); // checks recovery_problem_rule with check_recovery_problem in recovery_receipt_preserves_key_and_admitted_retry_time
+        && result.2 == "Retry the unchanged original request to reconcile its outcome."); // checks recovery_problem_rule with check_recovery_problem in capacity_recovery_rejects_scoped_credentials_and_foreign_request_identity
 
     let hidden = recovery_problem_metadata(RecoveryRefusal::Unauthorized);
     let unavailable = recovery_problem_metadata(RecoveryRefusal::Unavailable);
