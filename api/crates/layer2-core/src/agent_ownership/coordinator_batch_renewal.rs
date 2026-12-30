@@ -491,10 +491,14 @@ impl OwnershipCoordinator {
             let mut expected = claim.lease.clone();
             expected.lease_until_ms = renewed.lease.lease_until_ms;
             let max_step = ActiveOpLease::LEASE_DURATION.as_millis() as u64 - 1;
+            let previous_reply = accepted.entry(key);
             if !lifecycle_confirmation_valid(
                 LifecycleRenewalEvidence {
                     frame_matches: renewed.status == claim.status && expected == renewed.lease,
-                    duplicate: accepted.contains_key(&key),
+                    duplicate: matches!(
+                        &previous_reply,
+                        std::collections::btree_map::Entry::Occupied(_)
+                    ),
                     previous_expiry_ms: claim.lease.lease_until_ms,
                     deadline_at_ms: claim.lease.deadline_at_ms,
                     executing: claim.lease.phase == OpExecPhase::Executing,
@@ -506,7 +510,7 @@ impl OwnershipCoordinator {
                     "lifecycle renewal returned a different claim".into(),
                 ));
             }
-            accepted.insert(key, renewed);
+            previous_reply.or_insert(renewed);
         }
 
         let current = self.member_deadline.lock().unwrap();
