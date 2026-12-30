@@ -1442,3 +1442,6 @@ mod profile_lookup;
 
 #[path = "boundary/profile_publication_write.rs"]
 mod profile_publication_write;
+
+#[path = "boundary/profile_page_reads.rs"]
+mod profile_page_reads;

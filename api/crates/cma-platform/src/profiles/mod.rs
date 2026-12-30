@@ -9,6 +9,7 @@ mod connections;
 mod digest;
 pub mod lookup;
 mod marketplace;
+pub mod page_reads;
 mod public_values;
 pub mod publication_write;
 pub mod references;

@@ -1,6 +1,9 @@
-use super::{profile_listing_filter, read_page_rows, revision_listing_filter};
+use cma_platform::profiles::page_reads::{
+    profile_listing_filter, read_page_rows, revision_listing_filter,
+};
+use cma_platform::profiles::store::ProfileStoreError;
+use cma_types::SubjectId;
 use futures_util::stream;
-use layer2_core::{profiles::store::ProfileStoreError, SubjectId};
 use mongodb::{
     bson::{doc, Bson, Document},
     error::Error,

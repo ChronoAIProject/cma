@@ -1,5 +1,7 @@
 //! Ordinary profile and revision pages.
 
+use cma_kit_mongo::unsigned;
+use cma_types::SubjectId;
 use futures_util::{Stream, TryStreamExt};
 use mongodb::{
     bson::{doc, Bson, Document},
@@ -7,19 +9,20 @@ use mongodb::{
 };
 use serde::de::DeserializeOwned;
 
-use super::{
-    unsigned, ProfilePage, ProfilePageRequest, ProfileStoreError, SubjectId, MAX_PROFILE_PAGE,
-};
+use crate::rules::profile_page_limit_allowed;
+
+use super::store::{ProfilePage, ProfilePageRequest, ProfileStoreError};
+use super::ProfileError;
 
 fn validate_page(page: &ProfilePageRequest) -> Result<(), ProfileStoreError> {
-    if page.limit == 0 || page.limit > MAX_PROFILE_PAGE {
-        Err(layer2_core::profiles::ProfileError::new("invalid_page", "limit").into())
+    if !profile_page_limit_allowed(page.limit) {
+        Err(ProfileError::new("invalid_page", "limit").into())
     } else {
         Ok(())
     }
 }
 
-pub(in crate::store) fn profile_listing_filter(
+pub fn profile_listing_filter(
     owner: Option<&SubjectId>,
     public_only: bool,
     cursor: Option<&str>,
@@ -38,7 +41,7 @@ pub(in crate::store) fn profile_listing_filter(
     filter
 }
 
-pub(in crate::store) fn revision_listing_filter(
+pub fn revision_listing_filter(
     profile_found: bool,
     profile_id: &str,
     cursor: Option<&str>,
@@ -50,13 +53,13 @@ pub(in crate::store) fn revision_listing_filter(
     if let Some(cursor) = cursor {
         let revision = cursor
             .parse::<u32>()
-            .map_err(|_| layer2_core::profiles::ProfileError::new("invalid_page", "cursor"))?;
+            .map_err(|_| ProfileError::new("invalid_page", "cursor"))?;
         filter.insert("revision", doc! { "$lt": i64::from(revision) });
     }
     Ok(filter)
 }
 
-pub(in crate::store) async fn read_page_rows<T, K>(
+pub async fn read_page_rows<T, K>(
     mut stream: impl Stream<Item = mongodb::error::Result<Document>> + Unpin,
     limit: u16,
     key: fn(&Document) -> Result<K, ProfileStoreError>,
@@ -83,7 +86,7 @@ pub(in crate::store) async fn read_page_rows<T, K>(
     })
 }
 
-pub(in crate::store) async fn list_profiles<T: DeserializeOwned>(
+pub async fn list_profiles<T: DeserializeOwned>(
     collection: &Collection<Document>,
     owner: Option<&SubjectId>,
     public_only: bool,
@@ -116,7 +119,7 @@ pub(in crate::store) async fn list_profiles<T: DeserializeOwned>(
     .await
 }
 
-pub(in crate::store) async fn list_revisions<T: DeserializeOwned>(
+pub async fn list_revisions<T: DeserializeOwned>(
     profiles: &Collection<Document>,
     revisions: &Collection<Document>,
     profile_id: &str,
@@ -152,7 +155,3 @@ pub(in crate::store) async fn list_revisions<T: DeserializeOwned>(
     )
     .await
 }
-
-#[cfg(test)]
-#[path = "page_reads_tests.rs"]
-mod page_reads_tests;

@@ -4,20 +4,18 @@ use crate::store::transaction_terminal::GuardedTerminal as _;
 
 use cma_platform::profiles::lookup::profile_revision_lookup_filter;
 pub(super) use cma_platform::profiles::lookup::{get_profile, get_revision};
+pub(super) use cma_platform::profiles::page_reads::{list_profiles, list_revisions};
 pub(super) use cma_platform::profiles::publication_write::PublishError;
 use cma_platform::profiles::publication_write::{self, PublicationSchema};
 
 use layer2_core::ids::SubjectId;
-use layer2_core::profiles::store::{ProfilePage, ProfilePageRequest, ProfileStoreError};
+use layer2_core::profiles::store::ProfileStoreError;
 use mongodb::bson::{doc, Document};
 use mongodb::options::{IndexOptions, ReadConcern};
 use mongodb::{ClientSession, Collection, IndexModel};
 use serde::de::DeserializeOwned;
 
-use super::sandbox_mongo::{require_version, unsigned, MongoProfileStore, DOCUMENT_SCHEMA_VERSION};
-
-mod page_reads;
-pub(super) use page_reads::{list_profiles, list_revisions};
+use super::sandbox_mongo::{require_version, MongoProfileStore, DOCUMENT_SCHEMA_VERSION};
 
 pub(super) const MAX_PROFILE_PAGE: u16 = 200;
 
