@@ -6,7 +6,8 @@ use super::heartbeat::RenewalHeartbeat;
 use super::renewal::renewal_obsolete;
 use super::*;
 use cma_operation_runner::ownership::{
-    lifecycle_confirmation_valid, lifecycle_renewal_due, lifecycle_watch_action,
+    batch_readback_action, lifecycle_confirmation_valid, lifecycle_renewal_due,
+    lifecycle_watch_action, BatchReadbackAction, BatchReadbackEvidence, BatchReadbackMode,
     LifecycleRenewalEvidence, LifecycleWatchAction,
 };
 use futures_util::stream::FuturesUnordered;
@@ -89,6 +90,7 @@ impl OwnershipCoordinator {
             .await
     }
 
+    // formal: blocked — Observe durable custody and sample the live Tokio deadline before applying the readback decision. | unconfirmed_batch_preserves_only_the_original_live_grants_without_replaying
     async fn maintain_batch(
         &self,
         owners: Vec<&Arc<Authority>>,
@@ -99,13 +101,13 @@ impl OwnershipCoordinator {
         if owners.is_empty() {
             return Ok(());
         }
-        let unconfirmed = if observe_only {
-            false
+        let readback_mode = if observe_only {
+            BatchReadbackMode::ObserveOnly
         } else {
             match self.renew_batch(&owners, until, heartbeat).await? {
                 BatchOutcome::Settled => return Ok(()),
-                BatchOutcome::PartialMatchAborted => false,
-                BatchOutcome::Unconfirmed => true,
+                BatchOutcome::PartialMatchAborted => BatchReadbackMode::RetryPartialBatch,
+                BatchOutcome::Unconfirmed => BatchReadbackMode::ConfirmUnacknowledgedWrite,
             }
         };
         if Instant::now() >= until {
@@ -134,18 +136,24 @@ impl OwnershipCoordinator {
                 .get(&owner.token.agent_id)
                 .filter(|lease| lease.token == owner.token)
                 .and_then(|lease| heartbeat.lease_deadline(lease).ok());
-            if observed_until.is_none() {
-                self.contain_unavailable_renewal(owner, "renewal_readback_stale")?;
-            } else if let Some(deadline) =
-                self.live_renewal_deadline(owner, "owner_dispatch_deadline")?
-            {
-                if unconfirmed {
-                    // A read can confirm the existing grant, never extend it or
-                    // authorize another write after an ambiguous acknowledgement.
-                    if observed_until < Some(deadline) {
-                        self.contain_unavailable_renewal(owner, "renewal_readback_stale")?;
+            let evidence = match observed_until {
+                None => BatchReadbackEvidence::Missing,
+                Some(observed) => {
+                    match self.live_renewal_deadline(owner, "owner_dispatch_deadline")? {
+                        None => BatchReadbackEvidence::OwnerObsolete,
+                        Some(deadline) => BatchReadbackEvidence::OwnerLive {
+                            deadline,
+                            readback_covers_deadline: observed >= deadline,
+                        },
                     }
-                } else if !observe_only {
+                }
+            };
+            match batch_readback_action(readback_mode, evidence) {
+                BatchReadbackAction::Preserve => {}
+                BatchReadbackAction::Contain => {
+                    self.contain_unavailable_renewal(owner, "renewal_readback_stale")?;
+                }
+                BatchReadbackAction::Retry(deadline) => {
                     survivors.push(owner);
                     retry_until = retry_until.min(deadline);
                 }

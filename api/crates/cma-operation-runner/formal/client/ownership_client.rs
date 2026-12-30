@@ -228,4 +228,25 @@ pub fn check_lifecycle_confirmation(evidence: LifecycleRenewalEvidence, step: u6
         ==> evidence.renewed_expiry_ms as int <= evidence.deadline_at_ms as int + step as int);
 }
 
+pub fn check_batch_readback<Deadline>(
+    mode: BatchReadbackMode, evidence: BatchReadbackEvidence<Deadline>,
+) {
+    let covers = BatchReadbackEvidence::OwnerLive { deadline: 19u64, readback_covers_deadline: true };
+    let ambiguous = batch_readback_action(BatchReadbackMode::ConfirmUnacknowledgedWrite, covers);
+    assert(ambiguous is Preserve); // checks batch_readback_result with check_batch_readback in ownership::batch_readback_retries_only_partial_and_never_extends_authority
+    let short = batch_readback_action(
+        BatchReadbackMode::ConfirmUnacknowledgedWrite,
+        BatchReadbackEvidence::OwnerLive { deadline: 19u64, readback_covers_deadline: false },
+    );
+    assert(short is Contain);
+    let retry = batch_readback_action(BatchReadbackMode::RetryPartialBatch, covers);
+    assert(retry == BatchReadbackAction::Retry(19u64));
+    let result = batch_readback_action(mode, evidence);
+    assert(evidence is Missing ==> result is Contain);
+    assert(mode is ConfirmUnacknowledgedWrite ==> !(result is Retry));
+    assert(result matches BatchReadbackAction::Retry(until) ==>
+        (mode is RetryPartialBatch && (evidence matches BatchReadbackEvidence::OwnerLive { deadline, .. }
+            && until == deadline)));
+}
+
 }

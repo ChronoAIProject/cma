@@ -1,0 +1,9 @@
+--- a/src/ownership_spec.rs
++++ b/src/ownership_spec.rs
+@@ -170,3 +170,5 @@
+         && evidence matches BatchReadbackEvidence::OwnerLive { readback_covers_deadline: false, .. });
+-    let retry = evidence is OwnerLive && mode is RetryPartialBatch;
++    let retry = evidence is OwnerLive && mode is RetryPartialBatch
++        || (mode is ConfirmUnacknowledgedWrite
++            && evidence matches BatchReadbackEvidence::OwnerLive { readback_covers_deadline: true, .. });
+     &&& (result is Contain <==> contain)

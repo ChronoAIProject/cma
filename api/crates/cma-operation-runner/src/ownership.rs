@@ -389,3 +389,59 @@ pub fn lifecycle_confirmation_valid(
         && (renewed == previous
             || (renewed <= previous + step && (!evidence.executing || renewed <= deadline + step)))
 }
+
+/// Why the coordinator is reading back the current Agent lease.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BatchReadbackMode {
+    ObserveOnly,
+    ConfirmUnacknowledgedWrite,
+    RetryPartialBatch,
+}
+
+/// Whether the store confirmed the original owner and its existing authority.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BatchReadbackEvidence<Deadline> {
+    Missing,
+    OwnerObsolete,
+    OwnerLive {
+        deadline: Deadline,
+        readback_covers_deadline: bool,
+    },
+}
+
+/// How the coordinator should settle or retry this Agent.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BatchReadbackAction<Deadline> {
+    Preserve,
+    Contain,
+    Retry(Deadline),
+}
+
+/// Rule — Missing evidence contains the owner. A confirmed live owner is retried only after a partial batch, under its original deadline. An ambiguous write can preserve a live grant only if readback covers its remaining deadline.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures batch_readback_result(mode, evidence, result)))]
+pub fn batch_readback_action<Deadline>(
+    mode: BatchReadbackMode,
+    evidence: BatchReadbackEvidence<Deadline>,
+) -> BatchReadbackAction<Deadline> {
+    match evidence {
+        BatchReadbackEvidence::Missing => BatchReadbackAction::Contain,
+        BatchReadbackEvidence::OwnerObsolete => BatchReadbackAction::Preserve,
+        BatchReadbackEvidence::OwnerLive {
+            deadline,
+            readback_covers_deadline,
+        } => match mode {
+            BatchReadbackMode::ObserveOnly => BatchReadbackAction::Preserve,
+            BatchReadbackMode::RetryPartialBatch => BatchReadbackAction::Retry(deadline),
+            BatchReadbackMode::ConfirmUnacknowledgedWrite => {
+                if readback_covers_deadline {
+                    BatchReadbackAction::Preserve
+                } else {
+                    BatchReadbackAction::Contain
+                }
+            }
+        },
+    }
+}

@@ -413,3 +413,38 @@ fn lifecycle_confirmation_bounds_extensions_and_refuses_changed_claims() {
         4_999,
     ));
 }
+
+#[test]
+fn batch_readback_retries_only_partial_and_never_extends_authority() {
+    use cma_operation_runner::ownership::{
+        batch_readback_action,
+        BatchReadbackAction::{Contain, Preserve, Retry},
+        BatchReadbackEvidence::{Missing, OwnerLive, OwnerObsolete},
+        BatchReadbackMode::{ConfirmUnacknowledgedWrite, ObserveOnly, RetryPartialBatch},
+    };
+
+    for mode in [ObserveOnly, ConfirmUnacknowledgedWrite, RetryPartialBatch] {
+        assert_eq!(batch_readback_action::<u64>(mode, Missing), Contain);
+        assert_eq!(batch_readback_action::<u64>(mode, OwnerObsolete), Preserve);
+    }
+    let covers = OwnerLive {
+        deadline: 19_u64,
+        readback_covers_deadline: true,
+    };
+    let short = OwnerLive {
+        deadline: 19_u64,
+        readback_covers_deadline: false,
+    };
+    assert_eq!(batch_readback_action(ObserveOnly, covers), Preserve);
+    assert_eq!(batch_readback_action(ObserveOnly, short), Preserve);
+    assert_eq!(
+        batch_readback_action(ConfirmUnacknowledgedWrite, covers),
+        Preserve
+    );
+    assert_eq!(
+        batch_readback_action(ConfirmUnacknowledgedWrite, short),
+        Contain
+    );
+    assert_eq!(batch_readback_action(RetryPartialBatch, covers), Retry(19));
+    assert_eq!(batch_readback_action(RetryPartialBatch, short), Retry(19));
+}

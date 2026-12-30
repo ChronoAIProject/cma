@@ -162,4 +162,18 @@ pub open spec fn lifecycle_confirmation_result(
             evidence.renewed_expiry_ms as int <= evidence.deadline_at_ms as int + maximum_step_ms as int)
 }
 
+pub open spec fn batch_readback_result<Deadline>(
+    mode: BatchReadbackMode, evidence: BatchReadbackEvidence<Deadline>,
+    result: BatchReadbackAction<Deadline>,
+) -> bool {
+    let contain = evidence is Missing || (mode is ConfirmUnacknowledgedWrite
+        && evidence matches BatchReadbackEvidence::OwnerLive { readback_covers_deadline: false, .. });
+    let retry = evidence is OwnerLive && mode is RetryPartialBatch;
+    &&& (result is Contain <==> contain)
+    &&& (result is Retry <==> retry)
+    &&& (result is Preserve <==> !contain && !retry)
+    &&& (result matches BatchReadbackAction::Retry(until) ==>
+        (evidence matches BatchReadbackEvidence::OwnerLive { deadline, .. } && until == deadline))
+}
+
 }
