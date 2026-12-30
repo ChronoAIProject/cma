@@ -293,7 +293,7 @@ where
 /// Exercise the production deterministic helper as well as the store primitive.
 pub async fn verify_creation<S>(first: std::sync::Arc<S>, second: std::sync::Arc<S>)
 where
-    S: crate::bots::BotProfileStore + 'static,
+    S: super::owned_creation::ProfileCreationStore + 'static,
 {
     let bounds = ProfileCapacityBounds {
         min_cpu_millis: 1,

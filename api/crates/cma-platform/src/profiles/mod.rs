@@ -14,6 +14,8 @@ pub mod draft_mutation;
 pub mod draft_save;
 pub mod index_plan;
 pub mod indexes;
+#[cfg(any(test, feature = "test-support"))]
+pub mod initial_publication_contract;
 pub mod lookup;
 mod marketplace;
 pub mod mongo_documents;
@@ -22,6 +24,7 @@ pub mod mongo_profiles;
 pub mod mongo_references;
 pub mod operator_inventory;
 pub mod operator_retirement;
+mod owned_creation;
 pub mod page_reads;
 mod public_values;
 pub mod publication_write;
@@ -58,6 +61,11 @@ pub use marketplace::{
     MarketplaceLocator, MarketplacePage, MarketplaceQuery, MarketplaceRevision, MarketplaceService,
     MarketplaceStore, MarketplaceSummary, ResolvedProfileName, ResolvedProfileRevision,
     TrustConfirmation,
+};
+pub use owned_creation::{
+    private_agent_profile_id, private_sandbox_profile_id, private_workspace_profile_id,
+    PrivateProfileCreationService, PrivateSandboxProfileInput, ProfileCreationAuthority,
+    ProfileCreationError, ProfileCreationStore,
 };
 #[doc(hidden)]
 pub use public_values::PublicValueTestScanner;

@@ -157,3 +157,13 @@ pub(crate) fn owner_subject(owner: &ResourceOwner) -> &SubjectId {
         ResourceOwner::Person { subject } | ResourceOwner::Organization { subject } => subject,
     }
 }
+
+impl cma_platform::profiles::ProfileCreationAuthority for BotOwnerAuthority {
+    fn authorized_owner(
+        &self,
+    ) -> Result<&ResourceOwner, cma_platform::profiles::ProfileCreationError> {
+        self.require(Capability::ManageOwnProfiles)
+            .map_err(|_| cma_platform::profiles::ProfileCreationError::Forbidden)?;
+        Ok(self.owner())
+    }
+}

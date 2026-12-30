@@ -4,14 +4,12 @@ use crate::{
     profiles::{
         content_digest,
         references::{reference_is_readable, verify_agent_revision, verify_workspace_revision},
-        store::{AgentProfileStore, SandboxProfileStore, WorkspaceProfileStore},
         ProfileStoreError,
     },
     PlatformSettingsService, SubjectId,
 };
+pub use cma_platform::profiles::ProfileCreationStore as BotProfileStore;
 use std::sync::Arc;
-pub trait BotProfileStore: AgentProfileStore + WorkspaceProfileStore + SandboxProfileStore {}
-impl<T: AgentProfileStore + WorkspaceProfileStore + SandboxProfileStore> BotProfileStore for T {}
 pub struct PublishedBotProfiles {
     store: Arc<dyn BotProfileStore>,
     settings: Arc<PlatformSettingsService>,

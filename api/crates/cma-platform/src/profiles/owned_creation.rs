@@ -1,9 +1,6 @@
 //! Private, immutable profile creation under freshly verified selected-owner authority.
 use super::*;
-use crate::{
-    bots::{BotOwnerAuthority, BotProfileStore},
-    Capability,
-};
+use cma_types::resource_access::ResourceOwner;
 use std::sync::Arc;
 
 #[derive(Debug, thiserror::Error)]
@@ -25,16 +22,33 @@ pub struct PrivateSandboxProfileInput {
     pub availability: SandboxProfileAvailability,
 }
 
+/// The three aggregate stores used by private profile creation.
+pub trait ProfileCreationStore:
+    AgentProfileStore + WorkspaceProfileStore + SandboxProfileStore
+{
+}
+
+impl<T: AgentProfileStore + WorkspaceProfileStore + SandboxProfileStore> ProfileCreationStore
+    for T
+{
+}
+
+/// Authority validated by the serving application before an owned profile is created.
+pub trait ProfileCreationAuthority: Sync {
+    fn authorized_owner(&self) -> Result<&ResourceOwner, ProfileCreationError>;
+}
+
 /// Published revisions are immutable; their containing profile stays private.
 /// A deterministic ID lets a durable setup resume between draft insertion and publication.
 pub struct PrivateProfileCreationService {
-    store: Arc<dyn BotProfileStore>,
+    store: Arc<dyn ProfileCreationStore>,
     bounds: ProfileCapacityBounds,
     scanner: Arc<dyn PublicValueScanner>,
 }
 impl PrivateProfileCreationService {
+    // formal: no decision — Construct the service from the supplied bounds, store and scanner.
     pub fn new(
-        store: Arc<dyn BotProfileStore>,
+        store: Arc<dyn ProfileCreationStore>,
         bounds: ProfileCapacityBounds,
         scanner: Arc<dyn PublicValueScanner>,
     ) -> Arc<Self> {
@@ -46,29 +60,23 @@ impl PrivateProfileCreationService {
     }
 
     /// Keep the caller's validation settings when selecting a store for one operation.
-    pub fn with_store(&self, store: Arc<dyn BotProfileStore>) -> Arc<Self> {
+    // formal: no decision — Retain the existing bounds and scanner when binding a new store.
+    pub fn with_store(&self, store: Arc<dyn ProfileCreationStore>) -> Arc<Self> {
         Self::new(store, self.bounds, Arc::clone(&self.scanner))
     }
 
     pub async fn create_agent(
         &self,
-        authority: &BotOwnerAuthority,
+        authority: &impl ProfileCreationAuthority,
         key: &str,
         name: String,
         description: String,
         content: AgentProfileContent,
     ) -> Result<AgentProfileRevision, ProfileCreationError> {
-        require(authority)?;
-        let id = crate::AgentProfileId(profile_id(authority, "agp", key)?);
-        self.create_agent_with_id(
-            authority.owner_subject(),
-            id,
-            name,
-            description,
-            content,
-            false,
-        )
-        .await
+        let owner = authority.authorized_owner()?;
+        let id = crate::AgentProfileId(profile_id(owner, "agp", key)?);
+        self.create_agent_with_id(owner_subject(owner), id, name, description, content, false)
+            .await
     }
 
     /// Create the private revision for a caller that has already been
@@ -87,6 +95,7 @@ impl PrivateProfileCreationService {
             .await
     }
 
+    // Open proof — Draft and immutable revision replay must match the same input, with original store refusal order.
     async fn create_agent_with_id(
         &self,
         owner: &crate::SubjectId,
@@ -151,23 +160,16 @@ impl PrivateProfileCreationService {
 
     pub async fn create_workspace(
         &self,
-        authority: &BotOwnerAuthority,
+        authority: &impl ProfileCreationAuthority,
         key: &str,
         name: String,
         description: String,
         content: WorkspaceProfileContent,
     ) -> Result<WorkspaceProfileRevision, ProfileCreationError> {
-        require(authority)?;
-        let id = crate::WorkspaceProfileId(profile_id(authority, "wkp", key)?);
-        self.create_workspace_with_id(
-            authority.owner_subject(),
-            id,
-            name,
-            description,
-            content,
-            false,
-        )
-        .await
+        let owner = authority.authorized_owner()?;
+        let id = crate::WorkspaceProfileId(profile_id(owner, "wkp", key)?);
+        self.create_workspace_with_id(owner_subject(owner), id, name, description, content, false)
+            .await
     }
 
     pub async fn create_workspace_for_owner(
@@ -183,6 +185,7 @@ impl PrivateProfileCreationService {
             .await
     }
 
+    // Open proof — Draft and immutable revision replay must match the same input, with original store refusal order.
     async fn create_workspace_with_id(
         &self,
         owner: &crate::SubjectId,
@@ -255,7 +258,7 @@ impl PrivateProfileCreationService {
 
     pub async fn create_sandbox(
         &self,
-        authority: &BotOwnerAuthority,
+        authority: &impl ProfileCreationAuthority,
         key: &str,
         name: String,
         description: String,
@@ -276,13 +279,13 @@ impl PrivateProfileCreationService {
 
     pub async fn create_sandbox_configured(
         &self,
-        authority: &BotOwnerAuthority,
+        authority: &impl ProfileCreationAuthority,
         key: &str,
         input: PrivateSandboxProfileInput,
     ) -> Result<SandboxProfileRevision, ProfileCreationError> {
-        require(authority)?;
-        let id = crate::SandboxProfileId(profile_id(authority, "sbp", key)?);
-        self.create_sandbox_configured_with_id(authority.owner_subject(), id, input, false)
+        let owner = authority.authorized_owner()?;
+        let id = crate::SandboxProfileId(profile_id(owner, "sbp", key)?);
+        self.create_sandbox_configured_with_id(owner_subject(owner), id, input, false)
             .await
     }
 
@@ -318,6 +321,7 @@ impl PrivateProfileCreationService {
             .await
     }
 
+    // Open proof — Draft and immutable revision replay must match the same input, with original store refusal order.
     async fn create_sandbox_configured_with_id(
         &self,
         owner: &crate::SubjectId,
@@ -399,20 +403,22 @@ impl PrivateProfileCreationService {
         Ok(revision)
     }
 }
-fn require(authority: &BotOwnerAuthority) -> Result<(), ProfileCreationError> {
-    authority
-        .require(Capability::ManageOwnProfiles)
-        .map_err(|_| ProfileCreationError::Forbidden)
+// formal: no decision — Read the subject directly from either owner variant.
+fn owner_subject(owner: &ResourceOwner) -> &crate::SubjectId {
+    match owner {
+        ResourceOwner::Person { subject } | ResourceOwner::Organization { subject } => subject,
+    }
 }
+// Open proof — Check the actual creation-key bytes and characters before encoding the owner namespace.
 fn profile_id(
-    authority: &BotOwnerAuthority,
+    owner: &ResourceOwner,
     kind: &str,
     key: &str,
 ) -> Result<String, ProfileCreationError> {
     if key.is_empty() || key.len() > 256 || key.chars().any(char::is_control) {
         return Err(ProfileError::new("invalid_creation_key", "key").into());
     }
-    let digest = content_digest(&("private-owned-profile-v1", authority.owner(), kind, key))?;
+    let digest = content_digest(&("private-owned-profile-v1", owner, kind, key))?;
     Ok(format!("{kind}_{}", &digest[..32]))
 }
 
@@ -440,6 +446,7 @@ pub fn private_sandbox_profile_id(
     profile_id_for_owner(owner, "sbp", key).map(crate::SandboxProfileId)
 }
 
+// Open proof — Check the actual creation-key bytes and characters before encoding the owner subject.
 fn profile_id_for_owner(
     owner: &crate::SubjectId,
     kind: &str,
