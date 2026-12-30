@@ -54,11 +54,11 @@ pub open spec fn scoped_agent_control_context_rule(
 ) -> bool {
     let actual_runtime = if observed.runtime.is_some() {
         let fields = observed.runtime.unwrap();
-        Some((fields.0@, fields.1.map(|boot: &str| boot@), fields.2))
+        Some((fields.0@, if fields.1.is_some() { Some(fields.1.unwrap()@) } else { None }, fields.2))
     } else {
         None
     };
-    let actual_slot = (observed.workspace_name@, observed.worktree_name@, observed.agent.map(|agent: &str| agent@));
+    let actual_slot = (observed.workspace_name@, observed.worktree_name@, if observed.agent.is_some() { Some(observed.agent.unwrap()@) } else { None });
     result == (actual_runtime == Some((target.runtime@, Some(target.boot@), Some(target.generation)))
         && actual_slot == (target.workspace_name@, target.worktree_name@, Some(target.agent@)))
 }
