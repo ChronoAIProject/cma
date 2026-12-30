@@ -52,23 +52,19 @@ pub fn producer_response_class(
         && status == 402
         && code == Some("billing_provider_unavailable")
         && envelope_number
-        && matches!(
-            message,
-            Some(
-                "Billing provider unavailable: CMA paid admission is disabled"
-                    | "Billing provider unavailable: Sandbox owner is outside the billing rollout"
-            )
-        )
+        && (message == Some("Billing provider unavailable: CMA paid admission is disabled")
+            || message
+                == Some(
+                    "Billing provider unavailable: Sandbox owner is outside the billing rollout",
+                ))
     {
         return ProducerResponseClass::NotEnrolled;
     }
     match status {
         404 => ProducerResponseClass::NotFound,
         429 => ProducerResponseClass::RateLimited,
-        402 if matches!(
-            code,
-            Some("billing_provider_unavailable" | "billing_not_configured")
-        ) =>
+        402 if code == Some("billing_provider_unavailable")
+            || code == Some("billing_not_configured") =>
         {
             ProducerResponseClass::DependencyUnavailable
         }
