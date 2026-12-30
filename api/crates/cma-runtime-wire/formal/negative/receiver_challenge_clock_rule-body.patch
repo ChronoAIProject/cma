@@ -1,0 +1,9 @@
+--- a/src/resource_execution_protocol.rs
++++ b/src/resource_execution_protocol.rs
+@@ -77,1 +77,5 @@
+-            Some((self.receiver.same_receiver(receiver), tick_ms)),
++            Some((matches!(
++                (self.receiver.kind, receiver.kind),
++                (ReceiverKind::Runtime, ReceiverKind::Runtime)
++                    | (ReceiverKind::ReleaseProducer, ReceiverKind::ReleaseProducer)
++            ), tick_ms)),

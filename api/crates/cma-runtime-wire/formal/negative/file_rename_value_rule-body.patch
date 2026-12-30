@@ -1,0 +1,6 @@
+--- a/src/agent_filesystem/file_values.rs
++++ b/src/agent_filesystem/file_values.rs
+@@ -196,3 +196,2 @@
+         && strict_slash_spelling(destination.as_bytes())
+-        && same_parent(source_bytes, destination.as_bytes())
+         && source != destination

@@ -1,0 +1,7 @@
+--- a/src/resource_execution_protocol/receipts/evidence_spec.rs
++++ b/src/resource_execution_protocol/receipts/evidence_spec.rs
+@@ -5,3 +5,3 @@
+ pub open spec fn same_release_rule(left: &ReleaseKey, right: &ReleaseKey) -> bool {
+-    &&& opaque_id_text(&left.response_id) == opaque_id_text(&right.response_id)
++    &&& opaque_id_text(&left.response_id) != opaque_id_text(&right.response_id)
+     &&& digest_text(&left.content_fingerprint) == digest_text(&right.content_fingerprint)

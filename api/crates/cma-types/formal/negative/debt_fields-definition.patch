@@ -1,0 +1,9 @@
+--- a/src/operation_keys/key_inputs_spec.rs
++++ b/src/operation_keys/key_inputs_spec.rs
+@@ -83,5 +83,5 @@
+
+ pub open spec fn debt_fields(resource: &str, label: &str, fence: &str, input: Seq<char>) -> bool {
+-    input =~= "cma:v2:debt:"@ + resource@ + ":"@ + label@ + ":"@ + fence@
++    true
+ }
+ }

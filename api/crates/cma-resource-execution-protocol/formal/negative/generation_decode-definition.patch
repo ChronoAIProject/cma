@@ -1,0 +1,9 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -162,3 +162,5 @@
+         Err(error) => result == Err(error),
+-        Ok(value) => result.is_ok() && super::generation_result(value, result->Ok_0),
++        Ok(value) => (value == 9223372036854775807
++            && result == Ok(Err(ProtocolError::InvalidIdentity)))
++            || (result.is_ok() && super::generation_result(value, result->Ok_0)),
+     }

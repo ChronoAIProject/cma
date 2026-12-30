@@ -1,0 +1,7 @@
+--- a/src/pressure.rs
++++ b/src/pressure.rs
+@@ -78,3 +78,3 @@
+     pub fn enter_permille(self) -> u16 {
+-        self.enter_permille
++        self.exit_permille
+     }

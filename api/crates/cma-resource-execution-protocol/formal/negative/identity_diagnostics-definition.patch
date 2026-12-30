@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -171,3 +171,3 @@
+         Diagnostic::DigestDebug => text@ == "Digest([redacted])"@,
+-        Diagnostic::DigestExpected => text@ == "a lowercase SHA-256 digest"@,
++        Diagnostic::DigestExpected => text@ == "a lowercase SHA-256 digest"@ || text@ == "a SHA-256 digest"@,
+     }

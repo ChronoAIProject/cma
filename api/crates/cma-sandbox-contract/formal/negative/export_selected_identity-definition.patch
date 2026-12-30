@@ -1,0 +1,7 @@
+--- a/src/sandbox_metrics/export/admission_spec.rs
++++ b/src/sandbox_metrics/export/admission_spec.rs
+@@ -44,3 +44,3 @@
+ pub open spec fn export_selected_identity(names: Seq<String>, name: Seq<char>) -> bool {
+-    exists |i: int| 0 <= i < names.len() && (#[trigger] names[i])@ == name
++    exists |i: int| 0 <= i < names.len() && (#[trigger] names[i])@ != name
+ }

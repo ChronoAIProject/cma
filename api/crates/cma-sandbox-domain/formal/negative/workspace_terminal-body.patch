@@ -1,0 +1,8 @@
+--- a/src/status.rs
++++ b/src/status.rs
+@@ -129,4 +129,4 @@
+     #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures workspace_terminal(self, result)))]
+     pub const fn is_terminal(self) -> bool {
+-        matches!(self, Self::Removed)
++        matches!(self, Self::Removing | Self::Removed)
+     }

@@ -1,0 +1,7 @@
+--- a/src/workspace/construction_spec.rs
++++ b/src/workspace/construction_spec.rs
+@@ -44,3 +44,3 @@
+     &&& result.workspace_id@ == workspace_id@
+-    &&& result.name@ == name@
++    &&& true
+ }

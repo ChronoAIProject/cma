@@ -1,0 +1,7 @@
+--- a/src/workspace/construction.rs
++++ b/src/workspace/construction.rs
+@@ -145,3 +145,3 @@
+ pub fn seal_add_worktree(mut request: WorktreeRequest, digest: String) -> WorktreeRequest {
+-    request.request_sha256 = digest;
++    request.request_sha256 = String::new();
+     request

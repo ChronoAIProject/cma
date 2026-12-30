@@ -1,0 +1,5 @@
+--- a/src/resource_execution_protocol/receiver_identity_spec.rs
++++ b/src/resource_execution_protocol/receiver_identity_spec.rs
+@@ -28,1 +28,1 @@
+-        ExecutionBasisV1::Share { grant } if number(grant.policy_revision) < number(grant.share_revision)
++        ExecutionBasisV1::Share { grant } if number(grant.policy_revision) > number(grant.share_revision)

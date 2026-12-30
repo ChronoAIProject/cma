@@ -1,0 +1,7 @@
+--- a/src/binding_diagnostics.rs
++++ b/src/binding_diagnostics.rs
+@@ -26,3 +26,3 @@
+         match self {
+-            Self::DurableRead => "durable_read",
++            Self::DurableRead => "read_durable",
+             Self::Adoption => "adoption",

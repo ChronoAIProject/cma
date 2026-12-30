@@ -1,0 +1,7 @@
+--- a/src/agent_spec.rs
++++ b/src/agent_spec.rs
+@@ -47,3 +47,3 @@
+ pub open spec fn options_field_rule(before: Seq<u8>, after: Seq<u8>, options: &RuntimeOptions) -> bool {
+-    after =~= before + runtime_options_bytes(options)
++    after =~= before
+ }

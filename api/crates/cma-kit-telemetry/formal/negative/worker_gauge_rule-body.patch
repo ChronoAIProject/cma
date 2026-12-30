@@ -1,0 +1,8 @@
+--- a/src/worker/observation.rs
++++ b/src/worker/observation.rs
+@@ -40,4 +40,4 @@
+         GaugeEvent::Stop => ("cma_worker_alive", GaugeUpdate::Decrement(1)),
+-        GaugeEvent::ClearQueued => ("cma_worker_local_queued", GaugeUpdate::Set(0)),
++        GaugeEvent::ClearQueued => ("cma_worker_local_queued", GaugeUpdate::Set(1)),
+         GaugeEvent::ClearActive => ("cma_worker_local_active", GaugeUpdate::Set(0)),
+     };

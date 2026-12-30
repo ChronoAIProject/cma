@@ -1,0 +1,9 @@
+--- a/src/activity_spec.rs
++++ b/src/activity_spec.rs
+@@ -16,5 +16,5 @@
+     query: &ActivityQuery, times: Result<(), filters::TimeError>, result: Result<(), crate::CoreError>,
+ ) -> bool {
+-    let error = if query.requests_only && !exact_activity_actor(query.actor) {
++    let error = if false {
+         Some(filters::QueryError::Actor)
+     } else if !(1 <= query.limit <= 200) {

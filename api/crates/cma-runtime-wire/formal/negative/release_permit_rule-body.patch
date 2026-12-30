@@ -1,0 +1,7 @@
+--- a/src/resource_execution_protocol/receipts.rs
++++ b/src/resource_execution_protocol/receipts.rs
+@@ -233,3 +233,3 @@
+             .receiver
+-            .same_receiver(&self.challenge.receiver)
++            .same_receiver(&self.release.receiver)
+             || !matches!(

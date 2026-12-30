@@ -341,6 +341,7 @@ mod hosted_stop {
     use crate::bridge::tests::{finish_shell_fixture, TestDirectory};
     use crate::bridge::{publish, Bridge, STALE_TURN_SEAL_FLAG};
     use crate::manager_ownership::ManagerOwnership;
+    use crate::test_markers::wait_for_marker;
     use axum::{
         body::{to_bytes, Body},
         http::{Request, StatusCode},
@@ -530,14 +531,11 @@ done
         let runtime = axum::serve(listener, router);
         let exchange = async {
             expect_line(&mut control, "handoff").await;
-            let frame = loop {
-                if let Ok(contents) = std::fs::read_to_string(&stops) {
-                    if let Some(line) = contents.lines().next() {
-                        break serde_json::from_str::<Value>(line).unwrap();
-                    }
-                }
-                tokio::time::sleep(Duration::from_millis(5)).await;
-            };
+            let frame: Value = wait_for_marker(&stops, Duration::from_secs(20), |contents| {
+                let (line, _) = contents.split_once('\n')?;
+                Some(serde_json::from_str(line).unwrap())
+            })
+            .await;
             assert_eq!(frame["method"], "cma/codex/stop-exact-turn");
             assert_eq!(frame["params"]["dispatchKey"], target.prompt().as_str());
             let receipt = frame["params"]["receipt"].as_str().unwrap();

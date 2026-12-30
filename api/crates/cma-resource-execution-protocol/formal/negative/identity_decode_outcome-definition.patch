@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -230,3 +230,3 @@
+         Ok(Ok(value)) => result == Ok(value),
+-        Ok(Err(error)) => result.is_err() && custom.ensures((error,), result->Err_0),
++        Ok(Err(_)) => result.is_err(),
+     }

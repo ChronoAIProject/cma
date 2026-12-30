@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -151,3 +151,3 @@
+ pub fn check_id_shape(blank: bool, length: usize) -> ProtocolResult<()> {
+-    if blank || length > 128 {
++    if blank || length >= 128 {
+         return Err(ProtocolError::InvalidIdentity);

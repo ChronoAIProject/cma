@@ -1,0 +1,8 @@
+--- a/src/resource_access/recipients_spec.rs
++++ b/src/resource_access/recipients_spec.rs
+@@ -1,4 +1,4 @@
+ verus! {
+-pub open spec fn same_bytes(a: &[u8], b: &[u8]) -> bool { a@ =~= b@ }
++pub open spec fn same_bytes(a: &[u8], b: &[u8]) -> bool { true }
+
+ pub open spec fn unique_prefix(ids: Seq<IdFacts>, n: int) -> bool {

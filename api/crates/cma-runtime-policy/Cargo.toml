@@ -12,3 +12,105 @@ uuid.workspace = true
 
 [dev-dependencies]
 serde_json.workspace = true
+
+[package.metadata.cma]
+side = "shared"
+layer = "helper"
+role = "contract"
+draft = false
+forbidden = [
+    "agent_manager", "cmaam", "am", "event_gateway", "gateway", "cmaeg", "eg",
+    "discord", "telegram", "whatsapp", "github", "lark", "codex", "opensandbox",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Describe the switch registry and validate snapshots and projections."
+items = [
+    "ContractError", "ContractError::DigestMismatch", "ContractError::Environment",
+    "ContractError::EpochMismatch", "ContractError::Incompatible",
+    "ContractError::InvalidScope", "ContractError::OlderRevision",
+    "ContractError::RevisionMismatch", "FailurePolicy", "FailurePolicy::DenyNewWhenStale",
+    "FailurePolicy::HoldLastValid", "Freshness", "Freshness::ColdFallback",
+    "Freshness::Environment", "Freshness::Fresh", "Freshness::Stale", "Projection",
+    "Projection::digest", "Projection::scope", "Projection::source_age_ms",
+    "Projection::stale", "Projection::values", "Projection::version", "RegistryV1",
+    "RegistryV1::VERSION", "RegistryV1::defaults", "RegistryV1::defaults_hash",
+    "RegistryV1::keys", "Revision", "Revision::ZERO", "Revision::get", "Revision::new",
+    "Revision::next", "RuntimeSwitchKey", "RuntimeSwitchKey::ALL",
+    "RuntimeSwitchKey::ActivityReadSampling", "RuntimeSwitchKey::AgentFileReadTimings",
+    "RuntimeSwitchKey::GatewayContextDiagnostics",
+    "RuntimeSwitchKey::ManagerContextDiagnostics", "RuntimeSwitchKey::ObservationOpenTrace",
+    "RuntimeSwitchKey::OutboundMessages", "RuntimeSwitchKey::ReadFrameBudget",
+    "RuntimeSwitchKey::RetiredContextRetry", "RuntimeSwitchKey::SandboxAgentProjection",
+    "RuntimeSwitchKey::SandboxBindingHoldMetrics",
+    "RuntimeSwitchKey::SandboxDetailEnrichmentConcurrent",
+    "RuntimeSwitchKey::SandboxDetailTimings", "RuntimeSwitchKey::SilentSignIn",
+    "RuntimeSwitchKey::active", "RuntimeSwitchKey::spec", "Scope", "Scope::AgentManager",
+    "Scope::EventGateway", "Scope::includes", "SnapshotVersion",
+    "SnapshotVersion::defaults_hash", "SnapshotVersion::document_schema_version",
+    "SnapshotVersion::epoch", "SnapshotVersion::registry_version",
+    "SnapshotVersion::revision", "SnapshotVersion::v1", "SnapshotVersion::validate",
+    "SwitchSpec", "SwitchSpec::default", "SwitchSpec::description", "SwitchSpec::failure",
+    "SwitchSpec::name", "SwitchSpec::owner", "SwitchValues", "SwitchValues::get",
+    "SwitchValues::insert", "SwitchValues::is_empty", "SwitchValues::iter",
+    "SwitchValues::remove", "SwitchValues::require_complete", "ValidatedSnapshot",
+    "ValidatedSnapshot::digest", "ValidatedSnapshot::from_effective",
+    "ValidatedSnapshot::from_overrides", "ValidatedSnapshot::scope",
+    "ValidatedSnapshot::values", "ValidatedSnapshot::version",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Install policy and capture a consistent view for one operation."
+items = [
+    "InstallResult", "InstallResult::Installed", "InstallResult::MarkedStale",
+    "InstallResult::Refreshed", "InstallResult::Unchanged", "OperationPolicy",
+    "OperationPolicy::allows_new_outbound", "OperationPolicy::enabled",
+    "OperationPolicy::freshness", "OperationPolicy::source", "OperationPolicy::source_age",
+    "OperationPolicy::values", "OperationPolicy::version", "RuntimePolicyReader",
+    "RuntimePolicyReader::for_operation", "SnapshotCell", "SnapshotCell::environment",
+    "SnapshotCell::event_gateway_projection", "SnapshotCell::install",
+    "SnapshotCell::install_projection", "SnapshotCell::mark_stale",
+    "SnapshotCell::mark_stale_since", "SnapshotCell::platform", "SourceMode",
+    "SourceMode::Environment", "SourceMode::Platform",
+]
+
+[[package.metadata.cma.does_not]]
+check = "direction"
+text = "Depend on a service implementation."
+
+[[package.metadata.cma.does_not]]
+check = "references"
+text = "Add public items used by just one service."
+
+[[package.metadata.cma.does_not]]
+check = "vocabulary"
+text = "Name a service, provider or channel in code or features."
+
+[[package.metadata.cma.does_not]]
+check = "clippy"
+text = "Read the system clock or environment, open files or sockets, or start processes through the listed standard library paths."
+
+[[package.metadata.cma.does_not]]
+check = "person"
+text = "Choose a product action when a switch is stale."
+
+[[package.metadata.cma.use_when]]
+check = "callers"
+text = "Only the listed crates may depend directly on this crate."
+crates = ["cma", "cma-am-auth", "cmaeg", "layer1-public", "layer2-core"]
+
+[[package.metadata.cma.use_when]]
+check = "person"
+text = "A caller reads or installs a versioned policy snapshot."
+
+[[package.metadata.cma.do_not_use_when]]
+check = "other_callers"
+text = "For any unlisted caller, go through the appropriate owner."
+instead = ["cma", "cmaeg"]
+
+[[package.metadata.cma.do_not_use_when]]
+check = "person"
+text = "The caller must fetch policy or apply a service decision."
+instead = ["cma", "cmaeg"]

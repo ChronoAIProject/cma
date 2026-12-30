@@ -1,0 +1,7 @@
+--- a/src/operation_keys_spec.rs
++++ b/src/operation_keys_spec.rs
+@@ -19,3 +19,3 @@
+ pub open spec fn stored_key(text: &String, borrowed: &str) -> bool {
+-    text@ == borrowed@
++    text@ != borrowed@
+ }
