@@ -176,12 +176,39 @@ impl CreditStandingStore {
         payer: &str,
         revision: u64,
     ) -> Result<CreditStanding, CreditStandingStoreError> {
+        self.record_hint_with(payer, revision, None).await
+    }
+
+    // formal: blocked — MongoDB ClientSession applies observe_hint after the caller's subject guard.
+    pub async fn record_hint_in_session(
+        &self,
+        session: &mut ClientSession,
+        payer: &str,
+        revision: u64,
+    ) -> Result<CreditStanding, CreditStandingStoreError> {
+        self.record_hint_with(payer, revision, Some(session)).await
+    }
+
+    // formal: blocked — MongoDB snapshot and conditional write apply observe_hint in the caller's session.
+    async fn record_hint_with(
+        &self,
+        payer: &str,
+        revision: u64,
+        mut session: Option<&mut ClientSession>,
+    ) -> Result<CreditStanding, CreditStandingStoreError> {
         let key = self.key(payer);
         for _ in 0..WRITE_ATTEMPTS {
-            let (row, previous) = self.current(&key).await?;
+            let (row, previous) = self.current(&key, session.as_deref_mut()).await?;
             let next = observe_hint(previous, revision);
-            if next == previous || self.replace(&key, row, next).await? {
+            if next == previous
+                || self
+                    .replace(&key, row, next, session.as_deref_mut())
+                    .await?
+            {
                 return Ok(next);
+            }
+            if session.is_some() {
+                break;
             }
         }
         Err(CreditStandingStoreError::Conflict)
@@ -194,15 +221,45 @@ impl CreditStandingStore {
         evidence: StandingEvidence,
         now_ms: u64,
     ) -> Result<StandingUpdate, CreditStandingStoreError> {
+        self.record_answer_with(payer, evidence, now_ms, None).await
+    }
+
+    // formal: blocked — MongoDB ClientSession applies observe_answer after the caller's subject guard.
+    pub async fn record_answer_in_session(
+        &self,
+        session: &mut ClientSession,
+        payer: &str,
+        evidence: StandingEvidence,
+        now_ms: u64,
+    ) -> Result<StandingUpdate, CreditStandingStoreError> {
+        self.record_answer_with(payer, evidence, now_ms, Some(session))
+            .await
+    }
+
+    // formal: blocked — MongoDB snapshot and conditional write apply observe_answer in the caller's session.
+    async fn record_answer_with(
+        &self,
+        payer: &str,
+        evidence: StandingEvidence,
+        now_ms: u64,
+        mut session: Option<&mut ClientSession>,
+    ) -> Result<StandingUpdate, CreditStandingStoreError> {
         let key = self.key(payer);
         for _ in 0..WRITE_ATTEMPTS {
-            let (row, previous) = self.current(&key).await?;
+            let (row, previous) = self.current(&key, session.as_deref_mut()).await?;
             let outcome = observe_answer(previous, evidence, now_ms);
             let StandingUpdate::Stored(next) = outcome else {
                 return Ok(outcome);
             };
-            if next == previous || self.replace(&key, row, next).await? {
+            if next == previous
+                || self
+                    .replace(&key, row, next, session.as_deref_mut())
+                    .await?
+            {
                 return Ok(outcome);
+            }
+            if session.is_some() {
+                break;
             }
         }
         Err(CreditStandingStoreError::Conflict)
@@ -326,12 +383,14 @@ impl CreditStandingStore {
     async fn current(
         &self,
         key: &Document,
+        session: Option<&mut ClientSession>,
     ) -> Result<(Option<StandingRow>, CreditStanding), CreditStandingStoreError> {
-        let row = self
-            .rows
-            .find_one(doc! { "_id":key })
-            .await
-            .map_err(CreditStandingStoreError::Driver)?;
+        let read = self.rows.find_one(doc! { "_id": key });
+        let row = match session {
+            Some(session) => read.session(session).await,
+            None => read.await,
+        }
+        .map_err(CreditStandingStoreError::Driver)?;
         let current = row
             .as_ref()
             .map(|row| row.read(key))
@@ -346,6 +405,7 @@ impl CreditStandingStore {
         key: &Document,
         previous: Option<StandingRow>,
         next: CreditStanding,
+        session: Option<&mut ClientSession>,
     ) -> Result<bool, CreditStandingStoreError> {
         let (guard, version, stop_write) = match &previous {
             Some(row) => (
@@ -366,12 +426,12 @@ impl CreditStandingStore {
             pending_refresh: refresh_pending(next),
             standing: next.into(),
         };
-        match self
-            .rows
-            .replace_one(guard, row)
-            .upsert(previous.is_none())
-            .await
-        {
+        let write = self.rows.replace_one(guard, row).upsert(previous.is_none());
+        let result = match session {
+            Some(session) => write.session(session).await,
+            None => write.await,
+        };
+        match result {
             Ok(result) => Ok(result.matched_count == 1 || result.upserted_id.is_some()),
             // MongoDB DuplicateKey, Error Codes reference. Another first writer won.
             Err(error) if previous.is_none() && duplicate_key(&error) => Ok(false),

@@ -122,5 +122,51 @@ async fn durable_hint_and_newer_answer_fence_a_credit_stop_on_an_independent_cli
         .unwrap()
         .payers
         .is_empty());
+    stop.start_transaction()
+        .read_concern(ReadConcern::snapshot())
+        .await
+        .unwrap();
+    assert_eq!(
+        writer
+            .record_hint_in_session(&mut stop, PAYER, 9)
+            .await
+            .unwrap()
+            .highest_revision,
+        9
+    );
+    assert_eq!(replica.read(PAYER).await.unwrap(), normal);
+    stop.abort_transaction().await.unwrap();
+    assert!(replica
+        .pending_owner_page("")
+        .await
+        .unwrap()
+        .payers
+        .is_empty());
+
+    stop.start_transaction()
+        .read_concern(ReadConcern::snapshot())
+        .await
+        .unwrap();
+    writer
+        .record_hint_in_session(&mut stop, PAYER, 9)
+        .await
+        .unwrap();
+    assert!(matches!(
+        writer
+            .record_answer_in_session(
+                &mut stop,
+                PAYER,
+                evidence(9, CreditState::Restricted, true),
+                2_000
+            )
+            .await
+            .unwrap(),
+        StandingUpdate::Stored(_)
+    ));
+    assert_eq!(replica.read(PAYER).await.unwrap(), normal);
+    stop.commit_transaction().await.unwrap();
+    let latest = replica.read(PAYER).await.unwrap();
+    assert_eq!(latest.highest_revision, 9);
+    assert_eq!(latest.last.unwrap().state, CreditState::Restricted);
     database_a.drop().await.unwrap();
 }
