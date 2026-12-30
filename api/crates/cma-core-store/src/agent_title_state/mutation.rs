@@ -1,72 +1,113 @@
-use super::*;
+use layer2_core::ids::AgentId;
+use layer2_core::sandbox::{
+    AgentTitle, AgentTitleClaim, AgentTitleClaimMode, AgentTitleEffectState, AgentTitleSource,
+    SetAgentTitleOutcome,
+};
+use mongodb::bson::Document;
+
+use super::{
+    automatic_completion_fields, claim_identity, user_completion_fields, StoredClaim, TitleState,
+};
+
+pub mod rules;
+
+#[derive(Clone, Copy)]
+pub enum TitleOutcome {
+    Automatic(bool),
+    User(SetAgentTitleOutcome),
+}
+
+#[derive(Clone)]
+pub enum CompletionProof {
+    Automatic(AgentTitleClaim),
+    User(String),
+}
+
+pub enum TitleMutation {
+    Automatic {
+        claim: AgentTitleClaim,
+        title: AgentTitle,
+        source: AgentTitleSource,
+        set_at: String,
+    },
+    User {
+        id: AgentId,
+        title: AgentTitle,
+        set_at: String,
+        operation_token: String,
+    },
+}
 
 impl TitleMutation {
-    pub(super) fn settled(&self, state: &TitleState) -> Option<TitleOutcome> {
-        if state
+    // formal: core — Project decoded title state and invoke the settlement decision. | AgentTitle, BSON DateTime | agent_title_state::mutation::rules::settlement
+    pub fn settled(&self, state: &TitleState) -> Option<TitleOutcome> {
+        use rules::{Effect, Mutation, Settlement, Source};
+
+        let existing = state
             .stored
             .as_ref()
-            .is_some_and(|title| title.source != AgentTitleSource::Fallback)
-            || matches!(self, Self::User { .. }) && state.stored.is_some()
-            || matches!(self, Self::Automatic { claim, .. } if state.completed_by(claim))
-        {
-            return Some(match self {
-                Self::Automatic { claim, .. } => TitleOutcome::Automatic(state.completed_by(claim)),
-                Self::User { .. } => TitleOutcome::User(SetAgentTitleOutcome::AlreadySet),
-            });
-        }
-        if let Self::Automatic {
-            claim,
-            source,
-            title,
-            ..
-        } = self
-        {
-            // Only a fallback-only claim, taken after the original capability
-            // expired, may publish over an unresolved provider effect (#2266).
-            if !state.effect.permits_title(title, *source)
-                || state.effect.unknown() && claim.mode() != AgentTitleClaimMode::FallbackOnly
-            {
-                return Some(TitleOutcome::Automatic(false));
+            .map(|stored| Source::from(stored.source));
+        let mutation = match self {
+            Self::Automatic {
+                claim,
+                title,
+                source,
+                ..
+            } => {
+                let effect = match &state.effect {
+                    AgentTitleEffectState::Legacy => Effect::Legacy,
+                    AgentTitleEffectState::Ready => Effect::Ready,
+                    AgentTitleEffectState::LegacyUnknown => Effect::Unresolved,
+                    AgentTitleEffectState::Retained(effect) => match effect.result.as_ref() {
+                        Some(accepted) => Effect::Accepted(accepted.as_str()),
+                        None => Effect::Unresolved,
+                    },
+                };
+                Mutation::Automatic {
+                    effect,
+                    proposed: title.as_str(),
+                    source: Source::from(*source),
+                    requested: claim_identity(claim),
+                    completion: state.completed_claim.as_ref().map(StoredClaim::identity),
+                    lease: state.lease.as_ref().map(StoredClaim::identity),
+                }
             }
-            if !state
-                .lease
-                .as_ref()
-                .is_some_and(|lease| lease.matches_claim(claim))
-                || claim.mode() == AgentTitleClaimMode::FallbackOnly
-                    && *source != AgentTitleSource::Fallback
-            {
-                return Some(TitleOutcome::Automatic(false));
-            }
+            Self::User { .. } => Mutation::User,
+        };
+        match rules::settlement(existing, mutation) {
+            Settlement::Proceed => None,
+            Settlement::Automatic(completed) => Some(TitleOutcome::Automatic(completed)),
+            Settlement::AlreadySet => Some(TitleOutcome::User(SetAgentTitleOutcome::AlreadySet)),
         }
-        None
     }
-    pub(super) fn id(&self) -> &AgentId {
+
+    pub fn id(&self) -> &AgentId {
         match self {
             Self::Automatic { claim, .. } => claim.agent_id(),
             Self::User { id, .. } => id,
         }
     }
 
-    pub(super) fn title(&self) -> &AgentTitle {
+    pub fn title(&self) -> &AgentTitle {
         match self {
             Self::Automatic { title, .. } | Self::User { title, .. } => title,
         }
     }
 
-    pub(super) fn source(&self) -> AgentTitleSource {
+    pub fn source(&self) -> AgentTitleSource {
         match self {
             Self::Automatic { source, .. } => *source,
             Self::User { .. } => AgentTitleSource::User,
         }
     }
 
-    pub(super) fn set_at(&self) -> &str {
+    pub fn set_at(&self) -> &str {
         match self {
             Self::Automatic { set_at, .. } | Self::User { set_at, .. } => set_at,
         }
     }
 
-    pub(super) fn completion_fields(&self) -> Document {
+    pub fn completion_fields(&self) -> Document {
         match self {
             Self::Automatic {
                 claim,
@@ -83,7 +124,7 @@ impl TitleMutation {
         }
     }
 
-    pub(super) fn proof(&self) -> CompletionProof {
+    pub fn proof(&self) -> CompletionProof {
         match self {
             Self::Automatic { claim, .. } => CompletionProof::Automatic(claim.clone()),
             Self::User {
@@ -92,10 +133,29 @@ impl TitleMutation {
         }
     }
 
-    pub(super) fn success_outcome(&self) -> TitleOutcome {
+    pub fn success_outcome(&self) -> TitleOutcome {
         match self {
             Self::Automatic { .. } => TitleOutcome::Automatic(true),
             Self::User { .. } => TitleOutcome::User(SetAgentTitleOutcome::Set),
+        }
+    }
+}
+
+impl From<AgentTitleSource> for rules::Source {
+    fn from(source: AgentTitleSource) -> Self {
+        match source {
+            AgentTitleSource::Fallback => Self::Fallback,
+            AgentTitleSource::Generated => Self::Generated,
+            AgentTitleSource::User => Self::User,
+        }
+    }
+}
+
+impl From<AgentTitleClaimMode> for rules::ClaimMode {
+    fn from(mode: AgentTitleClaimMode) -> Self {
+        match mode {
+            AgentTitleClaimMode::Generate => Self::Generate,
+            AgentTitleClaimMode::FallbackOnly => Self::FallbackOnly,
         }
     }
 }
