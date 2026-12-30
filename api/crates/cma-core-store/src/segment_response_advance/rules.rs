@@ -55,7 +55,7 @@ pub fn capture_check(
 }
 
 // Rule — Only trusted and potentially advancing histories can use bounded readback.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == capture_read_rule(trusted, potentially_advanced)))]
-pub fn should_read(trusted: bool, potentially_advanced: bool) -> bool {
-    trusted && potentially_advanced
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == capture_read_rule(verified_prefix, potentially_advanced)))]
+pub fn should_read(verified_prefix: bool, potentially_advanced: bool) -> bool {
+    verified_prefix && potentially_advanced
 }

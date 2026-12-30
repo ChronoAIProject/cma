@@ -23,7 +23,7 @@ fn only_certified_long_history_uses_the_exact_suffix_budget() {
 async fn failed_suffix_reset_runs_the_full_snapshot_in_order() {
     let head = ApprovalHead {
         bounded_reads: true,
-        trusted: true,
+        verified_prefix: true,
         segmented: false,
         last: 301,
     };

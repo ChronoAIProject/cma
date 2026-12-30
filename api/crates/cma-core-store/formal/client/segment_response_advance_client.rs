@@ -34,11 +34,11 @@ verus! {
         }
     }
 
-    fn trusted(trusted: bool, potential: bool) {
+    fn check_read(verified_prefix: bool, potential: bool) {
         let untrusted = should_read(false, true);
-        assert(!untrusted); // checks capture_read_rule with segment_response_advance_client::trusted in segment_response_advance::only_trusted_potential_advances_read_history
+        assert(!untrusted); // checks capture_read_rule with segment_response_advance_client::verified_prefix in segment_response_advance::only_trusted_potential_advances_read_history
         let eligible = should_read(true, true);
         assert(eligible);
-        if should_read(trusted, potential) { assert(trusted && potential); }
+        if should_read(verified_prefix, potential) { assert(verified_prefix && potential); }
     }
 }

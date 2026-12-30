@@ -50,7 +50,7 @@ fn reuse_requires_both_witnesses_and_the_current_head() {
 
 #[test]
 fn mismatched_trusted_tail_refuses_without_falling_back() {
-    assert_eq!(trusted::<u64>(None), Trusted::Scan);
-    assert_eq!(trusted(Some((false, 7))), Trusted::Conflict);
-    assert_eq!(trusted(Some((true, 7))), Trusted::Reuse(7));
+    assert_eq!(reuse_summary::<u64>(None), Trusted::Scan);
+    assert_eq!(reuse_summary(Some((false, 7))), Trusted::Conflict);
+    assert_eq!(reuse_summary(Some((true, 7))), Trusted::Reuse(7));
 }

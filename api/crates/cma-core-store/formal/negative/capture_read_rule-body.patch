@@ -1,7 +1,7 @@
 --- a/src/segment_response_advance/rules.rs
 +++ b/src/segment_response_advance/rules.rs
 @@ -59,3 +59,3 @@
- pub fn should_read(trusted: bool, potentially_advanced: bool) -> bool {
--    trusted && potentially_advanced
+ pub fn should_read(verified_prefix: bool, potentially_advanced: bool) -> bool {
+-    verified_prefix && potentially_advanced
 +    potentially_advanced
  }

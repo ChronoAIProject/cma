@@ -39,14 +39,14 @@ pub enum WindowPlan {
 }
 
 // Rule — Trusted reads use a valid turn and stay in the captured head and row window budget.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures response_window_plan_rule(trusted, turn, head, distance, result)))]
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures response_window_plan_rule(verified_prefix, turn, head, distance, result)))]
 pub fn response_window_plan(
-    trusted: bool,
+    verified_prefix: bool,
     turn: Option<u64>,
     head: u64,
     distance: u64,
 ) -> WindowPlan {
-    if !trusted {
+    if !verified_prefix {
         return WindowPlan::Untrusted;
     }
     let Some(turn) = turn else {

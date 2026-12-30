@@ -62,7 +62,7 @@ pub enum Trusted<T> {
 
 // Rule — Missing trusted evidence requires a scan. A mismatched retained tail refuses before scanning.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures retry_history_rule(read, result)))]
-pub fn trusted<T>(read: Option<(bool, T)>) -> Trusted<T> {
+pub fn reuse_summary<T>(read: Option<(bool, T)>) -> Trusted<T> {
     match read {
         None => Trusted::Scan,
         Some((false, _)) => Trusted::Conflict,

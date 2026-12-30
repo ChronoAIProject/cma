@@ -13,9 +13,9 @@ pub struct Suffix {
 }
 
 // Rule — A trusted or segmented head may read exactly the last 200 rows under the 4 MiB cap.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures approval_suffix_rule(enabled, trusted, segmented, last, result)))]
-pub fn suffix(enabled: bool, trusted: bool, segmented: bool, last: u64) -> Option<Suffix> {
-    if enabled && (trusted || segmented) && last > 200 {
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures approval_suffix_rule(enabled, verified_prefix, segmented, last, result)))]
+pub fn suffix(enabled: bool, verified_prefix: bool, segmented: bool, last: u64) -> Option<Suffix> {
+    if enabled && (verified_prefix || segmented) && last > 200 {
         Some(Suffix {
             after: last - 200,
             through: last,

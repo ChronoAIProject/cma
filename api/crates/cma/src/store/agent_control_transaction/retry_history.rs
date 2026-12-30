@@ -1,6 +1,6 @@
 use cma_core_store::control_retry_history::rules::{
-    marker_matches, retry_append, trusted, witness_matches, Append, ExpectedMarker, StoredMarker,
-    Trusted,
+    marker_matches, retry_append, reuse_summary, witness_matches, Append, ExpectedMarker,
+    StoredMarker, Trusted,
 };
 
 use super::*;
@@ -111,7 +111,7 @@ fn retained_retry_hash_matches(
     ))
 }
 
-// formal: core — Reuse only an exact trusted summary, or scan the complete current history. | control_retry_history::rules::trusted
+// formal: core — Reuse only an exact trusted summary, or scan the complete current history. | control_retry_history::rules::reuse_summary
 pub(super) async fn legacy_history(
     store: &MongoSandboxStore,
     agent: &Agent,
@@ -135,7 +135,7 @@ pub(super) async fn legacy_history(
             Err(TransactionLogError::Domain(SandboxStoreError::Corrupt(_))) => None,
             Err(error) => return Err(error),
         };
-        match trusted(retained) {
+        match reuse_summary(retained) {
             Trusted::Reuse(summary) => return Ok((summary, None)),
             Trusted::Conflict => {
                 return Err(TransactionLogError::Domain(

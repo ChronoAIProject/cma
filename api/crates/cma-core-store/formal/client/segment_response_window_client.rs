@@ -25,13 +25,13 @@ verus! {
         }
     }
 
-    fn check_range(trusted: bool, turn: Option<u64>, head: u64, distance: u64) {
+    fn check_range(verified_prefix: bool, turn: Option<u64>, head: u64, distance: u64) {
         let first = response_window_plan(true, Some(1), 20, 4);
         assert(first == (WindowPlan::Read { turn: 1, after: 0, limit: 5 })); // checks response_window_plan_rule with segment_response_window_client::check_range in segment_response_window::window_plan_bounds_lookups_and_prioritizes_untrusted_history
         let exact = response_window_plan(true, Some(5), 20, 4);
         assert(exact == (WindowPlan::Read { turn: 5, after: 4, limit: 9 }));
-        if let WindowPlan::Read { turn: selected, after, limit } = response_window_plan(trusted, turn, head, distance) {
-            assert(trusted && turn == Some(selected) && after as int + 1 == selected as int);
+        if let WindowPlan::Read { turn: selected, after, limit } = response_window_plan(verified_prefix, turn, head, distance) {
+            assert(verified_prefix && turn == Some(selected) && after as int + 1 == selected as int);
             assert(selected <= limit <= head && limit as int <= selected as int + distance as int);
         }
     }

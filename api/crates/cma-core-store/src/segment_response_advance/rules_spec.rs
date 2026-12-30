@@ -18,7 +18,7 @@ verus! {
         }
     }
 
-    pub open spec fn capture_read_rule(trusted: bool, potentially_advanced: bool) -> bool {
-        !(!trusted || !potentially_advanced)
+    pub open spec fn capture_read_rule(verified_prefix: bool, potentially_advanced: bool) -> bool {
+        !(!verified_prefix || !potentially_advanced)
     }
 }

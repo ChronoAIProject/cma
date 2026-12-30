@@ -36,10 +36,10 @@ verus! {
     }
 
     fn history(read: Option<(bool, u64)>) {
-        let stale = trusted(Some((false, 7u64)));
+        let stale = reuse_summary(Some((false, 7u64)));
         assert(stale == Trusted::Conflict); // checks retry_history_rule with control_retry_history_client::history in control_retry_history::mismatched_trusted_tail_refuses_without_falling_back
-        let exact = trusted(Some((true, 7u64)));
+        let exact = reuse_summary(Some((true, 7u64)));
         assert(exact == Trusted::Reuse(7u64));
-        if let Trusted::Reuse(summary) = trusted(read) { assert(read == Some((true, summary))); }
+        if let Trusted::Reuse(summary) = reuse_summary(read) { assert(read == Some((true, summary))); }
     }
 }

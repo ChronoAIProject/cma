@@ -8,13 +8,13 @@ verus! {
     }
 
     pub open spec fn response_window_plan_rule(
-        trusted: bool, turn: Option<u64>, head: u64, distance: u64, result: WindowPlan,
+        verified_prefix: bool, turn: Option<u64>, head: u64, distance: u64, result: WindowPlan,
     ) -> bool {
         match result {
-            WindowPlan::Untrusted => !trusted,
-            WindowPlan::HeaderOnly => trusted && turn.is_none(),
-            WindowPlan::Conflict => trusted && turn.is_some() && (turn.unwrap() == 0 || head < turn.unwrap()),
-            WindowPlan::Read { turn: start, after, limit } => trusted && turn == Some(start)
+            WindowPlan::Untrusted => !verified_prefix,
+            WindowPlan::HeaderOnly => verified_prefix && turn.is_none(),
+            WindowPlan::Conflict => verified_prefix && turn.is_some() && (turn.unwrap() == 0 || head < turn.unwrap()),
+            WindowPlan::Read { turn: start, after, limit } => verified_prefix && turn == Some(start)
                 && after as int + 1 == start as int && start <= limit <= head
                 && limit as int <= start as int + distance as int
                 && (limit == head || limit as int == start as int + distance as int),

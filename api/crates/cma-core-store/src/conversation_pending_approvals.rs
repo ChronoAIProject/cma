@@ -11,7 +11,7 @@ use rules::{projection, suffix, Projection, Suffix};
 #[derive(Clone, Copy)]
 pub struct ApprovalHead {
     pub bounded_reads: bool,
-    pub trusted: bool,
+    pub verified_prefix: bool,
     pub segmented: bool,
     pub last: u64,
 }
@@ -27,7 +27,12 @@ where
     Bounded: Future<Output = Result<(P, Option<T>), E>>,
     Complete: Future<Output = Result<T, E>>,
 {
-    let (port, suffix) = match suffix(head.bounded_reads, head.trusted, head.segmented, head.last) {
+    let (port, suffix) = match suffix(
+        head.bounded_reads,
+        head.verified_prefix,
+        head.segmented,
+        head.last,
+    ) {
         Some(plan) => read_suffix(port, plan).await?,
         None => (port, None),
     };

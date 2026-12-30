@@ -21,7 +21,7 @@ pub(in crate::store) async fn pending_approvals_snapshot(
         session,
         core::ApprovalHead {
             bounded_reads: store.bounded_approval_reads,
-            trusted: head.trusted,
+            verified_prefix: head.trusted,
             segmented: head.segmented.is_some(),
             last: head.last_seq,
         },

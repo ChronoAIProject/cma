@@ -1,6 +1,6 @@
 verus! {
-    pub open spec fn approval_suffix_rule(enabled: bool, trusted: bool, segmented: bool, last: u64, result: Option<Suffix>) -> bool {
-        let certified = enabled && (trusted || segmented);
+    pub open spec fn approval_suffix_rule(enabled: bool, verified_prefix: bool, segmented: bool, last: u64, result: Option<Suffix>) -> bool {
+        let certified = enabled && (verified_prefix || segmented);
         match result {
             None => !certified || last <= 200,
             Some(read) => certified && read.after > 0 && read.through == last
