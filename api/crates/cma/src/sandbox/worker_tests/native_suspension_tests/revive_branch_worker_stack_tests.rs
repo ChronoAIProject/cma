@@ -806,6 +806,15 @@ fn revive_publication_refuses_a_changed_parent_on_two_mib_workers() {
     let setup = setup_runtime();
     let (revival, retiring) = on_fixture_thread(&setup, || async {
         let revival = Revival::admit(true).await;
+        // Retirement binds the retained managed key to its original issuer.
+        revival
+            .store
+            .seed_b5_retirement_issuance(
+                &revival.reviving,
+                "mint_00000000-0000-4000-8000-000000000001",
+                &"a".repeat(64),
+            )
+            .await;
         let retiring = revival
             .store
             .as_ref()
