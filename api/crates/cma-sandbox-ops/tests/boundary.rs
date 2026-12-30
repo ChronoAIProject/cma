@@ -1448,6 +1448,21 @@ fn public_retained_journal_requires_the_exact_home() {
     );
 }
 
+#[path = "boundary/funding_contracts.rs"]
+mod funding_contracts;
+
+#[path = "boundary/operation_contracts.rs"]
+mod operation_contracts;
+
+#[path = "boundary/review_contracts.rs"]
+mod review_contracts;
+
+#[path = "boundary/funding_reconciliation.rs"]
+mod funding_reconciliation;
+
+#[path = "boundary/review_boundary.rs"]
+mod review_boundary;
+
 #[path = "boundary/worker_lifecycle.rs"]
 mod worker_lifecycle;
 
@@ -1479,6 +1494,14 @@ mod workspace_config;
 
 #[path = "boundary/inspection_park.rs"]
 mod inspection_park;
+#[path = "boundary/skill.rs"]
+mod skill;
+
+#[path = "boundary/funding_review.rs"]
+mod funding_review;
+
+#[path = "boundary/retry_review.rs"]
+mod retry_review;
 
 #[path = "boundary/retained_connection.rs"]
 mod retained_connection;

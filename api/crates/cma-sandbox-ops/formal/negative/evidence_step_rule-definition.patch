@@ -1,0 +1,7 @@
+--- a/src/funding_rules_spec.rs
++++ b/src/funding_rules_spec.rs
+@@ -106,3 +106,3 @@
+         EvidenceStep::Include { end: selected, complete } => relevant && past && contiguous && allowed && space
+-            && selected == end && complete == (end == facts.covered_until),
++            && selected == end && complete == (end == facts.covered_until) || (relevant && past && contiguous && allowed && facts.selected == 1024 && selected == end && complete == (end == facts.covered_until)),
+     }

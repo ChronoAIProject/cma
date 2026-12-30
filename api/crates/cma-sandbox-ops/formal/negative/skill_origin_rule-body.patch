@@ -1,5 +1,4 @@
---- a/src/agent_worker/skill_publication_rules.rs
-+++ b/src/agent_worker/skill_publication_rules.rs
-@@ -79,1 +79,1 @@
--    material && !operation.is_empty() && original_fence != 0 && original_fence <= fence
-+    material && !operation.is_empty() && original_fence != 0
+--- a/src/skill_rules.rs
++++ b/src/skill_rules.rs
+@@ -220,1 +219,0 @@
+-        && raw == canonical

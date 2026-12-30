@@ -40,6 +40,8 @@
     "api/crates/cma-api-tools/src",
     "api/crates/layer1-public/src/rest",
     "api/crates/layer1-public/tests/fixtures",
+    "api/crates/cma-sandbox-ops/src/funding/tests/fixture.rs",
+    "api/crates/cma-sandbox-ops/src/funding/tests/support.rs",
     "api/crates/cmaeg/tests/support",
     "api/crates/cmaeg/tests/fixtures",
     "api/crates/cmaeg-core/tests/fixtures",

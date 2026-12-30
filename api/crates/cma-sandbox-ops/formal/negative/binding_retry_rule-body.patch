@@ -1,0 +1,7 @@
+--- a/src/operation_rules.rs
++++ b/src/operation_rules.rs
+@@ -66,3 +66,3 @@
+         4 => 240,
+-        _ => 300,
++        _ => 301,
+     }

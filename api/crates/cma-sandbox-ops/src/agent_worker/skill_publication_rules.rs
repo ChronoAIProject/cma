@@ -67,7 +67,7 @@ pub fn skill_lease_fence(holder: &str, claimant: &str, fence: u64, unexpired: bo
 }
 
 // Rule — CLAUDE.md §5, The database is the only authority. A publication requires pinned material and the original admitted operation at a positive fence covered by the current work claim.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures skill_origin_rule(material, origin, current_fence, result)))]
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures skill_publication_origin_fence_rule(material, origin, current_fence, result)))]
 pub fn admits_skill_origin(
     material: bool,
     origin: Option<(&str, u64)>,

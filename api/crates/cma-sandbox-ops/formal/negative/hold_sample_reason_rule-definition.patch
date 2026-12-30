@@ -1,0 +1,5 @@
+--- a/src/retry_rules_spec.rs
++++ b/src/retry_rules_spec.rs
+@@ -77,1 +77,1 @@
+-        Some(HoldSampleReason::Conflict) => reason@ == "conflict"@,
++        Some(HoldSampleReason::Conflict) => reason@ == "conflict"@ || reason@ == "raced"@,

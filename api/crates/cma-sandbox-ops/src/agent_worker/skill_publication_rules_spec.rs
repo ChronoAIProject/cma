@@ -41,7 +41,7 @@ pub open spec fn skill_lease_rule(holder: &str, claimant: &str, fence: u64, unex
     }
 }
 
-pub open spec fn skill_origin_rule(material: bool, origin: Option<(&str, u64)>, current_fence: Option<u64>, result: bool) -> bool {
+pub open spec fn skill_publication_origin_fence_rule(material: bool, origin: Option<(&str, u64)>, current_fence: Option<u64>, result: bool) -> bool {
     result == (material && origin.is_some() && current_fence.is_some()
         && origin.unwrap().0@.len() > 0 && 1 <= origin.unwrap().1 <= current_fence.unwrap())
 }

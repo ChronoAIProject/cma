@@ -1,0 +1,8 @@
+--- a/src/operation_rules.rs
++++ b/src/operation_rules.rs
+@@ -347,3 +347,4 @@
+         (CleanupAction::Stop, Some((executing, CleanupAction::Stop)))
+-        | (CleanupAction::Delete, Some((executing, CleanupAction::Delete))) => executing,
++        | (CleanupAction::Delete, Some((executing, CleanupAction::Delete)))
++        | (CleanupAction::Delete, Some((executing, CleanupAction::Stop))) => executing,
+         _ => false,

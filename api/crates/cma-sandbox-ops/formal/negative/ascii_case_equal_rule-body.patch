@@ -1,7 +1,5 @@
 --- a/src/review_rules.rs
 +++ b/src/review_rules.rs
-@@ -559,3 +559,3 @@
-         };
--        if left_folded != right_folded {
-+        if false {
-             return false;
+@@ -565,1 +565,1 @@
+-    true
++    false

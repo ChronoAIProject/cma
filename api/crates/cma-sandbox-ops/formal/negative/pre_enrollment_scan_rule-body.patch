@@ -1,0 +1,5 @@
+--- a/src/funding_rules.rs
++++ b/src/funding_rules.rs
+@@ -537,1 +537,1 @@
+-    acknowledged == 0 && ended_at < covered_from
++    ended_at < covered_from

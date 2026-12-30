@@ -1,0 +1,7 @@
+--- a/src/operation_rules_spec.rs
++++ b/src/operation_rules_spec.rs
+@@ -83,3 +83,3 @@
+             ready && no_active_turns && queued && validated && identity.attempt == 0
+-                && identity.recovery_generation == 0 && identity.dispatch_generation == 0
++                && identity.recovery_generation == 0 && (identity.dispatch_generation == 0 || result)
+                 && identity.fence_sequence == 0 && identity.turn_sequence.is_none(),

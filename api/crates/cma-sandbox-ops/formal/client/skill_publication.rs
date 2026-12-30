@@ -58,9 +58,9 @@ pub fn check_skill_lease_rule(holder: &str, claimant: &str, fence: u64, unexpire
     assert(elapsed.is_none());
 }
 
-pub fn check_skill_origin_rule(origin: Option<(&str, u64)>, current: u64) {
+pub fn check_skill_publication_origin_fence_rule(origin: Option<(&str, u64)>, current: u64) {
     let allowed = admits_skill_origin(true, origin, Some(current));
-    assert(allowed ==> origin.is_some() && origin.unwrap().1 <= current); // checks skill_origin_rule with check_skill_origin_rule in skill_publication::skill_result_requires_captured_intent_and_versioned_progress
+    assert(allowed ==> origin.is_some() && origin.unwrap().1 <= current); // checks skill_publication_origin_fence_rule with check_skill_publication_origin_fence_rule in skill_publication::skill_result_requires_captured_intent_and_versioned_progress
     proof { reveal_strlit("install-skill:1"); }
     let reserved = admits_skill_origin(true, Some(("install-skill:1", 4)), Some(7));
     assert(reserved);

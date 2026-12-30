@@ -1,0 +1,4 @@
+--- a/src/skill_rules.rs
++++ b/src/skill_rules.rs
+@@ -269,1 +268,0 @@
+-        && facts.worktree_owner == facts.owner
