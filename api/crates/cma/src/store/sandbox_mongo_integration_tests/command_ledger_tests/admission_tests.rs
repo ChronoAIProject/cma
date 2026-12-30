@@ -339,3 +339,57 @@ async fn membership_expiry_during_transaction_io_aborts_every_write_and_retains_
     );
     client.database(&name).drop().await.unwrap();
 }
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
+async fn retained_message_skips_credit_refresh_and_still_rejects_a_conflicting_replay() {
+    use crate::store::sandbox_mongo::runtime_credit_fixture::FreshRuntimeStanding;
+    use cma_core_store::credit_standing::{CreditAdmission, CreditStart};
+
+    let (client, name) = database("command_credit_replay").await;
+    let (store, agent, parent) = fixture(&name, &client).await;
+    let standing = Arc::new(FreshRuntimeStanding::for_start(
+        CreditStart::Ordinary,
+        CreditAdmission::Allowed,
+    ));
+    store.install_credit_standing(standing.clone()).unwrap();
+
+    let retained = request(&agent, &parent, "retained-credit");
+    let admitted = record(store.reserve_command(retained.clone()).await.unwrap());
+    let original_calls = vec![
+        ("preflight", parent.owner.clone()),
+        ("session", parent.owner.clone()),
+    ];
+    assert_eq!(standing.calls(), original_calls);
+
+    standing.set(CreditAdmission::Restricted);
+    assert_eq!(
+        store.reserve_command(retained.clone()).await.unwrap(),
+        CommandReservationResult::Existing(Box::new(admitted))
+    );
+    let mut changed = retained;
+    changed.envelope.command = AgentCommand::message("Changed replay payload.");
+    changed.envelope.request_fingerprint = changed.envelope.command.fingerprint().unwrap();
+    assert_eq!(
+        store.reserve_command(changed).await,
+        Err(CommandLedgerError::IdempotencyConflict)
+    );
+    assert_eq!(standing.calls(), original_calls);
+
+    let fresh = request(&agent, &parent, "fresh-credit");
+    assert_eq!(
+        store.reserve_command(fresh.clone()).await,
+        Err(CommandLedgerError::CreditRestricted)
+    );
+    assert_eq!(standing.calls(), original_calls.repeat(2));
+    assert!(store
+        .get_admitted_command(&fresh.scope(), &fresh.key_sha256)
+        .await
+        .unwrap()
+        .is_none());
+    assert_eq!(
+        store.agent_commands.count_documents(doc! {}).await.unwrap(),
+        1
+    );
+    client.database(&name).drop().await.unwrap();
+}

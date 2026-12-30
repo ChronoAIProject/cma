@@ -86,3 +86,106 @@ async fn operator_stop_preserves_interrupt_and_approval_admission_and_exact_repl
         client.database(&name).drop().await.unwrap();
     }
 }
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
+async fn credit_stop_preserves_interrupts_and_receipts_but_refuses_new_approval_answers() {
+    use crate::store::sandbox_mongo::runtime_credit_fixture::FreshRuntimeStanding;
+    use cma_core_store::credit_standing::{CreditAdmission, CreditStart};
+
+    let (client, interrupt_db) = database("credit_interrupt").await;
+    let (store, agent, interrupt, _) = composed(&interrupt_db, &client).await;
+    let standing = Arc::new(FreshRuntimeStanding::for_start(
+        CreditStart::Ordinary,
+        CreditAdmission::Restricted,
+    ));
+    store.install_credit_standing(standing.clone()).unwrap();
+    let accepted = store
+        .reserve_targeted_control(interrupt.clone())
+        .await
+        .unwrap();
+    assert_eq!(
+        accepted.record.receipt.envelope.command,
+        AgentCommand::Interrupt
+    );
+    assert_eq!(
+        accepted.binding.turn_sequence,
+        interrupt.target.turn_sequence
+    );
+    assert_eq!(
+        store.reserve_targeted_control(interrupt).await.unwrap(),
+        accepted
+    );
+    assert!(standing.calls().is_empty());
+    assert_eq!(store.get_agent(&agent.id).await.unwrap(), Some(agent));
+    client.database(&interrupt_db).drop().await.unwrap();
+
+    let (client, approval_db) = database("credit_approval").await;
+    let (store, agent, mut answer, _) = composed(&approval_db, &client).await;
+    prepare_approval(&store, &agent, &mut answer).await;
+    let standing = Arc::new(FreshRuntimeStanding::for_start(
+        CreditStart::Ordinary,
+        CreditAdmission::Restricted,
+    ));
+    store.install_credit_standing(standing.clone()).unwrap();
+    let parent = store.get_sandbox(&agent.sandbox_id).await.unwrap().unwrap();
+    let before = snapshot(&store).await;
+
+    assert_eq!(
+        store
+            .reserve_targeted_control(answer.clone())
+            .await
+            .unwrap_err(),
+        CommandLedgerError::CreditRestricted
+    );
+    assert_eq!(snapshot(&store).await, before);
+    assert_eq!(
+        standing.calls(),
+        vec![
+            ("preflight", parent.owner.clone()),
+            ("session", parent.owner.clone())
+        ]
+    );
+
+    standing.set(CreditAdmission::Allowed);
+    let accepted = store
+        .reserve_targeted_control(answer.clone())
+        .await
+        .unwrap();
+    assert_eq!(
+        accepted.record.receipt.envelope.command,
+        answer.command.envelope.command
+    );
+    let receipt_filter = doc! {"_id": accepted.binding.command_id.as_str()};
+    let receipt_row = store
+        .agent_commands
+        .find_one(receipt_filter.clone())
+        .await
+        .unwrap()
+        .unwrap();
+    let count = store.agent_commands.count_documents(doc! {}).await.unwrap();
+
+    standing.set(CreditAdmission::Restricted);
+    assert_eq!(
+        store.reserve_targeted_control(answer).await.unwrap(),
+        accepted
+    );
+    assert_eq!(
+        store.agent_commands.find_one(receipt_filter).await.unwrap(),
+        Some(receipt_row)
+    );
+    assert_eq!(
+        store.agent_commands.count_documents(doc! {}).await.unwrap(),
+        count
+    );
+    assert_eq!(
+        standing.calls(),
+        vec![
+            ("preflight", parent.owner.clone()),
+            ("session", parent.owner.clone()),
+            ("preflight", parent.owner.clone()),
+            ("session", parent.owner)
+        ]
+    );
+    client.database(&approval_db).drop().await.unwrap();
+}

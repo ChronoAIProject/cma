@@ -322,15 +322,8 @@ async fn execute(
     mode: Mode,
 ) -> Result<TargetedControlInspection, CommandLedgerError> {
     request.validate()?;
-    let credit = if mode == Mode::Reserve
-        && request.command.envelope.command
-            != layer2_core::sandbox::agent_io::AgentCommand::Interrupt
-    {
-        store
-            .credit_preflight_for_sandbox(&request.command.parent.sandbox_id)
-            .await
-            .ok()
-            .flatten()
+    let credit = if mode == Mode::Reserve {
+        super::retry::credit_preflight(store, &request.command).await
     } else {
         None
     };
