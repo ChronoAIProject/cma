@@ -407,3 +407,33 @@ pub async fn write_active_proof(
         .session(session)
         .await
 }
+
+/// Fence the exact prepared head with an unchanged replacement.
+// formal: blocked — Match and replace the same head in the caller's session. | MongoDB driver | active_proof_first_creation_and_erasure_share_an_identity
+pub async fn fence_prepared_active_head(
+    heads: &Collection<Document>,
+    canonical_head: Document,
+    session: &mut ClientSession,
+) -> mongodb::error::Result<mongodb::results::UpdateResult> {
+    heads
+        .replace_one(canonical_head.clone(), canonical_head)
+        .session(session)
+        .await
+}
+
+/// Fence the matching aggregate with a no-op update of its head revision.
+// formal: blocked — Keep the Agent identity, incarnation and revisions in the original BSON fields. | BSON | agent_log_strand_c::prepared_active_proof_preserves_existing_evidence_and_the_aggregate_fence
+pub fn prepared_active_agent_write(
+    agent_id: &str,
+    agent_revision: i64,
+    incarnation: &str,
+    head_revision: i64,
+) -> (Document, Document) {
+    (
+        doc! {
+            "_id": agent_id, "revision": agent_revision,
+            "agent_log_incarnation": incarnation, "agent_log_head_revision": head_revision,
+        },
+        doc! { "$set": { "agent_log_head_revision": head_revision } },
+    )
+}
