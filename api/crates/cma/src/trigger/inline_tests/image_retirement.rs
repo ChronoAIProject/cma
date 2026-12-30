@@ -156,3 +156,121 @@ async fn editing_runtime_settings_cannot_admit_a_new_retired_image_profile() {
         .items
         .is_empty());
 }
+
+#[derive(Debug, PartialEq, Eq)]
+enum ImageResolutionCall {
+    Fresh(String, Option<String>),
+    Retained(String, Option<String>, String),
+}
+
+#[derive(Default)]
+struct RecordingImageResolver(std::sync::Mutex<Vec<ImageResolutionCall>>);
+
+#[async_trait]
+impl ImageResolver for RecordingImageResolver {
+    async fn resolve(
+        &self,
+        credential: Option<&str>,
+        image: &AgentLifecycleImageReference,
+    ) -> Result<String, layer1_public::rest::AgentLifecycleProvisioningError> {
+        assert_eq!(credential, Some("trigger-caller"));
+        self.0.lock().unwrap().push(ImageResolutionCall::Fresh(
+            image.id.clone(),
+            image.version.clone(),
+        ));
+        Err(layer1_public::rest::AgentLifecycleProvisioningError::SignInRequired)
+    }
+
+    async fn resolve_retained(
+        &self,
+        credential: Option<&str>,
+        image: &AgentLifecycleImageReference,
+        pin: &str,
+    ) -> Result<String, layer1_public::rest::AgentLifecycleProvisioningError> {
+        assert_eq!(credential, Some("trigger-caller"));
+        self.0.lock().unwrap().push(ImageResolutionCall::Retained(
+            image.id.clone(),
+            image.version.clone(),
+            pin.to_owned(),
+        ));
+        Err(layer1_public::rest::AgentLifecycleProvisioningError::SignInRequired)
+    }
+}
+
+#[tokio::test]
+async fn inline_draft_resolves_only_the_matching_saved_pin_and_refuses_machine_conflict_first() {
+    let resolver = Arc::new(RecordingImageResolver::default());
+    let profiles = Arc::new(InMemoryProfileStore::default());
+    let materializer = InlineTriggerProfileMaterializer::new(
+        profiles.clone(),
+        bounds(),
+        layer3_adapter::SandboxCapacity::default(),
+        Arc::new([] as [String; 0]),
+        resolver.clone(),
+    );
+    let owner = SubjectId::new("trigger-owner");
+    let existing = target();
+    let mut edit = existing.clone();
+    edit.inline
+        .as_mut()
+        .unwrap()
+        .image
+        .as_mut()
+        .unwrap()
+        .reference = Some("request-only".into());
+
+    let result = materializer
+        .materialize_draft_update(&owner, &edit, &existing, Some("trigger-caller"))
+        .await;
+    assert_eq!(
+        result,
+        Err(TriggerReferenceError::ImageSignInRequired {
+            field: "target.inline.image"
+        })
+    );
+
+    edit.inline
+        .as_mut()
+        .unwrap()
+        .image
+        .as_mut()
+        .unwrap()
+        .version = None;
+    let result = materializer
+        .materialize_draft_update(&owner, &edit, &existing, Some("trigger-caller"))
+        .await;
+    assert_eq!(
+        result,
+        Err(TriggerReferenceError::ImageSignInRequired {
+            field: "target.inline.image"
+        })
+    );
+
+    edit.inline.as_mut().unwrap().machine_included = true;
+    let result = materializer
+        .materialize_draft_update(&owner, &edit, &existing, Some("trigger-caller"))
+        .await;
+    assert_eq!(
+        result,
+        Err(TriggerReferenceError::Unavailable {
+            field: "target.inline.image"
+        })
+    );
+    assert_eq!(
+        *resolver.0.lock().unwrap(),
+        [
+            ImageResolutionCall::Retained(
+                "private-codex".into(),
+                Some("v3".into()),
+                format!("registry.example/codex@sha256:{}", "a".repeat(64)),
+            ),
+            ImageResolutionCall::Fresh("private-codex".into(), None),
+        ]
+    );
+    assert!(profiles
+        .list_agent_profiles(None, false, &Default::default())
+        .await
+        .unwrap()
+        .items
+        .is_empty());
+}
