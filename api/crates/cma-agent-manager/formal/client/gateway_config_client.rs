@@ -10,13 +10,14 @@ pub fn check_gateway_address_plan(
     let ghost input_base = base;
     let ghost input_public = public;
     let actual = gateway_address_plan(base, public, api, aliases, binding, reset);
+    let ghost output = actual;
     let disabled = gateway_address_plan(Some("".to_owned()), None, false, 0, false, false);
     let flag = gateway_address_plan(None, None, false, 0, true, false);
     let paired = gateway_address_plan(Some("base".to_owned()), Some("public".to_owned()), true, 8, true, true);
     let ghost has_base = input_base is Some && input_base->0@.len() > 0;
     let ghost has_public = input_public is Some && input_public->0@.len() > 0;
     let ghost may_be_disabled = !has_base && !has_public && !api && aliases == 0 && !binding && !reset;
-    let ghost correct = match actual {
+    let ghost correct = match output {
         GatewayAddressPlan::Disabled => may_be_disabled,
         GatewayAddressPlan::Configured { base, public } =>
             has_base && has_public && base@ == input_base->0@ && public@ == input_public->0@,
