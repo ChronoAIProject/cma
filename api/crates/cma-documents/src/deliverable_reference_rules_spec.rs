@@ -89,7 +89,7 @@ pub open spec fn document_reference_result(id: Seq<u8>, revision: u64, media: &s
     result == (id_bytes_result(id,b"doc_"@,true) && revision > 0 && media@ == "text/markdown"@ && 1 <= size <= 1048576)
 }
 
-pub open spec fn reference_resource_result(resource: ReferenceResource, name: &str, media: &str, size: u64, result: bool) -> bool {
+pub(crate) open spec fn reference_resource_result(resource: ReferenceResource, name: &str, media: &str, size: u64, result: bool) -> bool {
     match resource {
         ReferenceResource::LiveFile { path, path_valid, filename, media_allowed, limit } =>
             live_reference_result(path_valid, vstd::utf8::encode_utf8(path@).len() as usize,

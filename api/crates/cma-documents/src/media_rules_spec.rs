@@ -202,7 +202,7 @@ pub open spec fn package_event_result(depth: usize, closed: bool, event: Package
     &&& (result is Finish) == (event is Eof && closed)
 }
 
-pub open spec fn package_step_result(depth: usize, closed: bool, event: PackageEvent, result: PackageStep) -> bool {
+pub(crate) open spec fn package_step_result(depth: usize, closed: bool, event: PackageEvent, result: PackageStep) -> bool {
     let full = depth == usize::MAX && event is Start;
     if full {
         &&& result.action is Refuse
