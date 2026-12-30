@@ -304,7 +304,7 @@ impl OwnershipCoordinator {
             let retry = self.retry.try_lock().ok();
             let contained = self.contains_failures();
             let active_episode = if contained {
-                retry.as_ref().map(|state| state.episode.is_some())
+                retry.as_ref().map(|state| state.has_episode())
             } else {
                 None
             };

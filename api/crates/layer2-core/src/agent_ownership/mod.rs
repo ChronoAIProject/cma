@@ -4,19 +4,21 @@
 //! A token identifies an authority; possession alone is never proof it is live.
 
 pub mod placement;
+use cma_operation_runner::agent_ownership::heartbeat_retry;
 pub use placement::{
     AgentPlacementTarget, DuePage, ParentPlacement, ScopedCandidate, ScopedCursor, WorkScope,
 };
-mod heartbeat_retry;
 mod lease_operation;
-mod policy;
-pub use policy::{MaintenancePolicy, MaintenanceStep, RetirementIntent, Settlement};
+pub use cma_operation_runner::agent_ownership::{
+    observe_transport, observed_transport, transport_observation_scope, MaintenancePolicy,
+    OwnershipToken, RetirementIntent, Settlement, HEARTBEAT_INTERVAL_MS, STORE_DEADLINE_MS,
+};
+pub type MaintenanceStep = cma_operation_runner::agent_ownership::MaintenanceStep<Authority>;
 mod authority;
 pub use authority::{execution_authority, execution_owner, Authority};
 mod cleanup_pacing;
 pub use cleanup_pacing::BackgroundHandoffError;
 mod coordinator;
-mod observations;
 mod receiver_binding;
 pub mod receiver_diagnostics;
 mod transport;
@@ -27,9 +29,9 @@ pub use coordinator::{
 };
 #[cfg(feature = "qualification-hooks")]
 pub use coordinator::{qualification_owner_digest, CapturedOwner, RenewalWindow};
-pub use observations::{observe_transport, observed_transport, transport_observation_scope};
 
 use crate::AgentId;
+use cma_operation_runner::agent_ownership::remaining_ns;
 pub use cma_sandbox_domain::ownership::{Member, Membership, OwnershipError, PROTOCOL_VERSION};
 pub use layer3_adapter::owner_protocol::OwnershipFailure;
 
@@ -37,36 +39,7 @@ pub use layer3_adapter::owner_protocol::OwnershipFailure;
 // renewed at Mongo. Takeover still requires actual expiry or proved revocation.
 pub const DEFAULT_LEASE_MS: u64 = 15_000;
 pub const MEMBER_LEASE_MS: u64 = DEFAULT_LEASE_MS;
-pub const HEARTBEAT_INTERVAL_MS: u64 = 3_000;
-pub const STORE_DEADLINE_MS: u64 = 2_000;
 pub const DEFAULT_MAX_OWNED_AGENTS: u32 = 256;
-
-// formal: blocked — Express Tokio deadlines relative to an actual clock observation at nanosecond precision. | new_prompts_need_both_leases_without_revoking_existing_work
-fn remaining_ns(deadline: tokio::time::Instant, sample: tokio::time::Instant) -> i128 {
-    let ahead = deadline.saturating_duration_since(sample).as_nanos() as i128;
-    let behind = sample.saturating_duration_since(deadline).as_nanos() as i128;
-    ahead - behind
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub struct OwnershipToken {
-    pub agent_id: AgentId,
-    pub instance_id: String,
-    pub epoch: u64,
-    pub protocol: u32,
-}
-
-impl OwnershipToken {
-    // formal: no decision — Borrow the four stored owner fields, viewing AgentId as text.
-    fn identity(&self) -> cma_operation_runner::ownership::OwnerIdentity<'_> {
-        cma_operation_runner::ownership::OwnerIdentity {
-            agent_id: self.agent_id.as_str(),
-            instance_id: &self.instance_id,
-            epoch: self.epoch,
-            protocol: self.protocol,
-        }
-    }
-}
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct OwnershipLease {

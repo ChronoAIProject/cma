@@ -70,7 +70,7 @@ impl OwnershipCoordinator {
             dependency_hold: AtomicBool::new(false),
             draining: AtomicBool::new(false),
             lifecycle: watch::channel(Lifecycle::Serving).0,
-            retry: Mutex::new(super::super::heartbeat_retry::RetryState::new()),
+            retry: Mutex::new(super::super::heartbeat_retry::RetryState::default()),
             failed: watch::channel(false).0,
             cleanup_pacing: super::super::cleanup_pacing::CleanupPacing::new(
                 cleanup_pacing,

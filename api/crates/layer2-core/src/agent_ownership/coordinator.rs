@@ -5,6 +5,7 @@ use std::sync::{
 };
 use std::time::Duration;
 
+use cma_operation_runner::agent_ownership::acquisition_locks;
 use futures_util::{stream, StreamExt, TryStreamExt};
 use layer3_adapter::owner_protocol::ReceiverPauseLookup;
 use tokio::sync::{watch, Mutex, RwLock};
@@ -16,8 +17,6 @@ use super::{
 };
 use crate::AgentId;
 
-#[path = "acquisition_locks.rs"]
-mod acquisition_locks;
 #[path = "coordinator_reconciliation.rs"]
 mod reconciliation;
 pub use reconciliation::ForeignReconciliationOwners;

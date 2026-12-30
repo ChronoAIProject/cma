@@ -42,13 +42,13 @@ impl OwnershipCoordinator {
             return Err(OwnershipError::Stale);
         }
         let now = Instant::now();
-        if now < retry.next_at {
-            return Ok(MaintenanceStep::RetryAt(retry.next_at));
+        if now < retry.next_at() {
+            return Ok(MaintenanceStep::RetryAt(retry.next_at()));
         }
         let old_until = *self.member_deadline.lock().unwrap();
         let episode = retry.begin(old_until)?;
         let Some(write_until) = episode.attempt_until(now) else {
-            return Ok(MaintenanceStep::RetryAt(episode.confirmed_until));
+            return Ok(MaintenanceStep::RetryAt(episode.confirmed_until()));
         };
         let read_until = old_until.min(now + Duration::from_millis(STORE_DEADLINE_MS));
         // Keep adoption blocked through reply validation and owner normalization.
@@ -90,7 +90,7 @@ impl OwnershipCoordinator {
                     _ => HeartbeatOutcome::Timeout,
                 };
                 observation.finish(outcome);
-                if episode.failures == 1 {
+                if episode.failures() == 1 {
                     tracing::info!(parent: None, stage = "member_heartbeat", outcome = "retry_started",
                         remaining_ms = old_until.saturating_duration_since(Instant::now()).as_millis() as u64,
                         "Membership heartbeat entered bounded retry");
@@ -98,15 +98,15 @@ impl OwnershipCoordinator {
                 tracing::debug!(parent: None,
                     stage = "member_heartbeat",
                     outcome = "retry",
-                    failures = episode.failures,
-                    elapsed_ms = episode.started.elapsed().as_millis() as u64,
+                    failures = episode.failures(),
+                    elapsed_ms = episode.started().elapsed().as_millis() as u64,
                     remaining_ms = old_until
                         .saturating_duration_since(Instant::now())
                         .as_millis() as u64,
                     "Membership heartbeat retry remains within its confirmed lease"
                 );
-                retry.next_at = next_at;
-                return Ok(MaintenanceStep::RetryAt(retry.next_at));
+                retry.defer_until(next_at);
+                return Ok(MaintenanceStep::RetryAt(retry.next_at()));
             }
             Ok(Err(HeartbeatError::Store(error))) => {
                 observation.finish(HeartbeatOutcome::rejected(&error));
@@ -187,7 +187,7 @@ impl OwnershipCoordinator {
         retry.confirmed(now, until);
         Ok(MaintenanceStep::Confirmed {
             hints,
-            next_at: retry.next_at,
+            next_at: retry.next_at(),
         })
     }
 

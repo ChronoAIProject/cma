@@ -19,9 +19,9 @@ pub enum Settlement {
 }
 
 /// Scheduling result; a retry never carries cooperative handoff hints.
-pub enum MaintenanceStep {
+pub enum MaintenanceStep<Authority> {
     Confirmed {
-        hints: Vec<std::sync::Arc<super::Authority>>,
+        hints: Vec<std::sync::Arc<Authority>>,
         next_at: tokio::time::Instant,
     },
     RetryAt(tokio::time::Instant),

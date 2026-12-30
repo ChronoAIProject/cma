@@ -762,6 +762,9 @@ dependencies = [
  "cma-runtime-wire",
  "cma-sandbox-contract",
  "cma-sandbox-domain",
+ "cma-types",
+ "serde",
+ "tokio",
 ]
 
 [[package]]

@@ -1,0 +1,44 @@
+//! Process-local coordination for Agent ownership.
+
+pub mod acquisition_locks;
+pub mod heartbeat_retry;
+mod observations;
+mod policy;
+
+use cma_types::AgentId;
+use serde::{Deserialize, Serialize};
+use tokio::time::Instant;
+
+pub use observations::{observe_transport, observed_transport, transport_observation_scope};
+pub use policy::{MaintenancePolicy, MaintenanceStep, RetirementIntent, Settlement};
+
+pub const HEARTBEAT_INTERVAL_MS: u64 = 3_000;
+pub const STORE_DEADLINE_MS: u64 = 2_000;
+pub const MAX_SANDBOX_LIFECYCLE_AGENTS: usize = 256;
+
+// formal: blocked — Express Tokio deadlines as a signed nanosecond span for the runner rules. | first_write_reserve_and_final_latch_use_exact_deadlines
+pub fn remaining_ns(deadline: Instant, sample: Instant) -> i128 {
+    let ahead = deadline.saturating_duration_since(sample).as_nanos() as i128;
+    let behind = sample.saturating_duration_since(deadline).as_nanos() as i128;
+    ahead - behind
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OwnershipToken {
+    pub agent_id: AgentId,
+    pub instance_id: String,
+    pub epoch: u64,
+    pub protocol: u32,
+}
+
+impl OwnershipToken {
+    // formal: no decision — Borrow the four stored owner fields, viewing AgentId as text.
+    pub fn identity(&self) -> crate::ownership::OwnerIdentity<'_> {
+        crate::ownership::OwnerIdentity {
+            agent_id: self.agent_id.as_str(),
+            instance_id: &self.instance_id,
+            epoch: self.epoch,
+            protocol: self.protocol,
+        }
+    }
+}

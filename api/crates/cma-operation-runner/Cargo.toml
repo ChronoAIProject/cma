@@ -10,6 +10,12 @@ cma-operation.workspace = true
 cma-runtime-wire = { path = "../cma-runtime-wire" }
 cma-sandbox-contract = { path = "../cma-sandbox-contract" }
 cma-sandbox-domain.workspace = true
+cma-types.workspace = true
+serde.workspace = true
+tokio = { version = "1", features = ["rt", "sync", "time"] }
+
+[dev-dependencies]
+tokio = { version = "1", features = ["macros", "test-util"] }
 
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(verus_keep_ghost)'] }
@@ -421,6 +427,67 @@ items = [
 
 [[package.metadata.cma.does]]
 check = "exports"
+text = "Serialize acquisition locally, pace heartbeat retries, and record exact transport observations under a task scope."
+items = [
+    "agent_ownership",
+    "agent_ownership::HEARTBEAT_INTERVAL_MS",
+    "agent_ownership::MAX_SANDBOX_LIFECYCLE_AGENTS",
+    "agent_ownership::MaintenancePolicy",
+    "agent_ownership::MaintenancePolicy::ContainFailures",
+    "agent_ownership::MaintenancePolicy::Legacy",
+    "agent_ownership::MaintenanceStep",
+    "agent_ownership::MaintenanceStep::Confirmed",
+    "agent_ownership::MaintenanceStep::Confirmed::hints",
+    "agent_ownership::MaintenanceStep::Confirmed::next_at",
+    "agent_ownership::MaintenanceStep::Draining",
+    "agent_ownership::MaintenanceStep::RetryAt",
+    "agent_ownership::MaintenanceStep::RetryAt::0",
+    "agent_ownership::OwnershipToken",
+    "agent_ownership::OwnershipToken::agent_id",
+    "agent_ownership::OwnershipToken::epoch",
+    "agent_ownership::OwnershipToken::identity",
+    "agent_ownership::OwnershipToken::instance_id",
+    "agent_ownership::OwnershipToken::protocol",
+    "agent_ownership::RetirementIntent",
+    "agent_ownership::RetirementIntent::Cooperative",
+    "agent_ownership::RetirementIntent::Inactive",
+    "agent_ownership::STORE_DEADLINE_MS",
+    "agent_ownership::Settlement",
+    "agent_ownership::Settlement::Released",
+    "agent_ownership::Settlement::Superseded",
+    "agent_ownership::Settlement::Superseded::newer_epoch",
+    "agent_ownership::acquisition_locks",
+    "agent_ownership::acquisition_locks::AgentAcquisitionGuard",
+    "agent_ownership::acquisition_locks::AgentAcquisitionLocks",
+    "agent_ownership::acquisition_locks::AgentAcquisitionLocks::lock",
+    "agent_ownership::acquisition_locks::AgentAcquisitionLocks::try_lock",
+    "agent_ownership::heartbeat_retry",
+    "agent_ownership::heartbeat_retry::Episode",
+    "agent_ownership::heartbeat_retry::Episode::attempt_until",
+    "agent_ownership::heartbeat_retry::Episode::confirmed_until",
+    "agent_ownership::heartbeat_retry::Episode::failures",
+    "agent_ownership::heartbeat_retry::Episode::generation",
+    "agent_ownership::heartbeat_retry::Episode::proof",
+    "agent_ownership::heartbeat_retry::Episode::started",
+    "agent_ownership::heartbeat_retry::Episode::unavailable",
+    "agent_ownership::heartbeat_retry::FINAL_HEARTBEAT_WINDOW",
+    "agent_ownership::heartbeat_retry::HEARTBEAT_RETRY_BUDGET",
+    "agent_ownership::heartbeat_retry::RetryState",
+    "agent_ownership::heartbeat_retry::RetryState::begin",
+    "agent_ownership::heartbeat_retry::RetryState::confirmed",
+    "agent_ownership::heartbeat_retry::RetryState::defer_until",
+    "agent_ownership::heartbeat_retry::RetryState::has_episode",
+    "agent_ownership::heartbeat_retry::RetryState::next_at",
+    "agent_ownership::heartbeat_retry::TransientEpisode",
+    "agent_ownership::heartbeat_retry::TransientEpisode::generation",
+    "agent_ownership::observe_transport",
+    "agent_ownership::observed_transport",
+    "agent_ownership::remaining_ns",
+    "agent_ownership::transport_observation_scope",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
 text = "Validate Agent ownership evidence and choose renewal, custody, and lifecycle watch actions."
 items = [
     "ownership",
@@ -742,7 +809,7 @@ items = [
 
 [[package.metadata.cma.does_not]]
 check = "person"
-text = "The caller owns decoding, clocks, runtime effects, and transactional writes."
+text = "The store owns database decoding and transactional writes. The caller supplies runtime effects."
 
 [[package.metadata.cma.use_when]]
 check = "callers"

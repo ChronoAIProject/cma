@@ -225,7 +225,7 @@ async fn retry_retirement_requires_the_expired_owners_own_heartbeat() {
     let foreign = Authority::new(token.clone(), cutoff);
     let unmarked = Authority::new(token.clone(), cutoff);
     let renewed = Authority::new(token, cutoff);
-    let mut retry = RetryState::new();
+    let mut retry = RetryState::default();
     let episode = retry.begin(cutoff).unwrap();
     let generation = episode.generation();
     episode.unavailable(now);
