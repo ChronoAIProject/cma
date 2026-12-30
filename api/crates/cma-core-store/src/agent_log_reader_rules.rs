@@ -1468,3 +1468,28 @@ pub fn retained_evidence_matches(
         && row.revision >= 1
         && row.revision <= head.revision
 }
+
+/// Tool output follows its start, while terminal evidence may occur at the start.
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures tool_evidence_position(turn, start, ordinal, output, terminal, through, maximum, r)))]
+pub fn tool_position_matches(
+    turn: u64,
+    start: u64,
+    ordinal: u64,
+    output: Option<u64>,
+    terminal: Option<u64>,
+    through: u64,
+    maximum: u64,
+) -> bool {
+    if turn == 0 || start <= turn || start > through || through > maximum {
+        return false;
+    }
+    let output_valid = match output {
+        Some(sequence) => start < sequence && sequence <= through,
+        None => true,
+    };
+    let terminal_valid = match terminal {
+        Some(sequence) => start <= sequence && sequence <= through,
+        None => true,
+    };
+    ordinal < start - turn && output_valid && terminal_valid
+}

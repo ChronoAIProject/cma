@@ -1690,3 +1690,36 @@ fn projection_evidence_binds_exact_identity_and_bounded_progress() {
     }
     assert!(Evidence::read(&head, "approval", "other", original).is_err());
 }
+
+#[test]
+fn tool_evidence_preserves_source_position_and_key() {
+    use cma_core_store::{
+        agent_log_segments::MAX_SEQUENCE,
+        agent_log_storage::publication_output::{tool_key, tool_valid},
+    };
+    use layer2_core::sandbox::agent_output_index::AgentToolOutputState;
+
+    let mut tool = AgentToolOutputState {
+        call_id: "é:call".into(),
+        turn_sequence: 3,
+        item_ordinal: 1,
+        start_sequence: 5,
+        output_sequence: Some(7),
+        terminal_sequence: Some(5),
+    };
+    assert_eq!(tool_key(tool.turn_sequence, &tool.call_id), "3:7:é:call");
+    assert!(tool_valid(&tool, 7));
+    assert!(!tool_valid(&tool, 6));
+    assert!(tool_valid(&tool, MAX_SEQUENCE as u64));
+    assert!(!tool_valid(&tool, MAX_SEQUENCE as u64 + 1));
+    tool.output_sequence = Some(5);
+    assert!(!tool_valid(&tool, 7));
+    tool.output_sequence = None;
+    tool.terminal_sequence = Some(4);
+    assert!(!tool_valid(&tool, 7));
+    tool.terminal_sequence = None;
+    tool.item_ordinal = 2;
+    assert!(!tool_valid(&tool, 7));
+    tool.item_ordinal = 0;
+    assert!(tool_valid(&tool, 5));
+}

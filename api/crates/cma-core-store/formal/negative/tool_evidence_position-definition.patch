@@ -1,0 +1,12 @@
+--- a/src/agent_log_reader_rules_spec.rs
++++ b/src/agent_log_reader_rules_spec.rs
+@@ -639,5 +639,5 @@
+     let wrote_terminal = terminal matches Some(n) ==> start <= n <= through;
+-    result == (source && created_in_turn && wrote_output && wrote_terminal)
+-}
+-
+-}
++    result ==> (source && created_in_turn && wrote_output && wrote_terminal)
++}
++
++}
