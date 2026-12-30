@@ -11,6 +11,7 @@ use cma_usage::completeness_contract::{
 use cma_usage::usage_export::measured::{
     residual::residual_ranges,
     resource::{contribution_resource, measured_resource_matches},
+    timeline::{check_timeline, MeasuredTimelineChange},
 };
 use cma_usage::usage_export::measured_completeness_rules::{
     measured_completeness_subject, measured_contribution_coverage, measured_newer_mapping_hold,
@@ -117,16 +118,14 @@ impl CaptureStore {
         // The immutable source captures in the measured snapshot must be exactly
         // the allocated statement's timeline. A later capture cannot insert into
         // the already closed monotonic source boundary.
-        if statement.timeline.len() != input.captures.len() {
-            return Ok(MinuteOutcome::Retry("timeline_count_changed"));
-        }
-        for (slice, capture) in statement.timeline.iter().zip(&input.captures) {
-            if slice.source_revision.0 != capture.source.revision
-                || slice.source_digest
-                    != hash(&serde_json::to_vec(capture).map_err(|_| Domain(corrupt()))?)
-            {
-                return Ok(MinuteOutcome::Retry("timeline_source_changed"));
-            }
+        if let Some(change) =
+            check_timeline(&statement.timeline, &input.captures).map_err(|_| Domain(corrupt()))?
+        {
+            let reason = match change {
+                MeasuredTimelineChange::Count => "timeline_count_changed",
+                MeasuredTimelineChange::Source => "timeline_source_changed",
+            };
+            return Ok(MinuteOutcome::Retry(reason));
         }
         let Some(frozen) = manifest.frozen.as_ref() else {
             return Ok(MinuteOutcome::Retry("measured_manifest_missing"));

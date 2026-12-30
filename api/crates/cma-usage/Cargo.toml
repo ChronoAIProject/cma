@@ -1987,6 +1987,10 @@ items = [
     "usage_export::measured::residual", "usage_export::measured::residual::residual_ranges",
     "usage_export::measured::resource", "usage_export::measured::resource::contribution_resource",
     "usage_export::measured::resource::measured_resource_matches",
+    "usage_export::measured::timeline", "usage_export::measured::timeline::check_timeline",
+    "usage_export::measured::timeline::MeasuredTimelineChange",
+    "usage_export::measured::timeline::MeasuredTimelineChange::Count",
+    "usage_export::measured::timeline::MeasuredTimelineChange::Source",
 ]
 
 [[package.metadata.cma.does]]

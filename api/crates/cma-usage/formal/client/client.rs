@@ -27,6 +27,7 @@ mod measured_bridge;
 mod measured_completeness;
 mod measured_residual;
 mod measured_resource;
+mod measured_timeline;
 mod measured_publish;
 mod measured_discovery;
 mod measured_lease;

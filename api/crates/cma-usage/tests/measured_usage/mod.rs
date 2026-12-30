@@ -1196,3 +1196,52 @@ fn measured_contribution_resource_preserves_incarnation() {
         (BindingKind::Home, None)
     );
 }
+
+#[test]
+fn measured_timeline_keeps_count_revision_and_digest_priority() {
+    use cma_usage::{
+        completeness_contract::{Interval, LifecycleSlice, Number},
+        usage_export::{
+            measured::timeline::{check_timeline, MeasuredTimelineChange},
+            records::Captured,
+        },
+    };
+    let capture = Captured {
+        stream_id: "source".into(),
+        source: super::usage_compatibility::event(),
+        previous_revision: None,
+        source_gap: false,
+        tracking_started_at: 59,
+        complete_lifecycle: true,
+        resource: ResourceSnapshot::default(),
+    };
+    let mut retained = LifecycleSlice {
+        interval: Interval {
+            start_ms: Number(60_000),
+            end_ms: Number(120_000),
+        },
+        source_revision: Number(capture.source.revision),
+        source_digest: hash(&serde_json::to_vec(&capture).unwrap()),
+        compute: None,
+        home: None,
+    };
+    let captures = std::slice::from_ref(&capture);
+    assert!(check_timeline(std::slice::from_ref(&retained), captures)
+        .unwrap()
+        .is_none());
+    assert!(matches!(
+        check_timeline(&[], captures).unwrap(),
+        Some(MeasuredTimelineChange::Count),
+    ));
+    retained.source_revision = Number(capture.source.revision + 1);
+    assert!(matches!(
+        check_timeline(std::slice::from_ref(&retained), captures).unwrap(),
+        Some(MeasuredTimelineChange::Source),
+    ));
+    retained.source_revision = Number(capture.source.revision);
+    retained.source_digest.push('0');
+    assert!(matches!(
+        check_timeline(std::slice::from_ref(&retained), captures).unwrap(),
+        Some(MeasuredTimelineChange::Source),
+    ));
+}

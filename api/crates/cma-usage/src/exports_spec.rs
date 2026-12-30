@@ -93,3 +93,4 @@ pub use report_owner_allocation_rules::{owner_allocation_access, owner_allocatio
 pub use usage_export::measured_completeness_rules::{measured_completeness_subject, measured_contribution_coverage, measured_newer_mapping_hold, MeasuredCompletenessSubject};
 pub use usage_export::measured_residual_rules::{measured_residual_extend, measured_residual_span, measured_span_covered};
 pub use usage_export::measured_resource_rules::{measured_resource_incarnation, measured_resource_matches, MeasuredResourceCoordinates};
+pub use usage_export::measured_timeline_rules::{measured_timeline_count, measured_timeline_revision, MeasuredTimelineChange};

@@ -1,0 +1,7 @@
+--- a/src/usage_export/measured_timeline_rules.rs
++++ b/src/usage_export/measured_timeline_rules.rs
+@@ -18,3 +18,3 @@
+ ) -> Result<(), MeasuredTimelineChange> {
+-    if slices == captures {
++    if slices <= captures {
+         Ok(())
