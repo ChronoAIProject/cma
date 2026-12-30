@@ -68,7 +68,7 @@ pub fn settled(kind: CompensationDebtKind, elapsed: Duration) {
         .record(elapsed.as_secs_f64());
 }
 
-// formal: technical — Diagnostic tracing only
+// formal: no decision — Emit the supplied settlement fields as structured tracing
 pub fn claim_completed(
     debt_key: &str,
     claim_revision: u64,
@@ -86,7 +86,7 @@ pub fn claim_completed(
     );
 }
 
-// formal: technical — Diagnostic counter only
+// formal: no decision — Increment the diagnostic counter for the supplied outcome
 pub fn late_mint_watch_completed(outcome: &'static str) {
     metrics::counter!("cma_outbox_late_mint_watch_total", "outcome" => outcome).increment(1);
 }
