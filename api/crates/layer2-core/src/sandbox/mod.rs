@@ -180,6 +180,7 @@ mod lifecycle_service_access;
 mod limits;
 mod pending_approvals;
 mod provision;
+mod stop_retirement_work;
 mod queued_message;
 mod restored_connection;
 mod retained_admission;
