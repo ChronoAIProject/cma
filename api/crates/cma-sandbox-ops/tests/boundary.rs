@@ -1479,3 +1479,18 @@ mod workspace_config;
 
 #[path = "boundary/inspection_park.rs"]
 mod inspection_park;
+
+#[path = "boundary/retained_connection.rs"]
+mod retained_connection;
+
+#[path = "boundary/workspace_observations.rs"]
+mod workspace_observations;
+
+#[path = "boundary/workspace_receiver.rs"]
+mod workspace_receiver;
+
+#[path = "boundary/capacity_reconnect.rs"]
+mod capacity_reconnect;
+
+#[path = "boundary/scoped_agent_control.rs"]
+mod scoped_agent_control;

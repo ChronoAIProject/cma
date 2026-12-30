@@ -359,3 +359,9 @@ include!("skill_publication.rs");
 include!("settlement.rs");
 include!("workspace_config.rs");
 include!("inspection_park.rs");
+
+include!("retained_connection.rs");
+include!("workspace_observations.rs");
+include!("workspace_receiver.rs");
+include!("capacity_reconnect.rs");
+include!("scoped_agent_control.rs");

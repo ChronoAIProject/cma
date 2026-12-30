@@ -2,6 +2,8 @@
 #![cfg_attr(verus_keep_ghost, feature(proc_macro_hygiene))]
 
 pub mod agent_worker {
+    pub mod capacity_reconnect;
+    pub mod capacity_reconnect_rules;
     pub mod capacity_request;
     pub mod capacity_rules;
     pub mod create_completion;
@@ -13,6 +15,8 @@ pub mod agent_worker {
     }
     pub mod restart_request;
     pub mod restart_rules;
+    pub mod retained_connection_rules;
+    pub mod scoped_control_rules;
     pub mod skill_publication;
     pub mod skill_publication_rules;
     pub mod skill_request;
@@ -27,7 +31,6 @@ pub mod reconciliation_runtime_proof;
 pub mod reconciliation_telemetry;
 pub mod reconciliation_transient;
 pub mod retained_recovery;
-pub mod review_rules;
 pub mod rules;
 pub mod runtime_attachment;
 pub mod runtime_mapping;
@@ -58,8 +61,11 @@ pub mod workspace_worker {
     pub mod config_rules;
     pub mod execution;
     pub mod execution_rules;
+    pub mod observation_rules;
+    pub mod observations;
     pub mod prepared;
     pub mod prepared_rules;
+    pub mod receiver_rules;
     pub mod workspace_settlement;
     pub mod workspace_settlement_rules;
 }

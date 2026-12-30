@@ -951,3 +951,125 @@ items = [
     "agent_worker::inspection_park_rules::matches_inspection_refusal",
     "agent_worker::inspection_park_rules::permits_start_inspection_park",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Qualify routed retained Agent recovery and consumption of an exact inspection park."
+items = [
+    "agent_worker::retained_connection_rules",
+    "agent_worker::retained_connection_rules::RecoveryPlacement",
+    "agent_worker::retained_connection_rules::RecoveryPlacement::agent",
+    "agent_worker::retained_connection_rules::RecoveryPlacement::sandbox",
+    "agent_worker::retained_connection_rules::RecoveryReceiver",
+    "agent_worker::retained_connection_rules::RecoveryReceiver::agent",
+    "agent_worker::retained_connection_rules::RecoveryReceiver::member",
+    "agent_worker::retained_connection_rules::RecoveryReceiver::protocol",
+    "agent_worker::retained_connection_rules::RetainedParkRetirement",
+    "agent_worker::retained_connection_rules::RetainedParkRetirement::Confirm",
+    "agent_worker::retained_connection_rules::RetainedParkRetirement::Continue",
+    "agent_worker::retained_connection_rules::RetainedParkRetirement::KeepPending",
+    "agent_worker::retained_connection_rules::retained_park_retirement_plan",
+    "agent_worker::retained_connection_rules::retained_park_still_blocks",
+    "agent_worker::retained_connection_rules::retained_recovery_candidate_allowed",
+    "agent_worker::retained_connection_rules::retained_recovery_receiver_matches",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Qualify captured Workspace preparation failure observations and their publication."
+items = [
+    "workspace_worker::observation_rules",
+    "workspace_worker::observation_rules::WorkspaceObservationCapture",
+    "workspace_worker::observation_rules::WorkspaceObservationCapture::Observe",
+    "workspace_worker::observation_rules::WorkspaceObservationCapture::PassThrough",
+    "workspace_worker::observation_rules::WorkspaceObservationWrite",
+    "workspace_worker::observation_rules::WorkspaceObservationWrite::Disabled",
+    "workspace_worker::observation_rules::WorkspaceObservationWrite::FirstFailure",
+    "workspace_worker::observation_rules::WorkspaceObservationWrite::TerminalFailure",
+    "workspace_worker::observation_rules::workspace_observation_capture",
+    "workspace_worker::observation_rules::workspace_observation_claim_matches",
+    "workspace_worker::observation_rules::workspace_observation_or",
+    "workspace_worker::observation_rules::workspace_observation_write",
+    "workspace_worker::observations",
+    "workspace_worker::observations::INSPECTION_FAILURE",
+    "workspace_worker::observations::INVALID_RECEIPT",
+    "workspace_worker::observations::observe_prepare_rpc",
+    "workspace_worker::observations::rpc_failure_observation",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Qualify Workspace mutation receiver custody against its parent, handle and lease."
+items = [
+    "workspace_worker::receiver_rules",
+    "workspace_worker::receiver_rules::workspace_receiver_handle_matches",
+    "workspace_worker::receiver_rules::workspace_receiver_lease_live",
+    "workspace_worker::receiver_rules::workspace_receiver_parent_allowed",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Resolve retained Agent reconnect routing through the original recovery operation."
+items = [
+    "agent_worker::capacity_reconnect",
+    "agent_worker::capacity_reconnect::reconnect_retained_capacity",
+    "agent_worker::capacity_reconnect_rules",
+    "agent_worker::capacity_reconnect_rules::CapacityReconnectEvidence",
+    "agent_worker::capacity_reconnect_rules::CapacityReconnectEvidence::Completed",
+    "agent_worker::capacity_reconnect_rules::CapacityReconnectEvidence::Completed::0",
+    "agent_worker::capacity_reconnect_rules::CapacityReconnectEvidence::Deferred",
+    "agent_worker::capacity_reconnect_rules::CapacityReconnectEvidence::Ordinary",
+    "agent_worker::capacity_reconnect_rules::CapacityReconnectEvidence::Ordinary::expected_revision",
+    "agent_worker::capacity_reconnect_rules::CapacityReconnectPlan",
+    "agent_worker::capacity_reconnect_rules::CapacityReconnectPlan::ConfirmAccepted",
+    "agent_worker::capacity_reconnect_rules::CapacityReconnectPlan::ConfirmAccepted::0",
+    "agent_worker::capacity_reconnect_rules::CapacityReconnectPlan::Return",
+    "agent_worker::capacity_reconnect_rules::CapacityReconnectPlan::Return::0",
+    "agent_worker::capacity_reconnect_rules::ReconnectAction",
+    "agent_worker::capacity_reconnect_rules::ReconnectAction::Deferred",
+    "agent_worker::capacity_reconnect_rules::ReconnectAction::Ordinary",
+    "agent_worker::capacity_reconnect_rules::ReconnectAction::Ordinary::expected_revision",
+    "agent_worker::capacity_reconnect_rules::ReconnectAction::Recovered",
+    "agent_worker::capacity_reconnect_rules::capacity_reconnect_completion",
+    "agent_worker::capacity_reconnect_rules::capacity_reconnect_plan",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Qualify numbered Agent Stop, Restart and Delete against admitted custody and runtime evidence."
+items = [
+    "agent_worker::scoped_control_rules",
+    "agent_worker::scoped_control_rules::AgentControlContext",
+    "agent_worker::scoped_control_rules::AgentControlContext::agent",
+    "agent_worker::scoped_control_rules::AgentControlContext::runtime",
+    "agent_worker::scoped_control_rules::AgentControlContext::workspace_name",
+    "agent_worker::scoped_control_rules::AgentControlContext::worktree_name",
+    "agent_worker::scoped_control_rules::AgentControlKind",
+    "agent_worker::scoped_control_rules::AgentControlKind::Delete",
+    "agent_worker::scoped_control_rules::AgentControlKind::Other",
+    "agent_worker::scoped_control_rules::AgentControlKind::Restart",
+    "agent_worker::scoped_control_rules::AgentControlKind::Stop",
+    "agent_worker::scoped_control_rules::AgentControlLineage",
+    "agent_worker::scoped_control_rules::AgentControlLineage::owner",
+    "agent_worker::scoped_control_rules::AgentControlLineage::sandbox",
+    "agent_worker::scoped_control_rules::AgentControlLineage::status",
+    "agent_worker::scoped_control_rules::AgentControlLineage::workspace",
+    "agent_worker::scoped_control_rules::AgentControlLineage::worktree",
+    "agent_worker::scoped_control_rules::AgentControlTarget",
+    "agent_worker::scoped_control_rules::AgentControlTarget::agent",
+    "agent_worker::scoped_control_rules::AgentControlTarget::boot",
+    "agent_worker::scoped_control_rules::AgentControlTarget::generation",
+    "agent_worker::scoped_control_rules::AgentControlTarget::runtime",
+    "agent_worker::scoped_control_rules::AgentControlTarget::workspace_name",
+    "agent_worker::scoped_control_rules::AgentControlTarget::worktree_name",
+    "agent_worker::scoped_control_rules::StopDeleteParent",
+    "agent_worker::scoped_control_rules::StopDeleteParent::AwaitQuiescence",
+    "agent_worker::scoped_control_rules::StopDeleteParent::Dispatch",
+    "agent_worker::scoped_control_rules::StopDeleteParent::Superseded",
+    "agent_worker::scoped_control_rules::scoped_agent_control_claim_matches",
+    "agent_worker::scoped_control_rules::scoped_agent_control_context_matches",
+    "agent_worker::scoped_control_rules::scoped_agent_control_home_matches",
+    "agent_worker::scoped_control_rules::scoped_agent_control_slot_matches",
+    "agent_worker::scoped_control_rules::stop_delete_cutoff",
+    "agent_worker::scoped_control_rules::stop_delete_parent_action",
+]

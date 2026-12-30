@@ -90,7 +90,7 @@ fn completion_requires_the_exact_transition_before_activation() {
     );
 }
 
-fn recovery_fixture() -> (Agent, RecoveryWork) {
+pub(super) fn recovery_fixture() -> (Agent, RecoveryWork) {
     let (sandbox, status) = runtime_authority_fixture();
     let mut agent = agent_fixture();
     agent.work.next_fence = 7;
