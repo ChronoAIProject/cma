@@ -238,12 +238,12 @@ impl MongoSandboxStore {
         };
         let revision = signed(parent_permit.revision(), "Workspace parent revision")
             .map_err(SandboxStoreError::Corrupt)?;
-        let (filter, update_parent) = scoped_evidence::parent_lock_documents(
+        let (parent_filter, update_parent) = scoped_evidence::parent_lock_documents(
             scoped_evidence::rules::parent_lock(read, revision),
         );
         let locked = self
             .sandboxes
-            .update_one(filter, update_parent)
+            .update_one(parent_filter, update_parent)
             .session(&mut *session)
             .await;
         let locked = match locked {
