@@ -722,7 +722,6 @@ dependencies = [
  "async-trait",
  "axum",
  "cma-am-mongo-primitives",
- "cma-kit-http",
  "cma-service-migrations",
  "cma-types",
  "futures-util",
