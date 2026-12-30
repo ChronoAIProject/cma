@@ -20,10 +20,10 @@ mod request_read;
 mod requests;
 #[path = "boundary_cases/revocations.rs"]
 mod revocations;
-#[path = "boundary_cases/startup_authority.rs"]
-mod startup_authority;
 #[path = "boundary_cases/standing.rs"]
 mod standing;
+#[path = "boundary_cases/startup_authority.rs"]
+mod startup_authority;
 #[path = "boundary_cases/store_discovery.rs"]
 mod store_discovery;
 #[path = "boundary_cases/store_inventory.rs"]
