@@ -7,14 +7,14 @@ use crate::store::{
     sandbox_mongo::MongoSandboxStore,
     task_audit::{measure_evidence_read, EvidenceRead},
 };
+pub(in crate::store) use cma_core_store::agent_log_storage::ACTIVE_PROOFS as COLLECTION;
+use cma_core_store::agent_log_storage::{active_proof_filter, write_active_proof};
 use mongodb::{
     bson::{self, doc, Binary, Document, RawDocumentBuf},
     ClientSession,
 };
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-
-pub(in crate::store) const COLLECTION: &str = "agent_log_active_proofs_v1";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -94,11 +94,12 @@ impl ActiveProof {
         &self,
     ) -> Result<(Document, Document), layer2_core::sandbox::store::SandboxStoreError> {
         self.validate()?;
-        let filter = doc! {"_id": &self.id, "head.incarnation": &self.head.incarnation,
-        "$or": [
-            {"head.revision": {"$lt": self.head.revision}},
-            {"head.revision": self.head.revision, "agent_revision": {"$lt": self.agent_revision}},
-        ]};
+        let filter = active_proof_filter(
+            &self.id,
+            &self.head.incarnation,
+            self.head.revision,
+            self.agent_revision,
+        );
         let replacement = bson::serialize_to_document(self).map_err(|_| corrupt())?;
         Ok((filter, replacement))
     }
@@ -118,21 +119,20 @@ impl ActiveProof {
         database: &mongodb::Database,
         session: &mut ClientSession,
     ) -> Result<(), TransactionLogError> {
-        let rows = majority_collection::<Document>(database, COLLECTION);
-        let filter = doc! {"_id": &self.id, "head.incarnation": &self.head.incarnation,
-        "$or": [
-            {"head.revision": {"$lt": self.head.revision}},
-            {"head.revision": self.head.revision, "agent_revision": {"$lt": self.agent_revision}},
-        ]};
-        let result = rows
-            .replace_one(
-                filter,
-                bson::serialize_to_document(self).map_err(|_| corrupt())?,
-            )
-            .upsert(true)
-            .session(session)
-            .await
-            .map_err(TransactionLogError::Driver)?;
+        let filter = active_proof_filter(
+            &self.id,
+            &self.head.incarnation,
+            self.head.revision,
+            self.agent_revision,
+        );
+        let result = write_active_proof(
+            database,
+            filter,
+            bson::serialize_to_document(self).map_err(|_| corrupt())?,
+            session,
+        )
+        .await
+        .map_err(TransactionLogError::Driver)?;
         if result.matched_count != 1 && result.upserted_id.is_none() {
             return Err(corrupt().into());
         }

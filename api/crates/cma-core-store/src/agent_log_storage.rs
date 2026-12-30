@@ -372,3 +372,38 @@ pub fn captured_log_point<'a>(
         find
     }
 }
+
+pub const ACTIVE_PROOFS: &str = "agent_log_active_proofs_v1";
+
+/// Replace strictly older evidence for the same Agent and incarnation.
+// formal: blocked — Encode the original two-branch Mongo revision fence. | BSON | agent_log_strand_c::active_proof_fences_the_exact_incarnation_and_strictly_older_revisions
+pub fn active_proof_filter(
+    agent_id: &str,
+    incarnation: &str,
+    head_revision: i64,
+    agent_revision: i64,
+) -> Document {
+    doc! {
+        "_id": agent_id,
+        "head.incarnation": incarnation,
+        "$or": [
+            { "head.revision": { "$lt": head_revision } },
+            { "head.revision": head_revision, "agent_revision": { "$lt": agent_revision } },
+        ],
+    }
+}
+
+/// Apply the same upsert used for a prepared or carried certificate.
+// formal: blocked — Preserve majority collection concerns and caller session. | MongoDB driver | active_proof_first_creation_and_erasure_share_an_identity
+pub async fn write_active_proof(
+    database: &Database,
+    filter: Document,
+    replacement: Document,
+    session: &mut ClientSession,
+) -> mongodb::error::Result<mongodb::results::UpdateResult> {
+    cma_kit_mongo::majority_collection::<Document>(database, ACTIVE_PROOFS)
+        .replace_one(filter, replacement)
+        .upsert(true)
+        .session(session)
+        .await
+}
