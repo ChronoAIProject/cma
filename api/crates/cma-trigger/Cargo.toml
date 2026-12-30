@@ -17,6 +17,7 @@ async-trait.workspace = true
 cma-types.workspace = true
 futures-util.workspace = true
 layer2-core.workspace = true
+mongodb.workspace = true
 serde.workspace = true
 sha2.workspace = true
 serde_json.workspace = true
@@ -37,6 +38,19 @@ side = "agent-manager"
 layer = "trigger"
 role = "domain"
 draft = false
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Define the fixed MongoDB indexes for Trigger definitions, revisions, Launches, events, and service handoffs."
+items = [
+    "launch_store_indexes",
+    "launch_store_indexes::event_indexes",
+    "launch_store_indexes::handoff_indexes",
+    "launch_store_indexes::launch_indexes",
+    "trigger_definition_indexes",
+    "trigger_definition_indexes::definition_indexes",
+    "trigger_definition_indexes::revision_indexes",
+]
 
 [[package.metadata.cma.does]]
 check = "exports"
@@ -1530,7 +1544,7 @@ items = [
 
 [[package.metadata.cma.does_not]]
 check = "person"
-text = "MongoDB collection access, public route projection, runtime execution, and worker process scheduling belong to the corresponding store, API, runtime, and composition owners."
+text = "MongoDB collection operations, public route projection, runtime execution, and worker process scheduling belong to the corresponding store, API, runtime, and composition owners."
 
 [[package.metadata.cma.use_when]]
 check = "callers"

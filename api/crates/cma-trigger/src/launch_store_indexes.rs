@@ -1,11 +1,9 @@
-use layer2_core::StoreError;
 use mongodb::bson::doc;
 use mongodb::options::IndexOptions;
-use mongodb::{Collection, IndexModel};
+use mongodb::IndexModel;
 
-use super::LaunchCollections;
-
-pub(super) fn launch_indexes() -> Vec<IndexModel> {
+// formal: no decision — Assemble the fixed Launch aggregate index models.
+pub fn launch_indexes() -> Vec<IndexModel> {
     vec![
         named_index(
             doc! { "work_step": 1, "work_ready_at": 1, "work_lease_expires_at": 1, "blocked_reason": 1, "blocked_reason.type": 1 },
@@ -73,14 +71,16 @@ pub(super) fn launch_indexes() -> Vec<IndexModel> {
     ]
 }
 
-pub(super) fn event_indexes() -> Vec<IndexModel> {
+// formal: no decision — Build the fixed unique Launch event sequence index.
+pub fn event_indexes() -> Vec<IndexModel> {
     vec![unique_index(
         doc! { "launch_id": 1_i32, "seq": 1_i32 },
         "trigger_launch_events_launch_sequence",
     )]
 }
 
-pub(super) fn handoff_indexes() -> Vec<IndexModel> {
+// formal: no decision — Assemble the fixed service connection handoff indexes.
+pub fn handoff_indexes() -> Vec<IndexModel> {
     vec![
         named_index(
             doc! { "owner": 1_i32, "_id": 1_i32 },
@@ -93,28 +93,7 @@ pub(super) fn handoff_indexes() -> Vec<IndexModel> {
     ]
 }
 
-pub(super) async fn ensure(collections: &LaunchCollections) -> Result<(), StoreError> {
-    create(&collections.launches, launch_indexes(), "Trigger Launch").await?;
-    create(&collections.events, event_indexes(), "Trigger Launch event").await?;
-    create(
-        &collections.handoffs,
-        handoff_indexes(),
-        "service connection handoff",
-    )
-    .await
-}
-
-async fn create(
-    collection: &Collection<mongodb::bson::Document>,
-    indexes: Vec<IndexModel>,
-    context: &str,
-) -> Result<(), StoreError> {
-    crate::store::schema::startup_indexes(collection, indexes)
-        .await
-        .map(|_| ())
-        .map_err(|error| StoreError::Unavailable(format!("create {context} indexes: {error}")))
-}
-
+// formal: no decision — Copy the given keys and name into the index model.
 fn named_index(keys: mongodb::bson::Document, name: &str) -> IndexModel {
     IndexModel::builder()
         .keys(keys)
@@ -122,6 +101,7 @@ fn named_index(keys: mongodb::bson::Document, name: &str) -> IndexModel {
         .build()
 }
 
+// formal: no decision — Copy the given keys and name and set the unique flag.
 fn unique_index(keys: mongodb::bson::Document, name: &str) -> IndexModel {
     IndexModel::builder()
         .keys(keys)

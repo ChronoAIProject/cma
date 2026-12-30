@@ -12,6 +12,63 @@ mod service_connection_cases;
 mod trigger_service_cases;
 
 #[test]
+fn mongo_index_models_preserve_compound_key_order_and_public_id_filter() {
+    use cma_trigger::launch_store_indexes::{event_indexes, handoff_indexes, launch_indexes};
+    use cma_trigger::trigger_definition_indexes::{definition_indexes, revision_indexes};
+    use mongodb::bson::doc;
+
+    for (models, name, keys) in [
+        (
+            launch_indexes(),
+            "trigger_launches_owner_command",
+            ["owner", "public_id", "command_key_hash"].as_slice(),
+        ),
+        (
+            event_indexes(),
+            "trigger_launch_events_launch_sequence",
+            ["launch_id", "seq"].as_slice(),
+        ),
+        (
+            handoff_indexes(),
+            "service_connection_handoffs_owner_intent",
+            ["owner", "launch_id", "intent_id"].as_slice(),
+        ),
+        (
+            revision_indexes(),
+            "trigger_definition_revisions_trigger_revision",
+            ["trigger_id", "revision"].as_slice(),
+        ),
+    ] {
+        let model = models
+            .into_iter()
+            .find(|model| model.options.as_ref().unwrap().name.as_deref() == Some(name))
+            .unwrap();
+        assert_eq!(
+            model.keys.keys().map(String::as_str).collect::<Vec<_>>(),
+            keys
+        );
+        for key in keys {
+            assert_eq!(model.keys.get_i32(key).unwrap(), 1);
+        }
+        assert_eq!(model.options.unwrap().unique, Some(true));
+    }
+
+    let public_id = definition_indexes()
+        .into_iter()
+        .find(|model| {
+            model.options.as_ref().unwrap().name.as_deref() == Some("trigger_definitions_public_id")
+        })
+        .unwrap();
+    assert_eq!(public_id.keys, doc! { "public_id": 1_i32 });
+    let options = public_id.options.unwrap();
+    assert_eq!(options.unique, Some(true));
+    assert_eq!(
+        options.partial_filter_expression,
+        Some(doc! { "public_id": { "$type": "string" } }),
+    );
+}
+
+#[test]
 fn explicit_choices_require_ask() {
     assert!(choice_allowed(RepeatPolicy::Ask, RepeatRequest::Resume));
     assert!(choice_allowed(RepeatPolicy::Ask, RepeatRequest::New));

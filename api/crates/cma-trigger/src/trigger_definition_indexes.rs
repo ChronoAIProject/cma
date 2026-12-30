@@ -1,11 +1,9 @@
-use layer2_core::StoreError;
 use mongodb::bson::doc;
 use mongodb::options::IndexOptions;
-use mongodb::{Collection, IndexModel};
+use mongodb::IndexModel;
 
-use super::MongoTriggerDefinitionStore;
-
-pub(super) fn definition_indexes() -> Vec<IndexModel> {
+// formal: no decision — Assemble the fixed Trigger definition index models.
+pub fn definition_indexes() -> Vec<IndexModel> {
     let mut indexes = vec![
         named_index(
             doc! { "owner": 1_i32, "_id": 1_i32 },
@@ -41,7 +39,8 @@ pub(super) fn definition_indexes() -> Vec<IndexModel> {
     indexes
 }
 
-pub(super) fn revision_indexes() -> Vec<IndexModel> {
+// formal: no decision — Assemble the fixed Trigger revision index models.
+pub fn revision_indexes() -> Vec<IndexModel> {
     let mut indexes = vec![
         IndexModel::builder()
             .keys(doc! { "trigger_id": 1_i32, "revision": 1_i32 })
@@ -81,32 +80,7 @@ pub(super) fn revision_indexes() -> Vec<IndexModel> {
     indexes
 }
 
-pub(super) async fn ensure(store: &MongoTriggerDefinitionStore) -> Result<(), StoreError> {
-    create(
-        &store.definitions,
-        definition_indexes(),
-        "Trigger definition",
-    )
-    .await?;
-    create(
-        &store.revisions,
-        revision_indexes(),
-        "Trigger definition revision",
-    )
-    .await
-}
-
-async fn create(
-    collection: &Collection<mongodb::bson::Document>,
-    indexes: Vec<IndexModel>,
-    context: &str,
-) -> Result<(), StoreError> {
-    crate::store::schema::startup_indexes(collection, indexes)
-        .await
-        .map(|_| ())
-        .map_err(|error| StoreError::Unavailable(format!("{context} indexes: {error}")))
-}
-
+// formal: no decision — Copy the given keys and name into the index model.
 fn named_index(keys: mongodb::bson::Document, name: &str) -> IndexModel {
     IndexModel::builder()
         .keys(keys)
