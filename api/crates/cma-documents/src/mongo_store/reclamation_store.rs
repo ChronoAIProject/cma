@@ -1,7 +1,7 @@
 //! Bounded Mongo custody for generation-fenced source cleanup.
 use super::hooks::commit_state;
 use super::{
-    object_authority::{self, Authority, State},
+    object_authority::{self, Authority},
     quota,
     reclamation_binding::Binding,
     reclamation_slots,

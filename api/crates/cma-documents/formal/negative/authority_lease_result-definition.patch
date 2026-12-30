@@ -1,7 +1,7 @@
 --- a/src/rules/mongo_authority_spec.rs
 +++ b/src/rules/mongo_authority_spec.rs
-@@ -15,3 +15,3 @@
-         let lease = result->Ok_0->Some_0;
--        lease.holder@ == holder->Value_0@ && lease.until == until->Value_0
-+        lease.holder@ == holder->Value_0@
-     }
+@@ -16,3 +16,3 @@
+             let lease = result->Ok_0->Some_0;
+-            lease.holder@ == name@ && lease.until == time
++            lease.holder@ == name@
+         },

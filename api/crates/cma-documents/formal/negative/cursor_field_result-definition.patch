@@ -1,7 +1,7 @@
 --- a/src/rules/mongo_authority_spec.rs
 +++ b/src/rules/mongo_authority_spec.rs
-@@ -49,3 +49,3 @@
+@@ -52,3 +52,3 @@
      &&& (result == Ok(None)) == (field is Missing)
 -    &&& (result == Err(DocumentError::Corrupt)) == (field is Malformed)
 +    &&& (result is Err) == (field is Malformed)
-     &&& field is Value ==> result == Ok(Some(field->Value_0))
+     &&& match field {

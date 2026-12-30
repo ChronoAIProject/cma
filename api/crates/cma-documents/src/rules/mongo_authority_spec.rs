@@ -11,9 +11,12 @@ pub open spec fn authority_lease_result(
 ) -> bool {
     &&& (result == Ok(None)) == (holder is Missing && until is Missing)
     &&& (result is Ok && result->Ok_0 is Some) == (holder is Value && until is Value)
-    &&& (result is Ok && result->Ok_0 is Some) ==> {
-        let lease = result->Ok_0->Some_0;
-        lease.holder@ == holder->Value_0@ && lease.until == until->Value_0
+    &&& match (holder, until) {
+        (DecodedField::Value(name), DecodedField::Value(time)) => {
+            let lease = result->Ok_0->Some_0;
+            lease.holder@ == name@ && lease.until == time
+        },
+        _ => true,
     }
     &&& result is Err ==> result->Err_0 == DocumentError::Corrupt
 }
@@ -48,7 +51,10 @@ pub open spec fn terminal_lookup_result(state: SourceState, active: bool, result
 pub open spec fn cursor_field_result<T>(field: DecodedField<T>, result: Result<Option<T>, DocumentError>) -> bool {
     &&& (result == Ok(None)) == (field is Missing)
     &&& (result == Err(DocumentError::Corrupt)) == (field is Malformed)
-    &&& field is Value ==> result == Ok(Some(field->Value_0))
+    &&& match field {
+        DecodedField::Value(value) => result == Ok(Some(value)),
+        _ => true,
+    }
 }
 
 pub open spec fn repair_resolution_result<Key>(
