@@ -942,6 +942,8 @@ items = [
     "fenced_timeout::create_prepared_rules::prepared_member_index",
     "fenced_timeout::create_prepared_rules::prepared_rollback_pin",
     "fenced_timeout::create_prepared_rules::prepared_only_child",
+    "fenced_timeout::control_retry",
+    "fenced_timeout::control_retry::publish_control_retry",
     "fenced_timeout::control_retry_custody",
     "fenced_timeout::control_retry_custody::ControlRetryCustody",
     "fenced_timeout::control_retry_custody::ControlRetryCustody::CheckClaim",
