@@ -2,6 +2,9 @@ use cma_gateway::*;
 use vstd::prelude::*;
 use vstd::string::StringSliceAdditionalSpecFns;
 
+#[path = "bot_setup_client.rs"]
+mod setup_cases;
+
 #[path = "bot_worker_client.rs"]
 mod worker_cases;
 

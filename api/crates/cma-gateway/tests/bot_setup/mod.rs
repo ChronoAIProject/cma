@@ -1,0 +1,249 @@
+use axum::{
+    body::Body, extract::State, http::StatusCode, response::Response, routing::get, Router,
+};
+use cma_gateway::bot_setup::{
+    is_connection_notification, request_json, setup_input, ContextStore, EventVerifier,
+};
+use layer2_core::{bot_setups::SetupInput, bots::BotError};
+use serde_json::{json, Value};
+use std::sync::Mutex;
+
+#[tokio::test]
+async fn setup_transport_enforces_status_and_exact_stream_budget() {
+    let payload = format!("\"{}\"", "x".repeat(1_048_574));
+    let app = Router::new()
+        .route(
+            "/exact",
+            get({
+                let payload = payload.clone();
+                move || async move { payload }
+            }),
+        )
+        .route(
+            "/oversized",
+            get(move || async move { format!("{payload} ") }),
+        )
+        .route("/malformed", get(|| async { "{" }))
+        .route(
+            "/unauthorized",
+            get(|| async { (StatusCode::UNAUTHORIZED, "bad JSON") }),
+        )
+        .route(
+            "/forbidden",
+            get(|| async { (StatusCode::FORBIDDEN, "bad JSON") }),
+        )
+        .route("/missing", get(|| async { (StatusCode::NOT_FOUND, "{}") }));
+    let (base, server) = serve(app).await;
+    let client = reqwest::Client::new();
+    let fetch = |path| request_json(client.get(format!("{base}/{path}")));
+    let body = fetch("exact").await.unwrap();
+    assert_eq!(body.as_str().unwrap().len(), 1_048_574);
+    assert!(matches!(
+        fetch("oversized").await,
+        Err(BotError::Unavailable)
+    ));
+    assert!(matches!(
+        fetch("malformed").await,
+        Err(BotError::Unavailable)
+    ));
+    assert!(matches!(
+        fetch("unauthorized").await,
+        Err(BotError::Forbidden)
+    ));
+    assert!(matches!(fetch("forbidden").await, Err(BotError::Forbidden)));
+    assert!(matches!(fetch("missing").await, Err(BotError::Unavailable)));
+    server.abort();
+}
+
+#[test]
+fn setup_notification_and_consent_use_exact_wire_values() {
+    let mut event = json!({"actor":{"kind":"system"},"kind":{"type":"event","ce":{"type":"gateway.connection.ready"}}});
+    assert!(is_connection_notification(&event));
+    event["actor"]["kind"] = json!("human");
+    assert!(!is_connection_notification(&event));
+    event["actor"]["kind"] = json!("system");
+    event["kind"]["ce"]["type"] = json!("gateway.connection.ready ");
+    assert!(!is_connection_notification(&event));
+    assert!(matches!(
+        setup_input(&json!({"type":"command","name":"create","args":"  one  "})),
+        Ok(SetupInput::Text(text)) if text == "/create   one"
+    ));
+    assert!(matches!(
+        setup_input(&json!({"type":"message","text":"  one  "})),
+        Ok(SetupInput::Text(text)) if text == "  one  "
+    ));
+    assert!(matches!(
+        setup_input(&json!({"type":"message","text":null})),
+        Ok(SetupInput::Text(text)) if text.is_empty()
+    ));
+    assert!(matches!(
+        setup_input(&json!({"type":"interaction","block_id":"block","action_id":"action"})),
+        Ok(SetupInput::Interaction { block_id, action_id }) if block_id == "block" && action_id == "action"
+    ));
+    assert!(matches!(
+        setup_input(&json!({"type":"event","text":"start"})),
+        Ok(SetupInput::Notification)
+    ));
+    assert!(matches!(
+        setup_input(&json!({"type":"command","args":"start"})),
+        Err(BotError::Forbidden)
+    ));
+    assert!(matches!(
+        setup_input(&json!({"type":"interaction","block_id":"block"})),
+        Err(BotError::Forbidden)
+    ));
+    assert!(
+        matches!(setup_input(&json!({"type":"MESSAGE","text":"start"})), Err(BotError::Invalid(text)) if text == "This event cannot configure a Bot.")
+    );
+}
+
+#[derive(Clone)]
+struct Context(Value);
+
+#[derive(Default)]
+struct Retained(Mutex<Vec<RetainedRow>>);
+
+type RetainedRow = (String, String, String, i64, Value);
+
+#[async_trait::async_trait]
+impl ContextStore for Retained {
+    async fn retain(
+        &self,
+        binding: &str,
+        conversation: &str,
+        event: &str,
+        expires_at: i64,
+        context: &Value,
+    ) -> Result<(), BotError> {
+        self.0.lock().unwrap().push((
+            binding.into(),
+            conversation.into(),
+            event.into(),
+            expires_at,
+            context.clone(),
+        ));
+        Ok(())
+    }
+
+    async fn get(&self, _: &str, _: &str, _: &str) -> Result<Option<Value>, BotError> {
+        panic!("setup verification does not read retained context")
+    }
+}
+
+#[tokio::test]
+async fn setup_event_verification_preserves_scope_precedence_and_retained_snapshot() {
+    let mut context = json!({
+        "channel_id":"fixture-channel","provider_binding_id":"fixture-binding",
+        "conversation_id":"fixture-conversation","event_id":"fixture-event",
+        "source":{"platform":"telegram"},"activity_verified":true,"expires_at":1234,
+        "activity":{"actor":{"kind":"human","id":"fixture-actor"},
+            "conversation":{"kind":"private"},"kind":{"type":"message","text":"verified text"},
+            "occurred_at":"2025-01-02T03:04:05Z"}
+    });
+    let live = Context(context.clone());
+    let response = |value: Value| async move {
+        Response::builder()
+            .header("content-type", "application/json")
+            .body(Body::from(value.to_string()))
+            .unwrap()
+    };
+    let app = Router::new()
+        .route(
+            "/v1/events/cmaeg1.ev.fixture/context",
+            get(move |State(context): State<Context>| response(context.0))
+                .post(move |State(context): State<Context>| response(context.0)),
+        )
+        .route(
+            "/v1/events/cmaeg1.ev.forbidden/context",
+            get({
+                context["activity"]["actor"]["kind"] = json!("system");
+                context["activity"]["actor"]["id"] = json!("");
+                context["activity"]["conversation"]["kind"] = json!("group");
+                let invalid = context.clone();
+                move || response(invalid.clone())
+            }),
+        )
+        .route(
+            "/v1/events/cmaeg1.ev.group/context",
+            get({
+                context["activity"]["actor"]["kind"] = json!("human");
+                context["activity"]["actor"]["id"] = json!("fixture-actor");
+                let group = context.clone();
+                move || response(group.clone())
+            }),
+        )
+        .route(
+            "/v1/events/cmaeg1.ev.platform/context",
+            get({
+                context["source"]["platform"] = json!("é".repeat(17));
+                let wrong_platform = context.clone();
+                move || response(wrong_platform.clone())
+            }),
+        )
+        .with_state(live);
+    let (base, server) = serve(app).await;
+    let contexts = Retained::default();
+    let client = reqwest::Client::new();
+    let verifier = EventVerifier {
+        http: &client,
+        gateway: &base,
+        binding: "fixture-binding",
+        contexts: &contexts,
+    };
+    let supplied = json!({"different":"submitted representation"});
+    let event = verifier
+        .verify(
+            "fixture-binding",
+            "fixture-key",
+            "cmaeg1.ev.fixture",
+            Some(&supplied),
+        )
+        .await
+        .unwrap();
+    assert_eq!(event.actor.binding_id, "fixture-binding");
+    assert_eq!(event.actor.channel_id, "fixture-channel");
+    assert_eq!(event.actor.conversation_id, "fixture-conversation");
+    assert_eq!(event.actor.actor_id, "fixture-actor");
+    assert_eq!(event.actor.platform, "telegram");
+    assert_eq!(event.event_id, "fixture-event");
+    assert_eq!(event.occurred_at, "2025-01-02T03:04:05Z");
+    assert!(matches!(event.input, SetupInput::Text(text) if text == "verified text"));
+
+    for (binding, reference) in [
+        ("other-binding", "cmaeg1.ev.fixture"),
+        ("fixture-binding", "wrong-prefix"),
+        ("fixture-binding", "cmaeg1.ev.é"),
+        ("fixture-binding", "cmaeg1.ev.forbidden"),
+        ("fixture-binding", "cmaeg1.ev.platform"),
+    ] {
+        assert!(matches!(
+            verifier
+                .verify(binding, "fixture-key", reference, None)
+                .await,
+            Err(BotError::Forbidden)
+        ));
+    }
+    assert!(matches!(
+        verifier.verify("fixture-binding", "fixture-key", "cmaeg1.ev.group", None).await,
+        Err(BotError::Invalid(message)) if message == "Open a private conversation with Bot Father to create a Bot."
+    ));
+    assert_eq!(
+        contexts.0.lock().unwrap().as_slice(),
+        &[(
+            "fixture-binding".into(),
+            "fixture-conversation".into(),
+            "fixture-event".into(),
+            1234,
+            json!({"schema_version":1,"channel_id":"fixture-channel","conversation_id":"fixture-conversation",
+            "activity":supplied,"event_ref":"cmaeg1.ev.fixture"})
+        )]
+    );
+    server.abort();
+}
+
+async fn serve(app: Router) -> (String, tokio::task::JoinHandle<()>) {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    (format!("http://{address}"), server)
+}

@@ -1,0 +1,7 @@
+--- a/src/rules/bot_setup_rules_spec.rs
++++ b/src/rules/bot_setup_rules_spec.rs
+@@ -21,3 +21,3 @@
+     );
+-    result == (names == (Some("system"@), Some("event"@), Some("gateway.connection.ready"@)))
++    result ==> names == (Some("system"@), Some("event"@), Some("gateway.connection.ready"@))
+ }

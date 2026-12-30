@@ -9,6 +9,7 @@ pub mod activity {
 }
 pub mod binding_documents;
 pub mod binding_store;
+pub mod bot_setup;
 pub mod bot_worker;
 pub mod channel_storage_retention;
 pub mod cleanup_admission;

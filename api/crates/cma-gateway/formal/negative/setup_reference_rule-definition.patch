@@ -1,0 +1,7 @@
+--- a/src/rules/bot_setup_rules_spec.rs
++++ b/src/rules/bot_setup_rules_spec.rs
+@@ -76,3 +76,3 @@
+     let prefix = seq![b'c', b'm', b'a', b'e', b'g', b'1', b'.', b'e', b'v', b'.'];
+-    result == (configured@ == binding@ && reference.len() <= 4096
++    result ==> (configured@ == binding@ && reference.len() <= 4096
+         && super::provider_keys::key_prefix_at(reference, 0, prefix)

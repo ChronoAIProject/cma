@@ -1,0 +1,110 @@
+use cma_gateway::bot_setup_rules::*;
+use vstd::prelude::*;
+
+verus! {
+
+pub fn check_setup_response(status: u16) {
+    let actual = setup_response(status);
+    let first = setup_response(200);
+    let last = setup_response(299);
+    let redirect = setup_response(300);
+    let unauthorized = setup_response(401);
+    let forbidden = setup_response(403);
+    let absent = setup_response(404);
+    assert(((actual is Forbidden) == (status == 401 || status == 403)) && ((actual is Decode) == (200 <= status < 300)) && first is Decode && last is Decode && redirect is Unavailable && unauthorized is Forbidden && forbidden is Forbidden && absent is Unavailable); // checks setup_response_rule with setup_cases::check_setup_response in bot_setup::setup_transport_enforces_status_and_exact_stream_budget
+}
+
+pub fn check_setup_read_budget(received: usize, chunk: usize) {
+    let actual = setup_read_budget(received, chunk);
+    let exact = setup_read_budget(1_048_575, 1);
+    let over = setup_read_budget(1_048_576, 1);
+    let overflow = setup_read_budget(usize::MAX, 1);
+    assert(actual == (received as int + chunk as int <= 1_048_576) && exact && !over && !overflow); // checks setup_read_budget_rule with setup_cases::check_setup_read_budget in bot_setup::setup_transport_enforces_status_and_exact_stream_budget
+}
+
+pub fn check_setup_notification(kind: Option<&str>) {
+    let actual = setup_notification(Some("system"), kind, Some("gateway.connection.ready"));
+    let ready = setup_notification(Some("system"), Some("event"), Some("gateway.connection.ready"));
+    let wrong_actor = setup_notification(Some("human"), Some("event"), Some("gateway.connection.ready"));
+    let missing_event = setup_notification(Some("system"), Some("event"), None);
+    proof {
+        reveal_strlit("system");
+        reveal_strlit("human");
+        reveal_strlit("event");
+    }
+    let ghost event_kind = match kind { Some(value) => value@ == "event"@, None => false };
+    assert(actual == event_kind && ready && !wrong_actor && !missing_event); // checks setup_notification_rule with setup_cases::check_setup_notification in bot_setup::setup_notification_and_consent_use_exact_wire_values
+}
+
+pub fn check_setup_input() {
+    let command = setup_input_plan(Some("command"), None, Some("create"), Some("  one  "), None, None);
+    let invalid = setup_input_plan(Some("command"), None, None, Some("start"), None, None);
+    let interaction = setup_input_plan(Some("interaction"), None, None, None, Some("block"), Some("action"));
+    let notification = setup_input_plan(Some("event"), Some("start"), None, None, None, None);
+    let ghost command_exact = match command {
+        SetupInputPlan::Command(name, args) => name@ == "create"@ && args@ == "  one  "@,
+        _ => false,
+    };
+    let ghost interaction_exact = match interaction {
+        SetupInputPlan::Interaction(block, action) => block@ == "block"@ && action@ == "action"@,
+        _ => false,
+    };
+    proof {
+        reveal_strlit("command");
+        reveal_strlit("interaction");
+        reveal_strlit("event");
+    }
+    assert(command_exact && interaction_exact && invalid is Forbidden && notification is Notification); // checks setup_input_rule with setup_cases::check_setup_input in bot_setup::setup_notification_and_consent_use_exact_wire_values
+}
+
+pub fn check_setup_context(binding: &str) {
+    let allowed = setup_context_allowed(binding, binding, true, Some("telegram"));
+    let unknown = setup_context_allowed(binding, binding, true, None);
+    let unverified = setup_context_allowed(binding, binding, false, Some("telegram"));
+    let wrong = setup_context_allowed("one", "two", true, Some("telegram"));
+    let too_long = setup_context_allowed(binding, binding, true, Some("123456789012345678901234567890123"));
+    proof {
+        reveal_strlit("telegram");
+        reveal_strlit("one");
+        reveal_strlit("two");
+        reveal_strlit("123456789012345678901234567890123");
+    }
+    assert(allowed && !unknown && !unverified && !wrong && !too_long); // checks setup_context_rule with setup_cases::check_setup_context in bot_setup::setup_event_verification_preserves_scope_precedence_and_retained_snapshot
+}
+
+pub fn check_setup_actor() {
+    let allowed = setup_actor(Some("human"), false, Some("fixture"), Some("private"));
+    let refused_kind = setup_actor(Some("system"), false, Some(""), Some("group"));
+    let refused_id = setup_actor(Some("human"), false, Some(""), Some("group"));
+    let refused_channel = setup_actor(Some("human"), false, Some("fixture"), Some("group"));
+    let ghost exact = match allowed {
+        SetupActor::Admitted(id) => id@ == "fixture"@,
+        _ => false,
+    };
+    proof {
+        reveal_strlit("human");
+        reveal_strlit("system");
+        reveal_strlit("private");
+        reveal_strlit("group");
+        reveal_strlit("fixture");
+        reveal_strlit("");
+    }
+    assert(exact && refused_kind is ActorKind && refused_id is ActorId && refused_channel is Conversation); // checks setup_actor_rule with setup_cases::check_setup_actor in bot_setup::setup_event_verification_preserves_scope_precedence_and_retained_snapshot
+}
+
+pub fn check_setup_reference() {
+    let valid: &[u8] = &[b'c', b'm', b'a', b'e', b'g', b'1', b'.', b'e', b'v', b'.'];
+    let wrong: &[u8] = &[b'c', b'm', b'a', b'e', b'g', b'1', b'.', b'e', b'v', b'.', b'/'];
+    let accepts = setup_reference("fixture", "fixture", valid);
+    let refuses = setup_reference("fixture", "fixture", wrong);
+    let foreign = setup_reference("fixture", "foreign", valid);
+    proof {
+        reveal_strlit("fixture");
+        reveal_strlit("foreign");
+        assert(valid@ =~= seq![b'c', b'm', b'a', b'e', b'g', b'1', b'.', b'e', b'v', b'.']);
+        assert(wrong@ =~= seq![b'c', b'm', b'a', b'e', b'g', b'1', b'.', b'e', b'v', b'.', b'/']);
+    }
+    assert(accepts && !refuses && !foreign); // checks setup_reference_rule with setup_cases::check_setup_reference in bot_setup::setup_event_verification_preserves_scope_precedence_and_retained_snapshot
+}
+
+}

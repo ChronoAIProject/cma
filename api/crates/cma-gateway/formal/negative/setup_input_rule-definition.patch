@@ -1,0 +1,7 @@
+--- a/src/rules/bot_setup_rules_spec.rs
++++ b/src/rules/bot_setup_rules_spec.rs
+@@ -36,3 +36,3 @@
+             && name.map(|s: &str| s@) == Some(command@)
+-            && args@ == arguments.map(|s: &str| s@).unwrap_or(""@),
++,
+         SetupInputPlan::Notification => tag == Some("event"@),

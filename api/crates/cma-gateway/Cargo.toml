@@ -6,6 +6,7 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+async-trait = { workspace = true }
 axum = { workspace = true }
 cma-auth = { path = "../cma-auth" }
 cma-kit-mongo = { path = "../cma-kit-mongo" }
@@ -21,7 +22,6 @@ tracing = { workspace = true }
 uuid = { workspace = true }
 
 [dev-dependencies]
-async-trait = { workspace = true }
 layer2-core = { workspace = true, features = ["test-support"] }
 metrics-exporter-prometheus = { workspace = true }
 tokio = { workspace = true, features = ["test-util"] }
@@ -88,6 +88,25 @@ items = [
     "binding_store::FenceError",
     "binding_store::FenceError::Domain",
     "binding_store::FenceError::Driver",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Verify Bot setup event evidence and decode bounded responses from the Gateway."
+items = [
+    "bot_setup",
+    "bot_setup::ContextStore",
+    "bot_setup::ContextStore::retain",
+    "bot_setup::ContextStore::get",
+    "bot_setup::EventVerifier",
+    "bot_setup::EventVerifier::http",
+    "bot_setup::EventVerifier::gateway",
+    "bot_setup::EventVerifier::binding",
+    "bot_setup::EventVerifier::contexts",
+    "bot_setup::EventVerifier::verify",
+    "bot_setup::is_connection_notification",
+    "bot_setup::setup_input",
+    "bot_setup::request_json",
 ]
 
 [[package.metadata.cma.does]]

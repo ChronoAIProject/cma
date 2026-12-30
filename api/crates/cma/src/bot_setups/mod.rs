@@ -112,24 +112,6 @@ impl SetupDependencies {
         BotSetupService::new(self.stores.bot_setups.clone(), self.clone())
     }
 }
-async fn request_json(request: reqwest::RequestBuilder) -> Result<serde_json::Value, BotError> {
-    let mut response = request.send().await.map_err(|_| BotError::Unavailable)?;
-    if matches!(response.status().as_u16(), 401 | 403) {
-        return Err(BotError::Forbidden);
-    }
-    if !response.status().is_success() {
-        return Err(BotError::Unavailable);
-    }
-    let mut bytes = Vec::new();
-    while let Some(chunk) = response.chunk().await.map_err(|_| BotError::Unavailable)? {
-        if bytes.len() + chunk.len() > 1024 * 1024 {
-            return Err(BotError::Unavailable);
-        }
-        bytes.extend_from_slice(&chunk);
-    }
-    serde_json::from_slice(&bytes).map_err(|_| BotError::Unavailable)
-}
-
 #[async_trait::async_trait]
 impl BotSetupDependencies for SetupDependencies {
     async fn event(

@@ -1,0 +1,169 @@
+//! Decide Bot setup transport bounds and authenticated notification tags.
+use crate::response_rules::matches_text;
+
+mod proof_annotations {
+    #[allow(unused_macros)]
+    macro_rules! proof {
+        ($($tokens:tt)*) => {};
+    }
+    pub(super) use proof;
+}
+#[allow(unused_imports)]
+use proof_annotations::*;
+
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+include!("bot_setup_rules_spec.rs");
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum SetupResponse {
+    Decode,
+    Forbidden,
+    Unavailable,
+}
+
+// Rule — Credential refusal is preserved, and only a successful response may be decoded.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures setup_response_rule(status, result)))]
+pub fn setup_response(status: u16) -> SetupResponse {
+    match status {
+        401 | 403 => SetupResponse::Forbidden,
+        200..=299 => SetupResponse::Decode,
+        _ => SetupResponse::Unavailable,
+    }
+}
+
+// Rule — A streamed setup response may occupy at most one MiB.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures setup_read_budget_rule(received, chunk, result)))]
+pub fn setup_read_budget(received: usize, chunk: usize) -> bool {
+    super::next_reservation(received, chunk, 1024 * 1024).is_some()
+}
+
+// Rule — Require the system actor, event activity and exact connection-ready tag together.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures setup_notification_rule(actor, kind, event, result)))]
+pub fn setup_notification(actor: Option<&str>, kind: Option<&str>, event: Option<&str>) -> bool {
+    matches_text(actor, "system")
+        && matches_text(kind, "event")
+        && matches_text(event, "gateway.connection.ready")
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum SetupInputPlan<'a> {
+    Message(&'a str),
+    Command(&'a str, &'a str),
+    Notification,
+    Interaction(&'a str, &'a str),
+    Forbidden,
+    Invalid,
+}
+
+// Rule — Only supported setup inputs preserve user text or interaction identifiers.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures setup_input_rule(kind, text, name, arguments, block, action, result)))]
+pub fn setup_input_plan<'a>(
+    kind: Option<&str>,
+    text: Option<&'a str>,
+    name: Option<&'a str>,
+    arguments: Option<&'a str>,
+    block: Option<&'a str>,
+    action: Option<&'a str>,
+) -> SetupInputPlan<'a> {
+    if matches_text(kind, "message") {
+        SetupInputPlan::Message(text.unwrap_or(""))
+    } else if matches_text(kind, "command") {
+        match name {
+            Some(name) => SetupInputPlan::Command(name, arguments.unwrap_or("")),
+            None => SetupInputPlan::Forbidden,
+        }
+    } else if matches_text(kind, "event") {
+        SetupInputPlan::Notification
+    } else if matches_text(kind, "interaction") {
+        match (block, action) {
+            (Some(block), Some(action)) => SetupInputPlan::Interaction(block, action),
+            _ => SetupInputPlan::Forbidden,
+        }
+    } else {
+        SetupInputPlan::Invalid
+    }
+}
+
+// Rule — A verified context must name the requested binding and carry a nonempty platform within the byte limit.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures setup_context_rule(binding, observed, verified, platform, result)))]
+#[allow(
+    clippy::needless_as_bytes,
+    reason = "Verus links the byte slice to the UTF-8 view"
+)]
+pub fn setup_context_allowed(
+    binding: &str,
+    observed: &str,
+    verified: bool,
+    platform: Option<&str>,
+) -> bool {
+    binding == observed
+        && verified
+        && match platform {
+            Some(platform) => (1..=32).contains(&platform.as_bytes().len()),
+            None => false,
+        }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum SetupActor<'a> {
+    Admitted(&'a str),
+    ActorKind,
+    ActorId,
+    Conversation,
+}
+
+// Rule — Actor kind and identity are checked before the private-conversation requirement.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures setup_actor_rule(kind, notification, actor, conversation, result)))]
+pub fn setup_actor<'a>(
+    kind: Option<&str>,
+    notification: bool,
+    actor: Option<&'a str>,
+    conversation: Option<&str>,
+) -> SetupActor<'a> {
+    if !matches_text(kind, "human") && !notification {
+        return SetupActor::ActorKind;
+    }
+    let actor = match actor {
+        Some(id) if !matches_text(Some(id), "") => id,
+        _ => return SetupActor::ActorId,
+    };
+    if matches_text(conversation, "private") {
+        SetupActor::Admitted(actor)
+    } else {
+        SetupActor::Conversation
+    }
+}
+
+// Rule — Require the configured binding plus an exact event prefix and allowed ASCII bytes within the reference bound.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures setup_reference_rule(configured, binding, reference@, result)))]
+pub fn setup_reference(configured: &str, binding: &str, reference: &[u8]) -> bool {
+    if configured != binding || reference.len() > 4096 {
+        return false;
+    }
+    #[allow(
+        clippy::byte_char_slices,
+        reason = "Verus checks the prefix byte by byte"
+    )]
+    let prefix: &[u8] = &[b'c', b'm', b'a', b'e', b'g', b'1', b'.', b'e', b'v', b'.'];
+    proof! { assert(prefix@ =~= seq![b'c', b'm', b'a', b'e', b'g', b'1', b'.', b'e', b'v', b'.']); }
+    if super::provider_keys::key_name_field(reference, 0, prefix).is_none() {
+        return false;
+    }
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant index <= reference.len(),
+            forall |i: int| 0 <= i < index ==> event_reference_byte(#[trigger] reference@[i]),
+        decreases reference.len() - index
+    ))]
+    while index < reference.len() {
+        let byte = reference[index];
+        if !byte.is_ascii_alphanumeric() && !matches!(byte, b'.' | b'-' | b'_') {
+            proof! { assert(exists |i: int| 0 <= i < reference.len() && !event_reference_byte(#[trigger] reference@[i])); }
+            return false;
+        }
+        index += 1;
+    }
+    true
+}

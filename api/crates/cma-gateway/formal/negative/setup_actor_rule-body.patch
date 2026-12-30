@@ -1,0 +1,7 @@
+--- a/src/rules/bot_setup_rules.rs
++++ b/src/rules/bot_setup_rules.rs
+@@ -131,3 +131,3 @@
+     };
+-    if matches_text(conversation, "private") {
++    if matches_text(conversation, "group") {
+         SetupActor::Admitted(actor)

@@ -4,6 +4,7 @@ pub mod audit_admission;
 pub mod binding_fence_rules;
 pub mod binding_index;
 pub mod binding_key_rules;
+pub mod bot_setup_rules;
 pub mod bot_worker_rules;
 pub mod cleanup_mutation;
 pub mod connection_receipts;
