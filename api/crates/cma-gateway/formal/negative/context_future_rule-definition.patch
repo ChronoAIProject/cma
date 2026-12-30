@@ -1,0 +1,7 @@
+--- a/src/rules/bot_context_spec.rs
++++ b/src/rules/bot_context_spec.rs
+@@ -11,3 +11,3 @@
+ pub open spec fn context_future_rule(expiry: i64, now: i64, result: bool) -> bool {
+-    !result <==> expiry <= now
++    !result ==> expiry <= now
+ }

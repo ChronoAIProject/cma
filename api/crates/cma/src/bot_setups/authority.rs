@@ -11,29 +11,6 @@ use serde_json::Value;
 pub(super) trait EventStore: BindingStore + AgentCommandStore {}
 impl<T: BindingStore + AgentCommandStore> EventStore for T {}
 
-#[async_trait::async_trait]
-impl ContextStore for crate::store::bot_setup_contexts::MongoBotSetupContextStore {
-    async fn retain(
-        &self,
-        binding: &str,
-        conversation: &str,
-        event: &str,
-        expires_at: i64,
-        context: &Value,
-    ) -> Result<(), BotError> {
-        self.retain(binding, conversation, event, expires_at, context)
-            .await
-    }
-    async fn get(
-        &self,
-        binding: &str,
-        conversation: &str,
-        event: &str,
-    ) -> Result<Option<Value>, BotError> {
-        self.get(binding, conversation, event).await
-    }
-}
-
 pub(crate) struct SetupAuthority {
     pub(super) auth: Arc<AuthState>,
     pub(super) store: Arc<dyn EventStore>,

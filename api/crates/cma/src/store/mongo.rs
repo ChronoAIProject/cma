@@ -11,6 +11,7 @@ use super::{
     MongoUserDirectoryStore,
 };
 
+pub(crate) mod bot_setup_contexts;
 mod creation_outcomes;
 mod options;
 mod readiness;
@@ -49,7 +50,7 @@ pub struct MongoStores {
     pub(crate) sandbox_colors: Arc<super::sandbox_colors::MongoSandboxColorStore>,
     pub(crate) event_workers: Arc<super::event_workers::MongoEventWorkerProfileStore>,
     pub(crate) bot_setups: Arc<super::bot_setups::MongoBotSetupStore>,
-    pub(crate) bot_setup_contexts: Arc<super::bot_setup_contexts::MongoBotSetupContextStore>,
+    pub(crate) bot_setup_contexts: Arc<bot_setup_contexts::MongoBotSetupContextStore>,
     pub(crate) bots: Arc<super::bots::MongoBotStore>,
     /// Sandbox -> Workspace -> Worktree -> Agent aggregates and logs.
     pub sandbox_model: Arc<MongoSandboxStore>,
@@ -383,13 +384,11 @@ impl MongoStores {
             auth_encryption_key,
         )?);
         let bots = Arc::new(super::bots::MongoBotStore::handles(&db));
-        let bot_setup_contexts = Arc::new(
-            super::bot_setup_contexts::MongoBotSetupContextStore::handles(
-                &db,
-                deployment,
-                auth_encryption_key,
-            )?,
-        );
+        let bot_setup_contexts = Arc::new(bot_setup_contexts::handles(
+            &db,
+            deployment,
+            auth_encryption_key,
+        )?);
         let event_workers = Arc::new(super::event_workers::MongoEventWorkerProfileStore::handles(
             &db,
         ));

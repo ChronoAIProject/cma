@@ -14,6 +14,7 @@ use serde::Deserialize;
 use serde_json::Value;
 
 mod configuration;
+pub mod context_store;
 
 pub use configuration::default_configuration;
 

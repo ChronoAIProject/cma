@@ -1,0 +1,7 @@
+--- a/src/rules/bot_context.rs
++++ b/src/rules/bot_context.rs
+@@ -43,3 +43,3 @@
+         && field_matches(conversation, Some(expected_conversation))
+-        && field_matches(event, Some(expected_event))
++        && field_matches(event, event)
+ }

@@ -1,0 +1,7 @@
+--- a/src/rules/bot_context_spec.rs
++++ b/src/rules/bot_context_spec.rs
+@@ -17,3 +17,3 @@
+ ) -> bool {
+-    result <==> (schema == expected_schema && id@ == expected_id@)
++    result ==> (schema == expected_schema && id@ == expected_id@)
+ }

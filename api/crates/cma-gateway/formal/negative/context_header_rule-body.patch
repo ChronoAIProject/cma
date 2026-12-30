@@ -1,0 +1,7 @@
+--- a/src/rules/bot_context.rs
++++ b/src/rules/bot_context.rs
+@@ -28,3 +28,3 @@
+ ) -> bool {
+-    schema == expected_schema && field_matches(Some(id), Some(expected_id))
++    schema == schema && field_matches(Some(id), Some(expected_id))
+ }

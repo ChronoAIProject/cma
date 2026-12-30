@@ -1,0 +1,7 @@
+--- a/src/rules/bot_context_spec.rs
++++ b/src/rules/bot_context_spec.rs
+@@ -25,3 +25,3 @@
+ ) -> bool {
+-    result <==> (expiry == Some(expected_expiry)
++    result ==> (expiry == Some(expected_expiry)
+         && super::audit::field_text(conversation) == Some(expected_conversation@)

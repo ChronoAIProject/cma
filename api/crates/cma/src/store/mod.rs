@@ -82,7 +82,6 @@ mod agents;
 pub mod auth;
 mod billing_authority;
 mod bindings;
-pub(crate) mod bot_setup_contexts;
 pub(crate) mod bot_setups;
 pub(crate) mod bots;
 #[cfg(test)]

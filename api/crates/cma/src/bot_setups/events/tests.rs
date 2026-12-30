@@ -6,7 +6,8 @@ use cma_gateway::bot_setup::is_connection_notification;
 #[path = "gateway_test_fixture.rs"]
 mod gateway_test_fixture;
 use crate::store::{
-    bot_setup_contexts::MongoBotSetupContextStore, bot_setups::MongoBotSetupStore,
+    mongo::bot_setup_contexts::{self, MongoBotSetupContextStore},
+    bot_setups::MongoBotSetupStore,
     AuthEncryptionKey,
 };
 use axum::{
@@ -176,7 +177,7 @@ async fn fresh_father_event_reaches_login_with_verified_durable_context_without_
     let database = format!("cma_father_context_test_{}", uuid::Uuid::new_v4().simple());
     let encryption = AuthEncryptionKey::from_base64(&STANDARD.encode([31; 32])).unwrap();
     let contexts = Arc::new(
-        MongoBotSetupContextStore::open(&mongo, &database, "fixture", &encryption)
+        bot_setup_contexts::open(&mongo, &database, "fixture", &encryption)
             .await
             .unwrap(),
     );
@@ -329,7 +330,7 @@ async fn fresh_father_event_reaches_login_with_verified_durable_context_without_
     gateway_task.abort();
     drop(contexts);
     let reopened = Arc::new(
-        MongoBotSetupContextStore::open(&mongo, &database, "fixture", &encryption)
+        bot_setup_contexts::open(&mongo, &database, "fixture", &encryption)
             .await
             .unwrap(),
     );

@@ -1,0 +1,7 @@
+--- a/src/rules/bot_context_spec.rs
++++ b/src/rules/bot_context_spec.rs
+@@ -5,3 +5,3 @@
+     match result {
+-        Some(expiry) => expiry as int == millis,
++        Some(expiry) => expiry as int <= millis,
+         None => millis < i64::MIN as int || millis > i64::MAX as int,

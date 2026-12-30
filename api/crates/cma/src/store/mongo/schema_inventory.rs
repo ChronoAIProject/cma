@@ -26,7 +26,7 @@ impl MongoStores {
         store::bots::MongoBotStore::prepare_schema(db)
             .await
             .map_err(|_| StoreError::Unavailable("initialize bot store".into()))?;
-        store::bot_setup_contexts::MongoBotSetupContextStore::prepare_schema(db).await?;
+        super::bot_setup_contexts::prepare_schema(db).await?;
         store::event_workers::MongoEventWorkerProfileStore::prepare_schema(db)
             .await
             .map_err(|_| StoreError::Unavailable("initialize event worker profiles".into()))?;

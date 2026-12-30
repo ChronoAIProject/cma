@@ -518,3 +518,92 @@ async fn setup_defaults_read_the_pinned_revisions_and_clear_nested_profiles() {
         Err(BotError::Unavailable)
     ));
 }
+
+#[test]
+fn bot_context_expiry_requires_exact_future_milliseconds() {
+    use cma_gateway::bot_setup::context_store::context_expiry;
+
+    assert_eq!(context_expiry(2, 1_999), Ok(2_000));
+    assert_eq!(context_expiry(2, 2_000), Err(BotError::Forbidden));
+    assert_eq!(context_expiry(2, 2_001), Err(BotError::Forbidden));
+    assert_eq!(context_expiry(i64::MAX, 0), Err(BotError::Forbidden));
+    assert_eq!(context_expiry(i64::MIN, 0), Err(BotError::Forbidden));
+}
+
+#[test]
+fn bot_context_redelivery_preserves_immutable_fields() {
+    use cma_gateway::bot_setup::context_store::same_redelivery;
+
+    let retained = serde_json::json!({
+        "channel_id": "channel-one",
+        "conversation_id": "chat-one",
+        "event_ref": "first",
+        "activity": {"event_id": "event-one", "actor": {"kind": "human"}},
+    });
+    let mut offered = retained.clone();
+    offered["event_ref"] = serde_json::json!("new");
+    assert!(same_redelivery(&retained, &offered));
+
+    offered["activity"]["actor"]["kind"] = serde_json::json!("bot");
+    assert!(!same_redelivery(&retained, &offered));
+    offered = retained.clone();
+    offered["conversation_id"] = serde_json::json!("chat-two");
+    assert!(!same_redelivery(&retained, &offered));
+    offered = retained.clone();
+    offered["channel_id"] = serde_json::json!("channel-two");
+    assert!(!same_redelivery(&retained, &offered));
+}
+
+#[test]
+fn bot_context_payload_requires_exact_retained_evidence() {
+    use cma_gateway::bot_setup::context_store::read_context_payload;
+
+    let original = serde_json::json!({
+        "expires_at": 2000,
+        "context": {
+            "conversation_id": "chat-one",
+            "activity": {"event_id": "event-one"},
+        },
+    });
+    assert_eq!(
+        read_context_payload(&original, 2000, "chat-one", "event-one"),
+        Ok(original["context"].clone()),
+    );
+    for (expires_at, conversation, event) in [
+        (2001, "chat-one", "event-one"),
+        (2000, "chat-two", "event-one"),
+        (2000, "chat-one", "event-two"),
+    ] {
+        assert_eq!(
+            read_context_payload(&original, expires_at, conversation, event),
+            Err(BotError::Unavailable),
+        );
+    }
+    let mut wrong_kind = original;
+    wrong_kind["context"]["activity"]["event_id"] = serde_json::json!(2);
+    assert_eq!(
+        read_context_payload(&wrong_kind, 2000, "chat-one", "event-one"),
+        Err(BotError::Unavailable),
+    );
+}
+
+#[test]
+fn bot_context_store_pins_ttl_schema_and_identity() {
+    use cma_gateway::bot_setup::context_store::{context_index, context_row_matches};
+
+    let index = context_index();
+    assert_eq!(index.keys, mongodb::bson::doc! {"expires_at":1});
+    assert_eq!(
+        index.options.unwrap().expire_after,
+        Some(std::time::Duration::ZERO),
+    );
+    assert_eq!(context_row_matches(1, 1, "first", "first"), Ok(()));
+    assert_eq!(
+        context_row_matches(2, 1, "first", "first"),
+        Err(BotError::Unavailable)
+    );
+    assert_eq!(
+        context_row_matches(1, 1, "second", "first"),
+        Err(BotError::Unavailable)
+    );
+}
