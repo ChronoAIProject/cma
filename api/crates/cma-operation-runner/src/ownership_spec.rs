@@ -421,4 +421,18 @@ pub open spec fn drained_local_membership_result(
         ==> (result is Ok ==> result->Ok_0 == member.expires_at_ms))
 }
 
+pub open spec fn membership_watch_result(
+    previous: MembershipWatchState, candidate_live: bool, eligibility_changed: bool,
+    result: MembershipWatchPlan,
+) -> bool {
+    let withdraws = !(previous is Unavailable) && (!candidate_live || previous is Expired);
+    let confirms = candidate_live && (!(previous is Live) || eligibility_changed);
+    let increment = match result {
+        MembershipWatchPlan::Confirm { generation_increment }
+        | MembershipWatchPlan::Withdraw { generation_increment } => generation_increment,
+    };
+    &&& (result is Confirm <==> candidate_live)
+    &&& increment as int == (if withdraws { 1int } else { 0int }) + (if confirms { 1int } else { 0int })
+}
+
 }

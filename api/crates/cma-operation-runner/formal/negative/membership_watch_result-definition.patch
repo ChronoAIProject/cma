@@ -1,0 +1,5 @@
+--- a/src/ownership_spec.rs
++++ b/src/ownership_spec.rs
+@@ -428,1 +428,1 @@
+-    let withdraws = !(previous is Unavailable) && (!candidate_live || previous is Expired);
++    let withdraws = !(previous is Unavailable) && !candidate_live;

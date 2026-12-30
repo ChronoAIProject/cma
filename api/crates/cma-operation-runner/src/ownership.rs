@@ -1058,3 +1058,49 @@ pub fn drained_local_membership(
         Err(OwnershipError::Stale)
     }
 }
+
+/// Validity of the last membership view at the publication clock sample.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MembershipWatchState {
+    Unavailable,
+    Live,
+    Expired,
+}
+
+/// The view to record and the routing generation events it carries.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MembershipWatchPlan {
+    Confirm { generation_increment: u64 },
+    Withdraw { generation_increment: u64 },
+}
+
+// Rule — Record a live candidate as confirmed. Advance routing generation for each withdrawal and each new or changed confirmation, including both events when reconfirming after expiry.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures membership_watch_result(previous, candidate_live, eligibility_changed, result)))]
+pub fn membership_watch_plan(
+    previous: MembershipWatchState,
+    candidate_live: bool,
+    eligibility_changed: bool,
+) -> MembershipWatchPlan {
+    use MembershipWatchPlan::*;
+    use MembershipWatchState::*;
+
+    match (previous, candidate_live) {
+        (Unavailable, false) => Withdraw {
+            generation_increment: 0,
+        },
+        (_, false) => Withdraw {
+            generation_increment: 1,
+        },
+        (Expired, true) => Confirm {
+            generation_increment: 2,
+        },
+        (Unavailable, true) => Confirm {
+            generation_increment: 1,
+        },
+        (Live, true) => Confirm {
+            generation_increment: if eligibility_changed { 1 } else { 0 },
+        },
+    }
+}

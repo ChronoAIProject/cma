@@ -905,3 +905,42 @@ fn heartbeat_transient_witness_needs_a_failure() {
 }
 
 mod membership_receipt;
+
+#[test]
+fn membership_watch_counts_withdrawals_and_confirmations() {
+    use cma_operation_runner::ownership::{
+        membership_watch_plan, MembershipWatchPlan::*, MembershipWatchState::*,
+    };
+
+    let withdraw_none = Withdraw {
+        generation_increment: 0,
+    };
+    let withdraw_one = Withdraw {
+        generation_increment: 1,
+    };
+    let confirm_none = Confirm {
+        generation_increment: 0,
+    };
+    let confirm_one = Confirm {
+        generation_increment: 1,
+    };
+    let confirm_two = Confirm {
+        generation_increment: 2,
+    };
+    for (previous, live, changed, expected) in [
+        (Unavailable, false, false, withdraw_none),
+        (Unavailable, false, true, withdraw_none),
+        (Unavailable, true, false, confirm_one),
+        (Unavailable, true, true, confirm_one),
+        (Live, false, false, withdraw_one),
+        (Live, false, true, withdraw_one),
+        (Live, true, false, confirm_none),
+        (Live, true, true, confirm_one),
+        (Expired, false, false, withdraw_one),
+        (Expired, false, true, withdraw_one),
+        (Expired, true, false, confirm_two),
+        (Expired, true, true, confirm_two),
+    ] {
+        assert_eq!(membership_watch_plan(previous, live, changed), expected);
+    }
+}

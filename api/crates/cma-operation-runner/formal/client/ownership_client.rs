@@ -531,6 +531,17 @@ pub fn check_local_member_row(sample: &Membership, instance_id: &str) {
     let absent = local_member_row(&empty, "local");
     assert(absent is Missing); // checks local_member_row_result with check_local_member_row in ownership::membership_receipt::local_member_lookup_keeps_exact_indexes_and_duplicate_witnesses
 
+    let mut members = Vec::new();
+    members.push(Member {
+        instance_id: String::new(), protocol: 1, relay_address: String::new(), expires_at_ms: 20,
+        draining: false, owned_agents: 0, max_owned_agents: 1,
+    });
+    let single = Membership { now_ms: 0, members };
+    let key = single.members[0].instance_id.as_str();
+    assert(member_matches_identity(&single, key, 0));
+    let found = local_member_row(&single, key);
+    assert(found matches LocalMemberRow::Exact { index, member } && index == 0 && member.expires_at_ms == 20);
+
     let row = local_member_row(sample, instance_id);
     match row {
         LocalMemberRow::Missing => {}
@@ -601,6 +612,26 @@ pub fn check_drained_local_membership(row: LocalMemberRow<'_>, now_ms: i64) {
     if let LocalMemberRow::Exact { member, .. } = row {
         assert(result is Ok <==> member.draining && now_ms < member.expires_at_ms);
         assert(result is Ok ==> result->Ok_0 == member.expires_at_ms);
+    }
+}
+
+pub fn check_membership_watch(previous: MembershipWatchState, candidate_live: bool, eligibility_changed: bool) {
+    let renewed = membership_watch_plan(MembershipWatchState::Expired, true, false);
+    assert(renewed == (MembershipWatchPlan::Confirm { generation_increment: 2 })); // checks membership_watch_result with check_membership_watch in ownership::membership_watch_counts_withdrawals_and_confirmations
+    let unchanged = membership_watch_plan(MembershipWatchState::Unavailable, false, true);
+    assert(unchanged == (MembershipWatchPlan::Withdraw { generation_increment: 0 }));
+    let decision = membership_watch_plan(previous, candidate_live, eligibility_changed);
+    assert(decision is Confirm <==> candidate_live);
+    match decision {
+        MembershipWatchPlan::Confirm { generation_increment } => {
+            assert(generation_increment <= 2);
+            assert(generation_increment == 2 <==> previous is Expired);
+            assert(previous is Unavailable ==> generation_increment == 1);
+            assert(previous is Live ==> generation_increment == if eligibility_changed { 1 } else { 0 });
+        }
+        MembershipWatchPlan::Withdraw { generation_increment } => {
+            assert(generation_increment == if previous is Unavailable { 0 } else { 1 });
+        }
     }
 }
 

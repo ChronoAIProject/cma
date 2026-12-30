@@ -1,7 +1,8 @@
 use super::super::{HeartbeatError, Membership};
 use super::*;
 use cma_operation_runner::ownership::{
-    legacy_local_membership, local_member_row, LegacyMemberReceipt,
+    legacy_local_membership, local_member_row, membership_watch_plan, LegacyMemberReceipt,
+    MembershipWatchPlan, MembershipWatchState,
 };
 use std::sync::OnceLock;
 
@@ -397,6 +398,7 @@ impl OwnershipCoordinator {
     }
 
     // Call with the member deadline locked so a delayed success cannot undo drain.
+    // formal: blocked — Keep membership validation, the clock and watch update around the runner plan. | membership_watch_counts_expired_reconfirmation_with_the_same_members
     pub(super) fn publish_membership(
         &self,
         sample_started_at: Instant,
@@ -440,30 +442,36 @@ impl OwnershipCoordinator {
         self.membership_updates.send_modify(|update| {
             let (sequence, routing_generation) = update.counters();
             let now = Instant::now();
-            let (was_confirmed, expired) = match update {
-                MembershipUpdate::Confirmed(view) => (true, now >= view.valid_until),
-                MembershipUpdate::Unavailable { .. } => (false, false),
+            let previous = match update {
+                MembershipUpdate::Confirmed(view) if now >= view.valid_until => {
+                    MembershipWatchState::Expired
+                }
+                MembershipUpdate::Confirmed(_) => MembershipWatchState::Live,
+                MembershipUpdate::Unavailable { .. } => MembershipWatchState::Unavailable,
             };
-            if now >= valid_until {
-                *update = MembershipUpdate::Unavailable {
-                    sequence: sequence + 1,
-                    routing_generation: routing_generation + u64::from(was_confirmed),
+            let candidate_live = now < valid_until;
+            let eligibility_changed = candidate_live
+                && match update {
+                    MembershipUpdate::Confirmed(view) => eligible_ids(&view.membership) != eligible,
+                    MembershipUpdate::Unavailable { .. } => true,
                 };
-                return;
-            }
-            let changed = match update {
-                MembershipUpdate::Confirmed(view) => eligible_ids(&view.membership) != eligible,
-                MembershipUpdate::Unavailable { .. } => true,
+            *update = match membership_watch_plan(previous, candidate_live, eligibility_changed) {
+                MembershipWatchPlan::Withdraw {
+                    generation_increment,
+                } => MembershipUpdate::Unavailable {
+                    sequence: sequence + 1,
+                    routing_generation: routing_generation + generation_increment,
+                },
+                MembershipWatchPlan::Confirm {
+                    generation_increment,
+                } => MembershipUpdate::Confirmed(ConfirmedMembership {
+                    sequence: sequence + 1,
+                    routing_generation: routing_generation + generation_increment,
+                    membership: membership.clone(),
+                    sample_started_at,
+                    valid_until,
+                }),
             };
-            // A coalesced update must carry both the withdrawal and reconfirmation.
-            let increment = if expired { 2 } else { u64::from(changed) };
-            *update = MembershipUpdate::Confirmed(ConfirmedMembership {
-                sequence: sequence + 1,
-                routing_generation: routing_generation + increment,
-                membership: membership.clone(),
-                sample_started_at,
-                valid_until,
-            });
         });
         Ok(())
     }
