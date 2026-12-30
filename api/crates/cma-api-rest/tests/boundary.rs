@@ -1621,3 +1621,14 @@ fn personal_key_route_rules_preserve_port_decisions() {
     assert_eq!(management_audit(true, true, true, true, Some(3)), None);
     assert_eq!(management_audit(false, false, true, true, Some(3)), None);
 }
+
+#[tokio::test]
+async fn restricted_lifecycle_creation_returns_the_shared_payment_problem() {
+    use cma_api_rest::rest::AgentLifecycleProvisioningError;
+
+    let response = AgentLifecycleProvisioningError::CreditRestricted.into_response();
+    assert_eq!(response.status(), StatusCode::PAYMENT_REQUIRED);
+    let body = to_bytes(response.into_body(), 65_536).await.unwrap();
+    let problem: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(problem["code"], "insufficient_credits");
+}
