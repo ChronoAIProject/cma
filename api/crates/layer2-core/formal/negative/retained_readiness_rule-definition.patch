@@ -1,0 +1,8 @@
+--- a/src/sandbox/binding/readiness_rules_spec.rs
++++ b/src/sandbox/binding/readiness_rules_spec.rs
+@@ -19,4 +19,3 @@
+                 Readiness::Unavailable => expected == observed && (sandbox.removing || workspace.removing),
+-                Readiness::Corrupt(reason) => expected != observed
+-                    && reason@ == "binding backing resource ownership is inconsistent"@,
++                Readiness::Corrupt(reason) => expected != observed,
+             }

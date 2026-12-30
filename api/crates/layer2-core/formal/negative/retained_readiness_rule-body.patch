@@ -1,0 +1,6 @@
+--- a/src/sandbox/binding/readiness_rules.rs
++++ b/src/sandbox/binding/readiness_rules.rs
+@@ -56,3 +56,2 @@
+         || workspace.id != scope.workspace
+-        || workspace.owner != scope.owner
+         || workspace.sandbox != scope.sandbox

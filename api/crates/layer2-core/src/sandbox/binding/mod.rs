@@ -22,6 +22,7 @@ pub use profile_transfer::{ProfileTransferReceipt, ProfileTransferRequest};
 mod profiles;
 pub use preparation_service::{BindingPreparationEvent, BindingPreparationInspection};
 mod readiness;
+mod readiness_rules;
 mod reprovision;
 pub use reprovision::{
     BindingGenerationGuard, BindingPreparationIntent, BindingPreparationReceipt,
