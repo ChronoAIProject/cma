@@ -279,6 +279,17 @@ pub fn check_bearer_fields(fields: &BearerCustodyFields) {
     assert(result.is_ok() ==> fields.credential@.len() == 64); // checks bearer_fields_rule with check_bearer_fields in bearer_custody_accepts_only_representable_whole_second_expiry
 }
 
+pub fn check_visible_bearer_byte(byte: u8) {
+    let visible = is_header_safe_bearer_byte(byte);
+    let space = is_header_safe_bearer_byte(0x20);
+    let first = is_header_safe_bearer_byte(0x21);
+    let last = is_header_safe_bearer_byte(0x7e);
+    let delete = is_header_safe_bearer_byte(0x7f);
+    let opaque = is_header_safe_bearer_byte(0x80);
+    let high = is_header_safe_bearer_byte(0xff);
+    assert(visible == (0x21 <= byte <= 0x7e) && !space && first && last && !delete && !opaque && !high); // checks bearer_token_byte_rule with check_visible_bearer_byte in bearer_custody_refuses_non_ascii_token_bytes
+}
+
 pub fn check_custody_identity(a: &[u8; 32], b: &[u8; 32]) {
     let matches = custody_identity_matches(a, b);
     assert(a@[0] != b@[0] ==> !matches); // checks custody_identity_rule with check_custody_identity in proxy_grants_validate_stored_field_bounds_and_identity

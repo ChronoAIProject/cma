@@ -67,6 +67,7 @@ items = [
     "ApiBearerCustody::new",
     "ApiBearerCustody::subject",
     "ApiBearerCustody::validate",
+    "custody_rules::is_header_safe_bearer_byte",
     "ProxyGrant",
     "ProxyGrant::assertion_id",
     "ProxyGrant::authorization",
