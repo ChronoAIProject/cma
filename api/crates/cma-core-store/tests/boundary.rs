@@ -64,6 +64,8 @@ mod queued_interrupt_promotion;
 mod reservation_snapshot_witnesses;
 #[path = "boundary/restart_acceptance_receipt.rs"]
 mod restart_acceptance_receipt;
+#[path = "boundary/restart_rollback_stop.rs"]
+mod restart_rollback_stop;
 #[path = "boundary/retirement_command_settlement.rs"]
 mod retirement_command_settlement;
 #[path = "boundary/segment_indexed_turn.rs"]

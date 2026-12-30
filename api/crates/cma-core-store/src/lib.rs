@@ -41,6 +41,7 @@ pub mod queued_input_edit;
 pub mod queued_interrupt_promotion;
 pub mod reservation_snapshot_witnesses;
 pub mod restart_acceptance_receipt;
+pub mod restart_rollback_stop;
 pub mod retirement_archive;
 pub mod retirement_command_settlement;
 pub mod rules;
