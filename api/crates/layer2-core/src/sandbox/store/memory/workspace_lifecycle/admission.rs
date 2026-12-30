@@ -1,5 +1,6 @@
 //! In-memory Workspace and removal admission.
 
+use crate::sandbox::WorkspaceRecoveryPolicy as _;
 use super::removal::{can_settle_offline, validate_removal_victims, workspace_victims};
 use super::*;
 use crate::sandbox::store::workspace_worker::admit_workspace_effect;

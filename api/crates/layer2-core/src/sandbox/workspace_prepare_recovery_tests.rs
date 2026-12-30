@@ -1,3 +1,4 @@
+use crate::sandbox::WorkspaceRecoveryPolicy as _;
 use super::*;
 
 async fn fixture() -> (

@@ -1,5 +1,7 @@
 //! Scoped Workspace discovery and acquisition.
 
+use layer2_core::sandbox::WorkspaceScheduling as _;
+use layer2_core::sandbox::store::WorkspaceWorkerPolicy as _;
 use super::*;
 use crate::store::sandbox_mongo::{commit_transaction, signed, start_transaction, CommitOutcome};
 use crate::store::sandboxes::read_sandbox;

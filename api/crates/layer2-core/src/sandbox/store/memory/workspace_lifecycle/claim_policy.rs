@@ -1,5 +1,7 @@
 //! Workspace custody and publication decisions delegated to the operation runner.
 
+use crate::sandbox::WorkspaceScheduling as _;
+use crate::sandbox::store::WorkspaceWorkerPolicy as _;
 use super::claims::WorkspaceClaimReadback;
 use super::*;
 use cma_operation_runner::memory_effect::{

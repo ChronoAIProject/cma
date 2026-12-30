@@ -270,9 +270,9 @@ pub use title_effect::{
 };
 mod title_store;
 mod warmup;
-mod workspace;
+use cma_sandbox_domain::workspace;
+mod workspace_scheduling;
 #[doc(hidden)]
-mod workspace_prepare_observation_policy;
 use cma_sandbox_domain::workspace_prepare_observations;
 use cma_sandbox_domain::workspace_prepare_recovery;
 mod workspace_prepare_recovery_policy;
@@ -428,6 +428,8 @@ pub use warmup::{
     WarmAgent, WarmSandbox, WarmSandboxPlan, WarmSandboxState, WarmWorkspace, WarmWorkspacePlan,
 };
 pub use workspace::{Workspace, WorkspaceOrigin, WorkspaceSource};
+pub use workspace_scheduling::WorkspaceScheduling;
+pub use workspace_prepare_recovery_policy::WorkspaceRecoveryPolicy;
 pub use workspace_service::{
     CreateInlineWorkspace, CreateWorkspace, InlineWorkspaceSource, WorkspaceService,
     WorkspaceServiceError,

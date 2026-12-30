@@ -2,137 +2,40 @@
 use super::store::SandboxStoreError;
 use super::{Sandbox, SandboxStatus, TypedFailure, Workspace, WorkspaceSource, WorkspaceStatus};
 use crate::{profiles::content_digest, Caller, Capability, SubjectId};
-use layer3_adapter::{WorkspaceReceipt, WorkspaceRequest, WorkspaceSource as RuntimeSource};
 
-use super::workspace_prepare_recovery::WorkspacePrepareRecoveryAttempt;
 use super::workspace_prepare_recovery::WorkspacePrepareRecovery;
+use super::workspace_prepare_recovery::WorkspacePrepareRecoveryAttempt;
 
-impl Workspace {
+pub trait WorkspaceRecoveryPolicy {
+    fn prepare_recovery_replay(
+        &self,
+        caller: &Caller,
+        operation_id: &str,
+    ) -> Result<Option<&WorkspacePrepareRecoveryAttempt>, SandboxStoreError>;
+    fn prepare_recovery_failure(
+        &self,
+        parent: &Sandbox,
+        has_agents: bool,
+        has_worktrees: bool,
+    ) -> Result<&TypedFailure, SandboxStoreError>;
+    fn admit_prepare_recovery(
+        &mut self,
+        parent: &Sandbox,
+        caller: &Caller,
+        operation_id: &str,
+        has_agents: bool,
+        has_worktrees: bool,
+        now: String,
+    ) -> Result<(), SandboxStoreError>;
+}
+
+impl WorkspaceRecoveryPolicy for Workspace {
     pub const INITIALIZATION_DISCARDED_CLASS: &str = "workspace_initialize_discarded";
 
-    fn prepare_recovery_binding(&self) -> Result<String, SandboxStoreError> {
-        let source = match &self.source {
-            WorkspaceSource::RepositorySnapshot { url, reference, .. } => {
-                WorkspaceSource::RepositorySnapshot {
-                    url: url.clone(),
-                    reference: reference.clone(),
-                    source_commit: None,
-                }
-            }
-            WorkspaceSource::PublicRepositorySnapshot { url, commit, .. } => {
-                WorkspaceSource::PublicRepositorySnapshot {
-                    url: url.clone(),
-                    commit: commit.clone(),
-                    source_commit: None,
-                }
-            }
-            source => source.clone(),
-        };
-        content_digest(&serde_json::json!({
-            "id": self.id, "sandbox_id": self.sandbox_id, "owner": self.owner,
-            "origin": self.origin, "profile": self.profile, "name": self.name,
-            "path": self.path, "source": source, "created_at": self.created_at,
-            "execution": self.work.execution,
-        }))
-        .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))
-    }
-
-    pub fn original_prepare_request(&self) -> Result<WorkspaceRequest, SandboxStoreError> {
-        let execution = self
-            .work
-            .execution
-            .ok_or(SandboxStoreError::WorkspaceRecoveryConflict)?;
-        let source = match &self.source {
-            WorkspaceSource::RepositorySnapshot { url, reference, .. } => {
-                RuntimeSource::RepositorySnapshot {
-                    url: url.clone(),
-                    reference: reference.clone(),
-                }
-            }
-            WorkspaceSource::PublicRepositorySnapshot { url, commit, .. } => {
-                RuntimeSource::PublicRepositorySnapshot {
-                    url: url.clone(),
-                    commit: commit.clone(),
-                }
-            }
-            WorkspaceSource::GitRepository { url, reference } => RuntimeSource::Clone {
-                url: url.clone(),
-                reference: reference.clone(),
-            },
-            WorkspaceSource::Empty => RuntimeSource::Init,
-        };
-        let connection = match &self.profile.content.location {
-            crate::profiles::WorkspaceLocation::RepositorySnapshot { connection_id, .. } => {
-                connection_id.clone()
-            }
-            _ => None,
-        };
-        Ok(WorkspaceRequest::with_clone_depth(
-            format!("workspace:{}:prepare:v1", self.id),
-            self.id.as_str(),
-            self.name.clone(),
-            source,
-            execution.clone_depth,
-        )
-        .with_repository_connection(connection))
-    }
-
-    pub fn validate_prepare_recovery_binding(&self) -> Result<(), SandboxStoreError> {
-        if let Some(recovery) = &self.work.prepare_recovery {
-            if let WorkspaceSource::RepositorySnapshot { source_commit, .. }
-            | WorkspaceSource::PublicRepositorySnapshot { source_commit, .. } = &self.source
-            {
-                let attempt = recovery.attempts.last();
-                let matches_completion =
-                    match attempt.and_then(|attempt| attempt.completion.as_ref()) {
-                        Some(completion) => {
-                            source_commit.is_some()
-                                && source_commit == &completion.prepared.source_commit
-                        }
-                        None => {
-                            source_commit.as_ref()
-                                == attempt
-                                    .and_then(|attempt| attempt.initialized_source_commit.as_ref())
-                        }
-                    };
-                if !matches_completion {
-                    return Err(SandboxStoreError::WorkspaceRecoveryConflict);
-                }
-            }
-            if recovery.binding_sha256 != self.prepare_recovery_binding()?
-                || recovery.original != self.original_prepare_request()?
-                || recovery.attempts.is_empty()
-                || recovery.attempts.len() > 64
-            {
-                return Err(SandboxStoreError::WorkspaceRecoveryConflict);
-            }
-        }
-        Ok(())
-    }
-
     /// Settle the attempt with the result verified by its numbered operation.
-    pub fn settle_prepare_recovery(&mut self, operation_id: &str, failure: Option<&TypedFailure>) {
-        let Some(attempt) = self
-            .work
-            .prepare_recovery
-            .as_mut()
-            .and_then(|recovery| recovery.attempts.last_mut())
-            .filter(|attempt| attempt.operation_id == operation_id)
-        else {
-            return;
-        };
-        attempt.failed = failure.cloned();
-        if failure.is_none() {
-            if let WorkspaceSource::RepositorySnapshot { source_commit, .. }
-            | WorkspaceSource::PublicRepositorySnapshot { source_commit, .. } = &self.source
-            {
-                attempt.initialized_source_commit = source_commit.clone();
-            }
-        }
-    }
 
     /// Read a previously accepted recovery for this actor and operation.
-    pub fn prepare_recovery_replay(
+    fn prepare_recovery_replay(
         &self,
         caller: &Caller,
         operation_id: &str,
@@ -171,7 +74,7 @@ impl Workspace {
     /// Check aggregate prerequisites for a new recovery after checking for replay.
     /// The admitting store also proves the failed preparation was discarded and
     /// reacquires the name under the same transaction as the child-absence checks.
-    pub fn prepare_recovery_failure(
+    fn prepare_recovery_failure(
         &self,
         parent: &Sandbox,
         has_agents: bool,
@@ -243,7 +146,7 @@ impl Workspace {
                 // for a confirmed terminal preparation failure.
                 matches!(
                     failure.class.as_str(),
-                    "prepare_failed" | Self::INITIALIZATION_DISCARDED_CLASS
+                    "prepare_failed" | Workspace::INITIALIZATION_DISCARDED_CLASS
                 )
             })
             .ok_or(SandboxStoreError::WorkspaceRecoveryConflict)
@@ -251,7 +154,7 @@ impl Workspace {
 
     /// Reconstruct the recorded aggregate shape for an already accepted recovery.
     /// Stores expose replay of persisted attempts through `prepare_recovery_replay`.
-    pub fn admit_prepare_recovery(
+    fn admit_prepare_recovery(
         &mut self,
         parent: &Sandbox,
         caller: &Caller,

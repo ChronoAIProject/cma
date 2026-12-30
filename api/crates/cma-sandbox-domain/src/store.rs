@@ -9,6 +9,7 @@ mod pagination;
 mod provenance_backfill;
 pub mod runtime_activity;
 pub mod work_lease;
+mod workspaces;
 mod worktrees;
 
 pub use agent_control_records::{AgentControlStoreError, AgentStopReason};
@@ -23,4 +24,5 @@ pub use pagination::page;
 pub use provenance_backfill::{
     AgentProvenanceBackfillStore, ProvenanceBackfillOutcome, ProvenanceBackfillProgress,
 };
+pub use workspaces::WorkspaceStore;
 pub use worktrees::WorktreeStore;

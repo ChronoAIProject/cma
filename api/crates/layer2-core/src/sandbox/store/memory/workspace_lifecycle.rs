@@ -1,3 +1,5 @@
+use crate::sandbox::WorkspaceScheduling as _;
+use crate::sandbox::store::WorkspaceWorkerPolicy as _;
 use super::super::workspace_worker::{WorkspaceDueKey, WorkspaceDuePage};
 use super::super::{WorkspaceEffectState, WorkspaceEffectTarget};
 use super::*;

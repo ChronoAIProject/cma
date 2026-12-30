@@ -1,5 +1,6 @@
 //! In-memory Workspace settlement and retained directory tombstones.
 
+use crate::sandbox::store::WorkspaceWorkerPolicy as _;
 use super::super::super::workspace_worker::MemoryAgentDeleteWitness;
 use super::super::super::WorkspaceDirectoryRemoval;
 use super::*;

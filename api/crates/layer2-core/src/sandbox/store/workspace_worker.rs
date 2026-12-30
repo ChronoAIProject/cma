@@ -5,14 +5,13 @@ use crate::ids::WorkspaceId;
 use crate::profiles::validate_workspace_name;
 use crate::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
 use crate::sandbox::workspace::SANDBOX_HOME;
-use crate::sandbox::{
-    AgentStatus, SandboxOrigin, SandboxStatus, WorkspaceOrigin, WorkspaceStatus, Worktree,
-};
+use crate::sandbox::{SandboxOrigin, SandboxStatus, WorkspaceOrigin, WorkspaceStatus, Worktree};
 
 use super::{
     Agent, Sandbox, SandboxStoreError, Workspace, WorkspaceEffectState, WorkspaceEffectTarget,
 };
 
+#[cfg(test)]
 mod removal_lease;
 
 pub type WorkspaceDueKey = (String, WorkspaceId);
@@ -129,9 +128,19 @@ impl Sandbox {
     }
 }
 
-impl Workspace {
+pub trait WorkspaceWorkerPolicy {
+    fn removal_directory_paths<'a>(
+        &self,
+        agents: impl IntoIterator<Item = &'a Agent>,
+        worktrees: impl IntoIterator<Item = &'a Worktree>,
+    ) -> Result<Vec<(String, String)>, SandboxStoreError>;
+    fn profile_bootstrap_is_ready(&self, parent: &Sandbox) -> bool;
+    fn profile_bootstrap_runtime_matches(&self, parent: &Sandbox) -> bool;
+}
+
+impl WorkspaceWorkerPolicy for Workspace {
     /// Identify the root checkout and any Agent directories outside it.
-    pub fn removal_directory_paths<'a>(
+    fn removal_directory_paths<'a>(
         &self,
         agents: impl IntoIterator<Item = &'a Agent>,
         worktrees: impl IntoIterator<Item = &'a Worktree>,
@@ -174,50 +183,13 @@ impl Workspace {
         Ok(paths)
     }
 
-    /// Select the next Agent operation while a Workspace removal holds its admitted victim set.
-    pub fn removal_agent_action(parent: SandboxStatus, child: AgentStatus) -> Option<MajorOpKind> {
-        use crate::sandbox::lifecycle::{
-            admit, AdmissionDecision, AdmissionRequest, AdmissionState,
-        };
-
-        let requested = match (parent, child) {
-            (SandboxStatus::Paused, AgentStatus::Deleting) => {
-                return Some(MajorOpKind::DeleteAgent)
-            }
-            (SandboxStatus::Paused, status) if status != AgentStatus::Deleted => {
-                AdmissionRequest::DeleteAgent(status)
-            }
-            (SandboxStatus::Active, AgentStatus::Stopped | AgentStatus::Failed) => {
-                AdmissionRequest::DeleteAgent(child)
-            }
-            // The Removing Workspace owns this Stop even if the child
-            // was already paused by an earlier parent operation.
-            (SandboxStatus::Active, AgentStatus::Paused) => return Some(MajorOpKind::StopAgent),
-            (SandboxStatus::Active, status) if status.is_live() => {
-                AdmissionRequest::StopAgent(status)
-            }
-            _ => return None,
-        };
-        if !matches!(
-            admit(AdmissionState::new(parent), requested),
-            AdmissionDecision::Admit | AdmissionDecision::Preempt
-        ) {
-            return None;
-        }
-        match requested {
-            AdmissionRequest::StopAgent(_) => Some(MajorOpKind::StopAgent),
-            AdmissionRequest::DeleteAgent(_) => Some(MajorOpKind::DeleteAgent),
-            _ => None,
-        }
-    }
-
     /// Allow the declared profile child to initialize once its parent has a bound runtime.
-    pub fn profile_bootstrap_is_ready(&self, parent: &Sandbox) -> bool {
+    fn profile_bootstrap_is_ready(&self, parent: &Sandbox) -> bool {
         self.status == WorkspaceStatus::Preparing && self.profile_bootstrap_runtime_matches(parent)
     }
 
     /// A settled child may inspect the same runtime on replay, without admitting another Prepare.
-    pub fn profile_bootstrap_runtime_matches(&self, parent: &Sandbox) -> bool {
+    fn profile_bootstrap_runtime_matches(&self, parent: &Sandbox) -> bool {
         let bootstrapping = match (&parent.status, &parent.origin) {
             (SandboxStatus::Provisioning, SandboxOrigin::Lifecycle { operation_id }) => {
                 parent.accepts_lifecycle_bootstrap(operation_id)

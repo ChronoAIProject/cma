@@ -1,5 +1,6 @@
 //! Workspace removal admission under a Mongo transaction.
 
+use layer2_core::sandbox::store::WorkspaceWorkerPolicy as _;
 use cma_am_mongo_primitives::guarded::{
     check_fence, transition_with_fence, FenceCheck, GuardedWriteError, TransitionOutcome,
 };

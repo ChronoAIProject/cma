@@ -1,5 +1,6 @@
 //! Fenced Phase A admission and replay for never-ready Workspaces.
 
+use layer2_core::sandbox::WorkspaceRecoveryPolicy as _;
 use super::sandbox_mongo::{
     commit_transaction, is_duplicate_key, is_transient, signed, start_transaction, CommitOutcome,
     MongoSandboxStore,

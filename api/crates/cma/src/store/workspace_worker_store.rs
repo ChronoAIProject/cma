@@ -1,5 +1,6 @@
 //! Mongo work discovery and fenced lease claims for workspaces.
 
+use layer2_core::sandbox::WorkspaceScheduling as _;
 use futures_util::TryStreamExt as _;
 use layer2_core::agent_ownership::{
     DuePage, ScopedCandidate, ScopedCursor, WorkScope, PROTOCOL_VERSION,

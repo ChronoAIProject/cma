@@ -42,7 +42,9 @@ pub use work_lease::{
 };
 pub use work_snapshot::{sandbox_content_matches, workspace_content_matches};
 mod workspace_worker;
-pub use workspace_worker::{WorkspacePreparationCompletion, WorkspaceWorkerStore};
+pub use workspace_worker::{
+    WorkspacePreparationCompletion, WorkspaceWorkerPolicy, WorkspaceWorkerStore,
+};
 
 mod agent_control;
 mod agent_restart;
@@ -179,22 +181,7 @@ mod lifecycle_execution_validation;
 pub use cma_sandbox_domain::store::{Page, PageRequest, MAX_PAGE_SIZE};
 pub const MAX_AGENT_LOG_BATCH_SIZE: usize = 64;
 
-#[async_trait]
-pub trait WorkspaceStore: Send + Sync {
-    async fn create_workspace(&self, workspace: Workspace) -> Result<(), SandboxStoreError>;
-    async fn get_workspace(&self, id: &WorkspaceId)
-        -> Result<Option<Workspace>, SandboxStoreError>;
-    async fn save_workspace(
-        &self,
-        expected_revision: u64,
-        workspace: Workspace,
-    ) -> Result<(), SandboxStoreError>;
-    async fn list_workspaces(
-        &self,
-        sandbox_id: &SandboxId,
-        page: &PageRequest,
-    ) -> Result<Page<Workspace>, SandboxStoreError>;
-}
+pub use cma_sandbox_domain::store::WorkspaceStore;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WorkspaceAdmissionKind {

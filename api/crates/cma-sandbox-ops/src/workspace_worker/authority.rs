@@ -1,5 +1,6 @@
 //! Qualify the durable authority carried by a Workspace mutation.
 
+use layer2_core::sandbox::store::WorkspaceWorkerPolicy as _;
 use std::time::{Duration, SystemTime};
 
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, OpExecPhase};
