@@ -10,6 +10,7 @@ async-trait.workspace = true
 cma-kit-mongo = { path = "../cma-kit-mongo" }
 cma-operation-runner.workspace = true
 cma-sandbox-domain.workspace = true
+cma-types.workspace = true
 futures-util.workspace = true
 layer2-core.workspace = true
 layer3-adapter.workspace = true

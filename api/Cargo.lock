@@ -756,6 +756,7 @@ dependencies = [
  "cma-kit-mongo",
  "cma-operation-runner",
  "cma-sandbox-domain",
+ "cma-types",
  "futures-util",
  "layer2-core",
  "layer3-adapter",
