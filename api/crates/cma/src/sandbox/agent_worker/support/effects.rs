@@ -3,6 +3,7 @@ use std::sync::{Arc, OnceLock};
 use std::time::{Duration, SystemTime};
 
 use cma_operation_runner::fenced_timeout::{phase_b_budget_ms, rollback_phase, wall_budget_open};
+use cma_operation_runner::receiver::agent_worker_status_matches;
 use tokio::time::{sleep, timeout, timeout_at, Instant};
 
 use crate::sandbox::agent_worker::{
@@ -154,7 +155,7 @@ impl AgentOperationClaim {
         })
     }
 
-    // formal: blocked — Read and watch receiver custody, then call rollback_phase, wall_budget_open and FencedTimeoutGuard for timed startup effects.
+    // formal: blocked — Apply agent_worker_status_matches, watch receiver custody and use rollback_phase, wall_budget_open and FencedTimeoutGuard for timed startup effects. | sandbox::agent_worker_tests::first_message_contention_tests::completed_open_cannot_publish_after_parent_or_lease_custody_changes
     pub(in crate::sandbox::agent_worker) async fn execute(
         &self,
         worker: &AgentWorker,
@@ -164,13 +165,7 @@ impl AgentOperationClaim {
         let ctx = &self.context;
         let ops = &registered.effects;
         let store = worker.dependencies.store.as_ref();
-        if !matches!(
-            (ctx.lease.op_kind, self.status),
-            (MajorOpKind::StartAgent, AgentStatus::Starting)
-                | (MajorOpKind::StopAgent, AgentStatus::Stopping)
-                | (MajorOpKind::RestartAgent, AgentStatus::Restarting)
-                | (MajorOpKind::DeleteAgent, AgentStatus::Deleting)
-        ) {
+        if !agent_worker_status_matches(ctx.lease.op_kind, self.status) {
             return Err(SandboxStoreError::InvalidTransaction(
                 "Agent status does not match its admitted operation",
             )
@@ -481,7 +476,7 @@ async fn stage_startup_receiver<'a>(
     Some(StagedReceiver(reg, Some(att)))
 }
 
-// formal: blocked — Resample the watched lease and clock, then wait for a watch update or the timer selected by phase_b_budget_ms.
+// formal: blocked — Resample the watched lease and clock, then wait for a watch update or the timer selected by phase_b_budget_ms. | sandbox::agent_worker_tests::first_message_contention_tests::completed_open_cannot_publish_after_parent_or_lease_custody_changes
 async fn wait_for_startup_custody_loss(
     tracked: &TrackedLifecycleLease,
     clock: &(dyn Fn() -> i64 + Sync),

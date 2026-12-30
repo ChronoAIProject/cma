@@ -25,7 +25,8 @@ use cma_operation_runner::receiver::{
     DrainCause, DrainRevocation, HandoffFailure, PresentReceiver, ReceiverChallenge, ReceiverGrantCustody, ReceiverGrantObservation, ReceiverIdentity, ReviveFrom, TakeoverTarget,
 };
 use cma_runtime_wire::owner_protocol::SandboxOwnerToken;
-use cma_sandbox_domain::{lease::OpExecPhase, ownership::OwnershipError};
+use cma_operation_runner::receiver::agent_worker_status_matches;
+use cma_sandbox_domain::{lease::OpExecPhase, ownership::OwnershipError, status::AgentStatus};
 use vstd::string::StringSliceAdditionalSpecFns;
 
 verus! {
@@ -43,6 +44,25 @@ pub fn check_sandbox_worker_status(kind: MajorOpKind) {
     assert((status == Some(SandboxStatus::Retiring)) <==> kind is RetireSandbox);
     assert((status is None) <==> kind is CreateWorkspace || kind is RemoveWorkspace || kind is StartAgent
         || kind is Turn || kind is StopAgent || kind is RestartAgent || kind is DeleteAgent);
+}
+
+pub fn check_agent_worker_status(kind: MajorOpKind, status: AgentStatus) {
+    let already_ready = agent_worker_status_matches(MajorOpKind::StartAgent, AgentStatus::Ready);
+    assert(!already_ready); // checks agent_worker_status_result with check_agent_worker_status in receiver_cases::agent_worker_checks_every_operation_and_status
+    let starting = agent_worker_status_matches(MajorOpKind::StartAgent, AgentStatus::Starting);
+    assert(starting);
+    let permitted = agent_worker_status_matches(kind, status);
+    match kind {
+        MajorOpKind::StartAgent => {
+            if status != AgentStatus::Ready {
+                assert(permitted == (status == AgentStatus::Starting));
+            }
+        },
+        MajorOpKind::StopAgent => assert(permitted == (status == AgentStatus::Stopping)),
+        MajorOpKind::RestartAgent => assert(permitted == (status == AgentStatus::Restarting)),
+        MajorOpKind::DeleteAgent => assert(permitted == (status == AgentStatus::Deleting)),
+        _ => assert(!permitted),
+    }
 }
 
 pub fn check_displaced_claim_action(scope: Option<&WorkScope<'_>>, member: &str, shard: u16, kind: MajorOpKind) {

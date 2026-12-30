@@ -5,7 +5,7 @@ use cma_sandbox_domain::{
     lease::{ActiveOpLease, MajorOpKind, OpExecPhase},
     ownership::OwnershipError,
     placement::WorkScope,
-    status::SandboxStatus,
+    status::{AgentStatus, SandboxStatus},
 };
 
 #[cfg(verus_keep_ghost)]
@@ -27,6 +27,18 @@ pub fn sandbox_worker_status(kind: MajorOpKind) -> Option<SandboxStatus> {
         MajorOpKind::RetireSandbox => SandboxStatus::Retiring,
         _ => return None,
     })
+}
+
+/// Rule — An Agent worker accepts exactly the transitional status of its admitted operation.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures agent_worker_status_result(kind, status, result)))]
+pub fn agent_worker_status_matches(kind: MajorOpKind, status: AgentStatus) -> bool {
+    match kind {
+        MajorOpKind::StartAgent => matches!(status, AgentStatus::Starting),
+        MajorOpKind::StopAgent => matches!(status, AgentStatus::Stopping),
+        MajorOpKind::RestartAgent => matches!(status, AgentStatus::Restarting),
+        MajorOpKind::DeleteAgent => matches!(status, AgentStatus::Deleting),
+        _ => false,
+    }
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]

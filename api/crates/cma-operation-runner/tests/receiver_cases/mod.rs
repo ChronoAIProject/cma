@@ -1,5 +1,5 @@
 use cma_operation_runner::receiver::{
-    advance_receiver_server_time, allocated_receiver_home_matches,
+    advance_receiver_server_time, agent_worker_status_matches, allocated_receiver_home_matches,
     anchored_receiver_generation_matches, cached_receiver_has_headroom, cached_receiver_matches,
     cold_receiver_parent_matches, cold_rollback_step, cooperative_retirement_eligible,
     displaced_claim_action, displaced_lease_owned_by, drain_failure_phase,
@@ -45,7 +45,7 @@ use cma_sandbox_domain::{
     lease::{ActiveOpLease, MajorOpKind, OpExecPhase},
     ownership::OwnershipError,
     placement::WorkScope,
-    status::SandboxStatus,
+    status::{AgentStatus, SandboxStatus},
 };
 
 #[test]
@@ -104,6 +104,38 @@ fn worker_status_matches_persisted_sandbox_transitions() {
         (DeleteAgent, None),
     ] {
         assert_eq!(sandbox_worker_status(kind), expected);
+    }
+}
+
+#[test]
+fn agent_worker_checks_every_operation_and_status() {
+    use AgentStatus::*;
+    use MajorOpKind::*;
+
+    for (kind, expected) in [
+        (StartAgent, Some(Starting)),
+        (StopAgent, Some(Stopping)),
+        (RestartAgent, Some(Restarting)),
+        (DeleteAgent, Some(Deleting)),
+        (Turn, None),
+        (CreateWorkspace, None),
+        (RemoveWorkspace, None),
+        (ClaimPreparedSandbox, None),
+        (ProvisionSandbox, None),
+        (PauseSandbox, None),
+        (ReviveSandbox, None),
+        (UpdateSandboxImage, None),
+        (RetireSandbox, None),
+    ] {
+        for status in [
+            Starting, Ready, Working, WaitingApproval, Paused, Stopping, Stopped, Restarting,
+            Deleting, Failed, Deleted,
+        ] {
+            assert_eq!(
+                agent_worker_status_matches(kind, status),
+                expected == Some(status)
+            );
+        }
     }
 }
 

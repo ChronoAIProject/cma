@@ -16,6 +16,13 @@ pub open spec fn sandbox_worker_status_result(kind: MajorOpKind, status: Option<
     }
 }
 
+pub open spec fn agent_worker_status_result(kind: MajorOpKind, status: AgentStatus, result: bool) -> bool {
+    result <==> ((status is Starting && kind is StartAgent)
+        || (status is Stopping && kind is StopAgent)
+        || (status is Restarting && kind is RestartAgent)
+        || (status is Deleting && kind is DeleteAgent))
+}
+
 pub open spec fn displaced_claim_action_result(scope: Option<&WorkScope<'_>>, member: &str,
     shard: u16, kind: MajorOpKind, plan: DisplacedClaimAction) -> bool {
     let retained = match scope {
