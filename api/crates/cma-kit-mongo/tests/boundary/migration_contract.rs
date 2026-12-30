@@ -9,7 +9,7 @@ use cma_kit_mongo::{
     transactions::CommitResolution,
 };
 use mongodb::{
-    bson::{doc, DateTime, Document},
+    bson::{doc, DateTime, Document, Timestamp},
     options::ClientOptions,
     Client, ClientSession,
 };
@@ -66,6 +66,9 @@ impl MigrationStep for Step {
     ) -> CommitResolution<mongodb::error::Error> {
         match session.commit_transaction().await {
             Ok(()) => CommitResolution::Committed,
+            Err(error) if error.contains_label("UnknownTransactionCommitResult") => {
+                CommitResolution::Unknown(error)
+            }
             Err(error) => panic!("unexpected fixture commit error: {error}"),
         }
     }
@@ -520,6 +523,108 @@ async fn settlement_checks_dispatch_and_preserves_the_failed_receipt() {
             terminal.keys().next().unwrap(),
             if expected.is_ok() { "commitTransaction" } else { "abortTransaction" }
         );
+        assert!(commands.try_recv().is_err());
+        peer.abort();
+    }
+}
+
+#[tokio::test]
+async fn uncertain_completion_reconciles_only_at_the_recorded_snapshot() {
+    let namespace = "fixture.fixture_migrations";
+    let time = Timestamp {
+        time: 42,
+        increment: 7,
+    };
+    let lease = Lease {
+        attempt: "attempt:owned".into(),
+        fence: 8,
+    };
+    let matched = doc! {"ok":1,"n":1,"nModified":1};
+    let unknown_commit = doc! {
+        "ok":0,"code":2,"errmsg":"fixture cannot determine the commit outcome",
+        "errorLabels":["UnknownTransactionCommitResult"]
+    };
+
+    for (outcome, snapshot, observed, expected, receipt_fields) in [
+        (
+            Ok(2),
+            None,
+            false,
+            Err("migration commit has no reconciliation time"),
+            doc! {"outcome":"completed","changed":2_i64,"reason":null},
+        ),
+        (
+            Ok(2),
+            Some(time),
+            false,
+            Err("migration completion commit unknown; inspect status"),
+            doc! {"outcome":"completed","changed":2_i64,"reason":null},
+        ),
+        (
+            Ok(2),
+            Some(time),
+            true,
+            Ok(()),
+            doc! {"outcome":"completed","changed":2_i64,"reason":null},
+        ),
+        (
+            Err("fixture refusal"),
+            Some(time),
+            true,
+            Ok(()),
+            doc! {"outcome":"failed","changed":null,"reason":"fixture refusal"},
+        ),
+    ] {
+        let mut replies = vec![batch(namespace, vec![]), matched.clone(), matched.clone()];
+        if outcome.is_ok() {
+            replies.push(matched.clone());
+        }
+        if let Some(snapshot) = snapshot {
+            replies
+                .last_mut()
+                .unwrap()
+                .insert("operationTime", snapshot);
+        }
+        replies.push(unknown_commit.clone());
+        if snapshot.is_some() {
+            let evidence = observed.then(|| doc! {"_id":&lease.attempt});
+            replies.push(batch(namespace, evidence.into_iter().collect()));
+        }
+        let (address, mut commands, peer) =
+            start_peer_with_hello(replies, doc! {"logicalSessionTimeoutMinutes":30}).await;
+        let client = client(address).await;
+        let ledger = Ledger::for_step(client.clone(), client.database("fixture"), Step::First);
+        assert_eq!(ledger.finish(&lease, outcome).await, expected);
+
+        let barrier = commands.try_recv().unwrap();
+        assert_eq!(
+            barrier.get_document("filter").unwrap(),
+            &doc! {"_id":"destructive_ddl"}
+        );
+        for _ in 0..(2 + usize::from(outcome.is_ok())) {
+            let update = commands.try_recv().unwrap();
+            assert_eq!(update.get_str("update").unwrap(), "fixture_migrations");
+            assert_eq!(update.get("lsid"), barrier.get("lsid"));
+            assert_eq!(update.get("txnNumber"), barrier.get("txnNumber"));
+        }
+        let commit = commands.try_recv().unwrap();
+        assert_eq!(commit.keys().next().unwrap(), "commitTransaction");
+        assert_eq!(commit.get("lsid"), barrier.get("lsid"));
+        assert_eq!(commit.get("txnNumber"), barrier.get("txnNumber"));
+        if let Some(snapshot) = snapshot {
+            let readback = commands.try_recv().unwrap();
+            assert_eq!(readback.get_str("find").unwrap(), "fixture_migrations");
+            assert_ne!(readback.get("lsid"), barrier.get("lsid"));
+            assert!(!readback.contains_key("txnNumber"));
+            assert_eq!(
+                readback.get_document("readConcern").unwrap(),
+                &doc! {"level":"snapshot","atClusterTime":snapshot},
+            );
+            let mut filter = doc! {"_id":&lease.attempt,"schema":1_i64,"kind":"attempt",
+            "migration":"first","checksum":"first-digest","fence":8_i64};
+            filter.extend(receipt_fields);
+            assert_eq!(readback.get_document("filter").unwrap(), &filter);
+        }
         assert!(commands.try_recv().is_err());
         peer.abort();
     }
