@@ -37,7 +37,23 @@ pub fn activity_ids_ordered(left: &[u8], right: &[u8]) -> bool {
         if left[index] != right[index] {
             #[cfg(verus_keep_ghost)]
             ::vstd::prelude::proof! {
-                first_difference(left@, right@, index as int);
+                let a = left@;
+                let b = right@;
+                let first = index as int;
+                assert(!(a.len() < b.len() && equal_prefix(a, b, a.len() as int))) by {
+                    if a.len() < b.len() && equal_prefix(a, b, a.len() as int) {
+                        assert(a[first] == b[first]);
+                    }
+                }
+                assert forall |i: int| 0 <= i < a.len() && i < b.len()
+                    && equal_prefix(a, b, i) && #[trigger] a[i] < b[i] implies i == first by {
+                    if i < first {
+                        assert(a[i] == b[i]);
+                    }
+                    if i > first {
+                        assert(a[first] == b[first]);
+                    }
+                }
             }
             return left[index] < right[index];
         }

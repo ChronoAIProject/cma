@@ -47,25 +47,6 @@ pub open spec fn service_values(services: Seq<ServiceId>) -> Seq<Seq<char>> {
     Seq::new(services.len(), |index: int| services[index].0@)
 }
 
-proof fn service_values_equality(left: Seq<ServiceId>, right: Seq<ServiceId>)
-    ensures service_ids_match(left, right) == (service_values(left) == service_values(right)),
-{
-    let a = service_values(left);
-    let b = service_values(right);
-    assert(a.len() == left.len() && b.len() == right.len());
-    if service_ids_match(left, right) {
-        assert forall |i: int| 0 <= i < a.len() implies a[i] == b[i] by {
-            assert(left[i].0@ == right[i].0@);
-        }
-        assert(a =~= b);
-    }
-    if a == b {
-        assert forall |i: int| 0 <= i < left.len() implies #[trigger] left[i].0@ == right[i].0@ by {
-            assert(a[i] == b[i]);
-        }
-    }
-}
-
 pub open spec fn service_grant_value(grant: &SandboxServiceGrant)
     -> (Seq<char>, Seq<char>, u64, Seq<Seq<char>>)
 {

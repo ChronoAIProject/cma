@@ -23,23 +23,4 @@ pub open spec fn activity_order_rule(left: &[u8], right: &[u8], result: bool) ->
     result == (shorter || earlier)
 }
 
-proof fn first_difference(left: Seq<u8>, right: Seq<u8>, index: int)
-    requires 0 <= index < left.len(), index < right.len(), equal_prefix(left, right, index),
-        left[index] != right[index],
-    ensures
-        !(left.len() < right.len() && equal_prefix(left, right, left.len() as int)),
-        forall|i: int| 0 <= i < left.len() && i < right.len()
-            && equal_prefix(left, right, i) && #[trigger] left[i] < right[i] ==> i == index,
-{
-    assert forall|i: int| 0 <= i < left.len() && i < right.len()
-        && equal_prefix(left, right, i) && #[trigger] left[i] < right[i] implies i == index by {
-        if i < index {
-            assert(left[i] == right[i]);
-        }
-        if i > index {
-            assert(left[index] == right[index]);
-        }
-    }
-}
-
 }

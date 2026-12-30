@@ -80,7 +80,24 @@ pub fn same_service_grant(left: &SandboxServiceGrant, right: &SandboxServiceGran
     let same_services = same_service_ids(&left.services, &right.services);
     #[cfg(verus_keep_ghost)]
     ::vstd::prelude::proof! {
-        service_values_equality(left.services@, right.services@);
+        let left = left.services@;
+        let right = right.services@;
+        assert(service_ids_match(left, right) == (service_values(left) == service_values(right))) by {
+            let a = service_values(left);
+            let b = service_values(right);
+            assert(a.len() == left.len() && b.len() == right.len());
+            if service_ids_match(left, right) {
+                assert forall |i: int| 0 <= i < a.len() implies a[i] == b[i] by {
+                    assert(left[i].0@ == right[i].0@);
+                }
+                assert(a =~= b);
+            }
+            if a == b {
+                assert forall |i: int| 0 <= i < left.len() implies #[trigger] left[i].0@ == right[i].0@ by {
+                    assert(a[i] == b[i]);
+                }
+            }
+        }
     }
     left.authorized_by.as_str() == right.authorized_by.as_str()
         && left.authorized_at.as_str() == right.authorized_at.as_str()
