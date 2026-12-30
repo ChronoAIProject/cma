@@ -70,3 +70,106 @@ pub fn page_complete(
 ) -> bool {
     rows == expected && adjacent && start != Some(false) && end != Some(false)
 }
+
+/// All counters of the decoded output totals, including the three text counters.
+pub type OutputTotals = [u64; 8];
+
+// Rule — A required bookend matches only when its row is present and all counters agree.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures output_totals_match_rule(observed, required, result)))]
+pub fn totals_match(observed: Option<OutputTotals>, required: OutputTotals) -> bool {
+    let Some(actual) = observed else {
+        return false;
+    };
+    let mut field = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            observed == Some(actual),
+            field <= 8,
+            forall|index: int| 0 <= index < field ==> #[trigger] actual@[index] == required@[index],
+        decreases 8 - field,
+    ))]
+    while field < 8 {
+        if actual[field] != required[field] {
+            #[cfg(verus_keep_ghost)]
+            ::vstd::prelude::proof! {
+                assert(actual@[field as int] != required@[field as int]);
+                assert(!(actual@ =~= required@));
+            }
+            return false;
+        }
+        field += 1;
+    }
+    true
+}
+
+// Rule — Only a page starting at zero or reaching the captured count bears the respective bookend.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures output_page_bookends_rule(from, end, changes, first, last, captured, result)))]
+pub fn page_bookends(
+    from: u64,
+    end: u64,
+    changes: u64,
+    first: Option<OutputTotals>,
+    last: Option<OutputTotals>,
+    captured: OutputTotals,
+) -> (Option<bool>, Option<bool>) {
+    let start = if from == 0 {
+        Some(totals_match(first, [0, 0, 0, 0, 0, 0, 0, 0]))
+    } else {
+        None
+    };
+    let tail = if end == changes {
+        Some(totals_match(last, captured))
+    } else {
+        None
+    };
+    (start, tail)
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct OutputTransition {
+    pub before: OutputTotals,
+    pub after: OutputTotals,
+}
+
+// Rule — The observed rows fill the planned interval, connect in order, and meet its required bookends.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures output_observed_page_rule(observed@, expected, from, end, changes, captured, result)))]
+pub fn observed_page_complete(
+    observed: &[OutputTransition],
+    expected: u64,
+    from: u64,
+    end: u64,
+    changes: u64,
+    captured: OutputTotals,
+) -> bool {
+    let count = observed.len() as u64;
+    if count != expected {
+        return false;
+    }
+    let mut next = 1;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            count == observed.len() as u64,
+            count == expected,
+            1 <= next,
+            forall|i: int| 0 < i < next && i < observed@.len()
+                ==> (#[trigger] observed@[i]).before@ =~= observed@[i - 1].after@,
+        decreases observed.len() - next
+    ))]
+    while next < observed.len() {
+        if !totals_match(Some(observed[next - 1].after), observed[next].before) {
+            return false;
+        }
+        next += 1;
+    }
+    let (first, last) = if observed.is_empty() {
+        (None, None)
+    } else {
+        (
+            Some(observed[0].before),
+            Some(observed[observed.len() - 1].after),
+        )
+    };
+    let (start, tail) = page_bookends(from, end, changes, first, last, captured);
+    page_complete(count, expected, true, start, tail)
+}

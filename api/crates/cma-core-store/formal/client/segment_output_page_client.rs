@@ -1,5 +1,6 @@
 use cma_core_store::segment_output_page::rules::{
-    output_page, page_complete, row_budget, row_matches, OutputPage,
+    observed_page_complete, output_page, page_bookends, page_complete, row_budget, row_matches,
+    totals_match, OutputPage, OutputTotals, OutputTransition,
 };
 use vstd::prelude::*;
 
@@ -42,6 +43,49 @@ verus! {
         assert(interior);
         if page_complete(rows, expected, adjacent, start, end) {
             assert(rows == expected && adjacent && start != Some(false) && end != Some(false));
+        }
+    }
+
+    fn compare_totals(actual: Option<OutputTotals>, recorded: OutputTotals) {
+        let exact = totals_match(Some([4, 2, 1, 1, 1, 4, 1, 16]), [4, 2, 1, 1, 1, 4, 1, 16]);
+        assert(exact);
+        let other_open_bytes = totals_match(Some([4, 2, 1, 1, 1, 4, 1, 15]), [4, 2, 1, 1, 1, 4, 1, 16]);
+        assert(!other_open_bytes); // checks output_totals_match_rule with segment_output_page_client::compare_totals in segment_output_page::required_totals_compare_every_counter
+        let matches = totals_match(actual, recorded);
+        assert(matches <==> actual.is_some() && actual.unwrap()@ =~= recorded@);
+    }
+
+    fn bookends(
+        from: u64, end: u64, changes: u64,
+        first: Option<OutputTotals>, last: Option<OutputTotals>, captured: OutputTotals,
+    ) {
+        let wrong_tail = page_bookends(3, 8, 8, None, None, [0, 0, 0, 0, 0, 0, 0, 0]);
+        assert(wrong_tail.1 == Some(false)); // checks output_page_bookends_rule with segment_output_page_client::bookends in segment_output_page::only_initial_and_terminal_pages_require_their_bookends
+        let middle = page_bookends(3, 7, 8, None, None, [0, 0, 0, 0, 0, 0, 0, 0]);
+        assert(middle == (None, None));
+        let whole = page_bookends(0, 8, 8, Some([0, 0, 0, 0, 0, 0, 0, 0]), Some([2, 2, 2, 2, 2, 2, 2, 2]), [2, 2, 2, 2, 2, 2, 2, 2]);
+        assert(whole == (Some(true), Some(true)));
+
+        let (start, tail) = page_bookends(from, end, changes, first, last, captured);
+        assert(start.is_some() <==> from == 0);
+        assert(tail.is_some() <==> end == changes);
+        assert(from == 0 ==> (start == Some(true) <==> first.is_some() && first.unwrap()@ =~= seq![0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64]));
+        assert(end == changes ==> (tail == Some(true) <==> last.is_some() && last.unwrap()@ =~= captured@));
+    }
+
+    fn observed(observations: &[OutputTransition], expected: u64, from: u64, end: u64, changes: u64, captured: OutputTotals) {
+        let first = OutputTransition { before: [0, 0, 0, 0, 0, 0, 0, 0], after: [1, 1, 1, 1, 1, 1, 1, 1] };
+        let next = OutputTransition { before: [1, 1, 1, 1, 1, 1, 1, 1], after: [2, 2, 2, 2, 2, 2, 2, 2] };
+        let after_gap = OutputTransition { before: [3, 3, 3, 3, 3, 3, 3, 3], after: [4, 4, 4, 4, 4, 4, 4, 4] };
+        let gap = observed_page_complete(&[first, after_gap], 2, 0, 2, 2, [4, 4, 4, 4, 4, 4, 4, 4]);
+        assert(!gap); // checks output_observed_page_rule with segment_output_page_client::observed in segment_output_page::observed_page_checks_neighbors_in_cursor_order
+        let exact = observed_page_complete(&[first, next], 2, 0, 2, 2, [2, 2, 2, 2, 2, 2, 2, 2]);
+        assert(exact);
+        let accepted = observed_page_complete(observations, expected, from, end, changes, captured);
+        if accepted {
+            assert(observations@.len() == expected);
+            assert forall|i: int| 0 < i < observations@.len() implies
+                (#[trigger] observations@[i]).before@ =~= observations@[i - 1].after@ by {};
         }
     }
 }

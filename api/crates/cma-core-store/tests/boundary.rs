@@ -722,3 +722,9 @@ mod stop_settlement_query;
 
 #[path = "boundary/control_publication_error.rs"]
 mod control_publication_error;
+
+#[path = "boundary/writer_link.rs"]
+mod writer_link;
+
+#[path = "boundary/writer_projection_custody.rs"]
+mod writer_projection_custody;

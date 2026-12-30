@@ -11,6 +11,8 @@ use serde::{Deserialize, Serialize};
 use super::writer_plan::{ensure_append_batch_size, SourceFormat};
 use super::{corrupt, digest, evidence, Head};
 
+pub mod custody;
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Projection {
@@ -47,21 +49,35 @@ pub fn plan(
     ensure_append_batch_size(logs.len())?;
     before.validate()?;
     after.validate()?;
-    let revision_valid = match source {
-        SourceFormat::Legacy => before.active_ordinal == 0 && after.revision == 1,
-        SourceFormat::Segmented => before.revision.checked_add(1) == Some(after.revision),
-    };
-    if !revision_valid
-        || before.agent_id != current.id.as_str()
-        || current.id != next.id
-        || before.incarnation != digest::incarnation(current)
-        || after.agent_id != before.agent_id
-        || after.incarnation != before.incarnation
-        || after.evidence_generation != before.evidence_generation
-        || after.last_seq.checked_sub(before.last_seq) != Some(logs.len() as i64)
-        || u64::try_from(before.last_seq).ok() != Some(current.conversation.last_seq)
-        || u64::try_from(after.last_seq).ok() != Some(next.conversation.last_seq)
-    {
+    if !custody::starts(
+        source,
+        before.active_ordinal,
+        (before.revision, after.revision),
+        (
+            before.agent_id.as_str(),
+            current.id.as_str(),
+            next.id.as_str(),
+        ),
+    ) {
+        return Err(corrupt());
+    }
+    if !custody::progresses(
+        custody::ProjectionHead {
+            agent: before.agent_id.as_str(),
+            incarnation: before.incarnation.as_str(),
+            evidence_generation: before.evidence_generation.as_str(),
+            last_seq: before.last_seq,
+        },
+        custody::ProjectionHead {
+            agent: after.agent_id.as_str(),
+            incarnation: after.incarnation.as_str(),
+            evidence_generation: after.evidence_generation.as_str(),
+            last_seq: after.last_seq,
+        },
+        &digest::incarnation(current),
+        (current.conversation.last_seq, next.conversation.last_seq),
+        logs.len(),
+    ) {
         return Err(corrupt());
     }
     let (state, changes) = state

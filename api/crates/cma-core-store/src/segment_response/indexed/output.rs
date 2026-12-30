@@ -1,13 +1,17 @@
 use super::*;
-use layer2_core::sandbox::store::indexed::OUTPUT_PAGE_BYTES;
+use layer2_core::sandbox::{
+    agent_output_index::{AgentOutputTotals, AgentTextOutputTotals},
+    store::indexed::OUTPUT_PAGE_BYTES,
+};
 use mongodb::options::Hint;
 
 use crate::segment_output_page::rules::{
-    output_page, page_complete, row_budget, row_matches, OutputPage,
+    observed_page_complete, output_page, row_budget, row_matches, OutputPage, OutputTotals,
+    OutputTransition,
 };
 
 impl<P: ReadPort> Reader<P> {
-    // formal: blocked — MongoDB SessionCursor, BSON row encoding and the async evidence read execute the proved page decisions. | segment_output_page::rules::output_page | segment_output_page::rules::row_budget | segment_output_page::rules::row_matches | segment_output_page::rules::page_complete
+    // formal: blocked — MongoDB SessionCursor, BSON serialization and the async evidence read supply the observed rows to the proved page decisions. | segment_output_page::rules::output_page | segment_output_page::rules::row_budget | segment_output_page::rules::row_matches | segment_output_page::rules::observed_page_complete
     pub(super) async fn output_changes(
         &mut self,
         from: u64,
@@ -71,24 +75,51 @@ impl<P: ReadPort> Reader<P> {
             }
             result.push(change);
         }
-        let rows = result.len() as u64;
-        let adjacent = result
-            .windows(2)
-            .all(|pair| pair[0].after == pair[1].before);
-        let start = (from == 0).then(|| {
-            result
-                .first()
-                .is_some_and(|change| change.before == Default::default())
-        });
-        let tail = (end == index.changes).then(|| {
-            result
-                .last()
-                .is_some_and(|change| change.after == index.totals)
-        });
-        if !page_complete(rows, expected, adjacent, start, tail) {
+        let observed: Vec<_> = result
+            .iter()
+            .map(|change| OutputTransition {
+                before: output_totals(change.before),
+                after: output_totals(change.after),
+            })
+            .collect();
+        if !observed_page_complete(
+            &observed,
+            expected,
+            from,
+            end,
+            index.changes,
+            output_totals(index.totals),
+        ) {
             return Err(corrupt());
         }
         read.complete();
         Ok(result)
     }
+}
+
+// formal: no decision — Project all counters from the decoded totals, preserving their values.
+fn output_totals(totals: AgentOutputTotals) -> OutputTotals {
+    let AgentOutputTotals {
+        items,
+        messages,
+        nonempty_messages,
+        tool_starts,
+        tool_finishes,
+        text:
+            AgentTextOutputTotals {
+                deltas,
+                finished,
+                open_bytes,
+            },
+    } = totals;
+    [
+        items,
+        messages,
+        nonempty_messages,
+        tool_starts,
+        tool_finishes,
+        deltas,
+        finished,
+        u64::from(open_bytes),
+    ]
 }

@@ -662,3 +662,6 @@ mod writer_batch_client;
 
 mod control_publication_error_client;
 mod stop_settlement_client;
+
+mod writer_link_client;
+mod writer_projection_custody_client;

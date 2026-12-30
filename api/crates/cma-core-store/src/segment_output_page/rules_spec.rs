@@ -32,4 +32,38 @@ verus! {
         rows == expected && adjacent
             && (start.is_some() ==> start.unwrap()) && (end.is_some() ==> end.unwrap())
     }
+
+    pub open spec fn output_totals_equal(actual: Option<OutputTotals>, required: OutputTotals) -> bool {
+        match actual {
+            Some(counters) => counters@ =~= required@,
+            None => false,
+        }
+    }
+
+    pub open spec fn output_totals_match_rule(actual: Option<OutputTotals>, required: OutputTotals, result: bool) -> bool {
+        result == output_totals_equal(actual, required)
+    }
+
+    pub open spec fn output_page_bookends_rule(
+        from: u64, end: u64, changes: u64,
+        first: Option<OutputTotals>, last: Option<OutputTotals>, captured: OutputTotals,
+        result: (Option<bool>, Option<bool>),
+    ) -> bool {
+        &&& result.0.is_some() == (from == 0)
+        &&& result.1.is_some() == (end == changes)
+        &&& (from == 0 ==> result.0.unwrap() == output_totals_equal(first, [0u64, 0, 0, 0, 0, 0, 0, 0]))
+        &&& (end == changes ==> result.1.unwrap() == output_totals_equal(last, captured))
+    }
+
+    pub open spec fn output_observed_page_rule(
+        observed: Seq<OutputTransition>, expected: u64, from: u64, end: u64, changes: u64,
+        captured: OutputTotals, result: bool,
+    ) -> bool {
+        let complete = observed.len() == expected
+            && (from == 0 ==> (0 < observed.len() && observed[0].before@ =~= seq![0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64]))
+            && (end == changes ==> (0 < observed.len() && observed.last().after@ =~= captured@));
+        let connected = forall|i: int| 0 < i < observed.len() ==>
+            (#[trigger] observed[i]).before@ =~= observed[i - 1].after@;
+        result <==> complete && connected
+    }
 }

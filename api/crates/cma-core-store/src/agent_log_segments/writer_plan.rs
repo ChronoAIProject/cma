@@ -17,6 +17,7 @@ pub mod batch;
 pub mod capacity;
 pub mod encoding;
 pub mod head;
+pub mod link;
 pub mod preflight;
 pub mod rollover;
 pub mod seal_fields;
@@ -151,7 +152,7 @@ pub struct PublicationPlan {
     pub seal: Option<Seal>,
 }
 
-// formal: open — Select the exact next head and optional seal. | Preflight, rollover and head arithmetic use verified rules. The returned head and seal need a joined rule.
+// formal: core — Build the next head and optional seal. | BSON, domain errors and digest | Apply the verified preflight, rollover and successor rules and carry the returned seal into the head link. | agent_log_segments::writer_plan::link::writer_head_link_rule
 pub fn plan(
     current: &Head,
     leaves: Binary,
@@ -219,18 +220,21 @@ pub fn plan(
         HeadRefusal::SequenceConflict => SandboxStoreError::SequenceConflict,
     })?;
     let mut head = current.clone();
-    if let Some(seal) = &seal {
-        head.previous_seal = Some(seal.seal_digest.clone());
-    }
+    let link = link::head_link(
+        next.last_seq,
+        head.previous_seal,
+        seal.as_ref().map(|seal| seal.seal_digest.clone()),
+    );
+    head.previous_seal = link.previous_seal;
     head.active_ordinal = next.active_ordinal;
     head.active_start_seq = next.active_start_seq;
     head.revision = next.revision;
     head.last_seq = next.last_seq;
     head.active_count = next.active_count;
     head.active_bytes = next.active_bytes;
-    head.lifetime_count = next.last_seq;
+    head.lifetime_count = link.lifetime_count;
     head.lifetime_bytes = next.lifetime_bytes;
-    head.projection_through = next.last_seq;
+    head.projection_through = link.projection_through;
     head.validate()?;
     Ok(PublicationPlan { head, seal })
 }
