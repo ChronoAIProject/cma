@@ -47,6 +47,7 @@ pub mod titles;
 pub mod work_retry;
 pub mod worker {
     pub mod adapter_failure;
+    pub mod authority_rules;
     pub mod bootstrap_rules;
     #[cfg(test)]
     mod claim_guard_tests;
@@ -58,6 +59,7 @@ pub mod worker {
     pub mod home;
     pub mod initial_runtime;
     pub mod installing_publication;
+    pub mod prepared_rollback;
     pub mod startup_hold;
     pub mod lifecycle {
         pub mod conversations;

@@ -1486,3 +1486,6 @@ mod reopen_publication;
 
 #[path = "boundary/failure_worker.rs"]
 mod failure_worker;
+
+#[path = "boundary/authority_worker.rs"]
+mod authority_worker;

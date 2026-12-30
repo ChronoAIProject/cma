@@ -1433,6 +1433,40 @@ items = [
     "worker::startup_hold::delay",
 ]
 
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Qualify exact prepared Create rollback and retained recovery identity under existing custody."
+items = [
+    "worker::authority_rules",
+    "worker::authority_rules::PreparedRollbackFacts",
+    "worker::authority_rules::PreparedRollbackFacts::admitted_allocation",
+    "worker::authority_rules::PreparedRollbackFacts::admitted_claim_revision",
+    "worker::authority_rules::PreparedRollbackFacts::admitted_claim_uid",
+    "worker::authority_rules::PreparedRollbackFacts::admitted_generation",
+    "worker::authority_rules::PreparedRollbackFacts::admitted_sandbox",
+    "worker::authority_rules::PreparedRollbackFacts::binding_generation",
+    "worker::authority_rules::PreparedRollbackFacts::boot_bound",
+    "worker::authority_rules::PreparedRollbackFacts::claim_generation",
+    "worker::authority_rules::PreparedRollbackFacts::derived_allocation",
+    "worker::authority_rules::PreparedRollbackFacts::observed_claim_revision",
+    "worker::authority_rules::PreparedRollbackFacts::observed_claim_uid",
+    "worker::authority_rules::PreparedRollbackFacts::parent_sandbox",
+    "worker::authority_rules::PreparedRollbackFacts::prepared_operation",
+    "worker::authority_rules::ReceiverCoordinates",
+    "worker::authority_rules::ReceiverCoordinates::boot",
+    "worker::authority_rules::ReceiverCoordinates::generation",
+    "worker::authority_rules::ReceiverCoordinates::home",
+    "worker::authority_rules::ReceiverCoordinates::sandbox",
+    "worker::authority_rules::nonexecuting_source",
+    "worker::authority_rules::prepared_member",
+    "worker::authority_rules::prepared_rollback",
+    "worker::authority_rules::receiver_matches",
+    "worker::authority_rules::restore_pin",
+    "worker::authority_rules::retained_rollback_matches",
+    "worker::prepared_rollback",
+    "worker::prepared_rollback::admitted_member",
+]
+
 [[package.metadata.cma.does_not]]
 check = "person"
 text = "Leave durable custody, claim admission, transactional publication, receiver ownership, provider implementations and API projections in their owning packages."

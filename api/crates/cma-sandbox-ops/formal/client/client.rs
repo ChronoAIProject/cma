@@ -743,3 +743,5 @@ include!("bootstrap.rs");
 include!("reopen_publication.rs");
 
 include!("failure_worker.rs");
+
+include!("authority_worker.rs");
