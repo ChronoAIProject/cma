@@ -76,3 +76,49 @@ pub fn provider_permit_matches(
         && permit.controller_uid == expected.controller_uid
         && !permit.resource_version.is_empty()
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct RevivePublication<'a> {
+    pub payload: &'a str,
+    pub runtime: &'a str,
+    pub boot: &'a str,
+    pub generation: u64,
+    pub image: Option<&'a str>,
+    pub home: &'a str,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct ExpectedRevivePublication<'a> {
+    pub payload: &'a str,
+    pub runtime: &'a str,
+    pub previous_boot: Option<&'a str>,
+    pub generation: u64,
+    pub image: &'a str,
+    pub home: Option<&'a str>,
+}
+
+/// Publication must be for the same retained runtime on a different boot.
+#[cfg_attr(verus_keep_ghost, verus_spec(accepted => ensures revive_publication_rule(observed, expected, accepted)))]
+pub fn revive_publication_matches(
+    observed: &RevivePublication<'_>,
+    expected: &ExpectedRevivePublication<'_>,
+) -> bool {
+    let reuses_previous_boot = match expected.previous_boot {
+        Some(boot) => observed.boot == boot,
+        None => false,
+    };
+    let image_matches = match observed.image {
+        Some(image) => image == expected.image,
+        None => false,
+    };
+    let home_matches = match expected.home {
+        Some(home) => observed.home == home,
+        None => false,
+    };
+    observed.payload == expected.payload
+        && observed.runtime == expected.runtime
+        && !reuses_previous_boot
+        && observed.generation == expected.generation
+        && image_matches
+        && home_matches
+}
