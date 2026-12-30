@@ -16,6 +16,7 @@ mod error;
 mod execution_phase;
 pub mod first_message_shape;
 pub mod home_backup;
+pub mod home_restore_custody;
 pub mod lease;
 pub mod ownership;
 pub mod pause;

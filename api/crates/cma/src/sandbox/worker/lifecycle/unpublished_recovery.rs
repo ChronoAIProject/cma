@@ -255,7 +255,7 @@ impl RetainedReviveRollback {
 }
 
 pub(super) fn retained_revive_has_restore_pin(sandbox: &Sandbox, ctx: &OperationContext) -> bool {
-    cma_sandbox_ops::worker::authority_rules::restore_pin(
+    cma_operation_runner::fenced_timeout::revive_rules::revive_restore_pin(
         sandbox
             .lifecycle
             .home_restore

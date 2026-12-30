@@ -1140,6 +1140,7 @@ dependencies = [
  "axum",
  "cma-auth",
  "cma-kit-http",
+ "cma-sandbox-domain",
  "futures-util",
  "layer2-core",
  "layer3-adapter",
