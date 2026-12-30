@@ -288,3 +288,6 @@ mod writer;
 
 #[path = "boundary/agent_create_end.rs"]
 mod agent_create_end;
+
+#[path = "ownership/workspace_attempt.rs"]
+mod workspace_attempt;
