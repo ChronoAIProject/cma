@@ -232,7 +232,7 @@ async fn draining_claim_diagnostic_reads_only_exact_pool_guards_with_a_limit() {
         .unwrap();
     let refill = store
         .tx_select_pool_for_prepared_refill(&PreparedRefillGuardInput {
-            sandbox_id: SandboxId::new("sbx-diagnostic-refill"),
+            sandbox_id: SandboxId("sbx-diagnostic-refill".into()),
             op_id: "refill-fixture".into(),
             op_fence: 1,
             generation: 1,
@@ -315,7 +315,7 @@ async fn draining_claim_diagnostic_reads_only_exact_pool_guards_with_a_limit() {
     for index in 0..7 {
         store
             .tx_select_pool_for_prepared_refill(&PreparedRefillGuardInput {
-                sandbox_id: SandboxId::new(format!("sbx-diagnostic-{index}")),
+                sandbox_id: SandboxId(format!("sbx-diagnostic-{index}")),
                 op_id: "refill-fixture".into(),
                 op_fence: 1,
                 generation: 1,
