@@ -23,9 +23,10 @@ event-gateway = { direct_edge_rule = "gateway-tier" }
 # Directions also apply through helpers. All other direct edges require an
 # explicit destination ID in allow. The runtime boundary takes precedence.
 [directions]
-layer1 = ["api-protocol", "api-rest", "layer2"]
+layer1 = ["api-protocol", "api-rest", "trigger", "layer2"]
 api-protocol = ["api-rest", "layer2"]
-api-rest = ["layer2"]
+api-rest = ["trigger", "layer2"]
+trigger = ["layer2"]
 layer2 = ["layer3"]
 layer3 = []
 layer4 = []
