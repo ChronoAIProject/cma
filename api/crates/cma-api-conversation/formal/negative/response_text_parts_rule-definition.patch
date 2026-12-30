@@ -1,0 +1,7 @@
+--- a/src/replay_rules_spec.rs
++++ b/src/replay_rules_spec.rs
+@@ -738,3 +738,3 @@
+                     && forall|i: int| 0 <= i < parts@.len()
+-                        ==> input_part_text(#[trigger] parts@[i]) == Some(texts@[i]),
++                        ==> input_part_text(#[trigger] parts@[i]).is_none() || input_part_text(parts@[i]) == Some(texts@[i]),
+                 None => exists|i: int| 0 <= i < parts@.len()
