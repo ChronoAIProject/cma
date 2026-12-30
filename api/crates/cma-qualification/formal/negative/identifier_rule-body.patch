@@ -1,0 +1,7 @@
+--- a/src/scalars.rs
++++ b/src/scalars.rs
+@@ -96,3 +96,3 @@
+         if !byte.is_ascii_alphanumeric() && !matches!(byte, b'_' | b'.' | b':' | b'-') {
+-            return false;
++            return true;
+         }

@@ -1,0 +1,7 @@
+--- a/src/scalars_spec.rs
++++ b/src/scalars_spec.rs
+@@ -10,3 +10,3 @@
+     pub open spec fn decimal_rule(bytes: Seq<u8>) -> bool {
+-        1 <= bytes.len() <= 30 && (bytes[0] != b'0' || bytes.len() == 1)
++        1 <= bytes.len() <= 30 && (bytes[0] != b'0' || bytes.len() <= 2)
+             && forall|i: int| 0 <= i < bytes.len() ==> 48 <= #[trigger] bytes[i] <= 57

@@ -1,0 +1,7 @@
+--- a/src/time_rules.rs
++++ b/src/time_rules.rs
+@@ -24,3 +24,3 @@
+ pub fn valid_stamp(utc: u128, uncertainty: u128) -> bool {
+-    utc > uncertainty
++    utc >= uncertainty
+ }

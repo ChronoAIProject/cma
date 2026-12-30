@@ -1,0 +1,7 @@
+--- a/src/scalars.rs
++++ b/src/scalars.rs
+@@ -32,3 +32,3 @@
+         if !bytes[i].is_ascii_digit() {
+-            return false;
++            return true;
+         }

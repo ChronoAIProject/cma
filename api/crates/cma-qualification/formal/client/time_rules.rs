@@ -34,7 +34,8 @@ verus! {
         let result = within_window(opened, expires, now, stamp, renewal_ms);
         assert(result == Timing::Expired <==> now >= expires); // checks observation_rule with check_observation in evidence::witness_time_bounds
         assert(result == Timing::Valid ==> stamp.latest <= now && stamp.earliest >= opened
-            && (renewal_ms.is_none() || renewal_ms.unwrap() as int * 1_000_000 > stamp.latest));
+            && (renewal_ms.is_none() || (renewal_ms.unwrap() as int * 1_000_000 > stamp.latest
+                && renewal_ms.unwrap() as int * 1_000_000 > stamp.earliest)));
         let exact = ClockReading { clock: "clock", earliest: 10, latest: 15, monotonic: None };
         let inside = within_window(10, 16, 15, exact, None);
         let outside = within_window(16, 20, 17, exact, None);

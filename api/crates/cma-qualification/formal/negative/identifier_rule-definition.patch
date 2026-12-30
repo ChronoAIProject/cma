@@ -1,0 +1,7 @@
+--- a/src/scalars_spec.rs
++++ b/src/scalars_spec.rs
+@@ -32,3 +32,3 @@
+     pub open spec fn identifier_rule(bytes: Seq<u8>) -> bool {
+-        1 <= bytes.len() <= 128 && alphanumeric(bytes[0])
++        1 <= bytes.len() <= 129 && alphanumeric(bytes[0])
+             && forall|i: int| 0 <= i < bytes.len() ==> identifier_byte(#[trigger] bytes[i])

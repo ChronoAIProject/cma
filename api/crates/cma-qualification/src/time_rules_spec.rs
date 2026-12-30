@@ -28,12 +28,12 @@ verus! {
             Timing::Invalid
         } else if !inside {
             Timing::Ambiguous
-        } else if renewal_ms.is_none() || deadline > stamp.latest {
-            Timing::Valid
-        } else if deadline > stamp.earliest {
+        } else if renewal_ms.is_some() && deadline <= stamp.earliest {
+            Timing::Invalid
+        } else if renewal_ms.is_some() && deadline <= stamp.latest {
             Timing::Ambiguous
         } else {
-            Timing::Invalid
+            Timing::Valid
         }
     }
 

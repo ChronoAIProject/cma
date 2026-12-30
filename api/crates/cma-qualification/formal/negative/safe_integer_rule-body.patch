@@ -1,0 +1,7 @@
+--- a/src/scalars.rs
++++ b/src/scalars.rs
+@@ -10,3 +10,3 @@
+ pub(crate) fn safe_positive(number: u64) -> bool {
+-    (1..=9_007_199_254_740_991).contains(&number)
++    (0..=9_007_199_254_740_991).contains(&number)
+ }

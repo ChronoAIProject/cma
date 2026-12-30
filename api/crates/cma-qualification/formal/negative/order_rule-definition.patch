@@ -1,0 +1,7 @@
+--- a/src/time_rules_spec.rs
++++ b/src/time_rules_spec.rs
+@@ -42,3 +42,3 @@
+         if use_mono {
+-            if first.monotonic.unwrap() > second.monotonic.unwrap() { Order::After } else { Order::BeforeOrEqual }
++            if first.monotonic.unwrap() >= second.monotonic.unwrap() { Order::After } else { Order::BeforeOrEqual }
+         } else if first.latest <= second.earliest {

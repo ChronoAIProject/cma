@@ -1,0 +1,7 @@
+--- a/src/time_rules_spec.rs
++++ b/src/time_rules_spec.rs
+@@ -60,3 +60,3 @@
+         let ordered = before == Order::BeforeOrEqual && after == Order::BeforeOrEqual
+-            && opened <= begin.earliest && end.latest <= now;
++            && opened <= begin.latest && end.latest <= now;
+         if impossible { FaultTiming::Invalid } else if ordered { FaultTiming::Valid } else { FaultTiming::Ambiguous }

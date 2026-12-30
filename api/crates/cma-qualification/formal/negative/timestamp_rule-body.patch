@@ -1,0 +1,7 @@
+--- a/src/scalars.rs
++++ b/src/scalars.rs
+@@ -15,3 +15,3 @@
+ pub(crate) fn timestamp_value(value: u128) -> bool {
+-    value < 1_000_000_000_000_000_000_000_000_000_000
++    value <= 1_000_000_000_000_000_000_000_000_000_000
+ }

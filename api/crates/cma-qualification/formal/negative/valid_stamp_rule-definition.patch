@@ -1,0 +1,7 @@
+--- a/src/time_rules_spec.rs
++++ b/src/time_rules_spec.rs
+@@ -6,3 +6,3 @@
+     pub open spec fn valid_stamp_rule(utc: u128, uncertainty: u128) -> bool {
+-        utc as int - uncertainty > 0
++        utc as int - uncertainty >= 0
+     }

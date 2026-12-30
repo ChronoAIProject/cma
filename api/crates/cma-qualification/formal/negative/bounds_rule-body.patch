@@ -1,0 +1,7 @@
+--- a/src/time_rules.rs
++++ b/src/time_rules.rs
+@@ -33,3 +33,3 @@
+ pub fn bounds(utc: u128, uncertainty: u128) -> (u128, u128) {
+-    (utc.saturating_sub(uncertainty), utc + uncertainty)
++    (utc.saturating_sub(0), utc + uncertainty)
+ }
