@@ -1,0 +1,156 @@
+//! Receipt and historical-event reads for failed Sandbox lifecycle admission.
+
+use std::{collections::BTreeMap, time::Duration};
+
+use futures_util::TryStreamExt;
+use layer2_core::sandbox::store::{SandboxStoreError, MAX_PAGE_SIZE};
+use layer2_core::sandbox::{
+    Sandbox, SandboxEvent, SandboxEventKind, SandboxLifecycleAdmission, SandboxStatus,
+};
+use layer2_core::SandboxId;
+use mongodb::bson::{doc, Document};
+use mongodb::options::ReadConcern;
+
+use crate::{sandbox_control_storage::records, CoreStore};
+
+type SandboxDecoder = fn(&Document) -> Result<Sandbox, SandboxStoreError>;
+type EventDecoder = fn(&Document) -> Result<SandboxEvent, SandboxStoreError>;
+
+impl CoreStore {
+    pub async fn read_sandbox_lifecycle_admissions(
+        &self,
+        sandboxes: &[&Sandbox],
+        read_sandbox: SandboxDecoder,
+        read_event: EventDecoder,
+    ) -> Result<BTreeMap<SandboxId, SandboxLifecycleAdmission>, SandboxStoreError> {
+        let mut admissions = BTreeMap::new();
+        let mut executing = BTreeMap::new();
+        let mut ids = Vec::new();
+        for &sandbox in sandboxes {
+            if let Some(id) = SandboxLifecycleAdmission::executing_command(sandbox) {
+                executing.insert(&sandbox.id, sandbox);
+                ids.push(id);
+            } else if let Some(admission) = self
+                .read_sandbox_admission_history(sandbox, read_sandbox, read_event)
+                .await?
+            {
+                admissions.insert(sandbox.id.clone(), admission);
+            }
+        }
+        if ids.is_empty() {
+            return Ok(admissions);
+        }
+        let mut receipts = self
+            .sandbox_controls()
+            .find(doc! { "_id": { "$in": ids } })
+            // Leave room to exhaust the cursor on a full page of unique IDs.
+            .batch_size(u32::from(MAX_PAGE_SIZE) + 1)
+            .max_time(Duration::from_secs(2))
+            .await
+            .map_err(unavailable)?;
+        while let Some(row) = receipts.try_next().await.map_err(unavailable)? {
+            let record = records::read(&row)
+                .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
+            if let Some(admission) = executing
+                .get(&record.envelope.sandbox_id)
+                .and_then(|sandbox| SandboxLifecycleAdmission::from_applied(sandbox, &record))
+            {
+                admissions.insert(record.envelope.sandbox_id, admission);
+            }
+        }
+        Ok(admissions)
+    }
+
+    async fn read_sandbox_admission_history(
+        &self,
+        sandbox: &Sandbox,
+        read_sandbox: SandboxDecoder,
+        read_event: EventDecoder,
+    ) -> Result<Option<SandboxLifecycleAdmission>, SandboxStoreError> {
+        let sandboxes = self.sandboxes();
+        let mut session = sandboxes
+            .client()
+            .start_session()
+            .snapshot(true)
+            .await
+            .map_err(unavailable)?;
+        let current = sandboxes
+            .find_one(doc! { "_id": sandbox.id.as_str() })
+            .read_concern(ReadConcern::snapshot())
+            .session(&mut session)
+            .max_time(Duration::from_secs(2))
+            .await
+            .map_err(unavailable)?;
+        if current.as_ref().map(read_sandbox).transpose()?.as_ref() != Some(sandbox) {
+            return Ok(None);
+        }
+        let mut cursor = self
+        .sandbox_events()
+        .find(doc! {
+            "sandbox_id": sandbox.id.as_str(), "record.kind.type": { "$in": ["status_changed", "runtime_recovery_admitted", "revived", "rotated"] },
+        })
+        .sort(doc! { "seq": -1 })
+        .limit(3)
+        .read_concern(ReadConcern::snapshot())
+        .session(&mut session)
+        .max_time(Duration::from_secs(2))
+        .await
+        .map_err(unavailable)?;
+        let mut transitions = Vec::new();
+        while let Some(document) = cursor
+            .next(&mut session)
+            .await
+            .transpose()
+            .map_err(unavailable)?
+        {
+            transitions.push(read_event(&document)?);
+        }
+        let Some(event) = SandboxLifecycleAdmission::event(sandbox, &transitions) else {
+            return Ok(None);
+        };
+        let SandboxEventKind::StatusChanged { to, .. } = event.kind else {
+            return Ok(None);
+        };
+        let mut controls = Vec::new();
+        if let Some(command) = match to {
+            SandboxStatus::Pausing => Some("pause"),
+            SandboxStatus::Reviving => Some("revive"),
+            SandboxStatus::Retiring => Some("retire"),
+            _ => None,
+        } {
+            let mut cursor = self
+            .sandbox_controls()
+            .find(doc! {
+                "sandbox_id": sandbox.id.as_str(), "queued": false,
+                "record.envelope.command": command, "record.status.status": "applied",
+                "record.status.disposition": "scheduled", "record.status.at": &event.appended_at,
+            })
+            .limit(2)
+            .read_concern(ReadConcern::snapshot())
+            .session(&mut session)
+            .max_time(Duration::from_secs(2))
+            .await
+            .map_err(unavailable)?;
+            while let Some(document) = cursor
+                .next(&mut session)
+                .await
+                .transpose()
+                .map_err(unavailable)?
+            {
+                controls.push(
+                    records::read(&document)
+                        .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?,
+                );
+            }
+        }
+        Ok(SandboxLifecycleAdmission::from_history(
+            sandbox,
+            &transitions,
+            &controls,
+        ))
+    }
+}
+
+fn unavailable(error: mongodb::error::Error) -> SandboxStoreError {
+    SandboxStoreError::Unavailable(error.to_string())
+}

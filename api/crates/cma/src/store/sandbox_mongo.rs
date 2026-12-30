@@ -15,7 +15,8 @@ mod isolated;
 mod open_reply_loss;
 pub(super) use cma_core_store::sandbox_storage::{
     i64_field_matches, nullable, read_record, record_bson, require_transaction_topology,
-    require_version, signed, string_field_matches, unsigned, SANDBOX_SESSIONS,
+    require_version, signed, string_field_matches, unsigned, SANDBOX_CONTROLS, SANDBOX_EVENTS,
+    SANDBOX_SESSIONS,
 };
 
 use super::durability::majority_collection;
@@ -50,12 +51,10 @@ pub(super) const WORKTREES: &str = "worktrees";
 pub(super) const AGENT_REUSE_BINDINGS: &str = "agent_reuse_bindings";
 pub(super) const AGENT_LOG: &str = "agent_log";
 pub(super) const AGENT_ARTIFACTS: &str = "agent_artifacts";
-pub(super) const SANDBOX_CONTROLS: &str = "sandbox_controls";
 pub(super) const COMMAND_AUTHORIZATION_AUDITS: &str = "command_authorization_audits";
 pub(super) const RESOURCE_POLICIES: &str = "resource_policies";
 pub(super) const RESOURCE_SHARE_COMMANDS: &str = "resource_share_commands";
 pub(super) const RESOURCE_SHARES: &str = "resource_shares";
-pub(super) const SANDBOX_EVENTS: &str = "sandbox_events";
 pub(super) const SANDBOX_ADMISSIONS: &str = "sandbox_admissions";
 pub(super) const CHECKPOINTS: &str = "checkpoints";
 pub(super) const AGENT_PROFILES: &str = "agent_profiles";

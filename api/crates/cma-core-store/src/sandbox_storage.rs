@@ -7,6 +7,7 @@ pub mod event_records;
 mod event_retry;
 pub mod event_rules;
 pub mod executing_home_recovery;
+mod failed_admission;
 pub mod inactivity_precheck;
 mod operation_readback;
 mod records;
@@ -15,7 +16,7 @@ pub mod retirement_credential_marker;
 pub mod retirement_receipt;
 mod topology;
 
-pub use crate::core_store::SANDBOX_SESSIONS;
+pub use crate::core_store::{SANDBOX_CONTROLS, SANDBOX_EVENTS, SANDBOX_SESSIONS};
 pub use executing_home_recovery::V2ExecutingHomeRecovery;
 pub use records::{
     i64_field_matches, nullable, read_record, record_bson, require_version, signed,

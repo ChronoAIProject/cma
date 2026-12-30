@@ -407,5 +407,4 @@ pub(super) async fn read_admitted_workspace_profile(
 }
 
 pub(super) mod capacity;
-mod failed_admission;
 mod implementation;
