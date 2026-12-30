@@ -1,4 +1,4 @@
-use layer2_core::sandbox::lifecycle::ActiveOpLease;
+use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
 use mongodb::bson::doc;
 
 use super::super::sandbox_mongo::DOCUMENT_SCHEMA_VERSION;

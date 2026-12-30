@@ -1,7 +1,6 @@
 //! Snapshot proof of a conversation receipt after an uncertain commit.
 
 use layer2_core::sandbox::store::SandboxStoreError;
-use layer2_core::sandbox::AgentLogEntry;
 use mongodb::bson::doc;
 use mongodb::options::ReadConcern;
 

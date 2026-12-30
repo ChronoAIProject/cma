@@ -1,4 +1,6 @@
 //! Single-collection command authorization audit storage.
+use std::future::Future;
+
 use cma_kit_mongo::record_bson;
 use futures_util::TryStreamExt;
 use layer2_core::ids::AgentCommandId;
@@ -92,24 +94,29 @@ pub async fn page(
     page: &PageRequest,
     schema_version: i64,
 ) -> Result<Page<CommandAuthorizationAudit>, CommandLedgerError> {
-    read_page(command_id, page, schema_version, async |filter, limit| {
-        collection
-            .find(filter)
-            .sort(doc! { "_id": 1 })
-            .limit(limit)
-            .await?
-            .try_collect()
-            .await
-    })
+    read_page(
+        command_id,
+        page,
+        schema_version,
+        |filter, limit| async move {
+            collection
+                .find(filter)
+                .sort(doc! { "_id": 1 })
+                .limit(limit)
+                .await?
+                .try_collect()
+                .await
+        },
+    )
     .await
 }
 
 // formal: core — Check the page before issuing the MongoDB find and decode only after its result. | command_authorization_audit::rules::audit_query_limit
-async fn read_page(
+async fn read_page<F: Future<Output = Result<Vec<Document>, mongodb::error::Error>>>(
     command_id: &AgentCommandId,
     page: &PageRequest,
     schema_version: i64,
-    find: impl AsyncFnOnce(Document, i64) -> Result<Vec<Document>, mongodb::error::Error>,
+    find: impl FnOnce(Document, i64) -> F,
 ) -> Result<Page<CommandAuthorizationAudit>, CommandLedgerError> {
     let query_limit =
         rules::audit_query_limit(page.limit, MAX_PAGE_SIZE).ok_or(CommandLedgerError::Invalid)?;

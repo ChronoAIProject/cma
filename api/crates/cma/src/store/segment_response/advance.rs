@@ -5,7 +5,6 @@ use cma_core_store::segment_response_advance::{
     advance_result,
     rules::{capture_check, should_read, CaptureCheck},
 };
-use layer2_core::sandbox::AgentLogEntry;
 use mongodb::ClientSession;
 
 pub(super) fn same_output_head(before: &Agent, after: &Agent) -> bool {

@@ -521,7 +521,7 @@ impl AgentCommandStore for MongoSandboxStore {
 
 #[cfg(test)]
 mod mongo_contracts {
-    use super::{lane_records, retry_tests, startup_tests};
+    use super::{lane_records_tests, retry_tests, startup_tests};
     use layer2_core::sandbox::{Agent, AgentStatus, AgentStopReason};
     use mongodb::bson::{doc, Document};
 

@@ -204,7 +204,7 @@ pub(in crate::store::agent_commands) async fn exercise_retained_sandbox_fences()
     use crate::store::sandbox_mongo_integration_tests::command_ledger_tests::request;
     use layer2_core::sandbox::agent_io::{AgentCommandStore as _, CommandReservationResult};
     use layer2_core::sandbox::store::SandboxStore as _;
-    use mongodb::bson::doc;
+    use mongodb::bson::{doc, Bson};
 
     let (client, name, store) = database().await;
     let parent = active_sandbox("sbx_retained_fences");

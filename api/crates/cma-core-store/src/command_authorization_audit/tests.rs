@@ -11,9 +11,9 @@ async fn audit_page_validates_first_and_passes_the_original_filter_and_budget() 
             limit,
             cursor: Some("last-id".into()),
         };
-        let result = read_page(&command, &request, 1, async |filter, limit| {
+        let result = read_page(&command, &request, 1, |filter, limit| {
             calls.borrow_mut().push((filter, limit));
-            Ok(Vec::new())
+            async { Ok(Vec::new()) }
         })
         .await;
         if limit == 0 {
