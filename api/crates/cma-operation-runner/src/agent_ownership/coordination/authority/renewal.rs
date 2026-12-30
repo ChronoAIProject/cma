@@ -1,9 +1,9 @@
 use super::Authority;
-use crate::agent_ownership::{
+use crate::agent_ownership::coordination::{
     lease_operation::{LeaseWrite, WriteOutcome},
     OwnershipError, OwnershipLease, STORE_DEADLINE_MS,
 };
-use cma_operation_runner::ownership::{
+use crate::ownership::{
     renewal_admission, renewal_receipt, RenewalAdmission, RenewalReceipt,
 };
 use std::sync::Arc;
@@ -11,7 +11,7 @@ use std::time::Duration;
 use tokio::time::Instant;
 
 impl Authority {
-    pub(in crate::agent_ownership) async fn renew_store_owned(
+    pub(in crate::agent_ownership::coordination) async fn renew_store_owned(
         &self,
     ) -> Result<OwnershipLease, OwnershipError> {
         let operation = self.admit_renewal(|| self.start_store_renewal())?;
@@ -23,10 +23,10 @@ impl Authority {
     }
 
     #[cfg(feature = "qualification-hooks")]
-    pub(in crate::agent_ownership) async fn renew_store_qualified(
+    pub(in crate::agent_ownership::coordination) async fn renew_store_qualified(
         &self,
-        window: crate::agent_ownership::RenewalWindow,
-        select: impl FnOnce() -> Option<crate::qualification::RenewalAttempt>,
+        window: crate::agent_ownership::coordination::RenewalWindow,
+        select: impl FnOnce() -> Option<crate::agent_ownership::coordination::qualification::RenewalAttempt>,
     ) -> Result<OwnershipLease, OwnershipError> {
         let mut waiter = None;
         let operation = self.admit_renewal(|| match select() {
@@ -46,7 +46,7 @@ impl Authority {
         };
         // The coordinator supplies the caller deadline. Keep the store task
         // available for settlement after that caller stops waiting.
-        let until = Instant::now() + crate::agent_ownership::lease_operation::OPERATION_LIMIT;
+        let until = Instant::now() + crate::agent_ownership::coordination::lease_operation::OPERATION_LIMIT;
         let result = self.await_renewal(operation, until).await;
         waiter.deliver(result, window, &self.token).await
     }
@@ -71,7 +71,7 @@ impl Authority {
         Ok(retained.get_or_insert_with(start).clone())
     }
 
-    pub(in crate::agent_ownership) async fn renew_challenged_owner(
+    pub(in crate::agent_ownership::coordination) async fn renew_challenged_owner(
         &self,
         renewal: super::super::ChallengeRenewal,
         until: Instant,
@@ -106,7 +106,7 @@ impl Authority {
         }
     }
 
-    pub(in crate::agent_ownership) async fn join_renewal_until(
+    pub(in crate::agent_ownership::coordination) async fn join_renewal_until(
         &self,
         until: Instant,
     ) -> Result<(), OwnershipError> {
@@ -141,7 +141,7 @@ impl Authority {
         }
     }
 
-    pub(in crate::agent_ownership) async fn abort_renewal_until(
+    pub(in crate::agent_ownership::coordination) async fn abort_renewal_until(
         &self,
         until: Instant,
     ) -> Result<(), OwnershipError> {

@@ -5,6 +5,7 @@ pub mod cleanup_pacing;
 pub mod coordinator_lifecycle;
 pub mod coordinator_reconciliation;
 mod coordinator_slot;
+mod coordination;
 pub mod heartbeat_retry;
 pub mod lease_operation;
 mod observations;
@@ -16,6 +17,19 @@ mod validity;
 use cma_types::AgentId;
 use serde::{Deserialize, Serialize};
 use tokio::time::Instant;
+
+pub use coordination::{
+    bounded, execution_authority, execution_owner, receiver_diagnostics, Authority, ChallengeRenewal,
+    ConfirmedMembership, ForeignReconciliationOwners, HeartbeatError, LifecycleLeaseClaim,
+    LifecycleResource, Member, Membership, MembershipUpdate, OwnershipCoordinator, OwnershipError,
+    OwnershipFailure, OwnershipStore, ParentPlacement, ReconciliationOwner, RenewalBatch,
+    TrackedLifecycleLease, DEFAULT_LEASE_MS, DEFAULT_MAX_OWNED_AGENTS, MEMBER_LEASE_MS,
+    PROTOCOL_VERSION,
+};
+#[cfg(feature = "qualification-hooks")]
+pub use coordination::{qualification, qualification_owner_digest, CapturedOwner, RenewalWindow};
+#[cfg(any(test, feature = "test-support"))]
+pub use coordination::test_support;
 
 pub use coordinator_slot::{slot_retains_authority, Slot};
 pub use observations::{observe_transport, observed_transport, transport_observation_scope};

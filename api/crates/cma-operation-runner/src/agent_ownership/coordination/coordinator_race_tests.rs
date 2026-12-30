@@ -1,6 +1,6 @@
 use super::test_support::MemoryOwnershipStore;
 use super::*;
-use crate::agent_ownership::HeartbeatError;
+use crate::agent_ownership::coordination::HeartbeatError;
 use std::sync::{
     atomic::{AtomicUsize, Ordering},
     Arc,

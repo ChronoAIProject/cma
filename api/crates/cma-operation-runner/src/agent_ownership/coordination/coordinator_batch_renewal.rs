@@ -5,7 +5,7 @@ use super::super::{
 use super::heartbeat::RenewalHeartbeat;
 use super::renewal::renewal_obsolete;
 use super::*;
-use cma_operation_runner::ownership::{
+use crate::ownership::{
     batch_readback_action, lifecycle_confirmation_valid, lifecycle_renewal_due,
     lifecycle_watch_action, same_lifecycle_claim, BatchReadbackAction, BatchReadbackEvidence,
     BatchReadbackMode, LifecycleClaimFrame, LifecycleWatchAction,
@@ -313,9 +313,9 @@ impl OwnershipCoordinator {
     }
 }
 
-use crate::sandbox::lifecycle::ActiveOpLease;
+use cma_sandbox_domain::lease::ActiveOpLease;
 
-pub use cma_operation_runner::ownership::LifecycleResource;
+pub use crate::ownership::LifecycleResource;
 
 /// The exact row already claimed by the current member.
 #[derive(Debug, Clone, PartialEq, Eq)]

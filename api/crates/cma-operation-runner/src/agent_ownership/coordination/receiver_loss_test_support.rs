@@ -2,7 +2,7 @@
 //! supplies valid leases; Mongo transaction and native HTTP tests are separate.
 use super::super::test_support::MemoryOwnershipStore;
 use super::super::*;
-use layer3_adapter::owner_protocol::{ReceiverRevocation, TransportAuthority};
+use cma_sandbox_adapter::owner_protocol::{ReceiverRevocation, TransportAuthority};
 use std::sync::{
     atomic::{AtomicBool, AtomicUsize, Ordering},
     Arc,
@@ -21,12 +21,12 @@ impl ReceiverRevocation for Receiver {
         "receiver-loss-test".into()
     }
 
-    async fn revoke(&self) -> layer3_adapter::Result<()> {
+    async fn revoke(&self) -> cma_sandbox_adapter::Result<()> {
         self.calls.fetch_add(1, Ordering::SeqCst);
         if self.acknowledges.load(Ordering::SeqCst) {
             Ok(())
         } else {
-            Err(layer3_adapter::AdapterError::Unavailable(
+            Err(cma_sandbox_adapter::AdapterError::Unavailable(
                 "receiver has not acknowledged revocation".into(),
             ))
         }
@@ -34,15 +34,15 @@ impl ReceiverRevocation for Receiver {
 
     async fn settle_typed(
         &self,
-        _: &layer3_adapter::owner_protocol::ReceiverSettlementWatch,
+        _: &cma_sandbox_adapter::owner_protocol::ReceiverSettlementWatch,
     ) -> Result<
-        layer3_adapter::owner_protocol::ReceiverCleanup,
-        layer3_adapter::owner_protocol::ReceiverSettlementFailure,
+        cma_sandbox_adapter::owner_protocol::ReceiverCleanup,
+        cma_sandbox_adapter::owner_protocol::ReceiverSettlementFailure,
     > {
         self.revoke()
             .await
-            .map(|()| layer3_adapter::owner_protocol::ReceiverCleanup::Acknowledged)
-            .map_err(|_| layer3_adapter::owner_protocol::ReceiverSettlementFailure::Unavailable)
+            .map(|()| cma_sandbox_adapter::owner_protocol::ReceiverCleanup::Acknowledged)
+            .map_err(|_| cma_sandbox_adapter::owner_protocol::ReceiverSettlementFailure::Unavailable)
     }
 }
 

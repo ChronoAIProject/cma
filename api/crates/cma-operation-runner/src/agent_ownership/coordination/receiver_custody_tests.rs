@@ -1,8 +1,6 @@
 use super::*;
-use crate::{
-    agent_ownership::{OwnershipToken, PROTOCOL_VERSION},
-    AgentId,
-};
+use crate::agent_ownership::coordination::{OwnershipToken, PROTOCOL_VERSION};
+use cma_types::AgentId;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 #[derive(Default)]
@@ -16,11 +14,11 @@ impl ReceiverRevocation for MissingReceiver {
         "same-runtime-instance".into()
     }
 
-    async fn revoke(&self) -> layer3_adapter::Result<()> {
+    async fn revoke(&self) -> cma_sandbox_adapter::Result<()> {
         Err(AdapterError::Unavailable("fixture has no ACK".into()))
     }
 
-    async fn settle(&self) -> layer3_adapter::Result<ReceiverCleanup> {
+    async fn settle(&self) -> cma_sandbox_adapter::Result<ReceiverCleanup> {
         self.cleanup_calls.fetch_add(1, Ordering::SeqCst);
         Ok(ReceiverCleanup::NoReceiver)
     }
@@ -51,7 +49,7 @@ async fn a_full_receiver_registry_keeps_existing_registration_custody() {
             self.identity.clone()
         }
 
-        async fn revoke(&self) -> layer3_adapter::Result<()> {
+        async fn revoke(&self) -> cma_sandbox_adapter::Result<()> {
             self.revoked.fetch_add(1, Ordering::SeqCst);
             Ok(())
         }
@@ -187,9 +185,9 @@ async fn receiver_handshake_only_confirms_a_current_registered_identity() {
 #[tokio::test]
 async fn a_negative_receiver_proof_requires_the_local_drain_path() {
     for (policy, early_settle_calls) in [
-        (crate::agent_ownership::MaintenancePolicy::Legacy, 0),
+        (crate::agent_ownership::coordination::MaintenancePolicy::Legacy, 0),
         (
-            crate::agent_ownership::MaintenancePolicy::ContainFailures,
+            crate::agent_ownership::coordination::MaintenancePolicy::ContainFailures,
             1,
         ),
     ] {
@@ -265,7 +263,7 @@ async fn settle_transports_revokes_remaining_healthy_receivers_after_earlier_fai
             self.id.into()
         }
 
-        async fn revoke(&self) -> layer3_adapter::Result<()> {
+        async fn revoke(&self) -> cma_sandbox_adapter::Result<()> {
             self.calls.fetch_add(1, Ordering::SeqCst);
             if self.acknowledge.load(Ordering::Acquire) {
                 Ok(())

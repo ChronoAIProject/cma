@@ -4,7 +4,7 @@ use super::{
     super::{authority::ReceiverCancellation, transport::QualificationRevoke, MaintenancePolicy},
     Authority, OwnershipCoordinator, OwnershipToken,
 };
-use crate::qualification::{agent_digest, ReceiverRevokeQualification};
+use crate::agent_ownership::coordination::qualification::{agent_digest, ReceiverRevokeQualification};
 use sha2::{Digest, Sha256};
 use std::sync::Arc;
 use tokio::time::Instant;
@@ -117,7 +117,7 @@ impl OwnershipCoordinator {
 
     pub fn attach_qualification_renewal(
         &self,
-        hook: Arc<dyn crate::qualification::RenewalHook>,
+        hook: Arc<dyn crate::agent_ownership::coordination::qualification::RenewalHook>,
     ) -> bool {
         self.qualification_renewal.set(hook).is_ok()
     }
@@ -152,8 +152,9 @@ impl RenewalWindow {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{agent_ownership::test_support::MemoryOwnershipStore, AgentId};
-    use layer3_adapter::owner_protocol::{
+    use crate::agent_ownership::coordination::test_support::MemoryOwnershipStore;
+    use cma_types::AgentId;
+    use cma_sandbox_adapter::owner_protocol::{
         ReceiverRevocation, RevokeQualificationFault, TransportAuthority,
     };
 
@@ -165,7 +166,7 @@ mod tests {
             self.0.to_owned()
         }
 
-        async fn revoke(&self) -> layer3_adapter::Result<()> {
+        async fn revoke(&self) -> cma_sandbox_adapter::Result<()> {
             Ok(())
         }
     }

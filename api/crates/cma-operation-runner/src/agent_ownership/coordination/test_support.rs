@@ -9,7 +9,7 @@ use std::sync::{
 use tokio::time::Instant;
 
 use super::*;
-use crate::SandboxId;
+use cma_types::SandboxId;
 
 pub(super) fn fixture_parent(id: &AgentId) -> SandboxId {
     SandboxId(id.as_str().into())
@@ -143,7 +143,7 @@ impl ParentPlacement for MemoryOwnershipStore {
         }
         // Assign fixture buckets deterministically so tests can exercise the
         // coordinator's placement contract without implementing the router.
-        let bucket = usize::from(crate::sandbox_shard_id(parent.as_str()));
+        let bucket = usize::from(cma_types::operation_keys::sandbox_shard_id(parent.as_str()));
         Ok(Some(serving[bucket % serving.len()]))
     }
 }

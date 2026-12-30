@@ -1,5 +1,5 @@
 use super::*;
-use crate::agent_ownership::receiver_diagnostics::acquisition_refused;
+use crate::agent_ownership::coordination::receiver_diagnostics::acquisition_refused;
 
 impl OwnershipCoordinator {
     pub(super) async fn acquire_legacy(

@@ -1,15 +1,15 @@
 use super::{bounded, Authority, OwnershipError};
-use cma_operation_runner::ownership::{
+use crate::ownership::{
     missing_receiver_action, receiver_handshake_action, receiver_registration_action,
     renewal_lifetime_ms, same_owner, MissingReceiverAction, ReceiverHandshake,
     ReceiverHandshakeAction, ReceiverRegistration,
 };
-use layer3_adapter::owner_protocol::{
+use cma_sandbox_adapter::owner_protocol::{
     OwnershipFailure, OwnershipFailureReason, OwnershipPhase, ReceiverCleanup,
     ReceiverConfirmationCustody, ReceiverPauseLookup, ReceiverRevocation, ReceiverRevocationSource,
     ReceiverSettlementFailure, ReceiverSettlementWatch, TransportAuthority, TransportOwner,
 };
-use layer3_adapter::AdapterError;
+use cma_sandbox_adapter::AdapterError;
 use std::{sync::Arc, time::Duration};
 
 use super::receiver_diagnostics::{emit, Event};
@@ -24,12 +24,12 @@ pub(super) struct RegisteredReceiver {
 #[cfg(feature = "qualification-hooks")]
 pub(super) struct QualificationRevoke {
     pub receiver: String,
-    pub fault: std::sync::Weak<dyn crate::qualification::ReceiverRevokeQualification>,
+    pub fault: std::sync::Weak<dyn crate::agent_ownership::coordination::qualification::ReceiverRevokeQualification>,
 }
 
 #[async_trait::async_trait]
 impl TransportAuthority for Authority {
-    type Error = layer3_adapter::AdapterError;
+    type Error = cma_sandbox_adapter::AdapterError;
     type Receiver = dyn ReceiverRevocation;
     type Deadline = tokio::time::Instant;
 
@@ -37,7 +37,7 @@ impl TransportAuthority for Authority {
     fn qualification_revoke_fault(
         &self,
         receiver: &str,
-    ) -> Option<crate::qualification::RevokeQualificationFault> {
+    ) -> Option<crate::agent_ownership::coordination::qualification::RevokeQualificationFault> {
         let registration = self.qualification_revoke.lock().unwrap();
         let registration = registration
             .as_ref()
@@ -47,14 +47,14 @@ impl TransportAuthority for Authority {
 
     fn retry_evidence(
         &self,
-    ) -> Option<std::sync::Arc<layer3_adapter::owner_protocol::OwnershipEvidence>> {
+    ) -> Option<std::sync::Arc<cma_sandbox_adapter::owner_protocol::OwnershipEvidence>> {
         self.retry_evidence.get().cloned()
     }
     // formal: blocked — The current-authority check and locked receiver map supply the registration evidence and retain the revoker. | a_full_receiver_registry_keeps_existing_registration_custody
     fn register_receiver(
         &self,
         receiver: Arc<dyn ReceiverRevocation>,
-    ) -> layer3_adapter::Result<()> {
+    ) -> cma_sandbox_adapter::Result<()> {
         let mut receivers = self.receivers.lock().unwrap();
         if !self.is_current() {
             return Err(stale());
@@ -101,7 +101,7 @@ impl TransportAuthority for Authority {
         }
     }
     // formal: blocked — The registry lookup is only sampled under current authority and the custody write precedes the return. | receiver_handshake_only_confirms_a_current_registered_identity
-    fn begin_receiver_confirmation(&self, identity: &str) -> layer3_adapter::Result<()> {
+    fn begin_receiver_confirmation(&self, identity: &str) -> cma_sandbox_adapter::Result<()> {
         let mut receivers = self.receivers.lock().unwrap();
         let current = self.is_current();
         let receiver = if current {
@@ -135,11 +135,11 @@ impl TransportAuthority for Authority {
         }
     }
 
-    async fn check(&self) -> layer3_adapter::Result<()> {
+    async fn check(&self) -> cma_sandbox_adapter::Result<()> {
         self.check_for_phase(OwnershipPhase::Renew).await
     }
 
-    async fn check_for_phase(&self, phase: OwnershipPhase) -> layer3_adapter::Result<()> {
+    async fn check_for_phase(&self, phase: OwnershipPhase) -> cma_sandbox_adapter::Result<()> {
         if !self.is_current() {
             return Err(stale());
         }
@@ -157,7 +157,7 @@ impl TransportAuthority for Authority {
         }
     }
 
-    async fn renew_for_challenge(&self) -> layer3_adapter::Result<()> {
+    async fn renew_for_challenge(&self) -> cma_sandbox_adapter::Result<()> {
         self.renew_for_challenge_until(
             tokio::time::Instant::now() + Duration::from_millis(super::STORE_DEADLINE_MS),
         )
@@ -168,7 +168,7 @@ impl TransportAuthority for Authority {
     async fn renew_for_challenge_until(
         &self,
         until: tokio::time::Instant,
-    ) -> layer3_adapter::Result<()> {
+    ) -> cma_sandbox_adapter::Result<()> {
         let until = until.min(self.established_deadline().ok_or_else(stale)?);
         if until <= tokio::time::Instant::now() {
             return Err(stale());

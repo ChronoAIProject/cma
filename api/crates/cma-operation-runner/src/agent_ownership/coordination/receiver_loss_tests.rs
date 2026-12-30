@@ -1,6 +1,6 @@
 //! Coordinator cancellation and late-commit regressions; deterministic store only.
 use super::*;
-use layer3_adapter::owner_protocol::{
+use cma_sandbox_adapter::owner_protocol::{
     OwnershipFailure, OwnershipFailureReason as Reason, OwnershipPhase as Phase, TransportAuthority,
 };
 use std::sync::{atomic::Ordering, Arc};
@@ -282,8 +282,8 @@ async fn delayed_receiver_cancellation_cannot_relabel_generic_revocation_or_expi
 
 #[tokio::test]
 async fn http_failure_survives_cancelled_worker_and_failed_cleanup() {
-    use layer3_adapter::hosted::{HostedControlTransport, ProviderHostedControlTransport};
-    use layer3_adapter::{provider::SandboxClient, wire::RequestFrame, RuntimeHandle};
+    use cma_sandbox_adapter::hosted::{HostedControlTransport, ProviderHostedControlTransport};
+    use cma_sandbox_adapter::{provider::SandboxClient, wire::RequestFrame, RuntimeHandle};
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     let fixture = Fixture::new(false).await;
     let original = fixture

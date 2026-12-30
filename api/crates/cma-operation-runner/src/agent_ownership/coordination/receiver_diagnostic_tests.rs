@@ -248,7 +248,7 @@ async fn safe_diagnostic_events_exclude_ancestors_in_text_json_and_selective_fil
 #[tokio::test]
 async fn diagnostic_lineage_observes_only_the_exact_agent_and_survives_cancellation() {
     use super::super::receiver_diagnostics::{observe_agent_sandbox, Correlation};
-    use crate::SandboxId;
+    use cma_types::SandboxId;
 
     let fixture = Fixture::new(false).await;
     let authority = &fixture.cancelled;

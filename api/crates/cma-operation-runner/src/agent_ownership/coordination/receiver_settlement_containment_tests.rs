@@ -1,9 +1,9 @@
 use super::containment_test_support::{manager, Store};
 use super::*;
-use layer3_adapter::owner_protocol::{
+use cma_sandbox_adapter::owner_protocol::{
     ReceiverCleanup, ReceiverSettlementFailure as Failure, ReceiverSettlementWatch,
 };
-use layer3_adapter::owner_protocol::{ReceiverRevocation, TransportAuthority};
+use cma_sandbox_adapter::owner_protocol::{ReceiverRevocation, TransportAuthority};
 use std::sync::{atomic::Ordering, Arc};
 
 struct ClassifiedReceiver {
@@ -19,7 +19,7 @@ impl ReceiverRevocation for ClassifiedReceiver {
     fn identity(&self) -> String {
         "classified".into()
     }
-    async fn revoke(&self) -> layer3_adapter::Result<()> {
+    async fn revoke(&self) -> cma_sandbox_adapter::Result<()> {
         panic!("enabled retirement must use typed settlement")
     }
     async fn settle_typed(
@@ -55,8 +55,8 @@ impl ReceiverRevocation for UnclassifiedReceiver {
     fn identity(&self) -> String {
         "unclassified".into()
     }
-    async fn revoke(&self) -> layer3_adapter::Result<()> {
-        Err(layer3_adapter::AdapterError::Rejected(
+    async fn revoke(&self) -> cma_sandbox_adapter::Result<()> {
+        Err(cma_sandbox_adapter::AdapterError::Rejected(
             "synthetic protocol refusal".into(),
         ))
     }

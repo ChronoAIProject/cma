@@ -1,7 +1,7 @@
 use super::super::remaining_ns;
 use super::super::{HeartbeatError, Membership};
 use super::*;
-use cma_operation_runner::ownership::{
+use crate::ownership::{
     lease_span_is_live, legacy_local_membership, local_member_row, membership_watch_plan,
     LegacyMemberReceipt, MembershipWatchPlan, MembershipWatchState,
 };

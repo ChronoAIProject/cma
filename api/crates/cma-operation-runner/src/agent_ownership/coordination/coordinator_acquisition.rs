@@ -1,11 +1,11 @@
 use super::*;
-use crate::agent_ownership::{
+use crate::agent_ownership::coordination::{
     authority::CleanupState,
     lease_operation::{LeaseWrite, WriteOutcome},
     receiver_diagnostics::acquisition_refused,
     Settlement, PROTOCOL_VERSION,
 };
-use cma_operation_runner::ownership::{
+use crate::ownership::{
     acquired_custody, acquisition_identity_matches, acquisition_is_newer, acquisition_publication,
     lease_span_is_live, renewal_lifetime_ms, AcquiredCustody, AcquisitionPublicationFacts,
     AcquisitionRefusal, SampledDeadline,

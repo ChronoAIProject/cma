@@ -1,6 +1,6 @@
 use super::test_support::MemoryOwnershipStore;
 use super::*;
-use crate::{AgentId, SandboxId};
+use cma_types::{AgentId, SandboxId};
 
 fn member(id: &str) -> Member {
     Member {

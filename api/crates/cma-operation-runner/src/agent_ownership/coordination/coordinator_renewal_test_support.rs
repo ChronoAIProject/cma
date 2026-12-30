@@ -1,5 +1,5 @@
 use super::*;
-use crate::agent_ownership::{
+use crate::agent_ownership::coordination::{
     test_support::MemoryOwnershipStore, HeartbeatError, Membership, RenewalBatch, PROTOCOL_VERSION,
 };
 use std::sync::Mutex as StdMutex;

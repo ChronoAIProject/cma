@@ -17,7 +17,7 @@ fn member(id: &str, expires_at_ms: i64) -> Member {
 async fn membership_counts_implicit_expiry_and_reconfirmation() {
     let local = member("a", 1000);
     let coordinator = OwnershipCoordinator::prepare(
-        Arc::new(crate::agent_ownership::test_support::MemoryOwnershipStore::default()),
+        Arc::new(crate::agent_ownership::coordination::test_support::MemoryOwnershipStore::default()),
         local.clone(),
     );
     let updates = coordinator.subscribe_membership();
@@ -63,7 +63,7 @@ async fn membership_counts_implicit_expiry_and_reconfirmation() {
 async fn membership_watch_counts_expired_reconfirmation_with_the_same_members() {
     let local = member("local", 1000);
     let coordinator = OwnershipCoordinator::prepare(
-        Arc::new(crate::agent_ownership::test_support::MemoryOwnershipStore::default()),
+        Arc::new(crate::agent_ownership::coordination::test_support::MemoryOwnershipStore::default()),
         local.clone(),
     );
     let updates = coordinator.subscribe_membership();
@@ -95,7 +95,7 @@ async fn membership_watch_counts_expired_reconfirmation_with_the_same_members() 
 #[tokio::test]
 async fn membership_refresh_requests_are_coalesced() {
     let coordinator = OwnershipCoordinator::prepare(
-        Arc::new(crate::agent_ownership::test_support::MemoryOwnershipStore::default()),
+        Arc::new(crate::agent_ownership::coordination::test_support::MemoryOwnershipStore::default()),
         member("a", 1000),
     );
     coordinator.request_membership_refresh();
@@ -137,7 +137,7 @@ async fn concurrent_short_grants_share_the_newly_confirmed_placement() {
         Some((Duration::from_millis(1500), sample(vec![local.clone()])));
     heartbeat.send(sample(vec![local])).unwrap();
     let leases = tokio::time::timeout(
-        Duration::from_millis(layer3_adapter::owner_protocol::SANDBOX_RECEIVER_LEASE_MS),
+        Duration::from_millis(cma_sandbox_adapter::owner_protocol::SANDBOX_RECEIVER_LEASE_MS),
         futures_util::future::try_join_all(requests),
     )
     .await
@@ -538,15 +538,15 @@ async fn independent_read_across_primary_clocks_cannot_extend_confirmed_authorit
 
 #[tokio::test(start_paused = true)]
 async fn foreign_prompt_preference_obeys_capacity_and_exact_view_expiry() {
-    let store = Arc::new(crate::agent_ownership::test_support::MemoryOwnershipStore::default());
+    let store = Arc::new(crate::agent_ownership::coordination::test_support::MemoryOwnershipStore::default());
     let local = member("manager", 1000);
     let coordinator = OwnershipCoordinator::register(store, local.clone())
         .await
         .unwrap();
     let id = AgentId("unowned".into());
     let parent = (0..64)
-        .map(|candidate| crate::SandboxId(format!("fixture-parent-{candidate}")))
-        .find(|parent| crate::sandbox_shard_id(parent.as_str()) % 2 == 1)
+        .map(|candidate| cma_types::SandboxId(format!("fixture-parent-{candidate}")))
+        .find(|parent| cma_types::operation_keys::sandbox_shard_id(parent.as_str()) % 2 == 1)
         .expect("fixture with the peer's bucket");
     let mut sample = Membership {
         now_ms: 0,

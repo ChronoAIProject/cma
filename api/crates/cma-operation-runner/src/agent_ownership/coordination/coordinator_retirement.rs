@@ -1,12 +1,12 @@
 use super::*;
-use crate::agent_ownership::{
+use crate::agent_ownership::coordination::{
     authority::CleanupState, RetirementIntent, Settlement, PROTOCOL_VERSION,
 };
-use cma_operation_runner::ownership::{
+use crate::ownership::{
     retirement_completion, retirement_entry, successor_observation, RetirementEntry,
     RetirementSlotAction, SuccessorObservation,
 };
-use layer3_adapter::owner_protocol::ReceiverPauseLookup;
+use cma_sandbox_adapter::owner_protocol::ReceiverPauseLookup;
 use std::future::Future;
 
 const ATTEMPT_BUDGET: Duration = Duration::from_secs(6);

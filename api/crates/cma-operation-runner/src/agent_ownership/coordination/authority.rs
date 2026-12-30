@@ -5,10 +5,10 @@ use std::sync::{
 };
 use std::time::Duration;
 
-use cma_operation_runner::agent_ownership::{
+use crate::agent_ownership::{
     cleanup_pacing::CleanupAuthority, heartbeat_retry::TransientEpisode, receiver_binding, Validity,
 };
-use cma_operation_runner::ownership::{
+use crate::ownership::{
     local_renewal, prompt_admitted, AuthoritySignal, AuthoritySignalAction, LocalRenewal,
     SampledDeadline,
 };
@@ -49,7 +49,7 @@ pub(super) enum ReceiverCancellation {
 /// fences. A revoked/expired authority can never be revived by a late renewal.
 pub struct Authority {
     pub(super) retry_evidence:
-        std::sync::OnceLock<Arc<layer3_adapter::owner_protocol::OwnershipEvidence>>,
+        std::sync::OnceLock<Arc<cma_sandbox_adapter::owner_protocol::OwnershipEvidence>>,
     pub token: OwnershipToken,
     pub(super) placement_target: std::sync::OnceLock<super::AgentPlacementTarget>,
     pub(super) policy: super::MaintenancePolicy,
@@ -57,7 +57,7 @@ pub struct Authority {
     pub(super) sandbox_sha256: std::sync::OnceLock<String>,
     pub(super) retiring: AtomicBool,
     pub(super) receiver_failure:
-        std::sync::OnceLock<layer3_adapter::owner_protocol::OwnershipFailure>,
+        std::sync::OnceLock<cma_sandbox_adapter::owner_protocol::OwnershipFailure>,
     pub(super) receiver_failure_recording: std::sync::OnceLock<watch::Receiver<bool>>,
     pub(super) cleanup: tokio::sync::Mutex<CleanupState>,
     pub(super) renewal: std::sync::Mutex<Option<Arc<super::lease_operation::LeaseWrite>>>,
@@ -214,13 +214,13 @@ impl Authority {
     }
 
     // formal: blocked — Update the exact authority watch using the Tokio sample under its lock and apply with_heartbeat_mark through mark_heartbeat. | retry_retirement_requires_the_expired_owners_own_heartbeat
-    pub(in crate::agent_ownership) fn mark_heartbeat(&self, episode: u64) {
+    pub(in crate::agent_ownership::coordination) fn mark_heartbeat(&self, episode: u64) {
         self.validity
             .send_modify(|state| state.mark_heartbeat(Instant::now(), episode));
     }
 
     // formal: blocked — Apply select_retry_expiry_mark through retire_retry_expiry under the watch lock before publishing retirement. | retry_retirement_requires_the_expired_owners_own_heartbeat
-    pub(in crate::agent_ownership) fn retire_retry_expiry(
+    pub(in crate::agent_ownership::coordination) fn retire_retry_expiry(
         &self,
         episode: TransientEpisode,
     ) -> bool {
@@ -293,7 +293,7 @@ impl Authority {
         matches!(*self.validity.borrow(), Validity::ReceiverCancelled { .. })
     }
 
-    pub fn receiver_failure(&self) -> Option<layer3_adapter::owner_protocol::OwnershipFailure> {
+    pub fn receiver_failure(&self) -> Option<cma_sandbox_adapter::owner_protocol::OwnershipFailure> {
         self.receiver_failure.get().copied()
     }
 
@@ -301,7 +301,7 @@ impl Authority {
     /// initial-handshake history by installing the observer after that point.
     pub fn observe_retry_evidence(
         &self,
-    ) -> Option<Arc<layer3_adapter::owner_protocol::OwnershipEvidence>> {
+    ) -> Option<Arc<cma_sandbox_adapter::owner_protocol::OwnershipEvidence>> {
         let receivers = self.receivers.lock().unwrap();
         if let Some(evidence) = self.retry_evidence.get() {
             return Some(evidence.clone());
@@ -362,7 +362,7 @@ impl Authority {
         tokio::select! {
             biased;
             _ = self.revoked() => Err(OwnershipError::Stale),
-            result = EXECUTION_AUTHORITY.scope(self.clone(), layer3_adapter::owner_protocol::scope(self.clone(), operation)) => {
+            result = EXECUTION_AUTHORITY.scope(self.clone(), cma_sandbox_adapter::owner_protocol::scope(self.clone(), operation)) => {
                 if self.is_current() { Ok(result) } else { Err(OwnershipError::Stale) }
             }
         }
@@ -405,7 +405,7 @@ impl Drop for ActiveWork<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::AgentId;
+    use cma_types::AgentId;
     use std::time::Duration;
 
     fn authority() -> Arc<Authority> {

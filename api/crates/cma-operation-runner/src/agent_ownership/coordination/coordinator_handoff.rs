@@ -1,5 +1,5 @@
 use super::*;
-use cma_operation_runner::agent_ownership::cleanup_pacing::{
+use crate::agent_ownership::cleanup_pacing::{
     background_handoff_error, BackgroundHandoffError,
 };
 use std::collections::BTreeSet;

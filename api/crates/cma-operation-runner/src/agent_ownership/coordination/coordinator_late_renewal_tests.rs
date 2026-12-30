@@ -1,6 +1,6 @@
 use super::*;
-use crate::agent_ownership::RetirementIntent;
-use layer3_adapter::owner_protocol::TransportAuthority;
+use crate::agent_ownership::coordination::RetirementIntent;
+use cma_sandbox_adapter::owner_protocol::TransportAuthority;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Transition {

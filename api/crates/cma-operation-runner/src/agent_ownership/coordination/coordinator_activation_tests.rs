@@ -5,8 +5,8 @@ use tokio::sync::Notify;
 use super::super::super::test_support::{fixture_parent, MemoryOwnershipStore};
 use super::super::super::{Membership, OwnershipFailure, ParentPlacement, PROTOCOL_VERSION};
 use super::*;
-use crate::agent_ownership::HeartbeatError;
-use crate::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
+use crate::agent_ownership::coordination::HeartbeatError;
+use cma_sandbox_domain::lease::{ActiveOpLease, MajorOpKind, OpExecPhase};
 
 fn member(id: &str) -> Member {
     Member {
@@ -585,7 +585,7 @@ async fn lifecycle_renewal_refuses_duplicate_foreign_and_changed_claims() {
 
 #[tokio::test(start_paused = true)]
 async fn slow_grant_heartbeat_keeps_the_member_live_for_the_next_maintenance() {
-    use crate::agent_ownership::MaintenanceStep;
+    use crate::agent_ownership::coordination::MaintenanceStep;
 
     // This short lease forces a grant refresh at 1650 ms.
     let ttl = 3_600_i64;

@@ -1,6 +1,6 @@
 use super::*;
-use crate::agent_ownership::lease_operation::unresolved;
-use cma_operation_runner::ownership::{drained_local_membership, local_member_row};
+use crate::agent_ownership::coordination::lease_operation::unresolved;
+use crate::ownership::{drained_local_membership, local_member_row};
 
 impl OwnershipCoordinator {
     pub async fn poll_acquisitions(&self) -> Result<(), OwnershipError> {

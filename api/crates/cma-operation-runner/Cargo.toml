@@ -5,13 +5,19 @@ edition.workspace = true
 license.workspace = true
 publish.workspace = true
 
+[features]
+qualification-hooks = ["cma-sandbox-adapter/qualification-hooks"]
+test-support = []
+
 [dependencies]
 async-trait.workspace = true
 cma-operation.workspace = true
 cma-runtime-wire = { path = "../cma-runtime-wire" }
+cma-sandbox-adapter = { path = "../cma-sandbox-adapter" }
 cma-sandbox-contract = { path = "../cma-sandbox-contract" }
 cma-sandbox-domain.workspace = true
 cma-types.workspace = true
+futures-util.workspace = true
 metrics.workspace = true
 serde.workspace = true
 sha2.workspace = true
@@ -21,8 +27,10 @@ tracing.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]
+metrics-exporter-prometheus.workspace = true
 serde_json.workspace = true
-tokio = { version = "1", features = ["macros", "test-util"] }
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "test-util"] }
+tracing-subscriber = { workspace = true, features = ["json"] }
 
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(verus_keep_ghost)'] }

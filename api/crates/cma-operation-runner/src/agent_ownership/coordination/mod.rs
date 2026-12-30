@@ -3,21 +3,20 @@
 //! These records are deliberately separate from the public Agent aggregate.
 //! A token identifies an authority; possession alone is never proof it is live.
 
-pub mod placement;
-use cma_operation_runner::agent_ownership::heartbeat_retry;
-use cma_operation_runner::agent_ownership::lease_operation;
-pub use cma_operation_runner::agent_ownership::{
+use crate::agent_ownership::heartbeat_retry;
+use crate::agent_ownership::lease_operation;
+pub use crate::agent_ownership::{
     observe_transport, observed_transport, transport_observation_scope, MaintenancePolicy,
     OwnershipLease, OwnershipToken, RetirementIntent, Settlement, HEARTBEAT_INTERVAL_MS,
     STORE_DEADLINE_MS,
 };
-pub use placement::{
-    AgentPlacementTarget, DuePage, ParentPlacement, ScopedCandidate, ScopedCursor, WorkScope,
+pub use cma_sandbox_domain::placement::{
+    AgentPlacementTarget, DuePage, ScopedCandidate, ScopedCursor, WorkScope,
 };
-pub type MaintenanceStep = cma_operation_runner::agent_ownership::MaintenanceStep<Authority>;
+pub type MaintenanceStep = crate::agent_ownership::MaintenanceStep<Authority>;
 mod authority;
 pub use authority::{execution_authority, execution_owner, Authority};
-pub use cma_operation_runner::agent_ownership::cleanup_pacing::BackgroundHandoffError;
+pub use crate::agent_ownership::cleanup_pacing::BackgroundHandoffError;
 #[cfg(test)]
 #[path = "cleanup_pacing/tests.rs"]
 mod cleanup_pacing_tests;
@@ -32,10 +31,14 @@ pub use coordinator::{
 #[cfg(feature = "qualification-hooks")]
 pub use coordinator::{qualification_owner_digest, CapturedOwner, RenewalWindow};
 
-use crate::AgentId;
-use cma_operation_runner::agent_ownership::remaining_ns;
+use cma_types::{AgentId, SandboxId};
+
+#[cfg(feature = "qualification-hooks")]
+pub mod qualification;
+
+use crate::agent_ownership::remaining_ns;
 pub use cma_sandbox_domain::ownership::{Member, Membership, OwnershipError, PROTOCOL_VERSION};
-pub use layer3_adapter::owner_protocol::OwnershipFailure;
+pub use cma_sandbox_adapter::owner_protocol::OwnershipFailure;
 
 impl lease_operation::LeaseStore for dyn OwnershipStore {
     async fn membership(&self) -> Result<Membership, OwnershipError> {
@@ -83,7 +86,7 @@ pub const DEFAULT_LEASE_MS: u64 = 15_000;
 pub const MEMBER_LEASE_MS: u64 = DEFAULT_LEASE_MS;
 pub const DEFAULT_MAX_OWNED_AGENTS: u32 = 256;
 
-pub use cma_operation_runner::agent_ownership::coordinator_reconciliation::ReconciliationOwner;
+pub use crate::agent_ownership::coordinator_reconciliation::ReconciliationOwner;
 
 /// A partial match is usable for fallback only after a definite transaction abort.
 #[derive(Debug, PartialEq, Eq)]
@@ -113,6 +116,15 @@ impl HeartbeatError {
 /// An unpolled renewal of the exact token, owned independently of the receiver waiter.
 pub type ChallengeRenewal =
     futures_util::future::BoxFuture<'static, Result<Option<OwnershipLease>, OwnershipError>>;
+
+/// Resolve placement from the persisted parent and one membership sample.
+pub trait ParentPlacement: Send + Sync {
+    fn preferred_member<'a>(
+        &self,
+        parent: &SandboxId,
+        membership: &'a Membership,
+    ) -> Result<Option<&'a Member>, OwnershipError>;
+}
 
 /// The production adapter uses majority writes and transaction fences. A released
 /// owner row retains its epoch forever; acquisition must never reset that counter.

@@ -1,5 +1,5 @@
 use super::*;
-use crate::agent_ownership::containment_test_support::{manager, Receiver, Store};
+use crate::agent_ownership::coordination::containment_test_support::{manager, Receiver, Store};
 use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 use tokio::time::Instant;
@@ -250,7 +250,7 @@ async fn newer_successor_observes_old_write_termination_before_replacing_custody
 #[tokio::test(start_paused = true)]
 async fn same_member_reclaims_at_capacity_after_expiry_without_releasing_old_token() {
     for pacing in [false, true] {
-        let store = Arc::new(crate::agent_ownership::containment_test_support::Store::default());
+        let store = Arc::new(crate::agent_ownership::coordination::containment_test_support::Store::default());
         let coordinator = manager(store.clone(), pacing, 2).await;
         let old = coordinator
             .acquire(&AgentId("pending".into()))

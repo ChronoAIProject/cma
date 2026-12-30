@@ -1,7 +1,7 @@
 use super::super::authority::ReceiverCancellation;
 use super::super::remaining_ns;
 use super::*;
-use cma_operation_runner::ownership::{
+use crate::ownership::{
     grant_placement_refresh, lease_span_exceeds_minimum, lease_span_is_live, owner_renewal_gate,
     GrantPlacementRefresh, OwnerRenewalGate, RenewalMemberState,
 };

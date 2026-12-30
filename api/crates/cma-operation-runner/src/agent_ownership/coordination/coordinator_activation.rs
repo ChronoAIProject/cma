@@ -131,9 +131,9 @@ mod tests;
 pub(super) mod membership_test_support {
     use super::super::super::Membership;
     use super::*;
-    use crate::agent_ownership::HeartbeatError;
+    use crate::agent_ownership::coordination::HeartbeatError;
 
-    pub(in crate::agent_ownership) struct SampleStore {
+    pub(in crate::agent_ownership::coordination) struct SampleStore {
         initial: Membership,
         pub heartbeat_read_started: std::sync::Mutex<Option<Instant>>,
         pub next_view: std::sync::Mutex<Option<(std::time::Duration, Membership)>>,

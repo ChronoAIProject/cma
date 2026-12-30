@@ -1,6 +1,6 @@
 use super::containment_test_support::{manager, Receiver, Store};
 use super::*;
-use layer3_adapter::owner_protocol::TransportAuthority;
+use cma_sandbox_adapter::owner_protocol::TransportAuthority;
 use std::{
     collections::BTreeSet,
     sync::{atomic::Ordering, Arc},

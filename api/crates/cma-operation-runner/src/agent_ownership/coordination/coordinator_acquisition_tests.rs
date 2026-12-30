@@ -1,5 +1,5 @@
 use super::*;
-use crate::agent_ownership::{
+use crate::agent_ownership::coordination::{
     receiver_diagnostics::capture_acquisition_refusal, test_support::MemoryOwnershipStore,
     HeartbeatError, Member, RetirementIntent,
 };
@@ -638,25 +638,25 @@ impl OwnershipStore for BlockingFirstAgentStore {
     async fn register(
         &self,
         member: Member,
-    ) -> Result<crate::agent_ownership::Membership, OwnershipError> {
+    ) -> Result<crate::agent_ownership::coordination::Membership, OwnershipError> {
         self.inner.register(member).await
     }
     async fn heartbeat(
         &self,
         id: &str,
         draining: bool,
-    ) -> Result<crate::agent_ownership::Membership, OwnershipError> {
+    ) -> Result<crate::agent_ownership::coordination::Membership, OwnershipError> {
         self.inner.heartbeat(id, draining).await
     }
     async fn heartbeat_until(
         &self,
         id: &str,
         until: tokio::time::Instant,
-    ) -> Result<crate::agent_ownership::Membership, HeartbeatError> {
+    ) -> Result<crate::agent_ownership::coordination::Membership, HeartbeatError> {
         self.inner.heartbeat_until(id, until).await
     }
 
-    async fn membership(&self) -> Result<crate::agent_ownership::Membership, OwnershipError> {
+    async fn membership(&self) -> Result<crate::agent_ownership::coordination::Membership, OwnershipError> {
         self.inner.membership().await
     }
     async fn owner(&self, id: &AgentId) -> Result<Option<OwnershipLease>, OwnershipError> {
@@ -686,7 +686,7 @@ impl OwnershipStore for BlockingFirstAgentStore {
     async fn record_receiver_failure(
         &self,
         token: &OwnershipToken,
-        failure: crate::agent_ownership::OwnershipFailure,
+        failure: crate::agent_ownership::coordination::OwnershipFailure,
     ) -> Result<(), OwnershipError> {
         self.inner.record_receiver_failure(token, failure).await
     }

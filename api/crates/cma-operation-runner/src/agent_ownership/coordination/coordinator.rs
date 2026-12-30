@@ -5,16 +5,16 @@ use std::sync::{
 };
 use std::time::Duration;
 
-use cma_operation_runner::agent_ownership::cleanup_pacing::CleanupPacing;
-pub use cma_operation_runner::agent_ownership::lease_operation::bounded;
-use cma_operation_runner::agent_ownership::lease_operation::deadline_exceeded;
-use cma_operation_runner::agent_ownership::{
+use crate::agent_ownership::cleanup_pacing::CleanupPacing;
+pub use crate::agent_ownership::lease_operation::bounded;
+use crate::agent_ownership::lease_operation::deadline_exceeded;
+use crate::agent_ownership::{
     acquisition_locks,
     coordinator_lifecycle::{Lifecycle, LifecyclePort, LifecycleSignals},
     Slot,
 };
 use futures_util::{stream, StreamExt, TryStreamExt};
-use layer3_adapter::owner_protocol::ReceiverPauseLookup;
+use cma_sandbox_adapter::owner_protocol::ReceiverPauseLookup;
 use tokio::sync::{watch, Mutex, RwLock};
 use tokio::time::Instant;
 
@@ -23,13 +23,13 @@ use super::{
     Member, Membership, OwnershipError, OwnershipLease, OwnershipStore, OwnershipToken,
     ReconciliationOwner, STORE_DEADLINE_MS,
 };
-use crate::AgentId;
+use cma_types::AgentId;
 
-pub use cma_operation_runner::agent_ownership::coordinator_reconciliation::ForeignReconciliationOwners;
-use cma_operation_runner::agent_ownership::coordinator_reconciliation::{
+pub use crate::agent_ownership::coordinator_reconciliation::ForeignReconciliationOwners;
+use crate::agent_ownership::coordinator_reconciliation::{
     self, reconciliation_skips_allow_observation, ReconciliationSource,
 };
-use cma_operation_runner::ownership::{lease_span_is_live, preferred_reconciliation_defer};
+use crate::ownership::{lease_span_is_live, preferred_reconciliation_defer};
 #[path = "coordinator_acquisition.rs"]
 mod acquisition;
 #[path = "coordinator_activation.rs"]
@@ -74,7 +74,7 @@ pub struct OwnershipCoordinator {
     cleanup_slots: tokio::sync::Semaphore,
     owned: std::sync::Mutex<BTreeMap<AgentId, Slot<Authority, LeaseWrite>>>,
     #[cfg(feature = "qualification-hooks")]
-    qualification_renewal: std::sync::OnceLock<Arc<dyn crate::qualification::RenewalHook>>,
+    qualification_renewal: std::sync::OnceLock<Arc<dyn crate::agent_ownership::coordination::qualification::RenewalHook>>,
     acquisition: RwLock<()>,
     agent_acquisitions: acquisition_locks::AgentAcquisitionLocks,
     acquired_wake: std::sync::OnceLock<AcquiredWake>,
@@ -193,7 +193,7 @@ impl OwnershipCoordinator {
 
     /// Skip preflight while a lease write runs. Completed or terminated
     /// attempts must reach settlement, even on a skipped heartbeat.
-    pub(crate) fn new_acquisition_deferred(&self, id: &AgentId) -> bool {
+    pub fn new_acquisition_deferred(&self, id: &AgentId) -> bool {
         match self.owned.lock().unwrap().get(id) {
             Some(slot) => slot
                 .acquisition
@@ -467,7 +467,7 @@ fn require_same_token(
     token: &OwnershipToken,
     lease: &OwnershipLease,
 ) -> Result<(), OwnershipError> {
-    if cma_operation_runner::ownership::same_owner(token.identity(), lease.token.identity()) {
+    if crate::ownership::same_owner(token.identity(), lease.token.identity()) {
         Ok(())
     } else {
         Err(OwnershipError::Stale)
@@ -476,7 +476,7 @@ fn require_same_token(
 
 // formal: blocked — Tokio Instant applies the verified store lifetime and observes the local cutoff. | ownership_deadline_rejects_zero_overflow_and_elapsed_local_time
 fn deadline(started: Instant, now_ms: i64, expires_ms: i64) -> Result<Instant, OwnershipError> {
-    let remaining = cma_operation_runner::ownership::renewal_lifetime_ms(now_ms, expires_ms)
+    let remaining = crate::ownership::renewal_lifetime_ms(now_ms, expires_ms)
         .ok_or(OwnershipError::Stale)?;
     let until = started
         .checked_add(Duration::from_millis(remaining))
@@ -541,7 +541,7 @@ impl OwnershipCoordinator {
     /// An unowned Agent only needs its preferred member to check the
     /// queued prompt. This scheduling hint never authorizes a claim.
     // formal: blocked — Retain the placement read, owned-slot guard, and observed clock. | foreign_prompt_preference_obeys_capacity_and_exact_view_expiry
-    pub(crate) fn defer_unowned_prompt(&self, id: &AgentId, parent: &crate::SandboxId) -> bool {
+    pub fn defer_unowned_prompt(&self, id: &AgentId, parent: &cma_types::SandboxId) -> bool {
         let Some(placement) = self.store.parent_placement() else {
             return false;
         };
@@ -574,7 +574,7 @@ impl OwnershipCoordinator {
         self.observe_page_owners(candidates, None).await
     }
 
-    pub(crate) async fn observe_page_owners<'a>(
+    pub async fn observe_page_owners<'a>(
         &self,
         candidates: impl IntoIterator<Item = &'a AgentId>,
         observed: Option<(Instant, Vec<ReconciliationOwner>)>,

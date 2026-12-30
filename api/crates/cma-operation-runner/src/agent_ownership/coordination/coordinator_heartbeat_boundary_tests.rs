@@ -1,6 +1,6 @@
 use super::super::heartbeat::metrics_tests::{assert_heartbeat_observations, assert_observation};
 use super::*;
-use crate::agent_ownership::MaintenanceStep;
+use crate::agent_ownership::coordination::MaintenanceStep;
 
 #[tokio::test(start_paused = true)]
 async fn contained_heartbeat_observes_old_deadline_and_typed_results() {
@@ -276,7 +276,7 @@ async fn adoption_stays_closed_until_every_owner_is_normalized() {
     fixture.store.entered.notified().await;
     assert!(fixture
         .manager
-        .acquire(&crate::AgentId("new".into()))
+        .acquire(&cma_types::AgentId("new".into()))
         .await
         .unwrap()
         .is_none());
@@ -296,7 +296,7 @@ async fn adoption_stays_closed_until_every_owner_is_normalized() {
     ));
     assert!(fixture
         .manager
-        .acquire(&crate::AgentId("new".into()))
+        .acquire(&cma_types::AgentId("new".into()))
         .await
         .unwrap()
         .is_some());

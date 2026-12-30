@@ -21,7 +21,7 @@ impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for Output {
 
 #[tokio::test(start_paused = true)]
 async fn legacy_challenge_refuses_wrong_owner_and_expired_store_deadline() {
-    use layer3_adapter::{owner_protocol::TransportAuthority, AdapterError};
+    use cma_sandbox_adapter::{owner_protocol::TransportAuthority, AdapterError};
 
     for (reply, stage) in [
         (Reply::DifferentToken("agent"), "receiver_same_token"),

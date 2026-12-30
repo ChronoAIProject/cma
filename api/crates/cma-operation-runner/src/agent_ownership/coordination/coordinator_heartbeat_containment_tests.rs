@@ -10,7 +10,7 @@ async fn transient_reply_loss_recovers_same_member_without_extending_unconfirmed
         fixture.store.all.store(true, Ordering::SeqCst);
         let original = fixture.leases().await;
         fixture.store.heartbeat_mode.store(mode, Ordering::SeqCst);
-        let Ok(crate::agent_ownership::MaintenanceStep::RetryAt(next)) =
+        let Ok(crate::agent_ownership::coordination::MaintenanceStep::RetryAt(next)) =
             fixture.manager.maintain_step().await
         else {
             panic!("expected bounded retry");
@@ -27,7 +27,7 @@ async fn transient_reply_loss_recovers_same_member_without_extending_unconfirmed
         fixture.store.heartbeat_mode.store(0, Ordering::SeqCst);
         assert!(matches!(
             fixture.manager.maintain_step().await,
-            Ok(crate::agent_ownership::MaintenanceStep::Confirmed { .. })
+            Ok(crate::agent_ownership::coordination::MaintenanceStep::Confirmed { .. })
         ));
         assert!(fixture.manager.is_ready());
         for (old, current) in original.iter().zip(fixture.leases().await) {

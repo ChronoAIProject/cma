@@ -1,12 +1,12 @@
 use super::*;
-use crate::agent_ownership::MaintenanceStep;
+use crate::agent_ownership::coordination::MaintenanceStep;
 
 #[tokio::test(start_paused = true)]
 async fn legacy_heartbeat_observes_old_deadline_and_typed_results() {
     assert_heartbeat_observations(MaintenancePolicy::Legacy).await;
 }
 
-pub(in crate::agent_ownership::coordinator::renewal_tests) async fn assert_heartbeat_observations(
+pub(in crate::agent_ownership::coordination::coordinator::renewal_tests) async fn assert_heartbeat_observations(
     policy: MaintenancePolicy,
 ) {
     for (mode, before_call, elapsed, outcome) in [
@@ -86,7 +86,7 @@ pub(in crate::agent_ownership::coordinator::renewal_tests) async fn assert_heart
     }
 }
 
-pub(in crate::agent_ownership::coordinator::renewal_tests) fn assert_observation(
+pub(in crate::agent_ownership::coordination::coordinator::renewal_tests) fn assert_observation(
     rendered: &str,
     outcome: &str,
     elapsed: f64,

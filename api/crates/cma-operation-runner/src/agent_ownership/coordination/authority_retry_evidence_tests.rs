@@ -1,12 +1,12 @@
 use super::*;
-use layer3_adapter::owner_protocol::{
+use cma_sandbox_adapter::owner_protocol::{
     OwnershipFailure, OwnershipPhase, ReceiverRevocation, TransportAuthority,
 };
 
 fn authority() -> Arc<Authority> {
     Authority::new(
         OwnershipToken {
-            agent_id: crate::AgentId("agent".into()),
+            agent_id: cma_types::AgentId("agent".into()),
             instance_id: "manager".into(),
             epoch: 1,
             protocol: 1,
@@ -21,7 +21,7 @@ impl ReceiverRevocation for Receiver {
     fn identity(&self) -> String {
         "receiver".into()
     }
-    async fn revoke(&self) -> layer3_adapter::Result<()> {
+    async fn revoke(&self) -> cma_sandbox_adapter::Result<()> {
         Ok(())
     }
 }
@@ -62,7 +62,7 @@ async fn observer_cannot_be_installed_after_receiver_registration() {
 
 #[tokio::test(start_paused = true)]
 async fn challenged_renewal_preserves_the_error_and_retains_the_rejected_write() {
-    use crate::agent_ownership::OwnershipLease;
+    use crate::agent_ownership::coordination::OwnershipLease;
 
     for (field, expected) in [
         ("agent", "renewal returned a different ownership token"),
@@ -74,7 +74,7 @@ async fn challenged_renewal_preserves_the_error_and_retains_the_rejected_write()
         let authority = authority();
         let mut changed = authority.token.clone();
         match field {
-            "agent" => changed.agent_id = crate::AgentId("other-agent".into()),
+            "agent" => changed.agent_id = cma_types::AgentId("other-agent".into()),
             "instance" => changed.instance_id = "other-manager".into(),
             "epoch" => changed.epoch = 2,
             "protocol" => changed.protocol = 2,
@@ -106,7 +106,7 @@ async fn challenged_renewal_preserves_the_error_and_retains_the_rejected_write()
 
 #[tokio::test(start_paused = true)]
 async fn challenged_renewal_replaces_a_valid_write_and_refuses_revoked_authority() {
-    use crate::agent_ownership::OwnershipLease;
+    use crate::agent_ownership::coordination::OwnershipLease;
 
     let authority = authority();
     let until = authority.established_deadline().unwrap();
@@ -156,7 +156,7 @@ async fn local_renewal_cannot_revive_expired_or_revoked_authority() {
 
 #[tokio::test(start_paused = true)]
 async fn authority_expiry_at_the_cutoff_precedes_revocation_and_retirement() {
-    use crate::agent_ownership::RetirementIntent;
+    use crate::agent_ownership::coordination::RetirementIntent;
 
     let token = authority().token.clone();
     let span = std::time::Duration::from_millis(1);
@@ -214,7 +214,7 @@ async fn authority_expiry_at_the_cutoff_precedes_revocation_and_retirement() {
 
 #[tokio::test(start_paused = true)]
 async fn retry_retirement_requires_the_expired_owners_own_heartbeat() {
-    use crate::agent_ownership::heartbeat_retry::RetryState;
+    use crate::agent_ownership::coordination::heartbeat_retry::RetryState;
     use std::time::Duration;
 
     let token = authority().token.clone();

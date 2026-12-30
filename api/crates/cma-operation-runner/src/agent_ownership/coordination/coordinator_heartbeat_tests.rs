@@ -1,7 +1,7 @@
 //! A transient member heartbeat failure skips one tick only while the
 //! established membership deadline holds; it never extends any deadline.
 use super::*;
-use crate::agent_ownership::HEARTBEAT_INTERVAL_MS;
+use crate::agent_ownership::coordination::HEARTBEAT_INTERVAL_MS;
 use std::sync::Mutex as StdMutex;
 use tracing::instrument::WithSubscriber;
 
@@ -341,7 +341,7 @@ async fn non_transient_heartbeat_failures_do_not_report_a_transient_fatal_decisi
 
 #[tokio::test(start_paused = true)]
 async fn maintain_legacy_confirmed_distinguishes_skipped_and_confirmed_ticks() {
-    use crate::agent_ownership::MembershipUpdate;
+    use crate::agent_ownership::coordination::MembershipUpdate;
 
     async fn durable_member_expiry(fixture: &Fixture) -> i64 {
         fixture
@@ -431,7 +431,7 @@ async fn maintain_legacy_confirmed_distinguishes_skipped_and_confirmed_ticks() {
 
 #[tokio::test(start_paused = true)]
 async fn legacy_maintain_step_retries_a_skipped_heartbeat_then_confirms() {
-    use crate::agent_ownership::MaintenanceStep;
+    use crate::agent_ownership::coordination::MaintenanceStep;
 
     for (mode, skip_elapsed) in [(7, Duration::ZERO), (1, Duration::from_secs(2))] {
         let fixture = renewing_fixture().await;

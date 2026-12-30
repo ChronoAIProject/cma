@@ -1,11 +1,11 @@
 use super::{Authority, ReceiverCancellation, Validity};
-use crate::agent_ownership::{OwnershipError, RetirementIntent, Settlement};
-use cma_operation_runner::ownership::{authority_retirement, AuthorityRetirement};
+use crate::agent_ownership::coordination::{OwnershipError, RetirementIntent, Settlement};
+use crate::ownership::{authority_retirement, AuthorityRetirement};
 use std::sync::atomic::Ordering;
 use tokio::time::Instant;
 
 #[derive(Default)]
-pub(in crate::agent_ownership) struct CleanupState {
+pub(in crate::agent_ownership::coordination) struct CleanupState {
     pub settlement: Option<Settlement>,
     pub legacy_forgotten: bool,
     pub local_quiescent: bool,
@@ -13,7 +13,7 @@ pub(in crate::agent_ownership) struct CleanupState {
 }
 
 impl Authority {
-    pub(in crate::agent_ownership) fn cancel_receiver(&self) -> ReceiverCancellation {
+    pub(in crate::agent_ownership::coordination) fn cancel_receiver(&self) -> ReceiverCancellation {
         self.cancel_receiver_from("receiver_cancelled")
     }
 
@@ -21,14 +21,14 @@ impl Authority {
         self.revoke_for("explicit_revocation");
     }
 
-    pub(in crate::agent_ownership) fn revoke_for(&self, source: &'static str) {
+    pub(in crate::agent_ownership::coordination) fn revoke_for(&self, source: &'static str) {
         self.validity
             .send_modify(|state| state.revoke(Instant::now(), source));
     }
 
     // Read the winning transition. A later diagnostic or cleanup attempt
     // cannot change it, even if it reports a different receiver failure.
-    pub(in crate::agent_ownership) fn first_retirement_source(&self) -> Option<&'static str> {
+    pub(in crate::agent_ownership::coordination) fn first_retirement_source(&self) -> Option<&'static str> {
         match *self.validity.borrow() {
             Validity::Live { .. } => None,
             Validity::ReceiverCancelled { source, .. } | Validity::Revoked(source) => Some(source),

@@ -1,8 +1,8 @@
 use super::heartbeat::{HeartbeatObservation, HeartbeatOutcome};
 use super::*;
-use crate::agent_ownership::{HeartbeatError, MaintenanceStep, Membership, HEARTBEAT_INTERVAL_MS};
+use crate::agent_ownership::coordination::{HeartbeatError, MaintenanceStep, Membership, HEARTBEAT_INTERVAL_MS};
 
-use cma_operation_runner::ownership::{
+use crate::ownership::{
     confirmed_local_membership, heartbeat_receipt_is_current, lease_span_is_live, local_member_row,
 };
 

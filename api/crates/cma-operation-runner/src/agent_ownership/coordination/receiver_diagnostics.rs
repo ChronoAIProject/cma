@@ -1,6 +1,6 @@
 use super::{Authority, OwnershipError, OwnershipToken, Settlement};
-use crate::AgentId;
-use layer3_adapter::owner_protocol::{
+use cma_types::AgentId;
+use cma_sandbox_adapter::owner_protocol::{
     OwnershipFailure, OwnershipFailureReason, ReceiverSettlementFailure,
 };
 use sha2::{Digest, Sha256};
@@ -16,7 +16,7 @@ pub(super) fn acquisition_refused(reason: &'static str) {
     let _ = ACQUISITION_REFUSAL.try_with(|refusal| refusal.set(Some(reason)));
 }
 
-pub(crate) async fn capture_acquisition_refusal<T>(
+pub async fn capture_acquisition_refusal<T>(
     acquire: impl Future<Output = T>,
 ) -> (T, Option<&'static str>) {
     ACQUISITION_REFUSAL
@@ -72,7 +72,7 @@ fn digest(value: &str) -> String {
 }
 
 /// Retain lineage from an existing Agent read under its exact execution authority.
-pub fn observe_agent_sandbox(agent: &AgentId, sandbox: &crate::SandboxId) {
+pub fn observe_agent_sandbox(agent: &AgentId, sandbox: &cma_types::SandboxId) {
     if let Some(authority) = super::execution_authority().filter(|a| a.token.agent_id == *agent) {
         authority.observe_diagnostic_sandbox(sandbox.as_str());
     }
@@ -156,9 +156,9 @@ impl Authority {
         &self,
         receiver: &str,
         after_local_drain: bool,
-        cleanup: layer3_adapter::owner_protocol::ReceiverCleanup,
+        cleanup: cma_sandbox_adapter::owner_protocol::ReceiverCleanup,
     ) {
-        use layer3_adapter::owner_protocol::ReceiverCleanup;
+        use cma_sandbox_adapter::owner_protocol::ReceiverCleanup;
         let (outcome, message) = match cleanup {
             ReceiverCleanup::Acknowledged => ("acknowledged", "Receiver revocation acknowledged"),
             ReceiverCleanup::StoppedAfterPause => (

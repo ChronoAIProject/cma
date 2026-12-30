@@ -10,8 +10,8 @@ async fn fresh_batches_check_every_owner_each_tick_without_rewriting_live_leases
     let original = fixture.owners[0].established_deadline();
     let leases = fixture.leases().await;
     let ids: Vec<_> = leases.iter().map(|l| l.token.agent_id.clone()).collect();
-    let period = crate::agent_ownership::HEARTBEAT_INTERVAL_MS;
-    let ticks = crate::agent_ownership::DEFAULT_LEASE_MS / period;
+    let period = crate::agent_ownership::coordination::HEARTBEAT_INTERVAL_MS;
+    let ticks = crate::agent_ownership::coordination::DEFAULT_LEASE_MS / period;
     for _ in 0..ticks {
         tokio::time::advance(Duration::from_millis(period)).await;
         fixture.manager.maintain_step().await.unwrap();
@@ -186,7 +186,7 @@ async fn a_recovered_heartbeat_renews_even_a_fresh_batch() {
     let fixture =
         Fixture::with_batch_policy(2, true, true, MaintenancePolicy::ContainFailures).await;
     fixture.store.heartbeat_mode.store(7, Ordering::SeqCst);
-    let crate::agent_ownership::MaintenanceStep::RetryAt(next) =
+    let crate::agent_ownership::coordination::MaintenanceStep::RetryAt(next) =
         fixture.manager.maintain_step().await.unwrap()
     else {
         panic!("expected a transient heartbeat failure");
@@ -203,7 +203,7 @@ async fn a_recovered_heartbeat_renews_even_a_fresh_batch() {
 
 #[tokio::test(start_paused = true)]
 async fn blocked_batch_preserves_a_second_heartbeat_after_a_transient_refusal() {
-    use crate::agent_ownership::MaintenanceStep;
+    use crate::agent_ownership::coordination::MaintenanceStep;
     let fixture =
         Fixture::with_batch_policy(3, true, true, MaintenancePolicy::ContainFailures).await;
     fixture.store.heartbeat_mode.store(17, Ordering::SeqCst);
@@ -242,7 +242,7 @@ async fn slow_heartbeat_and_partial_retry_share_one_admission_deadline() {
     let started = Instant::now();
     fixture.manager.maintain_step().await.unwrap();
     let cutoff = started + Duration::from_millis(SHORT_MEMBER_LEASE_MS)
-        - crate::agent_ownership::heartbeat_retry::HEARTBEAT_RETRY_BUDGET;
+        - crate::agent_ownership::coordination::heartbeat_retry::HEARTBEAT_RETRY_BUDGET;
     assert_eq!(
         *fixture.store.batch_deadlines.lock().unwrap(),
         [cutoff, cutoff]
@@ -550,7 +550,7 @@ async fn cancelling_batch_maintenance_drops_the_call_and_releases_the_lane() {
 
 #[tokio::test(start_paused = true)]
 async fn fresh_challenge_renews_after_an_unjoined_success_and_live_batches() {
-    use layer3_adapter::owner_protocol::TransportAuthority;
+    use cma_sandbox_adapter::owner_protocol::TransportAuthority;
 
     let fixture =
         Fixture::with_batch_policy(1, true, true, MaintenancePolicy::ContainFailures).await;
@@ -603,7 +603,7 @@ async fn fresh_challenge_renews_after_an_unjoined_success_and_live_batches() {
 
 #[tokio::test(start_paused = true)]
 async fn overlapping_challenges_share_the_unfinished_renewal() {
-    use layer3_adapter::owner_protocol::TransportAuthority;
+    use cma_sandbox_adapter::owner_protocol::TransportAuthority;
 
     let fixture = Fixture::with_policy(1, MaintenancePolicy::ContainFailures).await;
     let owner = &fixture.owners[0];
@@ -628,7 +628,7 @@ async fn overlapping_challenges_share_the_unfinished_renewal() {
 
 #[tokio::test(start_paused = true)]
 async fn dropping_a_challenge_preserves_the_ordinary_stores_admitted_write() {
-    use layer3_adapter::owner_protocol::TransportAuthority;
+    use cma_sandbox_adapter::owner_protocol::TransportAuthority;
 
     let fixture = Fixture::with_policy(1, MaintenancePolicy::ContainFailures).await;
     let owner = &fixture.owners[0];

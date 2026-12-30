@@ -25,7 +25,7 @@ impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for Output {
 
 #[tokio::test(start_paused = true)]
 async fn typed_cleanup_failure_keeps_its_class_and_hashed_receiver_lineage() {
-    use layer3_adapter::owner_protocol::{
+    use cma_sandbox_adapter::owner_protocol::{
         ReceiverCleanup, ReceiverRevocation, ReceiverSettlementFailure as Failure,
         ReceiverSettlementWatch, TransportAuthority,
     };
@@ -40,7 +40,7 @@ async fn typed_cleanup_failure_keeps_its_class_and_hashed_receiver_lineage() {
         fn sandbox_id(&self) -> Option<&str> {
             Some("raw-sandbox-sentinel")
         }
-        async fn revoke(&self) -> layer3_adapter::Result<()> {
+        async fn revoke(&self) -> cma_sandbox_adapter::Result<()> {
             panic!("containment must use typed settlement")
         }
         async fn settle_typed(
@@ -242,7 +242,7 @@ async fn containment_events_distinguish_proofs_and_exclude_raw_identity_error_an
 
 #[tokio::test(start_paused = true)]
 async fn first_retirement_source_survives_late_failures_and_repeated_cleanup() {
-    use layer3_adapter::owner_protocol::{
+    use cma_sandbox_adapter::owner_protocol::{
         OwnershipPhase, ReceiverRevocationSource, TransportAuthority,
     };
 
@@ -314,7 +314,7 @@ async fn first_retirement_source_survives_late_failures_and_repeated_cleanup() {
 
 #[tokio::test(start_paused = true)]
 async fn first_retirement_source_records_drain_once_even_after_a_late_failure() {
-    use layer3_adapter::owner_protocol::{OwnershipPhase, TransportAuthority};
+    use cma_sandbox_adapter::owner_protocol::{OwnershipPhase, TransportAuthority};
     let _other_dispatch = tracing::Dispatch::new(tracing::subscriber::NoSubscriber::default());
     let manager = manager(Arc::new(Store::default()), false, 1).await;
     let owner = manager
