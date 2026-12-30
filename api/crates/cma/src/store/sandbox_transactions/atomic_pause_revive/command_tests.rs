@@ -10,6 +10,77 @@ use layer2_core::sandbox::store::{
 };
 use layer2_core::sandbox::{Agent, AgentLogKind, AgentStatus, AgentWorkState};
 
+#[test]
+fn settled_lost_revive_distinguishes_missing_evidence_and_decode_failure() {
+    use super::lost_revive::settled_loss_rollback;
+    use layer2_core::sandbox::SandboxHomeRecovery;
+    use layer3_adapter::{RuntimeHandle, RuntimeTransitionAction, RuntimeTransitionPermit};
+
+    let mut sandbox = MongoSandboxStore::retained_pause_fixture_sandbox();
+    let mut source = sandbox.runtime.take().unwrap();
+    source.provision_generation = Some(4);
+    source.boot_id = None;
+    sandbox.status = SandboxStatus::Paused;
+    sandbox.lifecycle.runtime_generation_high_water = 5;
+    sandbox.lifecycle.suspended_runtime = Some(Box::new(source.clone()));
+    sandbox.lifecycle.home_recovery = Some(Box::new(SandboxHomeRecovery {
+        home_identity: "retained-home".into(),
+        source_generation: 4,
+        resume_pause: None,
+    }));
+
+    let unlaunched = doc! {
+        "op_committed_phase": "fencing_rollback",
+        "op_revive_rollback_sha256": "",
+        "op_rollback_cause": "deadline",
+        "runtime_image": &source.runtime_version,
+    };
+    assert!(settled_loss_rollback(&sandbox, &unlaunched).unwrap());
+    for field in [
+        "op_runtime_transition_permit",
+        "op_revive_dispatch",
+        "op_revive_rollback_suspend_permit",
+    ] {
+        let mut present_but_invalid = unlaunched.clone();
+        present_but_invalid.insert(field, Bson::Null);
+        assert!(!settled_loss_rollback(&sandbox, &present_but_invalid).unwrap());
+    }
+
+    sandbox.lifecycle.home_recovery.as_mut().unwrap().source_generation = 5;
+    sandbox.lifecycle.suspended_runtime.as_mut().unwrap().provision_generation = Some(5);
+    let dispatch = doc! {
+        "runtime_id": &source.runtime_id,
+        "boot_id": "replacement",
+        "home_identity": "retained-home",
+        "payload_sha256": "dispatch",
+    };
+    let permit = RuntimeTransitionPermit {
+        runtime: RuntimeHandle(source.runtime_id),
+        generation: 4,
+        controller_uid: "controller".into(),
+        resource_version: "original-version".into(),
+        operation_id: "operation".into(),
+        action: RuntimeTransitionAction::Resume,
+    };
+    let mut dispatched = unlaunched.clone();
+    dispatched.insert("op_revive_dispatch", dispatch);
+    dispatched.insert("op_runtime_transition_permit", bson::serialize_to_bson(&permit).unwrap());
+    assert!(settled_loss_rollback(&sandbox, &dispatched).unwrap());
+
+    let mut invalid = dispatched;
+    invalid.insert("op_revive_dispatch", Bson::Int32(1));
+    invalid.insert("op_runtime_transition_permit", Bson::Null);
+    let dispatch_error = bson::deserialize_from_bson::<
+        super::super::ReviveBatchDispatch,
+    >(Bson::Int32(1)).unwrap_err().to_string();
+    assert!(matches!(
+        settled_loss_rollback(&sandbox, &invalid),
+        Err(ApplyError::Domain(SandboxStoreError::Corrupt(message))) if message == dispatch_error
+    ));
+    invalid.insert("op_revive_rollback_sha256", Bson::Int32(1));
+    assert!(!settled_loss_rollback(&sandbox, &invalid).unwrap());
+}
+
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn stopped_revive_source_requires_current_unlaunched_admission() {
