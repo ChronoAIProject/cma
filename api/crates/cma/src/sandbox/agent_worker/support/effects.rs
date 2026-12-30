@@ -3,9 +3,9 @@ use std::sync::{Arc, OnceLock};
 use std::time::{Duration, SystemTime};
 
 use cma_operation_runner::fenced_timeout::{
-    phase_b_budget_ms, startup_custody_plan, startup_purge_action, startup_ready_action,
-    startup_receipt_to_attach, startup_receipt_to_record, wall_budget_open, StartupCustodyRead,
-    StartupPurgeAction, StartupReadyAction,
+    advance_wall_time_ms, phase_b_budget_ms, startup_custody_plan, startup_purge_action,
+    startup_ready_action, startup_receipt_to_attach, startup_receipt_to_record, wall_budget_open,
+    StartupCustodyRead, StartupPurgeAction, StartupReadyAction,
 };
 use cma_operation_runner::receiver::{
     agent_candidate_claim_matches, agent_worker_status_matches, startup_receiver_owner_matches,
@@ -163,7 +163,7 @@ impl AgentOperationClaim {
         })
     }
 
-    // formal: blocked — Apply agent_worker_status_matches and startup_custody_plan before awaiting Store custody and tracking the receiver. Use wall_budget_open and FencedTimeoutGuard for timed effects, and startup_receipt_to_record before retaining the committed receipt. | sandbox::agent_worker_tests::first_message_contention_tests::completed_open_cannot_publish_after_parent_or_lease_custody_changes
+    // formal: blocked — Apply agent_worker_status_matches and startup_custody_plan before Store custody and receiver tracking. Use advance_wall_time_ms, wall_budget_open and FencedTimeoutGuard for timed effects, and startup_receipt_to_record before retaining the committed receipt. | sandbox::agent_worker_tests::first_message_contention_tests::completed_open_cannot_publish_after_parent_or_lease_custody_changes
     pub(in crate::sandbox::agent_worker) async fn execute(
         &self,
         worker: &AgentWorker,
@@ -243,10 +243,7 @@ impl AgentOperationClaim {
             return Ok(Outcome::StaleFence);
         };
         let clock_sample = Instant::now();
-        let clock = || {
-            let ms = i64::try_from(clock_sample.elapsed().as_millis()).unwrap_or(i64::MAX);
-            server_now.saturating_add(ms)
-        };
+        let clock = || advance_wall_time_ms(server_now, clock_sample.elapsed().as_millis());
         if !wall_budget_open(clock(), incumbent.lease_until_ms) {
             return Ok(Outcome::StaleFence);
         }
@@ -296,7 +293,7 @@ impl AgentOperationClaim {
                         Err(AgentOpenError::StartupHold) => {
                             use layer2_core::sandbox::store::{AGENT_RUNTIME_STARTUP_HOLD, AGENT_RUNTIME_STARTUP_HOLD_DETAIL};
                             let delay = worker.failure_retry_delay(&startup.agent, &super::WorkerFailure::retryable(AGENT_RUNTIME_STARTUP_HOLD, AGENT_RUNTIME_STARTUP_HOLD_DETAIL));
-                            persistence.observe_startup_hold(clock().saturating_add(i64::try_from(delay.as_millis()).unwrap_or(i64::MAX)));
+                            persistence.observe_startup_hold(advance_wall_time_ms(clock(), delay.as_millis()));
                             Err(PhaseBError::RetryAfter(delay))
                         }
                         Err(AgentOpenError::StaleFence) => stop(Ok(Outcome::StaleFence)),

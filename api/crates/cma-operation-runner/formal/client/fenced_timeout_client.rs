@@ -180,6 +180,17 @@ pub fn check_retry_saturation() {
     assert(limited == i64::MIN); // checks saturated_timestamp_result with check_retry_saturation in fenced_timeout::retry_time_stays_on_the_original_wall_clock
 }
 
+pub fn check_wall_time_advance(now_ms: i64, span_ms: u128) {
+    let normal = advance_wall_time_ms(-75, 76);
+    let largest_span = advance_wall_time_ms(i64::MIN, u128::MAX);
+    let largest_timestamp = advance_wall_time_ms(i64::MAX - 1, 2);
+    let actual = advance_wall_time_ms(now_ms, span_ms);
+    let ghost effective_span = if span_ms > i64::MAX as u128 { i64::MAX as int } else { span_ms as int };
+    let ghost sum = now_ms as int + effective_span;
+    let ghost exact = if sum > i64::MAX as int { actual == i64::MAX } else { actual as int == sum };
+    assert(normal == 1 && largest_span == -1 && largest_timestamp == i64::MAX && exact); // checks wall_time_advance_result with check_wall_time_advance in fenced_timeout::wall_time_caps_the_span_before_advancing
+}
+
 pub fn check_credential_rollback_scope() {
     let refused = rollback_cause_applies(RollbackCauseKind::CreateCredentialExpiry, RollbackResource::Agent, MajorOpKind::ProvisionSandbox);
     assert(!refused); // checks rollback_scope_result with check_credential_rollback_scope in fenced_timeout::credential_expiry_requires_a_sandbox_create
