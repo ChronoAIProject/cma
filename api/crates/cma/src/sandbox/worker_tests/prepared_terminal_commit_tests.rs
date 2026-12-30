@@ -1,4 +1,4 @@
-use crate::sandbox::worker::fenced_timeout::{constructed, OperationContext};
+use crate::sandbox::worker::fenced_timeout::{constructed, Confirmed, OperationContext};
 use crate::store::MongoSandboxStore;
 use cma_service_migrations::atomic_lifecycle::OUTBOX_DEBTS;
 use futures_util::TryStreamExt;
@@ -17,6 +17,16 @@ use std::sync::{Arc, Mutex};
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_FAILPOINT_URI pointing at a failpoint-enabled replica set"]
 async fn prepared_create_terminal_reconciles_committed_reply_loss() {
+    exercise_terminal_reply_loss(CommitFault::Committed).await;
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_FAILPOINT_URI pointing at a failpoint-enabled replica set"]
+async fn prepared_create_terminal_uncommitted_reply_leaves_successor_custody() {
+    exercise_terminal_reply_loss(CommitFault::Uncommitted).await;
+}
+
+async fn exercise_terminal_reply_loss(fault: CommitFault) {
     let uri = std::env::var("CHRONO_TEST_MONGODB_FAILPOINT_URI").unwrap();
     let prefix = format!("cma_prepared_terminal_{}", uuid::Uuid::new_v4().simple());
     let commits = Arc::new(Mutex::new(Vec::new()));
@@ -39,7 +49,14 @@ async fn prepared_create_terminal_reconciles_committed_reply_loss() {
         app_name: prefix.clone(),
         commits,
     };
-    constructed(|| super::prepared_terminal_transactions(&client, &prefix, Some(&loss))).await;
+    constructed(|| super::prepared_terminal_transactions(&client, &prefix, Some((&loss, fault))))
+        .await;
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum CommitFault {
+    Committed,
+    Uncommitted,
 }
 
 pub(super) struct CommitReplyLoss {
@@ -57,32 +74,47 @@ impl CommitReplyLoss {
         assert!(self.commits.lock().unwrap().is_empty());
     }
 
-    pub(super) async fn arm(&self) -> i64 {
+    pub(super) fn assert_one_commit(&self) {
+        assert_eq!(self.commits.lock().unwrap().len(), 1);
+    }
+
+    pub(super) async fn arm(&self, fault: CommitFault) -> i64 {
         self.clear_commits();
+        let mut data = doc! {
+            "appName": &self.app_name,
+            "failCommands": ["commitTransaction"],
+            "errorLabels": [mongodb::error::UNKNOWN_TRANSACTION_COMMIT_RESULT],
+        };
+        // MongoDB error_codes.yml assigns 50 to MaxTimeMSExpired.
+        match fault {
+            CommitFault::Committed => {
+                // A write concern error follows execution of the commit.
+                data.insert(
+                    "writeConcernError",
+                    doc! {
+                        "code": 50_i32,
+                        "codeName": "MaxTimeMSExpired",
+                        "errmsg": "injected Prepared Sandbox commit acknowledgement loss",
+                    },
+                );
+            }
+            CommitFault::Uncommitted => {
+                data.insert("errorCode", 50_i32);
+            }
+        }
         let response = self
             .admin
             .run_command(doc! {
                 "configureFailPoint": "failCommand",
                 "mode": "alwaysOn",
-                "data": {
-                    "appName": &self.app_name,
-                    "failCommands": ["commitTransaction"],
-                    "errorLabels": [mongodb::error::UNKNOWN_TRANSACTION_COMMIT_RESULT],
-                    // MongoDB error_codes.yml assigns 50 to MaxTimeMSExpired.
-                    // The write concern error follows execution of the commit.
-                    "writeConcernError": {
-                        "code": 50_i32,
-                        "codeName": "MaxTimeMSExpired",
-                        "errmsg": "injected Prepared Sandbox commit acknowledgement loss",
-                    },
-                },
+                "data": data,
             })
             .await
             .unwrap();
         entries(&response)
     }
 
-    pub(super) async fn finish(&self, before: i64) {
+    pub(super) async fn finish(&self, before: i64) -> Document {
         let response = self
             .admin
             .run_command(doc! {"configureFailPoint": "failCommand", "mode": "off"})
@@ -98,6 +130,62 @@ impl CommitReplyLoss {
             commits.iter().all(|commit| commit == &commits[0]),
             "all ambiguous replies must belong to one transaction"
         );
+        commits[0].0.clone()
+    }
+
+    pub(super) async fn reclaim_after_process_exit(
+        &self,
+        abandoned: Document,
+        database: &Database,
+        store: &MongoSandboxStore,
+        incumbent: &OperationContext,
+    ) -> OperationContext {
+        // Reap only the abandoned test session so it releases its transaction locks.
+        self.admin
+            .run_command(doc! {"killSessions": [abandoned]})
+            .await
+            .unwrap();
+        let phases = store.sandbox_phases("provisioning");
+        let expired = phases.server_time_ms().await.unwrap() - 1;
+        let mut previous = incumbent.clone();
+        previous.lease.lease_until_ms = expired;
+        let updated = database
+            .collection::<Document>("sandboxes")
+            .update_one(
+                doc! {
+                    "_id": incumbent.sandbox_id.as_str(),
+                    "op_lease.op_id": &incumbent.lease.op_id,
+                    "op_lease.op_fence": i64::try_from(incumbent.lease.op_fence).unwrap(),
+                    "op_terminal_result": {"$exists": false},
+                },
+                doc! {"$set": {"op_lease.lease_until_ms": expired}},
+            )
+            .await
+            .unwrap();
+        assert_eq!(updated.matched_count, 1);
+        let Confirmed::Applied(successor) = phases
+            .claim_expired_operation(&previous, "prepared-successor", previous.owner_epoch + 1)
+            .await
+            .unwrap()
+        else {
+            panic!("the successor must reclaim the uncommitted operation");
+        };
+        assert_eq!(successor.lease.op_id, incumbent.lease.op_id);
+        assert_eq!(successor.lease.op_kind, incumbent.lease.op_kind);
+        assert_eq!(successor.lease.phase, incumbent.lease.phase);
+        assert_eq!(
+            successor.lease.originating_fence(),
+            incumbent.lease.originating_fence()
+        );
+        assert_eq!(successor.lease.op_fence, incumbent.lease.op_fence + 1);
+        assert_eq!(
+            successor.lease.deadline_at_ms,
+            incumbent.lease.deadline_at_ms
+        );
+        assert_eq!(successor.runtime_generation, incumbent.runtime_generation);
+        assert_eq!(successor.quiescence_target, incumbent.quiescence_target);
+        assert_eq!(successor.quiescence_key(), incumbent.quiescence_key());
+        successor
     }
 }
 
@@ -273,6 +361,24 @@ impl TerminalSnapshot {
             );
             assert!(home_releases.is_empty());
         }
+    }
+
+    pub(super) fn assert_uncommitted(mut self, before: Self, incumbent: &OperationContext) {
+        use layer2_core::sandbox::lifecycle::OpExecPhase;
+
+        // Phase C saves its publication session before opening a transaction.
+        // Losing the reply leaves that session for recovery without settling the parent.
+        if incumbent.lease.phase == OpExecPhase::Executing {
+            let reservation = self.parent.remove("op_create_publication_session").unwrap();
+            let reservation = reservation.as_document().unwrap();
+            assert_eq!(reservation.get_str("op_id").unwrap(), incumbent.lease.op_id);
+            assert_eq!(
+                reservation.get_i64("op_fence").unwrap(),
+                i64::try_from(incumbent.lease.op_fence).unwrap()
+            );
+        }
+        assert!(!self.parent.contains_key("op_terminal_result"));
+        assert_eq!(self, before);
     }
 }
 

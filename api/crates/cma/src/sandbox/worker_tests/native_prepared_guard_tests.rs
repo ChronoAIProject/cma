@@ -286,12 +286,15 @@ pub(in crate::sandbox::worker_tests) async fn assert_prepared_terminal_transacti
 async fn prepared_terminal_transactions(
     client: &mongodb::Client,
     prefix: &str,
-    reply_loss: Option<&prepared_terminal_commit_tests::CommitReplyLoss>,
+    reply_loss: Option<(
+        &prepared_terminal_commit_tests::CommitReplyLoss,
+        prepared_terminal_commit_tests::CommitFault,
+    )>,
 ) {
     use crate::sandbox::credential::tests::RoutedCredentialProvider;
     use crate::sandbox::worker::fenced_timeout::{
-        Confirmed, QuiescenceAuthority, QuiescenceEvidence, QuiescenceProof, RollbackCause,
-        TimeoutPersistence,
+        Confirmed, OperationContext, QuiescenceAuthority, QuiescenceEvidence, QuiescenceProof,
+        RollbackCause, TimeoutPersistence,
     };
     use crate::sandbox::worker::native_create::{CreateRollbackReceipt, PreparedCreateReceipt};
     use crate::store::MongoSandboxStore;
@@ -371,14 +374,14 @@ async fn prepared_terminal_transactions(
             );
             ctx.lease.phase = OpExecPhase::FencingRollback;
         }
-        let success = || PreparedCreateReceipt {
+        let success = |claim: &OperationContext| PreparedCreateReceipt {
             parent: parent.clone(),
             lineage: lineage.clone(),
             credential: authority.clone(),
             resources: PrepareAgentResourcesResponse::new(
-                ctx.lease.op_fence,
+                claim.lease.op_fence,
                 PrepareAgentResourcesReceipt {
-                    rt_op_id: ctx
+                    rt_op_id: claim
                         .keys()
                         .supervisor_operation_key("prepare_agent_resources")
                         .to_string(),
@@ -398,17 +401,17 @@ async fn prepared_terminal_transactions(
                 },
             ),
         };
-        let proof = || {
+        let proof = |claim: &OperationContext| {
             QuiescenceProof::confirm(
-                &ctx,
+                claim,
                 QuiescenceEvidence::Allocation {
                     authority: QuiescenceAuthority {
-                        action_key: ctx.quiescence_key().to_string(),
-                        runtime_generation: ctx.runtime_generation,
-                        owner_member: ctx.lease.owner_member.clone(),
-                        owner_epoch: ctx.owner_epoch,
+                        action_key: claim.quiescence_key().to_string(),
+                        runtime_generation: claim.runtime_generation,
+                        owner_member: claim.lease.owner_member.clone(),
+                        owner_epoch: claim.owner_epoch,
                     },
-                    target: ctx.quiescence_target.clone(),
+                    target: claim.quiescence_target.clone(),
                     late_requests_fenced: true,
                     inventory_complete: true,
                     surviving_pods: 0,
@@ -458,6 +461,23 @@ async fn prepared_terminal_transactions(
             detached_home: None,
             claim_cleanup: checkpoint.clone(),
         };
+        let publish = async |store: &MongoSandboxStore, claim: &OperationContext, at: &str| {
+            if rollback {
+                store
+                    .commit_create_rollback(
+                        claim,
+                        proof(claim),
+                        RollbackCause::EffectRefused,
+                        failed(),
+                        at,
+                    )
+                    .await
+            } else {
+                store
+                    .commit_prepared_create(claim, &custody, success(claim), at)
+                    .await
+            }
+        };
         let parent_row = database.collection::<Document>("sandboxes");
         let filter = doc! {"_id": parent.id.as_str()};
         let events_before = store.sandbox_events(&parent.id, 0, 100).await.unwrap();
@@ -472,21 +492,7 @@ async fn prepared_terminal_transactions(
                 )
                 .await
                 .unwrap();
-            let rejected = if rollback {
-                store
-                    .commit_create_rollback(
-                        &ctx,
-                        proof(),
-                        RollbackCause::EffectRefused,
-                        failed(),
-                        &at,
-                    )
-                    .await
-            } else {
-                store
-                    .commit_prepared_create(&ctx, &custody, success(), &at)
-                    .await
-            };
+            let rejected = publish(&store, &ctx, &at).await;
             assert_eq!(rejected, Err(SandboxStoreError::Conflict), "{collection}");
             assert_eq!(
                 parent_row
@@ -516,26 +522,66 @@ async fn prepared_terminal_transactions(
         } else {
             None
         };
-        let before = if let Some(loss) = reply_loss {
-            Some(loss.arm().await)
-        } else {
-            None
+        use prepared_terminal_commit_tests::{CommitFault, TerminalSnapshot};
+        let ctx = match reply_loss {
+            None => {
+                assert_eq!(
+                    publish(&store, &ctx, &at).await.unwrap(),
+                    Confirmed::Applied(())
+                );
+                ctx
+            }
+            Some((loss, CommitFault::Committed)) => {
+                let before = loss.arm(CommitFault::Committed).await;
+                let applied = publish(&store, &ctx, &at).await;
+                loss.finish(before).await;
+                assert_eq!(applied.unwrap(), Confirmed::Replayed(()));
+                ctx
+            }
+            Some((loss, CommitFault::Uncommitted)) => {
+                let original = TerminalSnapshot::read(&database, &store, &parent.id).await;
+                let before = loss.arm(CommitFault::Uncommitted).await;
+                let refused = publish(&store, &ctx, &at).await;
+                let abandoned = loss.finish(before).await;
+                assert!(matches!(refused, Err(SandboxStoreError::Unavailable(_))));
+                TerminalSnapshot::read(&database, &store, &parent.id)
+                    .await
+                    .assert_uncommitted(original, &ctx);
+                let successor = loss
+                    .reclaim_after_process_exit(abandoned, &database, &store, &ctx)
+                    .await;
+                let acquired = TerminalSnapshot::read(&database, &store, &parent.id).await;
+                // A stale receipt/proof may name the same Claim and command, but must not publish.
+                loss.clear_commits();
+                assert_eq!(
+                    publish(&store, &ctx, &at).await.unwrap(),
+                    Confirmed::StaleFence
+                );
+                loss.assert_no_commit();
+                assert_eq!(
+                    TerminalSnapshot::read(&database, &store, &parent.id).await,
+                    acquired
+                );
+                assert_eq!(
+                    success(&successor).resources.receipt,
+                    success(&ctx).resources.receipt
+                );
+                // The successor uses the same physical finality and fresh write authority.
+                if rollback {
+                    assert_eq!(
+                        store.prepared_claim_cleanup(&successor).await.unwrap(),
+                        Some(checkpoint.clone())
+                    );
+                }
+                loss.clear_commits();
+                assert_eq!(
+                    publish(&store, &successor, &at).await.unwrap(),
+                    Confirmed::Applied(())
+                );
+                loss.assert_one_commit();
+                successor
+            }
         };
-        let applied = if rollback {
-            store
-                .commit_create_rollback(&ctx, proof(), RollbackCause::EffectRefused, failed(), &at)
-                .await
-        } else {
-            store
-                .commit_prepared_create(&ctx, &custody, success(), &at)
-                .await
-        };
-        if let Some(loss) = reply_loss {
-            loss.finish(before.unwrap()).await;
-            assert_eq!(applied.unwrap(), Confirmed::Replayed(()));
-        } else {
-            assert_eq!(applied.unwrap(), Confirmed::Applied(()));
-        }
         let snapshot = async || {
             let mut snapshots = Vec::new();
             for (collection, id) in rows {
@@ -580,26 +626,12 @@ async fn prepared_terminal_transactions(
         };
         let fresh = MongoSandboxStore::open(client, &name).await.unwrap();
         let later = layer2_core::rfc3339_at(SystemTime::now() + Duration::from_secs(60));
-        if let Some(loss) = reply_loss {
+        if let Some((loss, _)) = reply_loss {
             loss.clear_commits();
         }
-        let replay = if rollback {
-            fresh
-                .commit_create_rollback(
-                    &ctx,
-                    proof(),
-                    RollbackCause::EffectRefused,
-                    failed(),
-                    &later,
-                )
-                .await
-        } else {
-            fresh
-                .commit_prepared_create(&ctx, &custody, success(), &later)
-                .await
-        };
+        let replay = publish(&fresh, &ctx, &later).await;
         assert_eq!(replay.unwrap(), Confirmed::Replayed(()));
-        if let Some(loss) = reply_loss {
+        if let Some((loss, _)) = reply_loss {
             loss.assert_no_commit();
         }
         assert_eq!(snapshot().await, committed);
