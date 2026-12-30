@@ -7,7 +7,9 @@ use cma_platform::profiles::references::reference_is_readable;
 use cma_platform::profiles::{ProfileVisibility, SandboxProfileAvailability};
 use cma_platform::settings_defaults::InitialSettings;
 use cma_platform::settings_storage::{read_settings, update_pipeline};
-use cma_types::{CoreError, StoreError, SubjectId};
+use cma_types::{
+    AgentProfileId, CoreError, SandboxProfileId, StoreError, SubjectId, WorkspaceProfileId,
+};
 use mongodb::bson::{doc, Bson, DateTime};
 use serde_json::json;
 
@@ -1492,3 +1494,6 @@ mod profile_catalog_authorization;
 
 #[path = "boundary/profile_service_trust.rs"]
 mod profile_service_trust;
+
+#[path = "boundary/profile_initial_publication_contract.rs"]
+mod profile_initial_publication_contract;

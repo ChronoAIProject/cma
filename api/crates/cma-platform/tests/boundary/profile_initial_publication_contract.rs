@@ -1,7 +1,6 @@
 //! Shared memory/Mongo behavior contract for deterministic private creation.
-use super::*;
-use crate::ids::{AgentProfileId, SandboxProfileId, SubjectId, WorkspaceProfileId};
-use crate::profiles::PublicValueTestScanner;
+use super::{AgentProfileId, SandboxProfileId, SubjectId, WorkspaceProfileId};
+use cma_platform::profiles::*;
 
 const NOW: &str = "2026-11-16T00:00:00Z";
 
@@ -293,7 +292,7 @@ where
 /// Exercise the production deterministic helper as well as the store primitive.
 pub async fn verify_creation<S>(first: std::sync::Arc<S>, second: std::sync::Arc<S>)
 where
-    S: super::owned_creation::ProfileCreationStore + 'static,
+    S: ProfileCreationStore + 'static,
 {
     let bounds = ProfileCapacityBounds {
         min_cpu_millis: 1,
@@ -451,7 +450,6 @@ async fn retry_unavailable<T>(
     }
 }
 
-#[cfg(test)]
 #[tokio::test]
 async fn initial_publication_memory_preserves_one_revision_and_explicit_publish() {
     let first = InMemoryProfileStore::default();

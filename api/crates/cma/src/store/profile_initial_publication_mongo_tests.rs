@@ -1,4 +1,8 @@
+#[path = "../../../cma-platform/tests/boundary/profile_initial_publication_contract.rs"]
+mod initial_publication_contract;
+
 use super::profile_mongo::MongoProfileStore;
+use layer2_core::ids::{AgentProfileId, SandboxProfileId, SubjectId, WorkspaceProfileId};
 use mongodb::{bson::doc, options::ClientOptions, Client};
 
 #[tokio::test]
@@ -46,8 +50,8 @@ async fn run(ambiguous: bool) {
     // appName scopes injection to these two clients. Disable the failpoint and
     // remove the disposable database before propagating an assertion panic.
     let result = tokio::spawn(async move {
-        layer2_core::profiles::initial_publication_contract::verify(&first, &second).await;
-        layer2_core::profiles::initial_publication_contract::verify_creation(
+        initial_publication_contract::verify(&first, &second).await;
+        initial_publication_contract::verify_creation(
             std::sync::Arc::new(first),
             std::sync::Arc::new(second),
         )

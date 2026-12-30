@@ -14,8 +14,6 @@ pub mod draft_mutation;
 pub mod draft_save;
 pub mod index_plan;
 pub mod indexes;
-#[cfg(any(test, feature = "test-support"))]
-pub mod initial_publication_contract;
 pub mod lookup;
 mod marketplace;
 pub mod mongo_documents;
