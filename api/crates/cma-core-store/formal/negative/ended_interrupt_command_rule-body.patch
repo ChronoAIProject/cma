@@ -1,0 +1,7 @@
+--- a/src/ended_interrupt_settlement/rules.rs
++++ b/src/ended_interrupt_settlement/rules.rs
+@@ -22,3 +22,3 @@
+         && evidence.event_cursor >= evidence.turn
+-        && evidence.event_cursor < evidence.operation
++        && evidence.event_cursor <= evidence.operation
+ }

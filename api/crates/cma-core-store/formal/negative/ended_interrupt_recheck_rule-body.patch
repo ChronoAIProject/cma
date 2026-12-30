@@ -1,0 +1,7 @@
+--- a/src/ended_interrupt_settlement/rules.rs
++++ b/src/ended_interrupt_settlement/rules.rs
+@@ -28,3 +28,3 @@
+ pub fn accepts_recheck(blocked: bool, changed_turn: bool) -> bool {
+-    !blocked || changed_turn
++    !blocked && changed_turn
+ }

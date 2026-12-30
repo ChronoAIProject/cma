@@ -1,0 +1,7 @@
+--- a/src/ended_interrupt_settlement/rules.rs
++++ b/src/ended_interrupt_settlement/rules.rs
+@@ -55,3 +55,3 @@
+         && evidence.credential
+-        && evidence.audit_revision <= evidence.command_revision
++        && evidence.audit_revision < evidence.command_revision
+         && evidence.command_kind
