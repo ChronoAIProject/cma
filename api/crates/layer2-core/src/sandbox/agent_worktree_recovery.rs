@@ -11,63 +11,8 @@ use super::{
 };
 use crate::{Caller, Capability, SubjectId, WorktreeId};
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct AgentWorktreeRecovery {
-    pub operation_id: String,
-    pub requested_by: SubjectId,
-    pub admitted_at: String,
-    pub original_worktree: Worktree,
-    pub original_failure: TypedFailure,
-    pub original_cleanup_debt: WorktreeAddFailureEvidence,
-    pub original_agent_revision: u64,
-    pub original_log_sequence: u64,
-    pub original_next_fence: u64,
-    pub successor_worktree_id: WorktreeId,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct WorktreeAddFailureEvidence {
-    #[serde(rename = "step")]
-    action: WorktreeAddAction,
-    pub operation_id: String,
-    pub request_sha256: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-enum WorktreeAddAction {
-    #[serde(rename = "add_worktree")]
-    Add,
-}
-
-impl WorktreeAddFailureEvidence {
-    fn from_debt(debt: &AgentCleanupDebt) -> Option<Self> {
-        let worktree =
-            AgentCleanupDebt::worktree(debt.operation_id.clone(), debt.request_sha256.clone());
-        (debt == &worktree).then_some(Self {
-            action: WorktreeAddAction::Add,
-            operation_id: debt.operation_id.clone(),
-            request_sha256: debt.request_sha256.clone(),
-        })
-    }
-
-    fn matches(&self, worktree: &Worktree, workspace_name: &str) -> bool {
-        let operation_id = format!("worktree:{workspace_name}:{}:add:v1", worktree.name);
-        if self.operation_id != operation_id {
-            return false;
-        }
-        self.request_sha256 == worktree_add_digest(workspace_name, worktree)
-    }
-
-    fn matches_recorded_worktree(&self, worktree: &Worktree) -> bool {
-        worktree
-            .path
-            .strip_prefix(super::workspace::SANDBOX_HOME)
-            .and_then(|path| path.strip_suffix(&format!("/.worktrees/{}", worktree.name)))
-            .is_some_and(|name| !name.is_empty() && self.matches(worktree, name))
-    }
-}
+pub use super::worktree_recovery_records::{AgentWorktreeRecovery, WorktreeAddFailureEvidence};
+use super::worktree_recovery_records::worktree_add_digest;
 
 pub struct AgentWorktreeRecoveryContext<'a> {
     pub agent: &'a Agent,
@@ -123,17 +68,6 @@ pub fn worktree_add_cleanup_debt(workspace: &Workspace, worktree: &Worktree) -> 
         format!("worktree:{}:{}:add:v1", workspace.name, worktree.name),
         worktree_add_digest(&workspace.name, worktree),
     )
-}
-
-fn worktree_add_digest(workspace_name: &str, worktree: &Worktree) -> String {
-    // The recorded add receipt used length-prefixed UTF-8 fields in this order.
-    let mut digest = Sha256::new();
-    digest.update(b"chrono.worktree.add.v1\0");
-    for field in [workspace_name, &worktree.name, &worktree.base_commit] {
-        digest.update(u32::try_from(field.len()).unwrap_or(u32::MAX).to_be_bytes());
-        digest.update(field.as_bytes());
-    }
-    format!("{:x}", digest.finalize())
 }
 
 pub(super) fn exact_recorded_worktree_debt(debt: &AgentCleanupDebt, worktree: &Worktree) -> bool {
