@@ -45,6 +45,7 @@ pub mod restart_rollback_stop;
 pub mod retirement_archive;
 pub mod retirement_command_settlement;
 pub mod rules;
+pub mod segment_indexed_capture;
 pub mod segment_indexed_turn;
 pub mod segment_output_page;
 pub mod segment_response_advance;

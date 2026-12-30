@@ -33,6 +33,7 @@ mod reservation_snapshot_witnesses_client;
 mod restart_acceptance_receipt_client;
 mod restart_rollback_stop_client;
 mod retirement_command_settlement_client;
+mod segment_indexed_capture_client;
 mod segment_indexed_turn_client;
 mod segment_output_page_client;
 mod segment_response_advance_client;

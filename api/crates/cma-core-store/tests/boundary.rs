@@ -68,6 +68,8 @@ mod restart_acceptance_receipt;
 mod restart_rollback_stop;
 #[path = "boundary/retirement_command_settlement.rs"]
 mod retirement_command_settlement;
+#[path = "boundary/segment_indexed_capture.rs"]
+mod segment_indexed_capture;
 #[path = "boundary/segment_indexed_turn.rs"]
 mod segment_indexed_turn;
 #[path = "boundary/segment_output_page.rs"]
