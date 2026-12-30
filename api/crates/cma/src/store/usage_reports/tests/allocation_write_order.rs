@@ -151,3 +151,63 @@ async fn daily_rollups_do_not_regress_after_an_older_snapshot_finishes() {
 async fn cold_rollups_do_not_regress_after_an_older_snapshot_finishes() {
     late_snapshot(true).await;
 }
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn stale_allocation_projection_rebuilds_at_the_same_watermark() {
+    let store = fixture().await;
+    let day = (now() / DAY - 2) * DAY;
+    let mut state = state(0, day);
+    state.last_observed_at = day + 120;
+    state.revision = 3;
+    state.source_seq = 3;
+    state.source_revision = 3;
+    seed(&store, std::slice::from_ref(&state)).await;
+    let mut checkpoint = history_batch::event(&state, 1, day + 60);
+    checkpoint.ended_at = checkpoint.started_at;
+    checkpoint.quantity = Default::default();
+    let events = [
+        history_batch::event(&state, 0, day),
+        checkpoint,
+        history_batch::event(&state, 2, day + 60),
+    ];
+    store
+        .collection("sandbox_usage_events")
+        .insert_many(events.iter().map(|event| event_document(event).unwrap()))
+        .await
+        .unwrap();
+    let range = Range {
+        from: day,
+        to: day + 120,
+    };
+    let mut stale = cma_usage::sandbox_metrics::allocation::project(&state, &events, range);
+    stale.period.complete = false;
+    let update = cma_usage::usage_rollups::cache_update(&state, range, &stale).unwrap();
+    store.allocation_cache_updates(vec![update]).await.unwrap();
+    store
+        .collection(CACHE)
+        .update_one(
+            doc! {},
+            doc! {"$set": {"record.schema_version": 2_i64}, "$unset": {"revision_evidence": ""}},
+        )
+        .await
+        .unwrap();
+    let actual = store
+        .allocation_periods(
+            &mut store.snapshot().await.unwrap(),
+            std::slice::from_ref(&state),
+            range,
+        )
+        .await
+        .unwrap();
+    let period = &actual[state.sandbox_id.as_str()].period;
+    assert!(period.complete);
+    assert_eq!(period.unknown_seconds, 0);
+    assert_eq!(period.uptime_seconds, 120.0);
+    let rows = cache(&store).await;
+    let record = rows[0].get_document("record").unwrap();
+    assert_eq!(record.get_i64("source_watermark").unwrap(), 3);
+    assert_eq!(record.get_i64("schema_version").unwrap(), 3);
+    assert!(rows[0].get_document("revision_evidence").is_ok());
+    store.db.drop().await.unwrap();
+}

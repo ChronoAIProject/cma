@@ -1,0 +1,7 @@
+--- a/src/sandbox_metrics/allocation/revision_chain_spec.rs
++++ b/src/sandbox_metrics/allocation/revision_chain_spec.rs
+@@ -22,3 +22,3 @@
+ pub open spec fn complete_coverage(chain: RevisionChain, unknown_seconds: u64, result: bool) -> bool {
+-    result <==> chain.contiguous && unknown_seconds == 0
++    chain.contiguous && unknown_seconds == 0 ==> result
+ }

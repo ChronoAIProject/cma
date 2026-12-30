@@ -1,0 +1,7 @@
+--- a/src/sandbox_metrics/allocation/revision_chain.rs
++++ b/src/sandbox_metrics/allocation/revision_chain.rs
+@@ -17,3 +17,3 @@
+             last: None,
+-            contiguous: true,
++            contiguous: false,
+         }

@@ -212,7 +212,11 @@ fn prepare_group_missing(
             // overlapping days, in the same full-width revision order.
             let selected: Vec<_> = events
                 .iter()
-                .filter(|event| event.ended_at > slice.from && event.started_at < slice.to)
+                .filter(|event| {
+                    (event.ended_at > slice.from
+                        || (event.started_at == slice.from && event.ended_at == slice.from))
+                        && event.started_at < slice.to
+                })
                 .cloned()
                 .collect();
             let projection = allocation::project(state, &selected, *slice);

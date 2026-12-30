@@ -1,3 +1,5 @@
+mod allocation_midnight;
+mod allocation_revision_chain;
 mod aggregate_rules;
 mod quantize;
 mod projection;
