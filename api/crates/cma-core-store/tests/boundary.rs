@@ -740,3 +740,6 @@ mod delete_publication;
 
 #[path = "boundary/account_fence.rs"]
 mod account_fence;
+
+#[path = "boundary/capacity_recovery_format2.rs"]
+mod capacity_recovery_format2;

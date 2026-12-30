@@ -1,0 +1,7 @@
+//! Persisted MongoDB definitions for Agent capacity recovery work.
+
+/// JSON validator for the stored format-2 work and result.
+pub const FORMAT2_SCHEMA: &str = include_str!("agent_capacity_recovery/format2.schema.json");
+
+/// Ordered JSON index definitions for the format-2 collection.
+pub const FORMAT2_INDEXES: &str = include_str!("agent_capacity_recovery/format2.indexes.json");
