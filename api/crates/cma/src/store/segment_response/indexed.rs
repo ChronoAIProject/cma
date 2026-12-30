@@ -16,7 +16,6 @@ use mongodb::{
     ClientSession,
 };
 
-#[path = "../../../../cma-core-store/src/segment_output_page.rs"]
 mod output;
 mod points;
 mod turn;
