@@ -25,7 +25,30 @@ impl RuntimeActivitySourceContext {
     }
 }
 
+impl PartialEq for RuntimeActivitySnapshot {
+    // formal: blocked — The vector's BTreeMap rows supply exact ordered counter observations. | retained_activity_stamp_rule, activity_source_equality_rule, activity_desktop_equality_rule, activity_row_equality_rule
+    fn eq(&self, other: &Self) -> bool {
+        let left = self.retained_stamp();
+        let right = other.retained_stamp();
+        left.matches_retained(&right)
+            && self.source.matches_observation(&other.source)
+            && self.desktop.matches_observation(&other.desktop)
+            && self.vector.matches_observation(&other.vector)
+    }
+}
+
 impl RuntimeActivitySnapshot {
+    // formal: no decision — Borrow the storage identity and copy this snapshot's time and watermark.
+    fn retained_stamp(&self) -> RuntimeActivityStamp<'_> {
+        RuntimeActivityStamp {
+            capture_started_at_ms: self.capture_started_at_ms,
+            capture_completed_at_ms: self.capture_completed_at_ms,
+            watermark_seconds: self.watermark.seconds,
+            watermark_increment: self.watermark.increment,
+            storage_incarnation: &self.storage_incarnation,
+        }
+    }
+
     pub fn validate(&self) -> Result<(), SandboxStoreError> {
         self.source.validate()?;
         self.vector.validate()?;

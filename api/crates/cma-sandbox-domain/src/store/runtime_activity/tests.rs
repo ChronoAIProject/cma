@@ -143,6 +143,14 @@ fn admission_compares_exact_final_context_without_rebasing_counter() {
     current.capture_started_at_ms += 10;
     current.capture_completed_at_ms += 10;
     value.compare_current(&current, 1_000_010).unwrap();
+    assert_ne!(current, value.final_observation);
+    let mut later_watermark = value.clone();
+    later_watermark.final_observation.watermark.increment += 1;
+    later_watermark.validate_at(1_000_000).unwrap();
+    assert_ne!(later_watermark, value);
+    let mut drifted_storage = value.clone();
+    drifted_storage.initial.storage_incarnation = "replacement".into();
+    assert_ne!(drifted_storage, value);
     current.vector.sandbox.revision = Some(2);
     assert!(value.compare_current(&current, 1_000_010).is_err());
     assert_eq!(value.final_observation.vector.sandbox.revision, Some(1));

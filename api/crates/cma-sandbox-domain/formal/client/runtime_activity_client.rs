@@ -3,6 +3,7 @@ use cma_sandbox_domain::store::runtime_activity::{
     capture_lease_active, capture_watermark_seconds,
     valid_activity_header, valid_activity_identity, valid_activity_source_context, valid_activity_source_name,
     valid_capture_interval, RuntimeActivityCoverage, RuntimeActivityDesktop, RuntimeActivitySourceContext,
+    RuntimeActivityStamp,
 };
 use vstd::string::StringSliceAdditionalSpecFns;
 use vstd::prelude::*;
@@ -22,6 +23,26 @@ pub fn check_capture_watermark_seconds(at_ms: i64) {
         let first = result->0 as int * 1_000;
         first <= at_ms as int && at_ms as int - first < 1_000
     });
+}
+
+pub fn check_retained_activity_stamp(left: &RuntimeActivityStamp<'_>, right: &RuntimeActivityStamp<'_>) {
+    let original = RuntimeActivityStamp {
+        capture_started_at_ms: 1, capture_completed_at_ms: 3,
+        watermark_seconds: 1, watermark_increment: 0, storage_incarnation: "storage",
+    };
+    let advanced = RuntimeActivityStamp {
+        capture_started_at_ms: 1, capture_completed_at_ms: 3,
+        watermark_seconds: 1, watermark_increment: 1, storage_incarnation: "storage",
+    };
+    let same = original.matches_retained(&original);
+    let changed = original.matches_retained(&advanced);
+    assert(same && !changed); // checks retained_activity_stamp_rule with runtime_activity_client::check_retained_activity_stamp in store_cases::activity_window_respects_uncertainty_and_checked_time
+    let equal = left.matches_retained(right);
+    assert(equal ==> left.capture_started_at_ms == right.capture_started_at_ms
+        && left.capture_completed_at_ms == right.capture_completed_at_ms);
+    assert(equal ==> left.watermark_seconds == right.watermark_seconds
+        && left.watermark_increment == right.watermark_increment);
+    assert(equal ==> left.storage_incarnation@ == right.storage_incarnation@);
 }
 
 pub fn check_capture_lease(expiry: Option<u64>, at_ms: i64) {

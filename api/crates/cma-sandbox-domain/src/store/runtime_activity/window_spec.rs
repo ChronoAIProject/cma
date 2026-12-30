@@ -1,5 +1,16 @@
 verus! {
 
+pub open spec fn retained_activity_stamp(value: &RuntimeActivityStamp<'_>) -> (i64, i64, u32, u32, Seq<char>) {
+    (value.capture_started_at_ms, value.capture_completed_at_ms, value.watermark_seconds,
+        value.watermark_increment, value.storage_incarnation@)
+}
+
+pub open spec fn retained_activity_stamp_rule(
+    left: &RuntimeActivityStamp<'_>, right: &RuntimeActivityStamp<'_>, result: bool,
+) -> bool {
+    result == (retained_activity_stamp(left) == retained_activity_stamp(right))
+}
+
 pub open spec fn capture_lease_rule(expiry: Option<u64>, at_ms: i64, result: Option<bool>) -> bool {
     let expires = expiry->0 as int * 1_000;
     &&& (result is Some <==> expiry is Some && expires <= i64::MAX as int)

@@ -29,7 +29,7 @@ pub use vector_rules::{
 pub use vector_rules::{activity_rows_match, ActivityCounterValues, ActivityRowObservation, RuntimeActivityCounter};
 pub use window::{
     activity_window_is_current, capture_lease_active, capture_watermark_seconds,
-    valid_capture_interval, RUNTIME_ACTIVITY_MAX_AGE_MS,
+    valid_capture_interval, RuntimeActivityStamp, RUNTIME_ACTIVITY_MAX_AGE_MS,
     RUNTIME_ACTIVITY_QUIET_MS,
 };
 
@@ -40,7 +40,7 @@ pub struct RuntimeActivityWatermark {
     pub increment: u32,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RuntimeActivitySnapshot {
     pub source: RuntimeActivitySourceContext,

@@ -359,7 +359,7 @@ fn activity_capture_distinguishes_retained_and_pending_work() {
 #[test]
 fn activity_window_respects_uncertainty_and_checked_time() {
     use cma_sandbox_domain::store::runtime_activity::{
-        activity_window_is_current, capture_lease_active, capture_watermark_seconds, valid_capture_interval,
+        activity_window_is_current, capture_lease_active, capture_watermark_seconds, valid_capture_interval, RuntimeActivityStamp,
     };
 
     assert_eq!(capture_lease_active(None, 0), None);
@@ -369,6 +369,13 @@ fn activity_window_respects_uncertainty_and_checked_time() {
     assert_eq!(capture_watermark_seconds(4_294_967_295_999), Some(u32::MAX));
     assert_eq!(capture_watermark_seconds(4_294_967_296_000), None);
     assert_eq!(capture_watermark_seconds(i64::MIN), None);
+    let stamp = RuntimeActivityStamp {
+        capture_started_at_ms: 1, capture_completed_at_ms: 3,
+        watermark_seconds: 1, watermark_increment: 0, storage_incarnation: "storage",
+    };
+    assert!(stamp.matches_retained(&stamp));
+    let later = RuntimeActivityStamp { watermark_increment: 1, ..stamp };
+    assert!(!stamp.matches_retained(&later));
     assert_eq!(capture_lease_active(Some(1), 999), Some(true));
     assert_eq!(capture_lease_active(Some(1), 1_000), Some(false));
     assert_eq!(capture_lease_active(Some(9_223_372_036_854_775), i64::MAX), Some(false));

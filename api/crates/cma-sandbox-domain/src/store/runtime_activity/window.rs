@@ -3,6 +3,27 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 include!("window_spec.rs");
 
+/// The recorded time, watermark and storage identity identify one exact sample.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct RuntimeActivityStamp<'a> {
+    pub capture_started_at_ms: i64,
+    pub capture_completed_at_ms: i64,
+    pub watermark_seconds: u32,
+    pub watermark_increment: u32,
+    pub storage_incarnation: &'a str,
+}
+
+impl RuntimeActivityStamp<'_> {
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures retained_activity_stamp_rule(self, other, result)))]
+    pub fn matches_retained(&self, other: &Self) -> bool {
+        self.capture_started_at_ms == other.capture_started_at_ms
+            && self.capture_completed_at_ms == other.capture_completed_at_ms
+            && self.watermark_seconds == other.watermark_seconds
+            && self.watermark_increment == other.watermark_increment
+            && self.storage_incarnation == other.storage_incarnation
+    }
+}
+
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub const RUNTIME_ACTIVITY_QUIET_MS: i64 = 900_000;
 #[cfg_attr(verus_keep_ghost, verus_verify)]
