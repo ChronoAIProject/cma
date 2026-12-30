@@ -12,7 +12,10 @@ use std::collections::HashSet;
 use crate::store::agent_log_integrity::TransactionLogError;
 use crate::store::sandbox_mongo::is_duplicate_key;
 
-pub(in crate::store) const COLLECTION: &str = "agent_log_gates";
+pub(in crate::store) use cma_core_store::agent_log_storage::AGENT_LOG_GATES as COLLECTION;
+use cma_core_store::agent_log_storage::{
+    fence_agent_log_gate, insert_agent_log_gate, replace_agent_log_gate,
+};
 #[path = "writer_gate_slots.rs"]
 pub(in crate::store) mod slots;
 const MAX_COHORT: usize = 64;
@@ -235,10 +238,15 @@ pub(in crate::store) async fn select_and_fence(
         )
         .into());
     }
-    let result = database.collection::<Document>(COLLECTION).update_one(
-        doc! {"_id":name.as_str(),"format_version":1_i64,"revision":gate.revision,"admission_fence":gate.admission_fence,"policy.enabled":true},
-        doc! {"$inc":{"admission_fence":1_i64}},
-    ).session(session).await.map_err(TransactionLogError::Driver)?;
+    let result = fence_agent_log_gate(
+        database,
+        name.as_str(),
+        gate.revision,
+        gate.admission_fence,
+        session,
+    )
+    .await
+    .map_err(TransactionLogError::Driver)?;
     if result.matched_count != 1 {
         return Err(SandboxStoreError::Conflict.into());
     }
@@ -282,19 +290,22 @@ pub(in crate::store) async fn replace(
             .map_or_else(Vec::new, |gate| gate.slots.clone()),
     };
     let row = bson::serialize_to_document(&next).map_err(|_| invalid())?;
-    let collection = database.collection::<Document>(COLLECTION);
     if let Some(current) = current {
-        let result = collection.replace_one(
-            doc! {"_id":name.as_str(),"format_version":1_i64,"revision":expected_revision,"admission_fence":current.admission_fence},
+        let result = replace_agent_log_gate(
+            database,
+            name.as_str(),
+            expected_revision,
+            current.admission_fence,
             row,
-        ).session(session).await.map_err(TransactionLogError::Driver)?;
+            session,
+        )
+        .await
+        .map_err(TransactionLogError::Driver)?;
         if result.matched_count != 1 {
             return Err(SandboxStoreError::Conflict.into());
         }
     } else {
-        collection
-            .insert_one(row)
-            .session(session)
+        insert_agent_log_gate(database, row, session)
             .await
             .map_err(|error| {
                 if is_duplicate_key(&error) {

@@ -437,3 +437,64 @@ pub fn prepared_active_agent_write(
         doc! { "$set": { "agent_log_head_revision": head_revision } },
     )
 }
+
+pub const AGENT_LOG_GATES: &str = "agent_log_gates";
+
+/// Record admission against the exact enabled gate observed by the caller.
+// formal: blocked — Advance the persisted fence in the caller's transaction. | MongoDB driver | real_capture_rollover_requires_finite_admission_and_survives_gate_close
+pub async fn fence_agent_log_gate(
+    database: &Database,
+    gate: &str,
+    revision: i64,
+    admission_fence: i64,
+    session: &mut ClientSession,
+) -> mongodb::error::Result<mongodb::results::UpdateResult> {
+    database
+        .collection::<Document>(AGENT_LOG_GATES)
+        .update_one(
+            doc! {
+                "_id": gate, "format_version": 1_i64, "revision": revision,
+                "admission_fence": admission_fence, "policy.enabled": true,
+            },
+            doc! { "$inc": { "admission_fence": 1_i64 } },
+        )
+        .session(session)
+        .await
+}
+
+/// Replace a gate only at its observed policy revision and admission fence.
+// formal: blocked — Apply the original operator CAS in the caller's transaction. | MongoDB driver | real_capture_rollover_requires_finite_admission_and_survives_gate_close
+pub async fn replace_agent_log_gate(
+    database: &Database,
+    gate: &str,
+    revision: i64,
+    admission_fence: i64,
+    row: Document,
+    session: &mut ClientSession,
+) -> mongodb::error::Result<mongodb::results::UpdateResult> {
+    database
+        .collection::<Document>(AGENT_LOG_GATES)
+        .replace_one(
+            doc! {
+                "_id": gate, "format_version": 1_i64, "revision": revision,
+                "admission_fence": admission_fence,
+            },
+            row,
+        )
+        .session(session)
+        .await
+}
+
+/// Insert the first policy so a competing creator encounters the original unique key.
+// formal: blocked — Insert the complete initial gate document in the supplied session. | MongoDB driver | additive_control_schema_accepts_typed_records_and_refuses_shape_drift
+pub async fn insert_agent_log_gate(
+    database: &Database,
+    row: Document,
+    session: &mut ClientSession,
+) -> mongodb::error::Result<mongodb::results::InsertOneResult> {
+    database
+        .collection::<Document>(AGENT_LOG_GATES)
+        .insert_one(row)
+        .session(session)
+        .await
+}
