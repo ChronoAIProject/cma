@@ -1,0 +1,5 @@
+--- a/src/workspace_worker/prepared_rules_spec.rs
++++ b/src/workspace_worker/prepared_rules_spec.rs
+@@ -4 +4 @@
+-    result == ((profile_index, recovering) == (Some(0u16), false))
++    result == ((profile_index, recovering) == (Some(0u16), false)) || (result && recovering)

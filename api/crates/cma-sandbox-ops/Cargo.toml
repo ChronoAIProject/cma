@@ -618,3 +618,46 @@ instead = ["layer2-core", "layer3-adapter"]
 check = "person"
 text = "Use the owning store for durable publication and the adapter for provider absence observations."
 instead = ["layer2-core", "layer3-adapter"]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Qualify retained runtime inspection and durable preparation evidence for Workspace transfer."
+items = [
+    "workspace_worker::prepared",
+    "workspace_worker::prepared::accepts_prepared_completion",
+    "workspace_worker::prepared::inspect_prepared",
+    "workspace_worker::prepared::transfer_is_eligible",
+    "workspace_worker::prepared::valid_prepare_receipt",
+    "workspace_worker::prepared::valid_setup_receipt",
+    "workspace_worker::prepared::validate_prepared_inspection",
+    "workspace_worker::prepared_rules",
+    "workspace_worker::prepared_rules::ObservedRuntime",
+    "workspace_worker::prepared_rules::ObservedRuntime::generation",
+    "workspace_worker::prepared_rules::ObservedRuntime::handle",
+    "workspace_worker::prepared_rules::ObservedRuntime::running",
+    "workspace_worker::prepared_rules::ObservedRuntime::sandbox_id",
+    "workspace_worker::prepared_rules::PreparedReadiness",
+    "workspace_worker::prepared_rules::PreparedReadiness::InvalidIdentity",
+    "workspace_worker::prepared_rules::PreparedReadiness::Ready",
+    "workspace_worker::prepared_rules::PreparedReadiness::Unavailable",
+    "workspace_worker::prepared_rules::PreparedSource",
+    "workspace_worker::prepared_rules::PreparedSource::ConnectedRepository",
+    "workspace_worker::prepared_rules::PreparedSource::NoSourceCommit",
+    "workspace_worker::prepared_rules::PreparedSource::PublicSnapshot",
+    "workspace_worker::prepared_rules::PreparedSource::UnpinnedRepository",
+    "workspace_worker::prepared_rules::WorkspaceReceiptKey",
+    "workspace_worker::prepared_rules::WorkspaceReceiptKey::operation_id",
+    "workspace_worker::prepared_rules::WorkspaceReceiptKey::request_sha256",
+    "workspace_worker::prepared_rules::WorkspaceReceiptKey::workspace_id",
+    "workspace_worker::prepared_rules::admits_prepared_publication",
+    "workspace_worker::prepared_rules::admits_prepared_transfer",
+    "workspace_worker::prepared_rules::matches_prepared_command",
+    "workspace_worker::prepared_rules::matches_prepared_command_count",
+    "workspace_worker::prepared_rules::matches_prepared_observation",
+    "workspace_worker::prepared_rules::matches_prepared_tree",
+    "workspace_worker::prepared_rules::prepared_readiness",
+    "workspace_worker::prepared_rules::same_workspace_receipt_key",
+    "workspace_worker::prepared_rules::valid_commit",
+    "workspace_worker::prepared_rules::valid_sha256",
+    "workspace_worker::prepared_rules::workspace_hex",
+]

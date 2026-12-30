@@ -1,0 +1,5 @@
+--- a/src/workspace_worker/prepared_rules.rs
++++ b/src/workspace_worker/prepared_rules.rs
+@@ -120 +120 @@
+-            recorded.is_some() && source_valid && recorded == reference
++            recorded.is_some() && source_valid

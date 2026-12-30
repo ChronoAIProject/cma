@@ -351,3 +351,4 @@ include!("worker_lifecycle.rs");
 include!("reopen.rs");
 
 include!("worker_custody.rs");
+include!("prepared_workspace.rs");

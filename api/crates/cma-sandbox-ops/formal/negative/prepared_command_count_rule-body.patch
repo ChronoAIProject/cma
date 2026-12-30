@@ -1,0 +1,5 @@
+--- a/src/workspace_worker/prepared_rules.rs
++++ b/src/workspace_worker/prepared_rules.rs
+@@ -167 +167 @@
+-    requested == reported
++    requested >= reported

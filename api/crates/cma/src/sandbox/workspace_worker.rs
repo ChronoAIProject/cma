@@ -14,16 +14,11 @@ use layer2_core::sandbox::{
     Sandbox, SandboxEventKind, SandboxStatus, Workspace, WorkspaceSource, WorkspaceStatus,
 };
 use layer2_core::{rfc3339_at, WorkspaceId};
-use layer3_adapter::{
-    RuntimeHandle, SandboxAdapter, WorkspaceRequest, WorkspaceSetupRequest,
-    WorkspaceSource as RuntimeWorkspaceSource,
-};
+use layer3_adapter::{RuntimeHandle, SandboxAdapter, WorkspaceSource as RuntimeWorkspaceSource};
 
 use cma_sandbox_ops::workspace_worker::authority::same_parent_operation;
 
-use self::support::{
-    claimed_fence, failure, valid_prepare_receipt, valid_setup_receipt, WorkerFailure,
-};
+use self::support::{claimed_fence, failure, WorkerFailure};
 
 mod execution;
 mod failure_settlement;

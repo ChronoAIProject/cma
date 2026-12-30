@@ -1459,3 +1459,5 @@ mod reopen;
 
 #[path = "boundary/worker_custody.rs"]
 mod worker_custody;
+#[path = "boundary/prepared_workspace.rs"]
+mod prepared_workspace;

@@ -1,0 +1,4 @@
+--- a/src/workspace_worker/prepared_rules.rs
++++ b/src/workspace_worker/prepared_rules.rs
+@@ -85 +84,0 @@
+-        && expected.request_sha256 == observed.request_sha256

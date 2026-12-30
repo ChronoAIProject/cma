@@ -1,0 +1,5 @@
+--- a/src/workspace_worker/prepared_rules_spec.rs
++++ b/src/workspace_worker/prepared_rules_spec.rs
+@@ -21 +21 @@
+-    result == ((empty, preparation_count, credential_count, prepare_receipt, setup_receipt) == (true, 0usize, 0usize, true, true))
++    result == ((empty, preparation_count, credential_count, prepare_receipt, setup_receipt) == (true, 0usize, 0usize, true, true)) || (result && !setup_receipt)

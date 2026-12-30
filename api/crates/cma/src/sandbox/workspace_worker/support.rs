@@ -1,55 +1,18 @@
 use layer2_core::sandbox::TypedFailure;
-use layer3_adapter::{
-    AdapterError, SetupReceipt, WorkspaceReceipt, WorkspaceRequest, WorkspaceSetupRequest,
-};
+use layer3_adapter::AdapterError;
 
 pub(super) use cma_sandbox_ops::workspace_worker::authority::{
     claimed_fence, workspace_effect_budget, workspace_mutation_provenance,
 };
 
-pub(super) fn valid_commit(commit: &str) -> bool {
-    matches!(commit.len(), 40 | 64) && commit.bytes().all(|byte| byte.is_ascii_hexdigit())
-}
+use cma_sandbox_ops::workspace_worker::prepared_rules;
 
-pub(super) fn valid_prepare_receipt(
-    request: &WorkspaceRequest,
-    receipt: &WorkspaceReceipt,
-    expected_path: &str,
-) -> bool {
-    receipt.operation_id == request.operation_id
-        && receipt.request_sha256 == request.request_sha256
-        && receipt.workspace_id == request.workspace_id
-        && receipt.name == request.name
-        && receipt.path == expected_path
-        && valid_commit(&receipt.resolved_commit)
-        && match &request.source {
-            layer3_adapter::WorkspaceSource::RepositorySnapshot { reference, .. } => {
-                receipt.source_commit.as_deref().is_some_and(valid_commit)
-                    && (request.repository_connection_id.is_none()
-                        || &receipt.source_commit == reference)
-            }
-            layer3_adapter::WorkspaceSource::PublicRepositorySnapshot { commit, .. } => {
-                receipt.source_commit.as_ref() == Some(commit)
-            }
-            _ => receipt.source_commit.is_none(),
-        }
-}
-
-pub(super) fn valid_setup_receipt(request: &WorkspaceSetupRequest, receipt: &SetupReceipt) -> bool {
-    receipt.operation_id == request.operation_id
-        && receipt.request_sha256 == request.request_sha256
-        && receipt.workspace_id == request.workspace_id
-        && receipt.commands.len() == request.commands.len()
-        && receipt.commands.iter().enumerate().all(|(index, command)| {
-            command.index == index as u32
-                && command.exit_code == 0
-                && valid_sha256(&command.stdout_sha256)
-                && valid_sha256(&command.stderr_sha256)
-        })
+pub(super) fn valid_commit(value: &str) -> bool {
+    prepared_rules::valid_commit(value.as_bytes())
 }
 
 pub(super) fn valid_sha256(value: &str) -> bool {
-    value.len() == 64 && value.bytes().all(|byte| byte.is_ascii_hexdigit())
+    prepared_rules::valid_sha256(value.as_bytes())
 }
 
 #[derive(Debug)]
@@ -178,7 +141,11 @@ pub(super) fn failure(error: AdapterError) -> WorkerFailure {
 
 #[cfg(test)]
 mod tests {
-    use layer3_adapter::{CommandReceipt, WorkspaceSource};
+    use cma_sandbox_ops::workspace_worker::prepared::{valid_prepare_receipt, valid_setup_receipt};
+    use layer3_adapter::{
+        CommandReceipt, SetupReceipt, WorkspaceReceipt, WorkspaceRequest, WorkspaceSetupRequest,
+        WorkspaceSource,
+    };
 
     use super::*;
 

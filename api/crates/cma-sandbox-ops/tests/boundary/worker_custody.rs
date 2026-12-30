@@ -404,7 +404,7 @@ fn restart_source(process: &RuntimeStatus) -> AgentRestartSource {
     }
 }
 
-fn workspace_fixture(sandbox: &Sandbox) -> Workspace {
+pub(super) fn workspace_fixture(sandbox: &Sandbox) -> Workspace {
     let at = "2026-09-05T00:00:00Z";
     Workspace {
         id: WorkspaceId("workspace-original".into()),
