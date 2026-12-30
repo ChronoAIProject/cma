@@ -28,7 +28,12 @@ pub fn completion_authority(
     if abort_phase.is_some() {
         return Ok(abort_phase);
     }
-    if observed_barrier.is_none() || observed_barrier.flatten() == Some("settled") {
+    let allows_completion = match observed_barrier {
+        None => true,
+        Some(Some(state)) => state == "settled",
+        Some(None) => false,
+    };
+    if allows_completion {
         Ok(None)
     } else {
         Err(UNSETTLED)
