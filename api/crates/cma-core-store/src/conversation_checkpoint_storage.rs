@@ -17,6 +17,13 @@ use mongodb::{
 
 use crate::CoreStore;
 
+pub mod rules;
+
+use rules::{
+    fields as checkpoint_fields, may_reopen, CheckpointAnchor, FieldWrite, PublicationKind,
+    SuccessorAnchor,
+};
+
 pub enum CheckpointWriteError {
     Domain(SandboxStoreError),
     Driver(mongodb::error::Error),
@@ -59,20 +66,27 @@ pub enum Publication<'a> {
 }
 
 impl Publication<'_> {
-    // formal: open — Prove the live lease and checkpoint field order before the BSON write.
+    // formal: core — Apply the lease and checkpoint field plan while preserving BSON insertion order. | conversation_checkpoint_storage::rules::fields
     pub fn install(
         self,
         row: &Document,
         fields: &mut Document,
-        lease_record: impl FnOnce(&Document, &str) -> Document,
+        lease_record: impl Fn(&Document, &str) -> Document,
     ) -> Result<(), SandboxStoreError> {
-        match self {
-            Self::Live(value) => {
-                fields.insert(LEASE_FIELD, lease_record(row, &value.update_id));
-                set_field(fields, value)
+        let (kind, value) = match self {
+            Self::Live(value) => (PublicationKind::Live, value),
+            Self::Settlement(value) => (PublicationKind::Settlement, value),
+        };
+        let (lease, checkpoint) = checkpoint_fields(kind);
+        for write in lease.into_iter().chain([checkpoint]) {
+            match write {
+                FieldWrite::Lease => {
+                    fields.insert(LEASE_FIELD, lease_record(row, &value.update_id));
+                }
+                FieldWrite::Checkpoint => set_field(fields, value)?,
             }
-            Self::Settlement(value) => set_field(fields, value),
         }
+        Ok(())
     }
 }
 
@@ -115,7 +129,7 @@ pub fn read(row: &Document) -> Result<Option<AgentMessageCheckpoint>, SandboxSto
 }
 
 /// Only output that carries into the verified successor can pin its attachment.
-// formal: open — Prove the exact retained conversation, runtime generation, turn, and anchor.
+// formal: open — The domain checkpoint advance must prove which anchor it retains before may_reopen checks that anchor.
 pub fn reopened_stream(
     row: &Document,
     current: &Agent,
@@ -125,7 +139,21 @@ pub fn reopened_stream(
     Ok(read(row)?
         .and_then(|checkpoint| checkpoint.advance(current, next))
         .filter(|checkpoint| {
-            checkpoint.runtime_generation == target_generation && checkpoint.matches(next)
+            may_reopen(
+                CheckpointAnchor {
+                    conversation: &checkpoint.native_conversation_id,
+                    generation: checkpoint.runtime_generation,
+                    turn: checkpoint.active_turn,
+                    sequence: checkpoint.after_seq,
+                },
+                SuccessorAnchor {
+                    conversation: next.conversation.conversation_id.as_deref(),
+                    generation: next.conversation.runtime_generation,
+                    turn: next.conversation.active_turn,
+                    sequence: next.conversation.last_seq,
+                },
+                target_generation,
+            )
         })
         .and_then(|checkpoint| checkpoint.output)
         .map(|output| output.stream_id))
