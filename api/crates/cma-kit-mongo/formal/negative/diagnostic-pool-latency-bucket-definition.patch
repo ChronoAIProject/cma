@@ -1,5 +1,5 @@
 --- a/src/diagnostics/rules_spec.rs
 +++ b/src/diagnostics/rules_spec.rs
-@@ -124 +124 @@
+@@ -124,1 +124,1 @@
 -    index <= 6 && index as int == pool_latency_index(micros as int)
 +    index <= 6 && (micros != 1_001 ==> index as int == pool_latency_index(micros as int))

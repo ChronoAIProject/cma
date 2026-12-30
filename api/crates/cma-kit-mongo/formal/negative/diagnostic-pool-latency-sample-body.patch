@@ -1,7 +1,5 @@
 --- a/src/diagnostics/rules.rs
 +++ b/src/diagnostics/rules.rs
-@@ -272,2 +272,2 @@
+@@ -272,1 +272,1 @@
 -    sample.buckets[bucket] = sample.buckets[bucket].saturating_add(1);
--}
 +    sample.buckets[bucket] = sample.buckets[bucket].saturating_add(2);
-+}
