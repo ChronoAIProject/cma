@@ -65,10 +65,9 @@ impl Episode {
         let remaining = self.confirmed_until - now;
         let window = heartbeat_write_window(
             remaining.as_nanos(),
-            self.failures == 0 && full + FINAL_HEARTBEAT_WINDOW > self.confirmed_until,
-            Duration::from_millis(STORE_DEADLINE_MS / 2).as_nanos() as u64,
+            self.failures,
+            STORE_DEADLINE_MS,
             FINAL_HEARTBEAT_WINDOW.as_nanos() as u64,
-            Duration::from_millis(heartbeat_retry_spacing_ms(self.failures)).as_nanos() as u64,
         );
         match window {
             HeartbeatWriteWindow::ShareLease { reserve_ns } => {

@@ -229,19 +229,23 @@ pub open spec fn receiver_handshake_result(event: ReceiverHandshake, result: Rec
 }
 
 pub open spec fn heartbeat_write_window_result(
-    remaining_ns: u128, first_write_overlaps_response: bool, reserve_cap_ns: u64,
-    response_ns: u64, spacing_ns: u64, result: HeartbeatWriteWindow,
+    remaining_ns: u128, prior_failures: u32, store_ms: u64,
+    response_ns: u64, result: HeartbeatWriteWindow,
 ) -> bool {
-    let fits_two_responses = (remaining_ns as int) >= 2 * (response_ns as int);
-    let write_shares_lease = first_write_overlaps_response && fits_two_responses;
-    let lease_share = remaining_ns as int / 2;
-    let budget_share = reserve_cap_ns as int;
-    &&& (result is ShareLease <==> write_shares_lease)
+    let available = remaining_ns as int;
+    let response = response_ns as int;
+    let store = store_ms as int * 1_000_000;
+    let shares = prior_failures == 0 && 2 * response <= available < store + response;
+    let budget_share = (store_ms as int / 2) * 1_000_000;
+    let latch = (prior_failures == 0 && available < response + 250_000_000)
+        || (prior_failures == 1 && available < response + 500_000_000)
+        || (prior_failures >= 2 && available < response + 1_000_000_000);
+    &&& (result is ShareLease <==> shares)
     &&& (result matches HeartbeatWriteWindow::ShareLease { reserve_ns } ==>
-        reserve_ns as int <= lease_share && reserve_ns as int <= budget_share
-        && (reserve_ns as int == lease_share || reserve_ns as int == budget_share))
+        reserve_ns as int <= available / 2 && reserve_ns as int <= budget_share
+        && (reserve_ns as int == available / 2 || reserve_ns as int == budget_share || reserve_ns == u64::MAX))
     &&& (result matches HeartbeatWriteWindow::UseStoreBudget { latch_final } ==>
-        latch_final == ((remaining_ns as int) < (response_ns as int) + spacing_ns as int))
+        latch_final == latch)
 }
 
 pub open spec fn heartbeat_episode_start_result(

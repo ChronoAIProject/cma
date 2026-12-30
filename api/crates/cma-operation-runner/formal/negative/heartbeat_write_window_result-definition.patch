@@ -1,13 +1,6 @@
 --- a/src/ownership_spec.rs
 +++ b/src/ownership_spec.rs
-@@ -214,7 +214,9 @@
-     let write_shares_lease = first_write_overlaps_response && fits_two_responses;
-     let lease_share = remaining_ns as int / 2;
-     let budget_share = reserve_cap_ns as int;
--    &&& (result is ShareLease <==> write_shares_lease)
-+    &&& ((remaining_ns as int) != 2 * (response_ns as int) ==>
-+        (result is ShareLease <==> write_shares_lease))
-+    &&& (result is ShareLease ==> write_shares_lease)
-     &&& (result matches HeartbeatWriteWindow::ShareLease { reserve_ns } ==>
-         reserve_ns as int <= lease_share && reserve_ns as int <= budget_share
-         && (reserve_ns as int == lease_share || reserve_ns as int == budget_share))
+@@ -243,1 +243,2 @@
+-    &&& (result is ShareLease <==> shares)
++    &&& (shares ==> result is ShareLease)
++    &&& (result is ShareLease ==> shares || available == store + response)

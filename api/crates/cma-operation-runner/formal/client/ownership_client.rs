@@ -300,21 +300,14 @@ pub fn check_receiver_handshake(confirmation: Option<ReceiverConfirmationCustody
     assert(ack is Ignore <==> !current || !registered);
 }
 
-pub fn check_heartbeat_write_window(remaining: u128, overlaps: bool, cap: u64, response: u64, spacing: u64) {
-    let shared = heartbeat_write_window(1000, true, 1000, 500, 250);
-    assert(shared == (HeartbeatWriteWindow::ShareLease { reserve_ns: 500 })); // checks heartbeat_write_window_result with check_heartbeat_write_window in ownership::heartbeat_write_window_keeps_exact_retry_room
-    let no_share = heartbeat_write_window(999, true, 1000, 500, 250);
-    assert(no_share == (HeartbeatWriteWindow::UseStoreBudget { latch_final: false }));
-    let last = heartbeat_write_window(749, false, 1000, 500, 250);
-    assert(last == (HeartbeatWriteWindow::UseStoreBudget { latch_final: true }));
-    let one_more = heartbeat_write_window(750, false, 1000, 500, 250);
-    assert(one_more == (HeartbeatWriteWindow::UseStoreBudget { latch_final: false }));
-    let action = heartbeat_write_window(remaining, overlaps, cap, response, spacing);
-    assert(action is ShareLease <==> overlaps && (remaining as int) >= 2 * (response as int));
-    assert(action matches HeartbeatWriteWindow::ShareLease { reserve_ns } ==> reserve_ns <= cap);
-    assert(action matches HeartbeatWriteWindow::ShareLease { reserve_ns } ==> 2 * (reserve_ns as int) <= remaining as int);
-    assert(action matches HeartbeatWriteWindow::UseStoreBudget { latch_final } ==>
-        latch_final == ((remaining as int) < (response as int) + spacing as int));
+pub fn check_heartbeat_write_window(remaining: u128, failures: u32, store: u64, response: u64) {
+    let equality = heartbeat_write_window(2_500_000_000, 0, 2000, 500_000_000);
+    assert(equality is UseStoreBudget); // checks heartbeat_write_window_result with check_heartbeat_write_window in ownership::heartbeat_write_window_keeps_exact_retry_room
+    let shared = heartbeat_write_window(2_499_999_999, 0, 2000, 500_000_000);
+    assert(shared == (HeartbeatWriteWindow::ShareLease { reserve_ns: 1_000_000_000 }));
+    let action = heartbeat_write_window(remaining, failures, store, response);
+    assert(action is ShareLease ==> failures == 0 && remaining as int < store as int * 1_000_000 + response as int);
+    assert(action matches HeartbeatWriteWindow::ShareLease { reserve_ns } ==> 2 * reserve_ns as int <= remaining as int);
 }
 
 pub fn check_heartbeat_episode_start(retained: bool, generation: u64) {

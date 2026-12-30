@@ -638,30 +638,21 @@ fn heartbeat_write_window_keeps_exact_retry_room() {
         HeartbeatWriteWindow::{ShareLease, UseStoreBudget},
     };
 
-    assert_eq!(
-        heartbeat_write_window(1_000_000_000, true, 1_000_000_000, 500_000_000, 250_000_000),
-        ShareLease {
-            reserve_ns: 500_000_000
-        }
-    );
-    assert_eq!(
-        heartbeat_write_window(999_999_999, true, 1_000_000_000, 500_000_000, 250_000_000),
-        UseStoreBudget { latch_final: false }
-    );
-    assert_eq!(
-        heartbeat_write_window(2_499_999_999, true, 1_000_000_000, 500_000_000, 250_000_000),
-        ShareLease {
-            reserve_ns: 1_000_000_000
-        }
-    );
-    assert_eq!(
-        heartbeat_write_window(749_999_999, false, 1_000_000_000, 500_000_000, 250_000_000),
-        UseStoreBudget { latch_final: true }
-    );
-    assert_eq!(
-        heartbeat_write_window(750_000_000, false, 1_000_000_000, 500_000_000, 250_000_000),
-        UseStoreBudget { latch_final: false }
-    );
+    for (remaining, failures, expected) in [
+        (1_000_000_000, 0, ShareLease { reserve_ns: 500_000_000 }),
+        (999_999_999, 0, UseStoreBudget { latch_final: false }),
+        (2_499_999_999, 0, ShareLease { reserve_ns: 1_000_000_000 }),
+        (2_500_000_000, 0, UseStoreBudget { latch_final: false }),
+        (2_499_999_999, 1, UseStoreBudget { latch_final: false }),
+        (749_999_999, 0, UseStoreBudget { latch_final: true }),
+        (750_000_000, 0, UseStoreBudget { latch_final: false }),
+        (999_999_999, 1, UseStoreBudget { latch_final: true }),
+        (1_000_000_000, 1, UseStoreBudget { latch_final: false }),
+        (1_499_999_999, u32::MAX, UseStoreBudget { latch_final: true }),
+        (1_500_000_000, u32::MAX, UseStoreBudget { latch_final: false }),
+    ] {
+        assert_eq!(heartbeat_write_window(remaining, failures, 2000, 500_000_000), expected);
+    }
 }
 
 #[test]

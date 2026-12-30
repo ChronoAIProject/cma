@@ -601,29 +601,28 @@ pub enum HeartbeatWriteWindow {
     UseStoreBudget { latch_final: bool },
 }
 
-/// Durations use nanoseconds so sub-millisecond boundaries remain exact.
-/// `first_write_overlaps_response` records that the first full store call
-/// would enter the window reserved for a final response.
-// Rule — Share the lease only for a first write encroaching on the response window and with two response windows left. Otherwise allow the full store budget and latch the final attempt when a spaced retry cannot fit.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures heartbeat_write_window_result(remaining_ns, first_write_overlaps_response, reserve_cap_ns, response_ns, spacing_ns, result)))]
+// Rule — Share the lease only for a first write that enters the response window and has two response windows left. Otherwise allow the store budget and latch final when a spaced retry cannot fit.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures heartbeat_write_window_result(remaining_ns, prior_failures, store_ms, response_ns, result)))]
 pub fn heartbeat_write_window(
     remaining_ns: u128,
-    first_write_overlaps_response: bool,
-    reserve_cap_ns: u64,
+    prior_failures: u32,
+    store_ms: u64,
     response_ns: u64,
-    spacing_ns: u64,
 ) -> HeartbeatWriteWindow {
-    if first_write_overlaps_response && remaining_ns >= 2 * response_ns as u128 {
+    let store_ns = u128::from(store_ms) * 1_000_000;
+    let response_ns = u128::from(response_ns);
+    let overlaps = remaining_ns < store_ns + response_ns;
+    if prior_failures == 0 && overlaps && remaining_ns >= 2 * response_ns {
         let half_lease = remaining_ns / 2;
-        let reserve_ns = if half_lease < (reserve_cap_ns as u128) {
-            half_lease as u64
-        } else {
-            reserve_cap_ns
-        };
-        HeartbeatWriteWindow::ShareLease { reserve_ns }
+        let cap = u128::from(store_ms / 2) * 1_000_000;
+        let reserve = if half_lease < cap { half_lease } else { cap };
+        HeartbeatWriteWindow::ShareLease {
+            reserve_ns: if reserve <= u128::from(u64::MAX) { reserve as u64 } else { u64::MAX },
+        }
     } else {
+        let spacing_ns = u128::from(heartbeat_retry_spacing_ms(prior_failures)) * 1_000_000;
         HeartbeatWriteWindow::UseStoreBudget {
-            latch_final: remaining_ns < response_ns as u128 + spacing_ns as u128,
+            latch_final: remaining_ns < response_ns + spacing_ns,
         }
     }
 }
