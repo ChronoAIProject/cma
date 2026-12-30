@@ -1,0 +1,5 @@
+--- a/src/workspace/renewal.rs
++++ b/src/workspace/renewal.rs
+@@ -20 +20 @@
+-        && numbered_expiry_first(current.expiry.as_bytes(), now.as_bytes())
++        && !numbered_expiry_first(now.as_bytes(), current.expiry.as_bytes())

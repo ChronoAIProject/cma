@@ -1,0 +1,5 @@
+--- a/src/workspace/renewal_spec.rs
++++ b/src/workspace/renewal_spec.rs
+@@ -33 +33 @@
+-    &&& (result is Some <==> seconds is Some && millis <= i64::MAX as int)
++    &&& (result is Some ==> seconds is Some && millis <= i64::MAX as int)

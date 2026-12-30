@@ -1,0 +1,7 @@
+--- a/src/workspace/renewal_spec.rs
++++ b/src/workspace/renewal_spec.rs
+@@ -10,2 +10,2 @@
+-    result <==> (claimed.holder@, claimed.fence) == (current.holder@, current.fence)
+-        && lexically_before(encode_utf8(now@), encode_utf8(current.expiry@))
++    now@ != current.expiry@ ==> (result <==> (claimed.holder@, claimed.fence) == (current.holder@, current.fence)
++        && lexically_before(encode_utf8(now@), encode_utf8(current.expiry@)))

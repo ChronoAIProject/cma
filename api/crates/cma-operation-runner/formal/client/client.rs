@@ -756,3 +756,4 @@ include!("coordinator_reconciliation_client.rs");
 include!("coordinator_lifecycle_client.rs");
 
 include!("acquisition_ops_client.rs");
+include!("workspace_renewal_client.rs");

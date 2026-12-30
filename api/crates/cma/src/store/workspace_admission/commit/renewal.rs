@@ -3,6 +3,7 @@
 use super::*;
 use crate::store::work_publication::{workspace::classify_guard_miss, FenceError};
 use cma_am_mongo_primitives::guarded::lifecycle_admission_filter;
+use cma_operation_runner::workspace::renewal::workspace_renewal_ms;
 use layer2_core::sandbox::store::WorkLeaseGrant;
 
 pub(in crate::store) async fn renew_workspace_claim(
@@ -126,9 +127,7 @@ pub(in crate::store) async fn renew_workspace_operation(
 ) -> Result<NumberedRenewal, FenceError> {
     use mongodb::{bson::DateTime, options::ReturnDocument};
 
-    let requested = layer2_core::seconds_from_rfc3339(requested_until)
-        .and_then(|seconds| seconds.checked_mul(1_000))
-        .and_then(|millis| i64::try_from(millis).ok())
+    let requested = workspace_renewal_ms(layer2_core::seconds_from_rfc3339(requested_until))
         .map(DateTime::from_millis)
         .ok_or(SandboxStoreError::Conflict)?;
     let lease_ms = i64::try_from(ActiveOpLease::LEASE_DURATION.as_millis())

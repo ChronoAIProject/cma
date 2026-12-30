@@ -3,9 +3,15 @@ use super::super::{WorkspaceEffectState, WorkspaceEffectTarget};
 use super::*;
 use crate::agent_ownership::{DuePage, ScopedCandidate, ScopedCursor, WorkScope, PROTOCOL_VERSION};
 use crate::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
+use cma_operation_runner::memory_write::OrdinaryCustody;
 use cma_operation_runner::workspace::publication::{
     same_workspace_publication_identity, workspace_publication_window,
 };
+use cma_operation_runner::workspace::renewal::{
+    ordinary_renewal_live, plan_memory_workspace_renewal, workspace_renewal_ms,
+    MemoryWorkspaceRenewal,
+};
+use cma_operation_runner::writer::cap_expiry;
 use crate::sandbox::{
     AgentStatus, SandboxReviveCause, TypedFailure, WorkspaceOrigin, WorkspaceStatus, WorktreeStatus,
 };
@@ -391,29 +397,39 @@ impl WorkspaceWorkerStore for InMemorySandboxStore {
             return Ok(None);
         }
         let Some(lease) = current.work.lease.as_ref().filter(|lease| {
-            lease.holder == original.holder
-                && lease.fence == original.fence
-                && lease.expires_at.as_str() > now
+            ordinary_renewal_live(
+                OrdinaryCustody {
+                    holder: &original.holder,
+                    fence: original.fence,
+                    expiry: &original.expires_at,
+                },
+                OrdinaryCustody {
+                    holder: &lease.holder,
+                    fence: lease.fence,
+                    expiry: &lease.expires_at,
+                },
+                now,
+            )
         }) else {
             return Ok(None);
         };
         let mut expires_at = lease.expires_at.clone().max(until);
         let now_ms = workspace_timestamp_ms(now)?;
-        let renewed = match (
+        let renewed = match plan_memory_workspace_renewal(
             current.operation_kind(),
-            state.workspace_effects.get(&claimed.id),
+            state
+                .workspace_effects
+                .get(&claimed.id)
+                .map(|effect| &effect.lease),
+            &original.holder,
+            now_ms,
         ) {
-            (Some(kind), Some(effect))
-                if effect.lease.op_kind == kind && effect.lease.owner_member == original.holder =>
-            {
-                let Some(renewed) = effect.lease.renew(now_ms) else {
-                    return Ok(None);
-                };
-                expires_at = expires_at.min(operation_expiry(&renewed)?);
+            MemoryWorkspaceRenewal::Ordinary => None,
+            MemoryWorkspaceRenewal::Paired(renewed) => {
+                expires_at = cap_expiry(expires_at, operation_expiry(&renewed)?);
                 Some(renewed)
             }
-            (None, None) => None,
-            _ => return Ok(None),
+            MemoryWorkspaceRenewal::Refused => return Ok(None),
         };
         // Validate before mutating either lease so a refused grant leaves both intact.
         if renewed.is_some() {
@@ -451,10 +467,7 @@ impl WorkspaceWorkerStore for InMemorySandboxStore {
 }
 
 fn workspace_timestamp_ms(at: &str) -> Result<i64, SandboxStoreError> {
-    crate::seconds_from_rfc3339(at)
-        .and_then(|seconds| i64::try_from(seconds).ok())
-        .and_then(|seconds| seconds.checked_mul(1_000))
-        .ok_or(SandboxStoreError::Conflict)
+    workspace_renewal_ms(crate::seconds_from_rfc3339(at)).ok_or(SandboxStoreError::Conflict)
 }
 
 fn workspace_clock_ms() -> Result<i64, SandboxStoreError> {

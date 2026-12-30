@@ -321,3 +321,6 @@ mod membership_lifecycle;
 
 #[path = "ownership/acquisition_ops.rs"]
 mod acquisition_ops;
+
+#[path = "ownership/workspace_renewal.rs"]
+mod workspace_renewal;
