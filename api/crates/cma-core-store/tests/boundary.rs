@@ -690,3 +690,6 @@ mod segment_source_points;
 
 #[path = "boundary/title_evidence.rs"]
 mod title_evidence;
+
+#[path = "boundary/workspace_scoped_evidence.rs"]
+mod workspace_scoped_evidence;

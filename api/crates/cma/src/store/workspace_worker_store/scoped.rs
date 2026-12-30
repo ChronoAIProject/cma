@@ -476,13 +476,12 @@ fn claim_workspace_removal(
     }
 }
 
-// formal: blocked — The BSON codec distinguishes a missing origin from a stored null. | create_workspace_mongo_binding_refuses_before_decoding_and_leaves_both_rows_intact
+// formal: core — The BSON codec distinguishes a missing origin from a stored null. | BSON | Bind the exact origin presence and conservative non-document case. | scoped_evidence::admitted_origin_present
 fn mongo_custody(binding_matches: Option<bool>, raw: &Bson) -> ObservedCustody {
     ObservedCustody::Mongo {
         binding_matches,
-        origin_key_present: raw
-            .as_document()
-            .is_none_or(|lease| lease.contains_key("admitted_fence")),
+        origin_key_present:
+            cma_core_store::workspace_worker_store::scoped_evidence::admitted_origin_present(raw),
     }
 }
 
