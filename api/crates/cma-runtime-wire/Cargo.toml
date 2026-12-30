@@ -1329,6 +1329,7 @@ items = [
     "home_volume::HomeVolumeAttachment::validate_for",
     "home_volume::HomeVolumeAuthority",
     "home_volume::HomeVolumeAuthority::Error",
+    "home_volume::HomeVolumeAuthority::home_request",
     "home_volume::HomeVolumeAuthority::attachment_identity",
     "home_volume::HomeVolumeAuthority::storage_reference",
     "home_volume::HomeVolumeAuthority::validate_attachment",

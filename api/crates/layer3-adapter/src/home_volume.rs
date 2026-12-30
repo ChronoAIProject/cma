@@ -20,6 +20,11 @@ pub type HomeVolumeAttachment =
 impl HomeVolumeAuthority for NativePoolClaimRequest {
     type Error = AdapterError;
 
+    // formal: no decision — Borrow the allocation request stored with this Claim.
+    fn home_request(&self) -> &HomeVolumeRequest {
+        &self.home
+    }
+
     fn validate_receipt(receipt: &HomeVolumeReceipt, request: &HomeVolumeRequest) -> Result<()> {
         request.validate()?;
         if receipt.volume_id != request.volume_id

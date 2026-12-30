@@ -28,6 +28,8 @@ pub struct HomeVolumeAttachment<Request> {
 pub trait HomeVolumeAuthority: Sized {
     type Error;
 
+    fn home_request(&self) -> &HomeVolumeRequest;
+
     fn validate_receipt(
         receipt: &HomeVolumeReceipt<Self>,
         request: &HomeVolumeRequest,
