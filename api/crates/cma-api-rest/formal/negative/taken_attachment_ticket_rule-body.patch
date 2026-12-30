@@ -1,0 +1,7 @@
+--- a/src/request_rules.rs
++++ b/src/request_rules.rs
+@@ -829,3 +829,3 @@
+             Ok(ticket_payload(
+-                ticket_remaining_live(ticket.remaining_ns),
++                false,
+                 ticket.resource.as_str(),

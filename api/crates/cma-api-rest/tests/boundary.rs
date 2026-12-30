@@ -1627,6 +1627,77 @@ async fn attachment_ticket_is_consumed_on_resource_refusal() {
     assert!(!ticket_redeemable(false, "sandbox-A", "sandbox-A"));
 }
 
+#[tokio::test]
+async fn attachment_ticket_store_outcomes_preserve_custody_and_expiry() {
+    use cma_api_rest::{
+        redeem_taken_attachment_ticket, AttachmentClaim, AttachmentTickets, StoredTicket,
+        TakenAttachmentTicket, TicketId, TicketStore,
+    };
+    use layer2_core::{Authorization, StoreError, SubjectId};
+    use std::{sync::Arc, time::SystemTime};
+    use tokio::sync::Mutex;
+
+    struct ScriptedTake(Mutex<Option<Result<Option<StoredTicket>, StoreError>>>);
+
+    #[async_trait::async_trait]
+    impl TicketStore for ScriptedTake {
+        async fn put(&self, _: StoredTicket) -> Result<(), StoreError> {
+            panic!("redemption must not write a ticket")
+        }
+
+        async fn take(&self, _: &TicketId) -> Result<Option<StoredTicket>, StoreError> {
+            self.0.lock().await.take().unwrap_or(Ok(None))
+        }
+    }
+
+    let error = StoreError::Unavailable("fixture".into());
+    let refused =
+        AttachmentTickets::new(Arc::new(ScriptedTake(Mutex::new(Some(Err(error.clone()))))));
+    assert_eq!(
+        refused.redeem("opaque", "sandbox-a").await.err(),
+        Some(error)
+    );
+    assert!(refused
+        .redeem("opaque", "sandbox-a")
+        .await
+        .unwrap()
+        .is_none());
+
+    let expired = StoredTicket {
+        id: TicketId::from_bytes([0; 32]),
+        resource: "sandbox-a".into(),
+        subject: SubjectId::new("owner"),
+        authorization: Authorization::none(),
+        claim: AttachmentClaim::Takeover,
+        expires_at: SystemTime::UNIX_EPOCH,
+    };
+    let store = Arc::new(ScriptedTake(Mutex::new(Some(Ok(Some(expired))))));
+    let tickets = AttachmentTickets::new(store.clone());
+    assert!(tickets
+        .redeem("opaque", "sandbox-a")
+        .await
+        .unwrap()
+        .is_none());
+    assert!(store.0.lock().await.is_none());
+    assert!(tickets
+        .redeem("opaque", "sandbox-a")
+        .await
+        .unwrap()
+        .is_none());
+
+    for (remaining_ns, expected) in [(None, None), (Some(0), None), (Some(1), Some((2, 3, 4)))] {
+        let taken = TakenAttachmentTicket {
+            remaining_ns,
+            resource: "sandbox-a".into(),
+            payload: (2, 3, 4),
+        };
+        assert_eq!(
+            redeem_taken_attachment_ticket::<_, _, _, ()>(Ok(Some(taken)), "sandbox-a"),
+            Ok(expected)
+        );
+    }
+}
+
 #[test]
 fn upload_charge_keeps_the_floor_exact_rounding_and_full_body_bound() {
     use cma_api_rest::transfer_charge::transfer_units;
