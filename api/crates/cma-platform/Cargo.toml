@@ -278,6 +278,7 @@ items = [
     "rules::InactivityFenceAction::Refuse",
     "rules::InactivityFenceAction::Fence",
     "rules::binding_keeps_alive",
+    "rules::valid_authoring_description",
     "rules::catalogue_keep_alive",
     "rules::CatalogueKeepAlive",
     "rules::CatalogueKeepAlive::KeepAlive",

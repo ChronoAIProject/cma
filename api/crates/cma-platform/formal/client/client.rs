@@ -2190,4 +2190,16 @@ pub fn check_catalogue_keep_alive(stored: Option<bool>) {
     assert(absent is ReadRetained && approved is KeepAlive && inactive is Fence);
 }
 
+pub fn check_authoring_description(content: &[u8], witness: usize)
+    requires witness < content.len()
+{
+    let present = valid_authoring_description(Some(content));
+    assert(content@[witness as int] == 0 ==> !present); // checks authoring_description_rule with check_authoring_description in authoring_description_admission_uses_utf8_bytes_and_refuses_nul
+    assert(content.len() > 6_144 ==> !present);
+    let absent = valid_authoring_description(None);
+    let accepted = valid_authoring_description(Some(b"catalogue name"));
+    let rejected = valid_authoring_description(Some(b"catalogue\0name"));
+    assert(absent && accepted && !rejected);
+}
+
 }

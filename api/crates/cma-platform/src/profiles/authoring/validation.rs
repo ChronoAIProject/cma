@@ -1,5 +1,7 @@
 use std::collections::BTreeSet;
 
+use crate::rules::{release_key, valid_authoring_description};
+
 use super::super::{ProfilePage, WorkspaceLocation};
 
 use super::{
@@ -29,7 +31,7 @@ pub(super) fn services(entries: &[AuthoringServiceEntry]) -> bool {
                 && entry.catalog_id.as_deref().is_none_or(|id| text(id, 128))
                 && seen.insert(&entry.id)
                 && text(&entry.name, 256)
-                && description(entry.description.as_deref())
+                && valid_authoring_description(entry.description.as_deref().map(str::as_bytes))
         })
 }
 
@@ -48,15 +50,17 @@ pub(super) fn skills(page: &ProfilePage<AuthoringSkillEntry>, query: &SkillCatal
                     .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
                 && seen.insert(&entry.id)
                 && text(&entry.name, 256)
-                && description(entry.description.as_deref())
+                && valid_authoring_description(entry.description.as_deref().map(str::as_bytes))
                 && !entry.versions.is_empty()
                 && entry.versions.len() <= MAX_SKILL_VERSIONS
-                && entry.versions.iter().all(|value| version(value).is_some())
+                && entry
+                    .versions
+                    .iter()
+                    .all(|value| release_key(value.as_bytes()).is_some())
                 && entry.versions.windows(2).all(|pair| {
-                    let left = version(&pair[0]).unwrap();
-                    let right = version(&pair[1]).unwrap();
-                    (left.0.len(), left.0, left.1.len(), left.1)
-                        > (right.0.len(), right.0, right.1.len(), right.1)
+                    let left = release_key(pair[0].as_bytes()).unwrap();
+                    let right = release_key(pair[1].as_bytes()).unwrap();
+                    left > right
                 })
         })
 }
@@ -67,22 +71,6 @@ fn text(value: &str, max: usize) -> bool {
         && value.trim() == value
         && value.len() <= max
         && !value.chars().any(char::is_control)
-}
-
-// Open proof — Check the NUL and UTF-8 size boundaries for an optional description.
-fn description(value: Option<&str>) -> bool {
-    value.is_none_or(|value| value.len() <= 6144 && !value.contains('\0'))
-}
-
-// Open proof — Prove canonical decimal component parsing and bounds.
-fn version(value: &str) -> Option<(&str, &str)> {
-    let (major, minor) = value.split_once('.')?;
-    let decimal = |part: &str| {
-        !part.is_empty()
-            && part.bytes().all(|byte| byte.is_ascii_digit())
-            && (part == "0" || !part.starts_with('0'))
-    };
-    (value.len() <= 20 && decimal(major) && decimal(minor)).then_some((major, minor))
 }
 
 // Open proof — Prove exact URL component extraction and case folding.

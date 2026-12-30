@@ -2511,3 +2511,27 @@ pub fn catalogue_keep_alive(stored: Option<bool>) -> CatalogueKeepAlive {
         Some(false) => CatalogueKeepAlive::Fence,
     }
 }
+
+/// Authoring descriptions keep the original UTF-8 byte budget and may not contain NUL.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures authoring_description_rule(description, result)))]
+pub fn valid_authoring_description(description: Option<&[u8]>) -> bool {
+    let Some(bytes) = description else {
+        return true;
+    };
+    if bytes.len() > 6_144 {
+        return false;
+    }
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant index <= bytes.len(), bytes.len() <= 6_144,
+            forall|i: int| 0 <= i < index ==> (#[trigger] bytes@[i]) != 0,
+        decreases bytes.len() - index,
+    ))]
+    while index < bytes.len() {
+        if bytes[index] == 0 {
+            return false;
+        }
+        index += 1;
+    }
+    true
+}

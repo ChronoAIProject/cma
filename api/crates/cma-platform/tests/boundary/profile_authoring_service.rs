@@ -667,3 +667,24 @@ async fn requestable_catalog_checks_permission_and_forwards_only_the_presented_a
         Err(ProfileAuthoringError::ServicesUnavailable),
     );
 }
+
+#[tokio::test]
+async fn authoring_description_admission_uses_utf8_bytes_and_refuses_nul() {
+    let exact = "é".repeat(3_072);
+    for (description, accepted) in [
+        (Some(exact.clone()), true),
+        (Some(format!("{exact}x")), false),
+        (Some("before\0after".into()), false),
+        (Some(String::new()), true),
+        (None, true),
+    ] {
+        let mut source = Source::default();
+        source.services.as_mut().unwrap()[0].description = description.clone();
+        let result = service(source).services(&owner(), None).await;
+        if accepted {
+            assert_eq!(result.unwrap()[0].description, description);
+        } else {
+            assert_eq!(result, Err(ProfileAuthoringError::ServicesUnavailable));
+        }
+    }
+}
