@@ -312,6 +312,13 @@ pub(super) fn admission(value: CommandAdmissionError) -> Response {
             "model_mismatch",
             "model must match the current Agent conversation settings.",
         ),
+        CommandAdmissionError::Ledger(CommandLedgerError::CreditRestricted)
+        | CommandAdmissionError::Input(layer2_core::sandbox::AgentOperationError::CreditRestricted) => error(
+            StatusCode::PAYMENT_REQUIRED,
+            "insufficient_credits",
+            layer2_core::sandbox::INSUFFICIENT_CREDIT_DETAIL,
+            None,
+        ),
         CommandAdmissionError::Input(_) => field(
             "input",
             "invalid_response_input",
@@ -349,14 +356,6 @@ pub(super) fn admission(value: CommandAdmissionError) -> Response {
             StatusCode::TOO_MANY_REQUESTS,
             "agent_command_queue_full",
             "The Agent command queue is full. Retry the same request after capacity is available.",
-            None,
-        ),
-        // A final 402: the helper adds Retry-After only to 429 and 503.
-        CommandAdmissionError::Ledger(CommandLedgerError::CreditRestricted)
-        | CommandAdmissionError::Input(layer2_core::sandbox::AgentOperationError::CreditRestricted) => error(
-            StatusCode::PAYMENT_REQUIRED,
-            "insufficient_credits",
-            layer2_core::sandbox::INSUFFICIENT_CREDIT_DETAIL,
             None,
         ),
         CommandAdmissionError::Ledger(CommandLedgerError::Budget(reason)) => error(
@@ -449,6 +448,25 @@ async fn unavailable_admission_reasons_stay_distinct_and_private() {
         let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
         assert_eq!(body["error"]["code"], "response_unavailable");
         assert!(!body.to_string().contains(reason));
+    }
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn insufficient_credit_is_payment_required_for_ledger_and_direct_input() {
+    for failure in [
+        CommandAdmissionError::Ledger(CommandLedgerError::CreditRestricted),
+        CommandAdmissionError::Input(layer2_core::sandbox::AgentOperationError::CreditRestricted),
+    ] {
+        let response = admission(failure);
+        assert_eq!(response.status(), StatusCode::PAYMENT_REQUIRED);
+        assert!(!response.headers().contains_key("retry-after"));
+        let bytes = axum::body::to_bytes(response.into_body(), 4096)
+            .await
+            .unwrap();
+        let body: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(body["error"]["code"], "insufficient_credits");
+        assert_eq!(body["error"]["param"], serde_json::Value::Null);
     }
 }
 
