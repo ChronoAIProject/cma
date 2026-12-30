@@ -27,6 +27,7 @@ mod reconciliation_park_client;
 mod reconciliation_reason_client;
 mod executing_home_recovery_client;
 mod pool_claim_parent_client;
+mod pause_publication_client;
 mod sandbox_colors_client;
 mod sandbox_events_client;
 mod sandbox_transaction_validation_client;
@@ -649,3 +650,4 @@ mod scoped_evidence_client;
 mod scoped_workspace_page_client;
 
 mod workspace_lease_choice_client;
+mod pause_suspend_source_client;

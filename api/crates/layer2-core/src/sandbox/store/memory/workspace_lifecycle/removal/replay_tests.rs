@@ -368,7 +368,7 @@ async fn guarded_pause(store: &InMemorySandboxStore, parent: &Sandbox, at: &str)
         "fixture-pause".into(),
         MajorOpKind::PauseSandbox,
         "fixture-worker".into(),
-        workspace_timestamp_ms(at).unwrap(),
+        workspace_clock_ms().unwrap(),
     )
     .unwrap();
     let mut pausing = parent.clone();

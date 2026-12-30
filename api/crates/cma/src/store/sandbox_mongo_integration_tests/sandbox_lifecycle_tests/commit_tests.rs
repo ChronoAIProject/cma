@@ -432,6 +432,232 @@ async fn lifecycle_phase_reconciles_an_ambiguous_commit_without_duplicate_logs()
     client.database(&database).drop().await.unwrap();
 }
 
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_FAILPOINT_URI pointing at a failpoint-enabled replica set"]
+async fn pause_takeover_preserves_suspend_authority_and_publishes_one_terminal_event() {
+    for permit_already_saved in [false, true] {
+        pause_takeover_case(permit_already_saved).await;
+    }
+}
+
+async fn pause_takeover_case(permit_already_saved: bool) {
+    use super::failed_result_tests::terminal_event_tests::expire_fixture_custody;
+    use crate::store::agent_receiver_pause::pause_receipt_sha256;
+    use layer2_core::sandbox_usage_service::SandboxUsageStore;
+    use layer3_adapter::{RuntimeHandle, RuntimeTransitionAction, RuntimeTransitionPermit};
+
+    let uri = std::env::var("CHRONO_TEST_MONGODB_FAILPOINT_URI").unwrap();
+    let suffix = uuid::Uuid::new_v4().simple().to_string();
+    let app_name = format!("cma-pause-takeover-{suffix}");
+    let name = format!("cma_pause_takeover_{suffix}");
+    let mut options = ClientOptions::parse(&uri).await.unwrap();
+    options.app_name = Some(app_name.clone());
+    let client = Client::with_options(options).unwrap();
+    let writer = MongoSandboxStore::open(&client, &name).await.unwrap();
+    let independent_client = Client::with_uri_str(&uri).await.unwrap();
+    let observer = MongoSandboxStore::open(&independent_client, &name)
+        .await
+        .unwrap();
+    let admin = independent_client.database("admin");
+
+    let (active, old, parked, mut other_agents) = writer.admit_retained_pause_fixture().await;
+    other_agents.push(parked);
+    let id = &active.id;
+    let shard = layer2_core::sandbox_shard_id(id.as_str());
+    let pausing = observer.get_sandbox(id).await.unwrap().unwrap();
+    let binding = pausing.runtime.as_ref().unwrap();
+    let home = pausing.retained_home_recovery().unwrap();
+    let native = pausing
+        .lifecycle
+        .home
+        .as_ref()
+        .unwrap()
+        .receipt
+        .as_ref()
+        .unwrap()
+        .native_authority
+        .as_ref()
+        .unwrap();
+    let permit = RuntimeTransitionPermit {
+        runtime: RuntimeHandle(binding.runtime_id.clone()),
+        generation: binding.provision_generation.unwrap(),
+        controller_uid: native.sandbox_uid.clone(),
+        resource_version: "original-provider-status".into(),
+        operation_id: old
+            .keys()
+            .supervisor_operation_key("pause.suspend")
+            .to_string(),
+        action: RuntimeTransitionAction::Suspend,
+    };
+    let proof = pause_receipt_sha256(binding, &home.home_identity).unwrap();
+    if permit_already_saved {
+        assert_eq!(
+            writer
+                .retained_transition_permit(&old, &pausing, Some(&permit))
+                .await
+                .unwrap(),
+            Confirmed::Applied(Some(permit.clone()))
+        );
+    }
+    let events_before = observer.sandbox_events(id, 0, 20).await.unwrap();
+    let usage_page = PageRequest::new(20, None).unwrap();
+    let usage_before = observer.usage_events(id, &usage_page).await.unwrap().items;
+    let mut agents_before = Vec::new();
+    for agent in other_agents {
+        let stored = observer.get_agent(&agent.id).await.unwrap().unwrap();
+        let logs = observer.agent_log(&agent.id, 0, 20).await.unwrap();
+        agents_before.push((stored, logs));
+    }
+    expire_fixture_custody(&writer, &old).await;
+    let expired = observer
+        .read_admitted_sandbox_operation(id, shard)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        publish_pause(&writer, &expired, &pausing, &proof)
+            .await
+            .unwrap(),
+        Confirmed::Superseded
+    );
+    let writer_phase = writer.sandbox_phases("pausing");
+    let observer_phase = observer.sandbox_phases("pausing");
+    let epoch = expired.owner_epoch + 1;
+    let (writer_claim, observer_claim) = tokio::join!(
+        writer_phase.claim_expired_operation(&expired, "pause-replacement-a", epoch),
+        observer_phase.claim_expired_operation(&expired, "pause-replacement-b", epoch),
+    );
+    let current = match (writer_claim.unwrap(), observer_claim.unwrap()) {
+        (Confirmed::Applied(winner), Confirmed::StaleFence)
+        | (Confirmed::StaleFence, Confirmed::Applied(winner)) => winner,
+        results => panic!("one competing successor must win the Pause: {results:?}"),
+    };
+    assert_eq!(current.lease.op_fence, old.lease.op_fence + 1);
+    assert_eq!(current.lease.deadline_at_ms, old.lease.deadline_at_ms);
+    assert_eq!(current.lease.originating_fence(), old.lease.op_fence);
+    assert_eq!(current.quiescence_target, old.quiescence_target);
+    assert_eq!(current.runtime_generation, old.runtime_generation);
+    assert_eq!(
+        current
+            .keys()
+            .supervisor_operation_key("pause.suspend")
+            .as_str(),
+        permit.operation_id.as_str()
+    );
+    assert_eq!(
+        writer
+            .retained_transition_permit(&old, &pausing, Some(&permit))
+            .await
+            .unwrap(),
+        Confirmed::StaleFence
+    );
+    assert_eq!(writer.read_pause_suspend_replay(&old).await.unwrap(), None);
+    assert_eq!(
+        publish_pause(&writer, &old, &pausing, &proof)
+            .await
+            .unwrap(),
+        Confirmed::StaleFence
+    );
+    assert_eq!(
+        observer.sandbox_events(id, 0, 20).await.unwrap(),
+        events_before
+    );
+    assert_eq!(
+        observer.usage_events(id, &usage_page).await.unwrap().items,
+        usage_before
+    );
+    let taken = observer.get_sandbox(id).await.unwrap().unwrap();
+    assert_eq!(taken.operation_lease(), Some(&current.lease));
+    assert_eq!(
+        observer.read_pause_suspend_replay(&current).await.unwrap(),
+        permit_already_saved.then(|| permit.clone())
+    );
+    let expected = if permit_already_saved {
+        Confirmed::Replayed(Some(permit.clone()))
+    } else {
+        Confirmed::Applied(Some(permit.clone()))
+    };
+    assert_eq!(
+        observer
+            .retained_transition_permit(&current, &taken, Some(&permit))
+            .await
+            .unwrap(),
+        expected
+    );
+    let mut retry = permit.clone();
+    retry.resource_version = "replacement-provider-status".into();
+    assert_eq!(
+        writer
+            .retained_transition_permit(&current, &taken, Some(&retry))
+            .await
+            .unwrap(),
+        Confirmed::Replayed(Some(permit.clone()))
+    );
+
+    let before_failure = lose_commit_acknowledgement(&admin, &app_name).await;
+    let result = publish_pause(&writer, &current, &taken, &proof).await;
+    assert!(disable_commit_failpoint(&admin).await > before_failure);
+    assert_eq!(result.unwrap(), Confirmed::Replayed(()));
+    assert_eq!(
+        publish_pause(&observer, &current, &taken, &proof)
+            .await
+            .unwrap(),
+        Confirmed::Replayed(())
+    );
+    assert_eq!(
+        publish_pause(&observer, &current, &taken, &"b".repeat(64))
+            .await
+            .unwrap(),
+        Confirmed::Superseded
+    );
+    let after = observer.get_sandbox(id).await.unwrap().unwrap();
+    assert_eq!(after.operation_lease(), Some(&current.lease));
+    assert_eq!(after.status, SandboxStatus::Paused);
+    assert_eq!(after.retained_runtime_binding(), taken.runtime.as_ref());
+    let row = observer
+        .sandboxes
+        .find_one(doc! {"_id": id.as_str()})
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(row.get_str("op_pause_receipt_sha256").unwrap(), proof);
+    assert_eq!(
+        row.get_document("op_terminal_result")
+            .unwrap()
+            .get_i64("op_fence")
+            .unwrap(),
+        i64::try_from(current.lease.op_fence).unwrap()
+    );
+    assert_eq!(
+        row.get("op_runtime_transition_permit"),
+        Some(&mongodb::bson::serialize_to_bson(&permit).unwrap())
+    );
+    let events = observer.sandbox_events(id, 0, 20).await.unwrap();
+    let [terminal] = events.strip_prefix(events_before.as_slice()).unwrap() else {
+        panic!("expected exactly one event after takeover");
+    };
+    assert!(matches!(
+        terminal.kind,
+        SandboxEventKind::StatusChanged {
+            from: SandboxStatus::Pausing,
+            to: SandboxStatus::Paused
+        }
+    ));
+    let usage = observer.usage_events(id, &usage_page).await.unwrap().items;
+    let [paused_usage] = usage.strip_prefix(usage_before.as_slice()).unwrap() else {
+        panic!("expected exactly one metering event after takeover");
+    };
+    assert_eq!(paused_usage.status, "paused");
+    for (agent, logs) in agents_before {
+        assert_eq!(
+            observer.get_agent(&agent.id).await.unwrap().as_ref(),
+            Some(&agent)
+        );
+        assert_eq!(observer.agent_log(&agent.id, 0, 20).await.unwrap(), logs);
+    }
+    independent_client.database(&name).drop().await.unwrap();
+}
+
 async fn pause_admission_receipt(
     store: &MongoSandboxStore,
     pausing: &Sandbox,

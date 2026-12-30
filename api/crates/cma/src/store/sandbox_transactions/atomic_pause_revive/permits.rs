@@ -50,6 +50,9 @@ impl MongoSandboxStore {
         ctx: &OperationContext,
     ) -> Result<Option<RuntimeTransitionPermit>, SandboxStoreError> {
         use crate::sandbox::worker::fenced_timeout::QuiescenceTarget;
+        use cma_core_store::sandbox_transactions::pause_source::{
+            matches_suspend_source, PauseObservation, PauseTarget,
+        };
 
         let QuiescenceTarget::RetainedRuntime {
             runtime_id,
@@ -79,13 +82,23 @@ impl MongoSandboxStore {
             .ok_or(SandboxStoreError::Conflict)?;
         home.validate_for(&sandbox)
             .map_err(|_| SandboxStoreError::Conflict)?;
-        if source.runtime_id != *runtime_id
-            || source.boot_id.as_ref() != Some(boot_id)
-            || home.home_identity != *home_identity
-            || Some(ctx.runtime_generation) != source.provision_generation
-            || sandbox.lifecycle.runtime_generation_high_water != ctx.runtime_generation
-            || row.get_str("runtime_image").ok() != Some(source.runtime_version.as_str())
-        {
+        if !matches_suspend_source(
+            &PauseTarget {
+                runtime: runtime_id,
+                boot: boot_id,
+                home: home_identity,
+                generation: ctx.runtime_generation,
+            },
+            &PauseObservation {
+                runtime: &source.runtime_id,
+                boot: source.boot_id.as_deref(),
+                home: &home.home_identity,
+                generation: source.provision_generation,
+                generation_high_water: sandbox.lifecycle.runtime_generation_high_water,
+                bound_image: &source.runtime_version,
+                stored_image: row.get_str("runtime_image").ok(),
+            },
+        ) {
             return Err(SandboxStoreError::Conflict);
         }
         read_forward_permit(

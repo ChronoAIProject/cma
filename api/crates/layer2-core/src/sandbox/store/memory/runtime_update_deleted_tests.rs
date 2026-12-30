@@ -1,5 +1,5 @@
 use super::*;
-use crate::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
+use crate::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
 use crate::sandbox::runtime_update_lifecycle_tests::{image, pause, provision, successor};
 use crate::sandbox::store::{
     AgentMessageCheckpoint, SandboxLifecycleAgentScope, SandboxLifecycleExecutionStore,
@@ -204,7 +204,15 @@ async fn runtime_update_deleted_history_preserves_output_and_finishes_paused_on_
     .await;
 
     let mut pausing = updated.clone();
-    let pause = successor(&pausing, MajorOpKind::PauseSandbox);
+    let admitted_at = i64::try_from(std::time::UNIX_EPOCH.elapsed().unwrap().as_millis()).unwrap();
+    let pause = ActiveOpLease::successor(
+        pausing.operation_lease(),
+        "pause-after-update".into(),
+        MajorOpKind::PauseSandbox,
+        "update-worker".into(),
+        admitted_at,
+    )
+    .unwrap();
     pausing
         .begin_pause(
             NOW.into(),

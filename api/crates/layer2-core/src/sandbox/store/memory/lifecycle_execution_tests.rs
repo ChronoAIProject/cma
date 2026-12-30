@@ -275,6 +275,91 @@ async fn all_live_agent_transition_and_logs_commit_atomically() {
 }
 
 #[tokio::test]
+async fn pause_publication_checks_the_store_clock_under_current_custody() {
+    let now_ms = i64::try_from(std::time::UNIX_EPOCH.elapsed().unwrap().as_millis()).unwrap();
+    for (lease_open, deadline_open) in [(false, true), (true, false), (true, true)] {
+        let store = InMemorySandboxStore::default();
+        let parent = active();
+        store.create_sandbox(parent.clone()).await.unwrap();
+        let admitted_at = if !deadline_open {
+            now_ms
+                - i64::try_from(MajorOpKind::PauseSandbox.hard_deadline().as_millis()).unwrap()
+                - 1
+        } else if !lease_open {
+            now_ms - i64::try_from(ActiveOpLease::LEASE_DURATION.as_millis()).unwrap() - 1
+        } else {
+            now_ms
+        };
+        let mut lease = ActiveOpLease::successor(
+            parent.operation_lease(),
+            "pause-publication".into(),
+            MajorOpKind::PauseSandbox,
+            "worker".into(),
+            admitted_at,
+        )
+        .unwrap();
+        let mut pausing = parent.clone();
+        pausing
+            .begin_pause(NOW.into(), None, lease.clone())
+            .unwrap();
+        store
+            .commit_sandbox_lifecycle(SandboxLifecycleMutation {
+                guard: SandboxMutationGuard::capture(&parent),
+                sandbox: pausing.clone(),
+                agents: Vec::new(),
+                agent_scope: SandboxLifecycleAgentScope::AllLive,
+                appended_at: NOW.into(),
+                events: vec![SandboxEventKind::StatusChanged {
+                    from: SandboxStatus::Active,
+                    to: SandboxStatus::Pausing,
+                }],
+            })
+            .await
+            .unwrap();
+        if !deadline_open {
+            lease = lease.take_over("replacement".into(), now_ms).unwrap();
+            pausing.hydrate_operation_lease(Some(lease.clone()));
+            store
+                .lock()
+                .sandboxes
+                .insert(parent.id.clone(), pausing.clone());
+        }
+        let before = store.sandbox_events(&parent.id, 0, 20).await.unwrap();
+        let mut paused = pausing.clone();
+        paused
+            .complete_lifecycle_runtime_suspension(&lease.owner_member, lease.op_fence, NOW.into())
+            .unwrap();
+        let event = SandboxEventKind::StatusChanged {
+            from: SandboxStatus::Pausing,
+            to: SandboxStatus::Paused,
+        };
+        let publication = SandboxLifecycleMutation {
+            guard: SandboxMutationGuard::capture(&pausing),
+            sandbox: paused.clone(),
+            agents: Vec::new(),
+            agent_scope: SandboxLifecycleAgentScope::Touched,
+            appended_at: NOW.into(),
+            events: vec![event.clone()],
+        };
+        let outcome = store.commit_sandbox_lifecycle(publication).await;
+        let after = store.get_sandbox(&parent.id).await.unwrap().unwrap();
+        let events = store.sandbox_events(&parent.id, 0, 20).await.unwrap();
+        if lease_open && deadline_open {
+            assert_eq!(outcome, Ok(()));
+            assert_eq!(after, paused);
+            let [terminal] = events.strip_prefix(before.as_slice()).unwrap() else {
+                panic!("expected one Pause terminal event");
+            };
+            assert_eq!(terminal.kind, event);
+        } else {
+            assert_eq!(outcome, Err(SandboxStoreError::Conflict));
+            assert_eq!(after, pausing);
+            assert_eq!(events, before);
+        }
+    }
+}
+
+#[tokio::test]
 async fn stale_agent_revision_leaves_every_aggregate_and_event_unchanged() {
     let (store, claimed, agents) = pause_fixture().await;
     let mut mutation = pause_agents_mutation(&claimed, &agents);

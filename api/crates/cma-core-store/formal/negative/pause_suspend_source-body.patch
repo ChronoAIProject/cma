@@ -1,0 +1,6 @@
+--- a/src/sandbox_transactions/pause_source.rs
++++ b/src/sandbox_transactions/pause_source.rs
+@@ -33,3 +33,2 @@
+         && actual.generation == Some(target.generation)
+-        && actual.generation_high_water == target.generation
+         && matches!(actual.stored_image, Some(image) if image == actual.bound_image)

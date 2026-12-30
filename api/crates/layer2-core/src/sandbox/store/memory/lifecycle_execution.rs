@@ -3,6 +3,7 @@ use crate::sandbox::store::{
     validate_checkpoint_mutation, validate_lifecycle_mutation, SandboxCheckpointMutation,
     SandboxLifecycleExecutionStore, SandboxLifecycleMutation,
 };
+use cma_operation_runner::receiver::receiver_operation_expiry;
 
 #[async_trait]
 impl SandboxLifecycleExecutionStore for InMemorySandboxStore {
@@ -153,6 +154,18 @@ impl InMemorySandboxStore {
                 &mutation.appended_at,
             )?;
         }
+        let pause_lease = if current.status == SandboxStatus::Pausing
+            && mutation.sandbox.status == SandboxStatus::Paused
+        {
+            Some(
+                current
+                    .in_flight_operation()
+                    .ok_or(SandboxStoreError::Conflict)?
+                    .observe(),
+            )
+        } else {
+            None
+        };
         let mut candidate = state.clone();
         save_record!(
             candidate,
@@ -201,6 +214,20 @@ impl InMemorySandboxStore {
                 mutation.appended_at.clone(),
                 event,
             )?;
+        }
+        if let Some(lease) = pause_lease {
+            // The event time can predate publication. Check custody at the
+            // actual write, with the mutex still held.
+            let now_ms = std::time::UNIX_EPOCH
+                .elapsed()
+                .ok()
+                .and_then(|elapsed| i64::try_from(elapsed.as_millis()).ok())
+                .ok_or(SandboxStoreError::Conflict)?;
+            if receiver_operation_expiry(lease.phase, lease.until_ms, lease.deadline_ms, now_ms)
+                .is_none()
+            {
+                return Err(SandboxStoreError::Conflict);
+            }
         }
         *state = candidate;
         Ok(())

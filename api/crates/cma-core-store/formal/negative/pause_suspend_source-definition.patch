@@ -1,0 +1,7 @@
+--- a/src/sandbox_transactions/pause_source_spec.rs
++++ b/src/sandbox_transactions/pause_source_spec.rs
+@@ -9,3 +9,3 @@
+         match actual.stored_image { Some(image) => Some(image@), None => None });
+-    result == (observed == pinned)
++    actual.generation_high_water != target.generation || result == (observed == pinned)
+ }
