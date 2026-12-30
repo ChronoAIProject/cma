@@ -121,7 +121,7 @@ pub(super) fn check_fence(db: &Connection, scope: &str, accepted: u64) -> Fenced
     Ok(Ok(current))
 }
 
-// formal: blocked — Read the scoped fence bytes through rusqlite before checked decoding. | fence_decoding_contract
+// formal: core — Read the optional SQLite row and preserve the checked absence or decode result. | enforcement::read_stored_fence
 fn read_fence(db: &Connection, scope: &str) -> Result<u64> {
     let current: Option<Vec<u8>> = db
         .query_row(
@@ -131,7 +131,50 @@ fn read_fence(db: &Connection, scope: &str) -> Result<u64> {
         )
         .optional()
         .map_err(|_| storage_error())?;
-    Ok(current.as_deref().map(decode).transpose()?.unwrap_or(0))
+    enforcement::read_stored_fence(current.as_deref()).ok_or_else(invalid)
+}
+
+#[cfg(test)]
+#[test]
+fn stored_fence_sqlite_absence_and_malformed_row_are_distinct() {
+    let db = Connection::open_in_memory().unwrap();
+    db.execute_batch("CREATE TABLE mutation_scopes(scope TEXT PRIMARY KEY, current_fence BLOB)")
+        .unwrap();
+    assert_eq!(read_fence(&db, "scope").unwrap(), 0);
+
+    for invalid_bytes in [b"".as_slice(), &[7], &[0; 8], &[1; 9]] {
+        db.execute(
+            "INSERT OR REPLACE INTO mutation_scopes VALUES (?, ?)",
+            params!["scope", invalid_bytes],
+        )
+        .unwrap();
+        assert_eq!(
+            read_fence(&db, "scope").unwrap_err().code,
+            "mutation_ledger_invalid"
+        );
+    }
+
+    db.execute(
+        "UPDATE mutation_scopes SET current_fence=? WHERE scope=?",
+        params![7u64.to_be_bytes().as_slice(), "scope"],
+    )
+    .unwrap();
+    assert_eq!(read_fence(&db, "scope").unwrap(), 7);
+
+    for invalid_type in [
+        rusqlite::types::Value::Null,
+        rusqlite::types::Value::Integer(7),
+    ] {
+        db.execute(
+            "UPDATE mutation_scopes SET current_fence=? WHERE scope=?",
+            params![invalid_type, "scope"],
+        )
+        .unwrap();
+        assert_eq!(
+            read_fence(&db, "scope").unwrap_err().code,
+            "mutation_ledger_storage_hold"
+        );
+    }
 }
 
 impl Ledger {
@@ -311,26 +354,6 @@ pub(super) fn verify_workspace_admission(
     } else {
         Err(parent_superseded())
     }
-}
-
-/// Bootstrap and batch restore reestablish runtime state on the currently
-/// verified receiver. Their original request remains bound to the same Home.
-// formal: blocked — Project the tagged Serde scope into the checked reexecution rule with both stored receiver bindings. | receiver_reexecution_contract
-pub(super) fn allow_receiver_reexecution(
-    mutation: &Mutation,
-    prior: (&[u8], Option<&str>),
-    next: (&[u8], Option<&str>),
-    accepted: u64,
-    current: u64,
-) -> bool {
-    enforcement::allow_receiver_reexecution(
-        matches!(mutation.scope, MutationScope::Sandbox),
-        mutation.action.as_bytes(),
-        accepted,
-        current,
-        prior,
-        next,
-    )
 }
 
 // formal: blocked — Reserve disk space through the filesystem callback before binding the verified receipt projection to rusqlite. | receiver_update_contract
