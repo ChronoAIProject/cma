@@ -729,20 +729,22 @@ pub open spec fn current_membership(facts: MembershipFreshness, max_age_nanos: u
     out <==> same_authority && live_window && bounded
 }
 
-pub open spec fn earliest_deadline_rule<T>(
-    retained: Option<T>, supplied: T, supplied_earlier: bool, out: T,
+pub open spec fn earliest_deadline_rule(
+    retained: Option<i128>, supplied: i128, out: i128,
 ) -> bool {
-    &&& (retained is Some && !supplied_earlier ==> out == retained->Some_0)
-    &&& (retained is None || supplied_earlier ==> out == supplied)
+    &&& out <= supplied
+    &&& (retained is Some ==> out <= retained->Some_0)
+    &&& (out == supplied || retained == Some(out))
 }
 
-pub open spec fn membership_expiry_rule<T>(
-    organization_named: bool, observation_limit: Option<T>, credential_limit: T,
-    observation_live: bool, credential_live: bool, credential_earlier: bool, out: Option<T>,
+pub open spec fn membership_expiry_rule(
+    organization_named: bool, observed_at: i128, observation_limit: Option<i128>,
+    credential_limit: i128, out: Option<i128>,
 ) -> bool {
-    &&& (out is Some <==> organization_named && observation_limit is Some && observation_live && credential_live)
-    &&& (out is Some && credential_earlier ==> out->Some_0 == credential_limit)
-    &&& (out is Some && !credential_earlier ==> out->Some_0 == observation_limit->Some_0)
+    &&& (out is Some <==> organization_named && observation_limit is Some
+        && observed_at < observation_limit->Some_0 && observed_at < credential_limit)
+    &&& (out is Some ==> observed_at < out->Some_0
+        && earliest_deadline_rule(observation_limit, credential_limit, out->Some_0))
 }
 
 pub open spec fn release_capability_match(

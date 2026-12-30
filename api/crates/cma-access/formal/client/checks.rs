@@ -1,9 +1,13 @@
 use cma_access::{audit::AuditResource, revocations::ExecutionError};
-use cma_runtime_wire::resource_execution_protocol::{Digest, EffectOutcome, ExecutionBasisV1, IndependentAuthorityV1, ProtectedCapability};
+use cma_runtime_wire::resource_execution_protocol::{
+    Digest, EffectOutcome, ExecutionBasisV1, IndependentAuthorityV1, ProtectedCapability,
+};
 
 use cma_types::{
     resource_access::{
-        AccessError, AccessPurpose, CredentialSource, ResourceActor, ResourceAuthorityObservation, ResourceAuthorizationBasis, ResourceCapability, ResourceOwner, ResourceSelector, ResourceTarget, ShareMode,
+        AccessError, AccessPurpose, CredentialSource, ResourceActor, ResourceAuthorityObservation,
+        ResourceAuthorizationBasis, ResourceCapability, ResourceOwner, ResourceSelector,
+        ResourceTarget, ShareMode,
     },
     AgentId, Capability, LaunchId, SandboxId, SubjectId,
 };
@@ -499,13 +503,20 @@ pub fn check_claimed_standing_result() {
     assert(available == Ok(()));
 }
 
-pub fn check_earliest_deadline_rule() {
-    let shortened = earliest_deadline(Some(60_u8), 30, true);
+pub fn check_earliest_deadline_rule(retained: Option<i128>, supplied: i128) {
+    let shortened = earliest_deadline(Some(60), 30);
     assert(shortened == 30); // checks earliest_deadline_rule with check_earliest_deadline_rule in authorization::tightening_membership_deadline_never_extends_it
-    let unchanged = earliest_deadline(Some(30_u8), 60, false);
+    let unchanged = earliest_deadline(Some(30), 60);
     assert(unchanged == 30);
-    let first = earliest_deadline(None, 60_u8, false);
+    let first = earliest_deadline(None, 60);
     assert(first == 60);
+    let before_epoch = earliest_deadline(Some(-1), 0);
+    assert(before_epoch == -1);
+    let result = earliest_deadline(retained, supplied);
+    assert(result <= supplied && (result == supplied || retained == Some(result)));
+    if let Some(old) = retained {
+        assert(result <= old);
+    }
 }
 
 pub fn check_request_bound_expiration_result() {
@@ -537,17 +548,23 @@ pub fn check_credential_deadline_result() {
     assert(expired_or_overflow == 41);
 }
 
-pub fn check_membership_expiry_rule() {
-    let credential_cap = membership_expiry(true, Some(60_u8), 30, true, true, true);
-    assert(credential_cap == Some(30)); // checks membership_expiry_rule with check_membership_expiry_rule in authorization::membership_constructor_caps_lifetime_and_refuses_empty_windows
-    let observation_cap = membership_expiry(true, Some(60_u8), 80, true, true, false);
+pub fn check_membership_expiry_rule(named: bool, observed: i128, limit: Option<i128>, credential: i128) {
+    let credential_cap = membership_expiry(true, 0, Some(60), 30);
+    assert(credential_cap == Some(30));
+    let observation_cap = membership_expiry(true, 0, Some(60), 80);
     assert(observation_cap == Some(60));
-    let at_expiry = membership_expiry(true, Some(60_u8), 0, true, false, true);
-    assert(at_expiry is None);
-    let overflow = membership_expiry(true, None, 30_u8, false, true, false);
+    let at_expiry = membership_expiry(true, 0, Some(60), 0);
+    assert(at_expiry is None); // checks membership_expiry_rule with check_membership_expiry_rule in authorization::membership_constructor_caps_lifetime_and_refuses_empty_windows
+    let overflow = membership_expiry(true, 0, None, 30);
     assert(overflow is None);
-    let unnamed = membership_expiry(false, Some(60_u8), 30, true, true, true);
+    let unnamed = membership_expiry(false, 0, Some(60), 30);
     assert(unnamed is None);
+    let expiry = membership_expiry(named, observed, limit, credential);
+    assert((expiry is Some) <==> named && limit is Some && observed < limit->Some_0 && observed < credential);
+    if let Some(deadline) = expiry {
+        assert(observed < deadline && deadline <= credential && deadline <= limit->Some_0);
+        assert(deadline == credential || limit == Some(deadline));
+    }
 }
 
 pub fn check_opening_availability(source: u16, subject: u32) {

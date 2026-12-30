@@ -213,6 +213,21 @@ async fn membership_constructor_caps_lifetime_and_refuses_empty_windows() {
     }
     assert_eq!(create("org", 0), Err(MembershipError::InvalidEvidence));
     assert_eq!(create(" ", 30), Err(MembershipError::InvalidEvidence));
+    let before_epoch = SystemTime::UNIX_EPOCH - Duration::from_secs(90);
+    let earlier_credential = SystemTime::UNIX_EPOCH - Duration::from_secs(45);
+    let before_epoch_membership = OrganizationMembership::new(
+        credential,
+        SubjectId::new("org"),
+        OrganizationRole::Viewer,
+        before_epoch,
+        earlier_credential,
+    )
+    .unwrap();
+    assert_eq!(before_epoch_membership.expires_at, earlier_credential);
+    assert_eq!(
+        before_epoch_membership.monotonic_deadline(),
+        clock + Duration::from_secs(45)
+    );
 }
 
 #[tokio::test(start_paused = true)]
