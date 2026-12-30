@@ -191,7 +191,7 @@ impl<A: ArtifactAccess> AgentArtifactService<A> {
             )
             .map_err(|failure| match failure {
                 ArtifactPageReadFailure::Corrupt => {
-                    A::Error::from(A::StoreError::from(ArtifactStoreFailure::Corrupt))
+                    A::StoreError::from(ArtifactStoreFailure::Corrupt)
                 }
                 ArtifactPageReadFailure::Validation(error) => error,
             })?;
