@@ -82,15 +82,9 @@ impl InMemorySandboxStore {
             .ok_or(SandboxStoreError::NotFound)?;
         let mut agents = state
             .domain
-            .agents
-            .iter()
-            .filter(|(_, agent)| agent.sandbox_id == current.id)
-            .map(|(key, agent)| {
-                if key != &agent.id {
-                    return Err(SandboxStoreError::Corrupt(
-                        "stored Agent key disagrees with its identity".into(),
-                    ));
-                }
+            .sandbox_agent_rows(&current.id)
+            .map(|row| {
+                let (key, agent) = row?;
                 let logs = state
                     .domain
                     .agent_logs

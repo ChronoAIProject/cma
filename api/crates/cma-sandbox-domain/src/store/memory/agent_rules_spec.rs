@@ -15,4 +15,15 @@ pub open spec fn agent_owner_rule(stored: &str, requested: &str, result: bool) -
     result == (stored@ == requested@)
 }
 
+pub open spec fn sandbox_agent_row_rule(
+    sandbox: &str, parent: &str, key: &str, identity: &str, result: Result<bool, &'static str>,
+) -> bool {
+    let belongs = sandbox@ == parent@;
+    let consistent = key@ == identity@;
+    &&& (result == Ok(false) <==> !belongs)
+    &&& (result == Ok(true) <==> belongs && consistent)
+    &&& (result is Err <==> belongs && !consistent)
+    &&& result is Err ==> result->Err_0@ == "stored Agent key disagrees with its identity"@
+}
+
 }

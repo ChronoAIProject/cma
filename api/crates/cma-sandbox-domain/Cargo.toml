@@ -1163,6 +1163,8 @@ items = [
     "save_record",
     "store::agent_belongs_to_owner",
     "store::agent_occupies_worktree",
+    "store::sandbox_agent_row",
+    "store::MemoryState::sandbox_agent_rows",
     "store::check_fresh_agent",
     "store::store_parent_matches",
     "store::check_direct_sandbox_admission",

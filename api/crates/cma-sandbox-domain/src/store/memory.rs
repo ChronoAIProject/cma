@@ -26,7 +26,9 @@ mod sandbox_rules;
 mod sandboxes;
 mod sessions;
 
-pub use agent_rules::{agent_belongs_to_owner, agent_occupies_worktree, check_fresh_agent};
+pub use agent_rules::{
+    agent_belongs_to_owner, agent_occupies_worktree, check_fresh_agent, sandbox_agent_row,
+};
 pub use events::{
     bounded_events, check_retained_entry, event_is_after, history_fault_error, next_event_sequence,
     sandbox_event_sequence,

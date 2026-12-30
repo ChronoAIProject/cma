@@ -1,10 +1,24 @@
 use cma_sandbox_domain::status::AgentStatus;
 use cma_sandbox_domain::store::{
-    agent_belongs_to_owner, agent_occupies_worktree, check_fresh_agent, SandboxStoreError,
+    agent_belongs_to_owner, agent_occupies_worktree, check_fresh_agent, sandbox_agent_row,
+    SandboxStoreError,
 };
 use vstd::prelude::*;
 
 verus! {
+
+pub fn check_sandbox_agent_row(sandbox: &str, parent: &str, key: &str, identity: &str) {
+    proof { reveal_strlit("a"); reveal_strlit("b"); }
+    let selected = sandbox_agent_row("a", "a", "b", "b");
+    let outside = sandbox_agent_row("a", "b", "a", "b");
+    let corrupt = sandbox_agent_row("a", "a", "a", "b");
+    assert(selected == Ok(true) && outside == Ok(false) && corrupt is Err);
+    assert(corrupt->Err_0@ == "stored Agent key disagrees with its identity"@); // checks sandbox_agent_row_rule with agent_store_client::check_sandbox_agent_row in store_cases::agent_store_checks_creation_evidence_before_worktree_and_pages_only_the_owner
+    let result = sandbox_agent_row(sandbox, parent, key, identity);
+    assert(result == Ok(false) <==> sandbox@ != parent@);
+    assert(result == Ok(true) <==> sandbox@ == parent@ && key@ == identity@);
+    assert(result is Err <==> sandbox@ == parent@ && key@ != identity@);
+}
 
 pub fn check_agent_creation(resolved: bool, installations: usize, recoveries: usize) {
     let initial = check_fresh_agent(false, 0, 0);

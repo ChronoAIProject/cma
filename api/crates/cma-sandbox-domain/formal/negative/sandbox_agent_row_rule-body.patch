@@ -1,0 +1,7 @@
+--- a/src/store/memory/agent_rules.rs
++++ b/src/store/memory/agent_rules.rs
+@@ -41,3 +41,3 @@
+ ) -> Result<bool, &'static str> {
+-    if sandbox != parent {
++    if sandbox == parent {
+         return Ok(false);

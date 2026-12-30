@@ -742,6 +742,20 @@ fn agent_store_checks_creation_evidence_before_worktree_and_pages_only_the_owner
     state.create_agent(foreign).unwrap();
     assert_eq!(state.hierarchy_counts(&first.sandbox_id).agents, 2);
     assert_eq!(state.hierarchy_counts(&SandboxId("sandbox-2".into())).agents, 1);
+    let mut rows = state
+        .sandbox_agent_rows(&first.sandbox_id)
+        .map(|row| row.unwrap().1.clone())
+        .collect::<Vec<_>>();
+    rows.sort_by_key(|agent| agent.id.to_string());
+    assert_eq!(rows, vec![replacement.clone(), deleted.clone()]);
+    let mut corrupt = state.clone();
+    let key = AgentId("wrong-key".into());
+    corrupt.agents.insert(key, first.clone());
+    assert_eq!(corrupt.sandbox_agent_rows(&SandboxId("sandbox-2".into())).count(), 1);
+    assert_eq!(
+        corrupt.sandbox_agent_rows(&first.sandbox_id).collect::<Result<Vec<_>, _>>(),
+        Err(SandboxStoreError::Corrupt("stored Agent key disagrees with its identity".into()))
+    );
     let head = page(
         state.agent_page_values(&owner),
         &PageRequest::new(1, None).unwrap(),

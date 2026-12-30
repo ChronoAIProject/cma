@@ -285,17 +285,8 @@ pub(super) fn sandbox_agents(
 ) -> Result<Vec<Agent>, SandboxStoreError> {
     state
         .domain
-        .agents
-        .iter()
-        .filter(|(_, agent)| &agent.sandbox_id == sandbox_id)
-        .map(|(stored_id, agent)| {
-            if stored_id != &agent.id {
-                return Err(SandboxStoreError::Corrupt(
-                    "stored Agent key disagrees with its identity".into(),
-                ));
-            }
-            Ok(agent.clone())
-        })
+        .sandbox_agent_rows(sandbox_id)
+        .map(|row| row.map(|(_, agent)| agent.clone()))
         .collect()
 }
 

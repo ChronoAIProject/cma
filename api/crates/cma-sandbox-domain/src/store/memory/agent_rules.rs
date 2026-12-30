@@ -30,3 +30,20 @@ pub fn agent_occupies_worktree(stored: &str, requested: &str, status: AgentStatu
 pub fn agent_belongs_to_owner(stored: &str, requested: &str) -> bool {
     stored == requested
 }
+
+/// A foreign Sandbox is outside the scan, including its stored Agent key.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures sandbox_agent_row_rule(sandbox, parent, key, identity, result)))]
+pub fn sandbox_agent_row(
+    sandbox: &str,
+    parent: &str,
+    key: &str,
+    identity: &str,
+) -> Result<bool, &'static str> {
+    if sandbox != parent {
+        return Ok(false);
+    }
+    if key != identity {
+        return Err("stored Agent key disagrees with its identity");
+    }
+    Ok(true)
+}
