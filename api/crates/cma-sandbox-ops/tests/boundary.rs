@@ -1382,6 +1382,51 @@ fn recovery_reads_history_or_positive_suspension_proof_only() {
 }
 
 #[test]
+fn retained_binding_exact_rule() {
+    let binding = RuntimeBindingEvidence {
+        boot: Some("boot"),
+        handle: "runtime",
+        version: "image",
+        generation: Some(1),
+        bound_at: "first",
+    };
+    assert!(retained_binding_exact(Some(binding), Some(binding)));
+    assert!(!retained_binding_exact(
+        Some(binding),
+        Some(RuntimeBindingEvidence { bound_at: "second", ..binding }),
+    ));
+    assert!(!retained_binding_exact(
+        Some(binding),
+        Some(RuntimeBindingEvidence { boot: None, ..binding }),
+    ));
+    assert!(!retained_binding_exact(Some(binding), None));
+}
+
+#[test]
+fn exact_retained_binding_source_rule() {
+    let binding = RuntimeBindingEvidence {
+        boot: Some("boot"),
+        handle: "runtime",
+        version: "image",
+        generation: Some(1),
+        bound_at: "first",
+    };
+    let foreign = RuntimeBindingEvidence { version: "wrong-image", ..binding };
+    assert_eq!(
+        exact_retained_binding_source(binding, Some(binding), Some(binding)),
+        RetainedBindingSource::Suspended,
+    );
+    assert_eq!(
+        exact_retained_binding_source(binding, Some(foreign), Some(binding)),
+        RetainedBindingSource::Current,
+    );
+    assert_eq!(
+        exact_retained_binding_source(binding, Some(foreign), None),
+        RetainedBindingSource::Refused,
+    );
+}
+
+#[test]
 fn hydration_requires_every_authority_field() {
     assert!(hydration_authority(true, true, "o", "o", true, true, 7, 7));
     assert!(!hydration_authority(

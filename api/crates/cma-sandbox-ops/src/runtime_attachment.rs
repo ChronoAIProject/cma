@@ -13,11 +13,22 @@ use crate::review_rules::{
     self, BoundInspection, Hydration, ObservationAction, RuntimeObservationResult,
 };
 use crate::rules::{
-    first_observed_handle, fresh_open_ready, fresh_open_recheck, hydration_authority,
-    inspection_generation, observed_generation, retained_binding_source, retained_generation,
-    retained_grant, same_runtime_identity, FreshOpenFailure, InspectionGeneration,
-    ObservedGeneration, RetainedBindingSource,
+    exact_retained_binding_source, first_observed_handle, fresh_open_ready, fresh_open_recheck,
+    hydration_authority, inspection_generation, observed_generation, retained_binding_exact,
+    retained_generation, retained_grant, same_runtime_identity, FreshOpenFailure,
+    InspectionGeneration, ObservedGeneration, RetainedBindingSource, RuntimeBindingEvidence,
 };
+
+// formal: no decision — Borrow every field of the original binding without transformation.
+fn binding_evidence(binding: &RuntimeBinding) -> RuntimeBindingEvidence<'_> {
+    RuntimeBindingEvidence {
+        boot: binding.boot_id.as_deref(),
+        handle: &binding.runtime_id,
+        version: &binding.runtime_version,
+        generation: binding.provision_generation,
+        bound_at: &binding.bound_at,
+    }
+}
 
 #[expect(
     clippy::result_large_err,
@@ -35,10 +46,10 @@ pub fn retained_runtime_request(
     if spec.runtime_image.is_some() {
         spec.runtime_image = Some(binding.runtime_version.clone());
     }
-    let suspended = sandbox.lifecycle.suspended_runtime.as_deref() == Some(binding);
-    let source = retained_binding_source(
-        suspended,
-        !suspended && sandbox.runtime.as_ref() == Some(binding),
+    let source = exact_retained_binding_source(
+        binding_evidence(binding),
+        sandbox.lifecycle.suspended_runtime.as_deref().map(binding_evidence),
+        sandbox.runtime.as_ref().map(binding_evidence),
     );
     if source == RetainedBindingSource::Suspended {
         // Grants are append-only and reserve a credential generation above the
@@ -159,7 +170,10 @@ pub fn recovery_runtime_request(
         request.generation = review_rules::unpublished_generation(
             request.generation,
             Some(state.provider_source_generation()),
-            sandbox.lifecycle.suspended_runtime.as_deref() == Some(binding),
+            retained_binding_exact(
+                sandbox.lifecycle.suspended_runtime.as_deref().map(binding_evidence),
+                Some(binding_evidence(binding)),
+            ),
         )
         .ok_or_else(|| {
             AdapterError::Rejected("recovery allocation has no exact retained source".into())
@@ -423,7 +437,10 @@ impl layer3_adapter::RetainedRuntimeAuthority for HydrationAuthority<'_> {
             self.expected.status == SandboxStatus::Active,
             current.owner.as_str(),
             self.expected.owner.as_str(),
-            current.runtime == self.expected.runtime,
+            retained_binding_exact(
+                current.runtime.as_ref().map(binding_evidence),
+                self.expected.runtime.as_ref().map(binding_evidence),
+            ),
             current.lifecycle.home == self.expected.lifecycle.home,
             current.lifecycle.runtime_generation_high_water,
             self.expected.lifecycle.runtime_generation_high_water,

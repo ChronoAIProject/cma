@@ -308,6 +308,20 @@ pub fn check_observed_generation_rule() {
     assert(result == ObservedGeneration::ForeignSandbox); // checks observed_generation_rule with check_observed_generation_rule in observed_generation_rule
 }
 
+pub fn check_retained_binding_exact_rule(left: RuntimeBindingEvidence, right: RuntimeBindingEvidence)
+    requires left.bound_at@ != right.bound_at@,
+{
+    let equal = retained_binding_exact(Some(left), Some(right));
+    assert(!equal); // checks retained_binding_exact_rule with check_retained_binding_exact_rule in retained_binding_exact_rule
+}
+
+pub fn check_exact_retained_binding_source_rule(binding: RuntimeBindingEvidence) {
+    let source = exact_retained_binding_source(binding, Some(binding), Some(binding));
+    assert(source == RetainedBindingSource::Suspended); // checks exact_retained_binding_source_rule with check_exact_retained_binding_source_rule in exact_retained_binding_source_rule
+    let missing = exact_retained_binding_source(binding, None, None);
+    assert(missing == RetainedBindingSource::Refused);
+}
+
 pub fn check_hydration_authority_rule() {
     let result = hydration_authority(true, true, "o", "o", true, false, 7, 7);
     assert(!result); // checks hydration_authority_rule with check_hydration_authority_rule in hydration_authority_rule

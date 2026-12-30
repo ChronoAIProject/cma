@@ -961,6 +961,47 @@ pub enum ObservedGeneration {
     Exact(u64),
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct RuntimeBindingEvidence<'a> {
+    pub boot: Option<&'a str>,
+    pub handle: &'a str,
+    pub version: &'a str,
+    pub generation: Option<u64>,
+    pub bound_at: &'a str,
+}
+
+// Rule — Compare the whole runtime binding, including the recorded boot and binding time.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures retained_binding_exact_rule(left, right, result)))]
+pub fn retained_binding_exact(
+    left: Option<RuntimeBindingEvidence<'_>>,
+    right: Option<RuntimeBindingEvidence<'_>>,
+) -> bool {
+    match (left, right) {
+        (None, None) => true,
+        (Some(a), Some(b)) => {
+            a.boot == b.boot
+                && a.handle == b.handle
+                && a.version == b.version
+                && a.generation == b.generation
+                && a.bound_at == b.bound_at
+        }
+        _ => false,
+    }
+}
+
+// Rule — Qualify the exact suspended binding first, otherwise the exact current binding, or refuse.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures exact_retained_binding_source_rule(requested, suspended, current, result)))]
+pub fn exact_retained_binding_source(
+    requested: RuntimeBindingEvidence<'_>,
+    suspended: Option<RuntimeBindingEvidence<'_>>,
+    current: Option<RuntimeBindingEvidence<'_>>,
+) -> RetainedBindingSource {
+    let suspended = retained_binding_exact(suspended, Some(requested));
+    let current = !suspended && retained_binding_exact(current, Some(requested));
+    retained_binding_source(suspended, current)
+}
+
 // Rule — An observed generation can supplement a legacy binding only for the exact Sandbox with a positive generation; foreign identity is refused first.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures observed_generation_rule(sandbox, observed_sandbox, generation, result)))]
 pub fn observed_generation(

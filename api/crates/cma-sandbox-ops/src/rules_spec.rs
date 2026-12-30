@@ -233,6 +233,38 @@ pub open spec fn recovery_read_rule(running: Option<bool>, reopening: bool, chil
         RecoveryRead::EvidenceUnavailable => running != Some(true) && (reopening || children > 0),
     }
 }
+pub open spec fn projected_binding_eq(left: RuntimeBindingEvidence, right: RuntimeBindingEvidence) -> bool {
+    let boot = match (left.boot, right.boot) {
+        (None, None) => true,
+        (Some(a), Some(b)) => a@ == b@,
+        _ => false,
+    };
+    boot && left.handle@ == right.handle@ && left.version@ == right.version@
+        && left.generation == right.generation && left.bound_at@ == right.bound_at@
+}
+
+pub open spec fn binding_option_eq(left: Option<RuntimeBindingEvidence>, right: Option<RuntimeBindingEvidence>) -> bool {
+    match (left, right) {
+        (None, None) => true,
+        (Some(a), Some(b)) => projected_binding_eq(a, b),
+        _ => false,
+    }
+}
+
+pub open spec fn retained_binding_exact_rule(left: Option<RuntimeBindingEvidence>, right: Option<RuntimeBindingEvidence>, result: bool) -> bool {
+    result == binding_option_eq(left, right)
+}
+
+pub open spec fn exact_retained_binding_source_rule(requested: RuntimeBindingEvidence, suspended: Option<RuntimeBindingEvidence>, current: Option<RuntimeBindingEvidence>, result: RetainedBindingSource) -> bool {
+    let from_suspension = binding_option_eq(suspended, Some(requested));
+    let from_current = binding_option_eq(current, Some(requested));
+    match result {
+        RetainedBindingSource::Suspended => from_suspension,
+        RetainedBindingSource::Current => !from_suspension && from_current,
+        RetainedBindingSource::Refused => !from_suspension && !from_current,
+    }
+}
+
 pub open spec fn history_identity_equal(expected: (&str, &str), actual: (&str, &str)) -> bool {
     expected.0@ == actual.0@ && expected.1@ == actual.1@
 }
