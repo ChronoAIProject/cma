@@ -698,3 +698,5 @@ mod writer_projection_rows_client;
 mod numbered_phase_client;
 
 mod operation_readback_client;
+
+mod channel_reuse_client;

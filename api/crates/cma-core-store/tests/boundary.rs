@@ -779,3 +779,6 @@ mod numbered_phase;
 
 #[path = "boundary/operation_readback.rs"]
 mod operation_readback;
+
+#[path = "boundary/channel_reuse.rs"]
+mod channel_reuse;
