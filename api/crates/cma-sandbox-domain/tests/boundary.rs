@@ -497,7 +497,9 @@ fn sandbox_credential_prerequisite_codes() {
     }
 }
 
+mod store_cases;
 mod work_retry_cases;
+
 use cma_sandbox_domain::quota::SandboxQuotaOverride;
 use cma_sandbox_domain::quota_usage::SandboxQuotaUsage;
 

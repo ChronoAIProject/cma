@@ -1075,6 +1075,7 @@ version = "0.1.0"
 dependencies = [
  "async-trait",
  "cma-conversation-types",
+ "cma-runtime-wire",
  "cma-sandbox-contract",
  "cma-types",
  "serde",

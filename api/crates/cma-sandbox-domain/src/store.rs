@@ -1,9 +1,11 @@
 //! Shared retained Sandbox store types.
 
+mod desktop_sessions;
 mod error;
 mod page_request;
 mod pagination;
 
+pub use desktop_sessions::{DesktopSessionRequest, SandboxSessionStore};
 pub use error::SandboxStoreError;
 pub use page_request::{Page, PageRequest, MAX_PAGE_SIZE};
 pub use pagination::page;

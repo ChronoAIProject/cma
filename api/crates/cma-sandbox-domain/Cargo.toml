@@ -8,6 +8,7 @@ publish.workspace = true
 [dependencies]
 async-trait.workspace = true
 cma-conversation-types = { path = "../cma-conversation-types" }
+cma-runtime-wire = { path = "../cma-runtime-wire" }
 cma-sandbox-contract = { path = "../cma-sandbox-contract" }
 cma-types.workspace = true
 serde.workspace = true
@@ -1083,7 +1084,7 @@ items = [
 
 [[package.metadata.cma.does]]
 check = "exports"
-text = "Own retained Sandbox quota observations and limits, store errors and bounded opaque-cursor pages."
+text = "Define Sandbox quota limits, store errors, opaque-cursor pages, runtime bindings and session ports."
 items = [
     "lifecycle_blocker",
     "lifecycle_blocker::SandboxLifecycleBlocker",
@@ -1102,7 +1103,18 @@ items = [
     "quota_usage::SandboxQuotaUsage::active",
     "quota_usage::SandboxQuotaUsage::retiring_charged",
     "quota_usage::SandboxQuotaUsage::retiring_released",
+    "runtime_binding",
+    "runtime_binding::RuntimeBinding",
+    "runtime_binding::RuntimeBinding::boot_id",
+    "runtime_binding::RuntimeBinding::bound_at",
+    "runtime_binding::RuntimeBinding::provision_generation",
+    "runtime_binding::RuntimeBinding::runtime_id",
+    "runtime_binding::RuntimeBinding::runtime_version",
     "store",
+    "store::DesktopSessionRequest",
+    "store::DesktopSessionRequest::runtime",
+    "store::DesktopSessionRequest::sandbox_id",
+    "store::DesktopSessionRequest::session_id",
     "store::Page",
     "store::Page::items",
     "store::Page::next",
@@ -1110,6 +1122,14 @@ items = [
     "store::PageRequest::cursor",
     "store::PageRequest::limit",
     "store::PageRequest::new",
+    "store::SandboxSessionStore",
+    "store::SandboxSessionStore::acquire_exclusive_sandbox_session",
+    "store::SandboxSessionStore::close_sandbox_session",
+    "store::SandboxSessionStore::has_open_sandbox_session",
+    "store::SandboxSessionStore::open_sandbox_session",
+    "store::SandboxSessionStore::release_exclusive_sandbox_session",
+    "store::SandboxSessionStore::renew_exclusive_sandbox_session",
+    "store::SandboxSessionStore::renew_sandbox_session",
     "store::SandboxStoreError",
     "store::SandboxStoreError::AccountDeletionInProgress",
     "store::SandboxStoreError::AdmissionPaused",
