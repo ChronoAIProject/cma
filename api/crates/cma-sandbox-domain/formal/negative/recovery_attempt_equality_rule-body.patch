@@ -1,0 +1,7 @@
+--- a/src/recovery_save_disposition.rs
++++ b/src/recovery_save_disposition.rs
+@@ -32,3 +32,3 @@
+ pub fn recovery_attempt_preserved(current: bool, next: bool) -> bool {
+-    current == next
++    true
+ }

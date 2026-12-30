@@ -1,0 +1,7 @@
+--- a/src/recovery_save_disposition.rs
++++ b/src/recovery_save_disposition.rs
+@@ -22,3 +22,3 @@
+ ) -> RecoverySaveDisposition {
+-    if !has_recovery && matches!(status, SandboxStatus::Retiring | SandboxStatus::Retired) {
++    if matches!(status, SandboxStatus::Retiring | SandboxStatus::Retired) {
+         RecoverySaveDisposition::Retiring

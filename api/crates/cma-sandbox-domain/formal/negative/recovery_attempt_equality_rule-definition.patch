@@ -1,0 +1,7 @@
+--- a/src/recovery_save_disposition_spec.rs
++++ b/src/recovery_save_disposition_spec.rs
+@@ -9,3 +9,3 @@
+ pub open spec fn recovery_attempt_equality_rule(current: bool, next: bool, equal: bool) -> bool {
+-    equal <==> (current == next)
++    (current == next) ==> equal
+ }

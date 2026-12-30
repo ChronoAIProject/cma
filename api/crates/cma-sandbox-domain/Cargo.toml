@@ -3514,6 +3514,12 @@ text = "Retain unpublished-recovery custody and exact provider allocation genera
 items = [
     "recovery_generation",
     "recovery_generation::provider_source_generation",
+    "recovery_save_disposition",
+    "recovery_save_disposition::RecoverySaveDisposition",
+    "recovery_save_disposition::RecoverySaveDisposition::Retiring",
+    "recovery_save_disposition::RecoverySaveDisposition::Preserve",
+    "recovery_save_disposition::recovery_save_disposition",
+    "recovery_save_disposition::recovery_attempt_preserved",
     "unpublished_recovery_records",
     "unpublished_recovery_records::UnpublishedRecoverySourceView",
     "unpublished_recovery_records::UnpublishedRecoverySourceView::sandbox_id",

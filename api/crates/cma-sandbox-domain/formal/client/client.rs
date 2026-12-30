@@ -31,6 +31,7 @@ mod home_restore_custody_client;
 mod migration_window_client;
 mod page_client;
 mod quota_client;
+mod recovery_save_disposition_client;
 mod recovery_generation_client;
 mod sandbox_operation_client;
 mod sandbox_origin_client;

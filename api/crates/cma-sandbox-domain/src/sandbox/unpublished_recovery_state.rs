@@ -4,6 +4,7 @@ use super::{
     lifecycle::{MajorOpKind, OpExecPhase},
     Sandbox, SandboxModelError, SandboxStatus,
 };
+use crate::recovery_save_disposition::{recovery_attempt_preserved, recovery_save_disposition, RecoverySaveDisposition};
 use crate::sandbox::ProviderRequest;
 
 pub use crate::unpublished_recovery_records::{
@@ -36,19 +37,20 @@ impl<Request: ProviderRequest> Sandbox<Request> {
     /// transactions. Generic saves may only retain this authority or retire it.
     // formal: open — Prove the retirement exception and retained recovery equality including the provider plan.
     pub fn validate_unpublished_recovery_save(&self, next: &Self) -> Result<(), SandboxModelError> {
-        let retiring = next.lifecycle.unpublished_recovery.is_none()
-            && matches!(
-                next.status,
-                super::SandboxStatus::Retiring | super::SandboxStatus::Retired
-            );
+        let retiring = recovery_save_disposition(
+            next.status,
+            next.lifecycle.unpublished_recovery.is_some(),
+        ) == RecoverySaveDisposition::Retiring;
         if !retiring
             && (self.lifecycle.unpublished_recovery != next.lifecycle.unpublished_recovery
                 || !crate::failed_provision_record::failed_provision_preserved(
                     self.lifecycle.failed_provision.as_ref(),
                     next.lifecycle.failed_provision.as_ref(),
                 )
-                || self.lifecycle.unpublished_recovery_attempted
-                    != next.lifecycle.unpublished_recovery_attempted)
+                || !recovery_attempt_preserved(
+                    self.lifecycle.unpublished_recovery_attempted,
+                    next.lifecycle.unpublished_recovery_attempted,
+                ))
         {
             return Err(invalid());
         }
