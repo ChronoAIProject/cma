@@ -1,5 +1,6 @@
 use cma_operation_runner::agent_ownership::record_rules::{
-    owner_fence_epoch, stored_owner_identity, OwnerFenceRefusal, OwnerRecordRefusal,
+    member_instance_valid, member_relay_valid, owner_fence_epoch, stored_owner_identity,
+    MemberRelay, OwnerFenceRefusal, OwnerRecordRefusal,
 };
 
 verus! {
@@ -22,6 +23,28 @@ pub fn check_signed_owner_fence(protocol: u32, epoch: u64) {
     assert(limit == Ok(i64::MAX));
     let exact = owner_fence_epoch(protocol, epoch);
     assert(exact matches Ok(signed) ==> 0 < signed && signed as int == epoch as int);
+}
+
+pub fn check_member_instance() {
+    let limit = member_instance_valid(&[b'a'; 128]);
+    assert(limit); // checks member_instance_result with check_member_instance in record_cases::member_record_validates_the_exact_instance_and_relay
+    let long = member_instance_valid(&[b'a'; 129]);
+    assert(!long);
+    let empty = member_instance_valid(&[]);
+    assert(!empty);
+}
+
+pub fn check_member_relay() {
+    let relay = MemberRelay {
+        address_bytes: 2_048, scheme: "https", has_host: true, username: "",
+        has_password: false, has_query: false, has_fragment: false, path: "/",
+    };
+    let root = member_relay_valid(relay, 1);
+    assert(root); // checks member_relay_result with check_member_relay in record_cases::member_record_validates_the_exact_instance_and_relay
+    let full = member_relay_valid(relay, 0);
+    assert(!full);
+    let query = member_relay_valid(MemberRelay { has_query: true, ..relay }, 1);
+    assert(!query);
 }
 
 }

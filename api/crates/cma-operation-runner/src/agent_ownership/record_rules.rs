@@ -51,3 +51,37 @@ pub fn owner_fence_epoch(protocol: u32, epoch: u64) -> Result<i64, OwnerFenceRef
         Ok(epoch as i64)
     }
 }
+
+/// Rule — A member instance identity occupies between one and 128 UTF-8 bytes inclusive.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures member_instance_result(instance, result)))]
+pub fn member_instance_valid(instance: &[u8]) -> bool {
+    !instance.is_empty() && instance.len() <= 128
+}
+
+/// The unmodified parsed URL fields and raw byte count of a member's relay address.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MemberRelay<'a> {
+    pub address_bytes: usize,
+    pub scheme: &'a str,
+    pub has_host: bool,
+    pub username: &'a str,
+    pub has_password: bool,
+    pub has_query: bool,
+    pub has_fragment: bool,
+    pub path: &'a str,
+}
+
+/// Rule — Membership requires a bounded HTTP(S) root relay with a host, no extra URL components and positive capacity.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures member_relay_result(relay, capacity, result)))]
+pub fn member_relay_valid(relay: MemberRelay<'_>, capacity: u32) -> bool {
+    relay.address_bytes <= 2_048
+        && (relay.scheme == "http" || relay.scheme == "https")
+        && relay.has_host
+        && relay.username.is_empty()
+        && !relay.has_password
+        && !relay.has_query
+        && !relay.has_fragment
+        && relay.path == "/"
+        && capacity != 0
+}

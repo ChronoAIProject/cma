@@ -76,3 +76,56 @@ fn owner_filter_preserves_signed_epoch_and_refusal_priority() {
         },
     );
 }
+
+#[test]
+fn member_record_validates_the_exact_instance_and_relay() {
+    let mut row = doc! {
+        "document_schema_version": 3_i64,
+        "_id": "é".repeat(64),
+        "protocol": 1_i64,
+        "relay_address": "https://example.test/",
+        "expires_at": DateTime::from_millis(81),
+        "draining": false,
+        "owned_agents": 2_i64,
+        "max_owned_agents": 1_i64,
+    };
+    let member = records::member_from(&row, require_test_version).unwrap();
+    assert_eq!(member.instance_id, "é".repeat(64));
+    assert_eq!(member.relay_address, "https://example.test/");
+    assert_eq!(member.owned_agents, 2);
+    row.insert("_id", "é".repeat(65));
+    row.insert("relay_address", "invalid url");
+    assert_eq!(
+        records::member_from(&row, require_test_version),
+        Err(OwnershipError::Invalid("invalid instance identity".into())),
+    );
+    row.insert("_id", "member");
+    assert_eq!(
+        records::member_from(&row, require_test_version),
+        Err(OwnershipError::Invalid("relay address".into())),
+    );
+    for bad in [
+        "https://example.test/path",
+        "https://example.test/?",
+        "https://example.test/#",
+        "https://user@example.test/",
+        "https://user:pass@example.test/",
+        "ftp://example.test/",
+    ] {
+        row.insert("relay_address", bad);
+        assert_eq!(
+            records::member_from(&row, require_test_version),
+            Err(OwnershipError::Invalid(
+                "invalid membership configuration".into()
+            )),
+        );
+    }
+    row.insert("relay_address", "https://example.test/");
+    row.insert("max_owned_agents", 0_i64);
+    assert_eq!(
+        records::member_from(&row, require_test_version),
+        Err(OwnershipError::Invalid(
+            "invalid membership configuration".into()
+        )),
+    );
+}

@@ -1,7 +1,8 @@
 //! Membership and owner records read and fenced by the MongoDB ownership store.
 
 use super::record_rules::{
-    owner_fence_epoch, stored_owner_identity, OwnerFenceRefusal, OwnerRecordRefusal,
+    member_instance_valid, member_relay_valid, owner_fence_epoch, stored_owner_identity,
+    MemberRelay, OwnerFenceRefusal, OwnerRecordRefusal,
 };
 use super::{Member, OwnershipError, OwnershipLease, OwnershipToken, ReconciliationOwner};
 use cma_types::AgentId;
@@ -50,6 +51,7 @@ pub async fn read_reconciliation_owners(
     Ok(owners)
 }
 
+// formal: blocked — Decode BSON under the caller schema validator and apply the existing member record validation. | record_cases::member_record_validates_the_exact_instance_and_relay
 pub fn member_from(
     row: &Document,
     require_version: fn(&Document) -> Result<(), String>,
@@ -73,21 +75,23 @@ pub fn member_from(
     Ok(member)
 }
 
+// formal: blocked — Apply member_instance_valid before URL parsing, then pass the parsed URL observations to member_relay_valid. | record_cases::member_record_validates_the_exact_instance_and_relay
 pub fn validate_member(member: &Member) -> Result<(), OwnershipError> {
-    if member.instance_id.is_empty() || member.instance_id.len() > 128 {
+    if !member_instance_valid(member.instance_id.as_bytes()) {
         return Err(invalid("invalid instance identity"));
     }
     let address = url::Url::parse(&member.relay_address).map_err(|_| invalid("relay address"))?;
-    if member.relay_address.len() > 2_048
-        || !matches!(address.scheme(), "http" | "https")
-        || address.host().is_none()
-        || !address.username().is_empty()
-        || address.password().is_some()
-        || address.query().is_some()
-        || address.fragment().is_some()
-        || address.path() != "/"
-        || member.max_owned_agents == 0
-    {
+    let relay = MemberRelay {
+        address_bytes: member.relay_address.len(),
+        scheme: address.scheme(),
+        has_host: address.host().is_some(),
+        username: address.username(),
+        has_password: address.password().is_some(),
+        has_query: address.query().is_some(),
+        has_fragment: address.fragment().is_some(),
+        path: address.path(),
+    };
+    if !member_relay_valid(relay, member.max_owned_agents) {
         return Err(invalid("invalid membership configuration"));
     }
     Ok(())

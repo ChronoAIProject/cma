@@ -22,4 +22,17 @@ pub open spec fn owner_fence_epoch_result(
         compatible && epoch > i64::MAX as u64)
 }
 
+pub open spec fn member_instance_result(instance: &[u8], accepted: bool) -> bool {
+    accepted <==> 1 <= instance@.len() <= 128
+}
+
+pub open spec fn member_relay_result(relay: MemberRelay<'_>, capacity: u32, accepted: bool) -> bool {
+    accepted <==> {
+        let http_origin = relay.scheme@ == "http"@ || relay.scheme@ == "https"@;
+        let extras = relay.username@.len() > 0 || relay.has_password || relay.has_query || relay.has_fragment;
+        http_origin && relay.has_host && !extras && relay.path@ == "/"@
+            && relay.address_bytes <= 2_048 && capacity > 0
+    }
+}
+
 }
