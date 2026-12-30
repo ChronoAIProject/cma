@@ -3,6 +3,5 @@
 @@ -1493,3 +1493,3 @@
      };
 -    ordinal < start - turn && output_valid && terminal_valid
--}
 +    ordinal <= start - turn && output_valid && terminal_valid
-+}
+ }
