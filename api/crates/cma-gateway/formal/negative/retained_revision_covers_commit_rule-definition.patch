@@ -1,0 +1,7 @@
+--- a/src/rules/channel_usage_spec.rs
++++ b/src/rules/channel_usage_spec.rs
+@@ -99,3 +99,3 @@
+ pub open spec fn retained_revision_covers_commit_rule(retained: u64, committed: u64, result: bool) -> bool {
+-    result == (committed <= retained)
++    committed <= retained ==> result
+ }

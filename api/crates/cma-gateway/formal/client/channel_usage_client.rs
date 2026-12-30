@@ -141,4 +141,19 @@ pub fn check_channel_usage_history_query(agent: &str, cursor: u64, limit: u16) {
         && reserved is None); // checks channel_usage_history_query_rule with channel_usage_cases::check_channel_usage_history_query in channel_usage_records::channel_usage_history_page_pins_predecessor_and_lookahead
 }
 
+pub fn check_channel_commit_read(operation: &str) {
+    let actual = channel_commit_read(operation);
+    let exact = channel_commit_read("commit-one");
+    assert(actual.key@ == "_id"@ && actual.operation@ == operation@
+        && exact.key@ == "_id"@ && exact.operation@ == "commit-one"@); // checks channel_commit_read_rule with channel_usage_cases::check_channel_commit_read in channel_usage_records::channel_commit_selector_and_revision_floor_are_exact
+}
+
+pub fn check_retained_revision_covers_commit(retained: u64, committed: u64) {
+    let actual = retained_revision_covers_commit(retained, committed);
+    let exact = retained_revision_covers_commit(7, 7);
+    let later = retained_revision_covers_commit(8, 7);
+    let stale = retained_revision_covers_commit(6, 7);
+    assert(actual == (retained >= committed) && exact && later && !stale); // checks retained_revision_covers_commit_rule with channel_usage_cases::check_retained_revision_covers_commit in channel_usage_records::channel_commit_selector_and_revision_floor_are_exact
+}
+
 }

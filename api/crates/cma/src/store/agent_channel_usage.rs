@@ -28,6 +28,7 @@ use mongodb::{
 pub(super) use cma_gateway::channel_usage_records::UsageError;
 use cma_gateway::channel_usage_records::{self as usage_records, ChannelUsageRecords};
 
+#[path = "agent_channel_usage/commit_supervision.rs"]
 mod reconciliation;
 
 fn records(store: &MongoSandboxStore) -> ChannelUsageRecords<'_> {

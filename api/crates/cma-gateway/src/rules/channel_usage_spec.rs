@@ -92,4 +92,12 @@ pub open spec fn channel_usage_history_query_rule(
     }
 }
 
+pub open spec fn channel_commit_read_rule(operation: &str, result: ChannelCommitRead<'_>) -> bool {
+    result.key@ == "_id"@ && result.operation@ == operation@
+}
+
+pub open spec fn retained_revision_covers_commit_rule(retained: u64, committed: u64, result: bool) -> bool {
+    result == (committed <= retained)
+}
+
 }

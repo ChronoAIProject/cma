@@ -171,3 +171,24 @@ pub fn history_query(agent: &str, cursor: u64, limit: u16) -> Option<HistoryQuer
         oldest_first: 1,
     })
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct ChannelCommitRead<'a> {
+    pub key: &'static str,
+    pub operation: &'a str,
+}
+
+// Rule — The immutable event read uses the fixed document key and exact retained operation.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures channel_commit_read_rule(operation, result)))]
+pub fn channel_commit_read(operation: &str) -> ChannelCommitRead<'_> {
+    ChannelCommitRead {
+        key: "_id",
+        operation,
+    }
+}
+
+// Rule — A readback may include later events and must cover the committed after-state.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures retained_revision_covers_commit_rule(retained, committed, result)))]
+pub fn retained_revision_covers_commit(retained: u64, committed: u64) -> bool {
+    retained >= committed
+}

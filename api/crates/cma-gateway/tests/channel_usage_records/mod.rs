@@ -1,5 +1,6 @@
 use cma_gateway::channel_usage_records::{
-    event_document, history_documents, read_event, read_state, retained_usage_state, state_document,
+    channel_commit_selector, event_document, history_documents, read_event, read_state,
+    require_channel_commit_state, retained_usage_state, state_document,
 };
 use layer2_core::{
     resource_access::{ResourceActor, ResourceOwner, ResourcePolicyFence},
@@ -256,4 +257,28 @@ fn channel_usage_history_page_pins_predecessor_and_lookahead() {
             "limit {limit}"
         );
     }
+}
+
+#[test]
+fn channel_commit_selector_and_revision_floor_are_exact() {
+    let event = attach();
+    assert_eq!(
+        channel_commit_selector(&event.operation_id),
+        doc! {"_id": event.operation_id},
+    );
+    assert_eq!(channel_commit_selector("another"), doc! {"_id": "another"});
+    let committed = event.after;
+    assert_eq!(require_channel_commit_state(&committed, &committed), Ok(()));
+    let mut later = committed.clone();
+    later.revision += 1;
+    assert_eq!(require_channel_commit_state(&later, &committed), Ok(()));
+    assert_eq!(
+        require_channel_commit_state(&committed, &later),
+        Err(SandboxStoreError::Conflict),
+    );
+    later.creation.agent_created_at = "2026-09-05T00:00:59Z".into();
+    assert_eq!(
+        require_channel_commit_state(&later, &committed),
+        Err(SandboxStoreError::Conflict),
+    );
 }

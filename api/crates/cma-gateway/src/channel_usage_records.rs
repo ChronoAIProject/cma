@@ -7,6 +7,9 @@ use crate::rules::{
     },
 };
 use cma_kit_mongo::record_bson;
+
+mod reconciliation;
+pub use reconciliation::{channel_commit_selector, require_channel_commit_state};
 use layer2_core::{
     sandbox::{
         channel_usage::{ChannelUsageChange, ChannelUsageEvent, StoredAgentChannelUsage},

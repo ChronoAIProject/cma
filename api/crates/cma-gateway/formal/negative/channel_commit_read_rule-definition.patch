@@ -1,0 +1,7 @@
+--- a/src/rules/channel_usage_spec.rs
++++ b/src/rules/channel_usage_spec.rs
+@@ -95,3 +95,3 @@
+ pub open spec fn channel_commit_read_rule(operation: &str, result: ChannelCommitRead<'_>) -> bool {
+-    result.key@ == "_id"@ && result.operation@ == operation@
++    result.operation@ == operation@
+ }
