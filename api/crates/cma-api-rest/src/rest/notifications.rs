@@ -16,7 +16,7 @@ use cma_notifications::{
     service::{AdminAudience, AdminMessage, NotificationLink, SendError},
     store::MongoNotifications,
 };
-use cma_types::{AgentId, SandboxId, SubjectId};
+use cma_types::{AgentId, SandboxId};
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
@@ -41,7 +41,7 @@ enum AudienceBody {
 impl From<AudienceBody> for AdminAudience {
     fn from(value: AudienceBody) -> Self {
         match value {
-            AudienceBody::Direct(subject) => Self::Direct(SubjectId::new(subject)),
+            AudienceBody::Direct(subject) => Self::Direct(subject),
             AudienceBody::Broadcast => Self::Broadcast,
         }
     }
