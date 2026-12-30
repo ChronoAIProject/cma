@@ -17,7 +17,7 @@ use layer3_adapter::{
     RuntimeStatus, SandboxAdapter, SandboxSpec,
 };
 
-#[path = "../fixtures/reopen_agent.rs"]
+#[path = "../../src/worker/lifecycle/reopen_agent_fixture.rs"]
 mod test_agent;
 
 #[test]

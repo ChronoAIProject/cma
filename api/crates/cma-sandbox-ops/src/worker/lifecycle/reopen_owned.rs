@@ -219,7 +219,7 @@ impl RetainedReopenBatch {
 }
 
 #[cfg(test)]
-#[path = "../../../tests/fixtures/reopen_agent.rs"]
+#[path = "reopen_agent_fixture.rs"]
 mod test_agent;
 
 #[cfg(test)]
