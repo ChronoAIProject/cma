@@ -52,6 +52,7 @@ pub enum GitHubDefaultBinding<'a> {
 }
 
 impl NyxidTransport<'_> {
+    // formal: blocked — Read the catalog and owner-visible rows together, then identify the singleton service | reqwest and tokio::try_join! | inventory_rules::github_catalog_index and protocol::valid_provider_id establish the selected catalog identity | github_source_requires_a_single_catalog_slug
     pub async fn github_source(
         &self,
         credential: &str,
@@ -85,6 +86,7 @@ impl NyxidTransport<'_> {
         Ok((catalog_id, rows))
     }
 
+    // formal: blocked — Decode the exact provider row and validate its observed identity/status | reqwest and serde_json via response::decode | inventory_rules::github_detail_binding and inventory_rules::github_evidence_state establish the binding, scope and OAuth decisions | github_detail_read_checks_bound_identity_and_status
     pub async fn github_detail(
         &self,
         credential: &str,

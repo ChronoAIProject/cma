@@ -11,7 +11,7 @@ pub fn check_github_catalog_index() {
         else { assert(duplicate@[0]@ == slug@); }
     }
     let rejected = github_catalog_index(slug,&duplicate);
-    assert(rejected is None); // checks github_catalog_result with check_github_catalog_index in github_inventory_binding_refuses_foreign_and_duplicate_rows
+    assert(rejected is None); // checks github_catalog_result with check_github_catalog_index in github_source_requires_a_single_catalog_slug
     let one = [slug];
     assert(github_catalog_single(slug,one@,1,0));
     let selected = github_catalog_index(slug,&one);

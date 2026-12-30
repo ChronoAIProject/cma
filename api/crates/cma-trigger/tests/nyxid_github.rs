@@ -297,3 +297,82 @@ async fn github_detail_read_checks_bound_identity_and_status() {
     }
     serve.await.unwrap();
 }
+
+#[tokio::test]
+async fn github_source_requires_a_single_catalog_slug() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    fn no_retry(_: &HeaderMap) -> Duration {
+        Duration::ZERO
+    }
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let endpoint = format!("http://{}", listener.local_addr().unwrap());
+    let serve = tokio::spawn(async move {
+        for duplicate in [false, true] {
+            let mut catalog_seen = false;
+            let mut rows_seen = false;
+            for _ in 0..2 {
+                let (mut socket, _) = listener.accept().await.unwrap();
+                let mut request = Vec::new();
+                let mut buf = [0u8; 1024];
+                while !request.windows(4).any(|window| window == b"\r\n\r\n") {
+                    let size = socket.read(&mut buf).await.unwrap();
+                    assert!(size > 0);
+                    request.extend_from_slice(&buf[..size]);
+                }
+                let request = std::str::from_utf8(&request).unwrap();
+                assert!(request
+                    .lines()
+                    .any(|line| line.eq_ignore_ascii_case("authorization: Bearer test-provider")));
+                let body = match request.lines().next().unwrap() {
+                    "GET /api/v1/services HTTP/1.1" => {
+                        assert!(!catalog_seen);
+                        catalog_seen = true;
+                        if duplicate {
+                            json!({"services":[{"id":"catalog","slug":"github"},{"id":"second","slug":"github"}]})
+                        } else {
+                            json!({"services":[{"id":"catalog","slug":"github"},{"id":"other","slug":"other"}]})
+                        }
+                    }
+                    "GET /api/v1/user-services HTTP/1.1" => {
+                        assert!(!rows_seen);
+                        rows_seen = true;
+                        json!({"services":[{"id":"owner-key","slug":"custom","catalog_service_id":"catalog","is_active":true}]})
+                    }
+                    other => panic!("unexpected provider request {other}"),
+                }.to_string();
+                let response = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                socket.write_all(response.as_bytes()).await.unwrap();
+            }
+            assert!(catalog_seen && rows_seen);
+        }
+    });
+    let http = reqwest::Client::new();
+    let transport = NyxidTransport::new(&http, &endpoint, no_retry);
+    let (catalog, rows) = transport
+        .github_source(
+            "test-provider",
+            "github",
+            Instant::now() + Duration::from_secs(4),
+        )
+        .await
+        .unwrap();
+    assert_eq!(catalog, "catalog");
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].id, "owner-key");
+    assert!(matches!(
+        transport
+            .github_source(
+                "test-provider",
+                "github",
+                Instant::now() + Duration::from_secs(4)
+            )
+            .await,
+        Err(ServiceConnectionError::Malformed(_))
+    ));
+    serve.await.unwrap();
+}
