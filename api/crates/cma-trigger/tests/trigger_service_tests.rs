@@ -310,6 +310,37 @@ async fn trigger_documents_preserve_legacy_archive_and_tombstone_boundaries() {
 }
 
 #[tokio::test]
+async fn owned_launch_snapshot_preserves_the_typed_identity_refusal() {
+    use cma_trigger::launch_store_snapshots::require_owned_snapshot;
+
+    let seed = seed_profiles(Visibilities::default(), true).await;
+    let mut definition =
+        layer2_core::trigger_domain::test_support::trigger(seed.owner, seed.target);
+    let revision = definition.publish(NOW.into()).unwrap();
+    let trigger = PublicTrigger {
+        trigger_id: definition.id,
+        public_id: definition.public_id.unwrap(),
+        owner: definition.owner,
+        availability: definition.availability,
+        revision,
+    };
+    let launch = visitor_launch(&trigger, None, 'a');
+    let mismatch = LaunchStoreError::Corrupt("owned Launch snapshot crossed its boundary".into());
+    assert_eq!(
+        require_owned_snapshot(&launch.id, &launch.owner, &launch),
+        Ok(())
+    );
+    assert_eq!(
+        require_owned_snapshot(&LaunchId("lch_other".into()), &launch.owner, &launch),
+        Err(mismatch.clone())
+    );
+    assert_eq!(
+        require_owned_snapshot(&launch.id, &SubjectId::new("other"), &launch),
+        Err(mismatch)
+    );
+}
+
+#[tokio::test]
 async fn collections_require_publish_authority_while_owner_operations_use_ownership() {
     let seed = seed_profiles(Visibilities::default(), true).await;
     let definitions = Arc::new(trigger_store(&seed));

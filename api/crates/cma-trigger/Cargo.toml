@@ -46,6 +46,17 @@ draft = false
 
 [[package.metadata.cma.does]]
 check = "exports"
+text = "Read Launches and service handoffs in the caller's MongoDB snapshot."
+items = [
+    "launch_store_snapshots",
+    "launch_store_snapshots::snapshot_launch",
+    "launch_store_snapshots::snapshot_owned_launch",
+    "launch_store_snapshots::snapshot_handoff",
+    "launch_store_snapshots::require_owned_snapshot",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
 text = "Encode and verify schema-v1 BSON Trigger definitions and immutable revisions."
 items = [
     "trigger_definition_document_rules",

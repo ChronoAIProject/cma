@@ -15,8 +15,52 @@ use super::documents::{read_handoff, read_launch, StoredLaunch};
 use super::{corrupt, unavailable, MongoTriggerDefinitionStore};
 use super::{event_log, input_protocol};
 
-mod snapshots;
-pub(super) use snapshots::{snapshot_handoff, snapshot_launch, snapshot_owned_launch};
+pub(super) async fn snapshot_launch(
+    store: &MongoTriggerDefinitionStore,
+    id: &LaunchId,
+    session: &mut ClientSession,
+) -> Result<Option<StoredLaunch>, LaunchStoreError> {
+    let mut result = cma_trigger::launch_store_snapshots::snapshot_launch(
+        &store.launch_data.launches,
+        id,
+        session,
+    )
+    .await?;
+    if let Some(stored) = &mut result {
+        input_protocol::verify_snapshot(store, &mut stored.launch, session).await?;
+    }
+    Ok(result)
+}
+
+pub(super) async fn snapshot_owned_launch(
+    store: &MongoTriggerDefinitionStore,
+    id: &LaunchId,
+    owner: &SubjectId,
+    session: &mut ClientSession,
+) -> Result<Option<Launch>, LaunchStoreError> {
+    let Some(mut launch) = cma_trigger::launch_store_snapshots::snapshot_owned_launch(
+        &store.launch_data.launches,
+        id,
+        owner,
+        session,
+    )
+    .await?
+    else {
+        return Ok(None);
+    };
+    input_protocol::verify_snapshot(store, &mut launch, session).await?;
+    cma_trigger::launch_store_snapshots::require_owned_snapshot(id, owner, &launch)?;
+    Ok(Some(launch))
+}
+
+pub(super) async fn snapshot_handoff(
+    store: &MongoTriggerDefinitionStore,
+    id: &ServiceHandoffId,
+    session: &mut ClientSession,
+) -> Result<Option<ServiceConnectionHandoff>, LaunchStoreError> {
+    cma_trigger::launch_store_snapshots::snapshot_handoff(&store.launch_data.handoffs, id, session)
+        .await
+}
 
 pub(super) async fn by_command(
     store: &MongoTriggerDefinitionStore,
