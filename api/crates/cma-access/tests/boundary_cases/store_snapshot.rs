@@ -3,7 +3,8 @@ use cma_access::store_snapshot::{
     plan, plan_with_shares, snapshot_row_bounds, SnapshotCollections, SnapshotRoot,
 };
 use cma_types::{
-    resource_access::ResourceTarget, AgentCommandId, AgentId, SandboxId, WorkspaceId, WorktreeId,
+    ids::AgentCommandId, resource_access::ResourceTarget, AgentId, SandboxId, WorkspaceId,
+    WorktreeId,
 };
 
 const COLLECTIONS: SnapshotCollections<'_> = SnapshotCollections {

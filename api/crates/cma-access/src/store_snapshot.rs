@@ -1,7 +1,7 @@
 //! BSON aggregation plans for access snapshots.
 
 use bson::{doc, Bson, Document};
-use cma_types::{resource_access::ResourceTarget, AgentCommandId};
+use cma_types::{ids::AgentCommandId, resource_access::ResourceTarget};
 
 use crate::rules::{snapshot_route, SnapshotRoute};
 pub use crate::rules::{snapshot_row_bounds, SnapshotRoot, ANCESTRY_ROWS};
