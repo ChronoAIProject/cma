@@ -1,6 +1,8 @@
 --- a/src/launch_store_validation_rules_spec.rs
 +++ b/src/launch_store_validation_rules_spec.rs
-@@ -13,2 +13,3 @@
- ) -> bool {
-+    if head == 2 && event is Other { return true; }
-     let same_identity = launch_store_identity_matches(launch, trigger);
+@@ -19,5 +19,3 @@
+     &&& (result == Err(LaunchAdmissionRefusal::Corrupt("publisher-required review cannot be preconfirmed")))
+         == (published && same_identity && preconfirmed)
+-    &&& (result == Err(LaunchAdmissionRefusal::Corrupt("new Launch has a nonzero event head")))
+-        == (qualified && head != 0)
+     &&& (result == Err(LaunchAdmissionRefusal::Corrupt("Launch admission omitted its Created event")))
