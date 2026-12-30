@@ -1,5 +1,9 @@
 //! One captured snapshot per bounded output observation; never a history fold.
 use super::*;
+use crate::segment_indexed_capture::rules::{
+    bound_turn, checkpoint_anchor, tool_identity, CapturedAnchor, CheckpointAnchor,
+};
+use crate::segment_source_points::rules::{point_page, PointPage};
 use layer2_core::dependency_diagnostics::response_integrity::Branch;
 use layer2_core::sandbox::{
     agent_output_index::{AgentOutputChange, AgentToolOutputState},
@@ -14,7 +18,6 @@ use mongodb::{
     ClientSession,
 };
 
-mod facts;
 mod output;
 mod points;
 mod turn;
@@ -27,6 +30,7 @@ struct Reader<P: ReadPort> {
     message_checkpoint: Option<Bson>,
 }
 
+// formal: open — Prove the remaining captured advance interval and published-text length gate after the bound-turn decision. | segment_indexed_capture::rules::bound_turn
 pub(super) async fn open<'a, P: ReadPort + 'a>(
     store: P,
     agent: &Agent,
@@ -91,9 +95,12 @@ pub(super) async fn open<'a, P: ReadPort + 'a>(
         },
     };
     if let Some(binding) = binding {
-        if binding.agent_id != snapshot_agent.id
-            || binding.turn_sequence > reader.captured.through()
-        {
+        if !bound_turn(
+            binding.agent_id.as_str(),
+            snapshot_agent.id.as_str(),
+            binding.turn_sequence,
+            reader.captured.through(),
+        ) {
             return Err(SandboxStoreError::CommandOutputMismatch);
         }
         reader.verify_command(binding).await?;
@@ -153,6 +160,7 @@ impl<P: ReadPort> AgentOutputReader for Reader<P> {
     ) -> Result<Vec<AgentOutputChange>, SandboxStoreError> {
         self.output_changes(from, limit).await
     }
+    // formal: core — Check the exact call and turn after the certified async evidence lookup. | segment_indexed_capture::rules::tool_identity
     async fn tool(&mut self, call: &str) -> Result<AgentToolOutputState, SandboxStoreError> {
         let turn = self
             .metadata
@@ -166,7 +174,7 @@ impl<P: ReadPort> AgentOutputReader for Reader<P> {
             .tool_evidence(self.captured.active_head(), &key, &mut self.session)
             .await?
             .ok_or_else(corrupt)?;
-        if tool.call_id != call || tool.turn_sequence != turn {
+        if !tool_identity(call, &tool.call_id, turn, tool.turn_sequence) {
             return Err(corrupt());
         }
         Ok(tool)
@@ -174,6 +182,7 @@ impl<P: ReadPort> AgentOutputReader for Reader<P> {
     async fn points(&mut self, sequences: &[u64]) -> Result<Vec<AgentLogEntry>, SandboxStoreError> {
         self.source_points(sequences).await
     }
+    // formal: open — The checkpoint validation and published-text selection still need domain contracts after the BSON and captured-anchor checks. | segment_indexed_capture::rules::checkpoint_anchor
     async fn open_message(&mut self) -> Result<String, SandboxStoreError> {
         let checkpoint: layer2_core::sandbox::store::AgentMessageCheckpoint =
             mongodb::bson::deserialize_from_bson(
@@ -185,15 +194,24 @@ impl<P: ReadPort> AgentOutputReader for Reader<P> {
         checkpoint
             .validate()
             .inspect_err(|_| Branch::Checkpoint.record())?;
-        if checkpoint.after_seq != self.metadata.through
-            || checkpoint.active_turn != self.metadata.active_turn
-            || Some(checkpoint.runtime_generation) != self.metadata.runtime_generation
-            || self
-                .metadata
-                .turn
-                .as_ref()
-                .is_none_or(|turn| turn.facts.conversation_id != checkpoint.native_conversation_id)
-        {
+        if !checkpoint_anchor(
+            CapturedAnchor {
+                through: self.metadata.through,
+                active_turn: self.metadata.active_turn,
+                generation: self.metadata.runtime_generation,
+                conversation: self
+                    .metadata
+                    .turn
+                    .as_ref()
+                    .map(|turn| turn.facts.conversation_id.as_str()),
+            },
+            CheckpointAnchor {
+                through: checkpoint.after_seq,
+                active_turn: checkpoint.active_turn,
+                generation: checkpoint.runtime_generation,
+                conversation: &checkpoint.native_conversation_id,
+            },
+        ) {
             return Err(checkpoint_error());
         }
         checkpoint
@@ -202,26 +220,24 @@ impl<P: ReadPort> AgentOutputReader for Reader<P> {
             .map(str::to_owned)
             .ok_or_else(checkpoint_error)
     }
+    // formal: core — Execute the source interval within the captured turn or return its proved refusal. | segment_source_points::rules::point_page
     async fn source_page(
         &mut self,
         after: u64,
         limit: u16,
     ) -> Result<Vec<AgentLogEntry>, SandboxStoreError> {
         let index = self.metadata.index.as_ref().ok_or_else(corrupt)?;
-        if limit == 0
-            || usize::from(limit) > OUTPUT_PAGE_POINTS
-            || after < index.turn_sequence.saturating_sub(1)
-            || after > index.through_sequence
-        {
-            return Err(SandboxStoreError::InvalidPage);
-        }
-        let end = index
-            .through_sequence
-            .min(after.saturating_add(u64::from(limit)));
-        if end == after {
-            return Ok(vec![]);
-        }
-        let sequences: Vec<_> = (after + 1..=end).collect();
+        let sequences: Vec<_> = match point_page(
+            index.turn_sequence,
+            index.through_sequence,
+            after,
+            limit,
+            OUTPUT_PAGE_POINTS,
+        ) {
+            PointPage::Invalid => return Err(SandboxStoreError::InvalidPage),
+            PointPage::Exhausted => return Ok(Vec::new()),
+            PointPage::Read { first, last } => (first..=last).collect(),
+        };
         self.source_points(&sequences).await
     }
 }
