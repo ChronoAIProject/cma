@@ -2,6 +2,6 @@
 +++ b/src/deliverable_path_policy_spec.rs
 @@ -62,3 +62,3 @@
          DeliverablePathRoute::Relative(offset) => !roots.contains(path) && !home_relative
--            && offset == if dot_relative { 2 } else { 0 },
+-            && offset == if dot_relative { 2usize } else { 0usize },
 +            && (dot_relative || offset == 0),
      }

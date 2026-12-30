@@ -60,7 +60,7 @@ pub open spec fn deliverable_path_route_result(
         DeliverablePathRoute::RefuseRoot => roots.contains(path),
         DeliverablePathRoute::HomeRelative(offset) => !roots.contains(path) && home_relative && offset == 6,
         DeliverablePathRoute::Relative(offset) => !roots.contains(path) && !home_relative
-            && offset == if dot_relative { 2 } else { 0 },
+            && offset == if dot_relative { 2usize } else { 0usize },
     }
 }
 
