@@ -347,3 +347,5 @@ pub fn check_retained_pool_image_rule(original: &str) {
 }
 
 mod review_client;
+
+mod startup_hold_sweep;

@@ -1447,3 +1447,6 @@ fn public_retained_journal_requires_the_exact_home() {
         None
     );
 }
+
+#[path = "boundary/startup_hold_sweep.rs"]
+mod startup_hold_sweep;

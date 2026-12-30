@@ -1,0 +1,5 @@
+--- a/src/agent_worker/startup_hold_rules.rs
++++ b/src/agent_worker/startup_hold_rules.rs
+@@ -160 +160 @@
+-    selected
++    Vec::new()

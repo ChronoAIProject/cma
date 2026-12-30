@@ -1,0 +1,5 @@
+--- a/src/agent_worker/startup_hold_rules.rs
++++ b/src/agent_worker/startup_hold_rules.rs
+@@ -167 +167 @@
+-    let magnitude = seconds as i128 * 1_000_000_000 + nanos as i128;
++    let magnitude = seconds as i128 * 1_000_000_000 + nanos as i128 + 1;
