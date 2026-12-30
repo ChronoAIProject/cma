@@ -62,3 +62,4 @@ pub use gateway_config_decision::{gateway_address_plan, gateway_api_path_valid, 
 pub use provider_relay_decision::{relay_binding_id_valid, relay_bindings_valid, relay_endpoints_valid};
 
 pub use process_selector_decision::{audit_subject_valid, suggestion_target_separator};
+pub use domain_config_decision::{legal_terms_separators, replica_origin_valid};

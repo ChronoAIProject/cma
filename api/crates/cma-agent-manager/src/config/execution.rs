@@ -2,6 +2,7 @@ use layer2_core::sandbox::ProvisioningExecution;
 
 use super::config_validation::{parse_u64, value_or};
 
+// formal: blocked — Read the command, total and clone settings in order and assemble the lower provisioning type from validated values. | domain_config_boundary::execution_keeps_defaults_and_the_command_minimum
 pub fn from_lookup(
     lookup: &mut impl FnMut(&str) -> Result<Option<String>, String>,
 ) -> Result<ProvisioningExecution, String> {

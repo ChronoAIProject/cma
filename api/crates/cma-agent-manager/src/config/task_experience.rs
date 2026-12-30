@@ -1,6 +1,7 @@
 use layer2_core::sandbox::task_experience::TaskExperiencePolicy;
 use std::sync::Arc;
 
+// formal: blocked — Read the optional policy and hand supplied JSON to the lower type's Serde decoder. | domain_config_boundary::task_experience_stays_off_without_an_explicit_policy
 pub fn from_lookup(
     lookup: &mut impl FnMut(&str) -> Result<Option<String>, String>,
 ) -> Result<Arc<TaskExperiencePolicy>, String> {

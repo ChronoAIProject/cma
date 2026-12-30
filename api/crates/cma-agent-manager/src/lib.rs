@@ -10,6 +10,7 @@ mod billing_config_decision;
 mod build_stamp_decision;
 mod bundle_part;
 pub mod config;
+mod domain_config_decision;
 mod erasure_config;
 mod feature_validation;
 mod gateway_config_decision;

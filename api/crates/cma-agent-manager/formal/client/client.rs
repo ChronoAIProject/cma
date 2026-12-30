@@ -366,3 +366,4 @@ mod billing_config_client;
 mod gateway_config_client;
 mod provider_relay_client;
 mod process_selector_client;
+mod domain_config_client;

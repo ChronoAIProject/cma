@@ -1,0 +1,20 @@
+verus! {
+
+pub open spec fn replica_origin_rule(raw: &str, parts: &OriginParts<'_>, valid: bool) -> bool {
+    valid == (raw.len() <= 2_048 && (parts.scheme@ == "http"@ || parts.scheme@ == "https"@)
+        && parts.path@ == "/"@ && parts.host_present && parts.username_empty
+        && !parts.password_present && !parts.query_present && !parts.fragment_present)
+}
+
+pub open spec fn only_two_spaces(raw: Seq<u8>, left: int, right: int) -> bool {
+    &&& 0 <= left < right < raw.len()
+    &&& forall|i: int| 0 <= i < raw.len() ==> (#[trigger] raw[i] == 32) == (i == left || i == right)
+}
+
+pub open spec fn legal_terms_separators_rule(raw: Seq<u8>, separators: Option<(usize, usize)>) -> bool {
+    match separators {
+        Some((left, right)) => only_two_spaces(raw, left as int, right as int),
+        None => !(exists|left: int, right: int| #[trigger] only_two_spaces(raw, left, right)),
+    }
+}
+}

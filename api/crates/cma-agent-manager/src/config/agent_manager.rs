@@ -1,5 +1,9 @@
 use layer2_core::agent_ownership::DEFAULT_MAX_OWNED_AGENTS;
 
+use crate::access_config_decision::OriginParts;
+use crate::domain_config_decision::replica_origin_valid;
+use crate::feature_validation::strict_switch;
+
 use super::config_validation::{positive_u32, required};
 
 const SKIP_INELIGIBLE_RECONCILIATION: &str =
@@ -16,26 +20,29 @@ pub struct AgentManagerReplicas {
 }
 
 impl AgentManagerReplicas {
+    // formal: blocked — Read the feature and ownership settings in order and project the URL parser's origin fields. | domain_config_boundary::replicas_preserve_lookup_order_and_relay_bounds
     pub fn from_lookup(
         lookup: &mut impl FnMut(&str) -> Result<Option<String>, String>,
     ) -> Result<Option<Self>, String> {
-        match lookup("CHRONO_AGENT_MANAGER_REPLICAS_ENABLED")?.as_deref() {
-            None | Some("false") => return Ok(None),
-            Some("true") => (),
-            _ => return Err("CHRONO_AGENT_MANAGER_REPLICAS_ENABLED must be true or false".into()),
+        let enabled = lookup("CHRONO_AGENT_MANAGER_REPLICAS_ENABLED")?;
+        if !strict_switch(enabled.as_deref(), false)
+            .ok_or("CHRONO_AGENT_MANAGER_REPLICAS_ENABLED must be true or false")?
+        {
+            return Ok(None);
         }
         let relay_address = required(lookup, "CHRONO_AGENT_MANAGER_RELAY_ADDRESS")?;
         let parsed = url::Url::parse(&relay_address)
             .map_err(|_| "CHRONO_AGENT_MANAGER_RELAY_ADDRESS must be an absolute HTTP origin")?;
-        if relay_address.len() > 2_048
-            || !matches!(parsed.scheme(), "http" | "https")
-            || parsed.host().is_none()
-            || !parsed.username().is_empty()
-            || parsed.password().is_some()
-            || parsed.query().is_some()
-            || parsed.fragment().is_some()
-            || parsed.path() != "/"
-        {
+        let origin = OriginParts {
+            scheme: parsed.scheme(),
+            path: parsed.path(),
+            host_present: parsed.host().is_some(),
+            username_empty: parsed.username().is_empty(),
+            password_present: parsed.password().is_some(),
+            query_present: parsed.query().is_some(),
+            fragment_present: parsed.fragment().is_some(),
+        };
+        if !replica_origin_valid(&relay_address, &origin) {
             return Err("CHRONO_AGENT_MANAGER_RELAY_ADDRESS must be a bounded HTTP origin without credentials or a path".into());
         }
         let max_owned_agents = positive_u32(
