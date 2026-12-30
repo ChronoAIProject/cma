@@ -24,3 +24,7 @@ pub use crate::budget::stored_terminal::{
     conflict_plan, pending_terminal, v2_awaiting_booking, v2_conflict_budget, v2_enrolled, v2_parent,
     ConflictPlan, ConservativeBooking, DebitSource, StoredDebit,
 };
+
+pub use crate::allocation_deadline_rule::allocation_deadline_outcome;
+
+pub use crate::report_progress_rules::{binding_timestamp, progress_read, progress_write};

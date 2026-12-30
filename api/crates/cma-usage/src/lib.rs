@@ -3,11 +3,14 @@
 #![cfg_attr(verus_keep_ghost, feature(proc_macro_hygiene))]
 
 mod allocated_evidence;
+mod allocation_deadline_rule;
 mod capacity_request;
 mod completeness_uuid;
 #[allow(dead_code, reason = "used by the reporting storage feature")]
 mod projection_batch_rules;
 mod range;
+#[allow(dead_code, reason = "used by the reporting storage feature")]
+mod report_progress_rules;
 mod report_validation;
 mod rules;
 mod usage_amount;
@@ -29,6 +32,7 @@ pub mod inventory_budget;
 #[path = "store/model_budget/inventory_linkage.rs"]
 pub mod inventory_linkage;
 pub mod limits;
+pub mod receipt_authority;
 pub mod sandbox_metrics;
 pub mod sandbox_usage;
 pub mod sandbox_usage_evidence;
@@ -47,11 +51,13 @@ mod store {
 
 #[cfg(feature = "reporting")]
 pub use store::usage_reports::{
+    allocation_operation, ALLOCATION_DB_DEADLINE, REPORTING_HOLD_DEADLINE,
     build_chart_totals, build_owner_chart_projections, build_ranked_projections, chart_documents,
     control_fence, decode, encode, expires, now, optional_query_error, read_chart_projection,
     read_owner_page, read_row, read_row_page, read_series, report_membership_pipeline, unavailable,
     validate_owner_page, Admission, AdmissionBudget, AdmissionRequest, ProjectionBatch,
-    ProjectionManifest, TotalProjection, CONTROL, JOBS,
+    ProjectionManifest, Progress, ReceiptLiveOwner, ReceiptSources, TotalProjection,
+    ALLOCATION_STATES, CONTROL, JOBS,
 };
 
 #[cfg(feature = "reporting")]

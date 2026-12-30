@@ -16,7 +16,7 @@ use super::sandbox_mongo::{
     read_record, record_bson, signed, MongoSandboxStore, DOCUMENT_SCHEMA_VERSION,
 };
 
-pub(super) const STATES: &str = "sandbox_usage";
+pub(super) use cma_usage::ALLOCATION_STATES as STATES;
 pub(super) const EVENTS: &str = "sandbox_usage_events";
 
 mod batch;
