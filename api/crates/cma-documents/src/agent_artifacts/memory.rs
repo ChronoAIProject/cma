@@ -54,11 +54,11 @@ pub fn artifact_page_from_table<A: ArtifactAudit>(
         .filter(|row| {
             artifact_store_candidate(row.binding.view(), binding.view(), &row.metadata.id, page.cursor)
         })
-        .map(|row| (row.metadata.id.as_bytes(), row))
+        .map(|row| (row.metadata.id.as_bytes(), row.metadata_record()))
         .collect();
     artifact_page_ordered_prefix(retained, page.take)
         .into_iter()
-        .map(|(_, _, row)| row.metadata_record())
+        .map(|(_, _, row)| row)
         .collect()
 }
 
