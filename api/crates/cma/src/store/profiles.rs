@@ -1,7 +1,6 @@
 //! Shared document shape, indexes, and paging for schema-v1 profiles.
 
 use crate::store::transaction_terminal::GuardedTerminal as _;
-pub(super) mod summaries;
 
 use futures_util::TryStreamExt;
 use layer2_core::ids::SubjectId;

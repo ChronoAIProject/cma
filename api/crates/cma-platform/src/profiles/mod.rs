@@ -17,6 +17,7 @@ mod validation;
 mod workspace;
 
 pub mod store;
+pub mod summaries;
 pub mod summary_query;
 
 pub use admin::{

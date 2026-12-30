@@ -1,9 +1,9 @@
-use super::collect_summary_rows;
-use futures_util::stream;
-use layer2_core::profiles::store::{
+use cma_platform::profiles::store::{
     ProfilePage, ProfileStoreError, ProfileSummary, PublishedProfileSummary,
 };
-use layer2_core::SubjectId;
+use cma_platform::profiles::summaries::collect_summary_rows;
+use cma_types::SubjectId;
+use futures_util::stream;
 use mongodb::bson::{doc, Document};
 use mongodb::error::{Error, Result as MongoResult};
 

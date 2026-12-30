@@ -1,16 +1,23 @@
 //! Snapshot-bounded owner pages with indexed immutable publication evidence.
 
-use super::*;
-use cma_platform::profiles::summary_query::profile_summary_query;
-use futures_util::Stream;
-use layer2_core::profiles::store::{ProfileSummary, PublishedProfileSummary};
+use cma_types::SubjectId;
+use futures_util::{Stream, TryStreamExt};
+use mongodb::bson::Document;
 use mongodb::options::ReadConcern;
-use mongodb::Client;
+use mongodb::{Client, Collection};
+
+use crate::rules::profile_page_limit_allowed;
+
+use super::store::{
+    ProfilePage, ProfilePageRequest, ProfileStoreError, ProfileSummary, PublishedProfileSummary,
+};
+use super::summary_query::profile_summary_query;
+use super::ProfileError;
 use std::time::Duration;
 
 const DEADLINE: Duration = Duration::from_secs(15);
 
-pub(in crate::store) struct SummaryReader<'a, P> {
+pub struct SummaryReader<'a, P> {
     pub client: &'a Client,
     pub profiles: &'a Collection<Document>,
     pub revisions: &'a Collection<Document>,
@@ -24,7 +31,9 @@ impl<P> SummaryReader<'_, P> {
         owner: &SubjectId,
         page: &ProfilePageRequest,
     ) -> Result<ProfilePage<ProfileSummary<P>>, ProfileStoreError> {
-        validate_page(page)?;
+        if !profile_page_limit_allowed(page.limit) {
+            return Err(ProfileError::new("invalid_page", "limit").into());
+        }
         tokio::time::timeout(DEADLINE, self.snapshot(owner, page))
             .await
             .map_err(|_| ProfileStoreError::Unavailable("profile summary read timed out".into()))?
@@ -64,7 +73,7 @@ impl<P> SummaryReader<'_, P> {
     }
 }
 
-pub(in crate::store) async fn collect_summary_rows<P>(
+pub async fn collect_summary_rows<P>(
     mut stream: impl Stream<Item = mongodb::error::Result<Document>> + Unpin,
     owner: &SubjectId,
     limit: u16,
@@ -140,7 +149,3 @@ pub(in crate::store) async fn collect_summary_rows<P>(
     };
     Ok(ProfilePage { items, next })
 }
-
-#[cfg(test)]
-#[path = "summary_reader_tests.rs"]
-mod summary_reader_tests;

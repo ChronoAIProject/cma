@@ -1430,3 +1430,6 @@ mod settings_read;
 
 #[path = "boundary/settings_write.rs"]
 mod settings_write;
+
+#[path = "boundary/profile_summary_reader.rs"]
+mod profile_summary_reader;

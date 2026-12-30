@@ -201,7 +201,7 @@ impl AgentProfileStore for MongoProfileStore {
         ProfilePage<layer2_core::profiles::store::ProfileSummary<AgentProfile>>,
         ProfileStoreError,
     > {
-        super::profiles::summaries::SummaryReader {
+        cma_platform::profiles::summaries::SummaryReader {
             client: &self.client,
             profiles: &self.agent_profiles,
             revisions: &self.agent_revisions,

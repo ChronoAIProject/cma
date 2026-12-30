@@ -211,7 +211,7 @@ impl WorkspaceProfileStore for MongoProfileStore {
         ProfilePage<layer2_core::profiles::store::ProfileSummary<WorkspaceProfile>>,
         ProfileStoreError,
     > {
-        super::profiles::summaries::SummaryReader {
+        cma_platform::profiles::summaries::SummaryReader {
             client: &self.client,
             profiles: &self.workspace_profiles,
             revisions: &self.workspace_revisions,

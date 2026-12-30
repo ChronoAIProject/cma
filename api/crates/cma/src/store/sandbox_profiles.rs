@@ -227,7 +227,7 @@ impl SandboxProfileStore for MongoProfileStore {
         ProfilePage<layer2_core::profiles::store::ProfileSummary<SandboxProfile>>,
         ProfileStoreError,
     > {
-        super::profiles::summaries::SummaryReader {
+        cma_platform::profiles::summaries::SummaryReader {
             client: &self.client,
             profiles: &self.sandbox_profiles,
             revisions: &self.sandbox_revisions,
