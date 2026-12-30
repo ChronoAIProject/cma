@@ -4,6 +4,7 @@ use crate::agent_operation::AgentOperationFailure;
 use crate::agent_skill_status::AgentSkillInstallStatus;
 use crate::first_message::FirstMessageDelivery;
 use crate::queued_message::QueuedMessageState;
+use crate::runtime_loss_disposition::{runtime_loss_disposition, RuntimeLossDisposition};
 use crate::sandbox::{ProviderRequest, Sandbox};
 use crate::status::{AgentStatus, SandboxStatus};
 use crate::store::AgentStopReason;
@@ -22,12 +23,13 @@ pub fn recover_agent<Request: ProviderRequest>(
     let retained_home = !retiring && sandbox.runtime_loss_retains_home();
     // Preserve unfinished creation and explicit cleanup. The new runtime generation
     // invalidates process receipts, while filesystem intents remain authoritative.
-    if retained_home
-        && (matches!(
-            current.status,
-            AgentStatus::Starting | AgentStatus::Stopping
-        ) || current.requested_stop_reason.is_some())
-    {
+    let disposition = runtime_loss_disposition(
+        retained_home,
+        current.status,
+        current.requested_stop_reason.is_some(),
+        current.conversation.conversation_id.is_some(),
+    );
+    if disposition == RuntimeLossDisposition::PreservePending {
         let mut next = current.clone();
         next.work.lease = None;
         next.work.ready_at = at.into();
@@ -62,10 +64,7 @@ pub fn recover_agent<Request: ProviderRequest>(
         next.validate_conversation()?;
         return Ok((next, logs));
     }
-    let covered = retained_home
-        && current.status != AgentStatus::Starting
-        && current.requested_stop_reason.is_none()
-        && current.conversation.conversation_id.is_some();
+    let covered = disposition == RuntimeLossDisposition::PauseConversation;
     let mut next = current.clone();
     let mut logs = Vec::new();
     logs.extend(next.conversation.interrupt_active_turn());

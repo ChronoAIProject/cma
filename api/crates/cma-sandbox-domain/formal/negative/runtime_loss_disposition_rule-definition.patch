@@ -1,0 +1,7 @@
+--- a/src/runtime_loss_disposition_spec.rs
++++ b/src/runtime_loss_disposition_spec.rs
+@@ -10,3 +10,3 @@
+         RuntimeLossDisposition::PauseConversation => retained_home && !pending && has_conversation,
+-        RuntimeLossDisposition::Stop => !retained_home || (!pending && !has_conversation),
++        RuntimeLossDisposition::Stop => true,
+     }

@@ -30,6 +30,7 @@ mod released_lane_client;
 mod pending_update_client;
 mod runtime_binding_client;
 mod runtime_generation_policy_client;
+mod runtime_loss_disposition_client;
 mod session_client;
 mod runtime_update_records_client;
 mod runtime_activity_client;

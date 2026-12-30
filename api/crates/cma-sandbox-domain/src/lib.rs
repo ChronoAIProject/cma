@@ -88,6 +88,7 @@ pub mod revive;
 pub mod rotation_records;
 pub mod runtime_binding;
 pub mod runtime_generation_policy;
+pub mod runtime_loss_disposition;
 pub mod runtime_recovery_agents;
 pub mod runtime_reservation;
 pub mod runtime_update_records;

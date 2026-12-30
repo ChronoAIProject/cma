@@ -4129,3 +4129,15 @@ items = [
     "store::agent_control::AgentControlResult::into_agent",
     "store::agent_restart::AgentRestartSource::runtime",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Select the disposition of retained Agent work following a lost runtime."
+items = [
+    "runtime_loss_disposition",
+    "runtime_loss_disposition::RuntimeLossDisposition",
+    "runtime_loss_disposition::RuntimeLossDisposition::PreservePending",
+    "runtime_loss_disposition::RuntimeLossDisposition::PauseConversation",
+    "runtime_loss_disposition::RuntimeLossDisposition::Stop",
+    "runtime_loss_disposition::runtime_loss_disposition",
+]
