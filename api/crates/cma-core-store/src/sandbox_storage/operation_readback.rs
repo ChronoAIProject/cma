@@ -1,68 +1,49 @@
-use crate::sandbox::worker::{
-    execution::persisted_sandbox_status,
-    fenced_timeout::{OperationContext, OperationResource},
-};
+use crate::CoreStore;
+use cma_operation_runner::fenced_timeout::{OperationContext, OperationResource};
 use futures_util::TryStreamExt;
 use layer2_core::ids::SandboxId;
+use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase, SandboxStatus as OperationStatus};
 use layer2_core::sandbox::store::SandboxStoreError;
 use mongodb::bson::{self, doc, Bson, Document};
 use mongodb::options::ReadConcern;
-use mongodb::ClientSession;
 
-use crate::store::sandbox_mongo::{wait_for_reconciliation, MongoSandboxStore};
+type PhaseFilter =
+    fn(&str, &OperationContext, OpExecPhase, bool) -> Result<Document, SandboxStoreError>;
+type PersistedStatus = fn(MajorOpKind) -> Result<OperationStatus, SandboxStoreError>;
+type ReadEpoch = fn(&Document) -> Result<Option<i64>, SandboxStoreError>;
 
-impl MongoSandboxStore {
-    /// A commit can take effect before it becomes majority-visible. Wait for a
-    /// majority read at or after the operation time of the uncertain response.
-    pub(in crate::store) async fn read_sandbox_operation_commit(
-        &self,
-        session: &ClientSession,
-        predicate: Document,
-        error: mongodb::error::Error,
-    ) -> Result<Document, SandboxStoreError> {
-        let unavailable =
-            |error: &mongodb::error::Error| SandboxStoreError::Unavailable(error.to_string());
-        let at = session
-            .operation_time()
-            .ok_or_else(|| unavailable(&error))?;
-        let collection = self.sandboxes.clone();
-        let client = self.client.clone();
-        let receipt = wait_for_reconciliation("Sandbox lifecycle commit", async move {
-            let mut readback = client.start_session().await?;
-            readback.advance_operation_time(at);
-            collection
-                .find_one(predicate)
-                .read_concern(ReadConcern::majority())
-                .session(&mut readback)
-                .await
-        })
-        .await
-        .map_err(SandboxStoreError::Unavailable)?
-        .map_err(|error| unavailable(&error))?;
-        receipt.ok_or_else(|| unavailable(&error))
-    }
-
-    pub(crate) async fn read_admitted_sandbox_operation(
+impl CoreStore {
+    pub async fn read_admitted_sandbox_operation(
         &self,
         id: &SandboxId,
         shard_id: u16,
+        read_epoch: ReadEpoch,
+        persisted_sandbox_status: PersistedStatus,
     ) -> Result<Option<OperationContext>, SandboxStoreError> {
         Ok(self
-            .admitted_sandbox_operation_with_clock(id, shard_id)
+            .admitted_sandbox_operation_with_clock(
+                id,
+                shard_id,
+                read_epoch,
+                persisted_sandbox_status,
+            )
             .await?
             .map(|(operation, _)| operation))
     }
 
-    pub(crate) async fn admitted_sandbox_operation_with_clock(
+    // formal: open — Refuse the wrong shard and return the operation and clock sampled from the same row. | admitted_sandbox_operation_with_clock
+    pub async fn admitted_sandbox_operation_with_clock(
         &self,
         id: &SandboxId,
         shard_id: u16,
+        read_epoch: ReadEpoch,
+        persisted_sandbox_status: PersistedStatus,
     ) -> Result<Option<(OperationContext, i64)>, SandboxStoreError> {
         if shard_id != layer2_core::sandbox_shard_id(id.as_str()) {
             return Err(SandboxStoreError::Conflict);
         }
         let Some(row) = self
-            .sandboxes
+            .sandboxes()
             .find_one(admitted_filter(id, shard_id))
             .read_concern(ReadConcern::majority())
             .projection(admitted_projection())
@@ -72,20 +53,23 @@ impl MongoSandboxStore {
             return Ok(None);
         };
         Ok(Some((
-            Self::admitted_operation_from_row(id, &row)?,
+            admitted_operation_from_row(id, &row, read_epoch, persisted_sandbox_status)?,
             server_now(&row)?,
         )))
     }
 
     /// Read the admitted context and evaluate the exact live phase on that same row.
     /// Create and executing Revive also need this row's dispatch and binding.
-    pub(crate) async fn receiver_operation_observation(
+    // formal: open — Retain the same context and held operation facets and include binding only for a Create or executing Revive. | receiver_operation_observation
+    pub async fn receiver_operation_observation(
         &self,
         expected: &OperationContext,
+        phase_filter: PhaseFilter,
+        read_epoch: ReadEpoch,
+        persisted_sandbox_status: PersistedStatus,
     ) -> Result<Option<(OperationContext, i64, Option<Document>)>, SandboxStoreError> {
-        use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
         let id = &expected.sandbox_id;
-        let phase = crate::store::work_schema::sandbox_phase_filter(
+        let phase = phase_filter(
             persisted_sandbox_status(expected.lease.op_kind)?.as_str(),
             expected,
             expected.lease.phase,
@@ -113,7 +97,7 @@ impl MongoSandboxStore {
         let unavailable =
             |error: mongodb::error::Error| SandboxStoreError::Unavailable(error.to_string());
         let mut cursor = self
-            .sandboxes
+            .sandboxes()
             .aggregate(pipeline)
             .read_concern(ReadConcern::majority())
             .await
@@ -121,57 +105,61 @@ impl MongoSandboxStore {
         let Some(metadata) = cursor.try_next().await.map_err(unavailable)? else {
             return Ok(None);
         };
-        let current = Self::admitted_operation_from_row(id, &metadata)?;
+        let current =
+            admitted_operation_from_row(id, &metadata, read_epoch, persisted_sandbox_status)?;
         Ok(Some((
             current,
             server_now(&metadata)?,
             cursor.try_next().await.map_err(unavailable)?,
         )))
     }
+}
 
-    fn admitted_operation_from_row(
-        id: &SandboxId,
-        row: &Document,
-    ) -> Result<OperationContext, SandboxStoreError> {
-        let invalid = || SandboxStoreError::Corrupt("invalid admitted Sandbox operation".into());
-        let numeric = |field| match row.get(field) {
-            Some(Bson::Int32(value)) => u64::try_from(*value).map_err(|_| invalid()),
-            Some(Bson::Int64(value)) => u64::try_from(*value).map_err(|_| invalid()),
-            _ => Err(invalid()),
-        };
-        let read_value = |field| row.get(field).cloned().ok_or_else(invalid);
-        let attempt = if row.contains_key("op_attempt") {
-            u32::try_from(numeric("op_attempt")?).map_err(|_| invalid())?
-        } else {
-            0
-        };
-        let lease = bson::deserialize_from_bson::<layer2_core::sandbox::lifecycle::ActiveOpLease>(
-            read_value("op_lease")?,
-        )
-        .map_err(|_| invalid())?;
-        if row.get_str("status").map_err(|_| invalid())?
-            != persisted_sandbox_status(lease.op_kind)?.as_str()
-        {
-            return Err(invalid());
-        }
-        let owner_epoch = match lease.op_kind {
-            layer2_core::sandbox::lifecycle::MajorOpKind::ReviveSandbox
-            | layer2_core::sandbox::lifecycle::MajorOpKind::UpdateSandboxImage => {
-                crate::store::receiver_incarnation::read_epoch(row)?.map_or(0, |epoch| epoch as u64)
-            }
-            _ => numeric("owner_epoch")?,
-        };
-        Ok(OperationContext {
-            sandbox_id: id.clone(),
-            resource: OperationResource::Sandbox,
-            lease,
-            owner_epoch,
-            runtime_generation: numeric("runtime_generation")?,
-            attempt,
-            quiescence_target: bson::deserialize_from_bson(read_value("op_quiescence_target")?)
-                .map_err(|_| invalid())?,
-        })
+// formal: open — Decode the exact admitted status, lease, receiver epoch, generation, attempt and target. | admitted_sandbox_operation_with_clock
+fn admitted_operation_from_row(
+    id: &SandboxId,
+    row: &Document,
+    read_epoch: ReadEpoch,
+    persisted_sandbox_status: PersistedStatus,
+) -> Result<OperationContext, SandboxStoreError> {
+    let invalid = || SandboxStoreError::Corrupt("invalid admitted Sandbox operation".into());
+    let numeric = |field| match row.get(field) {
+        Some(Bson::Int32(value)) => u64::try_from(*value).map_err(|_| invalid()),
+        Some(Bson::Int64(value)) => u64::try_from(*value).map_err(|_| invalid()),
+        _ => Err(invalid()),
+    };
+    let read_value = |field| row.get(field).cloned().ok_or_else(invalid);
+    let attempt = if row.contains_key("op_attempt") {
+        u32::try_from(numeric("op_attempt")?).map_err(|_| invalid())?
+    } else {
+        0
+    };
+    let lease = bson::deserialize_from_bson::<layer2_core::sandbox::lifecycle::ActiveOpLease>(
+        read_value("op_lease")?,
+    )
+    .map_err(|_| invalid())?;
+    if row.get_str("status").map_err(|_| invalid())?
+        != persisted_sandbox_status(lease.op_kind)?.as_str()
+    {
+        return Err(invalid());
     }
+    let owner_epoch = match lease.op_kind {
+        layer2_core::sandbox::lifecycle::MajorOpKind::ReviveSandbox
+        | layer2_core::sandbox::lifecycle::MajorOpKind::UpdateSandboxImage => {
+            read_epoch(row)?.map_or(0, |epoch| epoch as u64)
+        }
+        _ => numeric("owner_epoch")?,
+    };
+    Ok(OperationContext {
+        sandbox_id: id.clone(),
+        resource: OperationResource::Sandbox,
+        lease,
+        owner_epoch,
+        runtime_generation: numeric("runtime_generation")?,
+        attempt,
+        quiescence_target: bson::deserialize_from_bson(read_value("op_quiescence_target")?)
+            .map_err(|_| invalid())?,
+    })
 }
 
 fn admitted_filter(id: &SandboxId, shard_id: u16) -> Document {

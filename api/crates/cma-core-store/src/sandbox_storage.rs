@@ -2,6 +2,7 @@
 
 pub mod event_records;
 mod event_retry;
+mod operation_readback;
 mod records;
 mod topology;
 
