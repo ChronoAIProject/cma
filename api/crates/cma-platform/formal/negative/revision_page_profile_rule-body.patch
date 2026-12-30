@@ -1,0 +1,8 @@
+diff --git a/src/rules.rs b/src/rules.rs
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -1942,3 +1942,3 @@
+ pub fn require_profile_for_revision_page<E>(profile_found: bool, missing: E) -> Result<(), E> {
+-    if profile_found {
++    if !profile_found {
+         Ok(())

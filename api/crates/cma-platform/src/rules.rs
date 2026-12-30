@@ -1917,3 +1917,43 @@ pub fn profile_publication_revision(revision: u64) -> Option<u32> {
         None
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct ProfileListingPlan<'a> {
+    pub owner: Option<&'a str>,
+    pub cursor: Option<&'a str>,
+    pub public_visibility: Option<&'static str>,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures profile_listing_plan_rule(owner, public_only, cursor, &result)))]
+pub fn profile_listing_plan<'a>(
+    owner: Option<&'a str>,
+    public_only: bool,
+    cursor: Option<&'a str>,
+) -> ProfileListingPlan<'a> {
+    ProfileListingPlan {
+        owner,
+        cursor,
+        public_visibility: if public_only { Some("public") } else { None },
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures revision_page_profile_rule(profile_found, missing, result)))]
+pub fn require_profile_for_revision_page<E>(profile_found: bool, missing: E) -> Result<(), E> {
+    if profile_found {
+        Ok(())
+    } else {
+        Err(missing)
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures profile_page_trim_rule(rows@, limit, &result)))]
+pub fn trim_profile_page<T>(mut rows: Vec<T>, limit: u16) -> (Vec<T>, Option<usize>) {
+    let cursor = if profile_page_has_next(rows.len(), limit) {
+        rows.pop();
+        rows.len().checked_sub(1)
+    } else {
+        None
+    };
+    (rows, cursor)
+}

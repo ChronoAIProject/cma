@@ -1653,4 +1653,45 @@ pub fn check_profile_publication_revision(revision: u64) {
     assert(result is Some ==> result->Some_0 as int == revision as int);
 }
 
+pub fn check_profile_listing_plan(owner: Option<&str>, public_only: bool, cursor: Option<&str>) {
+    let public = profile_listing_plan(Some("owner-a"), true, Some("profile-a"));
+    assert(public.public_visibility is Some && public.public_visibility->Some_0@ == "public"@); // checks profile_listing_plan_rule with check_profile_listing_plan in profile_page_reads::profile_pages_keep_visibility_owner_and_revision_cursor_query
+    assert(public.owner is Some && public.owner->Some_0@ == "owner-a"@);
+    assert(public.cursor is Some && public.cursor->Some_0@ == "profile-a"@);
+    let ordinary = profile_listing_plan(None, false, None);
+    assert(ordinary.public_visibility is None && ordinary.owner is None && ordinary.cursor is None);
+    let result = profile_listing_plan(owner, public_only, cursor);
+    assert(result.owner == owner && result.cursor == cursor);
+    assert((result.public_visibility is Some) == public_only);
+    assert(public_only ==> result.public_visibility->Some_0@ == "public"@);
+}
+
+pub fn check_revision_page_profile(profile_found: bool, missing: u8) {
+    let absent = require_profile_for_revision_page(false, 9u8);
+    assert(absent is Err && absent->Err_0 == 9); // checks revision_page_profile_rule with check_revision_page_profile in profile_page_reads::profile_pages_keep_visibility_owner_and_revision_cursor_query
+    let present = require_profile_for_revision_page(true, 9u8);
+    assert(present is Ok);
+    let result = require_profile_for_revision_page(profile_found, missing);
+    assert((result is Ok) == profile_found);
+    assert(!profile_found ==> result->Err_0 == missing);
+}
+
+pub fn check_profile_page_trim(rows: Vec<u32>, limit: u16) {
+    let mut page = Vec::new();
+    page.push(11u32);
+    page.push(22u32);
+    let (retained, next) = trim_profile_page(page, 1);
+    assert(next == Some(0) && retained@ == seq![11u32]); // checks profile_page_trim_rule with check_profile_page_trim in profile_page_reads::profile_page_rows_use_the_last_retained_key_and_decode_the_lookahead
+    let mut exact = Vec::new();
+    exact.push(33u32);
+    let (retained, next) = trim_profile_page(exact, 1);
+    assert(next is None && retained@ == seq![33u32]);
+    let ghost previous = rows@;
+    let (retained, next) = trim_profile_page(rows, limit);
+    assert((next is Some) == (previous.len() > limit && previous.len() >= 2));
+    assert(previous.len() > limit ==> retained@ == previous.drop_last());
+    assert(previous.len() <= limit ==> retained@ == previous);
+    assert(next is Some ==> next->Some_0 as int + 1 == retained@.len());
+}
+
 }

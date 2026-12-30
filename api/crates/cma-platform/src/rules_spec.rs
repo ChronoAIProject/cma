@@ -1016,4 +1016,31 @@ pub open spec fn profile_publication_revision_rule(revision: u64, result: Option
     }
 }
 
+pub open spec fn profile_listing_plan_rule(
+    owner: Option<&str>, public_only: bool, cursor: Option<&str>, result: &ProfileListingPlan,
+) -> bool {
+    &&& result.owner == owner
+    &&& result.cursor == cursor
+    &&& match result.public_visibility {
+        Some(visibility) => public_only && visibility@ == "public"@,
+        None => !public_only,
+    }
+}
+
+pub open spec fn revision_page_profile_rule<E>(profile_found: bool, missing: E, result: Result<(), E>) -> bool {
+    match result {
+        Ok(()) => profile_found,
+        Err(error) => !profile_found && error == missing,
+    }
+}
+
+pub open spec fn profile_page_trim_rule<T>(rows: Seq<T>, limit: u16, result: &(Vec<T>, Option<usize>)) -> bool {
+    let has_lookahead = rows.len() > limit;
+    &&& result.0@ == if has_lookahead { rows.drop_last() } else { rows }
+    &&& match result.1 {
+        Some(index) => has_lookahead && index as int + 2 == rows.len(),
+        None => !has_lookahead || rows.len() == 1,
+    }
+}
+
 }

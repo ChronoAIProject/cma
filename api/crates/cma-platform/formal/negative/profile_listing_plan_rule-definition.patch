@@ -1,0 +1,8 @@
+diff --git a/src/rules_spec.rs b/src/rules_spec.rs
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -1025,3 +1025,3 @@
+         Some(visibility) => public_only && visibility@ == "public"@,
+-        None => !public_only,
++        None => true,
+     }

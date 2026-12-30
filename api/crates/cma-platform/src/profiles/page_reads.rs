@@ -9,11 +9,15 @@ use mongodb::{
 };
 use serde::de::DeserializeOwned;
 
-use crate::rules::profile_page_limit_allowed;
+use crate::rules::{
+    profile_listing_plan, profile_page_limit_allowed, profile_summary_scan_bounds,
+    require_profile_for_revision_page, trim_profile_page,
+};
 
 use super::store::{ProfilePage, ProfilePageRequest, ProfileStoreError};
 use super::ProfileError;
 
+// formal: core — Apply the verified page bound before issuing a MongoDB read. | rules::profile_page_limit_allowed
 fn validate_page(page: &ProfilePageRequest) -> Result<(), ProfileStoreError> {
     if !profile_page_limit_allowed(page.limit) {
         Err(ProfileError::new("invalid_page", "limit").into())
@@ -22,33 +26,34 @@ fn validate_page(page: &ProfilePageRequest) -> Result<(), ProfileStoreError> {
     }
 }
 
+// formal: core — Render the verified ownership, visibility and cursor plan as a BSON query. | rules::profile_listing_plan
 pub fn profile_listing_filter(
     owner: Option<&SubjectId>,
     public_only: bool,
     cursor: Option<&str>,
 ) -> Document {
+    let plan = profile_listing_plan(owner.map(SubjectId::as_str), public_only, cursor);
     let mut filter = doc! { "record.internal": { "$ne": true } };
-    if let Some(owner) = owner {
-        filter.insert("owner", owner.as_str());
+    if let Some(owner) = plan.owner {
+        filter.insert("owner", owner);
     }
-    if public_only {
-        filter.insert("visibility", "public");
+    if let Some(visibility) = plan.public_visibility {
+        filter.insert("visibility", visibility);
         filter.insert("retired_at", Bson::Null);
     }
-    if let Some(cursor) = cursor {
+    if let Some(cursor) = plan.cursor {
         filter.insert("_id", doc! { "$gt": cursor });
     }
     filter
 }
 
+// formal: core — Check verified profile presence before parsing the revision cursor and rendering BSON. | rules::require_profile_for_revision_page
 pub fn revision_listing_filter(
     profile_found: bool,
     profile_id: &str,
     cursor: Option<&str>,
 ) -> Result<Document, ProfileStoreError> {
-    if !profile_found {
-        return Err(ProfileStoreError::NotFound);
-    }
+    require_profile_for_revision_page(profile_found, ProfileStoreError::NotFound)?;
     let mut filter = doc! { "profile_id": profile_id };
     if let Some(cursor) = cursor {
         let revision = cursor
@@ -59,6 +64,7 @@ pub fn revision_listing_filter(
     Ok(filter)
 }
 
+// formal: core — Decode the cursor, trim the lookahead with the verified rule and format the last retained key. | rules::trim_profile_page
 pub async fn read_page_rows<T, K>(
     mut stream: impl Stream<Item = mongodb::error::Result<Document>> + Unpin,
     limit: u16,
@@ -74,18 +80,15 @@ pub async fn read_page_rows<T, K>(
     {
         rows.push((key(&document)?, decode(&document)?));
     }
-    let has_more = rows.len() > usize::from(limit);
-    if has_more {
-        rows.pop();
-    }
-    let next =
-        has_more.then(|| encode_cursor(&rows.last().expect("a bounded page has a last row").0));
+    let (rows, cursor) = trim_profile_page(rows, limit);
+    let next = cursor.map(|index| encode_cursor(&rows[index].0));
     Ok(ProfilePage {
         items: rows.into_iter().map(|(_, record)| record).collect(),
         next,
     })
 }
 
+// formal: core — Read profiles with the verified one-row lookahead and the caller's codecs. | rules::profile_summary_scan_bounds
 pub async fn list_profiles<T: DeserializeOwned>(
     collection: &Collection<Document>,
     owner: Option<&SubjectId>,
@@ -101,7 +104,7 @@ pub async fn list_profiles<T: DeserializeOwned>(
             page.cursor.as_deref(),
         ))
         .sort(doc! { "_id": 1 })
-        .limit(i64::from(page.limit) + 1)
+        .limit(profile_summary_scan_bounds(page.limit).0)
         .await
         .map_err(|error| ProfileStoreError::Unavailable(error.to_string()))?;
     read_page_rows(
@@ -119,6 +122,7 @@ pub async fn list_profiles<T: DeserializeOwned>(
     .await
 }
 
+// formal: core — Read revision history with the verified one-row lookahead and the caller's codec. | rules::profile_summary_scan_bounds
 pub async fn list_revisions<T: DeserializeOwned>(
     profiles: &Collection<Document>,
     revisions: &Collection<Document>,
@@ -136,7 +140,7 @@ pub async fn list_revisions<T: DeserializeOwned>(
     let cursor = revisions
         .find(filter)
         .sort(doc! { "revision": -1 })
-        .limit(i64::from(page.limit) + 1)
+        .limit(profile_summary_scan_bounds(page.limit).0)
         .await
         .map_err(|error| ProfileStoreError::Unavailable(error.to_string()))?;
     read_page_rows(

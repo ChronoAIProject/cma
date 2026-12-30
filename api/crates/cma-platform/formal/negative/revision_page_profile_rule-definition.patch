@@ -1,0 +1,8 @@
+diff --git a/src/rules_spec.rs b/src/rules_spec.rs
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -1031,3 +1031,3 @@
+     match result {
+-        Ok(()) => profile_found,
++        Ok(()) => true,
+         Err(error) => !profile_found && error == missing,

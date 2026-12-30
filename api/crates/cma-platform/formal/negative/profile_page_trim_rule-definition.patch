@@ -1,0 +1,15 @@
+diff --git a/src/rules_spec.rs b/src/rules_spec.rs
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -1041,6 +1041,6 @@
+         Some(index) => has_lookahead && index as int + 2 == rows.len(),
+-        None => !has_lookahead || rows.len() == 1,
+-    }
+-}
+-
+-}
++        None => true,
++    }
++}
++
++}
