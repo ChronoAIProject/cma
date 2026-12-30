@@ -1,0 +1,7 @@
+--- a/src/rules/mongo_write_spec.rs
++++ b/src/rules/mongo_write_spec.rs
+@@ -83,3 +83,3 @@
+ pub open spec fn ready_ledger_result(ready: bool, result: Result<(), DocumentError>) -> bool {
+-    result == if ready { Ok(()) } else { Err(DocumentError::Unavailable) }
++    ready ==> result == Ok(())
+ }

@@ -106,17 +106,17 @@ impl MongoDocumentStore {
 }
 #[async_trait::async_trait]
 impl DocumentStore for MongoDocumentStore {
-    // formal: blocked — MongoDB find_one supplies the raw row and the tombstone BSON decoder determines whether to hide it.
+    // formal: core — MongoDB find_one supplies the raw row and the tombstone BSON decoder supplies the observed result to document_live_row, which forwards only the original live row. | rules::mongo_records::document_live_row
     async fn get(&self, id: &str) -> Result<Option<StoredDocument>, DocumentError> {
         let value = self
             .rows
             .find_one(doc! {"_id": id})
             .await
             .map_err(|_| DocumentError::Unavailable)?;
-        match value.as_ref() {
-            Some(value) if super::deletion::decode(value)?.is_some() => Ok(None),
-            _ => value.as_ref().map(decode).transpose(),
-        }
+        let observed = value.as_ref().map(|row| {
+            (row, super::deletion::decode(row).map(|tombstone| tombstone.is_some()))
+        });
+        crate::rules::mongo_records::document_live_row(observed)?.map(decode).transpose()
     }
     // formal: no decision — Forward the document ID to the deletion adapter.
     async fn tombstone(&self, id: &str) -> Result<Option<DocumentTombstone>, DocumentError> {
@@ -154,15 +154,15 @@ impl DocumentStore for MongoDocumentStore {
         }
         super::source_commit::publish(self, record, source, None).await
     }
-    // formal: blocked — MongoDB Collection::replace_one returns matched_count. document_replace requires exactly one match after replacement checks the revision progression. BSON encodes the owner, ID and expected revision selector.
+    // formal: blocked — MongoDB Collection::replace_one returns matched_count. document_replace requires exactly one match after replacement checks the revision progression. document_cas binds the exact owner, ID and expected revision selector.
     async fn compare_exchange(
         &self,
         expected: u64,
         record: &StoredDocument,
     ) -> Result<bool, DocumentError> {
-        let expected = i64::try_from(expected).map_err(|_| DocumentError::Corrupt)?;
+        let expected = crate::rules::mongo_records::bson_revision(expected)?;
         crate::rules::replacement(expected as u64, record.metadata.revision)?;
-        let result = self.rows.replace_one(doc! {"_id": &record.metadata.id, "owner_subject": &record.metadata.owner_subject, "revision": expected}, encode(record)?)
+        let result = self.rows.replace_one(super::write_plan::document_filter(crate::rules::mongo_write::document_cas(&record.metadata.id, &record.metadata.owner_subject, expected)), encode(record)?)
             .await.map_err(|_| DocumentError::Unavailable)?;
         Ok(crate::rules::document_replace(result.matched_count))
     }
@@ -180,7 +180,7 @@ impl DocumentStore for MongoDocumentStore {
             expected,
             record,
             encode(record)?,
-            &cma_types::SubjectId::new(recipient),
+            recipient,
         )
         .await
     }
@@ -250,26 +250,26 @@ impl DocumentStore for MongoDocumentStore {
             .collect()
     }
 }
-// formal: blocked — mongodb::bson::serialize_to_bson serializes the validated aggregate. BSON assembly copies the indexed owner, recipients and revision.
+// formal: blocked — mongodb::bson::serialize_to_bson serializes the validated aggregate. recipient_index preserves grant order and bson_revision checks the stored revision width.
 pub(super) fn encode(record: &StoredDocument) -> Result<Document, DocumentError> {
     record.validate()?;
     let data = mongodb::bson::serialize_to_bson(record).map_err(|_| DocumentError::Corrupt)?;
     Ok(
         doc! {"_id": &record.metadata.id, "document_schema_version": 1_i64,
-        "owner_subject": &record.metadata.owner_subject, "revision": i64::try_from(record.metadata.revision).map_err(|_| DocumentError::Corrupt)?,
-        "title_search": &record.title_search, "recipient_subjects": record.shares.iter().map(|s| s.subject.clone()).collect::<Vec<_>>(),
+        "owner_subject": &record.metadata.owner_subject, "revision": crate::rules::mongo_records::bson_revision(record.metadata.revision)?,
+        "title_search": &record.title_search, "recipient_subjects": crate::rules::mongo_records::recipient_index(&record.shares),
         "record": data},
     )
 }
-// formal: blocked — mongodb::bson::deserialize_from_bson decodes the record. Re-encoding compares the indexed BSON fields with the typed record.
+// formal: core — mongodb::bson::deserialize_from_bson decodes the record. document_envelope_keys and document_envelope require each of the original fields to match its re-encoded BSON value. | rules::mongo_records::document_envelope
 pub fn decode(value: &Document) -> Result<StoredDocument, DocumentError> {
     let data = value.get("record").ok_or(DocumentError::Corrupt)?.clone();
     let record: StoredDocument =
         mongodb::bson::deserialize_from_bson(data).map_err(|_| DocumentError::Corrupt)?;
     let expected = encode(&record)?;
-    if expected.iter().any(|(key, v)| value.get(key) != Some(v)) {
-        return Err(DocumentError::Corrupt);
-    }
+    let matches = crate::rules::mongo_records::document_envelope_keys()
+        .map(|key| expected.get(key).is_some_and(|field| value.get(key) == Some(field)));
+    crate::rules::mongo_records::document_envelope(matches)?;
     Ok(record)
 }
 #[cfg(test)]

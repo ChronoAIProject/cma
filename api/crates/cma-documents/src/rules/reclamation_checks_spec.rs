@@ -47,15 +47,6 @@ pub open spec fn reclamation_attempt_plan_result(result: ReclamationAttemptPlan)
         && result.exhausted == DocumentError::Unavailable
 }
 
-pub open spec fn write_failure_result(failure: WriteFailure, result: Result<(), DocumentError>) -> bool {
-    &&& (result == Ok(())) == (failure == (WriteFailure::Driver { confirmed_retry: true }))
-    &&& (failure == (WriteFailure::Driver { confirmed_retry: false })) ==> result == Err(DocumentError::Unavailable)
-    &&& match failure {
-        WriteFailure::Domain(error) => result == Err(error),
-        WriteFailure::Driver { .. } => true,
-    }
-}
-
 pub open spec fn binding_namespace_result<T>(
     required: bool, installed: Option<T>, bound: bool, namespace: Option<&str>,
     result: Result<Option<(T, &str)>, DocumentError>,

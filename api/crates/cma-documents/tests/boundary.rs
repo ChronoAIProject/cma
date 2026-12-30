@@ -4398,3 +4398,121 @@ fn fenced_delete_request_boundary() {
 
 #[path = "support/reclamation_boundary.rs"]
 mod reclamation_boundary;
+
+#[test]
+fn mongo_document_write_boundaries() {
+    use cma_documents::rules::mongo_write::*;
+
+    assert_eq!(document_attempts(), [0, 1, 2, 3, 4]);
+    assert_eq!(write_failure(WriteFailure::Driver { confirmed_retry: true }), Ok(()));
+    assert_eq!(write_failure(WriteFailure::Domain(Conflict)), Err(Conflict));
+    assert_eq!(document_write_action(Ok(true)), DocumentWriteAction::Commit);
+    assert_eq!(
+        document_write_action(Ok(false)),
+        DocumentWriteAction::AbortAndReturn(Ok(false))
+    );
+    assert_eq!(
+        document_write_action(Err(WriteFailure::Driver { confirmed_retry: true })),
+        DocumentWriteAction::AbortAndRetry
+    );
+    assert_eq!(
+        document_write_action(Err(WriteFailure::Driver { confirmed_retry: false })),
+        DocumentWriteAction::AbortAndReturn(Err(Unavailable))
+    );
+    assert_eq!(
+        document_cas("document-5", "ordinary-owner", 7),
+        DocumentCas { document: "document-5", owner: "ordinary-owner", expected_revision: 7 }
+    );
+    assert_eq!(
+        owner_fence("ordinary-owner", OwnerFenceGuard::Deletion(6)),
+        OwnerFence { owner_hash: "ordinary-owner", schema: None, expected_fence: Some(6), increment: 1 }
+    );
+    assert_eq!(
+        owner_fence("ordinary-owner", OwnerFenceGuard::Publication),
+        OwnerFence { owner_hash: "ordinary-owner", schema: Some(1), expected_fence: None, increment: 1 }
+    );
+    assert!(tombstone_version(Some(2)));
+    assert!(!tombstone_version(Some(1)));
+    assert!(!tombstone_version(None));
+    assert_eq!(publication_namespace(true, true, None, Some("bucket")), Ok(Some("bucket")));
+    assert_eq!(publication_namespace(false, true, None, Some("bucket")), Err(Corrupt));
+    assert_eq!(publication_namespace(false, true, Some(true), None), Err(Unavailable));
+    assert_eq!(publication_binding(true, true, None), Ok(true));
+    assert_eq!(publication_binding(false, true, None), Err(Corrupt));
+    assert_eq!(publication_binding(false, false, None), Ok(false));
+    assert_eq!(missing_source_marker(false), Ok(()));
+    assert_eq!(missing_source_marker(true), Err(Corrupt));
+    assert_eq!(publication_marker_write(Some((13, true)), false), Ok(MarkerWrite::Keep));
+    assert_eq!(publication_marker_write(Some((13, true)), true), Ok(MarkerWrite::Publish(13)));
+    assert_eq!(publication_marker_write::<u32>(None, true), Err(Corrupt));
+    assert_eq!(publication_marker_write::<u32>(None, false), Ok(MarkerWrite::InsertLegacy));
+    assert_eq!(ready_ledger(false), Err(Unavailable));
+    assert_eq!(ready_ledger(true), Ok(()));
+    assert_eq!(deletion_obligation_revision(i64::MAX as u64), Ok(i64::MAX));
+    assert_eq!(deletion_obligation_revision(i64::MAX as u64 + 1), Err(Capacity));
+    let deletion = deletion_attempt_plan();
+    let grant = grant_attempt_plan();
+    let publication = source_commit_attempt_plan();
+    assert_eq!(deletion.attempts(), [0, 1, 2, 3, 4]);
+    assert_eq!(grant.attempts(), [0, 1, 2, 3, 4]);
+    assert_eq!(publication.attempts(), [0, 1, 2, 3, 4]);
+    assert_eq!(deletion.exhausted(), Unavailable);
+    assert_eq!(deletion.deletion_owner_fence("owner", 17).expected_fence, Some(17));
+    assert_eq!(publication.publication_owner_fence("owner").schema, Some(1));
+    assert_eq!(grant.exhausted(), Conflict);
+    assert_eq!(publication.exhausted(), Unavailable);
+    assert_eq!(deletion.deletion_commit(CommitState::Unknown), Ok(CommitAction::Reconcile));
+    assert_eq!(publication.source_commit_outcome(CommitState::Unknown), Ok(CommitAction::Reconcile));
+    assert_eq!(grant.grant_commit(Some(GrantCommitFailure { unknown: true, transient: true })), Err(Unavailable));
+    assert_eq!(grant.grant_commit(Some(GrantCommitFailure { unknown: false, transient: true })), Ok(None));
+    assert_eq!(tombstone_audit((17, 23), true), Ok(Some((17, 23))));
+    assert_eq!(tombstone_audit((17, 23), false), Err(Corrupt));
+    assert_eq!(deletion_after_owner(0, "document-5", "owner", 7), Err(Conflict));
+    let lookup = || deletion_after_owner(1, "document-5", "owner", 7).unwrap();
+    let missing = deletion_after_lookup::<u64>(lookup(), None).unwrap_err();
+    assert_eq!(document_write_action(Ok(missing.applied())), DocumentWriteAction::AbortAndReturn(Ok(false)));
+    let (replace, live) = deletion_after_lookup(lookup(), Some(23)).unwrap();
+    assert_eq!(live, 23);
+    let miss = deletion_after_replacement(replace, 0).unwrap_err();
+    assert_eq!(document_write_action(Ok(miss.applied())), DocumentWriteAction::AbortAndReturn(Ok(false)));
+    let (replace, _) = deletion_after_lookup(lookup(), Some(23)).unwrap();
+    let insert = deletion_after_replacement(replace, 1).unwrap();
+    let applied = deletion_after_insert::<DocumentError>(insert, Ok(())).unwrap();
+    assert_eq!(document_write_action(Ok(applied.applied())), DocumentWriteAction::Commit);
+    let grant = document_cas("document-5", "owner", 7);
+    assert_eq!(grant_recipient_write(grant, true), Err(ShareRecipientUnavailable));
+    let accepted = grant_recipient_write(grant, false).unwrap();
+    assert_eq!(accepted.selector(), grant);
+    assert!(grant_replacement(accepted, 1));
+    assert!(!grant_replacement(grant_recipient_write(grant, false).unwrap(), 0));
+    let metadata = DocumentView {
+        id: "grant-doc".into(), owner_subject: "owner".into(), title: String::new(),
+        revision: 8, source_revision: 1, sha256: String::new(), size_bytes: 0,
+        created_at: String::new(), updated_at: String::new(), origin_agent_id: None, access: DocumentAccess::Owner,
+    };
+    let grant = grant_selector(&metadata, 7, "grantee").unwrap();
+    assert_eq!((grant.document.document, grant.document.owner, grant.document.expected_revision, grant.recipient), ("grant-doc", "owner", 7, "grantee"));
+    assert_eq!(grant_selector(&metadata, i64::MAX as u64 + 1, "grantee"), Err(Corrupt));
+}
+
+#[test]
+fn mongo_record_and_baseline_boundaries() {
+    use cma_documents::rules::mongo_records::*;
+    assert_eq!(document_live_row(Some((17, Ok(false)))), Ok(Some(17)));
+    assert_eq!(document_live_row(Some((17, Ok(true)))), Ok(None));
+    assert_eq!(document_live_row(Some((17, Err(Corrupt)))), Err(Corrupt));
+    assert_eq!(bson_revision(i64::MAX as u64), Ok(i64::MAX));
+    assert_eq!(bson_revision(i64::MAX as u64 + 1), Err(Corrupt));
+    assert_eq!(document_envelope_keys(), ["_id", "document_schema_version", "owner_subject", "revision", "title_search", "recipient_subjects", "record"]);
+    assert_eq!(document_envelope([true; 7]), Ok(()));
+    assert_eq!(document_envelope([true, true, true, true, true, false, true]), Err(Corrupt));
+}
+
+#[test]
+fn mongo_ledger_scope_and_debit() {
+    use cma_documents::rules::mongo_quota::grant_retry_delay;
+
+    assert_eq!(grant_retry_delay(0, 0), None);
+    assert_eq!(grant_retry_delay(1, 0x8000_0000_0000_0000), Some(11));
+    assert_eq!(grant_retry_delay(4, 0xf000_0000_0000_0000), Some(95));
+}

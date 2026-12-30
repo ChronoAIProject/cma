@@ -1,0 +1,7 @@
+--- a/src/rules/mongo_write.rs
++++ b/src/rules/mongo_write.rs
+@@ -309,3 +309,3 @@
+ ) -> Result<DeletionLookup<'a>, DocumentError> {
+-    if matched != 1 {
++    if matched > 1 {
+         return Err(DocumentError::Conflict);

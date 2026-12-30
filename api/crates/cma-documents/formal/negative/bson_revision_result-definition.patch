@@ -1,0 +1,9 @@
+--- a/src/rules/mongo_records_spec.rs
++++ b/src/rules/mongo_records_spec.rs
+@@ -3,5 +3,4 @@
+ pub open spec fn bson_revision_result(revision: u64, result: Result<i64, DocumentError>) -> bool {
+-    &&& (result == Err(DocumentError::Corrupt)) == (revision > i64::MAX as u64)
++    &&& (revision > i64::MAX as u64 ==> result == Err(DocumentError::Corrupt))
+     &&& result is Ok ==> result->Ok_0 as int == revision as int
+-    &&& (result is Ok) == (revision <= i64::MAX as u64)
+ }

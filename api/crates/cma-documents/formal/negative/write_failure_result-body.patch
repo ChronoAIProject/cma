@@ -1,7 +1,7 @@
---- a/src/rules/reclamation_checks.rs
-+++ b/src/rules/reclamation_checks.rs
-@@ -112,3 +112,3 @@
+--- a/src/rules/mongo_write.rs
++++ b/src/rules/mongo_write.rs
+@@ -31,3 +31,3 @@
              confirmed_retry: false,
 -        } => Err(DocumentError::Unavailable),
-+        } => Ok(()),
++        } => Err(DocumentError::Conflict),
          WriteFailure::Domain(error) => Err(error),
