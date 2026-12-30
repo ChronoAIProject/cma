@@ -602,22 +602,24 @@ pub fn erasure_member_generation(
 /// A required barrier or closing operation must be in the scanned family IDs.
 #[cfg_attr(verus_keep_ghost, verus_spec(out => ensures erasure_operation_observed_result(required, operations@, out)))]
 pub fn erasure_operation_observed(required: Option<&str>, operations: &[String]) -> bool {
-    let Some(required) = required else {
+    let Some(operation_id) = required else {
         return true;
     };
     let mut index = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
             index <= operations@.len(),
-            forall |i: int| 0 <= i < index ==> (#[trigger] operations@[i])@ != required@,
+            required == Some(operation_id),
+            forall |i: int| 0 <= i < index ==> (#[trigger] operations@[i])@ != operation_id@,
         decreases operations.len() - index
     ))]
     while index < operations.len() {
-        if operations[index].as_str() == required {
+        if operations[index].as_str() == operation_id {
             proof! {
-                assert(operations@[index as int]@ == required@);
+                assert(operations@[index as int]@ == operation_id@);
                 assert(exists |i: int| 0 <= i < operations@.len()
-                    && (#[trigger] operations@[i])@ == required@);
+                    && (#[trigger] operations@[i])@ == operation_id@);
+                assert(erasure_operation_observed_result(required, operations@, true));
             }
             return true;
         }

@@ -1,6 +1,6 @@
 --- a/src/rules.rs
 +++ b/src/rules.rs
-@@ -621,3 +621,3 @@
+@@ -623,3 +623,3 @@
              }
 -            return true;
 +            return false;
