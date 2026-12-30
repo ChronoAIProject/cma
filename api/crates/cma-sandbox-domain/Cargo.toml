@@ -3116,3 +3116,43 @@ items = [
     "home_custody::cleanup_claim_matches",
     "home_custody::home_storage_reference_matches",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Keep exact retained runtime update requests, transition plans, and startup policy bindings."
+items = [
+    "retained_runtime_records",
+    "runtime_update_records",
+    "runtime_update_records::valid_version",
+    "retained_runtime_records::RetainedRuntimeTransitionRequest",
+    "retained_runtime_records::RetainedRuntimeTransitionRequest::sandbox_id",
+    "retained_runtime_records::RetainedRuntimeTransitionRequest::owner",
+    "retained_runtime_records::RetainedRuntimeTransitionRequest::expected_revision",
+    "retained_runtime_records::RetainedRuntimeTransitionRequest::grant_id",
+    "retained_runtime_records::RetainedRuntimeTransitionRequest::policy_revision",
+    "retained_runtime_records::RetainedRuntimeTransitionRequest::predecessor",
+    "retained_runtime_records::RetainedRuntimeTransitionRequest::target_image",
+    "retained_runtime_records::RetainedRuntimeTransitionRequest::target_config_digest",
+    "retained_runtime_records::RetainedRuntimeTransitionRequest::journal_recovery",
+    "retained_runtime_records::RetainedRuntimeTransition",
+    "retained_runtime_records::RetainedRuntimeTransition::request",
+    "retained_runtime_records::RetainedRuntimeTransition::successor_generation",
+    "retained_runtime_records::RetainedRuntimeTransition::operation_id",
+    "retained_runtime_records::RetainedRuntimePolicyBinding",
+    "retained_runtime_records::RetainedRuntimePolicyBinding::observation",
+    "runtime_update_records::SandboxRuntimeUpdateState",
+    "runtime_update_records::SandboxRuntimeUpdateState::checked_at",
+    "runtime_update_records::SandboxRuntimeUpdateState::observed_version",
+    "runtime_update_records::SandboxRuntimeUpdateState::request",
+    "runtime_update_records::SandboxRuntimeUpdateState::validate",
+    "runtime_update_records::SandboxRuntimeUpdateRequest",
+    "runtime_update_records::SandboxRuntimeUpdateRequest::target_version",
+    "runtime_update_records::SandboxRuntimeUpdateRequest::requested_at",
+    "runtime_update_records::SandboxRuntimeUpdateRequest::automatic",
+    "runtime_update_records::SandboxRuntimeUpdateRequest::started_at",
+    "runtime_update_records::SandboxRuntimeUpdateRequest::completed_at",
+    "runtime_update_records::SandboxRuntimeUpdateRequest::failed_at",
+    "runtime_update_records::SandboxRuntimeUpdateRequest::failure",
+    "runtime_update_records::SandboxRuntimeUpdateRequest::retained_transition",
+    "runtime_update_records::SandboxRuntimeUpdateRequest::is_terminal",
+]

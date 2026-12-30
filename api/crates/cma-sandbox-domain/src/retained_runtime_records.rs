@@ -1,13 +1,15 @@
 //! Durable retained update plan and authenticated policy binding.
 
-use layer3_adapter::RetainedStartupPolicyPredecessor;
+use cma_runtime_wire::runtime_startup_policy::RuntimeStartupPolicyObservation;
+use cma_sandbox_contract::runtime_startup_policy::RetainedStartupPolicyPredecessor;
+use cma_types::{SandboxId, SubjectId};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RetainedRuntimeTransitionRequest {
-    pub sandbox_id: crate::SandboxId,
-    pub owner: crate::SubjectId,
+    pub sandbox_id: SandboxId,
+    pub owner: SubjectId,
     pub expected_revision: u64,
     pub grant_id: String,
     pub policy_revision: u64,
@@ -29,5 +31,5 @@ pub struct RetainedRuntimeTransition {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RetainedRuntimePolicyBinding {
-    pub observation: layer3_adapter::RuntimeStartupPolicyObservation,
+    pub observation: RuntimeStartupPolicyObservation,
 }

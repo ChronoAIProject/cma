@@ -2,8 +2,10 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::{SandboxModelError, TypedFailure};
-use crate::seconds_from_rfc3339;
+use crate::retained_runtime_records::RetainedRuntimeTransition;
+use crate::typed_failure::TypedFailure;
+use crate::SandboxModelError;
+use cma_types::seconds_from_rfc3339;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -29,17 +31,19 @@ pub struct SandboxRuntimeUpdateRequest {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub failure: Option<TypedFailure>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub retained_transition: Option<Box<super::RetainedRuntimeTransition>>,
+    pub retained_transition: Option<Box<RetainedRuntimeTransition>>,
 }
 
 impl SandboxRuntimeUpdateRequest {
+    // formal: open — Prove either retained terminal time makes the request terminal.
     pub fn is_terminal(&self) -> bool {
         self.completed_at.is_some() || self.failed_at.is_some()
     }
 }
 
 impl SandboxRuntimeUpdateState {
-    pub(super) fn validate(&self) -> Result<(), SandboxModelError> {
+    // formal: open — Prove the exact timestamp and mutually exclusive terminal evidence rules.
+    pub fn validate(&self) -> Result<(), SandboxModelError> {
         if seconds_from_rfc3339(&self.checked_at).is_none()
             || !valid_version(&self.observed_version)
         {
@@ -72,7 +76,8 @@ impl SandboxRuntimeUpdateState {
     }
 }
 
-pub(super) fn valid_version(value: &str) -> bool {
+// formal: open — Prove the exact retained version byte and character constraints.
+pub fn valid_version(value: &str) -> bool {
     !value.trim().is_empty() && value.len() <= 512 && !value.chars().any(char::is_control)
 }
 fn invalid() -> SandboxModelError {

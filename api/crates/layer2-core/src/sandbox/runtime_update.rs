@@ -5,8 +5,8 @@ use super::{
 };
 use crate::seconds_from_rfc3339;
 
-pub(super) use super::runtime_update_records::valid_version;
-pub use super::runtime_update_records::{SandboxRuntimeUpdateRequest, SandboxRuntimeUpdateState};
+pub(super) use cma_sandbox_domain::runtime_update_records::valid_version;
+pub use cma_sandbox_domain::runtime_update_records::{SandboxRuntimeUpdateRequest, SandboxRuntimeUpdateState};
 
 impl Sandbox {
     /// Admit the same-image Revive and remember the exact requested image for

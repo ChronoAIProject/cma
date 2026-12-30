@@ -6,7 +6,7 @@ use layer3_adapter::RetainedStartupPolicyPredecessor;
 use super::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
 use super::{Agent, Sandbox, SandboxModelError, SandboxRuntimeUpdateRequest, SandboxStatus};
 
-pub use super::retained_runtime_records::{
+pub use cma_sandbox_domain::retained_runtime_records::{
     RetainedRuntimePolicyBinding, RetainedRuntimeTransition, RetainedRuntimeTransitionRequest,
 };
 
