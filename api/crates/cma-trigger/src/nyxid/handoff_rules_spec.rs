@@ -1,3 +1,5 @@
+use vstd::prelude::proof;
+
 verus! {
 
 pub open spec fn nyxid_handoff_url_result(id_valid: bool,same_origin: bool,username: &str,

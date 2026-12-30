@@ -1,3 +1,5 @@
+use vstd::prelude::proof;
+
 verus! {
 
 pub open spec fn nyxid_requestable_feed_result(status: u16,content_range: bool,link: bool,result: bool) -> bool {
