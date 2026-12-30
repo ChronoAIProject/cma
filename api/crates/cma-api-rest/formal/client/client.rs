@@ -1001,9 +1001,11 @@ pub fn check_subscription_caller(configured: &str, requested: &str, person: bool
     assert((plan is Allow) <==> !required || person);
     assert(required && !person && (id.is_none() || digest.is_none()
         || id.unwrap()@.len() == 0 || digest.unwrap()@.len() == 0) ==> plan is Refuse);
-    reveal_strlit("id");
-    reveal_strlit("digest");
-    reveal_strlit("");
+    proof {
+        reveal_strlit("id");
+        reveal_strlit("digest");
+        reveal_strlit("");
+    }
     let ordinary = subscription_caller_plan("subscription", "ordinary", false, None, None);
     let owner = subscription_caller_plan("subscription", "subscription", true, None, None);
     let key = subscription_caller_plan("subscription", "subscription", false, Some("id"), Some("digest"));
