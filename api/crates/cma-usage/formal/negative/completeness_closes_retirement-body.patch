@@ -1,4 +1,4 @@
 --- a/src/completeness_prefix.rs
 +++ b/src/completeness_prefix.rs
-@@ -146 +145,0 @@
+@@ -146,1 +145,0 @@
 -        && !evidence.source_gap

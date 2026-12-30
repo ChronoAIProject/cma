@@ -1,5 +1,5 @@
 --- a/src/completeness_prefix_spec.rs
 +++ b/src/completeness_prefix_spec.rs
-@@ -7 +7 @@
+@@ -7,1 +7,1 @@
 -        ProjectedFrontier::Wait => !present || (valid && sequence == 0),
 +        ProjectedFrontier::Wait => !valid || sequence == 0,
