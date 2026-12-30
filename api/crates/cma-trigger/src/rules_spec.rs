@@ -1,4 +1,5 @@
 use vstd::prelude::{proof, proof_decl};
+use vstd::string::StringSliceAdditionalSpecFns;
 nyxid_lemmas! {}
 verus! {
 
@@ -1100,7 +1101,7 @@ pub open spec fn nyxid_source_allowed_result(source:NyxidCredentialSource, resul
 }
 
 pub open spec fn nyxid_connect_token_result(value: &[u8], result: bool) -> bool {
-    let prefix = b"nyx_clk_"@;
+    let prefix = seq![b'n', b'y', b'x', b'_', b'c', b'l', b'k', b'_'];
     result == (value@.len() == 72
         && (forall|i:int| 0 <= i < 8 ==> #[trigger] value@[i] == prefix[i])
         && (forall|i:int| 8 <= i < 72 ==> hex_byte(#[trigger] value@[i])))

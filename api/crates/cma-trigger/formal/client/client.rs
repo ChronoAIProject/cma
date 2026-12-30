@@ -1,5 +1,6 @@
 use cma_trigger::rules::*;
 use vstd::prelude::*;
+use vstd::string::StringSliceAdditionalSpecFns;
 
 mod authority_client;
 
@@ -1333,7 +1334,6 @@ pub fn check_nyxid_readiness_state() {
 pub fn check_nyxid_select_service() {
     let slug = "service";
     let better = NyxidServiceRowView { id: "a", slug, rank: 0 };
-    let worse = NyxidServiceRowView { id: "ab", slug, rank: 0 };
     let exact = NyxidServiceRowView { id: slug, slug: "other", rank: 6 };
     let duplicates = [exact, better, exact];
     assert(duplicates@[0].id@ == slug@ && duplicates@[2].id@ == slug@);
@@ -1346,25 +1346,28 @@ pub fn check_nyxid_select_service() {
     assert(nyxid_exact_single(slug, exact_first@, 2, 1));
     let selected = nyxid_select_service(slug, &exact_first);
     assert(selected == NyxidServiceSelection::Selected(1));
-    let tied = [worse, better, better];
-    assert("ab"@ != "service"@) by(compute);
-    assert("a".spec_bytes() =~= b"a"@);
-    assert("ab".spec_bytes() =~= b"ab"@);
-    proof { nyxid_lex_order(b"a"@, b"ab"@, b"ab"@); }
-    assert(!discovery_lex_less(b"a"@, b"a"@));
-    assert(discovery_lex_less(b"a"@, b"ab"@));
-    assert forall|i:int| 0 <= i < 3 implies (#[trigger] tied@[i]).id@ != slug@ by {
-        if i == 0 {} else if i == 1 {} else { assert(i == 2); }
-    }
-    assert(nyxid_best_slug(slug, tied@, 3, 1)) by {
-        assert forall|i:int| 0 <= i < 3 implies
-            !nyxid_row_precedes(#[trigger] tied@[i], tied@[1])
-                && (i < 1 ==> nyxid_row_precedes(tied@[1], tied@[i])) by {
-            if i == 0 {} else if i == 1 {} else { assert(i == 2); }
+
+}
+
+pub fn check_nyxid_rank_tie(service: &str, rows: &[NyxidServiceRowView<'_>])
+    requires rows@.len() == 3,
+        forall|i:int| 0 <= i < 3 ==> (#[trigger] rows@[i]).id@ != service@ && rows@[i].slug@ == service@,
+        rows@[0].rank == rows@[1].rank && rows@[1].rank == rows@[2].rank,
+        discovery_lex_less(rows@[1].id.spec_bytes(),rows@[0].id.spec_bytes()),
+        rows@[2].id.spec_bytes() =~= rows@[1].id.spec_bytes(),
+{
+    proof {
+        nyxid_lex_order(rows@[1].id.spec_bytes(),rows@[0].id.spec_bytes(),rows@[0].id.spec_bytes());
+        assert(nyxid_best_slug(service,rows@,3,1)) by {
+            assert forall|i:int| 0 <= i < 3 implies
+                !nyxid_row_precedes(#[trigger] rows@[i],rows@[1])
+                    && (i < 1 ==> nyxid_row_precedes(rows@[1],rows@[i])) by {
+                if i == 0 {} else if i == 1 {} else { assert(i == 2); }
+            }
         }
     }
-    let slug_winner = nyxid_select_service(slug, &tied);
-    assert(slug_winner == NyxidServiceSelection::Selected(1));
+    let selected = nyxid_select_service(service,rows);
+    assert(selected == NyxidServiceSelection::Selected(1));
 }
 
 pub fn check_nyxid_select_catalog_service() {
@@ -1437,32 +1440,36 @@ pub fn check_nyxid_source_allowed(source: NyxidCredentialSource) {
     assert((source is Personal || source is Unspecified) ==> actual);
 }
 
-proof fn connect_token_literal(value: Seq<u8>)
-    requires value =~= b"nyx_clk_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"@,
-    ensures value.len() == 72,
-        forall|i:int| 0 <= i < 8 ==> #[trigger] value[i] == b"nyx_clk_"@[i],
-        forall|i:int| 8 <= i < 72 ==> #[trigger] value[i] == b'a',
+fn connect_token_bytes(last: u8) -> (token: Vec<u8>)
+    ensures token@.len() == 72,
+        forall|i:int| 0 <= i < 8 ==> #[trigger] token@[i] == seq![b'n',b'y',b'x',b'_',b'c',b'l',b'k',b'_'][i],
+        forall|i:int| 8 <= i < 71 ==> #[trigger] token@[i] == b'a',
+        token@[71] == last,
 {
-    assert(value.len() == 72);
-    assert(b"nyx_clk_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"@.take(8) =~= b"nyx_clk_"@) by(compute);
-    assert(b"nyx_clk_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"@.skip(8) =~= Seq::new(64, |i:int| b'a')) by(compute);
-    assert forall|i:int| 0 <= i < 8 implies #[trigger] value[i] == b"nyx_clk_"@[i] by {
-        assert(value.take(8)[i] == value[i]);
+    let prefix = [b'n',b'y',b'x',b'_',b'c',b'l',b'k',b'_'];
+    let digits = [b'a'; 63];
+    assert(prefix@ =~= seq![b'n',b'y',b'x',b'_',b'c',b'l',b'k',b'_']);
+    assert(forall|j:int| 0 <= j < 63 ==> #[trigger] digits@[j] == b'a');
+    let mut token = Vec::new();
+    token.extend_from_slice(&prefix);
+    token.extend_from_slice(&digits);
+    token.push(last);
+    assert(token@ =~= prefix@ + digits@ + seq![last]);
+    assert forall|i:int| 0 <= i < 8 implies #[trigger] token@[i] == prefix@[i] by {
+        assert(token@[i] == (prefix@ + digits@ + seq![last])[i]);
     }
-    assert forall|i:int| 8 <= i < 72 implies #[trigger] value[i] == b'a' by {
-        assert(value.skip(8)[i - 8] == value[i]);
+    assert forall|i:int| 8 <= i < 71 implies #[trigger] token@[i] == b'a' by {
+        assert(token@[i] == digits@[i - 8]);
     }
+    token
 }
 
 pub fn check_nyxid_valid_connect_token() {
-    let bad: &[u8] = b"nyx_clk_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaag";
-    assert(bad@.len() == 72 && bad@[71] == b'g');
-    let rejected = nyxid_valid_connect_token(bad);
+    let bad = connect_token_bytes(b'g');
+    let rejected = nyxid_valid_connect_token(&bad);
     assert(!rejected); // checks nyxid_connect_token_result with check_nyxid_valid_connect_token in provider_link_grammar_and_origin_reject_noncanonical_observations
-    let valid: &[u8] = b"nyx_clk_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
-    assert(valid@.len() == 72);
-    proof { connect_token_literal(valid@); }
-    let accepted = nyxid_valid_connect_token(valid);
+    let valid = connect_token_bytes(b'a');
+    let accepted = nyxid_valid_connect_token(&valid);
     assert(accepted);
 }
 
@@ -1470,10 +1477,10 @@ pub fn check_nyxid_valid_connect_segments(token: &[u8]) {
     let nested: [&[u8]; 3] = [b"connect", token, b"extra"];
     let rejected = nyxid_valid_connect_segments(&nested);
     assert(!rejected); // checks nyxid_connect_segments_result with check_nyxid_valid_connect_segments in provider_link_grammar_and_origin_reject_noncanonical_observations
-    let valid: &[u8] = b"nyx_clk_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
-    proof { connect_token_literal(valid@); }
-    let segments: [&[u8]; 2] = [b"connect", valid];
-    assert(segments@[0]@ =~= b"connect"@ && segments@[1] == valid);
+    let valid = connect_token_bytes(b'a');
+    let bytes: &[u8] = &valid;
+    let segments: [&[u8]; 2] = [b"connect", bytes];
+    assert(segments@[0]@ =~= b"connect"@ && segments@[1] == bytes);
     let accepted = nyxid_valid_connect_segments(&segments);
     assert(accepted);
 }

@@ -3259,15 +3259,21 @@ pub fn nyxid_source_allowed(source: NyxidCredentialSource) -> bool {
 }
 
 // Rule — Connect tokens carry the exact provider label and 64 ASCII hexadecimal bytes.
+#[allow(
+    clippy::byte_char_slices,
+    reason = "Verus exposes each literal prefix byte to the client contract"
+)]
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures nyxid_connect_token_result(value, result)))]
 pub fn nyxid_valid_connect_token(value: &[u8]) -> bool {
-    if value.len() != 72 || !nyxid_path_prefix(value, b"nyx_clk_") {
+    let prefix: &[u8] = &[b'n', b'y', b'x', b'_', b'c', b'l', b'k', b'_'];
+    if value.len() != 72 || !nyxid_path_prefix(value, prefix) {
         return false;
     }
     let mut i = 8;
     #[cfg_attr(verus_keep_ghost, verus_spec(invariant
         value.len() == 72, 8 <= i <= value.len(),
-        forall|j:int| 0 <= j < 8 ==> #[trigger] value@[j] == b"nyx_clk_"@[j],
+        prefix@ =~= seq![b'n', b'y', b'x', b'_', b'c', b'l', b'k', b'_'],
+        forall|j:int| 0 <= j < 8 ==> #[trigger] value@[j] == prefix@[j],
         forall|j:int| 8 <= j < i ==> hex_byte(#[trigger] value@[j]),
         decreases value.len() - i,
     ))]
