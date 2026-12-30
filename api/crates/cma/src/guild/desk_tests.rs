@@ -210,6 +210,16 @@ async fn each_refusal_to_give_work_is_told_apart() {
             refused(409, "invalid_state", json!({"current": "stopped"})),
             GuildTakeRefusal::WorkspaceStopped,
         ),
+        // The same as Guild says it since `v1.0.0-draft.9`: beside the
+        // older word for a time, and then alone.
+        (
+            refused(409, "invalid_state", stopped_both_ways()),
+            GuildTakeRefusal::WorkspaceStopped,
+        ),
+        (
+            refused(409, "invalid_state", json!({"conflict": {"stopped": true}})),
+            GuildTakeRefusal::WorkspaceStopped,
+        ),
         (
             refused(409, "limit_reached", json!({"limit": "runs_per_period"})),
             GuildTakeRefusal::Limit,
@@ -229,6 +239,23 @@ async fn each_refusal_to_give_work_is_told_apart() {
         (
             refused(409, "invalid_state", json!({"current": "erasing"})),
             GuildTakeRefusal::Other,
+        ),
+        (
+            refused(
+                409,
+                "invalid_state",
+                json!({"conflict": {"status": "paused"}, "current": "paused"}),
+            ),
+            GuildTakeRefusal::Other,
+        ),
+        // Work that is not on offer is that, whatever holds it.
+        (
+            refused(
+                409,
+                "not_claimable",
+                json!({"conflict": {"status": "queued", "holds": ["stopped"]}}),
+            ),
+            GuildTakeRefusal::NotOffered,
         ),
         (
             refused(409, "idempotency_conflict", json!({})),
