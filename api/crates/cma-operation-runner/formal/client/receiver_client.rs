@@ -326,9 +326,12 @@ pub fn check_receiver_claim_context(lease: &ActiveOpLease, left: ReceiverClaim<'
         | (ReceiverResource::Agent(a), ReceiverResource::Agent(b)) => a@ == b@,
         _ => false,
     });
-    assert(actual && left.target is RetainedRuntime ==> right.target is RetainedRuntime
-        && left.target->RetainedRuntime_0.boot@ == right.target->RetainedRuntime_0.boot@
-        && left.target->RetainedRuntime_0.home@ == right.target->RetainedRuntime_0.home@);
+    assert(actual ==> match (left.target, right.target) {
+        (ReceiverQuiescence::RetainedRuntime(left), ReceiverQuiescence::RetainedRuntime(right)) =>
+            left.boot@ == right.boot@ && left.home@ == right.home@,
+        (ReceiverQuiescence::RetainedRuntime(_), _) => false,
+        _ => true,
+    });
 }
 
 pub fn check_worker_claim_scope(lease: &ActiveOpLease, pinned: ReceiverClaim<'_>, requested: ReceiverClaim<'_>) {
@@ -716,8 +719,12 @@ pub fn check_revive_operation_renewal(lease: &ActiveOpLease, observed: ReceiverC
         && observed.generation == expected.generation && observed.attempt == expected.attempt);
     assert(current ==> new.5 >= old.5 && new.0 == old.0 && new.1 == old.1
         && new.2 == old.2 && new.3 == old.3 && new.4 == old.4 && new.6 == old.6 && new.7 == old.7);
-    assert(current && expected.target is RetainedRuntime ==> observed.target is RetainedRuntime
-        && expected.target->RetainedRuntime_0.boot@ == observed.target->RetainedRuntime_0.boot@);
+    assert(current ==> match (expected.target, observed.target) {
+        (ReceiverQuiescence::RetainedRuntime(expected), ReceiverQuiescence::RetainedRuntime(observed)) =>
+            expected.boot@ == observed.boot@,
+        (ReceiverQuiescence::RetainedRuntime(_), _) => false,
+        _ => true,
+    });
 }
 
 pub fn check_idle_reopen_receipt(status: SandboxStatus, stored: Option<&ActiveOpLease>, requested: &ActiveOpLease,
