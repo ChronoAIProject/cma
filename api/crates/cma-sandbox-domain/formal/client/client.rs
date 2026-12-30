@@ -20,6 +20,7 @@ mod hierarchy_selection_client;
 mod home_custody_client;
 mod budget_error_client;
 mod event_sequence_client;
+mod exact_lease_copy_client;
 mod first_message_shape_client;
 mod provenance_comparison_client;
 mod provisioning_client;
