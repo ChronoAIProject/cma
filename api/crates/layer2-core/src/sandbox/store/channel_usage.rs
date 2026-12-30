@@ -70,8 +70,12 @@ pub fn channel_usage_page(
     let cursor = channel_usage_cursor(page)?;
     snapshot.validate(&snapshot.state.creation.agent_id)?;
     let corrupt = || SandboxStoreError::Corrupt("channel usage history is incomplete".into());
-    let window = history_rules::channel_history_window(snapshot.state.revision, cursor, page.limit)
-        .ok_or(SandboxStoreError::InvalidPage)?;
+    let window = history_rules::channel_history_window(
+        snapshot.state.revision,
+        cursor,
+        u32::from(page.limit),
+    )
+    .ok_or(SandboxStoreError::InvalidPage)?;
     let mut previous = if let Some(predecessor) = window.predecessor {
         let event = preceding.ok_or_else(corrupt)?;
         event.validate()?;
