@@ -215,6 +215,7 @@ impl Bridge {
             .transpose()
     }
 
+    // formal: blocked — Confirm any deferred permission before writing the next prompt.
     async fn drive_prompt(
         &self,
         session: String,
@@ -224,6 +225,16 @@ impl Bridge {
     ) -> crate::Result<()> {
         let _json_storage =
             super::acp::ingress::identity::json_storage(self.ingress.as_ref(), &content)?;
+        if let Some(permission) = self.deferred_attach_permission().await {
+            let mode = super::acp_settings::permission_mode(permission);
+            self.restore_mode(&session, mode, None).await.map_err(|_| {
+                make(
+                    crate::AdapterError::PromptNotWritten,
+                    format_args!("retained Agent permission could not be confirmed"),
+                )
+            })?;
+            self.defer_attach_permission(None).await;
+        }
         self.answered.lock().await.clear();
         self.owned_prompt_waiters.fetch_add(1, Ordering::SeqCst);
         let params = serde_json::json!({
