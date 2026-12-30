@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/operation_claim_spec.rs
++++ b/src/sandbox_storage/operation_claim_spec.rs
+@@ -146,3 +146,3 @@
+         match result {
+-            Ok(Confirmed::Replayed(value)) => observed is Ok && value == successor,
++            Ok(Confirmed::Replayed(_value)) => observed is Ok,
+             Err(error) => observed == Err(error),

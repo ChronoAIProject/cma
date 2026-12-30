@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/operation_claim_spec.rs
++++ b/src/sandbox_storage/operation_claim_spec.rs
+@@ -136,3 +136,3 @@
+             ClaimCommitAction::ReadBack { successor: retained, error } =>
+-                commit == CommitResolution::Unknown(error) && retained == successor,
++                commit == CommitResolution::Unknown(error),
+             ClaimCommitAction::Retry(error) => commit == CommitResolution::Retry(error),

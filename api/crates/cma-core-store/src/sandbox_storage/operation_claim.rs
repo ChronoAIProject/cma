@@ -1,5 +1,8 @@
 //! Eligibility and read predicates for acquiring an existing numbered Sandbox operation.
 
+use cma_kit_mongo::integer::signed_value;
+use cma_kit_mongo::transactions::CommitResolution;
+use cma_operation_runner::fenced_timeout::Confirmed;
 use cma_operation_runner::receiver::{receiver_operation_renews, ReceiverClaim, ReceiverResource};
 use cma_sandbox_domain::lease::{ActiveOpLease, MajorOpKind};
 use cma_sandbox_domain::OpExecPhase;
@@ -272,4 +275,65 @@ pub fn claim_termination_member(member: &str) -> bool {
 ))]
 pub fn claim_termination_batch<T>(batch: &[T]) -> bool {
     !batch.is_empty()
+}
+
+/// Use BSON null only for the legacy absent epoch and a signed value otherwise.
+#[cfg_attr(verus_keep_ghost, verus_spec(stored =>
+    ensures claim_write_epoch_rule(epoch, stored)
+))]
+pub fn claim_write_epoch(epoch: u64) -> Result<Option<i64>, ()> {
+    if epoch == 0 {
+        return Ok(None);
+    }
+    match signed_value(epoch) {
+        Some(value) => Ok(Some(value)),
+        None => Err(()),
+    }
+}
+
+/// Confirm that the guarded write acknowledged the exact new lease fence.
+#[cfg_attr(verus_keep_ghost, verus_spec(confirmed =>
+    ensures claim_write_fence_rule(successor, acknowledged, confirmed)
+))]
+pub fn claim_write_fence_matches(successor: &ActiveOpLease, acknowledged: u64) -> bool {
+    successor.observe().fence == acknowledged
+}
+
+/// The next action retains either the original successor or the original driver error.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum ClaimCommitAction<S, E> {
+    Committed(S),
+    ReadBack { successor: S, error: E },
+    Retry(E),
+    Failed(E),
+}
+
+/// Only a known abort retries; an uncertain result must be reconciled on the original session.
+#[cfg_attr(verus_keep_ghost, verus_spec(action =>
+    ensures claim_commit_action_rule(commit, successor, action)
+))]
+pub fn claim_commit_action<S, E>(
+    commit: CommitResolution<E>,
+    successor: S,
+) -> ClaimCommitAction<S, E> {
+    match commit {
+        CommitResolution::Committed => ClaimCommitAction::Committed(successor),
+        CommitResolution::Unknown(error) => ClaimCommitAction::ReadBack { successor, error },
+        CommitResolution::Retry(error) => ClaimCommitAction::Retry(error),
+        CommitResolution::Failed(error) => ClaimCommitAction::Failed(error),
+    }
+}
+
+/// A successful majority read confirms the exact proposed successor as replayed.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures claim_commit_readback_rule(successor, observed, result)
+))]
+pub fn claim_commit_readback<S, R, E>(
+    successor: S,
+    observed: Result<R, E>,
+) -> Result<Confirmed<S>, E> {
+    match observed {
+        Ok(_) => Ok(Confirmed::Replayed(successor)),
+        Err(error) => Err(error),
+    }
 }

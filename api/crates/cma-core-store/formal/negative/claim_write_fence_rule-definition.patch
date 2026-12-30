@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/operation_claim_spec.rs
++++ b/src/sandbox_storage/operation_claim_spec.rs
+@@ -126,3 +126,3 @@
+     ) -> bool {
+-        confirmed <==> acknowledged == cma_sandbox_domain::lease::lease_facts(successor).2
++        confirmed ==> acknowledged == cma_sandbox_domain::lease::lease_facts(successor).2
+     }

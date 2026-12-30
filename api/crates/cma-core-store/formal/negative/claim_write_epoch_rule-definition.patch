@@ -1,0 +1,6 @@
+--- a/src/sandbox_storage/operation_claim_spec.rs
++++ b/src/sandbox_storage/operation_claim_spec.rs
+@@ -120,3 +120,2 @@
+         &&& (result == Ok(None)) <==> epoch == 0
+-        &&& result matches Ok(Some(value)) ==> value as int == epoch as int
+     }

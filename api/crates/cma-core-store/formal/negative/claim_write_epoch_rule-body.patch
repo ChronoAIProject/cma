@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/operation_claim.rs
++++ b/src/sandbox_storage/operation_claim.rs
+@@ -286,3 +286,3 @@
+     match signed_value(epoch) {
+-        Some(value) => Ok(Some(value)),
++        Some(_value) => Ok(Some(0)),
+         None => Err(()),

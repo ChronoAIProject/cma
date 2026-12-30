@@ -114,4 +114,39 @@ verus! {
     pub open spec fn claim_termination_batch_rule<T>(batch: &[T], allowed: bool) -> bool {
         allowed <==> batch@.len() > 0
     }
+
+    pub open spec fn claim_write_epoch_rule(epoch: u64, result: Result<Option<i64>, ()>) -> bool {
+        &&& (result is Err) <==> epoch > i64::MAX as u64
+        &&& (result == Ok(None)) <==> epoch == 0
+        &&& result matches Ok(Some(value)) ==> value as int == epoch as int
+    }
+
+    pub open spec fn claim_write_fence_rule(
+        successor: &ActiveOpLease, acknowledged: u64, confirmed: bool,
+    ) -> bool {
+        confirmed <==> acknowledged == cma_sandbox_domain::lease::lease_facts(successor).2
+    }
+
+    pub open spec fn claim_commit_action_rule<S, E>(
+        commit: CommitResolution<E>, successor: S, action: ClaimCommitAction<S, E>,
+    ) -> bool {
+        match action {
+            ClaimCommitAction::Committed(returned) =>
+                commit is Committed && returned == successor,
+            ClaimCommitAction::ReadBack { successor: retained, error } =>
+                commit == CommitResolution::Unknown(error) && retained == successor,
+            ClaimCommitAction::Retry(error) => commit == CommitResolution::Retry(error),
+            ClaimCommitAction::Failed(error) => commit == CommitResolution::Failed(error),
+        }
+    }
+
+    pub open spec fn claim_commit_readback_rule<S, R, E>(
+        successor: S, observed: Result<R, E>, result: Result<Confirmed<S>, E>,
+    ) -> bool {
+        match result {
+            Ok(Confirmed::Replayed(value)) => observed is Ok && value == successor,
+            Err(error) => observed == Err(error),
+            _ => false,
+        }
+    }
 }

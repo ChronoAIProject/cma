@@ -1,10 +1,13 @@
 use cma_core_store::sandbox_storage::operation_claim::{
-    admits_lost_create_issuance, advance_operation_claim, claim_termination_batch,
-    claim_termination_member, displaced_lease_release_phases, incumbent_renewal_plan,
+    admits_lost_create_issuance, advance_operation_claim, claim_commit_action,
+    claim_commit_readback, claim_termination_batch, claim_termination_member, claim_write_epoch,
+    claim_write_fence_matches, displaced_lease_release_phases, incumbent_renewal_plan,
     incumbent_renewal_readback_matches, operation_claim_admission, operation_claim_read,
-    operation_claim_successor, ClaimEpoch, ClaimLeaseRead, ClaimPolicy, ClaimSuccessor,
-    IncumbentRenewal, LostIssuance,
+    operation_claim_successor, ClaimCommitAction, ClaimEpoch, ClaimLeaseRead, ClaimPolicy,
+    ClaimSuccessor, IncumbentRenewal, LostIssuance,
 };
+use cma_kit_mongo::transactions::CommitResolution;
+use cma_operation_runner::fenced_timeout::Confirmed;
 use cma_operation_runner::receiver::{
     receiver_quiescence_frame, receiver_resource_frame, ReceiverClaim, ReceiverIdentity,
     ReceiverQuiescence, ReceiverResource,
@@ -243,5 +246,61 @@ verus! {
         let ready = claim_termination_batch(&[7u16, 2u16]);
         let empty = claim_termination_batch(&[] as &[u16]);
         assert(actual == (batch@.len() > 0) && ready && !empty); // checks claim_termination_batch_rule with operation_claim_client::linked_claim_termination_batch in operation_claim::termination_lookups_require_real_member_names
+    }
+
+    pub fn linked_claim_write_epoch(epoch: u64) {
+        let actual = claim_write_epoch(epoch);
+        let legacy = claim_write_epoch(0);
+        let existing = claim_write_epoch(13);
+        let limit = claim_write_epoch(i64::MAX as u64);
+        let overflow = claim_write_epoch(i64::MAX as u64 + 1);
+        let ghost exact =
+            (actual is Err) == (epoch > i64::MAX as u64)
+            && (actual == Ok(None)) == (epoch == 0)
+            && (actual matches Ok(Some(value)) ==> value as int == epoch as int);
+        let ghost examples = legacy == Ok(None) && existing == Ok(Some(13))
+            && limit == Ok(Some(i64::MAX)) && overflow is Err;
+        assert(exact && examples); // checks claim_write_epoch_rule with operation_claim_client::linked_claim_write_epoch in operation_claim::claim_write_uses_the_planned_epoch_and_exact_acknowledged_fence
+    }
+
+    pub fn linked_claim_write_fence(successor: &ActiveOpLease, example: &ActiveOpLease, acknowledged: u64)
+        requires lease_facts(example).2 == 41,
+    {
+        let actual = claim_write_fence_matches(successor, acknowledged);
+        let exact = claim_write_fence_matches(example, 41);
+        let old = claim_write_fence_matches(example, 40);
+        let later = claim_write_fence_matches(example, 42);
+        assert(actual == (acknowledged == lease_facts(successor).2) && exact && !old && !later); // checks claim_write_fence_rule with operation_claim_client::linked_claim_write_fence in operation_claim::claim_write_uses_the_planned_epoch_and_exact_acknowledged_fence
+    }
+
+    pub fn linked_claim_commit_action(commit: CommitResolution<u32>, successor: u64) {
+        let ghost old = commit;
+        let action = claim_commit_action(commit, successor);
+        let definite = claim_commit_action(CommitResolution::<u32>::Committed, 71u64);
+        let uncertain = claim_commit_action(CommitResolution::Unknown(31u32), 73u64);
+        let retry = claim_commit_action(CommitResolution::Retry(32u32), 75u64);
+        let failure = claim_commit_action(CommitResolution::Failed(33u32), 77u64);
+        let ghost ordinary = match &action {
+            ClaimCommitAction::Committed(returned) => old is Committed && *returned == successor,
+            ClaimCommitAction::ReadBack { successor: value, error } =>
+                old == CommitResolution::Unknown(*error) && *value == successor,
+            ClaimCommitAction::Retry(error) => old == CommitResolution::Retry(*error),
+            ClaimCommitAction::Failed(error) => old == CommitResolution::Failed(*error),
+        };
+        let ghost examples = definite == ClaimCommitAction::Committed(71u64)
+            && uncertain == ClaimCommitAction::ReadBack { successor: 73u64, error: 31u32 }
+            && retry == ClaimCommitAction::Retry(32u32) && failure == ClaimCommitAction::Failed(33u32);
+        assert(ordinary && examples); // checks claim_commit_action_rule with operation_claim_client::linked_claim_commit_action in operation_claim::claim_commit_retains_the_successor_and_requires_authoritative_readback
+    }
+
+    pub fn linked_claim_commit_readback(evidence: Result<u8, u32>, successor: u64) {
+        let result = claim_commit_readback(successor, evidence);
+        let found = claim_commit_readback(81u64, Ok::<u8, u32>(5));
+        let failed = claim_commit_readback(82u64, Err::<u8, u32>(37));
+        let ghost exact = match evidence {
+            Ok(_) => result == Ok(Confirmed::Replayed(successor)),
+            Err(error) => result == Err(error),
+        };
+        assert(exact && found == Ok(Confirmed::Replayed(81u64)) && failed == Err(37u32)); // checks claim_commit_readback_rule with operation_claim_client::linked_claim_commit_readback in operation_claim::claim_commit_retains_the_successor_and_requires_authoritative_readback
     }
 }

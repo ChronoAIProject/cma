@@ -359,3 +359,68 @@ fn termination_lookups_require_real_member_names() {
     assert!(claim_termination_batch(&["am-a", "am-b"]));
     assert!(!claim_termination_batch(&[] as &[&str]));
 }
+
+#[test]
+fn claim_write_uses_the_planned_epoch_and_exact_acknowledged_fence() {
+    use cma_core_store::sandbox_storage::operation_claim::{
+        claim_write_epoch, claim_write_fence_matches,
+    };
+
+    assert_eq!(claim_write_epoch(0), Ok(None));
+    assert_eq!(claim_write_epoch(13), Ok(Some(13)));
+    assert_eq!(claim_write_epoch(i64::MAX as u64), Ok(Some(i64::MAX)));
+    assert_eq!(claim_write_epoch(i64::MAX as u64 + 1), Err(()));
+    assert_eq!(claim_write_epoch(u64::MAX), Err(()));
+
+    let prior = ActiveOpLease::successor(
+        None,
+        "verify-claim-ack".into(),
+        MajorOpKind::ReviveSandbox,
+        "prior".into(),
+        0,
+    )
+    .unwrap();
+    let successor = prior.take_over("next".into(), 100).unwrap();
+    assert_eq!(prior.op_fence, 1);
+    assert_eq!(successor.op_fence, 2);
+    assert!(!claim_write_fence_matches(&successor, 1));
+    assert!(claim_write_fence_matches(&successor, 2));
+    assert!(!claim_write_fence_matches(&successor, 3));
+}
+
+#[test]
+fn claim_commit_retains_the_successor_and_requires_authoritative_readback() {
+    use cma_core_store::sandbox_storage::operation_claim::{
+        claim_commit_action, claim_commit_readback, ClaimCommitAction,
+    };
+    use cma_kit_mongo::transactions::CommitResolution;
+    use cma_operation_runner::fenced_timeout::Confirmed;
+
+    assert!(matches!(
+        claim_commit_action(CommitResolution::<&str>::Committed, "successor"),
+        ClaimCommitAction::Committed("successor")
+    ));
+    assert!(matches!(
+        claim_commit_action(CommitResolution::Unknown("original unknown"), "successor"),
+        ClaimCommitAction::ReadBack {
+            successor: "successor",
+            error: "original unknown"
+        }
+    ));
+    assert!(matches!(
+        claim_commit_action(CommitResolution::Retry("known abort"), "successor"),
+        ClaimCommitAction::Retry("known abort")
+    ));
+    assert!(matches!(
+        claim_commit_action(CommitResolution::Failed("definite error"), "successor"),
+        ClaimCommitAction::Failed("definite error")
+    ));
+    assert_eq!(
+        claim_commit_readback("successor", Ok::<_, &str>("majority row")),
+        Ok(Confirmed::Replayed("successor"))
+    );
+    assert_eq!(
+        claim_commit_readback("successor", Err::<(), _>("readback failed")),
+        Err("readback failed")
+    );
+}

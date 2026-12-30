@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/operation_claim.rs
++++ b/src/sandbox_storage/operation_claim.rs
+@@ -320,3 +320,3 @@
+         CommitResolution::Committed => ClaimCommitAction::Committed(successor),
+-        CommitResolution::Unknown(error) => ClaimCommitAction::ReadBack { successor, error },
++        CommitResolution::Unknown(error) => ClaimCommitAction::Retry(error),
+         CommitResolution::Retry(error) => ClaimCommitAction::Retry(error),

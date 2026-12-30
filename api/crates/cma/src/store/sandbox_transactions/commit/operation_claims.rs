@@ -8,10 +8,11 @@ use cma_core_store::sandbox_storage::claim_membership::{
     sandbox_claim_member_terminated, terminated_sandbox_candidate_owners,
 };
 use cma_core_store::sandbox_storage::operation_claim::{
-    admits_lost_create_issuance, advance_operation_claim, displaced_lease_release_phases,
-    incumbent_renewal_plan, incumbent_renewal_readback_matches, operation_claim_admission,
-    operation_claim_read, operation_claim_successor, ClaimAdmission, ClaimEpoch, ClaimLeaseRead,
-    ClaimPolicy, IncumbentRenewal,
+    admits_lost_create_issuance, advance_operation_claim, claim_commit_action,
+    claim_commit_readback, claim_write_epoch, claim_write_fence_matches,
+    displaced_lease_release_phases, incumbent_renewal_plan, incumbent_renewal_readback_matches,
+    operation_claim_admission, operation_claim_read, operation_claim_successor, ClaimAdmission,
+    ClaimCommitAction, ClaimEpoch, ClaimLeaseRead, ClaimPolicy, IncumbentRenewal,
 };
 use layer2_core::agent_ownership::WorkScope;
 use layer2_core::sandbox::lifecycle::OpExecPhase;
@@ -256,7 +257,7 @@ impl MongoSandboxPhases<'_> {
         }
     }
 
-    // formal: open — The claim admission rule fixes refusal order before the MongoDB transaction. The retry and readback choices still need linked checks.
+    // formal: core — Keep claim admission, known-abort retries, exact commit and same-session readback in order. | MongoDB sessions and Tokio yield | operation_claim_admission, cma_kit_mongo::transactions::is_transient, claim_commit_action, claim_commit_readback
     async fn claim_operation_with_policy(
         &self,
         ctx: &OperationContext,
@@ -331,27 +332,28 @@ impl MongoSandboxPhases<'_> {
                     });
                 }
             };
-            match commit_transaction(&mut session).await {
-                CommitOutcome::Committed => {
+            match claim_commit_action(commit_transaction(&mut session).await, successor) {
+                ClaimCommitAction::Committed(successor) => {
                     measurement.finish(TransactionOutcome::Committed);
                     return Ok(Confirmed::Applied(successor));
                 }
-                CommitOutcome::Unknown(error) => {
+                ClaimCommitAction::ReadBack { successor, error } => {
                     let result = async {
                         let filter = self.filters(&successor, successor.lease.phase, true)?;
-                        self.store
+                        let observed = self
+                            .store
                             .read_sandbox_operation_commit(&session, filter, error)
-                            .await?;
-                        Ok(Confirmed::Replayed(successor))
+                            .await;
+                        claim_commit_readback(successor, observed)
                     }
                     .await;
                     return finish_readback(measurement, result);
                 }
-                CommitOutcome::Retry(error) => {
+                ClaimCommitAction::Retry(error) => {
                     measurement.finish(TransactionOutcome::Aborted);
                     last_error = Some(error);
                 }
-                CommitOutcome::Failed(error) => {
+                ClaimCommitAction::Failed(error) => {
                     measurement.finish(TransactionOutcome::Unconfirmed);
                     return Err(unavailable(error));
                 }
@@ -362,7 +364,7 @@ impl MongoSandboxPhases<'_> {
         ))
     }
 
-    // formal: open — Apply the claim read and successor plans in the guarded MongoDB session. The write acknowledgement still needs linked checks.
+    // formal: core — Apply the claim read and successor plans on the same MongoDB session and confirm the exact write fence. | MongoDB session and BSON | operation_claim_read, advance_operation_claim, claim_write_epoch, claim_write_fence_matches
     async fn claim_in_session(
         &self,
         previous: &OperationContext,
@@ -457,14 +459,13 @@ impl MongoSandboxPhases<'_> {
         };
         let lease = bson::serialize_to_document(&successor.lease)
             .map_err(|error| ApplyError::Domain(SandboxStoreError::Corrupt(error.to_string())))?;
-        let owner_epoch = if successor.owner_epoch == 0 {
-            bson::Bson::Null
-        } else {
-            bson::Bson::Int64(
-                signed(successor.owner_epoch, "owner_epoch")
-                    .map_err(|error| ApplyError::Domain(SandboxStoreError::Corrupt(error)))?,
-            )
-        };
+        let owner_epoch = claim_write_epoch(successor.owner_epoch)
+            .map_err(|()| {
+                ApplyError::Domain(SandboxStoreError::Corrupt(
+                    "owner_epoch exceeds the BSON integer range".into(),
+                ))
+            })?
+            .map_or(bson::Bson::Null, bson::Bson::Int64);
         // The phase filter just read this exact fence in the same snapshot.
         match preempt_with_known_fence(
             collection,
@@ -479,7 +480,9 @@ impl MongoSandboxPhases<'_> {
         .await
         .map_err(guard_error)?
         {
-            PreemptionOutcome::Applied { fence } if fence == successor.lease.op_fence => {
+            PreemptionOutcome::Applied { fence }
+                if claim_write_fence_matches(&successor.lease, fence) =>
+            {
                 Ok(Confirmed::Applied(successor))
             }
             PreemptionOutcome::Applied { .. } => {

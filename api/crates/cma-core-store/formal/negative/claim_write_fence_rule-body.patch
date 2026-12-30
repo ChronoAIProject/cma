@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/operation_claim.rs
++++ b/src/sandbox_storage/operation_claim.rs
+@@ -298,3 +298,3 @@
+ pub fn claim_write_fence_matches(successor: &ActiveOpLease, acknowledged: u64) -> bool {
+-    successor.observe().fence == acknowledged
++    successor.observe().fence <= acknowledged
+ }

@@ -1,8 +1,7 @@
 --- a/src/sandbox_storage/operation_claim.rs
 +++ b/src/sandbox_storage/operation_claim.rs
-@@ -273,3 +273,3 @@
+@@ -274,3 +274,3 @@
  pub fn claim_termination_batch<T>(batch: &[T]) -> bool {
 -    !batch.is_empty()
--}
 +    batch.is_empty()
-+}
+ }
