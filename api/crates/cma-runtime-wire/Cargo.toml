@@ -1276,6 +1276,7 @@ items = [
     "home_snapshot_export::HomeSnapshotExportReceipt::validate_for",
     "home_snapshot_export::snapshot_archive_size_valid",
     "home_snapshot_export::snapshot_export_header_matches",
+    "home_snapshot_export::snapshot_export_conversations_match",
     "home_volume",
     "home_volume::identifier",
     "runtime_bootstrap",

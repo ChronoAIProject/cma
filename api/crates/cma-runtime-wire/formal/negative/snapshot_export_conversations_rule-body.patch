@@ -1,0 +1,7 @@
+--- a/src/home_snapshot_export.rs
++++ b/src/home_snapshot_export.rs
+@@ -37,3 +37,3 @@
+     if observed.len() != expected.len() {
+-        return false;
++        return true;
+     }

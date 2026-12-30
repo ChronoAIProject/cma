@@ -223,7 +223,7 @@ fn snapshot_export_receipt_checks_bound_digest_finality_and_order() {
     assert_eq!(valid.validate_for(&request), Ok(()));
     let refusal =
         WireValueError::Rejected("snapshot export authority or receipt is inconsistent".into());
-    let changes: [fn(&mut HomeSnapshotExportReceipt); 10] = [
+    let changes: [fn(&mut HomeSnapshotExportReceipt); 14] = [
         |receipt| receipt.request_sha256.replace_range(0..1, "d"),
         |receipt| receipt.checkpoint.epoch = 10,
         |receipt| receipt.checkpoint.writers = WriterState::Held,
@@ -236,6 +236,10 @@ fn snapshot_export_receipt_checks_bound_digest_finality_and_order() {
         |receipt| receipt.archive_bytes = 0,
         |receipt| receipt.archive_bytes += 1,
         |receipt| receipt.conversations.swap(0, 1),
+        |receipt| receipt.conversations[1].identity.agent_id.push('x'),
+        |receipt| receipt.conversations[1].identity.conversation_id.push('x'),
+        |receipt| receipt.conversations.truncate(1),
+        |receipt| receipt.conversations[1].archive_sha256.make_ascii_uppercase(),
         |receipt| {
             receipt.conversations[0]
                 .archive_sha256
