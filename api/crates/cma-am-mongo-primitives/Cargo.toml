@@ -7,6 +7,100 @@ publish.workspace = true
 
 [dependencies]
 bson = { version = "3.1", features = ["serde"] }
+cma-kit-mongo = { path = "../cma-kit-mongo" }
 mongodb.workspace = true
 serde.workspace = true
+
+[dev-dependencies]
 tokio.workspace = true
+
+[package.metadata.cma]
+side = "agent-manager"
+layer = "helper"
+role = "kit"
+draft = false
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Apply Agent Manager BSON record and schema-version conventions and retain the driver helper paths used by existing callers."
+items = [
+    "majority_collection",
+    "read_record",
+    "record_bson",
+    "require_version",
+    "signed",
+    "unsigned",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Provide guarded transition results, transaction handling, and MongoDB topology checks for Agent Manager adapters."
+items = [
+    "guarded",
+    "guarded::FenceCheck",
+    "guarded::FenceCheck::Current",
+    "guarded::FenceCheck::StaleFence",
+    "guarded::FenceCheck::Superseded",
+    "guarded::GuardedWriteError",
+    "guarded::GuardedWriteError::Invalid",
+    "guarded::GuardedWriteError::Invalid::0",
+    "guarded::GuardedWriteError::Mongo",
+    "guarded::GuardedWriteError::Mongo::0",
+    "guarded::PreemptionOutcome",
+    "guarded::PreemptionOutcome::Applied",
+    "guarded::PreemptionOutcome::Applied::fence",
+    "guarded::PreemptionOutcome::StaleFence",
+    "guarded::PreemptionOutcome::Superseded",
+    "guarded::RuntimeGenerationField",
+    "guarded::RuntimeGenerationField::AgentConversation",
+    "guarded::RuntimeGenerationField::SandboxProvision",
+    "guarded::TransitionOutcome",
+    "guarded::TransitionOutcome::Applied",
+    "guarded::TransitionOutcome::StaleFence",
+    "guarded::TransitionOutcome::Superseded",
+    "guarded::check_fence",
+    "guarded::lifecycle_admission_filter",
+    "guarded::preempt_with_fence",
+    "guarded::preempt_with_known_fence",
+    "guarded::side_write_generation_filter",
+    "guarded::side_write_on_terminal",
+    "guarded::side_write_with_generation",
+    "guarded::side_write_with_generation_where",
+    "guarded::transition_with_fence",
+    "guarded::transition_with_fence_where",
+    "guarded_update",
+    "topology",
+    "topology::TopologyError",
+    "topology::require_transaction_topology",
+    "transactions",
+    "transactions::CommitFailure",
+    "transactions::CommitOperation",
+    "transactions::CommitResolution",
+    "transactions::commit_with",
+    "transactions::is_confirmed_body_retry",
+    "transactions::is_duplicate_key",
+    "transactions::is_transient",
+]
+
+[[package.metadata.cma.does_not]]
+check = "person"
+text = "Keep collection ownership, typed record schemas, and migration policy in the owning adapters and commands."
+
+[[package.metadata.cma.use_when]]
+check = "callers"
+text = "Direct callers are limited to the packages listed here."
+crates = ["cma"]
+
+[[package.metadata.cma.use_when]]
+check = "person"
+text = "Implement an Agent Manager persistence adapter with a typed record, guarded write, or transaction."
+
+[[package.metadata.cma.do_not_use_when]]
+check = "other_callers"
+text = "Use cma-kit-mongo for neutral MongoDB mechanics, cmaeg-storage for Gateway-owned records, and cma-service-migrations for explicit migration mechanics."
+instead = ["cma-kit-mongo", "cmaeg-storage", "cma-service-migrations"]
+
+[[package.metadata.cma.do_not_use_when]]
+check = "person"
+text = "Put operation and transition rules in layer2-core and collection-specific write implementations in cma."
+instead = ["layer2-core", "cma"]

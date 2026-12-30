@@ -1,0 +1,7 @@
+--- a/src/agent_operation/rules.rs
++++ b/src/agent_operation/rules.rs
+@@ -70,3 +70,3 @@
+ pub fn lease_payload_required(fields: usize) -> bool {
+-    fields != 1
++    fields != 2
+ }

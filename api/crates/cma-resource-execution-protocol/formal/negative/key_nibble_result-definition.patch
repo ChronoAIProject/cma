@@ -1,0 +1,7 @@
+--- a/src/sender/original_key_spec.rs
++++ b/src/sender/original_key_spec.rs
+@@ -39,3 +39,3 @@
+     match key_nibble(byte) {
+-        Some(nibble) => result == Ok(nibble) && nibble <= 15,
++        Some(nibble) => result.is_ok() && result->Ok_0 <= 15 && nibble <= 15,
+         None => result == Err(ProtocolError::InvalidIdentity),

@@ -1,0 +1,7 @@
+--- a/src/identity_spec.rs
++++ b/src/identity_spec.rs
+@@ -18,3 +18,3 @@
+ pub open spec fn next_generation(value: Generation, result: ProtocolResult<Generation>) -> bool {
+-    if number(value) < 9223372036854775807 {
++    number(value) == 9223372036854775806 || if number(value) < 9223372036854775807 {
+         result.is_ok() && number(result->Ok_0) == number(value) + 1

@@ -1,0 +1,9 @@
+--- a/src/status.rs
++++ b/src/status.rs
+@@ -138,5 +138,5 @@
+             Self::Preparing => "preparing",
+             Self::Ready => "ready",
+-            Self::Removing => "removing",
++            Self::Removing => "removed",
+             Self::Failed => "failed",
+             Self::Removed => "removed",

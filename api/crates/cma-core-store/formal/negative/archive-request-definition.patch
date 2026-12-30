@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -103,3 +103,3 @@
+         let root_scope = 3 <= facts.roots <= 16 && facts.absolute_exclusion;
+-        result == checked(bound_request && identities && authority && root_scope)
++        3 <= facts.roots <= 16 ==> result == checked(bound_request && identities && authority && root_scope)
+     }

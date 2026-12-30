@@ -1,0 +1,7 @@
+--- a/src/agent_operation/rules.rs
++++ b/src/agent_operation/rules.rs
+@@ -99,3 +99,3 @@
+ pub fn pending_agent_work(work: AgentWork, skill_with_origin: bool) -> bool {
+-    matches!(work, AgentWork::Transitioning)
++    matches!(work, AgentWork::Other)
+         || (matches!(work, AgentWork::Ready) && skill_with_origin)

@@ -2,27 +2,12 @@
 use crate::sandbox::store::SandboxStoreError;
 use crate::sandbox::{Agent, AgentLogEntry};
 use crate::seconds_from_rfc3339;
+use cma_conversation_domain::checkpoint::{MessageRole, TurnOutcome};
 use sha2::{Digest, Sha256};
 const SEMANTIC_FORMAT: u32 = 1;
 use serde::{Deserialize, Serialize};
 mod audit;
 mod reduce;
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-enum MessageRole {
-    Owner,
-    Agent,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-enum TurnOutcome {
-    Completed,
-    Failed,
-    Interrupted,
-    Active,
-}
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 struct QueuedOwnerMessage {

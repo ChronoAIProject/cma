@@ -1,0 +1,7 @@
+function	kind	status	decision	reason	category	link
+identity::Digest::as_str	deciding	statement	Borrow the complete stored digest without changing its spelling.	Contract: digest_as_str_rule	proof	digest_as_str_rule
+identity::OpaqueId::as_str	deciding	statement	Borrow the complete stored opaque identifier without changing its spelling.	Contract: opaque_id_as_str_rule	proof	opaque_id_as_str_rule
+identity::Generation::serialize	deciding	proved by core	Pass the complete generation to serialize_u64 once and return its result unchanged.	The getter proves the payload. The boundary case checks serializer dispatch and both outcomes.	serialization	identity::Generation::get
+identity::OpaqueId::serialize	deciding	proved by core	Pass the complete opaque ID to serialize_str once and return its result unchanged.	The getter proves the payload. The boundary case checks serializer dispatch and both outcomes.	serialization	identity::OpaqueId::as_str
+identity::Digest::serialize	deciding	proved by core	Pass the complete digest to serialize_str once and return its result unchanged.	The getter proves the payload. The boundary case checks serializer dispatch and both outcomes.	serialization	identity::Digest::as_str
+sender::SenderStopReceiptV1::evidence	no decision	no decision	Borrow the complete request and journal and carry all scalar receipt fields unchanged.	The exhaustive destructure carries every receipt field to validation or replay.	wire binding	replay_contract

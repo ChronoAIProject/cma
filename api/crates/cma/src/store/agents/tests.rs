@@ -1,6 +1,50 @@
 use super::*;
 
 #[test]
+fn stored_agent_operation_distinguishes_retained_and_live_custody() {
+    use crate::store::sandbox_maintenance::mongo_integration_tests::{active_sandbox, ready_agent};
+
+    let parent = active_sandbox("sbx_operation");
+    let mut child = ready_agent(&parent, "agt_operation");
+    operation::hydrate(&doc! { "op_lease": { "op_fence": 7_i32 } }, &mut child).unwrap();
+    assert_eq!(child.operation_fence(), 7);
+    assert_eq!(child.operation_lease(), None);
+    operation::hydrate(&doc! { "op_lease": Bson::Null }, &mut child).unwrap();
+    assert_eq!(child.operation_fence(), 7);
+
+    let mut lease = ActiveOpLease::successor(
+        None,
+        "revive".into(),
+        MajorOpKind::ReviveSandbox,
+        "member".into(),
+        1_000,
+    )
+    .unwrap();
+    lease.op_fence = 8;
+    let stored = mongodb::bson::serialize_to_document(&lease).unwrap();
+    let mut row = doc! {
+        "op_lease": stored,
+        "agent_settled_operation": { "operation_id": "revive", "op_fence": 8_i64 },
+    };
+    operation::hydrate(&row, &mut child).unwrap();
+    assert_eq!(child.operation_fence(), 8);
+    assert_eq!(child.operation_lease(), None);
+
+    row.get_document_mut("agent_settled_operation")
+        .unwrap()
+        .insert("operation_id", "different");
+    operation::hydrate(&row, &mut child).unwrap();
+    assert_eq!(child.operation_lease(), Some(&lease));
+    assert_eq!(
+        operation::hydrate(&doc! { "op_lease": { "op_fence": 0_i64 } }, &mut child),
+        Err(SandboxStoreError::Corrupt(
+            "invalid Agent operation fence".into()
+        )),
+    );
+    assert_eq!(child.operation_lease(), Some(&lease));
+}
+
+#[test]
 fn agent_indexes_include_the_live_worktree_constraint() {
     let indexes = agent_indexes();
     let named = |name: &str| {

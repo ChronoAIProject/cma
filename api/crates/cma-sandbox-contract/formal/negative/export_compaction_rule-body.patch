@@ -1,0 +1,7 @@
+--- a/src/sandbox_metrics/export/samples.rs
++++ b/src/sandbox_metrics/export/samples.rs
+@@ -94,3 +94,3 @@
+     }
+-    Some(written)
++    Some(0)
+ }

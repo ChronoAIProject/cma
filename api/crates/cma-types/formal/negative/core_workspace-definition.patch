@@ -1,0 +1,9 @@
+--- a/src/operation_keys/selection_spec.rs
++++ b/src/operation_keys/selection_spec.rs
+@@ -9,5 +9,4 @@
+
+ pub open spec fn bootstrap(index: u16, a: Action) -> bool {
+-    &&& (a is Default) == (index == 0)
+-    &&& index != 0 ==> a == Action::Profile(index)
++    true
+ }

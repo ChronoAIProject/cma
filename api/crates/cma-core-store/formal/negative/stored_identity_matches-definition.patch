@@ -1,0 +1,11 @@
+--- a/src/agent_access_requests/record_checks_spec.rs
++++ b/src/agent_access_requests/record_checks_spec.rs
+@@ -54,7 +54,7 @@
+     id: &str, request_id: &str, retry_of: Option<&str>, valid: bool,
+ ) -> bool {
+     &&& (valid ==> id@ == request_id@)
+-    &&& (id@ == request_id@ ==> match retry_of {
++    &&& (id@ == request_id@ && retry_of.is_none() ==> match retry_of {
+         Some(previous) => valid <==> previous@ != id@,
+         None => valid,
+     })

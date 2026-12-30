@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -618,3 +618,3 @@
+ pub fn archive_request_roots(roles: ArchiveRoots, has_parent_path: bool) -> Result<(), ()> {
+-    if has_parent_path || !archive_roots_complete(roles) {
++    if !archive_roots_complete(roles) {
+         Err(())

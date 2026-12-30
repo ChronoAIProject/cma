@@ -1,0 +1,7 @@
+--- a/src/agent_operation/rules.rs
++++ b/src/agent_operation/rules.rs
+@@ -49,3 +49,3 @@
+     }
+-    if allocated_fence >= i64::MAX as u64 {
++    if allocated_fence >= i64::MAX as u64 - 1 {
+         return None;

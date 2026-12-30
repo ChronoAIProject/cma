@@ -1,0 +1,7 @@
+--- a/src/agent_operation/rules_spec.rs
++++ b/src/agent_operation/rules_spec.rs
+@@ -56,3 +56,3 @@
+         };
+-        !result == (settlement_names_lease && settled_fence == Some(fence))
++        !result == (settlement_names_lease || settled_fence == Some(fence))
+     }

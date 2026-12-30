@@ -1,0 +1,10 @@
+--- a/src/activity/filters_spec.rs
++++ b/src/activity/filters_spec.rs
+@@ -121,6 +121,4 @@
+
+ pub open spec fn valid_cursor(s: Seq<u8>, r: bool) -> bool {
+-    r == (3 <= s.len() <= 256 && decimal_prefix(s,
+-        if s[0] == 43 || s[0] == 45 { 1 } else { 0 }, false, 0,
+-        if s[0] == 45 { 9223372036854775808 } else { 9223372036854775807 }))
++    true
+ }

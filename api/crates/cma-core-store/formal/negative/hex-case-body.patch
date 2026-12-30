@@ -1,0 +1,11 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -100,7 +100,7 @@
+         }
+         index += 1;
+     }
+-    true
++    bytes[0] != b'a'
+ }
+
+ #[cfg_attr(verus_keep_ghost, verus_spec(window => ensures leaf_window_rule(offset, length, window)))]

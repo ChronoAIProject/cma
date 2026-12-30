@@ -1,60 +1,16 @@
 use std::collections::BTreeSet;
 use std::time::SystemTime;
 
-use serde::{Deserialize, Serialize};
-
-use crate::{AgentId, Caller, Capability, SandboxId, SubjectId};
+use crate::{Caller, Capability, SubjectId};
 
 use super::{
     CallerContext, OrganizationRole, ResourceOwner, ResourceSelector, ResourceShare, ShareMode,
     SharingIsolation,
 };
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum ResourceCapability {
-    ViewDetails,
-    ViewHistory,
-    /// Owner-approved immutable Agent exports; never a runtime filesystem grant.
-    ViewArtifacts,
-    ViewFiles,
-    Interact,
-    ResolveApproval,
-    OperateAgent,
-    ManageSandbox,
-    ManageBridge,
-    ManageSharing,
-}
-
-#[derive(Debug, Clone, Copy)]
-pub enum AccessPurpose {
-    Read,
-    /// Every mutation/retry must start a new check. A previous admission or
-    /// cached read observation is insufficient for a deferred effect.
-    Mutation {
-        started_at: SystemTime,
-    },
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ResourceScope {
-    pub sandbox_id: SandboxId,
-    pub agent_id: Option<AgentId>,
-    pub owner: ResourceOwner,
-    pub sharing_isolation: SharingIsolation,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-pub enum AccessError {
-    #[error("resource not found")]
-    NotFound,
-    #[error("this visible resource does not permit the requested operation")]
-    Forbidden,
-    #[error("current organization authorization is required")]
-    RevalidationRequired,
-    #[error("interactive Agent sharing requires independent isolation or a compatible whole-Sandbox grant")]
-    UnsafeInteractiveShare,
-}
+pub use cma_types::resource_access::{
+    AccessError, AccessPurpose, ResourceCapability, ResourceScope,
+};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AccessDecision {

@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -176,3 +176,3 @@
+         } else {
+-            !accepted
++            true
+         }

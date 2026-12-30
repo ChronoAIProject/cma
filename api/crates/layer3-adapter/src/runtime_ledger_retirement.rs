@@ -4,9 +4,10 @@ use sha2::{Digest, Sha256};
 
 use crate::{runtime_ledger_maintenance::valid_sha256, RuntimeStatusRequest};
 
-pub const LEDGER_RETIREMENT_SNAPSHOT_FORMAT: &str = "runtime-ledger-retirement-observation-v1";
-pub const MAX_LEDGER_RETIREMENT_RESOURCES: usize = 16_384;
-pub const MAX_LEDGER_RETIREMENT_SNAPSHOT_BYTES: usize = 4 * 1024 * 1024;
+pub use cma_runtime_wire::runtime_ledger_retirement::{
+    ledger_retired_agent_key, ledger_retired_worktree_key, LEDGER_RETIREMENT_SNAPSHOT_FORMAT,
+    MAX_LEDGER_RETIREMENT_RESOURCES, MAX_LEDGER_RETIREMENT_SNAPSHOT_BYTES,
+};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -90,25 +91,6 @@ fn ordered(values: &[String]) -> bool {
     values.len() <= MAX_LEDGER_RETIREMENT_RESOURCES
         && values.iter().all(|value| valid_sha256(value))
         && values.windows(2).all(|pair| pair[0] < pair[1])
-}
-
-/// Length-prefix every component; separators in names cannot alias another key.
-fn key(parts: &[&str]) -> String {
-    let mut digest = Sha256::new();
-    digest.update(b"chrono.runtime.ledger.retirement.v1\0");
-    for part in parts {
-        digest.update((part.len() as u64).to_be_bytes());
-        digest.update(part.as_bytes());
-    }
-    format!("{:x}", digest.finalize())
-}
-
-pub fn ledger_retired_agent_key(agent: &str) -> String {
-    key(&["agent", agent])
-}
-
-pub fn ledger_retired_worktree_key(workspace: &str, name: &str) -> String {
-    key(&["worktree", workspace, name])
 }
 
 #[cfg(test)]

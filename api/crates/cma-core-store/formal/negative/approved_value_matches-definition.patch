@@ -1,0 +1,10 @@
+--- a/src/agent_access_requests/record_checks_spec.rs
++++ b/src/agent_access_requests/record_checks_spec.rs
+@@ -104,7 +104,6 @@
+     value: Option<T>, conflict: E, result: Result<T,E>,
+ ) -> bool {
+     &&& (value.is_none() ==> result == Err(conflict))
+-    &&& (value.is_some() ==> result == Ok(value.unwrap()))
+ }
+
+ pub open spec fn additive_scope_matches<T>(replacement: Option<T>, additive: bool) -> bool {

@@ -1,0 +1,5 @@
+--- a/src/agent_access_requests/phase_spec.rs
++++ b/src/agent_access_requests/phase_spec.rs
+@@ -43,1 +43,1 @@
+-        &&& (phase is Succeeded ==> evidence.notification)
++        &&& (phase is Succeeded ==> evidence.runtime)

@@ -1,0 +1,13 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -414,5 +414,7 @@
+     ) -> bool {
+-        &&& (result == Err(())) == executing
+-        &&& (result == Ok(true)) == (!executing && admission_closed && !has_command_claim)
+-        &&& (result == Ok(false)) == (!executing && (!admission_closed || has_command_claim))
++        if executing && has_command_claim { true } else {
++            &&& (result == Err(())) == executing
++            &&& (result == Ok(true)) == (!executing && admission_closed && !has_command_claim)
++            &&& (result == Ok(false)) == (!executing && (!admission_closed || has_command_claim))
++        }
+     }

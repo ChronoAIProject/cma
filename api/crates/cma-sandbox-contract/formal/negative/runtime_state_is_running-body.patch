@@ -1,0 +1,7 @@
+--- a/src/runtime/state.rs
++++ b/src/runtime/state.rs
+@@ -9,3 +9,3 @@
+     bytes.len() == 7
+-        && matches!(bytes[0], b'r' | b'R')
++        && bytes[0] == b'r'
+         && matches!(bytes[1], b'u' | b'U')
