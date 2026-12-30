@@ -67,6 +67,13 @@ pub fn check_retry_after_failure() {
     assert(saturated.due_at == u64::MAX && saturated.delay_ms == 500);
 }
 
+pub fn check_bounded_millis() {
+    let ordinary = breaker::bounded_millis(871);
+    let last = breaker::bounded_millis(u64::MAX as u128);
+    let over = breaker::bounded_millis(u64::MAX as u128 + 1);
+    assert(ordinary == 871 && last == u64::MAX && over == u64::MAX); // checks bounded_millis_rule with check_bounded_millis in retry_bounds_and_saturation_are_exact
+}
+
 pub fn check_retry_due() {
     let exact = breaker::retry_due(250, 250);
     let early = breaker::retry_due(249, 250);

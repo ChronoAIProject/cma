@@ -12,7 +12,7 @@ use tokio::{
 };
 
 use crate::{
-    breaker::{initial_retry, retry_after_failure, retry_due, retry_wait},
+    breaker::{bounded_millis, initial_retry, retry_after_failure, retry_due, retry_wait},
     config::{endpoint_length_allowed, endpoint_mode_allowed, EndpointMode},
     keyspace::{channel, AddressPart},
     wake::{encode, topic_wake, wake_deadline, WakeEvent},
@@ -37,8 +37,7 @@ pub enum WakeConfigError {
 }
 
 impl WakeConfig {
-    // formal: blocked — Redis IntoConnectionInfo parses the bounded endpoint.
-    // The checked address, length and transport rules supply the only admissions.
+    // formal: blocked — Redis IntoConnectionInfo parses the endpoint after the checked scope and length. The transport rule gates the decoded mode. | endpoint_validation_is_offline_and_returns_redacted_errors
     pub fn parse(endpoint: &str, scope: &str) -> Result<Self, WakeConfigError> {
         let scope = AddressPart::parse(scope).ok_or(WakeConfigError::Address)?;
         if !endpoint_length_allowed(endpoint.len()) {
@@ -104,7 +103,7 @@ pub struct WakePublisher {
 }
 
 impl WakePublisher {
-    // formal: blocked — Tokio Instant supplies the delivery deadline and mpsc try_send submits the checked frame without waiting.
+    // formal: blocked — Tokio Instant supplies the delivery deadline and mpsc try_send submits the checked frame without waiting. | real_valkey_carries_only_scoped_bounded_discovery_and_recovers
     pub fn offer(&self, recipient: &AddressPart, shard: u16) {
         let Some(bytes) = encode(shard, self.bucket_count) else {
             record("invalid_shard");
@@ -130,7 +129,7 @@ pub struct WakeDriver {
 }
 
 impl WakeDriver {
-    // formal: blocked — Tokio runs the two optional network effects and cancels both when the caller's stop future resolves.
+    // formal: blocked — Tokio runs the two optional network effects and cancels both when the caller's stop future resolves. | missing_transport_keeps_the_producer_nonblocking_and_stops
     pub async fn run(self, mut notify: impl FnMut(WakeEvent), stop: impl Future<Output = ()>) {
         let Self {
             topic,
@@ -151,7 +150,7 @@ impl WakeDriver {
     }
 }
 
-// formal: blocked — Tokio and the Redis future supply socket, timeout and queue observations. retry_due and retry_after_failure govern retry, and failed or ambiguous sends are dropped.
+// formal: blocked — Tokio and Redis supply socket, timeout and queue observations. retry_due and retry_after_failure govern further attempts. | real_valkey_carries_only_scoped_bounded_discovery_and_recovers
 async fn publish_loop(client: &redis::Client, mut outgoing: mpsc::Receiver<Publish>) {
     let origin = Instant::now();
     let mut connection = None;
@@ -175,7 +174,7 @@ async fn publish_loop(client: &redis::Client, mut outgoing: mpsc::Receiver<Publi
     }
 }
 
-// formal: blocked — The Redis client opens one multiplexed command connection and submits one publication without a retry on an uncertain result.
+// formal: blocked — The Redis client opens one multiplexed connection and publishes the checked message once. | real_valkey_carries_only_scoped_bounded_discovery_and_recovers
 async fn publish(
     client: &redis::Client,
     connection: &mut Option<MultiplexedConnection>,
@@ -205,7 +204,7 @@ fn connection_config() -> AsyncConnectionConfig {
         .set_pipeline_buffer_size(1)
 }
 
-// formal: blocked — Redis provides a subscription acknowledgement. Tokio applies the checked socket backoff after setup or stream failure.
+// formal: blocked — Redis supplies the subscription acknowledgement and Tokio applies the checked socket backoff. | real_valkey_carries_only_scoped_bounded_discovery_and_recovers
 async fn subscribe_loop(
     client: &redis::Client,
     topic: String,
@@ -233,7 +232,7 @@ async fn subscribe_loop(
     }
 }
 
-// formal: blocked — Redis subscribes the bounded push sender to the original scoped recipient topic.
+// formal: blocked — Redis subscribes the bounded push sender to the original scoped recipient topic. | real_valkey_carries_only_scoped_bounded_discovery_and_recovers
 async fn subscribe(
     client: &redis::Client,
     topic: &str,
@@ -252,7 +251,7 @@ async fn subscribe(
     Ok((connection, receiver))
 }
 
-// formal: blocked — A Tokio inbox and Redis health check observe disconnection; wake_deadline admits the next checked notification.
+// formal: blocked — Tokio receives network observations and wake_deadline admits the next checked notification. | real_valkey_carries_only_scoped_bounded_discovery_and_recovers
 async fn receive(
     mut connection: MultiplexedConnection,
     mut inbox: mpsc::Receiver<Feed>,
@@ -296,7 +295,7 @@ struct Inbox {
 }
 
 impl AsyncPushSender for Inbox {
-    // formal: blocked — Redis RESP3 Value and Tokio try_send supply a typed push and queue observation. topic_wake checks the exact topic, frame, and shard.
+    // formal: blocked — Redis RESP3 Value and Tokio try_send supply typed push and queue observations. topic_wake checks topic, frame and shard. | real_valkey_carries_only_scoped_bounded_discovery_and_recovers
     fn send(&self, info: PushInfo) -> Result<(), SendError> {
         let item = match info.kind {
             PushKind::Disconnection => Feed::Disconnected,
@@ -321,9 +320,9 @@ impl AsyncPushSender for Inbox {
     }
 }
 
-// formal: blocked — Tokio Instant supplies a monotonic duration projected to the bounded millisecond type.
+// formal: core — Read the original Tokio elapsed duration and apply the checked millisecond projection. | breaker::bounded_millis
 fn millis(origin: Instant) -> u64 {
-    origin.elapsed().as_millis().try_into().unwrap_or(u64::MAX)
+    bounded_millis(origin.elapsed().as_millis())
 }
 
 // formal: no decision — Emit the fixed transport counter with its caller's outcome label.

@@ -1,0 +1,5 @@
+--- a/src/breaker_spec.rs
++++ b/src/breaker_spec.rs
+@@ -5,1 +5,1 @@
+-    &&& elapsed > u64::MAX as u128 ==> result == u64::MAX
++    &&& elapsed > u64::MAX as u128 ==> result <= u64::MAX

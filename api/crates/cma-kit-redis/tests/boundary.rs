@@ -1,5 +1,5 @@
 use cma_kit_redis::{
-    breaker::{initial_retry, retry_after_failure, retry_due, retry_wait},
+    breaker::{bounded_millis, initial_retry, retry_after_failure, retry_due, retry_wait},
     wake::{decode, encode, topic_wake, wake_deadline},
     AddressPart, WakeConfig, WakeConfigError,
 };
@@ -83,6 +83,10 @@ fn notification_gate_keeps_one_hundred_milliseconds() {
 
 #[test]
 fn retry_bounds_and_saturation_are_exact() {
+    assert_eq!(bounded_millis(871), 871);
+    assert_eq!(bounded_millis(u64::MAX as u128), u64::MAX);
+    assert_eq!(bounded_millis(u64::MAX as u128 + 1), u64::MAX);
+    assert_eq!(bounded_millis(u128::MAX), u64::MAX);
     let start = initial_retry();
     assert_eq!((start.due_at, start.delay_ms), (0, 250));
     for (previous, deadline, next) in [

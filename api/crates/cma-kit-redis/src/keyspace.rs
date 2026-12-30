@@ -8,7 +8,7 @@ include!("keyspace_spec.rs");
 pub struct AddressPart(String);
 
 impl AddressPart {
-    // formal: core — The checked address grammar selects whether the original text may be allocated.
+    // formal: core — The checked address grammar selects whether the original text may be allocated. | keyspace::valid_part
     pub fn parse(text: &str) -> Option<Self> {
         valid_part(text.as_bytes()).then(|| Self(text.to_owned()))
     }

@@ -1,5 +1,10 @@
 verus! {
 
+pub open spec fn bounded_millis_rule(elapsed: u128, result: u64) -> bool {
+    &&& elapsed <= u64::MAX as u128 ==> result as int == elapsed as int
+    &&& elapsed > u64::MAX as u128 ==> result == u64::MAX
+}
+
 pub open spec fn initial_retry_rule(result: Retry) -> bool {
     result.due_at == 0 && result.delay_ms == 250
 }

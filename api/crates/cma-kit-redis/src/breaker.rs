@@ -10,6 +10,16 @@ pub struct Retry {
     pub delay_ms: u64,
 }
 
+/// Project the monotonic clock's elapsed milliseconds into the retry clock.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures bounded_millis_rule(elapsed, result)))]
+pub fn bounded_millis(elapsed: u128) -> u64 {
+    if elapsed > u64::MAX as u128 {
+        u64::MAX
+    } else {
+        elapsed as u64
+    }
+}
+
 /// First connection attempt can start immediately.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures initial_retry_rule(result)))]
 pub fn initial_retry() -> Retry {
