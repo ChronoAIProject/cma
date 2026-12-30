@@ -2,7 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::{now_rfc3339, CoreError};
+use cma_types::{rfc3339_at, CoreError};
 
 pub use crate::event_kinds::{EventKind, PressureDimension};
 
@@ -31,7 +31,7 @@ impl Event {
         Ok(Self {
             resource_id,
             sequence,
-            at: now_rfc3339(),
+            at: rfc3339_at(std::time::SystemTime::now()),
             kind,
         })
     }

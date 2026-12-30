@@ -31,6 +31,33 @@ draft = false
 
 [[package.metadata.cma.does]]
 check = "exports"
+text = "Own the durable event envelope and resource-neutral event vocabulary."
+items = [
+    "event",
+    "event::Event",
+    "event::Event::at",
+    "event::Event::kind",
+    "event::Event::new",
+    "event::Event::resource_id",
+    "event::Event::sequence",
+    "event::EventKind",
+    "event::EventKind::Created",
+    "event::EventKind::Deleted",
+    "event::EventKind::PressureClosed",
+    "event::EventKind::PressureClosed::dimension",
+    "event::EventKind::PressureClosed::duration_seconds",
+    "event::EventKind::PressureClosed::peak_permille",
+    "event::EventKind::PressureOpened",
+    "event::EventKind::PressureOpened::dimension",
+    "event::EventKind::PressureOpened::occupancy_permille",
+    "event::EventKind::Updated",
+    "event::PressureDimension",
+    "event::PressureDimension::Cpu",
+    "event::PressureDimension::Memory",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
 text = "Define owned live fragments and their retained kinds without publisher state."
 items = [
     "live_fragment_records",

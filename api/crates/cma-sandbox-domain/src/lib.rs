@@ -40,6 +40,8 @@ pub mod credential;
 mod credential_prerequisite_error;
 pub mod credential_records;
 mod error;
+pub mod event;
+mod event_kinds;
 pub mod execution;
 mod execution_phase;
 pub mod failed_provision_record;
