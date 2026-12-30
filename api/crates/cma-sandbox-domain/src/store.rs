@@ -33,6 +33,7 @@ pub use memory::{
     check_reserved_creation,
     check_retained_entry, history_fault_error, HistoryFault, RetainedStream,
     check_session_dimensions, check_session_lease, check_session_observation, check_session_open,
+    session_blocks_maintenance,
     event_is_after, maintenance_candidate, next_event_sequence, sandbox_name_reserved,
     session_survives_observation,
     store_parent_matches, workspace_name_occupied, worktree_name_occupied,

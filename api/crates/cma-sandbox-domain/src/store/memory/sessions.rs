@@ -59,6 +59,24 @@ impl<Request> MemoryState<Request> {
         Ok(())
     }
 
+    /// Maintenance previews observe the session map without pruning its retained entries.
+    // formal: blocked — The RFC3339 parser and BTreeMap supply the observed time and lease rows. | session_observation_rule, session_maintenance_rule
+    pub fn observe_open_sandbox_session(
+        &self,
+        sandbox_id: &SandboxId,
+        observed_at: &str,
+    ) -> Result<bool, SandboxStoreError> {
+        let observed = check_session_observation(seconds_from_rfc3339(observed_at))?;
+        Ok(self.sandbox_sessions.iter().any(|((stored, _), expires_at)| {
+            session_blocks_maintenance(
+                sandbox_id.as_str(),
+                stored.as_str(),
+                seconds_from_rfc3339(expires_at),
+                observed,
+            )
+        }))
+    }
+
     pub fn has_open_sandbox_session(
         &mut self,
         sandbox_id: &SandboxId,
@@ -146,4 +164,15 @@ pub fn session_survives_observation(expiry: Option<u64>, observed: u64) -> bool 
         Some(expires) => expires > observed,
         None => false,
     }
+}
+
+/// Only a live lease of this Sandbox blocks its maintenance.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures session_maintenance_rule(sandbox, stored, expiry, observed, result)))]
+pub fn session_blocks_maintenance(
+    sandbox: &str,
+    stored: &str,
+    expiry: Option<u64>,
+    observed: u64,
+) -> bool {
+    stored == sandbox && session_survives_observation(expiry, observed)
 }

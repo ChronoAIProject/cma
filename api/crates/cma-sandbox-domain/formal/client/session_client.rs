@@ -1,12 +1,24 @@
 use cma_sandbox_domain::status::SandboxStatus;
 use cma_sandbox_domain::store::{
     check_session_dimensions, check_session_lease, check_session_observation, check_session_open,
-    session_survives_observation, SandboxStoreError,
+    session_blocks_maintenance, session_survives_observation, SandboxStoreError,
 };
 use vstd::prelude::*;
 use vstd::string::StringSliceAdditionalSpecFns;
 
 verus! {
+
+pub fn check_maintenance_session(sandbox: &str, stored: &str, expiry: Option<u64>, observed: u64) {
+    proof { reveal_strlit("a"); reveal_strlit("b"); }
+    let active = session_blocks_maintenance("a", "a", Some(6), 5);
+    let foreign = session_blocks_maintenance("a", "b", Some(6), 5);
+    let expired = session_blocks_maintenance("a", "a", Some(5), 5);
+    assert(active && !foreign && !expired); // checks session_maintenance_rule with session_client::check_maintenance_session in store_cases::maintenance_observation_is_read_only_and_sandbox_scoped
+    let missing = session_blocks_maintenance("a", "a", None, 0);
+    assert(!missing);
+    let result = session_blocks_maintenance(sandbox, stored, expiry, observed);
+    assert(result <==> sandbox@ == stored@ && expiry is Some && observed < expiry->0);
+}
 
 pub fn check_session_ids(sandbox: &str, session: &str) {
     proof {

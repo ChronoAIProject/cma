@@ -54,4 +54,10 @@ pub open spec fn session_expiry_rule(expiry: Option<u64>, observed: u64, result:
     result == (expiry is Some && observed < expiry->0)
 }
 
+pub open spec fn session_maintenance_rule(
+    sandbox: &str, stored: &str, expiry: Option<u64>, observed: u64, result: bool,
+) -> bool {
+    result == (sandbox@ == stored@ && expiry is Some && expiry->0 > observed)
+}
+
 }

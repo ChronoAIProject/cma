@@ -193,6 +193,27 @@ fn store_refusals_preserve_the_lifecycle_and_quota_evidence() {
 }
 
 #[test]
+fn maintenance_observation_is_read_only_and_sandbox_scoped() {
+    let mut state: MemoryState = MemoryState::default();
+    let first = SandboxId("first".into());
+    let second = SandboxId("second".into());
+    let observed = "2026-01-01T00:00:00Z";
+    let later = "2026-01-01T00:00:01Z";
+    state.sandbox_sessions.insert((first.clone(), "expired".into()), observed.into());
+    state.sandbox_sessions.insert((first.clone(), "invalid".into()), "invalid".into());
+    state.sandbox_sessions.insert((second.clone(), "active".into()), later.into());
+    let original = state.sandbox_sessions.clone();
+    assert_eq!(state.observe_open_sandbox_session(&first, observed), Ok(false));
+    assert_eq!(state.observe_open_sandbox_session(&second, observed), Ok(true));
+    assert_eq!(state.observe_open_sandbox_session(&second, later), Ok(false));
+    assert_eq!(
+        state.observe_open_sandbox_session(&first, "invalid"),
+        Err(SandboxStoreError::InvalidTransaction("sandbox session observation is invalid"))
+    );
+    assert_eq!(state.sandbox_sessions, original);
+}
+
+#[test]
 fn memory_session_admission_preserves_refusal_order_and_lease_expiry() {
     let first = SandboxId("sandbox-1".into());
     let second = SandboxId("sandbox-2".into());

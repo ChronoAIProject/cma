@@ -38,7 +38,7 @@ pub use retry_step::{lifecycle_retry_selection, lifecycle_retry_step, LifecycleR
 pub use sandbox_rules::{check_direct_sandbox_admission, maintenance_candidate, sandbox_name_reserved};
 pub use sessions::{
     check_session_dimensions, check_session_lease, check_session_observation, check_session_open,
-    session_survives_observation,
+    session_blocks_maintenance, session_survives_observation,
 };
 
 #[derive(Clone)]

@@ -247,17 +247,7 @@ fn inactivity_work_busy(
     {
         return Ok(workspace_busy);
     }
-    let observed = crate::seconds_from_rfc3339(observed_at).ok_or(
-        SandboxStoreError::InvalidTransaction("sandbox session observation is invalid"),
-    )?;
-    Ok(state
-        .domain
-        .sandbox_sessions
-        .iter()
-        .any(|((id, _), expires_at)| {
-            id == &sandbox.id
-                && crate::seconds_from_rfc3339(expires_at).is_some_and(|expires| expires > observed)
-        })
+    Ok(state.domain.observe_open_sandbox_session(&sandbox.id, observed_at)?
         || crate::sandbox::has_open_desktop_session(&sandbox.id))
 }
 
@@ -266,17 +256,7 @@ pub(super) fn live_agent_activities(
     sandbox_id: &SandboxId,
     observed_at: &str,
 ) -> Result<Vec<SandboxAgentActivity>, SandboxStoreError> {
-    let observed = crate::seconds_from_rfc3339(observed_at).ok_or(
-        SandboxStoreError::InvalidTransaction("sandbox session observation is invalid"),
-    )?;
-    let open_session = state
-        .domain
-        .sandbox_sessions
-        .iter()
-        .any(|((id, _), expires_at)| {
-            id == sandbox_id
-                && crate::seconds_from_rfc3339(expires_at).is_some_and(|expires| expires > observed)
-        });
+    let open_session = state.domain.observe_open_sandbox_session(sandbox_id, observed_at)?;
     sandbox_agents(state, sandbox_id)?
         .into_iter()
         .filter(|agent| agent.status.is_live())
