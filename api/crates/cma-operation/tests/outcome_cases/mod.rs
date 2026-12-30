@@ -55,3 +55,19 @@ fn initialization_publication_requires_a_constructed_workspace() {
         assert_eq!(initialization_publication(outcome, constructed), expected);
     }
 }
+
+#[test]
+fn startup_ready_action_distinguishes_first_commit_replay_and_refusals() {
+    use cma_operation::outcome::{startup_ready_action, AgentStartupPublication, StartupReadyAction};
+
+    for (receipt, action) in [
+        (AgentStartupPublication::Committed, StartupReadyAction::ActivateThenNotify),
+        (AgentStartupPublication::Replayed, StartupReadyAction::Activate),
+        (AgentStartupPublication::KnownAborted, StartupReadyAction::ReportAborted),
+        (AgentStartupPublication::Unresolved, StartupReadyAction::ReportUnresolved),
+        (AgentStartupPublication::StaleFence, StartupReadyAction::StaleFence),
+        (AgentStartupPublication::Superseded, StartupReadyAction::Superseded),
+    ] {
+        assert_eq!(startup_ready_action(receipt), action);
+    }
+}

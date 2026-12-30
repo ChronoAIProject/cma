@@ -3,7 +3,8 @@ use std::sync::{Arc, OnceLock};
 use std::time::{Duration, SystemTime};
 
 use cma_operation_runner::fenced_timeout::{
-    phase_b_budget_ms, rollback_phase, startup_receipt_to_attach, wall_budget_open,
+    phase_b_budget_ms, rollback_phase, startup_ready_action, startup_receipt_to_attach,
+    wall_budget_open, StartupReadyAction,
 };
 use cma_operation_runner::receiver::{
     agent_candidate_claim_matches, agent_worker_status_matches, startup_receiver_owner_matches,
@@ -27,7 +28,7 @@ use layer2_core::agent_ownership::{
 };
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, AgentStatus, MajorOpKind, OpExecPhase};
 use layer2_core::sandbox::store::{
-    AgentStartupClaim, AgentStartupPublication, AgentStartupReady, SandboxStoreError,
+    AgentStartupClaim, AgentStartupReady, SandboxStoreError,
 };
 use layer2_core::sandbox::WorkspaceStatus;
 use layer2_core::{rfc3339_at, AgentId, SubjectId, WorkspaceId, WorktreeId};
@@ -382,7 +383,6 @@ async fn publish_startup_receipt(
     clock: &(dyn Fn() -> i64 + Sync),
     may_act: &(dyn Fn() -> bool + Sync),
 ) -> StoreResult<Confirmed<()>> {
-    use AgentStartupPublication as Pub;
     if !may_act() {
         return Ok(Confirmed::Superseded);
     }
@@ -400,20 +400,20 @@ async fn publish_startup_receipt(
     let store = &worker.dependencies.store;
     let res = store.publish_startup_ready(startup, proof, &now).await?;
     let err = |m: &str| Err(SandboxStoreError::Unavailable(m.into()));
-    match res {
-        Pub::Committed | Pub::Replayed => {
+    match startup_ready_action(res) {
+        StartupReadyAction::ActivateThenNotify => {
             let _ = staged.map(StagedReceiver::activate);
-            if res == Pub::Committed {
-                worker.startup_ready_committed(startup, started);
-                Ok(Confirmed::Applied(()))
-            } else {
-                Ok(Confirmed::Replayed(()))
-            }
+            worker.startup_ready_committed(startup, started);
+            Ok(Confirmed::Applied(()))
         }
-        Pub::StaleFence => Ok(Confirmed::StaleFence),
-        Pub::Superseded => Ok(Confirmed::Superseded),
-        Pub::KnownAborted => err("Agent startup publication was aborted"),
-        Pub::Unresolved => err(UNKNOWN_COMMIT),
+        StartupReadyAction::Activate => {
+            let _ = staged.map(StagedReceiver::activate);
+            Ok(Confirmed::Replayed(()))
+        }
+        StartupReadyAction::StaleFence => Ok(Confirmed::StaleFence),
+        StartupReadyAction::Superseded => Ok(Confirmed::Superseded),
+        StartupReadyAction::ReportAborted => err("Agent startup publication was aborted"),
+        StartupReadyAction::ReportUnresolved => err(UNKNOWN_COMMIT),
     }
 }
 

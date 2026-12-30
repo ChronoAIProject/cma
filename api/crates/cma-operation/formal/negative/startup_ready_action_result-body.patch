@@ -1,0 +1,7 @@
+--- a/src/outcome.rs
++++ b/src/outcome.rs
+@@ -106,3 +106,3 @@
+         AgentStartupPublication::Committed => StartupReadyAction::ActivateThenNotify,
+-        AgentStartupPublication::Replayed => StartupReadyAction::Activate,
++        AgentStartupPublication::Replayed => StartupReadyAction::ActivateThenNotify,
+         AgentStartupPublication::KnownAborted => StartupReadyAction::ReportAborted,

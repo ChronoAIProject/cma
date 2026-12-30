@@ -1,0 +1,9 @@
+--- a/src/outcome_spec.rs
++++ b/src/outcome_spec.rs
+@@ -43,4 +43,4 @@
+ ) -> bool {
+-    &&& (action is ActivateThenNotify <==> receipt is Committed)
+-    &&& (action is Activate <==> receipt is Replayed)
++    &&& (receipt is Committed ==> action is ActivateThenNotify)
++    &&& (action is Activate ==> receipt is Replayed)
+     &&& (action is ReportAborted <==> receipt is KnownAborted)

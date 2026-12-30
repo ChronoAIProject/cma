@@ -89,15 +89,7 @@ pub struct AgentStartupReady {
     pub worktree_base_commit: String,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum AgentStartupPublication {
-    Committed,
-    Replayed,
-    KnownAborted,
-    Unresolved,
-    StaleFence,
-    Superseded,
-}
+pub use cma_operation_runner::fenced_timeout::AgentStartupPublication;
 
 /// Durable Agent work discovery and fenced publication.
 #[async_trait]
