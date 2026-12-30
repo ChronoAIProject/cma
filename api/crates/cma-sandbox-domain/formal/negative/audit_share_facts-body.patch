@@ -1,0 +1,7 @@
+--- a/src/access_audit.rs
++++ b/src/access_audit.rs
+@@ -143,3 +143,3 @@
+     checks::Share {
+-        id_present: nonblank(share.id.as_str()),
++        id_present: nonblank(share.id.as_str()) || share.revision == 0,
+         revision: share.revision,

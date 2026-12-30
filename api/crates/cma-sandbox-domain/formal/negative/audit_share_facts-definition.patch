@@ -1,0 +1,7 @@
+--- a/src/access_audit_spec.rs
++++ b/src/access_audit_spec.rs
+@@ -10,3 +10,3 @@
+ pub open spec fn audit_share_facts(share: &ResourceGrantObservation, result: Share) -> bool {
+-    projected_share(share, result)
++    result.revision == share.revision
+ }

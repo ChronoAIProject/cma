@@ -599,6 +599,8 @@ text = "Carry and structurally validate historical evidence of a Sandbox resourc
 items = [
     "access_audit",
     "access_audit::InvalidResourceAudit",
+    "access_audit::observation_facts",
+    "access_audit::share_facts",
     "access_audit::ResourceAuthorizationAudit",
     "access_audit::ResourceAuthorizationAudit::actor",
     "access_audit::ResourceAuthorizationAudit::capability",

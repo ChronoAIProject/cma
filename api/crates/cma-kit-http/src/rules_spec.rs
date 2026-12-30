@@ -277,6 +277,46 @@ pub open spec fn lease_entry_rule<T>(existing: Option<&T>, cleanup_due: bool, re
     &&& (result is Cleanup) <==> (existing is None && cleanup_due)
 }
 
+pub open spec fn lease_entry_at_rule<T>(existing: Option<&T>, since_cleanup: Option<u128>, result: LeaseEntry<T>) -> bool {
+    lease_entry_rule(existing, since_cleanup is Some, result)
+}
+
+pub open spec fn lease_idle_for_lock_rule(owners: usize, permitted: bool) -> bool {
+    permitted <==> (owners == 1)
+}
+
+pub open spec fn lease_evictable_at_rule(owners: usize, since_expiry: Option<u128>, evict: bool) -> bool {
+    evict <==> (owners == 1 && since_expiry is Some)
+}
+
+pub open spec fn lease_authorize_route_rule<T>(
+    entry: Option<T>, key: &str, limit: u32, result: LeaseAuthorize<T>,
+) -> bool {
+    &&& (result is Cached) <==> (entry is Some)
+    &&& result is Cached ==> result == LeaseAuthorize::Cached(entry->Some_0)
+    &&& match result {
+        LeaseAuthorize::Direct { key: selected_key, limit: selected_limit, tokens } =>
+            selected_key == key && selected_limit == limit && tokens == 1,
+        _ => true,
+    }
+}
+
+pub open spec fn lease_in_flight_rule(owners: usize, result: u32) -> bool {
+    let waiting = if owners == 0 { 0int } else { owners as int - 1 };
+    result as int == if waiting <= u32::MAX as int { waiting } else { u32::MAX as int }
+}
+
+pub open spec fn jittered_age_parts_rule(seconds: u64, nanos: u32, percent: u64, age: (u64, u32)) -> bool {
+    let original = seconds as int * 1_000_000_000 + nanos as int;
+    let bounded_percent = if percent <= 10 { percent as int } else { 10int };
+    let scaled = original * bounded_percent;
+    let rounded = scaled / 100 + (if scaled % 100 > 50 || (scaled % 100 == 50 && (scaled / 100) % 2 != 0) { 1int } else { 0int });
+    let upper = u64::MAX as int * 1_000_000_000 + 999_999_999;
+    let total = if original + rounded <= upper { original + rounded } else { upper };
+    &&& age.1 < 1_000_000_000
+    &&& age.0 as int * 1_000_000_000 + age.1 as int == total
+}
+
 pub open spec fn lease_capacity_rule(entry_count: usize, capacity: usize, result: bool) -> bool {
     !result <==> entry_count >= capacity
 }

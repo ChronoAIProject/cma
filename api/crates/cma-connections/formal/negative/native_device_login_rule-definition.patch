@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -958,3 +958,3 @@
+ ) -> bool {
+-    accepted <==> (
++    accepted ==> (
+         parsed_id is Ok && device_code_rule(code, true)
