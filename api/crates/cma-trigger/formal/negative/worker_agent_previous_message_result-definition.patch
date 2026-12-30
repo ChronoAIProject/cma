@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -1212,3 +1212,3 @@
+ ) -> bool {
+-    allowed == (reused && state is Queued && !(delivered || input_bound || command_recorded))
++    (reused && state is Queued && !(delivered || input_bound || command_recorded)) ==> allowed
+ }

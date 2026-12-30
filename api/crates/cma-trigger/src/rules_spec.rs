@@ -1200,6 +1200,25 @@ pub open spec fn nyxid_catalog_guidance_result(existing: Option<&str>, slug: &st
     &&& (existing is None || name is Some) ==> result.display == name
 }
 
+pub open spec fn worker_agent_existing_conversation_result(
+    reused: bool, input_bound: bool, command_recorded: bool, allowed: bool,
+) -> bool {
+    allowed == (reused && !(input_bound || command_recorded))
+}
+
+pub open spec fn worker_agent_previous_message_result(
+    reused: bool, state: FirstMessageDelivery, delivered: bool,
+    input_bound: bool, command_recorded: bool, allowed: bool,
+) -> bool {
+    allowed == (reused && state is Queued && !(delivered || input_bound || command_recorded))
+}
+
+pub open spec fn worker_agent_previous_origin_result(
+    origin_launch: Option<&str>, launch: &str, previous: bool,
+) -> bool {
+    previous == (origin_launch is Some && origin_launch->0@ != launch@)
+}
+
 pub open spec fn worker_agent_wait_target_result<T>(
     effect_present: bool, assigned: Option<T>, target: Option<T>,
 ) -> bool {

@@ -2777,3 +2777,35 @@ fn worker_agent_effect_requires_the_exact_origin_launch() {
     assert!(worker_agent_effect_reused(Some("lch_other"), "lch_here"));
     assert!(worker_agent_effect_reused(None, "lch_here"));
 }
+
+#[test]
+fn worker_previous_message_requires_unbound_custody() {
+    use cma_sandbox_domain::first_message_shape::FirstMessageDelivery::{Completed, Queued};
+
+    assert!(worker_agent_existing_conversation(true, false, false));
+    assert!(!worker_agent_existing_conversation(false, false, false));
+    assert!(!worker_agent_existing_conversation(true, true, false));
+    assert!(!worker_agent_existing_conversation(true, false, true));
+
+    assert!(worker_agent_previous_message(
+        true, Queued, false, false, false
+    ));
+    for (reused, state, delivered, bound, command) in [
+        (false, Queued, false, false, false),
+        (true, Completed, false, false, false),
+        (true, Queued, true, false, false),
+        (true, Queued, false, true, false),
+        (true, Queued, false, false, true),
+    ] {
+        assert!(!worker_agent_previous_message(
+            reused, state, delivered, bound, command
+        ));
+    }
+}
+
+#[test]
+fn worker_previous_message_requires_another_known_launch() {
+    assert!(!worker_agent_previous_origin(None, "lch_here"));
+    assert!(!worker_agent_previous_origin(Some("lch_here"), "lch_here"));
+    assert!(worker_agent_previous_origin(Some("lch_before"), "lch_here"));
+}

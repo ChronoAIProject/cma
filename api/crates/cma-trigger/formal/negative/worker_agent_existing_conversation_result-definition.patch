@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -1205,3 +1205,3 @@
+ ) -> bool {
+-    allowed == (reused && !(input_bound || command_recorded))
++    (reused && !(input_bound || command_recorded)) ==> allowed
+ }

@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -407,3 +407,3 @@
+ ) -> bool {
+-    reused && !input_bound && !command_recorded
++    reused && !command_recorded
+ }

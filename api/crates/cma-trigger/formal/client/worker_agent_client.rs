@@ -1,10 +1,41 @@
-use cma_sandbox_domain::status::AgentStatus;
+use cma_sandbox_domain::{first_message_shape::FirstMessageDelivery, status::AgentStatus};
 use cma_trigger::rules::{
-    worker_agent_effect_reused, worker_agent_wait_action, worker_agent_wait_target, AgentWaitAction,
+    worker_agent_effect_reused, worker_agent_existing_conversation, worker_agent_previous_message,
+    worker_agent_previous_origin, worker_agent_wait_action, worker_agent_wait_target, AgentWaitAction,
 };
 use vstd::prelude::*;
 
 verus! {
+
+pub fn check_worker_agent_existing_conversation(input_bound: bool, command_recorded: bool) {
+    let bound = worker_agent_existing_conversation(true, true, false);
+    assert(!bound); // checks worker_agent_existing_conversation_result with check_worker_agent_existing_conversation in worker_previous_message_requires_unbound_custody
+    let unbound = worker_agent_existing_conversation(true, false, false);
+    assert(unbound);
+    let actual = worker_agent_existing_conversation(true, input_bound, command_recorded);
+    assert(actual == !(input_bound || command_recorded));
+}
+
+pub fn check_worker_agent_previous_message(state: FirstMessageDelivery) {
+    let proven = worker_agent_previous_message(true, FirstMessageDelivery::Queued, true, false, false);
+    assert(!proven); // checks worker_agent_previous_message_result with check_worker_agent_previous_message in worker_previous_message_requires_unbound_custody
+    let queued = worker_agent_previous_message(true, FirstMessageDelivery::Queued, false, false, false);
+    assert(queued);
+    let actual = worker_agent_previous_message(true, state, false, false, false);
+    assert(actual == (state is Queued));
+}
+
+pub fn check_worker_agent_previous_origin(origin: Option<&str>, launch: &str) {
+    let missing = worker_agent_previous_origin(None, "lch_here");
+    assert(!missing); // checks worker_agent_previous_origin_result with check_worker_agent_previous_origin in worker_previous_message_requires_another_known_launch
+    assert("lch_before"@ != "lch_here"@) by(compute);
+    let previous = worker_agent_previous_origin(Some("lch_before"), "lch_here");
+    assert(previous);
+    let same = worker_agent_previous_origin(Some("lch_here"), "lch_here");
+    assert(!same);
+    let actual = worker_agent_previous_origin(origin, launch);
+    assert(actual ==> origin is Some && origin->0@ != launch@);
+}
 
 pub fn check_worker_agent_wait_target(assigned: Option<(u64, bool)>) {
     let retained = worker_agent_wait_target(true, Some((17u64, true)));

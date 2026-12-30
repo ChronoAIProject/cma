@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -428,3 +428,3 @@
+     match origin_launch {
+-        Some(origin_launch) => origin_launch != launch,
++        Some(origin_launch) => origin_launch == launch,
+         None => false,

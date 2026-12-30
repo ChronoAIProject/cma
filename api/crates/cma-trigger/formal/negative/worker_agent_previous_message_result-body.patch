@@ -1,0 +1,6 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -421,3 +421,2 @@
+         && state == FirstMessageDelivery::Queued
+-        && !delivered
+ }

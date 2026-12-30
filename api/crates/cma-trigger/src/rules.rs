@@ -1,7 +1,7 @@
 //! Decisions over supplied Launch observations. Effects remain with the application service.
 
 use cma_sandbox_domain::first_message_shape::{
-    valid_first_message_format, valid_first_message_shape, FirstMessageFormat,
+    valid_first_message_format, valid_first_message_shape, FirstMessageDelivery, FirstMessageFormat,
     FirstMessageRecordView,
 };
 
@@ -395,6 +395,39 @@ pub fn worker_agent_effect_reused(origin_launch: Option<&str>, launch: &str) -> 
     match origin_launch {
         Some(origin_launch) => origin_launch != launch,
         None => true,
+    }
+}
+
+// Rule — A reused Agent can retain its existing conversation only while the Launch has no bound input or command.
+#[cfg_attr(verus_keep_ghost, verus_spec(allowed => ensures worker_agent_existing_conversation_result(reused, input_bound, command_recorded, allowed)))]
+pub fn worker_agent_existing_conversation(
+    reused: bool,
+    input_bound: bool,
+    command_recorded: bool,
+) -> bool {
+    reused && !input_bound && !command_recorded
+}
+
+// Rule — Only a queued message with no delivery evidence may be recognized as an earlier conversation's message.
+#[cfg_attr(verus_keep_ghost, verus_spec(allowed => ensures worker_agent_previous_message_result(reused, state, delivered, input_bound, command_recorded, allowed)))]
+pub fn worker_agent_previous_message(
+    reused: bool,
+    state: FirstMessageDelivery,
+    delivered: bool,
+    input_bound: bool,
+    command_recorded: bool,
+) -> bool {
+    worker_agent_existing_conversation(reused, input_bound, command_recorded)
+        && state == FirstMessageDelivery::Queued
+        && !delivered
+}
+
+// Rule — A known Launch origin can identify previous work only for a different Launch.
+#[cfg_attr(verus_keep_ghost, verus_spec(previous => ensures worker_agent_previous_origin_result(origin_launch, launch, previous)))]
+pub fn worker_agent_previous_origin(origin_launch: Option<&str>, launch: &str) -> bool {
+    match origin_launch {
+        Some(origin_launch) => origin_launch != launch,
+        None => false,
     }
 }
 

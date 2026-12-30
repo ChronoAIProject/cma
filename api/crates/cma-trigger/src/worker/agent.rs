@@ -10,10 +10,12 @@ use layer2_core::trigger_domain::{Launch, LaunchEffectKind, LaunchState, Resolve
 use crate::rules::{
     agent_creation_key_matches, agent_creation_namespace, frozen_resource_pin_matches,
     launch_resource_identity_matches, resolve_agent_action, worker_agent_effect_reused,
-    worker_agent_origin, worker_agent_wait_action, worker_agent_wait_target, worker_first_message,
-    worker_message_binding_matches, worker_ready_agent_origin, AgentCreationKind, AgentResolution,
-    AgentWaitAction, FirstMessageCommandEvidence, FirstMessageObservation, LaunchProfilePin,
-    LaunchResourceIdentity, RecordedAgentEffect, ResolveAgentAction,
+    worker_agent_existing_conversation, worker_agent_origin, worker_agent_previous_message,
+    worker_agent_previous_origin, worker_agent_wait_action, worker_agent_wait_target,
+    worker_first_message, worker_message_binding_matches, worker_ready_agent_origin,
+    AgentCreationKind, AgentResolution, AgentWaitAction, FirstMessageCommandEvidence,
+    FirstMessageObservation, LaunchProfilePin, LaunchResourceIdentity, RecordedAgentEffect,
+    ResolveAgentAction,
 };
 
 use super::driver::{LaunchResourceEffect, LaunchResourceError};
@@ -201,9 +203,11 @@ impl LaunchWorker {
         context: &FrozenLaunchContext,
         now: SystemTime,
     ) -> Result<(), LaunchWorkerError> {
-        let existing = matches!(launch.resolution.agent, ResolvedResource::Reused(_))
-            && launch.input_binding_sha256.is_none()
-            && launch.first_message_command.is_none();
+        let existing = worker_agent_existing_conversation(
+            matches!(launch.resolution.agent, ResolvedResource::Reused(_)),
+            launch.input_binding_sha256.is_some(),
+            launch.first_message_command.is_some(),
+        );
         let first_message = match expected_first_message(&launch, agent, context) {
             _ if launch.first_message == FirstMessageDelivery::Completed && existing => None,
             Ok(Some(record)) if previous_launch_message(&launch, agent, record) => None,
@@ -515,19 +519,26 @@ pub(super) fn valid_creation_key(agent: &Agent) -> bool {
 // this launch's first message or a conversation carrying an earlier launch's.
 // Identical prompt text alone cannot distinguish them.
 fn previous_launch_message(launch: &Launch, agent: &Agent, record: &FirstMessageRecord) -> bool {
-    if !matches!(launch.resolution.agent, ResolvedResource::Reused(_))
-        || launch.first_message != FirstMessageDelivery::Queued
-        || launch.first_message_evidence.is_some()
-        || launch.input_binding_sha256.is_some()
-        || launch.first_message_command.is_some()
-    {
+    if !worker_agent_previous_message(
+        matches!(launch.resolution.agent, ResolvedResource::Reused(_)),
+        launch.first_message,
+        launch.first_message_evidence.is_some(),
+        launch.input_binding_sha256.is_some(),
+        launch.first_message_command.is_some(),
+    ) {
         return false;
     }
     let previous = if let Some(binding) = &record.common_binding {
-        binding.launch_id().is_some_and(|id| id != &launch.id)
+        worker_agent_previous_origin(binding.launch_id().map(|id| id.as_str()), launch.id.as_str())
             && binding.require_agent(agent).is_ok()
     } else {
-        matches!(&agent.origin, AgentOrigin::Trigger { launch_id, .. } if launch_id != launch.id.as_str())
+        let origin_launch = match &agent.origin {
+            AgentOrigin::Trigger { launch_id, .. } => Some(launch_id.as_str()),
+            AgentOrigin::Manual
+            | AgentOrigin::Lifecycle { .. }
+            | AgentOrigin::WorkspaceProfile { .. } => None,
+        };
+        worker_agent_previous_origin(origin_launch, launch.id.as_str())
     };
     if previous {
         tracing::info!(
