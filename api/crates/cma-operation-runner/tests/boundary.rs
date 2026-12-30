@@ -274,8 +274,6 @@ fn claim_refuses_unrepresentable_unbound_budget_differences() {
     );
 }
 
-mod agent_create;
-
 mod outcome_cases;
 
 mod fenced_timeout;

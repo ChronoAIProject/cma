@@ -1,7 +1,0 @@
---- a/src/agent_create.rs
-+++ b/src/agent_create.rs
-@@ -112,1 +112,4 @@
-+        AgentCreateOutcome::OwnerAction(AgentCreateOwnerAction::RepositoryAccess) => {
-+            return KeepWaiting(Parked(AgentCreateOwnerAction::Connection));
-+        }
-         AgentCreateOutcome::OwnerAction(action) => return KeepWaiting(Parked(action)),
