@@ -67,7 +67,6 @@ mod reconciliation;
 use super::agent_log_segments::{conversation as scoped, transaction_scope::TransactionScope};
 #[cfg(test)]
 use publication::apply_mutation;
-#[path = "../../../cma-core-store/src/conversation_reopen_fence.rs"]
 pub(in crate::store) mod reopen;
 #[cfg(test)]
 mod reopen_tests;
