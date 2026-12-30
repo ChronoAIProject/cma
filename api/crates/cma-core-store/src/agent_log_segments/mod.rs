@@ -1,6 +1,7 @@
 //! Persisted Agent log segment formats and collection handles.
 use layer2_core::sandbox::store::SandboxStoreError;
 
+pub mod active_proof;
 pub mod adoption_pressure;
 pub mod audit_command;
 mod codec;
@@ -41,6 +42,19 @@ pub const MAX_SEAL_BYTES: usize = 1024 * 1024;
 pub const STOP_RESERVE_BYTES: usize =
     512 * 1024 + layer2_core::sandbox::MAX_DURABLE_AGENT_MESSAGE_BYTES;
 pub const DELETE_RESERVE_BYTES: usize = 512 * 1024;
+
+#[derive(Debug)]
+pub enum TransactionLogError {
+    Domain(SandboxStoreError),
+    Driver(mongodb::error::Error),
+}
+
+impl From<SandboxStoreError> for TransactionLogError {
+    // formal: no decision — Wrap the existing domain error without changing it.
+    fn from(error: SandboxStoreError) -> Self {
+        Self::Domain(error)
+    }
+}
 
 #[track_caller]
 pub fn corrupt() -> SandboxStoreError {

@@ -35,11 +35,7 @@ const MAX_AGENT_LOG_DOCUMENT_BYTES: usize = 16 * 1024 * 1024;
 use cma_core_store::agent_log_storage::INTEGRITY_HASH_BYTES as HASH_BYTES;
 pub(super) use cma_core_store::agent_log_storage::{INTEGRITY_FIELD, QUARANTINE_FIELD};
 
-#[derive(Debug)]
-pub(super) enum TransactionLogError {
-    Domain(SandboxStoreError),
-    Driver(mongodb::error::Error),
-}
+pub(super) use cma_core_store::agent_log_segments::TransactionLogError;
 
 pub(super) use cma_core_store::agent_log_segments::writer_plan::{
     ensure_append_batch_size, AppendCapacity,
@@ -317,12 +313,6 @@ fn capacity_allows(
 
 fn capacity_error() -> SandboxStoreError {
     SandboxStoreError::AgentLogCapacityExceeded
-}
-
-impl From<SandboxStoreError> for TransactionLogError {
-    fn from(error: SandboxStoreError) -> Self {
-        Self::Domain(error)
-    }
 }
 
 #[cfg(test)]

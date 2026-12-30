@@ -413,3 +413,6 @@ fn segmented_recovery_refuses_empty_source_event_replay_and_terminal_reserves() 
         .is_err());
     }
 }
+
+#[path = "writer_plan_active_proof_test.rs"]
+mod active_proof_rollover;

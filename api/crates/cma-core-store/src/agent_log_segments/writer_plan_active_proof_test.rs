@@ -1,53 +1,5 @@
 use super::*;
-
-fn head(count: i64, bytes: i64) -> Head {
-    Head {
-        agent_id: "agt_rollover_fixture".into(),
-        format_version: 1,
-        incarnation: "0".repeat(64),
-        revision: 4,
-        active_ordinal: 0,
-        active_start_seq: 1,
-        last_seq: count,
-        active_count: count,
-        active_bytes: bytes,
-        previous_seal: None,
-        lifetime_count: count,
-        lifetime_bytes: bytes,
-        projection_format: 1,
-        evidence_generation: "initial".into(),
-        projection_through: count,
-        migration_id: super::super::MIGRATION.into(),
-        required_reader: super::super::READER.into(),
-    }
-}
-
-fn entry(seq: u64, content: String) -> AgentLogEntry {
-    AgentLogEntry {
-        agent_id: AgentId("agt_rollover_fixture".into()),
-        seq,
-        appended_at: "2026-11-05T00:00:00Z".into(),
-        kind: AgentLogKind::AgentMessage { content },
-    }
-}
-
-fn publication(
-    head: &Head,
-    batch: &EncodedBatch,
-    class: AppendCapacity,
-    permission: RolloverPermission,
-    source: SourceFormat,
-) -> Result<PublicationPlan, SandboxStoreError> {
-    plan(
-        head,
-        digest::binary(vec![7; head.active_count as usize * 32]),
-        batch,
-        class,
-        permission,
-        source,
-        "fixture-publication",
-    )
-}
+use crate::agent_log_segments::active_proof::ActiveProof;
 
 #[test]
 fn active_proof_rollover_keeps_only_the_new_source_bytes() {
@@ -70,15 +22,7 @@ fn active_proof_rollover_keeps_only_the_new_source_bytes() {
     )
     .unwrap();
     let prior = digest::binary(vec![7; current.active_count as usize * 32]);
-    let proof = super::super::active_proof::ActiveProof::successor(
-        &current,
-        7,
-        8,
-        &result,
-        &prior,
-        batch.rows(),
-    )
-    .unwrap();
+    let proof = ActiveProof::successor(&current, 7, 8, &result, &prior, batch.rows()).unwrap();
     let document = mongodb::bson::serialize_to_document(&proof).unwrap();
     let leaves = document.get_binary_generic("leaves").unwrap();
     assert_eq!(leaves.len(), 64);
