@@ -3,7 +3,7 @@ verus! {
 pub open spec fn capture_lease_rule(expiry: Option<u64>, at_ms: i64, result: Option<bool>) -> bool {
     let expires = expiry->0 as int * 1_000;
     &&& (result is Some <==> expiry is Some && expires <= i64::MAX as int)
-    &&& result is Some ==> result->0 == (at_ms as int < expires)
+    &&& (result is Some ==> result->0 == (expires > at_ms as int))
 }
 
 pub open spec fn capture_interval_rule(start: i64, completed: i64, result: bool) -> bool {
