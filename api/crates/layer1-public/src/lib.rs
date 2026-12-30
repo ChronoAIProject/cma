@@ -120,18 +120,17 @@ use cma_api_rest::{
     account_deletion_acknowledged, account_deletion_authority, account_deletion_problem_metadata,
     capacity_split, creation_key, desktop_header_allowed, embed_identifier_valid,
     entry_cookie_attributes, entry_cookie_placement, entry_cookie_value, entry_ids,
-    entry_navigation, entry_origin, first_named_entry_cookie, guild_subject_allowed,
-    idempotency_header, issue_entry_intent, keep_path_item, key_allowed, launch_subject_problem,
-    live_event_allowed, lower_hex_bytes, model_lineage, normalized_request_id, operator_key_valid,
-    owner_session_authority, page_limit, plan_account_deletion, profile_page_limit,
-    profile_reader_allowed, public_trigger_id, publish_activity_fields, read_idempotent_body,
-    require_idempotency_key, reservation, resolve_verified_caller, revision_reader_allowed,
-    runtime_update, scrub_request_activity, selected_path, single_header, subject_header,
-    ticket_payload, transcript_continuation, transfer_charge, unpooled_reserve,
-    verify_launch_subject, verify_resource_context, worker_answer, worker_digest_request,
-    worker_refusal, AccountDeletionAdmissionError, AccountDeletionAuthority,
-    AccountDeletionRefusal, ExpectedSubjectError, OutcomeCodeEdit, RequestActivity,
-    RequestActivityPlan, WorkerAnswer,
+    entry_navigation, entry_origin, first_named_entry_cookie, idempotency_header,
+    issue_entry_intent, keep_path_item, key_allowed, launch_subject_problem, live_event_allowed,
+    lower_hex_bytes, model_lineage, normalized_request_id, operator_key_valid, page_limit,
+    plan_account_deletion, profile_page_limit, profile_reader_allowed, public_trigger_id,
+    publish_activity_fields, read_idempotent_body, require_idempotency_key, reservation,
+    resolve_verified_caller, revision_reader_allowed, runtime_update, scrub_request_activity,
+    selected_path, single_header, subject_header, ticket_payload, transcript_continuation,
+    transfer_charge, unpooled_reserve, verify_launch_subject, verify_resource_context,
+    worker_answer, worker_digest_request, worker_refusal, AccountDeletionAdmissionError,
+    AccountDeletionAuthority, AccountDeletionRefusal, ExpectedSubjectError, OutcomeCodeEdit,
+    RequestActivity, RequestActivityPlan, WorkerAnswer,
 };
 #[cfg(test)]
 use cma_api_rest::{
@@ -142,6 +141,12 @@ use cma_api_rest::{
 use cma_api_rest::{
     recovery_problem_metadata, recovery_receipt_key, recovery_receipt_retry_at,
     recovery_unrecorded_commit, RecoveryReceiptPhase, RecoveryRefusal, RecoveryUnrecordedCommit,
+};
+
+#[cfg(test)]
+use cma_api_rest::{
+    account_read_evidence, account_read_matches, guild_management_allowed, management_audit,
+    subscription_attribution, subscription_caller_plan, SubscriptionCallerPlan,
 };
 
 #[cfg(test)]

@@ -2115,3 +2115,156 @@ async fn account_reads_apply_binding_veto_and_owner_evidence_precedence() {
     let problem: serde_json::Value = serde_json::from_slice(&body).unwrap();
     assert_eq!(problem["code"], "account_deletion_requires_owner_session");
 }
+
+#[tokio::test]
+async fn subscription_sign_in_checks_the_exact_nonempty_direct_key() {
+    use std::sync::{Arc, Mutex};
+
+    use cma_api_rest::rest::{SubscriptionKeyStore, SubscriptionSignIn};
+    use cma_types::SubjectId;
+    use layer2_core::sandbox::agent_io::ApprovalOrigin;
+
+    #[derive(Default)]
+    struct Keys(Mutex<Vec<(String, String, String)>>);
+
+    #[async_trait::async_trait]
+    impl SubscriptionKeyStore for Keys {
+        async fn outside_sandboxes(&self, owner: &SubjectId, id: &str, digest: &str) -> bool {
+            self.0.lock().unwrap().push((
+                owner.as_str().to_owned(),
+                id.to_owned(),
+                digest.to_owned(),
+            ));
+            id == "owner-key" && digest == "owner-digest"
+        }
+    }
+
+    let keys = Arc::new(Keys::default());
+    let sign_in = SubscriptionSignIn::new("subscription", keys.clone());
+    let owner = SubjectId::new("fixture-owner");
+    let key = |id: Option<&str>, sha256: Option<&str>| ApprovalOrigin::AgentKey {
+        id: id.map(str::to_owned),
+        sha256: sha256.map(str::to_owned),
+    };
+    assert!(sign_in.permits(&owner, "ordinary").await);
+    assert!(!sign_in.permits(&owner, "subscription").await);
+    assert!(
+        ApprovalOrigin::Person
+            .scope(sign_in.permits(&owner, "subscription"))
+            .await
+    );
+    assert!(
+        key(None, None)
+            .scope(sign_in.permits(&owner, "ordinary"))
+            .await
+    );
+    for origin in [
+        key(None, Some("owner-digest")),
+        key(Some("owner-key"), None),
+        key(Some(""), Some("owner-digest")),
+        key(Some("owner-key"), Some("")),
+    ] {
+        assert!(!origin.scope(sign_in.permits(&owner, "subscription")).await);
+    }
+    assert!(keys.0.lock().unwrap().is_empty());
+    assert!(
+        key(Some("owner-key"), Some("owner-digest"))
+            .scope(sign_in.permits(&owner, "subscription"))
+            .await
+    );
+    assert!(
+        !key(Some("sandbox-key"), Some("owner-digest"))
+            .scope(sign_in.permits(&owner, "subscription"))
+            .await
+    );
+    assert_eq!(
+        *keys.0.lock().unwrap(),
+        vec![
+            (
+                "fixture-owner".into(),
+                "owner-key".into(),
+                "owner-digest".into()
+            ),
+            (
+                "fixture-owner".into(),
+                "sandbox-key".into(),
+                "owner-digest".into()
+            ),
+        ],
+    );
+}
+
+#[test]
+fn personal_key_route_rules_preserve_port_decisions() {
+    use cma_api_rest::{
+        guild_management_allowed, management_audit, subscription_attribution,
+        subscription_caller_plan, SubscriptionCallerPlan::*,
+    };
+
+    let caller = Some("account-owner");
+    assert!(guild_management_allowed(
+        caller, false, None, None, true, true
+    ));
+    assert!(!guild_management_allowed(
+        caller, true, caller, caller, true, true
+    ));
+    assert!(!guild_management_allowed(
+        caller, false, None, None, true, false
+    ));
+    assert!(!guild_management_allowed(
+        caller, false, None, None, false, true
+    ));
+    assert!(!guild_management_allowed(
+        caller,
+        false,
+        Some("other"),
+        Some("other"),
+        false,
+        false
+    ));
+    assert!(guild_management_allowed(
+        caller, false, None, caller, false, false
+    ));
+    assert!(guild_management_allowed(
+        None, true, None, None, false, false
+    ));
+
+    let plan = |required, person, id, digest| {
+        let requested = if required { "subscription" } else { "ordinary" };
+        subscription_caller_plan("subscription", requested, person, id, digest)
+    };
+    assert_eq!(plan(false, false, None, None), Allow);
+    assert_eq!(plan(true, true, None, None), Allow);
+    assert_eq!(
+        plan(true, false, Some("key"), Some("digest")),
+        CheckOutside("key", "digest")
+    );
+    assert_eq!(plan(true, false, Some("key"), Some("")), Refuse);
+    assert_eq!(plan(true, false, Some(""), Some("digest")), Refuse);
+    assert_eq!(plan(true, false, Some("key"), None), Refuse);
+
+    assert_eq!(
+        subscription_attribution(true, true, "launch"),
+        Some("launch")
+    );
+    assert_eq!(subscription_attribution(false, true, "launch"), None);
+    assert_eq!(subscription_attribution(true, false, "launch"), None);
+    assert_eq!(
+        management_audit(false, true, true, true, Some(3)),
+        Some(("agent_key", Some(3)))
+    );
+    assert_eq!(
+        management_audit(false, true, true, false, None::<u8>),
+        Some(("agent_key", None))
+    );
+    assert_eq!(
+        management_audit(false, true, false, true, Some(3)),
+        Some(("signed_person", None))
+    );
+    assert_eq!(
+        management_audit(false, true, false, false, Some(3)),
+        Some(("owner", None))
+    );
+    assert_eq!(management_audit(true, true, true, true, Some(3)), None);
+    assert_eq!(management_audit(false, false, true, true, Some(3)), None);
+}
