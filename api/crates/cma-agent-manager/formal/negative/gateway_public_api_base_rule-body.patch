@@ -1,0 +1,5 @@
+--- a/src/gateway_config_decision.rs
++++ b/src/gateway_config_decision.rs
+@@ -130,1 +130,1 @@
+-        && raw.len() <= 2_048
++        && raw.len() <= 2_049

@@ -1,0 +1,5 @@
+--- a/src/feature_bundle_decision_spec.rs
++++ b/src/feature_bundle_decision_spec.rs
+@@ -294,1 +294,1 @@
+-        BundleSettingKind::String => is_text,
++        BundleSettingKind::String => true,

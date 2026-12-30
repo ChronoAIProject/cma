@@ -1,0 +1,5 @@
+--- a/src/feature_bundle_decision_spec.rs
++++ b/src/feature_bundle_decision_spec.rs
+@@ -333,1 +333,1 @@
+-        None => previous == usize::MAX,
++        None => true,

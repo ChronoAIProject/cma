@@ -1,0 +1,5 @@
+--- a/src/config/startup_schema_spec.rs
++++ b/src/config/startup_schema_spec.rs
+@@ -9,1 +9,1 @@
+-        StartupSchemaMode::Observe => "observe"@,
++        StartupSchemaMode::Observe => label@,

@@ -1,0 +1,5 @@
+--- a/src/config_token_order.rs
++++ b/src/config_token_order.rs
+@@ -29,1 +29,1 @@
+-                return Ordering::Less;
++                return Ordering::Greater;

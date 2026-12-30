@@ -1,0 +1,5 @@
+--- a/src/background_work_decision_spec.rs
++++ b/src/background_work_decision_spec.rs
+@@ -42,1 +42,1 @@
+-    narrowed as int == millis as int % (u64::MAX as int + 1)
++    narrowed as int <= millis as int

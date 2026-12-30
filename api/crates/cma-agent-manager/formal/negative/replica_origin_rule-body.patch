@@ -1,0 +1,5 @@
+--- a/src/domain_config_decision.rs
++++ b/src/domain_config_decision.rs
+@@ -15,1 +15,1 @@
+-    raw.len() <= 2_048 && parts.path == "/" && http_origin_valid(parts)
++    raw.len() <= 2_049 && parts.path == "/" && http_origin_valid(parts)
