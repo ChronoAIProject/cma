@@ -4,6 +4,10 @@ use cma_operation_runner::fenced_timeout::image_update::{
     stop_before_anchor, StoppedSource, TargetStopPort,
 };
 
+use cma_operation_runner::fenced_timeout::image_update_rules::{
+    anchor_after_attempt, anchor_budget_ms, AnchorNext,
+};
+
 use super::{
     adapter_error, confirmed_permit, store_error, ImageUpdateBoot, ImageUpdateRollbackReceipt,
     NativeImageUpdate,
@@ -239,22 +243,18 @@ impl NativeImageUpdate {
                 .await
             })
             .await;
-            match reopened {
-                Ok(Ok(receipt)) => {
+            match anchor_after_attempt(reopened.ok()) {
+                AnchorNext::PublishReopen(receipt) => {
                     return Ok(Some((
                         rollback_proof(&receipt.context, &leg.target_finality)?,
                         ImageUpdateRollbackReceipt::Reopened(Box::new(receipt)),
                     )));
                 }
-                Ok(Err(PhaseBError::CustodyLost)) => return Ok(None),
-                Ok(Err(error @ PhaseBError::RetainedRuntimeUnverified)) => return Err(error),
-                Ok(Err(
-                    PhaseBError::RetryAfter(_)
-                    | PhaseBError::RetryNativeHomeAt { .. }
-                    | PhaseBError::Fatal
-                    | PhaseBError::CreateCredentialExpiry,
-                ))
-                | Err(_) => {
+                AnchorNext::Yield => return Ok(None),
+                AnchorNext::RetainedRuntimeUnverified => {
+                    return Err(PhaseBError::RetainedRuntimeUnverified);
+                }
+                AnchorNext::ReadServerTime => {
                     if self
                         .remaining_rollback_time(leg.deadline_at_ms)
                         .await?
@@ -346,13 +346,7 @@ impl NativeImageUpdate {
             .sandbox_phases("rotating")
             .server_time_ms()
             .await
-            .map(|now| {
-                deadline_ms
-                    .checked_sub(now)
-                    .filter(|remaining| *remaining > 0)
-                    .and_then(|remaining| u64::try_from(remaining).ok())
-                    .map(Duration::from_millis)
-            })
+            .map(|now| anchor_budget_ms(deadline_ms, now).map(Duration::from_millis))
             .map_err(store_error)
     }
 
