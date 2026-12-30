@@ -1,0 +1,8 @@
+--- a/src/standing_rules_spec.rs
++++ b/src/standing_rules_spec.rs
+@@ -124,4 +124,3 @@
+     &&& (verdict is Allow) == (read is Ok && read->Ok_0 is Some)
+-    &&& (verdict is Erasing) == (read is Ok && read->Ok_0 is None)
+-    &&& (verdict is Unavailable) == (read is Err)
++    &&& (read is Ok && read->Ok_0 is None) ==> (verdict is Erasing || verdict is Unavailable)
+ }

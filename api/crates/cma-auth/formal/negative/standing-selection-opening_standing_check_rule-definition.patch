@@ -1,0 +1,10 @@
+--- a/src/standing_rules_spec.rs
++++ b/src/standing_rules_spec.rs
+@@ -111,5 +111,4 @@
+         || (method@ == "GET"@ && route is Some && read_routes.contains(route->Some_0@));
+-    &&& (plan is CachedDenial) == cached
+-    &&& (plan is OpeningRead) == (!cached && opening)
+-    &&& (plan is AccountGate) == (!cached && !opening)
++    &&& (plan is CachedDenial) ==> cached
++    &&& (plan is OpeningRead) ==> !cached && opening
+ }

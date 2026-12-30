@@ -218,19 +218,14 @@ pub(super) fn is_response_command_route(method: &Method, matched_path: Option<&s
     crate::standing_rules::is_response_command_route(method.as_str(), matched_path)
 }
 
-// formal: open — Require one valid key that does not use the public creation key format. | post_auth_idempotency_key
+// formal: core — Select one valid key before asking the HTTP projection about the public creation-key format. | standing_rules::sole_post_auth_key
 fn has_valid_idempotency_key(auth: &AuthState, headers: &axum::http::HeaderMap) -> bool {
     let mut values = headers.get_all("idempotency-key").iter();
-    let Some(value) = values.next() else {
+    let first = values.next().map(axum::http::HeaderValue::as_bytes);
+    let Some(bytes) = crate::standing_rules::sole_post_auth_key(first, values.next().is_some())
+    else {
         return false;
     };
-    if values.next().is_some() {
-        return false;
-    }
-    let bytes = value.as_bytes();
-    if !layer2_core::operation::valid_idempotency_key(bytes) {
-        return false;
-    }
     std::str::from_utf8(bytes).is_ok_and(|key| !auth.http_projection.is_covered_creation_key(key))
 }
 

@@ -226,7 +226,10 @@ impl AccountStanding for ErasingSnapshot {
 
 #[cfg(test)]
 use crate::standing_rules::allowed_while_erasing;
-use crate::standing_rules::{standing_gate, StandingGate};
+use crate::standing_rules::{
+    account_standing_verdict, opening_standing_check, opening_standing_verdict, standing_gate,
+    OpeningStandingCheck, StandingGate, StandingVerdict,
+};
 
 impl AuthState {
     pub fn with_account_standing(
@@ -308,7 +311,7 @@ impl AuthState {
         super::identity_lifetime::DeferredStandingTask::new(source, subject, task)
     }
 
-    // formal: open — Resolve the current account state at the selected check and project the refusal. | check_account_standing
+    // formal: core — Read account standing according to the selected plan and project the outcome. | standing_rules::opening_standing_check | standing_rules::opening_standing_verdict
     pub(super) async fn check_account_standing(
         &self,
         method: &Method,
@@ -318,56 +321,38 @@ impl AuthState {
         deletion_access: bool,
         personal_sandbox_list: bool,
     ) -> Result<Option<OpeningAccountStanding>, Response> {
-        if self.defer_personal_sandbox_list_standing && personal_sandbox_list {
-            if self.standing.cached_denial(subject) {
-                return Err(self.deletion_problem());
+        match opening_standing_check(
+            self.defer_personal_sandbox_list_standing,
+            personal_sandbox_list,
+            method.as_str(),
+            matched_path,
+        ) {
+            OpeningStandingCheck::CachedDenial => {
+                if self.standing.cached_denial(subject) {
+                    Err(self.deletion_problem())
+                } else {
+                    Ok(None)
+                }
             }
-            return Ok(None);
-        }
-        let reuse_opening = matches!(
-            (method, matched_path),
-            (
-                &Method::GET,
-                Some(
-                    "/api/v1/sandboxes"
-                        | "/api/v1/sandboxes/{id}"
-                        | "/api/v1/workspaces/{id}"
-                        | "/api/v1/agents"
-                        | "/api/v1/agents/{id}/transcript"
-                        | "/api/v2/agents/{agent_id}/responses/{response_id}/controls"
-                        | "/api/v2/responses/{response_id}"
-                        | "/api/v2/responses/{response_id}/events"
-                        | "/api/v2/responses/{response_id}/output"
-                        | "/api/v2/agents/{agent_id}/queued-inputs"
-                        | "/api/v1/agui/events",
-                ),
-            ) | (
-                &Method::POST,
-                Some(
-                    "/api/v1/agents/{id}/input"
-                        | "/api/v1/agents/{id}/steer"
-                        | "/api/v1/agents/{id}/interrupt"
-                        | "/api/v1/agents/{id}/approvals/{request_id}",
-                ),
-            )
-        );
-        if reuse_opening {
-            return match OpeningAccountStanding::check(&self.standing, subject).await {
-                Ok(Some(opening)) => Ok(Some(opening)),
-                Ok(None) => Err(self.deletion_problem()),
-                Err(_) => Err(unavailable()),
-            };
-        }
-        match self
-            .account_gate(method.as_str(), path, subject, deletion_access)
-            .await
-        {
-            Some(response) => Err(response),
-            None => Ok(None),
+            OpeningStandingCheck::OpeningRead => {
+                let opening = OpeningAccountStanding::check(&self.standing, subject).await;
+                match opening_standing_verdict(&opening) {
+                    StandingVerdict::Allow => Ok(opening.ok().flatten()),
+                    StandingVerdict::Erasing => Err(self.deletion_problem()),
+                    StandingVerdict::Unavailable => Err(unavailable()),
+                }
+            }
+            OpeningStandingCheck::AccountGate => match self
+                .account_gate(method.as_str(), path, subject, deletion_access)
+                .await
+            {
+                Some(response) => Err(response),
+                None => Ok(None),
+            },
         }
     }
 
-    // formal: open — Apply route exceptions and permit only the applicable account standing. | account_standing_gate
+    // formal: core — Execute the selected read or write standing check and project its verdict. | standing_rules::standing_gate | standing_rules::account_standing_verdict
     pub(super) async fn account_gate(
         &self,
         method: &str,
@@ -385,10 +370,10 @@ impl AuthState {
             StandingGate::Read => self.standing_reads.check(&self.standing, subject).await,
             StandingGate::Write => self.standing.erasing(subject).await,
         };
-        match check {
-            Ok(false) => None,
-            Ok(true) => Some(self.deletion_problem()),
-            Err(_) => Some(unavailable()),
+        match account_standing_verdict(check.ok()) {
+            StandingVerdict::Allow => None,
+            StandingVerdict::Erasing => Some(self.deletion_problem()),
+            StandingVerdict::Unavailable => Some(unavailable()),
         }
     }
     pub async fn require_command_account(
@@ -445,12 +430,12 @@ impl AuthState {
 }
 
 impl AuthState {
-    // formal: open — Return the public account-in-progress refusal with private caching. | account_deletion_in_progress
+    // formal: no decision — Pass the fixed in-progress variant to the HTTP projection.
     pub(super) fn deletion_problem(&self) -> Response {
         self.account_deletion_problem(AccountDeletionError::InProgress)
     }
 
-    // formal: open — Return the projected account refusal with the established cache header. | project_account_deletion
+    // formal: no decision — Pass the supplied error to the HTTP projection and add the fixed no-store header.
     fn account_deletion_problem(&self, error: AccountDeletionError) -> Response {
         let mut response = self
             .http_projection

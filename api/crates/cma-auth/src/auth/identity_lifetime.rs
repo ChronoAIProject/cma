@@ -225,7 +225,7 @@ impl DeferredStandingTask {
         }
     }
 
-    // formal: open — Resolve standing before releasing the corresponding audit failure response. | audit_failure_standing
+    // formal: core — Resolve the scheduled or fresh standing read and apply its verdict before publishing the audit failure. | standing_rules::opening_standing_verdict
     pub(super) async fn into_audit_failure_response(
         mut self,
         auth: &super::AuthState,
@@ -237,10 +237,11 @@ impl DeferredStandingTask {
                 .unwrap_or(Err(AccountDeletionError::Unavailable)),
             None => OpeningAccountStanding::check(&self.source, &self.subject).await,
         };
-        match result {
-            Ok(Some(_)) => super::middleware::store_failure(),
-            Ok(None) => auth.deletion_problem(),
-            Err(_) => super::account_standing::unavailable(),
+        use crate::standing_rules::{opening_standing_verdict, StandingVerdict};
+        match opening_standing_verdict(&result) {
+            StandingVerdict::Allow => super::middleware::store_failure(),
+            StandingVerdict::Erasing => auth.deletion_problem(),
+            StandingVerdict::Unavailable => super::account_standing::unavailable(),
         }
     }
 }
@@ -437,12 +438,13 @@ impl RequestEvidence {
 
 tokio::task_local! { static REQUEST_EVIDENCE: RequestEvidence; }
 
-// formal: open — Publish scoped evidence and preserve the final standing refusal. | request_evidence_standing
+// formal: core — Run the scoped request and use the final deferred standing verdict to select its response. | standing_rules::opening_standing_verdict
 pub(super) async fn run_with_request_evidence(
     auth: &super::AuthState,
     evidence: Option<RequestEvidence>,
     future: impl Future<Output = axum::response::Response>,
 ) -> axum::response::Response {
+    use crate::standing_rules::{opening_standing_verdict, StandingVerdict};
     match evidence {
         Some(mut evidence) => {
             if let Some(mut parts) = evidence.deferred_standing.take() {
@@ -457,10 +459,10 @@ pub(super) async fn run_with_request_evidence(
                     ),
                 )
                 .await;
-                return match standing {
-                    Ok(Some(_)) => response,
-                    Ok(None) => auth.deletion_problem(),
-                    Err(_) => super::account_standing::unavailable(),
+                return match opening_standing_verdict(&standing) {
+                    StandingVerdict::Allow => response,
+                    StandingVerdict::Erasing => auth.deletion_problem(),
+                    StandingVerdict::Unavailable => super::account_standing::unavailable(),
                 };
             }
             REQUEST_EVIDENCE.scope(evidence, future).await

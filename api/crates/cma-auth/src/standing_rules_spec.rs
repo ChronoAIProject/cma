@@ -91,4 +91,47 @@ pub open spec fn direct_command_deferral_rule(
     result == (may_check_direct_command(facts) && command_authority && key)
 }
 
+pub open spec fn opening_standing_check_rule(
+    defer_inventory: bool,
+    personal_inventory: bool,
+    method: &str,
+    route: Option<&str>,
+    plan: OpeningStandingCheck,
+) -> bool {
+    let read_routes = seq![
+        "/api/v1/sandboxes"@, "/api/v1/sandboxes/{id}"@, "/api/v1/workspaces/{id}"@,
+        "/api/v1/agents"@, "/api/v1/agents/{id}/transcript"@,
+        "/api/v2/agents/{agent_id}/responses/{response_id}/controls"@,
+        "/api/v2/responses/{response_id}"@, "/api/v2/responses/{response_id}/events"@,
+        "/api/v2/responses/{response_id}/output"@, "/api/v2/agents/{agent_id}/queued-inputs"@,
+        "/api/v1/agui/events"@,
+    ];
+    let cached = defer_inventory && personal_inventory;
+    let opening = agent_command_route(method, route)
+        || (method@ == "GET"@ && route is Some && read_routes.contains(route->Some_0@));
+    &&& (plan is CachedDenial) == cached
+    &&& (plan is OpeningRead) == (!cached && opening)
+    &&& (plan is AccountGate) == (!cached && !opening)
+}
+
+pub open spec fn account_standing_verdict_rule(erasing: Option<bool>, verdict: StandingVerdict) -> bool {
+    &&& (verdict is Allow) == (erasing == Some(false))
+    &&& (verdict is Erasing) == (erasing == Some(true))
+    &&& (verdict is Unavailable) == (erasing is None)
+}
+
+pub open spec fn opening_standing_verdict_rule<T, E>(read: &Result<Option<T>, E>, verdict: StandingVerdict) -> bool {
+    &&& (verdict is Allow) == (read is Ok && read->Ok_0 is Some)
+    &&& (verdict is Erasing) == (read is Ok && read->Ok_0 is None)
+    &&& (verdict is Unavailable) == (read is Err)
+}
+
+pub open spec fn sole_post_auth_key_rule(first: Option<&[u8]>, multiple: bool, key: Option<&[u8]>) -> bool {
+    let eligible = !multiple && first is Some && cma_types::operation::visible_key(first->Some_0);
+    match key {
+        Some(key) => eligible && key@ =~= first->Some_0@,
+        None => !eligible,
+    }
+}
+
 }

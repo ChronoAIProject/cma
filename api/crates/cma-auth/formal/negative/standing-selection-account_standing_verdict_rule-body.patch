@@ -1,0 +1,7 @@
+--- a/src/standing_rules.rs
++++ b/src/standing_rules.rs
+@@ -70,3 +70,3 @@
+         Some(true) => StandingVerdict::Erasing,
+-        None => StandingVerdict::Unavailable,
++        None => StandingVerdict::Allow,
+     }

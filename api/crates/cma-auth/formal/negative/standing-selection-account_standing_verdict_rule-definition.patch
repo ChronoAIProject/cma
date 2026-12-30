@@ -1,0 +1,10 @@
+--- a/src/standing_rules_spec.rs
++++ b/src/standing_rules_spec.rs
+@@ -117,5 +117,4 @@
+ pub open spec fn account_standing_verdict_rule(erasing: Option<bool>, verdict: StandingVerdict) -> bool {
+-    &&& (verdict is Allow) == (erasing == Some(false))
+-    &&& (verdict is Erasing) == (erasing == Some(true))
+-    &&& (verdict is Unavailable) == (erasing is None)
++    &&& (erasing == Some(false)) ==> verdict is Allow
++    &&& (erasing == Some(true)) ==> verdict is Erasing
+ }

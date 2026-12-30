@@ -1,0 +1,7 @@
+--- a/src/standing_rules.rs
++++ b/src/standing_rules.rs
+@@ -31,3 +31,3 @@
+ ) -> OpeningStandingCheck {
+-    if defer_inventory && personal_inventory {
++    if defer_inventory || personal_inventory {
+         return OpeningStandingCheck::CachedDenial;

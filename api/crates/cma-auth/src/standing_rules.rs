@@ -14,6 +14,84 @@ pub enum StandingGate {
     Write,
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum OpeningStandingCheck {
+    CachedDenial,
+    OpeningRead,
+    AccountGate,
+}
+
+// Rule — Personal inventory deferral takes priority. Otherwise reuse the opening check on the exact supported method and matched route.
+#[cfg_attr(verus_keep_ghost, verus_spec(plan => ensures opening_standing_check_rule(defer_inventory, personal_inventory, method, route, plan)))]
+pub fn opening_standing_check(
+    defer_inventory: bool,
+    personal_inventory: bool,
+    method: &str,
+    route: Option<&str>,
+) -> OpeningStandingCheck {
+    if defer_inventory && personal_inventory {
+        return OpeningStandingCheck::CachedDenial;
+    }
+    let Some(path) = route else {
+        return OpeningStandingCheck::AccountGate;
+    };
+    if is_agent_command_admission_route(method, route)
+        || (method == "GET"
+            && (path == "/api/v1/sandboxes"
+                || path == "/api/v1/sandboxes/{id}"
+                || path == "/api/v1/workspaces/{id}"
+                || path == "/api/v1/agents"
+                || path == "/api/v1/agents/{id}/transcript"
+                || path == "/api/v2/agents/{agent_id}/responses/{response_id}/controls"
+                || path == "/api/v2/responses/{response_id}"
+                || path == "/api/v2/responses/{response_id}/events"
+                || path == "/api/v2/responses/{response_id}/output"
+                || path == "/api/v2/agents/{agent_id}/queued-inputs"
+                || path == "/api/v1/agui/events"))
+    {
+        OpeningStandingCheck::OpeningRead
+    } else {
+        OpeningStandingCheck::AccountGate
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum StandingVerdict {
+    Allow,
+    Erasing,
+    Unavailable,
+}
+
+// Rule — An observed live account is sufficient, erasure refuses the request, and a failed read is unavailable.
+#[cfg_attr(verus_keep_ghost, verus_spec(verdict => ensures account_standing_verdict_rule(erasing, verdict)))]
+pub fn account_standing_verdict(erasing: Option<bool>) -> StandingVerdict {
+    match erasing {
+        Some(false) => StandingVerdict::Allow,
+        Some(true) => StandingVerdict::Erasing,
+        None => StandingVerdict::Unavailable,
+    }
+}
+
+// Rule — An opening read authorizes only the returned evidence, refuses erasure on its absence, and preserves unavailability.
+#[cfg_attr(verus_keep_ghost, verus_spec(verdict => ensures opening_standing_verdict_rule(read, verdict)))]
+pub fn opening_standing_verdict<T, E>(read: &Result<Option<T>, E>) -> StandingVerdict {
+    match read {
+        Ok(Some(_)) => StandingVerdict::Allow,
+        Ok(None) => StandingVerdict::Erasing,
+        Err(_) => StandingVerdict::Unavailable,
+    }
+}
+
+// Rule — Forward the exact bytes of a single valid operation key for the public creation-key check.
+#[cfg_attr(verus_keep_ghost, verus_spec(key => ensures sole_post_auth_key_rule(first, multiple, key)))]
+pub fn sole_post_auth_key(first: Option<&[u8]>, multiple: bool) -> Option<&[u8]> {
+    let key = first?;
+    if multiple || !cma_types::operation::valid_idempotency_key(key) {
+        return None;
+    }
+    Some(key)
+}
+
 // Rule — These status and sign-out paths stay available during account erasure.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == erasure_exception(method, path)))]
 pub fn allowed_while_erasing(method: &str, path: &str) -> bool {

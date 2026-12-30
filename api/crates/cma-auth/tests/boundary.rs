@@ -691,3 +691,6 @@ mod sign_in_boundary;
 
 #[path = "boundary/owner_link_request.rs"]
 mod owner_link_request;
+
+#[path = "boundary/standing_selection.rs"]
+mod standing_selection;

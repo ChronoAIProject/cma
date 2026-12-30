@@ -1,0 +1,7 @@
+--- a/src/standing_rules.rs
++++ b/src/standing_rules.rs
+@@ -88,3 +88,3 @@
+     let key = first?;
+-    if multiple || !cma_types::operation::valid_idempotency_key(key) {
++    if !cma_types::operation::valid_idempotency_key(key) {
+         return None;

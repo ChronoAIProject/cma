@@ -1337,6 +1337,18 @@ items = [
     "rules::worker_permissions_allow",
     "shutdown",
     "shutdown::signalled",
+    "standing_rules::OpeningStandingCheck",
+    "standing_rules::OpeningStandingCheck::AccountGate",
+    "standing_rules::OpeningStandingCheck::CachedDenial",
+    "standing_rules::OpeningStandingCheck::OpeningRead",
+    "standing_rules::StandingVerdict",
+    "standing_rules::StandingVerdict::Allow",
+    "standing_rules::StandingVerdict::Erasing",
+    "standing_rules::StandingVerdict::Unavailable",
+    "standing_rules::account_standing_verdict",
+    "standing_rules::opening_standing_check",
+    "standing_rules::opening_standing_verdict",
+    "standing_rules::sole_post_auth_key",
 ]
 
 [[package.metadata.cma.does_not]]

@@ -1,0 +1,91 @@
+use cma_auth::standing_rules::{
+    account_standing_verdict, opening_standing_check, opening_standing_verdict, sole_post_auth_key,
+    OpeningStandingCheck, StandingVerdict,
+};
+
+#[test]
+fn opening_checks_preserve_precedence_and_exact_routes() {
+    assert!(matches!(
+        opening_standing_check(true, true, "GET", Some("/api/v1/sandboxes")),
+        OpeningStandingCheck::CachedDenial
+    ));
+    for (method, path) in [
+        ("GET", "/api/v1/sandboxes"),
+        ("GET", "/api/v1/sandboxes/{id}"),
+        ("GET", "/api/v1/workspaces/{id}"),
+        ("GET", "/api/v1/agents"),
+        ("GET", "/api/v1/agents/{id}/transcript"),
+        (
+            "GET",
+            "/api/v2/agents/{agent_id}/responses/{response_id}/controls",
+        ),
+        ("GET", "/api/v2/responses/{response_id}"),
+        ("GET", "/api/v2/responses/{response_id}/events"),
+        ("GET", "/api/v2/responses/{response_id}/output"),
+        ("GET", "/api/v2/agents/{agent_id}/queued-inputs"),
+        ("GET", "/api/v1/agui/events"),
+        ("POST", "/api/v1/agents/{id}/input"),
+        ("POST", "/api/v1/agents/{id}/steer"),
+        ("POST", "/api/v1/agents/{id}/interrupt"),
+        ("POST", "/api/v1/agents/{id}/approvals/{request_id}"),
+    ] {
+        assert!(matches!(
+            opening_standing_check(false, true, method, Some(path)),
+            OpeningStandingCheck::OpeningRead
+        ));
+    }
+    for (method, path) in [
+        ("GET", None),
+        ("GET", Some("/api/v1/sandboxes/")),
+        ("HEAD", Some("/api/v1/sandboxes")),
+        ("PUT", Some("/api/v1/agents/{id}/input")),
+    ] {
+        assert!(matches!(
+            opening_standing_check(true, false, method, path),
+            OpeningStandingCheck::AccountGate
+        ));
+    }
+}
+
+#[test]
+fn unchecked_standing_is_unavailable() {
+    assert!(matches!(
+        account_standing_verdict(Some(false)),
+        StandingVerdict::Allow
+    ));
+    assert!(matches!(
+        account_standing_verdict(Some(true)),
+        StandingVerdict::Erasing
+    ));
+    assert!(matches!(
+        account_standing_verdict(None),
+        StandingVerdict::Unavailable
+    ));
+}
+
+#[test]
+fn opening_evidence_preserves_each_read_result() {
+    assert!(matches!(
+        opening_standing_verdict(&Ok::<Option<u64>, u64>(Some(7))),
+        StandingVerdict::Allow
+    ));
+    assert!(matches!(
+        opening_standing_verdict(&Ok::<Option<u64>, u64>(None)),
+        StandingVerdict::Erasing
+    ));
+    assert!(matches!(
+        opening_standing_verdict(&Err::<Option<u64>, u64>(5)),
+        StandingVerdict::Unavailable
+    ));
+}
+
+#[test]
+fn sole_post_auth_key_preserves_the_exact_bytes() {
+    assert_eq!(
+        sole_post_auth_key(Some(b"repeat!"), false),
+        Some(b"repeat!".as_slice())
+    );
+    assert_eq!(sole_post_auth_key(Some(b"repeat!"), true), None);
+    assert_eq!(sole_post_auth_key(Some(b"re peat"), false), None);
+    assert_eq!(sole_post_auth_key(None, false), None);
+}
