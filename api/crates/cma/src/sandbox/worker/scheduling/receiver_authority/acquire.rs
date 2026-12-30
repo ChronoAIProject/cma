@@ -12,6 +12,61 @@ use crate::sandbox::worker::execution::SandboxOperationEffects;
 use crate::sandbox::worker::fenced_timeout::RollbackCause;
 use crate::store::{LostIssuance, OwnedLeaseRenewal};
 
+#[derive(Clone, Copy)]
+struct ReceiverGrantWindow {
+    phase: OpExecPhase,
+    lease_until_ms: i64,
+    deadline_at_ms: i64,
+    server_now_ms: i64,
+    placement_remaining_ms: i64,
+}
+
+#[derive(Clone, Copy)]
+enum ReceiverGrantStep {
+    Prepare { refresh_below_ms: i64 },
+    BeforeChallenge,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum ReceiverGrantPlan {
+    Refuse,
+    CheckAgain {
+        renew_operation: bool,
+        refresh_placement: bool,
+    },
+    Challenge,
+}
+
+fn receiver_grant_plan(
+    window: ReceiverGrantWindow,
+    lease_floor_ms: i64,
+    step: ReceiverGrantStep,
+) -> ReceiverGrantPlan {
+    let operation_ms = window.lease_until_ms.saturating_sub(window.server_now_ms);
+    let hard_ms = match window.phase {
+        OpExecPhase::Executing => window.deadline_at_ms.saturating_sub(window.server_now_ms),
+        OpExecPhase::FencingRollback => i64::MAX,
+    };
+    match step {
+        ReceiverGrantStep::Prepare { refresh_below_ms } => {
+            if hard_ms <= lease_floor_ms {
+                return ReceiverGrantPlan::Refuse;
+            }
+            ReceiverGrantPlan::CheckAgain {
+                renew_operation: operation_ms < refresh_below_ms,
+                refresh_placement: window.placement_remaining_ms < refresh_below_ms,
+            }
+        }
+        ReceiverGrantStep::BeforeChallenge => {
+            if operation_ms.min(hard_ms).min(window.placement_remaining_ms) <= lease_floor_ms {
+                ReceiverGrantPlan::Refuse
+            } else {
+                ReceiverGrantPlan::Challenge
+            }
+        }
+    }
+}
+
 fn advance_server_time_ms(sampled_ms: i64, sampled_at: Instant) -> i64 {
     sampled_ms.saturating_add(i64::try_from(sampled_at.elapsed().as_millis()).unwrap_or(i64::MAX))
 }
@@ -337,24 +392,34 @@ impl<E: SandboxOperationEffects> RegisteredSandboxOperations<E> {
                 let (server_now_ms, server_sampled_at) =
                     resolve_server_clock(&self.store, status, &mut clock).await?;
                 let effective_now_ms = advance_server_time_ms(server_now_ms, server_sampled_at);
-                let op_remaining_ms = claim.lease.lease_until_ms.saturating_sub(effective_now_ms);
-                let hard_remaining_ms = if claim.lease.phase == OpExecPhase::Executing {
-                    claim.lease.deadline_at_ms.saturating_sub(effective_now_ms)
-                } else {
-                    i64::MAX
-                };
                 let placement_remaining_ms = i64::try_from(
                     view.valid_until()
                         .saturating_duration_since(Instant::now())
                         .as_millis(),
                 )
                 .unwrap_or(i64::MAX);
-                if hard_remaining_ms <= lease_floor_ms {
+                let ReceiverGrantPlan::CheckAgain {
+                    renew_operation,
+                    refresh_placement,
+                } = receiver_grant_plan(
+                    ReceiverGrantWindow {
+                        phase: claim.lease.phase,
+                        lease_until_ms: claim.lease.lease_until_ms,
+                        deadline_at_ms: claim.lease.deadline_at_ms,
+                        server_now_ms: effective_now_ms,
+                        placement_remaining_ms,
+                    },
+                    lease_floor_ms,
+                    ReceiverGrantStep::Prepare {
+                        refresh_below_ms: min_ms,
+                    },
+                )
+                else {
                     return Ok(None);
-                }
+                };
                 let mut refreshed = false;
                 let mut attempted_refresh = false;
-                if op_remaining_ms < min_ms {
+                if renew_operation {
                     attempted_refresh = true;
                     match phases.renew_owned_operation_lease(claim).await? {
                         OwnedLeaseRenewal::Renewed(updated) => {
@@ -365,7 +430,7 @@ impl<E: SandboxOperationEffects> RegisteredSandboxOperations<E> {
                         OwnedLeaseRenewal::Mismatch => return Ok(None),
                     }
                 }
-                if placement_remaining_ms < min_ms {
+                if refresh_placement {
                     attempted_refresh = true;
                     let prev_until = view.valid_until();
                     if routing.refresh_placement_view(min_refresh).await {
@@ -415,12 +480,6 @@ impl<E: SandboxOperationEffects> RegisteredSandboxOperations<E> {
                 let (current_ms, sampled_at) =
                     resolve_server_clock(&self.store, status, &mut clock).await?;
                 let check_now_ms = advance_server_time_ms(current_ms, sampled_at);
-                let committed_op_ms = claim.lease.lease_until_ms.saturating_sub(check_now_ms);
-                let committed_hard_ms = if claim.lease.phase == OpExecPhase::Executing {
-                    claim.lease.deadline_at_ms.saturating_sub(check_now_ms)
-                } else {
-                    i64::MAX
-                };
                 let committed_placement_ms = i64::try_from(
                     committed_view
                         .valid_until()
@@ -428,10 +487,17 @@ impl<E: SandboxOperationEffects> RegisteredSandboxOperations<E> {
                         .as_millis(),
                 )
                 .unwrap_or(i64::MAX);
-                if committed_op_ms
-                    .min(committed_hard_ms)
-                    .min(committed_placement_ms)
-                    <= lease_floor_ms
+                if receiver_grant_plan(
+                    ReceiverGrantWindow {
+                        phase: claim.lease.phase,
+                        lease_until_ms: claim.lease.lease_until_ms,
+                        deadline_at_ms: claim.lease.deadline_at_ms,
+                        server_now_ms: check_now_ms,
+                        placement_remaining_ms: committed_placement_ms,
+                    },
+                    lease_floor_ms,
+                    ReceiverGrantStep::BeforeChallenge,
+                ) != ReceiverGrantPlan::Challenge
                 {
                     return Ok(None);
                 }
@@ -481,5 +547,77 @@ impl<E: SandboxOperationEffects> RegisteredSandboxOperations<E> {
                 },
             }),
         }))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn receiver_grant_floor_and_refresh_threshold_are_distinct() {
+        let window = ReceiverGrantWindow {
+            phase: OpExecPhase::Executing,
+            lease_until_ms: 12_000,
+            deadline_at_ms: 11_001,
+            server_now_ms: 10_000,
+            placement_remaining_ms: 1_999,
+        };
+        let plan = |window, step| receiver_grant_plan(window, 1_000, step);
+        assert_eq!(
+            plan(
+                window,
+                ReceiverGrantStep::Prepare {
+                    refresh_below_ms: 2_000
+                }
+            ),
+            ReceiverGrantPlan::CheckAgain {
+                renew_operation: false,
+                refresh_placement: true
+            },
+        );
+        assert_eq!(
+            plan(window, ReceiverGrantStep::BeforeChallenge),
+            ReceiverGrantPlan::Challenge
+        );
+
+        let short_hard = ReceiverGrantWindow {
+            deadline_at_ms: 11_000,
+            ..window
+        };
+        assert_eq!(
+            plan(
+                short_hard,
+                ReceiverGrantStep::Prepare {
+                    refresh_below_ms: 2_000
+                }
+            ),
+            ReceiverGrantPlan::Refuse,
+        );
+        for short in [
+            short_hard,
+            ReceiverGrantWindow {
+                lease_until_ms: 11_000,
+                ..window
+            },
+            ReceiverGrantWindow {
+                placement_remaining_ms: 1_000,
+                ..window
+            },
+        ] {
+            assert_eq!(
+                plan(short, ReceiverGrantStep::BeforeChallenge),
+                ReceiverGrantPlan::Refuse
+            );
+        }
+
+        let rollback = ReceiverGrantWindow {
+            phase: OpExecPhase::FencingRollback,
+            ..short_hard
+        };
+        assert_eq!(
+            plan(rollback, ReceiverGrantStep::BeforeChallenge),
+            ReceiverGrantPlan::Challenge
+        );
     }
 }
