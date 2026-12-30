@@ -1,5 +1,5 @@
 --- a/src/gateway_config_decision.rs
 +++ b/src/gateway_config_decision.rs
-@@ -104 +104 @@
--        if serialized[index] != b'/' {
-+        if serialized[index] != b'/' && serialized[index] != b'x' {
+@@ -109 +109 @@
+-    true
++    raw.len() == serialized.len()

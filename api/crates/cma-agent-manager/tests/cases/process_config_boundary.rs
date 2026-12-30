@@ -95,10 +95,43 @@ fn gateway_and_relay_keep_exact_route_policies() {
             .public_api_url,
         "https://gateway.example/A_1/v-2"
     );
+    for address in [
+        "https://gateway.example",
+        "http://localhost:8090/event-gateway",
+        "http://127.0.0.1:8090/event-gateway",
+        "http://[::1]:8090/event-gateway",
+    ] {
+        let mut configured = addresses;
+        configured[2].1 = address;
+        assert_eq!(
+            GatewayConfig::from_lookup(&mut lookup(&configured))
+                .unwrap()
+                .unwrap()
+                .public_api_url,
+            address,
+        );
+    }
+    let root = "https://gateway.example/";
+    let at_limit = format!("{root}{}", "a".repeat(2_048 - root.len()));
+    let above_limit = format!("{at_limit}a");
+    let mut configured = addresses;
+    configured[2].1 = &at_limit;
+    assert_eq!(
+        GatewayConfig::from_lookup(&mut lookup(&configured))
+            .unwrap()
+            .unwrap()
+            .public_api_url,
+        at_limit,
+    );
     for path in [
         "https://gateway.example/A//v2",
         "https://gateway.example/A%20B",
         "https://gateway.example/v2/",
+        "http://gateway.example/event-gateway",
+        "https://user@gateway.example/event-gateway",
+        "https://gateway.example/event-gateway?token=fixture",
+        "https://gateway.example/event-gateway#fixture",
+        &above_limit,
     ] {
         let mut configured = addresses;
         configured[2].1 = path;

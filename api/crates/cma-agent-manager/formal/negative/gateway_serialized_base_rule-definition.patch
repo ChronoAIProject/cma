@@ -2,4 +2,4 @@
 +++ b/src/gateway_config_decision_spec.rs
 @@ -31 +31 @@
 -    valid == (raw.len() > 0 && raw[raw.len() - 1] != 47
-+    valid ==> (raw.len() > 0 && raw[raw.len() - 1] != 47
++    raw.len() <= 2_048 ==> valid == (raw.len() > 0 && raw[raw.len() - 1] != 47
