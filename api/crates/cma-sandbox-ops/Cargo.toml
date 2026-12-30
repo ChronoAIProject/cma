@@ -293,6 +293,7 @@ items = [
     "rules::original_boot_present",
     "rules::policy_limits",
     "rules::proof_current",
+    "rules::finish_startup_phases",
     "rules::record_startup_phase",
     "rules::recovery_process",
     "rules::recovery_read",

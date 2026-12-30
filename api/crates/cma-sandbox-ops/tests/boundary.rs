@@ -325,6 +325,23 @@ fn orphan_phase_rule() {
 }
 
 #[test]
+fn finish_startup_phases_rule() {
+    let before = StartupPhaseDurations {
+        open_conversation_ms: Some(4),
+        open_context_ms: Some(7),
+        open_intent_ms: None,
+        open_runtime_ms: Some(9),
+    };
+    let result = finish_startup_phases(before, u128::from(u64::MAX) + 2);
+    assert_eq!(result.open_conversation_ms, Some(1));
+    assert_eq!(result.open_context_ms, Some(7));
+    assert_eq!(result.open_intent_ms, None);
+    assert_eq!(result.open_runtime_ms, Some(9));
+    let limit = finish_startup_phases(before, u128::from(u64::MAX));
+    assert_eq!(limit.open_conversation_ms, Some(u64::MAX));
+}
+
+#[test]
 fn startup_phase_rule() {
     let result = record_startup_phase(
         StartupPhaseDurations {
