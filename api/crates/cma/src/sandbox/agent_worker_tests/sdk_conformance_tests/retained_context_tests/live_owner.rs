@@ -178,6 +178,17 @@ async fn live_owner_context_recovery(target_only: bool) {
             .with_ownership(Some(fixture.coordinator.clone()))
             .with_lazy_idle_attachments(Arc::new(OnDemandAttachments::new(Arc::default()))),
     );
+    harness
+        .worker
+        .install_scoped_operations(
+            ScopedAgentOperations {
+                controls: harness.worker.mongo_controls(store.clone()),
+                connections: harness.worker.scoped_connections(store.clone()),
+            },
+            store.scoped_agent_startup_writes().unwrap(),
+            layer3_adapter::codex::CodexConfig::default(),
+        )
+        .unwrap();
     let installed = fixture.reconcile_connections().await;
     let recovered = fixture.stored(&ready.id).await;
     let settled = recovered.conversation.operation.unwrap();
