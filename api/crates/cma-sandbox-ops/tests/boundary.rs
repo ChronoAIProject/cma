@@ -1746,7 +1746,7 @@ fn first_observed_handle_rule() {
 
 #[test]
 fn title_response_text_rule() {
-    use cma_sandbox_ops::review_rules::{title_response_text, TitleOutputPiece};
+    use cma_sandbox_ops::review_rules::{title_response_text, TitleOutputPiece, TitleTextSelection};
     let rows = [
         TitleOutputPiece { parent: Some("reasoning"), kind: Some("output_text"), text: Some("skip") },
         TitleOutputPiece { parent: Some("message"), kind: Some("output_text"), text: None },

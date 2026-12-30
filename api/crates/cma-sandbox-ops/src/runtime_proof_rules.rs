@@ -3,8 +3,6 @@ use std::collections::HashSet;
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
-use vstd::std_specs::hash::hash_set_inv;
-#[cfg(verus_keep_ghost)]
 include!("runtime_proof_rules_spec.rs");
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
@@ -15,14 +13,14 @@ pub struct RuntimeProofScope {
 
 impl RuntimeProofScope {
     // Rule — A fleet observation protects exactly the Sandbox IDs present in that inventory.
-    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures fleet_runtime_scope_rule(ids, &result)))]
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures fleet_runtime_scope_rule(ids, &result), runtime_scope_set_valid(&result)))]
     #[cfg_attr(verus_keep_ghost, allow(unused, verus_impl_method_marker))]
     pub fn fleet(ids: Vec<String>) -> Self {
         let mut pending = ids;
         let mut live = HashSet::with_capacity(pending.len());
         #[cfg_attr(verus_keep_ghost, verus_spec(
             invariant
-                hash_set_inv(&live),
+                vstd::std_specs::hash::hash_set_inv(&live),
                 pending@.len() <= ids@.len(),
                 pending@ == ids@.take(pending@.len() as int),
                 forall|id: Seq<char>| #[trigger] live.deep_view().contains(id)
@@ -33,7 +31,7 @@ impl RuntimeProofScope {
             let id = pending.pop().unwrap();
             live.insert(id);
             #[cfg(verus_keep_ghost)]
-            proof! {
+            ::vstd::prelude::proof! {
                 broadcast use {vstd::std_specs::hash::group_hash_axioms, vstd::set::group_set_lemmas};
                 reveal(vstd::laws_eq::obeys_deep_eq);
                 assert(vstd::laws_eq::obeys_deep_eq::<String>());
@@ -60,7 +58,7 @@ impl RuntimeProofScope {
     }
 
     // Rule — A candidate proof covers one exact Sandbox, and protects it only when observed present.
-    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures candidate_runtime_scope_rule(id, present, &result)))]
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures candidate_runtime_scope_rule(id, present, &result), runtime_scope_set_valid(&result)))]
     #[cfg_attr(verus_keep_ghost, allow(unused, verus_impl_method_marker))]
     pub fn for_candidate(id: String, present: bool) -> Self {
         let mut live = HashSet::new();
@@ -68,7 +66,7 @@ impl RuntimeProofScope {
             let copy = id.clone();
             live.insert(copy);
             #[cfg(verus_keep_ghost)]
-            proof! {
+            ::vstd::prelude::proof! {
                 broadcast use {vstd::std_specs::hash::group_hash_axioms, vstd::set::group_set_lemmas};
                 reveal(vstd::laws_eq::obeys_deep_eq);
                 assert(vstd::laws_eq::obeys_deep_eq::<String>());
@@ -95,13 +93,12 @@ impl RuntimeProofScope {
     }
 
     // Rule — Only a Sandbox ID exactly present in the observed live inventory is protected.
-    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures runtime_scope_protects_rule(self, id, result)))]
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => requires runtime_scope_set_valid(self), ensures runtime_scope_protects_rule(self, id, result)))]
     pub fn protects(&self, id: &str) -> bool {
-        #[cfg(verus_keep_ghost)]
-        proof! { use_type_invariant(self); }
         let result = self.live.contains(id);
         #[cfg(verus_keep_ghost)]
-        proof! {
+        ::vstd::prelude::proof! {
+            reveal(runtime_scope_set_valid);
             reveal(vstd::laws_eq::obeys_deep_eq);
             broadcast use {
                 vstd::std_specs::hash::group_hash_axioms,

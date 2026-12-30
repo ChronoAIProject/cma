@@ -1,10 +1,7 @@
 verus! {
 
-impl RuntimeProofScope {
-    #[verifier::type_invariant]
-    spec fn lawful_inventory(self) -> bool {
-        hash_set_inv(&self.live)
-    }
+pub closed spec fn runtime_scope_set_valid(scope: &RuntimeProofScope) -> bool {
+    vstd::std_specs::hash::hash_set_inv(&scope.live)
 }
 
 pub closed spec fn runtime_proof_candidate(scope: &RuntimeProofScope) -> Option<Seq<char>> {
