@@ -1,0 +1,8 @@
+--- a/src/command_control_resources/rules.rs
++++ b/src/command_control_resources/rules.rs
+@@ -35,4 +35,3 @@
+     match target {
+-        Some(target) => Lookup::WithControl(target),
+-        None => Lookup::ResourceOnly,
++        Some(_) | None => Lookup::ResourceOnly,
+     }

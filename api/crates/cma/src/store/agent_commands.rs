@@ -15,7 +15,6 @@ pub(super) mod audit;
 pub(in crate::store) mod batch_settle;
 pub(super) mod binding;
 pub(super) mod command_review;
-#[path = "../../../cma-core-store/src/command_control_resources.rs"]
 mod control_resources;
 mod indexes;
 mod interrupting_message;

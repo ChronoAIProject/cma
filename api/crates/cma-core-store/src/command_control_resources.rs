@@ -1,46 +1,67 @@
-use layer2_core::ids::AgentId;
+//! Read bounded resource and command evidence within the caller's control snapshot.
+
 use layer2_core::sandbox::{
     agent_io::{CommandLedgerError, TargetedControlReservation},
     Agent, Sandbox,
 };
 use mongodb::{
     bson::{doc, Document},
-    ClientSession,
+    ClientSession, Collection,
 };
 
-use super::ApplyError;
-use crate::store::{agents::read_agent, sandbox_mongo::MongoSandboxStore, sandboxes::read_sandbox};
+pub mod rules;
+
+use rules::{control_row, lookup, Lookup, Row};
 
 #[derive(Default)]
-pub(super) struct TargetRows {
-    pub(super) existing: Option<Document>,
-    pub(super) response: Option<Document>,
+pub struct TargetRows {
+    pub existing: Option<Document>,
+    pub response: Option<Document>,
 }
 
-/// Read the original rows in the control transaction. Emit them separately so two
-/// valid records need not fit in a single BSON result. The caller checks policy
-/// after validating the observed resource identity.
-pub(super) async fn read(
-    store: &MongoSandboxStore,
-    agent_id: &AgentId,
+#[derive(Debug)]
+pub enum ReadError {
+    Ledger(CommandLedgerError),
+    Driver(mongodb::error::Error),
+}
+
+impl From<mongodb::error::Error> for ReadError {
+    fn from(error: mongodb::error::Error) -> Self {
+        Self::Driver(error)
+    }
+}
+
+pub struct Collections<'a> {
+    pub agents: &'a Collection<Document>,
+    pub sandboxes: &'a str,
+    pub policies: &'a str,
+    pub commands: &'a str,
+}
+
+// formal: core — Run the bounded BSON aggregation and decode retained rows in their original order. | command_control_resources::rules::control_row
+pub async fn read(
+    source: Collections<'_>,
+    agent_id: &str,
     target: Option<&TargetedControlReservation>,
     session: &mut ClientSession,
-) -> Result<(Document, Agent, Sandbox, Option<Document>, TargetRows), ApplyError> {
+    decode_agent: impl FnOnce(&Document) -> Result<Agent, CommandLedgerError>,
+    decode_sandbox: impl FnOnce(&Document) -> Result<Sandbox, CommandLedgerError>,
+) -> Result<(Document, Agent, Sandbox, Option<Document>, TargetRows), ReadError> {
+    let plan = lookup(target);
     let mut pipeline = vec![
-        doc! { "$match": { "_id": agent_id.as_str() } },
+        doc! { "$match": { "_id": agent_id } },
         doc! { "$replaceWith": { "agent": "$$ROOT" } },
-        doc! { "$lookup": { "from": store.sandboxes.name(), "localField": "agent.sandbox_id",
+        doc! { "$lookup": { "from": source.sandboxes, "localField": "agent.sandbox_id",
         "foreignField": "_id", "pipeline": [{ "$limit": 1 }], "as": "parent" } },
-        doc! { "$lookup": { "from": store.resource_policies.name(), "localField": "parent._id",
+        doc! { "$lookup": { "from": source.policies, "localField": "parent._id",
         "foreignField": "_id", "pipeline": [{ "$limit": 1 }], "as": "policy" } },
     ];
     let mut rows = vec![
         mongodb::bson::Bson::from("$agent"),
         doc! { "$ifNull": [{ "$first": "$parent" }, {}] }.into(),
     ];
-    if let Some(target) = target {
-        // The two unique command indexes bound the results. Keep the rows
-        // separate so a large source never has to fit beside its parent.
+    if let Lookup::WithControl(target) = &plan {
+        // Keep the bounded command rows separate so a source never has to fit beside its parent.
         for (field, filter) in [
             (
                 "control",
@@ -51,7 +72,7 @@ pub(super) async fn read(
                 doc! { "response_id": target.target.response_id.as_str() },
             ),
         ] {
-            pipeline.push(doc! { "$lookup": { "from": store.agent_commands.name(),
+            pipeline.push(doc! { "$lookup": { "from": source.commands,
             "pipeline": [{ "$match": filter }, { "$limit": 1 }], "as": field } });
             rows.push(doc! { "$ifNull": [{ "$first": format!("${field}") }, {}] }.into());
         }
@@ -61,38 +82,46 @@ pub(super) async fn read(
         doc! { "$unwind": "$rows" },
         doc! { "$replaceWith": "$rows" },
     ]);
-    let mut rows = store
+    let mut rows = source
         .agents
         .aggregate(pipeline)
         .batch_size(6)
         .session(&mut *session)
         .await?;
-    let agent_row = rows
-        .next(&mut *session)
-        .await
-        .transpose()?
-        .ok_or(CommandLedgerError::NotFound)?;
-    let agent = read_agent(&agent_row).map_err(|_| CommandLedgerError::Corrupt)?;
-    let parent_row = rows
-        .next(&mut *session)
-        .await
-        .transpose()?
-        .ok_or(CommandLedgerError::NotFound)?;
-    if parent_row.is_empty() {
-        return Err(CommandLedgerError::NotFound.into());
-    }
-    let parent = read_sandbox(&parent_row).map_err(|_| CommandLedgerError::Corrupt)?;
+    read_rows(
+        plan,
+        async || rows.next(&mut *session).await.transpose(),
+        decode_agent,
+        decode_sandbox,
+    )
+    .await
+}
+
+// formal: core — Consume the required Agent and parent before optional command and policy rows. | command_control_resources::rules::control_row
+pub async fn read_rows<T, A, P>(
+    plan: Lookup<T>,
+    mut next: impl AsyncFnMut() -> mongodb::error::Result<Option<Document>>,
+    decode_agent: impl FnOnce(&Document) -> Result<A, CommandLedgerError>,
+    decode_sandbox: impl FnOnce(&Document) -> Result<P, CommandLedgerError>,
+) -> Result<(Document, A, P, Option<Document>, TargetRows), ReadError> {
+    let agent_row = next()
+        .await?
+        .ok_or(ReadError::Ledger(CommandLedgerError::NotFound))?;
+    let agent = decode_agent(&agent_row).map_err(ReadError::Ledger)?;
+    let parent = match control_row(next().await?.map(|row| (row.is_empty(), row))) {
+        Row::Present(row) => decode_sandbox(&row).map_err(ReadError::Ledger)?,
+        Row::Missing | Row::Empty => return Err(ReadError::Ledger(CommandLedgerError::NotFound)),
+    };
     let mut commands = TargetRows::default();
-    if target.is_some() {
+    if let Lookup::WithControl(_) = plan {
         for slot in [&mut commands.existing, &mut commands.response] {
-            let row = rows
-                .next(&mut *session)
-                .await
-                .transpose()?
-                .ok_or(CommandLedgerError::Corrupt)?;
-            *slot = (!row.is_empty()).then_some(row);
+            match control_row(next().await?.map(|row| (row.is_empty(), row))) {
+                Row::Present(row) => *slot = Some(row),
+                Row::Empty => {}
+                Row::Missing => return Err(ReadError::Ledger(CommandLedgerError::Corrupt)),
+            }
         }
     }
-    let policy = rows.next(&mut *session).await.transpose()?;
+    let policy = next().await?;
     Ok((agent_row, agent, parent, policy, commands))
 }
