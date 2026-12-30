@@ -7,5 +7,5 @@
 -    (result is Succeeded) == succeeded && (result is Refused) == refused
 +    (result is Refused) == refused
  }
- 
+
  pub open spec fn request_route_rule(route: Option<&str>, result: &str) -> bool {

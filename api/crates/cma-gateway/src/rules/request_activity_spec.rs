@@ -1,3 +1,4 @@
+use vstd::prelude::proof;
 use vstd::string::StringSliceAdditionalSpecFns;
 
 verus! {

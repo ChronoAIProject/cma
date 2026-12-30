@@ -1,6 +1,6 @@
 --- a/src/rules/request_activity_spec.rs
 +++ b/src/rules/request_activity_spec.rs
-@@ -40,7 +40,7 @@
+@@ -40,6 +40,6 @@
      let carries_detail = set!["GET"@, "HEAD"@, "POST"@, "PUT"@, "PATCH"@, "DELETE"@].contains(method@);
      match result {
          None => !retained,
@@ -8,4 +8,3 @@
 +        Some(write) => retained && write.details == carries_detail,
      }
  }
- 
