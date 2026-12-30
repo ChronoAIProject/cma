@@ -100,6 +100,145 @@ async fn expired_claim_retries_known_abort_once() {
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_FAILPOINT_URI pointing at a failpoint-enabled replica set"]
+async fn expired_claim_reconciles_only_a_committed_successor() {
+    use mongodb::event::{command::CommandEvent, EventHandler};
+    use std::sync::{Arc, Mutex};
+
+    for commits in [true, false] {
+        let commit_sessions = Arc::new(Mutex::new(Vec::new()));
+        let recorded = Arc::clone(&commit_sessions);
+        let monitor = EventHandler::callback(move |event| {
+            if let CommandEvent::Started(event) = event {
+                if event.command_name == "commitTransaction" {
+                    recorded.lock().unwrap().push((
+                        event.command.get_document("lsid").unwrap().clone(),
+                        event.command["txnNumber"].clone(),
+                    ));
+                }
+            }
+        });
+        let fixture = Fixture::open_observed(
+            "CHRONO_TEST_MONGODB_FAILPOINT_URI",
+            ExpiredLease,
+            Some(monitor),
+        )
+        .await;
+        let phases = fixture.store.sandbox_phases("reviving");
+        let member = "fixture-owner-b";
+        let epoch = fixture.ctx.owner_epoch + 1;
+        let mut expected = row(&fixture).await;
+        let admin = fixture.client.database("admin");
+        let mut data = doc! {
+            "failCommands": ["commitTransaction"],
+            "appName": fixture.rows.namespace().db,
+            "errorLabels": ["UnknownTransactionCommitResult"],
+        };
+        if commits {
+            // A write concern error reports uncertainty after running the commit.
+            // MongoDB error_codes.yml assigns 50 to MaxTimeMSExpired.
+            data.insert(
+                "writeConcernError",
+                doc! {
+                    "code": 50_i32,
+                    "codeName": "MaxTimeMSExpired",
+                    "errmsg": "injected ambiguous Sandbox claim commit",
+                },
+            );
+        } else {
+            // A command error leaves the transaction uncommitted while the reply reports uncertainty.
+            data.insert("errorCode", 50_i32);
+        }
+        let before = admin
+            .run_command(doc! {
+                "configureFailPoint": "failCommand",
+                "mode": "alwaysOn",
+                "data": data,
+            })
+            .await
+            .unwrap();
+        commit_sessions.lock().unwrap().clear();
+        let outcome = phases
+            .claim_expired_operation(&fixture.ctx, member, epoch)
+            .await;
+        let after = admin
+            .run_command(doc! {"configureFailPoint": "failCommand", "mode": "off"})
+            .await
+            .unwrap();
+        let commits_seen = std::mem::take(&mut *commit_sessions.lock().unwrap());
+        assert!(commits_seen.len() >= 5);
+        assert_eq!(
+            failpoint_count(&after) - failpoint_count(&before),
+            i64::try_from(commits_seen.len()).unwrap()
+        );
+        assert!(commits_seen.iter().all(|commit| commit == &commits_seen[0]));
+        let successor = if commits {
+            let Confirmed::Replayed(successor) = outcome.unwrap() else {
+                panic!("a committed claim must replay from majority readback");
+            };
+            successor
+        } else {
+            assert!(matches!(outcome, Err(SandboxStoreError::Unavailable(_))));
+            assert_single_row(&fixture, &expected).await;
+            // End the abandoned server transaction before the ordinary reclaim.
+            admin
+                .run_command(doc! { "killSessions": [commits_seen[0].0.clone()] })
+                .await
+                .unwrap();
+            let Confirmed::Applied(successor) = phases
+                .claim_expired_operation(&fixture.ctx, member, epoch)
+                .await
+                .unwrap()
+            else {
+                panic!("an uncommitted claim must leave the original lease claimable");
+            };
+            successor
+        };
+        let duration = i64::try_from(ActiveOpLease::LEASE_DURATION.as_millis()).unwrap();
+        let granted_at = successor.lease.lease_until_ms - duration;
+        assert!(granted_at >= fixture.now_ms);
+        assert!(granted_at <= phases.server_time_ms().await.unwrap());
+        let mut expected_lease = expected.get_document("op_lease").unwrap().clone();
+        expected_lease.insert("owner_member", member);
+        expected_lease.insert(
+            "op_fence",
+            i64::try_from(fixture.ctx.lease.op_fence + 1).unwrap(),
+        );
+        expected_lease.insert(
+            "admitted_fence",
+            i64::try_from(fixture.ctx.lease.originating_fence()).unwrap(),
+        );
+        expected_lease.insert("lease_until_ms", successor.lease.lease_until_ms);
+        let mut expected_context = fixture.ctx.clone();
+        expected_context.owner_epoch = epoch;
+        expected_context.lease = bson::deserialize_from_document(expected_lease.clone()).unwrap();
+        assert_eq!(successor, expected_context);
+        assert_eq!(
+            fixture
+                .store
+                .read_admitted_sandbox_operation(
+                    &fixture.ctx.sandbox_id,
+                    layer2_core::sandbox_shard_id(fixture.ctx.resource_id()),
+                )
+                .await
+                .unwrap(),
+            Some(expected_context)
+        );
+        assert_eq!(
+            phases
+                .claim_expired_operation(&fixture.ctx, member, epoch)
+                .await
+                .unwrap(),
+            Confirmed::StaleFence
+        );
+        expected.insert("owner_epoch", i64::try_from(epoch).unwrap());
+        expected.insert("op_lease", expected_lease);
+        assert_single_row(&fixture, &expected).await;
+        fixture.drop_database().await;
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_FAILPOINT_URI pointing at a failpoint-enabled replica set"]
 async fn sandbox_lease_renewal_retries_known_abort_at_original_fence() {
     for command in ["update", "commitTransaction"] {
         let fixture = Fixture::open("CHRONO_TEST_MONGODB_FAILPOINT_URI", ActiveBudget).await;
