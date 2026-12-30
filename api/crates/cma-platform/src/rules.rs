@@ -1642,3 +1642,16 @@ pub fn sandbox_capacity_refusal(
         None
     }
 }
+
+/// Use the grouped relay and preview limits and the independently stored open limit.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures stored_concurrency_settings_rule(grouped, open_limit, result)))]
+pub fn stored_concurrency_settings(
+    grouped: ConcurrencySettings,
+    open_limit: Option<u16>,
+) -> ConcurrencySettings {
+    ConcurrencySettings {
+        ordinary_relay_requests: grouped.ordinary_relay_requests,
+        file_preview_concurrency: grouped.file_preview_concurrency,
+        agent_open_concurrency: open_limit,
+    }
+}

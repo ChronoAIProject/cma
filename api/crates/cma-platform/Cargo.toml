@@ -1160,6 +1160,7 @@ items = [
     "rules::agent_model",
     "rules::agent_open_limit",
     "rules::attribution_applies",
+    "rules::stored_concurrency_settings",
     "rules::stored_settings_revision",
     "rules::availability_refusal",
     "rules::budget_has_required_policies",

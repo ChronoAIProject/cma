@@ -1362,4 +1362,23 @@ pub fn check_platform_values() {
     assert(actual == Err(BudgetError::InvalidPolicy)); // checks platform_values_rule as platform_values with check_platform_values in budget_levels_preserve_order_rounding_and_reserve
 }
 
+pub fn check_stored_concurrency_settings(grouped: ConcurrencySettings, open_limit: Option<u16>) {
+    let retained = ConcurrencySettings {
+        ordinary_relay_requests: Some(7),
+        file_preview_concurrency: Some(5),
+        agent_open_concurrency: Some(12),
+    };
+    let with_limit = stored_concurrency_settings(retained, Some(3));
+    assert(with_limit.agent_open_concurrency == Some(3)); // checks stored_concurrency_settings_rule with check_stored_concurrency_settings in settings_concurrency_uses_the_grouped_limits_and_separate_open_limit
+    assert(with_limit.ordinary_relay_requests == Some(7));
+    assert(with_limit.file_preview_concurrency == Some(5));
+    let without_limit = stored_concurrency_settings(retained, None);
+    assert(without_limit.agent_open_concurrency is None);
+
+    let actual = stored_concurrency_settings(grouped, open_limit);
+    assert(actual.ordinary_relay_requests == grouped.ordinary_relay_requests);
+    assert(actual.file_preview_concurrency == grouped.file_preview_concurrency);
+    assert(actual.agent_open_concurrency == open_limit);
+}
+
 }

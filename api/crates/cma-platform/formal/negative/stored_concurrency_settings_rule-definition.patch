@@ -1,0 +1,9 @@
+diff --git a/src/rules_spec.rs b/src/rules_spec.rs
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -851,4 +851,4 @@
+     &&& result.ordinary_relay_requests == grouped.ordinary_relay_requests
+     &&& result.file_preview_concurrency == grouped.file_preview_concurrency
+-    &&& result.agent_open_concurrency == open_limit
++    &&& open_limit is Some ==> result.agent_open_concurrency is Some
+ }

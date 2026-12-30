@@ -845,4 +845,12 @@ pub open spec fn sandbox_capacity_rule(
     }
 }
 
+pub open spec fn stored_concurrency_settings_rule(
+    grouped: ConcurrencySettings, open_limit: Option<u16>, result: ConcurrencySettings,
+) -> bool {
+    &&& result.ordinary_relay_requests == grouped.ordinary_relay_requests
+    &&& result.file_preview_concurrency == grouped.file_preview_concurrency
+    &&& result.agent_open_concurrency == open_limit
+}
+
 }
