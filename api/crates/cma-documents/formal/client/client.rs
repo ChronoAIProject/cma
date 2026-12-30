@@ -1953,4 +1953,87 @@ pub fn check_indexed_listing_query(query: &cma_documents::document_artifacts::Do
     let result = indexed_listing_query("viewer", query);
     assert(result.subject@ == "viewer"@ && result.fetch == 10 && result.strictly_after is Some && result.strictly_after->Some_0@ == "cursor"@ && result.search is Some && result.search->Some_0@ == "literal.*"@); // checks indexed_listing_query_result with check_indexed_listing_query in indexed_listing_query_boundary
 }
+
+pub fn check_storage_scope() {
+    let result_0 = storage_scope(true);
+    let result_1 = storage_scope(false);
+    assert(result_0@ == "proxy object:read object:download"@ && result_1@ == "proxy object:create object:read object:download"@); // checks storage_scope_result with check_storage_scope in storage_scope_boundary
+}
+
+pub fn check_storage_retry_status() {
+    let result_0 = storage_retry_status(502);
+    let result_1 = storage_retry_status(504);
+    let result_2 = storage_retry_status(505);
+    let result_3 = storage_retry_status(403);
+    assert(result_0 == true && result_1 == true && result_2 == false && result_3 == false); // checks storage_retry_status_result with check_storage_retry_status in storage_retry_status_boundary
+}
+
+pub fn check_storage_retry_transport() {
+    let result_0 = storage_retry_transport(false,false,false,true);
+    let result_1 = storage_retry_transport(false,false,false,false);
+    assert(result_0 == true && result_1 == false); // checks storage_retry_transport_result with check_storage_retry_transport in storage_retry_transport_boundary
+}
+
+pub fn check_storage_get_jitter() {
+    let result_0 = storage_get_jitter(200);
+    let result_1 = storage_get_jitter(201);
+    assert(result_0 == 300 && result_1 == 100); // checks storage_get_jitter_result with check_storage_get_jitter in storage_get_jitter_boundary
+}
+
+pub fn check_storage_announced_length() {
+    let result_0 = storage_announced_length(None, 5);
+    let result_1 = storage_announced_length(Some(5), 5);
+    let result_2 = storage_announced_length(Some(6), 5);
+    assert(result_0 == Ok(()) && result_1 == Ok(()) && result_2 == Err(Corrupt)); // checks storage_announced_length_result with check_storage_announced_length in storage_announced_length_boundary
+}
+
+pub fn check_maintenance_admission() {
+    let result_0 = maintenance_admission(false, false);
+    let result_1 = maintenance_admission(true, false);
+    let result_2 = maintenance_admission(true, true);
+    assert(result_0 == Err(Unavailable) && result_1 == Err(Invalid) && result_2 == Ok(())); // checks maintenance_admission_result with check_maintenance_admission in maintenance_admission_boundary
+}
+
+pub fn check_token_next_generation() {
+    let result_0 = token_next_generation(5);
+    let result_1 = token_next_generation(u64::MAX);
+    assert(result_0 == Ok(6) && result_1 == Err(Unavailable)); // checks token_next_generation_result with check_token_next_generation in token_next_generation_boundary
+}
+
+pub fn check_token_failed_refresh() {
+    let result_0 = token_failed_refresh(0);
+    let result_1 = token_failed_refresh(3);
+    let result_2 = token_failed_refresh(4);
+    let result_3 = token_failed_refresh(u32::MAX);
+    assert(result_0 == (1, 2) && result_1 == (4, 16) && result_2 == (5, 30) && result_3 == (5, 30)); // checks token_failed_refresh_result with check_token_failed_refresh in token_failed_refresh_boundary
+}
+
+pub fn check_upload_digest_suffix() {
+    let exact = [b'/', b'a', b'.', b'm', b'd'];
+    let wrong_digest = [b'/', b'b', b'.', b'm', b'd'];
+    let wrong_slash = [b'-', b'a', b'.', b'm', b'd'];
+    let digest = [b'a'];
+    proof {
+        assert(exact@.subrange(1, 2) =~= digest@);
+        assert(wrong_digest@[1] != digest@[0]);
+    }
+    let valid = upload_digest_suffix(&exact, &digest);
+    let wrong = upload_digest_suffix(&wrong_digest, &digest);
+    let slash = upload_digest_suffix(&wrong_slash, &digest);
+    assert(valid && !wrong && !slash); // checks upload_digest_suffix_result with check_upload_digest_suffix in upload_digest_suffix_boundary
+}
+
+pub fn check_object_route() {
+    let download = object_route(None);
+    let original = object_route(Some((1, true)));
+    let successor = object_route(Some((2, false)));
+    assert(download == ObjectRoute::Download && original == (ObjectRoute::Upload { fenced: true, generation: 1, recreate: false }) && successor == (ObjectRoute::Upload { fenced: false, generation: 2, recreate: true })); // checks object_route_result with check_object_route in object_route_boundary
+}
+
+pub fn check_token_refresh_outcome() {
+    let updated = token_refresh_outcome(Ok(17u64), 9, 3);
+    let overflow = token_refresh_outcome(Ok(17u64), u64::MAX, 4);
+    let failed = token_refresh_outcome::<u64>(Err(Corrupt), 9, 0);
+    assert(updated == (TokenRefresh::Replace { value: 17u64, generation: 10, failures: 0 }) && overflow == (TokenRefresh::Keep { error: Unavailable, failures: 5, delay_seconds: 30 }) && failed == (TokenRefresh::Keep { error: Corrupt, failures: 1, delay_seconds: 2 })); // checks token_refresh_outcome_result with check_token_refresh_outcome in token_refresh_outcome_boundary
+}
 }

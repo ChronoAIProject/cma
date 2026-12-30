@@ -203,12 +203,7 @@ impl StorageMaintenance {
 impl DocumentBlobMaintenance for StorageMaintenance {
     // formal: blocked — tokio::time::timeout_at bounds the delete future. document_path checks the object key; the deployment gate runs before the clock is sampled.
     async fn delete(&self, key: &str) -> Result<BlobDeletion, BlobMaintenanceError> {
-        if !self.enabled {
-            return Err(DocumentError::Unavailable.into());
-        }
-        if !valid_key(key) {
-            return Err(DocumentError::Invalid.into());
-        }
+        crate::rules::maintenance_admission(self.enabled, valid_key(key))?;
         let deadline = Instant::now() + OPERATION_TIMEOUT;
         tokio::time::timeout_at(deadline, self.delete_object(key, deadline))
             .await
@@ -221,14 +216,9 @@ impl DocumentBlobMaintenance for StorageMaintenance {
         prefix: &str,
         cursor: Option<&str>,
     ) -> Result<BlobPage, BlobMaintenanceError> {
-        if !self.enabled {
-            return Err(DocumentError::Unavailable.into());
-        }
-        if !valid_document_blob_prefix(prefix)
-            || cursor.is_some_and(|cursor| cursor.len() > MAX_BLOB_CURSOR_BYTES)
-        {
-            return Err(DocumentError::Invalid.into());
-        }
+        let valid = valid_document_blob_prefix(prefix)
+            && cursor.is_none_or(|cursor| cursor.len() <= MAX_BLOB_CURSOR_BYTES);
+        crate::rules::maintenance_admission(self.enabled, valid)?;
         let deadline = Instant::now() + OPERATION_TIMEOUT;
         tokio::time::timeout_at(deadline, self.list_objects(prefix, cursor, deadline))
             .await

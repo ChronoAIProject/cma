@@ -85,11 +85,7 @@ impl StorageDocuments {
             origin,
             config.client_id.clone(),
             config.client_secret.clone(),
-            if read_only {
-                "proxy object:read object:download"
-            } else {
-                "proxy object:create object:read object:download"
-            },
+            crate::rules::storage_scope(read_only),
         );
         Ok(Arc::new(Self {
             http,
@@ -109,14 +105,25 @@ impl StorageDocuments {
             return Err(DocumentError::Invalid);
         }
         let mut url = storage_objects_url(&self.config).map_err(|_| DocumentError::Unavailable)?;
-        if write.is_none() {
+        use crate::rules::ObjectRoute;
+        let route =
+            crate::rules::object_route(write.map(|(_, generation, fenced)| (generation, fenced)));
+        if route == ObjectRoute::Download {
             url.path_segments_mut()
                 .map_err(|_| DocumentError::Unavailable)?
                 .push("download");
         }
         url.query_pairs_mut().append_pair("key", key);
-        if let Some((sha, generation, require_frame)) = write {
-            if require_frame {
+        if let (
+            Some((sha, _, _)),
+            ObjectRoute::Upload {
+                fenced,
+                generation,
+                recreate,
+            },
+        ) = (write, route)
+        {
+            if fenced {
                 url.path_segments_mut()
                     .map_err(|_| DocumentError::Unavailable)?
                     .push("fenced-v2");
@@ -125,7 +132,7 @@ impl StorageDocuments {
                 .append_pair("contentType", "text/markdown; charset=utf-8")
                 .append_pair("mutationGeneration", &generation.to_string())
                 .append_pair("contentSha256", sha);
-            if generation > 1 {
+            if recreate {
                 url.query_pairs_mut().append_pair("allowRecreate", "true");
             }
         }
@@ -168,7 +175,7 @@ impl StorageDocuments {
             if !response.status().is_success() {
                 return Err(RequestFailure {
                     error: DocumentError::Unavailable,
-                    retryable: matches!(response.status().as_u16(), 502..=504),
+                    retryable: crate::rules::storage_retry_status(response.status().as_u16()),
                 });
             }
             return Ok(response);
@@ -206,7 +213,7 @@ impl StorageDocuments {
             return Err(DocumentError::Invalid);
         }
         let sha = digest(&bytes);
-        if !key.ends_with(&format!("/{sha}.md")) {
+        if !crate::rules::upload_digest_suffix(key.as_bytes(), sha.as_bytes()) {
             return Err(DocumentError::Invalid);
         }
         let size = bytes.len() as u64;
@@ -276,7 +283,10 @@ impl StorageDocuments {
                     ) =>
                 {
                     let random = uuid::Uuid::new_v4().as_u128() as u64;
-                    tokio::time::sleep(Duration::from_millis(100 + random % 201)).await;
+                    tokio::time::sleep(Duration::from_millis(crate::rules::storage_get_jitter(
+                        random,
+                    )))
+                    .await;
                 }
                 Err(failure) => return Err(failure.error),
             }
@@ -359,10 +369,12 @@ impl From<reqwest::Error> for RequestFailure {
     fn from(error: reqwest::Error) -> Self {
         Self {
             error: DocumentError::Unavailable,
-            retryable: error.is_connect()
-                || error.is_timeout()
-                || error.is_request()
-                || error.is_body(),
+            retryable: crate::rules::storage_retry_transport(
+                error.is_connect(),
+                error.is_timeout(),
+                error.is_request(),
+                error.is_body(),
+            ),
         }
     }
 }
@@ -374,9 +386,7 @@ async fn bounded(response: Response, max: usize) -> Result<Vec<u8>, DocumentErro
 }
 // formal: blocked — reqwest::Response::content_length and chunk supply the size hint and incoming packets. chunk_fits checks every retained size before append.
 async fn read_body(mut response: Response, max: usize) -> Result<Vec<u8>, RequestFailure> {
-    if response.content_length().is_some_and(|n| n > max as u64) {
-        return Err(DocumentError::Corrupt.into());
-    }
+    crate::rules::storage_announced_length(response.content_length(), max as u64)?;
     let mut body = Vec::new();
     while let Some(chunk) = response.chunk().await? {
         if !crate::rules::chunk_fits(body.len(), chunk.len(), max) {

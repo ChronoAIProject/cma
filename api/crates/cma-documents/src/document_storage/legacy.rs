@@ -28,14 +28,7 @@ impl StorageDocuments {
                 ("grant_type", "client_credentials"),
                 ("client_id", self.config.client_id.as_str()),
                 ("client_secret", self.config.client_secret.as_str()),
-                (
-                    "scope",
-                    if self.read_only {
-                        "proxy object:read object:download"
-                    } else {
-                        "proxy object:create object:read object:download"
-                    },
-                ),
+                ("scope", crate::rules::storage_scope(self.read_only)),
             ])
             .send()
             .await

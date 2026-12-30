@@ -67,12 +67,8 @@ impl StorageMaintenance {
         key: &str,
         generation: u64,
     ) -> Result<ConfirmedDeletion, BlobMaintenanceError> {
-        if !self.enabled {
-            return Err(DocumentError::Unavailable.into());
-        }
-        if !valid_key(key) || !crate::rules::delete_generation(generation) {
-            return Err(DocumentError::Invalid.into());
-        }
+        let valid = valid_key(key) && crate::rules::delete_generation(generation);
+        crate::rules::maintenance_admission(self.enabled, valid)?;
         let deadline = Instant::now() + OPERATION_TIMEOUT;
         tokio::time::timeout_at(deadline, async {
             let mut url = self.objects.clone();

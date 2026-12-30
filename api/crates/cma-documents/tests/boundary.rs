@@ -4165,3 +4165,116 @@ fn indexed_listing_query_boundary() {
         26,
     );
 }
+
+#[test]
+fn storage_scope_boundary() {
+    assert_eq!(storage_scope(true), "proxy object:read object:download");
+    assert_eq!(
+        storage_scope(false),
+        "proxy object:create object:read object:download"
+    );
+}
+
+#[test]
+fn storage_retry_status_boundary() {
+    assert_eq!(storage_retry_status(502), true);
+    assert_eq!(storage_retry_status(504), true);
+    assert_eq!(storage_retry_status(505), false);
+    assert_eq!(storage_retry_status(403), false);
+}
+
+#[test]
+fn storage_retry_transport_boundary() {
+    assert_eq!(storage_retry_transport(false, false, false, true), true);
+    assert_eq!(storage_retry_transport(false, false, false, false), false);
+}
+
+#[test]
+fn storage_get_jitter_boundary() {
+    assert_eq!(storage_get_jitter(200), 300);
+    assert_eq!(storage_get_jitter(201), 100);
+}
+
+#[test]
+fn storage_announced_length_boundary() {
+    assert_eq!(storage_announced_length(None, 5), Ok(()));
+    assert_eq!(storage_announced_length(Some(5), 5), Ok(()));
+    assert_eq!(storage_announced_length(Some(6), 5), Err(Corrupt));
+}
+
+#[test]
+fn maintenance_admission_boundary() {
+    assert_eq!(maintenance_admission(false, false), Err(Unavailable));
+    assert_eq!(maintenance_admission(true, false), Err(Invalid));
+    assert_eq!(maintenance_admission(true, true), Ok(()));
+}
+
+#[test]
+fn token_next_generation_boundary() {
+    assert_eq!(token_next_generation(5), Ok(6));
+    assert_eq!(token_next_generation(u64::MAX), Err(Unavailable));
+}
+
+#[test]
+fn token_failed_refresh_boundary() {
+    assert_eq!(token_failed_refresh(0), (1, 2));
+    assert_eq!(token_failed_refresh(3), (4, 16));
+    assert_eq!(token_failed_refresh(4), (5, 30));
+    assert_eq!(token_failed_refresh(u32::MAX), (5, 30));
+}
+
+#[test]
+fn upload_digest_suffix_boundary() {
+    assert!(upload_digest_suffix(b"documents/0123.md", b"0123"));
+    assert!(!upload_digest_suffix(b"documents/0124.md", b"0123"));
+    assert!(!upload_digest_suffix(b"documents-0123.md", b"0123"));
+}
+
+#[test]
+fn object_route_boundary() {
+    assert_eq!(object_route(None), ObjectRoute::Download);
+    assert_eq!(
+        object_route(Some((1, true))),
+        ObjectRoute::Upload {
+            fenced: true,
+            generation: 1,
+            recreate: false
+        }
+    );
+    assert_eq!(
+        object_route(Some((2, false))),
+        ObjectRoute::Upload {
+            fenced: false,
+            generation: 2,
+            recreate: true
+        }
+    );
+}
+
+#[test]
+fn token_refresh_outcome_boundary() {
+    assert_eq!(
+        token_refresh_outcome(Ok(17), 9, 3),
+        TokenRefresh::Replace {
+            value: 17,
+            generation: 10,
+            failures: 0
+        }
+    );
+    assert_eq!(
+        token_refresh_outcome(Ok(17), u64::MAX, 4),
+        TokenRefresh::Keep {
+            error: Unavailable,
+            failures: 5,
+            delay_seconds: 30
+        }
+    );
+    assert_eq!(
+        token_refresh_outcome::<u64>(Err(Corrupt), 9, 0),
+        TokenRefresh::Keep {
+            error: Corrupt,
+            failures: 1,
+            delay_seconds: 2
+        }
+    );
+}

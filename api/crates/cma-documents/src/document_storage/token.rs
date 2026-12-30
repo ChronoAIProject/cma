@@ -9,8 +9,6 @@ use tokio::{
 };
 use zeroize::Zeroizing;
 
-const REFRESH_BACKOFF_MIN: Duration = Duration::from_secs(2);
-const REFRESH_BACKOFF_MAX: Duration = Duration::from_secs(30);
 const REFRESH_AHEAD_FRACTION: f64 = 0.2;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -117,7 +115,7 @@ impl StorageToken {
         result.as_ref().unwrap().clone()
     }
 
-    // formal: blocked — tokio::spawn, tokio::time::timeout and watch::Sender coordinate the refresh result and waiters. Publishing the cache state and next generation remains open.
+    // formal: blocked — tokio::spawn, timeout, Mutex and watch::Sender coordinate exchange, cache publication and waiters. token_refresh_outcome fixes the replacement, generation, failure count and base delay before the clock and jitter are applied.
     fn start(&self, state: &mut State) {
         let (sender, receiver) = watch::channel(None);
         state.flight = Some(receiver);
@@ -129,29 +127,38 @@ impl StorageToken {
                 .await
                 .unwrap_or(Err(DocumentError::Unavailable));
             let mut state = token.state.lock().await;
-            let result = result.and_then(|(value, lifetime)| {
-                state.generation = state
-                    .generation
-                    .checked_add(1)
-                    .ok_or(DocumentError::Unavailable)?;
-                let generation = TokenGeneration(state.generation);
-                state.cached = Some(CachedToken {
-                    value: value.clone(),
-                    generation,
-                    expires: Instant::now() + lifetime,
-                    lifetime,
-                });
-                Ok((value, generation))
-            });
-            if result.is_ok() {
-                state.failures = 0;
-                state.retry_at = Instant::now();
-            } else {
-                state.failures = state.failures.saturating_add(1).min(5);
-                let delay =
-                    (REFRESH_BACKOFF_MIN * (1 << (state.failures - 1))).min(REFRESH_BACKOFF_MAX);
-                state.retry_at = Instant::now() + (token.jitter)(delay);
-            }
+            use crate::rules::TokenRefresh;
+            let result =
+                match crate::rules::token_refresh_outcome(result, state.generation, state.failures)
+                {
+                    TokenRefresh::Replace {
+                        value: (value, lifetime),
+                        generation,
+                        failures,
+                    } => {
+                        state.generation = generation;
+                        let generation = TokenGeneration(generation);
+                        state.cached = Some(CachedToken {
+                            value: value.clone(),
+                            generation,
+                            expires: Instant::now() + lifetime,
+                            lifetime,
+                        });
+                        state.failures = failures;
+                        state.retry_at = Instant::now();
+                        Ok((value, generation))
+                    }
+                    TokenRefresh::Keep {
+                        error,
+                        failures,
+                        delay_seconds,
+                    } => {
+                        state.failures = failures;
+                        state.retry_at =
+                            Instant::now() + (token.jitter)(Duration::from_secs(delay_seconds));
+                        Err(error)
+                    }
+                };
             state.flight = None;
             sender.send_replace(Some(result));
         });
@@ -197,4 +204,53 @@ fn jitter(delay: Duration) -> Duration {
     let millis = delay.as_millis() as u64;
     let random = uuid::Uuid::new_v4().as_u128() as u64;
     Duration::from_millis(crate::rules::retry_jitter(millis, random))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::dependency_test_support::Peer;
+    use serde_json::json;
+
+    #[tokio::test]
+    async fn refresh_generation_overflow_keeps_cache_and_clears_flight() {
+        let mut peer = Peer::start().await;
+        let mut token = StorageToken::new(
+            Client::new(),
+            peer.origin.parse().unwrap(),
+            "fixture".into(),
+            Zeroizing::new("fixture-secret".into()),
+            "storage:read",
+        );
+        token.jitter = |delay| delay;
+        let initial = tokio::spawn({
+            let token = token.clone();
+            async move { token.current(None).await }
+        });
+        peer.next()
+            .await
+            .json(json!({"access_token":"original", "expires_in":3600}));
+        assert_eq!(initial.await.unwrap().unwrap().0.as_str(), "original");
+
+        let mut flight = {
+            let mut state = token.state.lock().await;
+            state.generation = u64::MAX;
+            state.cached.as_mut().unwrap().generation = TokenGeneration(u64::MAX);
+            token.start(&mut state);
+            state.flight.as_ref().unwrap().clone()
+        };
+        let request = peer.next().await;
+        let before = Instant::now();
+        request.json(json!({"access_token":"replacement", "expires_in":3600}));
+        assert!(matches!(
+            &*flight.wait_for(Option::is_some).await.unwrap(),
+            Some(Err(DocumentError::Unavailable))
+        ));
+        let state = token.state.lock().await;
+        assert!(state.flight.is_none());
+        assert_eq!(state.generation, u64::MAX);
+        assert_eq!(state.failures, 1);
+        assert!(state.retry_at >= before + Duration::from_secs(2));
+        assert_eq!(state.cached.as_ref().unwrap().value.as_str(), "original");
+    }
 }
