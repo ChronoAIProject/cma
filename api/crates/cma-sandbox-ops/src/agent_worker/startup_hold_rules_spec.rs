@@ -33,6 +33,16 @@ pub open spec fn count_closed_holds_rule(closed: Seq<bool>, count: usize) -> boo
     count <= closed.len() && count as nat == closed_count(closed, closed.len())
 }
 
+pub open spec fn excluded_hold_prefix(closed: Seq<bool>, prefix: int, selected: Seq<usize>) -> bool {
+    &&& forall|position: int| 0 <= position < selected.len() ==>
+        (0 <= #[trigger] selected[position] < prefix && closed[selected[position] as int])
+    &&& forall|i: usize| (i as int) < prefix ==> (#[trigger] selected.contains(i) <==> closed[i as int])
+}
+
+pub open spec fn closed_hold_exclusions_rule(closed: Seq<bool>, selected: Seq<usize>) -> bool {
+    excluded_hold_prefix(closed, closed.len() as int, selected)
+}
+
 pub open spec fn deadline_eligible(
     deadlines: Seq<Option<i128>>, index: int, not_after: Option<i128>, after: Option<(i128, usize)>,
 ) -> bool {

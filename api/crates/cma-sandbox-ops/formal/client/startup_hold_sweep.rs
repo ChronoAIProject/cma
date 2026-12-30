@@ -26,6 +26,26 @@ pub fn check_count_closed_holds_rule(closed: &[bool]) {
     assert(resuming == 0);
 }
 
+pub fn check_closed_hold_exclusions_rule(closed: &[bool]) {
+    let selected = closed_hold_exclusions(closed);
+    assert(forall|i: usize| (i as int) < closed@.len() ==> (#[trigger] selected@.contains(i) <==> closed@[i as int])); // checks closed_hold_exclusions_rule with startup_hold_sweep::check_closed_hold_exclusions_rule in startup_hold_sweep::discovery_excludes_reserved_closed_holds_but_not_resuming_holds
+    assert forall|position: int| 0 <= position < selected@.len() implies
+        0 <= #[trigger] selected@[position] < closed@.len() && closed@[selected@[position] as int] by {};
+
+    // Both entries have no probe wake. The first retains Closed with a permit;
+    // the second has already moved to Resuming.
+    let mixed: &[bool] = &[true, false];
+    let selected = closed_hold_exclusions(mixed);
+    proof {
+        assert(mixed@ =~= seq![true, false]);
+        assert(mixed@.len() == 2 && mixed@[0] && !mixed@[1]);
+        assert((selected@.contains(0usize) <==> mixed@[0])
+            && (selected@.contains(1usize) <==> mixed@[1]));
+        assert(selected@.contains(0usize) && !selected@.contains(1usize));
+    }
+    assert(selected@.contains(0) && !selected@.contains(1));
+}
+
 pub fn check_first_hold_deadline_rule(floor: i128, ceiling: i128) {
     let deadlines: &[Option<i128>] = &[Some(floor), Some(floor)];
     let result = first_hold_deadline(deadlines, Some(ceiling), None);

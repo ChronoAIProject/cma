@@ -74,6 +74,7 @@ items = [
     "agent_worker::startup_hold_rules::ProbeDeadlines::Closed::reselect",
     "agent_worker::startup_hold_rules::ProbeDeadlines::Closed::search",
     "agent_worker::startup_hold_rules::ProbeDeadlines::Resuming",
+    "agent_worker::startup_hold_rules::closed_hold_exclusions",
     "agent_worker::startup_hold_rules::count_closed_holds",
     "agent_worker::startup_hold_rules::first_hold_deadline",
     "agent_worker::startup_hold_rules::hold_wake_deadline",
