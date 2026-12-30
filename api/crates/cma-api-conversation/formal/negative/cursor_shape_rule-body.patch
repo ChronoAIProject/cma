@@ -1,7 +1,7 @@
 --- a/src/replay_rules.rs
 +++ b/src/replay_rules.rs
-@@ -830,3 +830,3 @@
- pub fn cursor_shape_matches(bytes: usize, prefix_matches: bool, incarnation: &[u8]) -> bool {
--    if bytes > 128 || !prefix_matches {
-+    if bytes >= 128 || !prefix_matches {
+@@ -1142,3 +1142,3 @@
+     let prefix_len = if page { 5 } else { 4 };
+-    if bytes.len() > 128 || bytes.len() < prefix_len + 65 {
++    if bytes.len() >= 128 || bytes.len() < prefix_len + 65 {
          return false;

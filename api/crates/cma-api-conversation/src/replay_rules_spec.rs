@@ -167,8 +167,8 @@ verus! {
         }
     }
 
-    pub open spec fn cursor_shape_rule(bytes: usize, prefix_matches: bool, incarnation: Seq<u8>) -> bool {
-        bytes <= 128 && prefix_matches && incarnation_rule(incarnation)
+    pub open spec fn cursor_shape_rule(bytes: Seq<u8>, page: bool, result: bool) -> bool {
+        result <==> cursor_wire_valid(bytes, page)
     }
 
     pub open spec fn incarnation_rule(bytes: Seq<u8>) -> bool {

@@ -2,6 +2,6 @@
 +++ b/src/report_validation_spec.rs
 @@ -198,3 +198,3 @@
      result: Result<(), QueryRefusal>) -> bool {
--    result == if search.len() == 0 || literal_text(search, blank, 128) { Ok(()) }
-+    result == if search.len() <= 2 || literal_text(search, blank, 128) { Ok(()) }
+-    result == if search.spec_bytes().len() == 0 || literal_text(search, 128) { Ok(()) }
++    result == if search.spec_bytes().len() == 0 || search@ == " "@ || literal_text(search, 128) { Ok(()) }
          else { Err(QueryRefusal::Search) }

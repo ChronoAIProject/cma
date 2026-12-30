@@ -1082,30 +1082,18 @@ pub fn parse_event_coordinates(
 // Rule — The fixed prefix, incarnation and delimiter determine the two returned wire slices.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures cursor_fields_rule(bytes@, page, result)))]
 pub fn cursor_fields(bytes: &[u8], page: bool) -> Option<(&[u8], &[u8])> {
+    if !cursor_shape_matches(bytes, page) {
+        return None;
+    }
     let prefix_len = if page { 5 } else { 4 };
-    if bytes.len() < prefix_len + 65 {
-        return None;
-    }
-    let (actual_prefix, rest) = bytes.split_at(prefix_len);
-    let prefix_matches = if page {
-        let page_prefix = [b'a', b'g', b's', b'1', b'.'];
-        equal_cursor_bytes(actual_prefix, &page_prefix)
-    } else {
-        let event_prefix = [b'a', b'g', b'1', b'.'];
-        equal_cursor_bytes(actual_prefix, &event_prefix)
-    };
+    let (_, rest) = bytes.split_at(prefix_len);
     let (incarnation, rest) = rest.split_at(64);
-    #[cfg(verus_keep_ghost)]
-    proof! {
-        assert(incarnation@ =~= bytes@.subrange(prefix_len as int, prefix_len as int + 64));
-        assert(rest@[0] == bytes@[prefix_len as int + 64]);
-    }
-    if !cursor_shape_matches(bytes.len(), prefix_matches, incarnation) || rest[0] != b'.' {
-        return None;
-    }
     let (_, suffix) = rest.split_at(1);
     #[cfg(verus_keep_ghost)]
-    proof! { assert(suffix@ =~= bytes@.skip(prefix_len as int + 65)); }
+    ::vstd::prelude::proof! {
+        assert(incarnation@ =~= bytes@.subrange(prefix_len as int, prefix_len as int + 64));
+        assert(suffix@ =~= bytes@.skip(prefix_len as int + 65));
+    }
     Some((incarnation, suffix))
 }
 
@@ -1148,13 +1136,26 @@ pub fn coordinate_separator(bytes: &[u8]) -> Option<usize> {
     None
 }
 
-// Rule — A cursor has a known prefix, a canonical incarnation and at most 128 bytes.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == cursor_shape_rule(bytes, prefix_matches, incarnation@)))]
-pub fn cursor_shape_matches(bytes: usize, prefix_matches: bool, incarnation: &[u8]) -> bool {
-    if bytes > 128 || !prefix_matches {
+// Rule — Check the selected wire prefix, canonical incarnation, separator and byte bound on one cursor.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures cursor_shape_rule(bytes@, page, result)))]
+pub fn cursor_shape_matches(bytes: &[u8], page: bool) -> bool {
+    let prefix_len = if page { 5 } else { 4 };
+    if bytes.len() > 128 || bytes.len() < prefix_len + 65 {
         return false;
     }
-    valid_incarnation(incarnation)
+    let (prefix, rest) = bytes.split_at(prefix_len);
+    let prefix_matches = if page {
+        equal_cursor_bytes(prefix, &[b'a', b'g', b's', b'1', b'.'])
+    } else {
+        equal_cursor_bytes(prefix, &[b'a', b'g', b'1', b'.'])
+    };
+    let (incarnation, rest) = rest.split_at(64);
+    #[cfg(verus_keep_ghost)]
+    ::vstd::prelude::proof! {
+        assert(incarnation@ =~= bytes@.subrange(prefix_len as int, prefix_len as int + 64));
+        assert(rest@[0] == bytes@[prefix_len as int + 64]);
+    }
+    prefix_matches && valid_incarnation(incarnation) && rest[0] == b'.'
 }
 
 /// Incarnations in both Agent event cursor types are 64 lowercase hex digits.
