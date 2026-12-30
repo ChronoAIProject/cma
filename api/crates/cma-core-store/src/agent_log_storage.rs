@@ -22,6 +22,7 @@ mod legacy_integrity;
 pub mod publication_admission;
 pub mod publication_cas;
 pub mod publication_evidence;
+pub mod publication_output;
 pub mod publication_plan;
 pub mod publication_projection;
 pub mod publication_readback;

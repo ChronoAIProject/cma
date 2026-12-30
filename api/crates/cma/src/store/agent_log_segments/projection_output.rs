@@ -1,17 +1,13 @@
 //! Domain output evidence shared by publication and invisible bootstrap.
 use super::*;
 use layer2_core::sandbox::{
-    agent_output_index::{
-        AgentOutputChange, AgentOutputTool, AgentToolOutputState, AgentTurnOutputIndex,
-    },
+    agent_output_index::{AgentOutputChange, AgentOutputTool, AgentTurnOutputIndex},
     AgentLogEntry, AgentLogKind,
 };
 
-const MAX: u64 = 9_007_199_254_740_991;
+use cma_core_store::agent_log_storage::publication_output::tool_valid;
 
-pub(in crate::store::agent_log_segments) fn tool_key(turn: u64, call: &str) -> String {
-    format!("{turn}:{}:{call}", call.len())
-}
+pub(in crate::store::agent_log_segments) use cma_core_store::agent_log_storage::publication_output::tool_key;
 
 pub(in crate::store::agent_log_segments) fn call_id(entry: &AgentLogEntry) -> Option<&str> {
     match &entry.kind {
@@ -20,23 +16,6 @@ pub(in crate::store::agent_log_segments) fn call_id(entry: &AgentLogEntry) -> Op
         | AgentLogKind::ToolOutputReported { call_id, .. } => Some(call_id),
         _ => None,
     }
-}
-
-pub(in crate::store::agent_log_segments) fn tool_valid(
-    tool: &AgentToolOutputState,
-    through: u64,
-) -> bool {
-    through <= MAX
-        && tool.turn_sequence > 0
-        && tool.start_sequence > tool.turn_sequence
-        && tool.start_sequence <= through
-        && tool.item_ordinal < tool.start_sequence - tool.turn_sequence
-        && tool
-            .output_sequence
-            .is_none_or(|s| s > tool.start_sequence && s <= through)
-        && tool
-            .terminal_sequence
-            .is_none_or(|s| s >= tool.start_sequence && s <= through)
 }
 
 fn change_valid(change: &AgentOutputChange) -> bool {

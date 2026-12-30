@@ -1,4 +1,5 @@
 use super::*;
+use layer2_core::sandbox::agent_output_index::AgentToolOutputState;
 use std::collections::BTreeMap;
 
 fn start() -> (Head, Option<AgentTurnOutputIndex>) {
