@@ -621,11 +621,19 @@ impl SandboxAdapter for ContextReconnect {
         handle: &RuntimeHandle,
         fence: u64,
         request: &AgentOpenRequest,
+        retained_permission: layer3_adapter::PermissionLevel,
         conversation: &str,
         updates: mpsc::Sender<ConversationUpdate>,
     ) -> layer3_adapter::Result<layer3_adapter::ConversationChannel> {
         self.inner
-            .reconnect_agent(handle, fence, request, conversation, updates)
+            .reconnect_agent(
+                handle,
+                fence,
+                request,
+                retained_permission,
+                conversation,
+                updates,
+            )
             .await
     }
     async fn reconnect_agent_with_context(
@@ -633,6 +641,7 @@ impl SandboxAdapter for ContextReconnect {
         handle: &RuntimeHandle,
         fence: u64,
         request: &AgentOpenRequest,
+        retained_permission: layer3_adapter::PermissionLevel,
         conversation: &str,
         sequence: u64,
         updates: mpsc::Sender<ConversationUpdate>,
@@ -643,7 +652,14 @@ impl SandboxAdapter for ContextReconnect {
         }
         let channel = self
             .inner
-            .reconnect_agent(handle, fence, request, conversation, updates)
+            .reconnect_agent(
+                handle,
+                fence,
+                request,
+                retained_permission,
+                conversation,
+                updates,
+            )
             .await?;
         let (native, registry, target, store) = (
             self.native.clone(),

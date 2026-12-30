@@ -167,6 +167,7 @@ impl Native {
             open_completion: Some(layer3_adapter::hosted::HostedOpenCompletionProtocol::V1),
             context_refresh: None,
             permission_mode: Some("agent-full-access".into()),
+            retained_permission: None,
             // The loopback model explicitly requires no OpenAI account.
             own_credential: false,
             channel_tool: None,

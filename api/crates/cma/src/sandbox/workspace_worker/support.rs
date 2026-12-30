@@ -296,6 +296,7 @@ mod reply_loss_fixture {
             _: &RuntimeHandle,
             _: u64,
             _: &AgentOpenRequest,
+            _retained_permission: layer3_adapter::PermissionLevel,
             _: &str,
             _: tokio::sync::mpsc::Sender<ConversationUpdate>,
         ) -> layer3_adapter::Result<ConversationChannel> {

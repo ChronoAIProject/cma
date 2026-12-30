@@ -376,8 +376,16 @@ mod tests {
         };
         let uncorrelated = || ConversationInput::Prompt(vec![ContentBlock::from("other prompt")]);
         let (updates, _receiver) = tokio::sync::mpsc::channel(1);
-        let attach_at =
-            |fence| adapter.reconnect_agent(&handle, fence, &attach, conversation, updates.clone());
+        let attach_at = |fence| {
+            adapter.reconnect_agent(
+                &handle,
+                fence,
+                &attach,
+                attach.options.permission,
+                conversation,
+                updates.clone(),
+            )
+        };
         let unobserved = attach_at(1).await.unwrap();
         assert_eq!(unobserved.conversation_id.as_deref(), Some(conversation));
         unobserved.input.send(prompt(1)).await.unwrap();
