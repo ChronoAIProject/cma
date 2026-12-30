@@ -1,0 +1,7 @@
+--- a/src/command_reservation_fence/rules_spec.rs
++++ b/src/command_reservation_fence/rules_spec.rs
+@@ -31,3 +31,3 @@
+     pub open spec fn reservation_match_rule(count: u64) -> bool {
+-        1 <= count <= 1
++        1 <= count <= 2
+     }
