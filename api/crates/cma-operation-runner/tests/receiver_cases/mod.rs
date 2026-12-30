@@ -24,11 +24,11 @@ use cma_operation_runner::receiver::{
     ReceiverAcknowledgement, ReceiverChallenge, ReceiverClaim, ReceiverClaimIdentity,
     ReceiverClaimPurpose, ReceiverGrantCustody, ReceiverGrantObservation, ReceiverGrantPlan,
     ReceiverGrantRefresh, ReceiverGrantStep, ReceiverGrantWindow, ReceiverIdentity,
-    ReceiverNativeClaim, ReceiverPlacementRenewal, ReceiverReadback, ReceiverReadbackPlan,
-    ReceiverRenewal, ReceiverRetryBatch, ReceiverRollbackPlan, ReceiverSendAction,
-    ReceiverSendObservation, RetainedReceiver, RetirementTimerAction, ReviveFrom,
-    ReviveReceiverRead, RollbackAnchor, TakeoverRead, TakeoverTarget, WorkerLeaseAcquisition,
-    WorkerReceiverAuthority, WorkerReclaim, RETRIES_PER_PASS,
+    ReceiverNativeClaim, ReceiverPlacementRenewal, ReceiverReadbackPlan, ReceiverRenewal,
+    ReceiverRetryBatch, ReceiverRollbackPlan, ReceiverSendAction, ReceiverSendObservation,
+    RetainedReceiver, RetirementTimerAction, ReviveFrom, ReviveReceiverRead, RollbackAnchor,
+    TakeoverRead, TakeoverTarget, WorkerLeaseAcquisition, WorkerReceiverAuthority, WorkerReclaim,
+    RETRIES_PER_PASS,
 };
 use cma_operation_runner::receiver::{native_claim_request_ids_match, NativeClaimRequestIds};
 use cma_operation_runner::receiver::{
@@ -224,8 +224,8 @@ fn receiver_send_requires_each_observation_in_order() {
             ReceiverSendObservation::Placement { assigned: true },
             ReadLease,
         ),
-        (ReceiverSendObservation::Lease { live: false }, Refuse),
-        (ReceiverSendObservation::Lease { live: true }, Dispatch),
+        (ReceiverSendObservation::Lease { remaining: 0 }, Refuse),
+        (ReceiverSendObservation::Lease { remaining: 1 }, Dispatch),
     ] {
         assert_eq!(receiver_send_action(observation), expected);
     }
@@ -1434,19 +1434,19 @@ fn native_receiver_claim_pins_prepared_generation_and_exact_receipt() {
 #[test]
 fn receiver_readback_preserves_the_observed_deadline() {
     assert_eq!(
-        receiver_readback_plan(ReceiverReadback::Current(12), false),
+        receiver_readback_plan(Some((12, 1)), Some(0)),
         ReceiverReadbackPlan::Refuse(12)
     );
     assert_eq!(
-        receiver_readback_plan(ReceiverReadback::Current(12), true),
+        receiver_readback_plan(Some((12, 1)), Some(1)),
         ReceiverReadbackPlan::Grant(12)
     );
     assert_eq!(
-        receiver_readback_plan(ReceiverReadback::GrantTooShort(15), true),
+        receiver_readback_plan(Some((15, 0)), None),
         ReceiverReadbackPlan::Refuse(15)
     );
     assert_eq!(
-        receiver_readback_plan::<u64>(ReceiverReadback::Missing, false),
+        receiver_readback_plan::<u64>(None, None),
         ReceiverReadbackPlan::Missing
     );
 }
@@ -1735,21 +1735,33 @@ fn cached_receiver_requires_the_exact_scope_owner_and_runtime() {
             home: "home",
         },
     };
-    let check = |cached| cached_receiver_matches(2, "sandbox", "sandbox", fixture(), cached);
+    let check = |cached| {
+        cached_receiver_matches(2, "sandbox", "sandbox", fixture(), cached, || 250_000_001)
+    };
     assert!(check(fixture()));
+    assert!(!cached_receiver_matches(
+        2,
+        "sandbox",
+        "sandbox",
+        fixture(),
+        fixture(),
+        || 250_000_000
+    ));
     assert!(!cached_receiver_matches(
         3,
         "sandbox",
         "sandbox",
         fixture(),
-        fixture()
+        fixture(),
+        || panic!("scope refusal must precede the clock read")
     ));
     assert!(!cached_receiver_matches(
         2,
         "sandbox",
         "other-sandbox",
         fixture(),
-        fixture()
+        fixture(),
+        || panic!("parent refusal must precede the clock read")
     ));
     for invalid in [
         CachedReceiver {
@@ -1826,7 +1838,7 @@ fn worker_receiver_pins_the_pause_binding_and_live_owner() {
             "sandbox",
             Some(retained()),
             receiver,
-            || live,
+            || u128::from(live),
         )
     };
     assert!(pause(receiver(token), true));
@@ -1862,7 +1874,7 @@ fn worker_receiver_pins_the_pause_binding_and_live_owner() {
         "sandbox",
         None,
         receiver(token),
-        || true,
+        || 1,
     ));
 
     let revive = |token| {
@@ -1873,7 +1885,7 @@ fn worker_receiver_pins_the_pause_binding_and_live_owner() {
             "sandbox",
             None,
             receiver(token),
-            || true,
+            || 1,
         )
     };
     assert!(revive(token));
@@ -1924,12 +1936,12 @@ fn worker_unbound_create_rejects_claim_controller_and_expiry() {
         controller_present: false,
     };
     let provision = MajorOpKind::ProvisionSandbox;
-    assert!(worker_unbound_create_authorizes(provision, cold, true));
-    assert!(!worker_unbound_create_authorizes(provision, cold, false));
+    assert!(worker_unbound_create_authorizes(provision, cold, 1));
+    assert!(!worker_unbound_create_authorizes(provision, cold, 0));
     assert!(!worker_unbound_create_authorizes(
         MajorOpKind::ClaimPreparedSandbox,
         cold,
-        true
+        1
     ));
     for target in [
         TakeoverTarget::Allocation {
@@ -1943,7 +1955,7 @@ fn worker_unbound_create_rejects_claim_controller_and_expiry() {
         TakeoverTarget::RetainedRuntime,
         TakeoverTarget::AgentSlot,
     ] {
-        assert!(!worker_unbound_create_authorizes(provision, target, true));
+        assert!(!worker_unbound_create_authorizes(provision, target, 1));
     }
 }
 
@@ -1993,10 +2005,12 @@ fn renewed_receiver_keeps_exact_acknowledgement_and_placement() {
 
 #[test]
 fn renewed_receiver_deadline_requires_both_live_windows() {
-    assert_eq!(renewed_receiver_deadline(true, true, 11), Some(11));
-    for (previous, renewed) in [(true, false), (false, true), (false, false)] {
-        assert_eq!(renewed_receiver_deadline(previous, renewed, 11), None);
-    }
+    assert_eq!(renewed_receiver_deadline(1, || 1, 11), Some(11));
+    assert_eq!(renewed_receiver_deadline(1, || 0, 11), None);
+    assert_eq!(
+        renewed_receiver_deadline(0, || panic!("previous deadline expired"), 11),
+        None
+    );
 }
 
 #[test]
@@ -2039,9 +2053,20 @@ fn receiver_renewal_refreshes_once_and_keeps_exact_payloads() {
 
 #[test]
 fn receiver_renewal_retry_needs_forward_progress() {
-    assert!(!receiver_renewal_progress(11, 11, false));
-    assert!(!receiver_renewal_progress(11, 10, false));
-    assert!(receiver_renewal_progress(11, 12, false));
-    assert!(receiver_renewal_progress(11, 11, true));
-    assert!(!receiver_renewal_progress(i64::MAX, i64::MIN, false));
+    assert!(!receiver_renewal_progress(11, 11, || 0));
+    assert!(!receiver_renewal_progress(11, 10, || 0));
+    assert!(receiver_renewal_progress(11, 12, || panic!(
+        "the numbered lease advanced"
+    )));
+    assert!(receiver_renewal_progress(11, 11, || 1));
+    assert!(!receiver_renewal_progress(i64::MAX, i64::MIN, || 0));
+}
+
+#[test]
+fn receiver_window_requires_positive_remaining_time() {
+    use cma_operation_runner::receiver::receiver_window_live;
+
+    assert!(!receiver_window_live(0));
+    assert!(receiver_window_live(1));
+    assert!(receiver_window_live(u128::MAX));
 }

@@ -1,7 +1,8 @@
 --- a/src/receiver_spec.rs
 +++ b/src/receiver_spec.rs
-@@ -15,3 +15,3 @@
-     match result {
--        Some(until) => until == deadline && previous_live && renewed_live,
-+        Some(until) => until == deadline && renewed_live,
-         None => !previous_live || !renewed_live,
+@@ -262,3 +262,4 @@
+         &&& (result is None || result == Some(deadline))
+-        &&& receiver_sample_result(renewed_remaining, 0, result is Some)
++        &&& (receiver_sample_result(renewed_remaining, 0, result is Some)
++            || (result == Some(deadline) && renewed_remaining.ensures((), 0)))
+     }

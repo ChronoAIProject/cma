@@ -361,13 +361,6 @@ pub fn idle_reopen_binding_matches(
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
-pub enum ReceiverReadback<D> {
-    Missing,
-    GrantTooShort(D),
-    Current(D),
-}
-
-#[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ReceiverReadbackPlan<D> {
     Missing,
@@ -376,17 +369,17 @@ pub enum ReceiverReadbackPlan<D> {
 }
 
 /// Rule — Grant only while the local deadline is live and the observed grant outlives the receiver lease. Retain the observed deadline for diagnostics.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures receiver_readback_result(observed, local_live, result)))]
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures receiver_readback_result(observed, local_remaining, result)))]
 pub fn receiver_readback_plan<D>(
-    observed: ReceiverReadback<D>,
-    local_live: bool,
+    observed: Option<(D, u128)>,
+    local_remaining: Option<u128>,
 ) -> ReceiverReadbackPlan<D> {
     match observed {
-        ReceiverReadback::Missing => ReceiverReadbackPlan::Missing,
-        ReceiverReadback::Current(deadline) if local_live => ReceiverReadbackPlan::Grant(deadline),
-        ReceiverReadback::Current(deadline) | ReceiverReadback::GrantTooShort(deadline) => {
-            ReceiverReadbackPlan::Refuse(deadline)
+        None => ReceiverReadbackPlan::Missing,
+        Some((deadline, remaining)) if remaining > 0 && local_remaining != Some(0) => {
+            ReceiverReadbackPlan::Grant(deadline)
         }
+        Some((deadline, _)) => ReceiverReadbackPlan::Refuse(deadline),
     }
 }
 
@@ -809,14 +802,21 @@ pub struct CachedReceiver<'a> {
     pub identity: ReceiverIdentity<'a>,
 }
 
-/// Rule — Reuse only the exact cached owner, handle and runtime under the original scope.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures cached_receiver_result(scope_epoch, committed_parent, candidate_parent, requested, cached, result)))]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub const INITIAL_RECEIVER_HEADROOM_NS: u128 = 250_000_000;
+
+/// Rule — Reuse only the exact cached receiver with more than 250 ms remaining.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    requires cached_receiver_identity(scope_epoch, committed_parent, candidate_parent, requested, cached) ==> remaining.requires(()),
+    ensures cached_receiver_result(scope_epoch, committed_parent, candidate_parent, requested, cached, remaining, result),
+))]
 pub fn cached_receiver_matches(
     scope_epoch: u64,
     committed_parent: &str,
     candidate_parent: &str,
     requested: CachedReceiver<'_>,
     cached: CachedReceiver<'_>,
+    remaining: impl FnOnce() -> u128,
 ) -> bool {
     requested.epoch == scope_epoch
         && committed_parent == candidate_parent
@@ -827,6 +827,13 @@ pub fn cached_receiver_matches(
         && requested.identity.runtime == cached.identity.runtime
         && requested.identity.boot == cached.identity.boot
         && requested.identity.home == cached.identity.home
+        && remaining() > INITIAL_RECEIVER_HEADROOM_NS
+}
+
+/// Rule — A nanosecond span sampled from the deadline is live only when positive.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures receiver_window_live_result(remaining, result)))]
+pub fn receiver_window_live(remaining: u128) -> bool {
+    remaining > 0
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
@@ -844,8 +851,8 @@ pub struct WorkerReceiverAuthority<'a> {
 /// Rule — Validate the token and exact owner before sampling receiver liveness.
 /// Pause additionally pins the exact retained runtime, Home, boot and generation.
 #[cfg_attr(verus_keep_ghost, verus_spec(result =>
-    requires receiver_owner_matches(member, epoch, sandbox, observed) ==> live.requires(()) && receiver_live_probe_exact(live),
-    ensures worker_receiver_authority_result(operation, member, epoch, sandbox, retained, observed, live, result),
+    requires receiver_owner_matches(member, epoch, sandbox, observed) ==> remaining.requires(()),
+    ensures worker_receiver_authority_result(operation, member, epoch, sandbox, retained, observed, remaining, result),
 ))]
 pub fn worker_receiver_authorizes(
     operation: MajorOpKind,
@@ -854,7 +861,7 @@ pub fn worker_receiver_authorizes(
     sandbox: &str,
     retained: Option<RetainedReceiver<'_>>,
     observed: WorkerReceiverAuthority<'_>,
-    live: impl FnOnce() -> bool,
+    remaining: impl FnOnce() -> u128,
 ) -> bool {
     if epoch == 0
         || !valid_sandbox_owner_token(observed.token)
@@ -862,7 +869,7 @@ pub fn worker_receiver_authorizes(
         || observed.token.epoch != epoch
         || observed.token.member != member
         || observed.token.sandbox != sandbox
-        || !live()
+        || !receiver_window_live(remaining())
     {
         return false;
     }
@@ -881,13 +888,14 @@ pub fn worker_receiver_authorizes(
 }
 
 /// Rule — A live unbound Create proof only admits cold provisioning with no Claim or controller.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures worker_unbound_create_result(operation, target, live, result)))]
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures worker_unbound_create_result(operation, target, remaining, result)))]
 pub fn worker_unbound_create_authorizes(
     operation: MajorOpKind,
     target: TakeoverTarget,
-    live: bool,
+    remaining: u128,
 ) -> bool {
-    live && matches!(operation, MajorOpKind::ProvisionSandbox)
+    receiver_window_live(remaining)
+        && matches!(operation, MajorOpKind::ProvisionSandbox)
         && matches!(
             target,
             TakeoverTarget::Allocation {
@@ -926,13 +934,16 @@ pub fn renewed_receiver_matches(
 
 /// Rule — Both the previous and renewed deadlines must still be live.
 /// Return the exact renewed deadline, including an unchanged deadline.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures renewed_receiver_deadline_result(previous_live, renewed_live, deadline, result)))]
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    requires previous_remaining > 0 ==> renewed_remaining.requires(()),
+    ensures renewed_receiver_deadline_result(previous_remaining, renewed_remaining, deadline, result),
+))]
 pub fn renewed_receiver_deadline<D>(
-    previous_live: bool,
-    renewed_live: bool,
+    previous_remaining: u128,
+    renewed_remaining: impl FnOnce() -> u128,
     deadline: D,
 ) -> Option<D> {
-    if previous_live && renewed_live {
+    if receiver_window_live(previous_remaining) && receiver_window_live(renewed_remaining()) {
         Some(deadline)
     } else {
         None
@@ -960,7 +971,7 @@ pub fn receiver_epoch_requires_binding(scope_epoch: u64, observed_epoch: u64) ->
 pub enum ReceiverSendObservation<'a> {
     Handle { pinned: &'a str, requested: &'a str },
     Placement { assigned: bool },
-    Lease { live: bool },
+    Lease { remaining: u128 },
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
@@ -981,7 +992,9 @@ pub fn receiver_send_action(observed: ReceiverSendObservation<'_>) -> ReceiverSe
             ReceiverSendAction::ReadPlacement
         }
         ReceiverSendObservation::Placement { assigned: true } => ReceiverSendAction::ReadLease,
-        ReceiverSendObservation::Lease { live: true } => ReceiverSendAction::Dispatch,
+        ReceiverSendObservation::Lease { remaining } if receiver_window_live(remaining) => {
+            ReceiverSendAction::Dispatch
+        }
         _ => ReceiverSendAction::Refuse,
     }
 }
@@ -1321,9 +1334,16 @@ pub fn receiver_placement_renewal<T>(
 }
 
 /// Rule — A retry needs a later numbered lease expiry or a later placement deadline.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures receiver_renewal_progress_result(previous, refreshed, placement_extended, result)))]
-pub fn receiver_renewal_progress(previous: i64, refreshed: i64, placement_extended: bool) -> bool {
-    refreshed > previous || placement_extended
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    requires refreshed <= previous ==> placement_extension.requires(()),
+    ensures receiver_renewal_progress_result(previous, refreshed, placement_extension, result),
+))]
+pub fn receiver_renewal_progress(
+    previous: i64,
+    refreshed: i64,
+    placement_extension: impl FnOnce() -> u128,
+) -> bool {
+    refreshed > previous || placement_extension() > 0
 }
 
 /// Rule — A live revive may use an allocation or the original runtime and home with a different boot.

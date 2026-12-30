@@ -1,7 +1,8 @@
 --- a/src/receiver_spec.rs
 +++ b/src/receiver_spec.rs
-@@ -17,3 +17,3 @@
-     (!retry ==> refreshed <= previous && !placement_extended)
--        && (retry ==> refreshed > previous || placement_extended)
-+        && (retry ==> refreshed >= previous || placement_extended)
+@@ -99,3 +99,4 @@
+     refreshed: i64, placement_extension: P, retry: bool) -> bool {
+-    if refreshed > previous { retry } else { receiver_sample_result(placement_extension, 0, retry) }
++    if refreshed > previous { retry }
++    else { receiver_sample_result(placement_extension, 0, retry) || (refreshed == previous && retry) }
  }

@@ -7,7 +7,7 @@ use crate::store::ActiveReceiverPurpose;
 use cma_operation_runner::receiver::{
     image_update_grant_generation_matches, receiver_challenge_admission, receiver_grant_matches,
     receiver_readback_plan, ChallengeAdmission, ReceiverChallenge, ReceiverGrantCustody,
-    ReceiverGrantObservation, ReceiverReadback, ReceiverReadbackPlan,
+    ReceiverGrantObservation, ReceiverReadbackPlan,
 };
 use cma_operation_runner::routing::takeover_scope_contains;
 #[cfg(test)]
@@ -367,7 +367,7 @@ impl DurableSandboxReceiverCustody {
             nonce: challenge.nonce,
         };
         tokio::time::timeout_at(valid_until.min(deadline), async {
-            match readback_plan(self.store.confirm_grant(scope, request, &grant).await?, expires_by, || true) {
+            match readback_plan(self.store.confirm_grant(scope, request, &grant).await?, expires_by, || None) {
                 ReceiverReadbackPlan::Missing => {
                     tracing::warn!(%sandbox_id, member = scope.member_instance_id, owner_epoch = grant.target.epoch, reason = "pre_confirm_grant_missing", "Sandbox receiver custody confirmation deferred");
                     return Ok(None);
@@ -389,7 +389,7 @@ impl DurableSandboxReceiverCustody {
             match readback_plan(
                 self.store.confirm_grant(scope, request, &grant).await?,
                 expires_by,
-                || Instant::now() < valid_until,
+                || Some(valid_until.saturating_duration_since(Instant::now()).as_nanos()),
             ) {
                 ReceiverReadbackPlan::Missing => {
                     tracing::warn!(%sandbox_id, member = scope.member_instance_id, owner_epoch = grant.target.epoch, reason = "post_ack_grant_missing", "Sandbox receiver custody confirmation deferred");
@@ -416,23 +416,19 @@ impl DurableSandboxReceiverCustody {
     }
 }
 
-// formal: core — Compare observed Instant values and apply the receiver readback rule. | receiver::receiver_readback_plan
+// formal: core — Project the observed clock spans into the receiver readback rule. | receiver::receiver_readback_plan
 fn readback_plan(
     deadline: Option<Instant>,
     expires_by: Instant,
-    is_live: impl FnOnce() -> bool,
+    local_remaining: impl FnOnce() -> Option<u128>,
 ) -> ReceiverReadbackPlan<Instant> {
     match deadline {
         Some(until) => {
-            let live = is_live();
-            let observed = if expires_by < until {
-                ReceiverReadback::Current(until)
-            } else {
-                ReceiverReadback::GrantTooShort(until)
-            };
-            receiver_readback_plan(observed, live)
+            let local_remaining = local_remaining();
+            let grant_remaining = until.saturating_duration_since(expires_by).as_nanos();
+            receiver_readback_plan(Some((until, grant_remaining)), local_remaining)
         }
-        None => receiver_readback_plan(ReceiverReadback::Missing, false),
+        None => receiver_readback_plan(None, None),
     }
 }
 

@@ -75,7 +75,12 @@ fn authorizes_operation(claim: &OperationContext, authority: &SandboxOperationAu
                     },
                     handle: receiver.handle.as_str(),
                 },
-                || Instant::now() < receiver.valid_until,
+                || {
+                    receiver
+                        .valid_until
+                        .saturating_duration_since(Instant::now())
+                        .as_nanos()
+                },
             )
         }
         SandboxOperationAuthority::UndispatchedCreate { valid_until } => {
@@ -92,7 +97,9 @@ fn authorizes_operation(claim: &OperationContext, authority: &SandboxOperationAu
             worker_unbound_create_authorizes(
                 claim.lease.op_kind,
                 target,
-                Instant::now() < *valid_until,
+                valid_until
+                    .saturating_duration_since(Instant::now())
+                    .as_nanos(),
             )
         }
     }
@@ -298,13 +305,14 @@ impl ReceiverScope {
                             );
                         }
                     };
-                    let placement_extended = refreshed.lease.lease_until_ms
-                        <= committed.lease.lease_until_ms
-                        && self.placement_deadline() > Some(placement_until);
                     if !receiver_renewal_progress(
                         committed.lease.lease_until_ms,
                         refreshed.lease.lease_until_ms,
-                        placement_extended,
+                        || {
+                            self.placement_deadline().map_or(0, |until| {
+                                until.saturating_duration_since(placement_until).as_nanos()
+                            })
+                        },
                     ) {
                         return self.renewal_ended(receiver, "grant was not proved again", None);
                     }
@@ -407,9 +415,18 @@ fn validate_renewed_receiver(
     ) {
         return None;
     }
-    let previous_live = Instant::now() < previous;
-    let renewed_live = previous_live && Instant::now() < renewed.valid_until;
-    renewed_receiver_deadline(previous_live, renewed_live, renewed.valid_until)
+    renewed_receiver_deadline(
+        previous
+            .saturating_duration_since(Instant::now())
+            .as_nanos(),
+        || {
+            renewed
+                .valid_until
+                .saturating_duration_since(Instant::now())
+                .as_nanos()
+        },
+        renewed.valid_until,
+    )
 }
 
 // formal: no decision — Copy the exact wire owner and runtime identity into the runner observation.
@@ -453,7 +470,10 @@ where
             assigned: accepts_placement(),
         }) != ReceiverSendAction::ReadLease
         || receiver_send_action(ReceiverSendObservation::Lease {
-            live: Instant::now() < receiver.valid_until,
+            remaining: receiver
+                .valid_until
+                .saturating_duration_since(Instant::now())
+                .as_nanos(),
         }) != ReceiverSendAction::Dispatch
     {
         return None;

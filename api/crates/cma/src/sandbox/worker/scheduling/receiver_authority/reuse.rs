@@ -1,8 +1,8 @@
 use std::time::Duration;
 
 use cma_operation_runner::receiver::{
-    cached_receiver_matches, receiver_placement_renewal, CachedReceiver, ReceiverIdentity,
-    ReceiverPlacementRenewal,
+    cached_receiver_matches, receiver_placement_renewal, receiver_window_live, CachedReceiver,
+    ReceiverIdentity, ReceiverPlacementRenewal,
 };
 use layer3_adapter::wire::v4::RuntimeIdentity;
 use layer3_adapter::RuntimeHandle;
@@ -14,7 +14,6 @@ use super::{
 use crate::agent_manager::takeover::ConfirmedSandboxReceiver;
 use layer2_core::sandbox::store::SandboxStoreError;
 
-const INITIAL_RECEIVER_HEADROOM: Duration = Duration::from_millis(250);
 const RENEWAL_GRANT_MIN_REMAINING: Duration =
     Duration::from_millis(layer3_adapter::owner_protocol::SANDBOX_RECEIVER_LEASE_MS + 1_000);
 
@@ -112,7 +111,13 @@ impl ReceiverScope {
                             home: &owner.runtime.home_identity,
                         },
                     },
-                ) && Instant::now() + INITIAL_RECEIVER_HEADROOM < receiver.valid_until
+                    || {
+                        receiver
+                            .valid_until
+                            .saturating_duration_since(Instant::now())
+                            .as_nanos()
+                    },
+                )
             });
             reusable.then(|| slot.take()).flatten()
         };
@@ -126,7 +131,12 @@ impl ReceiverScope {
             phases.confirm_claim(committed).await?,
             Confirmed::Applied(()) | Confirmed::Replayed(())
         ) && self.accepts_placement()
-            && Instant::now() < receiver.valid_until;
+            && receiver_window_live(
+                receiver
+                    .valid_until
+                    .saturating_duration_since(Instant::now())
+                    .as_nanos(),
+            );
         Ok(valid.then_some(receiver))
     }
 }

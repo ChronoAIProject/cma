@@ -393,7 +393,13 @@ impl DurableSandboxReceiverCustody {
             }
             // Postproof: the grant survived the acknowledgement.
             let readback = self.store.confirm_grant(scope, request, &grant).await?;
-            let plan = readback_plan(readback, expires_by, || Instant::now() < previous);
+            let plan = readback_plan(readback, expires_by, || {
+                Some(
+                    previous
+                        .saturating_duration_since(Instant::now())
+                        .as_nanos(),
+                )
+            });
             Ok(matches!(plan, ReceiverReadbackPlan::Grant(_)).then_some(valid_until))
         })
         .await

@@ -1,8 +1,8 @@
 --- a/src/receiver.rs
 +++ b/src/receiver.rs
-@@ -657,4 +657,3 @@
-             TakeoverTarget::Allocation {
--                claim_present: false,
--                controller_present: false
-+                claim_present: false, ..
-             }
+@@ -896,4 +896,3 @@
+ ) -> bool {
+-    receiver_window_live(remaining)
+-        && matches!(operation, MajorOpKind::ProvisionSandbox)
++    matches!(operation, MajorOpKind::ProvisionSandbox)
+         && matches!(
