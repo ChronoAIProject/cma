@@ -4,6 +4,7 @@ mod context;
 pub mod create_prepared;
 pub mod create_prepared_rules;
 mod driver;
+pub mod image_recovery;
 pub mod pause;
 pub mod pause_rules;
 pub mod revive;

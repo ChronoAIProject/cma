@@ -733,6 +733,8 @@ include!("removal_client.rs");
 include!("agent_create_end_client.rs");
 include!("fenced_timeout_client.rs");
 include!("fenced_driver_client.rs");
+#[path = "image_recovery_client.rs"]
+mod image_recovery_client;
 #[path = "pause_client.rs"]
 mod pause_client;
 #[path = "revive_client.rs"]
