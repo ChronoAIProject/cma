@@ -17,6 +17,13 @@ use serde::{Deserialize, Serialize};
 use crate::{CoreStore, DOCUMENT_SCHEMA_VERSION};
 use cma_kit_mongo::transactions::is_duplicate_key;
 
+pub mod rules;
+
+use rules::{
+    fresh_palette_assignment, palette_update_confirmed, palette_write, validate_palette_header,
+    PaletteHeaderError, PaletteWrite,
+};
+
 pub const COLLECTION: &str = "sandbox_colors";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -40,7 +47,7 @@ pub(crate) struct Palette {
 
 #[async_trait]
 impl SandboxColorStore for CoreStore {
-    // formal: open — Return an empty palette only for an absent owner row. | palettes_survive_reopen_compare_and_set_and_isolate_owners
+    // formal: core — Read the owner row and forward every stored row through palette validation. | MongoDB driver and async trait | Map a missing row to the existing empty palette. | sandbox_colors::rules::validate_palette_header
     async fn owner_colors(
         &self,
         owner: &SubjectId,
@@ -56,7 +63,7 @@ impl SandboxColorStore for CoreStore {
         read(owner, palette)
     }
 
-    // formal: open — Create at revision zero or advance the exact observed revision without replacing a recorded colour. | palettes_survive_reopen_compare_and_set_and_isolate_owners
+    // formal: core — Create the first revision or append to the exact observed revision without overwriting a colour. | MongoDB driver and BSON serialization | Use the planned revision pair in the existing compare-and-set. | sandbox_colors::rules::palette_write
     async fn record(
         &self,
         owner: &SubjectId,
@@ -70,22 +77,24 @@ impl SandboxColorStore for CoreStore {
                 color: *color,
             })
             .collect();
-        if expected_revision == 0 {
-            let palette = Palette {
-                owner: owner.to_string(),
-                document_schema_version: DOCUMENT_SCHEMA_VERSION,
-                revision: 1,
-                colors: rows,
-            };
-            return match self.sandbox_color_rows().insert_one(&palette).await {
-                Ok(_) => Ok(()),
-                // Another reader created this owner's palette first.
-                Err(error) if is_duplicate_key(&error) => Err(SandboxStoreError::Conflict),
-                Err(error) => Err(unavailable(error)),
-            };
-        }
-        let expected = i64::try_from(expected_revision).map_err(|_| corrupt("revision"))?;
-        let next = expected.checked_add(1).ok_or_else(|| corrupt("revision"))?;
+        let (expected, next) = match palette_write(expected_revision) {
+            PaletteWrite::Create { next } => {
+                let palette = Palette {
+                    owner: owner.to_string(),
+                    document_schema_version: DOCUMENT_SCHEMA_VERSION,
+                    revision: next,
+                    colors: rows,
+                };
+                return match self.sandbox_color_rows().insert_one(&palette).await {
+                    Ok(_) => Ok(()),
+                    // Another reader created this owner's palette first.
+                    Err(error) if is_duplicate_key(&error) => Err(SandboxStoreError::Conflict),
+                    Err(error) => Err(unavailable(error)),
+                };
+            }
+            PaletteWrite::Advance { expected, next } => (expected, next),
+            PaletteWrite::InvalidRevision => return Err(corrupt("revision")),
+        };
         let ids: Vec<&str> = rows.iter().map(|row| row.sandbox_id.as_str()).collect();
         let rows = mongodb::bson::serialize_to_bson(&rows).map_err(|_| corrupt("assignment"))?;
         let result = self
@@ -100,31 +109,30 @@ impl SandboxColorStore for CoreStore {
             )
             .await
             .map_err(unavailable)?;
-        if result.matched_count == 0 {
+        if !palette_update_confirmed(result.matched_count) {
             return Err(SandboxStoreError::Conflict);
         }
         Ok(())
     }
 }
 
-// formal: open — Check the stored schema, positive revision, owner and distinct Sandbox IDs in order. | stored_palettes_are_checked_before_use
+// formal: core — Check the stored schema, positive revision, owner and distinct Sandbox IDs in order. | BTreeMap and BSON record | Keep the exact refusal field for an invalid palette. | sandbox_colors::rules::validate_palette_header
 fn read(owner: &SubjectId, palette: Palette) -> Result<OwnerSandboxColors, SandboxStoreError> {
-    if palette.document_schema_version != DOCUMENT_SCHEMA_VERSION {
-        return Err(corrupt("schema version"));
-    }
-    let revision = u64::try_from(palette.revision)
-        .ok()
-        .filter(|revision| *revision > 0)
-        .ok_or_else(|| corrupt("revision"))?;
-    if palette.owner != owner.as_str() {
-        return Err(corrupt("owner"));
-    }
+    let revision = validate_palette_header(
+        palette.document_schema_version,
+        palette.revision,
+        &palette.owner,
+        owner.as_str(),
+    )
+    .map_err(|error| match error {
+        PaletteHeaderError::Schema => corrupt("schema version"),
+        PaletteHeaderError::Revision => corrupt("revision"),
+        PaletteHeaderError::Owner => corrupt("owner"),
+    })?;
     let mut colors = BTreeMap::new();
     for row in palette.colors {
-        if colors
-            .insert(SandboxId(row.sandbox_id), row.color)
-            .is_some()
-        {
+        let previous = colors.insert(SandboxId(row.sandbox_id), row.color);
+        if !fresh_palette_assignment(previous.as_ref()) {
             return Err(corrupt("duplicate sandbox"));
         }
     }

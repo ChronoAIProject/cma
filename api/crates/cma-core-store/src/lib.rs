@@ -56,5 +56,9 @@ pub mod worktrees;
 
 pub use core_store::{CoreStore, AGENTS, AGENT_COMMANDS, AGENT_COMMAND_ORDERS};
 
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+
 /// Version of core Agent Manager BSON records.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 pub const DOCUMENT_SCHEMA_VERSION: i64 = 1;
