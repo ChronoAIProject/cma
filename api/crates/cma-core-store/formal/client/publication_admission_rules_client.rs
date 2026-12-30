@@ -7,6 +7,7 @@ use cma_core_store::{
     },
 };
 use vstd::prelude::*;
+use vstd::string::StringSliceAdditionalSpecFns;
 
 verus! {
 

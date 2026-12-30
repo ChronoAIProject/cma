@@ -15,6 +15,8 @@ include!("rules_spec.rs");
 
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::proof;
+#[cfg(verus_keep_ghost)]
+use vstd::string::StringSliceAdditionalSpecFns;
 #[cfg(not(verus_keep_ghost))]
 macro_rules! proof {
     ($($step:tt)*) => {};
