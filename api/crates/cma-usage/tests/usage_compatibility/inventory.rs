@@ -60,3 +60,38 @@ fn allocated_inventory_counts_only_retained_streams() {
     );
     assert_eq!(inventory_advance(7, false), Err(EvidenceError::Corrupt));
 }
+
+#[test]
+fn measured_minute_selection_preserves_cutoff_and_replay() {
+    use cma_usage::usage_export::measured_selection::{
+        measured_window, select_measured_minute, MeasuredMinuteSelection,
+    };
+
+    assert_eq!(measured_window(119), (0, 0));
+    assert_eq!(measured_window(179), (0, 0));
+    assert_eq!(measured_window(180), (60, 0));
+    assert_eq!(measured_window(2_592_061), (2_591_940, 60));
+    assert_eq!(
+        select_measured_minute(180, 60, true, 60, 240, 120),
+        Some(MeasuredMinuteSelection {
+            minute: 120,
+            replay: true
+        })
+    );
+    assert_eq!(
+        select_measured_minute(180, 60, false, 60, 240, 120),
+        Some(MeasuredMinuteSelection {
+            minute: 180,
+            replay: false
+        })
+    );
+    assert_eq!(
+        select_measured_minute(240, 180, false, 60, 240, 120),
+        Some(MeasuredMinuteSelection {
+            minute: 180,
+            replay: true
+        })
+    );
+    assert_eq!(select_measured_minute(300, 240, false, 60, 240, 120), None);
+    assert_eq!(select_measured_minute(240, 180, true, 60, 240, 240), None);
+}

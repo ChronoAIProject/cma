@@ -1,0 +1,6 @@
+--- a/src/usage_export/measured_selection_spec.rs
++++ b/src/usage_export/measured_selection_spec.rs
+@@ -6,3 +6,2 @@
+     &&& result.0 as int == cutoff / 60 * 60
+-    &&& result.1 as int == oldest / 60 * 60
+ }

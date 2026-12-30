@@ -1,0 +1,7 @@
+--- a/src/usage_export/measured_selection.rs
++++ b/src/usage_export/measured_selection.rs
+@@ -10,3 +10,3 @@
+     (
+-        now.saturating_sub(120) / 60 * 60,
++        now.saturating_sub(180) / 60 * 60,
+         now.saturating_sub(30 * 86400) / 60 * 60,

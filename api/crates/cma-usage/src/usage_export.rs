@@ -34,6 +34,7 @@ pub mod measured;
 pub(crate) mod measured_publication_rules;
 #[allow(dead_code)]
 pub(crate) mod measured_rules;
+pub mod measured_selection;
 #[cfg(feature = "reporting")]
 mod outbox;
 #[cfg(feature = "reporting")]

@@ -1,0 +1,6 @@
+--- a/src/usage_export/measured_selection_spec.rs
++++ b/src/usage_export/measured_selection_spec.rs
+@@ -25,3 +25,2 @@
+         <==> !prefer_replay && next < cutoff)
+-    &&& (result matches Some(work) ==> work.minute == if work.replay { candidate } else { next })
+ }
