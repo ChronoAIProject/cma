@@ -89,3 +89,34 @@ fn confirmation_preserves_exact_values_and_absence() {
     assert_eq!(image_update_confirmed::<u8>(StaleFence), None);
     assert_eq!(image_update_confirmed::<u8>(Superseded), None);
 }
+
+#[test]
+fn rollback_finality_requires_the_admitted_allocation_identity() {
+    use cma_sandbox_ops::worker::lifecycle::image_update_admission::{
+        image_rollback_finality_current, ImageRollbackIdentity,
+    };
+
+    let admitted = ImageRollbackIdentity {
+        operation_id: "image-update",
+        origin_fence: 11,
+        target_generation: 22,
+    };
+    assert!(image_rollback_finality_current(true, admitted, admitted));
+    assert!(!image_rollback_finality_current(false, admitted, admitted));
+    for finality in [
+        ImageRollbackIdentity {
+            operation_id: "image-update-extra",
+            ..admitted
+        },
+        ImageRollbackIdentity {
+            origin_fence: 12,
+            ..admitted
+        },
+        ImageRollbackIdentity {
+            target_generation: 23,
+            ..admitted
+        },
+    ] {
+        assert!(!image_rollback_finality_current(true, admitted, finality));
+    }
+}

@@ -20,7 +20,11 @@ use crate::sandbox::worker::fenced_timeout::{
 use crate::sandbox::worker::lifecycle::reopen_owned::ReopenAttempt;
 use crate::store::{ImageUpdateEffect, ImageUpdateTargetFinality};
 use cma_sandbox_ops::worker::lifecycle::image_update_admission::{
-    image_update_leg_admitted, ImageUpdateLeg,
+    image_rollback_finality_current, image_update_leg_admitted, ImageRollbackIdentity,
+    ImageUpdateLeg,
+};
+use cma_sandbox_ops::worker::lifecycle::revive_rules::{
+    stopped_predecessor_matches, RetainedSource, StoppedPredecessor,
 };
 use layer2_core::sandbox::lifecycle::OpExecPhase;
 use layer2_core::sandbox::RuntimeBinding;
@@ -76,6 +80,7 @@ impl TargetStopPort for RollbackSourceEffects<'_> {
 impl NativeImageUpdate {
     /// Prove a stopped native source while both the provider identity and the
     /// committed operation still exclude a prior launch for this leg.
+    // formal: blocked — Read the admitted source, inspect the provider, and reread store custody. stopped_predecessor_matches checks the observed identity. | worker_lifecycle::stopped_predecessor_rule
     pub(in crate::sandbox) async fn prove_stopped_without_image_update_launch(
         &self,
         ctx: &OperationContext,
@@ -110,13 +115,22 @@ impl NativeImageUpdate {
                     .native_authority
                     .as_ref()
                     .is_some_and(|authority| {
-                        observed.uid == authority.sandbox_uid
-                            && home
-                                .identity()
-                                .is_ok_and(|identity| observed.home_identity == identity)
-                            && observed.generation == request.generation
-                            && request.expected_image.as_ref() == Some(&observed.image)
-                            && !observed.resource_version.is_empty()
+                        let home_identity = home.identity().ok();
+                        stopped_predecessor_matches(
+                            RetainedSource {
+                                uid: &authority.sandbox_uid,
+                                home_identity: home_identity.as_deref(),
+                                generation: request.generation,
+                                image: request.expected_image.as_deref(),
+                            },
+                            StoppedPredecessor {
+                                uid: &observed.uid,
+                                home_identity: &observed.home_identity,
+                                generation: observed.generation,
+                                image: &observed.image,
+                                resource_version: &observed.resource_version,
+                            },
+                        )
                     })
             })
         };
@@ -421,11 +435,19 @@ fn rollback_proof(
     ctx: &OperationContext,
     finality: &ImageUpdateTargetFinality,
 ) -> Result<QuiescenceProof, PhaseBError> {
-    if !matches!(ctx.quiescence_target, QuiescenceTarget::Allocation { .. })
-        || finality.operation_id != ctx.lease.op_id
-        || finality.origin_fence != ctx.lease.originating_fence()
-        || finality.target_generation != ctx.runtime_generation
-    {
+    if !image_rollback_finality_current(
+        matches!(ctx.quiescence_target, QuiescenceTarget::Allocation { .. }),
+        ImageRollbackIdentity {
+            operation_id: &ctx.lease.op_id,
+            origin_fence: ctx.lease.originating_fence(),
+            target_generation: ctx.runtime_generation,
+        },
+        ImageRollbackIdentity {
+            operation_id: &finality.operation_id,
+            origin_fence: finality.origin_fence,
+            target_generation: finality.target_generation,
+        },
+    ) {
         return Err(PhaseBError::CustodyLost);
     }
     QuiescenceProof::confirm(

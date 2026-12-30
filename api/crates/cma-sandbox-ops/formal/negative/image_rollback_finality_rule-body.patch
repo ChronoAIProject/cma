@@ -1,0 +1,6 @@
+--- a/src/worker/lifecycle/image_update_admission.rs
++++ b/src/worker/lifecycle/image_update_admission.rs
+@@ -100,3 +100,2 @@
+         && admitted.operation_id == finality.operation_id
+-        && admitted.origin_fence == finality.origin_fence
+         && admitted.target_generation == finality.target_generation

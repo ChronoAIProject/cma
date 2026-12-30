@@ -1,0 +1,11 @@
+--- a/src/worker/lifecycle/image_update_admission_spec.rs
++++ b/src/worker/lifecycle/image_update_admission_spec.rs
+@@ -34,4 +34,6 @@
+ ) -> bool {
+-    accepted <==> (allocation, finality.operation_id@, finality.origin_fence, finality.target_generation)
+-        == (true, admitted.operation_id@, admitted.origin_fence, admitted.target_generation)
++    let remaining_fields_match = (allocation, finality.operation_id@, finality.target_generation)
++        == (true, admitted.operation_id@, admitted.target_generation);
++    (accepted ==> remaining_fields_match)
++        && (remaining_fields_match && finality.origin_fence == admitted.origin_fence ==> accepted)
+ }

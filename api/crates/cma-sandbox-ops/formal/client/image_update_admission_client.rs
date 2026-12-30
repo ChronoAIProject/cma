@@ -40,4 +40,16 @@ pub fn check_image_update_confirmation_rule(observed: ImageUpdateConfirmation<u6
     assert(stale.is_none());
 }
 
+pub fn check_image_rollback_finality_rule(
+    allocation: bool, admitted: ImageRollbackIdentity<'_>, finality: ImageRollbackIdentity<'_>,
+) {
+    let current = image_rollback_finality_current(allocation, admitted, finality);
+    assert(current ==> finality.origin_fence == admitted.origin_fence); // checks image_rollback_finality_rule with image_update_admission_client::check_image_rollback_finality_rule in image_update_admission::rollback_finality_requires_the_admitted_allocation_identity
+    assert(current ==> allocation && finality.operation_id@ == admitted.operation_id@);
+    assert(current ==> finality.target_generation == admitted.target_generation);
+    let exact = image_rollback_finality_current(true, admitted, admitted);
+    let wrong_target = image_rollback_finality_current(false, admitted, admitted);
+    assert(exact && !wrong_target);
+}
+
 } // verus!

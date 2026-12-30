@@ -28,4 +28,12 @@ pub open spec fn image_update_confirmation_rule<T>(
     }
 }
 
+pub open spec fn image_rollback_finality_rule(
+    allocation: bool, admitted: ImageRollbackIdentity<'_>, finality: ImageRollbackIdentity<'_>,
+    accepted: bool,
+) -> bool {
+    accepted <==> (allocation, finality.operation_id@, finality.origin_fence, finality.target_generation)
+        == (true, admitted.operation_id@, admitted.origin_fence, admitted.target_generation)
+}
+
 } // verus!

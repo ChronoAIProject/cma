@@ -80,3 +80,24 @@ pub fn image_update_confirmed<T>(observed: ImageUpdateConfirmation<T>) -> Option
         ImageUpdateConfirmation::StaleFence | ImageUpdateConfirmation::Superseded => None,
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct ImageRollbackIdentity<'a> {
+    pub operation_id: &'a str,
+    pub origin_fence: u64,
+    pub target_generation: u64,
+}
+
+// Rule — Rollback finality belongs to the admitted allocation and its exact operation, original fence and target generation.
+#[cfg_attr(verus_keep_ghost, verus_spec(accepted => ensures image_rollback_finality_rule(allocation, admitted, finality, accepted)))]
+pub fn image_rollback_finality_current(
+    allocation: bool,
+    admitted: ImageRollbackIdentity<'_>,
+    finality: ImageRollbackIdentity<'_>,
+) -> bool {
+    allocation
+        && admitted.operation_id == finality.operation_id
+        && admitted.origin_fence == finality.origin_fence
+        && admitted.target_generation == finality.target_generation
+}

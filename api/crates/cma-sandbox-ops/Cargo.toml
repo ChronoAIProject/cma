@@ -2941,3 +2941,14 @@ items = [
     "worker::lifecycle::image_update_admission::ImageUpdateConfirmation::Superseded",
     "worker::lifecycle::image_update_admission::image_update_confirmed",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Qualify rollback finality against the exact admitted allocation identity."
+items = [
+    "worker::lifecycle::image_update_admission::ImageRollbackIdentity",
+    "worker::lifecycle::image_update_admission::ImageRollbackIdentity::operation_id",
+    "worker::lifecycle::image_update_admission::ImageRollbackIdentity::origin_fence",
+    "worker::lifecycle::image_update_admission::ImageRollbackIdentity::target_generation",
+    "worker::lifecycle::image_update_admission::image_rollback_finality_current",
+]
