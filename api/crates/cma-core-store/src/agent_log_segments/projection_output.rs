@@ -1,14 +1,21 @@
 //! Domain output evidence shared by publication and invisible bootstrap.
-use super::*;
-use layer2_core::sandbox::{agent_output_index::AgentOutputTool, AgentLogEntry, AgentLogKind};
+use layer2_core::sandbox::agent_output_index::{
+    AgentOutputChange, AgentOutputTool, AgentToolOutputState, AgentTurnOutputIndex,
+};
+use layer2_core::sandbox::{store::SandboxStoreError, AgentLogEntry, AgentLogKind};
+use mongodb::bson::{self, Document};
 
-const MAX: u64 = 9_007_199_254_740_991;
+use super::evidence::{identity, Evidence, EvidenceRecord};
+use super::evidence_rules::{tool_chronology_is_valid, ToolChronology};
+use super::{corrupt, Head};
 
-pub(in crate::store::agent_log_segments) fn tool_key(turn: u64, call: &str) -> String {
+// formal: no decision — Format the supplied turn ID and length-prefixed call ID.
+pub fn tool_key(turn: u64, call: &str) -> String {
     format!("{turn}:{}:{call}", call.len())
 }
 
-pub(in crate::store::agent_log_segments) fn call_id(entry: &AgentLogEntry) -> Option<&str> {
+// formal: blocked — Select the call identity from the legacy AgentLogKind variants.
+pub fn call_id(entry: &AgentLogEntry) -> Option<&str> {
     match &entry.kind {
         AgentLogKind::ToolCallStarted { call_id, .. }
         | AgentLogKind::ToolCallUpdated { call_id, .. }
@@ -17,23 +24,21 @@ pub(in crate::store::agent_log_segments) fn call_id(entry: &AgentLogEntry) -> Op
     }
 }
 
-pub(in crate::store::agent_log_segments) fn tool_valid(
-    tool: &AgentToolOutputState,
-    through: u64,
-) -> bool {
-    through <= MAX
-        && tool.turn_sequence > 0
-        && tool.start_sequence > tool.turn_sequence
-        && tool.start_sequence <= through
-        && tool.item_ordinal < tool.start_sequence - tool.turn_sequence
-        && tool
-            .output_sequence
-            .is_none_or(|s| s > tool.start_sequence && s <= through)
-        && tool
-            .terminal_sequence
-            .is_none_or(|s| s >= tool.start_sequence && s <= through)
+// formal: core — Read the original tool sequence coordinates from the domain record. | evidence_rules::tool_chronology_is_valid
+fn tool_valid(tool: &AgentToolOutputState, through: u64) -> bool {
+    tool_chronology_is_valid(
+        ToolChronology {
+            turn: tool.turn_sequence,
+            start: tool.start_sequence,
+            item_ordinal: tool.item_ordinal,
+            output: tool.output_sequence,
+            terminal: tool.terminal_sequence,
+        },
+        through,
+    )
 }
 
+// formal: blocked — Check the legacy index transition and its domain counters.
 fn change_valid(change: &AgentOutputChange) -> bool {
     let c = change;
     if c.turn_sequence == 0
@@ -72,10 +77,8 @@ fn change_valid(change: &AgentOutputChange) -> bool {
 }
 
 /// Return false only for a non-output record with no numeric seek fields.
-pub(in crate::store::agent_log_segments) fn validate(
-    e: &Evidence,
-    through: u64,
-) -> Result<bool, SandboxStoreError> {
+// formal: blocked — Compare the output domain projection and its BSON seek fields.
+pub(super) fn validate(e: &Evidence, through: u64) -> Result<bool, SandboxStoreError> {
     let (kind, key, valid) = match &e.record {
         EvidenceRecord::TurnOutput { index } => (
             "turn_output",
@@ -115,10 +118,8 @@ pub(in crate::store::agent_log_segments) fn validate(
     Ok(true)
 }
 
-pub(in crate::store::agent_log_segments) fn document(
-    head: &Head,
-    record: EvidenceRecord,
-) -> Result<Document, SandboxStoreError> {
+// formal: blocked — Build and check the existing BSON envelope and its serialized byte budget.
+pub fn document(head: &Head, record: EvidenceRecord) -> Result<Document, SandboxStoreError> {
     let (kind, key, turn_sequence, change_ordinal) = match &record {
         EvidenceRecord::TurnOutput { index } => {
             ("turn_output", index.turn_sequence.to_string(), None, None)
@@ -166,7 +167,8 @@ pub(in crate::store::agent_log_segments) fn document(
 
 /// Every row advances the current turn, even if it emits no output change.
 /// A new turn ends the previous index at its immediately preceding sequence.
-pub(in crate::store::agent_log_segments) fn fold(
+// formal: blocked — Advance the retained domain index and build its BSON output rows.
+pub fn fold(
     head: &Head,
     index: &mut Option<AgentTurnOutputIndex>,
     entry: &AgentLogEntry,
@@ -201,7 +203,3 @@ pub(in crate::store::agent_log_segments) fn fold(
     }
     Ok(rows)
 }
-
-#[cfg(test)]
-#[path = "projection_output_tests.rs"]
-mod tests;

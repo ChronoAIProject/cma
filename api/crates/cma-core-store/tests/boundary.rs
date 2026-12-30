@@ -620,3 +620,6 @@ mod worktrees;
 
 #[path = "boundary/create_rollback.rs"]
 mod create_rollback;
+
+#[path = "boundary/agent_log_evidence.rs"]
+mod agent_log_evidence;

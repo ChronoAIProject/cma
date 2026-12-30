@@ -1,6 +1,7 @@
 mod settled_rollback_client;
 mod settled_rollback_finality_client;
 mod agent_access_requests_client;
+mod agent_log_evidence_client;
 mod agent_log_reader_rules_client;
 mod command_review_bounds_client;
 mod conversation_capacity_prefix_client;

@@ -8,6 +8,9 @@ mod codec_tests;
 mod collections;
 pub mod digest;
 mod envelope;
+pub mod evidence;
+pub mod evidence_rules;
+pub mod projection_output;
 pub mod publication;
 
 pub use codec::{Head, Seal};
