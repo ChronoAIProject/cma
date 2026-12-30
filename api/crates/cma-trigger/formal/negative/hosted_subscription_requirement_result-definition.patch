@@ -1,0 +1,13 @@
+--- a/src/subscription_rules_spec.rs
++++ b/src/subscription_rules_spec.rs
+@@ -8,5 +8,7 @@
+     &&& (result is Satisfied) == (failure is None)
+-    &&& (result is Missing) == missing
+-    &&& (result is Inactive) == inactive
+-    &&& (result is Unknown) == (failure is Some && !missing && !inactive)
++    &&& !missing ==> {
++        &&& !(result is Missing)
++        &&& (result is Inactive) == inactive
++        &&& (result is Unknown) == (failure is Some && !inactive)
++    }
+ }

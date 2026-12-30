@@ -1,0 +1,13 @@
+--- a/src/subscription_rules_spec.rs
++++ b/src/subscription_rules_spec.rs
+@@ -17,5 +17,7 @@
+     let cancelled = (failure is Changed) && poll;
+-    &&& (result is Cancelled) == cancelled
+-    &&& (result is Unavailable) == (failure is Unavailable)
+-    &&& (result is Refused) == (!cancelled && !(failure is Unavailable))
++    (poll || !(failure is Changed)) ==> {
++        &&& (result is Cancelled) == cancelled
++        &&& (result is Unavailable) == (failure is Unavailable)
++        &&& (result is Refused) == (!cancelled && !(failure is Unavailable))
++    }
+ }

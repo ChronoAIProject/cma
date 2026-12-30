@@ -27,6 +27,8 @@ mod nyxid_requirements_cases;
 mod policy_cases;
 #[path = "service_connection_service_tests.rs"]
 mod service_connection_cases;
+#[path = "subscription.rs"]
+mod subscription_cases;
 #[path = "trigger_service_tests.rs"]
 mod trigger_service_cases;
 

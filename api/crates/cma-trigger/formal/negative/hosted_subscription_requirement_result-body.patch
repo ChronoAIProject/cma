@@ -1,0 +1,7 @@
+--- a/src/subscription_rules.rs
++++ b/src/subscription_rules.rs
+@@ -42,3 +42,3 @@
+         None => HostedSubscriptionRequirement::Satisfied,
+-        Some(HostedSubscriptionFailure::SignInRequired) => HostedSubscriptionRequirement::Missing,
++        Some(HostedSubscriptionFailure::SignInRequired) => HostedSubscriptionRequirement::Unknown,
+         Some(HostedSubscriptionFailure::InactiveAccount) => HostedSubscriptionRequirement::Inactive,

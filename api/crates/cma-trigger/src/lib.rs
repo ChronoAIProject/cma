@@ -15,6 +15,7 @@ pub mod inline_image_rules;
 pub mod nyxid;
 mod policy;
 pub mod rules;
+pub mod subscription_rules;
 mod worker;
 
 pub use domain::{

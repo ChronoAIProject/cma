@@ -1,0 +1,7 @@
+--- a/src/subscription_rules.rs
++++ b/src/subscription_rules.rs
+@@ -56,3 +56,3 @@
+     match failure {
+-        HostedSubscriptionFailure::Changed if poll => HostedSubscriptionHandoff::Cancelled,
++        HostedSubscriptionFailure::Changed => HostedSubscriptionHandoff::Cancelled,
+         HostedSubscriptionFailure::Unavailable => HostedSubscriptionHandoff::Unavailable,

@@ -43,6 +43,30 @@ draft = false
 
 [[package.metadata.cma.does]]
 check = "exports"
+text = "Interpret hosted subscription readiness and Trigger handoff refusals."
+items = [
+    "subscription_rules",
+    "subscription_rules::HostedSubscriptionFailure",
+    "subscription_rules::HostedSubscriptionFailure::SignInRequired",
+    "subscription_rules::HostedSubscriptionFailure::InactiveAccount",
+    "subscription_rules::HostedSubscriptionFailure::Changed",
+    "subscription_rules::HostedSubscriptionFailure::Unavailable",
+    "subscription_rules::HostedSubscriptionFailure::Other",
+    "subscription_rules::HostedSubscriptionRequirement",
+    "subscription_rules::HostedSubscriptionRequirement::Satisfied",
+    "subscription_rules::HostedSubscriptionRequirement::Missing",
+    "subscription_rules::HostedSubscriptionRequirement::Inactive",
+    "subscription_rules::HostedSubscriptionRequirement::Unknown",
+    "subscription_rules::HostedSubscriptionHandoff",
+    "subscription_rules::HostedSubscriptionHandoff::Cancelled",
+    "subscription_rules::HostedSubscriptionHandoff::Unavailable",
+    "subscription_rules::HostedSubscriptionHandoff::Refused",
+    "subscription_rules::hosted_subscription_requirement",
+    "subscription_rules::hosted_subscription_handoff_failure",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
 text = "Route Trigger connection requirements and handoffs through the authorized provider or hosted subscription."
 items = [
     "connection_routing",

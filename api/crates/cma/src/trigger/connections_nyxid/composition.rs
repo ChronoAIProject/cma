@@ -16,6 +16,10 @@ use super::{NyxidServiceConnectionBroker, VerifiedGitHubConnection, PROVIDER_HTT
 use cma_auth::auth::{AuthMode, AuthState};
 use cma_connections::{CodexSubscriptions, SubscriptionError};
 use cma_trigger::connection_routing::{HostedSubscriptionConnection, RoutedServiceConnections};
+use cma_trigger::subscription_rules::{
+    hosted_subscription_handoff_failure, hosted_subscription_requirement,
+    HostedSubscriptionFailure, HostedSubscriptionHandoff, HostedSubscriptionRequirement,
+};
 use layer3_adapter::codex::CODEX_SUBSCRIPTION_CONNECTION;
 
 const INVALID_PROVIDER_CONFIGURATION: &str =
@@ -274,15 +278,18 @@ impl HostedSubscriptionConnection for CmaServiceConnectionBroker {
         &self,
         owner: &SubjectId,
     ) -> Result<ServiceRequirementState, ServiceConnectionError> {
-        let state = match self.subscriptions()?.tokens(owner, false, None).await {
-            Ok(_) => ServiceRequirementState::Satisfied,
-            Err(SubscriptionError::SignInRequired) => ServiceRequirementState::Missing,
-            Err(SubscriptionError::InvalidAccount | SubscriptionError::Expired) => {
-                ServiceRequirementState::Inactive
-            }
-            Err(_) => ServiceRequirementState::Unknown,
-        };
-        Ok(state)
+        let failure = self
+            .subscriptions()?
+            .tokens(owner, false, None)
+            .await
+            .err()
+            .map(subscription_failure);
+        Ok(match hosted_subscription_requirement(failure) {
+            HostedSubscriptionRequirement::Satisfied => ServiceRequirementState::Satisfied,
+            HostedSubscriptionRequirement::Missing => ServiceRequirementState::Missing,
+            HostedSubscriptionRequirement::Inactive => ServiceRequirementState::Inactive,
+            HostedSubscriptionRequirement::Unknown => ServiceRequirementState::Unknown,
+        })
     }
 
     async fn create_subscription_handoff(
@@ -294,7 +301,11 @@ impl HostedSubscriptionConnection for CmaServiceConnectionBroker {
             .subscriptions()?
             .start(owner, intent_id)
             .await
-            .map_err(subscription_error)?;
+            .map_err(|error| {
+                let refusal =
+                    hosted_subscription_handoff_failure(subscription_failure(error), false);
+                subscription_error(error, refusal)
+            })?;
         Ok(BrokerHandoff {
             external_id: login.intent,
             hosted_url: login.device.verification_url,
@@ -309,16 +320,41 @@ impl HostedSubscriptionConnection for CmaServiceConnectionBroker {
     ) -> Result<BrokerHandoffState, ServiceConnectionError> {
         match self.subscriptions()?.status(owner, external_id).await {
             Ok(login) => Ok(login.state),
-            Err(SubscriptionError::Changed) => Ok(BrokerHandoffState::Cancelled),
-            Err(error) => Err(subscription_error(error)),
+            Err(error) => {
+                let refusal =
+                    hosted_subscription_handoff_failure(subscription_failure(error), true);
+                match refusal {
+                    HostedSubscriptionHandoff::Cancelled => Ok(BrokerHandoffState::Cancelled),
+                    _ => Err(subscription_error(error, refusal)),
+                }
+            }
         }
     }
 }
 
-fn subscription_error(error: SubscriptionError) -> ServiceConnectionError {
+fn subscription_failure(error: SubscriptionError) -> HostedSubscriptionFailure {
     match error {
-        SubscriptionError::Unavailable => ServiceConnectionError::Unavailable(error.to_string()),
-        _ => ServiceConnectionError::Refused,
+        SubscriptionError::SignInRequired => HostedSubscriptionFailure::SignInRequired,
+        SubscriptionError::InvalidAccount | SubscriptionError::Expired => {
+            HostedSubscriptionFailure::InactiveAccount
+        }
+        SubscriptionError::Changed => HostedSubscriptionFailure::Changed,
+        SubscriptionError::Unavailable => HostedSubscriptionFailure::Unavailable,
+        SubscriptionError::Cancelled => HostedSubscriptionFailure::Other,
+    }
+}
+
+fn subscription_error(
+    error: SubscriptionError,
+    refusal: HostedSubscriptionHandoff,
+) -> ServiceConnectionError {
+    match refusal {
+        HostedSubscriptionHandoff::Unavailable => {
+            ServiceConnectionError::Unavailable(error.to_string())
+        }
+        HostedSubscriptionHandoff::Cancelled | HostedSubscriptionHandoff::Refused => {
+            ServiceConnectionError::Refused
+        }
     }
 }
 

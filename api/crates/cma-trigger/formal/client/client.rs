@@ -14,6 +14,7 @@ mod inline_image_client;
 mod nyxid_requirements_client;
 mod nyxid_handoff_client;
 mod nyxid_requestable_client;
+mod subscription_client;
 
 verus! {
 
