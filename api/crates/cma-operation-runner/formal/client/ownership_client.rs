@@ -651,4 +651,31 @@ pub fn check_reconciliation_owner(owner: OwnerIdentity<'_>, local: &str, remaini
         && owner.instance_id@.len() > 0 && owner.instance_id@ != local@ ==> result == Some(remaining_ms));
 }
 
+pub fn check_preferred_reconciliation(
+    preference: Result<Option<&Member>, OwnershipError>, local: &str, now_ms: i64, elapsed_ms: i64,
+) {
+    let peer = Member {
+        instance_id: String::new(), protocol: PROTOCOL_VERSION, relay_address: String::new(),
+        expires_at_ms: 30, draining: false, owned_agents: 0, max_owned_agents: 1,
+    };
+    proof { reveal_strlit("local"); }
+    let expired = preferred_reconciliation_defer(Ok(Some(&peer)), "local", 20, 10);
+    assert(!expired); // checks preferred_reconciliation_result with check_preferred_reconciliation in ownership::reconciliation_preference_uses_projected_store_time_and_current_capacity
+    let live = preferred_reconciliation_defer(Ok(Some(&peer)), "local", 20, 9);
+    assert(live);
+    let absent = preferred_reconciliation_defer(Ok(None), "local", 20, 9);
+    assert(!absent);
+    let selected = match &preference {
+        Ok(Some(member)) => Some(*member),
+        _ => None,
+    };
+    let defer = preferred_reconciliation_defer(preference, local, now_ms, elapsed_ms);
+    if let Some(preferred) = selected {
+        assert(defer ==> preferred.instance_id@ != local@ && !preferred.draining);
+        assert(defer ==> preferred.protocol == PROTOCOL_VERSION && preferred.owned_agents < preferred.max_owned_agents);
+    } else {
+        assert(!defer);
+    }
+}
+
 }

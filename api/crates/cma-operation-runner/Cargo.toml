@@ -654,6 +654,7 @@ items = [
     "ownership::membership_watch_plan",
     "ownership::missing_receiver_action",
     "ownership::owner_renewal_gate",
+    "ownership::preferred_reconciliation_defer",
     "ownership::prompt_admitted",
     "ownership::receiver_handshake_action",
     "ownership::receiver_registration_action",

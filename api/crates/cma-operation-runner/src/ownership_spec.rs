@@ -445,4 +445,17 @@ pub open spec fn reconciliation_owner_result(
     &&& (result is Some ==> result->Some_0 == remaining_ms)
 }
 
+pub open spec fn preferred_reconciliation_result(
+    preference: Result<Option<&Member>, OwnershipError>, local_member: &str,
+    sample_ms: i64, elapsed_ms: i64, result: bool,
+) -> bool {
+    let stamp = crate::fenced_timeout::bounded_timestamp(sample_ms as int + elapsed_ms as int);
+    result <==> (preference matches Ok(Some(member))
+        && member.instance_id@ != local_member@
+        && stamp < member.expires_at_ms as int
+        && member.protocol == PROTOCOL_VERSION
+        && !member.draining
+        && member.owned_agents < member.max_owned_agents)
+}
+
 }

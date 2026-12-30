@@ -1124,3 +1124,22 @@ pub fn reconciliation_owner_lifetime(
         Some(remaining_ms)
     }
 }
+
+// Rule — Only a claim-eligible foreign preference defers an unowned Agent at the projected store time.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures preferred_reconciliation_result(preference, local_member, sample_ms, elapsed_ms, result)))]
+pub fn preferred_reconciliation_defer(
+    preference: Result<Option<&Member>, OwnershipError>,
+    local_member: &str,
+    sample_ms: i64,
+    elapsed_ms: i64,
+) -> bool {
+    let Ok(Some(preferred)) = preference else {
+        return false;
+    };
+    if preferred.instance_id == local_member {
+        return false;
+    }
+    let projected =
+        crate::fenced_timeout::saturate_timestamp(i128::from(sample_ms) + i128::from(elapsed_ms));
+    preferred.can_claim(projected)
+}

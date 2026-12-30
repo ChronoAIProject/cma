@@ -1,7 +1,9 @@
 use std::collections::BTreeSet;
 
 use super::*;
-use cma_operation_runner::ownership::reconciliation_owner_lifetime;
+use cma_operation_runner::ownership::{
+    preferred_reconciliation_defer, reconciliation_owner_lifetime,
+};
 
 const OWNER_READ_BUDGET: Duration = Duration::from_millis(200);
 
@@ -15,6 +17,7 @@ pub struct ForeignReconciliationOwners {
 impl OwnershipCoordinator {
     /// An unowned Agent only needs its preferred member to check the
     /// queued prompt. This scheduling hint never authorizes a claim.
+    // formal: blocked — Retain the placement read, owned-slot guard, and observed clock. | foreign_prompt_preference_obeys_capacity_and_exact_view_expiry
     pub(crate) fn defer_unowned_prompt(&self, id: &AgentId, parent: &crate::SandboxId) -> bool {
         let Some(placement) = self.store.parent_placement() else {
             return false;
@@ -33,11 +36,11 @@ impl OwnershipCoordinator {
         let elapsed = now
             .saturating_duration_since(view.sample_started_at)
             .as_millis() as i64;
-        matches!(
+        preferred_reconciliation_defer(
             placement.preferred_member(parent, &view.membership),
-            Ok(Some(preferred))
-                if preferred.instance_id != self.instance_id
-                    && preferred.can_claim(view.membership.now_ms.saturating_add(elapsed))
+            &self.instance_id,
+            view.membership.now_ms,
+            elapsed,
         )
     }
 

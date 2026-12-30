@@ -985,3 +985,66 @@ fn reconciliation_owner_lifetime_requires_first_valid_foreign_evidence() {
         );
     }
 }
+
+#[test]
+fn reconciliation_preference_uses_projected_store_time_and_current_capacity() {
+    use cma_operation_runner::ownership::preferred_reconciliation_defer;
+    use cma_sandbox_domain::ownership::{Member, OwnershipError, PROTOCOL_VERSION};
+
+    let member = Member {
+        instance_id: "peer".into(),
+        protocol: PROTOCOL_VERSION,
+        relay_address: "fixture".into(),
+        expires_at_ms: 30,
+        draining: false,
+        owned_agents: 0,
+        max_owned_agents: 1,
+    };
+    assert!(preferred_reconciliation_defer(
+        Ok(Some(&member)),
+        "local",
+        20,
+        9
+    ));
+    assert!(!preferred_reconciliation_defer(
+        Ok(Some(&member)),
+        "local",
+        20,
+        10
+    ));
+    assert!(!preferred_reconciliation_defer(
+        Ok(Some(&member)),
+        "local",
+        i64::MAX,
+        1
+    ));
+    assert!(preferred_reconciliation_defer(
+        Ok(Some(&member)),
+        "local",
+        i64::MIN,
+        -1
+    ));
+    assert!(!preferred_reconciliation_defer(
+        Ok(Some(&member)),
+        "peer",
+        20,
+        9
+    ));
+    assert!(!preferred_reconciliation_defer(Ok(None), "local", 20, 9));
+    assert!(!preferred_reconciliation_defer(
+        Err(OwnershipError::Stale),
+        "local",
+        20,
+        9
+    ));
+    let capped = Member {
+        owned_agents: 1,
+        ..member
+    };
+    assert!(!preferred_reconciliation_defer(
+        Ok(Some(&capped)),
+        "local",
+        20,
+        9
+    ));
+}
