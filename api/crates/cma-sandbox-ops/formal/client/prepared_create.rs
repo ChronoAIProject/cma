@@ -71,6 +71,8 @@ pub fn check_prepared_workspace_receipt_rule(facts: PreparedWorkspaceReceipt<'_>
     let commit = &[b'A'; 40];
     let other = &[b'a'; 40];
     assert(forall|j: int| 0 <= j < 40 ==> commit@[j] == b'A' && other@[j] == b'a');
+    assert(commit@[0] == b'A' && other@[0] == b'a');
+    assert(!(commit@ =~= other@));
     let exact = prepared_workspace_receipt(PreparedWorkspaceReceipt {
         fence_matches: true, operation_matches: true, workspace_matches: true, name_matches: true,
         path: "/home/cma/workspace", commit, retained_commit: Some(commit),

@@ -91,6 +91,8 @@ pub fn check_public_snapshot_publication_rule(resolved: &[u8], admitted: &[u8], 
     let allowed = &[b'a'; 40];
     let other = &[b'b'; 40];
     assert(forall|j: int| 0 <= j < 40 ==> allowed@[j] == b'a' && other@[j] == b'b');
+    assert(allowed@[0] == b'a' && other@[0] == b'b');
+    assert(!(allowed@ =~= other@));
     let exact = public_snapshot_publication(allowed, allowed, true, true);
     assert(exact);
     let bad = b"not-a-commit";
