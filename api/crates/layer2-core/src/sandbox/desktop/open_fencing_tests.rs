@@ -292,6 +292,43 @@ async fn setup(
 }
 
 #[tokio::test]
+async fn restricted_owner_can_discover_desktop_but_cannot_open_it() {
+    use crate::sandbox::runtime_credit::{RuntimeCreditGate, RuntimeCreditRefusal};
+
+    struct Restricted;
+    #[async_trait::async_trait]
+    impl RuntimeCreditGate for Restricted {
+        async fn require_runtime_credit(
+            &self,
+            payer: &SubjectId,
+        ) -> Result<(), RuntimeCreditRefusal> {
+            assert_eq!(payer, &SubjectId::new("owner"));
+            Err(RuntimeCreditRefusal::Restricted)
+        }
+
+        async fn require_cached_credit(&self, _: &SubjectId) -> Result<(), RuntimeCreditRefusal> {
+            panic!("a fresh Desktop connection must use preflight")
+        }
+    }
+
+    let (service, sessions, _, caller, id) = setup(
+        "sbx_desktop_restricted",
+        OpenMode::ChallengeFailed(AdapterError::DesktopFailed),
+        false,
+    )
+    .await;
+    let service = service.with_runtime_credit(Some(Arc::new(Restricted)));
+    assert!(service.available(&caller, &id).await.is_ok());
+    assert!(matches!(
+        service
+            .open_authorized(&caller, &id, Arc::new(CurrentAuthority))
+            .await,
+        Err(DesktopError::CreditRestricted)
+    ));
+    assert_eq!(sessions.acquires.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test]
 async fn discovery_without_an_ownership_receiver_is_retryable() {
     let (service, sessions, _, caller, id) = setup(
         "sbx_desktop_no_receiver",
