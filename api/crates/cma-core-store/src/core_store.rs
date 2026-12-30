@@ -33,6 +33,11 @@ impl CoreStore {
         cma_kit_mongo::majority_collection(&self.database, AGENTS)
     }
 
+    // formal: no decision — Construct the existing majority handle for owned Agent log rows.
+    pub(crate) fn agent_log_rows(&self) -> Collection<Document> {
+        cma_kit_mongo::majority_collection(&self.database, "agent_log")
+    }
+
     // formal: no decision — Construct the existing majority handle for owned Sandbox rows.
     pub(crate) fn sandboxes(&self) -> Collection<Document> {
         cma_kit_mongo::majority_collection(&self.database, SANDBOXES)

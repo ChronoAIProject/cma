@@ -1,10 +1,6 @@
 //! Reconciliation disposition is metadata on the existing command, independent
 //! of its public status and of command admission, claims and dispatch.
-pub(crate) mod recovery;
-#[cfg(test)]
-pub(in crate::store) use recovery::{
-    assert_stale_predecessor_park_is_fenced, publish_fixture_review_park,
-};
+mod recovery;
 
 use layer2_core::sandbox::agent_io::CommandLedgerError;
 use layer2_core::AgentId;
@@ -15,22 +11,28 @@ use mongodb::{
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
-use super::{ApplyError, MongoSandboxStore};
+use crate::{agent_log_codec::log_id, CoreStore, DOCUMENT_SCHEMA_VERSION};
 
-pub(in crate::store) use cma_core_store::agent_commands::command_review::RECONCILIATION_MARKER as FIELD;
-pub(super) use cma_core_store::agent_commands::reconciliation_filter::blocks_discovery;
-pub(crate) use cma_core_store::agent_commands::reconciliation_filter::Reason;
-use cma_core_store::agent_commands::reconciliation_filter::{
-    active, DISPATCH, STOP_RESPONSE_FAILURE_CHECKED, STOP_RESPONSE_RECHECK,
+use super::ApplyError;
+
+use super::command_review::RECONCILIATION_MARKER as FIELD;
+use super::reconciliation_filter::{
+    active, Reason, DISPATCH, STOP_RESPONSE_FAILURE_CHECKED, STOP_RESPONSE_RECHECK,
     STOP_RESPONSE_TARGET_LOSS,
 };
 
 const RETRY_MINUTES: i32 = 1;
 
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct Block {
-    pub(crate) id: Uuid,
-    pub(crate) reason: Reason,
+pub struct Block {
+    id: Uuid,
+    pub reason: Reason,
+}
+
+pub enum MalformedDisposition {
+    UnsupportedSchema,
+    Unchanged,
+    Recorded(Block),
 }
 
 impl Block {
@@ -41,12 +43,13 @@ impl Block {
         }
     }
 
-    pub(super) fn identity(self) -> Document {
+    fn identity(self) -> Document {
         doc! {format!("{FIELD}.id"):self.id.to_string()}
     }
 
-    pub(super) fn log(self, command: &str, agent: Option<&str>) {
+    pub fn log(self, command: &str, agent: Option<&str>) {
         tracing::warn!(
+            target: "cma::store::agent_commands::reconcile_park",
             event = "agent_command_reconciliation_blocked",
             command_sha256 = %digest(command),
             agent_sha256 = agent.map(digest).as_deref(),
@@ -61,7 +64,8 @@ fn digest(value: &str) -> String {
     format!("{:x}", Sha256::digest(value.as_bytes()))
 }
 
-pub(super) fn blocked(row: &Document) -> bool {
+// formal: open — Retain a current permanent park or an unexpired deferred retry.
+pub fn blocked(row: &Document) -> bool {
     current_marker(row).is_some_and(|marker| {
         marker.get_bool("parked").ok() == Some(true)
             || marker
@@ -70,10 +74,12 @@ pub(super) fn blocked(row: &Document) -> bool {
     })
 }
 
-pub(super) fn parked(row: &Document) -> bool {
+// formal: open — Recognize a park only on the marked current revision and operation.
+pub fn parked(row: &Document) -> bool {
     current_marker(row).is_some_and(|marker| marker.get_bool("parked").ok() == Some(true))
 }
 
+// formal: open — Check version, revision and optional exact dispatch sequence.
 fn current_marker(row: &Document) -> Option<&Document> {
     row.get_document(FIELD).ok().filter(|marker| {
         marker.get_i32("version").ok() == Some(1)
@@ -87,6 +93,7 @@ fn current_marker(row: &Document) -> Option<&Document> {
     })
 }
 
+// formal: open — Recognize an old target-loss park only before its response check.
 fn unchecked_target_loss(marker: &Document) -> Option<Reason> {
     let reason = marker.get_str("reason").ok()?;
     // Predecessors checked only failed writes. Retain the original reason
@@ -102,13 +109,15 @@ fn unchecked_target_loss(marker: &Document) -> Option<Reason> {
         .find(|kind| kind.code() == reason)
 }
 
-pub(super) fn unchecked_predecessor_park(row: &Document) -> bool {
+// formal: open — Apply the predecessor check only to the currently observed marker.
+pub fn unchecked_predecessor_park(row: &Document) -> bool {
     current_marker(row)
         .and_then(unchecked_target_loss)
         .is_some()
 }
 
-pub(super) fn stop_response_recheck(row: &Document) -> Option<Reason> {
+// formal: open — Carry the original or current target-loss reason in its existing order.
+pub fn stop_response_recheck(row: &Document) -> Option<Reason> {
     let marker = current_marker(row)?;
     let current = marker.get_str("reason").ok();
     let original = marker.get_str(STOP_RESPONSE_RECHECK).ok();
@@ -117,43 +126,21 @@ pub(super) fn stop_response_recheck(row: &Document) -> Option<Reason> {
         .find(|kind| Some(kind.code()) == current || Some(kind.code()) == original)
 }
 
-pub(super) async fn confirm_stop_response_checked(
-    store: &MongoSandboxStore,
-    row: &Document,
-    session: &mut ClientSession,
-) -> Result<(), ApplyError> {
-    let reason = current_marker(row)
-        .and_then(unchecked_target_loss)
-        .ok_or(CommandLedgerError::Conflict)?;
-    let updated = store
-        .agent_commands
-        .update_one(
-            exact(row)?,
-            doc! {"$set": {
-                format!("{FIELD}.{STOP_RESPONSE_FAILURE_CHECKED}"): true,
-                format!("{FIELD}.{STOP_RESPONSE_RECHECK}"): reason.code(),
-            }},
-        )
-        .session(session)
-        .await?;
-    if updated.modified_count != 1 {
-        return Err(CommandLedgerError::Conflict.into());
-    }
-    Ok(())
-}
-
-pub(super) fn requires_review(row: &Document) -> bool {
+// formal: open — Review active, permanently parked invalid evidence only.
+pub fn requires_review(row: &Document) -> bool {
     row.get_document(FIELD).is_ok_and(|marker| {
         marker.get_bool("parked").ok() == Some(true)
             && marker.get_str("reason").ok() == Some(Reason::InvalidEvidence.code())
     }) && blocked(row)
 }
 
+// formal: open — Bind the same row, source, reason, check flags and exact operation sequence.
 fn marker(
     block: Block,
     row: &Document,
     agent: Option<&Document>,
     operation_sequence: Option<&Bson>,
+    source: &str,
 ) -> Document {
     let command = row.get_str("_id").unwrap_or_default();
     let agent_id = agent.and_then(|agent| agent.get_str("_id").ok());
@@ -165,7 +152,7 @@ fn marker(
         "command_revision":row.get("revision").cloned().unwrap_or(Bson::Null),
         "command_sha256":digest(command),
         "agent_sha256":agent_id.map(digest),
-        "source":option_env!("CHRONO_BUILD_SHA").unwrap_or("development"),
+        "source":source,
     };
     if let Some(sequence) = operation_sequence {
         marker.insert("operation_sequence", sequence.clone());
@@ -179,6 +166,7 @@ fn marker(
     marker
 }
 
+// formal: open — Use the same retry delay, retained first timestamp and server time for either disposition.
 fn update(block: Block, marker: Document) -> Vec<Document> {
     let retry_after = if block.reason.parked() {
         Bson::Null
@@ -192,6 +180,7 @@ fn update(block: Block, marker: Document) -> Vec<Document> {
     ]}}}]
 }
 
+// formal: open — Match the original identity and whole stored row.
 fn exact(row: &Document) -> Result<Document, CommandLedgerError> {
     Ok(
         doc! {"_id":row.get("_id").ok_or(CommandLedgerError::Corrupt)?,
@@ -199,6 +188,7 @@ fn exact(row: &Document) -> Result<Document, CommandLedgerError> {
     )
 }
 
+// formal: open — Read the precise nested dispatch path or refuse a corrupt row.
 fn dispatch(row: &Document) -> Result<&Document, CommandLedgerError> {
     row.get_document("record")
         .and_then(|record| record.get_document("work"))
@@ -206,6 +196,7 @@ fn dispatch(row: &Document) -> Result<&Document, CommandLedgerError> {
         .map_err(|_| CommandLedgerError::Corrupt)
 }
 
+// formal: open — Preserve the full match and stale disposition refusal.
 fn command_filter(row: &Document) -> Result<Document, CommandLedgerError> {
     if stop_response_recheck(row).is_some() {
         return exact_disposition_filter(row);
@@ -222,6 +213,7 @@ fn command_filter(row: &Document) -> Result<Document, CommandLedgerError> {
     })
 }
 
+// formal: open — Retain the unchecked predecessor exception to the active-marker guard.
 fn exact_disposition_filter(row: &Document) -> Result<Document, CommandLedgerError> {
     let filter = exact(row)?;
     if unchecked_predecessor_park(row) {
@@ -230,6 +222,7 @@ fn exact_disposition_filter(row: &Document) -> Result<Document, CommandLedgerErr
     Ok(doc! {"$and": [filter, {"$expr": {"$not": [active()]}}]})
 }
 
+// formal: open — Add the unchanged Agent or lane to the write set and require one match.
 async fn fence_dependency(
     collection: &Collection<Document>,
     row: &Document,
@@ -248,143 +241,166 @@ async fn fence_dependency(
     Ok(())
 }
 
-pub(super) async fn fence_legacy_evidence(
-    store: &MongoSandboxStore,
-    agent: &AgentId,
-    sequence: u64,
-    session: &mut ClientSession,
-) -> Result<(), ApplyError> {
-    const FENCE: &str = "command_reconciliation_evidence_fence";
-    let id = super::super::agent_log::log_id(agent, sequence);
-    let row = store
-        .agent_log
-        .find_one(doc! {"_id": &id})
-        .session(&mut *session)
-        .await?
-        .ok_or(CommandLedgerError::Conflict)?;
-    let mut filter = exact(&row)?;
-    filter.insert(FENCE, doc! {"$exists": false});
-    // The read shares the fold's snapshot. A real write conflicts with a
-    // replacement of this row even when the repair leaves the Agent untouched.
-    let fenced = store
-        .agent_log
-        .update_one(filter, doc! {"$set": {FENCE: true}})
-        .session(&mut *session)
-        .await?;
-    if fenced.modified_count != 1 {
-        return Err(CommandLedgerError::Conflict.into());
+impl CoreStore {
+    // formal: open — Compare and acknowledge only the retained unchecked response park.
+    pub async fn confirm_stop_response_checked(
+        &self,
+        row: &Document,
+        session: &mut ClientSession,
+    ) -> Result<(), ApplyError> {
+        let reason = current_marker(row)
+            .and_then(unchecked_target_loss)
+            .ok_or(CommandLedgerError::Conflict)?;
+        let updated = self
+            .command_rows()
+            .update_one(
+                exact(row)?,
+                doc! {"$set": {
+                    format!("{FIELD}.{STOP_RESPONSE_FAILURE_CHECKED}"): true,
+                    format!("{FIELD}.{STOP_RESPONSE_RECHECK}"): reason.code(),
+                }},
+            )
+            .session(session)
+            .await?;
+        if updated.modified_count != 1 {
+            return Err(CommandLedgerError::Conflict.into());
+        }
+        Ok(())
     }
-    // Keep the immutable evidence bytes, including any retained digest, intact
-    // when the transaction becomes visible.
-    let restored = store
-        .agent_log
-        .update_one(doc! {"_id": &id, FENCE: true}, doc! {"$unset": {FENCE: ""}})
-        .session(session)
-        .await?;
-    if restored.modified_count != 1 {
-        return Err(CommandLedgerError::Conflict.into());
+    // formal: open — Fence and restore exactly the contradictory source row in the caller’s session.
+    pub async fn fence_legacy_reconciliation_evidence_in_session(
+        &self,
+        agent: &AgentId,
+        sequence: u64,
+        session: &mut ClientSession,
+    ) -> Result<(), ApplyError> {
+        const FENCE: &str = "command_reconciliation_evidence_fence";
+        let id = log_id(agent, sequence);
+        let row = self
+            .agent_log_rows()
+            .find_one(doc! {"_id": &id})
+            .session(&mut *session)
+            .await?
+            .ok_or(CommandLedgerError::Conflict)?;
+        let mut filter = exact(&row)?;
+        filter.insert(FENCE, doc! {"$exists": false});
+        // The read shares the fold's snapshot. A real write conflicts with a
+        // replacement of this row even when the repair leaves the Agent untouched.
+        let fenced = self
+            .agent_log_rows()
+            .update_one(filter, doc! {"$set": {FENCE: true}})
+            .session(&mut *session)
+            .await?;
+        if fenced.modified_count != 1 {
+            return Err(CommandLedgerError::Conflict.into());
+        }
+        // Keep the immutable evidence bytes, including any retained digest, intact
+        // when the transaction becomes visible.
+        let restored = self
+            .agent_log_rows()
+            .update_one(doc! {"_id": &id, FENCE: true}, doc! {"$unset": {FENCE: ""}})
+            .session(session)
+            .await?;
+        if restored.modified_count != 1 {
+            return Err(CommandLedgerError::Conflict.into());
+        }
+        Ok(())
     }
-    Ok(())
-}
 
-pub(super) async fn block(
-    store: &MongoSandboxStore,
-    command: &Document,
-    reason: Reason,
-    agent: Option<&Document>,
-    lane: Option<&Document>,
-    session: &mut ClientSession,
-) -> Result<Block, ApplyError> {
-    let block = Block::new(reason);
-    // Make the dependencies part of the write set for a permanent park. A
-    // concurrently repaired dependency or settled command must win the race.
-    if reason.parked() {
-        if let Some(agent) = agent {
-            fence_dependency(&store.agents, agent, &mut *session).await?;
+    // formal: open — Fence the original dependencies before recording the exact park or retry.
+    pub async fn record_reconciliation_block_in_session(
+        &self,
+        command: &Document,
+        reason: Reason,
+        agent: Option<&Document>,
+        lane: Option<&Document>,
+        source: &str,
+        session: &mut ClientSession,
+    ) -> Result<Block, ApplyError> {
+        let block = Block::new(reason);
+        // Make the dependencies part of the write set for a permanent park. A
+        // concurrently repaired dependency or settled command must win the race.
+        if reason.parked() {
+            if let Some(agent) = agent {
+                fence_dependency(&self.agents(), agent, &mut *session).await?;
+            }
+            if let Some(lane) = lane {
+                fence_dependency(&self.command_lanes(), lane, &mut *session).await?;
+            }
         }
-        if let Some(lane) = lane {
-            fence_dependency(&store.agent_command_orders, lane, &mut *session).await?;
-        }
-    }
-    let result = store
-        .agent_commands
-        .update_one(
-            command_filter(command)?,
-            update(
-                block,
-                marker(
+        let result = self
+            .command_rows()
+            .update_one(
+                command_filter(command)?,
+                update(
                     block,
-                    command,
-                    agent,
-                    dispatch(command)?.get("operation_sequence"),
+                    marker(
+                        block,
+                        command,
+                        agent,
+                        dispatch(command)?.get("operation_sequence"),
+                        source,
+                    ),
                 ),
-            ),
-        )
-        .session(session)
-        .await?;
-    if result.modified_count != 1 {
-        return Err(CommandLedgerError::Conflict.into());
+            )
+            .session(session)
+            .await?;
+        if result.modified_count != 1 {
+            return Err(CommandLedgerError::Conflict.into());
+        }
+        Ok(block)
     }
-    Ok(block)
-}
 
-pub(super) async fn malformed(
-    store: &MongoSandboxStore,
-    row: &Document,
-) -> Result<(), CommandLedgerError> {
-    // Only the supported command schema defines the reconciliation marker.
-    if super::super::sandbox_mongo::require_version(row).is_err() {
-        crate::telemetry::command_reconcile::Outcome::UnsupportedEnvelope.record();
-        return Ok(());
+    // formal: open — Refuse a changed or active disposition and keep the original malformed reason.
+    pub async fn record_malformed_reconciliation(
+        &self,
+        row: &Document,
+        source: &str,
+    ) -> Result<MalformedDisposition, CommandLedgerError> {
+        // Only the supported command schema defines the reconciliation marker.
+        if cma_kit_mongo::require_version(row, DOCUMENT_SCHEMA_VERSION).is_err() {
+            return Ok(MalformedDisposition::UnsupportedSchema);
+        }
+        let reason = if stop_response_recheck(row).is_some() {
+            Reason::InvalidEvidence
+        } else {
+            Reason::MalformedEnvelope
+        };
+        let block = Block::new(reason);
+        let sequence = dispatch(row)
+            .ok()
+            .and_then(|dispatch| dispatch.get("operation_sequence"));
+        let changed = self
+            .command_rows()
+            .update_one(
+                exact_disposition_filter(row)?,
+                update(block, marker(block, row, None, sequence, source)),
+            )
+            .await
+            .map_err(|_| CommandLedgerError::Unavailable)?;
+        Ok(if changed.modified_count == 1 {
+            MalformedDisposition::Recorded(block)
+        } else {
+            MalformedDisposition::Unchanged
+        })
     }
-    let reason = if stop_response_recheck(row).is_some() {
-        Reason::InvalidEvidence
-    } else {
-        Reason::MalformedEnvelope
-    };
-    let block = Block::new(reason);
-    let sequence = dispatch(row)
-        .ok()
-        .and_then(|dispatch| dispatch.get("operation_sequence"));
-    let changed = store
-        .agent_commands
-        .update_one(
-            exact_disposition_filter(row)?,
-            update(block, marker(block, row, None, sequence)),
-        )
-        .await
-        .map_err(|_| CommandLedgerError::Unavailable)?;
-    if changed.modified_count == 1 {
-        crate::telemetry::command_reconcile::Outcome::Blocked(block).record();
-        block.log(row.get_str("_id").unwrap_or_default(), None);
-    }
-    Ok(())
-}
 
-pub(super) async fn confirmed(
-    store: &MongoSandboxStore,
-    command: &str,
-    block: Block,
-    at: Option<mongodb::bson::Timestamp>,
-) -> Result<bool, CommandLedgerError> {
-    let mut filter = block.identity();
-    filter.insert("_id", command);
-    let mut session = store
-        .client
-        .start_session()
-        .causal_consistency(true)
-        .await
-        .map_err(|_| CommandLedgerError::Unavailable)?;
-    if let Some(at) = at {
-        session.advance_operation_time(at);
+    // formal: open — Match only the requested command and retained block identity in the causal session.
+    pub async fn has_reconciliation_block_in_session(
+        &self,
+        command: &str,
+        block: Block,
+        session: &mut ClientSession,
+    ) -> Result<bool, CommandLedgerError> {
+        let mut filter = block.identity();
+        filter.insert("_id", command);
+        self.command_rows()
+            .find_one(filter)
+            .projection(doc! {"_id":1})
+            .max_time(std::time::Duration::from_secs(2))
+            .session(session)
+            .await
+            .map(|found| found.is_some())
+            .map_err(|_| CommandLedgerError::Unavailable)
     }
-    store
-        .agent_commands
-        .find_one(filter)
-        .projection(doc! {"_id":1})
-        .max_time(std::time::Duration::from_secs(2))
-        .session(&mut session)
-        .await
-        .map(|found| found.is_some())
-        .map_err(|_| CommandLedgerError::Unavailable)
 }
