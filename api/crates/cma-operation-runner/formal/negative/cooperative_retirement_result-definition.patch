@@ -1,0 +1,9 @@
+--- a/src/receiver_spec.rs
++++ b/src/receiver_spec.rs
+@@ -93,4 +93,4 @@
+ pub open spec fn cooperative_retirement_result(missing_elapsed: bool, present: Option<PresentReceiver>, eligible: bool) -> bool {
+-    eligible <==> present == Some(PresentReceiver { current: true, work_blocked: false })
+-        || (present is None && missing_elapsed)
++    (present == Some(PresentReceiver { current: true, work_blocked: false })
++        || (present is None && missing_elapsed)) ==> eligible
+ }

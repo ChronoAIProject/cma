@@ -1,0 +1,7 @@
+--- a/src/receiver.rs
++++ b/src/receiver.rs
+@@ -98,3 +98,3 @@
+         match self {
+-            Self::PreStop => "prestop",
++            Self::PreStop => "shutdown",
+             Self::Shutdown => "shutdown",

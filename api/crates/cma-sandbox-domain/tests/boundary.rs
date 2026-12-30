@@ -237,6 +237,7 @@ fn completed_transitions_return_the_requested_status() {
 
 mod admission_cases;
 mod lease_cases;
+mod ownership_cases;
 mod pause_cases;
 mod placement_cases;
 

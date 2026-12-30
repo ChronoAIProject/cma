@@ -304,6 +304,34 @@ items = [
 
 [[package.metadata.cma.does]]
 check = "exports"
+text = "Decide membership publication, assignment reuse, snapshot refresh, lifecycle wake and takeover scope from observed routing state."
+items = [
+    "routing",
+    "routing::Publication",
+    "routing::Publication::Refuse",
+    "routing::Publication::Keep",
+    "routing::Publication::Apply",
+    "routing::membership_publication",
+    "routing::TopologyPlan",
+    "routing::TopologyPlan::Refuse",
+    "routing::TopologyPlan::Rebuild",
+    "routing::TopologyPlan::Reuse",
+    "routing::TopologyPlan::Reuse::revised",
+    "routing::topology_plan",
+    "routing::snapshot_publication",
+    "routing::lifecycle_wake_generation",
+    "routing::eligible_members",
+    "routing::select_routing_members",
+    "routing::valid_routing_identity",
+    "routing::is_rank_zero",
+    "routing::work_scope",
+    "routing::takeover_scope_contains",
+    "routing::renewal_scope_matches",
+    "routing::grant_scope_matches",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
 text = "Bind Workspace removal receipts, child scope, and settled Agent state to their exact evidence."
 items = [
     "removal",
@@ -332,13 +360,119 @@ items = [
     "removal::removal_victims_match",
 ]
 
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Select takeover reads, pin provisioning receiver authority, bound and match receiver grants, check receiver challenges, revive identity and image update generations, plan receiver retry and retirement actions, and classify drain outcomes."
+items = [
+    "receiver",
+    "receiver::TakeoverTarget",
+    "receiver::TakeoverTarget::Allocation",
+    "receiver::TakeoverTarget::Allocation::claim_present",
+    "receiver::TakeoverTarget::Allocation::controller_present",
+    "receiver::TakeoverTarget::RetainedRuntime",
+    "receiver::TakeoverTarget::AgentSlot",
+    "receiver::TakeoverRead",
+    "receiver::TakeoverRead::Revive",
+    "receiver::TakeoverRead::Retained",
+    "receiver::TakeoverRead::ColdCreate",
+    "receiver::TakeoverRead::AllocatedCreate",
+    "receiver::TakeoverRead::ImageUpdate",
+    "receiver::TakeoverRead::NoReceiver",
+    "receiver::takeover_read",
+    "receiver::receiver_operation_expiry",
+    "receiver::receiver_remaining_ms",
+    "receiver::ReceiverGrantObservation",
+    "receiver::ReceiverGrantObservation::sandbox",
+    "receiver::ReceiverGrantObservation::member",
+    "receiver::ReceiverGrantObservation::epoch",
+    "receiver::ReceiverGrantObservation::fence",
+    "receiver::ReceiverGrantObservation::generation",
+    "receiver::ReceiverGrantObservation::boot",
+    "receiver::ReceiverGrantObservation::home",
+    "receiver::ReceiverGrantCustody",
+    "receiver::ReceiverGrantCustody::Operation",
+    "receiver::ReceiverGrantCustody::Operation::member",
+    "receiver::ReceiverGrantCustody::Operation::epoch",
+    "receiver::ReceiverGrantCustody::Operation::fence",
+    "receiver::ReceiverGrantCustody::Active",
+    "receiver::ReceiverGrantCustody::Active::observed_epoch",
+    "receiver::receiver_grant_matches",
+    "receiver::provisioning_create",
+    "receiver::provisioning_readback",
+    "receiver::ReceiverChallenge",
+    "receiver::ReceiverChallenge::owner_matches",
+    "receiver::ReceiverChallenge::nonce_present",
+    "receiver::ReceiverChallenge::advertised_lease_ms",
+    "receiver::ReceiverChallenge::required_lease_ms",
+    "receiver::ReceiverChallenge::local_window_live",
+    "receiver::ReceiverChallenge::grant_covers_lease",
+    "receiver::ChallengeAdmission",
+    "receiver::ChallengeAdmission::InvalidChallenge",
+    "receiver::ChallengeAdmission::GrantTooShort",
+    "receiver::ChallengeAdmission::Admit",
+    "receiver::receiver_challenge_admission",
+    "receiver::ReviveFrom",
+    "receiver::ReviveFrom::Allocation",
+    "receiver::ReviveFrom::RetainedRuntime",
+    "receiver::ReviveFrom::RetainedRuntime::runtime",
+    "receiver::ReviveFrom::RetainedRuntime::boot",
+    "receiver::ReviveFrom::RetainedRuntime::home",
+    "receiver::ReviveFrom::AgentSlot",
+    "receiver::ReceiverIdentity",
+    "receiver::ReceiverIdentity::runtime",
+    "receiver::ReceiverIdentity::boot",
+    "receiver::ReceiverIdentity::home",
+    "receiver::matches_revive_replacement",
+    "receiver::image_update_grant_generation_matches",
+    "receiver::image_update_home_eligible",
+    "receiver::image_update_replacement_generation",
+    "receiver::HandoffFailure",
+    "receiver::HandoffFailure::ReceiverUnavailable",
+    "receiver::HandoffFailure::ReceiverUnavailable::0",
+    "receiver::HandoffFailure::Ownership",
+    "receiver::HandoffFailure::Ownership::0",
+    "receiver::require_retryable",
+    "receiver::RETRIES_PER_PASS",
+    "receiver::ReceiverRetryBatch",
+    "receiver::ReceiverRetryBatch::start",
+    "receiver::ReceiverRetryBatch::count",
+    "receiver::receiver_retry_batch",
+    "receiver::receiver_custody_retry",
+    "receiver::RetirementTimerAction",
+    "receiver::RetirementTimerAction::Preserve",
+    "receiver::RetirementTimerAction::Clear",
+    "receiver::RetirementTimerAction::Measure",
+    "receiver::retirement_timer_action",
+    "receiver::retirement_grace_elapsed",
+    "receiver::displaced_lease_owned_by",
+    "receiver::PresentReceiver",
+    "receiver::PresentReceiver::current",
+    "receiver::PresentReceiver::work_blocked",
+    "receiver::cooperative_retirement_eligible",
+    "receiver::DrainRevocation",
+    "receiver::DrainRevocation::Confirmed",
+    "receiver::DrainRevocation::Retry",
+    "receiver::DrainRevocation::Refused",
+    "receiver::DrainRevocation::Refused::0",
+    "receiver::drain_revocation",
+    "receiver::drain_failure_phase",
+    "receiver::DrainCause",
+    "receiver::DrainCause::PreStop",
+    "receiver::DrainCause::Shutdown",
+    "receiver::DrainCause::OwnershipFailure",
+    "receiver::DrainCause::HttpFailure",
+    "receiver::DrainCause::StartupStalled",
+    "receiver::DrainCause::label",
+    "receiver::drain_outcome_to_publish",
+]
+
 [[package.metadata.cma.does_not]]
 check = "person"
 text = "The caller owns decoding, clocks, runtime effects, and transactional writes."
 
 [[package.metadata.cma.use_when]]
 check = "callers"
-text = "The Workspace writers supply custody facts and the Workspace worker supplies reply evidence."
+text = "Workspace writers supply custody facts, the Workspace worker supplies reply evidence, and the Agent Manager supplies membership, assignment, and receiver observations."
 crates = ["layer2-core", "cma"]
 
 [[package.metadata.cma.use_when]]

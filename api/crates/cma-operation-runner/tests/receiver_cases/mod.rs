@@ -1,0 +1,566 @@
+use cma_operation_runner::receiver::{
+    cooperative_retirement_eligible, displaced_lease_owned_by, drain_failure_phase,
+    drain_outcome_to_publish, drain_revocation, image_update_grant_generation_matches,
+    image_update_home_eligible, image_update_replacement_generation, matches_revive_replacement,
+    provisioning_create, provisioning_readback, receiver_challenge_admission,
+    receiver_custody_retry, receiver_grant_matches, receiver_operation_expiry,
+    receiver_remaining_ms, receiver_retry_batch, require_retryable, retirement_grace_elapsed,
+    retirement_timer_action, takeover_read, ChallengeAdmission, DrainCause, DrainRevocation,
+    HandoffFailure, PresentReceiver, ReceiverChallenge, ReceiverGrantCustody,
+    ReceiverGrantObservation, ReceiverIdentity, ReceiverRetryBatch, RetirementTimerAction,
+    ReviveFrom, TakeoverRead, TakeoverTarget, RETRIES_PER_PASS,
+};
+use cma_sandbox_domain::{
+    lease::{ActiveOpLease, MajorOpKind, OpExecPhase},
+    ownership::OwnershipError,
+    status::SandboxStatus,
+};
+
+#[test]
+fn revive_requires_exact_home_and_runtime_with_a_fresh_boot() {
+    let replacement = || ReceiverIdentity {
+        runtime: "runtime",
+        boot: "new",
+        home: "home",
+    };
+    let source = ReviveFrom::RetainedRuntime {
+        runtime: "runtime",
+        boot: "old",
+        home: "home",
+    };
+    let check = matches_revive_replacement;
+    let revive = MajorOpKind::ReviveSandbox;
+    let executing = OpExecPhase::Executing;
+    assert!(check(revive, executing, 2, source, replacement()));
+    assert!(check(
+        revive,
+        executing,
+        2,
+        ReviveFrom::Allocation,
+        replacement()
+    ));
+    assert!(!check(
+        revive,
+        executing,
+        2,
+        ReviveFrom::AgentSlot,
+        replacement()
+    ));
+    assert!(!check(revive, executing, 0, source, replacement()));
+    assert!(!check(
+        revive,
+        OpExecPhase::FencingRollback,
+        2,
+        source,
+        replacement()
+    ));
+    assert!(!check(
+        MajorOpKind::ProvisionSandbox,
+        executing,
+        2,
+        source,
+        replacement()
+    ));
+    for denied in [
+        ReceiverIdentity {
+            boot: "old",
+            ..replacement()
+        },
+        ReceiverIdentity {
+            runtime: "other",
+            ..replacement()
+        },
+        ReceiverIdentity {
+            home: "other",
+            ..replacement()
+        },
+        ReceiverIdentity {
+            home: "",
+            ..replacement()
+        },
+    ] {
+        assert!(!check(revive, executing, 2, source, denied));
+    }
+}
+
+#[test]
+fn image_update_home_uses_the_admitted_generation_and_an_older_binding() {
+    let update = MajorOpKind::UpdateSandboxImage;
+    let rotating = SandboxStatus::Rotating;
+    assert!(image_update_home_eligible(update, rotating, 2, 2, Some(1)));
+    for invalid in [None, Some(0), Some(2), Some(3)] {
+        assert!(!image_update_home_eligible(update, rotating, 2, 2, invalid));
+    }
+    assert!(!image_update_home_eligible(update, rotating, 2, 3, Some(1)));
+    assert!(!image_update_home_eligible(
+        update,
+        SandboxStatus::Active,
+        2,
+        2,
+        Some(1)
+    ));
+    assert!(!image_update_home_eligible(
+        MajorOpKind::ReviveSandbox,
+        rotating,
+        2,
+        2,
+        Some(1)
+    ));
+}
+
+#[test]
+fn image_update_replacement_uses_the_exact_leg_without_wrapping() {
+    assert_eq!(
+        image_update_replacement_generation(OpExecPhase::Executing, 2),
+        Some(2)
+    );
+    assert_eq!(
+        image_update_replacement_generation(OpExecPhase::FencingRollback, 2),
+        Some(3)
+    );
+    assert_eq!(
+        image_update_replacement_generation(OpExecPhase::Executing, u64::MAX),
+        Some(u64::MAX)
+    );
+    assert_eq!(
+        image_update_replacement_generation(OpExecPhase::FencingRollback, u64::MAX - 1),
+        Some(u64::MAX)
+    );
+    assert_eq!(
+        image_update_replacement_generation(OpExecPhase::FencingRollback, u64::MAX),
+        None
+    );
+}
+
+#[test]
+fn image_update_grant_keeps_original_custody_on_both_legs() {
+    let matches = image_update_grant_generation_matches;
+    for (phase, accepted) in [
+        (OpExecPhase::Executing, [1, 2]),
+        (OpExecPhase::FencingRollback, [1, 3]),
+    ] {
+        for observed in 0..=4 {
+            assert_eq!(matches(phase, 2, observed), accepted.contains(&observed));
+        }
+    }
+    assert!(matches(
+        OpExecPhase::FencingRollback,
+        u64::MAX,
+        u64::MAX - 1
+    ));
+    assert!(!matches(OpExecPhase::FencingRollback, u64::MAX, u64::MAX));
+}
+
+#[test]
+fn retry_preserves_the_original_failure_payload() {
+    let unavailable = || OwnershipError::Unavailable("write uncertain".into());
+    assert_eq!(
+        require_retryable(
+            HandoffFailure::ReceiverUnavailable("ack pending".into()),
+            false
+        ),
+        Ok(OwnershipError::Unavailable("ack pending".into()))
+    );
+    assert_eq!(
+        require_retryable(HandoffFailure::Ownership(unavailable()), false),
+        Err(unavailable())
+    );
+    assert_eq!(
+        require_retryable(HandoffFailure::Ownership(unavailable()), true),
+        Ok(unavailable())
+    );
+    assert_eq!(
+        require_retryable(HandoffFailure::Ownership(OwnershipError::Stale), true),
+        Err(OwnershipError::Stale)
+    );
+}
+
+#[test]
+fn receiver_retry_pass_wraps_without_visiting_a_receiver_twice() {
+    assert_eq!(RETRIES_PER_PASS, 4);
+    assert_eq!(receiver_retry_batch(4, 0), None);
+    assert_eq!(
+        receiver_retry_batch(8, 3),
+        Some(ReceiverRetryBatch { start: 2, count: 3 })
+    );
+    assert_eq!(
+        receiver_retry_batch(4, 6),
+        Some(ReceiverRetryBatch { start: 4, count: 4 })
+    );
+    assert_eq!(
+        receiver_retry_batch(usize::MAX, usize::MAX),
+        Some(ReceiverRetryBatch { start: 0, count: 4 })
+    );
+}
+
+#[test]
+fn receiver_retry_requires_unsettled_or_uncertain_custody() {
+    assert_eq!(receiver_custody_retry(Ok(true)), Ok(false));
+    assert_eq!(receiver_custody_retry(Ok(false)), Ok(true));
+    assert_eq!(
+        receiver_custody_retry(Err(OwnershipError::Unavailable(
+            "lease read pending".into()
+        ))),
+        Ok(true)
+    );
+    assert_eq!(
+        receiver_custody_retry(Err(OwnershipError::Stale)),
+        Err(OwnershipError::Stale)
+    );
+    let invalid = OwnershipError::Invalid("invalid lease record".into());
+    assert_eq!(receiver_custody_retry(Err(invalid.clone())), Err(invalid));
+}
+
+#[test]
+fn retirement_timer_only_changes_under_current_authority() {
+    assert_eq!(
+        retirement_timer_action(false, false),
+        RetirementTimerAction::Preserve
+    );
+    assert_eq!(
+        retirement_timer_action(false, true),
+        RetirementTimerAction::Preserve
+    );
+    assert_eq!(
+        retirement_timer_action(true, false),
+        RetirementTimerAction::Clear
+    );
+    assert_eq!(
+        retirement_timer_action(true, true),
+        RetirementTimerAction::Measure
+    );
+}
+
+#[test]
+fn retirement_grace_includes_the_exact_limit() {
+    assert!(!retirement_grace_elapsed(0));
+    assert!(!retirement_grace_elapsed(59));
+    assert!(retirement_grace_elapsed(60));
+    assert!(retirement_grace_elapsed(u64::MAX));
+}
+
+#[test]
+fn displaced_lease_release_requires_the_exact_owner() {
+    assert!(displaced_lease_owned_by("manager-a", "manager-a"));
+    assert!(!displaced_lease_owned_by("manager-b", "manager-a"));
+    assert!(!displaced_lease_owned_by("manager-a", "manager-a-previous"));
+}
+
+#[test]
+fn cooperative_retirement_uses_current_authority_or_elapsed_absence() {
+    let present = |current, work_blocked| {
+        Some(PresentReceiver {
+            current,
+            work_blocked,
+        })
+    };
+    for elapsed in [false, true] {
+        assert_eq!(cooperative_retirement_eligible(elapsed, None), elapsed);
+        assert!(cooperative_retirement_eligible(
+            elapsed,
+            present(true, false)
+        ));
+        assert!(!cooperative_retirement_eligible(
+            elapsed,
+            present(true, true)
+        ));
+        assert!(!cooperative_retirement_eligible(
+            elapsed,
+            present(false, false)
+        ));
+        assert!(!cooperative_retirement_eligible(
+            elapsed,
+            present(false, true)
+        ));
+    }
+}
+
+#[test]
+fn drain_retries_only_an_unavailable_receiver() {
+    assert_eq!(drain_revocation(Ok(())), DrainRevocation::Confirmed);
+    assert_eq!(
+        drain_revocation(Err(OwnershipError::Unavailable("awaiting ack".into()))),
+        DrainRevocation::Retry
+    );
+    for refusal in [
+        OwnershipError::Stale,
+        OwnershipError::Invalid("receiver binding changed".into()),
+        OwnershipError::IncompatibleProtocol,
+    ] {
+        assert_eq!(
+            drain_revocation(Err(refusal.clone())),
+            DrainRevocation::Refused(refusal)
+        );
+    }
+}
+
+#[test]
+fn drain_failure_phase_requires_receivers_to_settle_first() {
+    assert_eq!(drain_failure_phase(false), "receiver_revocation");
+    assert_eq!(drain_failure_phase(true), "durable_release");
+}
+
+#[test]
+fn drain_labels_and_first_outcome_are_exact() {
+    for (cause, expected) in [
+        (DrainCause::PreStop, "prestop"),
+        (DrainCause::Shutdown, "shutdown"),
+        (DrainCause::OwnershipFailure, "ownership_failure"),
+        (DrainCause::HttpFailure, "http_failure"),
+        (DrainCause::StartupStalled, "startup_stalled"),
+    ] {
+        assert_eq!(cause.label(), expected);
+    }
+    assert_eq!(
+        drain_outcome_to_publish(&None, Err::<(), _>("first")),
+        Some(Err("first"))
+    );
+    assert_eq!(drain_outcome_to_publish(&Some(Err("first")), Ok(())), None);
+}
+
+#[test]
+fn receiver_challenge_refuses_invalid_identity_before_deadline() {
+    let challenge = || ReceiverChallenge {
+        owner_matches: true,
+        nonce_present: true,
+        advertised_lease_ms: 1_000,
+        required_lease_ms: 1_000,
+        local_window_live: true,
+        grant_covers_lease: true,
+    };
+    assert_eq!(
+        receiver_challenge_admission(challenge()),
+        ChallengeAdmission::Admit
+    );
+    assert_eq!(
+        receiver_challenge_admission(ReceiverChallenge {
+            grant_covers_lease: false,
+            ..challenge()
+        }),
+        ChallengeAdmission::GrantTooShort
+    );
+    for invalid in [
+        ReceiverChallenge {
+            nonce_present: false,
+            grant_covers_lease: false,
+            ..challenge()
+        },
+        ReceiverChallenge {
+            owner_matches: false,
+            ..challenge()
+        },
+        ReceiverChallenge {
+            advertised_lease_ms: 999,
+            ..challenge()
+        },
+        ReceiverChallenge {
+            local_window_live: false,
+            ..challenge()
+        },
+    ] {
+        assert_eq!(
+            receiver_challenge_admission(invalid),
+            ChallengeAdmission::InvalidChallenge
+        );
+    }
+}
+
+#[test]
+fn takeover_reads_follow_operation_before_retained_fallback() {
+    use MajorOpKind::{
+        ClaimPreparedSandbox, CreateWorkspace, ProvisionSandbox, ReviveSandbox, UpdateSandboxImage,
+    };
+
+    let cold = TakeoverTarget::Allocation {
+        claim_present: false,
+        controller_present: false,
+    };
+    for (operation, target, expected) in [
+        (
+            ReviveSandbox,
+            TakeoverTarget::RetainedRuntime,
+            TakeoverRead::Revive,
+        ),
+        (
+            ReviveSandbox,
+            TakeoverTarget::AgentSlot,
+            TakeoverRead::Revive,
+        ),
+        (
+            UpdateSandboxImage,
+            TakeoverTarget::RetainedRuntime,
+            TakeoverRead::Retained,
+        ),
+        (UpdateSandboxImage, cold, TakeoverRead::ImageUpdate),
+        (ProvisionSandbox, cold, TakeoverRead::ColdCreate),
+        (ClaimPreparedSandbox, cold, TakeoverRead::AllocatedCreate),
+        (
+            ProvisionSandbox,
+            TakeoverTarget::Allocation {
+                claim_present: false,
+                controller_present: true,
+            },
+            TakeoverRead::AllocatedCreate,
+        ),
+        (
+            ProvisionSandbox,
+            TakeoverTarget::Allocation {
+                claim_present: true,
+                controller_present: false,
+            },
+            TakeoverRead::AllocatedCreate,
+        ),
+        (CreateWorkspace, cold, TakeoverRead::NoReceiver),
+        (
+            ProvisionSandbox,
+            TakeoverTarget::AgentSlot,
+            TakeoverRead::NoReceiver,
+        ),
+    ] {
+        assert_eq!(takeover_read(operation, target), expected);
+    }
+}
+
+#[test]
+fn receiver_expiry_uses_the_budget_only_while_executing() {
+    use OpExecPhase::{Executing, FencingRollback};
+    assert_eq!(
+        receiver_operation_expiry(Executing, 120, 100, 99),
+        Some(100)
+    );
+    assert_eq!(receiver_operation_expiry(Executing, 120, 100, 100), None);
+    assert_eq!(
+        receiver_operation_expiry(Executing, 120, 150, 119),
+        Some(120)
+    );
+    assert_eq!(
+        receiver_operation_expiry(FencingRollback, 120, 100, 100),
+        Some(120)
+    );
+    assert_eq!(
+        receiver_operation_expiry(FencingRollback, 120, 100, 120),
+        None
+    );
+}
+
+#[test]
+fn receiver_grant_interval_preserves_the_signed_bound() {
+    assert_eq!(
+        receiver_remaining_ms(i64::MAX, 0),
+        Some(9_223_372_036_854_775_807)
+    );
+    assert_eq!(receiver_remaining_ms(i64::MAX, -1), None);
+    assert_eq!(receiver_remaining_ms(i64::MIN, i64::MAX), None);
+    assert_eq!(receiver_remaining_ms(4, 5), None);
+    assert_eq!(receiver_remaining_ms(-2, -2), Some(0));
+    assert_eq!(receiver_remaining_ms(-1, -2), Some(1));
+}
+
+#[test]
+fn grant_identity_requires_exact_operation_or_live_active_observation() {
+    let valid = || ReceiverGrantObservation {
+        sandbox: "sandbox",
+        member: "member",
+        epoch: 4,
+        fence: 10,
+        generation: 1,
+        boot: "boot",
+        home: "home",
+    };
+    let pinned = || ReceiverGrantCustody::Operation {
+        member: "member",
+        epoch: 4,
+        fence: 10,
+    };
+    assert!(receiver_grant_matches("sandbox", pinned(), valid()));
+    for changed in [
+        ReceiverGrantObservation {
+            fence: 9,
+            ..valid()
+        },
+        ReceiverGrantObservation {
+            epoch: 5,
+            ..valid()
+        },
+        ReceiverGrantObservation {
+            member: "other",
+            ..valid()
+        },
+        ReceiverGrantObservation {
+            generation: 0,
+            ..valid()
+        },
+        ReceiverGrantObservation {
+            home: "",
+            ..valid()
+        },
+        ReceiverGrantObservation {
+            boot: "",
+            ..valid()
+        },
+    ] {
+        assert!(!receiver_grant_matches("sandbox", pinned(), changed));
+    }
+    assert!(!receiver_grant_matches("other", pinned(), valid()));
+
+    let active = || ReceiverGrantCustody::Active { observed_epoch: 4 };
+    assert!(receiver_grant_matches("sandbox", active(), valid()));
+    assert!(receiver_grant_matches(
+        "sandbox",
+        active(),
+        ReceiverGrantObservation {
+            epoch: 5,
+            ..valid()
+        }
+    ));
+    assert!(!receiver_grant_matches(
+        "sandbox",
+        active(),
+        ReceiverGrantObservation {
+            epoch: 3,
+            ..valid()
+        }
+    ));
+    assert!(!receiver_grant_matches(
+        "sandbox",
+        active(),
+        ReceiverGrantObservation {
+            fence: 0,
+            ..valid()
+        }
+    ));
+}
+
+#[test]
+fn provisioning_receiver_requires_an_executing_create() {
+    use MajorOpKind::{ClaimPreparedSandbox, CreateWorkspace, ProvisionSandbox};
+    use OpExecPhase::{Executing, FencingRollback};
+    assert!(provisioning_create(ProvisionSandbox, Executing));
+    assert!(provisioning_create(ClaimPreparedSandbox, Executing));
+    assert!(!provisioning_create(ProvisionSandbox, FencingRollback));
+    assert!(!provisioning_create(CreateWorkspace, Executing));
+}
+
+#[test]
+fn provisioning_receiver_requires_the_pinned_readback() {
+    let pin = ActiveOpLease::successor(
+        None,
+        "prepared-create".into(),
+        MajorOpKind::ClaimPreparedSandbox,
+        "member-a".into(),
+        1_000,
+    )
+    .unwrap();
+    let renewed = pin.renew(2_000).unwrap();
+    assert!(provisioning_readback("sandbox", &pin, "sandbox", &renewed));
+    assert!(!provisioning_readback("sandbox", &pin, "other", &renewed));
+    let mut foreign = renewed;
+    foreign.op_kind = MajorOpKind::ProvisionSandbox;
+    assert!(!provisioning_readback("sandbox", &pin, "sandbox", &foreign));
+    foreign.op_kind = pin.op_kind;
+    foreign.op_fence += 1;
+    assert!(!provisioning_readback("sandbox", &pin, "sandbox", &foreign));
+    foreign.op_fence = pin.op_fence;
+    foreign.phase = OpExecPhase::FencingRollback;
+    assert!(!provisioning_readback("sandbox", &pin, "sandbox", &foreign));
+}

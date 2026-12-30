@@ -1,0 +1,7 @@
+--- a/src/receiver_spec.rs
++++ b/src/receiver_spec.rs
+@@ -39,3 +39,3 @@
+ pub open spec fn drain_publish_result<T>(retained: &Option<T>, proposed: T, publish: Option<T>) -> bool {
+-    (publish is Some <==> retained is None) && (publish is Some ==> publish->Some_0 == proposed)
++    (retained is None ==> publish is Some) && (publish is Some ==> publish->Some_0 == proposed)
+ }

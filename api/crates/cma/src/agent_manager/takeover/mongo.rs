@@ -5,6 +5,10 @@ use crate::sandbox::worker::{
     fenced_timeout::{Confirmed, OperationContext, OperationResource, QuiescenceTarget},
 };
 use crate::store::{ActiveReceiverPurpose, MongoSandboxStore};
+use cma_operation_runner::receiver::{
+    receiver_operation_expiry, receiver_remaining_ms, takeover_read, TakeoverRead, TakeoverTarget,
+};
+use cma_operation_runner::routing::grant_scope_matches;
 use layer2_core::{
     agent_ownership::WorkScope,
     sandbox::{
@@ -35,6 +39,7 @@ pub(super) fn renews_operation(persisted: &OperationContext, expected: &Operatio
 }
 
 impl MongoOperationGrant {
+    // formal: core — Project the durable target and execute the selected Mongo read. | receiver::takeover_read
     async fn observe(
         &self,
         scope: &WorkScope<'_>,
@@ -44,38 +49,34 @@ impl MongoOperationGrant {
             return Ok(None);
         };
         let ctx = &persisted;
-        let target = match (&ctx.quiescence_target, ctx.lease.op_kind, ctx.lease.phase) {
-            (_, MajorOpKind::ReviveSandbox, _) => self.observe_revive(ctx, &row).await?,
-            (QuiescenceTarget::RetainedRuntime { .. }, _, _) => {
-                ReceiverTarget::retained_operation(ctx)
-            }
-            (
-                QuiescenceTarget::Allocation {
-                    claim: None,
-                    controller: None,
-                    ..
-                },
-                MajorOpKind::ProvisionSandbox,
-                _,
-            ) => match MongoSandboxStore::cold_create_receiver_from_row(ctx, &row)? {
-                Some(parent) => ReceiverTarget::cold_native_create(ctx, &parent),
-                None => ReceiverTarget::allocated_operation(
-                    ctx,
-                    &MongoSandboxStore::create_receiver_from_row(ctx, &row)?,
-                ),
+        let target = match &ctx.quiescence_target {
+            QuiescenceTarget::Allocation {
+                claim, controller, ..
+            } => TakeoverTarget::Allocation {
+                claim_present: claim.is_some(),
+                controller_present: controller.is_some(),
             },
-            (
-                QuiescenceTarget::Allocation { .. },
-                MajorOpKind::ProvisionSandbox | MajorOpKind::ClaimPreparedSandbox,
-                _,
-            ) => ReceiverTarget::allocated_operation(
+            QuiescenceTarget::RetainedRuntime { .. } => TakeoverTarget::RetainedRuntime,
+            QuiescenceTarget::AgentSlot { .. } => TakeoverTarget::AgentSlot,
+        };
+        let target = match takeover_read(ctx.lease.op_kind, target) {
+            TakeoverRead::Revive => self.observe_revive(ctx, &row).await?,
+            TakeoverRead::Retained => ReceiverTarget::retained_operation(ctx),
+            TakeoverRead::ColdCreate => {
+                match MongoSandboxStore::cold_create_receiver_from_row(ctx, &row)? {
+                    Some(parent) => ReceiverTarget::cold_native_create(ctx, &parent),
+                    None => ReceiverTarget::allocated_operation(
+                        ctx,
+                        &MongoSandboxStore::create_receiver_from_row(ctx, &row)?,
+                    ),
+                }
+            }
+            TakeoverRead::AllocatedCreate => ReceiverTarget::allocated_operation(
                 ctx,
                 &MongoSandboxStore::create_receiver_from_row(ctx, &row)?,
             ),
-            (QuiescenceTarget::Allocation { .. }, MajorOpKind::UpdateSandboxImage, _) => {
-                return self.observe_image_update(scope, ctx, until).await;
-            }
-            _ => None,
+            TakeoverRead::ImageUpdate => return self.observe_image_update(scope, ctx, until).await,
+            TakeoverRead::NoReceiver => None,
         };
         let shard = sandbox_shard_id(ctx.sandbox_id.as_str());
         Ok(target
@@ -151,6 +152,7 @@ impl MongoOperationGrant {
         Ok(target)
     }
 
+    // formal: core — Use the observed phase and server time to check the lease before reading a refusal or granting custody. | receiver::receiver_operation_expiry
     async fn operation_deadline(
         &self,
         scope: &WorkScope<'_>,
@@ -174,16 +176,14 @@ impl MongoOperationGrant {
         if !renews_operation(&persisted, ctx) {
             return Ok(None);
         }
-        let expires_at_ms = match persisted.lease.phase {
-            OpExecPhase::Executing => persisted
-                .lease
-                .lease_until_ms
-                .min(persisted.lease.deadline_at_ms),
-            _ => persisted.lease.lease_until_ms,
-        };
-        if expires_at_ms <= now_ms {
+        let Some(expires_at_ms) = receiver_operation_expiry(
+            persisted.lease.phase,
+            persisted.lease.lease_until_ms,
+            persisted.lease.deadline_at_ms,
+            now_ms,
+        ) else {
             return Ok(None);
-        }
+        };
         let Some(row) = held else {
             // Preserve the phase store's stale-fence and malformed-record diagnostics.
             self.store
@@ -245,6 +245,7 @@ impl MongoOperationGrant {
             }))
     }
 
+    // formal: core — Apply the signed grant interval to the sampled clock and clamp to local placement. | receiver::receiver_remaining_ms
     fn active_deadline(
         &self,
         scope: &WorkScope<'_>,
@@ -253,7 +254,7 @@ impl MongoOperationGrant {
         server_now_ms: i64,
         expires_at_ms: i64,
     ) -> Option<Instant> {
-        let remaining_ms = u64::try_from(expires_at_ms.checked_sub(server_now_ms)?).ok()?;
+        let remaining_ms = receiver_remaining_ms(expires_at_ms, server_now_ms)?;
         let database_until = started.checked_add(Duration::from_millis(remaining_ms))?;
         let until = database_until.min(self.placement_deadline(scope, shard)?);
         (Instant::now() < until).then_some(until)
@@ -311,14 +312,11 @@ impl MongoOperationGrant {
         ))
     }
 
+    // formal: core — Sample the routing view and retain its deadline only if the original grant scope holds. | routing::grant_scope_matches
     fn placement_deadline(&self, scope: &WorkScope<'_>, shard: u16) -> Option<Instant> {
         let view = self.routing.snapshot(Instant::now())?;
         let current = view.work_scope()?;
-        (current.member_instance_id == scope.member_instance_id
-            && current.protocol == scope.protocol
-            && current.placement_revision == scope.placement_revision
-            && current.buckets.binary_search(&shard).is_ok())
-        .then(|| view.valid_until())
+        grant_scope_matches(scope, &current, shard).then(|| view.valid_until())
     }
 }
 

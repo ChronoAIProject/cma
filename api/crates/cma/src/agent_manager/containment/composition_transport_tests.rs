@@ -120,6 +120,12 @@ async fn runtime() -> (
 async fn production_receiver_body_loss_keeps_both_housekeeping_modes_live() {
     for (combined, receiver_only) in [(true, false), (false, true)] {
         let (client, name, manager, id) = configured(combined, receiver_only).await;
+        let (_, healthy_agent) = fixture(
+            manager.mongo_store.as_ref().unwrap(),
+            "healthy-while-cleanup-pending",
+        )
+        .await;
+        let healthy_id = healthy_agent.id;
         manager.coordinator.activate().await.unwrap();
         let old = manager.coordinator.acquire(&id).await.unwrap().unwrap();
         let (transport, receiver, server) = runtime().await;
@@ -181,7 +187,6 @@ async fn production_receiver_body_loss_keeps_both_housekeeping_modes_live() {
             old.token
         );
 
-        let healthy_id = AgentId("healthy-while-cleanup-pending".into());
         let healthy = manager
             .coordinator
             .acquire(&healthy_id)

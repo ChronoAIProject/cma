@@ -322,6 +322,35 @@ items = [
 
 [[package.metadata.cma.does]]
 check = "exports"
+text = "Define Agent Manager membership observations, protocol compatibility, and claim capacity."
+items = [
+    "ownership",
+    "ownership::PROTOCOL_VERSION",
+    "ownership::Member",
+    "ownership::Member::instance_id",
+    "ownership::Member::protocol",
+    "ownership::Member::relay_address",
+    "ownership::Member::expires_at_ms",
+    "ownership::Member::draining",
+    "ownership::Member::owned_agents",
+    "ownership::Member::max_owned_agents",
+    "ownership::Member::is_live",
+    "ownership::Member::can_claim",
+    "ownership::Membership",
+    "ownership::Membership::now_ms",
+    "ownership::Membership::members",
+    "ownership::Membership::require_compatible",
+    "ownership::OwnershipError",
+    "ownership::OwnershipError::Stale",
+    "ownership::OwnershipError::IncompatibleProtocol",
+    "ownership::OwnershipError::Invalid",
+    "ownership::OwnershipError::Invalid::0",
+    "ownership::OwnershipError::Unavailable",
+    "ownership::OwnershipError::Unavailable::0",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
 text = "Define the Sandbox placement records for a single snapshot and check cursor revisions and scoped candidate shards."
 items = [
     "placement",

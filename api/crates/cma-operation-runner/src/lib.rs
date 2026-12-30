@@ -1,4 +1,4 @@
-//! Translate Workspace claim facts into operation custody choices.
+//! Choose operation custody and dispatch scope from observed store and membership facts.
 
 #![cfg_attr(verus_keep_ghost, feature(proc_macro_hygiene))]
 
@@ -6,6 +6,8 @@ pub mod claim;
 pub mod discovery;
 pub mod memory_effect;
 pub mod memory_write;
+pub mod receiver;
+pub mod routing;
 pub mod transaction;
 pub mod writer;
 
