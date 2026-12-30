@@ -28,7 +28,7 @@ pub mod capabilities;
 pub use cma_usage::capacity_bounds;
 pub mod clock;
 pub use cma_usage::deployment_capacity;
-pub mod diagnostic_context;
+pub use cma_kit_telemetry::diagnostic_context;
 pub mod directory;
 pub mod document_artifacts;
 pub use cma_types::error;

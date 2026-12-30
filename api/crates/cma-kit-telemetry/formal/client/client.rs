@@ -125,7 +125,10 @@ pub fn check_completion_gauge(worker: &'static str, phase: &'static str, outcome
 }
 }
 
-use cma_kit_telemetry::worker::{worker_drop_plan, worker_queue_plan, worker_start_plan};
+use cma_kit_telemetry::{
+    scoped_context,
+    worker::{worker_drop_plan, worker_initialization, worker_queue_plan, worker_start_plan},
+};
 
 verus! {
 pub fn check_worker_start(worker: &'static str) {
@@ -141,5 +144,24 @@ pub fn check_worker_queue(queued: usize, active: usize) {
 pub fn check_worker_drop() {
     let writes = worker_drop_plan();
     assert(writes@[0] == GaugeEvent::Stop && writes@[1] == GaugeEvent::ClearQueued && writes@[2] == GaugeEvent::ClearActive); // checks worker_drop_rule with check_worker_drop in worker_lifecycle::worker_future_cancellation_clears_only_its_observations
+}
+
+pub fn check_scoped_context(value: u64) {
+    let live = scoped_context::<u64, ()>(Ok(value));
+    assert(live == Some(value));
+    let missing = scoped_context::<u64, ()>(Err(()));
+    assert(missing is None);
+    let literal = scoped_context::<u64, ()>(Ok(17));
+    assert(literal == Some(17)); // checks scoped_context_rule with check_scoped_context in current_distinguishes_active_context_from_a_fresh_default
+}
+
+pub fn check_worker_initialization(worker: &'static str) {
+    let (label, metrics) = worker_initialization(worker);
+    assert(label@ == worker@);
+    assert(metrics@[2].1 is Counter && metrics@[2].2 is None);
+    let (example, series) = worker_initialization("observer");
+    assert(example@ == "observer"@ && series@[0].0@ == "cma_worker_alive"@ // checks worker_initialization_rule with check_worker_initialization in worker_initialization_records_supplied_workers_at_zero
+        && series@[4].2->Some_0@ == "discovery"@ && series@[5].2->Some_0@ == "execution"@
+        && series@[6].2->Some_0@ == "reconciliation"@);
 }
 }

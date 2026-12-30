@@ -1,0 +1,7 @@
+--- a/src/diagnostic_context_rules.rs
++++ b/src/diagnostic_context_rules.rs
+@@ -9,3 +9,3 @@
+     match observed {
+-        Ok(value) => Some(value),
++        Ok(_) => None,
+         Err(_) => None,

@@ -11,7 +11,7 @@ use std::{
     thread,
 };
 
-use layer2_core::diagnostic_context::DiagnosticContext;
+use cma_kit_telemetry::diagnostic_context::DiagnosticContext;
 
 #[path = "diagnostic_context/lifecycle.rs"]
 mod lifecycle;

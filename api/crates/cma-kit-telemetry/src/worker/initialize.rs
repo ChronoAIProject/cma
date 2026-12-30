@@ -1,25 +1,70 @@
-//! Local scheduler liveness and phase health. Success can include an idle scan.
-pub(crate) use cma_kit_telemetry::worker::{completed, Worker};
+//! Register the supplied workers before their first observation.
 
-const WORKERS: [&str; 8] = [
-    "launches",
-    "agent_commands",
-    "sandbox_commands",
-    "agents",
-    "sandboxes",
-    "workspaces",
-    "sandbox_reconciliation",
-    "agent_capacity_recovery",
-];
+use metrics::{Key, Label};
 
-pub(super) fn initialize() {
-    for worker in WORKERS {
-        metrics::gauge!("cma_worker_alive", "worker" => worker).set(0);
-        metrics::gauge!("cma_worker_execution_available", "worker" => worker).set(0);
-        metrics::counter!("cma_worker_restarts_total", "worker" => worker).absolute(0);
-        metrics::gauge!("cma_worker_heartbeat_timestamp_seconds", "worker" => worker).set(0);
-        for phase in ["discovery", "execution", "reconciliation"] {
-            metrics::gauge!("cma_worker_phase_success_timestamp_seconds", "worker" => worker, "phase" => phase).set(0);
+use super::METADATA;
+
+#[cfg(test)]
+use super::{completed, Worker};
+
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+
+#[cfg(verus_keep_ghost)]
+include!("initialize_spec.rs");
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum InitialWrite {
+    Gauge,
+    Counter,
+}
+
+pub type InitialMetric = (&'static str, InitialWrite, Option<&'static str>);
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures worker_initialization_rule(worker, result.0, result.1@)))]
+pub fn worker_initialization(worker: &'static str) -> (&'static str, [InitialMetric; 7]) {
+    use InitialWrite::{Counter, Gauge};
+
+    (
+        worker,
+        [
+            ("cma_worker_alive", Gauge, None),
+            ("cma_worker_execution_available", Gauge, None),
+            ("cma_worker_restarts_total", Counter, None),
+            ("cma_worker_heartbeat_timestamp_seconds", Gauge, None),
+            (
+                "cma_worker_phase_success_timestamp_seconds",
+                Gauge,
+                Some("discovery"),
+            ),
+            (
+                "cma_worker_phase_success_timestamp_seconds",
+                Gauge,
+                Some("execution"),
+            ),
+            (
+                "cma_worker_phase_success_timestamp_seconds",
+                Gauge,
+                Some("reconciliation"),
+            ),
+        ],
+    )
+}
+
+// formal: blocked — The metrics recorder applies worker_initialization in order using the original recorder metadata. | worker_initialization_records_supplied_workers_at_zero
+pub fn initialize(workers: &[&'static str]) {
+    for &worker in workers {
+        let (worker, metrics) = worker_initialization(worker);
+        for (name, write, phase) in metrics {
+            let mut labels = vec![Label::new("worker", worker)];
+            if let Some(phase) = phase {
+                labels.push(Label::new("phase", phase));
+            }
+            let key = Key::from_parts(name, labels);
+            metrics::with_recorder(|recorder| match write {
+                InitialWrite::Gauge => recorder.register_gauge(&key, &METADATA).set(0),
+                InitialWrite::Counter => recorder.register_counter(&key, &METADATA).absolute(0),
+            });
         }
     }
 }
