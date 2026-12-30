@@ -1,14 +1,17 @@
-use super::*;
+use crate::store::{PageRequest, SandboxStoreError};
 
-pub(super) fn bounded_events<T: Clone>(
-    events: Option<&Vec<T>>,
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+include!("events_spec.rs");
+
+pub fn bounded_events<T: Clone>(
+    events: Option<&[T]>,
     after: u64,
     limit: u16,
     sequence: impl Fn(&T) -> u64,
 ) -> Result<Vec<T>, SandboxStoreError> {
-    if limit == 0 || limit > MAX_PAGE_SIZE {
-        return Err(SandboxStoreError::InvalidPage);
-    }
+    PageRequest::new(limit, None)?;
     Ok(events
         .into_iter()
         .flatten()
@@ -18,26 +21,10 @@ pub(super) fn bounded_events<T: Clone>(
         .collect())
 }
 
-pub(super) fn append_sandbox_event(
-    state: &mut State,
-    sandbox_id: &SandboxId,
-    appended_at: String,
-    kind: SandboxEventKind,
-) -> Result<SandboxEvent, SandboxStoreError> {
-    if !state.sandboxes.contains_key(sandbox_id) {
-        return Err(SandboxStoreError::NotFound);
-    }
-    let events = state.sandbox_events.entry(sandbox_id.clone()).or_default();
-    let seq = u64::try_from(events.len())
-        .map_err(|_| SandboxStoreError::SequenceConflict)?
+/// A retained history starts at one and never wraps at the final sequence.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures event_sequence_rule(count, result)))]
+pub fn next_event_sequence(count: u64) -> Result<u64, SandboxStoreError> {
+    count
         .checked_add(1)
-        .ok_or(SandboxStoreError::SequenceConflict)?;
-    let event = SandboxEvent {
-        sandbox_id: sandbox_id.clone(),
-        seq,
-        appended_at,
-        kind,
-    };
-    events.push(event.clone());
-    Ok(event)
+        .ok_or(SandboxStoreError::SequenceConflict)
 }

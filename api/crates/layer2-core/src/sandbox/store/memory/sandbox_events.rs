@@ -43,7 +43,10 @@ impl SandboxEventStore for InMemorySandboxStore {
         limit: u16,
     ) -> Result<Vec<SandboxEvent>, SandboxStoreError> {
         bounded_events(
-            self.lock().sandbox_events.get(sandbox_id),
+            self.lock()
+                .sandbox_events
+                .get(sandbox_id)
+                .map(Vec::as_slice),
             after,
             limit,
             |event| event.seq,

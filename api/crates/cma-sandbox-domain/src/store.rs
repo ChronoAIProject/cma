@@ -13,7 +13,9 @@ pub mod work_lease;
 pub use agent_control_records::{AgentControlStoreError, AgentStopReason};
 pub use desktop_sessions::{DesktopSessionRequest, SandboxSessionStore};
 pub use error::SandboxStoreError;
-pub use memory::{check_record_creation, check_record_save, MemoryState};
+pub use memory::{
+    bounded_events, check_record_creation, check_record_save, next_event_sequence, MemoryState,
+};
 pub use page_request::{Page, PageRequest, MAX_PAGE_SIZE};
 pub use pagination::page;
 pub use provenance_backfill::{

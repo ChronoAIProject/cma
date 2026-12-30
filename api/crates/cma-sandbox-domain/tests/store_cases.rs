@@ -3,8 +3,8 @@ use cma_sandbox_domain::quota_usage::SandboxQuotaUsage;
 use cma_sandbox_domain::runtime_binding::RuntimeBinding;
 use cma_sandbox_domain::status::SandboxStatus;
 use cma_sandbox_domain::store::{
-    check_record_creation, check_record_save, page, DesktopSessionRequest, MemoryState, Page,
-    PageRequest, SandboxStoreError,
+    bounded_events, check_record_creation, check_record_save, next_event_sequence, page,
+    DesktopSessionRequest, MemoryState, Page, PageRequest, SandboxStoreError,
 };
 use cma_types::SandboxId;
 use serde_json::json;
@@ -208,5 +208,28 @@ fn record_writes_preserve_refusal_priority() {
     assert_eq!(
         check_record_save(Some(u64::MAX - 1), u64::MAX - 1, u64::MAX),
         Ok(())
+    );
+}
+
+#[test]
+fn event_history_keeps_order_and_checks_sequence_bounds() {
+    let events = [(3, "third"), (1, "first"), (2, "second"), (4, "fourth")];
+    assert_eq!(
+        bounded_events(Some(&events), 1, 2, |event| event.0),
+        Ok(vec![(3, "third"), (2, "second")]),
+    );
+    assert_eq!(
+        bounded_events::<u64>(None, 0, 0, |event| *event),
+        Err(SandboxStoreError::InvalidPage)
+    );
+    assert_eq!(
+        bounded_events::<u64>(None, 0, 1, |event| *event),
+        Ok(vec![])
+    );
+    assert_eq!(next_event_sequence(0), Ok(1));
+    assert_eq!(next_event_sequence(u64::MAX - 1), Ok(u64::MAX));
+    assert_eq!(
+        next_event_sequence(u64::MAX),
+        Err(SandboxStoreError::SequenceConflict)
     );
 }

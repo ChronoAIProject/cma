@@ -1,0 +1,7 @@
+--- a/src/store/memory/events.rs
++++ b/src/store/memory/events.rs
+@@ -26,3 +26,3 @@
+ pub fn next_event_sequence(count: u64) -> Result<u64, SandboxStoreError> {
+-    count.checked_add(1).ok_or(SandboxStoreError::SequenceConflict)
++    count.checked_add(0).ok_or(SandboxStoreError::SequenceConflict)
+ }

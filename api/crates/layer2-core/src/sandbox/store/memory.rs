@@ -34,7 +34,6 @@ mod capacity;
 mod channel_usage;
 mod command_audit;
 mod command_revival;
-mod events;
 mod interrupting_messages;
 mod provenance;
 mod provenance_inventory;
@@ -51,7 +50,7 @@ mod queued_interrupts_tests;
 #[cfg(test)]
 mod sandbox_quotas_tests;
 mod suggestions;
-use events::{append_sandbox_event, bounded_events};
+use cma_sandbox_domain::store::{bounded_events, next_event_sequence};
 mod custom_runtime;
 use custom_runtime::validate_new_sandbox;
 #[cfg(test)]
@@ -90,6 +89,28 @@ mod unpublished_recovery;
 mod unpublished_recovery_tests;
 mod workspace_lifecycle;
 mod workspace_store;
+
+fn append_sandbox_event(
+    state: &mut State,
+    sandbox_id: &SandboxId,
+    appended_at: String,
+    kind: SandboxEventKind,
+) -> Result<SandboxEvent, SandboxStoreError> {
+    if !state.sandboxes.contains_key(sandbox_id) {
+        return Err(SandboxStoreError::NotFound);
+    }
+    let events = state.sandbox_events.entry(sandbox_id.clone()).or_default();
+    let count = u64::try_from(events.len()).map_err(|_| SandboxStoreError::SequenceConflict)?;
+    let seq = next_event_sequence(count)?;
+    let event = SandboxEvent {
+        sandbox_id: sandbox_id.clone(),
+        seq,
+        appended_at,
+        kind,
+    };
+    events.push(event.clone());
+    Ok(event)
+}
 
 #[async_trait]
 impl SandboxSessionStore for InMemorySandboxStore {
