@@ -1142,3 +1142,5 @@ verus! {
         assert forall|i:int| accepted && 0 <= i < count implies #[trigger] rows@[i].exit_code == 0 by {}
     }
 }
+
+mod workspace_receipt_path_client;
