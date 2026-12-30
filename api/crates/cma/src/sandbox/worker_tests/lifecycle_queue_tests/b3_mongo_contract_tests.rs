@@ -124,11 +124,7 @@ pub(in crate::sandbox::worker_tests) async fn complete_retained_revive_on_boot(
     boot: &str,
 ) -> Sandbox {
     use crate::sandbox::worker::fenced_timeout::Confirmed;
-    use crate::sandbox::worker::lifecycle::reopen_owned::{
-        ReopenAttempt, ReopenAuthority, RetainedReopenBatch,
-    };
-    use layer3_adapter::wire::v4::{CredentialPlan, RuntimeIdentity};
-    use layer3_adapter::{RuntimeCredential, RuntimeStatus};
+    use layer3_adapter::RuntimeStatus;
 
     let source = reviving.retained_runtime_binding().unwrap();
     let home = &reviving.retained_home_recovery().unwrap().home_identity;
@@ -148,16 +144,48 @@ pub(in crate::sandbox::worker_tests) async fn complete_retained_revive_on_boot(
         expected_resume_image: Some(source.runtime_version.clone()),
         ..Default::default()
     });
+    let receipt = retained_revive_receipt_on_boot(&store, ctx, reviving, adapter, boot).await;
+    let now = store
+        .sandbox_phases("reviving")
+        .server_time_ms()
+        .await
+        .unwrap();
+    assert_eq!(
+        receipt
+            .publish(&store, ctx, now, &layer2_core::now_rfc3339())
+            .await
+            .unwrap(),
+        Confirmed::Applied(())
+    );
+    store.get_sandbox(&reviving.id).await.unwrap().unwrap()
+}
+
+/// Use the real Resume and Reopen receipt, leaving the terminal store write to the test.
+pub(in crate::sandbox::worker_tests) async fn retained_revive_receipt_on_boot(
+    store: &Arc<MongoSandboxStore>,
+    ctx: &crate::sandbox::worker::fenced_timeout::OperationContext,
+    reviving: &Sandbox,
+    adapter: Arc<RetainedRuntimeObservation>,
+    boot: &str,
+) -> crate::sandbox::worker::lifecycle::native_pause_revive::RetainedReviveBatch {
+    use crate::sandbox::worker::lifecycle::reopen_owned::{
+        ReopenAttempt, ReopenAuthority, RetainedReopenBatch,
+    };
+    use layer3_adapter::wire::v4::{CredentialPlan, RuntimeIdentity};
+    use layer3_adapter::RuntimeCredential;
+
+    let source = reviving.retained_runtime_binding().unwrap();
+    let home = &reviving.retained_home_recovery().unwrap().home_identity;
     let worker = retained_worker(store.clone(), adapter).await;
     let resume = resume_retained_boxed(
         &worker,
-        &store,
+        store,
         ctx,
         reviving,
         &source.runtime_version,
         ctx.runtime_generation,
     );
-    let (handle, observed) = retained_fixture_scope(&store, ctx, "fixture-version", resume)
+    let (handle, observed) = retained_fixture_scope(store, ctx, "fixture-version", resume)
         .await
         .unwrap();
     let now = store
@@ -189,18 +217,10 @@ pub(in crate::sandbox::worker_tests) async fn complete_retained_revive_on_boot(
     )
     .unwrap();
     let reopen =
-        dispatch_retained_reopen_boxed(&worker, &store, ctx, reviving, &handle, &observed, batch);
-    let receipt = retained_dispatch_fixture_scope(&store, ctx, reopen)
+        dispatch_retained_reopen_boxed(&worker, store, ctx, reviving, &handle, &observed, batch);
+    retained_dispatch_fixture_scope(store, ctx, reopen)
         .await
-        .unwrap();
-    assert_eq!(
-        receipt
-            .publish(&store, ctx, now, &layer2_core::now_rfc3339())
-            .await
-            .unwrap(),
-        Confirmed::Applied(())
-    );
-    store.get_sandbox(&reviving.id).await.unwrap().unwrap()
+        .unwrap()
 }
 
 fn resume_retained_boxed<'a>(

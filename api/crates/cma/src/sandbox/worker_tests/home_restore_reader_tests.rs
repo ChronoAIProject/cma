@@ -546,20 +546,19 @@ async fn restore_pin_after_confirmed_absence_fences_revive_rollback_publication(
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn restore_pin_after_reopen_reply_fences_revive_publication() {
-    use super::lifecycle_queue_tests::b3_mongo_contracts::retained_worker;
+    use super::lifecycle_queue_tests::b3_mongo_contracts::retained_revive_receipt_on_boot;
 
     let (client, database) = database().await;
     let fixture = ReviveFixture::new(&database, &client, None).await;
-    let worker = retained_worker(fixture.store.clone(), fixture.adapter.clone()).await;
     let ctx = &fixture.admitted;
-    let receipt = Box::pin(retained_fixture_scope(
+    let receipt = Box::pin(retained_revive_receipt_on_boot(
         &fixture.store,
         ctx,
-        "fixture-version",
-        Box::pin(worker.execute_retained_revive(&fixture.store, ctx, None, &fixture.custody)),
+        &fixture.sandbox,
+        fixture.adapter.clone(),
+        "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
     ))
-    .await
-    .unwrap_or_else(|_| panic!("the original Revive must receive a confirmed Reopen reply"));
+    .await;
     assert_eq!(fixture.adapter.reopen_calls(), 1);
 
     let now = fixture
