@@ -57,6 +57,51 @@ async fn forced_refresh_accepts_a_different_cache_published_while_waiting() {
     assert_eq!(native.calls.load(Ordering::SeqCst), 0);
 }
 
+#[tokio::test(start_paused = true)]
+async fn forced_refresh_waits_for_a_byte_change_or_claims_the_lease() {
+    for changed in [false, true] {
+        let renewed = cache("account", 7200);
+        let (manager, store, native, owner) = fixture(renewed.clone()).await;
+        let mut current = store.get(&owner).await.unwrap().unwrap();
+        current.cache = Some(cache("account", 3600));
+        current.refresh_lease = Some(RefreshLease {
+            holder: "other-refresher".into(),
+            expires_at: SystemTime::now() + Duration::from_secs(30),
+        });
+        store
+            .0
+            .lock()
+            .unwrap()
+            .insert(owner.clone(), current.clone());
+
+        let mut waiting = Box::pin(manager.tokens(&owner, true, Some("account")));
+        assert!(futures_util::poll!(&mut waiting).is_pending());
+        assert_eq!(native.calls.load(Ordering::SeqCst), 0);
+
+        let mut next = current.clone();
+        next.revision += 1;
+        next.refresh_lease = None;
+        if changed {
+            next.cache = Some(renewed.clone());
+        }
+        assert!(store.replace(&current, next).await.unwrap());
+        tokio::time::advance(Duration::from_millis(101)).await;
+        if !changed {
+            assert!(futures_util::poll!(&mut waiting).is_pending());
+            assert_eq!(native.calls.load(Ordering::SeqCst), 1);
+            native.release.add_permits(1);
+        }
+        let observed = waiting.await.unwrap();
+        assert_eq!(
+            observed.access_token,
+            SubscriptionTokens::from_native_cache(&renewed)
+                .unwrap()
+                .access_token
+        );
+        assert_eq!(native.calls.load(Ordering::SeqCst), usize::from(!changed));
+    }
+}
+
 #[tokio::test]
 async fn refreshed_codex_0172_cache_is_committed_without_losing_metadata() {
     let raw = cache("account", 7200);

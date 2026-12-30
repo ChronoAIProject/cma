@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -1869,3 +1869,3 @@
+ pub fn login_write_expired(now: i128, deadline: i128, state: Option<u8>) -> bool {
+-    refuses_expired_write(now >= deadline, state == Some(EXPIRED_LOGIN_TAG))
++    refuses_expired_write(now > deadline, state == Some(EXPIRED_LOGIN_TAG))
+ }

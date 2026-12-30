@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -1857,3 +1857,3 @@
+         // Unicode General Category Cc consists of the C0 and C1 controls.
+-        if matches!(scalar, '\0'..='\u{1f}' | '\u{7f}'..='\u{9f}') {
++        if matches!(scalar, '\0'..='\u{1f}' | '\u{7f}') {
+             return false;

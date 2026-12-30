@@ -1022,4 +1022,33 @@ pub open spec fn refresh_cached_value_rule<T, E>(
     &&& (cached is None) ==> result == Err(absent)
 }
 
+pub open spec fn subscription_intent_scalar(scalar: char) -> bool {
+    let code = scalar as u32;
+    32 <= code && (code < 127 || 160 <= code)
+}
+
+pub open spec fn subscription_intent_rule(intent: Seq<char>, result: bool) -> bool {
+    result == (
+        1 <= vstd::utf8::encode_utf8(intent).len() <= 256
+        && forall |i: int| 0 <= i < intent.len() ==> subscription_intent_scalar(#[trigger] intent[i])
+    )
+}
+
+pub open spec fn subscription_intent_prefix(intent: Seq<char>, rest: Seq<char>) -> bool {
+    let read = intent.len() - rest.len();
+    &&& 0 <= read <= intent.len()
+    &&& rest =~= intent.skip(read)
+    &&& forall |i: int| 0 <= i < read ==> subscription_intent_scalar(#[trigger] intent[i])
+}
+
+pub open spec fn login_write_expired_rule(now: i128, deadline: i128, state: Option<u8>, result: bool) -> bool {
+    result == (deadline <= now && state != Some(EXPIRED_LOGIN_TAG))
+}
+
+pub open spec fn subscription_cache_changed_rule(
+    original: Option<&str>, current: &str, result: bool,
+) -> bool {
+    result == (original is Some && original->Some_0@ != current@)
+}
+
 }
