@@ -4,7 +4,8 @@ use super::super::super::workspace_worker::MemoryAgentDeleteWitness;
 use super::super::super::WorkspaceDirectoryRemoval;
 use super::*;
 use cma_operation_runner::removal::{
-    removal_child_is_settled, removal_victims_match, ChildDeleteState, RemovalVictims,
+    removal_child_belongs, removal_child_is_settled, removal_victims_match, ChildDeleteState,
+    RemovalChildScope, RemovalVictims,
 };
 
 mod offline_child;
@@ -121,11 +122,18 @@ fn stage_active_child_controls(
     use crate::sandbox::store::{AgentControlTarget, AgentDeleteRequest, AgentStopRequest};
     use crate::sandbox::AgentStopReason;
 
+    let workspace_scope = RemovalChildScope {
+        workspace_id: workspace.id.as_str(),
+        sandbox_id: workspace.sandbox_id.as_str(),
+        owner: workspace.owner.as_str(),
+    };
     for child in children {
-        if child.workspace_id != workspace.id
-            || child.sandbox_id != workspace.sandbox_id
-            || child.owner != workspace.owner
-        {
+        let child_scope = RemovalChildScope {
+            workspace_id: child.workspace_id.as_str(),
+            sandbox_id: child.sandbox_id.as_str(),
+            owner: child.owner.as_str(),
+        };
+        if !removal_child_belongs(workspace_scope, child_scope) {
             return Err(SandboxStoreError::Conflict);
         }
         let target = AgentControlTarget::from(child);

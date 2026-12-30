@@ -1,7 +1,9 @@
 //! Read, qualify, and fence the exact Workspace removal victims.
 
 use super::{child_finality, signed, ApplyError, MongoSandboxStore, SandboxStoreError, Workspace};
-use cma_operation_runner::removal::{removal_victims_match, RemovalVictims};
+use cma_operation_runner::removal::{
+    removal_child_belongs, removal_victims_match, RemovalChildScope, RemovalVictims,
+};
 use futures_util::TryStreamExt as _;
 use layer2_core::sandbox::{Agent, AgentStatus, Worktree, WorktreeStatus};
 use mongodb::{
@@ -184,16 +186,23 @@ pub(in crate::store) fn parse_removal_children(
     trees: Vec<Document>,
     agents: Vec<Document>,
 ) -> Result<RemovalChildren, ApplyError> {
+    let workspace_scope = RemovalChildScope {
+        workspace_id: workspace.id.as_str(),
+        sandbox_id: workspace.sandbox_id.as_str(),
+        owner: workspace.owner.as_str(),
+    };
     let mut children = RemovalChildren {
         worktrees: BTreeMap::new(),
         agents: Vec::with_capacity(agents.len()),
     };
     for row in trees {
         let child = crate::store::worktrees::read_worktree(&row).map_err(ApplyError::Domain)?;
-        if child.owner != workspace.owner
-            || child.sandbox_id != workspace.sandbox_id
-            || child.workspace_id != workspace.id
-        {
+        let child_scope = RemovalChildScope {
+            workspace_id: child.workspace_id.as_str(),
+            sandbox_id: child.sandbox_id.as_str(),
+            owner: child.owner.as_str(),
+        };
+        if !removal_child_belongs(workspace_scope, child_scope) {
             return Err(ApplyError::Domain(SandboxStoreError::Corrupt(
                 "Workspace child Worktree lineage is inconsistent".into(),
             )));
@@ -206,9 +215,12 @@ pub(in crate::store) fn parse_removal_children(
             .worktrees
             .get(&child.worktree_id)
             .is_some_and(|worktree| worktree.agent_id.as_ref() == Some(&child.id));
-        if child.owner != workspace.owner
-            || child.sandbox_id != workspace.sandbox_id
-            || child.workspace_id != workspace.id
+        let child_scope = RemovalChildScope {
+            workspace_id: child.workspace_id.as_str(),
+            sandbox_id: child.sandbox_id.as_str(),
+            owner: child.owner.as_str(),
+        };
+        if !removal_child_belongs(workspace_scope, child_scope)
             || (!linked && child.status != AgentStatus::Deleted)
         {
             return Err(ApplyError::Domain(SandboxStoreError::Corrupt(
