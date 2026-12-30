@@ -1422,3 +1422,30 @@ pub fn publication_sequence(planned: u64, supplied: PublicationSequenceField) ->
         _ => None,
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct ProjectionBinding<'a> {
+    pub agent_id: &'a str,
+    pub incarnation: &'a str,
+    pub evidence_generation: &'a str,
+    pub through: i64,
+    pub revision: i64,
+}
+
+/// The row and its embedded state must describe the exact captured head.
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures retained_projection_binding(format, row, head, embedded, r)))]
+pub fn retained_projection_matches(
+    format: i64,
+    row: &ProjectionBinding<'_>,
+    head: &ProjectionBinding<'_>,
+    embedded: u64,
+) -> bool {
+    format == 1
+        && row.agent_id == head.agent_id
+        && row.incarnation == head.incarnation
+        && row.evidence_generation == head.evidence_generation
+        && row.through == head.through
+        && row.revision == head.revision
+        && head.through >= 0
+        && head.through as u64 == embedded
+}

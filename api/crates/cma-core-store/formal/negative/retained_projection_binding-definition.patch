@@ -1,0 +1,7 @@
+--- a/src/agent_log_reader_rules_spec.rs
++++ b/src/agent_log_reader_rules_spec.rs
+@@ -621,3 +621,3 @@
+     let head_position = (head.through as int, head.revision);
+-    result == (format == 1 && row_identity == head_identity && stored_position == head_position
++    result ==> (format == 1 && row_identity == head_identity && stored_position == head_position
+         && embedded as int == head.through as int)

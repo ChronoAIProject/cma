@@ -613,4 +613,14 @@ pub open spec fn publication_sequence_agreement(planned: u64, supplied: Publicat
     &&& (result matches Some(sequence) ==> sequence as int == planned as int)
 }
 
+pub open spec fn retained_projection_binding(format: i64, row: &ProjectionBinding<'_>,
+    head: &ProjectionBinding<'_>, embedded: u64, result: bool) -> bool {
+    let row_identity = (row.agent_id@, row.incarnation@, row.evidence_generation@);
+    let head_identity = (head.agent_id@, head.incarnation@, head.evidence_generation@);
+    let stored_position = (row.through as int, row.revision);
+    let head_position = (head.through as int, head.revision);
+    result == (format == 1 && row_identity == head_identity && stored_position == head_position
+        && embedded as int == head.through as int)
+}
+
 }

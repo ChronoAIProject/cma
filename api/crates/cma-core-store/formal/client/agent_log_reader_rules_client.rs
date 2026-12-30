@@ -966,4 +966,28 @@ pub fn check_publication_sequence_agreement(planned: u64, supplied: i64) {
     assert((sequence matches Some(n) ==> n == supplied && n as int == planned as int) && absent == Some(7) && exact == Some(7) && different is None && non_int64 is None && oversized is None); // checks publication_sequence_agreement with agent_log_reader_rules_client::check_publication_sequence_agreement in agent_log_strand_c::publication_fields_keep_canonical_authority_and_exact_sequence
 }
 
+pub fn check_retained_projection_binding(format: i64, row: &ProjectionBinding<'_>,
+    head: &ProjectionBinding<'_>, embedded: u64) {
+    proof! {
+        reveal_strlit("agent");
+        reveal_strlit("incarnation");
+        reveal_strlit("evidence");
+        reveal_strlit("new-evidence");
+    }
+    let captured = ProjectionBinding {
+        agent_id: "agent", incarnation: "incarnation", evidence_generation: "evidence",
+        through: 7, revision: 2,
+    };
+    let replaced = ProjectionBinding {
+        agent_id: "agent", incarnation: "incarnation", evidence_generation: "new-evidence",
+        through: 7, revision: 2,
+    };
+    let accepted = retained_projection_matches(format, row, head, embedded);
+    let exact = retained_projection_matches(1, &captured, &captured, 7);
+    let wrong_gen = retained_projection_matches(1, &replaced, &captured, 7);
+    let lagged = retained_projection_matches(1, &captured, &captured, 6);
+    let foreign_format = retained_projection_matches(2, &captured, &captured, 7);
+    assert((accepted ==> row.evidence_generation@ == head.evidence_generation@ && row.revision == head.revision && embedded as int == head.through as int) && exact && !wrong_gen && !lagged && !foreign_format); // checks retained_projection_binding with agent_log_reader_rules_client::check_retained_projection_binding in agent_log_strand_c::projection_binding_rejects_foreign_generation_or_progress
+}
+
 }

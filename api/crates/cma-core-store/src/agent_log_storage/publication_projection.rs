@@ -4,7 +4,10 @@ use layer2_core::sandbox::{store::SandboxStoreError, Agent, AgentLogProjectionSt
 use mongodb::bson::{self, Document};
 use serde::{Deserialize, Serialize};
 
-use crate::agent_log_segments::{corrupt, Head};
+use crate::{
+    agent_log_reader_rules::{retained_projection_matches, ProjectionBinding},
+    agent_log_segments::{corrupt, Head},
+};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -33,14 +36,26 @@ impl Projection {
         agent: &Agent,
         head: &Head,
     ) -> Result<AgentLogProjectionState, SandboxStoreError> {
-        if self.format_version != 1
-            || self.agent_id != head.agent_id
-            || self.incarnation != head.incarnation
-            || self.evidence_generation != head.evidence_generation
-            || self.through_seq != head.last_seq
-            || self.head_revision != head.revision
-            || u64::try_from(head.last_seq).ok() != Some(self.record.through_seq)
-        {
+        let row = ProjectionBinding {
+            agent_id: &self.agent_id,
+            incarnation: &self.incarnation,
+            evidence_generation: &self.evidence_generation,
+            through: self.through_seq,
+            revision: self.head_revision,
+        };
+        let captured = ProjectionBinding {
+            agent_id: &head.agent_id,
+            incarnation: &head.incarnation,
+            evidence_generation: &head.evidence_generation,
+            through: head.last_seq,
+            revision: head.revision,
+        };
+        if !retained_projection_matches(
+            self.format_version,
+            &row,
+            &captured,
+            self.record.through_seq,
+        ) {
             return Err(corrupt());
         }
         self.record

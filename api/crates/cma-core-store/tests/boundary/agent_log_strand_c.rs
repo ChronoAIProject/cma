@@ -1580,3 +1580,54 @@ fn publication_fields_keep_canonical_authority_and_exact_sequence() {
         None
     );
 }
+
+#[test]
+fn projection_binding_rejects_foreign_generation_or_progress() {
+    use cma_core_store::{
+        agent_log_reader_rules::{retained_projection_matches, ProjectionBinding},
+        agent_log_storage::publication_projection::Projection,
+    };
+    use layer2_core::sandbox::AgentLogProjectionState;
+    use mongodb::bson;
+
+    let capture = ProjectionBinding {
+        agent_id: "agent",
+        incarnation: "incarnation",
+        evidence_generation: "evidence",
+        through: 7,
+        revision: 2,
+    };
+    let mut row = ProjectionBinding { ..capture };
+    assert!(retained_projection_matches(1, &row, &capture, 7));
+    assert!(!retained_projection_matches(2, &row, &capture, 7));
+    assert!(!retained_projection_matches(1, &row, &capture, 6));
+    row.evidence_generation = "new-evidence";
+    assert!(!retained_projection_matches(1, &row, &capture, 7));
+    row.evidence_generation = capture.evidence_generation;
+    row.incarnation = "old-incarnation";
+    assert!(!retained_projection_matches(1, &row, &capture, 7));
+    row.incarnation = capture.incarnation;
+    row.revision += 1;
+    assert!(!retained_projection_matches(1, &row, &capture, 7));
+    row.revision = capture.revision;
+    row.through += 1;
+    assert!(!retained_projection_matches(1, &row, &capture, 7));
+    row.through = -1;
+    let negative = ProjectionBinding { ..row };
+    assert!(!retained_projection_matches(1, &row, &negative, u64::MAX));
+
+    let mut record = AgentLogProjectionState::default();
+    record.through_seq = 7;
+    let mut document = doc! {
+        "_id": "agent", "format_version": 1_i32,
+        "incarnation": "incarnation", "evidence_generation": "evidence",
+        "through_seq": 7_i64, "head_revision": 2_i64,
+        "record": bson::serialize_to_document(&record).unwrap(),
+    };
+    let decoded = Projection::read(document.clone()).unwrap();
+    assert_eq!(decoded.agent_id, capture.agent_id);
+    assert_eq!(decoded.through_seq, capture.through);
+    assert_eq!(decoded.record, record);
+    document.insert("unknown", false);
+    assert!(Projection::read(document).is_err());
+}
