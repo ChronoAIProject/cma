@@ -1,0 +1,7 @@
+--- a/src/usage_export/delivery_rules.rs
++++ b/src/usage_export/delivery_rules.rs
+@@ -31,3 +31,3 @@
+         && attempt_v4
+-        && destination_bytes == 64
++        && destination_bytes <= 64
+ }

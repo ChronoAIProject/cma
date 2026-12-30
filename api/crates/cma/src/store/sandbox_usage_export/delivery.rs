@@ -1,5 +1,4 @@
 use super::*;
-use crate::sandbox_usage_export::Receipt;
 use crate::store::{
     sandbox_events::TransactionEventError,
     sandbox_mongo::{
@@ -8,61 +7,26 @@ use crate::store::{
     transaction_terminal::GuardedTerminal as _,
 };
 
-mod cursor_v1;
-use cursor_v1::StoredCursorV1;
+#[cfg(test)]
+use crate::sandbox_usage_export::Receipt;
+#[cfg(test)]
+use cma_usage::usage_export::delivery_state::State;
+use cma_usage::usage_export::delivery_state::{
+    claim_predecessor, plan_claim, plan_completion, state, Status,
+};
+pub(crate) use cma_usage::usage_export::delivery_state::{DeliveryAttempt, DeliveryOutcome};
 #[cfg(test)]
 pub(super) mod compatibility_tests;
 use futures_util::TryStreamExt;
-use layer2_core::operation_keys::DeterministicKeyTree;
 use mongodb::{
     bson::{Bson, DateTime},
     options::ReturnDocument,
     ClientSession,
 };
+#[cfg(test)]
 use serde::{Deserialize, Serialize};
 
 const LEASE_MS: i64 = 120_000;
-
-#[derive(Clone, Debug)]
-pub(crate) struct DeliveryAttempt {
-    pub event: FrozenUsageEvent,
-    pub destination: String,
-    pub attempt_id: String,
-    pub generation: i64,
-    pub audit: bool,
-    pub retained_receipt: Option<Receipt>,
-}
-
-pub(crate) enum DeliveryOutcome {
-    Accepted(Receipt),
-    Retry { seconds: u64, reason: &'static str },
-    Hold(&'static str),
-    ProducerForbidden,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct State {
-    version: u8,
-    destination: String,
-    attempt_id: String,
-    generation: i64,
-    lease_until: DateTime,
-    due_at: DateTime,
-    status: Status,
-    reason: Option<String>,
-    receipt: Option<Receipt>,
-    cursor: Option<StoredCursorV1>,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-enum Status {
-    Pending,
-    Accepted,
-    Held,
-    ProducerForbidden,
-}
 
 impl MongoSandboxStore {
     pub(crate) fn usage_capture_store(&self) -> Option<CaptureStore> {
@@ -138,52 +102,28 @@ impl CaptureStore {
         if event.namespace != self.config.namespace {
             return Err(corrupt());
         }
-        if event.sequence > 1 {
+        if let Some(sequence) = claim_predecessor(event.sequence) {
             let predecessor = self
                 .collection(OUTBOX)
-                .find_one(doc! {"stream_id":stream,"sequence":records::number(event.sequence - 1)?})
+                .find_one(doc! {"stream_id":stream,"sequence":records::number(sequence)?})
                 .await
                 .map_err(unavailable)?
                 .ok_or_else(corrupt)?;
-            if state(&predecessor)?.is_none_or(|state| state.status != Status::Accepted) {
+            if state(&predecessor)
+                .map_err(evidence_error)?
+                .is_none_or(|state| state.status != Status::Accepted)
+            {
                 return Err(corrupt());
             }
         }
-        let previous = state(&row)?;
-        if let Some(previous) = &previous {
-            if previous.destination != destination
-                || previous.status
-                    != if audit {
-                        Status::Accepted
-                    } else {
-                        Status::Pending
-                    }
-            {
-                return Ok(None);
-            }
-        }
-        let generation = previous
-            .as_ref()
-            .map_or(Some(1), |v| v.generation.checked_add(1))
-            .ok_or_else(corrupt)?;
-        let claim = DeterministicKeyTree::new(
-            &event.stream_id,
-            &event.event_id,
-            u64::try_from(generation).map_err(|_| corrupt())?,
-        );
-        let attempt_id = payload::billing_id(&claim, "delivery-claim", destination);
-        let next = State {
-            version: 1,
-            destination: destination.into(),
-            attempt_id: attempt_id.clone(),
-            generation,
-            lease_until: DateTime::from_millis(0),
-            due_at: DateTime::from_millis(0),
-            status: Status::Pending,
-            reason: None,
-            receipt: previous.as_ref().and_then(|v| v.receipt.clone()),
-            cursor: previous.and_then(|v| v.cursor),
+        let previous = state(&row).map_err(evidence_error)?;
+        let Some(next) =
+            plan_claim(&event, destination, audit, previous).map_err(evidence_error)?
+        else {
+            return Ok(None);
         };
+        let generation = next.generation;
+        let attempt_id = next.attempt_id.clone();
         let old = row
             .get("delivery")
             .cloned()
@@ -202,7 +142,9 @@ impl CaptureStore {
         let Some(changed) = changed else {
             return Ok(None);
         };
-        let written = state(&changed)?.ok_or_else(corrupt)?;
+        let written = state(&changed)
+            .map_err(evidence_error)?
+            .ok_or_else(corrupt)?;
         if written.generation != generation || written.attempt_id != attempt_id {
             return Err(corrupt());
         }
@@ -221,29 +163,9 @@ impl CaptureStore {
         attempt: &DeliveryAttempt,
         outcome: DeliveryOutcome,
     ) -> Result<bool, SandboxStoreError> {
-        let (status, reason, receipt, seconds) = match outcome {
-            DeliveryOutcome::Accepted(receipt) => {
-                receipt.validate(&attempt.event).map_err(|_| corrupt())?;
-                if attempt
-                    .retained_receipt
-                    .as_ref()
-                    .is_some_and(|old| old != &receipt)
-                {
-                    return Err(corrupt());
-                }
-                (Status::Accepted, None, Some(receipt), 600)
-            }
-            DeliveryOutcome::Retry { seconds, reason } => {
-                (Status::Pending, Some(reason), None, seconds.clamp(1, 3600))
-            }
-            DeliveryOutcome::Hold(reason) => (Status::Held, Some(reason), None, 0),
-            DeliveryOutcome::ProducerForbidden => (
-                Status::ProducerForbidden,
-                Some("producer_forbidden"),
-                None,
-                0,
-            ),
-        };
+        let completion = plan_completion(attempt, outcome).map_err(evidence_error)?;
+        let status = completion.status;
+        let update = completion.update;
         let filter = doc! {
             "_id":&attempt.event.event_id,"digest":&attempt.event.digest,
             "delivery.version":1_i32,"delivery.destination":&attempt.destination,
@@ -261,15 +183,6 @@ impl CaptureStore {
                 {"$gt":["$delivery.lease_until","$$NOW"]},
             ]}
         };
-        let update = vec![doc! {"$set":{
-            "delivery.status":{"$literal":mongodb::bson::serialize_to_bson(&status).map_err(|_| corrupt())?},
-            "delivery.reason":{"$literal":mongodb::bson::serialize_to_bson(&reason).map_err(|_| corrupt())?},
-            "delivery.receipt": if receipt.is_some() {
-                Bson::Document(doc! {"$literal":mongodb::bson::serialize_to_bson(&receipt).map_err(|_| corrupt())?})
-            } else { Bson::String("$delivery.receipt".into()) },
-            "delivery.lease_until":"$$NOW",
-            "delivery.due_at":{"$dateAdd":{"startDate":"$$NOW","unit":"second","amount":seconds as i64}}
-        }}];
         if status == Status::ProducerForbidden {
             return self.finish_forbidden(attempt, filter, update).await;
         }
@@ -404,26 +317,4 @@ pub(super) async fn exercise_expired_forbidden(capture: &CaptureStore, stream: &
     );
     assert!(!capture.producer_blocked(&destination).await.unwrap());
     super::producer::exercise_malformed_forbidden(capture, &successor).await;
-}
-
-fn state(row: &Document) -> Result<Option<State>, SandboxStoreError> {
-    let Some(value) = row.get("delivery") else {
-        return Ok(None);
-    };
-    let state: State =
-        mongodb::bson::deserialize_from_bson(value.clone()).map_err(|_| corrupt())?;
-    if state.version != 1
-        || state.generation < 1
-        || (state.status == Status::Accepted && state.receipt.is_none())
-        || !uuid::Uuid::parse_str(&state.attempt_id).is_ok_and(|v| v.get_version_num() == 4)
-        || state.destination.len() != 64
-    {
-        return Err(corrupt());
-    }
-    if let Some(receipt) = &state.receipt {
-        receipt
-            .validate(&FrozenUsageEvent::read(row).map_err(evidence_error)?)
-            .map_err(|_| corrupt())?;
-    }
-    Ok(Some(state))
 }

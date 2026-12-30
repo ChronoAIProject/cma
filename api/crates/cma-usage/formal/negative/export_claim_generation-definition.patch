@@ -1,0 +1,7 @@
+--- a/src/usage_export/delivery_rules_spec.rs
++++ b/src/usage_export/delivery_rules_spec.rs
+@@ -29,3 +29,3 @@
+     match result {
+-        Ok(generation) => generation >= 0 && generation as int == next,
++        Ok(generation) => generation >= 0 && generation as int <= next,
+         Err(reason) => reason == EvidenceError::Corrupt && (next < 0 || next > i64::MAX),
