@@ -3,6 +3,22 @@ use vstd::prelude::proof;
 
 verus! {
 
+pub open spec fn agent_tool_initial_candidate_result(
+    status: AgentStatus, ready_at: Option<&str>, conversation: Option<&str>, out: bool,
+) -> bool {
+    out <==> status is Starting && ready_at is None && conversation is None
+}
+
+pub open spec fn agent_tool_enrollment_fence_result(live_fence: Option<u64>, out: bool) -> bool {
+    out <==> live_fence is Some
+}
+
+pub open spec fn agent_tool_runtime_current_result(
+    stored: &str, requested: &str, generation: Option<u64>, out: bool,
+) -> bool {
+    out <==> stored@ == requested@ && generation is Some && generation->Some_0 != 0
+}
+
 pub open spec fn artifact_page_bounds_result(cursor: Option<&str>, limit: u16, out: (Option<&str>, i64)) -> bool {
     out.0 == cursor && out.1 as int - 1 == limit as int
 }

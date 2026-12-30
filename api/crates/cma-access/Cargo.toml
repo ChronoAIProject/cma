@@ -526,6 +526,16 @@ items = [
 
 [[package.metadata.cma.does]]
 check = "exports"
+text = "Decide initial Agent tool enrollment and match retained runtime attachment authority."
+items = [
+    "agent_tool_authority",
+    "agent_tool_authority::agent_tool_enrollment_fence",
+    "agent_tool_authority::agent_tool_initial_candidate",
+    "agent_tool_authority::agent_tool_runtime_current",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
 text = "Plan a bounded query for pending retained revocations."
 items = [
     "revocation_store",

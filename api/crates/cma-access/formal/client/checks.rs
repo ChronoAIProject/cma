@@ -1,5 +1,6 @@
 use cma_access::{audit::AuditResource, revocations::ExecutionError, share_mutation::ShareChange};
 use cma_runtime_wire::resource_execution_protocol::{digest_text, number, opaque_id_text, Digest, EffectOutcome, ExecutionBasisV1, GrantFamilyKey, IndependentAuthorityV1, OpaqueId, ProtectedCapability};
+use cma_sandbox_domain::status::AgentStatus;
 
 use cma_types::{
     resource_access::{
@@ -9,6 +10,45 @@ use cma_types::{
 };
 
 verus! {
+
+pub fn check_agent_tool_initial_candidate(
+    status: AgentStatus, ready_at: Option<&str>, conversation: Option<&str>,
+) {
+    let prior = agent_tool_initial_candidate(AgentStatus::Starting, None, Some("retained"));
+    assert(!prior); // checks agent_tool_initial_candidate_result with check_agent_tool_initial_candidate in agent_tool_authority::initial_tool_enrollment_requires_unpublished_start_fence
+    let initial = agent_tool_initial_candidate(AgentStatus::Starting, None, None);
+    assert(initial);
+    let restarting = agent_tool_initial_candidate(AgentStatus::Restarting, None, None);
+    assert(!restarting);
+    let candidate = agent_tool_initial_candidate(status, ready_at, conversation);
+    assert(candidate ==> status is Starting && ready_at is None && conversation is None);
+    assert(status is Starting && ready_at is None && conversation is None ==> candidate);
+}
+
+pub fn check_agent_tool_enrollment_fence(live_fence: Option<u64>) {
+    let expired = agent_tool_enrollment_fence(None);
+    assert(!expired); // checks agent_tool_enrollment_fence_result with check_agent_tool_enrollment_fence in agent_tool_authority::initial_tool_enrollment_requires_unpublished_start_fence
+    let live = agent_tool_enrollment_fence(Some(2));
+    assert(live);
+    let usable = agent_tool_enrollment_fence(live_fence);
+    assert(usable <==> live_fence is Some);
+}
+
+pub fn check_agent_tool_runtime_current(stored: &str, requested: &str, generation: Option<u64>) {
+    proof {
+        reveal_strlit("runtime");
+        reveal_strlit("other");
+    }
+    let stale = agent_tool_runtime_current("runtime", "runtime", Some(0));
+    assert(!stale); // checks agent_tool_runtime_current_result with check_agent_tool_runtime_current in agent_tool_authority::tool_attachment_requires_that_runtime_and_a_nonzero_generation
+    let other = agent_tool_runtime_current("runtime", "other", Some(1));
+    assert(!other);
+    let exact = agent_tool_runtime_current("runtime", "runtime", Some(1));
+    assert(exact);
+    let checked = agent_tool_runtime_current(stored, requested, generation);
+    assert(checked ==> stored@ == requested@ && generation is Some && generation->Some_0 > 0);
+    assert(stored@ == requested@ && generation is Some && generation->Some_0 > 0 ==> checked);
+}
 
 pub fn check_artifact_page_bounds(cursor: Option<&str>, limit: u16) {
     let (first_cursor, first_limit) = artifact_page_bounds(None, 1);

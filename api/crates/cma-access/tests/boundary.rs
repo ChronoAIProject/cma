@@ -1,3 +1,5 @@
+#[path = "boundary_cases/agent_tool_authority.rs"]
+mod agent_tool_authority;
 #[path = "boundary_cases/artifact_store.rs"]
 mod artifact_store;
 #[path = "boundary_cases/audit.rs"]

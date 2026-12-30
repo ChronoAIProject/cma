@@ -5,6 +5,7 @@ use cma_runtime_wire::resource_execution_protocol::{
     ProtectedCapability,
 };
 use cma_sandbox_domain::access_audit::ResourceAuthorizationAudit;
+use cma_sandbox_domain::status::AgentStatus;
 use cma_types::{
     resource_access::{
         AccessError, AccessPurpose, AgentShareAudience, CredentialSource, ResourceActor,
@@ -32,6 +33,28 @@ mod proof_annotations {
 
 #[allow(unused_imports)]
 use proof_annotations::*;
+
+// Rule — The enrollment check is available only before an Agent has become ready or published a conversation.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures agent_tool_initial_candidate_result(status, ready_at, conversation, out)))]
+pub fn agent_tool_initial_candidate(
+    status: AgentStatus,
+    ready_at: Option<&str>,
+    conversation: Option<&str>,
+) -> bool {
+    matches!(status, AgentStatus::Starting) && ready_at.is_none() && conversation.is_none()
+}
+
+// Rule — An eligible initial Agent needs a live start fence supplied by the lease reader.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures agent_tool_enrollment_fence_result(live_fence, out)))]
+pub fn agent_tool_enrollment_fence(live_fence: Option<u64>) -> bool {
+    live_fence.is_some()
+}
+
+// Rule — Only the requested runtime with a nonzero retained generation can supply attachment authority.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures agent_tool_runtime_current_result(stored, requested, generation, out)))]
+pub fn agent_tool_runtime_current(stored: &str, requested: &str, generation: Option<u64>) -> bool {
+    stored == requested && matches!(generation, Some(value) if value > 0)
+}
 
 // Rule — Keep the supplied exclusive cursor and seek one extra row for continuation.
 #[cfg_attr(verus_keep_ghost, verus_spec(out => ensures artifact_page_bounds_result(cursor, limit, out)))]
