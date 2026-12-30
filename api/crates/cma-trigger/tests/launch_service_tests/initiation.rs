@@ -1,10 +1,11 @@
-use crate::sandbox::AgentCreationProvenanceExt;
 use super::*;
 use layer2_core::resource_access::{
     CallerContext, CredentialContext, ResourceActor, ResourceOwner,
 };
 use layer2_core::sandbox::store::AgentAdmission;
-use layer2_core::sandbox::{AgentCreationOrigin, AgentCreationProvenance};
+use layer2_core::sandbox::{
+    AgentCreationOrigin, AgentCreationProvenance, AgentCreationProvenanceExt,
+};
 
 pub(super) fn context(f: &Fixture, api: bool) -> CallerContext {
     CallerContext {
