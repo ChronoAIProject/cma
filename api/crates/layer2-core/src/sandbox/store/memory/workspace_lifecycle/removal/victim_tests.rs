@@ -352,3 +352,114 @@ async fn workspace_retired_replay_requires_its_own_removal_operation() {
         );
     }
 }
+
+#[tokio::test]
+async fn active_workspace_removal_orders_victim_validation_and_child_controls() {
+    use crate::sandbox::{lifecycle_test_support::retained_launch_home, WorkspaceWorkLease};
+
+    for (rollback, terminal, mismatch, corrupt) in [
+        (true, true, false, false),
+        (true, false, false, false),
+        (true, false, true, false),
+        (false, false, false, false),
+        (false, false, false, true),
+    ] {
+        let store = InMemorySandboxStore::default();
+        let mut parent = sandbox();
+        parent.lifecycle.home = Some(Box::new(retained_launch_home(&parent.id)));
+        parent.lifecycle.runtime_generation_high_water = 1;
+        let runtime = parent.runtime.as_mut().unwrap();
+        runtime.boot_id = Some("a".repeat(32));
+        runtime.provision_generation = Some(1);
+        let mut claimed = workspace(
+            &parent,
+            WorkspaceProfileRef {
+                id: WorkspaceProfileId("wkp_active_cascade".into()),
+                revision: 1,
+            },
+        );
+        claimed.status = WorkspaceStatus::Removing;
+        let now = workspace_clock_ms().unwrap();
+        let mut effect =
+            admit_workspace_effect(None, &claimed, MajorOpKind::RemoveWorkspace, now).unwrap();
+        // Keep the test independent of time elapsed between fixture setup and the live store read.
+        effect.lease.lease_until_ms += 60_000;
+        claimed.work.lease = Some(WorkspaceWorkLease {
+            holder: effect.lease.owner_member.clone(),
+            fence: 1,
+            expires_at: operation_expiry(&effect.lease).unwrap(),
+        });
+        if rollback {
+            effect.lease.phase = OpExecPhase::FencingRollback;
+            effect.target = Some(WorkspaceEffectTarget::from_parent(&claimed, &parent).unwrap());
+        }
+        let mut child = agent("agt_active_cascade", "conversation", 1);
+        child.workspace_id = claimed.id.clone();
+        let tree = Worktree {
+            id: child.worktree_id.clone(),
+            workspace_id: claimed.id.clone(),
+            sandbox_id: parent.id.clone(),
+            owner: parent.owner.clone(),
+            name: "wt-1".into(),
+            path: format!("{}/.worktrees/wt-1", claimed.path),
+            branch: "cma/wt-1".into(),
+            base_commit: "a".repeat(40),
+            status: WorktreeStatus::Ready,
+            agent_id: Some(child.id.clone()),
+            revision: 1,
+        };
+        if !terminal {
+            effect.agents.push(if mismatch {
+                AgentId("agt_missing".into())
+            } else {
+                child.id.clone()
+            });
+            effect.worktrees.push(tree.id.clone());
+        }
+        if corrupt {
+            child.owner = crate::SubjectId("different-owner".into());
+        }
+        let lease = effect.lease.clone();
+        {
+            let mut state = store.lock();
+            state.sandboxes.insert(parent.id.clone(), parent.clone());
+            state.workspaces.insert(claimed.id.clone(), claimed.clone());
+            state.workspace_effects.insert(claimed.id.clone(), effect);
+            if !terminal {
+                state.agents.insert(child.id.clone(), child.clone());
+                state.worktrees.insert(tree.id.clone(), tree);
+            }
+        }
+
+        let result = store
+            .advance_workspace_removal_children(&claimed, &parent, &lease, NOW)
+            .await;
+        if terminal {
+            assert_eq!(result, Ok(Some(Vec::new())));
+        } else if mismatch {
+            assert_eq!(result, Err(SandboxStoreError::Conflict));
+        } else if corrupt {
+            assert_eq!(
+                result,
+                Err(SandboxStoreError::Corrupt(
+                    "workspace child lineage is inconsistent".into()
+                ))
+            );
+        } else {
+            assert_eq!(result, Ok(None));
+        }
+        if !terminal {
+            let state = store.lock();
+            let stored = &state.agents[&child.id];
+            if rollback || corrupt {
+                assert_eq!(stored, &child);
+            } else {
+                assert_eq!(stored.status, AgentStatus::Stopping);
+                assert_eq!(
+                    stored.requested_stop_reason,
+                    Some(crate::sandbox::AgentStopReason::Owner)
+                );
+            }
+        }
+    }
+}

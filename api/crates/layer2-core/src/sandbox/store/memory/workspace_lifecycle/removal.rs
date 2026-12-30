@@ -4,8 +4,8 @@ use super::super::super::workspace_worker::MemoryAgentDeleteWitness;
 use super::super::super::WorkspaceDirectoryRemoval;
 use super::*;
 use cma_operation_runner::removal::{
-    removal_child_belongs, removal_child_is_settled, removal_victims_match, ChildDeleteState,
-    RemovalChildScope, RemovalVictims,
+    removal_cascade, removal_child_belongs, removal_child_is_settled, removal_victims_match,
+    ChildDeleteState, RemovalCascade, RemovalChildScope, RemovalVictims,
 };
 
 mod offline_child;
@@ -92,17 +92,21 @@ pub(super) fn advance_active_removal(
     {
         return Err(SandboxStoreError::Conflict);
     }
-    validate_removal_victims(state, claimed, effect)?;
+    let valid = removal_victims_valid(state, claimed, effect)?;
+    let terminal = valid && matched_victims_are_terminal(state, effect);
+    let action = removal_cascade(valid, terminal, lease.phase == OpExecPhase::FencingRollback);
+    match action {
+        RemovalCascade::Refuse => return Err(SandboxStoreError::Conflict),
+        RemovalCascade::WaitForFinality => return Ok(None),
+        RemovalCascade::Terminal | RemovalCascade::StageChildControls => {}
+    }
     let children: Vec<_> = effect
         .agents
         .iter()
         .map(|id| state.agents[id].clone())
         .collect();
-    if victims_are_terminal(state, claimed, effect) {
+    if matches!(action, RemovalCascade::Terminal) {
         return Ok(Some(children));
-    }
-    if lease.phase == OpExecPhase::FencingRollback {
-        return Ok(None);
     }
     let mut candidate = state.clone();
     stage_active_child_controls(&mut candidate, claimed, &children, at)?;
@@ -165,11 +169,14 @@ pub(super) fn victims_are_terminal(
     workspace: &Workspace,
     effect: &WorkspaceEffectState,
 ) -> bool {
-    victims_match(state, workspace, effect)
-        && effect
-            .agents
-            .iter()
-            .all(|id| qualified_child_delete(state, &state.agents[id]))
+    victims_match(state, workspace, effect) && matched_victims_are_terminal(state, effect)
+}
+
+fn matched_victims_are_terminal(state: &State, effect: &WorkspaceEffectState) -> bool {
+    effect
+        .agents
+        .iter()
+        .all(|id| qualified_child_delete(state, &state.agents[id]))
         && effect
             .worktrees
             .iter()
@@ -181,6 +188,17 @@ pub(super) fn validate_removal_victims(
     workspace: &Workspace,
     effect: &WorkspaceEffectState,
 ) -> Result<(), SandboxStoreError> {
+    if !removal_victims_valid(state, workspace, effect)? {
+        return Err(SandboxStoreError::Conflict);
+    }
+    Ok(())
+}
+
+fn removal_victims_valid(
+    state: &State,
+    workspace: &Workspace,
+    effect: &WorkspaceEffectState,
+) -> Result<bool, SandboxStoreError> {
     if state.worktrees.values().any(|tree| {
         tree.workspace_id == workspace.id
             && (tree.sandbox_id != workspace.sandbox_id || tree.owner != workspace.owner)
@@ -198,15 +216,11 @@ pub(super) fn validate_removal_victims(
             "workspace child lineage is inconsistent".into(),
         ));
     }
-    if !victims_match(state, workspace, effect)
-        || effect.agents.iter().any(|id| {
+    Ok(victims_match(state, workspace, effect)
+        && effect.agents.iter().all(|id| {
             let agent = &state.agents[id];
-            agent.status == AgentStatus::Deleted && !qualified_child_delete(state, agent)
-        })
-    {
-        return Err(SandboxStoreError::Conflict);
-    }
-    Ok(())
+            agent.status != AgentStatus::Deleted || qualified_child_delete(state, agent)
+        }))
 }
 
 pub(super) fn can_settle_offline(state: &State, effect: &WorkspaceEffectState) -> bool {
