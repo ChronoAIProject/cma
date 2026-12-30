@@ -2,6 +2,16 @@ use cma_types::resource_access::{ResourceActor, ResourceOwner};
 use cma_types::{AgentId, SandboxId, WorkspaceId, WorktreeId};
 use serde::{Deserialize, Serialize};
 
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+
+mod comparison;
+pub use comparison::same_agent_creation_provenance;
+
+#[cfg(verus_keep_ghost)]
+include!("provenance_records_exports_spec.rs");
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
 #[cfg_attr(
@@ -22,6 +32,7 @@ pub enum AgentOrigin {
     },
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
 #[cfg_attr(
@@ -65,6 +76,7 @@ impl AgentCreationOrigin {
     }
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
 #[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]

@@ -1569,6 +1569,7 @@ items = [
     "provenance_records::AgentCreationProvenance::schema_version",
     "provenance_records::AgentCreationProvenance::workspace_id",
     "provenance_records::AgentCreationProvenance::worktree_id",
+    "provenance_records::same_agent_creation_provenance",
     "provenance_records::AgentOrigin",
     "provenance_records::AgentOrigin::Lifecycle",
     "provenance_records::AgentOrigin::Lifecycle::operation_id",

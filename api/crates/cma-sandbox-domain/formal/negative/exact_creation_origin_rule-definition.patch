@@ -1,0 +1,7 @@
+--- a/src/provenance_records/comparison_spec.rs
++++ b/src/provenance_records/comparison_spec.rs
+@@ -50,3 +50,3 @@
+ ) -> bool {
+-    result == (creation_evidence(left) == creation_evidence(right))
++    (creation_evidence(left) == creation_evidence(right)) ==> result
+ }

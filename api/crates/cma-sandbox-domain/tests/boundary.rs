@@ -619,3 +619,6 @@ fn authorization_audit_projects_actual_capability_and_identity() {
 
 #[path = "boundary_cases/connection_scope.rs"]
 mod connection_scope_cases;
+
+#[path = "boundary_cases/provenance_comparison.rs"]
+mod provenance_comparison;

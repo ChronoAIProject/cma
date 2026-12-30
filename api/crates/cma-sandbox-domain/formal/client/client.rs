@@ -19,6 +19,7 @@ mod home_custody_client;
 mod budget_error_client;
 mod event_sequence_client;
 mod first_message_shape_client;
+mod provenance_comparison_client;
 mod provisioning_client;
 mod profile_snapshot_client;
 mod original_open_receipt_client;
