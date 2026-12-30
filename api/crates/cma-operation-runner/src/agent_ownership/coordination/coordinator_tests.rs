@@ -247,10 +247,12 @@ async fn reconciliation_owner_page_rechecks_expiry_and_local_slots() {
     let settling = std::time::Duration::from_millis(50);
     let lease = std::time::Duration::from_millis(DEFAULT_LEASE_MS);
     tokio::time::advance(lease - settling).await;
-    let coordinator = start(store, "manager").await;
+    let coordinator = start(store.clone(), "manager").await;
+    assert_eq!(store.reconciliation_reads(), 0);
     let mut owners = coordinator
         .observe_foreign_reconciliation_owners([&first, &handoff, &expiring])
         .await;
+    assert_eq!(store.reconciliation_reads(), 1);
     let first_deadline = coordinator
         .foreign_reconciliation_defer_until(&mut owners, &first)
         .expect("live foreign lease returns its wake deadline");

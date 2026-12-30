@@ -172,3 +172,27 @@ async fn paused_workspace_removal_records_one_incarnation() {
         vec![(original.id.to_string(), original.path)]
     );
 }
+
+#[test]
+fn workspace_publication_identity_borrows_the_claimed_fields() {
+    use cma_operation_runner::workspace::publication::WorkspacePublicationIdentity;
+    let mut claimed = crate::sandbox::command_test_support::workspace(
+        "identity-child",
+        "identity-parent",
+        "identity-owner",
+    );
+    claimed.name = "identity-name".into();
+    claimed.path = "/home/cma/identity-path".into();
+    claimed.revision = 17;
+    assert_eq!(
+        claimed.publication_identity(),
+        WorkspacePublicationIdentity {
+            workspace_id: "identity-child",
+            sandbox_id: "identity-parent",
+            owner: "identity-owner",
+            name: "identity-name",
+            path: "/home/cma/identity-path",
+            revision: 17,
+        },
+    );
+}
