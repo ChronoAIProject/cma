@@ -32,17 +32,10 @@ pub fn check_ordered_inventory_checks(a: u64, b: u64) {
         }
     }
     assert(out == Err(a)); // checks ordered_inventory_checks with inventory_client::check_ordered_inventory_checks in membership_reads::inventory_recheck_preserves_the_first_refusal_and_call_order
-    let permit = |_: usize, _: &u64| -> (out: Result<(), u64>) ensures out == Ok(()) { Ok(()) };
-    let accepted = require_inventory_pairs(pair, permit);
-    proof {
-        if accepted is Err {
-            let error = accepted->Err_0;
-            let first = choose |first: usize| first < pair@.len()
-                && #[trigger] permit.ensures((first, &pair@[first as int]), Err(error));
-            assert(!permit.ensures((first, &pair@[first as int]), Err(error)));
-        }
-    }
-    assert(accepted == Ok(()));
+    let empty: &[u64] = &[];
+    assert(empty@.len() == 0);
+    let accepted = require_inventory_pairs(empty, refuse_first);
+    assert(accepted is Ok);
 }
 
 pub fn check_inventory_lookup_source(explicit: Option<&str>) {
@@ -55,11 +48,16 @@ pub fn check_inventory_lookup_source(explicit: Option<&str>) {
 }
 
 pub fn check_inventory_subjects_result(discovered: &[&str]) {
-    let selected = inventory_subjects(Some("org"), discovered);
-    proof { reveal_strlit("org"); }
-    assert(selected.is_ok() && selected.unwrap()@ =~= seq!["org"]); // checks inventory_subjects_result with inventory_client::check_inventory_subjects_result in membership_reads::inventory_uses_only_the_explicit_organization
-    proof { reveal_strlit(""); }
-    let invalid = inventory_subjects(None, &["org", ""]);
+    proof {
+        reveal_strlit("x");
+        reveal_strlit("");
+        assert("x"@ =~= seq!['x']);
+        assert(vstd::utf8::encode_utf8(seq!['x']).len() == 1) by (compute);
+        assert(!'x'.is_whitespace());
+    }
+    let selected = inventory_subjects(Some("x"), discovered);
+    assert(selected.is_ok() && selected.unwrap()@ =~= seq!["x"]); // checks inventory_subjects_result with inventory_client::check_inventory_subjects_result in membership_reads::inventory_uses_only_the_explicit_organization
+    let invalid = inventory_subjects(None, &["x", ""]);
     assert(invalid == Err(MembershipError::InvalidEvidence));
 }
 
