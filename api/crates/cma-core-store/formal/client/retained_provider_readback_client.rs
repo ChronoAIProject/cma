@@ -36,11 +36,13 @@ verus! {
         permit: &ProviderPermit<'_>,
         expected: &ExpectedProviderPermit<'_>,
     ) {
-        reveal_strlit("operation");
-        reveal_strlit("runtime");
-        reveal_strlit("controller");
-        reveal_strlit("version");
-        reveal_strlit("");
+        proof {
+            reveal_strlit("operation");
+            reveal_strlit("runtime");
+            reveal_strlit("controller");
+            reveal_strlit("version");
+            reveal_strlit("");
+        }
         let required = ExpectedProviderPermit {
             operation_id: "operation",
             action: PermitAction::Resume,
