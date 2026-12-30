@@ -364,6 +364,27 @@ pub fn check_account_deletion_acknowledgement(value: &[u8]) {
     assert(yes && !absent);
 }
 
+pub fn check_account_deletion_problem(refusal: cma_api_rest::AccountDeletionRefusal) {
+    use cma_api_rest::{account_deletion_problem_metadata, AccountDeletionRefusal};
+
+    let ghost recovery = refusal is RecoveryRequired;
+    let ghost durable_state = refusal is Invalid || refusal is Conflict || refusal is StaleFence || refusal is Store;
+    let (status, _, code, detail) = account_deletion_problem_metadata(refusal);
+    assert(recovery ==> status == 409 && code == "idempotency_recovery_required"
+        && detail == "Replay this request with the same Idempotency-Key to reconcile its durable acceptance."); // checks account_deletion_problem_rule with check_account_deletion_problem in account_deletion_problem_preserves_exact_http_metadata
+
+    assert(durable_state ==> status == 503 && code == "store_failed");
+
+    let blocked = account_deletion_problem_metadata(AccountDeletionRefusal::RequiresOwnerSession);
+    let read = account_deletion_problem_metadata(AccountDeletionRefusal::NotFound);
+    let recovery = account_deletion_problem_metadata(AccountDeletionRefusal::RecoveryRequired);
+    let store = account_deletion_problem_metadata(AccountDeletionRefusal::Store);
+    assert(blocked.0 == 403 && blocked.2 == "account_deletion_requires_owner_session");
+    assert(read.0 == 404 && read.2 == "account_deletion_not_found");
+    assert(recovery.0 == 409 && recovery.2 == "idempotency_recovery_required");
+    assert(store.0 == 503 && store.2 == "store_failed");
+}
+
 pub fn check_owner_session() {
     let bearer = owner_session_authority(true, Some(17u32));
     let owner = owner_session_authority(false, Some(17u32));

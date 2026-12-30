@@ -123,6 +123,42 @@ pub open spec fn account_deletion_acknowledgement_rule(supplied: Option<&[u8]>, 
     result <==> (supplied.is_some() && supplied.unwrap()@ == b"irreversible"@)
 }
 
+pub open spec fn account_deletion_problem_rule(
+    refusal: AccountDeletionRefusal,
+    result: (u16, &'static str, &'static str, &'static str),
+) -> bool {
+    let (status, slug, code, detail) = result;
+    let durable_state = refusal is Invalid || refusal is Conflict || refusal is StaleFence || refusal is Store;
+    &&& ((status == 403) <==> (refusal is RequiresOwnerSession || refusal is InProgress))
+    &&& ((status == 503) <==> (refusal is Unavailable || durable_state))
+    &&& ((status == 409) <==> (refusal is RecoveryRequired))
+    &&& ((status == 422) <==> (refusal is AcknowledgementRequired))
+    &&& ((status == 404) <==> (refusal is NotFound))
+    &&& ((status == 400) <==> (refusal is InvalidIdempotencyKey))
+    &&& (refusal is RecoveryRequired ==> slug == "idempotency-recovery-required"
+        && code == "idempotency_recovery_required"
+        && detail == "Replay this request with the same Idempotency-Key to reconcile its durable acceptance.")
+    &&& (refusal is AcknowledgementRequired ==> slug == "account-deletion-acknowledgement-required"
+        && code == "account_deletion_acknowledgement_required"
+        && detail == "Acknowledge irreversible deletion before requesting it.")
+    &&& (refusal is RequiresOwnerSession ==> slug == "account-deletion-requires-owner-session"
+        && code == "account_deletion_requires_owner_session"
+        && detail == "Account deletion requires a verified human owner session.")
+    &&& (refusal is InProgress ==> slug == "account-deletion-in-progress"
+        && code == "account_deletion_in_progress"
+        && detail == "Account deletion is in progress.")
+    &&& (refusal is Unavailable ==> slug == "account-deletion-unavailable"
+        && code == "account_deletion_unavailable"
+        && detail == "Account deletion is not enabled.")
+    &&& (durable_state ==> slug == "store-failed"
+        && code == "store_failed"
+        && detail == "Account deletion state is temporarily unavailable.")
+    &&& (refusal is NotFound ==> slug == "account-deletion-not-found"
+        && code == "account_deletion_not_found"
+        && detail == "No account deletion request exists.")
+    &&& (refusal is InvalidIdempotencyKey ==> key_problem_rule(IdempotencyProblem::Invalid, result))
+}
+
 pub open spec fn owner_session_rule<T>(other_auth: bool, authority: Option<T>, result: Option<T>) -> bool {
     &&& (result.is_some() <==> authority.is_some() && !other_auth)
     &&& (result.is_some() ==> result == authority)
