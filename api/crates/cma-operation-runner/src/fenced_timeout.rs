@@ -8,6 +8,7 @@ use vstd::prelude::*;
 include!("fenced_timeout_spec.rs");
 
 /// Milliseconds reserved inside StartAgent's hard deadline for inline rollback.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 pub const START_AGENT_ROLLBACK_HEADROOM_MS: i64 = 3_000;
 
 // Rule — Only StartAgent reserves 3,000 ms for inline rollback, down to the signed timestamp floor.
