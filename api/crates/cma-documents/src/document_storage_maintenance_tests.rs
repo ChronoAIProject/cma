@@ -89,6 +89,35 @@ async fn deletion_disabled_never_contacts_storage() {
                 DocumentError::Unavailable
             );
         }
+        assert_eq!(
+            client.delete("invalid").await.unwrap_err().error,
+            DocumentError::Unavailable
+        );
+        let long_cursor = "x".repeat(crate::document_artifacts::MAX_BLOB_CURSOR_BYTES + 1);
+        assert_eq!(
+            client
+                .list("invalid", Some(&long_cursor))
+                .await
+                .unwrap_err()
+                .error,
+            DocumentError::Unavailable
+        );
+        assert_eq!(
+            client
+                .list(&prefix(), Some(&long_cursor))
+                .await
+                .unwrap_err()
+                .error,
+            DocumentError::Unavailable
+        );
+        assert_eq!(
+            client
+                .delete_fenced(&failure_tests::key(), 0)
+                .await
+                .unwrap_err()
+                .error,
+            DocumentError::Unavailable
+        );
     }
     assert_eq!(peer.count(), 0);
 }
