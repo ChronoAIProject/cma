@@ -1,5 +1,6 @@
 //! Observational resource reports. These quantities never authorize billing.
 pub mod aggregate;
+pub(crate) mod aggregate_rules;
 pub mod allocation;
 pub mod cursor;
 pub mod initial;

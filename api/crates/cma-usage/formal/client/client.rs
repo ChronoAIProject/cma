@@ -1,3 +1,5 @@
+mod aggregate_rules;
+mod quantize;
 mod projection;
 mod projection_batch;
 mod lifecycle;
