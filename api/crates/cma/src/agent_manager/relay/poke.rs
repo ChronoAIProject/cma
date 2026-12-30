@@ -242,8 +242,7 @@ impl WakeAfterCommit {
         }
     }
 
-    // formal: blocked — std OnceLock observes the optional publisher.
-    // The kit checks the recipient and shard before Tokio queues a hint.
+    // formal: blocked — std OnceLock observes the optional Tokio publisher. The kit checks its recipient and shard, and the existing HTTP queue handles the unset publisher. | agent_manager::relay::tests::transport_auth::poke_contracts::command_poke_does_not_rate_limit_sandbox_poke_for_the_same_bucket
     fn enqueue_command(&self, target: String, bucket: u16) {
         match self.valkey.get() {
             Some(publisher) => {
@@ -259,8 +258,7 @@ impl WakeAfterCommit {
         }
     }
 
-    // formal: blocked — std OnceLock installs the bounded Tokio queue once.
-    // The kit checks the subscriber address against the topic grammar.
+    // formal: blocked — std OnceLock installs the bounded Tokio queue once. The kit checks the subscriber address against the topic grammar. | agent_manager::relay::tests::transport_auth::poke_contracts::valkey_hint_wakes_only_current_discovery_lanes_and_refuses_after_drain
     pub(crate) fn install_valkey(
         &self,
         config: cma_kit_redis::WakeConfig,
@@ -272,8 +270,7 @@ impl WakeAfterCommit {
         Some(driver)
     }
 
-    // formal: blocked — The current Tokio clock and live routing snapshot
-    // supply placement to local_wake, which admits only an existing local notification.
+    // formal: blocked — Tokio time and the live routing snapshot supply placement to local_wake, which checks the shard before notification. | agent_manager::relay::tests::transport_auth::poke_contracts::valkey_hint_wakes_only_current_discovery_lanes_and_refuses_after_drain
     pub(crate) fn receive_valkey(&self, event: cma_kit_redis::WakeEvent) {
         let serving = self
             .peer
@@ -289,8 +286,7 @@ impl WakeAfterCommit {
         }
     }
 
-    // formal: blocked — Tokio Notify coalesces the fixed discovery lanes and the
-    // command lane when std OnceLock observes that it was installed.
+    // formal: blocked — Tokio Notify coalesces the fixed discovery lanes and the registered command lane from std OnceLock. | agent_manager::relay::tests::transport_auth::poke_contracts::valkey_hint_wakes_only_current_discovery_lanes_and_refuses_after_drain
     fn notify_discovery(&self) {
         for kind in WorkKind::ALL {
             self.lanes[kind as usize].notify_one();

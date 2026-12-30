@@ -240,11 +240,16 @@ pub(in crate::agent_manager::relay) mod poke_contracts {
 
     #[tokio::test]
     async fn valkey_hint_wakes_only_current_discovery_lanes_and_refuses_after_drain() {
-        use cma_kit_redis::WakeEvent;
+        use cma_kit_redis::{WakeConfig, WakeEvent};
 
         let (_, replicas) = cluster(2).await;
         let (other, _) = configure(&replicas[0]).await;
         let (receiver, lanes) = configure(&replicas[1]).await;
+        let config = || WakeConfig::parse("redis://127.0.0.1:6380", "wake-test").unwrap();
+        let _driver = receiver
+            .install_valkey(config())
+            .expect("distributed wake installs the Valkey driver");
+        assert!(receiver.install_valkey(config()).is_none());
         let own = receiver.fixture_view().unwrap().my_assigned_buckets()[0];
         let foreign = other.fixture_view().unwrap().my_assigned_buckets()[0];
         let command = Arc::new(Notify::new());
