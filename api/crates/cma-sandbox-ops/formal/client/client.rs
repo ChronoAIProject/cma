@@ -325,7 +325,8 @@ pub fn check_retained_scope_reaches_rule<'a>(requested: RuntimeBindingEvidence, 
 pub fn check_exact_recovery_source_generation_rule(binding: RuntimeBindingEvidence) {
     let refused = exact_recovery_source_generation(8, binding, None);
     assert(refused.is_none()); // checks exact_recovery_source_generation_rule with check_exact_recovery_source_generation_rule in exact_recovery_source_generation_rule
-    assert(exact_recovery_source_generation(8, binding, Some(binding)) == Some(8));
+    let admitted = exact_recovery_source_generation(8, binding, Some(binding));
+    assert(admitted == Some(8));
 }
 
 pub fn check_reserved_recovery_image_rule(target: &str, retained: &str)
@@ -333,7 +334,8 @@ pub fn check_reserved_recovery_image_rule(target: &str, retained: &str)
 {
     let refused = reserved_recovery_image_matches(Some(target), retained);
     assert(!refused); // checks reserved_recovery_image_rule with check_reserved_recovery_image_rule in reserved_recovery_image_rule
-    assert(reserved_recovery_image_matches(None, retained));
+    let unspecified = reserved_recovery_image_matches(None, retained);
+    assert(unspecified);
 }
 
 pub fn check_recovery_history_digests_rule(digests: &[&[u8]])
