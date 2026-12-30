@@ -69,10 +69,11 @@ pub struct MemoryTicketStore {
 
 #[async_trait::async_trait]
 impl TicketStore for MemoryTicketStore {
+    // formal: core — Read SystemTime and apply the verified lifetime rule under the Tokio mutex. | request_rules::ticket_remaining_live
     async fn put(&self, ticket: StoredTicket) -> Result<(), StoreError> {
         let now = SystemTime::now();
         let mut issued = self.issued.lock().await;
-        issued.retain(|_, held| held.expires_at > now);
+        issued.retain(|_, held| crate::ticket_remaining_live(remaining_ns(held.expires_at, now)));
         issued.insert(ticket.id.clone(), ticket);
         Ok(())
     }
@@ -129,23 +130,20 @@ impl AttachmentTickets {
         })
     }
 
-    // formal: blocked — TicketStore::take is an async storage effect and SystemTime::now reads the clock. ticket_payload checks expiry, resource binding and the exact returned subject, authorization and claim. | attachment_ticket_is_consumed_on_resource_refusal
+    // formal: core — Take the stored row once, read SystemTime for a present row, and transfer the verified result into Caller. | request_rules::redeem_taken_attachment_ticket
     pub async fn redeem(
         &self,
         value: &str,
         resource: &str,
     ) -> Result<Option<RedeemedTicket>, StoreError> {
-        let Some(ticket) = self.store.take(&identify(value)).await? else {
-            return Ok(None);
-        };
-        let payload = crate::ticket_payload(
-            ticket.expires_at > SystemTime::now(),
-            &ticket.resource,
-            resource,
-            ticket.subject,
-            ticket.authorization,
-            ticket.claim,
-        );
+        let taken = self.store.take(&identify(value)).await.map(|taken| {
+            taken.map(|ticket| crate::TakenAttachmentTicket {
+                remaining_ns: remaining_ns(ticket.expires_at, SystemTime::now()),
+                resource: ticket.resource,
+                payload: (ticket.subject, ticket.authorization, ticket.claim),
+            })
+        });
+        let payload = crate::redeem_taken_attachment_ticket(taken, resource)?;
         Ok(
             payload.map(|(subject, authorization, claim)| RedeemedTicket {
                 caller: Caller::new(subject, authorization),
@@ -153,6 +151,11 @@ impl AttachmentTickets {
             }),
         )
     }
+}
+
+// formal: no decision — Carry SystemTime's nonnegative Duration as its full nanosecond count.
+fn remaining_ns(expires: SystemTime, now: SystemTime) -> Option<u128> {
+    expires.duration_since(now).ok().map(|left| left.as_nanos())
 }
 
 fn identify(value: &str) -> TicketId {
