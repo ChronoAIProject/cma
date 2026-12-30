@@ -25,6 +25,10 @@ impl Driver {
         let (publisher, driver) = WakeConfig::parse(endpoint, scope)
             .unwrap()
             .wake_pair(recipient, 1024);
+        Self::spawn(publisher, driver)
+    }
+
+    fn spawn(publisher: WakePublisher, driver: WakeDriver) -> Self {
         let (notify, events) = mpsc::channel(128);
         let (halt, halted) = oneshot::channel();
         let task = tokio::spawn(run(driver, notify, halted));
@@ -109,6 +113,20 @@ async fn real_valkey_carries_only_scoped_bounded_discovery_and_recovers() {
     assert_eq!(publish(&mut control, topic, &[1, 1, 0, 32]).await, 0);
     let mut driver = Driver::start(&endpoint, "trial.1");
     assert_eq!(driver.next().await, WakeEvent::Subscribed);
+
+    let sender_recipient = AddressPart::parse("sender-a").unwrap();
+    let (publisher, sender_driver) = WakeConfig::parse(&endpoint, "trial.1")
+        .unwrap()
+        .wake_pair(sender_recipient, 1024);
+    publisher.offer(&recipient, 31);
+    sleep(Duration::from_millis(120)).await;
+    let mut sender = Driver::spawn(publisher, sender_driver);
+    assert_eq!(sender.next().await, WakeEvent::Subscribed);
+    driver.silent(Duration::from_millis(20)).await;
+    sender.publisher.offer(&recipient, 33);
+    assert_eq!(driver.next().await, WakeEvent::Discovery(33));
+    sender.stop().await;
+
     driver.publisher.offer(&other_recipient, 1);
     driver.publisher.offer(&recipient, 1024);
     assert_eq!(

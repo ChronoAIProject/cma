@@ -12,7 +12,7 @@ use tokio::{
 };
 
 use crate::{
-    breaker::{bounded_millis, initial_retry, retry_after_failure, retry_due, retry_wait},
+    breaker::{bounded_millis, initial_retry, may_publish, retry_after_failure, retry_wait},
     config::{endpoint_length_allowed, endpoint_mode_allowed, EndpointMode},
     keyspace::{channel, AddressPart},
     wake::{encode, topic_wake, wake_deadline, WakeEvent},
@@ -150,13 +150,14 @@ impl WakeDriver {
     }
 }
 
-// formal: blocked — Tokio and Redis supply socket, timeout and queue observations. retry_due and retry_after_failure govern further attempts. | real_valkey_carries_only_scoped_bounded_discovery_and_recovers
+// formal: blocked — Tokio and Redis supply socket, timeout and queue observations. may_publish checks the sampled queue window and retry deadline. | real_valkey_carries_only_scoped_bounded_discovery_and_recovers
 async fn publish_loop(client: &redis::Client, mut outgoing: mpsc::Receiver<Publish>) {
     let origin = Instant::now();
     let mut connection = None;
     let mut retry = initial_retry();
     while let Some(message) = outgoing.recv().await {
-        if message.deadline <= Instant::now() || !retry_due(millis(origin), retry.due_at) {
+        let remaining = message.deadline.saturating_duration_since(Instant::now());
+        if !may_publish(remaining.as_nanos(), millis(origin), retry.due_at) {
             record("publish_drop");
             continue;
         }

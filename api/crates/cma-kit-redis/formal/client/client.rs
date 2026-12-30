@@ -81,6 +81,14 @@ pub fn check_retry_due() {
     assert(exact && !early && !saturated); // checks retry_due_rule with check_retry_due in retry_bounds_and_saturation_are_exact
 }
 
+pub fn check_may_publish() {
+    let final_nanosecond = breaker::may_publish(1, 250, 250);
+    let expired = breaker::may_publish(0, 250, 250);
+    let early = breaker::may_publish(50, 249, 250);
+    let saturated = breaker::may_publish(1, u64::MAX, u64::MAX);
+    assert(final_nanosecond && !expired && !early && !saturated); // checks may_publish_rule with check_may_publish in publication_requires_queue_time_and_retry_readiness
+}
+
 pub fn check_retry_wait() {
     let wait = breaker::retry_wait(300, 450);
     let due = breaker::retry_wait(450, 450);

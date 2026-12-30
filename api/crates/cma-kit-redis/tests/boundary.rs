@@ -4,7 +4,9 @@ use std::sync::{
 };
 
 use cma_kit_redis::{
-    breaker::{bounded_millis, initial_retry, retry_after_failure, retry_due, retry_wait},
+    breaker::{
+        bounded_millis, initial_retry, may_publish, retry_after_failure, retry_due, retry_wait,
+    },
     wake::{decode, encode, topic_wake, wake_deadline},
     AddressPart, WakeConfig, WakeConfigError,
 };
@@ -148,6 +150,15 @@ fn notification_gate_keeps_one_hundred_milliseconds() {
     assert_eq!(wake_deadline(200, 200), Some(300));
     assert_eq!(wake_deadline(u64::MAX - 100, 200), Some(u64::MAX));
     assert_eq!(wake_deadline(u64::MAX - 99, 200), None);
+}
+
+#[test]
+fn publication_requires_queue_time_and_retry_readiness() {
+    assert!(may_publish(1, 250, 250));
+    assert!(may_publish(u128::MAX, u64::MAX, u64::MAX - 1));
+    assert!(!may_publish(0, 250, 250));
+    assert!(!may_publish(50, 249, 250));
+    assert!(!may_publish(1, u64::MAX, u64::MAX));
 }
 
 #[test]

@@ -22,6 +22,12 @@ pub open spec fn retry_due_rule(now: u64, due_at: u64, result: bool) -> bool {
     result <==> (due_at < u64::MAX && due_at <= now)
 }
 
+pub open spec fn may_publish_rule(
+    remaining_ns: u128, now_ms: u64, due_at_ms: u64, result: bool,
+) -> bool {
+    result <==> (remaining_ns != 0 && due_at_ms < u64::MAX && due_at_ms <= now_ms)
+}
+
 pub open spec fn retry_wait_rule(now: u64, due_at: u64, result: Option<u64>) -> bool {
     &&& (result is Some) <==> (due_at < u64::MAX)
     &&& result is Some && now < due_at ==> now as int + result->Some_0 as int == due_at as int

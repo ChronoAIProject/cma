@@ -45,6 +45,12 @@ pub fn retry_due(now: u64, due_at: u64) -> bool {
     due_at < u64::MAX && now >= due_at
 }
 
+/// A queued hint can publish while its delivery window is still open.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures may_publish_rule(remaining_ns, now_ms, due_at_ms, result)))]
+pub fn may_publish(remaining_ns: u128, now_ms: u64, due_at_ms: u64) -> bool {
+    remaining_ns > 0 && retry_due(now_ms, due_at_ms)
+}
+
 /// Milliseconds to a finite retry deadline. A saturated deadline never opens.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures retry_wait_rule(now, due_at, result)))]
 pub fn retry_wait(now: u64, due_at: u64) -> Option<u64> {

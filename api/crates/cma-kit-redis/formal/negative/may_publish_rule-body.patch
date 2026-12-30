@@ -1,0 +1,5 @@
+--- a/src/breaker.rs
++++ b/src/breaker.rs
+@@ -51,1 +51,1 @@
+-    remaining_ns > 0 && retry_due(now_ms, due_at_ms)
++    remaining_ns > 0 || retry_due(now_ms, due_at_ms)
