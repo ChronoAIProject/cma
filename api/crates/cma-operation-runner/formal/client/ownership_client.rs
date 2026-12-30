@@ -576,7 +576,7 @@ pub fn check_legacy_local_membership(row: LocalMemberRow<'_>) {
         draining: false, owned_agents: 0, max_owned_agents: 1,
     };
     let accepted = legacy_local_membership(LocalMemberRow::Exact { index: 0, member: &member });
-    assert(accepted == LegacyMemberReceipt::Expiry(-30));
+    assert(accepted == LegacyMemberReceipt::Expiry(-30i64));
     let result = legacy_local_membership(row);
     if let LocalMemberRow::Exact { member, .. } = row {
         assert(result is Draining <==> member.draining);
