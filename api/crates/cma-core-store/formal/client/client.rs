@@ -1,4 +1,5 @@
 mod command_authorization_audit_client;
+mod command_bulk_reservation_client;
 mod command_control_resources_client;
 mod command_guild_turn_client;
 mod command_interrupt_pickup_client;

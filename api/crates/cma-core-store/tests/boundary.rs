@@ -1,5 +1,7 @@
 #[path = "boundary/command_authorization_audit.rs"]
 mod command_authorization_audit;
+#[path = "boundary/command_bulk_reservation.rs"]
+mod command_bulk_reservation;
 #[path = "boundary/command_control_resources.rs"]
 mod command_control_resources;
 #[path = "boundary/command_guild_turn.rs"]
