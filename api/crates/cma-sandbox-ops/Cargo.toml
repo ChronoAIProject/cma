@@ -40,6 +40,14 @@ draft = false
 
 [[package.metadata.cma.does]]
 check = "exports"
+text = "Format private profile names for Agent lifecycle operations while preserving replay."
+items = [
+    "agent_lifecycle_profiles",
+    "agent_lifecycle_profiles::display_name",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
 text = "Own Sandbox operation support: binding-scoped startup holds, retained runtime inspection, recovery evidence, runtime mapping, receipts and worker telemetry."
 items = [
     "agent_worker",
@@ -759,3 +767,8 @@ text = "Use during Sandbox operations, passive reconciliation and auxiliary mode
 check = "other_callers"
 text = "Call core lifecycle and adapter ports through their existing packages."
 instead = ["layer2-core", "layer3-adapter"]
+
+[[package.metadata.cma.do_not_use_when]]
+check = "person"
+text = "Use core profile validation for admission and storage limits."
+instead = ["layer2-core"]
