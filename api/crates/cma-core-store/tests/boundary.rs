@@ -26,6 +26,8 @@ mod admission_replay;
 mod numbered_phase;
 #[path = "boundary/operation_readback.rs"]
 mod operation_readback;
+#[path = "boundary/channel_reuse.rs"]
+mod channel_reuse;
 #[path = "boundary/retirement_child_fence.rs"]
 mod retirement_child_fence;
 #[path = "boundary/retirement_credential_marker.rs"]

@@ -2,7 +2,7 @@
 
 use layer2_core::sandbox::store::SandboxStoreError;
 
-mod channel_reuse;
+pub mod channel_reuse;
 mod workspace_ready;
 
 #[derive(Debug)]

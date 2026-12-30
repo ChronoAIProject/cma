@@ -1,0 +1,7 @@
+--- a/src/sandbox_transactions/channel_reuse/rules.rs
++++ b/src/sandbox_transactions/channel_reuse/rules.rs
+@@ -20,3 +20,3 @@
+     match pending {
+-        Err(error) => Err(ReuseQuiescenceError::Driver(error)),
++        Err(_) => Ok(()),
+         Ok(true) => Err(ReuseQuiescenceError::PendingSetup {

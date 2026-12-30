@@ -32,6 +32,7 @@ mod retirement_credential_marker_client;
 mod retirement_receipt_client;
 mod numbered_phase_client;
 mod operation_readback_client;
+mod channel_reuse_client;
 mod reconciliation_reason_client;
 mod desktop_lease_evidence_client;
 mod executing_home_recovery_client;
