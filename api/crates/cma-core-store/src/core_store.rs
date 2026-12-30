@@ -35,27 +35,23 @@ impl CoreStore {
     }
 
     // formal: no decision — Construct the existing default handle for the tombstone write.
-    #[allow(dead_code, reason = "Used by the incoming legacy history move.")]
     pub(crate) fn bridge_allocations(&self) -> Collection<Document> {
         self.database.collection(BRIDGE_ALLOCATIONS)
     }
 
     // formal: no decision — Construct the existing majority handle for the reuse read.
-    #[allow(dead_code, reason = "Used by the incoming legacy reuse move.")]
     pub(crate) fn majority_bridge_allocations(&self) -> Collection<Document> {
         cma_kit_mongo::majority_collection(&self.database, BRIDGE_ALLOCATIONS)
     }
 
     // formal: no decision — Construct the existing default handle for retained references.
-    #[allow(dead_code, reason = "Used by the incoming legacy history move.")]
     pub(crate) fn channel_history_references(&self) -> Collection<Document> {
         self.database.collection("channel_history_references")
     }
 
     // formal: no decision — Construct the existing majority handle for feedback rows.
-    #[allow(dead_code, reason = "Used by the incoming message feedback move.")]
     pub(crate) fn message_feedback_rows(&self) -> Collection<Document> {
-        cma_kit_mongo::majority_collection(&self.database, "agent_message_feedback")
+        cma_kit_mongo::majority_collection(&self.database, crate::message_feedback::COLLECTION)
     }
 }
 
