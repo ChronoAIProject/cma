@@ -15,8 +15,8 @@ pub fn event_page_limit_valid(requested: u16, maximum: u16) -> bool {
 // of events after the cursor, bounded by the requested page size.
 #[cfg_attr(verus_keep_ghost, verus_spec(r => ensures event_page_count_result(head, after, limit, r)))]
 pub fn event_page_count(head: u64, after: u64, limit: u16) -> Option<u64> {
-    match head.checked_sub(after) {
-        Some(remaining) => Some(remaining.min(u64::from(limit))),
-        None => None,
+    if after > head {
+        return None;
     }
+    Some((head - after).min(u64::from(limit)))
 }

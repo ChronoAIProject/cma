@@ -8,8 +8,10 @@ pub fn check_event_page_limit(requested: u16, maximum: u16) {
     assert(accepted ==> requested > 0 && requested <= maximum);
     let maximum_allowed = event_page_limit_valid(200, 200);
     assert(maximum_allowed); // checks event_page_limit_result with check_event_page_limit in launch_event_page_bounds_preserve_the_limit_and_cursor
-    assert(!event_page_limit_valid(0, 200));
-    assert(!event_page_limit_valid(201, 200));
+    let empty_limit = event_page_limit_valid(0, 200);
+    assert(!empty_limit);
+    let oversize = event_page_limit_valid(201, 200);
+    assert(!oversize);
 }
 
 pub fn check_event_page_count(head: u64, after: u64, limit: u16) {
@@ -19,7 +21,9 @@ pub fn check_event_page_count(head: u64, after: u64, limit: u16) {
     }
     let bounded = event_page_count(17, 10, 3);
     assert(bounded == Some(3)); // checks event_page_count_result with check_event_page_count in launch_event_page_bounds_preserve_the_limit_and_cursor
-    assert(event_page_count(17, 17, 3) == Some(0));
-    assert(event_page_count(17, 18, 3) is None);
+    let empty = event_page_count(17, 17, 3);
+    assert(empty == Some(0));
+    let beyond = event_page_count(17, 18, 3);
+    assert(beyond is None);
 }
 }
