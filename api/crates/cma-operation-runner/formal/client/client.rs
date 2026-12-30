@@ -375,3 +375,5 @@ pub fn check_memory_creation(preparation: MemoryPreparation, request: ClaimReque
 include!("workspace_client.rs");
 
 include!("removal_client.rs");
+
+include!("agent_create_end_client.rs");

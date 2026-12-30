@@ -280,3 +280,6 @@ mod removal_receipt;
 
 #[path = "boundary/writer.rs"]
 mod writer;
+
+#[path = "boundary/agent_create_end.rs"]
+mod agent_create_end;

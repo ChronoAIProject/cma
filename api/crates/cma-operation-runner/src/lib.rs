@@ -1,7 +1,8 @@
-//! Translate Workspace claim facts into operation custody choices.
+//! Decide Agent and Workspace operation actions from retained evidence.
 
 #![cfg_attr(verus_keep_ghost, feature(proc_macro_hygiene))]
 
+pub mod agent_create_end;
 pub mod claim;
 pub mod discovery;
 pub mod memory_effect;
