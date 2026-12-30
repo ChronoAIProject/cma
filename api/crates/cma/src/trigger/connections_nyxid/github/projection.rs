@@ -5,8 +5,9 @@ use layer1_public::rest::repository_connection_facts::{
 use sha2::{Digest, Sha256};
 
 use super::*;
-use cma_trigger::nyxid::github::choices::{
-    GitHubChoiceSource, GitHubInventory, GitHubInventoryBinding, GitHubInventoryError,
+use cma_trigger::nyxid::github::{
+    choices::{GitHubInventory, GitHubInventoryBinding, GitHubInventoryError},
+    choices_rules::GitHubChoiceSource,
 };
 
 pub(super) enum InventoryError {
