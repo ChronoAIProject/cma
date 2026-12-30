@@ -1,0 +1,7 @@
+--- a/src/task_template_spec.rs
++++ b/src/task_template_spec.rs
+@@ -41,3 +41,3 @@
+     };
+-    needs == !terminal
++    needs ==> !terminal
+ }

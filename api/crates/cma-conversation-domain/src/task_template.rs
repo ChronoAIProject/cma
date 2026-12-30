@@ -63,6 +63,23 @@ pub fn task_template_field(value: &str, placeholder: &str, limit: usize) -> Task
     }
 }
 
+// Rule — A rendered task must fit the supplied UTF-8 byte budget, including its template text.
+#[allow(clippy::needless_as_bytes)]
+#[cfg_attr(verus_keep_ghost, verus_spec(fits => ensures task_template_message_limit_rule(message, limit, fits)))]
+pub fn task_template_message_fits(message: &str, limit: usize) -> bool {
+    message.as_bytes().len() <= limit
+}
+
+// Rule — Append a period to the version 2 code request only when the supplied ending has no terminal punctuation.
+#[cfg_attr(verus_keep_ghost, verus_spec(needs => ensures task_template_code_period_rule(behavior, needs)))]
+pub fn task_template_code_needs_period(behavior: &str) -> bool {
+    let mut characters = behavior.chars();
+    !matches!(
+        characters.next_back(),
+        Some('.' | '!' | '?' | '。' | '！' | '？')
+    )
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 #[error("{code}")]
 pub struct TaskTemplateError {
@@ -135,7 +152,11 @@ pub fn compile_task_template(
         ),
         "code" if version == 2 => {
             let behavior = value("behavior");
-            let punctuation = if behavior.ends_with(['.', '!', '?', '。', '！', '？']) { "" } else { "." };
+            let punctuation = if task_template_code_needs_period(behavior) {
+                "."
+            } else {
+                ""
+            };
             format!("Write a {} script for the following task:\n\n{behavior}{punctuation}", value("language"))
         }
         "research" => format!(
@@ -167,7 +188,7 @@ pub fn compile_task_template(
         ),
         _ => unreachable!("template id was validated"),
     };
-    if message.len() > max_message_bytes {
+    if !task_template_message_fits(&message, max_message_bytes) {
         return Err(error("task_template_message_too_large"));
     }
     Ok(message)

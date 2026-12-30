@@ -1,0 +1,7 @@
+--- a/src/task_template.rs
++++ b/src/task_template.rs
+@@ -78,3 +78,3 @@
+         characters.next_back(),
+-        Some('.' | '!' | '?' | '。' | '！' | '？')
++        Some('.' | '!' | '?' | '。' | '？')
+     )

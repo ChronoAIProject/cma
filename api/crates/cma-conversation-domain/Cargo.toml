@@ -178,8 +178,10 @@ items = [
     "task_template::TaskTemplateKind::UnsupportedVersion",
     "task_template::TaskTemplateKind::Website",
     "task_template::compile_task_template",
+    "task_template::task_template_code_needs_period",
     "task_template::task_template_field",
     "task_template::task_template_kind",
+    "task_template::task_template_message_fits",
 ]
 
 [[package.metadata.cma.does]]

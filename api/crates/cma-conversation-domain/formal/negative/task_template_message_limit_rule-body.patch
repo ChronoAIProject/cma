@@ -1,0 +1,7 @@
+--- a/src/task_template.rs
++++ b/src/task_template.rs
+@@ -69,3 +69,3 @@
+ pub fn task_template_message_fits(message: &str, limit: usize) -> bool {
+-    message.as_bytes().len() <= limit
++    message.as_bytes().len() < limit
+ }

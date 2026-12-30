@@ -1,0 +1,7 @@
+--- a/src/task_template_spec.rs
++++ b/src/task_template_spec.rs
+@@ -32,3 +32,3 @@
+ pub open spec fn task_template_message_limit_rule(message: &str, limit: usize, fits: bool) -> bool {
+-    fits <==> limit as int >= message.spec_bytes().len()
++    fits ==> limit as int >= message.spec_bytes().len()
+ }

@@ -64,3 +64,26 @@ fn template_fields_preserve_refusal_order_and_utf8_bounds() {
         "task_template_message_too_large"
     );
 }
+
+#[test]
+fn code_template_adds_only_missing_terminal_punctuation() {
+    for (behavior, expected) in [
+        ("build", "build."),
+        ("build.", "build."),
+        ("build!", "build!"),
+        ("build?", "build?"),
+        ("build。", "build。"),
+        ("build！", "build！"),
+        ("build？ ", "build？"),
+        ("build;", "build;."),
+    ] {
+        let fields = BTreeMap::from([
+            ("language".to_owned(), "Rust".to_owned()),
+            ("behavior".to_owned(), behavior.to_owned()),
+        ]);
+        assert_eq!(
+            compile_task_template("code", 2, &fields, 256).unwrap(),
+            format!("Write a Rust script for the following task:\n\n{expected}"),
+        );
+    }
+}

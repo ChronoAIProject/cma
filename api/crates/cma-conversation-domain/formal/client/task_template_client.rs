@@ -1,4 +1,7 @@
-use cma_conversation_domain::task_template::{task_template_field, task_template_kind, TaskTemplateField, TaskTemplateKind};
+use cma_conversation_domain::task_template::{
+    task_template_code_needs_period, task_template_field, task_template_kind,
+    task_template_message_fits, TaskTemplateField, TaskTemplateKind,
+};
 
 verus! {
 
@@ -29,6 +32,33 @@ pub fn check_template_field(value: &str, placeholder: &str, limit: usize) {
         assert("é".spec_bytes().len() == 2);
     }
     assert((decision is Accepted ==> value@.len() > 0 && value@ != placeholder@ && value.spec_bytes().len() <= limit) && empty is Missing && unfilled is Placeholder && fits is Accepted && spills is TooLarge); // checks task_template_field_rule with check_template_field in task_template::template_fields_preserve_refusal_order_and_utf8_bounds
+}
+
+pub fn check_template_message_limit(message: &str, limit: usize) {
+    let observed = task_template_message_fits(message, limit);
+    let exact = task_template_message_fits("é", 2);
+    let excess = task_template_message_fits("é", 1);
+    proof {
+        reveal_strlit("é");
+        assert("é"@ =~= seq!['é']);
+        assert(vstd::utf8::encode_utf8(seq!['é']).len() == 2) by (compute);
+        assert("é".spec_bytes().len() == 2);
+    }
+    assert(observed == (message.spec_bytes().len() <= limit) && exact && !excess); // checks task_template_message_limit_rule with check_template_message_limit in task_template::template_fields_preserve_refusal_order_and_utf8_bounds
+}
+
+pub fn check_template_code_period(behavior: &str) {
+    let observed = task_template_code_needs_period(behavior);
+    let append = task_template_code_needs_period("x");
+    let preserve = task_template_code_needs_period("！");
+    proof {
+        reveal_strlit("x");
+        reveal_strlit("！");
+        assert("x"@ =~= seq!['x']);
+        assert("！"@ =~= seq!['！']);
+    }
+    let ghost preserves_question = behavior@.len() > 0 && behavior@.last() == '?';
+    assert((preserves_question ==> !observed) && append && !preserve); // checks task_template_code_period_rule with check_template_code_period in task_template::code_template_adds_only_missing_terminal_punctuation
 }
 
 } // verus!

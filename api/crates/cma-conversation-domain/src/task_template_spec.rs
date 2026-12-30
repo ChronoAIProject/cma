@@ -29,4 +29,17 @@ pub open spec fn task_template_field_rule(value: &str, placeholder: &str, limit:
     }
 }
 
+pub open spec fn task_template_message_limit_rule(message: &str, limit: usize, fits: bool) -> bool {
+    fits <==> limit as int >= message.spec_bytes().len()
+}
+
+pub open spec fn task_template_code_period_rule(behavior: &str, needs: bool) -> bool {
+    let characters = behavior@;
+    let terminal = characters.len() > 0 && match characters.last() {
+        '.' | '?' | '!' | '。' | '？' | '！' => true,
+        _ => false,
+    };
+    needs == !terminal
+}
+
 } // verus!
