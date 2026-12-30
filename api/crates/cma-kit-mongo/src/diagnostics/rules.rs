@@ -289,7 +289,8 @@ pub fn diagnostic_sample_ordinal(previous: u64, cadence: u64) -> (u64, bool) {
     let sampled = if cadence == 0 {
         ordinal == 0
     } else {
-        ordinal % cadence == 0
+        let remainder = ordinal % cadence;
+        remainder == 0
     };
     (ordinal, sampled)
 }
