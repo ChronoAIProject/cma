@@ -1,0 +1,7 @@
+--- a/src/hosted/provider_capacity_proof/policy_spec.rs
++++ b/src/hosted/provider_capacity_proof/policy_spec.rs
+@@ -13,3 +13,3 @@
+ pub open spec fn capacity_proof_declared_body_rule(length: Option<u64>, result: bool) -> bool {
+-    !result <==> (length matches Some(bytes) && bytes > 262_144)
++    !result ==> (length matches Some(bytes) && bytes > 262_144)
+ }

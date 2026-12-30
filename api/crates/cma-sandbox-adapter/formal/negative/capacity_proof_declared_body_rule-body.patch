@@ -1,0 +1,7 @@
+--- a/src/hosted/provider_capacity_proof/policy.rs
++++ b/src/hosted/provider_capacity_proof/policy.rs
+@@ -34,3 +34,3 @@
+     match length {
+-        Some(length) => length <= PROOF_BYTES as u64,
++        Some(length) => length < PROOF_BYTES as u64,
+         None => true,

@@ -1,0 +1,7 @@
+--- a/src/hosted/provider_capacity_proof/policy.rs
++++ b/src/hosted/provider_capacity_proof/policy.rs
+@@ -37,3 +37,3 @@
+         FIRST_SUCCESS..=LAST_SUCCESS => ProofStatus::Success,
+-        NOT_FOUND | NOT_IMPLEMENTED => ProofStatus::Unsupported,
++        NOT_FOUND => ProofStatus::Unsupported,
+         BAD_REQUEST | CONFLICT => ProofStatus::IdentityConflict,

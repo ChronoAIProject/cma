@@ -1,0 +1,7 @@
+--- a/src/hosted/provider_ownership/acknowledgement.rs
++++ b/src/hosted/provider_ownership/acknowledgement.rs
+@@ -52,3 +52,3 @@
+ ) -> bool {
+-    owners_match(observed, retained) && retained.agent == agent
++    owners_match(observed, retained)
+ }

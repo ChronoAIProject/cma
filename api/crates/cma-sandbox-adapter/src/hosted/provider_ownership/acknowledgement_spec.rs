@@ -1,0 +1,31 @@
+verus! {
+
+pub open spec fn ownership_acknowledgement_rule(
+    protocol: u32, expected_protocol: u32, echoed: OwnerEvidence, retained: OwnerEvidence,
+    result: Option<AcknowledgementRefusal>,
+) -> bool {
+    let received = (echoed.protocol, echoed.agent@, echoed.instance@, echoed.epoch);
+    let current = (retained.protocol, retained.agent@, retained.instance@, retained.epoch);
+    match result {
+        Some(AcknowledgementRefusal::ProtocolMismatch) => protocol != expected_protocol,
+        Some(AcknowledgementRefusal::AuthorityLost) => protocol == expected_protocol && received != current,
+        None => protocol == expected_protocol && received == current,
+    }
+}
+
+pub open spec fn ownership_token_rule(
+    observed: OwnerEvidence, expected: OwnerEvidence, result: bool,
+) -> bool {
+    result <==> (observed.protocol, observed.agent@, observed.instance@, observed.epoch)
+        == (expected.protocol, expected.agent@, expected.instance@, expected.epoch)
+}
+
+pub open spec fn ownership_agent_rule(
+    observed: OwnerEvidence, retained: OwnerEvidence, agent: &str, result: bool,
+) -> bool {
+    result <==> (observed.protocol, observed.agent@, observed.instance@, observed.epoch)
+        == (retained.protocol, agent@, retained.instance@, retained.epoch)
+        && retained.agent@ == agent@
+}
+
+}

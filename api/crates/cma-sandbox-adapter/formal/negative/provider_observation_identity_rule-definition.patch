@@ -1,0 +1,7 @@
+--- a/src/hosted/provider_identity/evidence_spec.rs
++++ b/src/hosted/provider_identity/evidence_spec.rs
+@@ -9,3 +9,3 @@
+         expected.fingerprint@, expected.contract@);
+-    result <==> actual == retained
++    result ==> actual == retained
+ }
