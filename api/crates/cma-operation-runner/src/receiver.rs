@@ -87,6 +87,29 @@ pub fn startup_reconnect_conversation_matches(expected: &str, received: Option<&
     matches!(received, Some(actual) if actual == expected)
 }
 
+/// The request coordinates checked before recording the StartAgent Open intent.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct StartupOpenIdentity<'a> {
+    pub key: &'a str,
+    pub agent_slot: &'a str,
+    pub workspace: &'a str,
+    pub worktree: &'a str,
+    pub base_commit: &'a str,
+}
+
+/// Rule — Only the exact effect key, Agent slot, Workspace, Worktree and base commit can be pinned for Open.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures startup_open_request_result(&expected, &submitted, result)))]
+pub fn startup_open_request_matches(
+    expected: StartupOpenIdentity<'_>,
+    submitted: StartupOpenIdentity<'_>,
+) -> bool {
+    expected.key == submitted.key
+        && expected.agent_slot == submitted.agent_slot
+        && expected.workspace == submitted.workspace
+        && expected.worktree == submitted.worktree
+        && expected.base_commit == submitted.base_commit
+}
+
 /// Rule — Confirm an inspection handoff only in execution at a fence strictly newer than admission.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures startup_inspection_confirmation_result(lease, result)))]
 pub fn startup_inspection_needs_confirmation(lease: LeaseObservation<'_>) -> bool {
