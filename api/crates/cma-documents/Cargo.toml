@@ -7,11 +7,10 @@ publish.workspace = true
 
 [features]
 test-support = []
-storage = ["dep:cma-am-mongo-primitives", "dep:cma-kit-http", "dep:cma-service-migrations", "dep:httpdate", "dep:futures-util", "dep:metrics", "dep:mongodb", "dep:reqwest", "dep:url", "dep:zeroize"]
+storage = ["dep:cma-am-mongo-primitives", "dep:cma-service-migrations", "dep:httpdate", "dep:futures-util", "dep:metrics", "dep:mongodb", "dep:reqwest", "dep:url", "dep:zeroize"]
 
 [dependencies]
 cma-types.workspace = true
-cma-kit-http = { path = "../cma-kit-http", optional = true }
 cma-am-mongo-primitives = { path = "../cma-am-mongo-primitives", optional = true }
 cma-service-migrations = { path = "../cma-service-migrations", optional = true }
 httpdate = { workspace = true, optional = true }
