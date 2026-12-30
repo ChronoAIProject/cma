@@ -8,6 +8,7 @@ pub mod binding_version;
 pub mod channel_storage_retention;
 pub mod cleanup_admission;
 pub mod command_authorization_audit;
+pub mod command_control_resources;
 pub mod command_lane;
 pub mod command_reconcile_heads;
 pub mod command_records;

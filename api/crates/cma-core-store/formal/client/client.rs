@@ -1,4 +1,5 @@
 mod command_authorization_audit_client;
+mod command_control_resources_client;
 mod command_lane_client;
 mod command_reconcile_heads_client;
 mod command_records_client;
