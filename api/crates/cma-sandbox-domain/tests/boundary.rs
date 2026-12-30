@@ -291,3 +291,96 @@ fn orphan_import_needs_complete_evidence_and_preserves_existing_authority() {
         Decision::AdmitDeletion
     );
 }
+
+mod command_ledger_cases;
+mod command_readiness_cases;
+
+#[test]
+fn continuation_requires_the_bound_parent_and_current_actor() {
+    use cma_sandbox_domain::command_parent::*;
+
+    let binding = BindingAdmission {
+        provider_conversation: "conversation-a",
+        binding_authority: "binding:a",
+        generation: 9,
+        agent_id: "agt_a",
+        subject: "sub_a",
+    };
+    let command = BindingCommandIdentity {
+        provider_conversation: Some("conversation-a"),
+        authority_id: "binding:a",
+        grant_revision: Some(9),
+        policy_revision: 1,
+        has_replay_principal: false,
+        agent_id: "agt_a",
+        api_actor_without_delegation: Some("sub_a"),
+        api_source: true,
+    };
+    assert!(binding_command_matches(binding, command, true));
+    assert!(!binding_command_matches(binding, command, false));
+    assert!(!binding_command_matches(
+        binding,
+        BindingCommandIdentity {
+            grant_revision: Some(8),
+            ..command
+        },
+        true
+    ));
+    assert!(!binding_command_matches(
+        binding,
+        BindingCommandIdentity {
+            provider_conversation: Some("conversation-b"),
+            ..command
+        },
+        true
+    ));
+
+    let expected = ExpectedCommandParent {
+        command_id: "cmd_original",
+        response_id: "resp_original",
+        fingerprint: "exact",
+        binding_generation: 9,
+    };
+    let parent = RetainedCommandParent {
+        command_id: "cmd_original",
+        response_id: Some("resp_original"),
+        fingerprint: "exact",
+        grant_revision: Some(9),
+        authority_id: b"binding:a",
+        direct_event: true,
+        agent_id: "agt_a",
+    };
+    let child = ContinuationChild {
+        agent_id: "agt_a",
+        same_authorization: true,
+        same_owner: true,
+        same_actor: true,
+        api_source: true,
+        plain_append: true,
+    };
+    assert!(continuation_parent_matches(expected, parent, child));
+    assert!(!continuation_parent_matches(
+        expected,
+        parent,
+        ContinuationChild {
+            same_actor: false,
+            ..child
+        }
+    ));
+    assert!(!continuation_parent_matches(
+        expected,
+        parent,
+        ContinuationChild {
+            plain_append: false,
+            ..child
+        }
+    ));
+    assert!(!continuation_parent_matches(
+        expected,
+        RetainedCommandParent {
+            response_id: Some("resp_other"),
+            ..parent
+        },
+        child
+    ));
+}

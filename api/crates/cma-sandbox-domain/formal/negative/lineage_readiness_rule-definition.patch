@@ -1,0 +1,17 @@
+--- a/src/readiness_spec.rs
++++ b/src/readiness_spec.rs
+@@ -41,7 +41,9 @@
+     };
+-    &&& (result is Unavailable) == !retained
+-    &&& (result is NeedsPreparation) == (retained && prepare)
+-    &&& (result is WaitingForActiveTurn) == (retained && wait)
+-    &&& (result is TargetTurnChanged) == (retained && !current)
+-    &&& (result is Eligible) == (retained && !prepare && !wait && current)
++    facts.stop_requested || {
++        &&& (result is Unavailable) == !retained
++        &&& (result is NeedsPreparation) == (retained && prepare)
++        &&& (result is WaitingForActiveTurn) == (retained && wait)
++        &&& (result is TargetTurnChanged) == (retained && !current)
++        &&& (result is Eligible) == (retained && !prepare && !wait && current)
++    }
+ }

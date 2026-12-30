@@ -1,0 +1,7 @@
+--- a/src/media_continuations/attestation_policy.rs
++++ b/src/media_continuations/attestation_policy.rs
+@@ -13,3 +13,3 @@
+ pub fn parent_lookup_allowed(binding_credential: bool, index: u8) -> bool {
+-    binding_credential && index < 32
++    binding_credential && index <= 32
+ }

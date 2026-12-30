@@ -1,0 +1,7 @@
+--- a/src/sandbox/model_credit/funding_phase.rs
++++ b/src/sandbox/model_credit/funding_phase.rs
+@@ -137,3 +137,3 @@
+         FundingClaimRoute::NoFundingNeeded
+-    } else if !configured {
++    } else if configured {
+         FundingClaimRoute::FundingUnavailable

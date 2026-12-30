@@ -11,6 +11,7 @@ real-model-suggestion-samples = []
 
 [dependencies]
 cma-connections = { path = "../cma-connections" }
+cma-conversation-service = { path = "../cma-conversation-service" }
 cma-kit-http = { path = "../cma-kit-http" }
 cma-pools.workspace = true
 cma-effective-config = { workspace = true }

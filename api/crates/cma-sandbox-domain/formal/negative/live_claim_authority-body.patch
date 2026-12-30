@@ -1,0 +1,8 @@
+--- a/src/command_ledger.rs
++++ b/src/command_ledger.rs
+@@ -87,5 +87,4 @@
+         && expected.agent == current.agent
+         && expected.command == current.command
+-        && expected.holder == current.holder
+         && expected.fence == current.fence
+ }

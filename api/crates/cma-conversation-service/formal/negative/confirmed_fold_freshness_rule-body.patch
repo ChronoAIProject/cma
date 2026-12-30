@@ -1,0 +1,7 @@
+--- a/src/reconcile_retry.rs
++++ b/src/reconcile_retry.rs
+@@ -59,3 +59,3 @@
+     };
+-    enabled && matches!(age_seconds, Some(age_seconds) if age_seconds < limit)
++    enabled && matches!(age_seconds, Some(age_seconds) if age_seconds <= limit)
+ }

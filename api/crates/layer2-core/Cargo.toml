@@ -15517,10 +15517,61 @@ text = "Keep public protocol projections, provider-specific behavior, and produc
 check = "person"
 text = "Call the neutral Layer 3 port for runtime effects. Keep execution in the adapter and supervisor and retain typed domain refusals."
 
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Select the safe command renewal deadline and classify exact model funding checkpoints and settlement actions."
+items = [
+    "sandbox::agent_io::worker_renew_plan",
+    "sandbox::agent_io::worker_renew_plan::RenewalDeadline",
+    "sandbox::agent_io::worker_renew_plan::RenewalDeadline::ConfirmedSafetyDeadline",
+    "sandbox::agent_io::worker_renew_plan::RenewalDeadline::Scheduled",
+    "sandbox::agent_io::worker_renew_plan::RenewalUpdate",
+    "sandbox::agent_io::worker_renew_plan::RenewalUpdate::Expired",
+    "sandbox::agent_io::worker_renew_plan::RenewalUpdate::Extend",
+    "sandbox::agent_io::worker_renew_plan::RenewalUpdate::Keep",
+    "sandbox::agent_io::worker_renew_plan::completed_renewal",
+    "sandbox::agent_io::worker_renew_plan::scheduled_renewal",
+    "sandbox::model_credit::funding_phase",
+    "sandbox::model_credit::funding_phase::DispatchReadback",
+    "sandbox::model_credit::funding_phase::DispatchReadback::CheckpointChanged",
+    "sandbox::model_credit::funding_phase::DispatchReadback::Current",
+    "sandbox::model_credit::funding_phase::DispatchReadback::ReconciliationRequired",
+    "sandbox::model_credit::funding_phase::Effect",
+    "sandbox::model_credit::funding_phase::Effect::Finished",
+    "sandbox::model_credit::funding_phase::Effect::Finished::spent",
+    "sandbox::model_credit::funding_phase::Effect::NotStarted",
+    "sandbox::model_credit::funding_phase::FailedDispatchPlan",
+    "sandbox::model_credit::funding_phase::FailedDispatchPlan::CheckpointChanged",
+    "sandbox::model_credit::funding_phase::FailedDispatchPlan::ReconciliationRequired",
+    "sandbox::model_credit::funding_phase::FailedDispatchPlan::ReturnSettled",
+    "sandbox::model_credit::funding_phase::FailedDispatchPlan::SettleReservedAsNotStarted",
+    "sandbox::model_credit::funding_phase::FundingClaimRoute",
+    "sandbox::model_credit::funding_phase::FundingClaimRoute::FundingUnavailable",
+    "sandbox::model_credit::funding_phase::FundingClaimRoute::NoFundingNeeded",
+    "sandbox::model_credit::funding_phase::FundingClaimRoute::RequireFundedMessage",
+    "sandbox::model_credit::funding_phase::FundingDispatchTarget",
+    "sandbox::model_credit::funding_phase::FundingDispatchTarget::operation_sequence",
+    "sandbox::model_credit::funding_phase::FundingDispatchTarget::runtime_generation",
+    "sandbox::model_credit::funding_phase::current_funded_dispatch",
+    "sandbox::model_credit::funding_phase::funding_claim_route",
+    "sandbox::model_credit::funding_phase::FundingReconciliation",
+    "sandbox::model_credit::funding_phase::FundingReconciliation::CheckpointChanged",
+    "sandbox::model_credit::funding_phase::FundingReconciliation::ObserveGateway",
+    "sandbox::model_credit::funding_phase::FundingReconciliation::Retain",
+    "sandbox::model_credit::funding_phase::FundingReconciliation::SettleReservedAsNotStarted",
+    "sandbox::model_credit::funding_phase::PhaseState",
+    "sandbox::model_credit::funding_phase::PhaseState::InFlight",
+    "sandbox::model_credit::funding_phase::PhaseState::Reserved",
+    "sandbox::model_credit::funding_phase::PhaseState::Settled",
+    "sandbox::model_credit::funding_phase::dispatch_readback",
+    "sandbox::model_credit::funding_phase::failed_dispatch_plan",
+    "sandbox::model_credit::funding_phase::funding_reconciliation",
+]
+
 [[package.metadata.cma.use_when]]
 check = "callers"
 text = "Direct callers are limited to the packages listed here."
-crates = ["cma", "cma-api-conversation", "cma-api-rest", "cma-api-tools", "cma-auth", "cma-connections", "cma-qualification", "layer1-public"]
+crates = ["cma", "cma-api-conversation", "cma-api-rest", "cma-api-tools", "cma-auth", "cma-connections", "cma-conversation-service", "cma-qualification", "layer1-public"]
 
 [[package.metadata.cma.use_when]]
 check = "person"

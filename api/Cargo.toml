@@ -7,6 +7,7 @@ members = [
     "crates/cma-api-conversation",
     "crates/layer2-core",
     "crates/cma-conversation-domain",
+    "crates/cma-conversation-service",
     "crates/cma-conversation-types",
     "crates/cma-operation",
     "crates/cma-operation-runner",

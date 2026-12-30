@@ -407,6 +407,124 @@ items = [
     "lease::OpExecPhase::FencingRollback",
 ]
 
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Decide exact command replay and live lane claim authority under a retained command ledger."
+items = [
+    "command_parent",
+    "command_parent::BindingAdmission",
+    "command_parent::BindingAdmission::agent_id",
+    "command_parent::BindingAdmission::binding_authority",
+    "command_parent::BindingAdmission::generation",
+    "command_parent::BindingAdmission::provider_conversation",
+    "command_parent::BindingAdmission::subject",
+    "command_parent::BindingCommandIdentity",
+    "command_parent::BindingCommandIdentity::agent_id",
+    "command_parent::BindingCommandIdentity::api_actor_without_delegation",
+    "command_parent::BindingCommandIdentity::api_source",
+    "command_parent::BindingCommandIdentity::authority_id",
+    "command_parent::BindingCommandIdentity::grant_revision",
+    "command_parent::BindingCommandIdentity::has_replay_principal",
+    "command_parent::BindingCommandIdentity::policy_revision",
+    "command_parent::BindingCommandIdentity::provider_conversation",
+    "command_parent::ContinuationChild",
+    "command_parent::ContinuationChild::agent_id",
+    "command_parent::ContinuationChild::api_source",
+    "command_parent::ContinuationChild::plain_append",
+    "command_parent::ContinuationChild::same_actor",
+    "command_parent::ContinuationChild::same_authorization",
+    "command_parent::ContinuationChild::same_owner",
+    "command_parent::ExpectedCommandParent",
+    "command_parent::ExpectedCommandParent::binding_generation",
+    "command_parent::ExpectedCommandParent::command_id",
+    "command_parent::ExpectedCommandParent::fingerprint",
+    "command_parent::ExpectedCommandParent::response_id",
+    "command_parent::RetainedCommandParent",
+    "command_parent::RetainedCommandParent::agent_id",
+    "command_parent::RetainedCommandParent::authority_id",
+    "command_parent::RetainedCommandParent::command_id",
+    "command_parent::RetainedCommandParent::direct_event",
+    "command_parent::RetainedCommandParent::fingerprint",
+    "command_parent::RetainedCommandParent::grant_revision",
+    "command_parent::RetainedCommandParent::response_id",
+    "command_parent::binding_command_matches",
+    "command_parent::continuation_parent_matches",
+    "command_ledger",
+    "command_ledger::ClaimIdentity",
+    "command_ledger::ClaimIdentity::agent",
+    "command_ledger::ClaimIdentity::command",
+    "command_ledger::ClaimIdentity::fence",
+    "command_ledger::ClaimIdentity::holder",
+    "command_ledger::LaneClaimPlan",
+    "command_ledger::LaneClaimPlan::Busy",
+    "command_ledger::LaneClaimPlan::Claim",
+    "command_ledger::LaneClaimPlan::Claim::fence",
+    "command_ledger::LaneClaimPlan::Claim::following_fence",
+    "command_ledger::LaneClaimPlan::Corrupt",
+    "command_ledger::ReplayDecision",
+    "command_ledger::ReplayDecision::Corrupt",
+    "command_ledger::ReplayDecision::Existing",
+    "command_ledger::ReplayDecision::IdempotencyConflict",
+    "command_ledger::ReplayDecision::NotFound",
+    "command_ledger::ReplayIdentity",
+    "command_ledger::ReplayIdentity::fingerprint",
+    "command_ledger::ReplayIdentity::key",
+    "command_ledger::ReplayIdentity::scope",
+    "command_ledger::permits_claim",
+    "command_ledger::plan_lane_claim",
+    "command_ledger::replay_decision",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Decide whether an admitted command can drive the retained Sandbox and Agent states, target turn, and claim."
+items = [
+    "readiness",
+    "readiness::CommandTarget",
+    "readiness::CommandTarget::Control",
+    "readiness::CommandTarget::Message",
+    "readiness::LineageFacts",
+    "readiness::LineageFacts::active_turn",
+    "readiness::LineageFacts::agent",
+    "readiness::LineageFacts::command",
+    "readiness::LineageFacts::command_order",
+    "readiness::LineageFacts::pre_restart_order",
+    "readiness::LineageFacts::sandbox",
+    "readiness::LineageFacts::stop_requested",
+    "readiness::LineageFacts::unsettled_first_message",
+    "readiness::LineageReadiness",
+    "readiness::LineageReadiness::Eligible",
+    "readiness::LineageReadiness::NeedsPreparation",
+    "readiness::LineageReadiness::TargetTurnChanged",
+    "readiness::LineageReadiness::Unavailable",
+    "readiness::LineageReadiness::WaitingForActiveTurn",
+    "readiness::SettlementReadback",
+    "readiness::SettlementReadback::Corrupt",
+    "readiness::SettlementReadback::ReconcileBound",
+    "readiness::SettlementReadback::SettleUnbound",
+    "readiness::SettlementReadback::Terminal",
+    "readiness::settlement_readback",
+    "readiness::control_target_is_current",
+    "readiness::PreparationRoute",
+    "readiness::PreparationRoute::AuthorizeRevival",
+    "readiness::PreparationRoute::NoPreparation",
+    "readiness::PreparationRoute::RecheckStartup",
+    "readiness::PreparationRoute::RefuseChannel",
+    "readiness::ReadbackIdentity",
+    "readiness::ReadbackIdentity::key",
+    "readiness::ReadbackIdentity::target_turn",
+    "readiness::ReadbackState",
+    "readiness::ReadbackState::dispatched",
+    "readiness::ReadbackState::same_claim",
+    "readiness::ReadbackState::same_receipt",
+    "readiness::ReadbackState::terminal",
+    "readiness::ReadbackState::valid",
+    "readiness::dispatchable_readback",
+    "readiness::equal_target_turn",
+    "readiness::lineage_readiness",
+    "readiness::preparation_route",
+]
+
 [[package.metadata.cma.does_not]]
 check = "person"
 text = "Use only supplied domain values. Membership selection, clock sampling, store access, runtime calls, orchestration, timers, random identifiers, and public protocol projection belong to callers."
@@ -414,7 +532,7 @@ text = "Use only supplied domain values. Membership selection, clock sampling, s
 [[package.metadata.cma.use_when]]
 check = "callers"
 text = "The core model and runner call lifecycle, admission and placement rules. Warm pools share the durable phase, usage reads recorded statuses, and Ops reads Home Backup retention rules."
-crates = ["cma-operation-runner", "cma-ops", "cma-pools", "cma-usage", "layer2-core"]
+crates = ["cma-conversation-service", "cma-operation-runner", "cma-ops", "cma-pools", "cma-usage", "layer2-core"]
 
 [[package.metadata.cma.use_when]]
 check = "person"

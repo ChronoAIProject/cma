@@ -1,0 +1,6 @@
+--- a/src/execution_policy_spec.rs
++++ b/src/execution_policy_spec.rs
+@@ -35,3 +35,2 @@
+     &&& result ==> interrupt
+-    &&& result ==> closed
+     &&& interrupt && closed ==> result
