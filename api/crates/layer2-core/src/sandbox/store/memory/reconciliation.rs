@@ -93,7 +93,7 @@ impl InMemorySandboxStore {
                 validate_log_stream(key, logs)?;
                 Ok((agent.clone(), logs.last().map_or(0, |entry| entry.seq)))
             })
-            .collect::<Result<Vec<_>, _>>()?;
+            .collect::<Result<Vec<_>, SandboxStoreError>>()?;
         agents.sort_by(|(left, _), (right, _)| left.id.cmp(&right.id));
         let mutation = match apply_sandbox_runtime_loss(current, &agents, &request)? {
             SandboxRuntimeLossApplication::Complete(outcome) => return Ok(outcome),
