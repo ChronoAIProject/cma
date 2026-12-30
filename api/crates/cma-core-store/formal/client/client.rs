@@ -7,6 +7,7 @@ mod command_records_client;
 mod command_reservation_fence_client;
 mod command_review_page_client;
 mod command_settlement_readback_client;
+mod control_publication_error_client;
 mod conversation_admission_client;
 mod conversation_capacity_prefix_client;
 mod conversation_pending_approvals_client;

@@ -16,6 +16,7 @@ pub mod command_records;
 pub mod command_reservation_fence;
 pub mod command_review_page;
 pub mod command_settlement_readback;
+pub mod control_publication_error;
 pub mod conversation_admission;
 pub mod conversation_capacity_prefix;
 pub mod conversation_pending_approvals;
