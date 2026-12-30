@@ -1,0 +1,10 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -150,6 +150,6 @@
+ pub fn local_charge(local: Result<(), u64>) -> LocalCharge {
+     match local {
+         Ok(()) => LocalCharge::Continue,
+-        Err(wait) => LocalCharge::Refuse(wait),
++        Err(wait) => LocalCharge::Refuse(wait.saturating_add(1)),
+     }
+ }

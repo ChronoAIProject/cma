@@ -1,0 +1,11 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -93,7 +93,7 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures header_rewrite_rule(value, result)))]
+ pub fn header_rewrite<T>(value: Option<T>) -> HeaderRewrite<T> {
+     match value {
+-        Some(value) => HeaderRewrite::Replace(value),
++        Some(_) => HeaderRewrite::Remove,
+         None => HeaderRewrite::Remove,
+     }
+ }

@@ -1,0 +1,10 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -136,6 +136,6 @@
+     match count {
+         None => WindowRelease::Keep,
+         Some(0 | 1) => WindowRelease::Remove,
+-        Some(used) => WindowRelease::Replace(used - 1),
++        Some(used) => WindowRelease::Replace(used),
+     }
+ }

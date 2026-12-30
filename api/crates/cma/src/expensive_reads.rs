@@ -121,19 +121,7 @@ impl ReadBudget {
         stall: Duration,
     ) -> Option<OwnedSemaphorePermit> {
         let until = deadline.min(Instant::now() + Duration::from_secs(15));
-        tokio::pin!(next);
-        loop {
-            let observed = progress.load(Ordering::Relaxed);
-            let check = until.min(Instant::now() + stall);
-            if let Ok(permit) = tokio::time::timeout_at(check, &mut next).await {
-                let permit = permit?;
-                progress.fetch_add(1, Ordering::Relaxed);
-                return Some(permit);
-            }
-            if check == until || progress.load(Ordering::Relaxed) == observed {
-                return None;
-            }
-        }
+        cma_kit_http::concurrency::wait_for_progress(next, progress, until, stall).await
     }
 
     async fn acquire(
@@ -236,19 +224,17 @@ pub(crate) async fn enforce(
     let (permit, byte_limit) = if let Some(mut bytes) = reservation {
         // Charge before encoding large JSON. Unknown streams reserve the
         // full response and to_bytes enforces the charge even for false hints.
-        let limit = if let Some(ConversationBytes(length)) = parts.extensions.remove() {
-            if length > byte_limit {
-                return private(HttpProblem::RequestBudgetUnavailable.into_response());
-            }
-            length
-        } else {
-            body.size_hint()
-                .upper()
-                .unwrap_or(u64::MAX)
-                .min(byte_limit as u64) as usize
+        let exact = parts
+            .extensions
+            .remove::<ConversationBytes>()
+            .map(|ConversationBytes(length)| length);
+        let upper = exact.is_none().then(|| upper_size(&body)).flatten();
+        let Some(limit) = retained::response_limit(exact, upper, byte_limit) else {
+            return private(HttpProblem::RequestBudgetUnavailable.into_response());
         };
-        if limit > MIN_CONVERSATION_CHARGE {
-            let extra = limit - MIN_CONVERSATION_CHARGE;
+        let extra = retained::response_permits(limit, 1, MIN_CONVERSATION_CHARGE)
+            .expect("byte permits have a nonzero unit");
+        if extra > 0 {
             let Ok(added) = budget
                 .conversation_bytes
                 .clone()
@@ -261,13 +247,11 @@ pub(crate) async fn enforce(
         drop(permit);
         (bytes, limit)
     } else if lane == Lane::Report {
-        let limit = body
-            .size_hint()
-            .upper()
-            .unwrap_or(u64::MAX)
-            .min(byte_limit as u64) as usize;
+        let limit = retained::response_limit(None, upper_size(&body), byte_limit)
+            .expect("an advisory size is capped");
         let mut permit = permit;
-        let extra = limit.div_ceil(MIN_CONVERSATION_CHARGE).saturating_sub(1);
+        let extra = retained::response_permits(limit, MIN_CONVERSATION_CHARGE, 1)
+            .expect("report permits have a nonzero unit");
         if extra > 0 {
             let Ok(added) = budget.reports.clone().try_acquire_many_owned(extra as u32) else {
                 return busy(lane);
@@ -283,6 +267,12 @@ pub(crate) async fn enforce(
     };
     let body = retained::body(bytes, permit, retain_frames);
     Response::from_parts(parts, body)
+}
+
+fn upper_size(body: &axum::body::Body) -> Option<usize> {
+    body.size_hint()
+        .upper()
+        .and_then(|bytes| usize::try_from(bytes).ok())
 }
 
 fn busy(lane: Lane) -> Response {

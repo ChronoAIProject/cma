@@ -1,0 +1,18 @@
+--- a/src/ports_spec.rs
++++ b/src/ports_spec.rs
+@@ -19,14 +19,7 @@
+ }
+
+ pub open spec fn response_permits_rule(size: usize, unit: usize, held: usize, result: Option<usize>) -> bool {
+-    &&& (result is None) <==> (unit == 0)
+-    &&& (result is Some) ==> {
+-        let additional = result->Some_0 as int;
+-        let total = held as int + additional;
+-        &&& size == 0 ==> additional == 0
+-        &&& size > 0 ==> size as int <= total * unit as int
+-        &&& additional > 0 ==> (total - 1) * (unit as int) < size as int
+-    }
++    true
+ }
+
+ pub open spec fn header_rewrite_rule<T>(value: Option<T>, result: HeaderRewrite<T>) -> bool {

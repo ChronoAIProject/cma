@@ -1,0 +1,11 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -169,7 +169,7 @@
+     maximum: usize,
+ ) -> CooldownPlan {
+     match seconds {
+-        Some(seconds) => CooldownPlan::Limited(seconds.saturating_add(1)),
++        Some(seconds) => CooldownPlan::Limited(seconds),
+         None if !known && occupied >= maximum => CooldownPlan::Capacity,
+         None => CooldownPlan::Hold,
+     }

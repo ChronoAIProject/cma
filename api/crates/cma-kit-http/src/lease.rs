@@ -6,8 +6,20 @@ use tokio::{sync::Mutex as AsyncMutex, time::Instant};
 const LEASE_DURATION: Duration = Duration::from_secs(90);
 const MAX_KEYS: usize = 16_384;
 
-use crate::rules::{lease_capacity_available, lease_entry, LeaseEntry, LeaseWindow};
+use crate::rules::{lease_capacity_available, lease_entry, LeaseEntry, LeaseWindow, LocalCharge};
 pub use crate::rules::{LeaseEvent, LeaseRefusal as Refusal};
+
+/// Start the shared charge only after the local budget accepts the request.
+// formal: blocked — Rust Future polling executes the shared charge only when the verified local charge plan accepts. | local_refusal_does_not_start_the_shared_charge
+pub async fn charge_after_local(
+    local: Result<(), u64>,
+    shared: impl std::future::Future<Output = Result<(), Refusal>>,
+) -> Result<(), Refusal> {
+    match crate::rules::local_charge(local) {
+        LocalCharge::Continue => shared.await,
+        LocalCharge::Refuse(wait) => Err(Refusal::Limited(wait)),
+    }
+}
 
 #[async_trait::async_trait]
 pub trait Charge: Send + Sync {

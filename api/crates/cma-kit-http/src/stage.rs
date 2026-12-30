@@ -4,6 +4,7 @@ use std::{
 };
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
+pub use crate::rules::CompletionRefusal;
 use crate::rules::StageIdentity;
 
 type Identity = [u8; 32];
@@ -12,6 +13,17 @@ type Identity = [u8; 32];
 pub enum StageRefusal {
     Duplicate,
     Capacity,
+}
+
+/// Require successful work to finish strictly before the supplied deadline.
+// formal: blocked — Tokio timeout and clock readings supply the completion and deadline facts to the verified stage result. | staged_work_observes_the_strict_completion_deadline
+pub async fn finish_before<T, E>(
+    deadline: tokio::time::Instant,
+    work: impl std::future::Future<Output = Result<T, E>>,
+) -> Result<T, CompletionRefusal<E>> {
+    let completion = tokio::time::timeout_at(deadline, work).await.ok();
+    let elapsed = matches!(&completion, Some(Ok(_))) && tokio::time::Instant::now() >= deadline;
+    crate::rules::deadline_completion(completion, elapsed)
 }
 
 struct Held<const CLASSES: usize> {

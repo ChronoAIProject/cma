@@ -1,0 +1,21 @@
+--- a/src/ports_spec.rs
++++ b/src/ports_spec.rs
+@@ -59,17 +59,7 @@
+ }
+
+ pub open spec fn cooldown_plan_rule(seconds: Option<u64>, known: bool, occupied: usize, maximum: usize, result: CooldownPlan) -> bool {
+-    &&& (result is Hold) <==> (seconds is None && (known || occupied < maximum))
+-    &&& (result is Capacity) <==> (seconds is None && !known && occupied >= maximum)
+-    &&& (result is Limited) <==> (seconds is Some)
+-    &&& match result {
+-        CooldownPlan::Limited(wait) => wait as int == if seconds->Some_0 == u64::MAX {
+-            u64::MAX as int
+-        } else {
+-            seconds->Some_0 as int + 1
+-        },
+-        _ => true,
+-    }
++    true
+ }
+
+ pub open spec fn deadline_completion_rule<T, E>(completion: Option<Result<T, E>>, elapsed: bool, result: Result<T, CompletionRefusal<E>>) -> bool {

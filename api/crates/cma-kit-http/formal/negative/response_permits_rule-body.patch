@@ -1,0 +1,11 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -81,7 +81,7 @@
+             requires divisor > 0, credits >= rounded, size as int <= rounded * divisor,
+         {}
+     }
+-    Some(additional)
++    Some(additional.saturating_sub(1))
+ }
+
+ #[cfg_attr(verus_keep_ghost, verus_verify)]
