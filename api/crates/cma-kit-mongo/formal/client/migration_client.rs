@@ -152,3 +152,32 @@ pub fn check_scoped_collection() {
 }
 
 } // verus!
+
+use cma_kit_mongo::{completion_authority, completion_receipt, settlement_phase};
+
+verus! {
+
+pub fn check_settlement_phase(dispatched: bool) {
+    let phase = settlement_phase(dispatched);
+    let pending = settlement_phase(false);
+    let draining = settlement_phase(true);
+    assert(phase@ == (if dispatched { "draining"@ } else { "pending"@ }) && pending@ == "pending"@ && draining@ == "draining"@); // checks settlement_phase_rule as migration-settlement-phase with check_settlement_phase in migration_contract::settlement_checks_dispatch_and_preserves_the_failed_receipt
+}
+
+pub fn check_completion_authority() {
+    proof { reveal_strlit("settled"); reveal_strlit("pending"); }
+    let absent = completion_authority(None, None);
+    let settled = completion_authority(None, Some(Some("settled")));
+    let pending = completion_authority(None, Some(Some("pending")));
+    let malformed = completion_authority(None, Some(None));
+    let explicit = completion_authority(Some("draining"), Some(Some("pending")));
+    assert(absent == Ok(None) && settled == Ok(None) && pending == Err("destructive index operation is unsettled; stop its client and reconcile server effects before reviewed forward recovery") && malformed == pending && explicit == Ok(Some("draining"))); // checks completion_authority_rule as migration-completion-authority with check_completion_authority in migration_contract::settlement_checks_dispatch_and_preserves_the_failed_receipt
+}
+
+pub fn check_completion_receipt() {
+    let done = completion_receipt(Ok(7));
+    let refused = completion_receipt(Err("declined"));
+    assert(done.status@ == "completed"@ && done.changed == Some(7i64) && done.reason is None && refused.status@ == "failed"@ && refused.changed is None && refused.reason == Some("declined")); // checks completion_receipt_rule as migration-completion-receipt with check_completion_receipt in migration_contract::settlement_checks_dispatch_and_preserves_the_failed_receipt
+}
+
+} // verus!

@@ -2,6 +2,10 @@
 use super::*;
 use mongodb::ClientSession;
 
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 pub(super) const UNSETTLED: &str = "destructive index operation is unsettled; stop its client and reconcile server effects before reviewed forward recovery";
 const BARRIER: &str = "destructive_ddl";
 

@@ -1,0 +1,5 @@
+--- a/src/migrations/completion_rules.rs
++++ b/src/migrations/completion_rules.rs
+@@ -33,1 +33,1 @@
+-        Some(Some(state)) if state == "settled" => Ok(None),
++        Some(Some(state)) if state == "pending" => Ok(None),

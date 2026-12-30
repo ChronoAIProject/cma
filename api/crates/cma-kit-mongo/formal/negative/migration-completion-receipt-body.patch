@@ -1,0 +1,5 @@
+--- a/src/migrations/completion_rules.rs
++++ b/src/migrations/completion_rules.rs
+@@ -51,1 +51,1 @@
+-            changed: Some(value),
++            changed: Some(0),

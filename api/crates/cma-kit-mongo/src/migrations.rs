@@ -16,6 +16,7 @@ const LEASE_MS: i64 = 30_000;
 
 mod abort;
 mod completion;
+pub(crate) mod completion_rules;
 pub(crate) mod rules;
 pub use rules::{checksum_matches, next_fence_matches};
 

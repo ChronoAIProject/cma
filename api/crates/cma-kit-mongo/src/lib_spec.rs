@@ -30,3 +30,4 @@ pub use transactions::rules::{
     AbortReplyValue,
 };
 pub use isolation::admission::{scoped_collection, single_authenticated_account};
+pub use migrations::completion_rules::{completion_authority, completion_receipt, settlement_phase};

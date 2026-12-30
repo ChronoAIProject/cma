@@ -1,3 +1,4 @@
+use super::completion_rules::{completion_authority, completion_receipt, settlement_phase};
 use super::*;
 
 impl<S: MigrationStep> Ledger<S> {
@@ -8,19 +9,15 @@ impl<S: MigrationStep> Ledger<S> {
 
     // Only the abort continuation can settle: either before dispatch, or after
     // an acknowledged terminal command. Lease expiry never proves either case.
-    // formal: blocked — Settle the exact barrier for the dispatch phase through the original transaction. | migration_contract::takeover_requires_an_exact_successor_fence
+    // formal: blocked — Settle the exact barrier for the dispatch phase through the original transaction. | migration_contract::settlement_checks_dispatch_and_preserves_the_failed_receipt
     pub async fn settle_abort(
         &self,
         lease: &Lease,
         dispatched: bool,
         reason: &'static str,
     ) -> Result<()> {
-        self.finish_inner(
-            lease,
-            Err(reason),
-            Some(if dispatched { "draining" } else { "pending" }),
-        )
-        .await
+        self.finish_inner(lease, Err(reason), Some(settlement_phase(dispatched)))
+            .await
     }
 
     // formal: blocked — Settle barrier and lease before receipt and manifest writes, and reconcile uncertain commits. | migration_contract::completion_checks_lease_and_receipt_before_publishing_manifest
@@ -28,7 +25,7 @@ impl<S: MigrationStep> Ledger<S> {
         &self,
         lease: &Lease,
         outcome: Result<i64>,
-        abort_state: Option<&str>,
+        abort_state: Option<&'static str>,
     ) -> Result<()> {
         let mut session = self
             .client
@@ -39,8 +36,10 @@ impl<S: MigrationStep> Ledger<S> {
             .await
             .map_err(|_| "migration transaction unavailable")?;
         let barrier = self.abort_barrier(Some(&mut session)).await?;
+        let barrier_state = barrier.as_ref().map(|row| row.get_str("state").ok());
+        let settlement = completion_authority(abort_state, barrier_state)?;
         let mut owned = Self::owned(lease);
-        if let Some(state) = abort_state {
+        if let Some(state) = settlement {
             let result = self
                 .rows
                 .update_one(
@@ -57,8 +56,6 @@ impl<S: MigrationStep> Ledger<S> {
             // The durable barrier prevents handoff even after expiry. The sole
             // dispatching continuation may finish once its effect has settled.
             owned.remove("$expr");
-        } else if barrier.is_some_and(|row| row.get_str("state").ok() != Some("settled")) {
-            return Err(abort::UNSETTLED);
         }
         let result = self
             .rows
@@ -70,24 +67,21 @@ impl<S: MigrationStep> Ledger<S> {
             result.matched_count,
             "migration lease lost before completion",
         )?;
-        let state = match outcome {
-            Ok(_) => "completed",
-            Err(_) => "failed",
-        };
+        let receipt = completion_receipt(outcome);
         let result = self
             .rows
             .update_one(
                 doc! {"_id":&lease.attempt,"schema":1_i64,
                 "kind":"attempt","fence":lease.fence,"outcome":"running",
                 "migration":self.step.id(),"checksum":self.step.checksum()},
-                doc! {"$set":{"outcome":state,"changed":outcome.ok(),"reason":outcome.err()},
+                doc! {"$set":{"outcome":receipt.status,"changed":receipt.changed,"reason":receipt.reason},
                 "$currentDate":{"finished_at":true}},
             )
             .session(&mut session)
             .await
             .map_err(|_| "migration receipt unavailable")?;
         rules::require_one_match(result.matched_count, "migration attempt drift")?;
-        if outcome.is_ok() {
+        if receipt.changed.is_some() {
             let result = self
                 .rows
                 .update_one(
@@ -109,7 +103,7 @@ impl<S: MigrationStep> Ledger<S> {
                         doc! {"_id":&lease.attempt,
                         "schema":1_i64,"kind":"attempt","migration":self.step.id(),
                         "checksum":self.step.checksum(),"fence":lease.fence,
-                        "outcome":state,"changed":outcome.ok(),"reason":outcome.err()},
+                        "outcome":receipt.status,"changed":receipt.changed,"reason":receipt.reason},
                     )
                     .await?;
                 if found.is_none() {
