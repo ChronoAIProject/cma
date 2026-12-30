@@ -136,4 +136,20 @@ verus! {
     pub open spec fn trash_identity_rule(expected:(u64,u64), directory:bool, observed:(u64,u64),result:bool) -> bool {
         result <==> directory && observed == expected
     }
+
+    pub open spec fn session_root_rule(pid: i32, saved: u64, start: u64, session: i32, group: i32, state: char, result: bool) -> bool {
+        result <==> !(start != saved || pid != group || pid != session || state == 'X' || state == 'Z')
+    }
+
+    pub open spec fn session_member_rule(start: u64, root: Option<u64>, result: bool) -> bool {
+        result <==> root.is_some() && !(start < root.unwrap())
+    }
+
+    pub open spec fn writer_descendant_rule(pid: i32, start: u64, parent: Option<u64>, session: Option<u64>, result: bool) -> bool {
+        result <==> pid >= 2 && ((parent.is_some() && parent.unwrap() <= start) || (session.is_some() && session.unwrap() <= start))
+    }
+
+    pub open spec fn setup_exempt_rule(state: char, ancestor: bool, sibling: bool, preexisting: bool, result: bool) -> bool {
+        result <==> !(state != 'Z' && state != 'X' && !ancestor && !sibling && !preexisting)
+    }
 }

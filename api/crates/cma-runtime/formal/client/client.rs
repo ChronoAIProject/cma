@@ -1334,4 +1334,42 @@ verus! {
         let owned = trash_identity((device,inode),directory,seen);
         assert(owned ==> directory && seen.0 == device && seen.1 == inode);
     }
+
+    pub fn check_session_root(pid: i32, saved: u64, start: u64, session: i32, group: i32, state: char) {
+        let reused = session_root(5, 9, 10, 5, 5, 'S');
+        assert(!reused); // checks session_root_rule as session_root with check_session_root in session_root_contract
+        let live = session_root(5, 9, 9, 5, 5, 'S');
+        assert(live);
+        let ok = session_root(pid, saved, start, session, group, state);
+        assert(ok ==> saved == start && group == session && session == pid && state != 'X' && state != 'Z');
+    }
+
+    pub fn check_session_member(start: u64, root: Option<u64>) {
+        let old = session_member(7,Some(8));
+        assert(!old); // checks session_member_rule as session_member with check_session_member in session_member_contract
+        let same = session_member(7,Some(7));
+        assert(same);
+        let member = session_member(start,root);
+        assert(member ==> root.is_some() && root.unwrap() <= start);
+    }
+
+    pub fn check_writer_descendant(pid: i32, start: u64, parent: Option<u64>, session: Option<u64>) {
+        let init = writer_descendant(1, 5, Some(4), None);
+        assert(!init); // checks writer_descendant_rule as writer_descendant with check_writer_descendant in writer_descendant_contract
+        let detached = writer_descendant(9, 5, Some(6), Some(5));
+        assert(detached);
+        let owned = writer_descendant(pid,start,parent,session);
+        assert(owned ==> pid > 1 && (parent.is_some() || session.is_some()));
+        assert(owned && session.is_none() ==> parent.unwrap() <= start);
+    }
+
+    pub fn check_setup_exempt(state: char, ancestor: bool, sibling: bool, preexisting: bool) {
+        let late = setup_exempt('S',false,false,false);
+        assert(!late); // checks setup_exempt_rule as setup_exempt with check_setup_exempt in setup_exempt_contract
+        let before = setup_exempt('S',false,false,true);
+        assert(before);
+        let skip = setup_exempt(state,ancestor,sibling,preexisting);
+        assert(!skip ==> !ancestor && !sibling && !preexisting);
+        assert(skip && !ancestor && !sibling && !preexisting ==> state == 'X' || state == 'Z');
+    }
 }
