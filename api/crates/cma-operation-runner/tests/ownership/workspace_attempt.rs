@@ -32,7 +32,7 @@ struct Port {
 impl Port {
     fn new(budgets: impl IntoIterator<Item = Option<Duration>>) -> Self {
         Self {
-            order: Mutex::default(),
+            order: Arc::default(),
             budgets: Mutex::new(budgets.into_iter().collect()),
             prepared: false,
             refused: false,
