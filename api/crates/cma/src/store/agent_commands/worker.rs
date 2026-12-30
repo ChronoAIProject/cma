@@ -63,7 +63,12 @@ impl AgentCommandWorkerStore for MongoSandboxStore {
         &self,
         agent_ids: &[layer2_core::AgentId],
     ) -> Result<Vec<layer2_core::sandbox::agent_io::CommandReconcileHead>, CommandLedgerError> {
-        super::reconcile_heads::read(self, agent_ids).await
+        super::reconcile_heads::read(
+            &self.agents,
+            agent_ids,
+            crate::store::sandbox_mongo::DOCUMENT_SCHEMA_VERSION,
+        )
+        .await
     }
 
     async fn reject_unclaimed_command(

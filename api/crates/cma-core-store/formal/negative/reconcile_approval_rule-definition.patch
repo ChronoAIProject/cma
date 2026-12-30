@@ -1,0 +1,8 @@
+--- a/src/command_reconcile_heads/rules_spec.rs
++++ b/src/command_reconcile_heads/rules_spec.rs
+@@ -58,3 +58,4 @@
+             ApprovalField::Absent => working,
+-            ApprovalField::Present | ApprovalField::Invalid => false,
++            ApprovalField::Present => working,
++            ApprovalField::Invalid => false,
+         }

@@ -1,0 +1,7 @@
+--- a/src/command_reconcile_heads/rules_spec.rs
++++ b/src/command_reconcile_heads/rules_spec.rs
+@@ -12,3 +12,3 @@
+     ) -> bool {
+-        let eligible = id@.len() > 0 && observed == Some(expected);
++        let eligible = id@.len() > 0 && observed.is_some();
+         match result {

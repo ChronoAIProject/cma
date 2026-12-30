@@ -1,0 +1,7 @@
+--- a/src/command_reconcile_heads/rules_spec.rs
++++ b/src/command_reconcile_heads/rules_spec.rs
+@@ -48,3 +48,3 @@
+         let corroborated = parent@.len() > 0 && stored_parent == Some(parent)
+-            && observed_shard == Some(expected_shard);
++            && observed_shard.is_some();
+         match result {

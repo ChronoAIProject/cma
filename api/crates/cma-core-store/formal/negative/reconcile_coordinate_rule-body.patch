@@ -1,0 +1,7 @@
+--- a/src/command_reconcile_heads/rules.rs
++++ b/src/command_reconcile_heads/rules.rs
+@@ -39,3 +39,3 @@
+     let value = value?;
+-    if value < 0 {
++    if value < 1 {
+         return None;

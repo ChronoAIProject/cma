@@ -1,0 +1,7 @@
+--- a/src/command_reconcile_heads/rules.rs
++++ b/src/command_reconcile_heads/rules.rs
+@@ -29,3 +29,3 @@
+ pub fn head_identity(id: &str, observed: Option<i64>, expected: i64) -> Option<&str> {
+-    if id.is_empty() || observed != Some(expected) {
++    if id.is_empty() || observed.is_none() {
+         return None;

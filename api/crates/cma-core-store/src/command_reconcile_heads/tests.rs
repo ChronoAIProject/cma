@@ -1,5 +1,9 @@
 use super::*;
-use crate::store::sandbox_mongo::DOCUMENT_SCHEMA_VERSION;
+const DOCUMENT_SCHEMA_VERSION: i64 = 1;
+
+fn decode(row: &Document) -> Option<CommandReconcileHead> {
+    super::decode(row, DOCUMENT_SCHEMA_VERSION)
+}
 
 fn row() -> Document {
     doc! { "_id": "agt_hint", "document_schema_version": DOCUMENT_SCHEMA_VERSION,
@@ -133,4 +137,76 @@ fn missing_wrong_typed_negative_or_unknown_fields_cannot_skip_reconciliation() {
     let mut document = row();
     document.insert("status", "future_status");
     assert!(decode(&document).is_none());
+}
+
+#[tokio::test]
+async fn head_scan_validates_before_querying_and_keeps_cursor_order() {
+    use std::cell::RefCell;
+
+    let calls = RefCell::new(Vec::new());
+    let mut requested = Vec::new();
+    for count in [0, 51, 50] {
+        requested.resize_with(count, || AgentId("agt_hint".into()));
+        let result = read_with(&requested, DOCUMENT_SCHEMA_VERSION, async |ids| {
+            calls.borrow_mut().push(("find", ids.len()));
+            let mut malformed = row();
+            malformed.remove("_id");
+            let mut second = row();
+            second.insert("_id", "agt_second");
+            let source = [row(), malformed, second];
+            Ok(futures_util::stream::iter(
+                source.into_iter().enumerate().map(|(index, document)| {
+                    calls.borrow_mut().push(("row", index));
+                    Ok(document)
+                }),
+            ))
+        })
+        .await;
+        match count {
+            0 => assert!(result.unwrap().is_empty()),
+            51 => assert_eq!(
+                result.unwrap_err().code(),
+                CommandLedgerError::Invalid.code()
+            ),
+            50 => {
+                let ids: Vec<_> = result
+                    .unwrap()
+                    .into_iter()
+                    .map(|head| head.agent_id.0)
+                    .collect();
+                assert_eq!(ids, ["agt_hint", "agt_second"]);
+            }
+            _ => unreachable!(),
+        }
+    }
+    assert_eq!(
+        calls.into_inner(),
+        [("find", 50), ("row", 0), ("row", 1), ("row", 2)]
+    );
+}
+
+#[tokio::test]
+async fn head_scan_discards_partial_results_on_cursor_failure() {
+    let result = read_with(&[AgentId("agt_hint".into())], 1, async |_| {
+        Ok(futures_util::stream::iter([
+            Ok(row()),
+            Err(Error::custom("synthetic cursor failure")),
+        ]))
+    })
+    .await;
+    assert_eq!(
+        result.unwrap_err().code(),
+        CommandLedgerError::Unavailable.code()
+    );
+
+    let failure = read_with::<futures_util::stream::Empty<Result<Document, Error>>>(
+        &[AgentId("agt_hint".into())],
+        1,
+        async |_| Err(Error::custom("synthetic find failure")),
+    )
+    .await;
+    assert_eq!(
+        failure.unwrap_err().code(),
+        CommandLedgerError::Unavailable.code()
+    );
 }

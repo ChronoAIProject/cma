@@ -1,6 +1,7 @@
 //! Durable command/response reservation in an additive ledger. No runtime input
 //! is issued here; unknown commits are recovered by the same idempotency key.
 
+use cma_core_store::command_reconcile_heads as reconcile_heads;
 use layer2_core::ids::AgentCommandId;
 use layer2_core::sandbox::agent_io::{
     AdmittedAgentCommand, AdmittedQueuedInterrupt, AgentCommandStore, CommandLedgerError,
@@ -22,8 +23,6 @@ mod pickup;
 pub(in crate::store) mod queued_cancellation;
 mod queued_input;
 pub(in crate::store) mod reconcile;
-#[path = "../../../cma-core-store/src/command_reconcile_heads.rs"]
-mod reconcile_heads;
 pub(super) mod reconcile_park;
 pub(in crate::store) mod reconcile_readback;
 pub(in crate::store) mod records;
