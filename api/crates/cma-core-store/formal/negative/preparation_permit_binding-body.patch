@@ -1,0 +1,7 @@
+--- a/src/agent_log_reader_rules.rs
++++ b/src/agent_log_reader_rules.rs
+@@ -2065,3 +2065,3 @@
+ pub fn preparation_permit_matches(gate: bool, holder: (&str, &str), fingerprint: bool) -> bool {
+-    gate && holder.0 == holder.1 && fingerprint
++    gate && holder.0 == holder.1 && !fingerprint
+ }

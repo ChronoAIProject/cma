@@ -2042,6 +2042,30 @@ pub fn carried_gate_fence(observed: Option<i64>) -> i64 {
     }
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum PreparationSlotGate {
+    None,
+    Segments,
+    Recovery,
+}
+
+/// Only activation and explicit capacity recovery may acquire a preparation slot.
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures preparation_slot_gate_kind(grant, r)))]
+pub fn preparation_slot_gate(grant: PreparationGrant) -> PreparationSlotGate {
+    match grant {
+        PreparationGrant::Activation => PreparationSlotGate::Segments,
+        PreparationGrant::Recovery => PreparationSlotGate::Recovery,
+        PreparationGrant::None | PreparationGrant::Rollover => PreparationSlotGate::None,
+    }
+}
+
+/// A retained permit authorizes exactly its admission's gate, holder and fingerprint.
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures preparation_permit_binding(gate, holder, fingerprint, r)))]
+pub fn preparation_permit_matches(gate: bool, holder: (&str, &str), fingerprint: bool) -> bool {
+    gate && holder.0 == holder.1 && fingerprint
+}
+
 /// The fully serialized BSON seal must fit the retained record cap.
 #[cfg_attr(verus_keep_ghost, verus_spec(r => ensures publication_seal_size(bytes, cap, r)))]
 pub fn publication_seal_size_fits(bytes: usize, cap: usize) -> bool {

@@ -1,0 +1,7 @@
+--- a/src/agent_log_reader_rules_spec.rs
++++ b/src/agent_log_reader_rules_spec.rs
+@@ -894,3 +894,3 @@
+     let foreign = holder.0@ != holder.1@ || !gate || !fingerprint;
+-    result == !foreign
++    result ==> !foreign
+ }

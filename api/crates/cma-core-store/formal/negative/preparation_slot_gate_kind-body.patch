@@ -1,0 +1,7 @@
+--- a/src/agent_log_reader_rules.rs
++++ b/src/agent_log_reader_rules.rs
+@@ -2056,3 +2056,3 @@
+     match grant {
+-        PreparationGrant::Activation => PreparationSlotGate::Segments,
++        PreparationGrant::Activation => PreparationSlotGate::Recovery,
+         PreparationGrant::Recovery => PreparationSlotGate::Recovery,

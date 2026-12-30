@@ -862,9 +862,28 @@ fn rollout_gate_preserves_admission_and_replacement_boundaries() {
 #[test]
 fn preparation_slots_respect_holder_precedence_and_exact_expiry() {
     use cma_core_store::agent_log_reader_rules::{
-        preparation_expiry, preparation_slot_matches, select_preparation_slot,
-        PreparationSlotClaim::*, PreparationSlotObservation,
+        preparation_expiry, preparation_permit_matches, preparation_slot_matches,
+        select_preparation_slot, PreparationSlotClaim::*, PreparationSlotObservation,
     };
+
+    use cma_core_store::agent_log_storage::{
+        publication_admission::{AdmissionKind, GateName},
+        rollout_slots::preparation_gate,
+    };
+
+    assert_eq!(
+        preparation_gate(AdmissionKind::Activation),
+        Some(GateName::Segments)
+    );
+    assert_eq!(
+        preparation_gate(AdmissionKind::CapacityRecovery),
+        Some(GateName::CapacityRecovery)
+    );
+    assert_eq!(preparation_gate(AdmissionKind::Rollover), None);
+    assert!(preparation_permit_matches(true, ("a", "a"), true));
+    assert!(!preparation_permit_matches(false, ("a", "a"), true));
+    assert!(!preparation_permit_matches(true, ("a", "b"), true));
+    assert!(!preparation_permit_matches(true, ("a", "a"), false));
 
     let slot = |holder_matches, fingerprint_matches, expires_at| PreparationSlotObservation {
         holder_matches,

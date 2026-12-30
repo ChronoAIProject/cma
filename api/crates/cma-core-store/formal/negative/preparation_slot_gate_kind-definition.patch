@@ -1,0 +1,9 @@
+--- a/src/agent_log_reader_rules_spec.rs
++++ b/src/agent_log_reader_rules_spec.rs
+@@ -886,4 +886,4 @@
+ pub open spec fn preparation_slot_gate_kind(grant: PreparationGrant, result: PreparationSlotGate) -> bool {
+-    &&& (result is Segments) == (grant is Activation)
+-    &&& (result is Recovery) == (grant is Recovery)
++    &&& (result is Segments) ==> (grant is Activation)
++    &&& (result is Recovery) ==> (grant is Activation || grant is Recovery)
+     &&& (result is None) == (grant is None || grant is Rollover)

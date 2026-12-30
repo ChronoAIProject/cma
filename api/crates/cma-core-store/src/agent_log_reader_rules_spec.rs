@@ -883,6 +883,18 @@ pub open spec fn rollout_gate_fence_carry(observed: Option<i64>, result: i64) ->
     observed == Some(result) || (observed is None && result == 0)
 }
 
+pub open spec fn preparation_slot_gate_kind(grant: PreparationGrant, result: PreparationSlotGate) -> bool {
+    &&& (result is Segments) == (grant is Activation)
+    &&& (result is Recovery) == (grant is Recovery)
+    &&& (result is None) == (grant is None || grant is Rollover)
+}
+
+pub open spec fn preparation_permit_binding(gate: bool, holder: (&str, &str), fingerprint: bool,
+    result: bool) -> bool {
+    let foreign = holder.0@ != holder.1@ || !gate || !fingerprint;
+    result == !foreign
+}
+
 pub open spec fn preparation_admission_matrix(source: SourceFormat, grant: PreparationGrant,
     bootstrap: bool, result: PreparationAdmission) -> bool {
     let legacy = source is Legacy;

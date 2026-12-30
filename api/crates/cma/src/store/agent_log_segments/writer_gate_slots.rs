@@ -1,19 +1,10 @@
-//! Bounded cross-replica bootstrap leases. Immutable admission survives closure;
-//! a lease is separate, expiring authority to perform and publish preparation.
+//! Legacy entry point for preparation leases with the existing budgeted gate read.
 use super::*;
 use crate::store::agent_log_segments::{
-    publication::{self, PublicationIdentity},
-    writer_admission::{Admission, AdmissionKind},
+    publication::PublicationIdentity, writer_admission::Admission,
 };
-use cma_core_store::{
-    agent_log_reader_rules::{
-        gate_successor_revision, gate_write_matched, preparation_expiry, preparation_slot_matches,
-        rollout_slot_capacity, select_preparation_slot, PreparationSlotClaim,
-        PreparationSlotObservation,
-    },
-    agent_log_storage::rollout_slots::{
-        write_claim, write_consumption, write_renewal, SlotClaim, SlotWriteError,
-    },
+use cma_core_store::agent_log_storage::rollout_slots::{
+    claim_preparation_slot, preparation_gate, PreparationPermit, PreparationPermitError,
 };
 use mongodb::bson::DateTime;
 
@@ -21,16 +12,6 @@ use mongodb::bson::DateTime;
 pub(super) use cma_core_store::agent_log_storage::rollout_policy::validate_slots as validate;
 pub(in crate::store) use cma_core_store::agent_log_storage::rollout_slots::Slot;
 
-#[derive(Debug, Clone)]
-pub(in crate::store) struct Permit {
-    name: GateName,
-    slot: Slot,
-}
-
-/// Claim/reclaim one slot after exact admission has been committed or observed.
-/// Reclaim always issues a new fence, including for the same logical request.
-/// Server time caps expiry, so a client-ahead clock cannot extend the lease.
-/// Commit uncertainty must be reconciled before this permit is used.
 pub(in crate::store) async fn claim(
     database: &Database,
     agent: &Agent,
@@ -40,167 +21,60 @@ pub(in crate::store) async fn claim(
     session: &mut ClientSession,
 ) -> Result<Option<Permit>, TransactionLogError> {
     admission.permits(agent, operation, admission.kind)?;
-    let name = match admission.kind {
-        AdmissionKind::Activation => GateName::Segments,
-        AdmissionKind::CapacityRecovery => GateName::CapacityRecovery,
-        AdmissionKind::Rollover => return Ok(None),
+    let Some(name) = preparation_gate(admission.kind) else {
+        return Ok(None);
     };
-    let mut gate = read(database, name, session).await?.ok_or_else(invalid)?;
-    let holder = publication::identity(&admission.agent_id, &admission.incarnation, &operation.key);
-    let observations: Vec<_> = gate
-        .slots
-        .iter()
-        .map(|slot| PreparationSlotObservation {
-            holder_matches: slot.holder == holder,
-            fingerprint_matches: slot.fingerprint == operation.fingerprint,
-            expires_at: slot.expires_at.timestamp_millis(),
-        })
-        .collect();
-    let (replace, replaced_expiry) = match select_preparation_slot(
-        &observations,
-        now.timestamp_millis(),
-        rollout_slot_capacity(name == GateName::CapacityRecovery),
-    ) {
-        PreparationSlotClaim::Reclaim(index) => (Some(index), None),
-        PreparationSlotClaim::ReplaceExpired(index) => {
-            (Some(index), Some(gate.slots[index].expires_at))
-        }
-        PreparationSlotClaim::Append => (None, None),
-        PreparationSlotClaim::FingerprintConflict(_) => {
-            return Err(SandboxStoreError::Conflict.into());
-        }
-        PreparationSlotClaim::Busy => {
-            return Err(SandboxStoreError::Unavailable(
-                "Agent log preparation slots are busy".into(),
-            )
-            .into());
-        }
-    };
-    let fence = gate_successor_revision(gate.admission_fence).ok_or_else(invalid)?;
-    let expires_at = preparation_expiry(now.timestamp_millis()).ok_or_else(invalid)?;
-    let slot = Slot {
-        holder,
-        fingerprint: operation.fingerprint.clone(),
-        fence,
-        expires_at: DateTime::from_millis(expires_at),
-    };
-    if let Some(index) = replace {
-        gate.slots[index] = slot.clone();
-    } else {
-        gate.slots.push(slot.clone());
-    }
-    let result = write_claim(
-        database,
-        SlotClaim {
-            gate: name.as_str(),
-            revision: gate.revision,
-            admission_fence: gate.admission_fence,
-            replaced_expiry,
-            slots: &gate.slots,
-            slot: &slot,
-        },
-        session,
-    )
-    .await
-    .map_err(slot_write_error)?;
-    Ok(Some(returned_permit(name, &slot, result)?))
+    let gate = read(database, name, session).await?.ok_or_else(invalid)?;
+    claim_preparation_slot(database, gate, admission, operation, now, session)
+        .await
+        .map(|permit| Some(Permit(permit)))
+        .map_err(permit_error)
 }
+
+#[derive(Debug, Clone)]
+pub(in crate::store) struct Permit(PreparationPermit);
 
 impl Permit {
     pub(in crate::store) fn validate_admission(
         &self,
         admission: &Admission,
     ) -> Result<(), SandboxStoreError> {
-        let expected_name = match admission.kind {
-            AdmissionKind::Activation => GateName::Segments,
-            AdmissionKind::CapacityRecovery => GateName::CapacityRecovery,
-            AdmissionKind::Rollover => return Err(invalid()),
-        };
-        if self.name != expected_name
-            || self.slot.holder != admission.id
-            || self.slot.fingerprint != admission.fingerprint
-        {
-            return Err(SandboxStoreError::Conflict);
-        }
-        Ok(())
+        self.0.validate_admission(admission)
     }
 
-    /// Fence token for the staged generation; never use the gate policy revision
-    /// as a preparation lease, since independent claims share that revision.
     pub fn fence(&self) -> i64 {
-        self.slot.fence
+        self.0.fence()
     }
 
-    /// Renew ongoing bounded preparation without changing its generation fence.
-    /// The exact current lease must still be live according to database time.
     pub async fn renew(
         &self,
         database: &Database,
         now: DateTime,
         session: &mut ClientSession,
     ) -> Result<Self, TransactionLogError> {
-        let mut renewed = self.clone();
-        renewed.slot.expires_at =
-            DateTime::from_millis(preparation_expiry(now.timestamp_millis()).ok_or_else(invalid)?);
-        let result = write_renewal(
-            database,
-            self.name.as_str(),
-            &self.slot,
-            &renewed.slot,
-            session,
-        )
-        .await
-        .map_err(slot_write_error)?;
-        returned_permit(self.name, &renewed.slot, result)
+        self.0
+            .renew(database, now, session)
+            .await
+            .map(Self)
+            .map_err(permit_error)
     }
 
-    /// Consume in the publication transaction, after domain/source revalidation.
-    /// Gate closure preserves exact accepted work; expiry/replacement rejects it.
-    /// A failed transaction restores the slot together with every other write.
     pub async fn consume(
         &self,
         database: &Database,
         admission: &Admission,
         session: &mut ClientSession,
     ) -> Result<(), TransactionLogError> {
-        self.validate_admission(admission)?;
-        let result = write_consumption(database, self.name.as_str(), &self.slot, session)
+        self.0
+            .consume(database, admission, session)
             .await
-            .map_err(slot_write_error)?;
-        if !gate_write_matched(result.matched_count) {
-            return Err(SandboxStoreError::Conflict.into());
-        }
-        Ok(())
+            .map_err(permit_error)
     }
 }
 
-fn returned_permit(
-    name: GateName,
-    requested: &Slot,
-    row: Option<Document>,
-) -> Result<Permit, TransactionLogError> {
-    let gate = GateRecord::read(name, row.ok_or(SandboxStoreError::Conflict)?)?;
-    let slot = gate
-        .slots
-        .into_iter()
-        .find(|slot| {
-            preparation_slot_matches(
-                (&slot.holder, slot.fence, slot.expires_at.timestamp_millis()),
-                (
-                    &requested.holder,
-                    requested.fence,
-                    requested.expires_at.timestamp_millis(),
-                ),
-                slot.fingerprint == requested.fingerprint,
-            )
-        })
-        .ok_or_else(invalid)?;
-    Ok(Permit { name, slot })
-}
-
-fn slot_write_error(error: SlotWriteError) -> TransactionLogError {
+fn permit_error(error: PreparationPermitError) -> TransactionLogError {
     match error {
-        SlotWriteError::Encoding => invalid().into(),
-        SlotWriteError::Driver(error) => TransactionLogError::Driver(error),
+        PreparationPermitError::Domain(error) => TransactionLogError::Domain(error),
+        PreparationPermitError::Driver(error) => TransactionLogError::Driver(error),
     }
 }

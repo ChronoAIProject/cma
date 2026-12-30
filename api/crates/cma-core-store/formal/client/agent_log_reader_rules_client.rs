@@ -1434,4 +1434,27 @@ pub fn check_rollout_gate_fence_carry(observed: Option<i64>) {
     assert((observed is Some ==> observed == Some(fence)) && fresh == 0 && existing == 7 && exhausted == i64::MAX); // checks rollout_gate_fence_carry with agent_log_reader_rules_client::check_rollout_gate_fence_carry in agent_log_strand_c::rollout_gate_preserves_admission_and_replacement_boundaries
 }
 
+
+pub fn check_preparation_slot_gate_kind(grant: PreparationGrant) {
+    let gate = preparation_slot_gate(grant);
+    let activation = preparation_slot_gate(PreparationGrant::Activation);
+    let recovery = preparation_slot_gate(PreparationGrant::Recovery);
+    let absent = preparation_slot_gate(PreparationGrant::None);
+    let rollover = preparation_slot_gate(PreparationGrant::Rollover);
+    assert(((gate is Segments) ==> grant is Activation) && activation is Segments && recovery is Recovery && absent is None && rollover is None); // checks preparation_slot_gate_kind with agent_log_reader_rules_client::check_preparation_slot_gate_kind in agent_log_strand_c::preparation_slots_respect_holder_precedence_and_exact_expiry
+}
+
+pub fn check_preparation_permit_binding(gate: bool, holder: (&str, &str), fingerprint: bool) {
+    proof! {
+        reveal_strlit("holder");
+        reveal_strlit("foreign");
+    }
+    let accepted = preparation_permit_matches(gate,holder,fingerprint);
+    let exact = preparation_permit_matches(true,("holder","holder"),true);
+    let wrong_gate = preparation_permit_matches(false,("holder","holder"),true);
+    let wrong_holder = preparation_permit_matches(true,("holder","foreign"),true);
+    let wrong_fingerprint = preparation_permit_matches(true,("holder","holder"),false);
+    assert((accepted ==> gate && holder.0@ == holder.1@ && fingerprint) && exact && !wrong_gate && !wrong_holder && !wrong_fingerprint); // checks preparation_permit_binding with agent_log_reader_rules_client::check_preparation_permit_binding in agent_log_strand_c::preparation_slots_respect_holder_precedence_and_exact_expiry
+}
+
 }
