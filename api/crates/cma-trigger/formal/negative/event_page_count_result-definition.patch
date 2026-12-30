@@ -1,0 +1,6 @@
+--- a/src/launch_store_event_log_rules_spec.rs
++++ b/src/launch_store_event_log_rules_spec.rs
+@@ -13,3 +13,2 @@
+         &&& count <= remaining
+-        &&& (count == limit as int || count == remaining)
+     }

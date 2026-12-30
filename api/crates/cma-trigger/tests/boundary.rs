@@ -26,6 +26,21 @@ mod service_connection_cases;
 mod trigger_service_cases;
 
 #[test]
+fn launch_event_page_bounds_preserve_the_limit_and_cursor() {
+    use cma_trigger::launch_store_event_log::validate_limit;
+    use cma_trigger::launch_store_event_log_rules::event_page_count;
+    use layer2_core::trigger_domain::LaunchStoreError;
+
+    assert_eq!(validate_limit(0), Err(LaunchStoreError::InvalidCursor));
+    assert_eq!(validate_limit(200), Ok(()));
+    assert_eq!(validate_limit(201), Err(LaunchStoreError::InvalidCursor));
+    assert_eq!(event_page_count(17, 10, 3), Some(3));
+    assert_eq!(event_page_count(17, 10, 200), Some(7));
+    assert_eq!(event_page_count(17, 17, 3), Some(0));
+    assert_eq!(event_page_count(17, 18, 3), None);
+}
+
+#[test]
 fn launch_store_documents_preserve_event_identity_and_bson_shape() {
     use cma_trigger::launch_store_documents::{event_document, read_event};
     use layer2_core::ids::LaunchId;

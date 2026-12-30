@@ -7,6 +7,7 @@ use mongodb::options::ReadConcern;
 use mongodb::{ClientSession, Collection};
 
 use crate::launch_store_documents::read_event;
+use crate::launch_store_event_log_rules::{event_page_count, event_page_limit_valid};
 
 pub enum ReadError {
     Domain(LaunchStoreError),
@@ -21,10 +22,8 @@ pub async fn events(
     limit: u16,
     session: &mut ClientSession,
 ) -> Result<Vec<LaunchEvent>, LaunchStoreError> {
-    if after > head {
-        return Err(LaunchStoreError::InvalidCursor);
-    }
-    let count = (head - after).min(u64::from(limit));
+    validate_limit(limit)?;
+    let count = event_page_count(head, after, limit).ok_or(LaunchStoreError::InvalidCursor)?;
     let mut cursor = events
         .find(doc! {
             "launch_id": id.as_str(),
@@ -173,10 +172,10 @@ fn validate_slice(
 }
 
 pub fn validate_limit(limit: u16) -> Result<(), LaunchStoreError> {
-    if limit == 0 || limit > MAX_LAUNCH_EVENT_LIMIT {
-        Err(LaunchStoreError::InvalidCursor)
-    } else {
+    if event_page_limit_valid(limit, MAX_LAUNCH_EVENT_LIMIT) {
         Ok(())
+    } else {
+        Err(LaunchStoreError::InvalidCursor)
     }
 }
 

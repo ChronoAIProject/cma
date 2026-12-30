@@ -1,0 +1,7 @@
+--- a/src/launch_store_event_log_rules_spec.rs
++++ b/src/launch_store_event_log_rules_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn event_page_limit_result(requested: u16, maximum: u16, accepted: bool) -> bool {
+-    accepted == (1 <= requested <= maximum)
++    accepted ==> (1 <= requested <= maximum)
+ }

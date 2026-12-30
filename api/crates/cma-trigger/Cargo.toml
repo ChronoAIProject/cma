@@ -60,6 +60,9 @@ items = [
     "launch_store_event_log::validate_limit",
     "launch_store_event_log::verify_in_session",
     "launch_store_event_log::verify_snapshot",
+    "launch_store_event_log_rules",
+    "launch_store_event_log_rules::event_page_count",
+    "launch_store_event_log_rules::event_page_limit_valid",
 ]
 
 [[package.metadata.cma.does]]

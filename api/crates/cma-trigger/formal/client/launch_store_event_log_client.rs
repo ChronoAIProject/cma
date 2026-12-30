@@ -1,0 +1,25 @@
+use cma_trigger::launch_store_event_log_rules::*;
+use vstd::prelude::*;
+
+verus! {
+
+pub fn check_event_page_limit(requested: u16, maximum: u16) {
+    let accepted = event_page_limit_valid(requested, maximum);
+    assert(accepted ==> requested > 0 && requested <= maximum);
+    let maximum_allowed = event_page_limit_valid(200, 200);
+    assert(maximum_allowed); // checks event_page_limit_result with check_event_page_limit in launch_event_page_bounds_preserve_the_limit_and_cursor
+    assert(!event_page_limit_valid(0, 200));
+    assert(!event_page_limit_valid(201, 200));
+}
+
+pub fn check_event_page_count(head: u64, after: u64, limit: u16) {
+    let count = event_page_count(head, after, limit);
+    if let Some(value) = count {
+        assert(value as int <= limit as int && value as int <= head as int - after as int);
+    }
+    let bounded = event_page_count(17, 10, 3);
+    assert(bounded == Some(3)); // checks event_page_count_result with check_event_page_count in launch_event_page_bounds_preserve_the_limit_and_cursor
+    assert(event_page_count(17, 17, 3) == Some(0));
+    assert(event_page_count(17, 18, 3) is None);
+}
+}

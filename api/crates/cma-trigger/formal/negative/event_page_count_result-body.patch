@@ -1,0 +1,7 @@
+--- a/src/launch_store_event_log_rules.rs
++++ b/src/launch_store_event_log_rules.rs
+@@ -18,3 +18,3 @@
+     match head.checked_sub(after) {
+-        Some(remaining) => Some(remaining.min(u64::from(limit))),
++        Some(remaining) => Some(remaining),
+         None => None,
