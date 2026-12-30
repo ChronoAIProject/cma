@@ -4,6 +4,9 @@ use crate::{
 };
 use cma_types::{AgentId, Caller};
 
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+
 use super::{DeliverableRuntimeLineage, DeliverableTaskAgent, DeliverableTaskStore};
 
 pub struct DeliverableAccess<'a, C> {
@@ -13,24 +16,33 @@ pub struct DeliverableAccess<'a, C> {
     pub document_token: Option<&'a str>,
 }
 
-#[derive(Debug, thiserror::Error)]
+#[derive(Debug)]
+#[cfg_attr(not(verus_keep_ghost), derive(thiserror::Error))]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 pub enum DeliverableError<A, R, F> {
-    #[error(transparent)]
+    #[cfg_attr(not(verus_keep_ghost), error(transparent))]
     Answer(A),
-    #[error(transparent)]
+    #[cfg_attr(not(verus_keep_ghost), error(transparent))]
     Artifact(R),
-    #[error(transparent)]
-    Document(#[from] DocumentError),
-    #[error(transparent)]
+    #[cfg_attr(not(verus_keep_ghost), error(transparent))]
+    Document(DocumentError),
+    #[cfg_attr(not(verus_keep_ghost), error(transparent))]
     File(F),
-    #[error("This resource capability is unavailable")]
+    #[cfg_attr(not(verus_keep_ghost), error("This resource capability is unavailable"))]
     Unavailable,
-    #[error("Invalid deliverable reference")]
+    #[cfg_attr(not(verus_keep_ghost), error("Invalid deliverable reference"))]
     Invalid,
-    #[error("Deliverable is not part of this final answer")]
+    #[cfg_attr(not(verus_keep_ghost), error("Deliverable is not part of this final answer"))]
     NotFound,
-    #[error("Deliverable bytes differ from the referenced version")]
+    #[cfg_attr(not(verus_keep_ghost), error("Deliverable bytes differ from the referenced version"))]
     Changed,
+}
+
+impl<A, R, F> From<DocumentError> for DeliverableError<A, R, F> {
+    // formal: no decision — Carry the original document error in its service variant.
+    fn from(error: DocumentError) -> Self {
+        Self::Document(error)
+    }
 }
 
 impl<A, R, F> From<InvalidDeliverableReference> for DeliverableError<A, R, F> {

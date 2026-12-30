@@ -1,0 +1,28 @@
+verus! {
+
+#[verifier::prophetic]
+pub(crate) open spec fn deliverable_service_status_result<'a, A, R, F, File, Artifact>(
+    observed: &'a Result<DeliverableStatus, DeliverableError<A, R, F>>,
+    file_failure: File, artifact_refused: Artifact, result: DeliverableStatus,
+) -> bool
+where
+    File: FnOnce(&'a F) -> ObservedDeliverableFailure,
+    Artifact: FnOnce(&'a R) -> bool,
+{
+    use crate::deliverable_status::deliverable_read_status_result;
+    match observed {
+        Ok(status) => result == *status,
+        Err(DeliverableError::Changed) => result is Changed,
+        Err(DeliverableError::File(error)) =>
+            exists|failure: ObservedDeliverableFailure| #[trigger] file_failure.ensures((error,), failure)
+                && deliverable_read_status_result(Err(failure), result),
+        Err(DeliverableError::Document(error)) =>
+            result == if error is NotFound { DeliverableStatus::Denied } else { DeliverableStatus::Unavailable },
+        Err(DeliverableError::Artifact(error)) =>
+            (result is Denied && artifact_refused.ensures((error,), true))
+                || (result is Unavailable && artifact_refused.ensures((error,), false)),
+        _ => result is Unavailable,
+    }
+}
+
+}

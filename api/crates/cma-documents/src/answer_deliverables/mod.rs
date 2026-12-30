@@ -1,6 +1,7 @@
 use crate::{deliverable_reference as types, media};
 mod ports;
 mod runtime;
+pub(crate) mod status;
 mod task_receipts;
 pub use ports::*;
 pub use runtime::{
@@ -16,7 +17,7 @@ pub use types::{
 };
 
 use crate::agent_artifacts::{AgentArtifactService, ArtifactAccess};
-use crate::document_artifacts::{DocumentError, DocumentService};
+use crate::document_artifacts::DocumentService;
 
 use crate::deliverable_integrity::{
     deliverable_length_agrees, deliverable_media_agrees, deliverable_metadata_agrees,
@@ -27,10 +28,9 @@ use crate::deliverable_read_target::{
     deliverable_file_read_limit, deliverable_receipt_path_agrees, deliverable_revision_cursor,
     deliverable_revision_index,
 };
-use crate::deliverable_status::{
-    deliverable_read_status, deliverable_revision_status, ObservedDeliverableFailure,
-};
+use crate::deliverable_status::{deliverable_revision_status, ObservedDeliverableFailure};
 use cma_types::AgentId;
+use status::deliverable_service_status;
 use std::sync::Arc;
 
 pub struct AnswerDeliverableService<P: DeliverablePorts> {
@@ -489,16 +489,10 @@ fn lookup_reference<P: DeliverablePorts>(
     Ok(references.swap_remove(index))
 }
 
-// formal: blocked — Layer 2 reader errors expose file and resource-access failure variants. Documents maps the observed variant to the public status.
+// formal: blocked — The file and artifact ports classify their own error types.
+// deliverable_service_status maps the actual service variant and any port observation.
 fn status<P: DeliverablePorts>(result: Result<DeliverableStatus, Error<P>>) -> DeliverableStatus {
-    use ObservedDeliverableFailure::*;
-    deliverable_read_status(result.map_err(|error| match error {
-        DeliverableError::Changed => ContentChanged,
-        DeliverableError::File(error) => P::file_failure(&error),
-        DeliverableError::Document(DocumentError::NotFound) => DocumentMissing,
-        DeliverableError::Artifact(error) if P::artifact_refused(&error) => ArtifactAccessRefused,
-        _ => Other,
-    }))
+    deliverable_service_status(&result, P::file_failure, P::artifact_refused)
 }
 
 type Context<P> = <<P as DeliverablePorts>::Artifacts as ArtifactAccess>::Context;

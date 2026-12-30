@@ -3591,6 +3591,34 @@ pub fn check_artifact_authority_snapshot(fence: bool) {
     };
 }
 
+pub fn check_deliverable_service_status() {
+    use crate::answer_deliverables::{status::deliverable_service_status, DeliverableError};
+    use crate::deliverable_reference::DeliverableStatus;
+    use crate::deliverable_status::ObservedDeliverableFailure;
+    let classify_file = |_: &u8| -> (result: ObservedDeliverableFailure)
+        ensures result is FileTooLarge { ObservedDeliverableFailure::FileTooLarge };
+    let classify_artifact = |error: &u8| -> (result: bool) ensures result == (*error == 7) {
+        *error == 7
+    };
+    let document: Result<DeliverableStatus, DeliverableError<u8,u8,u8>> =
+        Err(DeliverableError::Document(NotFound));
+    let other: Result<DeliverableStatus, DeliverableError<u8,u8,u8>> =
+        Err(DeliverableError::Document(Unavailable));
+    let artifact: Result<DeliverableStatus, DeliverableError<u8,u8,u8>> =
+        Err(DeliverableError::Artifact(7));
+    let file: Result<DeliverableStatus, DeliverableError<u8,u8,u8>> =
+        Err(DeliverableError::File(9));
+    let denied = deliverable_service_status(&document, classify_file, classify_artifact);
+    let unavailable = deliverable_service_status(&other, classify_file, classify_artifact);
+    let refused = deliverable_service_status(&artifact, classify_file, classify_artifact);
+    let oversized = deliverable_service_status(&file, classify_file, classify_artifact);
+    assert(refused is Denied && oversized is TooLarge) by {
+        assert forall|failure: ObservedDeliverableFailure| #[trigger] classify_file.ensures((&9u8,), failure)
+            implies failure is FileTooLarge by {};
+    };
+    assert(denied is Denied && unavailable is Unavailable); // checks deliverable_service_status_result with check_deliverable_service_status in deliverable_service_classifies_actual_errors
+}
+
 pub fn check_deliverable_read_status(observed: Result<
     crate::deliverable_reference::DeliverableStatus,
     crate::deliverable_status::ObservedDeliverableFailure,
