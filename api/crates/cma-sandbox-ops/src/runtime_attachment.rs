@@ -19,17 +19,6 @@ use crate::rules::{
     InspectionGeneration, ObservedGeneration, RetainedBindingSource, RuntimeBindingEvidence,
 };
 
-// formal: no decision — Borrow every field of the original binding without transformation.
-fn binding_evidence(binding: &RuntimeBinding) -> RuntimeBindingEvidence<'_> {
-    RuntimeBindingEvidence {
-        boot: binding.boot_id.as_deref(),
-        handle: &binding.runtime_id,
-        version: &binding.runtime_version,
-        generation: binding.provision_generation,
-        bound_at: &binding.bound_at,
-    }
-}
-
 #[expect(
     clippy::result_large_err,
     reason = "Preserve the legacy adapter error and caller contract"
@@ -47,9 +36,34 @@ pub fn retained_runtime_request(
         spec.runtime_image = Some(binding.runtime_version.clone());
     }
     let source = exact_retained_binding_source(
-        binding_evidence(binding),
-        sandbox.lifecycle.suspended_runtime.as_deref().map(binding_evidence),
-        sandbox.runtime.as_ref().map(binding_evidence),
+        RuntimeBindingEvidence {
+            boot: binding.boot_id.as_deref(),
+            handle: &binding.runtime_id,
+            version: &binding.runtime_version,
+            generation: binding.provision_generation,
+            bound_at: &binding.bound_at,
+        },
+        sandbox
+            .lifecycle
+            .suspended_runtime
+            .as_deref()
+            .map(|binding| RuntimeBindingEvidence {
+                boot: binding.boot_id.as_deref(),
+                handle: &binding.runtime_id,
+                version: &binding.runtime_version,
+                generation: binding.provision_generation,
+                bound_at: &binding.bound_at,
+            }),
+        sandbox
+            .runtime
+            .as_ref()
+            .map(|binding| RuntimeBindingEvidence {
+                boot: binding.boot_id.as_deref(),
+                handle: &binding.runtime_id,
+                version: &binding.runtime_version,
+                generation: binding.provision_generation,
+                bound_at: &binding.bound_at,
+            }),
     );
     if source == RetainedBindingSource::Suspended {
         // Grants are append-only and reserve a credential generation above the
@@ -171,8 +185,24 @@ pub fn recovery_runtime_request(
             request.generation,
             Some(state.provider_source_generation()),
             retained_binding_exact(
-                sandbox.lifecycle.suspended_runtime.as_deref().map(binding_evidence),
-                Some(binding_evidence(binding)),
+                sandbox
+                    .lifecycle
+                    .suspended_runtime
+                    .as_deref()
+                    .map(|binding| RuntimeBindingEvidence {
+                        boot: binding.boot_id.as_deref(),
+                        handle: &binding.runtime_id,
+                        version: &binding.runtime_version,
+                        generation: binding.provision_generation,
+                        bound_at: &binding.bound_at,
+                    }),
+                Some(RuntimeBindingEvidence {
+                    boot: binding.boot_id.as_deref(),
+                    handle: &binding.runtime_id,
+                    version: &binding.runtime_version,
+                    generation: binding.provision_generation,
+                    bound_at: &binding.bound_at,
+                }),
             ),
         )
         .ok_or_else(|| {
@@ -222,33 +252,35 @@ pub async fn inspect_bound_runtime_after(
         .as_ref()
         .ok_or_else(|| AdapterError::Unavailable("sandbox runtime is not bound".into()))?;
     let handle = RuntimeHandle(binding.runtime_id.clone());
-    let generation = match inspection_generation(binding.provision_generation, handle.as_str().as_bytes()) {
-        InspectionGeneration::Recorded(generation) => generation,
-        InspectionGeneration::Discover { no_list } => {
-            // Exact named GET; never fall back to fleet LIST for native handles.
-            admission.wait().await?;
-            let observations = observe_runtime_or_inventory(adapter, &handle, no_list).await?;
-            let handles = observations
-                .iter()
-                .map(|observation| observation.handle.as_str())
-                .collect::<Vec<_>>();
-            let index = first_observed_handle(&handles, handle.as_str()).ok_or_else(runtime_absent)?;
-            let obs = &observations[index];
-            match observed_generation(sandbox.id.as_str(), &obs.sandbox_id, obs.generation) {
-                ObservedGeneration::ForeignSandbox => {
-                    return Err(AdapterError::Rejected(
-                        "bound runtime belongs to another sandbox".into(),
-                    ));
+    let generation =
+        match inspection_generation(binding.provision_generation, handle.as_str().as_bytes()) {
+            InspectionGeneration::Recorded(generation) => generation,
+            InspectionGeneration::Discover { no_list } => {
+                // Exact named GET; never fall back to fleet LIST for native handles.
+                admission.wait().await?;
+                let observations = observe_runtime_or_inventory(adapter, &handle, no_list).await?;
+                let handles = observations
+                    .iter()
+                    .map(|observation| observation.handle.as_str())
+                    .collect::<Vec<_>>();
+                let index =
+                    first_observed_handle(&handles, handle.as_str()).ok_or_else(runtime_absent)?;
+                let obs = &observations[index];
+                match observed_generation(sandbox.id.as_str(), &obs.sandbox_id, obs.generation) {
+                    ObservedGeneration::ForeignSandbox => {
+                        return Err(AdapterError::Rejected(
+                            "bound runtime belongs to another sandbox".into(),
+                        ));
+                    }
+                    ObservedGeneration::InvalidGeneration => {
+                        return Err(AdapterError::Rejected(
+                            "bound runtime generation is invalid".into(),
+                        ));
+                    }
+                    ObservedGeneration::Exact(generation) => generation,
                 }
-                ObservedGeneration::InvalidGeneration => {
-                    return Err(AdapterError::Rejected(
-                        "bound runtime generation is invalid".into(),
-                    ));
-                }
-                ObservedGeneration::Exact(generation) => generation,
             }
-        }
-    };
+        };
     let request = RuntimeAdoptionRequest::new(
         generation,
         handle.clone(),
@@ -438,8 +470,26 @@ impl layer3_adapter::RetainedRuntimeAuthority for HydrationAuthority<'_> {
             current.owner.as_str(),
             self.expected.owner.as_str(),
             retained_binding_exact(
-                current.runtime.as_ref().map(binding_evidence),
-                self.expected.runtime.as_ref().map(binding_evidence),
+                current
+                    .runtime
+                    .as_ref()
+                    .map(|binding| RuntimeBindingEvidence {
+                        boot: binding.boot_id.as_deref(),
+                        handle: &binding.runtime_id,
+                        version: &binding.runtime_version,
+                        generation: binding.provision_generation,
+                        bound_at: &binding.bound_at,
+                    }),
+                self.expected
+                    .runtime
+                    .as_ref()
+                    .map(|binding| RuntimeBindingEvidence {
+                        boot: binding.boot_id.as_deref(),
+                        handle: &binding.runtime_id,
+                        version: &binding.runtime_version,
+                        generation: binding.provision_generation,
+                        bound_at: &binding.bound_at,
+                    }),
             ),
             current.lifecycle.home == self.expected.lifecycle.home,
             current.lifecycle.runtime_generation_high_water,

@@ -538,6 +538,7 @@ pub fn protected_model_headers(
     false
 }
 
+// HTTP 200 is StatusCode::OK in http 1.5.0, src/status.rs:342.
 // Rule — Only the exact HTTP 200 response is eligible for model output.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures exact_model_success_rule(status, result)))]
 pub fn exact_model_success(status: u16) -> bool {

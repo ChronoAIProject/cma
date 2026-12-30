@@ -257,6 +257,7 @@ pub struct LaunchOptions {
 }
 
 // Rule — A qualified direct Open handle is usable on takeover only after hydration succeeds.
+#[expect(clippy::match_like_matches_macro, reason = "Keep the proved outcome branches explicit")]
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures takeover_runtime_ready_rule(takeover, hydration, result)))]
 pub fn takeover_runtime_ready(takeover: bool, hydration: Option<Result<(), ()>>) -> bool {
     match (takeover, hydration) {
