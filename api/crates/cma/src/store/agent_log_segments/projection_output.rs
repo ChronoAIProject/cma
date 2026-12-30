@@ -5,7 +5,7 @@ use layer2_core::sandbox::{
     AgentLogEntry, AgentLogKind,
 };
 
-use cma_core_store::agent_log_storage::publication_output::tool_valid;
+use cma_core_store::agent_log_storage::publication_output::{self, tool_valid};
 
 pub(in crate::store::agent_log_segments) use cma_core_store::agent_log_storage::publication_output::tool_key;
 
@@ -55,97 +55,18 @@ fn change_valid(change: &AgentOutputChange) -> bool {
     }
 }
 
-/// Return false only for a non-output record with no numeric seek fields.
 pub(in crate::store::agent_log_segments) fn validate(
-    e: &Evidence,
+    evidence: &Evidence,
     through: u64,
 ) -> Result<bool, SandboxStoreError> {
-    let (kind, key, valid) = match &e.record {
-        EvidenceRecord::TurnOutput { index } => (
-            "turn_output",
-            index.turn_sequence.to_string(),
-            index.validate().is_ok()
-                && index.agent_id.as_str() == e.agent_id
-                && index.through_sequence <= through,
-        ),
-        EvidenceRecord::OutputChange { change } => (
-            "output_change",
-            format!("{}:{}", change.turn_sequence, change.ordinal),
-            change_valid(change)
-                && change.source_sequence <= through
-                && e.turn_sequence == i64::try_from(change.turn_sequence).ok()
-                && e.change_ordinal == i64::try_from(change.ordinal).ok(),
-        ),
-        EvidenceRecord::ToolOutput { tool } => (
-            "tool_output",
-            tool_key(tool.turn_sequence, &tool.call_id),
-            tool_valid(tool, through),
-        ),
-        _ => {
-            return if e.turn_sequence.is_none() && e.change_ordinal.is_none() {
-                Ok(false)
-            } else {
-                Err(corrupt())
-            };
-        }
-    };
-    if !valid
-        || e.kind != kind
-        || e.entity_key != key
-        || (kind != "output_change" && (e.turn_sequence.is_some() || e.change_ordinal.is_some()))
-    {
-        return Err(corrupt());
-    }
-    Ok(true)
+    publication_output::validate(evidence, through, change_valid)
 }
 
 pub(in crate::store::agent_log_segments) fn document(
     head: &Head,
     record: EvidenceRecord,
 ) -> Result<Document, SandboxStoreError> {
-    let (kind, key, turn_sequence, change_ordinal) = match &record {
-        EvidenceRecord::TurnOutput { index } => {
-            ("turn_output", index.turn_sequence.to_string(), None, None)
-        }
-        EvidenceRecord::OutputChange { change } => (
-            "output_change",
-            format!("{}:{}", change.turn_sequence, change.ordinal),
-            Some(i64::try_from(change.turn_sequence).map_err(|_| corrupt())?),
-            Some(i64::try_from(change.ordinal).map_err(|_| corrupt())?),
-        ),
-        EvidenceRecord::ToolOutput { tool } => (
-            "tool_output",
-            tool_key(tool.turn_sequence, &tool.call_id),
-            None,
-            None,
-        ),
-        _ => return Err(corrupt()),
-    };
-    let evidence = Evidence {
-        id: identity(head, kind, &key),
-        format_version: 1,
-        agent_id: head.agent_id.clone(),
-        incarnation: head.incarnation.clone(),
-        evidence_generation: head.evidence_generation.clone(),
-        kind: kind.into(),
-        entity_key: key,
-        through_seq: head.last_seq,
-        head_revision: head.revision,
-        record,
-        turn_sequence,
-        change_ordinal,
-    };
-    validate(
-        &evidence,
-        u64::try_from(head.last_seq).map_err(|_| corrupt())?,
-    )?;
-    let row = bson::serialize_to_document(&evidence).map_err(|_| corrupt())?;
-    if bson::serialize_to_vec(&row).map_err(|_| corrupt())?.len() > 256 * 1024 {
-        return Err(SandboxStoreError::Unavailable(
-            "Agent output evidence exceeds its record budget".into(),
-        ));
-    }
-    Ok(row)
+    publication_output::document(head, record, change_valid)
 }
 
 /// Every row advances the current turn, even if it emits no output change.
