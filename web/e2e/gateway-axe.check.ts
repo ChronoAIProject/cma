@@ -21,6 +21,54 @@ async function scan(page: Page) {
   });
 }
 
+async function expectCaptionContrast(page: Page) {
+  const caption = page.locator('.gateway-welcome__diagram > figcaption');
+  const proof = await caption.evaluate((element) => {
+    const canvas = element.parentElement?.querySelector('.react-flow[inert]');
+    if (!canvas || getComputedStyle(canvas).overflow !== 'hidden') return null;
+    const clip = canvas.getBoundingClientRect();
+    const range = document.createRange();
+    range.selectNodeContents(element);
+    const rects = Array.from(range.getClientRects()).filter(({ width, height }) => width && height);
+    const uncovered =
+      rects.length > 0 &&
+      rects.every(
+        (rect) =>
+          rect.top >= clip.bottom &&
+          [0.1, 0.3, 0.5, 0.7, 0.9].every(
+            (x) =>
+              document.elementFromPoint(rect.left + x * rect.width, rect.top + rect.height / 2) ===
+              element,
+          ),
+      );
+
+    const rgb = (color: string) => {
+      const match = /^rgb\((\d+), (\d+), (\d+)\)$/.exec(color);
+      return match ? match.slice(1).map(Number) : null;
+    };
+    const luminance = (components: number[]) =>
+      components.reduce((total, component, index) => {
+        const channel = component / 255;
+        const linear = channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4;
+        return total + linear * [0.2126, 0.7152, 0.0722][index]!;
+      }, 0);
+    const foreground = rgb(getComputedStyle(element).color);
+    for (let node: Element | null = element; node; node = node.parentElement) {
+      const style = getComputedStyle(node);
+      if (style.backgroundImage !== 'none' || style.opacity !== '1') break;
+      const background = rgb(style.backgroundColor);
+      if (foreground && background) {
+        const [dark, light] = [luminance(foreground), luminance(background)].sort((a, b) => a - b);
+        return { uncovered, ratio: (light! + 0.05) / (dark! + 0.05) };
+      }
+      if (style.backgroundColor !== 'rgba(0, 0, 0, 0)') break;
+    }
+    return { uncovered, ratio: null };
+  });
+  expect(proof?.uncovered, 'caption text is outside the clipped diagram and unobscured').toBe(true);
+  expect(proof?.ratio ?? 0, 'actual caption text contrast').toBeGreaterThanOrEqual(4.5);
+}
+
 async function expectLabelInName(grouping: Locator) {
   const results = await grouping.evaluate(async (button) => {
     const engine = (window as unknown as { axe: typeof axe }).axe;
@@ -63,7 +111,19 @@ for (const theme of ['light', 'dark'] as const) {
       await expect(row).toBeVisible();
       await page.addScriptTag({ content: axe.source });
       const channels = await scan(page);
-      expect.soft(channels.incomplete.filter(({ id }) => id === 'color-contrast')).toEqual([]);
+      if (width === 1600) await expectCaptionContrast(page);
+      const incompleteContrast = channels.incomplete.filter(({ id }) => id === 'color-contrast');
+      const contrastNode = incompleteContrast[0]?.nodes[0];
+      const falseOverlap =
+        width === 1600 &&
+        incompleteContrast.length === 1 &&
+        incompleteContrast[0]!.nodes.length === 1 &&
+        contrastNode?.target.length === 1 &&
+        contrastNode.target[0] === 'figcaption' &&
+        contrastNode.failureSummary?.includes('overlapped by another element');
+      // The browser check above covers the painted caption. Axe's grid includes the
+      // translated viewport outside the inert canvas's clip.
+      expect.soft(falseOverlap ? [] : incompleteContrast).toEqual([]);
 
       await fixture.setPhase('selecting channel');
       await row.click();
