@@ -33,6 +33,7 @@ fn load(
     require_unpublished: bool,
 ) -> Result<SandboxUnpublishedRecoverySnapshot, SandboxStoreError> {
     let sandbox = state
+        .domain
         .sandboxes
         .get(id)
         .cloned()
@@ -108,6 +109,7 @@ pub(super) fn admit(
     let mut candidate = state.clone();
     let sandbox = mutation.sandbox;
     candidate
+        .domain
         .sandboxes
         .insert(sandbox.id.clone(), sandbox.clone());
     append_sandbox_event(

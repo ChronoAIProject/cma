@@ -35,7 +35,7 @@ async fn startup_probe_and_exclusion_distinguish_a_takeover() {
         .candidates
         .is_empty());
     super::startup_commands::bind_fixture_runtime(
-        store.lock().sandboxes.get_mut(&agent.sandbox_id).unwrap(),
+        store.lock().domain.sandboxes.get_mut(&agent.sandbox_id).unwrap(),
     );
     let page = store.due_in(&scope, now, None, 1, probe).await.unwrap();
     assert_eq!(page.candidates.len(), 1);

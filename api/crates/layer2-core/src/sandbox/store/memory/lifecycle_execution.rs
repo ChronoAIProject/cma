@@ -28,6 +28,7 @@ impl SandboxLifecycleExecutionStore for InMemorySandboxStore {
     ) -> Result<(), SandboxStoreError> {
         let mut state = self.lock();
         let current = state
+            .domain
             .sandboxes
             .get(&mutation.guard.sandbox_id)
             .ok_or(SandboxStoreError::NotFound)?;
@@ -68,7 +69,7 @@ impl SandboxLifecycleExecutionStore for InMemorySandboxStore {
                 || retained.previous.as_ref() == Some(checkpoint)
         });
         save_record!(
-            candidate,
+            candidate.domain,
             sandboxes,
             mutation.sandbox.id.clone(),
             mutation.guard.expected_revision,
@@ -109,6 +110,7 @@ impl InMemorySandboxStore {
     ) -> Result<(), SandboxStoreError> {
         let mut state = self.lock();
         let current = state
+            .domain
             .sandboxes
             .get(&mutation.guard.sandbox_id)
             .ok_or(SandboxStoreError::NotFound)?;
@@ -157,7 +159,7 @@ impl InMemorySandboxStore {
         }
         let mut candidate = state.clone();
         save_record!(
-            candidate,
+            candidate.domain,
             sandboxes,
             mutation.sandbox.id.clone(),
             mutation.guard.expected_revision,

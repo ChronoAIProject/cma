@@ -16,7 +16,7 @@ pub(super) fn enqueue(state: &mut State, id: &AgentId) {
     let Some(agent) = state.domain.agents.get(id) else {
         return;
     };
-    let Some(sandbox) = state.sandboxes.get(&agent.sandbox_id) else {
+    let Some(sandbox) = state.domain.sandboxes.get(&agent.sandbox_id) else {
         return;
     };
     if *turn_sequence == 0
@@ -100,7 +100,7 @@ fn current(state: &State, work: &SuggestionWork) -> bool {
     let Some(agent) = state.domain.agents.get(&work.agent_id) else {
         return false;
     };
-    let Some(sandbox) = state.sandboxes.get(&agent.sandbox_id) else {
+    let Some(sandbox) = state.domain.sandboxes.get(&agent.sandbox_id) else {
         return false;
     };
     let logs = state

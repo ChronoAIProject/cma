@@ -25,6 +25,7 @@ impl SandboxMaintenanceStore for InMemorySandboxStore {
     ) -> Result<Page<SandboxId>, SandboxStoreError> {
         let values = self
             .lock()
+            .domain
             .sandboxes
             .iter()
             .filter(|(_, sandbox)| {
@@ -52,6 +53,7 @@ impl SandboxMaintenanceStore for InMemorySandboxStore {
         validate_inactivity_pause_request(&request)?;
         let mut state = self.lock();
         let current = state
+            .domain
             .sandboxes
             .get(&request.sandbox_id)
             .cloned()
@@ -123,6 +125,7 @@ impl SandboxMaintenanceStore for InMemorySandboxStore {
         validate_inactivity_pause_request(&request)?;
         let state = self.lock();
         let current = state
+            .domain
             .sandboxes
             .get(&request.sandbox_id)
             .cloned()
@@ -182,6 +185,7 @@ impl SandboxMaintenanceStore for InMemorySandboxStore {
     ) -> Result<Sandbox, SandboxStoreError> {
         let mut state = self.lock();
         let current = state
+            .domain
             .sandboxes
             .get(&sandbox_id)
             .cloned()
@@ -202,7 +206,7 @@ impl SandboxMaintenanceStore for InMemorySandboxStore {
         next.updated_at = now_rfc3339();
         next.validate()
             .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
-        state.sandboxes.insert(sandbox_id, next.clone());
+        state.domain.sandboxes.insert(sandbox_id, next.clone());
         Ok(next)
     }
 
@@ -213,6 +217,7 @@ impl SandboxMaintenanceStore for InMemorySandboxStore {
         validate_image_rotation_request(&request)?;
         let mut state = self.lock();
         let current = state
+            .domain
             .sandboxes
             .get(&request.sandbox_id)
             .cloned()
@@ -374,7 +379,7 @@ pub(super) fn persist_application(
     let mut candidate = state.clone();
     let id = sandbox.id.clone();
     save_record!(
-        candidate,
+        candidate.domain,
         sandboxes,
         id.clone(),
         expected_revision,

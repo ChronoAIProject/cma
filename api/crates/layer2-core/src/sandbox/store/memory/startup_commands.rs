@@ -19,6 +19,7 @@ fn stage_bound_command(
     ids: (AgentCommandId, AgentResponseId),
 ) -> Result<AdmittedAgentCommand, SandboxStoreError> {
     let parent = state
+        .domain
         .sandboxes
         .get(&agent.sandbox_id)
         .ok_or(SandboxStoreError::NotFound)?;
@@ -76,6 +77,7 @@ pub(super) fn bound_first_command_proof(
         .get(&command.receipt.envelope.agent_id)
         .ok_or(SandboxStoreError::NotFound)?;
     let parent = state
+        .domain
         .sandboxes
         .get(&agent.sandbox_id)
         .ok_or(SandboxStoreError::NotFound)?;
@@ -305,6 +307,7 @@ fn stage_first_command(
     first: &crate::sandbox::FirstMessageRecord,
 ) -> Result<AdmittedAgentCommand, SandboxStoreError> {
     let parent = state
+        .domain
         .sandboxes
         .get(&agent.sandbox_id)
         .ok_or(SandboxStoreError::NotFound)?;

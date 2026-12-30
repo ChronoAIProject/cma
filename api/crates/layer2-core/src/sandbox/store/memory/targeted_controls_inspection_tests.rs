@@ -3,7 +3,7 @@ use super::*;
 #[tokio::test]
 async fn pure_output_can_refresh_a_stale_observation_without_reopening_admission() {
     let (store, mut agent, mut request, source) = fixture().await;
-    let parent = store.lock().sandboxes[&agent.sandbox_id].clone();
+    let parent = store.lock().domain.sandboxes[&agent.sandbox_id].clone();
     agent.revision += 2;
     let refused = Err(CommandLedgerError::Conflict);
     assert_eq!(

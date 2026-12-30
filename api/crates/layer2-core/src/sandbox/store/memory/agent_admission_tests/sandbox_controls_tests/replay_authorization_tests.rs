@@ -40,7 +40,7 @@ impl PlatformSpendLedger for RevokeDuringRead {
 async fn replay_rechecks_policy(operator_stop: bool) {
     let f = Fixture::new().await;
     let share = f.share(ShareMode::OrgRoles, None).await;
-    let revision = f.store.lock().sandboxes[&sandbox(4).id].revision;
+    let revision = f.store.lock().domain.sandboxes[&sandbox(4).id].revision;
     f.admit("recipient", SandboxControl::Revive, "revive-race", revision)
         .await
         .unwrap();
@@ -93,7 +93,7 @@ async fn replay_rechecks_policy(operator_stop: bool) {
     );
     let after = f.store.lock().clone();
     assert_eq!(after.sandbox_controls, before.sandbox_controls);
-    assert_eq!(after.sandboxes, before.sandboxes);
+    assert_eq!(after.domain.sandboxes, before.domain.sandboxes);
     assert_eq!(after.sandbox_events, before.sandbox_events);
 }
 

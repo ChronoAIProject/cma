@@ -87,7 +87,7 @@ async fn agent_control_lineage_corruption_rolls_back_without_mutating_the_agent(
                         .sandbox_id = SandboxId("sbx_other".into());
                 }
                 "sandbox" => {
-                    state.sandboxes.get_mut(&agent.sandbox_id).unwrap().owner =
+                    state.domain.sandboxes.get_mut(&agent.sandbox_id).unwrap().owner =
                         SubjectId::new("stranger");
                 }
                 "agent_key" => {

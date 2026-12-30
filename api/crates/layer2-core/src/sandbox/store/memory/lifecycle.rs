@@ -49,6 +49,7 @@ impl SandboxAdmissionStore for InMemorySandboxStore {
         }
         super::admission::require_operator_open(&state, admission.admission_cause())?;
         let live = state
+            .domain
             .sandboxes
             .values()
             .filter(|sandbox| {
@@ -69,7 +70,7 @@ impl SandboxAdmissionStore for InMemorySandboxStore {
         };
         if live >= usize::from(live_limit) {
             let mut usage = crate::sandbox::SandboxQuotaUsage::default();
-            for sandbox in state.sandboxes.values().filter(|sandbox| {
+            for sandbox in state.domain.sandboxes.values().filter(|sandbox| {
                 sandbox.owner == admission.sandbox.owner && sandbox.retired_at.is_none()
             }) {
                 match sandbox.status {
@@ -120,7 +121,7 @@ impl SandboxAdmissionStore for InMemorySandboxStore {
         }
         let mut candidate = state.clone();
         let id = sandbox.id.clone();
-        create_record!(candidate, sandboxes, id.clone(), sandbox.clone())?;
+        create_record!(candidate.domain, sandboxes, id.clone(), sandbox.clone())?;
         if let Some(policy) = resource_policy {
             candidate.resource_policies.insert(id.clone(), policy);
         }
@@ -160,7 +161,7 @@ impl SandboxWorkerStore for InMemorySandboxStore {
     ) -> Result<Option<String>, SandboxStoreError> {
         let state = self.lock();
         if !crate::sandbox::store::sandbox_content_matches(
-            state.sandboxes.get(&sandbox.id),
+            state.domain.sandboxes.get(&sandbox.id),
             sandbox,
         ) {
             return Err(SandboxStoreError::Conflict);
@@ -187,6 +188,7 @@ impl SandboxWorkerStore for InMemorySandboxStore {
         }
         let mut ids: Vec<_> = self
             .lock()
+            .domain
             .sandboxes
             .values()
             .filter(|sandbox| sandbox.work.is_due(now))
@@ -205,7 +207,7 @@ impl SandboxWorkerStore for InMemorySandboxStore {
         lease_expires_at: String,
     ) -> Result<Option<Sandbox>, SandboxStoreError> {
         let mut state = self.lock();
-        let Some(current) = state.sandboxes.get(id) else {
+        let Some(current) = state.domain.sandboxes.get(id) else {
             return Ok(None);
         };
         if !current.work.is_due(&now)
@@ -228,7 +230,7 @@ impl SandboxWorkerStore for InMemorySandboxStore {
         claimed.validate().map_err(|error| {
             SandboxStoreError::Corrupt(format!("claimed sandbox is invalid: {error}"))
         })?;
-        state.sandboxes.insert(id.clone(), claimed.clone());
+        state.domain.sandboxes.insert(id.clone(), claimed.clone());
         Ok(Some(claimed))
     }
 
@@ -255,7 +257,7 @@ impl SandboxWorkerStore for InMemorySandboxStore {
         };
         let until = super::super::work_lease::renewal_deadline(now, requested_until)?;
         let mut state = self.lock();
-        let Some(current) = state.sandboxes.get_mut(&claimed.id) else {
+        let Some(current) = state.domain.sandboxes.get_mut(&claimed.id) else {
             return Ok(None);
         };
         fn operation_fence(
@@ -301,7 +303,7 @@ impl SandboxWorkerStore for InMemorySandboxStore {
         now: &str,
     ) -> Result<(), SandboxStoreError> {
         let mut state = self.lock();
-        let sandbox = state.sandboxes.get(id).ok_or(SandboxStoreError::NotFound)?;
+        let sandbox = state.domain.sandboxes.get(id).ok_or(SandboxStoreError::NotFound)?;
         if sandbox.retirement_archive_pending()
             || state
                 .domain
@@ -325,7 +327,7 @@ impl SandboxWorkerStore for InMemorySandboxStore {
             .filter(|agent| &agent.sandbox_id == id)
             .map(|agent| agent.id.clone())
             .collect();
-        state.sandboxes.remove(id);
+        state.domain.sandboxes.remove(id);
         state.domain.runtime_loss_images.remove(id);
         state
             .sandbox_admissions
@@ -354,9 +356,7 @@ impl SandboxWorkerStore for InMemorySandboxStore {
 }
 
 fn name_in_use(state: &State, owner: &SubjectId, name: &str) -> bool {
-    state.sandboxes.values().any(|sandbox| {
-        &sandbox.owner == owner && sandbox.name == name && sandbox.retired_at.is_none()
-    })
+    state.domain.sandbox_name_in_use(owner, name)
 }
 
 fn allocated_name(state: &State, owner: &SubjectId, base: &str) -> String {
@@ -379,6 +379,7 @@ fn sandbox_admission_replay(
         return Ok(None);
     };
     let matching_ids = state
+        .domain
         .sandboxes
         .values()
         .filter(|sandbox| sandbox.owner == *owner && sandbox.origin == *origin)
@@ -397,7 +398,7 @@ fn sandbox_admission_replay(
             ))
         };
     };
-    let sandbox = state.sandboxes.get(sandbox_id).ok_or_else(|| {
+    let sandbox = state.domain.sandboxes.get(sandbox_id).ok_or_else(|| {
         SandboxStoreError::Corrupt("sandbox admission points to a missing aggregate".into())
     })?;
     if matching_ids.as_slice() != [sandbox_id]

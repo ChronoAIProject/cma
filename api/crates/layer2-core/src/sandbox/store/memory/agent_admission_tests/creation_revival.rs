@@ -10,7 +10,7 @@ use crate::sandbox::{AgentCleanupDebt, SandboxEventKind};
 
 fn pause(store: &InMemorySandboxStore) -> Sandbox {
     let mut state = store.lock();
-    let parent = state.sandboxes.get_mut(&sandbox(4).id).unwrap();
+    let parent = state.domain.sandboxes.get_mut(&sandbox(4).id).unwrap();
     let mut suspended = crate::sandbox::lifecycle_test_support::sandbox()
         .runtime
         .unwrap();
@@ -89,6 +89,7 @@ async fn paused_agent_admission_revives_once_and_replay_keeps_the_reservation() 
     claimed.hydrate_operation_lease(Some(claimed_lease));
     store
         .lock()
+        .domain
         .sandboxes
         .insert(parent.id.clone(), claimed.clone());
     store

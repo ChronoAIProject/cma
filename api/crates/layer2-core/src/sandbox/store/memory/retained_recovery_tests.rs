@@ -32,7 +32,7 @@ fn fixture() -> (Arc<InMemorySandboxStore>, crate::Caller, SandboxId) {
     child.conversation.runtime_generation = Some(1);
     {
         let mut state = store.lock();
-        state.sandboxes.insert(id.clone(), sandbox);
+        state.domain.sandboxes.insert(id.clone(), sandbox);
         state
             .domain
             .agent_logs
@@ -57,6 +57,7 @@ impl RetainedRecoveryInspector for Inspector {
         if self.change {
             self.store
                 .lock()
+                .domain
                 .sandboxes
                 .get_mut(&snapshot.sandbox.id)
                 .unwrap()
@@ -65,6 +66,7 @@ impl RetainedRecoveryInspector for Inspector {
         if self.change_owner {
             self.store
                 .lock()
+                .domain
                 .sandboxes
                 .get_mut(&snapshot.sandbox.id)
                 .unwrap()
@@ -134,7 +136,7 @@ async fn outstanding_capture_defers_native_recovery_inspection() {
     let service = RetainedRecoveryService::new(store.clone(), evidence.clone());
     let before = {
         let mut state = store.lock();
-        let sandbox = state.sandboxes.get_mut(&id).unwrap();
+        let sandbox = state.domain.sandboxes.get_mut(&id).unwrap();
         sandbox.lifecycle.checkpoint_capture = Some(
             serde_json::from_value(serde_json::json!({
                 "capture_id": "a".repeat(64),

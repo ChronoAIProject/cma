@@ -69,7 +69,7 @@ pub(super) fn apply(
         &binding,
         &previous,
         state.domain.agents.get(&previous.agent_id),
-        state.sandboxes.get(&binding.sandbox_id),
+        state.domain.sandboxes.get(&binding.sandbox_id),
         state.domain.workspaces.get(&binding.workspace_id),
     )?;
     super::admission::require_operator_open(state, crate::admission::AdmissionCause::Fresh)?;

@@ -412,6 +412,7 @@ pub(super) fn reserve(
         .get(&request.envelope.agent_id)
         .ok_or(CommandLedgerError::NotFound)?;
     let parent = state
+        .domain
         .sandboxes
         .get(&agent.sandbox_id)
         .ok_or(CommandLedgerError::NotFound)?;

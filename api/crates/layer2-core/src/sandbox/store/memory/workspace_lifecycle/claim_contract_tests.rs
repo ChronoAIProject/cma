@@ -323,13 +323,14 @@ async fn create_workspace_memory_declines_before_lease_conflict_and_commits_neit
             .unwrap()
             .lease
             .op_fence = i64::MAX as u64;
-        state.sandboxes.get_mut(&f.parent.id).unwrap().status = SandboxStatus::Rotating;
+        state.domain.sandboxes.get_mut(&f.parent.id).unwrap().status = SandboxStatus::Rotating;
     }
     let before = f.operation();
     let events = f.events().await;
     assert_eq!(f.claim("member-a", &candidate, 0, 15).await.unwrap(), None);
     f.store
         .lock()
+        .domain
         .sandboxes
         .insert(f.parent.id.clone(), f.parent.clone());
     assert_eq!(

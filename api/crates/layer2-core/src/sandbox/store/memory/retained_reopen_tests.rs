@@ -29,7 +29,7 @@ fn insert(
     let id = parent.id.clone();
     {
         let mut state = store.lock();
-        state.sandboxes.insert(id.clone(), parent);
+        state.domain.sandboxes.insert(id.clone(), parent);
         for mut agent in snapshot.retained.agents {
             let logs = [
                 AgentLogKind::Created {
@@ -91,6 +91,7 @@ impl RetainedReopenVerifier for Verifier {
             match self.race {
                 1 => {
                     state
+                        .domain
                         .sandboxes
                         .get_mut(&snapshot.retained.sandbox.id)
                         .unwrap()
@@ -121,6 +122,7 @@ impl RetainedReopenVerifier for Verifier {
                 }
                 5 => {
                     state
+                        .domain
                         .sandboxes
                         .get_mut(&snapshot.retained.sandbox.id)
                         .unwrap()
@@ -147,7 +149,7 @@ async fn idle_reopen_refuses_a_live_child_before_observing_a_replacement_boot() 
         let (store, caller, id) = fixture();
         let parent = {
             let mut state = store.lock();
-            let parent = state.sandboxes.get_mut(&id).unwrap();
+            let parent = state.domain.sandboxes.get_mut(&id).unwrap();
             parent.failure.as_mut().unwrap().class = "runtime_lost".into();
             let parent = parent.clone();
             if live_child {
@@ -277,7 +279,7 @@ async fn exactly_one_admission_and_original_receipt_survive_progress_and_disabli
     );
     {
         let mut state = store.lock();
-        let parent = state.sandboxes.get_mut(&id).unwrap();
+        let parent = state.domain.sandboxes.get_mut(&id).unwrap();
         parent.revision += 1;
     }
     let (disabled, verifier) = service(&store, false, 0);

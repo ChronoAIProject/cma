@@ -181,7 +181,7 @@ async fn maintenance_discovery_and_scheduling_reject_corrupt_sandbox_identity() 
     let store = InMemorySandboxStore::default();
     let key = SandboxId("sbx_stored_key".into());
     let value = stored_sandbox("sbx_embedded_id", "owner-a");
-    store.lock().sandboxes.insert(key.clone(), value);
+    store.lock().domain.sandboxes.insert(key.clone(), value);
 
     assert!(matches!(
         store
@@ -349,6 +349,7 @@ async fn corrupt_or_missing_inactivity_authority_never_mutates_or_emits() {
     let (sandbox_store, corrupt_sandbox, _) = idle_fixture("sbx_corrupt_sandbox");
     sandbox_store
         .lock()
+        .domain
         .sandboxes
         .get_mut(&corrupt_sandbox.id)
         .unwrap()
@@ -701,7 +702,7 @@ fn idle_fixture(id: &str) -> (InMemorySandboxStore, Sandbox, Agent) {
     let live = stored_agent(&value, "agt_idle", "conversation-idle", 1);
     {
         let mut state = store.lock();
-        state.sandboxes.insert(value.id.clone(), value.clone());
+        state.domain.sandboxes.insert(value.id.clone(), value.clone());
         state.domain.agents.insert(live.id.clone(), live.clone());
     }
     insert_logs(&store, &live.id, &[IDLE_AT]);

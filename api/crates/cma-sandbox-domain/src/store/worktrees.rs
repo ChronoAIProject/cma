@@ -24,7 +24,7 @@ pub trait WorktreeStore: Send + Sync {
     ) -> Result<Page<Worktree>, SandboxStoreError>;
 }
 
-impl MemoryState {
+impl<Request> MemoryState<Request> {
     pub fn create_worktree(&mut self, worktree: Worktree) -> Result<(), SandboxStoreError> {
         if self.worktrees.values().any(|stored| {
             worktree_name_occupied(

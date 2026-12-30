@@ -14,7 +14,7 @@ const INVALID_SESSION_REQUEST: &str = "sandbox session request is invalid";
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 const MAX_SESSION_ID_BYTES: usize = 128;
 
-impl MemoryState {
+impl<Request> MemoryState<Request> {
     pub fn open_sandbox_session(
         &mut self,
         sandbox_id: &SandboxId,

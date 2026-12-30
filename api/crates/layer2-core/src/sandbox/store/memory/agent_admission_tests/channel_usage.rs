@@ -129,6 +129,7 @@ async fn channel_usage_manual_and_trigger_origins_survive_attach_use_reset_detac
             state.domain.agents.get_mut(id).unwrap().profile.revision += 1;
             state.domain.agents.get_mut(id).unwrap().status = AgentStatus::Deleted;
             state
+                .domain
                 .sandboxes
                 .get_mut(&creation.agent.sandbox_id)
                 .unwrap()

@@ -47,6 +47,7 @@ pub(super) fn apply(
         .get(&request.command.envelope.agent_id)
         .ok_or(CommandLedgerError::NotFound)?;
     let parent = state
+        .domain
         .sandboxes
         .get(&agent.sandbox_id)
         .ok_or(CommandLedgerError::NotFound)?;

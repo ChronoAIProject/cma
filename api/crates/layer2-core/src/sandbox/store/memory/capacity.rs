@@ -59,6 +59,7 @@ pub(super) fn read(
     let mut counts: Vec<(SandboxStatus, u64)> = Vec::new();
     let mut retiring_released = 0;
     for sandbox in state
+        .domain
         .sandboxes
         .values()
         .filter(|sandbox| &sandbox.owner == owner && sandbox.retired_at.is_none())

@@ -19,7 +19,7 @@ fn parked_update(
     }
     {
         let mut state = store.lock();
-        let row = state.sandboxes.get_mut(&id).unwrap();
+        let row = state.domain.sandboxes.get_mut(&id).unwrap();
         if let Some(origin) = origin {
             row.origin = SandboxOrigin::Lifecycle {
                 operation_id: "managed-creation".into(),
@@ -405,7 +405,7 @@ async fn rotation_recovery_keeps_the_admitted_image_until_an_explicit_retry() {
             }
             if automatic {
                 let mut state = store.lock();
-                let sandbox = state.sandboxes.get_mut(&id).unwrap();
+                let sandbox = state.domain.sandboxes.get_mut(&id).unwrap();
                 sandbox.lifecycle.unpublished_recovery_attempted = false;
                 sandbox.runtime.as_mut().unwrap().runtime_version = "image-v2".into();
             }

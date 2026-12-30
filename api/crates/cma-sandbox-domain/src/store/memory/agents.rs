@@ -7,7 +7,7 @@ use crate::store::SandboxStoreError;
 use super::agent_rules::{agent_belongs_to_owner, agent_occupies_worktree, check_fresh_agent};
 use super::MemoryState;
 
-impl MemoryState {
+impl<Request> MemoryState<Request> {
     // formal: open — Check empty admission evidence before live Worktree uniqueness and the revision guard.
     pub fn create_agent(&mut self, agent: Agent) -> Result<(), SandboxStoreError> {
         check_fresh_agent(

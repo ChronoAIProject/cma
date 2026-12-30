@@ -1,0 +1,95 @@
+use cma_types::{SandboxId, SubjectId};
+
+use crate::execution::ProvisioningExecution;
+use crate::sandbox::{ProviderRequest, Sandbox};
+use crate::store::SandboxStoreError;
+use crate::{create_record, save_record};
+
+use super::sandbox_rules::{check_direct_sandbox_admission, sandbox_name_reserved};
+use super::MemoryState;
+
+impl<Request> MemoryState<Request> {
+    // formal: open — Prove which retained rows can reserve the requested name.
+    pub fn sandbox_name_in_use(&self, owner: &SubjectId, name: &str) -> bool {
+        self.sandboxes.values().any(|stored| {
+            sandbox_name_reserved(
+                stored.owner.as_str(),
+                &stored.name,
+                owner.as_str(),
+                name,
+                stored.retired_at.is_some(),
+            )
+        })
+    }
+
+    // formal: open — Prove the order of admission, name occupancy and revision checks.
+    pub fn create_sandbox(&mut self, sandbox: Sandbox<Request>) -> Result<(), SandboxStoreError> {
+        check_direct_sandbox_admission(
+            sandbox.lifecycle.custom_runtime.is_some(),
+            sandbox.lifecycle.runtime_migration_admission.is_some(),
+            !sandbox.credential.service_grants.is_empty(),
+            sandbox.credential.service_scope.is_some(),
+            sandbox.origin.replay_key().is_some(),
+        )?;
+        if self.sandbox_name_in_use(&sandbox.owner, &sandbox.name) {
+            return Err(SandboxStoreError::Duplicate);
+        }
+        let id = sandbox.id.clone();
+        create_record!(self, sandboxes, id, sandbox)
+    }
+}
+
+impl<Request: Clone> MemoryState<Request> {
+    // formal: no decision — Clone the record at the caller’s exact key.
+    pub fn get_sandbox(&self, id: &SandboxId) -> Option<Sandbox<Request>> {
+        self.sandboxes.get(id).cloned()
+    }
+
+    // formal: open — Prove the complete owner projection and cursor key.
+    pub fn sandbox_page_values(&self, owner: &SubjectId) -> Vec<(String, Sandbox<Request>)> {
+        self.sandboxes
+            .values()
+            .filter(|sandbox| &sandbox.owner == owner)
+            .map(|sandbox| (sandbox.id.to_string(), sandbox.clone()))
+            .collect()
+    }
+}
+
+impl<Request: ProviderRequest> MemoryState<Request> {
+    // formal: open — Prove all protected successor fields before the revision write.
+    pub fn save_sandbox(
+        &mut self,
+        expected_revision: u64,
+        sandbox: Sandbox<Request>,
+    ) -> Result<(), SandboxStoreError> {
+        let id = sandbox.id.clone();
+        if self.sandboxes.get(&id).is_some_and(|current| {
+            current.owner != sandbox.owner
+                || current.lifecycle.custom_runtime != sandbox.lifecycle.custom_runtime
+                || current.lifecycle.runtime_migration_admission
+                    != sandbox.lifecycle.runtime_migration_admission
+                || current
+                    .validate_retirement_archive_successor(&sandbox)
+                    .is_err()
+                || current.validate_service_access_successor(&sandbox).is_err()
+                || current
+                    .validate_unpublished_recovery_save(&sandbox)
+                    .is_err()
+                || ProvisioningExecution::validate_successor(
+                    current.work.execution,
+                    sandbox.work.execution,
+                )
+                .is_err()
+                || current
+                    .validate_checkpoint_capture_successor(&sandbox)
+                    .is_err()
+                || current.origin != sandbox.origin
+                || current
+                    .validate_runtime_generation_successor(&sandbox)
+                    .is_err()
+        }) {
+            return Err(SandboxStoreError::Conflict);
+        }
+        save_record!(self, sandboxes, id, expected_revision, sandbox)
+    }
+}

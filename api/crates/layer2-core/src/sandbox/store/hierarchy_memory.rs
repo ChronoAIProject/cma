@@ -59,7 +59,7 @@ impl HierarchyReadStore for InMemorySandboxStore {
     ) -> Result<Page<SandboxInventoryRecord>, SandboxStoreError> {
         let state = self.lock();
         let mut values = Vec::new();
-        for sandbox in state.sandboxes.values().filter(|sandbox| {
+        for sandbox in state.domain.sandboxes.values().filter(|sandbox| {
             &sandbox.owner == owner
                 && status.is_none_or(|expected| sandbox.status == expected)
                 && (!exclude_retired || sandbox.status != SandboxStatus::Retired)
@@ -87,7 +87,7 @@ impl HierarchyReadStore for InMemorySandboxStore {
         id: &SandboxId,
     ) -> Result<Option<SandboxHierarchyRecord>, SandboxStoreError> {
         let state = self.lock();
-        let Some(sandbox) = state.sandboxes.get(id).cloned() else {
+        let Some(sandbox) = state.domain.sandboxes.get(id).cloned() else {
             return Ok(None);
         };
         Ok(Some(SandboxHierarchyRecord {

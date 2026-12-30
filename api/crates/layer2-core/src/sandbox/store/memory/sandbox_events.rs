@@ -30,7 +30,7 @@ impl SandboxEventStore for InMemorySandboxStore {
         kind: SandboxEventKind,
     ) -> Result<SandboxEvent, SandboxStoreError> {
         let mut state = self.lock();
-        if !state.sandboxes.contains_key(sandbox_id) {
+        if !state.domain.sandboxes.contains_key(sandbox_id) {
             return Err(SandboxStoreError::NotFound);
         }
         append_sandbox_event(&mut state, sandbox_id, appended_at, kind)

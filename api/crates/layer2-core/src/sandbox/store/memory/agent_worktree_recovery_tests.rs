@@ -43,6 +43,7 @@ async fn failed_store(limit: u8) -> (InMemorySandboxStore, Agent) {
     {
         let mut state = store.lock();
         state
+            .domain
             .sandboxes
             .get_mut(&agent.sandbox_id)
             .unwrap()
@@ -146,7 +147,7 @@ async fn recovery_keeps_agent_history_provenance_and_failed_worktree_while_alloc
     creation.validate_replay().unwrap();
     crate::sandbox::agent_reads_fold::fold_agent_log(&next, &state.domain.agent_logs[&next.id])
         .unwrap();
-    let parent = &state.sandboxes[&next.sandbox_id];
+    let parent = &state.domain.sandboxes[&next.sandbox_id];
     let provenance = crate::sandbox::AgentCreationProvenance::from_legacy(
         &next,
         parent,
@@ -290,6 +291,7 @@ async fn recovery_requires_idle_parents_preserves_quota_and_rejects_overlapping_
             match case {
                 0 => {
                     state
+                        .domain
                         .sandboxes
                         .get_mut(&original.sandbox_id)
                         .unwrap()
@@ -297,6 +299,7 @@ async fn recovery_requires_idle_parents_preserves_quota_and_rejects_overlapping_
                 }
                 1 => {
                     state
+                        .domain
                         .sandboxes
                         .get_mut(&original.sandbox_id)
                         .unwrap()

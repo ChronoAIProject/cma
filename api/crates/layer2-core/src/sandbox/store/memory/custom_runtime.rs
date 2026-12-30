@@ -12,6 +12,7 @@ pub(super) fn admit(
     {
         let state = store.lock();
         let current = state
+            .domain
             .sandboxes
             .get(admission.sandbox_id())
             .ok_or(SandboxStoreError::NotFound)?;
@@ -23,6 +24,7 @@ pub(super) fn admit(
         .map_err(|_| SandboxStoreError::Conflict)?;
     let mut state = store.lock();
     let current = state
+        .domain
         .sandboxes
         .get(admission.sandbox_id())
         .cloned()
@@ -65,29 +67,9 @@ pub(super) fn admit(
     })?;
     super::maintenance::persist_application(&mut state, application, admission.basis.admitted_at)?;
     state
+        .domain
         .sandboxes
         .get(&current.id)
         .cloned()
         .ok_or(SandboxStoreError::NotFound)
-}
-
-pub(super) fn validate_new_sandbox(sandbox: &Sandbox) -> Result<(), SandboxStoreError> {
-    if sandbox.lifecycle.custom_runtime.is_some()
-        || sandbox.lifecycle.runtime_migration_admission.is_some()
-    {
-        return Err(SandboxStoreError::InvalidTransaction(
-            "custom runtime authority requires retained migration admission",
-        ));
-    }
-    if !sandbox.credential.service_grants.is_empty() || sandbox.credential.service_scope.is_some() {
-        return Err(SandboxStoreError::InvalidTransaction(
-            "service access requires an existing sandbox and an atomic grant",
-        ));
-    }
-    if sandbox.origin.replay_key().is_some() {
-        return Err(SandboxStoreError::InvalidTransaction(
-            "origin-bound sandboxes require atomic admission",
-        ));
-    }
-    Ok(())
 }

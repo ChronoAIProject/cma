@@ -1,0 +1,7 @@
+--- a/src/store/memory/sandbox_rules.rs
++++ b/src/store/memory/sandbox_rules.rs
+@@ -43,3 +43,3 @@
+ ) -> bool {
+-    stored_owner == owner && stored_name == name && !retired
++    stored_owner == owner && stored_name == name
+ }

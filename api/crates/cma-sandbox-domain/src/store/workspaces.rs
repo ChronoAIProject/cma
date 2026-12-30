@@ -27,7 +27,7 @@ pub trait WorkspaceStore: Send + Sync {
     ) -> Result<Page<Workspace>, SandboxStoreError>;
 }
 
-impl MemoryState {
+impl<Request> MemoryState<Request> {
     pub fn create_workspace(&mut self, workspace: Workspace) -> Result<(), SandboxStoreError> {
         if self.workspaces.values().any(|stored| {
             workspace_name_occupied(

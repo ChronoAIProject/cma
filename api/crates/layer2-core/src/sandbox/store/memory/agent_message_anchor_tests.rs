@@ -12,6 +12,7 @@ impl InMemorySandboxStore {
     ) -> Result<(), SandboxStoreError> {
         let mut state = self.lock();
         let sandbox = state
+            .domain
             .sandboxes
             .get_mut(id)
             .ok_or(SandboxStoreError::NotFound)?;

@@ -128,7 +128,7 @@ fn memory_session_admission_preserves_refusal_order_and_lease_expiry() {
     let second = SandboxId("sandbox-2".into());
     let expires = "2026-01-01T00:01:00Z";
     let renewed = "2026-01-01T00:02:00Z";
-    let mut state = MemoryState::default();
+    let mut state: MemoryState = MemoryState::default();
 
     assert_eq!(
         state.open_sandbox_session(&first, "", expires, None),
@@ -229,12 +229,32 @@ fn activity_window_respects_uncertainty_and_checked_time() {
     assert!(current(1_031_000));
     assert!(!current(1_003_999));
     assert!(!current(1_031_001));
-    assert!(!activity_window_is_current(100_001, 1_002_000, 1_003_000, 1_000, 1_004_000));
-    assert!(!activity_window_is_current(i64::MAX, i64::MAX, i64::MAX, 1, i64::MAX));
+    assert!(!activity_window_is_current(
+        100_001, 1_002_000, 1_003_000, 1_000, 1_004_000
+    ));
+    assert!(!activity_window_is_current(
+        i64::MAX,
+        i64::MAX,
+        i64::MAX,
+        1,
+        i64::MAX
+    ));
     assert!(!activity_window_is_current(1, i64::MIN, 1, 1, 2));
-    assert!(!activity_window_is_current(1, i64::MAX - 1, i64::MAX, 1, i64::MAX));
+    assert!(!activity_window_is_current(
+        1,
+        i64::MAX - 1,
+        i64::MAX,
+        1,
+        i64::MAX
+    ));
     assert!(!activity_window_is_current(i64::MIN, 1, 1, 0, 1));
-    assert!(activity_window_is_current(1, i64::MAX, i64::MAX, 0, i64::MAX));
+    assert!(activity_window_is_current(
+        1,
+        i64::MAX,
+        i64::MAX,
+        0,
+        i64::MAX
+    ));
 }
 
 #[test]
@@ -328,13 +348,19 @@ fn workspace_store_preserves_name_scope_execution_and_revision_order() {
         revision: 1,
     };
     original.work.execution = Some(ProvisioningExecution::default());
-    let mut state = MemoryState::default();
+    let mut state: MemoryState = MemoryState::default();
     state.create_workspace(original.clone()).unwrap();
     let mut replacement = original.clone();
     replacement.id = WorkspaceId("workspace-a".into());
     replacement.revision = 9;
-    assert_eq!(state.create_workspace(replacement.clone()), Err(SandboxStoreError::Duplicate));
-    assert_eq!(state.save_workspace(1, replacement.clone()), Err(SandboxStoreError::NotFound));
+    assert_eq!(
+        state.create_workspace(replacement.clone()),
+        Err(SandboxStoreError::Duplicate)
+    );
+    assert_eq!(
+        state.save_workspace(1, replacement.clone()),
+        Err(SandboxStoreError::NotFound)
+    );
     let mut other = replacement.clone();
     other.sandbox_id = SandboxId("sandbox-b".into());
     other.id = WorkspaceId("workspace-c".into());
@@ -343,22 +369,41 @@ fn workspace_store_preserves_name_scope_execution_and_revision_order() {
     let mut changed = original.clone();
     changed.revision = 2;
     changed.work.execution = None;
-    assert_eq!(state.save_workspace(1, changed), Err(SandboxStoreError::Conflict));
+    assert_eq!(
+        state.save_workspace(1, changed),
+        Err(SandboxStoreError::Conflict)
+    );
     assert_eq!(state.get_workspace(&original.id), Some(original.clone()));
     let mut removed = original.clone();
     removed.revision = 2;
     removed.status = WorkspaceStatus::Removed;
     removed.removed_at = Some(now.into());
-    assert_eq!(state.save_workspace(0, removed.clone()), Err(SandboxStoreError::Conflict));
+    assert_eq!(
+        state.save_workspace(0, removed.clone()),
+        Err(SandboxStoreError::Conflict)
+    );
     state.save_workspace(1, removed.clone()).unwrap();
-    assert_eq!(state.create_workspace(replacement.clone()), Err(SandboxStoreError::Conflict));
+    assert_eq!(
+        state.create_workspace(replacement.clone()),
+        Err(SandboxStoreError::Conflict)
+    );
     replacement.revision = 1;
     state.create_workspace(replacement.clone()).unwrap();
-    let first = state.list_workspaces(&sandbox, &PageRequest::new(1, None).unwrap()).unwrap();
+    let first = state
+        .list_workspaces(&sandbox, &PageRequest::new(1, None).unwrap())
+        .unwrap();
     assert_eq!(first.items, vec![replacement]);
     assert_eq!(first.next.as_deref(), Some("workspace-a"));
-    let last = state.list_workspaces(&sandbox, &PageRequest::new(1, first.next).unwrap()).unwrap();
-    assert_eq!(last, Page { items: vec![removed], next: None });
+    let last = state
+        .list_workspaces(&sandbox, &PageRequest::new(1, first.next).unwrap())
+        .unwrap();
+    assert_eq!(
+        last,
+        Page {
+            items: vec![removed],
+            next: None
+        }
+    );
 }
 
 #[test]
@@ -381,7 +426,7 @@ fn worktree_store_checks_workspace_name_before_revision_and_pages_by_id() {
         agent_id: None,
         revision: 1,
     };
-    let mut state = MemoryState::default();
+    let mut state: MemoryState = MemoryState::default();
     state.create_worktree(first.clone()).unwrap();
     let mut duplicate = first.clone();
     duplicate.id = WorktreeId("worktree-a".into());
@@ -497,7 +542,7 @@ fn agent_store_checks_creation_evidence_before_worktree_and_pages_only_the_owner
         origin: AgentOrigin::Manual,
         revision: 1,
     };
-    let mut state = MemoryState::default();
+    let mut state: MemoryState = MemoryState::default();
     state.create_agent(first.clone()).unwrap();
     let mut replacement = first.clone();
     replacement.id = AgentId("agent-a".into());
@@ -595,10 +640,18 @@ fn activity_source_and_watermark_boundaries() {
     assert!(!valid_activity_identity(""));
     assert!(valid_activity_identity(&"x".repeat(512)));
     assert!(!valid_activity_identity(&"x".repeat(513)));
-    assert!(valid_activity_header(1, 5_001, 1, "db", "p", "p", "tracker"));
-    assert!(!valid_activity_header(1, 5_002, 1, "db", "p", "p", "tracker"));
-    assert!(!valid_activity_header(1, 5_001, 0, "db", "p", "p", "tracker"));
-    assert!(!valid_activity_header(1, 5_001, 1, "db", "p", "q", "tracker"));
+    assert!(valid_activity_header(
+        1, 5_001, 1, "db", "p", "p", "tracker"
+    ));
+    assert!(!valid_activity_header(
+        1, 5_002, 1, "db", "p", "p", "tracker"
+    ));
+    assert!(!valid_activity_header(
+        1, 5_001, 0, "db", "p", "p", "tracker"
+    ));
+    assert!(!valid_activity_header(
+        1, 5_001, 1, "db", "p", "q", "tracker"
+    ));
     assert!(!valid_activity_header(1, 5_001, 1, "", "p", "p", "tracker"));
     assert!(!valid_activity_header(1, 5_001, 1, "db", "p", "p", ""));
     assert!(activity_watermark_preserved(10, 5, 10, 5));
@@ -667,10 +720,16 @@ fn session_dimensions_and_time_boundaries() {
 fn page_selection_and_history_boundaries() {
     use cma_sandbox_domain::store::{check_store_page_limit, event_is_after, store_page_selection};
 
-    assert_eq!(check_store_page_limit(0), Err(SandboxStoreError::InvalidPage));
+    assert_eq!(
+        check_store_page_limit(0),
+        Err(SandboxStoreError::InvalidPage)
+    );
     assert_eq!(check_store_page_limit(1), Ok(1));
     assert_eq!(check_store_page_limit(200), Ok(200));
-    assert_eq!(check_store_page_limit(201), Err(SandboxStoreError::InvalidPage));
+    assert_eq!(
+        check_store_page_limit(201),
+        Err(SandboxStoreError::InvalidPage)
+    );
     assert_eq!(store_page_selection(0, 1), (0, None));
     assert_eq!(store_page_selection(2, 0), (0, None));
     assert_eq!(store_page_selection(2, 2), (2, None));
@@ -681,18 +740,30 @@ fn page_selection_and_history_boundaries() {
     assert!(!event_is_after(6, 7));
     assert!(!event_is_after(u64::MAX, u64::MAX));
     assert_eq!(bounded_events(Some(&[1, 2, 3]), 1, 1, |n| *n), Ok(vec![2]));
-    let values = vec![("b".to_string(), 1), ("a".to_string(), 2), ("b".to_string(), 3)];
+    let values = vec![
+        ("b".to_string(), 1),
+        ("a".to_string(), 2),
+        ("b".to_string(), 3),
+    ];
     let request = PageRequest::new(2, None).unwrap();
     let first = page(values.clone(), &request).unwrap();
     assert_eq!(first.items, vec![2, 1]);
     assert_eq!(first.next.as_deref(), Some("b"));
     let next = PageRequest::new(2, first.next).unwrap();
-    assert_eq!(page(values, &next).unwrap(), Page { items: vec![], next: None });
+    assert_eq!(
+        page(values, &next).unwrap(),
+        Page {
+            items: vec![],
+            next: None
+        }
+    );
 }
 
 #[test]
 fn activity_vector_requires_complete_row_and_log_stamps() {
-    use cma_sandbox_domain::store::runtime_activity::{RuntimeActivityRecord, RuntimeActivityVector};
+    use cma_sandbox_domain::store::runtime_activity::{
+        RuntimeActivityRecord, RuntimeActivityVector,
+    };
 
     let sandbox = RuntimeActivityRecord {
         id: "sandbox".into(),
@@ -774,4 +845,143 @@ fn store_name_scope_and_retirement_boundaries() {
     assert!(worktree_name_occupied("a", "n", "a", "n"));
     assert!(!worktree_name_occupied("a", "n", "b", "n"));
     assert!(!worktree_name_occupied("a", "n", "a", "N"));
+}
+
+#[test]
+fn sandbox_store_preserves_direct_admission_and_owner_scope() {
+    use cma_sandbox_domain::credential::{SandboxCredentialState, SandboxSignInState};
+    use cma_sandbox_domain::profiles::{
+        ModelAccess, SandboxProfileContent, SandboxProfileSnapshot,
+    };
+    use cma_sandbox_domain::provision::SandboxWorkState;
+    use cma_sandbox_domain::sandbox::{Sandbox, SandboxLimits};
+    use cma_sandbox_domain::sandbox_origin::SandboxOrigin;
+    use cma_sandbox_domain::store::check_direct_sandbox_admission;
+    use cma_types::{SandboxProfileId, SubjectId};
+
+    let runtime = Err(SandboxStoreError::InvalidTransaction(
+        "custom runtime authority requires retained migration admission",
+    ));
+    let services = Err(SandboxStoreError::InvalidTransaction(
+        "service access requires an existing sandbox and an atomic grant",
+    ));
+    let origin = Err(SandboxStoreError::InvalidTransaction(
+        "origin-bound sandboxes require atomic admission",
+    ));
+    assert_eq!(
+        check_direct_sandbox_admission(true, false, true, true, true),
+        runtime
+    );
+    assert_eq!(
+        check_direct_sandbox_admission(false, true, true, true, true),
+        runtime
+    );
+    assert_eq!(
+        check_direct_sandbox_admission(false, false, true, false, true),
+        services
+    );
+    assert_eq!(
+        check_direct_sandbox_admission(false, false, false, true, true),
+        services
+    );
+    let now = "2026-01-01T00:00:00Z";
+    let owner = SubjectId("owner".into());
+    let first: Sandbox<()> = Sandbox {
+        id: SandboxId("sandbox-b".into()),
+        owner: owner.clone(),
+        name: "research".into(),
+        origin: SandboxOrigin::Manual,
+        profile: SandboxProfileSnapshot {
+            id: SandboxProfileId("profile-1".into()),
+            revision: 1,
+            digest: "a".repeat(64),
+            always_on: None,
+            content: SandboxProfileContent {
+                cpu_millis: 1_000,
+                memory_mib: 2_048,
+                runtime_image: None,
+                service_scopes: vec![],
+                agent_provider: Default::default(),
+                model_access: ModelAccess::ChronoaiManaged,
+                max_workspaces: 1,
+                max_agents_per_workspace: 1,
+                workspace_profiles: vec![],
+                software_install_commands: vec![],
+                environment_variables: vec![],
+            },
+        },
+        status: SandboxStatus::Active,
+        failure: None,
+        runtime: None,
+        credential: SandboxCredentialState {
+            source: Default::default(),
+            service_grants: vec![],
+            service_scope: None,
+            reaches: vec![],
+            key_generation: 0,
+            delivered: false,
+            current: None,
+            pending: None,
+            revoke_debt: vec![],
+            sign_in: SandboxSignInState::NotRequired,
+        },
+        work: SandboxWorkState::settled(now.into()),
+        limits: SandboxLimits {
+            max_workspaces: 1,
+            max_agents_per_workspace: 1,
+        },
+        lifecycle: Default::default(),
+        last_activity_at: now.into(),
+        created_at: now.into(),
+        updated_at: now.into(),
+        retired_at: None,
+        purge_after: None,
+        revision: 1,
+    };
+    let mut state = MemoryState::default();
+    state.create_sandbox(first.clone()).unwrap();
+    let mut next = first.clone();
+    next.id = SandboxId("sandbox-a".into());
+    next.revision = 2;
+    next.origin = SandboxOrigin::Trigger {
+        launch_id: "launch".into(),
+    };
+    assert_eq!(state.create_sandbox(next.clone()), origin);
+    next.origin = SandboxOrigin::Manual;
+    assert_eq!(
+        state.create_sandbox(next.clone()),
+        Err(SandboxStoreError::Duplicate)
+    );
+    assert_eq!(state.get_sandbox(&first.id), Some(first.clone()));
+    assert!(state.sandbox_name_in_use(&owner, "research"));
+    let mut foreign = first.clone();
+    foreign.id = SandboxId("sandbox-c".into());
+    foreign.owner = SubjectId("other".into());
+    state.create_sandbox(foreign).unwrap();
+    let mut candidate = state.clone();
+    let stored = candidate.sandboxes.get_mut(&first.id).unwrap();
+    stored.retired_at = Some(now.into());
+    stored.status = SandboxStatus::Retired;
+    assert!(!candidate.sandbox_name_in_use(&owner, "research"));
+    assert!(state.sandbox_name_in_use(&owner, "research"));
+    assert_eq!(
+        candidate.create_sandbox(next.clone()),
+        Err(SandboxStoreError::Conflict)
+    );
+    next.revision = 1;
+    candidate.create_sandbox(next.clone()).unwrap();
+    let head = page(
+        candidate.sandbox_page_values(&owner),
+        &PageRequest::new(1, None).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(head.items, vec![next]);
+    assert_eq!(head.next.as_deref(), Some("sandbox-a"));
+    let tail = page(
+        candidate.sandbox_page_values(&owner),
+        &PageRequest::new(1, head.next).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(tail.items, vec![candidate.get_sandbox(&first.id).unwrap()]);
+    assert_eq!(tail.next, None);
 }

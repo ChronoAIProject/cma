@@ -10,7 +10,7 @@ pub(super) fn capture(
     id: &SandboxId,
     at_ms: i64,
 ) -> Result<RuntimeActivityVector, SandboxStoreError> {
-    let sandbox = state.sandboxes.get(id).ok_or(SandboxStoreError::NotFound)?;
+    let sandbox = state.domain.sandboxes.get(id).ok_or(SandboxStoreError::NotFound)?;
     sandbox.validate().map_err(|_| invalid())?;
     let home = sandbox
         .lifecycle

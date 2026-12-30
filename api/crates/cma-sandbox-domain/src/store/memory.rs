@@ -9,6 +9,7 @@ use crate::agent_log_records::AgentLogEntry;
 use crate::lease::ActiveOpLease;
 use crate::provenance_records::AgentCreationProvenance;
 use crate::quota::SandboxQuotaOverride;
+use crate::sandbox::Sandbox;
 use crate::workspace::Workspace;
 use crate::worktree::Worktree;
 
@@ -17,12 +18,15 @@ mod agents;
 mod events;
 mod macros;
 mod names;
+mod sandbox_rules;
+mod sandboxes;
 mod sessions;
 
 pub use agent_rules::{agent_belongs_to_owner, agent_occupies_worktree, check_fresh_agent};
 pub use events::{bounded_events, event_is_after, next_event_sequence};
 pub use macros::{check_record_creation, check_record_save};
 pub use names::{store_parent_matches, workspace_name_occupied, worktree_name_occupied};
+pub use sandbox_rules::{check_direct_sandbox_admission, sandbox_name_reserved};
 pub use sessions::{
     check_session_dimensions, check_session_lease, check_session_observation, check_session_open,
     session_survives_observation,
@@ -38,8 +42,8 @@ pub struct MemoryAgentDeleteWitness {
 }
 
 /// The caller clones and commits this state with the other transaction records.
-#[derive(Clone, Default)]
-pub struct MemoryState {
+#[derive(Clone)]
+pub struct MemoryState<Request = ()> {
     pub runtime_loss_images: HashMap<SandboxId, (String, String)>,
     pub sandbox_quotas: HashMap<SubjectId, SandboxQuotaOverride>,
     pub agent_creation_provenance: HashMap<AgentId, AgentCreationProvenance>,
@@ -47,7 +51,27 @@ pub struct MemoryState {
     pub agent_logs: HashMap<AgentId, Vec<AgentLogEntry>>,
     pub agents: HashMap<AgentId, Agent>,
     pub agent_reuse_bindings: HashMap<(SubjectId, String), (AgentId, String)>,
+    pub sandboxes: HashMap<SandboxId, Sandbox<Request>>,
     pub sandbox_sessions: BTreeMap<(SandboxId, String), String>,
     pub workspaces: HashMap<WorkspaceId, Workspace>,
     pub worktrees: HashMap<WorktreeId, Worktree>,
+}
+
+impl<Request> Default for MemoryState<Request> {
+    // formal: no decision — Initialize every transaction collection as empty.
+    fn default() -> Self {
+        Self {
+            runtime_loss_images: HashMap::new(),
+            sandbox_quotas: HashMap::new(),
+            agent_creation_provenance: HashMap::new(),
+            agent_delete_witnesses: HashMap::new(),
+            agent_logs: HashMap::new(),
+            agents: HashMap::new(),
+            agent_reuse_bindings: HashMap::new(),
+            sandboxes: HashMap::new(),
+            sandbox_sessions: BTreeMap::new(),
+            workspaces: HashMap::new(),
+            worktrees: HashMap::new(),
+        }
+    }
 }

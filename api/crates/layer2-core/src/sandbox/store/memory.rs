@@ -52,7 +52,6 @@ mod sandbox_quotas_tests;
 mod suggestions;
 use cma_sandbox_domain::store::{bounded_events, next_event_sequence};
 mod custom_runtime;
-use custom_runtime::validate_new_sandbox;
 #[cfg(test)]
 mod launch_command_tests;
 mod lifecycle;
@@ -96,7 +95,7 @@ fn append_sandbox_event(
     appended_at: String,
     kind: SandboxEventKind,
 ) -> Result<SandboxEvent, SandboxStoreError> {
-    if !state.sandboxes.contains_key(sandbox_id) {
+    if !state.domain.sandboxes.contains_key(sandbox_id) {
         return Err(SandboxStoreError::NotFound);
     }
     let events = state.sandbox_events.entry(sandbox_id.clone()).or_default();
@@ -122,6 +121,7 @@ impl SandboxSessionStore for InMemorySandboxStore {
     ) -> Result<(), SandboxStoreError> {
         let mut state = self.lock();
         let status = state
+            .domain
             .sandboxes
             .get(sandbox_id)
             .map(|sandbox| sandbox.status);
@@ -185,7 +185,7 @@ impl SandboxStore for InMemorySandboxStore {
                 record.and_then(|record| SandboxLifecycleAdmission::from_applied(sandbox, record))
             );
         }
-        if state.sandboxes.get(&sandbox.id) != Some(sandbox) {
+        if state.domain.sandboxes.get(&sandbox.id) != Some(sandbox) {
             return Ok(None);
         }
         let transitions = state
@@ -266,7 +266,7 @@ impl SandboxStore for InMemorySandboxStore {
         key_sha256: Option<&str>,
     ) -> Result<crate::sandbox::RetainedReopenHistory, SandboxStoreError> {
         let state = self.lock();
-        let parent = state.sandboxes.get(id).ok_or(SandboxStoreError::NotFound)?;
+        let parent = state.domain.sandboxes.get(id).ok_or(SandboxStoreError::NotFound)?;
         let observed_parent = Some((parent.owner.clone(), parent.revision));
         let Some(receipts) = state.retained_reopen_receipts.get(id) else {
             return Ok(crate::sandbox::RetainedReopenHistory {
@@ -346,21 +346,11 @@ impl SandboxStore for InMemorySandboxStore {
     }
 
     async fn create_sandbox(&self, sandbox: Sandbox) -> Result<(), SandboxStoreError> {
-        validate_new_sandbox(&sandbox)?;
-        let mut state = self.lock();
-        if state.sandboxes.values().any(|stored| {
-            stored.owner == sandbox.owner
-                && stored.name == sandbox.name
-                && stored.retired_at.is_none()
-        }) {
-            return Err(SandboxStoreError::Duplicate);
-        }
-        let id = sandbox.id.clone();
-        create_record!(state, sandboxes, id, sandbox)
+        self.lock().domain.create_sandbox(sandbox)
     }
 
     async fn get_sandbox(&self, id: &SandboxId) -> Result<Option<Sandbox>, SandboxStoreError> {
-        Ok(self.lock().sandboxes.get(id).cloned())
+        Ok(self.lock().domain.get_sandbox(id))
     }
 
     async fn save_sandbox(
@@ -368,36 +358,7 @@ impl SandboxStore for InMemorySandboxStore {
         expected_revision: u64,
         sandbox: Sandbox,
     ) -> Result<(), SandboxStoreError> {
-        let id = sandbox.id.clone();
-        let mut state = self.lock();
-        if state.sandboxes.get(&id).is_some_and(|current| {
-            current.owner != sandbox.owner
-                || current.lifecycle.custom_runtime != sandbox.lifecycle.custom_runtime
-                || current.lifecycle.runtime_migration_admission
-                    != sandbox.lifecycle.runtime_migration_admission
-                || current
-                    .validate_retirement_archive_successor(&sandbox)
-                    .is_err()
-                || current.validate_service_access_successor(&sandbox).is_err()
-                || current
-                    .validate_unpublished_recovery_save(&sandbox)
-                    .is_err()
-                || crate::sandbox::ProvisioningExecution::validate_successor(
-                    current.work.execution,
-                    sandbox.work.execution,
-                )
-                .is_err()
-                || current
-                    .validate_checkpoint_capture_successor(&sandbox)
-                    .is_err()
-                || current.origin != sandbox.origin
-                || current
-                    .validate_runtime_generation_successor(&sandbox)
-                    .is_err()
-        }) {
-            return Err(SandboxStoreError::Conflict);
-        }
-        save_record!(state, sandboxes, id, expected_revision, sandbox)
+        self.lock().domain.save_sandbox(expected_revision, sandbox)
     }
 
     async fn list_sandboxes(
@@ -405,13 +366,7 @@ impl SandboxStore for InMemorySandboxStore {
         owner: &SubjectId,
         request: &PageRequest,
     ) -> Result<Page<Sandbox>, SandboxStoreError> {
-        let values = self
-            .lock()
-            .sandboxes
-            .values()
-            .filter(|sandbox| &sandbox.owner == owner)
-            .map(|sandbox| (sandbox.id.to_string(), sandbox.clone()))
-            .collect();
+        let values = self.lock().domain.sandbox_page_values(owner);
         page(values, request)
     }
 }

@@ -310,6 +310,7 @@ async fn late_failure_rolls_back_every_admission_artifact() {
     {
         let mut state = store.lock();
         state
+            .domain
             .sandboxes
             .get_mut(&SandboxId("sbx_agent_admission".into()))
             .unwrap()
@@ -319,7 +320,7 @@ async fn late_failure_rolls_back_every_admission_artifact() {
         let state = store.lock();
         (
             state.domain.workspaces[&workspace().id].clone(),
-            state.sandboxes[&sandbox(2).id].clone(),
+            state.domain.sandboxes[&sandbox(2).id].clone(),
             state.sandbox_events.clone(),
             state.domain.worktrees.len(),
             state.domain.agents.len(),
@@ -333,7 +334,7 @@ async fn late_failure_rolls_back_every_admission_artifact() {
     );
     let state = store.lock();
     assert_eq!(state.domain.workspaces[&workspace().id], before.0);
-    assert_eq!(state.sandboxes[&sandbox(2).id], before.1);
+    assert_eq!(state.domain.sandboxes[&sandbox(2).id], before.1);
     assert_eq!(state.sandbox_events, before.2);
     assert_eq!(state.domain.worktrees.len(), before.3);
     assert_eq!(state.domain.agents.len(), before.4);
@@ -354,7 +355,7 @@ async fn atomic_recheck_distinguishes_workspace_and_sandbox_readiness() {
     {
         let mut state = store.lock();
         state.domain.workspaces.get_mut(&workspace().id).unwrap().status = WorkspaceStatus::Ready;
-        state.sandboxes.get_mut(&sandbox(1).id).unwrap().status = SandboxStatus::Provisioning;
+        state.domain.sandboxes.get_mut(&sandbox(1).id).unwrap().status = SandboxStatus::Provisioning;
     }
     assert_eq!(
         store.admit_agent(admission("sandbox-not-ready")).await,

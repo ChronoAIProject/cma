@@ -22,7 +22,7 @@ async fn assert_startup_command(onboarding: Option<crate::sandbox::FirstMessageP
     use std::time::{Duration, SystemTime};
 
     let store = super::super::agent_admission_tests::ready_store(2).await;
-    bind_fixture_runtime(store.lock().sandboxes.values_mut().next().unwrap());
+    bind_fixture_runtime(store.lock().domain.sandboxes.values_mut().next().unwrap());
     let mut admission = super::super::agent_admission_tests::admission("memory-startup");
     admission.event_at = crate::rfc3339_at(SystemTime::now());
     if onboarding.is_some() {
@@ -106,6 +106,7 @@ async fn assert_startup_command(onboarding: Option<crate::sandbox::FirstMessageP
     let state_before_fault = store.lock().clone();
     store
         .lock()
+        .domain
         .sandboxes
         .get_mut(&agent.sandbox_id)
         .unwrap()
@@ -262,7 +263,7 @@ async fn stop_cancels_the_original_command_before_startup_ready() {
         )
         .unwrap(),
     );
-    bind_fixture_runtime(store.lock().sandboxes.values_mut().next().unwrap());
+    bind_fixture_runtime(store.lock().domain.sandboxes.values_mut().next().unwrap());
     let created = store.admit_agent(admission).await.unwrap();
     let agent = &created.creation().agent;
     let original = store.lock().agent_startup[&agent.id]
@@ -399,7 +400,7 @@ async fn profile_reuse_keeps_original_first_command_attribution() {
             .unwrap();
         let agent = &existing.creation().agent;
         if ready {
-            bind_fixture_runtime(store.lock().sandboxes.get_mut(&agent.sandbox_id).unwrap());
+            bind_fixture_runtime(store.lock().domain.sandboxes.get_mut(&agent.sandbox_id).unwrap());
             let (claim, proof) = claim_for_ready(&store, agent).await;
             assert_eq!(
                 store

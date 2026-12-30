@@ -79,6 +79,7 @@ impl InMemorySandboxStore {
             .cloned()
             .ok_or(SandboxStoreError::WorkspaceNotReady)?;
         let sandbox = state
+            .domain
             .sandboxes
             .get(&workspace.sandbox_id)
             .cloned()
@@ -185,6 +186,7 @@ impl InMemorySandboxStore {
                     )
                     .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
                 candidate
+                    .domain
                     .sandboxes
                     .insert(next_sandbox.id.clone(), next_sandbox);
                 if let Some(event) = revival {
@@ -295,6 +297,7 @@ impl InMemorySandboxStore {
             revive_lease,
         )?;
         candidate
+            .domain
             .sandboxes
             .insert(next_sandbox.id.clone(), next_sandbox);
 

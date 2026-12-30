@@ -45,7 +45,7 @@ async fn provenance_backfill_captures_proved_origin_without_changing_retained_wo
     assert_eq!(state.domain.agents, before.domain.agents);
     assert_eq!(state.domain.worktrees, before.domain.worktrees);
     assert_eq!(state.domain.workspaces, before.domain.workspaces);
-    assert_eq!(state.sandboxes, before.sandboxes);
+    assert_eq!(state.domain.sandboxes, before.domain.sandboxes);
     assert_eq!(state.domain.agent_logs, before.domain.agent_logs);
     assert_eq!(state.sandbox_events, before.sandbox_events);
     assert_eq!(state.resource_policies, before.resource_policies);

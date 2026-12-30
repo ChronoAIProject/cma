@@ -178,7 +178,7 @@ fn snapshot(
     let agents = [sibling, target];
     Snapshot {
         workspace: state.domain.workspaces[&workspace.id].clone(),
-        sandbox: state.sandboxes[&parent.id].clone(),
+        sandbox: state.domain.sandboxes[&parent.id].clone(),
         agents: agents.map(|agent| state.domain.agents[&agent.id].clone()),
         trees: agents.map(|agent| state.domain.worktrees[&agent.worktree_id].clone()),
         logs: agents.map(|agent| state.domain.agent_logs[&agent.id].clone()),

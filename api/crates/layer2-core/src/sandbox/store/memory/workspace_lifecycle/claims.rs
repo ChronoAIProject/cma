@@ -31,6 +31,7 @@ impl InMemorySandboxStore {
             return Ok(None);
         };
         let parent = state
+            .domain
             .sandboxes
             .get(&workspace.sandbox_id)
             .ok_or(SandboxStoreError::NotFound)?;

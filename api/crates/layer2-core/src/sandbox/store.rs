@@ -301,7 +301,9 @@ struct WorkspaceDirectoryRemoval {
 
 #[derive(Clone, Default)]
 struct State {
-    domain: cma_sandbox_domain::store::MemoryState,
+    domain: cma_sandbox_domain::store::MemoryState<
+        layer3_adapter::agent_sandbox::NativePoolClaimRequest,
+    >,
     admission_control: crate::admission::AdmissionControl,
     admission_audit: Vec<crate::ActivityRecord>,
     admission_history: Vec<crate::admission::AdmissionChange>,
@@ -338,7 +340,6 @@ struct State {
     #[cfg(test)]
     expected_recovery_release: Option<layer3_adapter::ReleasedRuntime>,
     admitted_runtime_releases: HashMap<SandboxId, layer3_adapter::ReleasedRuntime>,
-    sandboxes: HashMap<SandboxId, Sandbox>,
     workspace_effects: HashMap<WorkspaceId, WorkspaceEffectState>,
     agent_startup: HashMap<AgentId, agent_lifecycle::MemoryAgentStartup>,
     sandbox_admissions:

@@ -43,6 +43,7 @@ impl InMemorySandboxStore {
     ) -> Result<Page<Sandbox>, SandboxStoreError> {
         let values = self
             .lock()
+            .domain
             .sandboxes
             .iter()
             .filter(|(key, _)| {
@@ -74,6 +75,7 @@ impl InMemorySandboxStore {
         validate_sandbox_runtime_loss_request(&request)?;
         let mut state = self.lock();
         let current = state
+            .domain
             .sandboxes
             .get(&request.sandbox_id)
             .ok_or(SandboxStoreError::NotFound)?;
@@ -142,7 +144,7 @@ impl InMemorySandboxStore {
             candidate.domain.runtime_loss_images.remove(&id);
         }
         save_record!(
-            candidate,
+            candidate.domain,
             sandboxes,
             id.clone(),
             mutation.expected_revision,

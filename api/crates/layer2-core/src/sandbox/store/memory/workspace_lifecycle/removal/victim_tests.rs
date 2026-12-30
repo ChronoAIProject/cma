@@ -188,7 +188,7 @@ fn retired_workspace_removal_requires_terminal_orphan_worktree() {
         revision: 1,
     };
     let mut state = State::default();
-    state.sandboxes.insert(parent.id.clone(), parent.clone());
+    state.domain.sandboxes.insert(parent.id.clone(), parent.clone());
     state
         .domain.workspaces
         .insert(workspace.id.clone(), workspace.clone());
@@ -259,7 +259,7 @@ async fn workspace_removal_admission_requires_a_linked_deleted_child() {
     };
     {
         let mut state = store.lock();
-        state.sandboxes.insert(parent.id.clone(), parent.clone());
+        state.domain.sandboxes.insert(parent.id.clone(), parent.clone());
         state
             .domain.workspaces
             .insert(workspace.id.clone(), workspace.clone());
@@ -313,7 +313,7 @@ async fn workspace_retired_replay_requires_its_own_removal_operation() {
         parent.retired_at = Some(NOW.into());
         let original = {
             let mut state = store.lock();
-            state.sandboxes.insert(parent.id.clone(), parent.clone());
+            state.domain.sandboxes.insert(parent.id.clone(), parent.clone());
             let effect = state.workspace_effects.get_mut(&workspace.id).unwrap();
             let original = effect.lease.clone();
             effect.lease.op_id = format!("workspace:wks_foreign:remove:{}", removing.revision);
@@ -449,7 +449,7 @@ async fn active_workspace_removal_orders_victim_validation_and_child_controls() 
         let lease = effect.lease.clone();
         {
             let mut state = store.lock();
-            state.sandboxes.insert(parent.id.clone(), parent.clone());
+            state.domain.sandboxes.insert(parent.id.clone(), parent.clone());
             state.domain.workspaces.insert(claimed.id.clone(), claimed.clone());
             state.workspace_effects.insert(claimed.id.clone(), effect);
             if !terminal {
@@ -536,7 +536,7 @@ async fn memory_removal_writer_restarts_only_canonical_unpinned_custody_at_deadl
         let target = effect.target.clone();
         {
             let mut state = store.lock();
-            state.sandboxes.insert(parent.id.clone(), parent);
+            state.domain.sandboxes.insert(parent.id.clone(), parent);
             state
                 .domain.workspaces
                 .insert(removing.id.clone(), removing.clone());

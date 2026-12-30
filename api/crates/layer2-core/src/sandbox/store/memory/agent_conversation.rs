@@ -186,6 +186,7 @@ fn apply_conversation(
     super::agent_command_work::bind_dispatch(candidate, &mutation)?;
     if mutation.admission_guard.is_some() {
         candidate
+            .domain
             .sandboxes
             .get_mut(&mutation.agent.sandbox_id)
             .ok_or(SandboxStoreError::Conflict)?
@@ -244,7 +245,7 @@ fn validate_mutation(
         .ok_or(SandboxStoreError::NotFound)?;
     validate_agent_conversation_admission(
         current,
-        state.sandboxes.get(&current.sandbox_id),
+        state.domain.sandboxes.get(&current.sandbox_id),
         mutation,
     )?;
     let actual_last_seq = state
@@ -358,6 +359,7 @@ fn commit_message(
     let actual = state.agent_message_checkpoints.get(&current.id);
     if let Some(guard) = guard {
         let parent = state
+            .domain
             .sandboxes
             .get(&current.sandbox_id)
             .ok_or(SandboxStoreError::Conflict)?;

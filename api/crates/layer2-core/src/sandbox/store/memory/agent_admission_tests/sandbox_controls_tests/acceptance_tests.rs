@@ -6,7 +6,7 @@ async fn sandbox_controls_concurrent_acceptance_and_application_preserve_live_tr
     let f = Fixture::new().await;
     f.store.admit_agent(admission("keep-agent")).await.unwrap();
     let before = f.store.lock().clone();
-    let revision = before.sandboxes[&sandbox(4).id].revision;
+    let revision = before.domain.sandboxes[&sandbox(4).id].revision;
     let (left, right) = tokio::join!(
         f.admit("owner", SandboxControl::Pause, "retry", revision),
         f.admit("owner", SandboxControl::Pause, "retry", revision)
@@ -46,12 +46,12 @@ async fn sandbox_controls_concurrent_acceptance_and_application_preserve_live_tr
         ))
     ));
     let after = f.store.lock();
-    let root = &after.sandboxes[&sandbox(4).id];
+    let root = &after.domain.sandboxes[&sandbox(4).id];
     assert_eq!(root.status, SandboxStatus::Pausing);
-    assert_eq!(root.runtime, before.sandboxes[&root.id].runtime);
-    assert_eq!(root.profile, before.sandboxes[&root.id].profile);
-    assert_eq!(root.credential, before.sandboxes[&root.id].credential);
-    assert_eq!(root.owner, before.sandboxes[&root.id].owner);
+    assert_eq!(root.runtime, before.domain.sandboxes[&root.id].runtime);
+    assert_eq!(root.profile, before.domain.sandboxes[&root.id].profile);
+    assert_eq!(root.credential, before.domain.sandboxes[&root.id].credential);
+    assert_eq!(root.owner, before.domain.sandboxes[&root.id].owner);
     assert_eq!(after.domain.agents, before.domain.agents);
     assert_eq!(after.domain.agent_logs, before.domain.agent_logs);
     assert_eq!(after.domain.worktrees, before.domain.worktrees);
@@ -71,7 +71,7 @@ async fn sandbox_controls_concurrent_acceptance_and_application_preserve_live_tr
 async fn queued_control_keeps_original_result_deadline_when_applied_later() {
     use crate::sandbox::{SandboxLifecycleResult, SandboxLifecycleResultState};
     let f = Fixture::new().await;
-    let revision = f.store.lock().sandboxes[&sandbox(4).id].revision;
+    let revision = f.store.lock().domain.sandboxes[&sandbox(4).id].revision;
     let mut record = f
         .admit("owner", SandboxControl::Pause, "bounded", revision)
         .await

@@ -27,6 +27,7 @@ impl InMemorySandboxStore {
         validate_mutation(&candidate, current, &mutation, marker)?;
 
         let sandbox = candidate
+            .domain
             .sandboxes
             .get(&current.sandbox_id)
             .ok_or(SandboxStoreError::NotFound)?;
@@ -51,7 +52,7 @@ impl InMemorySandboxStore {
             )?;
         }
         if let Some(next) = apply_agent_sign_in(sandbox, current, &mutation)? {
-            candidate.sandboxes.insert(next.id.clone(), next);
+            candidate.domain.sandboxes.insert(next.id.clone(), next);
         }
 
         let agent_id = mutation.agent.id.clone();
@@ -166,6 +167,7 @@ fn validate_mutation(
         .and_then(|entries| entries.last())
         .map_or(0, |entry| entry.seq);
     let sandbox = state
+        .domain
         .sandboxes
         .get(&current.sandbox_id)
         .ok_or(SandboxStoreError::NotFound)?;

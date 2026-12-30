@@ -7,7 +7,7 @@ async fn get_agent_projects_current_startup_custody_without_rewriting_it() {
     use crate::sandbox::store::{AgentStore, StartupWorkFilter};
 
     let store = super::super::agent_admission_tests::ready_store(2).await;
-    bind_fixture_runtime(store.lock().sandboxes.values_mut().next().unwrap());
+    bind_fixture_runtime(store.lock().domain.sandboxes.values_mut().next().unwrap());
     let mut admission = super::super::agent_admission_tests::admission("read-startup-lease");
     admission.event_at = crate::now_rfc3339();
     let created = store.admit_agent(admission).await.unwrap();
@@ -49,7 +49,7 @@ async fn expired_startup_allows_only_live_recovery_custody() {
     use std::time::SystemTime;
 
     let store = super::super::agent_admission_tests::ready_store(2).await;
-    bind_fixture_runtime(store.lock().sandboxes.values_mut().next().unwrap());
+    bind_fixture_runtime(store.lock().domain.sandboxes.values_mut().next().unwrap());
     let mut admission = super::super::agent_admission_tests::admission("hard-deadline");
     admission.event_at = crate::rfc3339_at(SystemTime::now());
     let created = store.admit_agent(admission).await.unwrap();
@@ -232,7 +232,7 @@ async fn routed_open_takeover_reuses_the_exact_pin_and_committed_ready_outlives_
     let store = super::super::agent_admission_tests::ready_store(2).await;
     let mut admission = super::super::agent_admission_tests::admission("routed-open");
     admission.event_at = crate::now_rfc3339();
-    bind_fixture_runtime(store.lock().sandboxes.values_mut().next().unwrap());
+    bind_fixture_runtime(store.lock().domain.sandboxes.values_mut().next().unwrap());
     let created = store.admit_agent(admission).await.unwrap();
     let agent = &created.creation().agent;
     let shard_id = crate::sandbox_shard_id(agent.sandbox_id.as_str());
@@ -286,12 +286,12 @@ async fn routed_open_takeover_reuses_the_exact_pin_and_committed_ready_outlives_
         ..first_scope
     };
     let second = super::tests::fixture_authority(&agent.id, second_scope.member_instance_id);
-    let original_parent = store.lock().sandboxes[&agent.sandbox_id].clone();
+    let original_parent = store.lock().domain.sandboxes[&agent.sandbox_id].clone();
     let (taken, proof) = second
         .run(async {
             {
                 let mut state = store.lock();
-                let parent = state.sandboxes.get_mut(&agent.sandbox_id).unwrap();
+                let parent = state.domain.sandboxes.get_mut(&agent.sandbox_id).unwrap();
                 bind_fixture_runtime(parent);
             }
             let take = || {
@@ -325,7 +325,7 @@ async fn routed_open_takeover_reuses_the_exact_pin_and_committed_ready_outlives_
                 let mut state = store.lock();
                 let mut parent = original_parent.clone();
                 parent.runtime.as_mut().unwrap().boot_id = Some("b".repeat(32));
-                state.sandboxes.insert(agent.sandbox_id.clone(), parent);
+                state.domain.sandboxes.insert(agent.sandbox_id.clone(), parent);
                 state
                     .agent_startup
                     .get_mut(&agent.id)
@@ -346,6 +346,7 @@ async fn routed_open_takeover_reuses_the_exact_pin_and_committed_ready_outlives_
             {
                 let mut state = store.lock();
                 state
+                    .domain
                     .sandboxes
                     .insert(agent.sandbox_id.clone(), original_parent);
                 state

@@ -13,7 +13,7 @@ async fn an_admitted_revive_receipt_is_recoverable_by_key_during_stop() {
     let f = Fixture::new().await;
     let spend = Arc::new(Spend(Mutex::new(vec![])));
     f.service.attach_platform_spend(spend.clone());
-    let revision = f.store.lock().sandboxes[&sandbox(4).id].revision;
+    let revision = f.store.lock().domain.sandboxes[&sandbox(4).id].revision;
     let admitted = f
         .admit("owner", SandboxControl::Revive, "retained-revive", revision)
         .await
@@ -46,7 +46,7 @@ async fn an_admitted_revive_receipt_is_recoverable_by_key_during_stop() {
     ));
     let after = f.store.lock().clone();
     assert_eq!(after.sandbox_controls, before.sandbox_controls);
-    assert_eq!(after.sandboxes, before.sandboxes);
+    assert_eq!(after.domain.sandboxes, before.domain.sandboxes);
     assert_eq!(after.sandbox_events, before.sandbox_events);
 }
 
@@ -56,7 +56,7 @@ async fn a_revive_replay_during_stop_still_requires_current_resource_authority()
     f.share(ShareMode::OrgRoles, None).await;
     let spend = Arc::new(Spend(Mutex::new(vec![])));
     f.service.attach_platform_spend(spend.clone());
-    let revision = f.store.lock().sandboxes[&sandbox(4).id].revision;
+    let revision = f.store.lock().domain.sandboxes[&sandbox(4).id].revision;
     f.admit(
         "recipient",
         SandboxControl::Revive,
@@ -122,7 +122,7 @@ async fn a_revive_control_is_refused_under_a_platform_stop_while_pause_stays_ava
         ClosureReason::SpendStop,
     ])));
     f.service.attach_platform_spend(spend.clone());
-    let revision = f.store.lock().sandboxes[&sandbox(4).id].revision;
+    let revision = f.store.lock().domain.sandboxes[&sandbox(4).id].revision;
     let pause = f
         .admit("owner", SandboxControl::Pause, "pause", revision)
         .await
@@ -130,7 +130,7 @@ async fn a_revive_control_is_refused_under_a_platform_stop_while_pause_stays_ava
     let proof = f.proof("owner", &pause).await;
     f.store.apply_sandbox_control(&pause, proof).await.unwrap();
     let before = f.store.lock().clone();
-    let pausing = &before.sandboxes[&sandbox(4).id];
+    let pausing = &before.domain.sandboxes[&sandbox(4).id];
     assert_eq!(pausing.status, SandboxStatus::Pausing);
     for (closures, expected) in [
         (
@@ -151,7 +151,7 @@ async fn a_revive_control_is_refused_under_a_platform_stop_while_pause_stays_ava
     }
     let after = f.store.lock().clone();
     assert_eq!(after.sandbox_controls, before.sandbox_controls);
-    assert_eq!(after.sandboxes, before.sandboxes);
+    assert_eq!(after.domain.sandboxes, before.domain.sandboxes);
     assert_eq!(after.sandbox_events, before.sandbox_events);
 
     *spend.0.lock().unwrap() = vec![ClosureReason::SpendWarning];
@@ -172,7 +172,7 @@ async fn operator_stop_preserves_exact_revive_replay_and_pause_but_refuses_fresh
     use crate::admission::AdmissionControlStore;
     let f = Fixture::new().await;
     f.service.attach_platform_spend(f.store.clone());
-    let revision = f.store.lock().sandboxes[&sandbox(4).id].revision;
+    let revision = f.store.lock().domain.sandboxes[&sandbox(4).id].revision;
     let accepted = f
         .admit("owner", SandboxControl::Revive, "accepted-revive", revision)
         .await
@@ -215,7 +215,7 @@ async fn operator_stop_preserves_exact_revive_replay_and_pause_but_refuses_fresh
         .apply_sandbox_control(&accepted, proof)
         .await
         .unwrap();
-    let revision = f.store.lock().sandboxes[&sandbox(4).id].revision;
+    let revision = f.store.lock().domain.sandboxes[&sandbox(4).id].revision;
     let pause = f
         .admit("owner", SandboxControl::Pause, "pause-after-stop", revision)
         .await

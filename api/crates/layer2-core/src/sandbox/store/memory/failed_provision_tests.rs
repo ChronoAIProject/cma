@@ -22,6 +22,7 @@ async fn failed_allocation() -> (Arc<InMemorySandboxStore>, SandboxId) {
         .unwrap();
     store
         .lock()
+        .domain
         .sandboxes
         .insert(current.id.clone(), current.clone());
     let workspace = pending_workspace(&current);
@@ -67,7 +68,7 @@ async fn failed_allocation() -> (Arc<InMemorySandboxStore>, SandboxId) {
         .is_err());
     {
         let mut state = store.lock();
-        state.sandboxes.insert(current.id.clone(), failed.clone());
+        state.domain.sandboxes.insert(current.id.clone(), failed.clone());
         append_sandbox_event(
             &mut state,
             &current.id,

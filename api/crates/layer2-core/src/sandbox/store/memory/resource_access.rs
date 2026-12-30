@@ -21,7 +21,7 @@ impl ResourceAccessStore for InMemorySandboxStore {
         crate::sandbox::store::PageRequest::new(query.page.limit, query.page.cursor.clone())
             .map_err(|_| ResourceAccessStoreError::Invalid)?;
         let state = self.lock();
-        let mut candidates: Vec<_> = state.sandboxes.values().filter(|sandbox| {
+        let mut candidates: Vec<_> = state.domain.sandboxes.values().filter(|sandbox| {
             if !query.matches_status(sandbox.status)
                 || query.page.cursor.as_deref().is_some_and(|id| sandbox.id.as_str() <= id) {
                 return false;
@@ -62,7 +62,7 @@ impl ResourceAccessStore for InMemorySandboxStore {
         crate::sandbox::store::PageRequest::new(query.page.limit, query.page.cursor.clone())
             .map_err(|_| ResourceAccessStoreError::Invalid)?;
         let state = self.lock();
-        let mut candidates: Vec<_> = state.sandboxes.values().filter(|sandbox| {
+        let mut candidates: Vec<_> = state.domain.sandboxes.values().filter(|sandbox| {
             query.matches_status(sandbox.status)
                 && query.page.cursor.as_deref().is_none_or(|cursor| sandbox.id.as_str() > cursor)
                 && state.resource_shares.values().any(|receipt| {
@@ -210,7 +210,7 @@ pub(super) fn snapshot(
             .sandbox_id
             .clone(),
     };
-    let sandbox = state.sandboxes.get(&sandbox_id).cloned().ok_or({
+    let sandbox = state.domain.sandboxes.get(&sandbox_id).cloned().ok_or({
         if matches!(target, ResourceTarget::Sandbox { .. }) {
             absent
         } else {

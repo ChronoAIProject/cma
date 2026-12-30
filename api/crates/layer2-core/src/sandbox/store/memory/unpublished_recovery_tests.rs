@@ -34,7 +34,7 @@ fn fixture() -> (InMemorySandboxStore, SandboxId) {
     let id = sandbox.id.clone();
     {
         let mut state = store.lock();
-        state.sandboxes.insert(id.clone(), sandbox);
+        state.domain.sandboxes.insert(id.clone(), sandbox);
         state
             .domain
             .agent_logs
@@ -85,7 +85,7 @@ fn stalled_reopen_fixture() -> (InMemorySandboxStore, SandboxId) {
     let (store, id) = fixture();
     {
         let mut state = store.lock();
-        let sandbox = state.sandboxes.get_mut(&id).unwrap();
+        let sandbox = state.domain.sandboxes.get_mut(&id).unwrap();
         sandbox.status = SandboxStatus::Active;
         sandbox.failure = None;
         sandbox.lifecycle.runtime_generation_high_water = 15;
@@ -194,7 +194,7 @@ async fn automatic_stalled_reopen_keeps_the_source_despite_a_newer_release() {
         let (store, id) = stalled_reopen_fixture();
         {
             let mut state = store.lock();
-            let sandbox = state.sandboxes.get_mut(&id).unwrap();
+            let sandbox = state.domain.sandboxes.get_mut(&id).unwrap();
             if case != "queued_update" {
                 sandbox.lifecycle.runtime_update = None;
             }

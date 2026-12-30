@@ -174,7 +174,7 @@ fn begin_turn(
     mut agent: crate::sandbox::Agent,
 ) -> AgentConversationMutation {
     let admission_guard = Some(SandboxMutationGuard::capture(
-        store.lock().sandboxes.get(&agent.sandbox_id).unwrap(),
+        store.lock().domain.sandboxes.get(&agent.sandbox_id).unwrap(),
     ));
     let expected_agent_revision = agent.revision;
     let expected_last_seq = agent.conversation.last_seq;
@@ -213,7 +213,7 @@ fn begin_first_message(
     mut agent: crate::sandbox::Agent,
 ) -> AgentConversationMutation {
     let admission_guard = Some(SandboxMutationGuard::capture(
-        store.lock().sandboxes.get(&agent.sandbox_id).unwrap(),
+        store.lock().domain.sandboxes.get(&agent.sandbox_id).unwrap(),
     ));
     let expected_agent_revision = agent.revision;
     let expected_last_seq = agent.conversation.last_seq;

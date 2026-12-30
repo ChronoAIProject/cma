@@ -244,7 +244,7 @@ impl AgentWorkerStore for InMemorySandboxStore {
                 crate::rfc3339_at(expires_at),
             )
             .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
-        let Some(sandbox) = state.sandboxes.get(&current.sandbox_id) else {
+        let Some(sandbox) = state.domain.sandboxes.get(&current.sandbox_id) else {
             return Ok(None);
         };
         let Some(workspace) = state.domain.workspaces.get(&current.workspace_id) else {
@@ -431,6 +431,7 @@ impl AgentWorkerStore for InMemorySandboxStore {
             return Ok(None);
         }
         let parent = state
+            .domain
             .sandboxes
             .get(&current.sandbox_id)
             .ok_or(SandboxStoreError::NotFound)?;

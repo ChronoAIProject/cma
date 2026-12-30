@@ -168,7 +168,7 @@ async fn provenance_inventory_keeps_retained_deleted_agents_and_refuses_corrupt_
 async fn provenance_inventory_personal_scope_excludes_explicit_org_even_with_same_subject() {
     let store = Arc::new(ready_store(3).await);
     create(&store, 0, AgentOrigin::Manual).await;
-    let root = store.lock().sandboxes.values().next().unwrap().clone();
+    let root = store.lock().domain.sandboxes.values().next().unwrap().clone();
     store.lock().resource_policies.insert(
         root.id.clone(),
         ResourcePolicyRecord {

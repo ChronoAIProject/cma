@@ -37,6 +37,7 @@ pub(super) fn bind_dispatch(
             .map_err(|_| SandboxStoreError::Conflict)?;
     } else if let Some(policy) = state.resource_policies.get(&current.sandbox_id) {
         let sandbox = state
+            .domain
             .sandboxes
             .get(&current.sandbox_id)
             .ok_or(SandboxStoreError::Conflict)?;

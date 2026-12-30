@@ -24,6 +24,7 @@ impl InMemorySandboxStore {
     ) -> Result<Vec<(String, String)>, SandboxStoreError> {
         let state = self.lock();
         let current = state
+            .domain
             .sandboxes
             .get(&sandbox.id)
             .filter(|current| {
@@ -91,7 +92,7 @@ pub(super) fn advance_active_removal(
         || parent.id != claimed.sandbox_id
         || parent.owner != claimed.owner
         || parent.lifecycle.checkpoint_capture.is_some()
-        || state.sandboxes.get(&parent.id) != Some(parent)
+        || state.domain.sandboxes.get(&parent.id) != Some(parent)
     {
         return Err(SandboxStoreError::Conflict);
     }
@@ -413,6 +414,7 @@ pub(super) fn settle_offline_memory(
     at: &str,
 ) -> Result<Workspace, SandboxStoreError> {
     let parent = state
+        .domain
         .sandboxes
         .get(&workspace.sandbox_id)
         .ok_or(SandboxStoreError::SandboxNotReady)?;

@@ -54,7 +54,7 @@ fn stage_agent_stop(
 ) -> Result<AgentControlResult, AgentControlStoreError> {
     let current = control_agent(state, &request.target)?.clone();
 
-    let parent = &state.sandboxes[&current.sandbox_id];
+    let parent = &state.domain.sandboxes[&current.sandbox_id];
     if current.status == AgentStatus::Stopping {
         if !has_executing_control(&current, MajorOpKind::StopAgent) {
             return Err(AgentControlStoreError::Corrupt(
@@ -117,8 +117,8 @@ fn workspace_removal_allows_paused_stop(
 ) -> bool {
     if agent.status != AgentStatus::Paused
         || request.reason != AgentStopReason::Owner
-        || state.sandboxes[&agent.sandbox_id].status != SandboxStatus::Active
-        || state.sandboxes[&agent.sandbox_id]
+        || state.domain.sandboxes[&agent.sandbox_id].status != SandboxStatus::Active
+        || state.domain.sandboxes[&agent.sandbox_id]
             .lifecycle
             .checkpoint_capture
             .is_some()
@@ -163,7 +163,7 @@ pub(super) fn stage_workspace_removal_delete(
     request: AgentDeleteRequest,
 ) -> Result<AgentControlResult, AgentControlStoreError> {
     let current = control_agent(state, &request.target)?.clone();
-    let parent = &state.sandboxes[&current.sandbox_id];
+    let parent = &state.domain.sandboxes[&current.sandbox_id];
 
     if current.status == AgentStatus::Deleted {
         return if current.operation_lease().is_none() {
@@ -402,6 +402,7 @@ fn validate_stored_lineage(state: &State, agent: &Agent) -> Result<(), AgentCont
         .get(&agent.workspace_id)
         .ok_or_else(|| AgentControlStoreError::Corrupt("agent workspace is missing".into()))?;
     let sandbox = state
+        .domain
         .sandboxes
         .get(&agent.sandbox_id)
         .ok_or_else(|| AgentControlStoreError::Corrupt("agent sandbox is missing".into()))?;

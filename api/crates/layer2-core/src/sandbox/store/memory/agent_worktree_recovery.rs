@@ -34,6 +34,7 @@ pub(super) fn begin(
         .get(&agent.workspace_id)
         .ok_or_else(|| Error::Corrupt("Agent workspace is missing".into()))?;
     let sandbox = state
+        .domain
         .sandboxes
         .get(&agent.sandbox_id)
         .ok_or_else(|| Error::Corrupt("Agent sandbox is missing".into()))?;

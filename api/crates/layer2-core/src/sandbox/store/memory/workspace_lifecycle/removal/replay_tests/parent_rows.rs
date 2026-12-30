@@ -48,9 +48,9 @@ async fn workspace_removal_matrix_nonoffline_and_absent_parent() {
             let mut state = store.lock();
             if let Some(status) = status {
                 parent.status = status;
-                state.sandboxes.insert(parent.id.clone(), parent.clone());
+                state.domain.sandboxes.insert(parent.id.clone(), parent.clone());
             } else {
-                state.sandboxes.remove(&parent.id);
+                state.domain.sandboxes.remove(&parent.id);
             }
         }
         for phase in [OpExecPhase::Executing, OpExecPhase::FencingRollback] {
@@ -92,7 +92,7 @@ async fn workspace_removal_matrix_retired_and_removed() {
         parent.retired_at = Some(NOW.into());
         {
             let mut state = store.lock();
-            state.sandboxes.insert(parent.id.clone(), parent.clone());
+            state.domain.sandboxes.insert(parent.id.clone(), parent.clone());
             state
                 .workspace_effects
                 .get_mut(&removing.id)
@@ -114,6 +114,7 @@ async fn workspace_removal_matrix_retired_and_removed() {
         parent.runtime = None;
         store
             .lock()
+            .domain
             .sandboxes
             .insert(parent.id.clone(), parent.clone());
         let removed = remove().await.unwrap();
@@ -153,11 +154,12 @@ async fn workspace_removal_matrix_retired_and_removed() {
             parent.status = status;
             store
                 .lock()
+                .domain
                 .sandboxes
                 .insert(parent.id.clone(), parent.clone());
             assert_eq!(remove().await, Ok(removed.clone()), "{status:?}");
         }
-        store.lock().sandboxes.remove(&parent.id);
+        store.lock().domain.sandboxes.remove(&parent.id);
         assert_eq!(remove().await, Ok(removed.clone()));
         assert_eq!(
             store.get_workspace(&removing.id).await.unwrap(),
@@ -322,7 +324,7 @@ async fn verify_retired_victim(
     let (before, agents, worktrees, history) = {
         let mut state = store.lock();
         assert_eq!(offline_parent(&parent), proved);
-        state.sandboxes.insert(parent.id.clone(), parent.clone());
+        state.domain.sandboxes.insert(parent.id.clone(), parent.clone());
         let admitted = workspace_victims(&state, &workspace);
         let effect = state.workspace_effects.get_mut(&workspace.id).unwrap();
         assert_eq!((effect.agents.clone(), effect.worktrees.clone()), admitted);
@@ -407,7 +409,7 @@ async fn verify_retired_victim(
     assert_eq!(state.domain.agents, agents);
     assert_eq!(state.domain.worktrees, worktrees);
     assert_eq!(state.domain.agent_logs, history);
-    assert_eq!(state.sandboxes.get(&parent.id), Some(&parent));
+    assert_eq!(state.domain.sandboxes.get(&parent.id), Some(&parent));
 }
 
 #[tokio::test]
@@ -420,7 +422,7 @@ async fn workspace_removal_matrix_older_admission_refuses_missing_effect_and_inv
     parent.retired_at = Some(NOW.into());
     let admitted = {
         let mut state = store.lock();
-        state.sandboxes.insert(parent.id.clone(), parent.clone());
+        state.domain.sandboxes.insert(parent.id.clone(), parent.clone());
         state.workspace_effects.remove(&removing.id).unwrap()
     };
     let remove = || store.begin_workspace_removal(&removing.id, &removing.owner, NOW.into());

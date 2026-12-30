@@ -119,7 +119,7 @@ async fn immutable_skill_material_is_fenced_and_protected_from_ordinary_saves() 
 async fn lifecycle_store(limit: u8) -> super::InMemorySandboxStore {
     let store = ready_store(limit).await;
     super::startup_commands::bind_fixture_runtime(
-        store.lock().sandboxes.values_mut().next().unwrap(),
+        store.lock().domain.sandboxes.values_mut().next().unwrap(),
     );
     store
 }

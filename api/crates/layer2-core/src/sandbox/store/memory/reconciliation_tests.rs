@@ -94,7 +94,7 @@ async fn authority_scan_includes_every_state_owner_and_bound_runtime_in_stable_o
             value.retired_at = Some(NOW.into());
         }
         value.validate().unwrap();
-        store.lock().sandboxes.insert(value.id.clone(), value);
+        store.lock().domain.sandboxes.insert(value.id.clone(), value);
     }
     let mut cursor = None;
     let mut found = Vec::new();
@@ -341,6 +341,7 @@ async fn covered_queued_first_message_reopen_preserves_exact_durable_owner_input
     };
     store
         .lock()
+        .domain
         .sandboxes
         .insert(current.id.clone(), current.clone());
     let parked = store.get_agent(&live.id).await.unwrap().unwrap();
@@ -455,6 +456,7 @@ async fn recovery_parks_two_captured_conversations_and_leaves_terminal_history_u
     );
     store
         .lock()
+        .domain
         .sandboxes
         .insert(original.id.clone(), original.clone());
     store
@@ -559,6 +561,7 @@ async fn replacement_loss_allocates_new_lifecycle_authority_and_preserves_rotati
             original.hydrate_operation_lease(Some(lease.clone()));
             store
                 .lock()
+                .domain
                 .sandboxes
                 .insert(original.id.clone(), original.clone());
             assert_eq!(
@@ -608,6 +611,7 @@ async fn runtime_loss_mid_pause_preserves_the_durable_pause_intent() {
         original.hydrate_operation_lease(Some(lease.clone()));
         store
             .lock()
+            .domain
             .sandboxes
             .insert(original.id.clone(), original.clone());
         store
@@ -701,6 +705,7 @@ async fn delayed_pending_boundary_supersedes_newer_agent_progress_for_retained_h
     original.validate().unwrap();
     store
         .lock()
+        .domain
         .sandboxes
         .insert(original.id.clone(), original.clone());
 
@@ -759,6 +764,7 @@ async fn fresh_retained_home_loss_still_schedules_recovery_after_old_boundary() 
     original.validate().unwrap();
     store
         .lock()
+        .domain
         .sandboxes
         .insert(original.id.clone(), original.clone());
     let mut request = loss_request(&original);
@@ -785,6 +791,7 @@ async fn unbound_recovery_steps_are_intentional_but_active_without_binding_is_lo
         }
         store
             .lock()
+            .domain
             .sandboxes
             .insert(original.id.clone(), original.clone());
         assert_eq!(
@@ -883,7 +890,7 @@ async fn corrupt_evidence_rolls_back_sandbox_all_agents_logs_and_events() {
             .await
             .is_err());
         let after = store.lock().clone();
-        assert_eq!(after.sandboxes, before.sandboxes);
+        assert_eq!(after.domain.sandboxes, before.domain.sandboxes);
         assert_eq!(after.domain.agents, before.domain.agents);
         assert_eq!(after.domain.agent_logs, before.domain.agent_logs);
         assert_eq!(after.sandbox_events, before.sandbox_events);
@@ -1055,7 +1062,7 @@ fn fixture(agents: Vec<Agent>, with_checkpoint: bool) -> (InMemorySandboxStore, 
     }
     {
         let mut state = store.lock();
-        state.sandboxes.insert(value.id.clone(), value.clone());
+        state.domain.sandboxes.insert(value.id.clone(), value.clone());
         for agent in agents {
             let logs = (1..=agent.conversation.last_seq)
                 .map(|seq| AgentLogEntry {

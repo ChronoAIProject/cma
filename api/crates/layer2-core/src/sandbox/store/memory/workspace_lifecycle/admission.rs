@@ -22,6 +22,7 @@ impl WorkspaceAdmissionStore for InMemorySandboxStore {
         let cause = admission.admission_cause();
         let workspace = admission.workspace;
         let sandbox = state
+            .domain
             .sandboxes
             .get(&workspace.sandbox_id)
             .ok_or(SandboxStoreError::SandboxNotReady)?;
@@ -85,6 +86,7 @@ impl WorkspaceAdmissionStore for InMemorySandboxStore {
                 .record_creation_admission(cause, admission.event_at.clone(), revive_lease)
                 .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
             candidate
+                .domain
                 .sandboxes
                 .insert(next_sandbox.id.clone(), next_sandbox);
             if let Some(event) = event {
@@ -136,6 +138,7 @@ impl WorkspaceAdmissionStore for InMemorySandboxStore {
             return Ok(workspace);
         }
         let parent = state
+            .domain
             .sandboxes
             .get(&workspace.sandbox_id)
             .ok_or(SandboxStoreError::WorkspaceRecoveryConflict)?;
@@ -212,7 +215,7 @@ impl WorkspaceAdmissionStore for InMemorySandboxStore {
         if current.status == WorkspaceStatus::Removed {
             return Ok(current);
         }
-        let parent = state.sandboxes.get(&current.sandbox_id);
+        let parent = state.domain.sandboxes.get(&current.sandbox_id);
         let offline = parent.is_some_and(|sandbox| {
             matches!(
                 sandbox.status,

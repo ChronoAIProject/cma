@@ -15,12 +15,12 @@ async fn offline_worktree_materialization_qualifies_original_open() {
     let id = &admitted.creation().agent.id;
     {
         let mut state = store.lock();
-        let sandbox = state.sandboxes.values_mut().next().unwrap();
+        let sandbox = state.domain.sandboxes.values_mut().next().unwrap();
         bind_fixture_runtime(sandbox);
         let runtime = sandbox.runtime.take();
         sandbox.status = SandboxStatus::Paused;
         assert_eq!(materialization(&state, id), Ok(None));
-        let sandbox = state.sandboxes.values_mut().next().unwrap();
+        let sandbox = state.domain.sandboxes.values_mut().next().unwrap();
         sandbox.runtime = runtime;
         sandbox.status = SandboxStatus::Active;
     }
@@ -41,7 +41,7 @@ async fn offline_worktree_materialization_qualifies_original_open() {
 
 fn assert_pinned_open(state: &mut State, claim: &AgentStartupClaim, key: &str) {
     let id = &claim.agent.id;
-    let sandbox = state.sandboxes.get_mut(&claim.sandbox.id).unwrap();
+    let sandbox = state.domain.sandboxes.get_mut(&claim.sandbox.id).unwrap();
     let runtime = sandbox.runtime.take();
     sandbox.status = SandboxStatus::Paused;
     let expected = Ok(Some(key.to_owned()));
@@ -68,7 +68,7 @@ fn assert_pinned_open(state: &mut State, claim: &AgentStartupClaim, key: &str) {
     replace_home(state, &claim.sandbox);
     assert_eq!(materialization(state, id), Err(SandboxStoreError::Conflict));
 
-    let sandbox = state.sandboxes.get_mut(&claim.sandbox.id).unwrap();
+    let sandbox = state.domain.sandboxes.get_mut(&claim.sandbox.id).unwrap();
     sandbox
         .lifecycle
         .home
@@ -79,7 +79,7 @@ fn assert_pinned_open(state: &mut State, claim: &AgentStartupClaim, key: &str) {
 
 fn assert_ready_proofs(state: &mut State, claim: &AgentStartupClaim, key: &str) {
     let id = &claim.agent.id;
-    let sandbox = state.sandboxes.get_mut(&claim.sandbox.id).unwrap();
+    let sandbox = state.domain.sandboxes.get_mut(&claim.sandbox.id).unwrap();
     sandbox.runtime = None;
     sandbox.status = SandboxStatus::Paused;
     let expected = Ok(Some(key.to_owned()));
@@ -90,6 +90,7 @@ fn assert_ready_proofs(state: &mut State, claim: &AgentStartupClaim, key: &str) 
     replace_home(state, &claim.sandbox);
     assert_eq!(materialization(state, id), Err(SandboxStoreError::Conflict));
     state
+        .domain
         .sandboxes
         .get_mut(&claim.sandbox.id)
         .unwrap()
@@ -172,6 +173,7 @@ fn replace_home(state: &mut State, original: &Sandbox) {
     let mut other = original.clone();
     bind_fixture_runtime(&mut other);
     state
+        .domain
         .sandboxes
         .get_mut(&original.id)
         .unwrap()

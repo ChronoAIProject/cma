@@ -13,7 +13,7 @@ pub(in crate::sandbox::store::memory) fn offline_worktree_materialization(
     tree: &Worktree,
 ) -> Result<Option<String>, SandboxStoreError> {
     use SandboxStoreError::Conflict;
-    let sandbox = state.sandboxes.get(&agent.sandbox_id).ok_or(Conflict)?;
+    let sandbox = state.domain.sandboxes.get(&agent.sandbox_id).ok_or(Conflict)?;
     let current = state.domain.workspaces.get(&workspace.id).ok_or(Conflict)?;
     if state.domain.agents.get(&agent.id) != Some(agent)
         || state.domain.worktrees.get(&tree.id) != Some(tree)

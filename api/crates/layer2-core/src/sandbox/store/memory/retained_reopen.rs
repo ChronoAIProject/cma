@@ -120,6 +120,7 @@ pub(super) fn admit(
 ) -> Result<RetainedReopenAccepted, SandboxStoreError> {
     let id = &request.snapshot.retained.sandbox.id;
     let parent = state
+        .domain
         .sandboxes
         .get(id)
         .filter(|parent| parent.owner == request.snapshot.retained.sandbox.owner)
@@ -149,7 +150,7 @@ pub(super) fn admit(
     let lease = revive_lease(&current.retained.sandbox)?;
     let (next, receipt, event) = apply_retained_reopen(&current, &request, lease)?;
     let mut candidate = state.clone();
-    candidate.sandboxes.insert(id.clone(), next);
+    candidate.domain.sandboxes.insert(id.clone(), next);
     candidate
         .retained_reopen_receipts
         .entry(id.clone())

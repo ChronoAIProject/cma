@@ -97,6 +97,7 @@ async fn provenance_rolls_back_when_a_later_creation_event_cannot_commit() {
     let store = ready_store(3).await;
     store
         .lock()
+        .domain
         .sandboxes
         .get_mut(&sandbox(3).id)
         .unwrap()

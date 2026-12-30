@@ -217,6 +217,7 @@ pub(super) fn memory_target(
     parent: &Sandbox,
 ) -> Result<WorkspaceEffectTarget, SandboxStoreError> {
     let actual = state
+        .domain
         .sandboxes
         .get(&workspace.sandbox_id)
         .ok_or(SandboxStoreError::NotFound)?;
