@@ -12,7 +12,7 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 include!("presence_probe_spec.rs");
 
-use crate::proof_annotations::*;
+use crate::proof_annotations::proof;
 
 pub struct PresenceQuery<'a> {
     pub collection: &'a Collection<Document>,
