@@ -64,7 +64,9 @@ async fn activity_queue_refuses_over_budget_and_drains_in_admission_order() {
         last = Some(row.clone());
         assert!(queue.try_enqueue(row));
     }
-    assert!(!queue.try_enqueue(last.clone().unwrap()));
+    for _ in 0..2 {
+        assert!(!queue.try_enqueue(last.clone().unwrap()));
+    }
     let (stop, signal) = tokio::sync::watch::channel(false);
     let worker = worker.spawn(signal);
     stop.send(true).unwrap();
@@ -73,12 +75,14 @@ async fn activity_queue_refuses_over_budget_and_drains_in_admission_order() {
     assert_eq!(rows.len(), 10_000);
     assert_eq!(rows.first().unwrap().id.0, "act_fixture_0");
     assert_eq!(rows.last(), last.as_ref());
-    assert!(!queue.try_enqueue(last.unwrap()));
+    for _ in 0..3 {
+        assert!(!queue.try_enqueue(last.clone().unwrap()));
+    }
     let rendered = metrics.render();
     let expected = [
         "cma_activity_dropped_total{reason=\"byte_budget\"} 1",
-        "cma_activity_dropped_total{reason=\"queue_full\"} 1",
-        "cma_activity_dropped_total{reason=\"shutdown\"} 1",
+        "cma_activity_dropped_total{reason=\"queue_full\"} 2",
+        "cma_activity_dropped_total{reason=\"shutdown\"} 3",
     ];
     let mut counts: Vec<_> = rendered
         .lines()
