@@ -239,16 +239,11 @@ impl Agent {
         {
             return Err(SandboxModelError::invalid_value("agent.turn_timeout"));
         }
-        let identity_shape = match (
-            self.conversation.conversation_id.as_deref(),
-            self.conversation.runtime_generation,
-        ) {
-            (None, None) => true,
-            (Some(id), Some(generation)) => {
-                !id.trim().is_empty() && id.len() <= 512 && generation > 0
-            }
-            _ => false,
-        };
+        let conversation = self.conversation.conversation_id.as_deref();
+        let generation = self.conversation.runtime_generation;
+        let identity_shape = (conversation.is_none() && generation.is_none())
+            || crate::agent_connection_rules::reconnect_incarnation(conversation, generation)
+                .is_some();
         let requires_identity =
             matches!(
                 self.status,
