@@ -771,18 +771,17 @@ pub enum ReceiverRollbackPlan {
 /// precedence over checking a prepared Create's predecessor issuance.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures worker_receiver_rollback_result(lease, now_ms, result)))]
 pub fn receiver_rollback_plan(lease: &ActiveOpLease, now_ms: Option<i64>) -> ReceiverRollbackPlan {
+    let lease = lease.observe();
     if !matches!(lease.phase, OpExecPhase::Executing) {
         return ReceiverRollbackPlan::Continue;
     }
     let Some(now_ms) = now_ms else {
         return ReceiverRollbackPlan::ReadClock;
     };
-    if lease.deadline_at_ms <= now_ms {
+    if lease.deadline_ms <= now_ms {
         return ReceiverRollbackPlan::FenceDeadline;
     }
-    if matches!(lease.op_kind, MajorOpKind::ClaimPreparedSandbox)
-        && lease.op_fence > lease.originating_fence()
-    {
+    if matches!(lease.kind, MajorOpKind::ClaimPreparedSandbox) && lease.fence > lease.origin {
         ReceiverRollbackPlan::CheckPredecessorIssuance
     } else {
         ReceiverRollbackPlan::Continue

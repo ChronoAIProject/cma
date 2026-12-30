@@ -2,6 +2,6 @@
 +++ b/src/receiver.rs
 @@ -779,3 +779,3 @@
      };
--    if lease.deadline_at_ms <= now_ms {
-+    if lease.deadline_at_ms < now_ms {
+-    if lease.deadline_ms <= now_ms {
++    if lease.deadline_ms < now_ms {
          return ReceiverRollbackPlan::FenceDeadline;

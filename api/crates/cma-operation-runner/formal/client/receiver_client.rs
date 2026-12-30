@@ -20,8 +20,8 @@ use cma_sandbox_domain::{lease::OpExecPhase, ownership::OwnershipError};
 verus! {
 
 pub fn check_worker_receiver_rollback(taken: &ActiveOpLease, lease: &ActiveOpLease, now: Option<i64>)
-    requires taken.phase is Executing, taken.op_kind is ClaimPreparedSandbox,
-        taken.op_fence == 2, taken.deadline_at_ms == 31000,
+    requires lease_facts(taken).7 is Executing, lease_facts(taken).1 is ClaimPreparedSandbox,
+        lease_facts(taken).2 == 2, lease_facts(taken).6 == 31000,
         lease_facts(taken).3 == Some(1u64),
 {
     let boundary = receiver_rollback_plan(taken, Some(31000));
@@ -31,15 +31,15 @@ pub fn check_worker_receiver_rollback(taken: &ActiveOpLease, lease: &ActiveOpLea
     let unread = receiver_rollback_plan(taken, None);
     assert(unread is ReadClock);
 
+    let observed = lease.observe();
     let plan = receiver_rollback_plan(lease, now);
-    assert(plan is ReadClock <==> lease.phase is Executing && now is None);
-    assert(plan is FenceDeadline <==> lease.phase is Executing && now is Some
-        && now->Some_0 >= lease.deadline_at_ms);
-    let ghost stored_origin = lease_facts(lease).3;
-    assert(plan is CheckPredecessorIssuance <==> lease.phase is Executing && now is Some
-        && now->Some_0 < lease.deadline_at_ms && lease.op_kind is ClaimPreparedSandbox
-        && stored_origin is Some && stored_origin->Some_0 < lease.op_fence);
-    assert(lease.phase is FencingRollback ==> plan is Continue);
+    assert(plan is ReadClock <==> observed.phase is Executing && now is None);
+    assert(plan is FenceDeadline <==> observed.phase is Executing && now is Some
+        && now->Some_0 >= observed.deadline_ms);
+    assert(plan is CheckPredecessorIssuance <==> observed.phase is Executing && now is Some
+        && now->Some_0 < observed.deadline_ms && observed.kind is ClaimPreparedSandbox
+        && observed.origin < observed.fence);
+    assert(observed.phase is FencingRollback ==> plan is Continue);
 }
 
 pub fn check_worker_receiver_grant(window: ReceiverGrantWindow, floor: i64, refresh_below: i64) {
