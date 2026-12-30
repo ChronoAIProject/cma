@@ -8,7 +8,7 @@ include!("home_spec.rs");
 
 // Admitting an early Agent advances the parent's activity timestamps and revision.
 // Reuse this provider result only when the rest of its preimage is unchanged.
-// formal: core — Normalize only activity metadata and the previous Home before qualifying the provider observation | worker::home::retained_observation
+// formal: core — Normalize only activity metadata and the previous Home before qualifying the provider observation | worker::home::home_observation_matches
 pub fn retain_home_observation(
     mut observed: Sandbox,
     previous: Option<Box<SandboxHome>>,
@@ -22,7 +22,7 @@ pub fn retain_home_observation(
     observed
         .last_activity_at
         .clone_from(&current.last_activity_at);
-    if !retained_observation(
+    if !home_observation_matches(
         observed_revision,
         current.revision,
         activity_current,
@@ -36,7 +36,7 @@ pub fn retain_home_observation(
 
 // Rule — A provider Home observation survives a nondecreasing activity revision only when its remaining preimage is unchanged.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures home_observation_rule(observed_revision, current_revision, activity_current, exact_preimage, result)))]
-pub fn retained_observation(
+pub fn home_observation_matches(
     observed_revision: u64,
     current_revision: u64,
     activity_current: bool,

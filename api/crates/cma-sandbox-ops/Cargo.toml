@@ -1339,7 +1339,7 @@ text = "Qualify the exact provider Home observation against the current Sandbox 
 items = [
     "worker::home",
     "worker::home::retain_home_observation",
-    "worker::home::retained_observation",
+    "worker::home::home_observation_matches",
 ]
 
 [[package.metadata.cma.does]]
