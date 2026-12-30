@@ -122,7 +122,7 @@ pub fn maintenance_failure_needs_expiry(error: &OwnershipError) -> bool {
 /// Rule — Expired membership turns an unavailable store result into stale authority. Preserve every other error.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures maintenance_failure_after_expiry_result(&error, expired, &result)))]
 pub fn maintenance_failure_after_expiry(error: OwnershipError, expired: bool) -> OwnershipError {
-    if expired && maintenance_failure_needs_expiry(&error) {
+    if expired && matches!(error, OwnershipError::Unavailable(_)) {
         OwnershipError::Stale
     } else {
         error
