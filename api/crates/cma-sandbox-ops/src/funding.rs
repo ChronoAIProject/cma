@@ -15,6 +15,7 @@ use std::{
 mod admission;
 mod evidence;
 mod model;
+pub mod producer_wire;
 mod runtime_scope;
 pub use runtime_scope::{FundedRuntime, FundingRuntime};
 mod recovery;

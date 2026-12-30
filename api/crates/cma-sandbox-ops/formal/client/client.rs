@@ -747,3 +747,5 @@ include!("failure_worker.rs");
 include!("authority_worker.rs");
 
 include!("credential_material.rs");
+
+include!("funding_wire.rs");

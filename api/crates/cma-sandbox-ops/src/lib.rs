@@ -23,6 +23,7 @@ pub mod credential_material;
 pub mod credential_material_rules;
 pub mod funding;
 pub mod funding_rules;
+pub mod funding_wire_rules;
 pub mod lifecycle_failure;
 pub mod live_agent_stopper;
 pub mod model_request_budget;

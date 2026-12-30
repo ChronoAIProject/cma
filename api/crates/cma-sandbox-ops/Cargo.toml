@@ -1533,6 +1533,36 @@ items = [
     "credential_material_rules::replayed_material",
 ]
 
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Qualify prepaid producer reply, exact receipt identity and bounded wire data."
+items = [
+    "funding::producer_wire",
+    "funding::producer_wire::allocation",
+    "funding::producer_wire::field",
+    "funding::producer_wire::identity",
+    "funding::producer_wire::parse_allocation",
+    "funding::producer_wire::window",
+    "funding_wire_rules",
+    "funding_wire_rules::MAX_PROVIDER_RESPONSE_BYTES",
+    "funding_wire_rules::ProducerResponseClass",
+    "funding_wire_rules::ProducerResponseClass::DependencyUnavailable",
+    "funding_wire_rules::ProducerResponseClass::Invalid",
+    "funding_wire_rules::ProducerResponseClass::NotEnrolled",
+    "funding_wire_rules::ProducerResponseClass::NotFound",
+    "funding_wire_rules::ProducerResponseClass::RateLimited",
+    "funding_wire_rules::ProducerResponseClass::Retryable",
+    "funding_wire_rules::ProducerResponseClass::Success",
+    "funding_wire_rules::ProducerResponseClass::Unfunded",
+    "funding_wire_rules::producer_allocation",
+    "funding_wire_rules::producer_evidence_ack",
+    "funding_wire_rules::producer_identity",
+    "funding_wire_rules::producer_integer",
+    "funding_wire_rules::producer_payload_fits",
+    "funding_wire_rules::producer_response_class",
+    "funding_wire_rules::producer_retry_after",
+]
+
 [[package.metadata.cma.does_not]]
 check = "person"
 text = "Leave durable custody, claim admission, transactional publication, receiver ownership, provider implementations and API projections in their owning packages."

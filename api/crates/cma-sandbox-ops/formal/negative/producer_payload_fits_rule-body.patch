@@ -1,0 +1,5 @@
+--- a/src/funding_wire_rules.rs
++++ b/src/funding_wire_rules.rs
+@@ -13,1 +13,1 @@
+-    existing.saturating_add(appended) <= MAX_PROVIDER_RESPONSE_BYTES
++    existing.saturating_add(appended) <= MAX_PROVIDER_RESPONSE_BYTES + 1
