@@ -58,6 +58,20 @@ pub open spec fn workspace_parent_identity_result(
     result <==> (sandbox_id@, owner@) == (parent_id@, parent_owner@)
 }
 
+pub open spec fn workspace_effect_parent_gate_result(
+    credential_delivered: bool, capturing: bool, archive_pending: bool, result: bool,
+) -> bool {
+    !result <==> !credential_delivered || capturing || archive_pending
+}
+
+pub open spec fn workspace_parent_readback_result(
+    expected: WorkspaceParentReadback<'_>, observed: WorkspaceParentReadback<'_>, result: bool,
+) -> bool {
+    let before = (expected.owner@, expected.status, expected.key_generation, expected.runtime_generation);
+    let after = (observed.owner@, observed.status, observed.key_generation, observed.runtime_generation);
+    result <==> before == after
+}
+
 pub open spec fn workspace_commit_plan_result<E>(
     acknowledgment: Result<(), WorkspaceCommitFailure<E>>, status: WorkspaceStatus,
     result: Result<WorkspaceCommitPlan<E>, E>,

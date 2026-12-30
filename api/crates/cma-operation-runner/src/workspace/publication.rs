@@ -3,7 +3,7 @@
 use crate::fenced_timeout::{rollback_phase, wall_budget_open};
 use cma_sandbox_domain::{
     lease::{MajorOpKind, OpExecPhase},
-    status::WorkspaceStatus,
+    status::{SandboxStatus, WorkspaceStatus},
 };
 
 #[cfg(verus_keep_ghost)]
@@ -143,6 +143,38 @@ pub fn workspace_readback_lease(terminal: WorkspaceStatus) -> WorkspaceReadbackL
     } else {
         WorkspaceReadbackLease::Numbered
     }
+}
+
+/// Rule — A Workspace effect requires delivered credentials, an idle checkpoint gate and no outstanding retirement archive.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures workspace_effect_parent_gate_result(credential_delivered, capturing, archive_pending, result)))]
+pub fn workspace_effect_parent_gate(
+    credential_delivered: bool,
+    capturing: bool,
+    archive_pending: bool,
+) -> bool {
+    credential_delivered && !capturing && !archive_pending
+}
+
+/// Scalar Sandbox authority observed before dispatch and under the publication lock.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct WorkspaceParentReadback<'a> {
+    pub owner: &'a str,
+    pub status: SandboxStatus,
+    pub key_generation: u64,
+    pub runtime_generation: u64,
+}
+
+/// Rule — The locked parent must carry the same owner, status, credential generation and runtime generation.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures workspace_parent_readback_result(expected, observed, result)))]
+pub fn workspace_parent_readback_matches(
+    expected: WorkspaceParentReadback<'_>,
+    observed: WorkspaceParentReadback<'_>,
+) -> bool {
+    expected.owner == observed.owner
+        && expected.status as u8 == observed.status as u8
+        && expected.key_generation == observed.key_generation
+        && expected.runtime_generation == observed.runtime_generation
 }
 
 /// The retained error from an acknowledged failure or an uncertain commit.

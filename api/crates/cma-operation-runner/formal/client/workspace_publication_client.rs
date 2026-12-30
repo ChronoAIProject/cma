@@ -2,7 +2,8 @@ use cma_operation_runner::workspace::publication::{
     same_workspace_publication_identity, workspace_publication_window, workspace_readback_lease, workspace_terminal_plan,
     workspace_commit_plan, workspace_effect_operation, workspace_parent_identity_matches,
     workspace_publication_plan, workspace_rollback_due, WorkspaceCommitFailure,
-    WorkspaceCommitPlan, WorkspacePublicationIdentity, WorkspaceReceiptKind,
+    workspace_effect_parent_gate, workspace_parent_readback_matches, WorkspaceCommitPlan,
+    WorkspaceParentReadback, WorkspacePublicationIdentity, WorkspaceReceiptKind,
 };
 use cma_sandbox_domain::lease::OpExecPhase as WorkspacePublicationPhase;
 
@@ -131,6 +132,32 @@ pub fn check_workspace_publication_plan() {
         WorkspacePublicationPhase::FencingRollback, WorkspaceReceiptKind::Removed, 8, 7,
     );
     assert(removed matches Some(plan) && plan.terminal is Removed);
+}
+
+
+pub fn check_workspace_effect_parent_gate() {
+    let archive = workspace_effect_parent_gate(true, false, true);
+    assert(!archive); // checks workspace_effect_parent_gate_result with check_workspace_effect_parent_gate in workspace_publication::parent_effect_requires_delivered_credentials_and_no_pending_gate
+    let admitted = workspace_effect_parent_gate(true, false, false);
+    assert(admitted);
+    let capturing = workspace_effect_parent_gate(true, true, false);
+    assert(!capturing);
+    let undelivered = workspace_effect_parent_gate(false, false, false);
+    assert(!undelivered);
+}
+
+pub fn check_workspace_parent_readback() {
+    let expected = WorkspaceParentReadback {
+        owner: "owner", status: SandboxStatus::Active, key_generation: 3, runtime_generation: 7,
+    };
+    let runtime_changed = WorkspaceParentReadback { runtime_generation: 8, ..expected };
+    let refuses_runtime_change = workspace_parent_readback_matches(expected, runtime_changed);
+    assert(!refuses_runtime_change); // checks workspace_parent_readback_result with check_workspace_parent_readback in workspace_publication::parent_readback_rejects_any_authority_change
+    let credential_changed = WorkspaceParentReadback { key_generation: 4, ..expected };
+    let refuses_credential_change = workspace_parent_readback_matches(expected, credential_changed);
+    assert(!refuses_credential_change);
+    let unchanged = workspace_parent_readback_matches(expected, expected);
+    assert(unchanged);
 }
 
 }

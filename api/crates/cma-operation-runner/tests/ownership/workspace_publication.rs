@@ -1,13 +1,14 @@
 use cma_operation_runner::workspace::publication::{
     same_workspace_publication_identity, workspace_commit_plan, workspace_effect_operation,
-    workspace_parent_identity_matches, workspace_publication_plan, workspace_publication_window,
+    workspace_effect_parent_gate, workspace_parent_identity_matches,
+    workspace_parent_readback_matches, workspace_publication_plan, workspace_publication_window,
     workspace_rollback_due, workspace_terminal_plan, WorkspaceCommitFailure, WorkspaceCommitPlan,
-    WorkspacePublicationIdentity, WorkspaceReadbackLease, WorkspaceReceiptKind,
-    WorkspaceTerminalPlan,
+    WorkspaceParentReadback, WorkspacePublicationIdentity, WorkspaceReadbackLease,
+    WorkspaceReceiptKind, WorkspaceTerminalPlan,
 };
 use cma_sandbox_domain::{
     lease::{MajorOpKind, OpExecPhase},
-    status::WorkspaceStatus,
+    status::{SandboxStatus, WorkspaceStatus},
 };
 
 #[test]
@@ -245,4 +246,43 @@ fn terminal_publication_distinguishes_live_effect_and_confirmed_cleanup() {
     let removed =
         workspace_publication_plan(Removing, RemoveWorkspace, FencingRollback, Removed, 8, 7);
     assert_eq!(removed.unwrap().terminal, WorkspaceStatus::Removed);
+}
+
+#[test]
+fn parent_effect_requires_delivered_credentials_and_no_pending_gate() {
+    assert!(workspace_effect_parent_gate(true, false, false));
+    assert!(!workspace_effect_parent_gate(false, false, false));
+    assert!(!workspace_effect_parent_gate(true, true, false));
+    assert!(!workspace_effect_parent_gate(true, false, true));
+}
+
+#[test]
+fn parent_readback_rejects_any_authority_change() {
+    let expected = WorkspaceParentReadback {
+        owner: "owner",
+        status: SandboxStatus::Active,
+        key_generation: 3,
+        runtime_generation: 7,
+    };
+    assert!(workspace_parent_readback_matches(expected, expected));
+    for changed in [
+        WorkspaceParentReadback {
+            owner: "other",
+            ..expected
+        },
+        WorkspaceParentReadback {
+            status: SandboxStatus::Pausing,
+            ..expected
+        },
+        WorkspaceParentReadback {
+            key_generation: 4,
+            ..expected
+        },
+        WorkspaceParentReadback {
+            runtime_generation: 8,
+            ..expected
+        },
+    ] {
+        assert!(!workspace_parent_readback_matches(expected, changed));
+    }
 }

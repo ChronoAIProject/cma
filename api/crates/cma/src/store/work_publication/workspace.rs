@@ -4,8 +4,9 @@ use crate::store::transaction_terminal::GuardedTerminal as _;
 use cma_operation_runner::fenced_timeout::rollback_phase;
 use cma_operation_runner::workspace::publication::{
     same_workspace_publication_identity, workspace_commit_plan, workspace_effect_operation,
-    workspace_parent_identity_matches, workspace_publication_plan, WorkspaceCommitFailure,
-    WorkspaceCommitPlan, WorkspaceReadbackLease, WorkspaceReceiptKind,
+    workspace_effect_parent_gate, workspace_parent_identity_matches,
+    workspace_parent_readback_matches, workspace_publication_plan, WorkspaceCommitFailure,
+    WorkspaceCommitPlan, WorkspaceParentReadback, WorkspaceReadbackLease, WorkspaceReceiptKind,
 };
 use cma_am_mongo_primitives::guarded::{
     check_fence, lifecycle_admission_filter, transition_with_fence, FenceCheck, GuardedWriteError,
@@ -41,10 +42,11 @@ pub(in crate::store) fn effect_parent_status(
 ) -> Result<&'static str, SandboxStoreError> {
     use layer2_core::sandbox::SandboxStatus;
 
-    if !parent.credential.delivered
-        || parent.lifecycle.checkpoint_capture.is_some()
-        || parent.retirement_archive_pending()
-    {
+    if !workspace_effect_parent_gate(
+        parent.credential.delivered,
+        parent.lifecycle.checkpoint_capture.is_some(),
+        parent.retirement_archive_pending(),
+    ) {
         return Err(SandboxStoreError::Conflict);
     }
     if parent.status == SandboxStatus::Active || workspace.profile_bootstrap_is_ready(parent) {
@@ -295,15 +297,21 @@ async fn publish_effect(
         .ok_or_else(|| domain(SandboxStoreError::Conflict))?;
     let current = crate::store::sandboxes::read_sandbox(&parent_row).map_err(domain)?;
     effect_parent_status(claimed, &current).map_err(domain)?;
-    if current.owner != parent.owner
-        || current.status != parent.status
-        || current.credential.key_generation != parent.credential.key_generation
-        || current.runtime != parent.runtime
+    if !workspace_parent_readback_matches(
+        WorkspaceParentReadback {
+            owner: parent.owner.as_str(),
+            status: parent.status,
+            key_generation: parent.credential.key_generation,
+            runtime_generation: parent.lifecycle.runtime_generation_high_water,
+        },
+        WorkspaceParentReadback {
+            owner: current.owner.as_str(),
+            status: current.status,
+            key_generation: current.credential.key_generation,
+            runtime_generation: current.lifecycle.runtime_generation_high_water,
+        },
+    ) || current.runtime != parent.runtime
         || current.lifecycle.home != parent.lifecycle.home
-        || current.lifecycle.runtime_generation_high_water
-            != parent.lifecycle.runtime_generation_high_water
-        || current.lifecycle.checkpoint_capture.is_some()
-        || current.retirement_archive_pending()
     {
         return Err(domain(SandboxStoreError::Conflict));
     }

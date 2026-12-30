@@ -1,0 +1,5 @@
+--- a/src/workspace/publication.rs
++++ b/src/workspace/publication.rs
+@@ -155 +155 @@
+-    credential_delivered && !capturing && !archive_pending
++    credential_delivered && (!capturing || !archive_pending)

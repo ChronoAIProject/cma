@@ -1,6 +1,7 @@
 use async_trait::async_trait;
 use cma_operation_runner::workspace::{
-    publication::workspace_parent_identity_matches, target::workspace_runtime_pin,
+    publication::{workspace_effect_parent_gate, workspace_parent_identity_matches},
+    target::workspace_runtime_pin,
 };
 
 use crate::agent_ownership::{DuePage, ScopedCandidate, ScopedCursor, WorkScope};
@@ -75,10 +76,11 @@ impl WorkspaceEffectTarget {
             workspace.owner.as_str(),
             parent.id.as_str(),
             parent.owner.as_str(),
-        ) || !parent.credential.delivered
-            || parent.lifecycle.checkpoint_capture.is_some()
-            || parent.retirement_archive_pending()
-            || (parent.status != SandboxStatus::Active
+        ) || !workspace_effect_parent_gate(
+            parent.credential.delivered,
+            parent.lifecycle.checkpoint_capture.is_some(),
+            parent.retirement_archive_pending(),
+        ) || (parent.status != SandboxStatus::Active
                 && !workspace.profile_bootstrap_is_ready(parent))
         {
             return Err(SandboxStoreError::Conflict);
