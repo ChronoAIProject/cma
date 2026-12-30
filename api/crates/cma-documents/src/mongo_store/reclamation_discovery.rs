@@ -141,18 +141,19 @@ impl ReclamationStore {
         let page = self
             .accounting_page(cursor.after.as_deref(), now, legacy_mature)
             .await?;
-        let next = page.last().map(|entry| entry.key.clone());
+        let next = crate::rules::reclamation_last(&page).map(|entry| entry.key.clone());
         let resolved = stream::iter(page)
             .map(|entry| async move {
-                let outcome = match (entry.error, entry.candidate) {
-                    (Some(error), _) => Err(error),
-                    (None, Some(candidate)) => self.claim(&candidate, now).await.map(|_| ()),
-                    (None, None) => Ok(()),
+                use crate::rules::ReclamationStep;
+                let outcome = match crate::rules::reclamation_entry(entry.error, entry.candidate) {
+                    Err(error) => Err(error),
+                    Ok(Some(candidate)) => self.claim(&candidate, now).await.map(|_| ()),
+                    Ok(None) => Ok(()),
                 };
-                match outcome {
-                    Ok(()) => Ok::<_, DocumentError>(Some(entry.key)),
-                    Err(error) => {
-                        self.repair(lane, &entry.key, error, now).await?;
+                match crate::rules::reclamation_step(entry.key, outcome) {
+                    ReclamationStep::Resolve(key) => Ok::<_, DocumentError>(Some(key)),
+                    ReclamationStep::Repair(key, error) => {
+                        self.repair(lane, &key, error, now).await?;
                         Ok(None)
                     }
                 }

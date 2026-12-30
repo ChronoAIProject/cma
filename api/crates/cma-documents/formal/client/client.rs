@@ -1886,4 +1886,36 @@ pub fn check_require_generations() {
     let result_1 = require_generations(false);
     assert(result_0 == Ok(()) && result_1 == Err(Unavailable)); // checks require_generations_result with check_require_generations in require_generations_boundary
 }
+
+pub fn check_reclamation_entry() {
+    let result_0 = reclamation_entry(Some(Corrupt), Some(3u64));
+    let result_1 = reclamation_entry(None, Some(3u64));
+    assert(result_0 == Err(Corrupt) && result_1 == Ok(Some(3u64))); // checks reclamation_entry_result with check_reclamation_entry in reclamation_entry_boundary
+}
+
+pub fn check_reclamation_step() {
+    let result_0 = reclamation_step(1u64, Ok(()));
+    let result_1 = reclamation_step(2u64, Err(Corrupt));
+    assert(result_0 == ReclamationStep::Resolve(1u64) && result_1 == ReclamationStep::Repair(2u64, Corrupt)); // checks reclamation_step_result with check_reclamation_step in reclamation_step_boundary
+}
+
+pub fn check_reclamation_last() {
+    let result_0 = reclamation_last(&[3u64, 7u64]);
+    let result_1 = reclamation_last::<u64>(&[]);
+    assert(result_0 == Some(&7u64) && result_1 == None); // checks reclamation_last_result with check_reclamation_last in reclamation_last_boundary
+}
+
+pub fn check_reclamation_delete() {
+    let result_0 = reclamation_delete::<u64, u64>(Ok(3u64));
+    let result_1 = reclamation_delete::<u64, u64>(Err((Unavailable, Some(4u64))));
+    let result_2 = reclamation_delete::<u64, u64>(Err((Corrupt, None)));
+    assert(result_0 == ReclamationDelete::Settle(3u64) && result_1 == (ReclamationDelete::Defer { reason: Unavailable, delay: Some(4u64) }) && result_2 == (ReclamationDelete::Defer { reason: Corrupt, delay: None })); // checks reclamation_delete_result with check_reclamation_delete in reclamation_delete_boundary
+}
+
+pub fn check_reclamation_effect_progress() {
+    let stop = reclamation_effect_progress(7u64, Ok(()), true);
+    let more = reclamation_effect_progress(7u64, Ok(()), false);
+    let failed = reclamation_effect_progress(7u64, Err(Unavailable), false);
+    assert(stop == Ok((7u64, false)) && more == Ok((7u64, true)) && failed == Err(Unavailable)); // checks reclamation_effect_progress_result with check_reclamation_effect_progress in reclamation_effect_progress_boundary
+}
 }

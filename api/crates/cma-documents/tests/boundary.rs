@@ -4040,3 +4040,59 @@ fn require_generations_boundary() {
     assert_eq!(require_generations(true), Ok(()));
     assert_eq!(require_generations(false), Err(Unavailable));
 }
+
+#[test]
+fn reclamation_entry_boundary() {
+    assert_eq!(reclamation_entry(Some(Corrupt), Some(3u64)), Err(Corrupt));
+    assert_eq!(reclamation_entry(None, Some(3u64)), Ok(Some(3u64)));
+}
+
+#[test]
+fn reclamation_step_boundary() {
+    assert_eq!(
+        reclamation_step(1u64, Ok(())),
+        ReclamationStep::Resolve(1u64)
+    );
+    assert_eq!(
+        reclamation_step(2u64, Err(Corrupt)),
+        ReclamationStep::Repair(2u64, Corrupt)
+    );
+}
+
+#[test]
+fn reclamation_last_boundary() {
+    assert_eq!(reclamation_last(&[3u64, 7u64]), Some(&7u64));
+    assert_eq!(reclamation_last::<u64>(&[]), None);
+}
+
+#[test]
+fn reclamation_delete_boundary() {
+    assert_eq!(
+        reclamation_delete::<u64, u64>(Ok(3u64)),
+        ReclamationDelete::Settle(3u64)
+    );
+    assert_eq!(
+        reclamation_delete::<u64, u64>(Err((Unavailable, Some(4)))),
+        ReclamationDelete::Defer {
+            reason: Unavailable,
+            delay: Some(4)
+        },
+    );
+    assert_eq!(
+        reclamation_delete::<u64, u64>(Err((Corrupt, None))),
+        ReclamationDelete::Defer {
+            reason: Corrupt,
+            delay: None
+        },
+    );
+}
+
+#[test]
+fn reclamation_effect_progress_boundary() {
+    assert_eq!(reclamation_effect_progress(7, Ok(()), true), Ok((7, false)));
+    assert_eq!(reclamation_effect_progress(7, Ok(()), false), Ok((7, true)));
+    assert_eq!(
+        reclamation_effect_progress(7, Err(Unavailable), false),
+        Err(Unavailable)
+    );
+}

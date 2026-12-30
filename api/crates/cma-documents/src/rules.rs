@@ -2884,6 +2884,11 @@ pub use binding_review::{
     bind_activation, binding_readback, reclamation_readiness, require_generations, verify_binding,
     NamespaceBinding,
 };
+mod reclamation_review;
+pub use reclamation_review::{
+    reclamation_delete, reclamation_effect_progress, reclamation_entry, reclamation_last,
+    reclamation_step, ReclamationDelete, ReclamationStep,
+};
 mod custody_policy;
 pub use custody_policy::{
     reclaim_document_plan, require_reclaim_terminal, upload_source_admission, ReclaimDocument,
