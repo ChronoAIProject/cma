@@ -257,36 +257,46 @@ impl BudgetSettings {
     }
 
     pub fn validate(&self) -> Result<(), BudgetError> {
-        if self.request_models.len() > 64 {
+        use crate::rules::{
+            budget_has_required_policies, budget_model_count_allowed, budget_owner_count_allowed,
+            budget_owner_id_valid, id_already_seen,
+        };
+        if !budget_model_count_allowed(self.request_models.len()) {
             return Err(BudgetError::InvalidPolicy);
         }
-        let mut models = std::collections::HashSet::new();
+        let mut models = Vec::with_capacity(self.request_models.len());
         for model in &self.request_models {
             model.validate()?;
-            if !models.insert(&model.model) {
+            let name = model.model.as_str();
+            if id_already_seen(&models, name) {
                 return Err(BudgetError::InvalidPolicy);
             }
+            models.push(name);
         }
         if let Some(platform) = &self.platform {
             platform.validate()?;
         }
-        if self.enabled
-            && (self.platform.is_none()
-                || (self.default_policy.is_none() && self.owners.is_empty()))
-        {
+        if !budget_has_required_policies(
+            self.enabled,
+            self.platform.is_some(),
+            self.default_policy.is_some(),
+            self.owners.len(),
+        ) {
             return Err(BudgetError::InvalidPolicy);
         }
         if let Some(policy) = &self.default_policy {
             policy.validate()?;
         }
-        if self.owners.len() > 1024 {
+        if !budget_owner_count_allowed(self.owners.len()) {
             return Err(BudgetError::InvalidPolicy);
         }
-        let mut owners = std::collections::HashSet::new();
+        let mut owners = Vec::with_capacity(self.owners.len());
         for entry in &self.owners {
-            if entry.owner.as_str().trim().is_empty() || !owners.insert(&entry.owner) {
+            let owner = entry.owner.as_str();
+            if !budget_owner_id_valid(owner) || id_already_seen(&owners, owner) {
                 return Err(BudgetError::InvalidPolicy);
             }
+            owners.push(owner);
             entry.policy.validate()?;
         }
         Ok(())

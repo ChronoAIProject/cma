@@ -808,6 +808,112 @@ pub fn budget_sub_rollout_enabled(foundation: bool, feature: bool) -> bool {
     foundation && feature
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum PlatformValidationRefusal {
+    Concurrency(ConcurrencyRefusal),
+    Budget,
+    Settings(SettingsRefusal),
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures platform_validation_order_rule(concurrency, invalid_budget, settings, result)))]
+pub fn platform_validation_order(
+    concurrency: Option<ConcurrencyRefusal>,
+    invalid_budget: bool,
+    settings: Option<SettingsRefusal>,
+) -> Option<PlatformValidationRefusal> {
+    if let Some(error) = concurrency {
+        return Some(PlatformValidationRefusal::Concurrency(error));
+    }
+    if invalid_budget {
+        return Some(PlatformValidationRefusal::Budget);
+    }
+    match settings {
+        Some(error) => Some(PlatformValidationRefusal::Settings(error)),
+        None => None,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures grace_timestamp_rule(parsed, result)))]
+pub fn grace_timestamp_admissible(parsed: Option<bool>) -> bool {
+    parsed.unwrap_or(true)
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures budget_required_policies_rule(enabled, platform, default_policy, owners, result)))]
+pub fn budget_has_required_policies(
+    enabled: bool,
+    platform: bool,
+    default_policy: bool,
+    owners: usize,
+) -> bool {
+    !enabled || platform && (default_policy || owners != 0)
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures budget_model_count_rule(count, result)))]
+pub fn budget_model_count_allowed(count: usize) -> bool {
+    count <= 64
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures budget_owner_count_rule(count, result)))]
+pub fn budget_owner_count_allowed(count: usize) -> bool {
+    count <= 1_024
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures id_already_seen_rule(previous, id, result)))]
+pub fn id_already_seen(previous: &[&str], id: &str) -> bool {
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant index <= previous.len(),
+            forall|i: int| 0 <= i < index ==> (#[trigger] previous@[i])@ != id@,
+        decreases previous.len() - index,
+    ))]
+    while index < previous.len() {
+        if previous[index] == id {
+            return true;
+        }
+        index += 1;
+    }
+    false
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures catalogue_ids_rule(ids, result)))]
+pub fn catalogue_ids_valid(ids: &[&str]) -> bool {
+    if !catalogue_size_allowed(ids.len()) {
+        return false;
+    }
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant index <= ids.len() <= MAX_MODELS,
+            forall|i: int| 0 <= i < index ==> catalogue_text_rule(#[trigger] ids@[i], true),
+            forall|i: int, j: int| #![trigger ids@[i], ids@[j]]
+                0 <= i < j < index ==> ids@[i]@ != ids@[j]@,
+        decreases ids.len() - index,
+    ))]
+    while index < ids.len() {
+        let prefix = &ids[..index];
+        if !catalogue_text_valid(ids[index]) || id_already_seen(prefix, ids[index]) {
+            return false;
+        }
+        proof! {
+            assert forall|i: int, j: int| #![trigger ids@[i], ids@[j]]
+                0 <= i < j <= index implies ids@[i]@ != ids@[j]@ by {
+                if j == index {
+                    assert(prefix@[i] == ids@[i]);
+                }
+            }
+        }
+        index += 1;
+    }
+    true
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures budget_owner_id_rule(owner, result)))]
+pub fn budget_owner_id_valid(owner: &str) -> bool {
+    owner.chars().any(
+        #[cfg_attr(verus_keep_ghost, verus_spec(result: bool => ensures result == !character.is_whitespace()))]
+        |character: char| !character.is_whitespace(),
+    )
+}
+
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures scanner_version_rule(status, pinned, result)))]
 pub fn scanner_version_allowed(status: i32, pinned: bool) -> bool {
     status == 0 && pinned

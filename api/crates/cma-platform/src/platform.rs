@@ -193,58 +193,63 @@ pub struct PlatformSettings {
 impl PlatformSettings {
     // Open proof — Bind the settings and concurrency arguments, budget result and RFC 3339 parse to their ordered refusals and messages.
     pub fn validate(&self) -> Result<(), CoreError> {
-        use crate::rules::{self, ConcurrencyRefusal, SettingsFacts, SettingsRefusal};
-        let invalid = |message: String| CoreError::InvalidRequest(message);
-        if let Some(refusal) = rules::concurrency_refusal(
+        use crate::rules::{
+            self, ConcurrencyRefusal, PlatformValidationRefusal, SettingsFacts, SettingsRefusal,
+        };
+        let concurrency = rules::concurrency_refusal(
             self.concurrency.ordinary_relay_requests,
             self.concurrency.file_preview_concurrency,
             self.concurrency.agent_open_concurrency,
-        ) {
-            let (field, maximum) = match refusal {
-                ConcurrencyRefusal::OrdinaryRelay => {
-                    ("ordinary_relay_requests", MAX_ORDINARY_RELAY_REQUESTS)
-                }
-                ConcurrencyRefusal::FilePreview => {
-                    ("file_preview_concurrency", DEFAULT_FILE_PREVIEW_CONCURRENCY)
-                }
-                ConcurrencyRefusal::AgentOpen => {
-                    ("agent_open_concurrency", MAX_AGENT_OPEN_CONCURRENCY)
-                }
-            };
-            return Err(invalid(format!(
-                "concurrency.{field} must be between 1 and {maximum}"
-            )));
-        }
-        self.model_budget
-            .validate()
-            .map_err(|_| invalid("model_budget policy is invalid".into()))?;
-
-        let refusal = rules::settings_refusal(SettingsFacts {
-            checkpoint_seconds: self.checkpoints.interval_seconds,
-            idle_seconds: self.inactivity.pause_after_seconds,
-            grace_valid: self
-                .inactivity
-                .grace_started_at
-                .as_deref()
-                .is_none_or(|stamp| crate::seconds_from_rfc3339(stamp).is_some()),
-            owner_limit: self.limits.max_sandboxes_per_user,
-            visitor_limit: self.limits.visitor_max_sandboxes,
-            sandbox_revision: self.defaults.sandbox_profile.revision,
-            workspace_revision: self.defaults.workspace_profile.revision,
-            agent_revision: self.defaults.agent_profile.revision,
-        });
-        let message = match refusal {
-            None => return Ok(()),
-            Some(SettingsRefusal::CheckpointInterval) => "checkpoints.interval_seconds must be between 60 and 86400".into(),
-            Some(SettingsRefusal::IdleInterval) => format!("inactivity.pause_after_seconds must be between {MIN_PAUSE_AFTER_SECONDS} and {MAX_PAUSE_AFTER_SECONDS}"),
-            Some(SettingsRefusal::GraceTimestamp) => "inactivity.grace_started_at must be RFC3339".into(),
-            Some(SettingsRefusal::OwnerLimit) => format!("limits.max_sandboxes_per_user must be between 0 and {MAX_SANDBOX_LIMIT}"),
-            Some(SettingsRefusal::VisitorLimit) => format!("limits.visitor_max_sandboxes must be between 0 and {MAX_SANDBOX_LIMIT}"),
-            Some(SettingsRefusal::SandboxRevision) => "defaults.sandbox_profile.revision must be greater than zero".into(),
-            Some(SettingsRefusal::WorkspaceRevision) => "defaults.workspace_profile.revision must be greater than zero".into(),
-            Some(SettingsRefusal::AgentRevision) => "defaults.agent_profile.revision must be greater than zero".into(),
+        );
+        let invalid_budget = concurrency.is_none() && self.model_budget.validate().is_err();
+        let settings = if concurrency.is_none() && !invalid_budget {
+            rules::settings_refusal(SettingsFacts {
+                checkpoint_seconds: self.checkpoints.interval_seconds,
+                idle_seconds: self.inactivity.pause_after_seconds,
+                grace_valid: rules::grace_timestamp_admissible(
+                    self.inactivity
+                        .grace_started_at
+                        .as_deref()
+                        .map(|stamp| crate::seconds_from_rfc3339(stamp).is_some()),
+                ),
+                owner_limit: self.limits.max_sandboxes_per_user,
+                visitor_limit: self.limits.visitor_max_sandboxes,
+                sandbox_revision: self.defaults.sandbox_profile.revision,
+                workspace_revision: self.defaults.workspace_profile.revision,
+                agent_revision: self.defaults.agent_profile.revision,
+            })
+        } else {
+            None
         };
-        Err(invalid(message))
+        let message = match rules::platform_validation_order(concurrency, invalid_budget, settings) {
+            None => return Ok(()),
+            Some(PlatformValidationRefusal::Concurrency(refusal)) => {
+                let (field, maximum) = match refusal {
+                    ConcurrencyRefusal::OrdinaryRelay => {
+                        ("ordinary_relay_requests", MAX_ORDINARY_RELAY_REQUESTS)
+                    }
+                    ConcurrencyRefusal::FilePreview => {
+                        ("file_preview_concurrency", DEFAULT_FILE_PREVIEW_CONCURRENCY)
+                    }
+                    ConcurrencyRefusal::AgentOpen => {
+                        ("agent_open_concurrency", MAX_AGENT_OPEN_CONCURRENCY)
+                    }
+                };
+                format!("concurrency.{field} must be between 1 and {maximum}")
+            }
+            Some(PlatformValidationRefusal::Budget) => "model_budget policy is invalid".into(),
+            Some(PlatformValidationRefusal::Settings(refusal)) => match refusal {
+                SettingsRefusal::CheckpointInterval => "checkpoints.interval_seconds must be between 60 and 86400".into(),
+                SettingsRefusal::IdleInterval => format!("inactivity.pause_after_seconds must be between {MIN_PAUSE_AFTER_SECONDS} and {MAX_PAUSE_AFTER_SECONDS}"),
+                SettingsRefusal::GraceTimestamp => "inactivity.grace_started_at must be RFC3339".into(),
+                SettingsRefusal::OwnerLimit => format!("limits.max_sandboxes_per_user must be between 0 and {MAX_SANDBOX_LIMIT}"),
+                SettingsRefusal::VisitorLimit => format!("limits.visitor_max_sandboxes must be between 0 and {MAX_SANDBOX_LIMIT}"),
+                SettingsRefusal::SandboxRevision => "defaults.sandbox_profile.revision must be greater than zero".into(),
+                SettingsRefusal::WorkspaceRevision => "defaults.workspace_profile.revision must be greater than zero".into(),
+                SettingsRefusal::AgentRevision => "defaults.agent_profile.revision must be greater than zero".into(),
+            },
+        };
+        Err(CoreError::InvalidRequest(message))
     }
 }
 

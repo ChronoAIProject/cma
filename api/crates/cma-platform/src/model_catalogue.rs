@@ -1,11 +1,9 @@
 //! The model records admitted from the provider catalogue.
 
-use std::collections::BTreeSet;
-
 use serde::Deserialize;
 
 use crate::rules::{
-    agent_model, catalogue_label_from_text, catalogue_size_allowed, catalogue_text_valid,
+    agent_model, catalogue_ids_valid, catalogue_label_from_text, catalogue_size_allowed,
     CatalogueLabel,
 };
 
@@ -40,12 +38,12 @@ pub fn parse(body: &[u8]) -> Result<Vec<CatalogueModel>, InvalidCatalogue> {
     if !catalogue_size_allowed(listing.data.len()) {
         return Err(InvalidCatalogue);
     }
-    let mut ids = BTreeSet::new();
+    let ids: Vec<_> = listing.data.iter().map(|model| model.id.as_str()).collect();
+    if !catalogue_ids_valid(&ids) {
+        return Err(InvalidCatalogue);
+    }
     let mut models = Vec::with_capacity(listing.data.len());
     for model in listing.data {
-        if !catalogue_text_valid(&model.id) || !ids.insert(model.id.clone()) {
-            return Err(InvalidCatalogue);
-        }
         if !agent_model(&model.id) {
             continue;
         }

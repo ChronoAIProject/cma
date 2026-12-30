@@ -396,6 +396,54 @@ pub open spec fn budget_sub_rollout_rule(foundation: bool, feature: bool, result
     result <==> foundation && feature
 }
 
+pub open spec fn platform_validation_order_rule(
+    concurrency: Option<ConcurrencyRefusal>, invalid_budget: bool,
+    settings: Option<SettingsRefusal>, result: Option<PlatformValidationRefusal>,
+) -> bool {
+    match result {
+        Some(PlatformValidationRefusal::Concurrency(error)) => concurrency == Some(error),
+        Some(PlatformValidationRefusal::Budget) => concurrency is None && invalid_budget,
+        Some(PlatformValidationRefusal::Settings(error)) =>
+            concurrency is None && !invalid_budget && settings == Some(error),
+        None => concurrency is None && !invalid_budget && settings is None,
+    }
+}
+
+pub open spec fn grace_timestamp_rule(parsed: Option<bool>, result: bool) -> bool {
+    result <==> parsed != Some(false)
+}
+
+pub open spec fn budget_required_policies_rule(
+    enabled: bool, platform: bool, default_policy: bool, owners: usize, result: bool,
+) -> bool {
+    result <==> (enabled ==> platform && (default_policy || owners > 0))
+}
+
+pub open spec fn budget_model_count_rule(count: usize, result: bool) -> bool {
+    result <==> count <= 64
+}
+
+pub open spec fn budget_owner_count_rule(count: usize, result: bool) -> bool {
+    result <==> count <= 1_024
+}
+
+pub open spec fn id_already_seen_rule(previous: &[&str], id: &str, result: bool) -> bool {
+    result <==> exists|i: int| 0 <= i < previous@.len() && (#[trigger] previous@[i])@ == id@
+}
+
+pub open spec fn catalogue_ids_rule(ids: &[&str], result: bool) -> bool {
+    result <==> {
+        &&& ids@.len() <= 1000
+        &&& forall|i: int| 0 <= i < ids@.len() ==> catalogue_text_rule(#[trigger] ids@[i], true)
+        &&& forall|i: int, j: int| #![trigger ids@[i], ids@[j]]
+            0 <= i < j < ids@.len() ==> ids@[i]@ != ids@[j]@
+    }
+}
+
+pub open spec fn budget_owner_id_rule(owner: &str, result: bool) -> bool {
+    result <==> exists|i: int| 0 <= i < owner@.len() && !(#[trigger] owner@[i]).is_whitespace()
+}
+
 pub open spec fn scanner_version_rule(status: i32, pinned: bool, result: bool) -> bool {
     result <==> status == 0 && pinned
 }

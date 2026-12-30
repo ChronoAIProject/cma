@@ -636,6 +636,112 @@ pub fn check_budget_sub_rollout(foundation: bool, feature: bool) {
     assert(actual <==> foundation && feature);
 }
 
+pub fn check_platform_validation_order(
+    concurrency: Option<ConcurrencyRefusal>, invalid_budget: bool, settings: Option<SettingsRefusal>,
+) {
+    let first = platform_validation_order(Some(ConcurrencyRefusal::AgentOpen), true, Some(SettingsRefusal::GraceTimestamp));
+    assert(first == Some(PlatformValidationRefusal::Concurrency(ConcurrencyRefusal::AgentOpen))); // checks platform_validation_order_rule with check_platform_validation_order in platform_validation_orders_concurrency_budget_and_grace
+    let next = platform_validation_order(None, true, Some(SettingsRefusal::GraceTimestamp));
+    assert(next == Some(PlatformValidationRefusal::Budget));
+    let cleared = platform_validation_order(None, false, None);
+    assert(cleared is None);
+    let result = platform_validation_order(concurrency, invalid_budget, settings);
+    assert((result is None) <==> concurrency is None && !invalid_budget && settings is None);
+}
+
+pub fn check_grace_timestamp(parsed: Option<bool>) {
+    let absent = grace_timestamp_admissible(None);
+    assert(absent); // checks grace_timestamp_rule with check_grace_timestamp in platform_validation_orders_concurrency_budget_and_grace
+    let invalid = grace_timestamp_admissible(Some(false));
+    assert(!invalid);
+    let valid = grace_timestamp_admissible(Some(true));
+    assert(valid);
+    let result = grace_timestamp_admissible(parsed);
+    assert(result <==> parsed != Some(false));
+}
+
+pub fn check_budget_required_policies(enabled: bool, platform: bool, default: bool, owners: usize) {
+    let absent_platform = budget_has_required_policies(true, false, true, 1);
+    assert(!absent_platform); // checks budget_required_policies_rule with check_budget_required_policies in budget_settings_preserve_completeness_uniqueness_and_limits
+    let only_platform = budget_has_required_policies(true, true, false, 0);
+    assert(!only_platform);
+    let one_owner = budget_has_required_policies(true, true, false, 1);
+    assert(one_owner);
+    let result = budget_has_required_policies(enabled, platform, default, owners);
+    assert(enabled && result ==> platform && (default || owners > 0));
+}
+
+pub fn check_budget_model_count(count: usize) {
+    let too_many = budget_model_count_allowed(65);
+    assert(!too_many); // checks budget_model_count_rule with check_budget_model_count in budget_settings_preserve_completeness_uniqueness_and_limits
+    let last = budget_model_count_allowed(64);
+    assert(last);
+    let result = budget_model_count_allowed(count);
+    assert(result <==> count <= 64);
+}
+
+pub fn check_budget_owner_count(count: usize) {
+    let too_many = budget_owner_count_allowed(1025);
+    assert(!too_many); // checks budget_owner_count_rule with check_budget_owner_count in budget_settings_preserve_completeness_uniqueness_and_limits
+    let last = budget_owner_count_allowed(1024);
+    assert(last);
+    let result = budget_owner_count_allowed(count);
+    assert(result <==> count <= 1024);
+}
+
+pub fn check_id_already_seen(previous: &[&str], id: &str) {
+    proof {
+        reveal_strlit("a");
+        reveal_strlit("b");
+    }
+    let ids: &[&str] = &["a"; 1];
+    assert(ids@[0]@ == "a"@ && ids@.len() == 1);
+    let absent = id_already_seen(ids, "b");
+    assert(!absent); // checks id_already_seen_rule with check_id_already_seen in budget_settings_preserve_completeness_uniqueness_and_limits
+    let duplicate = id_already_seen(ids, "a");
+    assert(duplicate);
+    let result = id_already_seen(previous, id);
+    assert(result ==> previous@.len() > 0);
+}
+
+pub fn check_catalogue_ids(ids: &[&str]) {
+    proof {
+        reveal_strlit("a");
+        reveal_strlit("b");
+        reveal_with_fuel(vstd::utf8::encode_utf8, 2);
+        assert("a"@.drop_first() =~= Seq::<char>::empty());
+        assert("b"@.drop_first() =~= Seq::<char>::empty());
+    }
+    let duplicate: &[&str] = &["a"; 2];
+    assert(duplicate@[0]@ == duplicate@[1]@);
+    let refused = catalogue_ids_valid(duplicate);
+    assert(!refused); // checks catalogue_ids_rule with check_catalogue_ids in model_listing_sorts_selectable_ids_and_preserves_label_precedence
+    let distinct: &[&str] = &["a", "b"];
+    assert(distinct@[0]@ == "a"@ && distinct@[1]@ == "b"@);
+    let accepted = catalogue_ids_valid(distinct);
+    assert(accepted);
+    let result = catalogue_ids_valid(ids);
+    assert(result ==> ids@.len() <= 1000);
+    assert(result ==> forall|i: int, j: int| #![trigger ids@[i], ids@[j]]
+        0 <= i < j < ids@.len() ==> ids@[i]@ != ids@[j]@);
+}
+
+pub fn check_budget_owner_id(owner: &str) {
+    proof {
+        reveal_strlit("\u{2003}");
+        reveal_strlit("a");
+        assert("a"@.len() == 1 && "a"@[0] == 'a');
+        assert(!"a"@[0].is_whitespace());
+        assert(exists|i: int| 0 <= i < "a"@.len() && !(#[trigger] "a"@[i]).is_whitespace());
+    }
+    let blank = budget_owner_id_valid("\u{2003}");
+    assert(!blank); // checks budget_owner_id_rule with check_budget_owner_id in budget_settings_preserve_completeness_uniqueness_and_limits
+    let valid = budget_owner_id_valid("a");
+    assert(valid);
+    let result = budget_owner_id_valid(owner);
+    assert(result ==> owner@.len() > 0);
+}
+
 pub fn check_scanner_version() {
     let exact = scanner_version_allowed(0, true);
     assert(exact); // checks scanner_version_rule with check_scanner_version in operator::scanner_version_requires_a_successful_pinned_binary_response

@@ -84,6 +84,39 @@ fn concurrency_validates_in_registration_order() {
 }
 
 #[test]
+fn platform_validation_orders_concurrency_budget_and_grace() {
+    let mut settings = PlatformSettings::default();
+    settings.concurrency.agent_open_concurrency = Some(0);
+    settings.model_budget.enabled = true;
+    settings.inactivity.auto_pause_enabled = true;
+    settings.inactivity.grace_started_at = Some("not a timestamp".into());
+    assert_eq!(
+        settings.validate(),
+        Err(CoreError::InvalidRequest(
+            "concurrency.agent_open_concurrency must be between 1 and 41".into()
+        ))
+    );
+    settings.concurrency.agent_open_concurrency = None;
+    assert_eq!(
+        settings.validate(),
+        Err(CoreError::InvalidRequest(
+            "model_budget policy is invalid".into()
+        ))
+    );
+    settings.model_budget.enabled = false;
+    assert_eq!(
+        settings.validate(),
+        Err(CoreError::InvalidRequest(
+            "inactivity.grace_started_at must be RFC3339".into()
+        ))
+    );
+    settings.inactivity.grace_started_at = None;
+    assert_eq!(settings.validate(), Ok(()));
+    settings.inactivity.grace_started_at = Some("2026-01-02T03:04:05Z".into());
+    assert_eq!(settings.validate(), Ok(()));
+}
+
+#[test]
 fn invalid_settings_report_the_first_exact_refusal() {
     let mut settings = PlatformSettings::default();
     settings.checkpoints.interval_seconds = 59;
@@ -915,6 +948,16 @@ fn budget_owner_override_precedes_the_enabled_default() {
     assert_eq!(settings.validate(), Ok(()));
     assert_eq!(settings.for_owner(&owner).map(limits), Some((180, 50)));
     assert_eq!(settings.for_owner(&other).map(limits), Some((100, 30)));
+    settings.owners.push(OwnerBudgetPolicy {
+        owner: owner.clone(),
+        policy: BudgetPolicy {
+            owner_day_limit: 45,
+            turn_limit: 7,
+            ..settings.owners[0].policy.clone()
+        },
+    });
+    assert_eq!(settings.for_owner(&owner).map(limits), Some((180, 50)));
+    settings.owners.pop();
     settings.enabled = false;
     assert_eq!(settings.for_owner(&owner), None);
     assert_eq!(settings.for_owner(&other), None);
@@ -922,6 +965,75 @@ fn budget_owner_override_precedes_the_enabled_default() {
     settings.default_policy = None;
     assert_eq!(settings.for_owner(&owner).map(limits), Some((180, 50)));
     assert_eq!(settings.for_owner(&other), None);
+}
+
+#[test]
+fn budget_settings_preserve_completeness_uniqueness_and_limits() {
+    use cma_platform::budget::{
+        BudgetError, BudgetPolicy, BudgetSettings, OwnerBudgetPolicy, PlatformBudgetPolicy,
+        RequestModelPolicy,
+    };
+
+    let policy = BudgetPolicy {
+        owner_day_limit: 100,
+        turn_limit: 30,
+        max_calls_per_turn: 1,
+        day_timezone: "UTC".into(),
+        input_token_units: 2,
+        output_token_units: 3,
+        max_unobserved_units: 4,
+        usage_timeout_seconds: 10,
+    };
+    let mut settings = BudgetSettings::default();
+    assert_eq!(settings.validate(), Ok(()));
+    settings.enabled = true;
+    assert_eq!(settings.validate(), Err(BudgetError::InvalidPolicy));
+    settings.default_policy = Some(policy.clone());
+    assert_eq!(settings.validate(), Err(BudgetError::InvalidPolicy));
+    settings.platform = Some(PlatformBudgetPolicy {
+        period_cap: 101,
+        period_start: "2026-01-01T00:00:00Z".into(),
+        period_end: "2026-02-01T00:00:00Z".into(),
+        warning_percent: 80,
+        stop_percent: 90,
+        protected_reserve: 4,
+        lag_allowance: 3,
+        cloud: None,
+    });
+    assert_eq!(settings.validate(), Ok(()));
+    settings.default_policy = None;
+    assert_eq!(settings.validate(), Err(BudgetError::InvalidPolicy));
+
+    let owner = |name: String| OwnerBudgetPolicy {
+        owner: SubjectId::new(name),
+        policy: policy.clone(),
+    };
+    settings.owners.push(owner("\u{2003}".into()));
+    assert_eq!(settings.validate(), Err(BudgetError::InvalidPolicy));
+    settings.owners[0] = owner(" a ".into());
+    assert_eq!(settings.validate(), Ok(()));
+    settings.owners.push(owner(" a ".into()));
+    assert_eq!(settings.validate(), Err(BudgetError::InvalidPolicy));
+
+    settings.owners = (0..1024)
+        .map(|index| owner(format!("owner-{index}")))
+        .collect();
+    assert_eq!(settings.validate(), Ok(()));
+    settings.owners.push(owner("owner-overflow".into()));
+    assert_eq!(settings.validate(), Err(BudgetError::InvalidPolicy));
+    settings.owners.pop();
+
+    let model = |name| RequestModelPolicy {
+        model: name,
+        input_overhead_tokens: 1,
+    };
+    settings.request_models = (0..64).map(|index| model(format!("gpt-{index}"))).collect();
+    assert_eq!(settings.validate(), Ok(()));
+    settings.request_models.push(model("gpt-64".into()));
+    assert_eq!(settings.validate(), Err(BudgetError::InvalidPolicy));
+    settings.request_models.pop();
+    settings.request_models[63] = model("gpt-0".into());
+    assert_eq!(settings.validate(), Err(BudgetError::InvalidPolicy));
 }
 
 #[test]
