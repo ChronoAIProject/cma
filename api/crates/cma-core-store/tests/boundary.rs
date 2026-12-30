@@ -22,6 +22,8 @@ mod control_publication_error;
 mod conversation_admission;
 #[path = "boundary/conversation_capacity_prefix.rs"]
 mod conversation_capacity_prefix;
+#[path = "boundary/conversation_interrupt_timing.rs"]
+mod conversation_interrupt_timing;
 #[path = "boundary/conversation_pending_approvals.rs"]
 mod conversation_pending_approvals;
 #[path = "boundary/conversation_receipt_replay.rs"]
