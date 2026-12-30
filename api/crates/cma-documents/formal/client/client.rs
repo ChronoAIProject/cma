@@ -2726,3 +2726,6 @@ pub fn check_artifact_envelope(observed: crate::agent_artifact_envelope::Artifac
     assert(accepted == Ok(()) && missing_version == Err(DocumentError::Corrupt)); // checks artifact_envelope_result with check_artifact_envelope in artifact_envelope_requires_each_indexed_field
 }
 }
+
+#[path = "reclamation_client.rs"]
+mod reclamation_client;

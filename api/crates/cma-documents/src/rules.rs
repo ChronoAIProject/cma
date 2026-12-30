@@ -3463,3 +3463,6 @@ pub fn stored_history(view: &DocumentView, rows: &[StoredRevision], keys: &[Stri
     }
     true
 }
+
+/// Plans applied by the Mongo document reclamation worker.
+pub mod reclamation_checks;
