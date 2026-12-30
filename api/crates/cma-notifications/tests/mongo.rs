@@ -234,6 +234,38 @@ async fn admin_send_requires_a_live_preview_and_replays_the_original() {
             .await,
         Ok(direct_id)
     );
+
+    let retained_slot = doc! { "_id": { "kind": "send", "actor": "admin", "key": "direct" } };
+    commands
+        .update_one(retained_slot.clone(), doc! { "$set": { "actor": "other" } })
+        .await
+        .unwrap();
+    assert_eq!(
+        store
+            .send_admin(&admin, "direct", "missing", &direct, now + 37 * 86_400)
+            .await,
+        Err(SendError::Corrupt)
+    );
+    commands
+        .update_one(
+            retained_slot,
+            doc! { "$set": { "actor": "admin", "key": "other" } },
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        store
+            .send_admin(&admin, "direct", "missing", &direct, now)
+            .await,
+        Err(SendError::Corrupt)
+    );
+    assert_eq!(
+        items
+            .count_documents(doc! { "audience.kind": "direct" })
+            .await
+            .unwrap(),
+        1
+    );
     database.drop().await.unwrap();
 }
 
