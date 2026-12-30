@@ -1,4 +1,4 @@
-use std::{net::SocketAddr, path::PathBuf, sync::Arc, time::Duration};
+use std::{future::Future, net::SocketAddr, path::PathBuf, sync::Arc, time::Duration};
 
 use axum::http::StatusCode;
 use cma_runtime_wire::owner_protocol::*;
@@ -8,8 +8,14 @@ use cma_runtime_wire::runtime_bootstrap::validate_reopen_batch_receipt;
 use cma_runtime_wire::wire::v4::*;
 use serde::{de::DeserializeOwned, Serialize};
 use serde_json::{json, Value};
+use tokio::{sync::oneshot, task::JoinHandle};
 
-use crate::{config::RuntimeConfig, supervisor::Supervisor, writer_fence::SupervisorBoundary};
+use crate::{
+    config::RuntimeConfig,
+    supervisor::Supervisor,
+    test_http_response_shared::checked_json,
+    test_owner_clock::{wall_timeout, OwnerClock},
+};
 
 use super::ownership::tests::assert_receipt_bound_attachment;
 #[cfg(target_os = "linux")]
@@ -126,7 +132,8 @@ pub(super) struct Fixture {
     client: reqwest::Client,
     pub(super) token: String,
     pub(super) runtime: RuntimeIdentity,
-    task: Option<tokio::task::JoinHandle<()>>,
+    supervisor: Option<Arc<Supervisor>>,
+    server: Option<(oneshot::Sender<()>, JoinHandle<()>)>,
 }
 
 impl Fixture {
@@ -150,7 +157,8 @@ impl Fixture {
                 home_identity: HOME.into(),
                 boot_id: String::new(),
             },
-            task: None,
+            supervisor: None,
+            server: None,
         };
         let supervisor = fixture.start().await;
         (fixture, supervisor)
@@ -173,19 +181,13 @@ impl Fixture {
         for path in [&config.home, &config.state_root, &transfer] {
             std::fs::create_dir_all(path).unwrap();
         }
-        let supervisor = tokio::time::timeout(Duration::from_secs(5), async {
-            // The previous boot can still be closing its SQLite connection.
-            loop {
-                match Supervisor::start(config.clone(), SupervisorBoundary::default()).await {
-                    Err(error) if error.code == "mutation_ledger_writer_held" => {
-                        tokio::time::sleep(Duration::from_millis(10)).await;
-                    }
-                    result => break result.unwrap(),
-                }
-            }
-        })
+        let supervisor = wall_timeout(
+            Duration::from_secs(5),
+            Supervisor::start_http_fixture(config),
+        )
         .await
-        .expect("runtime ledger writer custody was released");
+        .expect("runtime HTTP fixture did not start")
+        .unwrap();
         self.runtime.boot_id = supervisor.boot_id().into();
         let auth = crate::control_auth::ControlAuth::from_token(self.token.clone()).unwrap();
         let router = super::router(Arc::clone(&supervisor)).layer(
@@ -193,17 +195,46 @@ impl Fixture {
         );
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         self.address = listener.local_addr().unwrap();
-        self.task = Some(tokio::spawn(async move {
-            axum::serve(listener, router).await.unwrap();
-        }));
+        let (shutdown, stopped) = oneshot::channel();
+        let task = tokio::spawn(async move {
+            axum::serve(listener, router)
+                .with_graceful_shutdown(async {
+                    let _ = stopped.await;
+                })
+                .await
+                .unwrap();
+        });
+        self.server = Some((shutdown, task));
+        self.supervisor = Some(Arc::clone(&supervisor));
         supervisor
     }
 
     pub(super) async fn restart(&mut self) {
-        let task = self.task.take().unwrap();
-        task.abort();
-        assert!(task.await.unwrap_err().is_cancelled());
+        let (shutdown, mut task) = self.server.take().unwrap();
         self.client = reqwest::Client::new();
+        shutdown.send(()).unwrap();
+        // The accept loop can finish before its connections release the old router.
+        // Join them before the next runtime tries to acquire ledger writer custody.
+        match tokio::time::timeout(Duration::from_secs(5), &mut task).await {
+            Ok(result) => result.unwrap(),
+            Err(error) => {
+                task.abort();
+                panic!("runtime HTTP connections did not drain: {error}");
+            }
+        }
+        let mut supervisor = self.supervisor.take().unwrap();
+        wall_timeout(Duration::from_secs(5), async {
+            // A WebSocket upgrade can finish after the HTTP connection drains.
+            loop {
+                match Arc::try_unwrap(supervisor) {
+                    Ok(owned) => break owned.close_http_fixture().await,
+                    Err(still_shared) => supervisor = still_shared,
+                }
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("old runtime ledger must close before restart");
         self.start().await;
     }
 
@@ -245,16 +276,7 @@ impl Fixture {
         request: &impl Serialize,
         owner: Option<&TransportOwner>,
     ) -> T {
-        let response = self.post(path, request, owner).await;
-        let status = response.status();
-        let bytes = response.bytes().await.unwrap();
-        assert_eq!(
-            status,
-            StatusCode::OK,
-            "{path}: {}",
-            String::from_utf8_lossy(&bytes)
-        );
-        serde_json::from_slice(&bytes).unwrap()
+        checked_json(self.post(path, request, owner).await, StatusCode::OK).await
     }
 
     pub(super) async fn confirm(&self, owner: &TransportOwner) {
@@ -279,6 +301,48 @@ impl Fixture {
         );
     }
 
+    pub(super) async fn confirm_sandbox(&self, owner: &SandboxTransportOwner) {
+        let challenge: SandboxOwnerChallenge = self
+            .receipt(SANDBOX_OWNER_CHALLENGE_PATH, owner, None)
+            .await;
+        assert_eq!(&challenge.owner, owner);
+        assert_eq!(challenge.valid_for_ms, SANDBOX_RECEIVER_LEASE_MS);
+        let acknowledgement: SandboxOwnerAcknowledgement = self
+            .receipt(
+                SANDBOX_OWNER_CONFIRM_PATH,
+                &SandboxOwnerConfirmation {
+                    owner: owner.clone(),
+                    nonce: challenge.nonce,
+                },
+                None,
+            )
+            .await;
+        assert_eq!(&acknowledgement.owner, owner);
+    }
+
+    pub(super) async fn with_sandbox_renewals<T>(
+        &self,
+        owner: &SandboxTransportOwner,
+        work: impl Future<Output = T>,
+    ) -> T {
+        let clock = OwnerClock::pause();
+        let started = tokio::time::Instant::now();
+        let result = wall_timeout(Duration::from_secs(10), async {
+            self.confirm_sandbox(owner).await;
+            clock
+                .while_renewing(
+                    SANDBOX_RECEIVER_LEASE_MS,
+                    started,
+                    || self.confirm_sandbox(owner),
+                    work,
+                )
+                .await
+        })
+        .await;
+        clock.resume().await;
+        result.expect("runtime requests did not finish while renewing Sandbox ownership")
+    }
+
     pub(super) async fn bootstrap(&self) -> BootstrapRuntimeResponse {
         let request: BootstrapRuntimeRequest = serde_json::from_value(self.envelope(
             1,
@@ -301,9 +365,10 @@ impl Fixture {
 
 impl Drop for Fixture {
     fn drop(&mut self) {
-        if let Some(task) = self.task.take() {
+        if let Some((_shutdown, task)) = self.server.take() {
             task.abort();
         }
+        drop(self.supervisor.take());
         if let Err(error) = std::fs::remove_dir_all(&self.root) {
             eprintln!("could not clean runtime HTTP fixture: {error}");
         }

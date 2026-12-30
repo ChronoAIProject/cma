@@ -41,6 +41,7 @@ impl AgentOperationService {
         self.dispatch_with_recovery(prepared, timing, None).await
     }
 
+    // formal: blocked — The selected sender is used at the guarded runtime I/O boundary.
     pub(super) async fn dispatch_with_recovery(
         &self,
         prepared: PreparedAgentOperation,
@@ -73,6 +74,15 @@ impl AgentOperationService {
                 .require(prepared.required.iter().copied())
             {
                 Ok(()) => {
+                    if let Some(recovery) = recovery {
+                        if matches!(
+                            prepared.input,
+                            layer3_adapter::ConversationInput::Configure { .. }
+                                | layer3_adapter::ConversationInput::RefreshContext { .. }
+                        ) {
+                            recovery.writer = Some(connection.input.clone());
+                        }
+                    }
                     let outcome = if self.funded_message.is_some() {
                         self.send_funded(&prepared).await
                     } else if matches!(
@@ -90,9 +100,6 @@ impl AgentOperationService {
                         prepared.input,
                         layer3_adapter::ConversationInput::Configure { .. }
                     ) {
-                        if let Some(recovery) = recovery {
-                            recovery.settings_writer = Some(connection.input.clone());
-                        }
                         connection
                             .input
                             .send_guarded(
