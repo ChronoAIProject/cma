@@ -89,11 +89,12 @@ pub fn retirement_archive_requirement_allowed(
     inputs: (&str, &str, &str),
     receipt: Option<(&str, &str, &str)>,
 ) -> bool {
+    let Some(canonical_operation) = canonical_operation else {
+        return false;
+    };
     format == 1
-        && canonical_operation.is_some_and(
-            #[cfg_attr(verus_keep_ghost, verus_spec(matches: bool => ensures matches == (canonical@ == operation@ && canonical@ != "00000000-0000-0000-0000-000000000000"@)))]
-            |canonical| canonical == operation && canonical != "00000000-0000-0000-0000-000000000000",
-        )
+        && canonical_operation == operation
+        && operation != "00000000-0000-0000-0000-000000000000"
         && valid_retirement_archive_digests(inputs.0, inputs.1, inputs.2)
         && match receipt {
             Some((manifest, custody, verification)) => {

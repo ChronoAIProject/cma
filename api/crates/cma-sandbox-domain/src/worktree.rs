@@ -10,8 +10,9 @@ use cma_types::{AgentId, SandboxId, SubjectId, WorkspaceId, WorktreeId};
 use crate::status::{WorkspaceStatus, WorktreeStatus};
 use crate::SandboxModelError;
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
 pub struct Worktree {
     pub id: WorktreeId,
     pub workspace_id: WorkspaceId,
@@ -22,7 +23,10 @@ pub struct Worktree {
     pub branch: String,
     pub base_commit: String,
     pub status: WorktreeStatus,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
     pub agent_id: Option<AgentId>,
     pub revision: u64,
 }

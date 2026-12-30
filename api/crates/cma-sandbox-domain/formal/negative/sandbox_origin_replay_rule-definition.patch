@@ -1,9 +1,9 @@
 --- a/src/sandbox_origin_spec.rs
 +++ b/src/sandbox_origin_spec.rs
-@@ -9,5 +9,5 @@
-         SandboxOrigin::Trigger { launch_id } => {
+@@ -10,5 +10,5 @@
              &&& key is Some
--            &&& key->Some_0.0@ == "trigger"@
-+            &&& key->Some_0.0@.len() > 0
-             &&& key->Some_0.1@ == launch_id@
+             &&& key->Some_0.0@ == "trigger"@
+-            &&& key->Some_0.1@ == launch_id@
++            &&& (key->Some_0.1@ == launch_id@ || key->Some_0.1@.len() == 0)
          },
+         SandboxOrigin::Lifecycle { operation_id } => {

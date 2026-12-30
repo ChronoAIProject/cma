@@ -111,7 +111,11 @@ impl RetirementCredentialRecovery {
             authorization_updated: false,
             admitted: Some(authority),
         };
-        replacement.admits(authority).then_some(replacement)
+        if replacement.admits(authority) {
+            Some(replacement)
+        } else {
+            None
+        }
     }
 
     #[cfg_attr(verus_keep_ghost, verus_spec(allowed => ensures retirement_credential_admission(self, authority, allowed)))]
