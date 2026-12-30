@@ -3,6 +3,7 @@ use crate::store::sandbox_controls::atomic_pause_revive::SameImageRevive;
 #[cfg(test)]
 use crate::store::sandbox_controls::atomic_pause_revive::{RetainedPause, RetainedPauseCause};
 use crate::store::transaction_terminal::GuardedTerminal as _;
+use cma_core_store::credit_standing::CreditPreflight;
 use layer2_core::sandbox::agent_access::AgentAccessError;
 use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
 use layer2_core::sandbox::store::{SandboxMaintenanceOutcome, SandboxStoreError};
@@ -96,6 +97,11 @@ impl MongoSandboxStore {
             if attempt > 0 {
                 tokio::task::yield_now().await;
             }
+            let credit = match action {
+                #[cfg(test)]
+                Action::Pause => None,
+                Action::Revive => access_revival_credit_preflight(self, lease).await,
+            };
             let mut session = match self.client.start_session().await {
                 Ok(session) => session,
                 Err(error) if is_transient(&error) => continue,
@@ -107,7 +113,7 @@ impl MongoSandboxStore {
                 }
                 return Err(AgentAccessError::Unavailable);
             }
-            let receipt = match apply(self, lease, action, &mut session).await {
+            let receipt = match apply(self, lease, action, credit.as_ref(), &mut session).await {
                 Ok(receipt) => receipt,
                 Err(error) => {
                     let _ = session.abort_guarded().await;
@@ -149,10 +155,37 @@ impl MongoSandboxStore {
     }
 }
 
+// formal: blocked — Qualify the durable lease before refreshing Usage outside
+// MongoDB. The admission transaction rechecks the current parent and replay.
+async fn access_revival_credit_preflight(
+    store: &MongoSandboxStore,
+    lease: &AgentAccessLease,
+) -> Option<CreditPreflight> {
+    store.credit_standing()?;
+    let row = store
+        .agent_access_requests
+        .find_one(access::lease_filter(
+            lease,
+            DateTime::now().timestamp_millis(),
+        ))
+        .await
+        .ok()??;
+    let record = access::read(&row).ok()?;
+    if record.phase != AgentAccessPhase::Reviving || record.progress.revive_operation_id.is_some() {
+        return None;
+    }
+    store
+        .fresh_runtime_credit(&record.requester.owner)
+        .await
+        .ok()
+        .flatten()
+}
+
 async fn apply(
     store: &MongoSandboxStore,
     lease: &AgentAccessLease,
     action: Action,
+    credit: Option<&CreditPreflight>,
     session: &mut ClientSession,
 ) -> Result<Receipt, Error> {
     let document = store
@@ -345,6 +378,11 @@ async fn apply(
             {
                 return Err(AgentAccessError::Conflict.into());
             }
+            store
+                .check_fresh_runtime_credit(session, &current, credit)
+                .await
+                .map_err(driver)?
+                .map_err(domain)?;
         }
     }
     validate_in_transaction(store, &current.id, last_seq, session)
