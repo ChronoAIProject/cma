@@ -4,7 +4,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::provision::SandboxWorkLease;
 use crate::runtime_binding::{same_runtime_binding, RuntimeBinding};
-use crate::{SandboxModelError, SandboxStatus};
+use crate::status::SandboxStatus;
+use crate::SandboxModelError;
 
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
