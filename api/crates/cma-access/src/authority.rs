@@ -14,31 +14,31 @@ pub struct OrganizationChoice {
     pub display_name: Option<String>,
 }
 
+#[derive(Serialize)]
+#[serde(rename = "OrganizationRole", rename_all = "snake_case")]
+enum OrganizationRoleWire {
+    Admin,
+    Member,
+    Viewer,
+}
+
+#[derive(Serialize)]
+#[serde(rename = "OrganizationChoice")]
+struct OrganizationChoiceWire<'a> {
+    id: &'a str,
+    role: OrganizationRoleWire,
+    display_name: Option<&'a str>,
+}
+
 impl Serialize for OrganizationChoice {
     // formal: blocked — Preserve the organization choice wire fields. | Serde | The borrowed values and the corresponding unit role variant are passed to Serde's generated serializer. | membership_reads::organization_choices_preserve_the_wire_fields
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        #[derive(Serialize)]
-        #[serde(rename = "OrganizationRole", rename_all = "snake_case")]
-        enum Role {
-            Admin,
-            Member,
-            Viewer,
-        }
-
-        #[derive(Serialize)]
-        #[serde(rename = "OrganizationChoice")]
-        struct Choice<'a> {
-            id: &'a str,
-            role: Role,
-            display_name: Option<&'a str>,
-        }
-
-        Choice {
+        OrganizationChoiceWire {
             id: self.id.as_str(),
             role: match self.role {
-                OrganizationRole::Admin => Role::Admin,
-                OrganizationRole::Member => Role::Member,
-                OrganizationRole::Viewer => Role::Viewer,
+                OrganizationRole::Admin => OrganizationRoleWire::Admin,
+                OrganizationRole::Member => OrganizationRoleWire::Member,
+                OrganizationRole::Viewer => OrganizationRoleWire::Viewer,
             },
             display_name: self.display_name.as_deref(),
         }
