@@ -81,6 +81,12 @@ pub open spec fn startup_attachment_result<T>(
     &&& (result is Some ==> scope_current && outcome is Published && result == Some(receipt))
 }
 
+pub open spec fn startup_notice_action_result(confirmation: Confirmed<()>, action: StartupNoticeAction) -> bool {
+    &&& ((confirmation is Applied || confirmation is Replayed) ==> action is WaitForOpen)
+    &&& (confirmation is StaleFence ==> action is StaleFence)
+    &&& (confirmation is Superseded ==> action is Superseded)
+}
+
 pub open spec fn retry_wake_result(ready_at: i64, now: i64, result: u64) -> bool {
     let distance = ready_at as int - now as int;
     &&& (distance <= 0 ==> result == 0)

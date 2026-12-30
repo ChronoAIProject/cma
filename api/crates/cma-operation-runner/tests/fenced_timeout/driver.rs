@@ -1,5 +1,6 @@
 use cma_operation_runner::fenced_timeout::{
-    agent_reply_slot, quiescence_evidence_matches, retry_wake_ms, startup_receipt_to_attach,
+    agent_reply_slot, quiescence_evidence_matches, retry_wake_ms, startup_notice_action,
+    startup_receipt_to_attach, StartupNoticeAction,
     Confirmed, FencedTimeoutGuard, OperationContext, OperationResource, Outcome,
     QuiescenceAuthority, QuiescenceEvidence,
     QuiescenceProof, QuiescenceTarget, RollbackCause, TimeoutError, TimeoutPersistence,
@@ -8,6 +9,18 @@ use cma_sandbox_domain::lease::{ActiveOpLease, MajorOpKind, OpExecPhase};
 use cma_types::SandboxId;
 use std::sync::Mutex;
 use tokio::time::Instant;
+
+#[test]
+fn startup_notice_confirmation_preserves_custody_and_stops_polling() {
+    for (confirmation, action) in [
+        (Confirmed::Applied(()), StartupNoticeAction::WaitForOpen),
+        (Confirmed::Replayed(()), StartupNoticeAction::WaitForOpen),
+        (Confirmed::StaleFence, StartupNoticeAction::StaleFence),
+        (Confirmed::Superseded, StartupNoticeAction::Superseded),
+    ] {
+        assert_eq!(startup_notice_action(confirmation), action);
+    }
+}
 
 fn operation() -> OperationContext {
     OperationContext {

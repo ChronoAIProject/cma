@@ -264,6 +264,25 @@ pub enum Confirmed<T> {
     Superseded,
 }
 
+/// What the sign-in notice reader does after the store acknowledges publication.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StartupNoticeAction {
+    WaitForOpen,
+    StaleFence,
+    Superseded,
+}
+
+/// Rule — A committed or replayed sign-in notice stops notice polling while Open is pending. Refusals retain their exact custody result.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures startup_notice_action_result(confirmation, result)))]
+pub fn startup_notice_action(confirmation: Confirmed<()>) -> StartupNoticeAction {
+    match confirmation {
+        Confirmed::Applied(()) | Confirmed::Replayed(()) => StartupNoticeAction::WaitForOpen,
+        Confirmed::StaleFence => StartupNoticeAction::StaleFence,
+        Confirmed::Superseded => StartupNoticeAction::Superseded,
+    }
+}
+
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Outcome {

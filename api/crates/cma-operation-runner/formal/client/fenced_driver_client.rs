@@ -1,6 +1,24 @@
-use cma_operation_runner::fenced_timeout::{startup_receipt_to_attach, Outcome as TimeoutOutcome};
+use cma_operation_runner::fenced_timeout::{
+    startup_notice_action, startup_receipt_to_attach, Outcome as TimeoutOutcome, StartupNoticeAction,
+};
 
 verus! {
+
+pub fn check_startup_notice_action(confirmation: Confirmed<()>) {
+    let first = startup_notice_action(Confirmed::Applied(()));
+    let replay = startup_notice_action(Confirmed::Replayed(()));
+    let stale = startup_notice_action(Confirmed::StaleFence);
+    let superseded = startup_notice_action(Confirmed::Superseded);
+    let action = startup_notice_action(confirmation);
+    let ghost disposition = match confirmation {
+        Confirmed::Applied(()) | Confirmed::Replayed(()) => action is WaitForOpen,
+        Confirmed::StaleFence => action is StaleFence,
+        Confirmed::Superseded => action is Superseded,
+    };
+    assert(first is WaitForOpen && replay is WaitForOpen);
+    assert(superseded is Superseded);
+    assert(stale is StaleFence && disposition); // checks startup_notice_action_result with check_startup_notice_action in fenced_timeout::driver::startup_notice_confirmation_preserves_custody_and_stops_polling
+}
 
 pub fn check_startup_attachment<T>(receipt: &T, scope_current: bool, outcome: TimeoutOutcome) {
     let attached = startup_receipt_to_attach(receipt, true, TimeoutOutcome::Published);

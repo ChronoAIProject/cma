@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/driver.rs
++++ b/src/fenced_timeout/driver.rs
+@@ -3,3 +3,3 @@
+         Confirmed::Applied(()) | Confirmed::Replayed(()) => StartupNoticeAction::WaitForOpen,
+-        Confirmed::StaleFence => StartupNoticeAction::StaleFence,
++        Confirmed::StaleFence => StartupNoticeAction::Superseded,
+         Confirmed::Superseded => StartupNoticeAction::Superseded,

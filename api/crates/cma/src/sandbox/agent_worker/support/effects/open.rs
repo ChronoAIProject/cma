@@ -1,6 +1,8 @@
 use std::time::Duration;
 
-use cma_operation_runner::fenced_timeout::agent_reply_slot;
+use cma_operation_runner::fenced_timeout::{
+    agent_reply_slot, startup_notice_action, StartupNoticeAction,
+};
 use cma_operation_runner::receiver::{
     startup_conversation_generation, startup_inspection_needs_confirmation,
     startup_open_reply_matches, startup_open_request_matches, startup_provenance_matches,
@@ -324,11 +326,17 @@ impl AgentOperationClaim {
                             .publish_open_notice(&self.context, challenge)
                             .await
                         {
-                            Ok(Confirmed::Applied(()) | Confirmed::Replayed(())) => {
-                                return std::future::pending().await;
-                            }
-                            Ok(Confirmed::Superseded) => return AgentOpenError::Superseded,
-                            Ok(Confirmed::StaleFence) => return AgentOpenError::StaleFence,
+                            Ok(confirmed) => match startup_notice_action(confirmed) {
+                                StartupNoticeAction::WaitForOpen => {
+                                    return std::future::pending().await;
+                                }
+                                StartupNoticeAction::Superseded => {
+                                    return AgentOpenError::Superseded
+                                }
+                                StartupNoticeAction::StaleFence => {
+                                    return AgentOpenError::StaleFence
+                                }
+                            },
                             Err(
                                 SandboxStoreError::Conflict | SandboxStoreError::Unavailable(_),
                             ) => {}
