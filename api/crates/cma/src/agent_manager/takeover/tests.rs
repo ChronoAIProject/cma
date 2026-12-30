@@ -24,6 +24,7 @@ struct Fixture {
     replacement_boot: Option<&'static str>,
     undispatched_until: Option<Instant>,
     replace_after_ack: bool,
+    startup_grant: Option<(Instant, Instant)>,
     admitted: Option<OperationContext>,
     calls: Mutex<Vec<&'static str>>,
     acknowledged: Mutex<Option<(RuntimeHandle, SandboxOwnerAcknowledgement)>>,
@@ -50,7 +51,10 @@ impl ReceiverGrantStore for Fixture {
         Ok(target.map(|target| ReceiverGrant {
             target,
             write_fence: ctx.lease.op_fence,
-            until: Instant::now() + Duration::from_secs(4),
+            until: self.startup_grant.map_or_else(
+                || Instant::now() + Duration::from_secs(4),
+                |(before, _)| before,
+            ),
         }))
     }
 
@@ -86,6 +90,11 @@ impl ReceiverGrantStore for Fixture {
         _request: CustodyRequest<'_>,
         grant: &ReceiverGrant,
     ) -> Result<Option<Instant>, SandboxStoreError> {
+        if let Some((before, after)) = self.startup_grant {
+            self.calls.lock().unwrap().push("refresh");
+            assert_eq!(grant.until, before);
+            return Ok(Some(after));
+        }
         Ok(Some(grant.until))
     }
 
@@ -116,14 +125,20 @@ impl SandboxEpochReceiver for Fixture {
         &self,
         handle: &RuntimeHandle,
         owner: &SandboxTransportOwner,
-        _startup_receiver: bool,
+        startup_receiver: bool,
     ) -> Result<SandboxOwnerChallenge, SandboxStoreError> {
         self.calls.lock().unwrap().push("challenge");
         assert_eq!(handle.as_str(), "prepared-runtime");
+        let lease = if self.startup_grant.is_some() {
+            assert!(startup_receiver, "opt in after the grant has been extended");
+            SandboxReceiverLease::Startup
+        } else {
+            SandboxReceiverLease::Standard
+        };
         Ok(SandboxOwnerChallenge {
             owner: owner.clone(),
             nonce: "fixture-challenge".into(),
-            valid_for_ms: SANDBOX_RECEIVER_LEASE_MS,
+            valid_for_ms: lease.millis(),
         })
     }
 
@@ -506,6 +521,47 @@ async fn provisioning_workspace_receiver_is_the_admitted_create_owner() {
             .is_none()
     );
     assert_eq!(*unadmitted.calls.lock().unwrap(), ["admitted"]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn provisioning_workspace_refreshes_before_opted_in_receiver_challenge() {
+    let (ctx, parent) = prepared();
+    let scope = WorkScope {
+        member_instance_id: &ctx.lease.owner_member,
+        protocol: PROTOCOL_VERSION,
+        buckets: &[sandbox_shard_id(ctx.sandbox_id.as_str())],
+        placement_revision: 1,
+    };
+    let started = Instant::now();
+    let port = Arc::new(Fixture {
+        parent: Some(parent.clone()),
+        admitted: Some(ctx.clone()),
+        startup_grant: Some((
+            started + Duration::from_millis(2_500),
+            started + Duration::from_secs(5),
+        )),
+        ..Fixture::default()
+    });
+    let confirmed = DurableSandboxReceiverCustody::new(port.clone(), port.clone())
+        .confirm_renewable_workspace_receiver(&scope, &parent)
+        .await
+        .unwrap()
+        .expect("the refreshed Create operation covers the startup offer")
+        .receiver;
+    assert_eq!(confirmed.lease, SandboxReceiverLease::Startup);
+    assert_eq!(confirmed.valid_until, started + Duration::from_secs(3));
+    assert_eq!(
+        *port.calls.lock().unwrap(),
+        [
+            "admitted",
+            "committed",
+            "refresh",
+            "challenge",
+            "readback",
+            "acknowledged",
+            "readback"
+        ],
+    );
 }
 
 #[tokio::test]
