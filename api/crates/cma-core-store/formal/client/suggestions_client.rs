@@ -28,4 +28,28 @@ verus! {
         let matched = suggestion_scope_matches(stored, requested);
         assert(matched == (stored.turn == requested.turn && stored.answer == requested.answer));
     }
+
+    fn signed(value: u64) {
+        let wrapped = suggestion_signed(i64::MAX as u64 + 1);
+        assert(wrapped == i64::MIN); // checks suggestion_signed_rule with suggestions_client::signed in suggestions::signed_coordinates_keep_the_existing_signed_bit_pattern
+        let largest = suggestion_signed(i64::MAX as u64);
+        assert(largest == i64::MAX);
+        let all_bits = suggestion_signed(u64::MAX);
+        assert(all_bits == -1);
+        let actual = suggestion_signed(value);
+        assert(value <= i64::MAX as u64 ==> actual as int == value as int);
+        assert(value > i64::MAX as u64 ==> actual as int == value as int - 18_446_744_073_709_551_616int);
+    }
+
+    fn document_coordinates(answer: u64, created_at: u64, deadline: Option<u64>) {
+        let recorded = suggestion_document_coordinates(7, 1000, Some(1070u64));
+        assert(recorded.created_at_ms == 1000); // checks suggestion_document_coordinates_rule with suggestions_client::document_coordinates in suggestions::stored_document_keeps_answer_creation_and_deadline_distinct
+        assert(recorded.answer == 7 && recorded.deadline_ms == Some(1070i64));
+        let no_deadline = suggestion_document_coordinates(7, u64::MAX, None);
+        assert(no_deadline.created_at_ms == -1 && no_deadline.deadline_ms.is_none());
+        let actual = suggestion_document_coordinates(answer, created_at, deadline);
+        assert(answer <= i64::MAX as u64 ==> actual.answer as int == answer as int);
+        assert(created_at <= i64::MAX as u64 ==> actual.created_at_ms as int == created_at as int);
+        assert(actual.deadline_ms.is_none() == deadline.is_none());
+    }
 }
