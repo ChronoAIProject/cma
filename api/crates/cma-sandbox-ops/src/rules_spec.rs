@@ -216,6 +216,20 @@ pub open spec fn retained_binding_rule(suspended: bool, current: bool, result: R
         RetainedBindingSource::Refused => !suspended && !current,
     }
 }
+pub open spec fn retained_credential_validation_rule(source: RetainedBindingSource, generation: Option<u64>, result: bool) -> bool {
+    result <==> (source is Suspended && generation.is_some() && generation.unwrap() > 0)
+}
+pub open spec fn retained_request_route_rule(source: RetainedBindingSource, generation: Option<u64>, validation: Option<bool>, has_scope: bool, result: RetainedRequestRoute) -> bool {
+    let suspended = source is Suspended;
+    let authorized = generation.is_some() && generation.unwrap() > 0 && validation == Some(true);
+    match result {
+        RetainedRequestRoute::Rendered => source is Current,
+        RetainedRequestRoute::Foreign => source is Refused,
+        RetainedRequestRoute::InvalidCredential => suspended && !authorized,
+        RetainedRequestRoute::Scoped => suspended && authorized && has_scope,
+        RetainedRequestRoute::Historical(cutoff) => suspended && authorized && !has_scope && generation == Some(cutoff),
+    }
+}
 pub open spec fn retained_grant_rule(floor: u64, generation: u64, result: bool) -> bool {
     result == (floor < generation)
 }
@@ -239,12 +253,6 @@ pub open spec fn recovery_read_rule(running: Option<bool>, reopening: bool, chil
 }
 pub open spec fn retained_request_image_rule(selected: Option<&str>, retained: &str, result: Option<&str>) -> bool {
     result.is_some() == selected.is_some() && (result.is_some() ==> result.unwrap()@ == retained@)
-}
-
-pub open spec fn retained_scope_reaches_rule<T>(requested: RuntimeBindingEvidence, recorded: RuntimeBindingEvidence, original: &[T], approved: &[T], result: &[T]) -> bool {
-    let same = requested.handle@ == recorded.handle@ && requested.version@ == recorded.version@
-        && requested.generation == recorded.generation;
-    (same ==> result@ == original@) && (!same ==> result@ == approved@)
 }
 
 pub open spec fn exact_recovery_source_generation_rule(source: u64, requested: RuntimeBindingEvidence, suspended: Option<RuntimeBindingEvidence>, result: Option<u64>) -> bool {
@@ -292,29 +300,23 @@ pub open spec fn unchanged_recovery_inspection_rule(before: &[RecoveryInspection
             ==> recovery_inspection_field_eq(#[trigger] before@[i], after@[i])))
 }
 
-// Agent status spellings and membership come from cma-sandbox-domain status.rs AgentStatus::as_str and AgentStatus::is_live.
-pub open spec fn retained_agent_is_live(status: &str) -> bool {
-    status@ == "starting"@ || status@ == "ready"@ || status@ == "working"@
-        || status@ == "waiting_approval"@ || status@ == "paused"@
-}
-
-pub open spec fn live_recovery_positions(statuses: Seq<&str>) -> Seq<usize>
-    decreases statuses.len(),
+pub open spec fn live_recovery_positions(live: Seq<bool>) -> Seq<usize>
+    decreases live.len(),
 {
-    if statuses.len() == 0 {
+    if live.len() == 0 {
         Seq::empty()
     } else {
-        let prior = live_recovery_positions(statuses.drop_last());
-        if retained_agent_is_live(statuses.last()) {
-            prior.push((statuses.len() - 1) as usize)
+        let prior = live_recovery_positions(live.drop_last());
+        if live.last() {
+            prior.push((live.len() - 1) as usize)
         } else {
             prior
         }
     }
 }
 
-pub open spec fn retained_live_agents_rule(statuses: &[&str], result: Vec<usize>) -> bool {
-    result@ == live_recovery_positions(statuses@)
+pub open spec fn retained_live_agents_rule(live: &[bool], result: Vec<usize>) -> bool {
+    result@ == live_recovery_positions(live@)
 }
 
 pub open spec fn projected_binding_eq(left: RuntimeBindingEvidence, right: RuntimeBindingEvidence) -> bool {

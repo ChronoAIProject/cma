@@ -954,6 +954,49 @@ pub fn retained_binding_source(suspended: bool, current: bool) -> RetainedBindin
     }
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RetainedRequestRoute {
+    Rendered,
+    Scoped,
+    Historical(u64),
+    InvalidCredential,
+    Foreign,
+}
+
+// Rule — Only an exact suspended binding with a positive current generation needs credential validation.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures retained_credential_validation_rule(source, generation, result)))]
+pub fn retained_credential_validation_needed(
+    source: RetainedBindingSource,
+    generation: Option<u64>,
+) -> bool {
+    source == RetainedBindingSource::Suspended && retained_generation(generation).is_some()
+}
+
+// Rule — Current uses rendered reaches, foreign refuses, and suspended needs positive validated custody before choosing the reaches source.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures retained_request_route_rule(source, generation, validation, has_scope, result)))]
+pub fn retained_request_route(
+    source: RetainedBindingSource,
+    generation: Option<u64>,
+    validation: Option<bool>,
+    has_scope: bool,
+) -> RetainedRequestRoute {
+    match source {
+        RetainedBindingSource::Current => RetainedRequestRoute::Rendered,
+        RetainedBindingSource::Refused => RetainedRequestRoute::Foreign,
+        RetainedBindingSource::Suspended => match retained_generation(generation) {
+            Some(generation) if validation == Some(true) => {
+                if has_scope {
+                    RetainedRequestRoute::Scoped
+                } else {
+                    RetainedRequestRoute::Historical(generation)
+                }
+            }
+            _ => RetainedRequestRoute::InvalidCredential,
+        },
+    }
+}
+
 // Rule — A retained grant belongs to the old suspended credential only if its generation floor strictly precedes the current credential generation.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures retained_grant_rule(floor, generation, result)))]
 pub fn retained_grant(floor: u64, generation: u64) -> bool {
@@ -1011,35 +1054,32 @@ pub fn unchanged_recovery_inspection(
 }
 
 // Rule — Select the positions of all live Agents in input order for retained history inspection.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures retained_live_agents_rule(statuses, result)))]
-pub fn retained_live_agents(statuses: &[&str]) -> Vec<usize> {
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures retained_live_agents_rule(live, result)))]
+pub fn retained_live_agents(live: &[bool]) -> Vec<usize> {
     let mut selected = Vec::new();
     let mut index = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
-            0 <= index <= statuses.len(),
-            selected@ == live_recovery_positions(statuses@.take(index as int)),
-        decreases statuses.len() - index,
+            0 <= index <= live.len(),
+            selected@ == live_recovery_positions(live@.take(index as int)),
+        decreases live.len() - index,
     ))]
-    while index < statuses.len() {
-        let status = statuses[index];
-        if status == "starting" || status == "ready" || status == "working"
-            || status == "waiting_approval" || status == "paused"
-        {
+    while index < live.len() {
+        if live[index] {
             selected.push(index);
         }
         #[cfg(verus_keep_ghost)]
         ::vstd::prelude::proof! {
-            let prefix = statuses@.take(index as int + 1);
-            assert(prefix.drop_last() =~= statuses@.take(index as int));
-            assert(prefix.last() == statuses@[index as int]);
+            let prefix = live@.take(index as int + 1);
+            assert(prefix.drop_last() =~= live@.take(index as int));
+            assert(prefix.last() == live@[index as int]);
             reveal_with_fuel(live_recovery_positions, 2);
         }
         index += 1;
     }
     #[cfg(verus_keep_ghost)]
     ::vstd::prelude::proof! {
-        assert(statuses@.take(index as int) =~= statuses@);
+        assert(live@.take(index as int) =~= live@);
     }
     selected
 }
@@ -1061,24 +1101,6 @@ pub fn retained_request_image<'a>(selected: Option<&str>, retained: &'a str) -> 
         Some(retained)
     } else {
         None
-    }
-}
-
-// Rule — A scoped runtime keeps its original service reaches only when handle, image and provision generation are unchanged.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures retained_scope_reaches_rule(requested, recorded, original, approved, result)))]
-pub fn retained_scope_reaches<'a, T>(
-    requested: RuntimeBindingEvidence<'_>,
-    recorded: RuntimeBindingEvidence<'_>,
-    original: &'a [T],
-    approved: &'a [T],
-) -> &'a [T] {
-    if requested.handle == recorded.handle
-        && requested.version == recorded.version
-        && requested.generation == recorded.generation
-    {
-        original
-    } else {
-        approved
     }
 }
 

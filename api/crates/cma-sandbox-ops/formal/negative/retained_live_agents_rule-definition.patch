@@ -1,7 +1,5 @@
 --- a/src/rules_spec.rs
 +++ b/src/rules_spec.rs
-@@ -312,3 +312,3 @@
- pub open spec fn retained_live_agents_rule(statuses: &[&str], result: Vec<usize>) -> bool {
--    result@ == live_recovery_positions(statuses@)
-+    result@ == live_recovery_positions(statuses@) || result@.len() == 0
- }
+@@ -319,1 +319,1 @@
+-    result@ == live_recovery_positions(live@)
++    result@ == live_recovery_positions(live@) || result@.len() == 0

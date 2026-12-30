@@ -15,9 +15,9 @@ use crate::review_rules::{
 };
 use crate::rules::{
     exact_retained_binding_source, first_observed_handle, fresh_open_ready, fresh_open_recheck,
-    inspection_generation, observed_generation, retained_generation, same_runtime_identity,
-    FreshOpenFailure, InspectionGeneration, ObservedGeneration, RetainedBindingSource,
-    RuntimeBindingEvidence,
+    inspection_generation, observed_generation, retained_credential_validation_needed,
+    retained_generation, retained_request_route, same_runtime_identity, FreshOpenFailure,
+    InspectionGeneration, ObservedGeneration, RetainedRequestRoute, RuntimeBindingEvidence,
 };
 use crate::runtime_authority_fields::{sandbox_home_fields, sandbox_spec_fields};
 use crate::runtime_authority_rules::{
@@ -28,7 +28,7 @@ use crate::runtime_authority_rules::{
     clippy::result_large_err,
     reason = "Preserve the legacy adapter error and caller contract"
 )]
-// formal: blocked — Legacy SandboxSpec and credential validation, BTreeSet reach reconstruction; exact retained source, positive generation and grant cutoff are proved | retained_binding_rule
+// formal: blocked — Legacy SandboxSpec, credential validator and reaches port; exact_retained_binding_source, retained_credential_validation_needed and retained_request_route prove authority and scope routing | retained_custody::retained_request_route_rule
 pub fn retained_runtime_request(
     sandbox: &Sandbox,
     binding: &layer2_core::sandbox::RuntimeBinding,
@@ -72,50 +72,33 @@ pub fn retained_runtime_request(
                 bound_at: &binding.bound_at,
             }),
     );
-    if source == RetainedBindingSource::Suspended {
-        // Grants are append-only and reserve a credential generation above the
-        // previous authority. While this binding is suspended, managed custody
-        // stays unchanged: the expanded credential is published only after the
-        // resumed binding clears suspended_runtime. Reconstruct its old scope,
-        // including earlier grants, rather than assigning new grants to old CRD
-        // identity. The adapter still verifies the exact rendered old request.
-        let current = sandbox
-            .credential
-            .current
-            .as_ref()
-            .filter(|current| {
-                retained_generation(Some(current.generation)).is_some()
-                    && sandbox.credential.validate()
-            })
-            .ok_or_else(|| {
-                AdapterError::Rejected("suspended runtime credential scope is absent".into())
-            })?;
-        spec.reaches = if let Some(scope) = sandbox.credential.service_scope.as_ref() {
-            // Hot credential revisions retain the startup environment separately.
-            // Credential custody now describes the current key, not the old Pod
-            // template, so a credential generation cannot reconstruct that template.
-            crate::rules::retained_scope_reaches(
-                RuntimeBindingEvidence {
-                    boot: binding.boot_id.as_deref(),
-                    handle: &binding.runtime_id,
-                    version: &binding.runtime_version,
-                    generation: binding.provision_generation,
-                    bound_at: &binding.bound_at,
-                },
-                RuntimeBindingEvidence {
-                    boot: scope.runtime.boot_id.as_deref(),
-                    handle: &scope.runtime.runtime_id,
-                    version: &scope.runtime.runtime_version,
-                    generation: scope.runtime.provision_generation,
-                    bound_at: &scope.runtime.bound_at,
-                },
-                &scope.runtime_services,
-                &scope.services,
-            )
-            .iter()
-            .map(ToString::to_string)
-            .collect()
-        } else {
+    let credential_generation = sandbox
+        .credential
+        .current
+        .as_ref()
+        .map(|current| current.generation);
+    let credential_validation =
+        retained_credential_validation_needed(source, credential_generation)
+            .then(|| sandbox.credential.validate());
+    match retained_request_route(
+        source,
+        credential_generation,
+        credential_validation,
+        sandbox.credential.service_scope.is_some(),
+    ) {
+        RetainedRequestRoute::Rendered => {}
+        RetainedRequestRoute::Scoped => {
+            // A hot revision keeps the startup environment separate from current key custody.
+            spec.reaches = sandbox
+                .credential
+                .runtime_reaches(binding)
+                .iter()
+                .map(ToString::to_string)
+                .collect();
+        }
+        RetainedRequestRoute::Historical(credential_generation) => {
+            // Grants reserve a generation above the previous authority. The suspended
+            // binding keeps the scope from before the resumed credential is published.
             let grants = sandbox
                 .credential
                 .service_grants
@@ -125,18 +108,25 @@ pub fn retained_runtime_request(
                     services: &grant.services,
                 })
                 .collect::<Vec<_>>();
-            retained_reach_groups(&sandbox.credential.reaches, &grants, current.generation)
-                .into_iter()
-                .flatten()
-                .map(ToString::to_string)
-                .collect::<std::collections::BTreeSet<_>>()
-                .into_iter()
-                .collect()
-        };
-    } else if source == RetainedBindingSource::Refused {
-        return Err(AdapterError::Rejected(
-            "retained runtime binding is not current or suspended".into(),
-        ));
+            spec.reaches =
+                retained_reach_groups(&sandbox.credential.reaches, &grants, credential_generation)
+                    .into_iter()
+                    .flatten()
+                    .map(ToString::to_string)
+                    .collect::<std::collections::BTreeSet<_>>()
+                    .into_iter()
+                    .collect();
+        }
+        RetainedRequestRoute::InvalidCredential => {
+            return Err(AdapterError::Rejected(
+                "suspended runtime credential scope is absent".into(),
+            ));
+        }
+        RetainedRequestRoute::Foreign => {
+            return Err(AdapterError::Rejected(
+                "retained runtime binding is not current or suspended".into(),
+            ));
+        }
     }
     Ok(
         RuntimeAdoptionRequest::new(generation, RuntimeHandle::new(&binding.runtime_id), spec)

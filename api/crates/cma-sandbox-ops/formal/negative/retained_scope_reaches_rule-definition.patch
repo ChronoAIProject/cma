@@ -1,7 +1,0 @@
---- a/src/rules_spec.rs
-+++ b/src/rules_spec.rs
-@@ -242,3 +242,3 @@
-         && requested.generation == recorded.generation;
--    (same ==> result@ == original@) && (!same ==> result@ == approved@)
-+    (same ==> result@ == original@) && (!same ==> result@ == approved@ || result@ == original@)
- }

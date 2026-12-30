@@ -1,6 +1,0 @@
---- a/src/rules.rs
-+++ b/src/rules.rs
-@@ -993,3 +993,2 @@
-     if requested.handle == recorded.handle
--        && requested.version == recorded.version
-         && requested.generation == recorded.generation

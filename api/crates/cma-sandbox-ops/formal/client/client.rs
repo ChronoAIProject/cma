@@ -315,13 +315,6 @@ pub fn check_retained_request_image_rule(recorded: &str, other: &str) {
     assert(selected.is_some() && selected.unwrap()@ == recorded@);
 }
 
-pub fn check_retained_scope_reaches_rule<'a>(requested: RuntimeBindingEvidence, recorded: RuntimeBindingEvidence, original: &'a [u8], approved: &'a [u8])
-    requires requested.version@ != recorded.version@, original@ != approved@,
-{
-    let selected = retained_scope_reaches(requested, recorded, original, approved);
-    assert(selected@ == approved@); // checks retained_scope_reaches_rule with check_retained_scope_reaches_rule in retained_scope_reaches_rule
-}
-
 pub fn check_exact_recovery_source_generation_rule(binding: RuntimeBindingEvidence) {
     let refused = exact_recovery_source_generation(8, binding, None);
     assert(refused.is_none()); // checks exact_recovery_source_generation_rule with check_exact_recovery_source_generation_rule in exact_recovery_source_generation_rule
@@ -369,10 +362,10 @@ pub fn check_unchanged_recovery_inspection_rule(before: &[RecoveryInspectionFiel
     assert(!unchanged); // checks unchanged_recovery_inspection_rule with check_unchanged_recovery_inspection_rule in unchanged_recovery_inspection_rule
 }
 
-pub fn check_retained_live_agents_rule(statuses: &[&str])
-    requires statuses@.len() == 2, statuses@[0]@ == "failed"@, statuses@[1]@ == "paused"@,
+pub fn check_retained_live_agents_rule(live: &[bool])
+    requires live@.len() == 2, !live@[0], live@[1],
 {
-    let selected = retained_live_agents(statuses);
+    let selected = retained_live_agents(live);
     proof { reveal_with_fuel(live_recovery_positions, 4); }
     assert(selected@ == seq![1usize]); // checks retained_live_agents_rule with check_retained_live_agents_rule in retained_live_agents_rule
 }
@@ -525,3 +518,5 @@ mod retained_reaches_client;
 mod authority_client;
 
 mod suggestion_response_rules_client;
+
+mod retained_custody_client;

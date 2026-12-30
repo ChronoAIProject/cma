@@ -1421,33 +1421,6 @@ fn retained_request_image_rule() {
 }
 
 #[test]
-fn retained_scope_reaches_rule() {
-    let recorded = RuntimeBindingEvidence {
-        boot: Some("recorded"),
-        handle: "runtime",
-        version: "image",
-        generation: Some(1),
-        bound_at: "first",
-    };
-    let changed_boot = RuntimeBindingEvidence {
-        boot: Some("new-boot"),
-        ..recorded
-    };
-    assert_eq!(
-        retained_scope_reaches(changed_boot, recorded, &["original"], &["approved"]),
-        &["original"]
-    );
-    let changed_image = RuntimeBindingEvidence {
-        version: "different",
-        ..recorded
-    };
-    assert_eq!(
-        retained_scope_reaches(changed_image, recorded, &["original"], &["approved"]),
-        &["approved"]
-    );
-}
-
-#[test]
 fn exact_recovery_source_generation_rule() {
     let binding = RuntimeBindingEvidence {
         boot: Some("boot"),
@@ -1525,11 +1498,16 @@ fn unchanged_recovery_inspection_rule() {
 
 #[test]
 fn retained_live_agents_rule() {
-    assert_eq!(
-        retained_live_agents(&["paused", "starting", "failed", "ready", "waiting_approval", "working", "stopping"]),
-        vec![0, 1, 3, 4, 5],
-    );
-    assert!(retained_live_agents(&["stopping", "restarting", "deleted"]).is_empty());
+    use layer2_core::sandbox::AgentStatus::{
+        Deleted, Failed, Paused, Ready, Restarting, Starting, Stopping, WaitingApproval, Working,
+    };
+
+    let live = [Paused, Starting, Failed, Ready, WaitingApproval, Working, Stopping]
+        .map(|status| status.is_live());
+    assert_eq!(retained_live_agents(&live), vec![0, 1, 3, 4, 5]);
+
+    let none_live = [Stopping, Restarting, Deleted].map(|status| status.is_live());
+    assert!(retained_live_agents(&none_live).is_empty());
 }
 
 #[test]
@@ -2087,3 +2065,6 @@ mod startup_hold_sweep;
 
 #[path = "boundary/reconciliation_telemetry_cases.rs"]
 mod reconciliation_telemetry_cases;
+
+#[path = "boundary/retained_custody.rs"]
+mod retained_custody;

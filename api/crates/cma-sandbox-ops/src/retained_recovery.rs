@@ -37,7 +37,7 @@ impl RetainedRuntimeInspector {
         }
     }
 
-    // formal: blocked — Async provider and volume ports, legacy snapshot projection, BTreeSet collection and digest library; suspension/read plan, process and history identity qualification and boot classification are proved; complete provider effect ordering remains open | history_identity_rule
+    // formal: blocked — Async provider and volume ports, legacy snapshot projection, BTreeSet collection and digest library; Domain is_live supplies statuses, retained_live_agents proves ordered history membership, and proved rules qualify suspension, process and history identity | history_identity_rule
     async fn inspect_source(
         &self,
         snapshot: &RetainedRecoverySnapshot,
@@ -115,8 +115,12 @@ impl RetainedRuntimeInspector {
             RecoveryProcess::EvidenceUnavailable => return Err(D::EvidenceUnavailable),
             RecoveryProcess::Quiet => {}
         }
-        let statuses = snapshot.agents.iter().map(|agent| agent.status.as_str()).collect::<Vec<_>>();
-        let conversations = crate::rules::retained_live_agents(&statuses)
+        let live = snapshot
+            .agents
+            .iter()
+            .map(|agent| agent.status.is_live())
+            .collect::<Vec<_>>();
+        let conversations = crate::rules::retained_live_agents(&live)
             .into_iter()
             .map(|index| &snapshot.agents[index])
             .map(|agent| RecoveryConversation {
