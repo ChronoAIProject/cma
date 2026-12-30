@@ -1,0 +1,9 @@
+--- a/src/rules/binding_fence_rules.rs
++++ b/src/rules/binding_fence_rules.rs
+@@ -683,5 +683,5 @@
+             agent,
+             after: None,
+-            exclude_borrowed: true,
++            exclude_borrowed: false,
+         },
+     }

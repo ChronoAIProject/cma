@@ -296,4 +296,36 @@ pub open spec fn conversation_page_filter_rule(
     }
 }
 
+pub open spec fn association_scope_rule(
+    owner: &str, agent: &str, access: AssociationAccess, result: AssociationScope,
+) -> bool {
+    result.owner@ == owner@ && result.agent@ == agent@
+        && ((access is Tool) <==> result.exclude_borrowed)
+        && match result.after {
+            None => (access is Tool) || (access matches AssociationAccess::Page(after) && after is None),
+            Some(cursor) => access matches AssociationAccess::Page(Some(after)) && cursor@ == after@,
+        }
+}
+
+pub open spec fn tool_generation_scope_rule(
+    binding: &str, generation: u64, agent: &str, result: Option<(&str, i64, &str)>,
+) -> bool {
+    match result {
+        None => generation > i64::MAX as u64,
+        Some((parent, bson, selected)) => parent@ == binding@ && bson as int == generation as int
+            && selected@ == agent@,
+    }
+}
+
+pub open spec fn association_scan_limit_rule(limit: u16, result: u32) -> bool {
+    result as int - limit as int == 1
+}
+
+pub open spec fn association_parent_rule<T>(parent: Option<T>, result: Result<T, &str>) -> bool {
+    match result {
+        Ok(binding) => parent == Some(binding),
+        Err(reason) => parent is None && reason@ == "provider association parent is missing"@,
+    }
+}
+
 }

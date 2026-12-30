@@ -1,0 +1,9 @@
+--- a/src/rules/binding_fence_rules_spec.rs
++++ b/src/rules/binding_fence_rules_spec.rs
+@@ -300,5 +300,5 @@
+     owner: &str, agent: &str, access: AssociationAccess, result: AssociationScope,
+ ) -> bool {
+-    result.owner@ == owner@ && result.agent@ == agent@
++    result.owner@ == owner@
+         && ((access is Tool) <==> result.exclude_borrowed)
+         && match result.after {

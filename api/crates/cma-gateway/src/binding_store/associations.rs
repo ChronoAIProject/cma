@@ -1,8 +1,9 @@
 //! Indexed owner and Agent scope for Gateway associations and provider tools.
 use super::{BindingFenceStore, FenceError};
-use crate::binding_documents::integer;
 use crate::rules::binding_fence_rules::{
-    tool_agent_identity, ToolAgentIdentity, ToolAgentIdentityFields,
+    association_parent, association_scan_limit, association_scope, tool_agent_identity,
+    tool_generation_scope, AssociationAccess, AssociationScope, ToolAgentIdentity,
+    ToolAgentIdentityFields,
 };
 use layer2_core::{
     sandbox::{
@@ -58,43 +59,52 @@ pub fn read_tool_agent_identity<'a>(
     )
 }
 
-// Proof open — Bind the original owner and Agent IDs and the exclusive cursor to their exact BSON fields.
+// formal: blocked — Encode the Agent association page. | mongodb::bson::doc! | rules::binding_fence_rules::association_scope proves the exact owner, Agent and optional cursor. | binding_documents::gateway_association_and_tool_filters_preserve_scope_and_borrowed_policy
 pub fn association_page_filter(
     owner: &SubjectId,
     agent: &AgentId,
     after: Option<&str>,
 ) -> Document {
-    let mut filter = owner_agent_filter(owner.as_str(), agent.as_str());
-    if let Some(after) = after {
-        filter.insert("_id", doc! {"$gt": after});
-    }
-    filter
+    association_filter(association_scope(
+        owner.as_str(),
+        agent.as_str(),
+        AssociationAccess::Page(after),
+    ))
 }
 
-// Proof open — Bind exact owner and Agent scope and the exclusion of borrowed rows.
+// formal: blocked — Encode the owner-scoped provider-tool filter. | mongodb::bson::doc! | rules::binding_fence_rules::association_scope proves the exact owner and Agent and excludes borrowed rows. | binding_documents::gateway_association_and_tool_filters_preserve_scope_and_borrowed_policy
 pub fn tool_owner_agent_filter(owner: &str, agent: &str) -> Document {
-    let mut filter = owner_agent_filter(owner, agent);
-    filter.insert("record.borrowed", doc! {"$ne": true});
-    filter
+    association_filter(association_scope(owner, agent, AssociationAccess::Tool))
 }
 
-// Proof open — Bind exact generation and Agent scope and the exclusion of borrowed rows.
+// formal: blocked — Encode the generation-scoped tool filter. | mongodb::bson::doc! | rules::binding_fence_rules::tool_generation_scope proves the exact binding, Agent and signed revision or its range refusal. | binding_documents::gateway_association_and_tool_filters_preserve_scope_and_borrowed_policy
 pub fn tool_generation_agent_filter(
     binding: &str,
     generation: u64,
     agent: &str,
 ) -> Result<Document, SandboxStoreError> {
+    let (binding, generation, agent) = tool_generation_scope(binding, generation, agent)
+        .ok_or_else(|| {
+            SandboxStoreError::Corrupt("binding version exceeds the BSON integer range".into())
+        })?;
     Ok(doc! {
         "binding_id": binding,
-        "generation": integer(generation)?,
+        "generation": generation,
         "record.agent_id": agent,
         "record.borrowed": {"$ne": true},
     })
 }
 
-// Proof open — Bind exact owner and Agent IDs to the two indexed fields.
-fn owner_agent_filter(owner: &str, agent: &str) -> Document {
-    doc! {"record.owner": owner, "record.agent_id": agent}
+// formal: blocked — Encode the prepared scope and its optional selectors. | mongodb::bson::doc! | rules::binding_fence_rules::association_scope proves the exact owner, Agent, cursor and borrowed-row filter. | binding_documents::gateway_association_and_tool_filters_preserve_scope_and_borrowed_policy
+fn association_filter(scope: AssociationScope<'_>) -> Document {
+    let mut filter = doc! {"record.owner": scope.owner, "record.agent_id": scope.agent};
+    if let Some(after) = scope.after {
+        filter.insert("_id", doc! {"$gt": after});
+    }
+    if scope.exclude_borrowed {
+        filter.insert("record.borrowed", doc! {"$ne": true});
+    }
+    filter
 }
 
 /// Retained owner and Agent scope for an indexed association page.
@@ -106,7 +116,7 @@ pub struct BindingAssociationPage<'a> {
 }
 
 impl BindingFenceStore<'_> {
-    // Proof open — Prove the bounded indexed scan and exact parent join inside the caller's snapshot session.
+    // formal: blocked — Join the retained rows in order under one snapshot. | MongoDB Cursor and ClientSession, BSON and BTreeMap | rules::binding_fence_rules::{association_scope, association_scan_limit, association_parent} prove the page scope, exact lookahead and required parent. | binding_documents::gateway_association_and_tool_filters_preserve_scope_and_borrowed_policy
     pub async fn association_records(
         &self,
         page: BindingAssociationPage<'_>,
@@ -114,16 +124,17 @@ impl BindingFenceStore<'_> {
         read_binding: fn(Document) -> Result<ProviderBinding, SandboxStoreError>,
         read_conversation: fn(Document) -> Result<BindingConversation, SandboxStoreError>,
     ) -> Result<Vec<ProviderAssociationRecord>, FenceError> {
+        let lookahead = association_scan_limit(page.limit);
         let mut cursor = self
             .conversations
             .find(association_page_filter(page.owner, page.agent, page.after))
             .hint(Hint::Name(OWNER_AGENT_ASSOCIATION_INDEX.into()))
             .sort(doc! {"_id": 1})
-            .limit(i64::from(page.limit) + 1)
+            .limit(i64::from(lookahead))
             .max_time(Duration::from_secs(10))
             .session(&mut *session)
             .await?;
-        let mut conversations = Vec::with_capacity(usize::from(page.limit) + 1);
+        let mut conversations = Vec::with_capacity(lookahead as usize);
         while cursor.advance(&mut *session).await? {
             conversations.push(read_conversation(cursor.deserialize_current()?)?);
         }
@@ -133,7 +144,7 @@ impl BindingFenceStore<'_> {
             let mut cursor = self
                 .records
                 .find(doc! {"_id": {"$in": ids}})
-                .limit(i64::from(page.limit) + 1)
+                .limit(i64::from(lookahead))
                 .max_time(Duration::from_secs(10))
                 .session(&mut *session)
                 .await?;
@@ -145,12 +156,8 @@ impl BindingFenceStore<'_> {
         let records = conversations
             .into_iter()
             .map(|conversation| {
-                let binding = parents
-                    .get(&conversation.binding_id)
-                    .cloned()
-                    .ok_or_else(|| {
-                        SandboxStoreError::Corrupt("provider association parent is missing".into())
-                    })?;
+                let binding = association_parent(parents.get(&conversation.binding_id).cloned())
+                    .map_err(|reason| SandboxStoreError::Corrupt(reason.into()))?;
                 Ok(ProviderAssociationRecord {
                     conversation,
                     binding,

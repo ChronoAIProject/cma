@@ -647,3 +647,68 @@ pub fn conversation_page_filter<'a>(
         limit,
     })
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub enum AssociationAccess<'a> {
+    Page(Option<&'a str>),
+    Tool,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct AssociationScope<'a> {
+    pub owner: &'a str,
+    pub agent: &'a str,
+    pub after: Option<&'a str>,
+    pub exclude_borrowed: bool,
+}
+
+/// Only a tool lookup excludes borrowed Agents. Only a page accepts a cursor.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures association_scope_rule(owner, agent, access, result)))]
+pub fn association_scope<'a>(
+    owner: &'a str,
+    agent: &'a str,
+    access: AssociationAccess<'a>,
+) -> AssociationScope<'a> {
+    match access {
+        AssociationAccess::Page(after) => AssociationScope {
+            owner,
+            agent,
+            after,
+            exclude_borrowed: false,
+        },
+        AssociationAccess::Tool => AssociationScope {
+            owner,
+            agent,
+            after: None,
+            exclude_borrowed: true,
+        },
+    }
+}
+
+/// Scoped provider-tool lookups retain both identifiers and use a signed generation.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures tool_generation_scope_rule(binding, generation, agent, result)))]
+pub fn tool_generation_scope<'a>(
+    binding: &'a str,
+    generation: u64,
+    agent: &'a str,
+) -> Option<(&'a str, i64, &'a str)> {
+    let generation = signed_value(generation)?;
+    Some((binding, generation, agent))
+}
+
+/// Read one lookahead in each bounded scan.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures association_scan_limit_rule(limit, result)))]
+pub fn association_scan_limit(limit: u16) -> u32 {
+    u32::from(limit) + 1
+}
+
+/// Refuse an association without its requested retained parent.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures association_parent_rule(parent, result)))]
+pub fn association_parent<T>(parent: Option<T>) -> Result<T, &'static str> {
+    match parent {
+        Some(parent) => Ok(parent),
+        None => Err("provider association parent is missing"),
+    }
+}

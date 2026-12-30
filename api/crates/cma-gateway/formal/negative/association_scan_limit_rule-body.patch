@@ -1,0 +1,7 @@
+--- a/src/rules/binding_fence_rules.rs
++++ b/src/rules/binding_fence_rules.rs
+@@ -703,3 +703,3 @@
+ pub fn association_scan_limit(limit: u16) -> u32 {
+-    u32::from(limit) + 1
++    u32::from(limit)
+ }

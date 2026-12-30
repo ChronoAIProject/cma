@@ -551,4 +551,50 @@ pub fn check_conversation_page_filter(binding: &str, generation: u64, after: Opt
         && (overflow matches Err(ConversationFilterError::Generation))); // checks conversation_page_filter_rule with binding_fence_cases::check_conversation_page_filter in binding_documents::binding_conversation_reads_refuse_invalid_limits_before_generation
 }
 
+pub fn check_association_scope(owner: &str, agent: &str, access: AssociationAccess) {
+    let actual = association_scope(owner, agent, access);
+    let page = association_scope("manager", "agent", AssociationAccess::Page(Some("prev")));
+    let tool = association_scope("manager", "agent", AssociationAccess::Tool);
+    let ghost correct_cursor = match (access, actual.after) {
+        (AssociationAccess::Page(Some(requested)), Some(returned)) => requested@ == returned@,
+        (AssociationAccess::Page(None), None) | (AssociationAccess::Tool, None) => true,
+        _ => false,
+    };
+    assert(actual.owner@ == owner@ && actual.agent@ == agent@ && correct_cursor
+        && actual.exclude_borrowed == (access is Tool)
+        && !page.exclude_borrowed && (page.after matches Some(cursor) && cursor@ == "prev"@)
+        && tool.exclude_borrowed && tool.after is None); // checks association_scope_rule with binding_fence_cases::check_association_scope in binding_documents::gateway_association_and_tool_filters_preserve_scope_and_borrowed_policy
+}
+
+pub fn check_tool_generation_scope(binding: &str, generation: u64, agent: &str) {
+    let actual = tool_generation_scope(binding, generation, agent);
+    let exact = tool_generation_scope("binding", 7, "agent");
+    let overflow = tool_generation_scope("binding", u64::MAX, "agent");
+    assert((match actual {
+        None => generation > 9_223_372_036_854_775_807u64,
+        Some((parent, signed, selected)) => parent@ == binding@ && selected@ == agent@
+            && signed as int == generation as int,
+    }) && (exact matches Some((parent, 7, selected)) && parent@ == "binding"@ && selected@ == "agent"@)
+        && overflow is None); // checks tool_generation_scope_rule with binding_fence_cases::check_tool_generation_scope in binding_documents::gateway_association_and_tool_filters_preserve_scope_and_borrowed_policy
+}
+
+pub fn check_association_scan_limit(limit: u16) {
+    let actual = association_scan_limit(limit);
+    let one = association_scan_limit(1);
+    let maximum = association_scan_limit(u16::MAX);
+    assert(actual as int == limit as int + 1 && one == 2 && maximum == 65_536); // checks association_scan_limit_rule with binding_fence_cases::check_association_scan_limit in binding_documents::gateway_association_and_tool_filters_preserve_scope_and_borrowed_policy
+}
+
+pub fn check_association_parent(parent: Option<u32>) {
+    let actual = association_parent(parent);
+    let retained = association_parent(Some(7u32));
+    let missing = association_parent(None::<u32>);
+    assert((match (parent, actual) {
+        (Some(available), Ok(found)) => available == found,
+        (None, Err(reason)) => reason@ == "provider association parent is missing"@,
+        _ => false,
+    }) && retained == Ok(7u32)
+        && (missing matches Err(reason) && reason@ == "provider association parent is missing"@)); // checks association_parent_rule with binding_fence_cases::check_association_parent in binding_documents::gateway_association_and_tool_filters_preserve_scope_and_borrowed_policy
+}
+
 }
