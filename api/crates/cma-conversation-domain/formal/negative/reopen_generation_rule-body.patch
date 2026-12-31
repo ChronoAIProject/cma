@@ -1,6 +1,6 @@
 --- a/src/reopen_guard.rs
 +++ b/src/reopen_guard.rs
-@@ -156,3 +156,3 @@
+@@ -171,3 +171,3 @@
      match parent.reservation {
 -        Some(reservation) if reservation.operation == lease.operation => {
 +        Some(reservation) => {

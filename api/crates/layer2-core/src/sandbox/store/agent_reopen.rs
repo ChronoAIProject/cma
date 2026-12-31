@@ -1,10 +1,10 @@
 use cma_conversation_domain::reopen_guard::{
-    reopen_agent_allowed, reopen_parent_allowed, ReopenAgent, ReopenAuthority, ReopenExpiry,
-    ReopenLease, ReopenParent, ReopenReservation, ReopenRestart,
+    reopen_agent_allowed, reopen_parent_allowed, ReopenAgent, ReopenAuthority, ReopenDelivery,
+    ReopenExpiry, ReopenLease, ReopenParent, ReopenReservation, ReopenRestart,
 };
 
 use crate::sandbox::lifecycle::ActiveOpLease;
-use crate::sandbox::{Agent, Sandbox};
+use crate::sandbox::{Agent, AgentOperationDelivery, Sandbox};
 use crate::seconds_from_rfc3339;
 
 use super::{SandboxMutationGuard, SandboxStoreError};
@@ -118,13 +118,25 @@ fn reopened_agent(agent: &Agent) -> ReopenAgent<'_> {
         operation_fence: agent.operation_fence(),
         stop_requested: agent.requested_stop_reason.is_some(),
         active_turn: agent.conversation.active_turn,
-        dispatch_blocked: agent
+        delivery: agent
             .conversation
             .operation
             .as_ref()
-            .is_some_and(|operation| operation.blocks_dispatch()),
+            .map(|operation| reopen_delivery(operation.state)),
         conversation: agent.conversation.conversation_id.as_deref(),
         generation: agent.conversation.runtime_generation,
+    }
+}
+
+/// Name the stored delivery state one to one. The rule decides which states refuse.
+fn reopen_delivery(state: AgentOperationDelivery) -> ReopenDelivery {
+    match state {
+        AgentOperationDelivery::DispatchFenced => ReopenDelivery::DispatchFenced,
+        AgentOperationDelivery::WriteConfirmed => ReopenDelivery::WriteConfirmed,
+        AgentOperationDelivery::ExecutionObserved => ReopenDelivery::ExecutionObserved,
+        AgentOperationDelivery::PreWriteFailed => ReopenDelivery::PreWriteFailed,
+        AgentOperationDelivery::RecoveryRequired => ReopenDelivery::RecoveryRequired,
+        AgentOperationDelivery::RuntimeLost => ReopenDelivery::RuntimeLost,
     }
 }
 

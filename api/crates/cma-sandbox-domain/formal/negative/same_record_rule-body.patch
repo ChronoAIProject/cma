@@ -1,0 +1,7 @@
+--- a/src/mutation_guard.rs
++++ b/src/mutation_guard.rs
+@@ -28,3 +28,3 @@
+         (Some(left), Some(right)) => *left == *right,
+-        (None, None) => true,
++        (None, None) => false,
+         _ => false,

@@ -1,0 +1,7 @@
+--- a/src/mutation_guard_spec.rs
++++ b/src/mutation_guard_spec.rs
+@@ -29,3 +29,3 @@
+         && same_record_rule(captured.background_checkpoint, current.background_checkpoint, true);
+-    &&& unchanged ==> whole
++    &&& unchanged ==> identity
+     &&& (Runtime::obeys_eq_spec() && Checkpoint::obeys_eq_spec() && whole) ==> unchanged

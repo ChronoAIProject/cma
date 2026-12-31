@@ -9,6 +9,18 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 include!("reopen_guard_spec.rs");
 
+/// The delivery state of the Agent's latest operation, as stored.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReopenDelivery {
+    DispatchFenced,
+    WriteConfirmed,
+    ExecutionObserved,
+    PreWriteFailed,
+    RecoveryRequired,
+    RuntimeLost,
+}
+
 /// The stored Agent whose conversation is reopened.
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy)]
@@ -21,7 +33,7 @@ pub struct ReopenAgent<'a> {
     pub operation_fence: u64,
     pub stop_requested: bool,
     pub active_turn: Option<u64>,
-    pub dispatch_blocked: bool,
+    pub delivery: Option<ReopenDelivery>,
     pub conversation: Option<&'a str>,
     pub generation: Option<u64>,
 }
@@ -92,7 +104,7 @@ pub fn reopen_work_held(agent: ReopenAgent<'_>, authority: ReopenAuthority<'_>) 
     }
 }
 
-// Rule — Replacement output belongs to the same idle Agent, Sandbox, owner, fence and conversation, at a later generation.
+// Rule — Replacement output belongs to the same idle Agent, Sandbox, owner, fence and conversation, at a later generation. An operation that is fenced for dispatch or needs recovery refuses it.
 #[cfg_attr(verus_keep_ghost, verus_spec(allowed => ensures reopen_agent_rule(agent, authority, allowed)))]
 pub fn reopen_agent_allowed(agent: ReopenAgent<'_>, authority: ReopenAuthority<'_>) -> bool {
     agent.sandbox == authority.sandbox
@@ -101,7 +113,10 @@ pub fn reopen_agent_allowed(agent: ReopenAgent<'_>, authority: ReopenAuthority<'
         && agent.operation_fence == authority.operation_fence
         && !agent.stop_requested
         && agent.active_turn.is_none()
-        && !agent.dispatch_blocked
+        && !matches!(
+            agent.delivery,
+            Some(ReopenDelivery::DispatchFenced | ReopenDelivery::RecoveryRequired)
+        )
         && match agent.conversation {
             Some(conversation) => conversation == authority.conversation,
             None => false,
