@@ -51,11 +51,11 @@ fn only_current_lifecycle_keeps_the_matching_operation() {
 #[test]
 fn only_a_canonical_revive_repairs_a_lost_runtime() {
     let lost = |kind, named| runtime_loss_revive(kind, named, 7, |named| named != 3);
-    assert!(lost(MajorOpKind::ReviveSandbox, Some(7)));
-    assert!(lost(MajorOpKind::ReviveSandbox, Some(0)));
+    assert!(lost(ReviveSandbox, Some(7)));
+    assert!(lost(ReviveSandbox, Some(0)));
     // A revision that the Sandbox has not reached, another name, no number
-    assert!(!lost(MajorOpKind::ReviveSandbox, Some(8)));
-    assert!(!lost(MajorOpKind::ReviveSandbox, Some(3)));
-    assert!(!lost(MajorOpKind::ReviveSandbox, None));
-    assert!(!lost(MajorOpKind::PauseSandbox, Some(7)));
+    assert!(!lost(ReviveSandbox, Some(8)));
+    assert!(!lost(ReviveSandbox, Some(3)));
+    assert!(!lost(ReviveSandbox, None));
+    assert!(!lost(PauseSandbox, Some(7)));
 }
