@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/driver.rs
++++ b/src/fenced_timeout/driver.rs
+@@ -578,3 +578,3 @@
+         StartupLeaseTiming::ExecutionExpired => Some(StartupDeadlineGuard::AtOrAfter {
+-            headroom_ms: START_AGENT_ROLLBACK_HEADROOM_MS,
++            headroom_ms: 0,
+         }),

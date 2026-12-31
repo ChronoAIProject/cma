@@ -1,6 +1,7 @@
 //! Prepare and publish the original outcome of one failed lifecycle step.
 use cma_operation_runner::fenced_timeout::{
-    startup_agent_slot, startup_purge_custody, startup_purge_reservation, startup_readback_confirmation,
+    startup_agent_slot, startup_deadline_guard, startup_purge_custody, startup_purge_reservation,
+    startup_readback_confirmation, StartupDeadlineGuard,
     StartupAgentSlot, StartupLeaseTiming as StartupTiming, StartupPurgeCustody, StartupPurgeReservation,
 };
 use super::effects::{AgentOperationClaim, AgentPurgePlan};
@@ -8,7 +9,6 @@ use super::*;
 use crate::sandbox::worker::fenced_timeout::{
     Confirmed, ExecError, OperationContext, QuiescenceAuthority, QuiescenceEvidence,
     QuiescenceProof, RollbackCause, TimeoutPersistence,
-    START_AGENT_ROLLBACK_HEADROOM_MS,
 };
 use crate::store::agent_ownership::MongoAgentOwnership;
 use crate::store::startup_open::{
@@ -256,19 +256,21 @@ pub(in crate::sandbox) struct StartupOpenMaterial {
     pub(in crate::sandbox) payload: Option<OpenAgentCompletePayload>,
 }
 
-// formal: blocked — Encode the startup timing selected by startup_rollback_admission using MongoDB server time. | fenced_timeout::driver::startup_rollback_admission_keeps_exact_timing_and_refusals
+// formal: blocked — Encode startup_deadline_guard against MongoDB server time with the driver document macros. | fenced_timeout::driver::startup_deadline_guard_preserves_the_three_timing_modes
 fn startup_clock_filter(timing: StartupTiming) -> Document {
     let now = doc! {"$toLong": "$$NOW"};
     let mut clock = vec![doc! {"$gt": ["$op_lease.lease_until_ms", &now]}];
-    match timing {
-        StartupTiming::Executing => clock.push(doc! {"$lt": [&now, "$op_lease.deadline_at_ms"]}),
-        StartupTiming::ExecutionExpired => clock.push(doc! {
+    match startup_deadline_guard(timing) {
+        Some(StartupDeadlineGuard::BeforeDeadline) => {
+            clock.push(doc! {"$lt": [&now, "$op_lease.deadline_at_ms"]});
+        }
+        Some(StartupDeadlineGuard::AtOrAfter { headroom_ms }) => clock.push(doc! {
             "$gte": [
                 &now,
-                {"$subtract": ["$op_lease.deadline_at_ms", START_AGENT_ROLLBACK_HEADROOM_MS]}
+                {"$subtract": ["$op_lease.deadline_at_ms", headroom_ms]}
             ]
         }),
-        StartupTiming::RollingBack => {}
+        None => {}
     }
     doc! {"$expr": {"$and": clock}}
 }

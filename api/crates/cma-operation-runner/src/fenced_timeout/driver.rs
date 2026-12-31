@@ -12,6 +12,7 @@ use super::{
     rollback_authority_matches, rollback_cause_applies, rollback_phase,
     rollback_target_is_quiescent, wall_budget_open, PhaseBAction, RollbackAllocation,
     RollbackAuthority, RollbackCauseKind, RollbackFinality, RollbackReceiver,
+    START_AGENT_ROLLBACK_HEADROOM_MS,
 };
 use super::{OperationContext, QuiescenceTarget, StartupReadyAction};
 use cma_kit_mongo::transactions::CommitResolution;
@@ -559,6 +560,26 @@ pub enum StartupLeaseTiming {
     Executing,
     ExecutionExpired,
     RollingBack,
+}
+
+/// Deadline comparison applied in addition to the live startup lease check.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum StartupDeadlineGuard {
+    BeforeDeadline,
+    AtOrAfter { headroom_ms: i64 },
+}
+
+/// Rule — Execution needs a future deadline. Expiry uses inclusive rollback headroom. Rollback needs no additional deadline guard.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures startup_deadline_guard_result(timing, result)))]
+pub fn startup_deadline_guard(timing: StartupLeaseTiming) -> Option<StartupDeadlineGuard> {
+    match timing {
+        StartupLeaseTiming::Executing => Some(StartupDeadlineGuard::BeforeDeadline),
+        StartupLeaseTiming::ExecutionExpired => Some(StartupDeadlineGuard::AtOrAfter {
+            headroom_ms: START_AGENT_ROLLBACK_HEADROOM_MS,
+        }),
+        StartupLeaseTiming::RollingBack => None,
+    }
 }
 
 /// Existing startup fence admission and the exact data for a new rollback marker.

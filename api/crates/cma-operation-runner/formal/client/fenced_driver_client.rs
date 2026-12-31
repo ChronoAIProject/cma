@@ -22,6 +22,7 @@ use cma_operation_runner::fenced_timeout::{
 use cma_operation_runner::ownership::OwnerIdentity as StartupStoreOwnerIdentity;
 use cma_operation_runner::fenced_timeout::{
     startup_attempt_completion, startup_ready_confirmation, StartupAttemptCompletion,
+    startup_deadline_guard, StartupDeadlineGuard,
     startup_open_pin_fields, StartupOpenPinFields,
     startup_retry_admission, startup_retry_attempt, StartupReadyAction, StartupReadyRefusal,
     StartupRetryAdmission,
@@ -185,6 +186,20 @@ pub fn check_startup_retry_admission(hold: Option<i64>, ready_at_ms: i64) {
     let ghost exact_hold = hold matches Some(wake) ==> plan == StartupRetryAdmission::Hold(wake);
     let ghost ordinary = hold is None ==> plan == StartupRetryAdmission::Schedule(ready_at_ms);
     assert(exact_hold && ordinary && priority == StartupRetryAdmission::Hold(11) && ordinary_retry == StartupRetryAdmission::Schedule(302)); // checks startup_retry_admission_result with check_startup_retry_admission in fenced_timeout::driver::startup_hold_takes_priority_over_the_ordinary_retry_deadline
+}
+
+pub fn check_startup_deadline_guard(timing: StartupLeaseTiming) {
+    let actual = startup_deadline_guard(timing);
+    let executing = startup_deadline_guard(StartupLeaseTiming::Executing);
+    let expired = startup_deadline_guard(StartupLeaseTiming::ExecutionExpired);
+    let rollback = startup_deadline_guard(StartupLeaseTiming::RollingBack);
+    let ghost general = (actual is None <==> timing is RollingBack)
+        && (timing is ExecutionExpired ==> actual == Some(StartupDeadlineGuard::AtOrAfter { headroom_ms: 3_000 }))
+        && (timing is Executing ==> actual == Some(StartupDeadlineGuard::BeforeDeadline));
+    let ghost examples = executing == Some(StartupDeadlineGuard::BeforeDeadline)
+        && expired == Some(StartupDeadlineGuard::AtOrAfter { headroom_ms: 3_000 })
+        && rollback is None;
+    assert(general && examples); // checks startup_deadline_guard_result with check_startup_deadline_guard in fenced_timeout::driver::startup_deadline_guard_preserves_the_three_timing_modes
 }
 
 pub fn check_startup_open_pin_fields<B, S>(

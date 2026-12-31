@@ -232,6 +232,15 @@ pub open spec fn startup_confirm_rollback_cause_result(
     }
 }
 
+pub open spec fn startup_deadline_guard_result(
+    timing: StartupLeaseTiming, result: Option<StartupDeadlineGuard>,
+) -> bool {
+    &&& ((result == Some(StartupDeadlineGuard::BeforeDeadline)) <==> timing is Executing)
+    &&& ((result == Some(StartupDeadlineGuard::AtOrAfter { headroom_ms: START_AGENT_ROLLBACK_HEADROOM_MS }))
+        <==> timing is ExecutionExpired)
+    &&& (result is None <==> timing is RollingBack)
+}
+
 pub open spec fn startup_rollback_admission_result(
     requested: Option<RollbackCause>, result: StartupRollbackAdmission,
 ) -> bool {

@@ -238,6 +238,24 @@ fn startup_hold_takes_priority_over_the_ordinary_retry_deadline() {
 }
 
 #[test]
+fn startup_deadline_guard_preserves_the_three_timing_modes() {
+    use cma_operation_runner::fenced_timeout::{
+        startup_deadline_guard, StartupDeadlineGuard, StartupLeaseTiming,
+    };
+
+    for (timing, expected) in [
+        (StartupLeaseTiming::Executing, Some(StartupDeadlineGuard::BeforeDeadline)),
+        (
+            StartupLeaseTiming::ExecutionExpired,
+            Some(StartupDeadlineGuard::AtOrAfter { headroom_ms: 3_000 }),
+        ),
+        (StartupLeaseTiming::RollingBack, None),
+    ] {
+        assert_eq!(startup_deadline_guard(timing), expected);
+    }
+}
+
+#[test]
 fn startup_open_pin_requires_both_stored_identity_fields() {
     use cma_operation_runner::fenced_timeout::{startup_open_pin_fields, StartupOpenPinFields};
 
