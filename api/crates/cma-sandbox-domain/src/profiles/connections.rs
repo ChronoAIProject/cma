@@ -2,7 +2,7 @@
 
 use cma_types::ServiceId;
 
-use super::sandbox::{ModelAccess, SandboxProfileContent};
+use super::sandbox::SandboxProfileContent;
 
 impl SandboxProfileContent {
     /// Existing published revisions may contain a model service in the old

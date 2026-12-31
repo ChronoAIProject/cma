@@ -1,12 +1,9 @@
-use std::collections::BTreeSet;
-
 use cma_sandbox_contract::agent_provider::SERVICE_CREDENTIAL_ENVIRONMENT_NAMES;
 use cma_sandbox_contract::provider_selection::AgentProvider;
 use cma_types::{SandboxProfileId, ServiceId};
 use serde::{Deserialize, Serialize};
 
 use super::common::{ProfileError, WorkspaceProfileRef};
-use super::rules::valid_runtime_image;
 use super::validation::validate_commands;
 
 #[cfg(verus_keep_ghost)]
@@ -208,9 +205,12 @@ impl SandboxProfileContent {
         &self.service_scopes
     }
 
+    // formal: core — Check actual capacity and references before commands, then check and validate environment entries before duplicate names. | profiles::sandbox_admission_checks::sandbox_profile_header_refusal
     pub fn validate(&self, bounds: ProfileCapacityBounds) -> Result<(), ProfileError> {
-        use super::rules::{
-            sandbox_capacity_refusal, SandboxBounds, SandboxCapacity, SandboxCapacityRefusal,
+        use super::rules::{SandboxBounds, SandboxCapacityRefusal};
+        use super::sandbox_admission_checks::{
+            profile_environment_count_allowed, sandbox_profile_header_refusal,
+            unique_profile_environment_names,
         };
         let bounds = SandboxBounds {
             min_cpu_millis: bounds.min_cpu_millis,
@@ -218,22 +218,15 @@ impl SandboxProfileContent {
             min_memory_mib: bounds.min_memory_mib,
             max_memory_mib: bounds.max_memory_mib,
         };
-        let capacity = SandboxCapacity {
-            cpu_millis: self.cpu_millis,
-            memory_mib: self.memory_mib,
-            image_valid: self
-                .runtime_image
-                .as_deref()
-                .is_none_or(valid_runtime_image),
-            max_workspaces: self.max_workspaces,
-            max_agents: self.max_agents_per_workspace,
-            workspace_profiles: self.workspace_profiles.len(),
-            has_unpublished_reference: self
-                .workspace_profiles
-                .iter()
-                .any(|reference| reference.revision == 0),
-        };
-        if let Some(refusal) = sandbox_capacity_refusal(bounds, capacity) {
+        if let Some(refusal) = sandbox_profile_header_refusal(
+            bounds,
+            self.cpu_millis,
+            self.memory_mib,
+            self.runtime_image.as_deref(),
+            self.max_workspaces,
+            self.max_agents_per_workspace,
+            &self.workspace_profiles,
+        ) {
             let (code, field) = match refusal {
                 SandboxCapacityRefusal::Cpu => ("cpu_out_of_bounds", "cpu_millis"),
                 SandboxCapacityRefusal::Memory => ("memory_out_of_bounds", "memory_mib"),
@@ -251,7 +244,7 @@ impl SandboxProfileContent {
             return Err(ProfileError::new(code, field));
         }
         validate_commands(&self.software_install_commands, 32)?;
-        if self.environment_variables.len() > 64 {
+        if !profile_environment_count_allowed(&self.environment_variables) {
             return Err(ProfileError::new(
                 "too_many_environment_variables",
                 "environment_variables",
@@ -260,12 +253,7 @@ impl SandboxProfileContent {
         self.environment_variables
             .iter()
             .try_for_each(|variable| variable.validate(self.agent_provider))?;
-        let names: BTreeSet<_> = self
-            .environment_variables
-            .iter()
-            .map(|variable| variable.name.as_str())
-            .collect();
-        if names.len() != self.environment_variables.len() {
+        if !unique_profile_environment_names(&self.environment_variables) {
             return Err(ProfileError::new(
                 "duplicate_environment_variable",
                 "environment_variables",

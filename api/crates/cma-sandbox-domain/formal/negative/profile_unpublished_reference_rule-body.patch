@@ -1,0 +1,7 @@
+--- a/src/profiles/sandbox_admission_checks.rs
++++ b/src/profiles/sandbox_admission_checks.rs
+@@ -23,3 +23,3 @@
+         if profiles[index].revision == 0 {
+-            return true;
++            return false;
+         }
