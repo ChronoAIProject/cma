@@ -1186,3 +1186,4 @@ mod retained_trash_source_client;
 mod workspace_journal_rules_client;
 
 mod install_replay_plan_client;
+mod slot_purge_plan_client;

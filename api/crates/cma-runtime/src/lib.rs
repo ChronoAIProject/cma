@@ -36,3 +36,4 @@ pub mod retained_trash_source;
 pub mod workspace_journal_rules;
 
 pub mod install_replay_plan;
+pub mod slot_purge_plan;

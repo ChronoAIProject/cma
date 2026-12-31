@@ -1,0 +1,5 @@
+--- a/src/slot_purge_plan_spec.rs
++++ b/src/slot_purge_plan_spec.rs
+@@ -52,1 +52,1 @@
+-    clear <==> home is None
++    true

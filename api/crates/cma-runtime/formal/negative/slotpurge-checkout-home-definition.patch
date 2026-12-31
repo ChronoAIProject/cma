@@ -1,0 +1,5 @@
+--- a/src/slot_purge_plan_spec.rs
++++ b/src/slot_purge_plan_spec.rs
+@@ -80,1 +80,1 @@
+-    inspect <==> retained is None
++    true

@@ -1,0 +1,5 @@
+--- a/src/slot_purge_plan.rs
++++ b/src/slot_purge_plan.rs
+@@ -189,1 +189,1 @@
+-        Some((owner, populated)) => !populated && crate::enforcement::exact_bytes(owner, operation),
++        Some((owner, _)) => crate::enforcement::exact_bytes(owner, operation),

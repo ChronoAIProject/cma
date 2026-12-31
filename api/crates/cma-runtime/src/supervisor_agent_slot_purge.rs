@@ -1,10 +1,18 @@
 use super::*;
+use cma_runtime::slot_purge_plan::{
+    purge_absence_result, purge_artifact, purge_binding, purge_check_present, purge_checkout_home,
+    purge_checkout_identity, purge_checkout_retained, purge_conflict_binding, purge_inspection,
+    purge_pending_conflict, purge_pending_directory, purge_preflight, purge_read_pending,
+    purge_receipt, purge_unbound_home, CheckoutIdentity, CheckoutUse, PurgeAbsence, PurgeArtifact,
+    PurgeBinding, PurgePreflight, PurgeRetained, PurgeWorktree,
+};
 use cma_runtime_wire::agent::AgentSlot;
 use cma_runtime_wire::wire::v4::{
     InstallSkillPayload, InstallSkillReceipt, PurgeAgentSlotPayload, PurgeAgentSlotReceipt,
 };
 
 impl Supervisor {
+    // formal: core — Select the pending binding from the observed directory and requested workspace. | slot_purge_plan::purge_pending_conflict
     pub(in crate::supervisor) fn pending_conflicting_worktree_bindings(
         &self,
         workspace_id: Option<&str>,
@@ -18,22 +26,25 @@ impl Supervisor {
             std::fs::read_dir(&root).map_err(super::super::agent::receipts::slot_record_io)?
         {
             let entry = entry.map_err(super::super::agent::receipts::slot_record_io)?;
-            if !entry
+            let directory = entry
                 .file_type()
                 .map_err(super::super::agent::receipts::slot_record_io)?
-                .is_dir()
-            {
-                continue;
-            }
-            let Some(name) = entry.file_name().to_str().map(str::to_owned) else {
-                continue;
-            };
-            let Ok(Some(binding)) = SlotBinding::read(&self.config, &AgentSlot::new(name)) else {
+                .is_dir();
+            let Some(name) = purge_pending_directory(directory, || {
+                entry.file_name().to_str().map(str::to_owned)
+            })
+            .and_then(|name| name()) else {
                 continue;
             };
-            if binding.worktree_conflict_cleanup
-                && workspace_id.is_none_or(|workspace| binding.workspace == workspace)
-            {
+            let observed = SlotBinding::read(&self.config, &AgentSlot::new(name));
+            let Some(binding) = purge_read_pending(observed) else {
+                continue;
+            };
+            if purge_pending_conflict(
+                binding.worktree_conflict_cleanup,
+                workspace_id.map(str::as_bytes),
+                binding.workspace.as_bytes(),
+            ) {
                 pending.push(binding);
             }
         }
@@ -107,6 +118,7 @@ impl Supervisor {
         }))
     }
 
+    // formal: core — Confirm the exact unused binding before isolating its retained paths. | slot_purge_plan::purge_checkout_identity
     pub(super) async fn record_checkout_refusal<T>(
         &self,
         permit: &MutationPermit,
@@ -124,22 +136,22 @@ impl Supervisor {
             .publish_mutation(permit, move || {
                 let mut current =
                     SlotBinding::read(&config, &binding.slot)?.ok_or_else(invalid_slot_record)?;
-                let unexpected_adoption = current.home_adoption.as_ref().is_some_and(|adoption| {
-                    adoption.operation != current.operation || adoption.populated
-                });
                 let home = config.agent_home(current.slot.as_str());
-                if current.operation != binding.operation
-                    || current.workspace != binding.workspace
-                    || current.worktree != binding.worktree
-                    || current.registration.is_some()
-                    || unexpected_adoption
-                    || current.conversation.is_some()
-                    || current.writer.is_some()
-                    || (current.home_identity.is_none()
-                        && DirectoryIdentity::inspect(&config.home, &home)?.is_some())
-                {
+                let observed = checkout_identity(&current);
+                let expected = checkout_identity(&binding);
+                let usage = CheckoutUse {
+                    registered: current.registration.is_some(),
+                    adoption: current
+                        .home_adoption
+                        .as_ref()
+                        .map(|adoption| (adoption.operation.as_bytes(), adoption.populated)),
+                    conversation: current.conversation.is_some(),
+                    writer: current.writer.is_some(),
+                };
+                if !purge_checkout_identity(observed, expected, usage) {
                     return Err(invalid_slot_record());
                 }
+                check_checkout_home(&config.home, &home, &current.home_identity)?;
                 if let Some(home_identity) = current.home_identity.take() {
                     current.home_plan_digest = None;
                     if let Some(owned) = super::super::agent::receipts::owned_if_present(
@@ -178,8 +190,8 @@ impl Supervisor {
                 current.write(&config)
             })
             .await?;
-        match retained {
-            Ok(()) => Err(RuntimeError::rejected(
+        match purge_checkout_retained(retained, detail) {
+            Ok(detail) => Err(RuntimeError::rejected(
                 "agent_worktree_checkout_retained",
                 detail,
             )),
@@ -187,6 +199,7 @@ impl Supervisor {
         }
     }
 
+    // formal: core — Resolve the bound Worktree before checking publication, stopping its writer and verifying removal. | slot_purge_plan::purge_binding
     pub(crate) async fn purge_agent_slot_effect(
         &self,
         permit: &MutationPermit,
@@ -197,67 +210,78 @@ impl Supervisor {
         let mut binding = SlotBinding::read(&self.config, &request.slot)?;
         if let Some(current) = &binding {
             current.require_workspace(workspace)?;
-            let different_worktree = request
-                .worktree
+            let retained = current
+                .checkout_refusal
                 .as_ref()
-                .filter(|target| *target != &current.worktree);
-            match (&current.checkout_refusal, different_worktree) {
-                (Some(refusal), Some(target))
-                    if permit.originating_fence() > refusal.authority_fence
-                        && target.workspace == current.worktree.workspace =>
-                {
+                .map(|refusal| PurgeRetained {
+                    fence: refusal.authority_fence,
+                    operation: current.operation.as_str(),
+                    detail: refusal.detail.as_str(),
+                });
+            let decision = purge_binding(
+                purge_worktree(&current.worktree),
+                request.worktree.as_ref().map(purge_worktree),
+                retained,
+                permit.originating_fence(),
+            );
+            match decision {
+                PurgeBinding::UseCurrent => {}
+                PurgeBinding::TreatAsUnbound => {
                     // The predecessor remains on disk. A replacement must
                     // install its own binding before its first checkout effect.
                     binding = None;
                 }
-                (_, Some(_)) => return Err(invalid_slot_record()),
-                (Some(refusal), None) => {
+                PurgeBinding::Refuse => return Err(invalid_slot_record()),
+                PurgeBinding::CheckoutRetained(operation, detail) => {
                     return Err(RuntimeError::rejected(
                         "agent_purge_checkout_retained",
-                        format!("{}: {}", current.operation, refusal.detail),
+                        format!("{operation}: {detail}"),
                     ));
                 }
-                (None, None) => {}
             }
         }
-        if binding.is_none() {
-            if let Some(target) = &request.worktree {
-                crate::paths::safe_component(&target.workspace, "workspace name")?;
-                crate::paths::safe_component(&target.name, "worktree name")?;
-                let path = crate::worktree::expected_path(
-                    &self.config.home,
-                    &target.workspace,
-                    &target.name,
-                );
-                if DirectoryIdentity::inspect(&self.config.home, &path)?.is_some() {
-                    match self
-                        .verify_purge_conflict_cleanup_absence(
-                            permit,
-                            workspace,
-                            &request.slot,
-                            &request.rt_op_id,
-                            target,
-                        )
-                        .await?
-                    {
-                        Ok(true) => {}
-                        Ok(false) => return Err(invalid_slot_record()),
-                        Err(refusal) => return Ok(Err(refusal)),
-                    }
+        if let Some(target) = purge_inspection(&binding, request.worktree.as_ref()) {
+            crate::paths::safe_component(&target.workspace, "workspace name")?;
+            crate::paths::safe_component(&target.name, "worktree name")?;
+            let path =
+                crate::worktree::expected_path(&self.config.home, &target.workspace, &target.name);
+            let observed = DirectoryIdentity::inspect(&self.config.home, &path)?;
+            if let Some(target) = purge_check_present(observed, target) {
+                let observed = self
+                    .verify_purge_conflict_cleanup_absence(
+                        permit,
+                        workspace,
+                        &request.slot,
+                        &request.rt_op_id,
+                        target,
+                    )
+                    .await?;
+                match purge_absence_result(observed) {
+                    PurgeAbsence::Continue => {}
+                    PurgeAbsence::Refuse => return Err(invalid_slot_record()),
+                    PurgeAbsence::Fenced(refusal) => return Ok(Err(refusal)),
                 }
             }
         }
-        if let Err(refusal) = self.check_slot_publication(permit).await? {
-            return Ok(Err(refusal));
+        for effect in purge_preflight(permit, &request.slot) {
+            let observed = match effect {
+                PurgePreflight::CheckPublication(permit) => {
+                    self.check_slot_publication(permit).await?
+                }
+                PurgePreflight::StopWriter(permit, slot) => {
+                    self.stop_owned_slot(permit, slot).await?
+                }
+            };
+            if let Err(refusal) = observed {
+                return Ok(Err(refusal));
+            }
         }
-        if let Err(refusal) = self.stop_owned_slot(permit, &request.slot).await? {
-            return Ok(Err(refusal));
-        }
-        if let Some(conflict) = binding
-            .as_ref()
-            .filter(|current| current.worktree_conflict_cleanup)
-            .cloned()
-        {
+        let conflict = purge_conflict_binding(
+            binding
+                .as_ref()
+                .map(|record| (record, record.worktree_conflict_cleanup)),
+        );
+        if let Some(conflict) = conflict.cloned() {
             let worktree_guard = self.worktree_gate.lock().await;
             if let Err(refusal) = self
                 .resume_conflicting_worktree_cleanup(permit, &conflict, &worktree_guard)
@@ -267,33 +291,102 @@ impl Supervisor {
             }
             binding = SlotBinding::read(&self.config, &request.slot)?;
         }
-        if let Some(mut binding) = binding {
-            binding.writer = None;
-            if let Err(refusal) = self
-                .trash_slot_artifacts(permit, &request.rt_op_id, binding)
-                .await?
-            {
-                return Ok(Err(refusal));
+        match purge_artifact(binding, &request.rt_op_id, &request.slot) {
+            PurgeArtifact::Trash(mut binding, operation) => {
+                binding.writer = None;
+                if let Err(refusal) = self
+                    .trash_slot_artifacts(permit, operation, binding)
+                    .await?
+                {
+                    return Ok(Err(refusal));
+                }
             }
-        } else if DirectoryIdentity::inspect(
-            &self.config.home,
-            &self.config.agent_home(request.slot.as_str()),
-        )?
-        .is_some()
-        {
-            return Err(invalid_slot_record());
+            PurgeArtifact::InspectHome(slot) => {
+                let home = DirectoryIdentity::inspect(
+                    &self.config.home,
+                    &self.config.agent_home(slot.as_str()),
+                )?;
+                if !purge_unbound_home(home) {
+                    return Err(invalid_slot_record());
+                }
+            }
         }
+        let receipt = purge_receipt(request.rt_op_id, request.slot);
         tracing::info!(
             event = "agent_slot_operation",
             action = "purge",
             boot = self.boot_id,
-            slot = request.slot.as_str(),
-            rt_op_id = request.rt_op_id,
-            live_processes = 0,
+            slot = receipt.slot.as_str(),
+            rt_op_id = receipt.operation,
+            live_processes = receipt.live_processes,
         );
         Ok(Ok(PurgeAgentSlotReceipt {
-            rt_op_id: request.rt_op_id,
-            slot: request.slot,
+            rt_op_id: receipt.operation,
+            slot: receipt.slot,
         }))
+    }
+}
+
+// formal: no decision — Project the recorded Worktree components as bytes.
+fn purge_worktree(worktree: &cma_runtime_wire::wire::v4::WorktreeTarget) -> PurgeWorktree<'_> {
+    PurgeWorktree {
+        workspace: worktree.workspace.as_bytes(),
+        name: worktree.name.as_bytes(),
+    }
+}
+
+// formal: no decision — Project the retained checkout identity and original operation.
+fn checkout_identity(binding: &SlotBinding) -> CheckoutIdentity<'_> {
+    CheckoutIdentity {
+        operation: binding.operation.as_bytes(),
+        workspace: binding.workspace.as_bytes(),
+        worktree: purge_worktree(&binding.worktree),
+    }
+}
+
+// formal: core — Inspect only an unbound Home and apply the checked absence rule. | slot_purge_plan::purge_unbound_home
+fn check_checkout_home(
+    root: &std::path::Path,
+    home: &std::path::Path,
+    retained: &Option<DirectoryIdentity>,
+) -> Result<()> {
+    if purge_checkout_home(retained) {
+        let observed = DirectoryIdentity::inspect(root, home)?;
+        if !purge_unbound_home(observed) {
+            return Err(invalid_slot_record());
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn checkout_refusal_requires_an_unbound_home_to_be_absent() {
+        let root = std::env::temp_dir().join(format!("cma-slot-checkout-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir(&root).unwrap();
+        let home = root.join("home");
+
+        let absent = check_checkout_home(&root, &home, &None);
+        std::fs::create_dir(&home).unwrap();
+        let occupied = check_checkout_home(&root, &home, &None);
+        let retained = DirectoryIdentity::inspect(&root, &home).unwrap();
+        let marker = root.join("marker");
+        std::fs::write(&marker, []).unwrap();
+        let inaccessible = marker.join("home");
+        let inspection_error = check_checkout_home(&root, &inaccessible, &None);
+        let skip_inspection = check_checkout_home(&root, &inaccessible, &retained);
+        std::fs::remove_dir_all(root).unwrap();
+
+        assert!(absent.is_ok());
+        assert_eq!(occupied.unwrap_err().code, "agent_slot_identity_changed");
+        assert_eq!(
+            inspection_error.unwrap_err().code,
+            "agent_slot_record_unavailable"
+        );
+        assert!(retained.is_some());
+        assert!(skip_inspection.is_ok());
     }
 }

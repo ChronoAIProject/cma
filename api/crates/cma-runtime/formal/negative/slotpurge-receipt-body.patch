@@ -1,0 +1,5 @@
+--- a/src/slot_purge_plan.rs
++++ b/src/slot_purge_plan.rs
+@@ -155,1 +155,1 @@
+-        live_processes: 0,
++        live_processes: 1,

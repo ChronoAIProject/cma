@@ -1,0 +1,5 @@
+--- a/src/slot_purge_plan.rs
++++ b/src/slot_purge_plan.rs
+@@ -62,1 +62,1 @@
+-    if bound.is_some() {
++    if bound.is_none() {
