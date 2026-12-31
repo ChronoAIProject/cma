@@ -1,6 +1,6 @@
 --- a/src/agent_title_state/mutation/rules.rs
 +++ b/src/agent_title_state/mutation/rules.rs
-@@ -787,3 +787,3 @@
+@@ -815,3 +815,3 @@
          TitleMutationData::Automatic { .. } => TitlePublished::Automatic { completed: true },
 -        TitleMutationData::User { .. } => TitlePublished::UserSet,
 +        TitleMutationData::User { .. } => TitlePublished::Automatic { completed: true },

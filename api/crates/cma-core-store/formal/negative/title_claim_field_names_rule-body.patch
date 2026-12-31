@@ -1,6 +1,6 @@
 --- a/src/agent_title_state/mutation/rules.rs
 +++ b/src/agent_title_state/mutation/rules.rs
-@@ -559,3 +559,3 @@
+@@ -587,3 +587,3 @@
          holder: retained[offset],
 -        token: retained[offset + 1],
 +        token: retained[offset],

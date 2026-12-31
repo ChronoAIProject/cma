@@ -1075,10 +1075,16 @@ mod agent_log_metadata_point;
 #[path = "boundary/agent_log_head_metadata.rs"]
 mod agent_log_head_metadata;
 
+#[path = "boundary/admission_retry.rs"]
+mod admission_retry;
 #[path = "boundary/agent_log_events.rs"]
 mod agent_log_events;
+#[path = "boundary/agent_log_handles.rs"]
+mod agent_log_handles;
 #[path = "boundary/agent_log_segment_source.rs"]
 mod agent_log_segment_source;
+#[path = "boundary/isolated_sessions.rs"]
+mod isolated_sessions;
 
 #[path = "boundary/agent_log_segment_range.rs"]
 mod agent_log_segment_range;

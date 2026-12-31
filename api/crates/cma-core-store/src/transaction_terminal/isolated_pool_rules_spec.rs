@@ -61,6 +61,10 @@ pub open spec fn retired_queue_rule(
     &&& (plan.start_worker <==> !worker_running)
 }
 
+pub open spec fn isolated_source_rule<I, F>(source: &ClientSource<I, F>, isolated: bool) -> bool {
+    isolated == (source is Isolated)
+}
+
 pub open spec fn epoch_ownership_rule(owned: bool, action: RetirementAccess) -> bool {
     (action is MarkOwned) == owned
 }

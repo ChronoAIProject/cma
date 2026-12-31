@@ -1,0 +1,7 @@
+--- a/src/transaction_terminal/isolated_pool_rules.rs
++++ b/src/transaction_terminal/isolated_pool_rules.rs
+@@ -52,3 +52,3 @@
+ pub fn isolated_source<I, F>(source: &ClientSource<I, F>) -> bool {
+-    matches!(source, ClientSource::Isolated(_))
++    matches!(source, ClientSource::Fallback(_))
+ }

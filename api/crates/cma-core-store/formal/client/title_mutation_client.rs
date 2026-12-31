@@ -6,7 +6,7 @@ use cma_core_store::agent_title_state::mutation::rules::{
     TitleEffectCustody, TitleEffectEnvelope, TitleEffectFloor,
     title_claim_millis, title_lease_namespace, title_regeneration_envelope, title_regeneration_read,
     RegenerationLeaseField, TitleLeaseNamespace,
-    title_claim_columns, title_request_identity, title_stored_claim_mode, title_stored_source, title_set_at,
+    title_claim_columns, title_request_identity, title_stored_claim_mode, title_stored_source, title_retry_metadata, title_set_at,
     initial_title_metadata, retained_title_fields, title_completion_settled, TitleClaimColumns, TitleClaimRecord,
 };
 use vstd::prelude::*;
@@ -29,6 +29,27 @@ verus! {
             && stored.mode == requested.mode
             && stored.acquired_ms == requested.acquired_ms
             && stored.expires_ms == requested.expires_ms);
+    }
+
+    fn retry_metadata(
+        count: Result<Option<i64>, ()>, next: Result<Option<i64>, ()>,
+        settled: Result<Option<bool>, ()>, maximum: u32,
+    ) {
+        let legacy = title_retry_metadata::<i64>(Ok(None), Ok(None), Ok(None), 3);
+        assert(legacy matches Ok(metadata) && metadata.attempts == 0 && metadata.next_at.is_none() && !metadata.settled); // checks title_retry_metadata_rule with title_mutation_client::retry_metadata in title_mutation::retry_metadata_preserves_defaults_limits_and_durable_values
+        let exact = title_retry_metadata(Ok(Some(3)), Ok(Some(-1i64)), Ok(Some(true)), 3);
+        assert(exact matches Ok(metadata) && metadata.attempts == 3 && metadata.next_at == Some(-1i64) && metadata.settled);
+        let above = title_retry_metadata::<i64>(Ok(Some(4)), Ok(None), Ok(None), 3);
+        assert(above is Err);
+        let malformed = title_retry_metadata::<i64>(Ok(None), Ok(None), Err(()), 3);
+        assert(malformed is Err);
+        let actual = title_retry_metadata(count, next, settled, maximum);
+        if let Ok(metadata) = actual {
+            assert(count is Ok && next is Ok && settled is Ok);
+            assert(metadata.attempts <= maximum);
+            assert(metadata.next_at == next->Ok_0);
+            assert(metadata.settled == (settled->Ok_0 == Some(true)));
+        }
     }
 
     fn completion_settled(source: Source, terminal_fallback: bool) {

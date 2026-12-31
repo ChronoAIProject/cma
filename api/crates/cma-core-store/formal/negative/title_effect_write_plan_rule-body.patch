@@ -1,6 +1,6 @@
 --- a/src/agent_title_state/mutation/rules.rs
 +++ b/src/agent_title_state/mutation/rules.rs
-@@ -683,3 +683,3 @@
+@@ -711,3 +711,3 @@
          floor_field: "title_effect_floor",
 -        floor: if legacy_unresolved { 2 } else { 1 },
 +        floor: if legacy_unresolved { 2 } else { 0 },

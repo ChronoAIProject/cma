@@ -1,6 +1,6 @@
 --- a/src/agent_title_state/mutation/rules_spec.rs
 +++ b/src/agent_title_state/mutation/rules_spec.rs
-@@ -373,3 +373,3 @@
+@@ -393,3 +393,3 @@
          &&& (source == Source::Generated) <==> (name@ == "generated"@)
 -        &&& (source == Source::Fallback) <==> (name@ == "fallback"@)
 +        &&& (source == Source::Fallback) ==> (name@ == "fallback"@)

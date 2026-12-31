@@ -1,6 +1,6 @@
 --- a/src/agent_title_state/mutation/rules_spec.rs
 +++ b/src/agent_title_state/mutation/rules_spec.rs
-@@ -63,8 +63,7 @@
+@@ -83,8 +83,7 @@
      pub open spec fn title_claim_identity_rule(
          stored: &ClaimIdentity, requested: &ClaimIdentity, result: bool,
      ) -> bool {

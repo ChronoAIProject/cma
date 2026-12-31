@@ -16,8 +16,8 @@ use mongodb::{Client, ClientSession};
 
 use super::isolated_pool_rules::{
     checkout_plan, epoch_build_source, epoch_record, handoff_retired_client, initial_pool_state,
-    prebuild_epoch, retired_queue_plan, retirement_access, rotation_plan, ClientSource,
-    EpochRecord, PoolState, RetirementAccess,
+    isolated_source, prebuild_epoch, retired_queue_plan, retirement_access, rotation_plan,
+    ClientSource, EpochRecord, PoolState, RetirementAccess,
 };
 
 /// Bounds `Client::shutdown().immediate(true)` per retired client so an
@@ -290,20 +290,24 @@ impl IsolatedClientEpoch {
         }
     }
 
+    // formal: no decision — Return the epoch's own number.
     pub fn epoch(&self) -> u64 {
         self.epoch
     }
 
+    // formal: blocked — Lend the client that the epoch keeps until it is dropped. | MongoDB client | Only the drop of the epoch takes the client out. | isolated_sessions::a_borrowed_epoch_lends_its_client_and_is_never_retired
     pub fn client(&self) -> &Client {
         self.client
             .as_ref()
             .expect("isolated client remains live until epoch drop")
     }
 
+    // formal: no decision — Return the recorded ownership.
     pub fn owns_client(&self) -> bool {
         self.owns_client
     }
 
+    // formal: blocked — Record that the epoch is retired. | standard atomics | Decided by transaction_terminal::isolated_pool_rules::retirement_access before the call. | isolated_sessions::a_retired_owned_client_is_counted_once_after_tracking_starts
     fn mark_retired(&self) {
         self.retired.store(true, Ordering::SeqCst);
     }
@@ -474,10 +478,12 @@ impl IsolatedClientPool {
         }
     }
 
+    // formal: core — Tell whether the pool builds its own clients. | transaction_terminal::isolated_pool_rules::isolated_source
     pub fn uses_isolated_clients(&self) -> bool {
-        matches!(self.source, ClientSource::Isolated(_))
+        isolated_source(&self.source)
     }
 
+    // formal: blocked — Read the number of the live epoch under the lock. | standard mutex | The guarded state is library state. A pool without a live epoch has no number. | isolated_epoch_rotation_requires_live_owned_epoch
     pub fn current_epoch(&self) -> Option<u64> {
         self.state
             .lock()
@@ -487,16 +493,19 @@ impl IsolatedClientPool {
             .map(|epoch| epoch.epoch)
     }
 
+    // formal: blocked — Read how often the pool replaced its epoch. | standard atomics | The counter is library state. | isolated_epoch_rotation_requires_live_owned_epoch
     pub fn rotations(&self) -> usize {
         self.rotations.load(Ordering::SeqCst)
     }
 
+    // formal: blocked — Start the count of retired clients once. | standard once cell | The cell keeps its first counter. | isolated_sessions::a_retired_owned_client_is_counted_once_after_tracking_starts
     pub fn track_retired_clients(&self) {
         self.reaper
             .retired_clients
             .get_or_init(AtomicUsize::default);
     }
 
+    // formal: blocked — Read the count of retired clients. | standard once cell and atomics | Without tracking there is no counter. | isolated_sessions::a_retired_owned_client_is_counted_once_after_tracking_starts
     pub fn retired_clients(&self) -> Option<usize> {
         self.reaper
             .retired_clients

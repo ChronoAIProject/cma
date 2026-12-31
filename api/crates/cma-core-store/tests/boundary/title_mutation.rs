@@ -8,6 +8,119 @@ use cma_core_store::agent_title_state::mutation::rules::{
 };
 
 #[test]
+fn retry_metadata_preserves_defaults_limits_and_durable_values() {
+    use cma_core_store::agent_title_state::mutation::rules::title_retry_metadata;
+
+    let defaults = title_retry_metadata::<i64>(Ok(None), Ok(None), Ok(None), 3).unwrap();
+    assert_eq!(
+        (defaults.attempts, defaults.next_at, defaults.settled),
+        (0, None, false)
+    );
+    let exact = title_retry_metadata(Ok(Some(3)), Ok(Some(-1i64)), Ok(Some(true)), 3).unwrap();
+    assert_eq!(
+        (exact.attempts, exact.next_at, exact.settled),
+        (3, Some(-1), true)
+    );
+    for count in [Ok(Some(-1)), Ok(Some(4)), Err(())] {
+        assert!(title_retry_metadata::<i64>(count, Ok(None), Ok(None), 3).is_err());
+    }
+    assert!(title_retry_metadata::<i64>(Ok(None), Err(()), Ok(None), 3).is_err());
+    assert!(title_retry_metadata::<i64>(Ok(None), Ok(None), Err(()), 3).is_err());
+}
+
+#[test]
+fn a_claim_writes_its_count_and_next_time_as_an_open_retry() {
+    use layer2_core::{
+        ids::AgentId,
+        sandbox::{AgentTitleClaim, AgentTitleClaimMode, AgentTitleClaimRequest},
+    };
+    use mongodb::bson::{doc, DateTime};
+    use std::time::{Duration, SystemTime};
+
+    let request = AgentTitleClaimRequest::new(AgentId("agent-a".into()), "worker-a");
+    let now = SystemTime::UNIX_EPOCH + Duration::from_secs(1);
+    let mode = AgentTitleClaimMode::Generate;
+    let claim = AgentTitleClaim::acquired(request, mode, now, now + Duration::from_secs(45));
+    let row = cma_core_store::title_retry::claim_fields(&claim.with_attempts(2));
+    assert_eq!(
+        row,
+        doc! {
+            "title_attempt_count": 2_i64,
+            "title_next_attempt_at": DateTime::from_millis(121_000),
+            "title_settled": false,
+        }
+    );
+    let read = cma_core_store::title_retry::read(&row).unwrap();
+    assert_eq!((read.attempts, read.settled), (2, false));
+}
+
+#[test]
+fn a_retry_row_accepts_only_its_own_stored_types() {
+    use cma_core_store::title_retry::read;
+    use mongodb::bson::{doc, Bson, DateTime};
+
+    let at = DateTime::from_millis(121_000);
+    let values = [
+        Bson::Null,
+        Bson::Int32(2),
+        Bson::Int64(3),
+        Bson::DateTime(at),
+        Bson::Boolean(true),
+        Bson::Double(1.0),
+        Bson::String("1".into()),
+    ];
+    // Each field with the row it gives for each value above. No row means that the type is refused.
+    let empty = (0, None, false);
+    let fields = [
+        (
+            "title_attempt_count",
+            [
+                Some(empty),
+                Some((2, None, false)),
+                Some((3, None, false)),
+                None,
+                None,
+                None,
+                None,
+            ],
+        ),
+        (
+            "title_next_attempt_at",
+            [
+                Some(empty),
+                None,
+                None,
+                Some((0, Some(at), false)),
+                None,
+                None,
+                None,
+            ],
+        ),
+        (
+            "title_settled",
+            [
+                Some(empty),
+                None,
+                None,
+                None,
+                Some((0, None, true)),
+                None,
+                None,
+            ],
+        ),
+    ];
+    for (field, expected) in fields {
+        for (value, expected) in values.iter().zip(expected) {
+            let row = read(&doc! { field: value.clone() }).ok();
+            let row = row.map(|row| (row.attempts, row.next_at, row.settled));
+            assert_eq!(row, expected, "{field} {value:?}");
+        }
+    }
+    let missing = read(&doc! {}).unwrap();
+    assert_eq!((missing.attempts, missing.next_at, missing.settled), empty);
+}
+
+#[test]
 fn only_an_ordinary_fallback_keeps_title_retries_open() {
     use cma_core_store::agent_title_state::mutation::rules::title_completion_settled;
 

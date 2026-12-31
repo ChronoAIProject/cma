@@ -24,6 +24,26 @@ verus! {
             && value != Some("fallback"@)) ==> result is Err
     }
 
+    pub open spec fn title_retry_metadata_rule<Time>(
+        count: Result<Option<i64>, ()>, next_at: Result<Option<Time>, ()>,
+        settled: Result<Option<bool>, ()>, maximum: u32,
+        result: Result<TitleRetryCoordinates<Time>, ()>,
+    ) -> bool {
+        let raw_count: int = match count {
+            Ok(Some(value)) => value as int,
+            Ok(None) => 0,
+            Err(()) => -1,
+        };
+        let valid = 0 <= raw_count <= maximum && next_at is Ok && settled is Ok;
+        &&& (result is Ok) <==> valid
+        &&& (result is Ok) ==> {
+            let metadata = result->Ok_0;
+            &&& metadata.attempts as int == raw_count
+            &&& metadata.next_at == next_at->Ok_0
+            &&& metadata.settled == (settled->Ok_0 == Some(true))
+        }
+    }
+
     pub open spec fn title_claim_columns_rule<Time>(
         completion: bool, columns: TitleClaimColumns<Time>,
         result: Result<TitleClaimRecord<Time>, ()>,

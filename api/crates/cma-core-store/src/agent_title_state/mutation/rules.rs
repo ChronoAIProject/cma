@@ -346,6 +346,34 @@ pub fn title_claim_millis(elapsed: u128) -> Option<i64> {
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct TitleRetryCoordinates<Time> {
+    pub attempts: u32,
+    pub next_at: Option<Time>,
+    pub settled: bool,
+}
+
+// Rule — The retry row retains its exact decoded metadata within the existing attempt limit.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures title_retry_metadata_rule(count, next_at, settled, maximum, result)))]
+pub fn title_retry_metadata<Time>(
+    count: Result<Option<i64>, ()>,
+    next_at: Result<Option<Time>, ()>,
+    settled: Result<Option<bool>, ()>,
+    maximum: u32,
+) -> Result<TitleRetryCoordinates<Time>, ()> {
+    let (Ok(count), Ok(next_at), Ok(settled)) = (count, next_at, settled) else {
+        return Err(());
+    };
+    let Some(attempts) = crate::rules::title_attempts(count.unwrap_or(0), maximum) else {
+        return Err(());
+    };
+    Ok(TitleRetryCoordinates {
+        attempts,
+        next_at,
+        settled: settled.unwrap_or(false),
+    })
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 pub struct TitleClaimColumns<Time> {
     pub holder: Option<String>,
     pub token: Option<String>,

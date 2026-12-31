@@ -1,6 +1,6 @@
 --- a/src/agent_title_state/mutation/rules_spec.rs
 +++ b/src/agent_title_state/mutation/rules_spec.rs
-@@ -236,3 +236,2 @@
+@@ -256,3 +256,2 @@
          &&& identity.holder@ == holder@
 -        &&& identity.token@ == token@
          &&& identity.mode == mode

@@ -19,6 +19,7 @@ pub struct SegmentCollections {
 }
 
 impl SegmentCollections {
+    // formal: blocked — Open each segment collection under its own name with majority reads and writes. | MongoDB driver | The handles are library values. Nothing is created. | agent_log_handles::each_segment_handle_opens_its_own_majority_collection
     pub fn new(database: &Database) -> Self {
         Self {
             heads: majority_collection(database, super::HEADS),
@@ -31,10 +32,12 @@ impl SegmentCollections {
         }
     }
 
+    // formal: blocked — Read whether segmented logs were seen. | standard atomics | The flag is library state and all copies share it. | agent_log_handles::all_copies_of_the_handles_share_the_observed_flag
     pub fn observed(&self) -> bool {
         self.observed.load(Ordering::Relaxed)
     }
 
+    // formal: blocked — Remember that segmented logs were seen. | standard atomics | The flag is library state and is never cleared. | agent_log_handles::all_copies_of_the_handles_share_the_observed_flag
     pub fn note_observed(&self) {
         self.observed.store(true, Ordering::Relaxed);
     }

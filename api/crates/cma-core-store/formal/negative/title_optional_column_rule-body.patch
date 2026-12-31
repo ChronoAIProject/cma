@@ -1,6 +1,6 @@
 --- a/src/agent_title_state/mutation/rules.rs
 +++ b/src/agent_title_state/mutation/rules.rs
-@@ -536,3 +536,3 @@
+@@ -564,3 +564,3 @@
      match column {
 -        TitleOptionalColumn::Absent => Ok(None),
 +        TitleOptionalColumn::Absent => Err(()),

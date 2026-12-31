@@ -1,6 +1,6 @@
 --- a/src/agent_title_state/mutation/rules.rs
 +++ b/src/agent_title_state/mutation/rules.rs
-@@ -448,3 +448,3 @@
+@@ -476,3 +476,3 @@
              title: Some(value),
 -            source: Some("user"),
 +            source: Some("generated"),
