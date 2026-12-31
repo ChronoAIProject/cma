@@ -1208,6 +1208,19 @@ items = [
     "agent_capacity_recovery::admission_source::recovery_checkpoint_digest_matches",
 ]
 
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Select restart routing from the exact captured recovery evidence."
+items = [
+    "agent_capacity_recovery::restart_route",
+    "agent_capacity_recovery::restart_route::RestartRoute",
+    "agent_capacity_recovery::restart_route::RestartRoute::Ordinary",
+    "agent_capacity_recovery::restart_route::RestartRoute::Deferred",
+    "agent_capacity_recovery::restart_route::RestartRoute::InvalidEvidence",
+    "agent_capacity_recovery::restart_route::RestartRoute::ReadRetained",
+    "agent_capacity_recovery::restart_route::recovery_restart_route",
+]
+
 [[package.metadata.cma.does_not]]
 check = "person"
 text = "Keep service readiness, migration scheduling and transactions involving multiple domain owners in the application."
