@@ -1,0 +1,7 @@
+--- a/src/ids.rs
++++ b/src/ids.rs
+@@ -66,3 +66,3 @@
+     let mut result = String::new();
+-    result.push_str(prefix);
++    result.push_str("");
+     result.push_str(suffix);

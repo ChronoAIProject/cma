@@ -1,0 +1,7 @@
+--- a/src/operation_keys.rs
++++ b/src/operation_keys.rs
+@@ -90,3 +90,3 @@
+     pub fn runtime_allocation_name(sandbox_id: &str) -> String {
+-        crate::ids::generated_identifier_text("sbx-", sandbox_id)
++        crate::ids::generated_identifier_text("sbx_", sandbox_id)
+     }

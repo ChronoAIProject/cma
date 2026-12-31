@@ -20,6 +20,8 @@ fn activity_values() {
     rejects::<ActivityAction>(&[r#""login""#]);
     let id = ActivityId::generate();
     uuid4(&id.0, "act_");
+    assert_eq!(activity::activity_id_text("a1"), "act_a1");
+    assert_eq!(activity::activity_id_text(""), "act_");
     assert_ne!(id, ActivityId::generate());
     assert_eq!(hash(&id), hash(&id.0));
     wire(&ActivityId("".into()), r#""""#);

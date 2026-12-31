@@ -15,7 +15,7 @@ pub fn contention_delay(attempt: usize, seed: u64) -> Duration {
 }
 
 /// Draw and wait for a fresh delay on each retry. Attempt zero does neither.
-// formal: core — Skip randomness and sleeping on the initial attempt. | Tokio and UUID supply the effects and the retry core decides the duration. | retry::rules::retry_plan
+// formal: blocked — Skip randomness and sleeping on the initial attempt, then pass the fresh delay to Tokio. | contention_backoff_skips_first_attempt
 pub async fn contention_backoff(attempt: usize) {
     if let Some(attempt) = retry_plan(attempt) {
         let seed = uuid::Uuid::new_v4().as_u128() as u64;
@@ -25,7 +25,7 @@ pub async fn contention_backoff(attempt: usize) {
 
 /// Delay with a rotating eight-value jitter counter. Attempt zero does not
 /// advance the counter.
-// formal: core — Skip the initial attempt and apply bounded counter jitter to retries. | The atomic counter supplies exactly one word for each retry. | retry::rules::retry_delay_millis
+// formal: core — Skip the initial attempt and apply bounded counter jitter to retries. | atomic boundary | The atomic counter supplies exactly one word for each retry. | retry::rules::retry_delay_millis
 pub fn transient_retry_delay(attempt: usize) -> Duration {
     static JITTER: AtomicU64 = AtomicU64::new(0);
     if let Some(attempt) = retry_plan(attempt) {

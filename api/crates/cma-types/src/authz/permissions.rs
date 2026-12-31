@@ -223,6 +223,16 @@ impl GrantValues {
         let items: &[Capability] = &self.items;
         &items[..self.used]
     }
+
+    /// Rule — Preserve the exact ordered grant prefix for an owned iterator.
+    #[cfg_attr(verus_keep_ghost, verus_spec(parts =>
+        requires fits_grant_buffer(&self),
+        ensures grant_owned_prefix_rule(&self, parts),
+    ))]
+    #[cfg_attr(verus_keep_ghost, allow(unused, verus_impl_method_marker))]
+    pub fn into_prefix_parts(self) -> ([Capability; ALL.len()], usize) {
+        (self.items, self.used)
+    }
 }
 
 /// Rule — Retain all and only the input grants, once each, in capability declaration order.
