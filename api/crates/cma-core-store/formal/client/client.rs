@@ -1069,3 +1069,5 @@ mod scan_telemetry_client;
 mod ledger_collection_progress_client;
 mod first_command_client;
 mod reuse_publication_client;
+mod reuse_history_client;
+mod agent_reuse_client;
