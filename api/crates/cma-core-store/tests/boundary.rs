@@ -1310,3 +1310,6 @@ mod agent_observation_custody;
 
 #[path = "boundary/adoption_witness.rs"]
 mod adoption_witness;
+
+#[path = "boundary/agent_task_activity.rs"]
+mod agent_task_activity;

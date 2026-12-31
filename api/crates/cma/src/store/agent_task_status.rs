@@ -7,7 +7,12 @@ use layer2_core::sandbox::{
 };
 use mongodb::{bson::doc, ClientSession};
 
-mod activity;
+mod activity {
+    pub(super) use cma_core_store::agent_task_status::activity::{lookups, read};
+
+    #[cfg(test)]
+    mod tests;
+}
 mod batch;
 pub(super) use batch::read_many;
 pub(super) use batch::read_workspace;

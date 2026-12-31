@@ -3011,3 +3011,21 @@ items = [
     "agent_connection_observations::rules::observation_reusable",
     "agent_connection_observations::rules::pass_clears",
 ]
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Read when the task of an Agent was last active from bounded log evidence."
+items = [
+    "agent_task_status",
+    "agent_task_status::activity",
+    "agent_task_status::activity::lookups",
+    "agent_task_status::activity::read",
+    "agent_task_status::activity::rules",
+    "agent_task_status::activity::rules::EvidenceRow",
+    "agent_task_status::activity::rules::EvidenceRow::Absent",
+    "agent_task_status::activity::rules::EvidenceRow::One",
+    "agent_task_status::activity::rules::EvidenceRow::Refused",
+    "agent_task_status::activity::rules::active_start_matches",
+    "agent_task_status::activity::rules::activity_evidence",
+    "agent_task_status::activity::rules::activity_row_current",
+    "agent_task_status::activity::rules::evidence_row",
+]

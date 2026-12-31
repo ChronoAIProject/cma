@@ -18,6 +18,7 @@ pub mod agent_log_segments;
 pub mod agent_log_storage;
 pub mod agent_observation_lease;
 pub mod agent_observation_refresh_round;
+pub mod agent_task_status;
 pub mod agent_title_state;
 pub mod agent_titles;
 pub mod agent_tool_open_fence;
