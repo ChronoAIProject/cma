@@ -357,7 +357,7 @@ impl TimeoutPersistence for ScopedTimeout<'_> {
                         doc! {"$set": &marker},
                     )
                     .await?;
-                    let confirmed = Confirmed::from(transition);
+                    let confirmed = confirmed_transition(transition);
                     let commit = confirmed == Confirmed::Applied(());
                     let mapped = match confirmed {
                         Confirmed::Applied(()) => Confirmed::Applied(cause),
@@ -448,7 +448,7 @@ impl TimeoutPersistence for ScopedTimeout<'_> {
                         },
                     )
                     .await?;
-                    let confirmed = Confirmed::from(transition);
+                    let confirmed = confirmed_transition(transition);
                     let commit = confirmed == Confirmed::Applied(());
                     let witness = commit.then(|| {
                         doc! {

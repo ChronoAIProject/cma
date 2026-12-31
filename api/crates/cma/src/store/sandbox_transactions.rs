@@ -13,9 +13,7 @@ use super::sandboxes::{read_sandbox, sandbox_origin_fields, sandbox_replacement_
 use super::workspaces::{read_workspace, workspace_replacement_fields};
 use super::worktrees::{read_worktree, worktree_document};
 use crate::sandbox::native_retire::{RetirementOutcome, RetirementReceipt};
-use crate::sandbox::worker::fenced_timeout::Confirmed;
 use crate::store::agent_log_segments::transaction_scope::TransactionScope;
-use cma_am_mongo_primitives::guarded::TransitionOutcome;
 use cma_core_store::sandbox_transaction_validation::validate_transaction;
 pub(crate) use cma_core_store::sandbox_transactions::ApplyError;
 use layer2_core::sandbox::store::{SandboxStoreError, SandboxTransaction, SandboxTransactionStore};
@@ -34,11 +32,11 @@ pub(crate) mod receiver_incarnation;
 pub(in crate::store) mod repository_failure;
 use readback::reconcile;
 mod sandbox_save;
-pub(in crate::store) use sandbox_save::operation_phase::abort_attempt;
-pub(in crate::store) use sandbox_save::operation_phase::MongoSandboxPhases;
 pub(in crate::store) use commit::operation_completion::SandboxTerminalWrite;
 pub(in crate::store) use commit::settled_revive_mint;
 pub(crate) use commit::{LostIssuance, OwnedLeaseRenewal};
+pub(in crate::store) use sandbox_save::operation_phase::abort_attempt;
+pub(in crate::store) use sandbox_save::operation_phase::MongoSandboxPhases;
 
 impl MongoSandboxStore {
     async fn put_launch_repair_mint_guard(
@@ -93,16 +91,6 @@ pub(crate) enum ReviveIssuanceDisposition {
         provider_identity: String,
         request_digest: String,
     },
-}
-
-impl From<TransitionOutcome> for Confirmed<()> {
-    fn from(outcome: TransitionOutcome) -> Self {
-        match outcome {
-            TransitionOutcome::Applied => Self::Applied(()),
-            TransitionOutcome::StaleFence => Self::StaleFence,
-            TransitionOutcome::Superseded => Self::Superseded,
-        }
-    }
 }
 
 mod operation_renewal {
