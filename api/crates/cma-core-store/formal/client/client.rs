@@ -768,3 +768,5 @@ mod receipt_binding_client;
 mod capacity_source_receipt_client;
 
 mod receipt_read_client;
+
+mod carrier_replace_client;

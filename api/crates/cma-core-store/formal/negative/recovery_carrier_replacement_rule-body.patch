@@ -1,0 +1,7 @@
+--- a/src/agent_capacity_recovery/carrier_replace.rs
++++ b/src/agent_capacity_recovery/carrier_replace.rs
+@@ -18,3 +18,3 @@
+     previous.work_revision.checked_add(1) == Some(next.work_revision)
+-        && previous.agent_revision < next.agent_revision
++        && previous.agent_revision <= next.agent_revision
+         && previous.through_sequence <= next.through_sequence
