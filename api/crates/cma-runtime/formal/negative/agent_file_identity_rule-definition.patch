@@ -3,5 +3,5 @@
 @@ -328,3 +328,3 @@
          None => false,
 -        Some((owner, observed)) => owner@ == sandbox@ && observed == generation,
-+        Some((owner, observed)) => observed != generation || owner@ == sandbox@,
++        Some((owner, observed)) => if observed != generation { accepted } else { owner@ == sandbox@ },
      }
