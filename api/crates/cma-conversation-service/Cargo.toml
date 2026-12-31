@@ -1357,6 +1357,7 @@ items = [
     "AgentOperationService::recover_stale_lifecycle_queue_dispatch",
     "AgentOperationService::refresh_managed_context",
     "AgentOperationService::refresh_managed_context_at_origin",
+    "AgentOperationService::restore_pending_managed_context",
     "AgentOperationService::restore_pending_settings",
     "AgentOperationService::retire_managed_context_replayed",
     "AgentOperationService::send_linear_message",

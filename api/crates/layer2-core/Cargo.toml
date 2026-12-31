@@ -1040,6 +1040,7 @@ items = [
     "sandbox::AgentRuntimeSendOutcome",
     "sandbox::AgentRuntimeTransportAuthority",
     "sandbox::AgentRuntimeMetadata",
+    "sandbox::AgentRuntimeMetadata::record_task_preview",
     "sandbox::AgentRuntimeMetadata::description",
     "sandbox::AgentRuntimeMetadata::description_is_setup_preview",
     "sandbox::AgentRuntimeMetadata::description_source",
