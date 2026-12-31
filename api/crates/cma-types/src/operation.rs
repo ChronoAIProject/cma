@@ -55,7 +55,7 @@ pub struct OperationClaim {
 
 impl OperationClaim {
     /// Build a durable operation claim.
-    // formal: no decision — Bind subject, operation, key, fingerprint and lifetimes to a fresh UUID claim.
+    // formal: core — Bind subject, operation, key, fingerprint and lifetimes to a fresh UUID claim. | ids::generated_identifier_text
     pub fn new(
         subject: SubjectId,
         operation: impl Into<String>,
@@ -64,8 +64,12 @@ impl OperationClaim {
         lease_expires_at: SystemTime,
         outcome_retention: Duration,
     ) -> Self {
+        let mut buffer = uuid::Uuid::encode_buffer();
+        let id = uuid::Uuid::new_v4();
+        // UUID 1.28 Simple::encode_lower preserves the unprefixed simple Display form.
+        let claim_text = id.simple().encode_lower(&mut buffer);
         Self {
-            claim_id: uuid::Uuid::new_v4().simple().to_string(),
+            claim_id: crate::ids::generated_identifier_text("", claim_text),
             subject,
             operation: operation.into(),
             key: key.into(),
@@ -76,9 +80,9 @@ impl OperationClaim {
     }
 
     /// Unique generation owned only by the process that acquired this claim.
-    // formal: no decision — Borrow the unique claim generation.
+    // formal: core — Borrow the unique claim generation. | ids::borrow_identifier_text
     pub fn claim_id(&self) -> &str {
-        &self.claim_id
+        crate::ids::borrow_identifier_text(&self.claim_id)
     }
 
     /// The subject whose operation this is.
@@ -88,15 +92,15 @@ impl OperationClaim {
     }
 
     /// The interface-defined operation name.
-    // formal: no decision — Borrow the interface operation name.
+    // formal: core — Borrow the interface operation name. | ids::borrow_identifier_text
     pub fn operation(&self) -> &str {
-        &self.operation
+        crate::ids::borrow_identifier_text(&self.operation)
     }
 
     /// The caller-supplied operation key.
-    // formal: no decision — Borrow the supplied operation key.
+    // formal: core — Borrow the supplied operation key. | ids::borrow_identifier_text
     pub fn key(&self) -> &str {
-        &self.key
+        crate::ids::borrow_identifier_text(&self.key)
     }
 
     /// A digest of everything that distinguishes the request.
