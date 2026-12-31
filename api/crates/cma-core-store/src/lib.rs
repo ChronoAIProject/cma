@@ -92,6 +92,7 @@ pub mod workspace_directory_tombstones;
 pub mod workspace_effect_target;
 pub mod workspace_numbered_renewal;
 pub mod workspace_orphan_deferral;
+pub mod workspace_prepare_recovery;
 pub mod workspace_publication_save;
 pub mod workspace_removal_admission;
 pub mod workspace_removal_child_finality;
