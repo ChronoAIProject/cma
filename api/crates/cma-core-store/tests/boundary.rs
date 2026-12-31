@@ -1482,6 +1482,7 @@ mod agent_task_status;
 mod control_attempt;
 #[path = "boundary/control_lineage.rs"]
 mod control_lineage;
+mod control_parents;
 #[path = "boundary/control_preparation.rs"]
 mod control_preparation;
 #[path = "boundary/control_records.rs"]

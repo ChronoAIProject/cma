@@ -12,14 +12,16 @@ use crate::store::{
     },
     sandbox_mongo::record_bson,
 };
-pub(in crate::store) use cma_core_store::agent_control_lineage::no_open_record;
 use cma_core_store::agent_control_lineage::EFFECT_WITNESSES;
+pub(in crate::store) use cma_core_store::agent_control_lineage::{
+    fence::{undispatched as qualifies, workspace_permits_stop},
+    no_open_record,
+};
 use cma_core_store::guarded::{lifecycle_admission_filter, GuardedWriteError, TransitionOutcome};
 use layer2_core::sandbox::{
     lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase},
     store::AgentControlTarget,
-    AgentLogEntry, AgentLogKind, AgentOrigin, AgentStatus, Sandbox, SandboxOrigin, SandboxStatus,
-    Workspace, WorkspaceOrigin, Worktree, WorktreeStatus,
+    AgentLogEntry, AgentLogKind, AgentStatus, Sandbox, SandboxStatus, Workspace, Worktree,
 };
 use mongodb::{bson::Bson, options::ReadConcern};
 use std::time::SystemTime;
@@ -28,40 +30,6 @@ use super::{
     delete::{log_error, ChildDeleteFinality},
     restart_publication::RecordedRestart,
 };
-
-pub(super) fn qualifies(snapshot: &ControlSnapshot) -> bool {
-    matches!((&snapshot.agent.origin, &snapshot.sandbox.origin),
-        (AgentOrigin::Lifecycle { operation_id: agent }, SandboxOrigin::Lifecycle { operation_id: parent }) if agent == parent)
-        && matches!(
-            snapshot.sandbox.status,
-            SandboxStatus::Provisioning | SandboxStatus::Active
-        )
-        && matches!(
-            snapshot.workspace.origin,
-            WorkspaceOrigin::SandboxProfile { .. }
-        )
-        && snapshot
-            .workspace
-            .origin_matches_sandbox_profile(&snapshot.sandbox)
-        && matches!(
-            snapshot.worktree.status,
-            WorktreeStatus::Creating | WorktreeStatus::Failed
-        )
-        && no_open_record(&snapshot.row, &snapshot.agent)
-}
-
-pub(in crate::store) fn workspace_permits_stop(
-    snapshot: &ControlSnapshot,
-    local_claim: bool,
-) -> bool {
-    use layer2_core::sandbox::WorkspaceStatus;
-    matches!(
-        snapshot.workspace.status,
-        WorkspaceStatus::Ready | WorkspaceStatus::Removing
-    ) || (local_claim
-        && snapshot.workspace.status == WorkspaceStatus::Preparing
-        && qualifies(snapshot))
-}
 
 pub(in crate::store) type ClaimedControl = (
     Agent,

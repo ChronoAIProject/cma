@@ -12,7 +12,7 @@ use mongodb::bson::{doc, serialize_to_document, Bson, Document};
 
 const NOW: &str = "2026-09-05T00:30:01Z";
 
-fn lease(kind: MajorOpKind) -> ActiveOpLease {
+pub(super) fn lease(kind: MajorOpKind) -> ActiveOpLease {
     let mut lease =
         ActiveOpLease::successor(None, "delete-one".into(), kind, "worker".into(), 1_000).unwrap();
     lease.op_fence = 9;
@@ -276,7 +276,7 @@ fn a_control_is_refused_for_its_first_difference() {
     ));
 }
 
-fn parents() -> (Worktree, Workspace) {
+pub(super) fn parents() -> (Worktree, Workspace) {
     let worktree = serde_json::from_value(serde_json::json!({
         "id": "wkt_fixture", "workspace_id": "wks_fixture", "sandbox_id": "sbx_lifecycle",
         "owner": "owner", "name": "wt-1", "path": "/home/cma/workspace-test/.worktrees/wt-1",
