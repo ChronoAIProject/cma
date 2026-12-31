@@ -1,0 +1,7 @@
+--- a/src/archive_source/socket_policy.rs
++++ b/src/archive_source/socket_policy.rs
+@@ -129,3 +129,3 @@
+ pub fn socket_wait_result(child: i32, reaped: i32, status: i32, errno: Option<i32>) -> SocketWait {
+-    if child == reaped {
++    if reaped > 0 {
+         if status & 0x7f == 0 && (status >> 8) & 0xff == 0 {

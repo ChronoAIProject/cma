@@ -1,0 +1,7 @@
+--- a/src/archive_source/socket_policy.rs
++++ b/src/archive_source/socket_policy.rs
+@@ -43,3 +43,3 @@
+ pub fn socket_next_scratch_attempt(attempted: u8) -> Option<u8> {
+-    if attempted < 8 {
++    if attempted <= 8 {
+         Some(attempted + 1)

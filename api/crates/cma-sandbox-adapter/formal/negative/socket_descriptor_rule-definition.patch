@@ -1,0 +1,7 @@
+--- a/src/archive_source/socket_policy_spec.rs
++++ b/src/archive_source/socket_policy_spec.rs
+@@ -26,3 +26,3 @@
+ pub open spec fn socket_descriptor_rule(raw: i32, result: Option<i32>) -> bool {
+-    &&& (result is Some) <==> raw >= 0
++    &&& raw >= 0 ==> result is Some
+     &&& result is Some ==> result->Some_0 == raw

@@ -1,0 +1,7 @@
+--- a/src/archive_source/socket_policy.rs
++++ b/src/archive_source/socket_policy.rs
+@@ -106,3 +106,3 @@
+     } else {
+-        ForkedSocket::Parent(raw)
++        ForkedSocket::Parent(1)
+     }

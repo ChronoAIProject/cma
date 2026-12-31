@@ -1,0 +1,7 @@
+--- a/src/archive_source/socket_policy_spec.rs
++++ b/src/archive_source/socket_policy_spec.rs
+@@ -22,3 +22,3 @@
+     &&& (status != 0 && errno == Some(17)) ==> result is Collision
+-    &&& (status != 0 && errno != Some(17)) ==> result is Failed
++    &&& (status != 0 && errno is Some && errno != Some(17)) ==> result is Failed
+ }

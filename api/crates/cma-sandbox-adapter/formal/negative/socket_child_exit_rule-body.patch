@@ -1,0 +1,7 @@
+--- a/src/archive_source/socket_policy.rs
++++ b/src/archive_source/socket_policy.rs
+@@ -112,3 +112,3 @@
+ pub fn socket_child_exit_status(bound: i32, closed: i32) -> i32 {
+-    if bound == 0 && closed == 0 {
++    if bound == 0 || closed == 0 {
+         0

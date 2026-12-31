@@ -1,0 +1,7 @@
+--- a/src/archive_source/socket_policy.rs
++++ b/src/archive_source/socket_policy.rs
+@@ -89,3 +89,3 @@
+ pub fn socket_call_succeeded(status: i32) -> bool {
+-    status == 0
++    status >= 0
+ }

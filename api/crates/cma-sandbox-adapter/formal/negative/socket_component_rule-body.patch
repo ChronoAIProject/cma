@@ -1,0 +1,7 @@
+--- a/src/archive_source/socket_policy.rs
++++ b/src/archive_source/socket_policy.rs
+@@ -28,3 +28,3 @@
+     ))]
+-    for index in 0..name.len() {
++    for index in 0..1 {
+         if name[index] == b'/' || name[index] == 0 {

@@ -1,0 +1,7 @@
+--- a/src/archive_source/socket_policy_spec.rs
++++ b/src/archive_source/socket_policy_spec.rs
+@@ -39,3 +39,3 @@
+ pub open spec fn socket_status_rule(status: i32, result: bool) -> bool {
+-    !result <==> status != 0
++    status == 0 ==> result
+ }

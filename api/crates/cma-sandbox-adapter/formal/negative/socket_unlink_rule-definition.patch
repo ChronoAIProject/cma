@@ -1,0 +1,7 @@
+--- a/src/archive_source/socket_policy_spec.rs
++++ b/src/archive_source/socket_policy_spec.rs
+@@ -35,3 +35,3 @@
+ pub open spec fn socket_unlink_rule(status: i32, errno: Option<i32>, result: bool) -> bool {
+-    !result <==> status != 0 && errno != Some(2)
++    !result ==> status != 0 && errno != Some(2)
+ }

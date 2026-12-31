@@ -1,0 +1,7 @@
+--- a/src/archive_source/socket_policy.rs
++++ b/src/archive_source/socket_policy.rs
+@@ -79,3 +79,3 @@
+ pub fn socket_cleanup_needed(removed: bool) -> bool {
+-    !removed
++    removed
+ }

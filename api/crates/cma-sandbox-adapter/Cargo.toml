@@ -14,8 +14,10 @@ hyper-timeout = "0.5"
 hyper-util = { workspace = true }
 k8s-openapi = { workspace = true }
 kube = { workspace = true }
+libc = { workspace = true }
 metrics = { workspace = true }
 reqwest = { workspace = true }
+rustix = { version = "1.1.6", features = ["fs", "net"] }
 serde = { workspace = true }
 serde_json = { workspace = true }
 sha2 = { workspace = true }
@@ -26,13 +28,13 @@ tower = { version = "0.5", features = ["buffer", "retry", "util"] }
 tower-http = { workspace = true }
 tracing = { workspace = true }
 url = { workspace = true }
+uuid = { workspace = true }
 
 [dev-dependencies]
 futures-util = { workspace = true }
 metrics-exporter-prometheus = { workspace = true }
 tokio = { workspace = true, features = ["test-util"] }
 tokio-tungstenite = { workspace = true, features = ["rustls-tls-native-roots"] }
-uuid = { workspace = true }
 
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(verus_keep_ghost)'] }
@@ -543,4 +545,35 @@ items = [
     "managed_context_receipt_policy::ManagedContextReceiptFields::sequence",
     "managed_context_receipt_policy::ReceiptTuple",
     "managed_context_receipt_policy::receipt_fields",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Restore a closed archived socket through the retained parent directory and publish it atomically without replacing an existing entry."
+items = [
+    "restore_archive_socket",
+    "archive_socket_policy",
+    "archive_socket_policy::ScratchCreate",
+    "archive_socket_policy::ScratchCreate::Made",
+    "archive_socket_policy::ScratchCreate::Collision",
+    "archive_socket_policy::ScratchCreate::Failed",
+    "archive_socket_policy::ForkedSocket",
+    "archive_socket_policy::ForkedSocket::Failed",
+    "archive_socket_policy::ForkedSocket::Child",
+    "archive_socket_policy::ForkedSocket::Parent",
+    "archive_socket_policy::SocketWait",
+    "archive_socket_policy::SocketWait::Success",
+    "archive_socket_policy::SocketWait::Retry",
+    "archive_socket_policy::SocketWait::Failed",
+    "archive_socket_policy::socket_component_allowed",
+    "archive_socket_policy::socket_parent_is_private",
+    "archive_socket_policy::socket_next_scratch_attempt",
+    "archive_socket_policy::socket_scratch_creation",
+    "archive_socket_policy::socket_descriptor",
+    "archive_socket_policy::socket_cleanup_needed",
+    "archive_socket_policy::socket_scratch_unlinked",
+    "archive_socket_policy::socket_call_succeeded",
+    "archive_socket_policy::socket_fork_branch",
+    "archive_socket_policy::socket_child_exit_status",
+    "archive_socket_policy::socket_wait_result",
 ]

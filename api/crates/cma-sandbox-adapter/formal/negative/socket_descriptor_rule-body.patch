@@ -1,0 +1,7 @@
+--- a/src/archive_source/socket_policy.rs
++++ b/src/archive_source/socket_policy.rs
+@@ -70,3 +70,3 @@
+ pub fn socket_descriptor(raw: i32) -> Option<i32> {
+-    if raw >= 0 {
++    if raw > 0 {
+         Some(raw)

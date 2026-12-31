@@ -1,0 +1,7 @@
+--- a/src/archive_source/socket_policy_spec.rs
++++ b/src/archive_source/socket_policy_spec.rs
+@@ -15,3 +15,3 @@
+ pub open spec fn socket_attempt_rule(attempted: u8, result: Option<u8>) -> bool {
+-    &&& (result is Some) <==> attempted < 8
++    &&& attempted < 8 ==> result is Some
+     &&& result is Some ==> result->Some_0 as int == attempted as int + 1

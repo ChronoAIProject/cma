@@ -804,3 +804,6 @@ mod inspection_timing;
 
 #[path = "boundary/managed_context_receipt.rs"]
 mod managed_context_receipt;
+
+#[path = "boundary/archive_socket.rs"]
+mod archive_socket;

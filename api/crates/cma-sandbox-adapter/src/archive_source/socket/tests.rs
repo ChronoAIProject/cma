@@ -1,5 +1,4 @@
 use super::*;
-use crate::archive_source::tests::Temp;
 use std::os::unix::fs::{FileTypeExt, PermissionsExt};
 
 #[test]
@@ -86,4 +85,44 @@ fn non_private_parent_and_invalid_leaf_are_refused_before_helper_creation() {
     std::fs::set_permissions(&temp.0, std::fs::Permissions::from_mode(0o755)).unwrap();
     assert!(restore(&parent, b"s").is_err());
     assert_eq!(std::fs::read_dir(&temp.0).unwrap().count(), 0);
+}
+
+struct Temp(std::path::PathBuf);
+
+impl Temp {
+    fn new() -> Self {
+        let root = std::fs::canonicalize(std::env::temp_dir())
+            .unwrap()
+            .join(format!("archive-socket-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir(&root).unwrap();
+        std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o700)).unwrap();
+        Self(root)
+    }
+}
+
+impl Drop for Temp {
+    fn drop(&mut self) {
+        std::fs::remove_dir_all(&self.0).unwrap();
+    }
+}
+
+#[test]
+fn rustix_short_socket_address_matches_the_native_layout() {
+    let address = SocketAddrUnix::new(c"s").unwrap();
+    // The callback borrows a sockaddr_un for exactly this short filesystem address.
+    unsafe {
+        address.with_sockaddr(|address, length| {
+            let address = address.cast::<libc::sockaddr_un>();
+            let path = std::mem::offset_of!(libc::sockaddr_un, sun_path);
+            assert_eq!(length as usize, path + 2);
+            assert_eq!((*address).sun_family as i32, libc::AF_UNIX);
+            assert_eq!(
+                std::slice::from_raw_parts(address.cast::<u8>().add(path), 2),
+                b"s\0"
+            );
+            if std::mem::offset_of!(libc::sockaddr_un, sun_family) != 0 {
+                assert_eq!(*address.cast::<u8>(), length as u8);
+            }
+        });
+    }
 }

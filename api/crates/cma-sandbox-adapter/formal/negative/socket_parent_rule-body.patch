@@ -1,0 +1,7 @@
+--- a/src/archive_source/socket_policy.rs
++++ b/src/archive_source/socket_policy.rs
+@@ -38,3 +38,3 @@
+ pub fn socket_parent_is_private(mode: u32, owner: u32, effective_owner: u32) -> bool {
+-    mode & 0o170000 == 0o040000 && mode & 0o077 == 0 && owner == effective_owner
++    mode & 0o170000 == 0o040000 && mode & 0o077 == 0
+ }

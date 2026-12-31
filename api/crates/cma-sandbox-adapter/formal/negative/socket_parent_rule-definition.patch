@@ -1,0 +1,7 @@
+--- a/src/archive_source/socket_policy_spec.rs
++++ b/src/archive_source/socket_policy_spec.rs
+@@ -11,3 +11,3 @@
+ pub open spec fn socket_parent_rule(mode: u32, owner: u32, effective_owner: u32, result: bool) -> bool {
+-    result <==> mode & 0o170000 == 0o040000 && mode & 0o077 == 0 && owner == effective_owner
++    result ==> mode & 0o170000 == 0o040000 && mode & 0o077 == 0 && owner == effective_owner
+ }

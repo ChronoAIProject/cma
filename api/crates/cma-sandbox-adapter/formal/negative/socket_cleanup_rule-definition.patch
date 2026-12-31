@@ -1,0 +1,7 @@
+--- a/src/archive_source/socket_policy_spec.rs
++++ b/src/archive_source/socket_policy_spec.rs
+@@ -31,3 +31,3 @@
+ pub open spec fn socket_cleanup_rule(removed: bool, result: bool) -> bool {
+-    !result == removed
++    removed ==> !result
+ }

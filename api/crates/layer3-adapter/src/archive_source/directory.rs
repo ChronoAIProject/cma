@@ -101,7 +101,7 @@ impl Directory {
         self.0.sync_all().map_err(|_| INVALID)
     }
     pub(super) fn socket(&self, name: &[u8]) -> Result<()> {
-        super::socket::restore(&self.0, name)
+        cma_sandbox_adapter::restore_archive_socket(&self.0, name)
     }
     pub(super) fn names(&self) -> Result<Vec<Vec<u8>>> {
         // fdopendir owns this independent descriptor, so enumeration never

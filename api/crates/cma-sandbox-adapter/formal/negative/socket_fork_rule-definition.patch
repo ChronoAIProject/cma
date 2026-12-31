@@ -1,0 +1,7 @@
+--- a/src/archive_source/socket_policy_spec.rs
++++ b/src/archive_source/socket_policy_spec.rs
+@@ -47,3 +47,3 @@
+     &&& match result {
+-        ForkedSocket::Parent(pid) => pid == raw,
++        ForkedSocket::Parent(pid) => pid > 0,
+         _ => true,

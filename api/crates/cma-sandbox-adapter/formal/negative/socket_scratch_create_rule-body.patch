@@ -1,0 +1,7 @@
+--- a/src/archive_source/socket_policy.rs
++++ b/src/archive_source/socket_policy.rs
+@@ -61,3 +61,3 @@
+         ScratchCreate::Made
+-    } else if errno == Some(EXISTS) {
++    } else if errno == Some(MISSING) {
+         ScratchCreate::Collision

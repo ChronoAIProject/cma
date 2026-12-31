@@ -8,9 +8,13 @@ pub mod acp_session_validation;
 mod archive_source {
     pub(super) mod attributes;
     pub(super) mod attributes_policy;
+    pub(super) mod socket;
+    pub mod socket_policy;
 }
 
 pub use archive_source::attributes::read as read_archive_attributes;
+pub use archive_source::socket::restore as restore_archive_socket;
+pub use archive_source::socket_policy as archive_socket_policy;
 pub use agent_sandbox::connection;
 mod agent_sandbox;
 mod hosted;
