@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/native_home_snapshot_policy.rs
++++ b/src/agent_sandbox/pool/native_home_snapshot_policy.rs
+@@ -108,3 +108,3 @@
+ pub fn snapshot_namespace_matches(actual: &str, expected: &str) -> bool {
+-    actual == expected
++    actual != expected
+ }

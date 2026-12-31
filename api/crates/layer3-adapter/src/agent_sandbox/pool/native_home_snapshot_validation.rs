@@ -4,11 +4,7 @@ use cma_sandbox_adapter::{
     native_home_snapshot_policy::{
         snapshot_ready_progress, snapshot_requires_source, snapshot_retains_evidence,
     },
-    native_home_snapshot_validation::{self as snapshot, SnapshotExpectation, SnapshotNameInput},
-};
-
-pub(super) use snapshot::{
-    dns_label, dns_subdomain, identity_value, is_already_exists, label_value,
+    native_home_snapshot_validation::{self as snapshot, SnapshotExpectation},
 };
 
 // formal: blocked — Qualify and encode the same typed request before observing provider state. | Layer 3 NativeHomeSnapshotRequest and Serde | Retain the exact desired spec and canonical request JSON. | native_home_snapshots::tests::desired_object_pins_complete_request_and_exact_labels
@@ -122,6 +118,7 @@ pub(super) fn source_required_for_observation(previous: &NativeHomeSnapshotObser
     snapshot_requires_source(previous.creation_time.as_deref())
 }
 
+#[cfg(test)]
 // formal: core — Map the exact provider creation-cut result into the original typed refusal. | cma_sandbox_adapter::agent_sandbox::pool::native_home_snapshot_validation::object_reports_cut
 pub(super) fn object_reports_cut(object: &DynamicObject) -> Result<bool> {
     snapshot::object_reports_cut(object).map_err(rejected)
@@ -147,20 +144,7 @@ pub(super) fn request_json(request: &NativeHomeSnapshotRequest) -> Result<String
         .map_err(|_| rejected("native home snapshot request is not serializable"))
 }
 
-// formal: core — Keep the original RFC3339 parse and error conversion. | cma_sandbox_adapter::agent_sandbox::pool::native_home_snapshot_validation::parse_creation_time
-pub(super) fn parse_creation_time(value: &str) -> Result<time::OffsetDateTime> {
-    snapshot::parse_creation_time(value).map_err(rejected)
-}
-
 // formal: core — Pass the original six identity fields and epoch to the existing name framing. | cma_sandbox_adapter::agent_sandbox::pool::native_home_snapshot_validation::snapshot_name
 pub(super) fn snapshot_name(request: &NativeHomeSnapshotRequest) -> String {
-    snapshot::snapshot_name(SnapshotNameInput {
-        backup_id: &request.backup_id,
-        backup_of: &request.backup_of,
-        namespace: &request.source.namespace,
-        pvc_name: &request.source.pvc_name,
-        pvc_uid: &request.source.pvc_uid,
-        snapshot_class: &request.snapshot_class,
-        epoch: request.epoch,
-    })
+    snapshot::snapshot_name(request.identity())
 }

@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/native_home_snapshot_policy.rs
++++ b/src/agent_sandbox/pool/native_home_snapshot_policy.rs
+@@ -103,3 +103,3 @@
+ pub fn snapshot_epoch_is_present(epoch: u64) -> bool {
+-    epoch > 0
++    epoch > 1
+ }

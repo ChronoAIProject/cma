@@ -170,3 +170,230 @@ async fn snapshot_validation_preserves_typed_refusals() {
         Ok(("content-uid".into(), Some("copy-handle".into())))
     );
 }
+
+#[test]
+fn native_snapshot_observation_requires_exact_ready_evidence() {
+    use cma_sandbox_adapter::{
+        native_home_snapshot_validation::SnapshotNameInput,
+        native_home_snapshots::{
+            validate_snapshot_observation, validate_snapshot_request, SnapshotObservationEvidence,
+        },
+    };
+
+    let request = |epoch| SnapshotNameInput {
+        backup_id: "backup",
+        backup_of: "sandbox",
+        namespace: "fixture",
+        pvc_name: "pvc",
+        pvc_uid: "pvc-uid",
+        snapshot_class: "retain",
+        epoch,
+    };
+    assert!(validate_snapshot_request(request(1)).is_ok());
+    assert_eq!(
+        validate_snapshot_request(request(0)),
+        Err("invalid native home snapshot request")
+    );
+    let observation = |creation_time, ready| SnapshotObservationEvidence {
+        name: "snapshot",
+        uid: "snapshot-uid",
+        creation_time,
+        content_name: Some("content"),
+        content_uid: Some("content-uid"),
+        handle: Some("handle"),
+        ready,
+    };
+    assert!(validate_snapshot_observation(observation(None, false), "snapshot").is_ok());
+    assert!(validate_snapshot_observation(
+        observation(Some("2025-01-01T00:00:00Z"), true),
+        "snapshot"
+    )
+    .is_ok());
+    assert_eq!(
+        validate_snapshot_observation(observation(None, true), "snapshot"),
+        Err("ready native snapshot lacks immutable evidence")
+    );
+    assert_eq!(
+        validate_snapshot_observation(observation(Some("bad"), true), "foreign"),
+        Err("invalid native home snapshot observation identity")
+    );
+    assert_eq!(
+        validate_snapshot_observation(observation(Some("bad"), true), "snapshot"),
+        Err("native home snapshot creation time is malformed")
+    );
+}
+
+#[tokio::test]
+async fn native_snapshot_create_preserves_provider_and_source_order() {
+    use cma_sandbox_adapter::{
+        native_home_snapshot_policy::snapshot_namespace_matches,
+        native_home_snapshots::{create_or_observe_snapshot, verify_snapshot_source},
+    };
+    use k8s_openapi::api::core::v1::PersistentVolumeClaim;
+    use kube::api::DynamicObject;
+    use std::sync::{Arc, Mutex};
+
+    assert!(snapshot_namespace_matches("fixture", "fixture"));
+    assert!(!snapshot_namespace_matches("other", "fixture"));
+    for (post, reason, switch_source, calls) in [
+        (
+            201u16,
+            "",
+            0,
+            vec![
+                "get", "source", "desired", "create", "get", "source", "observe", "source",
+            ],
+        ),
+        (
+            409,
+            "AlreadyExists",
+            0,
+            vec![
+                "get", "source", "desired", "create", "get", "source", "observe", "source",
+            ],
+        ),
+        (
+            409,
+            "Conflict",
+            0,
+            vec!["get", "source", "desired", "create"],
+        ),
+        (201, "", 1, vec!["get", "source"]),
+        (
+            201,
+            "",
+            2,
+            vec!["get", "source", "desired", "create", "get", "source"],
+        ),
+        (
+            201,
+            "",
+            3,
+            vec![
+                "get", "source", "desired", "create", "get", "source", "observe", "source",
+            ],
+        ),
+    ] {
+        let recorded = Arc::new(Mutex::new(Vec::new()));
+        let observed = Arc::clone(&recorded);
+        let service = service_fn(move |request: Request<Body>| {
+            let mut events = observed.lock().unwrap();
+            let (code, value) = match (request.method(), request.uri().path()) {
+                (method, path)
+                    if method == http::Method::POST && path.ends_with("/volumesnapshots") =>
+                {
+                    events.push("create");
+                    if post == 201 {
+                        (
+                            post,
+                            json!({"apiVersion":"snapshot.storage.k8s.io/v1","kind":"VolumeSnapshot"}),
+                        )
+                    } else {
+                        (
+                            post,
+                            json!({"apiVersion":"v1","kind":"Status","status":"Failure","code":post,"reason":reason}),
+                        )
+                    }
+                }
+                (method, path)
+                    if method == http::Method::GET
+                        && path.ends_with("/volumesnapshots/snapshot") =>
+                {
+                    let first = events.is_empty();
+                    events.push("get");
+                    if first {
+                        (
+                            404,
+                            json!({"apiVersion":"v1","kind":"Status","status":"Failure","code":404,"reason":"NotFound"}),
+                        )
+                    } else {
+                        (
+                            200,
+                            json!({"apiVersion":"snapshot.storage.k8s.io/v1","kind":"VolumeSnapshot","metadata":{"uid":"snapshot-uid"}}),
+                        )
+                    }
+                }
+                (method, path)
+                    if method == http::Method::GET
+                        && path.ends_with("/persistentvolumeclaims/pvc") =>
+                {
+                    let count = events.iter().filter(|event| **event == "source").count() + 1;
+                    events.push("source");
+                    let uid = if count == switch_source {
+                        "other"
+                    } else {
+                        "pvc-uid"
+                    };
+                    (
+                        200,
+                        json!({"apiVersion":"v1","kind":"PersistentVolumeClaim","metadata":{"namespace":"fixture","uid":uid}}),
+                    )
+                }
+                _ => panic!(
+                    "unexpected provider request {} {}",
+                    request.method(),
+                    request.uri().path()
+                ),
+            };
+            async move {
+                Ok::<_, Infallible>(
+                    Response::builder()
+                        .status(code)
+                        .body(Body::from(value.to_string().into_bytes()))
+                        .unwrap(),
+                )
+            }
+        });
+        let client = Client::new(service, "fixture");
+        let resource = ApiResource::from_gvk_with_plural(
+            &GroupVersionKind::gvk("snapshot.storage.k8s.io", "v1", "VolumeSnapshot"),
+            "volumesnapshots",
+        );
+        let snapshots = Api::namespaced_with(client.clone(), "fixture", &resource);
+        let volumes = Api::<PersistentVolumeClaim>::namespaced(client, "fixture");
+        let desired = || {
+            recorded.lock().unwrap().push("desired");
+            Ok(serde_json::from_value(json!({
+                "apiVersion":"snapshot.storage.k8s.io/v1","kind":"VolumeSnapshot","metadata":{"name":"snapshot"}
+            })).unwrap())
+        };
+        let verify = async || {
+            verify_snapshot_source(
+                &volumes,
+                "pvc",
+                "fixture",
+                "pvc-uid",
+                |_| "provider",
+                |reason| {
+                    assert_eq!(reason, "native home snapshot source identity changed");
+                    "source"
+                },
+            )
+            .await
+        };
+        let observe = async |snapshot: &DynamicObject| {
+            recorded.lock().unwrap().push("observe");
+            assert_eq!(snapshot.metadata.uid.as_deref(), Some("snapshot-uid"));
+            Ok(7)
+        };
+        let result = create_or_observe_snapshot(
+            &snapshots,
+            "snapshot",
+            desired,
+            verify,
+            observe,
+            |_| "provider",
+            |_| "snapshot",
+        )
+        .await;
+        let expected = if switch_source > 0 {
+            Err("source")
+        } else if reason == "Conflict" {
+            Err("provider")
+        } else {
+            Ok(7)
+        };
+        assert_eq!(result, expected);
+        assert_eq!(*recorded.lock().unwrap(), calls);
+    }
+}

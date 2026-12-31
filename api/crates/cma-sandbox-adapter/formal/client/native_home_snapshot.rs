@@ -120,4 +120,38 @@ pub fn snapshot_requires_request_annotation_and_equal_spec() {
     assert(match_all && !different_spec && !different_request && !missing); // checks snapshot_request_matches_rule with native_home_snapshot::snapshot_requires_request_annotation_and_equal_spec in native_home_snapshot::snapshot_validation_preserves_typed_refusals
 }
 
+pub fn snapshot_epoch_has_a_positive_wire_value() {
+    let missing = snapshot_epoch_is_present(0);
+    let first = snapshot_epoch_is_present(1);
+    assert(!missing && first); // checks snapshot_epoch_is_present_rule with native_home_snapshot::snapshot_epoch_has_a_positive_wire_value in native_home_snapshot::native_snapshot_observation_requires_exact_ready_evidence
+}
+
+pub fn snapshot_namespace_requires_the_actual_same_value() {
+    proof { reveal_strlit("namespace"); reveal_strlit("foreign"); }
+    let exact = snapshot_namespace_matches("namespace", "namespace");
+    let wrong = snapshot_namespace_matches("foreign", "namespace");
+    assert(exact && !wrong); // checks snapshot_namespace_matches_rule with native_home_snapshot::snapshot_namespace_requires_the_actual_same_value in native_home_snapshot::native_snapshot_create_preserves_provider_and_source_order
+}
+
+pub fn snapshot_source_rejects_replacement_and_deletion() {
+    proof { reveal_strlit("namespace"); reveal_strlit("uid"); reveal_strlit("foreign"); }
+    let exact = snapshot_source_matches(Some("namespace"), Some("uid"), false, "namespace", "uid");
+    let deleting = snapshot_source_matches(Some("namespace"), Some("uid"), true, "namespace", "uid");
+    let rebound = snapshot_source_matches(Some("namespace"), Some("foreign"), false, "namespace", "uid");
+    let foreign_namespace = snapshot_source_matches(Some("foreign"), Some("uid"), false, "namespace", "uid");
+    let missing = snapshot_source_matches(Some("namespace"), None, false, "namespace", "uid");
+    assert(exact && !deleting && !rebound && !foreign_namespace && !missing); // checks snapshot_source_matches_rule with native_home_snapshot::snapshot_source_rejects_replacement_and_deletion in native_home_snapshot::native_snapshot_create_preserves_provider_and_source_order
+}
+
+pub fn ready_snapshot_requires_all_four_observations() {
+    let value = Some("evidence");
+    let pending = snapshot_ready_evidence(false, None, None, None, None);
+    let complete = snapshot_ready_evidence(true, value, value, value, value);
+    let missing_cut = snapshot_ready_evidence(true, None, value, value, value);
+    let missing_name = snapshot_ready_evidence(true, value, None, value, value);
+    let missing_uid = snapshot_ready_evidence(true, value, value, None, value);
+    let missing_handle = snapshot_ready_evidence(true, value, value, value, None);
+    assert(pending && complete && !missing_cut && !missing_name && !missing_uid && !missing_handle); // checks snapshot_ready_evidence_rule with native_home_snapshot::ready_snapshot_requires_all_four_observations in native_home_snapshot::native_snapshot_observation_requires_exact_ready_evidence
+}
+
 }

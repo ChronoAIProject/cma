@@ -98,3 +98,41 @@ pub fn snapshot_object_identity(
 pub fn snapshot_request_matches(observed: Option<&str>, expected: &str, same_spec: bool) -> bool {
     same_spec && matches!(observed, Some(annotation) if annotation == expected)
 }
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures snapshot_epoch_is_present_rule(epoch, result)))]
+pub fn snapshot_epoch_is_present(epoch: u64) -> bool {
+    epoch > 0
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures snapshot_namespace_matches_rule(actual, expected, result)))]
+pub fn snapshot_namespace_matches(actual: &str, expected: &str) -> bool {
+    actual == expected
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures snapshot_source_matches_rule(namespace, uid, deleting, expected_namespace, expected_uid, result)))]
+pub fn snapshot_source_matches(
+    namespace: Option<&str>,
+    uid: Option<&str>,
+    deleting: bool,
+    expected_namespace: &str,
+    expected_uid: &str,
+) -> bool {
+    !deleting
+        && matches!((namespace, uid), (Some(namespace), Some(uid))
+        if namespace == expected_namespace && uid == expected_uid)
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures snapshot_ready_evidence_rule(ready, creation_time, content_name, content_uid, handle, result)))]
+pub fn snapshot_ready_evidence(
+    ready: bool,
+    creation_time: Option<&str>,
+    content_name: Option<&str>,
+    content_uid: Option<&str>,
+    handle: Option<&str>,
+) -> bool {
+    !ready
+        || (creation_time.is_some()
+            && content_name.is_some()
+            && content_uid.is_some()
+            && handle.is_some())
+}

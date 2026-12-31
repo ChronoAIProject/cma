@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/native_home_snapshot_policy_spec.rs
++++ b/src/agent_sandbox/pool/native_home_snapshot_policy_spec.rs
+@@ -109,3 +109,3 @@
+ ) -> bool {
+-    result <==> (ready ==> creation_time.is_some() && content_name.is_some() && content_uid.is_some() && handle.is_some())
++    result <==> (ready ==> creation_time.is_some() && content_name.is_some() && content_uid.is_some())
+ }

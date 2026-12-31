@@ -1,0 +1,8 @@
+--- a/src/agent_sandbox/pool/native_home_snapshot_policy.rs
++++ b/src/agent_sandbox/pool/native_home_snapshot_policy.rs
+@@ -119,4 +119,3 @@
+ ) -> bool {
+-    !deleting
+-        && matches!((namespace, uid), (Some(namespace), Some(uid))
++    matches!((namespace, uid), (Some(namespace), Some(uid))
+         if namespace == expected_namespace && uid == expected_uid)

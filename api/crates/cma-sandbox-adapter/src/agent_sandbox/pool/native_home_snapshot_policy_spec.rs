@@ -85,4 +85,29 @@ pub open spec fn snapshot_request_matches_rule(
     }
 }
 
+pub open spec fn snapshot_epoch_is_present_rule(epoch: u64, result: bool) -> bool {
+    result <==> epoch > 0
+}
+
+pub open spec fn snapshot_namespace_matches_rule(actual: &str, expected: &str, result: bool) -> bool {
+    result <==> actual@ == expected@
+}
+
+pub open spec fn snapshot_source_matches_rule(
+    namespace: Option<&str>, uid: Option<&str>, deleting: bool,
+    expected_namespace: &str, expected_uid: &str, result: bool,
+) -> bool {
+    result <==> !deleting && match (namespace, uid) {
+        (Some(namespace), Some(uid)) => namespace@ == expected_namespace@ && uid@ == expected_uid@,
+        _ => false,
+    }
+}
+
+pub open spec fn snapshot_ready_evidence_rule(
+    ready: bool, creation_time: Option<&str>, content_name: Option<&str>, content_uid: Option<&str>,
+    handle: Option<&str>, result: bool,
+) -> bool {
+    result <==> (ready ==> creation_time.is_some() && content_name.is_some() && content_uid.is_some() && handle.is_some())
+}
+
 }

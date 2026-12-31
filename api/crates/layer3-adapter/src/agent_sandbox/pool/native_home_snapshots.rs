@@ -1,10 +1,17 @@
 //! Native home backup snapshots. This path is independent from legacy home snapshots.
 
 use super::{rejected, AgentSandboxPools, Result};
-use kube::{
-    api::{Api, DynamicObject, PostParams},
-    ResourceExt,
+use cma_sandbox_adapter::{
+    native_home_snapshot_policy::snapshot_namespace_matches,
+    native_home_snapshot_validation::SnapshotNameInput,
+    native_home_snapshots::{
+        create_or_observe_snapshot, reobserve_snapshot, validate_snapshot_observation,
+        validate_snapshot_request, verify_snapshot_source, SnapshotObservationEvidence,
+    },
 };
+use kube::api::{Api, DynamicObject};
+#[cfg(test)]
+use kube::ResourceExt;
 use serde::{Deserialize, Serialize};
 
 #[cfg(test)]
@@ -33,18 +40,22 @@ pub struct NativeHomeSnapshotRequest {
 }
 
 impl NativeHomeSnapshotRequest {
+    // formal: core — Validate the actual original request fields in Adapter. | cma_sandbox_adapter::agent_sandbox::pool::native_home_snapshots::validate_snapshot_request
     pub fn validate(&self) -> Result<()> {
-        if self.epoch == 0
-            || !label_value(&self.backup_id)
-            || !label_value(&self.backup_of)
-            || !dns_subdomain(&self.snapshot_class)
-            || !dns_label(&self.source.namespace)
-            || !dns_subdomain(&self.source.pvc_name)
-            || !identity_value(&self.source.pvc_uid)
-        {
-            return Err(rejected("invalid native home snapshot request"));
+        validate_snapshot_request(self.identity()).map_err(rejected)
+    }
+
+    // formal: no decision — Borrow the exact retained source and backup identity.
+    fn identity(&self) -> SnapshotNameInput<'_> {
+        SnapshotNameInput {
+            backup_id: &self.backup_id,
+            backup_of: &self.backup_of,
+            namespace: &self.source.namespace,
+            pvc_name: &self.source.pvc_name,
+            pvc_uid: &self.source.pvc_uid,
+            snapshot_class: &self.snapshot_class,
+            epoch: self.epoch,
         }
-        Ok(())
     }
 
     /// The name is stable for the complete immutable capture intent.
@@ -67,140 +78,90 @@ pub struct NativeHomeSnapshotObservation {
 }
 
 impl NativeHomeSnapshotObservation {
+    // formal: core — Validate the original typed request and pass the actual evidence to Adapter. | cma_sandbox_adapter::agent_sandbox::pool::native_home_snapshots::validate_snapshot_observation
     pub fn validate(&self) -> Result<()> {
         self.request.validate()?;
-        if self.snapshot_name != self.request.deterministic_name()
-            || !identity_value(&self.snapshot_uid)
-        {
-            return Err(rejected(
-                "invalid native home snapshot observation identity",
-            ));
-        }
-        if let Some(value) = &self.creation_time {
-            parse_creation_time(value)?;
-        }
-        match (&self.snapshot_content_name, &self.snapshot_content_uid) {
-            (Some(name), Some(uid)) if identity_value(name) && identity_value(uid) => {}
-            (None, None) => {}
-            _ => return Err(rejected("incomplete native snapshot content identity")),
-        }
-        if let Some(handle) = &self.underlying_copy_handle {
-            if !identity_value(handle) || self.snapshot_content_name.is_none() {
-                return Err(rejected("incomplete native snapshot copy evidence"));
-            }
-        }
-        if self.ready
-            && (self.creation_time.is_none()
-                || self.snapshot_content_name.is_none()
-                || self.snapshot_content_uid.is_none()
-                || self.underlying_copy_handle.is_none())
-        {
-            return Err(rejected("ready native snapshot lacks immutable evidence"));
-        }
-        Ok(())
+        validate_snapshot_observation(
+            SnapshotObservationEvidence {
+                name: &self.snapshot_name,
+                uid: &self.snapshot_uid,
+                creation_time: self.creation_time.as_deref(),
+                content_name: self.snapshot_content_name.as_deref(),
+                content_uid: self.snapshot_content_uid.as_deref(),
+                handle: self.underlying_copy_handle.as_deref(),
+                ready: self.ready,
+            },
+            &self.request.deterministic_name(),
+        )
+        .map_err(rejected)
     }
 }
 
 impl AgentSandboxPools {
     /// Create or claim one deterministic VolumeSnapshot, then observe it by name.
+    // formal: blocked — Preserve typed request, namespace and final observation checks around the provider driver. | Layer 3 snapshot request and typed Home | Admit the original request and carry the original source and observation callbacks. | native_home_snapshots::tests::source_missing_before_cut_fails_without_creating_snapshot
     pub async fn create_or_observe_native_home_snapshot(
         &self,
         request: &NativeHomeSnapshotRequest,
     ) -> Result<NativeHomeSnapshotObservation> {
         request.validate()?;
         self.require_native_namespace(request)?;
-        let name = request.deterministic_name();
-        let existing = self
-            .native_snapshots
-            .get_opt(&name)
-            .await
-            .map_err(super::api_error)?;
-        let (snapshot, source_guard) = match existing {
-            Some(snapshot) => {
-                let source_guard = !object_reports_cut(&snapshot)?;
-                if source_guard {
-                    self.verify_native_source(request).await?;
-                }
-                (snapshot, source_guard)
-            }
-            None => {
-                // A create is tied to the exact PVC UID both before and after the
-                // API effect. A missing post-create GET is a failure, never a recapture.
-                self.verify_native_source(request).await?;
-                let desired =
-                    desired_snapshot(&self.config.namespace, &self.config.deployment, request)?;
-                match self
-                    .native_snapshots
-                    .create(&PostParams::default(), &desired)
-                    .await
-                {
-                    Ok(_) => {}
-                    Err(error) if is_already_exists(&error) => {}
-                    Err(error) => return Err(super::api_error(error)),
-                }
-                let snapshot = self
-                    .native_snapshots
-                    .get(&name)
-                    .await
-                    .map_err(super::api_error)?;
-                self.verify_native_source(request).await?;
-                (snapshot, true)
-            }
-        };
-        let observed = observe_snapshot(
-            &self.native_snapshot_contents,
-            &self.config.namespace,
-            &self.config.deployment,
-            request,
-            &snapshot,
+        let observed = create_or_observe_snapshot(
+            &self.native_snapshots,
+            &request.deterministic_name(),
+            || desired_snapshot(&self.config.namespace, &self.config.deployment, request),
+            async || self.verify_native_source(request).await,
+            async |snapshot| {
+                observe_snapshot(
+                    &self.native_snapshot_contents,
+                    &self.config.namespace,
+                    &self.config.deployment,
+                    request,
+                    snapshot,
+                )
+                .await
+            },
+            super::api_error,
+            rejected,
         )
         .await?;
-        if source_guard {
-            // This check covers both a pending tick and the first capture
-            // boundary. Once a cut observation is recorded, later observes
-            // are independent of the source PVC's continued existence.
-            self.verify_native_source(request).await?;
-        }
         observed.validate()?;
         Ok(observed)
     }
 
-    /// Re-observe a previously claimed snapshot. This method never recreates it.
+    /// Re-observe a previously claimed snapshot.
+    // formal: blocked — Preserve the typed previous observation and verify the retained transition. | Layer 3 typed receipt and provider read driver | Authorize the original namespace and apply the original transition checks. | native_home_snapshots::tests::reobserve_contracts::same_name_replacements_refuse_through_the_adapter_without_effects
     pub async fn observe_native_home_snapshot(
         &self,
         previous: &NativeHomeSnapshotObservation,
     ) -> Result<NativeHomeSnapshotObservation> {
         previous.validate()?;
         self.require_native_namespace(&previous.request)?;
-        // The provider creation time is the immutable capture boundary. Once
-        // it has been observed, later PVC disappearance cannot invalidate the
-        // snapshot observation.
-        let source_guard = source_required_for_observation(previous);
-        if source_guard {
-            self.verify_native_source(&previous.request).await?;
-        }
-        let snapshot = self
-            .native_snapshots
-            .get(&previous.snapshot_name)
-            .await
-            .map_err(super::api_error)?;
-        let observed = observe_snapshot(
-            &self.native_snapshot_contents,
-            &self.config.namespace,
-            &self.config.deployment,
-            &previous.request,
-            &snapshot,
+        let observed = reobserve_snapshot(
+            &self.native_snapshots,
+            &previous.snapshot_name,
+            source_required_for_observation(previous),
+            async || self.verify_native_source(&previous.request).await,
+            async |snapshot| {
+                observe_snapshot(
+                    &self.native_snapshot_contents,
+                    &self.config.namespace,
+                    &self.config.deployment,
+                    &previous.request,
+                    snapshot,
+                )
+                .await
+            },
+            super::api_error,
         )
         .await?;
-        if source_guard {
-            self.verify_native_source(&previous.request).await?;
-        }
         validate_observation_transition(previous, &observed)?;
         Ok(observed)
     }
 
+    // formal: core — Apply the original namespace equality before provider I/O. | cma_sandbox_adapter::agent_sandbox::pool::native_home_snapshot_policy::snapshot_namespace_matches
     fn require_native_namespace(&self, request: &NativeHomeSnapshotRequest) -> Result<()> {
-        if request.source.namespace != self.config.namespace {
+        if !snapshot_namespace_matches(&request.source.namespace, &self.config.namespace) {
             return Err(rejected(
                 "native home snapshot source is outside CMA namespace",
             ));
@@ -208,19 +169,17 @@ impl AgentSandboxPools {
         Ok(())
     }
 
+    // formal: core  — Pass the original named PVC and identity to the checked provider read. | cma_sandbox_adapter::agent_sandbox::pool::native_home_snapshots::verify_snapshot_source
     async fn verify_native_source(&self, request: &NativeHomeSnapshotRequest) -> Result<()> {
-        let pvc = self
-            .volumes
-            .get(&request.source.pvc_name)
-            .await
-            .map_err(super::api_error)?;
-        if pvc.namespace().as_deref() != Some(request.source.namespace.as_str())
-            || pvc.uid().as_deref() != Some(request.source.pvc_uid.as_str())
-            || pvc.metadata.deletion_timestamp.is_some()
-        {
-            return Err(rejected("native home snapshot source identity changed"));
-        }
-        Ok(())
+        verify_snapshot_source(
+            &self.volumes,
+            &request.source.pvc_name,
+            &request.source.namespace,
+            &request.source.pvc_uid,
+            super::api_error,
+            rejected,
+        )
+        .await
     }
 }
 
