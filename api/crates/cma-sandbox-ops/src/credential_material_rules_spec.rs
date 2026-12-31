@@ -106,8 +106,10 @@ pub open spec fn issuance_resume_rule(
         IssuanceResume::New => resumable && !same_generation && retained.generation <= published,
     }
 }
-pub open spec fn issuance_scope_current_rule(issued: u64, floor: u64, scope_matches: bool, result: bool) -> bool {
-    result == (issued > floor && scope_matches)
+pub open spec fn issuance_scope_current_rule(
+    issued: u64, floor: u64, retained: &[u8; 32], required: &[u8; 32], result: bool,
+) -> bool {
+    result == (issued > floor && forall|i: int| 0 <= i < 32 ==> #[trigger] retained@[i] == required@[i])
 }
 pub open spec fn issuance_operation_allowed_rule(
     admitted_sandbox: &str, sandbox: &str, issuance: CredentialIssuanceOperation,

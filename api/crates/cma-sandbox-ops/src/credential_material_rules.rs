@@ -307,9 +307,29 @@ pub fn issuance_resume(
 }
 
 // Rule — Retained owner consent must match the current required scope and exceed the original generation floor.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures issuance_scope_current_rule(issued, floor, scope_matches, result)))]
-pub fn issuance_scope_current(issued: u64, floor: u64, scope_matches: bool) -> bool {
-    issued > floor && scope_matches
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures issuance_scope_current_rule(issued, floor, retained, required, result)))]
+pub fn issuance_scope_current(
+    issued: u64,
+    floor: u64,
+    retained: &[u8; 32],
+    required: &[u8; 32],
+) -> bool {
+    if issued <= floor {
+        return false;
+    }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant forall|i: int| 0 <= i < index ==> #[trigger] retained@[i] == required@[i],
+    ))]
+    for index in 0..32 {
+        if retained[index] != required[index] {
+            #[cfg(verus_keep_ghost)]
+            ::vstd::prelude::proof! {
+                assert(!(forall|i: int| 0 <= i < 32 ==> #[trigger] retained@[i] == required@[i]));
+            }
+            return false;
+        }
+    }
+    true
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]

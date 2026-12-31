@@ -436,9 +436,12 @@ fn issuance_resume_reads_the_retained_record_and_live_sandbox() {
 
 #[test]
 fn issuance_scope_current_rule() {
-    assert!(issuance_scope_current(8, 7, true));
-    assert!(!issuance_scope_current(7, 7, true));
-    assert!(!issuance_scope_current(8, 7, false));
+    let scope = [1; 32];
+    let mut other = scope;
+    other[31] = 2;
+    assert!(issuance_scope_current(8, 7, &scope, &scope));
+    assert!(!issuance_scope_current(7, 7, &scope, &scope));
+    assert!(!issuance_scope_current(8, 7, &scope, &other));
 }
 
 #[test]
