@@ -3,6 +3,7 @@ use std::{cell::RefCell, future::ready};
 use cma_runtime_wire::{
     github_repository_scope::{GithubRepositoryScope, GithubRepositoryScopeNeed},
     runtime::{GithubCredentialRoute, RuntimeCredential},
+    runtime_status::RuntimeStatus,
     wire::{
         v4::{
             CredentialPlan, RotateCredentialPayload, RotateCredentialReceipt,
@@ -10,7 +11,6 @@ use cma_runtime_wire::{
         },
         FencedReceipt, FencedRequest,
     },
-    RuntimeStatus,
 };
 use cma_sandbox_adapter::credential_rotation::rotate_credential_exact;
 use serde_json::json;

@@ -1,7 +1,7 @@
 use std::future::Future;
 
+use cma_runtime_wire::runtime_status::RuntimeStatus;
 use cma_runtime_wire::wire::v4::{RotateCredentialRequest, RotateCredentialResponse};
-use cma_runtime_wire::RuntimeStatus;
 
 use super::credential_rotation_policy::{
     credential_receipt_disposition, credential_route_allowed, CredentialReceiptDisposition,
