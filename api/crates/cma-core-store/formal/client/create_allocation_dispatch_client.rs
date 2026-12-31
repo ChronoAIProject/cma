@@ -3,7 +3,8 @@ use cma_core_store::create_rollback::create_allocation_dispatch::rules::{
     provider_journal_record_matches, provider_journal_slot, provider_post_identity_matches, provider_post_read,
     journaled_marker, provider_live_authority, provider_receipt_authority, ColdAllocationTarget,
     AllocationIdentity, ColdDispatch, ColdDispatchContext, ColdDispatchRefusal, JournalSlot,
-    ProviderPostIdentity, ReceiptEquality,
+    ProviderPostIdentity, ReceiptEquality, provider_receipt_update, provider_receipt_write,
+    provider_receipt_matches, ProviderReceiptObservation, ProviderReceiptWrite,
 };
 use cma_sandbox_domain::{lease::MajorOpKind, OpExecPhase};
 use vstd::prelude::*;
@@ -229,5 +230,52 @@ verus! {
             assert(expected.runtime_generation == actual.runtime_generation);
             assert(requested_claim == stored_claim && !(refused && object.is_some()));
         }
+    }
+
+    pub fn linked_provider_receipt_update(post: &u64, claim: bool, observed: Option<&u64>) {
+        let update = provider_receipt_update(claim, post, observed);
+        let refusal = provider_receipt_update::<u64, u64>(true, &3, None);
+        let applied = provider_receipt_update(false, &4, Some(&8u64));
+        let ghost exact = update.post == post && update.observed == observed
+            && (claim ==> update.post_path@ == "$op_create_provider_posts.claim.post"@)
+            && (!claim ==> update.post_path@ == "$op_create_provider_posts.sandbox.post"@)
+            && refusal.post_path@ == "$op_create_provider_posts.claim.post"@
+            && refusal.other_outcome@ == "op_create_provider_posts.claim.object"@
+            && refusal.target@ == "op_create_provider_posts.claim.refused"@
+            && refusal.observed is None
+            && applied.post_path@ == "$op_create_provider_posts.sandbox.post"@
+            && applied.other_outcome@ == "op_create_provider_posts.sandbox.refused"@
+            && applied.target@ == "op_create_provider_posts.sandbox.object"@
+            && applied.observed == Some(&8u64);
+        assert(exact); // checks provider_receipt_update_rule with create_allocation_dispatch_client::linked_provider_receipt_update in create_allocation_dispatch::provider_receipt_update_keeps_both_outcomes_exclusive
+    }
+
+    pub fn linked_provider_receipt_write(modified: u64, uid: Option<&str>) {
+        let result = provider_receipt_write(modified, uid);
+        let applied = provider_receipt_write(1, None);
+        let absent = provider_receipt_write(0, Some("uid-a"));
+        let extra = provider_receipt_write(2, None);
+        let ghost exact = (result is Applied) == (modified == 1)
+            && (result matches ProviderReceiptWrite::ReadExisting { expected_uid } ==> expected_uid == uid)
+            && applied is Applied
+            && (absent matches ProviderReceiptWrite::ReadExisting { expected_uid } && expected_uid == Some("uid-a"))
+            && (extra matches ProviderReceiptWrite::ReadExisting { expected_uid } && expected_uid is None);
+        assert(exact); // checks provider_receipt_write_rule with create_allocation_dispatch_client::linked_provider_receipt_write in create_allocation_dispatch::provider_receipt_replay_uses_original_observation
+    }
+
+    pub fn linked_provider_receipt_matches(uid: &str, stored: Option<ProviderReceiptObservation<'_>>) {
+        let ghost original = stored;
+        let same = provider_receipt_matches(Some(uid), stored);
+        let refused = provider_receipt_matches(None, Some(ProviderReceiptObservation { refused: true, object: None }));
+        let missing = provider_receipt_matches(None, None);
+        let object = provider_receipt_matches(Some("a"), Some(ProviderReceiptObservation {
+            refused: false, object: Some("a"),
+        }));
+        let foreign = provider_receipt_matches(Some("a"), Some(ProviderReceiptObservation {
+            refused: false, object: Some("b"),
+        }));
+        let ghost exact = same == (original is Some && original->0.object is Some
+            && original->0.object->0@ == uid@) && refused && !missing && object && !foreign;
+        assert(exact); // checks provider_receipt_matches_rule with create_allocation_dispatch_client::linked_provider_receipt_matches in create_allocation_dispatch::provider_receipt_replay_uses_original_observation
     }
 }

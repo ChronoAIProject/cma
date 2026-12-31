@@ -30,8 +30,10 @@ use rules::{
     allocation_marker_forms, cold_dispatch_identity, journaled_marker,
     provider_journal_record_matches, provider_journal_slot, provider_live_authority,
     provider_post_identity_matches, provider_post_read, provider_receipt_authority,
-    AllocationIdentity, AllocationMarker, ColdAllocationTarget, ColdDispatch, ColdDispatchContext,
-    ColdDispatchRefusal, JournalSlot, ProviderPostIdentity, ProviderPostRead, ReceiptEquality,
+    provider_receipt_matches, provider_receipt_update, provider_receipt_write, AllocationIdentity,
+    AllocationMarker, ColdAllocationTarget, ColdDispatch, ColdDispatchContext, ColdDispatchRefusal,
+    JournalSlot, ProviderPostIdentity, ProviderPostRead, ProviderReceiptObservation,
+    ProviderReceiptWrite, ReceiptEquality,
 };
 
 struct MongoAllocationDispatch {
@@ -158,6 +160,67 @@ impl MongoAllocationDispatch {
         Ok(Some(record))
     }
 
+    // formal: blocked — Run the qualified receipt write and read back the original only when needed. | MongoDB and BSON | provider_receipt_update, provider_receipt_write and provider_receipt_matches fix the guard, update and acknowledgement. The original provider scope validator runs first.
+    async fn write_receipt(
+        &self,
+        post: &AllocationPost,
+        observed: Option<&AllocationObject>,
+    ) -> Result<()> {
+        self.validate_post(post)?;
+        let (authority, update) = self.receipt_update(post, observed)?;
+        let write = self
+            .sandboxes
+            .update_one(authority, update)
+            .write_concern(majority())
+            .await
+            .map_err(unavailable)?;
+        let expected_uid = observed.map(|object| object.uid.as_str());
+        match provider_receipt_write(write.modified_count, expected_uid) {
+            ProviderReceiptWrite::Applied => Ok(()),
+            ProviderReceiptWrite::ReadExisting { expected_uid } => {
+                let record = self.read(post).await?;
+                let stored = record.as_ref().map(|record| ProviderReceiptObservation {
+                    refused: record.refused,
+                    object: record.object.as_ref().map(|object| object.uid.as_str()),
+                });
+                if provider_receipt_matches(expected_uid, stored) {
+                    Ok(())
+                } else {
+                    Err(invalid())
+                }
+            }
+        }
+    }
+
+    // formal: core — Render the exact returning POST and both absent outcome fields, then serialize the selected outcome. | BSON and Serde | provider_receipt_update binds the original POST and chooses the two ordered outcome fields.
+    fn receipt_update(
+        &self,
+        post: &AllocationPost,
+        observed: Option<&AllocationObject>,
+    ) -> Result<(Document, Document)> {
+        let mut authority = self.receipt_authority()?;
+        let plan = provider_receipt_update(
+            matches!(post.resource, AllocationResource::Claim),
+            post,
+            observed,
+        );
+        authority.insert(
+            "$expr",
+            doc! {"$eq": [plan.post_path, {"$literal":
+                bson::serialize_to_document(plan.post).map_err(|_| invalid())?,
+            }]},
+        );
+        authority.insert(plan.other_outcome, doc! {"$exists": false});
+        authority.insert(plan.target, doc! {"$exists": false});
+        let outcome = match plan.observed {
+            Some(object) => {
+                bson::Bson::Document(bson::serialize_to_document(object).map_err(|_| invalid())?)
+            }
+            None => bson::Bson::Boolean(true),
+        };
+        Ok((authority, doc! {"$set": {plan.target: outcome}}))
+    }
+
     // formal: open — Require the admitted allocation before validating the provider scope.
     fn validate_post(&self, post: &AllocationPost) -> Result<()> {
         if post.allocation != create_identity(&self.context)? {
@@ -233,71 +296,14 @@ impl AllocationDispatchJournal for MongoAllocationDispatch {
         })
     }
 
-    // formal: open — Persist one matching observation, or accept replay only for the object UID already recorded.
+    // formal: core — Send the original submitted object into the shared receipt writer. | MongoDB and provider object | provider_receipt_update and provider_receipt_matches preserve the object and its replay UID.
     async fn observe_post(&self, post: &AllocationPost, object: &AllocationObject) -> Result<()> {
-        let field = field(post.resource);
-        self.validate_post(post)?;
-        let mut authority = self.receipt_authority()?;
-        let post_field = format!("{field}.post");
-        let object_field = format!("{field}.object");
-        authority.insert(
-            "$expr",
-            doc! {"$eq": [format!("${post_field}"), {"$literal":
-                bson::serialize_to_document(post).map_err(|_| invalid())?,
-            }]},
-        );
-        authority.insert(format!("{field}.refused"), doc! {"$exists": false});
-        authority.insert(&object_field, doc! {"$exists": false});
-        let write = self
-            .sandboxes
-            .update_one(
-                authority,
-                doc! {"$set": {object_field:
-                    bson::serialize_to_document(object).map_err(|_| invalid())?,
-                }},
-            )
-            .write_concern(majority())
-            .await
-            .map_err(unavailable)?;
-        if write.modified_count == 1
-            || self
-                .read(post)
-                .await?
-                .and_then(|record| record.object)
-                .is_some_and(|recorded| recorded.uid == object.uid)
-        {
-            Ok(())
-        } else {
-            Err(invalid())
-        }
+        self.write_receipt(post, Some(object)).await
     }
-    // formal: open — Persist refusal only on the original matching POST without an object and accept exact refusal replay.
+
+    // formal: core — Send a refusal into the shared receipt writer. | MongoDB | provider_receipt_update and provider_receipt_matches preserve the refusal and require the same replay outcome.
     async fn refuse_post(&self, post: &AllocationPost) -> Result<()> {
-        self.validate_post(post)?;
-        let field = field(post.resource);
-        let mut authority = self.receipt_authority()?;
-        authority.insert(
-            "$expr",
-            doc! {"$eq": [
-                format!("${field}.post"), {"$literal":
-                    bson::serialize_to_document(post).map_err(|_| invalid())?,
-                },
-            ]},
-        );
-        authority.insert(format!("{field}.object"), doc! {"$exists": false});
-        let refusal = format!("{field}.refused");
-        authority.insert(&refusal, doc! {"$exists": false});
-        let write = self
-            .sandboxes
-            .update_one(authority, doc! {"$set": {refusal: true}})
-            .write_concern(majority())
-            .await
-            .map_err(unavailable)?;
-        if write.modified_count == 1 || self.read(post).await?.is_some_and(|row| row.refused) {
-            Ok(())
-        } else {
-            Err(invalid())
-        }
+        self.write_receipt(post, None).await
     }
 }
 

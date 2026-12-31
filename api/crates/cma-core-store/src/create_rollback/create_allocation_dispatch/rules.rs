@@ -347,3 +347,87 @@ pub fn provider_journal_record_matches<T>(
         && requested_claim == stored_claim
         && !(refused && object.is_some())
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct ProviderReceiptUpdate<'a, P, O> {
+    pub post_path: &'static str,
+    pub post: &'a P,
+    pub other_outcome: &'static str,
+    pub target: &'static str,
+    pub observed: Option<&'a O>,
+}
+
+/// Rule — Return a receipt to its exact POST and require both outcome fields to be absent.
+#[cfg_attr(verus_keep_ghost, verus_spec(update => ensures provider_receipt_update_rule(claim, post, observed, &update)))]
+pub fn provider_receipt_update<'a, P, O>(
+    claim: bool,
+    post: &'a P,
+    observed: Option<&'a O>,
+) -> ProviderReceiptUpdate<'a, P, O> {
+    let (post_path, object_path, refusal_path) = if claim {
+        (
+            "$op_create_provider_posts.claim.post",
+            "op_create_provider_posts.claim.object",
+            "op_create_provider_posts.claim.refused",
+        )
+    } else {
+        (
+            "$op_create_provider_posts.sandbox.post",
+            "op_create_provider_posts.sandbox.object",
+            "op_create_provider_posts.sandbox.refused",
+        )
+    };
+    let (other_outcome, target) = if observed.is_some() {
+        (refusal_path, object_path)
+    } else {
+        (object_path, refusal_path)
+    };
+    ProviderReceiptUpdate {
+        post_path,
+        post,
+        other_outcome,
+        target,
+        observed,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum ProviderReceiptWrite<'a> {
+    Applied,
+    ReadExisting { expected_uid: Option<&'a str> },
+}
+
+/// One modified row confirms the receipt. Otherwise retain the observation for read-back.
+#[cfg_attr(verus_keep_ghost, verus_spec(next => ensures provider_receipt_write_rule(modified, expected_uid, next)))]
+pub fn provider_receipt_write(
+    modified: u64,
+    expected_uid: Option<&str>,
+) -> ProviderReceiptWrite<'_> {
+    if modified == 1 {
+        ProviderReceiptWrite::Applied
+    } else {
+        ProviderReceiptWrite::ReadExisting { expected_uid }
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct ProviderReceiptObservation<'a> {
+    pub refused: bool,
+    pub object: Option<&'a str>,
+}
+
+/// A retry succeeds only for the recorded refusal or the exact requested object UID.
+#[cfg_attr(verus_keep_ghost, verus_spec(matches => ensures provider_receipt_matches_rule(expected_uid, stored, matches)))]
+pub fn provider_receipt_matches(
+    expected_uid: Option<&str>,
+    stored: Option<ProviderReceiptObservation<'_>>,
+) -> bool {
+    let Some(stored) = stored else {
+        return false;
+    };
+    match expected_uid {
+        None => stored.refused,
+        Some(uid) => matches!(stored.object, Some(recorded) if recorded == uid),
+    }
+}
