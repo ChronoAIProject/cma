@@ -1,0 +1,7 @@
+--- a/src/operation_outcome/rules.rs
++++ b/src/operation_outcome/rules.rs
+@@ -23,3 +23,3 @@
+         completion,
+-        DispatchCompletion::DeliveryAmbiguous | DispatchCompletion::OutcomeUnavailable
++        DispatchCompletion::OutcomeUnavailable
+     )

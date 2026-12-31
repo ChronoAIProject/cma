@@ -99,6 +99,18 @@ fn operation_outcome_requires_exact_sequence() {
 }
 
 #[test]
+fn reconnect_only_after_uncertain_dispatch() {
+    use cma_conversation_service::operation_outcome::rules::{
+        reconnect_after_dispatch, DispatchCompletion,
+    };
+
+    assert!(reconnect_after_dispatch(DispatchCompletion::DeliveryAmbiguous));
+    assert!(reconnect_after_dispatch(DispatchCompletion::OutcomeUnavailable));
+    assert!(!reconnect_after_dispatch(DispatchCompletion::Complete));
+    assert!(!reconnect_after_dispatch(DispatchCompletion::Failed));
+}
+
+#[test]
 fn runtime_refusal_preserves_the_funding_and_detail() {
     use cma_conversation_service::operation_outcome::rules::{runtime_refusal, RuntimeRefusal};
 

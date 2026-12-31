@@ -7,10 +7,10 @@ use crate::operation_commit::rules::{
 };
 
 use crate::operation_outcome::rules::{
-    classify_adapter_reply, dispatch_writer, durable_outcome, runtime_refusal, settlement_effect,
-    settlement_plan, AdapterReply, DispatchWriter, Outcome, Rollback, RuntimeRefusal,
-    SendClassification, SendDetail, SettledFailure, SettlementEffect, SettlementIntent,
-    StoredOutcome, WriteReply, WriterInput,
+    classify_adapter_reply, dispatch_writer, durable_outcome, reconnect_after_dispatch,
+    runtime_refusal, settlement_effect, settlement_plan, AdapterReply, DispatchCompletion,
+    DispatchWriter, Outcome, Rollback, RuntimeRefusal, SendClassification, SendDetail,
+    SettledFailure, SettlementEffect, SettlementIntent, StoredOutcome, WriteReply, WriterInput,
 };
 use crate::operation_queue::rules::{queue_settlement, Item, QueueSettlement};
 
@@ -422,6 +422,19 @@ impl AgentOperationService {
             .map_err(operation_store_error)?;
         Ok((next, appended))
     }
+}
+
+// formal: core — Retain writer recovery only for the two uncertain dispatch outcomes. | operation_outcome::rules::reconnect_after_dispatch
+pub(super) fn should_reconnect_after_dispatch(
+    outcome: &Result<AgentOperationReceipt, AgentOperationError>,
+) -> bool {
+    let completion = match outcome {
+        Ok(_) => DispatchCompletion::Complete,
+        Err(AgentOperationError::DeliveryAmbiguous { .. }) => DispatchCompletion::DeliveryAmbiguous,
+        Err(AgentOperationError::OutcomeUnavailable(_)) => DispatchCompletion::OutcomeUnavailable,
+        Err(_) => DispatchCompletion::Failed,
+    };
+    reconnect_after_dispatch(completion)
 }
 
 // formal: core — Render each checked adapter outcome with its original error format. | operation_outcome::rules::classify_adapter_reply

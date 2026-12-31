@@ -3,6 +3,19 @@ use cma_conversation_service::operation_outcome::rules::*;
 
 verus! {
 
+pub fn check_reconnect_after_dispatch(completion: DispatchCompletion) {
+    let ambiguous = reconnect_after_dispatch(DispatchCompletion::DeliveryAmbiguous);
+    assert(ambiguous); // checks reconnect_after_dispatch_rule with operation_outcome_client::check_reconnect_after_dispatch in operation_outcome::reconnect_only_after_uncertain_dispatch
+    let unavailable = reconnect_after_dispatch(DispatchCompletion::OutcomeUnavailable);
+    assert(unavailable);
+    let complete = reconnect_after_dispatch(DispatchCompletion::Complete);
+    assert(!complete);
+    let failed = reconnect_after_dispatch(DispatchCompletion::Failed);
+    assert(!failed);
+    let reconnect = reconnect_after_dispatch(completion);
+    assert(reconnect <==> completion is DeliveryAmbiguous || completion is OutcomeUnavailable);
+}
+
 pub fn check_runtime_refusal<D>(detail: D, funded: bool) {
     let local = runtime_refusal(false, 21u64);
     assert(local == RuntimeRefusal::PreWrite(21u64)); // checks runtime_refusal_rule with operation_outcome_client::check_runtime_refusal in operation_outcome::runtime_refusal_preserves_the_funding_and_detail

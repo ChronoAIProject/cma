@@ -9,6 +9,24 @@ include!("rules_spec.rs");
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DispatchCompletion {
+    Complete,
+    DeliveryAmbiguous,
+    OutcomeUnavailable,
+    Failed,
+}
+
+// Rule — Reconnect only when the original writer's delivery or durable outcome remains uncertain.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures reconnect_after_dispatch_rule(completion, result)))]
+pub fn reconnect_after_dispatch(completion: DispatchCompletion) -> bool {
+    matches!(
+        completion,
+        DispatchCompletion::DeliveryAmbiguous | DispatchCompletion::OutcomeUnavailable
+    )
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum WriterInput {
     Configure,
     RefreshContext,

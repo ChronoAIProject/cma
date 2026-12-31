@@ -4,6 +4,7 @@ use super::agent_operation_dispatch::{
     PreparedAgentOperation,
 };
 use super::agent_operation_service::{operation_store_error, MAX_OPERATION_COMMIT_RETRIES};
+use super::agent_operation_settlement::should_reconnect_after_dispatch;
 use super::agent_runtime::ReconnectOnDrop;
 use super::retained_operation_recovery::{retained_recovery, RecoveryAction, ReplayEvidence};
 use super::{
@@ -170,11 +171,7 @@ impl AgentOperationService {
                             Some(&mut recovery),
                         )
                         .await;
-                    recovery.armed = matches!(
-                        result,
-                        Err(AgentOperationError::DeliveryAmbiguous { .. }
-                            | AgentOperationError::OutcomeUnavailable(_))
-                    );
+                    recovery.armed = should_reconnect_after_dispatch(&result);
                     return result.map(|_| true);
                 }
                 Err(AgentOperationError::Conflict) => continue,
