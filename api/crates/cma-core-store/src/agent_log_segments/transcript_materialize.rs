@@ -1,13 +1,15 @@
 //! Materialize certified transcript content at its existing watermark.
 use layer2_core::sandbox::{
     store::SandboxStoreError, AgentLogEntry, AgentLogKind, AgentLogTurnFacts,
-    AgentTranscriptMessage, AgentTranscriptRole, AgentTranscriptTurn,
+    AgentTranscriptMessage, AgentTranscriptRole, AgentTranscriptTurn, AgentTurnOutcome,
 };
 
+pub mod header;
 pub mod messages;
 pub mod rules;
 
 use crate::agent_log_reader_rules::bounded_read_bytes;
+use header::{source_index, start_matches, terminal_matches, visibility, End, Ending, Start};
 use messages::{message_action, message_bytes, MessageAction, TranscriptEvent};
 
 pub struct TranscriptHeaderRequest<'a> {
@@ -39,33 +41,53 @@ impl<'a> TranscriptHeaderRequest<'a> {
         &self.sequences
     }
 
-    // formal: open — Verify original row identity and preserve exact transcript header and outcome.
+    // formal: core — Verify original rows before projecting the exact transcript header. | Layer 2 event and outcome types | header::source_index, header::start_matches, header::terminal_matches, header::visibility
     pub fn materialize(
         self,
         rows: &[AgentLogEntry],
         watermark: u64,
     ) -> Result<AgentTranscriptTurn, SandboxStoreError> {
         let Self { facts, owner, .. } = self;
-        let start = rows
-            .iter()
-            .find(|row| row.seq == facts.turn_sequence)
-            .ok_or_else(corrupt)?;
-        if !matches!(&start.kind, AgentLogKind::TurnStarted { turn_sequence, origin_key, model }
-        if *turn_sequence == facts.turn_sequence && origin_key == &facts.origin_key && model == &facts.model)
-            || start.appended_at != facts.started_at
-        {
-            return Err(corrupt());
-        }
-        let owner = rows
-            .iter()
-            .find(|row| row.seq == owner)
-            .ok_or_else(corrupt)?;
-        let AgentLogKind::OwnerMessage { content } = &owner.kind else {
+        let positions: Vec<_> = rows.iter().map(|row| row.seq).collect();
+        let start = &rows[source_index(&positions, facts.turn_sequence).ok_or_else(corrupt)?];
+        let AgentLogKind::TurnStarted {
+            turn_sequence,
+            origin_key,
+            model,
+        } = &start.kind
+        else {
             return Err(corrupt());
         };
+        if !start_matches(
+            Start {
+                sequence: facts.turn_sequence,
+                at: &facts.started_at,
+                origin: facts.origin_key.as_deref(),
+                model: facts.model.as_deref(),
+            },
+            Start {
+                sequence: *turn_sequence,
+                at: &start.appended_at,
+                origin: origin_key.as_deref(),
+                model: model.as_deref(),
+            },
+        ) {
+            return Err(corrupt());
+        }
+        let owner_row = &rows[source_index(&positions, owner).ok_or_else(corrupt)?];
+        let AgentLogKind::OwnerMessage { content } = &owner_row.kind else {
+            return Err(corrupt());
+        };
+        let visible = visibility(
+            facts.metadata_sequence,
+            facts.end_sequence,
+            watermark,
+            owner,
+            facts.turn_sequence,
+        );
         let mut metadata = Default::default();
         if let Some(seq) = facts.metadata_sequence {
-            let row = rows.iter().find(|row| row.seq == seq).ok_or_else(corrupt)?;
+            let row = &rows[source_index(&positions, seq).ok_or_else(corrupt)?];
             let AgentLogKind::TurnMetadataSet {
                 turn_sequence,
                 metadata: value,
@@ -73,53 +95,19 @@ impl<'a> TranscriptHeaderRequest<'a> {
             else {
                 return Err(corrupt());
             };
-            if *turn_sequence != facts.turn_sequence {
+            if !header::metadata_matches(facts.turn_sequence, *turn_sequence) {
                 return Err(corrupt());
             }
-            if seq <= watermark {
+            if visible.metadata {
                 metadata = value.clone();
             }
         }
         if let Some(seq) = facts.end_sequence {
-            let row = rows.iter().find(|row| row.seq == seq).ok_or_else(corrupt)?;
-            use layer2_core::sandbox::AgentTurnOutcome as Outcome;
-            let valid = match (&row.kind, &facts.outcome) {
-                (AgentLogKind::TurnCompleted { turn_sequence }, Outcome::Completed { at }) => {
-                    *turn_sequence == facts.turn_sequence
-                        && at == &row.appended_at
-                        && facts.source_completed
-                }
-                (AgentLogKind::TurnCompleted { turn_sequence }, Outcome::Failed { at, .. }) => {
-                    *turn_sequence == facts.turn_sequence
-                        && at == &row.appended_at
-                        && facts.source_completed
-                        && facts.lost_frames > 0
-                }
-                (
-                    AgentLogKind::TurnFailed {
-                        turn_sequence,
-                        failure,
-                    },
-                    Outcome::Failed {
-                        at,
-                        failure: actual,
-                    },
-                ) => {
-                    *turn_sequence == facts.turn_sequence
-                        && at == &row.appended_at
-                        && failure == actual
-                }
-                (AgentLogKind::TurnInterrupted { turn_sequence }, Outcome::Interrupted { at }) => {
-                    *turn_sequence == facts.turn_sequence && at == &row.appended_at
-                }
-                _ => false,
-            };
-            if !valid {
-                return Err(corrupt());
-            }
+            let row = &rows[source_index(&positions, seq).ok_or_else(corrupt)?];
+            validate_terminal(facts, row)?;
         }
-        let outcome = if facts.end_sequence.is_some_and(|seq| seq > watermark) {
-            layer2_core::sandbox::AgentTurnOutcome::Active
+        let outcome = if visible.active {
+            AgentTurnOutcome::Active
         } else {
             facts.outcome.clone()
         };
@@ -132,12 +120,12 @@ impl<'a> TranscriptHeaderRequest<'a> {
             origin_key: facts.origin_key.clone(),
             owner_message: content.clone(),
             agent_messages: vec![],
-            messages: if owner.seq < facts.turn_sequence {
+            messages: if visible.echo_owner {
                 vec![AgentTranscriptMessage {
-                    sequence: owner.seq,
+                    sequence: owner_row.seq,
                     role: AgentTranscriptRole::Owner,
                     content: content.clone(),
-                    appended_at: owner.appended_at.clone(),
+                    appended_at: owner_row.appended_at.clone(),
                 }]
             } else {
                 vec![]
@@ -146,6 +134,61 @@ impl<'a> TranscriptHeaderRequest<'a> {
             outcome,
         })
     }
+}
+
+// formal: core — Match the original terminal event to the stored terminal facts. | Layer 2 event and outcome types | header::terminal_matches
+fn validate_terminal(
+    facts: &AgentLogTurnFacts,
+    row: &AgentLogEntry,
+) -> Result<(), SandboxStoreError> {
+    let (observed_turn, observed_ending) = match &row.kind {
+        AgentLogKind::TurnCompleted { turn_sequence } => (*turn_sequence, Ending::Completed),
+        AgentLogKind::TurnFailed {
+            turn_sequence,
+            failure,
+        } => (
+            *turn_sequence,
+            Ending::Failed {
+                class: &failure.class,
+                detail: &failure.detail,
+            },
+        ),
+        AgentLogKind::TurnInterrupted { turn_sequence } => (*turn_sequence, Ending::Interrupted),
+        _ => return Err(corrupt()),
+    };
+    let expected = match &facts.outcome {
+        AgentTurnOutcome::Completed { at } => End {
+            at,
+            ending: Ending::Completed,
+        },
+        AgentTurnOutcome::Failed { at, failure } => End {
+            at,
+            ending: Ending::Failed {
+                class: &failure.class,
+                detail: &failure.detail,
+            },
+        },
+        AgentTurnOutcome::Interrupted { at } => End {
+            at,
+            ending: Ending::Interrupted,
+        },
+        AgentTurnOutcome::Active => return Err(corrupt()),
+    };
+    let observed = End {
+        at: &row.appended_at,
+        ending: observed_ending,
+    };
+    if !terminal_matches(
+        facts.turn_sequence,
+        observed_turn,
+        expected,
+        observed,
+        facts.source_completed,
+        facts.lost_frames,
+    ) {
+        return Err(corrupt());
+    }
+    Ok(())
 }
 
 // formal: core — Admit the exact original message prefix within the encoded byte budget. | JSON serialization and Layer 2 events | messages::message_action, messages::message_bytes, bounded_read_bytes

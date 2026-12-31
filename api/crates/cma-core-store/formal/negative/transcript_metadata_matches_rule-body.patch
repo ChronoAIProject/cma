@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/transcript_materialize/header.rs
++++ b/src/agent_log_segments/transcript_materialize/header.rs
+@@ -59,3 +59,3 @@
+ pub fn metadata_matches(turn: u64, observed: u64) -> bool {
+-    turn == observed
++    turn <= observed
+ }
