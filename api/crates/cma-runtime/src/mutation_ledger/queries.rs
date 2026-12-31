@@ -2,6 +2,9 @@
 #[cfg(test)]
 use std::sync::Arc;
 
+use cma_runtime::permit_evidence::{
+    prepared_epoch, prepared_fence, process_filter, process_generation, trash_history,
+};
 use rusqlite::{params, Connection};
 use serde::Serialize;
 
@@ -41,6 +44,7 @@ pub(crate) struct Snapshot {
 
 impl Ledger {
     /// Read the exact Home mutation and its publication evidence on the live ledger connection.
+    // formal: core — Read additional terminal history only for a checked workspace removal. | permit_evidence::trash_history
     pub(crate) async fn trash_receipt_evidence(
         &self,
         operation: String,
@@ -81,7 +85,7 @@ impl Ledger {
                     .optional()
                     .map_err(read_error)?;
                 let evidence = if let Some(mut evidence) = evidence {
-                    if evidence.action == "remove_workspace" {
+                    if trash_history(&evidence.action) {
                         let mut statement = tx
                             .prepare(
                                 "SELECT action, outcome FROM mutation_receipts
@@ -230,11 +234,7 @@ impl Ledger {
 
     pub(crate) async fn active(&self, filter: ProcessFilter) -> Result<bool> {
         self.verify()?;
-        let scope = self
-            .config
-            .home_identity
-            .as_ref()
-            .map_or(0, |_| self.config.generation)
+        let scope = process_generation(self.config.home_identity.is_some(), self.config.generation)
             .to_be_bytes();
         self.storage.call(move |db| {
             let result=match filter {
@@ -257,6 +257,7 @@ impl Ledger {
     /// Read-only lease authority check for one unowned prepared Agent slot.
     /// Rejects stale fences, blocked/superseded ancestor scopes, or missing/replaced
     /// accepted `open_agent_complete` receipts without mutating the ledger.
+    // formal: core — Read all three scoped fences in order and check terminal identity after the read transaction, preserving a separate missing-row refusal. | permit_evidence::prepared_epoch
     pub(crate) async fn verify_prepared_slot_authority(
         &self,
         workspace: String,
@@ -269,7 +270,7 @@ impl Ledger {
         use crate::failure::RuntimeError;
         use rusqlite::OptionalExtension;
 
-        if authority_fence == 0 {
+        if !prepared_fence(authority_fence) {
             return Err(RuntimeError::rejected(
                 "prepared_agent_stale_fence",
                 "preparation lease fence is invalid",
@@ -333,13 +334,17 @@ impl Ledger {
                         "prepared open receipt is absent for this slot",
                     ));
                 };
-                if rec_state != 2
-                    || rec_sandbox != sandbox_barrier
-                    || rec_workspace != workspace_barrier
-                    || rec_gen.as_slice() != generation.as_slice()
-                    || rec_boot.as_deref() != Some(boot_id.as_str())
-                    || latest.as_deref() != Some(open_rt_op_id.as_str())
-                {
+                if !prepared_epoch(
+                    rec_state,
+                    rec_boot.as_deref(),
+                    &boot_id,
+                    [rec_sandbox, rec_workspace],
+                    [sandbox_barrier, workspace_barrier],
+                    &rec_gen,
+                    &generation,
+                    latest.as_deref(),
+                    &open_rt_op_id,
+                ) {
                     return Err(RuntimeError::rejected(
                         "prepared_agent_unavailable",
                         "prepared open receipt does not match this live slot",
@@ -371,8 +376,9 @@ impl Ledger {
     }
 }
 
+// formal: core — Use the UTF-8 byte length and preserve the exact query text. | permit_evidence::process_filter
 fn bounded(text: String) -> Result<String> {
-    if text.len() > 65536 {
+    if !process_filter(text.len()) {
         Err(invalid())
     } else {
         Ok(text)

@@ -16,6 +16,9 @@ use cma_runtime::ledger_admission::{
 use cma_runtime::mutation_receipt::{
     completion_plan, retained_outcome, started_receipt, Completion,
 };
+use cma_runtime::permit_evidence::{
+    permit_current, permit_generation, permit_open, permit_parents, permit_store, removal_barrier,
+};
 use cma_runtime_wire::wire::v4::MutationRefusal;
 use rusqlite::{params, Connection, OptionalExtension};
 
@@ -52,6 +55,16 @@ pub(crate) struct MutationPermit {
     pub(super) admission_rank: i64,
 }
 
+// formal: no decision — Project the distinct durable scope variants and all of their keys as borrowed strings.
+fn permit_scope(scope: &MutationScope) -> (u8, &str, &str) {
+    match scope {
+        MutationScope::Sandbox => (0, "", ""),
+        MutationScope::Credential => (1, "", ""),
+        MutationScope::Workspace { workspace } => (2, workspace, ""),
+        MutationScope::AgentSlot { workspace, slot } => (3, workspace, slot),
+    }
+}
+
 impl MutationPermit {
     pub(crate) fn accepted_fence(&self) -> u64 {
         self.fence
@@ -59,34 +72,43 @@ impl MutationPermit {
     pub(crate) fn originating_fence(&self) -> u64 {
         self.mutation.originating_fence
     }
+    // formal: core — Borrow notice evidence and scope coordinates for the exact identity check. | permit_evidence::permit_open
     pub(crate) fn matches_open_notice(
         &self,
         operation: &str,
         origin: u64,
         scope: &MutationScope,
     ) -> bool {
-        self.mutation.action == "open_agent_complete"
-            && self.mutation.rt_op_id == operation
-            && self.mutation.originating_fence == origin
-            && &self.mutation.scope == scope
+        permit_open(
+            self.mutation.action,
+            &self.mutation.rt_op_id,
+            operation,
+            self.mutation.originating_fence,
+            origin,
+            permit_scope(&self.mutation.scope),
+            permit_scope(scope),
+        )
     }
 
     pub(crate) fn scope(&self) -> &MutationScope {
         &self.mutation.scope
     }
 
+    // formal: core — Extract the workspace variant, stable descendant code and lifetime tag before projecting the recorded sandbox barrier. | permit_evidence::removal_barrier
     pub(super) fn workspace_removal_barrier(&self, workspace_id: &str) -> Result<i64> {
-        match &self.mutation.scope {
-            MutationScope::Workspace { workspace }
-                if workspace == workspace_id
-                    && self.mutation.action == "remove_workspace"
-                    && self.mutation.descendants == Descendants::Invalidate
-                    && matches!(self.mutation.lifetime, MutationLifetime::Home) =>
-            {
-                Ok(self.parents[0])
-            }
-            _ => Err(invalid()),
-        }
+        let workspace = match &self.mutation.scope {
+            MutationScope::Workspace { workspace } => Some(workspace.as_str()),
+            _ => None,
+        };
+        removal_barrier(
+            workspace,
+            workspace_id,
+            self.mutation.action,
+            self.mutation.descendants.value(),
+            matches!(self.mutation.lifetime, MutationLifetime::Home),
+            self.parents,
+        )
+        .ok_or_else(invalid)
     }
 
     pub(super) fn observe(
@@ -152,13 +174,14 @@ impl Ledger {
         }
     }
 
+    // formal: core — Revalidate generation, admitted fence, historical reconciliation, store, parent barriers and workspace ownership in writer order. | permit_evidence::permit_parents
     pub(super) async fn with_mutation<T: Send + 'static>(
         &self,
         permit: &MutationPermit,
         work: impl FnOnce(&Connection, &MutationPermit) -> Result<T> + Send + 'static,
     ) -> Fenced<T> {
         self.verify()?;
-        if permit.generation != fence::encode(self.config.generation) {
+        if !permit_generation(permit.generation, fence::encode(self.config.generation)) {
             return Err(generation_changed());
         }
         let permit = permit.clone();
@@ -168,15 +191,15 @@ impl Ledger {
                 let tx = db.transaction().map_err(|_| storage_error())?;
                 match fence::check_admission(&tx, &permit.scope, permit.fence, &permit.mutation)? {
                     Err(refusal) => return Ok(Err(refusal)),
-                    Ok((current, historical)) if current == permit.fence => {
+                    Ok((current, historical)) if permit_current(current, permit.fence) => {
                         historical.require_reconciled(&tx, &home, &permit.mutation)?;
                     }
                     Ok(_) => return Err(invalid()),
                 }
-                if store_id(&tx)? != permit.store {
+                if !permit_store(&store_id(&tx)?, &permit.store) {
                     return Err(invalid());
                 }
-                if permit.mutation.scope.parent_barriers(&tx)? != permit.parents {
+                if !permit_parents(permit.mutation.scope.parent_barriers(&tx)?, permit.parents) {
                     return Err(fence::parent_superseded());
                 }
                 fence::verify_workspace_admission(

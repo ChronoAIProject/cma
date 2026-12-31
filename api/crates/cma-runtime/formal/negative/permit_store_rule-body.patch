@@ -1,0 +1,7 @@
+--- a/src/permit_evidence.rs
++++ b/src/permit_evidence.rs
+@@ -44,3 +44,3 @@
+ pub fn permit_store(observed: &[u8], held: &[u8]) -> bool {
+-    crate::enforcement::exact_bytes(observed, held)
++    !crate::enforcement::exact_bytes(observed, held)
+ }

@@ -1,0 +1,7 @@
+--- a/src/permit_evidence.rs
++++ b/src/permit_evidence.rs
+@@ -62,3 +62,3 @@
+ pub fn process_generation(home_bound: bool, generation: u64) -> u64 {
+-    if home_bound { generation } else { 0 }
++    if home_bound { generation } else { generation }
+ }

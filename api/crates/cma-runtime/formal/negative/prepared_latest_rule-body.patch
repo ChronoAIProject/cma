@@ -1,0 +1,7 @@
+--- a/src/permit_evidence.rs
++++ b/src/permit_evidence.rs
+@@ -86,3 +86,3 @@
+ pub fn prepared_latest(newest: Option<&str>, open: &str) -> bool {
+-    match newest { Some(id) => id == open, None => false }
++    match newest { Some(id) => id != open, None => false }
+ }

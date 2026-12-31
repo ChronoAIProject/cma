@@ -621,6 +621,27 @@ items = [
 
 [[package.metadata.cma.does]]
 check = "exports"
+text = "Validate held permit identity, workspace removal barriers and live prepared slot evidence."
+items = [
+    "permit_evidence",
+    "permit_evidence::scope_equal",
+    "permit_evidence::permit_open",
+    "permit_evidence::removal_barrier",
+    "permit_evidence::permit_generation",
+    "permit_evidence::permit_current",
+    "permit_evidence::permit_store",
+    "permit_evidence::permit_parents",
+    "permit_evidence::trash_history",
+    "permit_evidence::process_generation",
+    "permit_evidence::process_filter",
+    "permit_evidence::prepared_fence",
+    "permit_evidence::prepared_state",
+    "permit_evidence::prepared_latest",
+    "permit_evidence::prepared_epoch",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
 text = "Maintain runtime-local operation receipts and enforce filesystem, proxy, recovery and retained home rules."
 items = [
     "enforcement",

@@ -1,0 +1,7 @@
+--- a/src/permit_evidence_spec.rs
++++ b/src/permit_evidence_spec.rs
+@@ -13,3 +13,3 @@
+ pub open spec fn removal_barrier_rule(workspace: Option<&str>, requested: &str, action: &str, descendants: i64, home: bool, parents: [i64; 2], result: Option<i64>) -> bool {
+-    (result is Some <==> workspace is Some && workspace->Some_0@ == requested@ && action@ == "remove_workspace"@ && descendants == 1 && home) && (result is Some ==> result->Some_0 == parents@[0])
++    (result is Some <==> workspace is Some && workspace->Some_0@ == requested@ && action@ == "remove_workspace"@ && descendants == 1 && home) && (result is Some ==> result->Some_0 <= parents@[0])
+ }

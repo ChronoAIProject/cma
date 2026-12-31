@@ -1,0 +1,7 @@
+--- a/src/permit_evidence_spec.rs
++++ b/src/permit_evidence_spec.rs
+@@ -33,3 +33,3 @@
+ pub open spec fn trash_history_rule(action: &str, result: bool) -> bool {
+-    result <==> action@ == "remove_workspace"@
++    result ==> action@ == "remove_workspace"@
+ }

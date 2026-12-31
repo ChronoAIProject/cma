@@ -1,0 +1,7 @@
+--- a/src/permit_evidence_spec.rs
++++ b/src/permit_evidence_spec.rs
+@@ -37,3 +37,3 @@
+ pub open spec fn process_generation_rule(home_bound: bool, generation: u64, result: u64) -> bool {
+-    (home_bound ==> result == generation) && (!home_bound ==> result == 0)
++    (home_bound ==> result == generation) && (!home_bound ==> result <= generation)
+ }

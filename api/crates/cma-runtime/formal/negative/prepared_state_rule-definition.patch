@@ -1,0 +1,7 @@
+--- a/src/permit_evidence_spec.rs
++++ b/src/permit_evidence_spec.rs
+@@ -49,3 +49,3 @@
+ pub open spec fn prepared_state_rule(state: i64, saved: Option<&str>, boot: &str, result: bool) -> bool {
+-    result <==> state == 2 && saved is Some && saved->Some_0@ == boot@
++    result ==> state == 2 && saved is Some && saved->Some_0@ == boot@
+ }

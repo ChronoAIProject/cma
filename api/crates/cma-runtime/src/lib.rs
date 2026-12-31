@@ -26,6 +26,7 @@ pub mod indexed_process;
 pub mod skill_preparation;
 pub mod skill_publication;
 pub mod skill_limits;
+pub mod permit_evidence;
 pub mod skill_custody;
 pub mod skill_install_policy;
 pub mod proxy_path;

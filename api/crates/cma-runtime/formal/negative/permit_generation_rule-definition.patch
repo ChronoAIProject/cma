@@ -1,0 +1,7 @@
+--- a/src/permit_evidence_spec.rs
++++ b/src/permit_evidence_spec.rs
+@@ -17,3 +17,3 @@
+ pub open spec fn permit_generation_rule(held: [u8; 8], current: [u8; 8], result: bool) -> bool {
+-    result <==> (forall|i: int| 0 <= i < 8 ==> #[trigger] held@[i] == current@[i])
++    result ==> (forall|i: int| 0 <= i < 8 ==> #[trigger] held@[i] == current@[i])
+ }

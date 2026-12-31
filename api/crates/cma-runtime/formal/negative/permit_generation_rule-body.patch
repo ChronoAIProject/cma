@@ -1,0 +1,7 @@
+--- a/src/permit_evidence.rs
++++ b/src/permit_evidence.rs
+@@ -32,3 +32,3 @@
+     held[0] == current[0] && held[1] == current[1] && held[2] == current[2] && held[3] == current[3]
+-        && held[4] == current[4] && held[5] == current[5] && held[6] == current[6] && held[7] == current[7]
++        && held[4] == current[4] && held[5] == current[5] && held[6] == current[6] && held[7] != current[7]
+ }

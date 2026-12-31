@@ -1,0 +1,7 @@
+--- a/src/permit_evidence.rs
++++ b/src/permit_evidence.rs
+@@ -94,3 +94,3 @@
+         && permit_parents(recorded, live)
+-        && crate::enforcement::exact_bytes(receipt, expected)
++        && !crate::enforcement::exact_bytes(receipt, expected)
+         && prepared_latest(newest, open)

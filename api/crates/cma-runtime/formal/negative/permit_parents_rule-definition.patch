@@ -1,0 +1,7 @@
+--- a/src/permit_evidence_spec.rs
++++ b/src/permit_evidence_spec.rs
+@@ -29,3 +29,3 @@
+ pub open spec fn permit_parents_rule(observed: [i64; 2], held: [i64; 2], result: bool) -> bool {
+-    result <==> observed@[0] == held@[0] && observed@[1] == held@[1]
++    result ==> observed@[0] == held@[0] && observed@[1] == held@[1]
+ }

@@ -1,0 +1,7 @@
+--- a/src/permit_evidence.rs
++++ b/src/permit_evidence.rs
+@@ -23,3 +23,3 @@
+     match workspace {
+-        Some(id) if id == requested && action == "remove_workspace" && descendants == 1 && home => Some(parents[0]),
++        Some(id) if id == requested && action == "remove_workspace" && descendants == 1 && home => Some(parents[1]),
+         _ => None,

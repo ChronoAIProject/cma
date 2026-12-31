@@ -1,0 +1,7 @@
+--- a/src/permit_evidence.rs
++++ b/src/permit_evidence.rs
+@@ -80,3 +80,3 @@
+ pub fn prepared_state(state: i64, saved: Option<&str>, boot: &str) -> bool {
+-    match saved { Some(value) => state == 2 && value == boot, None => false }
++    match saved { Some(value) => state == 1 && value == boot, None => false }
+ }

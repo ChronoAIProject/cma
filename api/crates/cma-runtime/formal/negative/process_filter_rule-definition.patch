@@ -1,0 +1,7 @@
+--- a/src/permit_evidence_spec.rs
++++ b/src/permit_evidence_spec.rs
+@@ -41,3 +41,3 @@
+ pub open spec fn process_filter_rule(length: usize, result: bool) -> bool {
+-    result <==> !(length > 65536)
++    result ==> !(length > 65536)
+ }

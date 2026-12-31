@@ -1,0 +1,7 @@
+--- a/src/permit_evidence_spec.rs
++++ b/src/permit_evidence_spec.rs
+@@ -53,3 +53,3 @@
+ pub open spec fn prepared_latest_rule(newest: Option<&str>, open: &str, result: bool) -> bool {
+-    result <==> newest is Some && newest->Some_0@ == open@
++    result ==> newest is Some && newest->Some_0@ == open@
+ }

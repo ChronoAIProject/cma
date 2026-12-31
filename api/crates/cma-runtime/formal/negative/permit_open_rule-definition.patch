@@ -1,0 +1,7 @@
+--- a/src/permit_evidence_spec.rs
++++ b/src/permit_evidence_spec.rs
+@@ -9,3 +9,3 @@
+ pub open spec fn permit_open_rule(action: &str, saved: &str, requested: &str, origin: u64, requested_origin: u64, held: (u8, &str, &str), target: (u8, &str, &str), result: bool) -> bool {
+-    result <==> action@ == "open_agent_complete"@ && saved@ == requested@ && origin == requested_origin && held.0 == target.0 && held.1@ == target.1@ && held.2@ == target.2@
++    result ==> action@ == "open_agent_complete"@ && saved@ == requested@ && origin == requested_origin && held.0 == target.0 && held.1@ == target.1@ && held.2@ == target.2@
+ }

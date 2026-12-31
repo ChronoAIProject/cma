@@ -1,0 +1,7 @@
+--- a/src/permit_evidence_spec.rs
++++ b/src/permit_evidence_spec.rs
+@@ -45,3 +45,3 @@
+ pub open spec fn prepared_fence_rule(fence: u64, result: bool) -> bool {
+-    result <==> fence > 0
++    result ==> fence > 0
+ }

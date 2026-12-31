@@ -1,0 +1,7 @@
+--- a/src/permit_evidence.rs
++++ b/src/permit_evidence.rs
+@@ -50,3 +50,3 @@
+ pub fn permit_parents(observed: [i64; 2], held: [i64; 2]) -> bool {
+-    observed[0] == held[0] && observed[1] == held[1]
++    observed[0] == held[0] || observed[1] == held[1]
+ }

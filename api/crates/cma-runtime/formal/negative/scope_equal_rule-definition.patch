@@ -1,0 +1,7 @@
+--- a/src/permit_evidence_spec.rs
++++ b/src/permit_evidence_spec.rs
+@@ -5,3 +5,3 @@
+ pub open spec fn scope_equal_rule(saved: (u8, &str, &str), requested: (u8, &str, &str), result: bool) -> bool {
+-    result <==> saved.0 == requested.0 && saved.1@ == requested.1@ && saved.2@ == requested.2@
++    result ==> saved.0 == requested.0 && saved.1@ == requested.1@ && saved.2@ == requested.2@
+ }

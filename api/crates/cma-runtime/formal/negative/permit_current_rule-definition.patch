@@ -1,0 +1,7 @@
+--- a/src/permit_evidence_spec.rs
++++ b/src/permit_evidence_spec.rs
+@@ -21,3 +21,3 @@
+ pub open spec fn permit_current_rule(current: u64, accepted: u64, result: bool) -> bool {
+-    result <==> current <= accepted && accepted <= current
++    result ==> current <= accepted && accepted <= current
+ }

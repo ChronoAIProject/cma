@@ -1,0 +1,7 @@
+--- a/src/permit_evidence_spec.rs
++++ b/src/permit_evidence_spec.rs
+@@ -25,3 +25,3 @@
+ pub open spec fn permit_store_rule(observed: &[u8], held: &[u8], result: bool) -> bool {
+-    result <==> crate::enforcement::same_bytes(observed@, held@)
++    result ==> crate::enforcement::same_bytes(observed@, held@)
+ }

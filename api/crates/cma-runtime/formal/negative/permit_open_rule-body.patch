@@ -1,0 +1,7 @@
+--- a/src/permit_evidence.rs
++++ b/src/permit_evidence.rs
+@@ -15,3 +15,3 @@
+ pub fn permit_open(action: &str, saved: &str, requested: &str, origin: u64, requested_origin: u64, held: (u8, &str, &str), target: (u8, &str, &str)) -> bool {
+-    action == "open_agent_complete" && saved == requested && origin == requested_origin
++    action == "open_agent_complete" && saved == requested && origin != requested_origin
+         && scope_equal(held, target)

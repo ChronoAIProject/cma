@@ -1,0 +1,7 @@
+--- a/src/permit_evidence.rs
++++ b/src/permit_evidence.rs
+@@ -74,3 +74,3 @@
+ pub fn prepared_fence(fence: u64) -> bool {
+-    fence != 0
++    fence == 0
+ }

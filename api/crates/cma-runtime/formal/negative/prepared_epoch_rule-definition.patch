@@ -1,0 +1,7 @@
+--- a/src/permit_evidence_spec.rs
++++ b/src/permit_evidence_spec.rs
+@@ -57,3 +57,3 @@
+ pub open spec fn prepared_epoch_rule(state: i64, saved: Option<&str>, boot: &str, recorded: [i64; 2], live: [i64; 2], receipt: &[u8], expected: &[u8], newest: Option<&str>, open: &str, result: bool) -> bool {
+-    result <==> state == 2 && saved is Some && saved->Some_0@ == boot@ && recorded@[0] == live@[0] && recorded@[1] == live@[1] && crate::enforcement::same_bytes(receipt@, expected@) && newest is Some && newest->Some_0@ == open@
++    result ==> state == 2 && saved is Some && saved->Some_0@ == boot@ && recorded@[0] == live@[0] && recorded@[1] == live@[1] && crate::enforcement::same_bytes(receipt@, expected@) && newest is Some && newest->Some_0@ == open@
+ }

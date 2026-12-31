@@ -1,0 +1,7 @@
+--- a/src/permit_evidence.rs
++++ b/src/permit_evidence.rs
+@@ -9,3 +9,3 @@
+ pub fn scope_equal(saved: (u8, &str, &str), requested: (u8, &str, &str)) -> bool {
+-    saved.0 == requested.0 && saved.1 == requested.1 && saved.2 == requested.2
++    saved.0 == requested.0 && saved.1 != requested.1 && saved.2 == requested.2
+ }
