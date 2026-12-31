@@ -308,4 +308,23 @@ pub open spec fn runtime_reader_audience_rule(audience: WorkerAudience, expected
     }
 }
 
+pub open spec fn creation_refusal_headers_rule(
+    enabled: bool,
+    method: &str,
+    path: &str,
+    creation_paths: &[&str],
+    name: &'static str,
+    value: &'static str,
+    headers: Option<CreationRefusalHeaders>,
+) -> bool {
+    let eligible = enabled && method@ == "POST"@
+        && exists |i: int| 0 <= i < creation_paths@.len()
+            && (#[trigger] creation_paths@[i])@ =~= path@;
+    match headers {
+        None => !eligible,
+        Some(headers) => eligible && headers.evidence_name@ =~= name@
+            && headers.evidence_value@ =~= value@ && headers.cache_control@ == "no-store"@,
+    }
+}
+
 }

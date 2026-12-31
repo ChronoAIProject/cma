@@ -724,3 +724,6 @@ mod worker_boundary;
 
 #[path = "boundary/retained_identity.rs"]
 mod retained_identity;
+
+#[path = "boundary/creation_refusal.rs"]
+mod creation_refusal;

@@ -620,3 +620,4 @@ mod relay_client;
 
 mod worker_boundary_client;
 mod retained_identity_client;
+mod creation_refusal_client;

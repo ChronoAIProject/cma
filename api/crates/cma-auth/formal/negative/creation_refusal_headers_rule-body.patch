@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -82,3 +82,3 @@
+             evidence_value,
+-            cache_control: "no-store",
++            cache_control: "private",
+         })

@@ -522,3 +522,37 @@ pub fn runtime_reader_audience_matches(audience: WorkerAudience<'_>, expected: &
         WorkerAudience::Missing => false,
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct CreationRefusalHeaders {
+    pub evidence_name: &'static str,
+    pub evidence_value: &'static str,
+    pub cache_control: &'static str,
+}
+
+// Rule — On an enabled POST to a configured creation path, emit the supplied evidence header followed by no-store.
+#[cfg_attr(verus_keep_ghost, verus_spec(headers => ensures creation_refusal_headers_rule(enabled, method, path, creation_paths, evidence_name, evidence_value, headers)))]
+pub fn creation_refusal_headers(
+    enabled: bool,
+    method: &str,
+    path: &str,
+    creation_paths: &[&str],
+    evidence_name: &'static str,
+    evidence_value: &'static str,
+) -> Option<CreationRefusalHeaders> {
+    if enabled
+        && method == "POST"
+        && creation_paths.iter().any(
+            #[cfg_attr(verus_keep_ghost, verus_spec(matches: bool => ensures matches == (path@ =~= (*candidate)@)))]
+            |candidate: &&str| *candidate == path,
+        )
+    {
+        Some(CreationRefusalHeaders {
+            evidence_name,
+            evidence_value,
+            cache_control: "no-store",
+        })
+    } else {
+        None
+    }
+}
