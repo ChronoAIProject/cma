@@ -1,3 +1,9 @@
+use super::endpoint::tool_endpoint_rule;
+use super::profile_rules::binding_queue_lifetime_rule;
+use super::retained_authority::binding_generation_guard_rule;
+use super::validation::{binding_digest_byte, binding_id_byte, tagged_binding_digest_rule};
+use vstd::utf8::encode_utf8;
+
 use super::profile::{binding_profile_equality_rule, honoured_fields_match, refused_fields_match};
 use crate::profiles::agent::retained_optional_text;
 
@@ -108,6 +114,38 @@ pub open spec fn retained_binding_owner_rule(binding: &ProviderBinding, owner: &
         ResourceOwner::Person { subject } => !binding.profile.organization_owned && subject.0@ == binding.owner.0@,
         ResourceOwner::Organization { subject } => binding.profile.organization_owned && subject.0@ == binding.owner.0@,
     }
+}
+
+pub open spec fn retained_binding_fields_rule(binding: &ProviderBinding, valid: bool) -> bool {
+    let id = encode_utf8(binding.binding_id@);
+    let key_digest = encode_utf8(binding.key_sha256@);
+    let identity = 1 <= id.len() <= 128
+        && (forall|i: int| 0 <= i < id.len() ==> binding_id_byte(#[trigger] id[i]))
+        && binding.manager.0@.len() > 0 && binding.owner.0@.len() > 0
+        && binding.owner.0@ == binding.profile.owner.0@
+        && binding.profile_digest@ == binding.profile.profile_digest@
+        && key_digest.len() == 64
+        && (forall|i: int| 0 <= i < key_digest.len() ==> binding_digest_byte(#[trigger] key_digest[i]));
+    let endpoints = match &binding.tool_endpoint {
+        Some(value) => tool_endpoint_rule(value@, true),
+        None => true,
+    };
+    let guard = match &binding.generation_guard {
+        Some(guard) => binding_generation_guard_rule(guard, binding.generation, true),
+        None => true,
+    };
+    let profile = &binding.profile;
+    let configuration = match &profile.configuration_digest {
+        Some(value) => tagged_binding_digest_rule(encode_utf8(value@), true),
+        None => true,
+    };
+    valid == (identity && tagged_binding_digest_rule(encode_utf8(binding.profile_digest@), true)
+        && endpoints && guard && configuration
+        && binding_queue_lifetime_rule(profile.queue_lifetime_seconds, true)
+        && honoured_fields_match(binding.honoured@, profile.honoured@)
+        && refused_fields_match(binding.refused@, profile.refused@)
+        && binding.sandbox_id.0@.len() > 0
+        && binding.workspace_id.0@.len() > 0)
 }
 
 }

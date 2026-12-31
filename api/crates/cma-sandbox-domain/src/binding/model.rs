@@ -1,8 +1,5 @@
 use super::{
-    validation::{
-        conversation_identity_allowed, provider_binding_identity_allowed, valid_tagged_sha256,
-        ConversationIdentity, ProviderBindingIdentity,
-    },
+    validation::{conversation_identity_allowed, ConversationIdentity},
     BindingProfilePlan,
 };
 use cma_types::{seconds_from_rfc3339, AgentId, SandboxId, SubjectId, WorkspaceId, WorktreeId};
@@ -11,8 +8,8 @@ pub use super::validation::{valid_id, BINDING_CONFORMANCE_LEVEL};
 pub const EXISTING_AGENT_CONVERSATION: &str = "existing_agent";
 
 pub use super::model_identity::{
-    retained_binding_lifecycle_allowed, same_provider_binding, BindingState, BindingWork,
-    ExistingBindingAgent, PreviousBindingEnvironment, ProviderBinding,
+    retained_binding_fields_allowed, retained_binding_lifecycle_allowed, same_provider_binding,
+    BindingState, BindingWork, ExistingBindingAgent, PreviousBindingEnvironment, ProviderBinding,
 };
 
 impl ProviderBinding {
@@ -74,36 +71,9 @@ impl ProviderBinding {
         Ok(result)
     }
 
-    // Proof open — Bind profile and generation-guard checks and map the retained domain fields and RFC3339 times into the verified lifecycle rule.
-    // formal: open — Prove complete profile agreement and retained authority after the checked identity and lifecycle rules.
+    // formal: core — Check retained binding fields before parsing timestamps and applying the lifecycle rule. | binding::model_identity::retained_binding_fields_allowed
     pub fn validate(&self) -> Result<(), String> {
-        if !provider_binding_identity_allowed(ProviderBindingIdentity {
-            binding: &self.binding_id,
-            manager: self.manager.as_str(),
-            owner: self.owner.as_str(),
-            profile_owner: self.profile.owner.as_str(),
-            profile_digest: &self.profile.profile_digest,
-            retained_digest: &self.profile_digest,
-            key_digest: &self.key_sha256,
-        }) || !valid_tagged_sha256(self.profile_digest.as_bytes())
-            || self
-                .tool_endpoint
-                .as_deref()
-                .is_some_and(|value| !super::endpoint::valid_tool_endpoint(value))
-            || self
-                .generation_guard
-                .as_ref()
-                .is_some_and(|guard| !guard.valid(self.generation))
-            || self.honoured != self.profile.honoured
-            || !super::profile::valid_queue_lifetime(self.profile.queue_lifetime_seconds)
-            || self
-                .profile
-                .configuration_digest
-                .as_deref()
-                .is_some_and(|digest| !valid_tagged_sha256(digest.as_bytes()))
-            || self.refused != self.profile.refused
-            || self.sandbox_id.as_str().is_empty()
-            || self.workspace_id.as_str().is_empty()
+        if !retained_binding_fields_allowed(self)
             || !retained_binding_lifecycle_allowed(
                 self,
                 seconds_from_rfc3339(&self.created_at).zip(seconds_from_rfc3339(&self.updated_at)),

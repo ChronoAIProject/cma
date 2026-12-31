@@ -1,4 +1,5 @@
-use cma_sandbox_domain::binding::{model::retained_binding_lifecycle_allowed, validation::valid_tagged_sha256};
+use cma_sandbox_domain::binding::endpoint::valid_tool_endpoint;
+use cma_sandbox_domain::binding::{model::{retained_binding_fields_allowed, retained_binding_lifecycle_allowed}, validation::valid_tagged_sha256};
 use cma_sandbox_domain::binding::model::{
     same_provider_binding, BindingState, BindingWork, ExistingBindingAgent, ProviderBinding,
 };
@@ -98,6 +99,26 @@ pub fn check_retained_binding_owner(binding: &ProviderBinding) {
     assert(match owner {
         ResourceOwner::Person { subject } | ResourceOwner::Organization { subject } => subject.0@ == binding.owner.0@,
     });
+}
+
+pub fn check_tool_endpoint(endpoint: &str)
+    requires
+        vstd::utf8::encode_utf8(endpoint@).len() == 4096,
+        forall|i: int| 0 <= i < endpoint@.len() ==>
+            ! (#[trigger] endpoint@[i]).is_whitespace() && (endpoint@[i] as u32) >= 32
+                && ((endpoint@[i] as u32) < 127 || (endpoint@[i] as u32) > 159),
+{
+    let at_limit = valid_tool_endpoint(endpoint);
+    let missing = valid_tool_endpoint("");
+    proof { reveal_strlit(""); }
+    assert(at_limit && !missing); // checks tool_endpoint_rule with provider_binding_equality_client::check_tool_endpoint in binding_provider_equality::launch_credential_endpoint_has_a_byte_limit
+}
+
+pub fn check_retained_binding_fields(binding: &ProviderBinding) {
+    let valid = retained_binding_fields_allowed(binding);
+    assert(valid ==> binding.workspace_id.0@.len() > 0); // checks retained_binding_fields_rule with provider_binding_equality_client::check_retained_binding_fields in binding_provider_equality::provider_binding_validates_original_profile_and_hierarchy
+    assert(valid ==> binding.profile.owner.0@ == binding.owner.0@
+        && binding.profile.profile_digest@ == binding.profile_digest@);
 }
 
 }

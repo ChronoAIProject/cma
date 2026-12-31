@@ -256,3 +256,65 @@ fn profile_transfer_requires_exact_typed_owners() {
         Err(BindingError::NotFound)
     ));
 }
+
+#[test]
+fn launch_credential_endpoint_has_a_byte_limit() {
+    use cma_sandbox_domain::binding::endpoint::valid_tool_endpoint;
+
+    assert!(valid_tool_endpoint(&"é".repeat(2048)));
+    assert!(!valid_tool_endpoint(&"é".repeat(2049)));
+    for invalid in ["", "a b", "a\u{2003}b", "a\u{0080}b", "a\u{007f}b"] {
+        assert!(!valid_tool_endpoint(invalid));
+    }
+}
+
+#[test]
+fn provider_binding_validates_original_profile_and_hierarchy() {
+    use cma_sandbox_domain::binding::{
+        profile::BindingFieldRefusal, retained_authority::BindingGenerationGuard,
+    };
+    use cma_types::WorkspaceId;
+
+    let mut original = binding();
+    original.level = 1;
+    original.key_sha256 = "a".repeat(64);
+    original.profile_digest = format!("sha256:{}", "b".repeat(64));
+    original.profile.profile_digest = original.profile_digest.clone();
+    original.profile.configuration_digest = Some(format!("sha256:{}", "c".repeat(64)));
+    original.profile.queue_lifetime_seconds = Some(86_400);
+    original.tool_endpoint = Some("https://tool.example.test".into());
+    original.generation_guard = Some(BindingGenerationGuard {
+        generation: original.generation,
+        operation_id: format!("bprep_{}", "d".repeat(64)),
+    });
+    original.profile.honoured = vec!["first".into(), "second".into()];
+    original.honoured.clone_from(&original.profile.honoured);
+    original.profile.refused = vec![BindingFieldRefusal {
+        field: "a field".into(),
+        reason: "refusal".into(),
+    }];
+    original.refused.clone_from(&original.profile.refused);
+    assert_eq!(original.validate(), Ok(()));
+
+    let mut changed = original.clone();
+    changed.honoured.swap(0, 1);
+    assert!(changed.validate().is_err());
+    let mut changed = original.clone();
+    changed.refused[0].reason = "another refusal".into();
+    assert!(changed.validate().is_err());
+    let mut changed = original.clone();
+    changed.profile.queue_lifetime_seconds = Some(86_401);
+    assert!(changed.validate().is_err());
+    let mut changed = original.clone();
+    changed.tool_endpoint = Some("https://tool.example.test/a b".into());
+    assert!(changed.validate().is_err());
+    let mut changed = original.clone();
+    changed.generation_guard.as_mut().unwrap().generation += 1;
+    assert!(changed.validate().is_err());
+    let mut changed = original;
+    changed.workspace_id = WorkspaceId(String::new());
+    assert_eq!(
+        changed.validate(),
+        Err("invalid provider binding record".into())
+    );
+}

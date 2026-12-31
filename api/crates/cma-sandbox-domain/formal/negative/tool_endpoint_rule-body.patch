@@ -1,0 +1,7 @@
+--- a/src/binding/endpoint.rs
++++ b/src/binding/endpoint.rs
+@@ -10,3 +10,3 @@
+     !value.as_bytes().is_empty()
+-        && value.as_bytes().len() <= 4096
++        && value.as_bytes().len() < 4096
+         && value.chars().all(

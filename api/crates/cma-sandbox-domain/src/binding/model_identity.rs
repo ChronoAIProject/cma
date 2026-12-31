@@ -1,13 +1,18 @@
+use super::endpoint::valid_tool_endpoint;
 use cma_types::{
     resource_access::ResourceOwner, AgentId, SandboxId, SubjectId, WorkspaceId, WorktreeId,
 };
 use serde::{Deserialize, Serialize};
 
 use super::profile::{
-    same_binding_negotiation, same_binding_profile, BindingFieldRefusal, BindingProfilePlan,
+    same_binding_negotiation, same_binding_profile, valid_queue_lifetime, BindingFieldRefusal,
+    BindingProfilePlan,
 };
 use super::retained_authority::{BindingGenerationGuard, ConversationResetFormat};
-use super::validation::{lifecycle_allowed, Lifecycle, State, Work};
+use super::validation::{
+    lifecycle_allowed, provider_binding_identity_allowed, valid_tagged_sha256, Lifecycle,
+    ProviderBindingIdentity, State, Work,
+};
 use crate::profiles::workspace::same_location_text;
 
 #[cfg(verus_keep_ghost)]
@@ -276,4 +281,45 @@ impl ProviderBinding {
             ResourceOwner::Person { subject }
         }
     }
+}
+
+/// Check the retained binding fields before parsing its lifecycle timestamps.
+#[cfg_attr(verus_keep_ghost, verus_spec(valid => ensures retained_binding_fields_rule(binding, valid)))]
+pub fn retained_binding_fields_allowed(binding: &ProviderBinding) -> bool {
+    let profile = &binding.profile;
+    if !provider_binding_identity_allowed(ProviderBindingIdentity {
+        binding: binding.binding_id.as_str(),
+        manager: binding.manager.as_str(),
+        owner: binding.owner.as_str(),
+        profile_owner: profile.owner.as_str(),
+        profile_digest: profile.profile_digest.as_str(),
+        retained_digest: binding.profile_digest.as_str(),
+        key_digest: binding.key_sha256.as_str(),
+    }) || !valid_tagged_sha256(binding.profile_digest.as_str().as_bytes())
+    {
+        return false;
+    }
+    if let Some(endpoint) = &binding.tool_endpoint {
+        if !valid_tool_endpoint(endpoint.as_str()) {
+            return false;
+        }
+    }
+    if let Some(guard) = &binding.generation_guard {
+        if !guard.valid(binding.generation) {
+            return false;
+        }
+    }
+    if !same_binding_negotiation(&binding.honoured, &profile.honoured, &[], &[])
+        || !valid_queue_lifetime(profile.queue_lifetime_seconds)
+    {
+        return false;
+    }
+    if let Some(digest) = &profile.configuration_digest {
+        if !valid_tagged_sha256(digest.as_str().as_bytes()) {
+            return false;
+        }
+    }
+    same_binding_negotiation(&[], &[], &binding.refused, &profile.refused)
+        && !binding.sandbox_id.as_str().is_empty()
+        && !binding.workspace_id.as_str().is_empty()
 }
