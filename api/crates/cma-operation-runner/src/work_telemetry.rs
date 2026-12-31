@@ -4,6 +4,7 @@ use crate::agent_ownership::acquisition_ops::{
     classify_acquisition_cas, statement_observation, AcquisitionCasOutcome,
 };
 use cma_sandbox_domain::lease::MajorOpKind;
+use cma_sandbox_domain::status::AgentStatus;
 use cma_types::seconds_from_rfc3339;
 use mongodb::error::Error;
 use std::time::Instant;
@@ -370,4 +371,61 @@ pub fn terminal_clock_covers(observed_bits: u64, committed_bits: u64) -> bool {
     observed_bits < POSITIVE_INFINITY_BITS
         && (observed_bits <= committed_bits && committed_bits <= POSITIVE_INFINITY_BITS
             || observed_bits == 0 && committed_bits == NEGATIVE_ZERO_BITS)
+}
+
+/// Agent log observations that can contribute to an admission-relevant write trace.
+#[derive(Clone, Copy)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum AdmissionWriteEvent {
+    RuntimeMetadataChanged,
+    ModeChanged,
+    ConfigOptionsSet,
+    AvailableCommandsSet,
+    Usage,
+    RefreshContextDelivery,
+    UpdateSettingsDelivery,
+    FirstMessageChanged,
+    TurnStarted,
+    StatusChanged { from: AgentStatus, to: AgentStatus },
+    ConversationOpened,
+    Other,
+}
+
+/// Rule — Label the event family, with usage only when idle and Ready only from startup or restart.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures admission_write_family_result(event, active_turn, result)))]
+pub fn admission_write_family(
+    event: AdmissionWriteEvent,
+    active_turn: Option<u64>,
+) -> Option<&'static str> {
+    #[cfg(verus_keep_ghost)]
+    ::vstd::prelude::proof! {
+        reveal_strlit("runtime_metadata");
+        reveal_strlit("runtime_mode");
+        reveal_strlit("runtime_configuration");
+        reveal_strlit("runtime_commands");
+        reveal_strlit("idle_usage");
+        reveal_strlit("managed_context");
+        reveal_strlit("settings");
+        reveal_strlit("first_message");
+        reveal_strlit("turn_started");
+        reveal_strlit("publish_ready");
+        reveal_strlit("publish_connection");
+    }
+    Some(match event {
+        AdmissionWriteEvent::RuntimeMetadataChanged => "runtime_metadata",
+        AdmissionWriteEvent::ModeChanged => "runtime_mode",
+        AdmissionWriteEvent::ConfigOptionsSet => "runtime_configuration",
+        AdmissionWriteEvent::AvailableCommandsSet => "runtime_commands",
+        AdmissionWriteEvent::Usage if active_turn.is_none() => "idle_usage",
+        AdmissionWriteEvent::RefreshContextDelivery => "managed_context",
+        AdmissionWriteEvent::UpdateSettingsDelivery => "settings",
+        AdmissionWriteEvent::FirstMessageChanged => "first_message",
+        AdmissionWriteEvent::TurnStarted => "turn_started",
+        AdmissionWriteEvent::StatusChanged {
+            from: AgentStatus::Starting | AgentStatus::Restarting,
+            to: AgentStatus::Ready,
+        } => "publish_ready",
+        AdmissionWriteEvent::ConversationOpened => "publish_connection",
+        _ => return None,
+    })
 }

@@ -1,12 +1,13 @@
 use cma_operation_runner::agent_ownership::acquisition_ops::AcquisitionCasOutcome;
 use cma_operation_runner::work_telemetry::{
-    admission_outcome_label, cas_acquisition_outcome, describe_cas_counter,
+    admission_outcome_label, admission_write_family, cas_acquisition_outcome, describe_cas_counter,
     initialize_terminal_metrics, record_cas, record_terminal_publication, terminal_clock_covers,
     terminal_observed_delay, transaction_external_call_count, transaction_outcome_label,
-    AdmissionMetrics, AdmissionOutcome, CasOutcome, CasWorker, TerminalOutcome, Transaction,
-    TransactionOutcome, TransactionPhase,
+    AdmissionMetrics, AdmissionOutcome, AdmissionWriteEvent, CasOutcome, CasWorker,
+    TerminalOutcome, Transaction, TransactionOutcome, TransactionPhase,
 };
 use cma_sandbox_domain::lease::MajorOpKind;
+use cma_sandbox_domain::status::AgentStatus;
 use mongodb::{
     bson::{self, doc},
     error::{Error, ErrorKind, WriteFailure},
@@ -243,4 +244,48 @@ fn terminal_metrics_count_only_ordered_observation_delays() {
             && line.contains("outcome=\"completed\"")
             && line.ends_with("} 1")
     }));
+}
+
+#[test]
+fn admission_write_events_require_the_actual_turn_and_status() {
+    use AdmissionWriteEvent as Event;
+    for (event, label) in [
+        (Event::RuntimeMetadataChanged, "runtime_metadata"),
+        (Event::ModeChanged, "runtime_mode"),
+        (Event::ConfigOptionsSet, "runtime_configuration"),
+        (Event::AvailableCommandsSet, "runtime_commands"),
+        (Event::RefreshContextDelivery, "managed_context"),
+        (Event::UpdateSettingsDelivery, "settings"),
+        (Event::FirstMessageChanged, "first_message"),
+        (Event::TurnStarted, "turn_started"),
+        (Event::ConversationOpened, "publish_connection"),
+    ] {
+        assert_eq!(admission_write_family(event, None), Some(label));
+        assert_eq!(admission_write_family(event, Some(7)), Some(label));
+    }
+    assert_eq!(
+        admission_write_family(Event::Usage, None),
+        Some("idle_usage")
+    );
+    assert_eq!(admission_write_family(Event::Usage, Some(0)), None);
+    assert_eq!(admission_write_family(Event::Other, None), None);
+    for (from, to, expected) in [
+        (
+            AgentStatus::Starting,
+            AgentStatus::Ready,
+            Some("publish_ready"),
+        ),
+        (
+            AgentStatus::Restarting,
+            AgentStatus::Ready,
+            Some("publish_ready"),
+        ),
+        (AgentStatus::Paused, AgentStatus::Ready, None),
+        (AgentStatus::Starting, AgentStatus::Working, None),
+    ] {
+        assert_eq!(
+            admission_write_family(Event::StatusChanged { from, to }, Some(7)),
+            expected
+        );
+    }
 }

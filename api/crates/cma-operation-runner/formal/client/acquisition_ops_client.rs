@@ -3,8 +3,9 @@ use cma_operation_runner::agent_ownership::acquisition_ops::{
     AcquisitionCasOutcome,
 };
 use cma_operation_runner::work_telemetry::{
-    admission_outcome_label, cas_acquisition_outcome, transaction_external_call_count,
-    terminal_clock_covers, transaction_outcome_label, AdmissionOutcome, TransactionOutcome,
+    admission_outcome_label, admission_write_family, cas_acquisition_outcome, terminal_clock_covers,
+    transaction_external_call_count, transaction_outcome_label, AdmissionOutcome,
+    AdmissionWriteEvent, TransactionOutcome,
 };
 
 verus! {
@@ -96,6 +97,26 @@ pub fn check_terminal_clock_covers(observed_bits: u64, committed_bits: u64) {
     assert(!earlier);
     let covered = terminal_clock_covers(observed_bits, committed_bits);
     assert(covered && committed_bits != 0x8000_0000_0000_0000 ==> observed_bits <= committed_bits);
+}
+
+pub fn check_admission_write_family(
+    from: cma_sandbox_domain::status::AgentStatus,
+    to: cma_sandbox_domain::status::AgentStatus,
+    turn: Option<u64>,
+) {
+    use cma_sandbox_domain::status::AgentStatus;
+    proof {
+        reveal_strlit("idle_usage");
+        reveal_strlit("publish_ready");
+    }
+    let in_turn = admission_write_family(AdmissionWriteEvent::Usage, Some(0));
+    assert(in_turn is None); // checks admission_write_family_result with check_admission_write_family in work_telemetry::admission_write_events_require_the_actual_turn_and_status
+    let idle = admission_write_family(AdmissionWriteEvent::Usage, None);
+    assert(idle matches Some(label) && label@ == "idle_usage"@);
+    let resumed = admission_write_family(AdmissionWriteEvent::StatusChanged { from: AgentStatus::Restarting, to: AgentStatus::Ready }, turn);
+    assert(resumed matches Some(label) && label@ == "publish_ready"@);
+    let actual = admission_write_family(AdmissionWriteEvent::StatusChanged { from, to }, turn);
+    assert(actual is Some <==> (from is Starting || from is Restarting) && to is Ready);
 }
 
 }

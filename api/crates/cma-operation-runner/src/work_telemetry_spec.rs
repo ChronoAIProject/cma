@@ -39,4 +39,24 @@ pub open spec fn terminal_clock_covers_result(observed_bits: u64, committed_bits
     result <==> (observed_bits < positive_infinity && ordered && committed_magnitude >= observed_bits)
 }
 
+pub open spec fn admission_write_family_result(event: AdmissionWriteEvent, active_turn: Option<u64>, result: Option<&str>) -> bool {
+    let idle_usage = event is Usage && active_turn is None;
+    let ready = event matches AdmissionWriteEvent::StatusChanged { from, to }
+        && (from is Starting || from is Restarting) && to is Ready;
+    &&& (result is None <==> (event is Other || event is Usage && !idle_usage || event is StatusChanged && !ready))
+    &&& (result matches Some(label) ==> {
+        &&& (label@ == "runtime_metadata"@ <==> event is RuntimeMetadataChanged)
+        &&& (label@ == "runtime_mode"@ <==> event is ModeChanged)
+        &&& (label@ == "runtime_configuration"@ <==> event is ConfigOptionsSet)
+        &&& (label@ == "runtime_commands"@ <==> event is AvailableCommandsSet)
+        &&& (label@ == "idle_usage"@ <==> idle_usage)
+        &&& (label@ == "managed_context"@ <==> event is RefreshContextDelivery)
+        &&& (label@ == "settings"@ <==> event is UpdateSettingsDelivery)
+        &&& (label@ == "first_message"@ <==> event is FirstMessageChanged)
+        &&& (label@ == "turn_started"@ <==> event is TurnStarted)
+        &&& (label@ == "publish_ready"@ <==> ready)
+        &&& (label@ == "publish_connection"@ <==> event is ConversationOpened)
+    })
+}
+
 }

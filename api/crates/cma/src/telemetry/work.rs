@@ -1,11 +1,11 @@
 //! Process observations after confirmed persistence, never a durable SLI ledger.
 use cma_operation_runner::work_telemetry::{
-    initialize_terminal_metrics, record_terminal_publication, AdmissionMetrics, AdmissionOutcome,
-    TerminalOutcome,
+    admission_write_family, initialize_terminal_metrics, record_terminal_publication,
+    AdmissionMetrics, AdmissionOutcome, AdmissionWriteEvent, TerminalOutcome,
 };
 use cma_operation_runner::writer::committed_revision_follows;
 use layer2_core::sandbox::agent_io::{CommandLedgerError, CommandReservationResult};
-use layer2_core::sandbox::{Agent, AgentLogEntry, AgentLogKind, AgentOperationKind, AgentStatus};
+use layer2_core::sandbox::{Agent, AgentLogEntry, AgentLogKind, AgentOperationKind};
 use sha2::{Digest, Sha256};
 
 pub(crate) fn initialize() {
@@ -128,7 +128,10 @@ pub(crate) fn admission_writer_committed(
     let mut families: Vec<_> = entries
         .iter()
         .filter_map(|entry| {
-            admission_write_family(&entry.kind, agent.conversation.active_turn.is_none())
+            admission_write_family(
+                admission_write_event(&entry.kind),
+                agent.conversation.active_turn,
+            )
         })
         .collect();
     families.sort_unstable();
@@ -167,30 +170,31 @@ pub(crate) fn admission_writer_committed(
     );
 }
 
-fn admission_write_family(kind: &AgentLogKind, idle: bool) -> Option<&'static str> {
+// formal: no decision — Project the event's discriminant, including the exact status pair.
+fn admission_write_event(kind: &AgentLogKind) -> AdmissionWriteEvent {
     use AgentLogKind as K;
     match kind {
-        K::RuntimeMetadataChanged { .. } => Some("runtime_metadata"),
-        K::ModeChanged { .. } => Some("runtime_mode"),
-        K::ConfigOptionsSet { .. } => Some("runtime_configuration"),
-        K::AvailableCommandsSet { .. } => Some("runtime_commands"),
-        K::UsageUpdated { .. } | K::Usage { .. } if idle => Some("idle_usage"),
+        K::RuntimeMetadataChanged { .. } => AdmissionWriteEvent::RuntimeMetadataChanged,
+        K::ModeChanged { .. } => AdmissionWriteEvent::ModeChanged,
+        K::ConfigOptionsSet { .. } => AdmissionWriteEvent::ConfigOptionsSet,
+        K::AvailableCommandsSet { .. } => AdmissionWriteEvent::AvailableCommandsSet,
+        K::UsageUpdated { .. } | K::Usage { .. } => AdmissionWriteEvent::Usage,
         K::OperationDeliveryChanged {
             operation: AgentOperationKind::RefreshContext,
             ..
-        } => Some("managed_context"),
+        } => AdmissionWriteEvent::RefreshContextDelivery,
         K::OperationDeliveryChanged {
             operation: AgentOperationKind::UpdateSettings,
             ..
-        } => Some("settings"),
-        K::FirstMessageChanged { .. } => Some("first_message"),
-        K::TurnStarted { .. } => Some("turn_started"),
-        K::StatusChanged {
-            from: AgentStatus::Starting | AgentStatus::Restarting,
-            to: AgentStatus::Ready,
-        } => Some("publish_ready"),
-        K::ConversationOpened { .. } => Some("publish_connection"),
-        _ => None,
+        } => AdmissionWriteEvent::UpdateSettingsDelivery,
+        K::FirstMessageChanged { .. } => AdmissionWriteEvent::FirstMessageChanged,
+        K::TurnStarted { .. } => AdmissionWriteEvent::TurnStarted,
+        K::StatusChanged { from, to } => AdmissionWriteEvent::StatusChanged {
+            from: *from,
+            to: *to,
+        },
+        K::ConversationOpened { .. } => AdmissionWriteEvent::ConversationOpened,
+        _ => AdmissionWriteEvent::Other,
     }
 }
 // formal: no decision — Project the terminal log tags for the publication recorder.
@@ -279,7 +283,8 @@ mod tests {
     fn admission_write_families_use_typed_events_and_skip_text() {
         use layer2_core::sandbox::{AgentOperationDelivery, AgentRuntimeMetadata};
         use AgentLogKind::{AgentMessageDelta, OperationDeliveryChanged, RuntimeMetadataChanged};
-        let f = admission_write_family;
+        let f =
+            |kind, active_turn| admission_write_family(admission_write_event(kind), active_turn);
         let meta = RuntimeMetadataChanged {
             metadata: AgentRuntimeMetadata::default(),
         };
@@ -292,9 +297,9 @@ mod tests {
             offset: 0,
             content: "example text".into(),
         };
-        assert_eq!(f(&meta, true), Some("runtime_metadata"));
-        assert_eq!(f(&ctx, true), Some("managed_context"));
-        assert_eq!(f(&delta, false), None);
+        assert_eq!(f(&meta, None), Some("runtime_metadata"));
+        assert_eq!(f(&ctx, None), Some("managed_context"));
+        assert_eq!(f(&delta, Some(42)), None);
     }
 
     #[test]

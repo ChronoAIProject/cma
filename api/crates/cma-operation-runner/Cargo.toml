@@ -103,6 +103,22 @@ items = [
     "work_telemetry::record_terminal_publication",
     "work_telemetry::terminal_observed_delay",
     "work_telemetry::terminal_clock_covers",
+    "work_telemetry::AdmissionWriteEvent",
+    "work_telemetry::AdmissionWriteEvent::RuntimeMetadataChanged",
+    "work_telemetry::AdmissionWriteEvent::ModeChanged",
+    "work_telemetry::AdmissionWriteEvent::ConfigOptionsSet",
+    "work_telemetry::AdmissionWriteEvent::AvailableCommandsSet",
+    "work_telemetry::AdmissionWriteEvent::Usage",
+    "work_telemetry::AdmissionWriteEvent::RefreshContextDelivery",
+    "work_telemetry::AdmissionWriteEvent::UpdateSettingsDelivery",
+    "work_telemetry::AdmissionWriteEvent::FirstMessageChanged",
+    "work_telemetry::AdmissionWriteEvent::TurnStarted",
+    "work_telemetry::AdmissionWriteEvent::StatusChanged",
+    "work_telemetry::AdmissionWriteEvent::StatusChanged::from",
+    "work_telemetry::AdmissionWriteEvent::StatusChanged::to",
+    "work_telemetry::AdmissionWriteEvent::ConversationOpened",
+    "work_telemetry::AdmissionWriteEvent::Other",
+    "work_telemetry::admission_write_family",
 ]
 
 [[package.metadata.cma.does]]
