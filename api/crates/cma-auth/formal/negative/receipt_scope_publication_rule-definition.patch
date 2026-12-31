@@ -1,0 +1,7 @@
+--- a/src/credential_claims_spec.rs
++++ b/src/credential_claims_spec.rs
+@@ -173,3 +173,3 @@
+     match publication {
+-        Some((released, retained)) => failed is None && released == output && retained@ =~= receipts,
++        Some((released, _)) => failed is None && released == output,
+         None => failed is Some,

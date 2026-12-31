@@ -160,4 +160,20 @@ pub open spec fn bearer_receipt_key_rule(
     result <==> retained@ =~= candidate@
 }
 
+
+pub open spec fn command_receipt_candidate_rule(
+    selected: &[u8; 32], observed: Option<&[u8; 32]>, matches: bool,
+) -> bool {
+    matches <==> (observed matches Some(actual) && actual@ =~= selected@)
+}
+
+pub open spec fn receipt_scope_publication_rule<T, R>(
+    output: T, receipts: Seq<R>, failed: Option<usize>, publication: Option<(T, Vec<R>)>,
+) -> bool {
+    match publication {
+        Some((released, retained)) => failed is None && released == output && retained@ =~= receipts,
+        None => failed is Some,
+    }
+}
+
 }

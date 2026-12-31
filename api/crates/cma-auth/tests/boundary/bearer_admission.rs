@@ -178,3 +178,25 @@ fn poll_receipts_require_the_live_leader_and_actual_key() {
     assert!(bearer_receipt_key_matches(&key, &key));
     assert!(!bearer_receipt_key_matches(&key, &different));
 }
+
+#[test]
+fn command_scope_releases_only_current_receipts() {
+    use cma_auth::credential_claims::{command_receipt_candidate, scope_receipt_publication};
+
+    let selected = [7; 32];
+    assert!(command_receipt_candidate(&selected, Some(&selected)));
+    assert!(!command_receipt_candidate(&selected, None));
+    assert!(!command_receipt_candidate(&selected, Some(&[1; 32])));
+    assert_eq!(
+        scope_receipt_publication(42, vec!["first", "second"], None),
+        Some((42, vec!["first", "second"]))
+    );
+    assert_eq!(
+        scope_receipt_publication(42, vec!["first", "second"], Some(1)),
+        None
+    );
+    assert_eq!(
+        scope_receipt_publication(42, Vec::<String>::new(), None),
+        Some((42, Vec::new()))
+    );
+}

@@ -8,6 +8,8 @@ use std::{
 
 use tokio::time::Instant;
 
+use crate::account_access_rules::optional_expiry_live;
+
 use super::{
     identity::VerifiedSubject,
     identity_flight::{Epoch, TokenHash},
@@ -65,14 +67,18 @@ impl VerificationLifetime {
         crate::credential_claims::bearer_receipt_key_matches(&self.key, key)
     }
 
+    // formal: core — Check each clock observation before asking the identity store for the retained epoch. | account_access_rules::optional_expiry_live
     fn failure(&self, auth: &AuthState) -> Option<VerificationCause> {
-        if self
-            .expires_at
-            .is_some_and(|expiry| expiry <= SystemTime::now())
-            || self
-                .deadline
-                .is_some_and(|deadline| Instant::now() >= deadline)
-        {
+        if !optional_expiry_live(self.expires_at.map(|expiry| {
+            expiry
+                .duration_since(SystemTime::now())
+                .ok()
+                .map(|left| left.as_nanos())
+        })) || !optional_expiry_live(self.deadline.map(|deadline| {
+            deadline
+                .checked_duration_since(Instant::now())
+                .map(|left| left.as_nanos())
+        })) {
             Some(VerificationCause::ConsumptionExpired)
         } else if !auth.identity_store.token_current(&self.key, &self.epoch) {
             Some(VerificationCause::ConsumptionEpochChanged)
@@ -95,11 +101,14 @@ pub(super) fn relay_expiry(evidence: &VerifiedSubject, now: SystemTime) -> Optio
     Some(now.checked_add(remaining)?.min(wall))
 }
 
+// formal: core — Refuse a token at the wall deadline before checking its retained epoch. | account_access_rules::optional_expiry_live
 pub(super) fn failure(auth: &AuthState, evidence: &VerifiedSubject) -> Option<VerificationCause> {
-    if evidence
-        .token_expires_at
-        .is_some_and(|expiry| expiry <= SystemTime::now())
-    {
+    if !optional_expiry_live(evidence.token_expires_at.map(|expiry| {
+        expiry
+            .duration_since(SystemTime::now())
+            .ok()
+            .map(|left| left.as_nanos())
+    })) {
         Some(VerificationCause::ConsumptionExpired)
     } else {
         evidence
@@ -128,6 +137,7 @@ pub(super) async fn command_scope<T, E>(
         .ok_or_else(expired)
 }
 
+// formal: core — Keep task-local receipt selection in the same Arc identity store, applying the key rule before the clock and epoch checks. | credential_claims::command_receipt_candidate
 pub(super) fn command_subject(auth: &AuthState, credential: &str) -> Option<Arc<VerifiedSubject>> {
     if !COMMAND_STORE
         .try_with(|store| Arc::ptr_eq(store, &auth.identity_store))
@@ -142,11 +152,10 @@ pub(super) fn command_subject(auth: &AuthState, credential: &str) -> Option<Arc<
                 .borrow()
                 .iter()
                 .find(|subject| {
-                    subject
-                        .verification
-                        .as_ref()
-                        .is_some_and(|proof| proof.matches_key(&key))
-                        && current(auth, subject)
+                    crate::credential_claims::command_receipt_candidate(
+                        &key,
+                        subject.verification.as_ref().map(|proof| &proof.key),
+                    ) && current(auth, subject)
                 })
                 .cloned()
         })
@@ -169,6 +178,7 @@ pub(super) async fn scope<T, E>(
         .map(|resolved| resolved.map(|(result, _)| result))
 }
 
+// formal: core — Recheck task-local receipts in their original order before applying the publication rule. | credential_claims::scope_receipt_publication
 pub(super) async fn scope_with_receipts<T, E>(
     auth: &AuthState,
     future: impl Future<Output = Result<Option<T>, E>>,
@@ -180,12 +190,18 @@ pub(super) async fn scope_with_receipts<T, E>(
                 return Ok(None);
             };
             let receipts = CURRENT.with(|receipts| receipts.borrow().clone());
-            if receipts.iter().all(|receipt| current(auth, receipt)) {
-                Ok(Some((result, receipts)))
-            } else {
-                tracing::debug!(parent: None, event = "identity_evidence_changed",
-                "Live identity evidence changed or expired during authorization");
-                Err(expired())
+            let first_failure = receipts.iter().position(|receipt| !current(auth, receipt));
+            match crate::credential_claims::scope_receipt_publication(
+                result,
+                receipts,
+                first_failure,
+            ) {
+                Some(publication) => Ok(Some(publication)),
+                None => {
+                    tracing::debug!(parent: None, event = "identity_evidence_changed",
+                    "Live identity evidence changed or expired during authorization");
+                    Err(expired())
+                }
             }
         })
         .await

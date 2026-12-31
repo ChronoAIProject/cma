@@ -402,3 +402,29 @@ pub fn bearer_poll_receipt(has_metadata: bool, role: &str, usage: BearerUse) -> 
 pub fn bearer_receipt_key_matches(retained: &[u8; 32], candidate: &[u8; 32]) -> bool {
     retained == candidate
 }
+
+// Rule — A request can reuse an observed receipt only when it carries the exact requested credential key.
+#[cfg_attr(verus_keep_ghost, verus_spec(matches =>
+    ensures command_receipt_candidate_rule(selected, observed, matches),
+))]
+pub fn command_receipt_candidate(selected: &[u8; 32], observed: Option<&[u8; 32]>) -> bool {
+    match observed {
+        Some(actual) => bearer_receipt_key_matches(actual, selected),
+        None => false,
+    }
+}
+
+// Rule — Publish the original operation output and receipts only when no retained receipt failed rechecking.
+#[cfg_attr(verus_keep_ghost, verus_spec(publication =>
+    ensures receipt_scope_publication_rule(output, receipts@, first_failure, publication),
+))]
+pub fn scope_receipt_publication<T, R>(
+    output: T,
+    receipts: Vec<R>,
+    first_failure: Option<usize>,
+) -> Option<(T, Vec<R>)> {
+    match first_failure {
+        None => Some((output, receipts)),
+        Some(_) => None,
+    }
+}

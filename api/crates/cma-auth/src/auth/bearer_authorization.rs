@@ -275,6 +275,7 @@ pub(super) async fn verify_subject_detailed(
     .await
 }
 
+// formal: core — Use the polling policy before touching the local receipt; retain the existing failure cleanup and provider diagnostics. | credential_claims::bearer_may_poll_locally
 pub(super) async fn verify_request(
     auth: &AuthState,
     credential: &str,
@@ -306,6 +307,7 @@ pub(super) async fn verify_request(
         .map_err(|failure| failure.error)
 }
 
+// formal: core — Recheck the provider evidence and publish it using the selected polling receipt key. | credential_claims::bearer_poll_receipt
 async fn verify_optional_metadata(
     auth: &AuthState,
     metadata: Option<&ProviderMetadata>,

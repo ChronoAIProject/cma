@@ -1,0 +1,7 @@
+--- a/src/credential_claims.rs
++++ b/src/credential_claims.rs
+@@ -411,3 +411,3 @@
+     match observed {
+-        Some(actual) => bearer_receipt_key_matches(actual, selected),
++        Some(_) => true,
+         None => false,

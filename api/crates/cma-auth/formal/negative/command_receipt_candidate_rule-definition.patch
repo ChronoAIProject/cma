@@ -1,0 +1,7 @@
+--- a/src/credential_claims_spec.rs
++++ b/src/credential_claims_spec.rs
+@@ -166,3 +166,3 @@
+ ) -> bool {
+-    matches <==> (observed matches Some(actual) && actual@ =~= selected@)
++    matches <==> observed.is_some()
+ }

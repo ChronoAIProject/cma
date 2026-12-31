@@ -3,6 +3,7 @@ use cma_auth::credential_claims::{
     request_proof_type, BearerDecodePlan, BearerPurpose, JwtClaims, ParsedBearer, TokenType,
     bearer_flight_domain, bearer_flight_plan, bearer_may_poll_locally, bearer_poll_receipt,
     bearer_receipt_key_matches, BearerPollReceipt, BearerUse,
+    command_receipt_candidate, scope_receipt_publication,
 };
 use vstd::{prelude::*, string::StringSliceAdditionalSpecFns};
 
@@ -148,6 +149,29 @@ pub fn check_receipt_key(a: &[u8; 32], b: &[u8; 32]) {
     let accepted = bearer_receipt_key_matches(&zeros, &zeros);
     let refused = bearer_receipt_key_matches(&zeros, &bytes);
     assert((same <==> a@ =~= b@) && accepted && !refused); // checks bearer_receipt_key_rule with check_receipt_key in bearer_admission::poll_receipts_require_the_live_leader_and_actual_key
+}
+
+
+pub fn check_command_receipt(selected: &[u8; 32], observed: Option<&[u8; 32]>) {
+    let matched = command_receipt_candidate(selected, observed);
+    let expected = [7u8; 32];
+    let other = [1u8; 32];
+    let absent = command_receipt_candidate(&expected, None);
+    let exact = command_receipt_candidate(&expected, Some(&expected));
+    let mismatch = command_receipt_candidate(&expected, Some(&other));
+    assert((matched <==> (observed matches Some(key) && selected@ =~= key@))
+        && exact && !absent && !mismatch); // checks command_receipt_candidate_rule with check_command_receipt in bearer_admission::command_scope_releases_only_current_receipts
+}
+
+pub fn check_receipt_scope(evidence: Vec<u64>, output: u64, failure: Option<usize>) {
+    let ghost original = evidence@;
+    let released = scope_receipt_publication(output, evidence, failure);
+    let clean = scope_receipt_publication(7u64, vec![13u64, 17u64], None);
+    let stale = scope_receipt_publication(7u64, vec![13u64, 17u64], Some(0));
+    assert((released matches Some((value, receipts)) ==>
+        failure is None && value == output && receipts@ =~= original)
+        && (clean matches Some((value, receipts)) && value == 7 && receipts@ =~= seq![13u64, 17u64])
+        && stale is None); // checks receipt_scope_publication_rule with check_receipt_scope in bearer_admission::command_scope_releases_only_current_receipts
 }
 
 }

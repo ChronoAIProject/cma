@@ -160,6 +160,8 @@ items = [
     "credential_claims::bearer_may_poll_locally",
     "credential_claims::bearer_poll_receipt",
     "credential_claims::bearer_receipt_key_matches",
+    "credential_claims::command_receipt_candidate",
+    "credential_claims::scope_receipt_publication",
     "account_access_rules::service_account_read",
     "account_access_rules::service_account_management_path",
     "account_access_rules::service_account_session",
