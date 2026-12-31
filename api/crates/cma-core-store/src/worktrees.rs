@@ -15,9 +15,8 @@ use crate::{CoreStore, DOCUMENT_SCHEMA_VERSION};
 
 pub mod rules;
 use rules::{
-    cas_matched_one, classify_unmatched_write, finish_page, metadata_mirrors_match,
-    page_read_limit, permits_create, permits_save, textual_mirrors_match, WorktreeMirrors,
-    WorktreeMiss,
+    cas_matched_one, classify_unmatched_write, finish_page, page_read_limit, permits_create,
+    permits_save, record_mirrors_match, WorktreeMirrors, WorktreeMiss, WorktreeState,
 };
 
 // formal: no decision — Return the existing three literal index models.
@@ -62,7 +61,7 @@ pub fn worktree_document(worktree: &Worktree) -> Result<Document, SandboxStoreEr
     })
 }
 
-// formal: core — Decode the BSON record and check its indexed mirrors. | BSON deserializer | Check the version before the mirrors. Also decided by worktrees::rules::metadata_mirrors_match. | worktrees::rules::textual_mirrors_match
+// formal: core — Decode the BSON record and check its indexed mirrors. | BSON deserializer | Check the version before the mirrors. | worktrees::rules::record_mirrors_match
 pub fn read_worktree(document: &Document) -> Result<Worktree, SandboxStoreError> {
     let worktree: Worktree =
         read_record(document, DOCUMENT_SCHEMA_VERSION).map_err(SandboxStoreError::Corrupt)?;
@@ -77,7 +76,7 @@ struct ListedRow {
     fields: Document,
 }
 
-// formal: core — Decode the raw inventory row with the same index and version checks. | BSON deserializer | Check the version before the mirrors. Also decided by worktrees::rules::metadata_mirrors_match. | worktrees::rules::textual_mirrors_match
+// formal: core — Decode the raw inventory row with the same index and version checks. | BSON deserializer | Check the version before the mirrors. | worktrees::rules::record_mirrors_match
 pub fn read_list_worktree(bytes: &[u8]) -> Result<Worktree, SandboxStoreError> {
     let row: ListedRow = tracing::debug_span!(target: "cma.agent_inventory", "bson_decode")
         .in_scope(|| mongodb::bson::deserialize_from_slice(bytes))
@@ -86,7 +85,7 @@ pub fn read_list_worktree(bytes: &[u8]) -> Result<Worktree, SandboxStoreError> {
     validate_worktree_record(&row.fields, row.record)
 }
 
-// formal: core — Compare the aggregate to its indexed mirrors. | BSON Document | Supply the exact BSON string and Int64 fields. Also decided by worktrees::rules::metadata_mirrors_match. | worktrees::rules::textual_mirrors_match
+// formal: core — Compare the aggregate to its indexed mirrors. | BSON Document | Supply the exact BSON string and Int64 fields. | worktrees::rules::record_mirrors_match
 fn validate_worktree_record(
     document: &Document,
     worktree: Worktree,
@@ -107,14 +106,15 @@ fn validate_worktree_record(
         owner: worktree.owner.as_str(),
         name: worktree.name.as_str(),
     };
-    if !textual_mirrors_match(stored, value)
-        || !metadata_mirrors_match(
-            document.get_str("status").ok(),
-            worktree.status.name(),
-            document.get_i64("revision").ok(),
-            revision,
-        )
-    {
+    let stored_state = WorktreeState {
+        status: document.get_str("status").ok(),
+        revision: document.get_i64("revision").ok(),
+    };
+    let state = WorktreeState {
+        status: worktree.status.name(),
+        revision,
+    };
+    if !record_mirrors_match(stored, value, stored_state, state) {
         return Err(SandboxStoreError::Corrupt(
             "worktree query fields disagree with its aggregate".into(),
         ));
