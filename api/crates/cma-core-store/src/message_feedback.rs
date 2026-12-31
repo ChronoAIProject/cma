@@ -292,12 +292,13 @@ impl CoreStore {
 }
 
 impl From<MessageVote> for StoredVote {
-    // formal: no decision — Map the two unchanged domain vote tags to the rule input.
+    // formal: core — Carry the vote into the comparison. | Domain vote type | Name each vote once and let the rule choose the compared value. | message_feedback::rules::stored_vote
     fn from(vote: MessageVote) -> Self {
-        match vote {
-            MessageVote::Up => Self::Up,
-            MessageVote::Down => Self::Down,
-        }
+        let up = match vote {
+            MessageVote::Up => true,
+            MessageVote::Down => false,
+        };
+        rules::stored_vote(up)
     }
 }
 

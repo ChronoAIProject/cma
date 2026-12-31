@@ -140,4 +140,11 @@ verus! {
             },
         }
     }
+
+    pub open spec fn provider_permit_action_rule(resume: bool, action: PermitAction) -> bool {
+        match action {
+            PermitAction::Resume => resume,
+            PermitAction::Suspend => !resume,
+        }
+    }
 }

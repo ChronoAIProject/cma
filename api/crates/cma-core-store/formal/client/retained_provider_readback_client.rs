@@ -1,5 +1,5 @@
 use cma_core_store::retained_provider_readback::rules::{
-    dispatched_loss_rollback_matches, loss_rollback_path, provider_permit_matches,
+    dispatched_loss_rollback_matches, loss_rollback_path, provider_permit_action, provider_permit_matches,
     retained_provider_counters_match, revive_credential_generation_matches,
     revive_publication_matches, unlaunched_loss_rollback_matches, DispatchedLossRollback,
     ExpectedProviderPermit, ExpectedRevivePublication, LossRollbackPath, PermitAction,
@@ -292,5 +292,11 @@ verus! {
             && homeless is Incomplete && unsent is Incomplete && unpermitted is Incomplete
             && sourceless is Incomplete && refused is Incomplete;
         assert(exact); // checks loss_rollback_evidence_rule with retained_provider_readback_client::check_loss_rollback_evidence in retained_provider_readback::loss_rollback_evidence_needs_every_record_of_its_path
+    }
+
+    pub fn check_provider_permit_action() {
+        let resume = provider_permit_action(true);
+        let suspend = provider_permit_action(false);
+        assert(resume is Resume && suspend is Suspend); // checks provider_permit_action_rule with retained_provider_readback_client::check_provider_permit_action in retained_provider_readback::each_runtime_transition_keeps_its_permit_action
     }
 }

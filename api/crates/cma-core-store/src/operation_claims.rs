@@ -261,13 +261,14 @@ fn id_bson(claim: &OperationClaim) -> Bson {
     encode_scope(claim_scope(claim))
 }
 
-// formal: no decision — Express the system clock's signed Unix offset in nanoseconds.
+// formal: core — Express the system clock's signed Unix offset in nanoseconds. | System clock | Supply the distance to 1970 and its direction. | operation_claims::rules::epoch_offset_nanos
 fn system_time_nanos(time: SystemTime) -> i128 {
-    // Duration has a u64 seconds component, so even its largest value fits in i128 nanoseconds.
-    match time.duration_since(SystemTime::UNIX_EPOCH) {
-        Ok(after) => after.as_nanos() as i128,
-        Err(before) => -(before.duration().as_nanos() as i128),
-    }
+    let parts = |distance: Duration| (distance.as_secs(), distance.subsec_nanos());
+    rules::epoch_offset_nanos(
+        time.duration_since(SystemTime::UNIX_EPOCH)
+            .map(parts)
+            .map_err(|before| parts(before.duration())),
+    )
 }
 
 #[cfg(test)]
@@ -280,15 +281,17 @@ fn fingerprint_bytes(stored: &OperationDoc) -> Result<&[u8; 32], StoreError> {
     })
 }
 
-// formal: no decision — Render the fixed TTL index for completed outcomes with an expiry field.
+// formal: core — Expire completed outcomes at their stored time. | MongoDB driver and BSON | Render the key, covered rows and delay of the rule. | operation_claims::rules::outcome_expiry
 pub fn expiry_index() -> IndexModel {
+    let expiry = rules::outcome_expiry();
+    let (outcome, type_of, completed) = expiry.outcome;
     IndexModel::builder()
-        .keys(doc! { "expires_at": 1 })
+        .keys(doc! { (expiry.key.0): expiry.key.1 })
         .options(
             IndexOptions::builder()
                 .name(EXPIRY_INDEX.to_string())
-                .expire_after(Duration::ZERO)
-                .partial_filter_expression(doc! { "outcome": { "$type": "binData" } })
+                .expire_after(Duration::from_secs(expiry.delay_seconds))
+                .partial_filter_expression(doc! { (outcome): { (type_of): completed } })
                 .build(),
         )
         .build()

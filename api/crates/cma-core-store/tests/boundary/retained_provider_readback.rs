@@ -863,3 +863,17 @@ fn a_revive_source_needs_a_retained_claim_and_a_valid_home() {
             .home_identity = "other".into()
     });
 }
+
+#[test]
+fn each_runtime_transition_keeps_its_permit_action() {
+    use cma_core_store::retained_provider_readback::{permit_action, rules::PermitAction};
+    use layer3_adapter::RuntimeTransitionAction;
+    assert!(matches!(
+        permit_action(RuntimeTransitionAction::Resume),
+        PermitAction::Resume
+    ));
+    assert!(matches!(
+        permit_action(RuntimeTransitionAction::Suspend),
+        PermitAction::Suspend
+    ));
+}

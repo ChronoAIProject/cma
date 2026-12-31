@@ -166,13 +166,14 @@ impl CoreStore {
             })
     }
 
-    // formal: no decision — Read one row by its identity and decode it with read_worktree.
+    // formal: core — Read one Worktree by its identity and decode it with the checked reader. | MongoDB driver and BSON | Select the row with the field and value of the rule. | worktrees::rules::worktree_lookup
     pub async fn get_worktree(
         &self,
         id: &WorktreeId,
     ) -> Result<Option<Worktree>, SandboxStoreError> {
+        let lookup = rules::worktree_lookup(id.as_str());
         self.worktree_rows()
-            .find_one(doc! { "_id": id.as_str() })
+            .find_one(doc! { (lookup.field): lookup.id })
             .await
             .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?
             .as_ref()

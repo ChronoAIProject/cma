@@ -1,0 +1,5 @@
+--- a/src/retained_provider_readback/rules.rs
++++ b/src/retained_provider_readback/rules.rs
+@@ -343,1 +343,1 @@
+-    if resume {
++    if !resume {
