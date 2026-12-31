@@ -4,6 +4,7 @@ use cma_runtime::persistent_home_rules::{
     home_link_action, home_record_metadata, home_temporary_name, HomeBindingPublish,
     HomeBindingRecord, HomeLinkAction, HomeLinkResult,
 };
+use cma_runtime::enforcement::{matches_at, same_bytes};
 use vstd::prelude::*;
 
 verus! {
@@ -35,9 +36,16 @@ pub fn check_home_link_action() {
 }
 
 pub fn check_home_binding_suffix() {
-    let prefix = home_binding_suffix(b"abc", b"ab");
-    let longer = home_binding_suffix(b"ab", b"abc");
-    let full = home_binding_suffix(b"abc", b"abc");
+    let intended = b"abc".as_slice();
+    let staged = b"ab".as_slice();
+    assert(intended@.len() == 3 && staged@.len() == 2);
+    assert(intended@[0] == staged@[0] && intended@[1] == staged@[1]);
+    assert(matches_at(intended@, staged@, 0));
+    assert(!matches_at(staged@, intended@, 0));
+    assert(matches_at(intended@, intended@, 0));
+    let prefix = home_binding_suffix(intended, staged);
+    let longer = home_binding_suffix(staged, intended);
+    let full = home_binding_suffix(intended, intended);
     assert(prefix == Some(2usize) && longer.is_none() && full == Some(3usize)); // checks home_binding_suffix_rule with persistent_home_rules_client::check_home_binding_suffix in persistent_home_rules::staging_continues_at_the_exact_prefix_boundary
 }
 
@@ -55,9 +63,14 @@ pub fn check_home_generation() {
 }
 
 pub fn check_home_temporary() {
-    let canonical = home_temporary_name(Some(b"binding.json"));
+    let name = b"binding.json".as_slice();
+    let invalid = b".home-ab.tmp".as_slice();
+    assert(same_bytes(name@, b"binding.json"@));
+    assert(invalid@.len() == 12);
+    assert(!same_bytes(invalid@, b"binding.json"@));
+    let canonical = home_temporary_name(Some(name));
     let unencoded = home_temporary_name(None);
-    let short = home_temporary_name(Some(b".home-ab.tmp"));
+    let short = home_temporary_name(Some(invalid));
     assert(canonical is Canonical && unencoded is InvalidEncoding && short is Unknown); // checks home_temporary_rule with persistent_home_rules_client::check_home_temporary in persistent_home_rules::staged_inventory_keeps_the_canonical_binding
 }
 
