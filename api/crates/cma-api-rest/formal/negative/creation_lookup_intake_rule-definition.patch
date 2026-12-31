@@ -1,0 +1,6 @@
+--- a/src/creation_key_spec.rs
++++ b/src/creation_key_spec.rs
+@@ -153,3 +153,2 @@
+ ) -> bool {
+-    &&& (authority.is_none() ==> result == Err(CreationLookupRefusal::Unauthenticated))
+     &&& (authority.is_some() && decoded is Err ==> result == Err(CreationLookupRefusal::Malformed))

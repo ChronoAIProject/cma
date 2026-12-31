@@ -1,0 +1,7 @@
+--- a/src/creation_key_spec.rs
++++ b/src/creation_key_spec.rs
+@@ -166,3 +166,3 @@
+ ) -> bool {
+-    &&& (timed is Ok ==> result == timed->Ok_0)
++    &&& (timed is Ok && timed->Ok_0 is Ok ==> result == timed->Ok_0)
+     &&& (timed is Err ==> result == Err(unavailable))

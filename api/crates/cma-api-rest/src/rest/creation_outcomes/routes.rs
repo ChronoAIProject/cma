@@ -95,14 +95,23 @@ pub fn router(backend: Arc<dyn Backend>) -> Router {
         (status = 503, body = crate::rest::ProblemDocument)
     )
 )]
+// formal: core — Check lookup authority before decoding, bound the encoded reply, and preserve the completed outcome through the clock. | creation_key::creation_lookup_deadline
 pub(in crate::rest) async fn lookup(
     State(backend): State<Arc<dyn Backend>>,
     authority: Option<Extension<AuthorizedLookup>>,
     request: Result<Json<LookupRequest>, axum::extract::rejection::JsonRejection>,
 ) -> Response {
-    let mut response = match tokio::time::timeout(Duration::from_secs(2), async {
-        let Extension(AuthorizedLookup(owner)) = authority.ok_or(StatusCode::UNAUTHORIZED)?;
-        let Json(query) = request.map_err(|_| StatusCode::BAD_REQUEST)?;
+    use crate::creation_key::{
+        creation_lookup_body_fits, creation_lookup_deadline, creation_lookup_intake,
+        CreationLookupRefusal,
+    };
+
+    let timed = tokio::time::timeout(Duration::from_secs(2), async {
+        let (Extension(AuthorizedLookup(owner)), Json(query)) =
+            creation_lookup_intake(authority, request).map_err(|refusal| match refusal {
+                CreationLookupRefusal::Unauthenticated => StatusCode::UNAUTHORIZED,
+                CreationLookupRefusal::Malformed => StatusCode::BAD_REQUEST,
+            })?;
         let identity = query
             .identity(&owner, backend.deployment())
             .map_err(identity_status)?;
@@ -116,16 +125,15 @@ pub(in crate::rest) async fn lookup(
             result,
         };
         let encoded = serde_json::to_vec(&response).map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
-        if encoded.len() > MAX_LOOKUP_BYTES {
+        if !creation_lookup_body_fits(&encoded) {
             return Err(StatusCode::SERVICE_UNAVAILABLE);
         }
         Ok(([(header::CONTENT_TYPE, "application/json")], encoded).into_response())
     })
-    .await
-    {
-        Ok(Ok(response)) => response,
-        Ok(Err(status)) => problem(status),
-        Err(_) => problem(StatusCode::SERVICE_UNAVAILABLE),
+    .await;
+    let mut response = match creation_lookup_deadline(timed, StatusCode::SERVICE_UNAVAILABLE) {
+        Ok(response) => response,
+        Err(status) => problem(status),
     };
     response.headers_mut().insert(
         header::CACHE_CONTROL,

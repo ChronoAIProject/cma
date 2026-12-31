@@ -1,0 +1,6 @@
+--- a/src/creation_key_spec.rs
++++ b/src/creation_key_spec.rs
+@@ -160,3 +160,2 @@
+     &&& (result ==> body.len() <= 2048)
+-    &&& (body.len() <= 2048 ==> result)
+ }

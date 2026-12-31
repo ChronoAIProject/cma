@@ -1337,6 +1337,36 @@ pub fn check_creation_problem_metadata(status: u16) {
     assert(missing.0@ == "creation_outcome_unavailable"@ && missing.1@ == "Creation evidence is temporarily unavailable."@);
 }
 
+pub fn check_creation_lookup_intake(authority: Option<u8>, request: Result<u16, ()>) {
+    use cma_api_rest::creation_key::{creation_lookup_intake, CreationLookupRefusal};
+    let result = creation_lookup_intake(authority, request);
+    let invisible = creation_lookup_intake(None::<u8>, Err::<u16, ()>(()));
+    assert((authority.is_none() ==> result == Err(CreationLookupRefusal::Unauthenticated)) && invisible == Err(CreationLookupRefusal::Unauthenticated)); // checks creation_lookup_intake_rule with check_creation_lookup_intake in creation_lookup_preserves_authority_before_decoder_and_reply_bounds
+    let malformed = creation_lookup_intake(Some(9u8), Err::<u16, ()>(()));
+    let accepted = creation_lookup_intake(Some(9u8), Ok::<u16, ()>(43u16));
+    assert(malformed == Err(CreationLookupRefusal::Malformed));
+    assert(accepted == Ok((9u8, 43u16)));
+}
+
+pub fn check_creation_lookup_body(body: &[u8]) {
+    use cma_api_rest::creation_key::creation_lookup_body_fits;
+    let accepted = creation_lookup_body_fits(body);
+    let full = creation_lookup_body_fits(&[0u8; 2048]);
+    assert((body@.len() == 2048 ==> accepted) && full); // checks creation_lookup_body_rule with check_creation_lookup_body in creation_lookup_preserves_authority_before_decoder_and_reply_bounds
+    let over = creation_lookup_body_fits(&[0u8; 2049]);
+    assert((body@.len() > 2048 ==> !accepted) && !over);
+}
+
+pub fn check_creation_lookup_deadline(timed: Result<Result<u8, u16>, ()>) {
+    use cma_api_rest::creation_key::creation_lookup_deadline;
+    let result = creation_lookup_deadline(timed, 503u16);
+    let completed_error = creation_lookup_deadline(Ok::<_, ()>(Err::<u8, _>(409u16)), 503u16);
+    assert((timed is Ok && timed->Ok_0 is Err ==> result == timed->Ok_0) && completed_error == Err(409u16)); // checks creation_lookup_deadline_rule with check_creation_lookup_deadline in creation_lookup_preserves_authority_before_decoder_and_reply_bounds
+    let success = creation_lookup_deadline(Ok::<_, ()>(Ok(3u8)), 503u16);
+    let timeout = creation_lookup_deadline(Err::<Result<u8, u16>, ()>(()), 503u16);
+    assert(success == Ok(3u8) && timeout == Err(503u16));
+}
+
 }
 
 mod trigger_button_client;

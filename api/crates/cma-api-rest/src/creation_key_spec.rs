@@ -140,4 +140,25 @@ pub open spec fn creation_problem_metadata_rule(status: u16, metadata: (&str, &s
         && detail@ == "Creation evidence is temporarily unavailable."@)
 }
 
+pub open spec fn creation_lookup_intake_rule<A, Q, E>(
+    authority: Option<A>, decoded: Result<Q, E>,
+    result: Result<(A, Q), CreationLookupRefusal>,
+) -> bool {
+    &&& (authority.is_none() ==> result == Err(CreationLookupRefusal::Unauthenticated))
+    &&& (authority.is_some() && decoded is Err ==> result == Err(CreationLookupRefusal::Malformed))
+    &&& (authority.is_some() && decoded is Ok ==> result == Ok((authority.unwrap(), decoded->Ok_0)))
+}
+
+pub open spec fn creation_lookup_body_rule(body: Seq<u8>, result: bool) -> bool {
+    &&& (result ==> body.len() <= 2048)
+    &&& (body.len() <= 2048 ==> result)
+}
+
+pub open spec fn creation_lookup_deadline_rule<T, E, X>(
+    timed: Result<Result<T, E>, X>, unavailable: E, result: Result<T, E>,
+) -> bool {
+    &&& (timed is Ok ==> result == timed->Ok_0)
+    &&& (timed is Err ==> result == Err(unavailable))
+}
+
 }

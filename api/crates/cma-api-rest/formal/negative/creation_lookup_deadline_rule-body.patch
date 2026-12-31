@@ -1,0 +1,8 @@
+--- a/src/creation_key.rs
++++ b/src/creation_key.rs
+@@ -326,3 +326,4 @@
+     match timed {
+-        Ok(completed) => completed,
++        Ok(Ok(value)) => Ok(value),
++        Ok(Err(_)) => Err(unavailable),
+         Err(_) => Err(unavailable),

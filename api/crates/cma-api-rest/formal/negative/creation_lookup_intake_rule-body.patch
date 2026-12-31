@@ -1,0 +1,7 @@
+--- a/src/creation_key.rs
++++ b/src/creation_key.rs
+@@ -304,3 +304,3 @@
+     match (authority, decoded) {
+-        (None, _) => Err(CreationLookupRefusal::Unauthenticated),
++        (None, _) => Err(CreationLookupRefusal::Malformed),
+         (Some(_), Err(_)) => Err(CreationLookupRefusal::Malformed),

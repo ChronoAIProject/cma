@@ -294,3 +294,44 @@ pub fn creation_problem_metadata(status: u16) -> (&'static str, &'static str) {
         ),
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum CreationLookupRefusal {
+    Unauthenticated,
+    Malformed,
+}
+
+/// Authenticate before disclosing a decoder refusal.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures creation_lookup_intake_rule(authority, decoded, result)))]
+pub fn creation_lookup_intake<A, Q, E>(
+    authority: Option<A>,
+    decoded: Result<Q, E>,
+) -> Result<(A, Q), CreationLookupRefusal> {
+    match (authority, decoded) {
+        (None, _) => Err(CreationLookupRefusal::Unauthenticated),
+        (Some(_), Err(_)) => Err(CreationLookupRefusal::Malformed),
+        (Some(authority), Ok(query)) => Ok((authority, query)),
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub const MAX_LOOKUP_BYTES: usize = 2048;
+
+/// The encoded reply has the same size cap as the request.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures creation_lookup_body_rule(body@, result)))]
+pub fn creation_lookup_body_fits(body: &[u8]) -> bool {
+    body.len() <= MAX_LOOKUP_BYTES
+}
+
+/// A completed lookup retains its exact value or refusal.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures creation_lookup_deadline_rule(timed, unavailable, result)))]
+pub fn creation_lookup_deadline<T, E, X>(
+    timed: Result<Result<T, E>, X>,
+    unavailable: E,
+) -> Result<T, E> {
+    match timed {
+        Ok(completed) => completed,
+        Err(_) => Err(unavailable),
+    }
+}

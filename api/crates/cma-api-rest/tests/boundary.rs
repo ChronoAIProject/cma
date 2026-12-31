@@ -5368,3 +5368,31 @@ fn creation_refusal_preserves_wire_status_and_problem() {
         assert_eq!(creation_problem_metadata(status), (code, detail));
     }
 }
+
+#[test]
+fn creation_lookup_preserves_authority_before_decoder_and_reply_bounds() {
+    use cma_api_rest::creation_key::{
+        creation_lookup_body_fits, creation_lookup_deadline, creation_lookup_intake,
+        CreationLookupRefusal, MAX_LOOKUP_BYTES,
+    };
+
+    assert_eq!(
+        creation_lookup_intake(None::<&str>, Err::<&str, _>("malformed")),
+        Err(CreationLookupRefusal::Unauthenticated),
+    );
+    assert_eq!(
+        creation_lookup_intake(Some("owner"), Err::<&str, _>("malformed")),
+        Err(CreationLookupRefusal::Malformed),
+    );
+    assert_eq!(
+        creation_lookup_intake(Some("owner"), Ok::<_, ()>("original query")),
+        Ok(("owner", "original query")),
+    );
+    assert!(creation_lookup_body_fits(&[]));
+    assert!(creation_lookup_body_fits(&[0; 2_048]));
+    assert!(!creation_lookup_body_fits(&[0; 2_049]));
+    assert_eq!(MAX_LOOKUP_BYTES, 2_048);
+    assert_eq!(creation_lookup_deadline(Ok::<_, ()>(Ok("reply")), 503), Ok("reply"));
+    assert_eq!(creation_lookup_deadline(Ok::<_, ()>(Err::<(), _>(409)), 503), Err(409));
+    assert_eq!(creation_lookup_deadline(Err::<Result<(), _>, ()>(()), 503), Err(503));
+}

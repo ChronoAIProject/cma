@@ -1,0 +1,7 @@
+--- a/src/creation_key.rs
++++ b/src/creation_key.rs
+@@ -316,3 +316,3 @@
+ pub fn creation_lookup_body_fits(body: &[u8]) -> bool {
+-    body.len() <= MAX_LOOKUP_BYTES
++    body.len() < MAX_LOOKUP_BYTES
+ }

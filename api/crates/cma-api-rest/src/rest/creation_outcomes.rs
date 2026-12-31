@@ -12,7 +12,7 @@ pub(super) mod routes;
 pub use routes::{problem, router, AuthorizedLookup, Backend, Begin, Submission};
 
 pub const LOOKUP_PATH: &str = "/api/v1/sandbox-creation-outcomes/lookup";
-pub const MAX_LOOKUP_BYTES: usize = 2048;
+pub use crate::creation_key::MAX_LOOKUP_BYTES;
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq, ToSchema)]
 #[serde(rename_all = "snake_case")]
