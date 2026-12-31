@@ -296,6 +296,7 @@ impl ControlPlaneComposition {
                     standing.clone(),
                     stores.sandbox_model.clone(),
                 );
+                let worker = worker.with_pause_worker(sandbox_lifecycle.credit_pause_worker());
                 (Some(worker), Some((standing.issuer().to_owned(), sender)))
             }
             None => (None, None),

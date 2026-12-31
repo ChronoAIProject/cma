@@ -1,0 +1,140 @@
+//! Credit Pause authority and exact drain receipts at the Store boundary.
+
+use cma_core_store::credit_standing::owner_pause::{
+    credit_pause_cause, credit_pause_target_matches, CreditPauseCoordinates, CreditPauseSnapshot,
+    OwnerPauseCause,
+};
+use cma_core_store::credit_standing::{CreditObservation, CreditStopTarget};
+use layer2_core::ids::AgentCommandId;
+use layer2_core::resource_access::ResourcePolicyFence;
+use layer2_core::sandbox::agent_io::TargetedResponse;
+use layer2_core::sandbox::store::SandboxStoreError;
+use layer2_core::sandbox::Sandbox;
+use layer2_core::{AgentId, SubjectId};
+
+use super::{mongo_request_unavailable, MongoSandboxStore};
+
+#[derive(Clone, Copy)]
+pub(crate) struct CreditPauseAuthority<'a> {
+    pub(super) cause: OwnerPauseCause<'a>,
+    pub(super) observation: CreditObservation,
+}
+
+pub(crate) struct CreditInterruptReceipt {
+    pub(crate) agent: AgentId,
+    pub(crate) agent_created_at: String,
+    pub(crate) agent_runtime_generation: u64,
+    pub(crate) turn: u64,
+    pub(crate) command: AgentCommandId,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct CreditInterruptAuthority {
+    pub(crate) payer: SubjectId,
+    pub(crate) service: String,
+    pub(crate) episode: u64,
+    pub(crate) target: CreditStopTarget,
+    pub(crate) response: TargetedResponse,
+    pub(crate) command: AgentCommandId,
+    pub(crate) policy: ResourcePolicyFence,
+}
+
+// formal: core — Bind a fresh stop to the original Active Sandbox. | Sandbox and stop observations | Supply the actual stored fields to the closed target rule. | credit_pause_target_matches
+pub(super) fn matches_active_target(
+    payer: &str,
+    target: &CreditStopTarget,
+    parent: &Sandbox,
+) -> bool {
+    credit_pause_target_matches(
+        CreditPauseCoordinates {
+            payer,
+            sandbox: target.sandbox.as_str(),
+            created_at: &target.sandbox_created_at,
+            generation: target.runtime_generation,
+        },
+        Some(CreditPauseSnapshot {
+            payer: parent.owner.as_str(),
+            sandbox: parent.id.as_str(),
+            created_at: &parent.created_at,
+            status: parent.status,
+            retired_at: parent.retired_at.as_deref(),
+            generation: parent
+                .runtime
+                .as_ref()
+                .and_then(|runtime| runtime.provision_generation),
+            generation_high_water: parent.lifecycle.runtime_generation_high_water,
+        }),
+    )
+}
+
+impl CreditPauseAuthority<'_> {
+    // formal: core — Derive a credit episode key for the original Sandbox generation. | canonical serialization | Hash the exact closed episode and persisted Sandbox scope using the existing digest helper. | CreditPauseEpisode::key
+    pub(super) fn sandbox_key(
+        self,
+        target: &CreditStopTarget,
+    ) -> Result<String, SandboxStoreError> {
+        let OwnerPauseCause::CreditStop(episode) = self.cause;
+        sandbox_key(episode.key(), target)
+    }
+}
+
+// formal: no decision — Serialize the same episode and Sandbox coordinates for admission and readback.
+pub(super) fn sandbox_key(
+    episode: (&str, &str, u64),
+    target: &CreditStopTarget,
+) -> Result<String, SandboxStoreError> {
+    layer2_core::profiles::content_digest(&(
+        episode,
+        &target.sandbox,
+        &target.sandbox_created_at,
+        target.runtime_generation,
+    ))
+    .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))
+}
+
+impl<'a> CreditPauseAuthority<'a> {
+    // formal: no decision — Project the existing closed episode cause.
+    pub(crate) fn cause(self) -> OwnerPauseCause<'a> {
+        self.cause
+    }
+}
+
+pub(crate) type CreditInterruptProgress =
+    cma_core_store::credit_standing::owner_pause::CreditInterruptProgress<CreditInterruptReceipt>;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CreditPauseProgress {
+    Admitted,
+    PendingDrain,
+    TargetChanged,
+    StandingUnconfirmed,
+}
+
+impl MongoSandboxStore {
+    // formal: core — Qualify one freshly restricted episode for the persisted payer and configured billing service. | asynchronous standing read | Project the revision and episode from the fresh observation. | credit_pause_cause
+    pub(crate) async fn refresh_credit_pause<'a>(
+        &'a self,
+        payer: &'a SubjectId,
+    ) -> Result<Option<CreditPauseAuthority<'a>>, SandboxStoreError> {
+        let Some(standing) = self.credit_standing() else {
+            return Ok(None);
+        };
+        let Some(service) = standing.credit_stop_service() else {
+            return Ok(None);
+        };
+        let Some(observation) = standing
+            .refresh_restriction(payer)
+            .await
+            .map_err(mongo_request_unavailable)?
+        else {
+            return Ok(None);
+        };
+        Ok(credit_pause_cause(
+            payer.as_str(),
+            service,
+            observation.revision,
+            observation.restricted_since_revision,
+        )
+        .map(|cause| CreditPauseAuthority { cause, observation }))
+    }
+}

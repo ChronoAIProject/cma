@@ -1,7 +1,9 @@
 //! Page the current owners of active Sandboxes for standing refresh.
 
 use super::MongoSandboxStore;
-use cma_core_store::credit_standing::{CreditAdmission, CreditPreflight, CreditStart};
+use cma_core_store::credit_standing::{
+    CreditAdmission, CreditPreflight, CreditStart, CreditStopAction, CreditStopTarget,
+};
 use futures_util::TryStreamExt;
 use layer2_core::{
     sandbox::{store::SandboxStoreError, Sandbox, SandboxStatus},
@@ -134,6 +136,63 @@ impl MongoSandboxStore {
             &required,
         )
         .map_err(|_| "account credit standing authority is incomplete")
+    }
+
+    /// Discover candidates only. The guarded stop writer rechecks the same
+    /// payer, birth and generation on its own transaction before every effect.
+    // formal: blocked — Page persisted Active target candidates with their decoded generation. | MongoDB driver | Reuse the complete Sandbox decoder and continue after the last scanned string identity, even if no row qualified. | credit_target_scan_advances_over_invalid_rows_and_preserves_the_exact_generation
+    pub(crate) async fn active_credit_target_page(
+        &self,
+        payer: &SubjectId,
+        after: &str,
+    ) -> Result<(Vec<CreditStopTarget>, Option<String>)> {
+        let mut rows = self
+            .sandboxes
+            .find(doc! {
+                "owner": payer.as_str(),
+                "_id": { "$gt": after },
+                "status": SandboxStatus::Active.as_str(),
+                "retired_at": Bson::Null,
+                // Mongo equality can also match an array element.
+                "$expr": { "$and": [
+                    { "$eq": [{ "$type": "$owner" }, "string"] },
+                    { "$eq": [{ "$type": "$status" }, "string"] },
+                    { "$eq": [{ "$type": "$_id" }, "string"] },
+                ] },
+            })
+            .sort(doc! { "_id": 1 })
+            .limit(PAGE_LIMIT)
+            .await?;
+        let mut targets = Vec::new();
+        let mut count = 0;
+        let mut last = None;
+        while let Some(row) = rows.try_next().await? {
+            let id = row.get_str("_id").map_err(Error::custom)?;
+            count += 1;
+            last = Some(id.to_owned());
+            let sandbox = match crate::store::sandboxes::read_sandbox(&row) {
+                Ok(sandbox) => sandbox,
+                Err(_) => {
+                    tracing::warn!("could not read an Active Sandbox credit-stop target");
+                    continue;
+                }
+            };
+            let Some(runtime_generation) = sandbox
+                .runtime
+                .and_then(|runtime| runtime.provision_generation)
+                .filter(|generation| *generation > 0)
+            else {
+                continue;
+            };
+            targets.push(CreditStopTarget {
+                sandbox: sandbox.id,
+                sandbox_created_at: sandbox.created_at,
+                runtime_generation,
+                action: CreditStopAction::Pause,
+            });
+        }
+        let next_after = if count == PAGE_LIMIT { last } else { None };
+        Ok((targets, next_after))
     }
 
     pub(crate) async fn active_credit_owner_page(

@@ -445,6 +445,58 @@ enum EvidenceError {
     LegacyContradiction(u64),
 }
 
+// formal: blocked — Read the original response's verified terminal after a credit Interrupt closes without a cancel outcome. | MongoDB driver | Reuse the same segmented or legacy command-evidence reader and its terminal-observation check. | credit_pause_verifies_exact_settled_interrupt
+pub(super) async fn credit_source_drained(
+    store: &MongoSandboxStore,
+    interrupt: &AdmittedAgentCommand,
+    binding: &layer2_core::sandbox::agent_io::TargetedControlBinding,
+    authority: &crate::store::credit_stop::CreditInterruptAuthority,
+    generation: u64,
+    session: &mut ClientSession,
+) -> Result<bool, ApplyError> {
+    let Some(source_row) = store
+        .agent_commands
+        .find_one(doc! { "_id": binding.response_command_id.as_str() })
+        .session(&mut *session)
+        .await?
+    else {
+        return Ok(false);
+    };
+    let source = records::read(&source_row)?;
+    binding.validate_response(interrupt, &source)?;
+    if !source.status.is_terminal()
+        || source
+            .work
+            .dispatch
+            .as_ref()
+            .map(|dispatch| dispatch.runtime_generation)
+            != Some(generation)
+    {
+        return Ok(false);
+    }
+    let Some(row) = store
+        .agents
+        .find_one(doc! { "_id": source.receipt.envelope.agent_id.as_str() })
+        .session(&mut *session)
+        .await?
+    else {
+        return Ok(false);
+    };
+    let agent = read_agent(&row).map_err(domain_error)?;
+    if agent.created_at != binding.agent_created_at
+        || agent.sandbox_id != authority.target.sandbox
+        || agent.owner != authority.payer
+        || agent.conversation.active_turn == Some(binding.turn_sequence)
+    {
+        return Ok(false);
+    }
+    match load_evidence(store, &agent, &row, &source, None, session).await {
+        Ok((evidence, _)) => Ok(evidence.matches_terminal_observation(&source, &agent)?),
+        Err(EvidenceError::Apply(error)) => Err(error),
+        Err(EvidenceError::Block(_) | EvidenceError::LegacyContradiction(_)) => Ok(false),
+    }
+}
+
 async fn load_evidence(
     store: &MongoSandboxStore,
     agent: &layer2_core::sandbox::Agent,

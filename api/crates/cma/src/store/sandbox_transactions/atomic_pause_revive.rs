@@ -16,6 +16,11 @@ mod admission;
 mod agents;
 #[path = "atomic_pause_revive/command.rs"]
 mod command;
+#[path = "atomic_pause_revive/credit.rs"]
+mod credit;
+#[cfg(test)]
+#[path = "atomic_pause_revive/credit_tests.rs"]
+mod credit_tests;
 #[path = "atomic_pause_revive/dispatch.rs"]
 mod dispatch;
 #[path = "atomic_pause_revive/pause.rs"]
@@ -73,6 +78,7 @@ pub(in crate::store) enum RetainedPauseCause<'a> {
     PrepaidFunding,
     Inactivity { eligible_at: &'a str },
     SpendStop,
+    CreditStop(credit::GuardedCreditPause<'a>),
 }
 
 /// The boot and payload that are authorized to receive one retained reopen.

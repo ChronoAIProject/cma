@@ -155,6 +155,10 @@ impl CreditHintSink for CreditStanding {
 
 #[async_trait]
 impl OwnerCreditStanding for CreditStanding {
+    fn credit_stop_service(&self) -> Option<&str> {
+        Some(&self.service_id)
+    }
+
     async fn preflight(&self, payer: &SubjectId, start: CreditStart) -> Result<CreditPreflight> {
         let cached = self
             .store(&self.database)

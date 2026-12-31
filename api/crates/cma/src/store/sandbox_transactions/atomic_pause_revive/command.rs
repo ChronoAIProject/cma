@@ -30,6 +30,7 @@ use mongodb::bson::{self, doc, Bson, Document};
 use mongodb::ClientSession;
 
 use super::super::transaction::validate_retained_admission;
+use super::admission::PauseCohortStage;
 use super::{
     conflict, corrupt, db_unavailable, domain_error, guarded_error, RetainedPause,
     RetainedPauseCause, SameImageRevive,
@@ -352,14 +353,16 @@ impl MongoSandboxStore {
                         )
                         .await?;
                     match cohort {
-                        Some(staged) => staged,
-                        None if matches!(authority, LifecycleAdmission::DurableControl(_)) => {
+                        PauseCohortStage::Staged(session, pausing) => (session, pausing),
+                        PauseCohortStage::Busy
+                            if matches!(authority, LifecycleAdmission::DurableControl(_)) =>
+                        {
                             return Ok((
                                 SandboxLifecycleCommandResult::NotEligible(expected.clone()),
                                 None,
                             ));
                         }
-                        None => return Err(conflict()),
+                        _ => return Err(conflict()),
                     }
                 }
                 SandboxLifecycleCommandKind::Revive { cause } => {
@@ -393,6 +396,27 @@ impl MongoSandboxStore {
                 .await?;
             (session, candidate)
         };
+        let receipt = self
+            .mark_lifecycle_command(session, &row, &sandbox, &command.requested_at, event)
+            .await?;
+        let outcome = SandboxLifecycleCommandOutcome {
+            sandbox,
+            disposition: SandboxLifecycleCommandDisposition::Scheduled,
+        };
+        Ok((
+            SandboxLifecycleCommandResult::Accepted(outcome),
+            Some(receipt),
+        ))
+    }
+
+    pub(super) async fn mark_lifecycle_command(
+        &self,
+        session: &mut ClientSession,
+        row: &Document,
+        sandbox: &Sandbox,
+        at: &str,
+        kind: SandboxEventKind,
+    ) -> Result<LifecycleCommandReceipt, ApplyError> {
         let previous = row
             .get_i64("last_seq")
             .map_err(|error| corrupt(error.to_string()))?;
@@ -403,13 +427,13 @@ impl MongoSandboxStore {
         let event = SandboxEvent {
             sandbox_id: sandbox.id.clone(),
             seq,
-            appended_at: command.requested_at.clone(),
-            kind: event,
+            appended_at: at.to_owned(),
+            kind,
         };
         // Keep the exact result in the event's durable receipt so a worker
         // can advance the Sandbox while an ambiguous commit is reconciled.
         let digest =
-            layer2_core::profiles::content_digest(&(&sandbox, sandbox.operation_lease(), &event))
+            layer2_core::profiles::content_digest(&(sandbox, sandbox.operation_lease(), &event))
                 .map_err(|error| corrupt(error.to_string()))?;
         let marked = self
             .sandbox_events
@@ -423,14 +447,7 @@ impl MongoSandboxStore {
         if marked.matched_count != 1 {
             return Err(ApplyError::Domain(SandboxStoreError::SequenceConflict));
         }
-        let outcome = SandboxLifecycleCommandOutcome {
-            sandbox,
-            disposition: SandboxLifecycleCommandDisposition::Scheduled,
-        };
-        Ok((
-            SandboxLifecycleCommandResult::Accepted(outcome),
-            Some(LifecycleCommandReceipt { event, digest }),
-        ))
+        Ok(LifecycleCommandReceipt { event, digest })
     }
 
     async fn stage_lifecycle_cancellation(

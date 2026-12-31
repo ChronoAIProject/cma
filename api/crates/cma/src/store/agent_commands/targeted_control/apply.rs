@@ -26,6 +26,7 @@ pub(super) async fn apply(
     replacement: Option<&CommandReservation>,
     queued: Option<&QueuedInterruptBinding>,
     credit: Option<&CreditPreflight>,
+    stop: Option<super::credit_stop::StopFence<'_>>,
     session: &mut ClientSession,
 ) -> Result<(TargetedControlInspection, Option<Box<AdmittedAgentCommand>>), ApplyError> {
     let (agent, agent_row, parent, output_floor, has_presentation, commands) =
@@ -170,7 +171,7 @@ pub(super) async fn apply(
         message
     });
     let binding = request.binding_for(&command.envelope.command_id, &response)?;
-    let cancel = if let Some(deadline) = cancel_deadline {
+    let mut cancel = if let Some(deadline) = cancel_deadline {
         let dispatch = response
             .work
             .dispatch
@@ -190,6 +191,15 @@ pub(super) async fn apply(
     } else {
         None
     };
+    if let Some(stop) = stop {
+        if !stop.fence(store, &parent, session).await? {
+            return Ok((TargetedControlInspection::NotAdmitted, None));
+        }
+        cancel
+            .as_mut()
+            .ok_or(CommandLedgerError::Corrupt)?
+            .insert("credit_stop", stop.retained(&request.command.policy)?);
+    }
     let guard = reserve::ReservationGuard::Control {
         response_fence: &response_fence,
         binding: &binding,
