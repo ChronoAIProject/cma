@@ -43,6 +43,8 @@ pub mod agent_worker {
 }
 pub mod capacity_scheduler;
 pub mod capacity_scheduler_rules;
+pub mod credential_delivery;
+pub mod credential_delivery_rules;
 pub mod credential_fingerprint;
 pub mod credential_material;
 pub mod credential_material_rules;
@@ -105,6 +107,8 @@ pub mod reconciliation_updates;
 pub mod retained_control_rules;
 pub mod retained_reaches;
 pub mod retained_recovery;
+pub mod retired_purge;
+pub mod retired_purge_rules;
 pub mod retirement_rules;
 pub mod retry_rules;
 pub mod review_rules;

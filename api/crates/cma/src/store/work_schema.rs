@@ -138,7 +138,7 @@ pub(super) fn hydrate_sandbox_operation(
     Ok(())
 }
 
-pub(crate) use admitted::ActiveReceiverPurpose;
+pub(crate) use admitted::{ActiveReceiverPurpose, SealedRetirement};
 pub(super) use cma_core_store::work_schema::numbered_phase::exact_integer;
 
 pub(super) fn sandbox_phase_filter(

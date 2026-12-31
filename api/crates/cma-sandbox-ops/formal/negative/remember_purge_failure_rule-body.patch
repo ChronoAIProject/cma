@@ -1,0 +1,7 @@
+--- a/src/retired_purge_rules.rs
++++ b/src/retired_purge_rules.rs
+@@ -34,3 +34,3 @@
+ pub fn remember_purge_failure(failure: PurgeFailure, saw_error: bool) -> bool {
+-    matches!(failure, PurgeFailure::Other) && !saw_error
++    matches!(failure, PurgeFailure::Other | PurgeFailure::Conflict) && !saw_error
+ }

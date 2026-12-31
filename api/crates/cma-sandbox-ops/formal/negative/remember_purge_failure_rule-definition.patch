@@ -1,0 +1,7 @@
+--- a/src/retired_purge_rules_spec.rs
++++ b/src/retired_purge_rules_spec.rs
+@@ -10,3 +10,3 @@
+ ) -> bool {
+-    !result <==> (saw_error || failure is Conflict || failure is NotFound)
++    !result <==> (saw_error || failure is NotFound)
+ }

@@ -1531,3 +1531,9 @@ include!("turn_timeout_client.rs");
 
 #[path = "reconciliation_platform_client.rs"]
 mod reconciliation_platform_client;
+
+#[path = "retired_purge_client.rs"]
+mod retired_purge_client;
+
+#[path = "credential_delivery_client.rs"]
+mod credential_delivery_client;

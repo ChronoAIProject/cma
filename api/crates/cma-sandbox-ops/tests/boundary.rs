@@ -2629,3 +2629,9 @@ mod reconciliation_platform;
 
 #[path = "boundary/scheduler_diagnostics.rs"]
 mod scheduler_diagnostics;
+
+#[path = "boundary/retired_purge.rs"]
+mod retired_purge;
+
+#[path = "boundary/credential_delivery.rs"]
+mod credential_delivery;

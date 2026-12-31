@@ -4123,3 +4123,57 @@ items = [
     "sandbox::reconciliation_platform_rules::platform_spend_evaluation",
     "sandbox::reconciliation_platform_rules::platform_spend_probe",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Own the page decisions and ordered effects behind the registered store and receiver ports."
+items = [
+    "retired_purge",
+    "retired_purge::RetiredPurgePage",
+    "retired_purge::RetiredPurgePage::next",
+    "retired_purge::RetiredPurgePage::rows",
+    "retired_purge::RetiredPurgePort",
+    "retired_purge::RetiredPurgePort::Reservation",
+    "retired_purge::RetiredPurgePort::Row",
+    "retired_purge::RetiredPurgePort::claim",
+    "retired_purge::RetiredPurgePort::due",
+    "retired_purge::RetiredPurgePort::identity",
+    "retired_purge::RetiredPurgePort::placement_accepts",
+    "retired_purge::RetiredPurgePort::purge",
+    "retired_purge::RetiredPurgePort::renew",
+    "retired_purge::RetiredPurgePort::reserve",
+    "retired_purge::run",
+    "retired_purge_rules",
+    "retired_purge_rules::PurgeFailure",
+    "retired_purge_rules::PurgeFailure::Conflict",
+    "retired_purge_rules::PurgeFailure::NotFound",
+    "retired_purge_rules::PurgeFailure::Other",
+    "retired_purge_rules::RetiredPurgeOutcome",
+    "retired_purge_rules::RetiredPurgeOutcome::Deferred",
+    "retired_purge_rules::RetiredPurgeOutcome::Purged",
+    "retired_purge_rules::remember_purge_failure",
+    "retired_purge_rules::retired_purge_count",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Own the page decisions and ordered effects behind the registered store and receiver ports."
+items = [
+    "credential_delivery",
+    "credential_delivery::CredentialDeliveryPort",
+    "credential_delivery::CredentialDeliveryPort::Proof",
+    "credential_delivery::CredentialDeliveryPort::Reservation",
+    "credential_delivery::CredentialDeliveryPort::confirm",
+    "credential_delivery::CredentialDeliveryPort::due",
+    "credential_delivery::CredentialDeliveryPort::maintain",
+    "credential_delivery::CredentialDeliveryPort::placement_accepts",
+    "credential_delivery::CredentialDeliveryPort::reserve",
+    "credential_delivery::run",
+    "credential_delivery_rules",
+    "credential_delivery_rules::CredentialDeliveryError",
+    "credential_delivery_rules::CredentialDeliveryError::Conflict",
+    "credential_delivery_rules::CredentialDeliveryError::Other",
+    "credential_delivery_rules::credential_delivery_count",
+    "credential_delivery_rules::credential_delivery_page_full",
+    "credential_delivery_rules::remember_credential_delivery_error",
+]

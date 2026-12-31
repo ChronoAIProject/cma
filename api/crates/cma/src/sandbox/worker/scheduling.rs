@@ -18,10 +18,10 @@ use std::sync::Arc;
 use std::time::SystemTime;
 use tokio::sync::Mutex as AsyncMutex;
 
-mod credential_receiver;
+mod credential_receiver_port;
 pub(super) mod receiver_authority;
-mod retired_purge;
-pub(super) use credential_receiver::RegisteredCredentialReceiver;
+mod retired_purge_port;
+pub(super) use credential_receiver_port::RegisteredCredentialReceiver;
 use receiver_authority::SandboxDispatchAuthority;
 
 const SWEEP_PAGES: usize = 4;

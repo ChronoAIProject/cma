@@ -1,0 +1,7 @@
+--- a/src/retired_purge_rules.rs
++++ b/src/retired_purge_rules.rs
+@@ -27,3 +27,3 @@
+         RetiredPurgeOutcome::Purged => 1,
+-        RetiredPurgeOutcome::Deferred => 0,
++        RetiredPurgeOutcome::Deferred => 1,
+     }

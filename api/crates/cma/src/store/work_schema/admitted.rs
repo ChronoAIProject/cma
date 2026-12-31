@@ -13,7 +13,8 @@ use layer2_core::{sandbox_shard_id, SandboxId};
 
 mod renewal;
 mod retirement;
-pub(in crate::store) use retirement::{RetirementPage, SealedRetirement};
+pub(in crate::store) use retirement::RetirementPage;
+pub(crate) use retirement::SealedRetirement;
 
 const ACTIVE_RECEIVER_GRANT_MS: i64 = 3_000;
 
