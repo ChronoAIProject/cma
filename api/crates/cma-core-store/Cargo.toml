@@ -1246,6 +1246,18 @@ items = [
     "agent_capacity_recovery::agent_fence::recovery_agent_fence_filter",
 ]
 
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Preserve the exact capacity recovery outcome after the guarded MongoDB commit."
+items = [
+    "agent_capacity_recovery::commit_result",
+    "agent_capacity_recovery::commit_result::RecoveryCommit",
+    "agent_capacity_recovery::commit_result::RecoveryCommit::Recorded",
+    "agent_capacity_recovery::commit_result::RecoveryCommit::KnownAbort",
+    "agent_capacity_recovery::commit_result::RecoveryCommit::Unknown",
+    "agent_capacity_recovery::commit_result::recovery_commit_result",
+]
+
 [[package.metadata.cma.does_not]]
 check = "person"
 text = "Keep service readiness, migration scheduling and transactions involving multiple domain owners in the application."
