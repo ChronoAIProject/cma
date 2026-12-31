@@ -15,6 +15,19 @@ HIR_CALL = re.compile(
 HIR_NESTED_BODY = re.compile(
     r"^( +)(?:Closure \{\n|(?:AnonConst|ConstBlock) \{\n\1    hir_id: [^\n]+,\n)"
     rf"\1    def_id: ({DEFINITION}),$", re.MULTILINE)
+HIR_ASYNC_FUNCTION = re.compile(
+    r"^ {12}value: Expr \{\n"
+    rf" {{16}}hir_id: HirId\({DEFINITION}\.(?P<body_id>\d+)\),\n"
+    r" {16}kind: Closure\(\n"
+    r" {20}Closure \{\n"
+    rf" {{24}}def_id: (?P<definition>{DEFINITION}),\n"
+    r"(?: {24}[^\n]*\n)*?"
+    r" {24}kind: Coroutine\(\n"
+    r" {28}Desugared\(\n"
+    r" {32}Async,\n"
+    r" {32}Fn,\n"
+    r" {28}\),\n"
+    r" {24}\),$", re.MULTILINE)
 THIR_EXPR_KIND = re.compile(r"\A            kind: (\w+)")
 # Rustc builds expressions in operand order. Check standalone array
 # elements and expression-valued fields, excluding types and source spans.
@@ -45,6 +58,13 @@ def call_sites(hir):
 
 def nested_bodies(hir):
     return tuple(definition for _, definition in HIR_NESTED_BODY.findall(hir))
+
+
+def async_function_body(hir, body_id):
+    """Identify the function's own coroutine, excluding other nested bodies."""
+    bodies = [match["definition"] for match in HIR_ASYNC_FUNCTION.finditer(hir)
+              if match["body_id"] == body_id]
+    return bodies[0] if len(bodies) == 1 else ""
 
 
 def unit_variants(hir):
@@ -549,8 +569,8 @@ def resolve_choices(items, stream, drop_free, mir_calls):
     decisions = {key: fn.decision or "match" for key, fn in functions.items()
                  if fn.choice or (fn.matches and key not in tags)}
     for key, item in functions.items():
-        # Keep direct local calls even in bodies with a branch. A function
-        # value or an uninvoked closure is not a call by the enclosing body.
+        # Include the outer coroutine of an async function. Other nested
+        # bodies may be uninvoked, and calling an async callee only creates a future.
         item.call_records_complete = key in records
         if key in complete:
             # Retain one slot per source call. Removing duplicates, sorting
@@ -559,14 +579,15 @@ def resolve_choices(items, stream, drop_free, mir_calls):
             for index, site in enumerate(item.call_sites, 1):
                 target, _, constructor, owner, _, name = calls[site][0]
                 callee = functions.get(target)
-                if (not constructor and owner == key and target in complete
-                        and callee and (callee.free or callee.inherent)):
+                direct = owner in (key, item.async_body)
+                if (not constructor and direct and target in complete
+                        and callee and not callee.async_body and (callee.free or callee.inherent)):
                     local.append(target)
                 else:
                     local.append("")
                     # Keep direct typed targets for review only. A nested
                     # body, constructor or unresolved call supplies no name.
-                    if owner == key and target and not constructor:
+                    if direct and target and not constructor:
                         item.outside_definitions[index] = target, name
             item.callees = tuple(local)
         if key in decisions:
