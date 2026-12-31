@@ -1066,3 +1066,6 @@ mod recovery_current_result;
 
 #[path = "boundary/recovery_receipt_binding.rs"]
 mod recovery_receipt_binding;
+
+#[path = "boundary/agent_log_segment_scan.rs"]
+mod agent_log_segment_scan;
