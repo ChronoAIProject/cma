@@ -1,0 +1,5 @@
+--- a/src/transcript_rows_spec.rs
++++ b/src/transcript_rows_spec.rs
+@@ -33,1 +33,1 @@
+-    valid <==> (queued == Some(owner) && owner < turn) || (queued is None && turn < owner)
++    valid ==> (queued == Some(owner) && owner < turn) || (queued is None && turn < owner)

@@ -1,0 +1,5 @@
+--- a/src/transcript_rows.rs
++++ b/src/transcript_rows.rs
+@@ -58,1 +58,1 @@
+-            Some(last) => last < turn,
++            Some(last) => last <= turn,

@@ -1,0 +1,5 @@
+--- a/src/live_fragment_text.rs
++++ b/src/live_fragment_text.rs
+@@ -22,1 +22,1 @@
+-    Some(value.split_at(start).1)
++    Some(value.split_at(start).0)

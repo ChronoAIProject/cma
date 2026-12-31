@@ -1,0 +1,5 @@
+--- a/src/capture_window.rs
++++ b/src/capture_window.rs
+@@ -37,1 +37,1 @@
+-        Some(active) => turn <= active,
++        Some(active) => turn >= active,

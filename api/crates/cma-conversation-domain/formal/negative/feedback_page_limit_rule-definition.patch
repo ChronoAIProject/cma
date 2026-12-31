@@ -1,0 +1,5 @@
+--- a/src/feedback_page_spec.rs
++++ b/src/feedback_page_spec.rs
+@@ -4,1 +4,1 @@
+-    valid <==> 1 <= limit <= 200
++    valid ==> 1 <= limit <= 200

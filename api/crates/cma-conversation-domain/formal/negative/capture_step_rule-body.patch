@@ -1,0 +1,5 @@
+--- a/src/capture_replay.rs
++++ b/src/capture_replay.rs
+@@ -87,1 +87,1 @@
+-            before.active_turn == Some(turn)
++            before.active_turn.is_some()

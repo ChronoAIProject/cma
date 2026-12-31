@@ -1,0 +1,5 @@
+--- a/src/capture_replay.rs
++++ b/src/capture_replay.rs
+@@ -128,1 +128,1 @@
+-        && if replay.pending_stop {
++        && if replay.pending_stop && !same_status {

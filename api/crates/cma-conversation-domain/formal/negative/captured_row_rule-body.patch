@@ -1,0 +1,5 @@
+--- a/src/capture_window.rs
++++ b/src/capture_window.rs
+@@ -76,1 +76,1 @@
+-        && row_seq - after_seq - 1 == offset
++        && row_seq - after_seq - 1 >= offset

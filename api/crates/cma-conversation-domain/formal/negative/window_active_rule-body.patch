@@ -1,0 +1,5 @@
+--- a/src/transcript_rows.rs
++++ b/src/transcript_rows.rs
+@@ -132,1 +132,1 @@
+-    through != last_seq || active == Some(turn)
++    through != last_seq || active.is_some()

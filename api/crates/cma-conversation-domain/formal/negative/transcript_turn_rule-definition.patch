@@ -1,0 +1,5 @@
+--- a/src/transcript_rows_spec.rs
++++ b/src/transcript_rows_spec.rs
+@@ -16,1 +16,1 @@
+-    valid <==> !open && 0 < turn && (last matches Some(previous) ==> previous < turn)
++    valid ==> !open && 0 < turn && (last matches Some(previous) ==> previous < turn)

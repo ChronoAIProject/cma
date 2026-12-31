@@ -1,0 +1,5 @@
+--- a/src/transcript_rows.rs
++++ b/src/transcript_rows.rs
+@@ -124,1 +124,1 @@
+-    previous < sequence && sequence < end
++    previous < sequence && sequence <= end

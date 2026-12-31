@@ -1,0 +1,5 @@
+--- a/src/transcript_rows_spec.rs
++++ b/src/transcript_rows_spec.rs
+@@ -48,1 +48,1 @@
+-    inside <==> previous < sequence < end
++    inside ==> previous < sequence < end

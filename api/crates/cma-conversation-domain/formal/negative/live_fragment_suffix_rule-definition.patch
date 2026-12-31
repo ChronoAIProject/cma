@@ -1,0 +1,5 @@
+--- a/src/live_fragment_text_spec.rs
++++ b/src/live_fragment_text_spec.rs
+@@ -10,1 +10,1 @@
+-        Some(text) => boundary && text.spec_bytes() =~= bytes.skip(start as int),
++        Some(text) => boundary,

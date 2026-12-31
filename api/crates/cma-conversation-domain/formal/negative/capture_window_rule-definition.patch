@@ -1,0 +1,5 @@
+--- a/src/capture_window_spec.rs
++++ b/src/capture_window_spec.rs
+@@ -7,1 +7,1 @@
+-    accepted == (before_revision < after_revision <= before_revision as int + 64
++    accepted ==> (before_revision < after_revision <= before_revision as int + 64

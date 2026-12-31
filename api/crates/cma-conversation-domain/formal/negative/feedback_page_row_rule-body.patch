@@ -1,0 +1,5 @@
+--- a/src/feedback_page.rs
++++ b/src/feedback_page.rs
+@@ -36,1 +36,1 @@
+-    previous < sequence && sequence <= through
++    previous <= sequence && sequence <= through

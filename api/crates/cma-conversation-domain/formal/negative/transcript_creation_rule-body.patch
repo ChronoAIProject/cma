@@ -1,0 +1,5 @@
+--- a/src/transcript_rows.rs
++++ b/src/transcript_rows.rs
+@@ -41,1 +41,1 @@
+-    if sequence != 1 || !same_lineage {
++    if sequence != 1 {

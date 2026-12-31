@@ -1,0 +1,5 @@
+--- a/src/transcript_page.rs
++++ b/src/transcript_page.rs
+@@ -42,1 +42,1 @@
+-    if after < before_turn || after >= end {
++    if after < before_turn || after > end {

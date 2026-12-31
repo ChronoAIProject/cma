@@ -1,0 +1,5 @@
+--- a/src/feedback_page_spec.rs
++++ b/src/feedback_page_spec.rs
+@@ -15,1 +15,1 @@
+-    valid <==> previous < sequence <= through
++    valid ==> previous < sequence <= through

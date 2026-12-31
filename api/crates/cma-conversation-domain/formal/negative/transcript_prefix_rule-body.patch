@@ -1,0 +1,5 @@
+--- a/src/capture_replay.rs
++++ b/src/capture_replay.rs
+@@ -33,1 +33,1 @@
+-    current.last_seq > before.last_seq && current.revision >= before.revision
++    current.last_seq >= before.last_seq && current.revision >= before.revision

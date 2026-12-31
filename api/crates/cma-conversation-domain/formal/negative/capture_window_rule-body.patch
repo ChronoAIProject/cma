@@ -1,0 +1,5 @@
+--- a/src/capture_window.rs
++++ b/src/capture_window.rs
+@@ -25,1 +25,1 @@
+-    ) && matches!(through_seq.checked_sub(after_seq), Some(count) if count > 0 && count <= max_entries)
++    ) && matches!(through_seq.checked_sub(after_seq), Some(count) if count <= max_entries)

@@ -1,0 +1,5 @@
+--- a/src/transcript_rows_spec.rs
++++ b/src/transcript_rows_spec.rs
+@@ -43,1 +43,1 @@
+-        None => last <= turn || last <= owner,
++        None => true,

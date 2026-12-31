@@ -1,0 +1,5 @@
+--- a/src/capture_replay.rs
++++ b/src/capture_replay.rs
+@@ -25,1 +25,1 @@
+-        && after.active_turn == before.active_turn
++        && after.active_turn.is_some() == before.active_turn.is_some()

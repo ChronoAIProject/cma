@@ -1,0 +1,5 @@
+--- a/src/transcript_rows.rs
++++ b/src/transcript_rows.rs
+@@ -82,1 +82,1 @@
+-        (Some(held), Some(generation), Some((id, logged))) => held == id && generation == logged,
++        (Some(held), Some(generation), Some((id, logged))) => held == id && generation >= logged,

@@ -1,0 +1,5 @@
+--- a/src/feedback_page.rs
++++ b/src/feedback_page.rs
+@@ -24,1 +24,1 @@
+-    } else if returned - limit == 1 {
++    } else if returned - limit <= 2 {

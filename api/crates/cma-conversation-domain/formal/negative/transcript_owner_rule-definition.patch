@@ -1,0 +1,5 @@
+--- a/src/transcript_rows_spec.rs
++++ b/src/transcript_rows_spec.rs
+@@ -20,1 +20,1 @@
+-    valid <==> (owner || answered ==> steering)
++    valid ==> (owner || answered ==> steering)

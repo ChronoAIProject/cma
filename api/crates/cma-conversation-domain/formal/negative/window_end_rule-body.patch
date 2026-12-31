@@ -1,0 +1,5 @@
+--- a/src/transcript_rows.rs
++++ b/src/transcript_rows.rs
+@@ -112,1 +112,1 @@
+-    if end > turn && owner < end {
++    if end > turn {

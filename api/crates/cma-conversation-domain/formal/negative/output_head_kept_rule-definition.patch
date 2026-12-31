@@ -1,0 +1,5 @@
+--- a/src/capture_replay_spec.rs
++++ b/src/capture_replay_spec.rs
+@@ -4,1 +4,1 @@
+-    kept == (before.revision < after.revision && same_status
++    kept ==> (before.revision < after.revision && same_status
