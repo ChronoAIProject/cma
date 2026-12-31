@@ -1,0 +1,7 @@
+--- a/src/owner_pause/pause_admission_spec.rs
++++ b/src/owner_pause/pause_admission_spec.rs
+@@ -13,3 +13,3 @@
+ ) -> bool {
+-    replay <==> ((status is Pausing || status is Paused) && credit_cause
++    replay ==> ((status is Pausing || status is Paused) && credit_cause
+         && (operation matches Some(id) && id@ == expected@))

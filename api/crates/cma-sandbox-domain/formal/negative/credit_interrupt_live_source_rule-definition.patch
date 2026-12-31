@@ -1,0 +1,7 @@
+--- a/src/owner_pause/interrupt_authority_spec.rs
++++ b/src/owner_pause/interrupt_authority_spec.rs
+@@ -43,3 +43,3 @@
+ ) -> bool {
+-    accepted <==> (!terminal && (dispatch_generation matches Some(generation) && generation == expected_generation))
++    accepted ==> (!terminal && (dispatch_generation matches Some(generation) && generation == expected_generation))
+ }

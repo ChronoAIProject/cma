@@ -1,0 +1,81 @@
+//! Credit stop effects allowed by the original transaction's commit result.
+
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+include!("stop_commit_spec.rs");
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub enum CreditStopWrite {
+    Interrupt,
+    Pause,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub enum CreditStopCommit<E> {
+    Committed,
+    Retry,
+    Unknown(E),
+    Failed(E),
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum CreditStopCommitEffect<E> {
+    Notify,
+    Pending,
+    ConfirmPause(E),
+    Unavailable(E),
+}
+
+// Rule — Notify only on a known commit. A possibly committed Pause must read its exact receipt before notification.
+#[cfg_attr(verus_keep_ghost, verus_spec(effect => ensures credit_stop_commit_rule(write, commit, effect)))]
+pub fn credit_stop_commit_effect<E>(
+    write: CreditStopWrite, commit: CreditStopCommit<E>,
+) -> CreditStopCommitEffect<E> {
+    match (write, commit) {
+        (_, CreditStopCommit::Committed) => CreditStopCommitEffect::Notify,
+        (_, CreditStopCommit::Retry) => CreditStopCommitEffect::Pending,
+        (CreditStopWrite::Interrupt, CreditStopCommit::Unknown(_)) => CreditStopCommitEffect::Pending,
+        (CreditStopWrite::Pause, CreditStopCommit::Unknown(error)) => CreditStopCommitEffect::ConfirmPause(error),
+        (_, CreditStopCommit::Failed(error)) => CreditStopCommitEffect::Unavailable(error),
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CreditInterruptAdmissionEffect {
+    Commit,
+    Retain,
+}
+
+// Rule — Only a pending newly staged Interrupt can commit; replays, refusals and changed targets return after abort.
+#[cfg_attr(verus_keep_ghost, verus_spec(effect => ensures credit_interrupt_admission_rule(staged, pending, effect)))]
+pub fn credit_interrupt_admission_effect(staged: bool, pending: bool) -> CreditInterruptAdmissionEffect {
+    if staged && pending {
+        CreditInterruptAdmissionEffect::Commit
+    } else {
+        CreditInterruptAdmissionEffect::Retain
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CreditInterruptBodyError {
+    Changed,
+    Busy,
+    Unavailable,
+}
+
+// Rule — Retryable driver errors or a busy control wait, while a stale target stops the current pass.
+#[cfg_attr(verus_keep_ghost, verus_spec(route => ensures credit_interrupt_body_error_rule(changed, busy, retryable, route)))]
+pub fn credit_interrupt_body_error(changed: bool, busy: bool, retryable: bool) -> CreditInterruptBodyError {
+    if changed {
+        CreditInterruptBodyError::Changed
+    } else if busy || retryable {
+        CreditInterruptBodyError::Busy
+    } else {
+        CreditInterruptBodyError::Unavailable
+    }
+}

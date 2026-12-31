@@ -1,5 +1,6 @@
 //! Credit Pause authority and exact drain receipts at the Store boundary.
 
+use cma_core_store::credit_standing::owner_pause::stop_commit::CreditStopCommit;
 use cma_core_store::credit_standing::owner_pause::{
     credit_interrupt_target_matches, credit_pause_cause, credit_pause_target_matches,
     CreditInterruptCoordinates, CreditInterruptSnapshot, CreditPauseCoordinates,
@@ -15,7 +16,20 @@ use layer2_core::sandbox::store::SandboxStoreError;
 use layer2_core::sandbox::{Agent, Sandbox};
 use layer2_core::{AgentId, SubjectId};
 
+use super::sandbox_mongo::CommitOutcome;
 use super::{mongo_request_unavailable, MongoSandboxStore};
+
+// formal: no decision — Carry the commit disposition and original driver error into the credit stop rule.
+pub(in crate::store) fn credit_commit(
+    commit: CommitOutcome,
+) -> CreditStopCommit<mongodb::error::Error> {
+    match commit {
+        CommitOutcome::Committed => CreditStopCommit::Committed,
+        CommitOutcome::Retry(_) => CreditStopCommit::Retry,
+        CommitOutcome::Unknown(error) => CreditStopCommit::Unknown(error),
+        CommitOutcome::Failed(error) => CreditStopCommit::Failed(error),
+    }
+}
 
 #[derive(Clone, Copy)]
 pub(crate) struct CreditPauseAuthority<'a> {

@@ -1,0 +1,6 @@
+--- a/src/owner_pause/pause_admission.rs
++++ b/src/owner_pause/pause_admission.rs
+@@ -28,3 +28,2 @@
+     matches!(status, SandboxStatus::Pausing | SandboxStatus::Paused)
+-        && credit_cause
+         && matches!(operation, Some(id) if id == expected)

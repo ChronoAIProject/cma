@@ -1,0 +1,6 @@
+--- a/src/owner_pause/interrupt_authority.rs
++++ b/src/owner_pause/interrupt_authority.rs
+@@ -65,3 +65,2 @@
+         && !facts.has_replay_principal
+-        && facts.dispatch_matches
+         && actual.source_reference == expected.source_reference

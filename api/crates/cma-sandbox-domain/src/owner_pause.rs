@@ -3,8 +3,11 @@
 use crate::{status::{AgentStatus, SandboxStatus}, OpExecPhase};
 
 pub mod episode_receipts;
+pub mod interrupt_authority;
 pub mod interrupt_reservation;
+pub mod pause_admission;
 pub mod source_terminal;
+pub mod stop_commit;
 
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;

@@ -35,33 +35,36 @@ struct CreditReservation {
     attempt: u64,
 }
 
-// formal: blocked — Decode the private credit reservation and verify the original command identity. | BSON codec | Bind the existing targeted-control receipt and typed episode to the same deterministic identifiers. | credit_pause_verifies_exact_settled_interrupt
+// formal: blocked — Decode the private credit reservation and verify the original command identity. | BSON codec | Route the marker through credit_interrupt_marker and check credit_interrupt_identity_matches against the deterministic coordinates. | credit_interrupt_authority_uses_the_committed_target_after_top_up
 pub(in crate::store::agent_commands) fn retained_credit_stop(
     row: &Document,
     record: &AdmittedAgentCommand,
 ) -> Result<Option<CreditInterruptAuthority>, CommandLedgerError> {
-    let Ok(cancel_row) = row.get_document("turn_cancel") else {
-        return Ok(None);
-    };
-    let Some(value) = cancel_row.get("credit_stop") else {
-        if cancel_row.contains_key("credit_stop_dispatch") {
-            return Err(CommandLedgerError::Corrupt);
-        }
-        return Ok(None);
+    let cancel_row = row
+        .get("turn_cancel")
+        .map(|value| value.as_document().ok_or(()))
+        .transpose();
+    let dispatch = cancel_row
+        .ok()
+        .flatten()
+        .and_then(|cancel| cancel.get("credit_stop_dispatch"));
+    let value = match credit_interrupt_marker(
+        cancel_row.map(|cancel| cancel.and_then(|doc| doc.get("credit_stop"))),
+        dispatch.is_some(),
+    ) {
+        CreditInterruptMarker::Ordinary => return Ok(None),
+        CreditInterruptMarker::Credit(value) => value,
+        CreditInterruptMarker::Corrupt => return Err(CommandLedgerError::Corrupt),
     };
     let saved: CreditReservation = mongodb::bson::deserialize_from_bson(value.clone())
         .map_err(|_| CommandLedgerError::Corrupt)?;
     let Some((binding, cancel)) = read_turn_cancel(row, record)? else {
         return Err(CommandLedgerError::Corrupt);
     };
-    let dispatched: Option<CommandDispatch> = cancel_row
-        .get("credit_stop_dispatch")
+    let dispatched: Option<CommandDispatch> = dispatch
         .map(|value| mongodb::bson::deserialize_from_bson(value.clone()))
         .transpose()
         .map_err(|_| CommandLedgerError::Corrupt)?;
-    if dispatched != record.work.dispatch {
-        return Err(CommandLedgerError::Corrupt);
-    }
     let envelope = &record.receipt.envelope;
     let payer = SubjectId::new(saved.payer.as_str());
     let target = CreditStopTarget {
@@ -84,27 +87,42 @@ pub(in crate::store::agent_commands) fn retained_credit_stop(
         sandbox_created_at: target.sandbox_created_at.clone(),
         policy_revision: saved.policy_revision,
     };
-    if credit_pause_cause(episode.0, episode.1, episode.2, Some(episode.2)).is_none()
-        || envelope.command != AgentCommand::Interrupt
-        || envelope.owner
-            != (ResourceOwner::Person {
-                subject: payer.clone(),
-            })
-        || envelope.actor
-            != (ResourceActor::Api {
-                subject: SubjectId::new(CREDIT_ACTOR),
-                delegation_id: None,
-            })
-        || envelope.source.kind != AgentSourceKind::Api
-        || envelope.source.reference != format!("credit-stop:{prefix}")
-        || envelope.command_id.as_str() != format!("cmd_credit_{prefix}_{key}")
-        || envelope.authorization.authority_id != format!("credit-stop:{key}")
-        || envelope.authorization.policy_revision != policy.policy_revision.max(1)
-        || envelope.authorization.grant_revision.is_some()
-        || envelope.authorization.replay_principal.is_some()
-        || envelope.correlation_id != key
-        || record.key_sha256 != command_key_digest(&key)?
-    {
+    if !credit_interrupt_identity_matches(
+        CreditInterruptIdentity {
+            source_reference: &format!("credit-stop:{prefix}"),
+            command: &format!("cmd_credit_{prefix}_{key}"),
+            authority: &format!("credit-stop:{key}"),
+            correlation: &key,
+            key_digest: &command_key_digest(&key)?,
+            policy: policy.policy_revision,
+        },
+        CreditInterruptIdentity {
+            source_reference: &envelope.source.reference,
+            command: envelope.command_id.as_str(),
+            authority: &envelope.authorization.authority_id,
+            correlation: &envelope.correlation_id,
+            key_digest: &record.key_sha256,
+            policy: envelope.authorization.policy_revision,
+        },
+        CreditInterruptFacts {
+            valid_episode: credit_pause_cause(episode.0, episode.1, episode.2, Some(episode.2))
+                .is_some(),
+            interrupt: envelope.command == AgentCommand::Interrupt,
+            personal_owner: envelope.owner
+                == (ResourceOwner::Person {
+                    subject: payer.clone(),
+                }),
+            internal_actor: envelope.actor
+                == (ResourceActor::Api {
+                    subject: SubjectId::new(CREDIT_ACTOR),
+                    delegation_id: None,
+                }),
+            api_source: envelope.source.kind == AgentSourceKind::Api,
+            has_grant: envelope.authorization.grant_revision.is_some(),
+            has_replay_principal: envelope.authorization.replay_principal.is_some(),
+            dispatch_matches: dispatched == record.work.dispatch,
+        },
+    ) {
         return Err(CommandLedgerError::Corrupt);
     }
     Ok(Some(CreditInterruptAuthority {
@@ -147,7 +165,7 @@ impl MongoSandboxStore {
     }
 }
 
-// formal: blocked — Read the original command and resource custody on the supplied session. | MongoDB driver | Reuse the validated targeted binding and the exact Agent and Sandbox coordinate rules. | credit_interrupt_authority_uses_the_committed_target_after_top_up
+// formal: blocked — Read the original command and resource custody on the supplied session. | MongoDB driver | Check credit_interrupt_candidate_matches, credit_interrupt_live_custody and credit_interrupt_live_source_matches on the original binding. | credit_interrupt_authority_uses_the_committed_target_after_top_up
 async fn read_in_session(
     store: &MongoSandboxStore,
     candidate: &AdmittedAgentCommand,
@@ -164,10 +182,12 @@ async fn read_in_session(
     let Some(authority) = retained_credit_stop(&row, &record)? else {
         return Ok(None);
     };
-    if record.receipt != candidate.receipt
-        || record.queue_deadline != candidate.queue_deadline
-        || record.status.is_terminal()
-    {
+    if !credit_interrupt_candidate_matches(
+        record.receipt == candidate.receipt,
+        &record.queue_deadline,
+        &candidate.queue_deadline,
+        record.status.is_terminal(),
+    ) {
         return Err(CommandLedgerError::StaleClaim.into());
     }
     let (binding, cancel) = read_turn_cancel(&row, &record)?.ok_or(CommandLedgerError::Corrupt)?;
@@ -178,13 +198,15 @@ async fn read_in_session(
         .map(crate::store::resource_access::read_inventory_policy)
         .transpose()
         .map_err(|_| CommandLedgerError::Corrupt)?;
-    if !matches_active_target(authority.payer.as_str(), &authority.target, &parent)
-        || !matches_active_interrupt(authority.payer.as_str(), &authority.target, &agent)
-        || policy.as_ref().map_or(0, |policy| policy.revision) != authority.policy.policy_revision
-        || policy
+    if !credit_interrupt_live_custody(
+        matches_active_target(authority.payer.as_str(), &authority.target, &parent),
+        matches_active_interrupt(authority.payer.as_str(), &authority.target, &agent),
+        policy.as_ref().map_or(0, |policy| policy.revision),
+        authority.policy.policy_revision,
+        policy
             .as_ref()
-            .is_some_and(|policy| policy.personal_owner_of(&parent) != Ok(true))
-    {
+            .map(|policy| policy.personal_owner_of(&parent) == Ok(true)),
+    ) {
         return Err(CommandLedgerError::StaleClaim.into());
     }
     let source = store
@@ -195,15 +217,21 @@ async fn read_in_session(
         .ok_or(CommandLedgerError::Corrupt)?;
     let source = records::read(&source)?;
     binding.validate_response(&record, &source)?;
-    if source.status.is_terminal()
-        || source
+    if !credit_interrupt_live_source_matches(
+        source.status.is_terminal(),
+        source
             .work
             .dispatch
             .as_ref()
-            .map(|dispatch| dispatch.runtime_generation)
-            != Some(cancel.runtime_generation)
-    {
+            .map(|dispatch| dispatch.runtime_generation),
+        cancel.runtime_generation,
+    ) {
         return Err(CommandLedgerError::StaleClaim.into());
     }
     Ok(Some(authority))
 }
+use cma_core_store::credit_standing::owner_pause::interrupt_authority::{
+    credit_interrupt_candidate_matches, credit_interrupt_identity_matches,
+    credit_interrupt_live_custody, credit_interrupt_live_source_matches, credit_interrupt_marker,
+    CreditInterruptFacts, CreditInterruptIdentity, CreditInterruptMarker,
+};

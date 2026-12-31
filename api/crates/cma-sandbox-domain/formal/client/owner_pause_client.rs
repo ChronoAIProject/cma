@@ -1,3 +1,20 @@
+use cma_sandbox_domain::owner_pause::interrupt_authority::{
+    credit_interrupt_lookup_error, CreditInterruptLookupError, CreditInterruptLookupFailure,
+};
+use cma_sandbox_domain::owner_pause::pause_admission::{
+    credit_pause_fresh_route, credit_pause_incarnation_matches, credit_pause_owner_epoch,
+    credit_pause_retained_replay, CreditPauseFreshRoute,
+};
+use cma_sandbox_domain::owner_pause::stop_commit::{
+    credit_interrupt_admission_effect, credit_interrupt_body_error, credit_stop_commit_effect,
+    CreditInterruptAdmissionEffect, CreditInterruptBodyError, CreditStopCommit, CreditStopCommitEffect,
+    CreditStopWrite,
+};
+use cma_sandbox_domain::owner_pause::interrupt_authority::{
+    credit_interrupt_candidate_matches, credit_interrupt_identity_matches, credit_interrupt_live_custody,
+    credit_interrupt_live_source_matches, credit_interrupt_marker, CreditInterruptFacts,
+    CreditInterruptIdentity, CreditInterruptMarker,
+};
 use cma_sandbox_domain::owner_pause::interrupt_reservation::{
     credit_interrupt_reservation_step, credit_interrupt_source_count, credit_interrupt_source_matches,
     CreditInterruptAttempt, CreditInterruptReservationStep, CreditInterruptSourceCount,
@@ -25,6 +42,119 @@ use cma_sandbox_domain::owner_pause::{
 use vstd::prelude::*;
 
 verus! {
+
+fn check_credit_interrupt_lookup_error(failure: CreditInterruptLookupFailure) {
+    let error = credit_interrupt_lookup_error(failure);
+    let ghost exact =
+        (error is Conflict) == (failure is StaleClaim || failure is Conflict)
+        && (error is NotFound) == (failure is NotFound)
+        && (error is Corrupt) == (failure is Corrupt)
+        && (error is Unavailable) == (failure is Other);
+    assert(exact); // checks credit_interrupt_lookup_error_rule with owner_pause_client::check_credit_interrupt_lookup_error in owner_pause::credit_interrupt_access_error_keeps_classification
+}
+
+fn check_credit_pause_incarnation(target: CreditPauseCoordinates<'_>, observed: CreditPauseSnapshot<'_>) {
+    let accepted = credit_pause_incarnation_matches(target, observed);
+    let ghost changed = target.payer@ != observed.payer@ || target.sandbox@ != observed.sandbox@
+        || target.created_at@ != observed.created_at@ || observed.retired_at.is_some()
+        || target.generation != observed.generation_high_water;
+    assert(accepted == !changed); // checks credit_pause_incarnation_rule with owner_pause_client::check_credit_pause_incarnation in owner_pause::credit_pause_replay_requires_same_incarnation
+}
+
+fn check_credit_pause_retained_replay(status: SandboxStatus, cause: bool, operation: Option<&str>, expected: &str) {
+    let replay = credit_pause_retained_replay(status, cause, operation, expected);
+    let ghost exact_operation = match operation { Some(id) => id@ == expected@, None => false };
+    assert(replay == (cause && exact_operation && matches!(status, SandboxStatus::Pausing | SandboxStatus::Paused))); // checks credit_pause_retained_replay_rule with owner_pause_client::check_credit_pause_retained_replay in owner_pause::credit_pause_replay_requires_same_incarnation
+}
+
+fn check_credit_pause_fresh_route(personal: Option<bool>, eligible: bool) {
+    let route = credit_pause_fresh_route(personal, eligible);
+    let ghost expected = match (personal, eligible) {
+        (Some(false), _) => CreditPauseFreshRoute::TargetChanged,
+        (_, false) => CreditPauseFreshRoute::PendingDrain,
+        (_, true) => CreditPauseFreshRoute::Stage,
+    };
+    assert(route == expected); // checks credit_pause_fresh_route_rule with owner_pause_client::check_credit_pause_fresh_route in owner_pause::credit_pause_fresh_work_qualifies_owner_and_epoch
+}
+
+fn check_credit_pause_owner_epoch(stored: u64, old_lease: bool) {
+    let epoch = credit_pause_owner_epoch(stored, old_lease);
+    let ghost expected = if stored > 0 { Some(stored) } else if old_lease { None } else { Some(1u64) };
+    assert(epoch == expected); // checks credit_pause_owner_epoch_rule with owner_pause_client::check_credit_pause_owner_epoch in owner_pause::credit_pause_fresh_work_qualifies_owner_and_epoch
+}
+
+fn check_credit_stop_commit(write: CreditStopWrite, commit: CreditStopCommit<u64>) {
+    let effect = credit_stop_commit_effect(write, commit);
+    let ghost exact = match commit {
+        CreditStopCommit::Committed => effect is Notify,
+        CreditStopCommit::Retry => effect is Pending,
+        CreditStopCommit::Unknown(original) => if write is Pause {
+            effect matches CreditStopCommitEffect::ConfirmPause(error) && error == original
+        } else {
+            effect is Pending
+        },
+        CreditStopCommit::Failed(original) => effect matches CreditStopCommitEffect::Unavailable(error) && error == original,
+    };
+    assert(exact); // checks credit_stop_commit_rule with owner_pause_client::check_credit_stop_commit in owner_pause::credit_stop_commit_requires_exact_confirmation
+}
+
+fn check_credit_interrupt_admission(staged: bool, pending: bool) {
+    let effect = credit_interrupt_admission_effect(staged, pending);
+    let ghost expected = if !pending || !staged {
+        CreditInterruptAdmissionEffect::Retain
+    } else {
+        CreditInterruptAdmissionEffect::Commit
+    };
+    assert(effect == expected); // checks credit_interrupt_admission_rule with owner_pause_client::check_credit_interrupt_admission in owner_pause::credit_interrupt_commit_requires_new_admission
+}
+
+fn check_credit_interrupt_body_error(changed: bool, busy: bool, retryable: bool) {
+    let result = credit_interrupt_body_error(changed, busy, retryable);
+    let ghost expected = match (changed, busy || retryable) {
+        (true, _) => CreditInterruptBodyError::Changed,
+        (false, true) => CreditInterruptBodyError::Busy,
+        (false, false) => CreditInterruptBodyError::Unavailable,
+    };
+    assert(result == expected); // checks credit_interrupt_body_error_rule with owner_pause_client::check_credit_interrupt_body_error in owner_pause::credit_interrupt_commit_requires_new_admission
+}
+
+fn check_credit_interrupt_marker(marker: Result<Option<u64>, ()>, dispatch: bool) {
+    let result = credit_interrupt_marker(marker, dispatch);
+    let ghost exact = match marker {
+        Ok(Some(value)) => result matches CreditInterruptMarker::Credit(original) && original == value,
+        Ok(None) if !dispatch => result is Ordinary,
+        _ => result is Corrupt,
+    };
+    assert(exact); // checks credit_interrupt_marker_rule with owner_pause_client::check_credit_interrupt_marker in owner_pause::credit_interrupt_marker_never_falls_back_on_corruption
+}
+
+fn check_credit_interrupt_identity(expected: CreditInterruptIdentity<'_>, actual: CreditInterruptIdentity<'_>, facts: CreditInterruptFacts) {
+    let accepted = credit_interrupt_identity_matches(expected, actual, facts);
+    let ghost exact = actual.source_reference@ == expected.source_reference@
+        && actual.command@ == expected.command@ && actual.authority@ == expected.authority@
+        && actual.correlation@ == expected.correlation@ && actual.key_digest@ == expected.key_digest@
+        && (if expected.policy > 0 { actual.policy == expected.policy } else { actual.policy == 1 });
+    let ghost permitted = !(facts.has_grant || facts.has_replay_principal)
+        && facts.dispatch_matches && facts.api_source && facts.internal_actor
+        && facts.personal_owner && facts.interrupt && facts.valid_episode;
+    assert(accepted == (exact && permitted)); // checks credit_interrupt_identity_rule with owner_pause_client::check_credit_interrupt_identity in owner_pause::credit_interrupt_authority_binds_every_retained_field
+}
+
+fn check_credit_interrupt_candidate(same: bool, original: &str, presented: &str, terminal: bool) {
+    let accepted = credit_interrupt_candidate_matches(same, original, presented, terminal);
+    assert(accepted == !(terminal || !same || original@ != presented@)); // checks credit_interrupt_candidate_rule with owner_pause_client::check_credit_interrupt_candidate in owner_pause::credit_interrupt_live_authority_requires_unmodified_target
+}
+
+fn check_credit_interrupt_live_custody(sandbox: bool, agent: bool, policy: u64, expected: u64, personal: Option<bool>) {
+    let accepted = credit_interrupt_live_custody(sandbox, agent, policy, expected, personal);
+    let ghost policy_allows = match personal { Some(value) => value, None => true };
+    assert(accepted == (sandbox && agent && policy == expected && policy_allows)); // checks credit_interrupt_live_custody_rule with owner_pause_client::check_credit_interrupt_live_custody in owner_pause::credit_interrupt_live_authority_requires_unmodified_target
+}
+
+fn check_credit_interrupt_live_source(terminal: bool, generation: Option<u64>, expected: u64) {
+    let accepted = credit_interrupt_live_source_matches(terminal, generation, expected);
+    assert(accepted == !(terminal || generation != Some(expected))); // checks credit_interrupt_live_source_rule with owner_pause_client::check_credit_interrupt_live_source in owner_pause::credit_interrupt_live_authority_requires_unmodified_target
+}
 
 fn check_credit_interrupt_attempt(current: Option<CreditInterruptAttempt<u64, u64>>) {
     let step = credit_interrupt_reservation_step(current);

@@ -387,3 +387,171 @@ fn credit_interrupt_requires_one_exact_source() {
     assert!(!credit_interrupt_source_matches(Some(("old", "response")), "cmd", "response"));
     assert!(!credit_interrupt_source_matches(Some(("cmd", "old")), "cmd", "response"));
 }
+
+#[test]
+fn credit_interrupt_marker_never_falls_back_on_corruption() {
+    use cma_sandbox_domain::owner_pause::interrupt_authority::{credit_interrupt_marker, CreditInterruptMarker::*};
+    assert!(matches!(credit_interrupt_marker(Ok(None::<u64>), false), Ordinary));
+    assert!(matches!(credit_interrupt_marker(Ok(None::<u64>), true), Corrupt));
+    assert!(matches!(credit_interrupt_marker::<u64>(Err(()), false), Corrupt));
+    assert!(matches!(credit_interrupt_marker(Ok(Some(8)), true), Credit(8)));
+}
+
+#[test]
+fn credit_interrupt_authority_binds_every_retained_field() {
+    use cma_sandbox_domain::owner_pause::interrupt_authority::{
+        credit_interrupt_identity_matches, CreditInterruptFacts, CreditInterruptIdentity,
+    };
+    let expected = CreditInterruptIdentity {
+        source_reference: "episode", command: "command", authority: "authority",
+        correlation: "key", key_digest: "digest", policy: 0,
+    };
+    let actual = CreditInterruptIdentity { policy: 1, ..expected };
+    let facts = CreditInterruptFacts {
+        valid_episode: true, interrupt: true, personal_owner: true, internal_actor: true,
+        api_source: true, has_grant: false, has_replay_principal: false, dispatch_matches: true,
+    };
+    assert!(credit_interrupt_identity_matches(expected, actual, facts));
+    let higher = CreditInterruptIdentity { policy: 9, ..expected };
+    assert!(credit_interrupt_identity_matches(higher, higher, facts));
+    for changed in [
+        CreditInterruptIdentity { source_reference: "other", ..actual },
+        CreditInterruptIdentity { command: "other", ..actual },
+        CreditInterruptIdentity { authority: "other", ..actual },
+        CreditInterruptIdentity { correlation: "other", ..actual },
+        CreditInterruptIdentity { key_digest: "other", ..actual },
+        CreditInterruptIdentity { policy: 0, ..actual },
+        CreditInterruptIdentity { policy: 2, ..actual },
+    ] {
+        assert!(!credit_interrupt_identity_matches(expected, changed, facts));
+    }
+    for changed in [
+        CreditInterruptFacts { valid_episode: false, ..facts },
+        CreditInterruptFacts { interrupt: false, ..facts },
+        CreditInterruptFacts { personal_owner: false, ..facts },
+        CreditInterruptFacts { internal_actor: false, ..facts },
+        CreditInterruptFacts { api_source: false, ..facts },
+        CreditInterruptFacts { has_grant: true, ..facts },
+        CreditInterruptFacts { has_replay_principal: true, ..facts },
+        CreditInterruptFacts { dispatch_matches: false, ..facts },
+    ] {
+        assert!(!credit_interrupt_identity_matches(expected, actual, changed));
+    }
+}
+
+#[test]
+fn credit_interrupt_live_authority_requires_unmodified_target() {
+    use cma_sandbox_domain::owner_pause::interrupt_authority::{
+        credit_interrupt_candidate_matches, credit_interrupt_live_custody, credit_interrupt_live_source_matches,
+    };
+    assert!(credit_interrupt_candidate_matches(true, "deadline", "deadline", false));
+    assert!(!credit_interrupt_candidate_matches(false, "deadline", "deadline", false));
+    assert!(!credit_interrupt_candidate_matches(true, "deadline", "later", false));
+    assert!(!credit_interrupt_candidate_matches(true, "deadline", "deadline", true));
+    assert!(credit_interrupt_live_custody(true, true, 0, 0, None));
+    assert!(credit_interrupt_live_custody(true, true, 2, 2, Some(true)));
+    assert!(!credit_interrupt_live_custody(true, false, 2, 2, Some(true)));
+    assert!(!credit_interrupt_live_custody(false, true, 2, 2, Some(true)));
+    assert!(!credit_interrupt_live_custody(true, true, 3, 2, Some(true)));
+    assert!(!credit_interrupt_live_custody(true, true, 2, 2, Some(false)));
+    assert!(credit_interrupt_live_source_matches(false, Some(3), 3));
+    assert!(!credit_interrupt_live_source_matches(true, Some(3), 3));
+    assert!(!credit_interrupt_live_source_matches(false, None, 3));
+    assert!(!credit_interrupt_live_source_matches(false, Some(4), 3));
+}
+
+#[test]
+fn credit_stop_commit_requires_exact_confirmation() {
+    use cma_sandbox_domain::owner_pause::stop_commit::{
+        credit_stop_commit_effect, CreditStopCommit as Commit, CreditStopCommitEffect as Effect,
+        CreditStopWrite::{Interrupt, Pause},
+    };
+    for write in [Interrupt, Pause] {
+        assert!(matches!(credit_stop_commit_effect::<u64>(write, Commit::Committed), Effect::Notify));
+        assert!(matches!(credit_stop_commit_effect::<u64>(write, Commit::Retry), Effect::Pending));
+        assert!(matches!(credit_stop_commit_effect(write, Commit::Failed(72)), Effect::Unavailable(72)));
+    }
+    assert!(matches!(credit_stop_commit_effect(Interrupt, Commit::Unknown(71)), Effect::Pending));
+    assert!(matches!(credit_stop_commit_effect(Pause, Commit::Unknown(71)), Effect::ConfirmPause(71)));
+}
+
+#[test]
+fn credit_interrupt_commit_requires_new_admission() {
+    use cma_sandbox_domain::owner_pause::stop_commit::{
+        credit_interrupt_admission_effect, credit_interrupt_body_error,
+        CreditInterruptAdmissionEffect::{Commit, Retain},
+        CreditInterruptBodyError::{Busy, Changed, Unavailable},
+    };
+    assert_eq!(credit_interrupt_admission_effect(true, true), Commit);
+    for (staged, pending) in [(false, false), (true, false), (false, true)] {
+        assert_eq!(credit_interrupt_admission_effect(staged, pending), Retain);
+    }
+    assert_eq!(credit_interrupt_body_error(true, true, true), Changed);
+    assert_eq!(credit_interrupt_body_error(false, true, false), Busy);
+    assert_eq!(credit_interrupt_body_error(false, false, true), Busy);
+    assert_eq!(credit_interrupt_body_error(false, false, false), Unavailable);
+}
+
+#[test]
+fn credit_pause_replay_requires_same_incarnation() {
+    use cma_sandbox_domain::owner_pause::{
+        pause_admission::{credit_pause_incarnation_matches, credit_pause_retained_replay},
+        CreditPauseCoordinates, CreditPauseSnapshot,
+    };
+    use cma_sandbox_domain::status::SandboxStatus::*;
+    let target = CreditPauseCoordinates { payer: "payer", sandbox: "sandbox", created_at: "birth", generation: 9 };
+    let snapshot = CreditPauseSnapshot {
+        payer: "payer", sandbox: "sandbox", created_at: "birth",
+        status: Paused, retired_at: None, generation: None, generation_high_water: 9,
+    };
+    assert!(credit_pause_incarnation_matches(target, snapshot));
+    for changed in [
+        CreditPauseSnapshot { payer: "other", ..snapshot },
+        CreditPauseSnapshot { sandbox: "other", ..snapshot },
+        CreditPauseSnapshot { created_at: "old", ..snapshot },
+        CreditPauseSnapshot { retired_at: Some("retired"), ..snapshot },
+        CreditPauseSnapshot { generation_high_water: 10, ..snapshot },
+    ] {
+        assert!(!credit_pause_incarnation_matches(target, changed));
+    }
+    assert!(credit_pause_retained_replay(Paused, true, Some("operation"), "operation"));
+    assert!(credit_pause_retained_replay(Pausing, true, Some("operation"), "operation"));
+    assert!(!credit_pause_retained_replay(Active, true, Some("operation"), "operation"));
+    assert!(!credit_pause_retained_replay(Pausing, false, Some("operation"), "operation"));
+    assert!(!credit_pause_retained_replay(Pausing, true, Some("other"), "operation"));
+    assert!(!credit_pause_retained_replay(Pausing, true, None, "operation"));
+}
+
+#[test]
+fn credit_pause_fresh_work_qualifies_owner_and_epoch() {
+    use cma_sandbox_domain::owner_pause::pause_admission::{
+        credit_pause_fresh_route, credit_pause_owner_epoch, CreditPauseFreshRoute::*,
+    };
+    assert_eq!(credit_pause_fresh_route(Some(false), true), TargetChanged);
+    assert_eq!(credit_pause_fresh_route(Some(false), false), TargetChanged);
+    assert_eq!(credit_pause_fresh_route(Some(true), true), Stage);
+    assert_eq!(credit_pause_fresh_route(Some(true), false), PendingDrain);
+    assert_eq!(credit_pause_fresh_route(None, true), Stage);
+    assert_eq!(credit_pause_fresh_route(None, false), PendingDrain);
+    assert_eq!(credit_pause_owner_epoch(0, false), Some(1));
+    assert_eq!(credit_pause_owner_epoch(0, true), None);
+    assert_eq!(credit_pause_owner_epoch(9, false), Some(9));
+    assert_eq!(credit_pause_owner_epoch(9, true), Some(9));
+}
+
+#[test]
+fn credit_interrupt_access_error_keeps_classification() {
+    use cma_sandbox_domain::owner_pause::interrupt_authority::{
+        credit_interrupt_lookup_error, CreditInterruptLookupError as Error,
+        CreditInterruptLookupFailure as Failure,
+    };
+    for (failure, error) in [
+        (Failure::StaleClaim, Error::Conflict),
+        (Failure::Conflict, Error::Conflict),
+        (Failure::NotFound, Error::NotFound),
+        (Failure::Corrupt, Error::Corrupt),
+        (Failure::Other, Error::Unavailable),
+    ] {
+        assert_eq!(credit_interrupt_lookup_error(failure), error);
+    }
+}

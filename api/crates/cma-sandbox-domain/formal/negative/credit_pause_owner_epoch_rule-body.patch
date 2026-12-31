@@ -1,0 +1,7 @@
+--- a/src/owner_pause/pause_admission.rs
++++ b/src/owner_pause/pause_admission.rs
+@@ -56,3 +56,3 @@
+     match (stored, has_lease) {
+-        (0, true) => None,
++        (0, true) => Some(1),
+         (0, false) => Some(1),

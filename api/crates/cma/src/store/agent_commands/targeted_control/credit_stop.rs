@@ -3,6 +3,11 @@ use cma_core_store::credit_standing::owner_pause::interrupt_reservation::{
     credit_interrupt_source_matches, CreditInterruptAttempt, CreditInterruptReservationStep,
     CreditInterruptSourceCount,
 };
+use cma_core_store::credit_standing::owner_pause::stop_commit::{
+    credit_interrupt_admission_effect, credit_interrupt_body_error, credit_stop_commit_effect,
+    CreditInterruptAdmissionEffect, CreditInterruptBodyError, CreditStopCommitEffect,
+    CreditStopWrite,
+};
 use cma_core_store::credit_standing::owner_pause::{
     credit_interrupt_retryable, CreditInterruptProgress as InterruptOutcome,
     CreditInterruptRejection, OwnerPauseCause,
@@ -26,12 +31,11 @@ use mongodb::{
 };
 
 use crate::store::credit_stop::{
-    matches_active_interrupt, matches_active_target, CreditInterruptProgress,
+    credit_commit, matches_active_interrupt, matches_active_target, CreditInterruptProgress,
     CreditInterruptReceipt, CreditPauseAuthority,
 };
 use crate::store::sandbox_mongo::{
-    commit_transaction, is_confirmed_body_retry, start_transaction, CommitOutcome,
-    MongoSandboxStore,
+    commit_transaction, is_confirmed_body_retry, start_transaction, MongoSandboxStore,
 };
 use crate::store::transaction_terminal::{GuardedSession, GuardedTerminal as _};
 
@@ -95,14 +99,14 @@ impl StopFence<'_> {
 }
 
 impl MongoSandboxStore {
-    // formal: blocked — Reserve or recover the exact credit-owned interrupt. | MongoDB driver | Reuse targeted-control admission and pass its original session to the stop-only fence. | credit_pause_verifies_exact_settled_interrupt
+    // formal: blocked — Reserve or recover the exact credit-owned Interrupt. | MongoDB driver | Use credit_interrupt_body_error, credit_interrupt_admission_effect and credit_stop_commit_effect on the guarded session. | credit_interrupt_successor_reaches_pause_after_the_exact_cutoff
     pub(crate) async fn reserve_credit_interrupt(
         &self,
         target: &CreditStopTarget,
         authority: CreditPauseAuthority<'_>,
     ) -> Result<CreditInterruptProgress, SandboxStoreError> {
         use crate::store::mongo_request_unavailable;
-        use InterruptOutcome::{Pending, Settled, StandingUnconfirmed, TargetChanged};
+        use InterruptOutcome::{Pending, TargetChanged};
 
         let mut session = self
             .client
@@ -119,26 +123,39 @@ impl MongoSandboxStore {
             Err(error) => {
                 let _ = session.abort_guarded().await;
                 session.disarm();
-                return match error {
+                let changed = matches!(
+                    &error,
                     ApplyError::Domain(
                         CommandLedgerError::NotFound
-                        | CommandLedgerError::StaleClaim
-                        | CommandLedgerError::NotAdmissible,
-                    ) => Ok(TargetChanged),
+                            | CommandLedgerError::StaleClaim
+                            | CommandLedgerError::NotAdmissible,
+                    )
+                );
+                let busy = matches!(
+                    &error,
                     ApplyError::Domain(
                         CommandLedgerError::Conflict
-                        | CommandLedgerError::ControlBusy
-                        | CommandLedgerError::QueueFull,
-                    ) => Ok(Pending),
-                    ApplyError::Domain(error) => {
-                        Err(crate::store::agent_commands::binding::domain_error(error))
-                    }
-                    ApplyError::Driver(error) if is_confirmed_body_retry(&error) => Ok(Pending),
-                    ApplyError::Driver(error) => Err(mongo_request_unavailable(error)),
+                            | CommandLedgerError::ControlBusy
+                            | CommandLedgerError::QueueFull,
+                    )
+                );
+                let retryable =
+                    matches!(&error, ApplyError::Driver(error) if is_confirmed_body_retry(error));
+                return match credit_interrupt_body_error(changed, busy, retryable) {
+                    CreditInterruptBodyError::Changed => Ok(TargetChanged),
+                    CreditInterruptBodyError::Busy => Ok(Pending),
+                    CreditInterruptBodyError::Unavailable => match error {
+                        ApplyError::Domain(error) => {
+                            Err(crate::store::agent_commands::binding::domain_error(error))
+                        }
+                        ApplyError::Driver(error) => Err(mongo_request_unavailable(error)),
+                    },
                 };
             }
         };
-        if matches!(progress, Settled(_) | TargetChanged | StandingUnconfirmed) || !created {
+        if credit_interrupt_admission_effect(created, matches!(progress, Pending))
+            == CreditInterruptAdmissionEffect::Retain
+        {
             session
                 .abort_guarded()
                 .await
@@ -147,13 +164,16 @@ impl MongoSandboxStore {
             return Ok(progress);
         }
         let mut session = session.disarm();
-        match commit_transaction(&mut session).await {
-            CommitOutcome::Committed => {
+        let commit = credit_commit(commit_transaction(&mut session).await);
+        match credit_stop_commit_effect(CreditStopWrite::Interrupt, commit) {
+            CreditStopCommitEffect::Notify => {
                 self.notify_agent_command_admitted_for_sandbox(&target.sandbox);
                 Ok(Pending)
             }
-            CommitOutcome::Retry(_) | CommitOutcome::Unknown(_) => Ok(Pending),
-            CommitOutcome::Failed(error) => Err(mongo_request_unavailable(error)),
+            CreditStopCommitEffect::Pending | CreditStopCommitEffect::ConfirmPause(_) => {
+                Ok(Pending)
+            }
+            CreditStopCommitEffect::Unavailable(error) => Err(mongo_request_unavailable(error)),
         }
     }
 }

@@ -1,6 +1,13 @@
+use cma_core_store::credit_standing::owner_pause::pause_admission::{
+    credit_pause_fresh_route, credit_pause_incarnation_matches, credit_pause_owner_epoch,
+    credit_pause_retained_replay, CreditPauseFreshRoute,
+};
+use cma_core_store::credit_standing::owner_pause::stop_commit::{
+    credit_stop_commit_effect, CreditStopCommitEffect, CreditStopWrite,
+};
 use cma_core_store::credit_standing::owner_pause::{
     credit_pause_agent_ready, credit_pause_cohort, CreditPauseAgentBirth, CreditPauseCohort,
-    CreditPauseCohortMember, OwnerPauseCause,
+    CreditPauseCohortMember, CreditPauseCoordinates, CreditPauseSnapshot, OwnerPauseCause,
 };
 use cma_core_store::credit_standing::{CreditStopAction, CreditStopTarget};
 use layer2_core::sandbox::lifecycle::{AdmissionRequest, MajorOpKind};
@@ -14,11 +21,10 @@ use mongodb::bson::doc;
 use crate::store::agent_log_segments::transaction_scope::TransactionScope;
 use crate::store::agent_ownership::admission::{store_deadline, AdmittedOpenError};
 use crate::store::credit_stop::{
-    matches_active_target, CreditInterruptReceipt, CreditPauseAuthority, CreditPauseProgress,
+    credit_commit, matches_active_target, CreditInterruptReceipt, CreditPauseAuthority,
+    CreditPauseProgress,
 };
-use crate::store::sandbox_mongo::{
-    commit_transaction, is_confirmed_body_retry, CommitOutcome, MongoSandboxStore,
-};
+use crate::store::sandbox_mongo::{commit_transaction, is_confirmed_body_retry, MongoSandboxStore};
 use crate::store::sandboxes::read_sandbox;
 use crate::store::transaction_terminal::{with_member_permit, GuardedTerminal as _};
 
@@ -41,7 +47,7 @@ enum CreditPauseStage {
 }
 
 impl MongoSandboxStore {
-    // formal: blocked — Commit a credit-owned retained Pause and confirm its exact receipt on an uncertain commit. | MongoDB driver | Reuse the retained lifecycle transaction receipt and readback. | credit_pause_requires_current_standing_and_replays_exact_target
+    // formal: blocked — Commit a credit-owned retained Pause and confirm its exact receipt on an uncertain commit. | MongoDB driver | Apply credit_stop_commit_effect and confirm the exact retained lifecycle receipt before notifying. | credit_pause_requires_current_standing_and_replays_exact_target
     pub(crate) async fn admit_owner_credit_pause(
         &self,
         target: &CreditStopTarget,
@@ -90,11 +96,14 @@ impl MongoSandboxStore {
                     };
                 }
             };
-            match commit_transaction(&mut session).await {
-                CommitOutcome::Committed => Ok((Admitted, None)),
-                CommitOutcome::Retry(_) => Ok((PendingDrain, None)),
-                CommitOutcome::Unknown(error) => Ok((Admitted, Some((receipt, error)))),
-                CommitOutcome::Failed(error) => Err(db_unavailable(error)),
+            let commit = credit_commit(commit_transaction(&mut session).await);
+            match credit_stop_commit_effect(CreditStopWrite::Pause, commit) {
+                CreditStopCommitEffect::Notify => Ok((Admitted, None)),
+                CreditStopCommitEffect::Pending => Ok((PendingDrain, None)),
+                CreditStopCommitEffect::ConfirmPause(error) => {
+                    Ok((Admitted, Some((receipt, error))))
+                }
+                CreditStopCommitEffect::Unavailable(error) => Err(db_unavailable(error)),
             }
         })
         .await?;
@@ -108,7 +117,7 @@ impl MongoSandboxStore {
         Ok(progress)
     }
 
-    // formal: blocked — Bind fresh pause admission to the original payer, Sandbox birth and runtime. | MongoDB driver | Inspect the exact episode operation before staging the bounded retained cohort. | credit_pause_requires_current_standing_and_replays_exact_target
+    // formal: blocked — Bind fresh Pause admission to the original payer, Sandbox birth and runtime. | MongoDB driver | Apply credit_pause_incarnation_matches, credit_pause_retained_replay, credit_pause_fresh_route and credit_pause_owner_epoch before staging the guarded cohort. | credit_pause_requires_current_standing_and_replays_exact_target
     async fn stage_owner_credit_pause(
         &self,
         mut scope: TransactionScope<'_>,
@@ -131,10 +140,26 @@ impl MongoSandboxStore {
             return Ok(CreditPauseStage::NoWrite(TargetChanged));
         };
         let durable = read_sandbox(&row).map_err(ApplyError::Domain)?;
-        if durable.created_at != target.sandbox_created_at
-            || durable.retired_at.is_some()
-            || durable.lifecycle.runtime_generation_high_water != target.runtime_generation
-        {
+        if !credit_pause_incarnation_matches(
+            CreditPauseCoordinates {
+                payer,
+                sandbox: target.sandbox.as_str(),
+                created_at: &target.sandbox_created_at,
+                generation: target.runtime_generation,
+            },
+            CreditPauseSnapshot {
+                payer: durable.owner.as_str(),
+                sandbox: durable.id.as_str(),
+                created_at: &durable.created_at,
+                status: durable.status,
+                retired_at: durable.retired_at.as_deref(),
+                generation: durable
+                    .runtime
+                    .as_ref()
+                    .and_then(|runtime| runtime.provision_generation),
+                generation_high_water: durable.lifecycle.runtime_generation_high_water,
+            },
+        ) {
             return Ok(CreditPauseStage::NoWrite(TargetChanged));
         }
         let key = credit
@@ -145,14 +170,15 @@ impl MongoSandboxStore {
             DeterministicKeyTree::new(target.sandbox.as_str(), &key, target.runtime_generation)
                 .supervisor_operation_key("credit.pause")
                 .to_string();
-        if matches!(
+        if credit_pause_retained_replay(
             durable.status,
-            SandboxStatus::Pausing | SandboxStatus::Paused
-        ) && row.get_str("op_pause_cause").ok() == Some("credit_stop")
-            && durable.operation_lease().is_some_and(|lease| {
-                lease.op_kind == MajorOpKind::PauseSandbox && lease.op_id == operation_id
-            })
-        {
+            row.get_str("op_pause_cause").ok() == Some("credit_stop"),
+            durable
+                .operation_lease()
+                .filter(|lease| lease.op_kind == MajorOpKind::PauseSandbox)
+                .map(|lease| lease.op_id.as_str()),
+            &operation_id,
+        ) {
             return Ok(CreditPauseStage::NoWrite(Admitted));
         }
         if !matches_active_target(payer, target, &durable) {
@@ -160,7 +186,7 @@ impl MongoSandboxStore {
         }
         // A persisted owner subject can also name an organizational resource.
         // Its sidecar, when present, must confirm the exact personal custody.
-        if let Some(policy) = scope
+        let personal = if let Some(policy) = scope
             .find_one(
                 &self.resource_policies,
                 doc! { "_id": target.sandbox.as_str() },
@@ -170,22 +196,29 @@ impl MongoSandboxStore {
         {
             let policy = crate::store::resource_access::read_inventory_policy(&policy)
                 .map_err(|error| corrupt(error.to_string()))?;
-            if !policy
-                .personal_owner_of(&durable)
-                .map_err(|error| corrupt(error.to_string()))?
-            {
-                return Ok(CreditPauseStage::NoWrite(TargetChanged));
+            Some(
+                policy
+                    .personal_owner_of(&durable)
+                    .map_err(|error| corrupt(error.to_string()))?,
+            )
+        } else {
+            None
+        };
+        match credit_pause_fresh_route(personal, durable.pause_eligibility().is_ok()) {
+            CreditPauseFreshRoute::TargetChanged => {
+                return Ok(CreditPauseStage::NoWrite(TargetChanged))
             }
-        }
-        if durable.pause_eligibility().is_err() {
-            return Ok(CreditPauseStage::NoWrite(PendingDrain));
+            CreditPauseFreshRoute::PendingDrain => {
+                return Ok(CreditPauseStage::NoWrite(PendingDrain))
+            }
+            CreditPauseFreshRoute::Stage => {}
         }
         validate_retained_admission(&row, &durable, AdmissionRequest::Pause)?;
-        let owner_epoch = match retained_command_epoch(&row)? {
-            0 if durable.operation_lease().is_none() => 1,
-            0 => return Err(conflict()),
-            epoch => epoch,
-        };
+        let owner_epoch = credit_pause_owner_epoch(
+            retained_command_epoch(&row)?,
+            durable.operation_lease().is_some(),
+        )
+        .ok_or_else(conflict)?;
         let lease = self
             .retained_successor(&row, MajorOpKind::PauseSandbox, &operation_id, member, None)
             .await?;

@@ -1,0 +1,7 @@
+--- a/src/owner_pause/stop_commit.rs
++++ b/src/owner_pause/stop_commit.rs
+@@ -74,3 +74,3 @@
+         CreditInterruptBodyError::Changed
+-    } else if busy || retryable {
++    } else if busy && retryable {
+         CreditInterruptBodyError::Busy

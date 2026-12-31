@@ -1,0 +1,7 @@
+--- a/src/owner_pause/stop_commit_spec.rs
++++ b/src/owner_pause/stop_commit_spec.rs
+@@ -24,4 +24,2 @@
+     &&& ((route is Changed) <==> changed)
+-    &&& ((route is Busy) <==> (!changed && (busy || retryable)))
+-    &&& ((route is Unavailable) <==> (!changed && !busy && !retryable))
+ }
