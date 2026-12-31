@@ -1052,7 +1052,12 @@ pub fn check_agent_creation_namespace() {
 pub fn check_agent_creation_key_parts() {
     let extra = agent_creation_key_parts_match(b"manual:agt_a.more", b"manual:", Some(b"agt_a"));
     assert(!extra); // checks agent_creation_key_parts_result with check_agent_creation_key_parts in worker_creation_key_matches_the_entire_namespace_and_suffix
-    let exact = agent_creation_key_parts_match(b"manual:agt_a", b"manual:", Some(b"agt_a"));
+    let key = b"manual:agt_a";
+    let prefix = b"manual:";
+    let suffix = b"agt_a";
+    assert(key@.take(prefix@.len() as int) =~= prefix@) by(compute);
+    assert(key@.skip(prefix@.len() as int) =~= suffix@) by(compute);
+    let exact = agent_creation_key_parts_match(key, prefix, Some(suffix));
     assert(exact);
     let absent = agent_creation_key_parts_match(b"manual:agt_a", b"manual:", None);
     assert(!absent);
