@@ -25,6 +25,8 @@ mod agent_log_strand_c;
 #[path = "boundary/reconciliation_reason.rs"]
 mod reconciliation_reason;
 
+#[path = "boundary/command_control_resources.rs"]
+mod command_control_resources;
 #[path = "boundary/command_review_bounds.rs"]
 mod command_review_bounds;
 

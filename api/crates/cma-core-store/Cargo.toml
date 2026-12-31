@@ -1416,3 +1416,31 @@ items = [
     "workspace_removal_child_finality::rules::child_delete_path",
     "workspace_removal_child_finality::rules::historical_child_delete",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Read the Agent, parent and optional command evidence on the caller's transaction."
+items = [
+    "command_control_resources",
+    "command_control_resources::Collections",
+    "command_control_resources::Collections::agents",
+    "command_control_resources::Collections::commands",
+    "command_control_resources::Collections::policies",
+    "command_control_resources::Collections::sandboxes",
+    "command_control_resources::TargetRows",
+    "command_control_resources::TargetRows::existing",
+    "command_control_resources::TargetRows::response",
+    "command_control_resources::read",
+    "command_control_resources::read_rows",
+    "command_control_resources::rules",
+    "command_control_resources::rules::IncompleteSnapshot",
+    "command_control_resources::rules::Lookup",
+    "command_control_resources::rules::Lookup::Resources",
+    "command_control_resources::rules::Lookup::Targeted",
+    "command_control_resources::rules::Resource",
+    "command_control_resources::rules::Resource::Agent",
+    "command_control_resources::rules::Resource::Parent",
+    "command_control_resources::rules::command_row",
+    "command_control_resources::rules::lookups",
+    "command_control_resources::rules::required_row",
+]
