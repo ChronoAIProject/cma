@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -2210,3 +2210,3 @@
+ pub fn agui_follow(requested: Option<bool>) -> bool {
+-    requested.unwrap_or(true)
++    requested.unwrap_or(false)
+ }

@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -2054,3 +2054,3 @@
+     match (turn, resource) {
+-        (Some(turn), true) => AguiOpening::ResourceRun(turn),
++        (Some(turn), true) => AguiOpening::OwnerRun(turn),
+         (Some(turn), false) => AguiOpening::OwnerRun(turn),

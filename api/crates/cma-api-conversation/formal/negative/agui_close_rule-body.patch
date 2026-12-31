@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -2120,3 +2120,3 @@
+ pub fn agui_close(run: Option<u64>, terminal: bool) -> bool {
+-    run.is_some() && terminal
++    run.is_some() && !terminal
+ }

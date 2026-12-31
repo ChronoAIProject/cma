@@ -1,0 +1,7 @@
+--- a/src/replay_rules_spec.rs
++++ b/src/replay_rules_spec.rs
+@@ -1053,3 +1053,3 @@
+             None => kind is Other,
+-            Some(role) => (kind is User && role@ == "user"@) || (kind is Assistant && role@ == "assistant"@),
++            Some(role) => (kind is User && role@ == "assistant"@) || (kind is Assistant && role@ == "assistant"@),
+         }

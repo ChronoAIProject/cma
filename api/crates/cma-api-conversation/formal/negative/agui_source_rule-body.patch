@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -2114,3 +2114,3 @@
+ pub fn agui_source(after: u64, sequence: u64) -> bool {
+-    sequence > after
++    sequence >= after
+ }

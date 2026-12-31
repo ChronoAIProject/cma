@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -1975,3 +1975,3 @@
+ pub fn agui_fragment(header: LiveHeader<'_>, source: LiveSource<'_>) -> AguiFragment {
+-    if !current_live(header, source) {
++    if current_live(header, source) {
+         AguiFragment::Ignore

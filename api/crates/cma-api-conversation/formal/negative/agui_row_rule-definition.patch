@@ -1,0 +1,7 @@
+--- a/src/replay_rules_spec.rs
++++ b/src/replay_rules_spec.rs
+@@ -962,3 +962,3 @@
+             AguiRow::Skip => sequence <= after,
+-            AguiRow::End => after < sequence && different,
++            AguiRow::End => after < sequence && !different,
+             AguiRow::Project(current) => after < sequence && !different && current == started.unwrap_or(turn),

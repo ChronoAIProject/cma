@@ -1,0 +1,7 @@
+--- a/src/replay_rules_spec.rs
++++ b/src/replay_rules_spec.rs
+@@ -1079,3 +1079,3 @@
+         match result {
+-            None => run is Some && started is Some && started != run,
++            None => run is Some && started is Some && started == run,
+             Some(current) => (started is None || run is None || run == started) && current == started.unwrap_or(turn),

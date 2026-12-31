@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -2038,3 +2038,3 @@
+     }
+-    TextStep::Delta { end, complete: end == bytes.len() }
++    TextStep::Delta { end, complete: end != bytes.len() }
+ }

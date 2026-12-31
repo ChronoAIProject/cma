@@ -1,0 +1,7 @@
+--- a/src/replay_rules_spec.rs
++++ b/src/replay_rules_spec.rs
+@@ -932,3 +932,3 @@
+     pub open spec fn current_run_rule(ended: bool, run: Option<u64>, current: Option<u64>) -> bool {
+-        !ended && run is Some && current == Some(run->Some_0)
++        !ended && run is Some && current != Some(run->Some_0)
+     }

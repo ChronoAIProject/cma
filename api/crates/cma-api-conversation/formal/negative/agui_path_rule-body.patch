@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -2181,3 +2181,3 @@
+     match (enabled, run) {
+-        (false, _) => AguiPath::Legacy,
++        (false, _) => AguiPath::Bounded,
+         (true, None) => AguiPath::Bounded,

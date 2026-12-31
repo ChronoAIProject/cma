@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -2104,3 +2104,3 @@
+         AguiFailure::InvalidPage => match head {
+-            Some(head) if after > head => AguiRefusal::BeyondHead(head),
++            Some(head) if after >= head => AguiRefusal::BeyondHead(head),
+             _ => AguiRefusal::Read,

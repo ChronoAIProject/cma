@@ -1,0 +1,7 @@
+--- a/src/replay_rules_spec.rs
++++ b/src/replay_rules_spec.rs
+@@ -1003,3 +1003,3 @@
+         };
+-        if second is Some || position is None || (first is Some && decoded is None) {
++        if second is None || position is None || (first is Some && decoded is None) {
+             result is None

@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -2000,3 +2000,3 @@
+         if let Some(run) = run {
+-            if run != next {
++            if run == next {
+                 return AguiRow::End;

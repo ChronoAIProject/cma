@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -2163,3 +2163,3 @@
+     match kind {
+-        AguiTextRole::User => Some("user"),
++        AguiTextRole::User => Some("assistant"),
+         AguiTextRole::Assistant => Some("assistant"),

@@ -1291,3 +1291,172 @@ async fn agent_stream_rejects_stale_attachment_and_expiry() {
     assert!(next.contains("lagged"));
     assert!(!next.contains("revoked text"));
 }
+
+#[tokio::test]
+async fn agui_replay_never_enters_another_turn() {
+    use layer2_core::sandbox::AgentLogKind;
+    let history = [3, 7]
+        .into_iter()
+        .flat_map(|turn_sequence| {
+            [
+                AgentLogKind::TurnStarted {
+                    turn_sequence,
+                    origin_key: None,
+                    model: None,
+                },
+                AgentLogKind::OwnerMessage {
+                    content: "request".into(),
+                },
+                AgentLogKind::AgentMessage {
+                    content: format!("answer {turn_sequence}"),
+                },
+                AgentLogKind::TurnCompleted { turn_sequence },
+            ]
+        })
+        .collect();
+    let router = agent::router_with_history(false, history).await;
+    let path = "/api/v1/agui/events?thread_id=agt_fixture&follow=false&turn_id=3";
+    let response = router
+        .clone()
+        .oneshot(agent::request(path, Some("4")))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 200);
+    let bytes = to_bytes(response.into_body(), 65536).await.unwrap();
+    let wire = std::str::from_utf8(&bytes).unwrap();
+    assert!(wire.contains("answer 3"), "{wire}");
+    assert!(!wire.contains("answer 7"), "{wire}");
+    assert!(!wire.contains("request"), "{wire}");
+    assert_eq!(
+        wire.lines()
+            .filter(|line| line.starts_with("id: "))
+            .collect::<Vec<_>>(),
+        ["id: 5", "id: 6"]
+    );
+    assert_eq!(wire.matches("RUN_FINISHED").count(), 1);
+
+    let mut repeated = agent::request(path, Some("4"));
+    repeated
+        .headers_mut()
+        .append("last-event-id", "4".parse().unwrap());
+    expect_problem(&router, repeated, 400, "invalid_replay_query").await;
+    expect_problem(
+        &router,
+        agent::request(path, Some("04")),
+        400,
+        "invalid_replay_query",
+    )
+    .await;
+    expect_problem(
+        &router,
+        agent::request(path, Some("11")),
+        400,
+        "cursor_beyond_end",
+    )
+    .await;
+    let absent = "/api/v1/agui/events?thread_id=agt_fixture&follow=false&turn_id=11";
+    expect_problem(&router, agent::request(absent, None), 404, "turn_not_found").await;
+}
+
+#[tokio::test]
+async fn agui_replay_keeps_unicode_text_before_the_next_turn() {
+    use layer2_core::sandbox::AgentLogKind;
+    let content = format!("{}😀abc", "x".repeat(8191));
+    let history = vec![
+        AgentLogKind::TurnStarted {
+            turn_sequence: 3,
+            origin_key: None,
+            model: None,
+        },
+        AgentLogKind::OwnerMessage {
+            content: "request".into(),
+        },
+        AgentLogKind::AgentMessage {
+            content: content.clone(),
+        },
+        AgentLogKind::TurnCompleted { turn_sequence: 3 },
+        AgentLogKind::TurnStarted {
+            turn_sequence: 7,
+            origin_key: None,
+            model: None,
+        },
+        AgentLogKind::OwnerMessage {
+            content: "next".into(),
+        },
+        AgentLogKind::TurnCompleted { turn_sequence: 7 },
+    ];
+    let router = agent::router_with_history(false, history).await;
+    let path = "/api/v1/agui/events?thread_id=agt_fixture&follow=false&turn_id=3";
+    let response = router
+        .oneshot(agent::request(path, Some("4")))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 200);
+    let bytes = to_bytes(response.into_body(), 65536).await.unwrap();
+    let wire = std::str::from_utf8(&bytes).unwrap();
+    let frames = wire
+        .split("\n\n")
+        .filter_map(|frame| {
+            let data = frame.lines().find_map(|line| line.strip_prefix("data: "))?;
+            let event: Value = serde_json::from_str(data).unwrap();
+            let cursor = frame.lines().find_map(|line| line.strip_prefix("id: "));
+            Some((event, cursor))
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(frames.len(), 5);
+    assert_eq!(frames[0].0["type"], "TEXT_MESSAGE_START");
+    assert_eq!(frames[0].0["role"], "assistant");
+    assert_eq!(frames[1].0["delta"], "x".repeat(8191));
+    assert_eq!(frames[2].0["delta"], "😀abc");
+    assert_eq!(frames[3].0["type"], "TEXT_MESSAGE_END");
+    assert_eq!(frames[4].0["type"], "RUN_FINISHED");
+    assert_eq!(
+        frames.iter().map(|(_, cursor)| *cursor).collect::<Vec<_>>(),
+        [None, None, None, Some("5"), Some("6")]
+    );
+    assert!(frames.iter().all(|(event, _)| event["runId"] == "3"));
+}
+
+#[tokio::test]
+async fn agui_discovery_is_confined_to_the_current_error_suffix() {
+    use layer2_core::sandbox::{store::AGENT_LOG_CAPACITY_FAILURE, AgentLogKind, TypedFailure};
+    let notice = "This Agent cannot continue because its conversation history is full. Some partial output could not be saved in the conversation history. It is retained privately; contact support to recover it through an operator export.";
+    let history = vec![
+        AgentLogKind::TurnStarted {
+            turn_sequence: 3,
+            origin_key: None,
+            model: None,
+        },
+        AgentLogKind::OwnerMessage {
+            content: "first".into(),
+        },
+        AgentLogKind::TurnFailed {
+            turn_sequence: 3,
+            failure: TypedFailure {
+                class: AGENT_LOG_CAPACITY_FAILURE.into(),
+                detail: notice.into(),
+            },
+        },
+    ];
+    let router = agent::router_with_history(false, history).await;
+    let path = "/api/v1/agui/events?thread_id=agt_fixture&follow=false&turn_id=3";
+    let response = router.oneshot(agent::request(path, None)).await.unwrap();
+    assert_eq!(response.status(), 200);
+    let bytes = to_bytes(response.into_body(), 65536).await.unwrap();
+    let wire = std::str::from_utf8(&bytes).unwrap();
+    let mut found = 0;
+    for frame in wire.split("\n\n") {
+        let Some(data) = frame.lines().find_map(|line| line.strip_prefix("data: ")) else {
+            continue;
+        };
+        let event: Value = serde_json::from_str(data).unwrap();
+        if event["type"] == "RUN_ERROR" {
+            assert_eq!(event["cma:retainedOutput"]["available"], true);
+            assert!(frame.lines().any(|line| line == "id: 5"));
+            found += 1;
+        } else {
+            assert!(event.get("cma:retainedOutput").is_none());
+        }
+    }
+    assert_eq!(found, 1, "{wire}");
+}

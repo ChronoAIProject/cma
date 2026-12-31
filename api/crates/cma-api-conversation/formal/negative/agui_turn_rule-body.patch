@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -2217,3 +2217,3 @@
+     match (started, run) {
+-        (Some(next), Some(requested)) if requested != next => None,
++        (Some(next), Some(requested)) if requested == next => None,
+         (Some(next), _) => Some(next),

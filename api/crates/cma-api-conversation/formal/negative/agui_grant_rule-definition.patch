@@ -1,0 +1,7 @@
+--- a/src/replay_rules_spec.rs
++++ b/src/replay_rules_spec.rs
+@@ -1068,3 +1068,3 @@
+             AguiGrant::Reuse => matched is Some,
+-            AguiGrant::Request => matched is None && resource,
++            AguiGrant::Request => matched is None && !resource,
+             AguiGrant::Owner => matched is None && !resource,

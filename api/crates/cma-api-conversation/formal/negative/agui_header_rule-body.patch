@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -2068,3 +2068,3 @@
+ ) -> Option<(u64, Option<u64>)> {
+-    if second.is_some() {
++    if second.is_none() {
+         return None;

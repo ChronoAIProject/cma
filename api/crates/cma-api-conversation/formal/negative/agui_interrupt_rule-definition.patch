@@ -1,0 +1,7 @@
+--- a/src/replay_rules_spec.rs
++++ b/src/replay_rules_spec.rs
+@@ -1042,3 +1042,3 @@
+     pub open spec fn agui_interrupt_rule(after: u64, sequence: Option<u64>) -> bool {
+-        sequence is Some && sequence->Some_0 == after
++        sequence is Some && sequence->Some_0 != after
+     }

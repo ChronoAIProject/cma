@@ -8,6 +8,7 @@ pub(super) struct OpeningAuth {
     pub(super) authorized: Option<AgentEventStreamAuthorization>,
 }
 
+// formal: no decision — Supply the original resource and run with an empty opening grant.
 pub(super) async fn open(
     state: AgentConversationState,
     resource: AuthenticatedResourceCaller,
@@ -31,6 +32,7 @@ pub(super) async fn open(
 }
 
 #[allow(clippy::too_many_arguments)]
+// formal: core — Select the bounded implementation or the original resource replay. | replay_rules::agui_path
 pub(super) async fn open_with_auth(
     state: AgentConversationState,
     resource: AuthenticatedResourceCaller,
@@ -41,23 +43,19 @@ pub(super) async fn open_with_auth(
     run: Option<u64>,
     watching: Option<AgentLiveSubscription>,
 ) -> Response {
-    if !state.bounded_replay {
-        return legacy::authorized::open(state, resource, id, after, follow, run, watching).await;
-    }
-    open_bounded(
-        state,
-        resource,
-        opening,
-        id,
-        after,
-        follow,
-        run.map(ReplayRun::submitted),
-        watching,
-    )
-    .await
+    let run = match agui_path(state.bounded_replay, run) {
+        AguiPath::Legacy => {
+            return legacy::authorized::open(state, resource, id, after, follow, run, watching)
+                .await
+        }
+        AguiPath::Bounded => None,
+        AguiPath::Submitted(sequence) => Some(ReplayRun::submitted(sequence)),
+    };
+    open_bounded(state, resource, opening, id, after, follow, run, watching).await
 }
 
 #[allow(clippy::too_many_arguments)]
+// formal: core — Use the read service’s request-bound grant or request a fresh grant before opening the selected stream. | replay_rules::agui_grant
 pub(super) async fn open_bounded(
     state: AgentConversationState,
     resource: AuthenticatedResourceCaller,
@@ -68,12 +66,12 @@ pub(super) async fn open_bounded(
     run: Option<ReplayRun>,
     watching: Option<AgentLiveSubscription>,
 ) -> Response {
-    let authorization = match opening
+    let matched = opening
         .authorized
-        .filter(|auth| auth.matches_request(&resource.context, &id))
-    {
-        Some(value) => value,
-        None => match state
+        .filter(|auth| auth.matches_request(&resource.context, &id));
+    let authorization = match agui_grant(true, matched.as_ref()) {
+        AguiGrant::Reuse => matched.expect("matched authorization"),
+        AguiGrant::Request => match state
             .reads
             .authorize_event_stream_with_opening_standing(
                 &resource.context,
@@ -86,6 +84,7 @@ pub(super) async fn open_bounded(
             Ok(value) => value,
             Err(error) => return read_failure(error, "thread_not_found"),
         },
+        AguiGrant::Owner => unreachable!("resource opening requires resource authority"),
     };
     begin(
         state,
@@ -113,12 +112,13 @@ impl Following {
         self.interrupt_current(agent.conversation.active_turn, history);
     }
 
+    // formal: core — Project only the current pending approvals to the selected run. | replay_rules::current_run
     pub(super) fn interrupt_current(
         &mut self,
         active_turn: Option<u64>,
         history: &[AgentLogEntry],
     ) {
-        if self.ended || self.run.is_none() || self.run != active_turn {
+        if !crate::replay_rules::current_run(self.ended, self.run, active_turn) {
             return;
         }
         let mut approvals = PendingAgentApprovals::default();
@@ -139,13 +139,13 @@ impl Following {
                 }
             }
         }
-        if !interrupts.is_empty() {
+        if crate::replay_rules::live_batch_validation(false, interrupts.len()) {
             // Complete this committed-state projection at the current head, never an old request.
             if let Some(event) = self
                 .pending
                 .iter_mut()
                 .rev()
-                .find(|event| event.seq == Some(self.after))
+                .find(|event| crate::replay_rules::agui_interrupt(self.after, event.seq))
             {
                 event.seq = None;
             }
@@ -172,13 +172,14 @@ impl Following {
         );
     }
 
+    // formal: core — Admit only later rows and release current pending state before live fragments. | replay_rules::agui_source | replay_rules::live_tail_ready
     pub(super) fn queue_authorized(&mut self, snapshot: AgentEventStreamSnapshot) {
         if self.observation.is_some() {
             self.replay_queue.sources.extend(
                 snapshot
                     .history
                     .into_iter()
-                    .filter(|entry| entry.seq > self.after),
+                    .filter(|entry| crate::replay_rules::agui_source(self.after, entry.seq)),
             );
             return;
         }
@@ -186,7 +187,7 @@ impl Following {
             if self.ended {
                 break;
             }
-            if entry.seq <= self.after {
+            if !crate::replay_rules::agui_source(self.after, entry.seq) {
                 continue;
             }
             if let Some(kind) = entry.kind {
@@ -214,7 +215,7 @@ impl Following {
                 });
             }
         }
-        if self.after == snapshot.head {
+        if crate::replay_rules::live_tail_ready(true, self.after, snapshot.head) {
             let pending = self.approvals.clone().into_entries();
             self.interrupt_current(snapshot.active_turn, &pending);
             if self.pending.is_empty() {

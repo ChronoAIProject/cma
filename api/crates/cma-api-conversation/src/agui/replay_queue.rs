@@ -1,22 +1,26 @@
 //! Shared observation projects one source event at a time. Text retains its
 //! separately bounded original payload while emitting only one chunk per poll.
 use super::*;
+use crate::replay_rules::{
+    discovery_step, replay_queue_step, text_step, DiscoveryStep, ReplayQueueStep, TextStep,
+};
 
 /// Preserve discovery computed before shared-viewer failure redaction, without
 /// changing the failure or attaching its availability to another log entry.
+// formal: core — Apply the matched sequence suffix to the existing AG-UI JSON events. | replay_rules::discovery_step
 pub(super) fn retain_output_discovery(
     pending: &mut VecDeque<AguiEvent>,
     sequence: u64,
     availability: Option<layer2_core::sandbox::AgentRetainedOutputAvailability>,
 ) {
     if let Some(availability) = availability {
-        for event in pending
-            .iter_mut()
-            .rev()
-            .take_while(|event| event.seq == Some(sequence))
-        {
-            if event.kind == "RUN_ERROR" {
-                event.body["cma:retainedOutput"] = serde_json::json!(availability);
+        for event in pending.iter_mut().rev() {
+            match discovery_step(sequence, event.seq, event.kind) {
+                DiscoveryStep::Stop => break,
+                DiscoveryStep::Skip => continue,
+                DiscoveryStep::Attach => {
+                    event.body["cma:retainedOutput"] = serde_json::json!(availability);
+                }
             }
         }
     }
@@ -36,15 +40,22 @@ struct Text {
     sequence: u64,
 }
 impl ReplayQueue {
+    // formal: no decision — Observe whether either source remains queued.
     pub fn empty(&self) -> bool {
         self.sources.is_empty() && self.text.is_none()
     }
+    // formal: core — Preserve the original content and role while starting the selected message. | replay_rules::agui_text_role
     pub fn begin_text(&mut self, entry: &mut AgentLogEntry, turn: u64) -> bool {
-        let (content, role) = match &mut entry.kind {
-            AgentLogKind::OwnerMessage { content } => (std::mem::take(content), "user"),
-            AgentLogKind::AgentMessage { content } => (std::mem::take(content), "assistant"),
-            _ => return false,
+        use crate::replay_rules::{agui_text_role, AguiTextRole};
+        let (kind, content) = match &mut entry.kind {
+            AgentLogKind::OwnerMessage { content } => (AguiTextRole::User, Some(content)),
+            AgentLogKind::AgentMessage { content } => (AguiTextRole::Assistant, Some(content)),
+            _ => (AguiTextRole::Other, None),
         };
+        let Some(role) = agui_text_role(kind) else {
+            return false;
+        };
+        let content = std::mem::take(content.expect("message content"));
         self.text = Some(Text {
             content,
             offset: 0,
@@ -63,29 +74,26 @@ impl ReplayQueue {
         });
         true
     }
+    // formal: core — Emit the selected UTF-8 byte range, with a sequence only on the final frame. | replay_rules::text_step
     pub fn next_text(&mut self) -> Option<AguiEvent> {
         let text = self.text.as_mut()?;
         let mut event = text.event.clone();
         let id = format!("msg_{}", text.sequence);
-        match text.stage {
-            0 => {
+        match text_step(text.stage, text.content.as_bytes(), text.offset) {
+            TextStep::Start => {
                 event.body = serde_json::json!({"messageId": id, "role": text.role});
                 text.stage = 1;
             }
-            1 => {
-                let mut end = (text.offset + 8192).min(text.content.len());
-                while !text.content.is_char_boundary(end) {
-                    end -= 1;
-                }
+            TextStep::Delta { end, complete } => {
                 event.kind = "TEXT_MESSAGE_CONTENT";
                 event.body =
                     serde_json::json!({"messageId": id, "delta": &text.content[text.offset..end]});
                 text.offset = end;
-                if end == text.content.len() {
+                if complete {
                     text.stage = 2;
                 }
             }
-            _ => {
+            TextStep::Finish => {
                 event.kind = "TEXT_MESSAGE_END";
                 event.seq = Some(text.sequence);
                 event.body = serde_json::json!({"messageId": id});
@@ -97,15 +105,23 @@ impl ReplayQueue {
 }
 
 impl Following {
+    // formal: core — Apply the queue priority before the next authorized source row is projected. | replay_rules::replay_queue_step
     pub(super) fn prepare_shared_frame(
         &mut self,
     ) -> Result<(), layer2_core::sandbox::AgentReadError> {
-        if self.observation.is_none() || !self.pending.is_empty() {
-            return Ok(());
-        }
-        if let Some(frame) = self.replay_queue.next_text() {
-            self.pending.push_back(frame);
-            return Ok(());
+        match replay_queue_step(
+            self.observation.is_some(),
+            self.pending.len(),
+            self.replay_queue.text.is_some(),
+            self.replay_queue.sources.len(),
+        ) {
+            ReplayQueueStep::Wait => return Ok(()),
+            ReplayQueueStep::ContinueText => {
+                self.pending
+                    .push_back(self.replay_queue.next_text().expect("queued text"));
+                return Ok(());
+            }
+            ReplayQueueStep::Read | ReplayQueueStep::Empty => {}
         }
         if let Some(entry) = self.replay_queue.sources.pop_front() {
             let retained_output = entry.retained_output;
@@ -116,14 +132,17 @@ impl Following {
                     appended_at: entry.appended_at,
                     kind,
                 };
-                if let AgentLogKind::TurnStarted { turn_sequence, .. } = entry.kind {
-                    if self.run.is_some_and(|run| run != turn_sequence) {
-                        self.ended = true;
-                        self.replay_queue.sources.clear();
-                        return Ok(());
-                    }
-                    self.turn = turn_sequence;
-                }
+                let started = match entry.kind {
+                    AgentLogKind::TurnStarted { turn_sequence, .. } => Some(turn_sequence),
+                    _ => None,
+                };
+                let Some(turn) = crate::replay_rules::agui_turn(self.run, self.turn, started)
+                else {
+                    self.ended = true;
+                    self.replay_queue.sources.clear();
+                    return Ok(());
+                };
+                self.turn = turn;
                 self.after = entry.seq;
                 self.approvals.observe(&entry);
                 if matches!(entry.kind, AgentLogKind::AgentMessage { .. }) {
@@ -142,7 +161,7 @@ impl Following {
                         .map_err(|error| {
                             layer2_core::sandbox::AgentReadError::Corrupt(error.to_string())
                         })?;
-                    if events.len() > 200 || bytes > 4 * 1024 * 1024 {
+                    if !crate::replay_rules::agui_budget(events.len(), bytes) {
                         return Err(layer2_core::sandbox::AgentReadError::Unavailable(
                             "replay payload exceeds the frame budget".into(),
                         ));
@@ -150,7 +169,7 @@ impl Following {
                     self.pending.extend(events);
                 }
                 retain_output_discovery(&mut self.pending, entry.seq, retained_output);
-                if self.run.is_some() && ending(&entry.kind) {
+                if crate::replay_rules::agui_close(self.run, ending(&entry.kind)) {
                     self.ended = true;
                     self.replay_queue.sources.clear();
                 }
@@ -166,18 +185,21 @@ impl Following {
                     live: false,
                 });
             }
-        } else if self
-            .header
-            .as_ref()
-            .is_some_and(|header| self.after == header.head)
-        {
+        } else if self.header.as_ref().is_some_and(|header| {
+            crate::replay_rules::live_tail_ready(true, self.after, header.head)
+        }) {
             let pending = self.approvals.clone().into_entries();
             self.interrupt_current(
                 self.header.as_ref().and_then(|header| header.active_turn),
                 &pending,
             );
         }
-        if self.replay_queue.empty() && self.through.is_some_and(|through| self.after >= through) {
+        if crate::replay_rules::agui_drain(
+            self.replay_queue.sources.len(),
+            self.replay_queue.text.is_some(),
+            self.through,
+            self.after,
+        ) {
             self.ended = true;
         }
         Ok(())
@@ -187,6 +209,9 @@ impl Following {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::replay_rules::{
+        discovery_step, replay_queue_step, text_step, DiscoveryStep, ReplayQueueStep, TextStep,
+    };
     #[test]
     fn lazy_text_is_identical_to_bounded_projection_including_empty_unicode_and_reconnect_cursor() {
         for content in [

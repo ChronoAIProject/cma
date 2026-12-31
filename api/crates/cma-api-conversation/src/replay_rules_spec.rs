@@ -918,4 +918,167 @@ verus! {
     pub open spec fn release_authorized_rule<E>(read: Option<Result<(), E>>) -> bool {
         read is Some && read->Some_0 is Ok
     }
+
+    pub open spec fn discovery_step_rule(
+        sequence: u64, row: Option<u64>, kind: &str, result: DiscoveryStep,
+    ) -> bool {
+        match result {
+            DiscoveryStep::Stop => row != Some(sequence),
+            DiscoveryStep::Attach => row == Some(sequence) && kind@ == "RUN_ERROR"@,
+            DiscoveryStep::Skip => row == Some(sequence) && kind@ != "RUN_ERROR"@,
+        }
+    }
+
+    pub open spec fn current_run_rule(ended: bool, run: Option<u64>, current: Option<u64>) -> bool {
+        !ended && run is Some && current == Some(run->Some_0)
+    }
+
+    pub open spec fn replay_queue_step_rule(
+        observing: bool, pending: usize, text: bool, sources: usize, result: ReplayQueueStep,
+    ) -> bool {
+        let ready = observing && pending == 0;
+        match result {
+            ReplayQueueStep::Wait => !ready,
+            ReplayQueueStep::ContinueText => ready && text,
+            ReplayQueueStep::Read => ready && !text && sources != 0,
+            ReplayQueueStep::Empty => ready && !text && sources == 0,
+        }
+    }
+
+    pub open spec fn agui_fragment_rule(header: LiveHeader, source: LiveSource, result: AguiFragment) -> bool {
+        let selected = current_live_rule(header, source);
+        match result {
+            AguiFragment::Ignore => !selected,
+            AguiFragment::Hold => selected && header.head < source.after,
+            AguiFragment::Publish => selected && source.after <= header.head,
+        }
+    }
+
+    pub open spec fn agui_row_rule(
+        after: u64, sequence: u64, run: Option<u64>, turn: u64, started: Option<u64>, result: AguiRow,
+    ) -> bool {
+        let different = started is Some && run is Some && started != run;
+        match result {
+            AguiRow::Skip => sequence <= after,
+            AguiRow::End => after < sequence && different,
+            AguiRow::Project(current) => after < sequence && !different && current == started.unwrap_or(turn),
+        }
+    }
+
+    pub open spec fn text_boundary(bytes: Seq<u8>, index: int) -> bool {
+        index == bytes.len() || (0 <= index < bytes.len() && !(128 <= bytes[index] < 192))
+    }
+
+    pub open spec fn text_step_rule(stage: u8, bytes: Seq<u8>, offset: usize, result: TextStep) -> bool {
+        match result {
+            TextStep::Start => stage == 0,
+            TextStep::Finish => stage > 1 || (stage == 1 && offset > bytes.len()),
+            TextStep::Delta { end, complete } => {
+                &&& stage == 1
+                &&& offset <= end <= bytes.len()
+                &&& end <= offset + 8192
+                &&& end == offset || text_boundary(bytes, end as int)
+                &&& complete == (end == bytes.len())
+                &&& forall|i: int| end < i <= bytes.len() && i <= offset + 8192 ==> !text_boundary(bytes, i)
+            },
+        }
+    }
+
+    pub open spec fn agui_opening_rule(resource: bool, turn: Option<u64>, result: AguiOpening) -> bool {
+        match result {
+            AguiOpening::Owner => !resource && turn is None,
+            AguiOpening::Resource => resource && turn is None,
+            AguiOpening::OwnerRun(sequence) => !resource && turn == Some(sequence),
+            AguiOpening::ResourceRun(sequence) => resource && turn == Some(sequence),
+        }
+    }
+
+    pub open spec fn agui_header_rule(
+        position: Option<(u64, Option<u64>)>, first: Option<&[u8]>, second: Option<&[u8]>,
+        result: Option<(u64, Option<u64>)>,
+    ) -> bool {
+        let decoded = match first {
+            Some(bytes) => crate::decimal_cursor::decoded_decimal_bytes(bytes@),
+            None => None,
+        };
+        if second is Some || position is None || (first is Some && decoded is None) {
+            result is None
+        } else {
+            let (after, turn) = position->Some_0;
+            match result {
+                None => agui_resume(after, turn, decoded, None),
+                Some((cursor, selected)) => selected == turn && agui_resume(after, turn, decoded, Some(cursor)),
+            }
+        }
+    }
+
+    pub open spec fn agui_refusal_rule(
+        error: AguiFailure, resume: bool, after: u64, head: Option<u64>, result: AguiRefusal,
+    ) -> bool {
+        match result {
+            AguiRefusal::TurnNotFound => error is UnknownRun && resume,
+            AguiRefusal::Unavailable => error is UnknownRun && !resume,
+            AguiRefusal::BeyondHead(bound) => error is InvalidPage && head == Some(bound) && bound < after,
+            AguiRefusal::Read => error is Other || (error is InvalidPage && (head is None || after <= head->Some_0)),
+        }
+    }
+
+    pub open spec fn agui_source_rule(after: u64, sequence: u64) -> bool {
+        after < sequence
+    }
+
+    pub open spec fn agui_close_rule(run: Option<u64>, terminal: bool) -> bool {
+        !(run is None || !terminal)
+    }
+
+    pub open spec fn agui_budget_rule(frames: usize, bytes: usize) -> bool {
+        !(frames > 200 || bytes > 4194304)
+    }
+
+    pub open spec fn agui_drain_rule(sources: usize, text: bool, through: Option<u64>, after: u64) -> bool {
+        through is Some && through->Some_0 <= after && sources == 0 && !text
+    }
+
+    pub open spec fn agui_interrupt_rule(after: u64, sequence: Option<u64>) -> bool {
+        sequence is Some && sequence->Some_0 == after
+    }
+
+    pub open spec fn agui_live_rule(ended: bool, follow: bool) -> bool {
+        !(ended || !follow)
+    }
+
+
+    pub open spec fn agui_text_role_rule(kind: AguiTextRole, result: Option<&str>) -> bool {
+        match result {
+            None => kind is Other,
+            Some(role) => (kind is User && role@ == "user"@) || (kind is Assistant && role@ == "assistant"@),
+        }
+    }
+
+    pub open spec fn agui_path_rule(enabled: bool, run: Option<u64>, result: AguiPath) -> bool {
+        match result {
+            AguiPath::Legacy => !enabled,
+            AguiPath::Bounded => enabled && run is None,
+            AguiPath::Submitted(sequence) => enabled && run == Some(sequence),
+        }
+    }
+
+    pub open spec fn agui_grant_rule<T>(resource: bool, matched: Option<&T>, result: AguiGrant) -> bool {
+        match result {
+            AguiGrant::Reuse => matched is Some,
+            AguiGrant::Request => matched is None && resource,
+            AguiGrant::Owner => matched is None && !resource,
+        }
+    }
+
+    pub open spec fn agui_follow_rule(requested: Option<bool>) -> bool {
+        requested != Some(false)
+    }
+
+    pub open spec fn agui_turn_rule(run: Option<u64>, turn: u64, started: Option<u64>, result: Option<u64>) -> bool {
+        match result {
+            None => run is Some && started is Some && started != run,
+            Some(current) => (started is None || run is None || run == started) && current == started.unwrap_or(turn),
+        }
+    }
 }

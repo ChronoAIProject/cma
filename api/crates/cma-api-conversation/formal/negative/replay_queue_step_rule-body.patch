@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -1955,3 +1955,3 @@
+         ReplayQueueStep::Wait
+-    } else if text {
++    } else if !text {
+         ReplayQueueStep::ContinueText

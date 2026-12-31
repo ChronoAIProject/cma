@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -1936,3 +1936,3 @@
+ pub fn current_run(ended: bool, run: Option<u64>, current: Option<u64>) -> bool {
+-    !ended && run.is_some() && run == current
++    !ended && run.is_some() && run != current
+ }

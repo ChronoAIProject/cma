@@ -1,0 +1,7 @@
+--- a/src/replay_rules_spec.rs
++++ b/src/replay_rules_spec.rs
+@@ -1038,3 +1038,3 @@
+     pub open spec fn agui_drain_rule(sources: usize, text: bool, through: Option<u64>, after: u64) -> bool {
+-        through is Some && through->Some_0 <= after && sources == 0 && !text
++        through is Some && through->Some_0 <= after && sources == 0 && text
+     }

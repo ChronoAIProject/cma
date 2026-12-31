@@ -1,0 +1,7 @@
+--- a/src/replay_rules_spec.rs
++++ b/src/replay_rules_spec.rs
+@@ -1074,3 +1074,3 @@
+     pub open spec fn agui_follow_rule(requested: Option<bool>) -> bool {
+-        requested != Some(false)
++        requested == Some(true)
+     }

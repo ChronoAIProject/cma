@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -2141,3 +2141,3 @@
+ pub fn agui_interrupt(after: u64, sequence: Option<u64>) -> bool {
+-    sequence == Some(after)
++    sequence != Some(after)
+ }

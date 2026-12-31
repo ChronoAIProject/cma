@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -2126,3 +2126,3 @@
+ pub fn agui_budget(frames: usize, bytes: usize) -> bool {
+-    frames <= 200 && bytes <= 4 * 1024 * 1024
++    frames < 200 && bytes <= 4 * 1024 * 1024
+ }

@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -2147,3 +2147,3 @@
+ pub fn agui_live(ended: bool, follow: bool) -> bool {
+-    follow && !ended
++    follow && ended
+ }

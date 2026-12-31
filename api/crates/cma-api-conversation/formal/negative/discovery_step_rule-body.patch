@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -1926,3 +1926,3 @@
+         DiscoveryStep::Stop
+-    } else if kind == "RUN_ERROR" {
++    } else if kind == "RUN_FINISHED" {
+         DiscoveryStep::Attach

@@ -1910,3 +1910,313 @@ pub fn live_batch_validation(required: bool, count: usize) -> bool {
 pub fn release_authorized<E>(read: Option<Result<(), E>>) -> bool {
     matches!(read, Some(Ok(())))
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum DiscoveryStep {
+    Stop,
+    Skip,
+    Attach,
+}
+
+// Rule — Stop at the first other sequence and attach only to RUN_ERROR on the current suffix.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures discovery_step_rule(sequence, row, kind, result)))]
+pub fn discovery_step(sequence: u64, row: Option<u64>, kind: &str) -> DiscoveryStep {
+    if row != Some(sequence) {
+        DiscoveryStep::Stop
+    } else if kind == "RUN_ERROR" {
+        DiscoveryStep::Attach
+    } else {
+        DiscoveryStep::Skip
+    }
+}
+
+// Rule — Only a current, unfinished run can interrupt with the pending approval state.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == current_run_rule(ended, run, current)))]
+pub fn current_run(ended: bool, run: Option<u64>, current: Option<u64>) -> bool {
+    !ended && run.is_some() && run == current
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum ReplayQueueStep {
+    Wait,
+    ContinueText,
+    Read,
+    Empty,
+}
+
+// Rule — Shared replay first drains the pending response, then a partial message and then the next source.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures replay_queue_step_rule(observing, pending, text, sources, result)))]
+pub fn replay_queue_step(
+    observing: bool, pending: usize, text: bool, sources: usize,
+) -> ReplayQueueStep {
+    if !observing || pending != 0 {
+        ReplayQueueStep::Wait
+    } else if text {
+        ReplayQueueStep::ContinueText
+    } else if sources > 0 {
+        ReplayQueueStep::Read
+    } else {
+        ReplayQueueStep::Empty
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum AguiFragment {
+    Ignore,
+    Hold,
+    Publish,
+}
+
+// Rule — Reject obsolete AG-UI fragments before testing the durable head.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures agui_fragment_rule(header, source, result)))]
+pub fn agui_fragment(header: LiveHeader<'_>, source: LiveSource<'_>) -> AguiFragment {
+    if !current_live(header, source) {
+        AguiFragment::Ignore
+    } else if source.after > header.head {
+        AguiFragment::Hold
+    } else {
+        AguiFragment::Publish
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum AguiRow {
+    Skip,
+    End,
+    Project(u64),
+}
+
+// Rule — A previously seen row cannot re-enter the stream. A different requested turn ends the replay.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures agui_row_rule(after, sequence, run, turn, started, result)))]
+pub fn agui_row(after: u64, sequence: u64, run: Option<u64>, turn: u64, started: Option<u64>) -> AguiRow {
+    if sequence <= after {
+        return AguiRow::Skip;
+    }
+    if let Some(next) = started {
+        if let Some(run) = run {
+            if run != next {
+                return AguiRow::End;
+            }
+        }
+        AguiRow::Project(next)
+    } else {
+        AguiRow::Project(turn)
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum TextStep {
+    Start,
+    Delta { end: usize, complete: bool },
+    Finish,
+}
+
+// Rule — Emit the start, then the longest complete-character prefix of at most 8192 bytes, then the end.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures text_step_rule(stage, bytes@, offset, result)))]
+pub fn text_step(stage: u8, bytes: &[u8], offset: usize) -> TextStep {
+    if stage == 0 {
+        return TextStep::Start;
+    }
+    if stage != 1 || offset > bytes.len() {
+        return TextStep::Finish;
+    }
+    let bound = offset.saturating_add(8192).min(bytes.len());
+    let mut end = bound;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            offset <= end <= bound <= bytes.len(),
+            forall|i: int| end < i <= bound ==> !text_boundary(bytes@, i),
+        decreases end - offset
+    ))]
+    while end > offset && end < bytes.len() && (128..192).contains(&bytes[end]) {
+        end -= 1;
+    }
+    TextStep::Delta { end, complete: end == bytes.len() }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum AguiOpening {
+    Owner,
+    Resource,
+    OwnerRun(u64),
+    ResourceRun(u64),
+}
+
+// Rule — A requested turn always uses the bounded replay, preserving the caller's authority.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures agui_opening_rule(resource, turn, result)))]
+pub fn agui_opening(resource: bool, turn: Option<u64>) -> AguiOpening {
+    match (turn, resource) {
+        (Some(turn), true) => AguiOpening::ResourceRun(turn),
+        (Some(turn), false) => AguiOpening::OwnerRun(turn),
+        (None, true) => AguiOpening::Resource,
+        (None, false) => AguiOpening::Owner,
+    }
+}
+
+// Rule — A reconnect accepts only one canonical decimal header, after validating the original query.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures agui_header_rule(position, first, second, result)))]
+pub fn agui_header(
+    position: Option<(u64, Option<u64>)>,
+    first: Option<&[u8]>,
+    second: Option<&[u8]>,
+) -> Option<(u64, Option<u64>)> {
+    if second.is_some() {
+        return None;
+    }
+    let (after, turn) = position?;
+    let header = match first {
+        Some(bytes) => Some(parse_decimal_bytes(bytes)?),
+        None => None,
+    };
+    Some((agui_reconnect_position(after, turn, header)?, turn))
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum AguiFailure {
+    UnknownRun,
+    InvalidPage,
+    Other,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum AguiRefusal {
+    TurnNotFound,
+    Unavailable,
+    BeyondHead(u64),
+    Read,
+}
+
+// Rule — Differentiate a missing resumed turn, an unavailable submitted run and a cursor beyond the observed head.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures agui_refusal_rule(error, resume, after, head, result)))]
+pub fn agui_refusal(error: AguiFailure, resume: bool, after: u64, head: Option<u64>) -> AguiRefusal {
+    match error {
+        AguiFailure::UnknownRun => {
+            if resume { AguiRefusal::TurnNotFound } else { AguiRefusal::Unavailable }
+        }
+        AguiFailure::InvalidPage => match head {
+            Some(head) if after > head => AguiRefusal::BeyondHead(head),
+            _ => AguiRefusal::Read,
+        },
+        AguiFailure::Other => AguiRefusal::Read,
+    }
+}
+
+// Rule — A shared replay may queue only the observed rows strictly past the original cursor.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == agui_source_rule(after, sequence)))]
+pub fn agui_source(after: u64, sequence: u64) -> bool {
+    sequence > after
+}
+
+// Rule — A run stops on the first terminal event; an unscoped stream continues.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == agui_close_rule(run, terminal)))]
+pub fn agui_close(run: Option<u64>, terminal: bool) -> bool {
+    run.is_some() && terminal
+}
+
+// Rule — A shared projection must fit both the frame count and the serialized byte budget.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == agui_budget_rule(frames, bytes)))]
+pub fn agui_budget(frames: usize, bytes: usize) -> bool {
+    frames <= 200 && bytes <= 4 * 1024 * 1024
+}
+
+// Rule — Finish a bounded replay only after all partial text and buffered rows have drained.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == agui_drain_rule(sources, text, through, after)))]
+pub fn agui_drain(sources: usize, text: bool, through: Option<u64>, after: u64) -> bool {
+    sources == 0 && !text && match through {
+        Some(limit) => after >= limit,
+        None => false,
+    }
+}
+
+// Rule — Mark only the last frame with the exact interruption cursor as superseded.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == agui_interrupt_rule(after, sequence)))]
+pub fn agui_interrupt(after: u64, sequence: Option<u64>) -> bool {
+    sequence == Some(after)
+}
+
+// Rule — Do not read a live notification after the run has ended or on a bounded read.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == agui_live_rule(ended, follow)))]
+pub fn agui_live(ended: bool, follow: bool) -> bool {
+    follow && !ended
+}
+
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum AguiTextRole {
+    User,
+    Assistant,
+    Other,
+}
+
+// Rule — Use the user and assistant roles only for the matching message tags.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures agui_text_role_rule(kind, result)))]
+pub fn agui_text_role(kind: AguiTextRole) -> Option<&'static str> {
+    match kind {
+        AguiTextRole::User => Some("user"),
+        AguiTextRole::Assistant => Some("assistant"),
+        AguiTextRole::Other => None,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum AguiPath {
+    Legacy,
+    Bounded,
+    Submitted(u64),
+}
+
+// Rule — Preserve the legacy wire path or open precisely the submitted bounded run.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures agui_path_rule(enabled, run, result)))]
+pub fn agui_path(enabled: bool, run: Option<u64>) -> AguiPath {
+    match (enabled, run) {
+        (false, _) => AguiPath::Legacy,
+        (true, None) => AguiPath::Bounded,
+        (true, Some(sequence)) => AguiPath::Submitted(sequence),
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum AguiGrant {
+    Reuse,
+    Request,
+    Owner,
+}
+
+// Rule — Reuse only a grant returned by the read service for this request.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures agui_grant_rule(resource, matched, result)))]
+pub fn agui_grant<T>(resource: bool, matched: Option<&T>) -> AguiGrant {
+    if matched.is_some() {
+        AguiGrant::Reuse
+    } else if resource {
+        AguiGrant::Request
+    } else {
+        AguiGrant::Owner
+    }
+}
+
+// Rule — A replay follows by default, and an explicit false selects a durable read.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == agui_follow_rule(requested)))]
+pub fn agui_follow(requested: Option<bool>) -> bool {
+    requested.unwrap_or(true)
+}
+
+// Rule — Decide from the original requested turn and the newly observed start.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures agui_turn_rule(run, turn, started, result)))]
+pub fn agui_turn(run: Option<u64>, turn: u64, started: Option<u64>) -> Option<u64> {
+    match (started, run) {
+        (Some(next), Some(requested)) if requested != next => None,
+        (Some(next), _) => Some(next),
+        (None, _) => Some(turn),
+    }
+}

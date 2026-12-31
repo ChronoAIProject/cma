@@ -1,0 +1,7 @@
+--- a/src/replay_rules_spec.rs
++++ b/src/replay_rules_spec.rs
+@@ -1026,3 +1026,3 @@
+     pub open spec fn agui_source_rule(after: u64, sequence: u64) -> bool {
+-        after < sequence
++        after <= sequence
+     }

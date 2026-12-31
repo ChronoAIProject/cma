@@ -1,3 +1,4 @@
+use cma_api_conversation::{DiscoveryStep, discovery_step, current_run, ReplayQueueStep, replay_queue_step, AguiFragment, agui_fragment, AguiRow, agui_row, TextStep, text_step, AguiOpening, agui_opening, agui_header, AguiFailure, AguiRefusal, agui_refusal, agui_source, agui_close, agui_budget, agui_drain, agui_interrupt, agui_live, AguiTextRole, agui_text_role, AguiPath, agui_path, AguiGrant, agui_grant, agui_follow, agui_turn};
 use cma_api_conversation::{
     LiveDisposition, LiveHeader, LiveSource, LiveKind, StreamOwner, StreamHead, ReattachFacts, ReattachStep,
     LiveInterruption, live_disposition, current_live, deferred_live, stream_owner_matches, stream_head_matches,
@@ -1652,5 +1653,219 @@ verus! {
         assert(!refused);
         let missing = release_authorized::<u16>(None);
         assert(!missing);
+    }
+
+    pub fn check_discovery_step() {
+        proof! { reveal_strlit("RUN_ERROR"); reveal_strlit("RUN_FINISHED"); }
+        let match_row = discovery_step(9, Some(9), "RUN_ERROR");
+        assert(match_row == DiscoveryStep::Attach); // checks discovery_step_rule with check_discovery_step in agui_discovery_is_confined_to_the_current_error_suffix
+        let adjacent = discovery_step(9, Some(8), "RUN_ERROR");
+        assert(adjacent == DiscoveryStep::Stop);
+        let finish = discovery_step(9, Some(9), "RUN_FINISHED");
+        assert(finish == DiscoveryStep::Skip);
+        let unnumbered = discovery_step(9, None, "RUN_ERROR");
+        assert(unnumbered == DiscoveryStep::Stop);
+    }
+
+    pub fn check_current_run() {
+        let current = current_run(false, Some(3), Some(3));
+        assert(current); // checks current_run_rule with check_current_run in agui_replay_never_enters_another_turn
+        let ended = current_run(true, Some(3), Some(3));
+        assert(!ended);
+        let idle = current_run(false, None, None);
+        assert(!idle);
+        let other = current_run(false, Some(3), Some(4));
+        assert(!other);
+    }
+
+    pub fn check_replay_queue_step() {
+        let text = replay_queue_step(true, 0, true, 1);
+        assert(text == ReplayQueueStep::ContinueText); // checks replay_queue_step_rule with check_replay_queue_step in agui_replay_keeps_unicode_text_before_the_next_turn
+        let pending = replay_queue_step(true, 1, true, 1);
+        assert(pending == ReplayQueueStep::Wait);
+        let next = replay_queue_step(true, 0, false, 1);
+        assert(next == ReplayQueueStep::Read);
+        let empty = replay_queue_step(true, 0, false, 0);
+        assert(empty == ReplayQueueStep::Empty);
+    }
+
+    pub fn check_agui_fragment() {
+        let header = LiveHeader { agent: "a", generation: Some(3), turn: Some(4), head: 12, committed: 8 };
+        let source = LiveSource { agent: "a", generation: 3, turn: 4, after: 13, kind: LiveKind::Message };
+        let other_turn = agui_fragment(header, LiveSource { turn: 5, ..source });
+        assert(other_turn == AguiFragment::Ignore); // checks agui_fragment_rule with check_agui_fragment in agui_replay_never_enters_another_turn
+        let expected = agui_fragment(header, source);
+        assert(expected == AguiFragment::Hold);
+        let current = agui_fragment(header, LiveSource { after: 12, ..source });
+        assert(current == AguiFragment::Publish);
+    }
+
+    pub fn check_agui_row() {
+        let next = agui_row(5, 6, Some(3), 3, Some(6));
+        assert(next == AguiRow::End); // checks agui_row_rule with check_agui_row in agui_replay_never_enters_another_turn
+        let repeated = agui_row(6, 6, Some(3), 3, Some(6));
+        assert(repeated == AguiRow::Skip);
+        let stream = agui_row(5, 6, None, 3, Some(6));
+        assert(stream == AguiRow::Project(6));
+    }
+
+    pub fn check_text_step() {
+        let data = [b'a'; 8193];
+        let partial = text_step(1, &data, 0);
+        assert(data@[8192] == b'a');
+        assert(partial is Delta);
+        assert(match partial {
+            TextStep::Delta { end, .. } => end == 8192,
+            _ => false,
+        });
+        assert(partial == TextStep::Delta { end: 8192, complete: false }); // checks text_step_rule with check_text_step in agui_replay_keeps_unicode_text_before_the_next_turn
+        let initial = text_step(0, &[], 0);
+        assert(initial == TextStep::Start);
+        let empty = text_step(1, &[], 0);
+        assert(empty == TextStep::Delta { end: 0, complete: true });
+        let end = text_step(2, &[], 0);
+        assert(end == TextStep::Finish);
+    }
+
+    pub fn check_agui_opening() {
+        let resume = agui_opening(true, Some(3));
+        assert(resume == AguiOpening::ResourceRun(3)); // checks agui_opening_rule with check_agui_opening in agui_replay_never_enters_another_turn
+        let owner_run = agui_opening(false, Some(3));
+        assert(owner_run == AguiOpening::OwnerRun(3));
+        let owner = agui_opening(false, None);
+        assert(owner == AguiOpening::Owner);
+        let resource = agui_opening(true, None);
+        assert(resource == AguiOpening::Resource);
+    }
+
+    pub fn check_agui_header() {
+        reveal_with_fuel(decimal_value, 4);
+        let cursor = [b'5'];
+        assert(cursor@ == seq![53u8]);
+        let query = Some((3, Some(3)));
+        let repeated = agui_header(query, Some(&cursor), Some(&cursor));
+        assert(repeated.is_none()); // checks agui_header_rule with check_agui_header in agui_refuses_conflicting_replay_positions
+        let resumed = agui_header(query, Some(&cursor), None);
+        assert(resumed == Some((5, Some(3))));
+        let invalid = agui_header(None, Some(&cursor), None);
+        assert(invalid.is_none());
+        let no_header = agui_header(query, None, None);
+        assert(no_header == query);
+    }
+
+    pub fn check_agui_refusal() {
+        let cursor = agui_refusal(AguiFailure::InvalidPage, true, 7, Some(6));
+        assert(cursor == AguiRefusal::BeyondHead(6)); // checks agui_refusal_rule with check_agui_refusal in agui_replay_never_enters_another_turn
+        let same = agui_refusal(AguiFailure::InvalidPage, true, 6, Some(6));
+        assert(same == AguiRefusal::Read);
+        let resume = agui_refusal(AguiFailure::UnknownRun, true, 7, Some(6));
+        assert(resume == AguiRefusal::TurnNotFound);
+        let submit = agui_refusal(AguiFailure::UnknownRun, false, 7, Some(6));
+        assert(submit == AguiRefusal::Unavailable);
+    }
+
+    pub fn check_agui_source() {
+        let seen = agui_source(7, 7);
+        assert(!seen); // checks agui_source_rule with check_agui_source in agui_replay_never_enters_another_turn
+        let later = agui_source(7, 8);
+        assert(later);
+        let earlier = agui_source(7, 6);
+        assert(!earlier);
+    }
+
+    pub fn check_agui_close() {
+        let closed = agui_close(Some(3), true);
+        assert(closed); // checks agui_close_rule with check_agui_close in agui_replay_never_enters_another_turn
+        let unscoped = agui_close(None, true);
+        assert(!unscoped);
+        let other = agui_close(Some(3), false);
+        assert(!other);
+    }
+
+    pub fn check_agui_budget() {
+        let exact = agui_budget(200, 4194304);
+        assert(exact); // checks agui_budget_rule with check_agui_budget in agui_replay_keeps_unicode_text_before_the_next_turn
+        let frames = agui_budget(201, 4194304);
+        assert(!frames);
+        let bytes = agui_budget(200, 4194305);
+        assert(!bytes);
+    }
+
+    pub fn check_agui_drain() {
+        let partial = agui_drain(0, true, Some(6), 6);
+        assert(!partial); // checks agui_drain_rule with check_agui_drain in agui_replay_keeps_unicode_text_before_the_next_turn
+        let complete = agui_drain(0, false, Some(6), 6);
+        assert(complete);
+        let queued = agui_drain(1, false, Some(6), 6);
+        assert(!queued);
+        let live = agui_drain(0, false, None, 6);
+        assert(!live);
+    }
+
+    pub fn check_agui_interrupt() {
+        let same = agui_interrupt(6, Some(6));
+        assert(same); // checks agui_interrupt_rule with check_agui_interrupt in agui_replay_never_enters_another_turn
+        let missing = agui_interrupt(6, None);
+        assert(!missing);
+        let prior = agui_interrupt(6, Some(5));
+        assert(!prior);
+    }
+
+    pub fn check_agui_live() {
+        let after_end = agui_live(true, true);
+        assert(!after_end); // checks agui_live_rule with check_agui_live in agui_replay_never_enters_another_turn
+        let bounded = agui_live(false, false);
+        assert(!bounded);
+        let live = agui_live(false, true);
+        assert(live);
+    }
+
+
+    pub fn check_agui_text_role() {
+        let user = agui_text_role(AguiTextRole::User);
+        assert(user is Some && user->Some_0@ == "user"@); // checks agui_text_role_rule with check_agui_text_role in agui_replay_keeps_unicode_text_before_the_next_turn
+        let assistant = agui_text_role(AguiTextRole::Assistant);
+        assert(assistant is Some && assistant->Some_0@ == "assistant"@);
+        let other = agui_text_role(AguiTextRole::Other);
+        assert(other.is_none());
+    }
+
+    pub fn check_agui_path() {
+        let legacy = agui_path(false, Some(3));
+        assert(legacy == AguiPath::Legacy); // checks agui_path_rule with check_agui_path in agui_replay_never_enters_another_turn
+        let bounded = agui_path(true, None);
+        assert(bounded == AguiPath::Bounded);
+        let submitted = agui_path(true, Some(3));
+        assert(submitted == AguiPath::Submitted(3));
+    }
+
+    pub fn check_agui_grant() {
+        let missing = agui_grant::<u64>(true, None);
+        assert(missing == AguiGrant::Request); // checks agui_grant_rule with check_agui_grant in agui_replay_never_enters_another_turn
+        let grant = 3u64;
+        let matched = agui_grant(true, Some(&grant));
+        assert(matched == AguiGrant::Reuse);
+        let owner = agui_grant::<u64>(false, None);
+        assert(owner == AguiGrant::Owner);
+    }
+
+    pub fn check_agui_follow() {
+        let default = agui_follow(None);
+        assert(default); // checks agui_follow_rule with check_agui_follow in agui_replay_never_enters_another_turn
+        let bounded = agui_follow(Some(false));
+        assert(!bounded);
+        let live = agui_follow(Some(true));
+        assert(live);
+    }
+
+    pub fn check_agui_turn() {
+        let mismatch = agui_turn(Some(3), 3, Some(6));
+        assert(mismatch.is_none()); // checks agui_turn_rule with check_agui_turn in agui_replay_never_enters_another_turn
+        let resumed = agui_turn(Some(3), 3, Some(3));
+        assert(resumed == Some(3));
+        let continued = agui_turn(None, 3, Some(6));
+        assert(continued == Some(6));
+        let message = agui_turn(Some(3), 3, None);
+        assert(message == Some(3));
     }
 }

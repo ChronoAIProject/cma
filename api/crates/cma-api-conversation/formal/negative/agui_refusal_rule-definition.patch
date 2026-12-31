@@ -1,0 +1,7 @@
+--- a/src/replay_rules_spec.rs
++++ b/src/replay_rules_spec.rs
+@@ -1020,3 +1020,3 @@
+             AguiRefusal::Unavailable => error is UnknownRun && !resume,
+-            AguiRefusal::BeyondHead(bound) => error is InvalidPage && head == Some(bound) && bound < after,
++            AguiRefusal::BeyondHead(bound) => error is InvalidPage && head == Some(bound) && bound > after,
+             AguiRefusal::Read => error is Other || (error is InvalidPage && (head is None || after <= head->Some_0)),

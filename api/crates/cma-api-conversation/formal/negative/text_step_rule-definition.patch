@@ -1,0 +1,7 @@
+--- a/src/replay_rules_spec.rs
++++ b/src/replay_rules_spec.rs
+@@ -980,3 +980,3 @@
+                 &&& end == offset || text_boundary(bytes, end as int)
+-                &&& complete == (end == bytes.len())
++                &&& complete == (end != bytes.len())
+                 &&& forall|i: int| end < i <= bytes.len() && i <= offset + 8192 ==> !text_boundary(bytes, i)

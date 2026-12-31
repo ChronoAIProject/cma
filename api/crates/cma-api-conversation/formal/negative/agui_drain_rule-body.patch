@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -2132,3 +2132,3 @@
+ pub fn agui_drain(sources: usize, text: bool, through: Option<u64>, after: u64) -> bool {
+-    sources == 0 && !text && match through {
++    sources == 0 && text && match through {
+         Some(limit) => after >= limit,

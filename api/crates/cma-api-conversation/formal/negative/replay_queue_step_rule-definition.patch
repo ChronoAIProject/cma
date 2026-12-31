@@ -1,0 +1,7 @@
+--- a/src/replay_rules_spec.rs
++++ b/src/replay_rules_spec.rs
+@@ -941,3 +941,3 @@
+             ReplayQueueStep::Wait => !ready,
+-            ReplayQueueStep::ContinueText => ready && text,
++            ReplayQueueStep::ContinueText => ready && !text,
+             ReplayQueueStep::Read => ready && !text && sources != 0,

@@ -1,0 +1,7 @@
+--- a/src/replay_rules_spec.rs
++++ b/src/replay_rules_spec.rs
+@@ -926,3 +926,3 @@
+             DiscoveryStep::Stop => row != Some(sequence),
+-            DiscoveryStep::Attach => row == Some(sequence) && kind@ == "RUN_ERROR"@,
++            DiscoveryStep::Attach => row == Some(sequence) && kind@ == "RUN_FINISHED"@,
+             DiscoveryStep::Skip => row == Some(sequence) && kind@ != "RUN_ERROR"@,

@@ -1,0 +1,7 @@
+--- a/src/replay_rules_spec.rs
++++ b/src/replay_rules_spec.rs
+@@ -1030,3 +1030,3 @@
+     pub open spec fn agui_close_rule(run: Option<u64>, terminal: bool) -> bool {
+-        !(run is None || !terminal)
++        !(run is None || terminal)
+     }

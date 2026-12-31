@@ -1,0 +1,7 @@
+--- a/src/replay_rules_spec.rs
++++ b/src/replay_rules_spec.rs
+@@ -991,3 +991,3 @@
+             AguiOpening::OwnerRun(sequence) => !resource && turn == Some(sequence),
+-            AguiOpening::ResourceRun(sequence) => resource && turn == Some(sequence),
++            AguiOpening::ResourceRun(sequence) => !resource && turn == Some(sequence),
+         }

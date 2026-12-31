@@ -47,8 +47,10 @@ use super::events::{ending, project_bounded as project, AguiEvent};
 
 #[path = "replay_legacy.rs"]
 mod legacy;
-use crate::decimal_cursor::parse_decimal;
-use crate::replay_rules::{agui_query_position, agui_reconnect_position};
+use crate::replay_rules::{
+    agui_close, agui_follow, agui_grant, agui_header, agui_live, agui_opening, agui_path,
+    agui_query_position, agui_refusal, AguiFailure, AguiGrant, AguiOpening, AguiPath, AguiRefusal,
+};
 use crate::{
     conversation::{failure, read_failure},
     AgentConversationState, AuthenticatedCaller, AuthenticatedResourceCaller,
@@ -66,27 +68,22 @@ pub(super) struct ReplayQuery {
 }
 
 impl ReplayQuery {
+    // formal: core — Resolve the original global and turn-local cursors. | replay_rules::agui_query_position
     fn position(&self) -> Option<(u64, Option<u64>)> {
         agui_query_position(self.starting_after, self.turn_id, self.last_seq_no)
     }
     /// Resolve replay cursor, giving a valid `Last-Event-ID` header precedence
     /// over any original query cursor (`starting_after` / `last_seq_no`) so
     /// browser `EventSource` reconnects resume from the last delivered event.
+    // formal: core — Supply both raw header values to the reconnect rule. | replay_rules::agui_header
     fn resolve_with_headers(self, headers: &HeaderMap) -> Option<(Self, (u64, Option<u64>))> {
         let mut values = headers.get_all("last-event-id").iter();
-        let header = match values.next() {
-            None => None,
-            Some(value) => {
-                if values.next().is_some() {
-                    return None;
-                }
-                let raw = value.to_str().ok()?;
-                Some(parse_decimal(raw)?)
-            }
-        };
-        let (query_after, turn) = self.position()?;
-        let after = agui_reconnect_position(query_after, turn, header)?;
-        Some((self, (after, turn)))
+        let position = agui_header(
+            self.position(),
+            values.next().map(|value| value.as_bytes()),
+            values.next().map(|value| value.as_bytes()),
+        )?;
+        Some((self, position))
     }
 }
 
@@ -97,6 +94,7 @@ impl ReplayQuery {
         ("Last-Event-ID" = Option<String>, Header)),
     responses((status = 200, body = String, content_type = "text/event-stream"),
     (status = 400, body = crate::rest::ProblemDocument), (status = 404, body = crate::rest::ProblemDocument)))]
+// formal: core — Open the caller’s requested turn and follow mode under the original read scope. | replay_rules::agui_opening | replay_rules::agui_follow
 pub(super) async fn replay(
     State(state): State<AgentConversationState>,
     AuthenticatedCaller(caller): AuthenticatedCaller,
@@ -117,7 +115,7 @@ pub(super) async fn replay(
         );
     };
     let id = AgentId(query.thread_id);
-    let follow = query.follow.unwrap_or(true);
+    let follow = agui_follow(query.follow);
     let auth = authorized::OpeningAuth {
         standing: opening.map(|axum::Extension(v)| v),
         authorized: preauthorized.map(|axum::Extension(v)| v),
@@ -132,36 +130,56 @@ pub(super) async fn replay(
         } else {
             None
         };
-        if let Some(turn) = turn {
-            let run = ReplayRun {
-                sequence: turn,
-                resume: true,
-            };
-            return match resource {
-                Some(r) => {
-                    authorized::open_bounded(state, r, auth, id, after, follow, Some(run), watching)
-                        .await
-                }
-                None => {
-                    begin(
-                        state,
-                        (caller, None),
-                        auth.standing.as_ref(),
-                        id,
-                        after,
-                        follow,
-                        Some(run),
-                        watching,
-                    )
-                    .await
-                }
-            };
+        match agui_opening(resource.is_some(), turn) {
+            AguiOpening::ResourceRun(sequence) => {
+                let run = ReplayRun {
+                    sequence,
+                    resume: true,
+                };
+                authorized::open_bounded(
+                    state,
+                    resource.expect("resource caller"),
+                    auth,
+                    id,
+                    after,
+                    follow,
+                    Some(run),
+                    watching,
+                )
+                .await
+            }
+            AguiOpening::OwnerRun(sequence) => {
+                let run = ReplayRun {
+                    sequence,
+                    resume: true,
+                };
+                begin(
+                    state,
+                    (caller, None),
+                    auth.standing.as_ref(),
+                    id,
+                    after,
+                    follow,
+                    Some(run),
+                    watching,
+                )
+                .await
+            }
+            AguiOpening::Resource => {
+                authorized::open_with_auth(
+                    state,
+                    resource.expect("resource caller"),
+                    auth,
+                    id,
+                    after,
+                    follow,
+                    None,
+                    watching,
+                )
+                .await
+            }
+            AguiOpening::Owner => open(state, caller, id, after, follow, None, watching).await,
         }
-        if let Some(r) = resource {
-            return authorized::open_with_auth(state, r, auth, id, after, follow, None, watching)
-                .await;
-        }
-        open(state, caller, id, after, follow, None, watching).await
     });
     if follow {
         replay.await
@@ -170,6 +188,7 @@ pub(super) async fn replay(
     }
 }
 
+// formal: no decision — Forward the submitted run to the resource opening with follow enabled.
 pub(super) async fn open_run(
     state: AgentConversationState,
     resource: AuthenticatedResourceCaller,
@@ -181,6 +200,7 @@ pub(super) async fn open_run(
     authorized::open(state, resource, id, after, true, Some(run), watching).await
 }
 
+// formal: core — Apply the existing owner replay mode to the submitted run. | replay_rules::agui_path
 pub(super) async fn open(
     state: AgentConversationState,
     caller: Caller,
@@ -190,10 +210,13 @@ pub(super) async fn open(
     run: Option<u64>,
     watching: Option<AgentLiveSubscription>,
 ) -> Response {
-    if !state.bounded_replay {
-        return legacy::open(state, caller, id, after, follow, run, watching).await;
-    }
-    let run = run.map(ReplayRun::submitted);
+    let run = match agui_path(state.bounded_replay, run) {
+        AguiPath::Legacy => {
+            return legacy::open(state, caller, id, after, follow, run, watching).await
+        }
+        AguiPath::Bounded => None,
+        AguiPath::Submitted(sequence) => Some(ReplayRun::submitted(sequence)),
+    };
     begin(
         state,
         (caller, None),
@@ -223,6 +246,7 @@ impl ReplayRun {
 }
 
 #[allow(clippy::too_many_arguments)]
+// formal: core — Obtain the authorized snapshot and render the selected refusal for this run and head. | replay_rules::agui_refusal
 async fn begin(
     state: AgentConversationState,
     authority: (Caller, Option<AgentEventStreamAuthorization>),
@@ -234,7 +258,7 @@ async fn begin(
     watching: Option<AgentLiveSubscription>,
 ) -> Response {
     let (caller, mut authorization) = authority;
-    if authorization.is_none() {
+    if agui_grant(false, authorization.as_ref()) == AguiGrant::Owner {
         authorization = match state
             .reads
             .owner_observation_authorization(&caller, &id)
@@ -283,34 +307,40 @@ async fn begin(
         .initialize(run.is_some_and(|run| run.resume), opening)
         .await
     {
-        let error = match error {
-            following::OpenError::UnknownRun if run.is_some_and(|run| run.resume) => {
-                return failure(
-                    StatusCode::NOT_FOUND,
-                    "turn_not_found",
-                    "The replay turn was not found.",
-                );
+        let failure_kind = match &error {
+            following::OpenError::UnknownRun => AguiFailure::UnknownRun,
+            following::OpenError::Read(layer2_core::sandbox::AgentReadError::InvalidPage) => {
+                AguiFailure::InvalidPage
             }
-            following::OpenError::UnknownRun => {
-                return crate::rest::instance_problem::InstanceProblem::Unavailable.into_response();
-            }
-            following::OpenError::Read(error) => error,
+            following::OpenError::Read(_) => AguiFailure::Other,
         };
-        if matches!(error, layer2_core::sandbox::AgentReadError::InvalidPage) {
-            if let Some(header) = &open.header {
-                if after > header.head {
-                    let mut problem = crate::rest::problem_document(
-                        StatusCode::BAD_REQUEST,
-                        "cursor-beyond-end",
-                        "The replay cursor exceeds this Agent's durable log head.",
-                        "cursor_beyond_end",
-                    );
-                    problem["head"] = header.head.into();
-                    return crate::rest::problem_response(StatusCode::BAD_REQUEST, problem);
-                }
+        let head = open.header.as_ref().map(|header| header.head);
+        return match agui_refusal(failure_kind, run.is_some_and(|run| run.resume), after, head) {
+            AguiRefusal::TurnNotFound => failure(
+                StatusCode::NOT_FOUND,
+                "turn_not_found",
+                "The replay turn was not found.",
+            ),
+            AguiRefusal::Unavailable => {
+                crate::rest::instance_problem::InstanceProblem::Unavailable.into_response()
             }
-        }
-        return read_failure(error, "thread_not_found");
+            AguiRefusal::BeyondHead(head) => {
+                let mut problem = crate::rest::problem_document(
+                    StatusCode::BAD_REQUEST,
+                    "cursor-beyond-end",
+                    "The replay cursor exceeds this Agent's durable log head.",
+                    "cursor_beyond_end",
+                );
+                problem["head"] = head.into();
+                crate::rest::problem_response(StatusCode::BAD_REQUEST, problem)
+            }
+            AguiRefusal::Read => {
+                let following::OpenError::Read(error) = error else {
+                    unreachable!("only a read failure can select the read response")
+                };
+                read_failure(error, "thread_not_found")
+            }
+        };
     }
     if let Some(run) = run.filter(|run| run.resume) {
         tracing::debug!(
@@ -356,17 +386,21 @@ struct Following {
 }
 
 impl Following {
+    // formal: core — Select the next sequence and exact run before projecting its event. | replay_rules::agui_row
     fn queue(&mut self, history: &[AgentLogEntry]) {
         for entry in history {
-            if entry.seq <= self.after {
-                continue;
-            }
-            if let AgentLogKind::TurnStarted { turn_sequence, .. } = entry.kind {
-                if self.run.is_some_and(|run| run != turn_sequence) {
+            let started = match entry.kind {
+                AgentLogKind::TurnStarted { turn_sequence, .. } => Some(turn_sequence),
+                _ => None,
+            };
+            match crate::replay_rules::agui_row(self.after, entry.seq, self.run, self.turn, started)
+            {
+                crate::replay_rules::AguiRow::Skip => continue,
+                crate::replay_rules::AguiRow::End => {
                     self.ended = true;
                     break;
                 }
-                self.turn = turn_sequence;
+                crate::replay_rules::AguiRow::Project(turn) => self.turn = turn,
             }
             self.approvals.observe(entry);
             self.after = entry.seq;
@@ -374,13 +408,14 @@ impl Following {
                 self.committed_message_seq = entry.seq;
             }
             self.pending.extend(project(entry, self.turn));
-            if self.run.is_some() && ending(&entry.kind) {
+            if agui_close(self.run, ending(&entry.kind)) {
                 self.ended = true;
                 break;
             }
         }
     }
 
+    // formal: core — Pass the original live delivery and selected durable position to the AG-UI queue. | replay_rules::agui_fragment
     fn queue_fragments(
         &mut self,
         id: &AgentId,
@@ -388,7 +423,7 @@ impl Following {
         turn: Option<u64>,
         head: u64,
     ) {
-        if self.ended || !self.follow {
+        if !agui_live(self.ended, self.follow) {
             return;
         }
         let Some(watching) = self.watching.as_mut() else {
@@ -401,20 +436,38 @@ impl Following {
                 .map(Ok)
                 .unwrap_or_else(|| watching.try_recv())
             {
-                Ok(fragment)
-                    if &fragment.agent_id == id
-                        && Some(fragment.runtime_generation) == generation
-                        && Some(fragment.turn_sequence) == turn
-                        && (fragment.kind == AgentLiveFragmentKind::Thought
-                            || fragment.after_seq >= self.committed_message_seq) =>
-                {
-                    if fragment.after_seq > head {
-                        self.held = Some(fragment);
-                        break;
+                Ok(fragment) => {
+                    use crate::replay_rules::{
+                        agui_fragment, AguiFragment, LiveHeader, LiveKind, LiveSource,
+                    };
+                    let header = LiveHeader {
+                        agent: id.as_str(),
+                        generation,
+                        turn,
+                        head,
+                        committed: self.committed_message_seq,
+                    };
+                    let source = LiveSource {
+                        agent: fragment.agent_id.as_str(),
+                        generation: fragment.runtime_generation,
+                        turn: fragment.turn_sequence,
+                        after: fragment.after_seq,
+                        kind: match fragment.kind {
+                            AgentLiveFragmentKind::Message => LiveKind::Message,
+                            AgentLiveFragmentKind::Thought => LiveKind::Thought,
+                        },
+                    };
+                    match agui_fragment(header, source) {
+                        AguiFragment::Ignore => continue,
+                        AguiFragment::Hold => {
+                            self.held = Some(fragment);
+                            break;
+                        }
+                        AguiFragment::Publish => {
+                            self.pending.push_back(super::live::project(fragment))
+                        }
                     }
-                    self.pending.push_back(super::live::project(fragment));
                 }
-                Ok(_) => {}
                 Err(tokio::sync::broadcast::error::TryRecvError::Lagged(frames)) => {
                     self.pending.push_back(AguiEvent { kind: "STATE_DELTA", thread_id: self.id.to_string(), run_id: self.turn.to_string(),
                         body: serde_json::json!({"delta": [{"op": "replace", "path": "/conversationGap", "value": {"frames": frames}}]}),

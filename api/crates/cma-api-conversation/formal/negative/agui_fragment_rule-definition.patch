@@ -1,0 +1,7 @@
+--- a/src/replay_rules_spec.rs
++++ b/src/replay_rules_spec.rs
+@@ -950,3 +950,3 @@
+         match result {
+-            AguiFragment::Ignore => !selected,
++            AguiFragment::Ignore => selected,
+             AguiFragment::Hold => selected && header.head < source.after,

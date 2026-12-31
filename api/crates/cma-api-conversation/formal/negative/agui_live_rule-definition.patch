@@ -1,0 +1,7 @@
+--- a/src/replay_rules_spec.rs
++++ b/src/replay_rules_spec.rs
+@@ -1046,3 +1046,3 @@
+     pub open spec fn agui_live_rule(ended: bool, follow: bool) -> bool {
+-        !(ended || !follow)
++        !(!ended || !follow)
+     }
