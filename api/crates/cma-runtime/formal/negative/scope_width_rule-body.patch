@@ -1,0 +1,7 @@
+--- a/src/retirement_walk.rs
++++ b/src/retirement_walk.rs
+@@ -85,3 +85,3 @@
+ pub fn scope_width(scope: usize) -> usize {
+-    scope.saturating_add(16)
++    scope.saturating_add(8)
+ }

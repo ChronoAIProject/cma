@@ -1,0 +1,7 @@
+--- a/src/retirement_walk_spec.rs
++++ b/src/retirement_walk_spec.rs
+@@ -26,3 +26,3 @@
+ pub open spec fn authority_present_rule(count: usize, result: bool) -> bool {
+-    result <==> (count > 0)
++    result ==> (count > 0)
+ }

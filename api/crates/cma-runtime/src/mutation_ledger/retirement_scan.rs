@@ -1,5 +1,6 @@
 //! One bounded, consistent audit includes unselected rows and shared processes.
 use cma_runtime::retirement_guard::{charge_source, classify_group, GroupRelation, ReadLimit};
+use cma_runtime::retirement_walk::{following_table, scan_time};
 use rusqlite::Connection;
 use sha2::Digest;
 
@@ -22,9 +23,9 @@ pub(super) fn group(
     let mut bytes = 0_usize;
     let mut selected = 0;
     let mut digest = Sha256::new();
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    let start = std::time::Instant::now();
     loop {
-        if std::time::Instant::now() >= deadline {
+        if !scan_time(start.elapsed().as_nanos()) {
             return Err(invalid());
         }
         let (rows, more) = page(db, config, kind, &after, BYTES - context.bytes())?;
@@ -54,7 +55,7 @@ pub(super) fn group(
             after = (scope.into(), key.into());
         } else {
             audit.end_table(db, kind)?;
-            let Some(next) = kind.next() else {
+            let Some(next) = following_table(kind) else {
                 break;
             };
             kind = next;

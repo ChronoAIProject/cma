@@ -4,6 +4,9 @@ use cma_runtime::ledger_format_checks::ledger_root;
 use cma_runtime::retirement_intake::{
     auxiliary_generation, inventory_flag, inventory_key_width, scope_inventory,
 };
+use cma_runtime::retirement_walk::{
+    cleanup_owner, cleanup_width, process_width, scope_width, CleanupKey,
+};
 use sha2::Digest;
 
 pub(super) const CLEANUP: &str = "SELECT scope,resource,available,NULL,NULL,NULL,
@@ -61,6 +64,7 @@ impl Auxiliary {
         })
     }
 
+    // formal: no decision — Borrow the auxiliary key and supply the empty key for scope counters.
     pub(super) fn key(&self) -> (&[u8], &str) {
         match self {
             Self::Cleanup {
@@ -71,15 +75,15 @@ impl Auxiliary {
         }
     }
 
+    // formal: core — Charge all logical auxiliary columns without losing either process path. | retirement_walk::process_width
     pub(super) fn bytes(&self) -> usize {
-        let (scope, key) = self.key();
-        scope.len()
-            + key.len()
-            + match self {
-                Self::Cleanup { .. } => 1,
-                Self::Scope { .. } => 16,
-                Self::Process { cwd, home, .. } => cwd.len() + home.len(),
+        match self {
+            Self::Cleanup { scope, resource, .. } => cleanup_width(scope.len(), resource.len()),
+            Self::Scope { scope, .. } => scope_width(scope.len()),
+            Self::Process { scope, agent, cwd, home } => {
+                process_width(scope.len(), agent.len(), cwd.len(), home.len())
             }
+        }
     }
 
     pub(super) fn hash_into(&self, digest: &mut Sha256) {
@@ -106,6 +110,7 @@ impl Auxiliary {
         }
     }
 
+    // formal: core — Reject a separate Skill cleanup reservation after canonical decoding and generation checks. | retirement_walk::cleanup_owner
     pub(super) fn validate(&self, config: &RuntimeConfig, generation: u64) -> Result<()> {
         let component = |name: &str| {
             crate::paths::safe_component(name, "ledger component").map_err(|_| invalid())
@@ -129,7 +134,11 @@ impl Auxiliary {
                 ) {
                     return Err(invalid());
                 }
-                process_scope(matches!(key, ResourceKey::AgentProcess { .. }))?;
+                let kind = key.cleanup_kind();
+                process_scope(matches!(kind, CleanupKey::Process))?;
+                if !cleanup_owner(kind) {
+                    return Err(invalid());
+                }
                 match key {
                     ResourceKey::Worktree { workspace, name } => {
                         component(&workspace)?;
@@ -137,8 +146,7 @@ impl Auxiliary {
                     }
                     ResourceKey::AgentHome { agent_id }
                     | ResourceKey::AgentProcess { agent_id, .. } => component(&agent_id)?,
-                    // Skills reserve cleanup against their parent home.
-                    ResourceKey::AgentSkill { .. } => return Err(invalid()),
+                    ResourceKey::AgentSkill { .. } => {}
                 }
             }
             Self::Scope {
@@ -172,5 +180,17 @@ impl Auxiliary {
             }
         }
         Ok(())
+    }
+}
+
+impl ResourceKey {
+    // formal: no decision — Project the resource discriminant without interpreting the stored key.
+    pub(super) fn cleanup_kind(&self) -> CleanupKey {
+        match self {
+            ResourceKey::Worktree { .. } => CleanupKey::Worktree,
+            ResourceKey::AgentHome { .. } => CleanupKey::Home,
+            ResourceKey::AgentProcess { .. } => CleanupKey::Process,
+            ResourceKey::AgentSkill { .. } => CleanupKey::Skill,
+        }
     }
 }

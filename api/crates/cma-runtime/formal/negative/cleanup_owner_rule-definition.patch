@@ -1,0 +1,7 @@
+--- a/src/retirement_walk_spec.rs
++++ b/src/retirement_walk_spec.rs
+@@ -50,3 +50,3 @@
+ pub open spec fn cleanup_owner_rule(kind: CleanupKey, result: bool) -> bool {
+-    result <==> (kind is Home || kind is Process || kind is Worktree)
++    result ==> (kind is Home || kind is Process || kind is Worktree)
+ }

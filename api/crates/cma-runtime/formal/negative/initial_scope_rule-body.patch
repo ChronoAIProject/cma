@@ -1,0 +1,7 @@
+--- a/src/retirement_walk.rs
++++ b/src/retirement_walk.rs
+@@ -49,3 +49,3 @@
+ pub fn initial_scope(length: usize) -> bool {
+-    length == 0
++    length != 0
+ }

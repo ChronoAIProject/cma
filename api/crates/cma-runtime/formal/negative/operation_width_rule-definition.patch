@@ -1,0 +1,7 @@
+--- a/src/retirement_walk_spec.rs
++++ b/src/retirement_walk_spec.rs
+@@ -30,3 +30,3 @@
+ pub open spec fn operation_width_rule(scope: usize, key: usize, identity: usize, record: usize, result: usize) -> bool {
+-    result == if scope as int + key + identity + record + 9 <= usize::MAX { scope as int + key + identity + record + 9 } else { usize::MAX as int }
++    result <= if scope as int + key + identity + record + 9 <= usize::MAX { scope as int + key + identity + record + 9 } else { usize::MAX as int }
+ }

@@ -1,0 +1,7 @@
+--- a/src/retirement_walk_spec.rs
++++ b/src/retirement_walk_spec.rs
+@@ -54,3 +54,3 @@
+ pub open spec fn scan_time_rule(elapsed: u128, result: bool) -> bool {
+-    result <==> (elapsed < 30 * 1000000000)
++    result ==> (elapsed < 30 * 1000000000)
+ }

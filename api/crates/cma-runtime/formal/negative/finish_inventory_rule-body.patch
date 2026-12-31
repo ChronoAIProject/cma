@@ -1,0 +1,7 @@
+--- a/src/retirement_walk.rs
++++ b/src/retirement_walk.rs
+@@ -43,3 +43,3 @@
+ pub fn finish_inventory(kind: Kind, more: bool) -> bool {
+-    !more && matches!(kind, Kind::Processes)
++    more && matches!(kind, Kind::Processes)
+ }

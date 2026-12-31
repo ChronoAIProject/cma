@@ -1,0 +1,7 @@
+--- a/src/retirement_walk_spec.rs
++++ b/src/retirement_walk_spec.rs
+@@ -5,3 +5,3 @@
+ pub open spec fn following_table_rule(kind: Kind, result: Option<Kind>) -> bool {
+-    (result is None <==> kind is Processes)
++    (kind is Processes ==> result is None)
+         && (result is Some ==> (!(result->Some_0 is Operations)

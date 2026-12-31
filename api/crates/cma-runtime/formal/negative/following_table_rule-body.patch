@@ -1,0 +1,7 @@
+--- a/src/retirement_walk.rs
++++ b/src/retirement_walk.rs
+@@ -34,3 +34,3 @@
+         Kind::Authority => Some(Kind::Cleanup),
+-        Kind::Cleanup => Some(Kind::Scopes),
++        Kind::Cleanup => Some(Kind::Processes),
+         Kind::Scopes => Some(Kind::Processes),

@@ -5,6 +5,7 @@ use cma_runtime::retirement_guard::{
     charge_source, classify_group, debit_counters, selectable_row, selection_sealed,
     selection_size, snapshot_subject, GroupRelation, ReadLimit,
 };
+use cma_runtime::retirement_walk::{resource_scope, selection_size_limit};
 use cma_runtime_wire::runtime_ledger_retirement::{
     RuntimeLedgerRetirementSnapshot, MAX_LEDGER_RETIREMENT_SNAPSHOT_BYTES,
 };
@@ -45,8 +46,11 @@ impl Selection {
         observation: &[u8],
     ) -> Result<Self> {
         context.validate(config)?;
-        if observation.len() > MAX_LEDGER_RETIREMENT_SNAPSHOT_BYTES
-            || format!("{:x}", Sha256::digest(observation)) != proof.observation_sha256
+        if !selection_size_limit(observation.len(), MAX_LEDGER_RETIREMENT_SNAPSHOT_BYTES)
+            || !cma_runtime::enforcement::exact_bytes(
+                format!("{:x}", Sha256::digest(observation)).as_bytes(),
+                proof.observation_sha256.as_bytes(),
+            )
         {
             return Err(invalid());
         }
@@ -183,9 +187,11 @@ impl Selection {
             &result.proof.source_sha256,
         ) || !resources.iter().all(|resource| {
             let parent;
+            let generation =
+                resource_scope(resource.0, resource.1.cleanup_kind());
             let resource = if let ResourceKey::AgentSkill { agent_id, .. } = &resource.1 {
                 parent = (
-                    0,
+                    generation,
                     ResourceKey::AgentHome {
                         agent_id: agent_id.clone(),
                     },
@@ -195,7 +201,7 @@ impl Selection {
                 resource
             };
             disappearance_pair(
-                resource.0,
+                generation,
                 absent.get(resource).map(|row| row.0),
                 completed.get(resource).map(|row| row.0),
             )

@@ -1,0 +1,7 @@
+--- a/src/retirement_walk.rs
++++ b/src/retirement_walk.rs
+@@ -97,3 +97,3 @@
+ pub fn cleanup_owner(kind: CleanupKey) -> bool {
+-    !matches!(kind, CleanupKey::Skill)
++    matches!(kind, CleanupKey::Skill)
+ }

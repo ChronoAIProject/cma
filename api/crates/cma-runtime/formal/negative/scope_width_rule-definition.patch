@@ -1,0 +1,7 @@
+--- a/src/retirement_walk_spec.rs
++++ b/src/retirement_walk_spec.rs
+@@ -42,3 +42,3 @@
+ pub open spec fn scope_width_rule(scope: usize, result: usize) -> bool {
+-    result == if scope as int + 16 <= usize::MAX { scope as int + 16 } else { usize::MAX as int }
++    result <= if scope as int + 16 <= usize::MAX { scope as int + 16 } else { usize::MAX as int }
+ }

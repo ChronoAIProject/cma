@@ -1,0 +1,7 @@
+--- a/src/retirement_walk.rs
++++ b/src/retirement_walk.rs
+@@ -55,3 +55,3 @@
+ pub fn scope_only(kind: Kind) -> bool {
+-    matches!(kind, Kind::Scopes)
++    matches!(kind, Kind::Processes)
+ }

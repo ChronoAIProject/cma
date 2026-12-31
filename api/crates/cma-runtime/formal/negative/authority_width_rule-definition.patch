@@ -1,0 +1,7 @@
+--- a/src/retirement_walk_spec.rs
++++ b/src/retirement_walk_spec.rs
+@@ -34,3 +34,3 @@
+ pub open spec fn authority_width_rule(scope: usize, key: usize, high: usize, present: usize, first: usize, last: usize, result: usize) -> bool {
+-    result == if scope as int + key + high + present + first + last <= usize::MAX { scope as int + key + high + present + first + last } else { usize::MAX as int }
++    result <= if scope as int + key + high + present + first + last <= usize::MAX { scope as int + key + high + present + first + last } else { usize::MAX as int }
+ }

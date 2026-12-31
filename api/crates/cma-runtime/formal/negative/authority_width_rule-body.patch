@@ -1,0 +1,7 @@
+--- a/src/retirement_walk.rs
++++ b/src/retirement_walk.rs
+@@ -73,3 +73,3 @@
+ pub fn authority_width(scope: usize, key: usize, high: usize, present: usize, first: usize, last: usize) -> usize {
+-    scope.saturating_add(key).saturating_add(high).saturating_add(present).saturating_add(first).saturating_add(last)
++    scope.saturating_add(0).saturating_add(high).saturating_add(present).saturating_add(first).saturating_add(last)
+ }

@@ -1,0 +1,7 @@
+--- a/src/retirement_walk_spec.rs
++++ b/src/retirement_walk_spec.rs
+@@ -22,3 +22,3 @@
+ pub open spec fn scope_only_rule(kind: Kind, result: bool) -> bool {
+-    result <==> (kind is Scopes)
++    result ==> (kind is Scopes)
+ }

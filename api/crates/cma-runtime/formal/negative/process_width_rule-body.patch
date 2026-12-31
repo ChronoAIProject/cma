@@ -1,0 +1,7 @@
+--- a/src/retirement_walk.rs
++++ b/src/retirement_walk.rs
+@@ -91,3 +91,3 @@
+ pub fn process_width(scope: usize, agent: usize, cwd: usize, home: usize) -> usize {
+-    scope.saturating_add(agent).saturating_add(cwd).saturating_add(home)
++    scope.saturating_add(0).saturating_add(cwd).saturating_add(home)
+ }

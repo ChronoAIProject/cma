@@ -1,0 +1,7 @@
+--- a/src/retirement_walk.rs
++++ b/src/retirement_walk.rs
+@@ -109,3 +109,3 @@
+ pub fn selection_size_limit(length: usize, maximum: usize) -> bool {
+-    length <= maximum
++    length < maximum
+ }

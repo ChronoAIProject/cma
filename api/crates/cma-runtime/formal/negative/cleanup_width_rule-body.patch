@@ -1,0 +1,7 @@
+--- a/src/retirement_walk.rs
++++ b/src/retirement_walk.rs
+@@ -79,3 +79,3 @@
+ pub fn cleanup_width(scope: usize, resource: usize) -> usize {
+-    scope.saturating_add(resource).saturating_add(1)
++    scope.saturating_add(0).saturating_add(1)
+ }

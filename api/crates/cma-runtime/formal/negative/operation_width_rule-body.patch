@@ -1,0 +1,7 @@
+--- a/src/retirement_walk.rs
++++ b/src/retirement_walk.rs
+@@ -67,3 +67,3 @@
+ pub fn operation_width(scope: usize, key: usize, identity: usize, record: usize) -> usize {
+-    scope.saturating_add(key).saturating_add(identity).saturating_add(record).saturating_add(9)
++    scope.saturating_add(0).saturating_add(identity).saturating_add(record).saturating_add(9)
+ }

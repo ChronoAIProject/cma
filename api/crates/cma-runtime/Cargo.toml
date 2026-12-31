@@ -848,6 +848,38 @@ items = [
 
 [[package.metadata.cma.does]]
 check = "exports"
+text = "Check source traversal, logical row charges and resource scope before deactivation."
+items = [
+    "retirement_walk",
+    "retirement_walk::CleanupKey",
+    "retirement_walk::CleanupKey::Home",
+    "retirement_walk::CleanupKey::Process",
+    "retirement_walk::CleanupKey::Worktree",
+    "retirement_walk::CleanupKey::Skill",
+    "retirement_walk::Kind",
+    "retirement_walk::Kind::Operations",
+    "retirement_walk::Kind::Authority",
+    "retirement_walk::Kind::Cleanup",
+    "retirement_walk::Kind::Scopes",
+    "retirement_walk::Kind::Processes",
+    "retirement_walk::following_table",
+    "retirement_walk::finish_inventory",
+    "retirement_walk::initial_scope",
+    "retirement_walk::scope_only",
+    "retirement_walk::authority_present",
+    "retirement_walk::operation_width",
+    "retirement_walk::authority_width",
+    "retirement_walk::cleanup_width",
+    "retirement_walk::scope_width",
+    "retirement_walk::process_width",
+    "retirement_walk::cleanup_owner",
+    "retirement_walk::scan_time",
+    "retirement_walk::selection_size_limit",
+    "retirement_walk::resource_scope",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
 text = "Maintain runtime-local operation receipts and enforce filesystem, proxy, recovery and retained home rules."
 items = [
     "enforcement",

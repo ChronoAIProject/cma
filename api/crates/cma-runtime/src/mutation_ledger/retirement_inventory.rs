@@ -6,6 +6,10 @@ use cma_runtime::retirement_intake::{
     indexed_source_identity, inventory_flag, inventory_full, inventory_generation, inventory_key_width,
     inventory_source_bytes, page_charge,
 };
+use cma_runtime::retirement_walk::{
+    authority_present, authority_width, finish_inventory, following_table, initial_scope,
+    operation_width, scope_only, Kind,
+};
 use rusqlite::{params, Connection};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -51,27 +55,6 @@ const AUTHORITY: &str = "SELECT scope,resource,high_water,present,first_absent,l
     length(scope)+length(CAST(resource AS BLOB))+length(high_water)+coalesce(length(present),0)+coalesce(length(first_absent),0)+coalesce(length(last_absent),0)
     FROM authority WHERE (scope,resource)>(?,?) ORDER BY scope,resource LIMIT 65";
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Kind {
-    Operations,
-    Authority,
-    Cleanup,
-    Scopes,
-    Processes,
-}
-
-impl Kind {
-    fn next(self) -> Option<Self> {
-        match self {
-            Self::Operations => Some(Self::Authority),
-            Self::Authority => Some(Self::Cleanup),
-            Self::Cleanup => Some(Self::Scopes),
-            Self::Scopes => Some(Self::Processes),
-            Self::Processes => None,
-        }
-    }
-}
-
 #[derive(Clone)]
 pub(crate) struct Cursor {
     context: Context,
@@ -112,6 +95,7 @@ pub(crate) struct Page {
 }
 
 impl SourceRow {
+    // formal: no decision — Borrow the table key in its stored column order.
     pub(crate) fn key(&self) -> (&[u8], &str) {
         match self {
             Self::Operation { scope, id, .. } => (scope, id),
@@ -122,22 +106,24 @@ impl SourceRow {
         }
     }
 
+    // formal: core — Charge the exact logical columns according to the decoded source row type. | retirement_walk::operation_width
     pub(crate) fn bytes(&self) -> usize {
-        if let Self::Auxiliary(row) = self {
-            return row.bytes();
-        }
-        let (scope, key) = self.key();
-        scope.len()
-            + key.len()
-            + match self {
-                Self::Auxiliary(_) => unreachable!(),
-                Self::Operation {
-                    identity, record, ..
-                } => 9 + identity.len() + record.as_ref().map_or(0, Vec::len),
-                Self::Authority { high, records, .. } => {
-                    high.len() + records.iter().flatten().map(Vec::len).sum::<usize>()
-                }
+        match self {
+            Self::Auxiliary(row) => row.bytes(),
+            Self::Operation { scope, id, identity, record, .. } => {
+                operation_width(
+                    scope.len(),
+                    id.len(),
+                    identity.len(),
+                    record.as_ref().map_or(0, Vec::len),
+                )
             }
+            Self::Authority { scope, resource, high, records } => {
+                let [present, first, last] =
+                    records.each_ref().map(|entry| entry.as_ref().map_or(0, Vec::len));
+                authority_width(scope.len(), resource.len(), high.len(), present, first, last)
+            }
+        }
     }
 
     /// Domain-separated, length-prefixed encoding includes NULL distinctions.
@@ -183,6 +169,7 @@ impl Ledger {
     /// Each query uses the existing primary-key range, with bounded rows and
     /// bytes. Any admitted mutation invalidates the continuation. Final apply
     /// must independently revalidate the complete selection under writer hold.
+    // formal: core — Normalize the read transaction errors inside the worker and bind the entire cursor context. | indexed_deactivation_rules::inventory_context_matches
     pub(crate) async fn retirement_inventory(&self, cursor: Option<Cursor>) -> Result<Page> {
         self.verify()?;
         let config = self.config.clone();
@@ -219,9 +206,9 @@ fn inventory(db: &mut Connection, config: &RuntimeConfig, cursor: Option<Cursor>
     }
     if !more {
         audit.end_table(&tx, kind)?;
-        if kind == Kind::Processes {
-            audit.finish(&context)?;
-        }
+    }
+    if finish_inventory(kind, more) {
+        audit.finish(&context)?;
     }
     let next = if more {
         let (scope, key) = rows.last().ok_or_else(invalid)?.key();
@@ -232,7 +219,7 @@ fn inventory(db: &mut Connection, config: &RuntimeConfig, cursor: Option<Cursor>
             after: (scope.to_vec(), key.into()),
         })
     } else {
-        kind.next().map(|kind| Cursor {
+        following_table(kind).map(|kind| Cursor {
             context: context.clone(),
             audit,
             kind,
@@ -255,6 +242,7 @@ fn field(digest: &mut Sha256, bytes: Option<&[u8]>) {
     }
 }
 
+// formal: core — Bind the ordered columns for the current table and charge each returned row before admitting it. | retirement_walk::scope_only
 fn page(
     db: &Connection,
     config: &RuntimeConfig,
@@ -273,14 +261,15 @@ fn page(
         .map_err(|_| storage_error())?;
     // An integer sorts before every BLOB. Starting below the BLOB domain
     // includes even a damaged empty scope, which validation must refuse.
-    let lower = if after.0.is_empty() {
+    let lower = if initial_scope(after.0.len()) {
         rusqlite::types::Value::Integer(-1)
     } else {
         rusqlite::types::Value::Blob(after.0.clone())
     };
-    let mut query = match kind {
-        Kind::Scopes => statement.query(params![lower]),
-        _ => statement.query(params![lower, after.1]),
+    let mut query = if scope_only(kind) {
+        statement.query(params![lower])
+    } else {
+        statement.query(params![lower, after.1])
     }
     .map_err(|_| storage_error())?;
     let mut rows = Vec::new();
@@ -328,6 +317,7 @@ fn page(
     Ok((rows, false))
 }
 
+// formal: core — Validate decoded source identity and require a populated authority after checking its canonical key. | retirement_walk::authority_present
 fn validate(config: &RuntimeConfig, row: &SourceRow) -> Result<()> {
     let scope: [u8; 8] = row.key().0.try_into().map_err(|_| invalid())?;
     let generation = u64::from_be_bytes(scope);
@@ -377,14 +367,13 @@ fn validate(config: &RuntimeConfig, row: &SourceRow) -> Result<()> {
             if !cma_runtime::enforcement::exact_bytes(
                 authority::key(&key)?.as_bytes(),
                 resource.as_bytes(),
-            ) || authority::decode(
+            ) || !authority_present(authority::decode(
                 &scoped,
                 &key,
                 &scope,
                 high,
                 records.each_ref().map(|r| r.as_deref()),
-            )?
-            .is_empty()
+            )?.len())
             {
                 return Err(invalid());
             }

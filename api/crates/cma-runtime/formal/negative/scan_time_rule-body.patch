@@ -1,0 +1,7 @@
+--- a/src/retirement_walk.rs
++++ b/src/retirement_walk.rs
+@@ -103,3 +103,3 @@
+ pub fn scan_time(elapsed: u128) -> bool {
+-    elapsed < 30_000_000_000
++    elapsed <= 30_000_000_000
+ }

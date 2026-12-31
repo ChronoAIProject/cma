@@ -1,0 +1,7 @@
+--- a/src/retirement_walk.rs
++++ b/src/retirement_walk.rs
+@@ -115,3 +115,3 @@
+ pub fn resource_scope(generation: u64, kind: CleanupKey) -> u64 {
+-    if matches!(kind, CleanupKey::Skill) { 0 } else { generation }
++    if !matches!(kind, CleanupKey::Skill) { 0 } else { generation }
+ }

@@ -1,0 +1,7 @@
+--- a/src/retirement_walk_spec.rs
++++ b/src/retirement_walk_spec.rs
+@@ -14,3 +14,3 @@
+ pub open spec fn finish_inventory_rule(kind: Kind, more: bool, result: bool) -> bool {
+-    result <==> (kind is Processes && !more)
++    result ==> (kind is Processes && !more)
+ }

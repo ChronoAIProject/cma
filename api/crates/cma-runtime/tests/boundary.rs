@@ -1932,6 +1932,8 @@ mod skill_archive;
 mod retirement_intake;
 #[path = "boundary/retirement_evidence.rs"]
 mod retirement_evidence;
+#[path = "boundary/retirement_walk.rs"]
+mod retirement_walk;
 #[path = "boundary/journal_recovery.rs"]
 mod journal_recovery;
 

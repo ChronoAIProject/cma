@@ -1,0 +1,7 @@
+--- a/src/retirement_walk_spec.rs
++++ b/src/retirement_walk_spec.rs
+@@ -38,3 +38,3 @@
+ pub open spec fn cleanup_width_rule(scope: usize, resource: usize, result: usize) -> bool {
+-    result == if scope as int + resource + 1 <= usize::MAX { scope as int + resource + 1 } else { usize::MAX as int }
++    result <= if scope as int + resource + 1 <= usize::MAX { scope as int + resource + 1 } else { usize::MAX as int }
+ }

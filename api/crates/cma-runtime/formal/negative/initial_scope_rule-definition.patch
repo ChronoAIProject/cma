@@ -1,0 +1,7 @@
+--- a/src/retirement_walk_spec.rs
++++ b/src/retirement_walk_spec.rs
+@@ -18,3 +18,3 @@
+ pub open spec fn initial_scope_rule(length: usize, result: bool) -> bool {
+-    result <==> (length < 1)
++    result ==> (length < 1)
+ }

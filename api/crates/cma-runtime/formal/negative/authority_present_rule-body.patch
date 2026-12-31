@@ -1,0 +1,7 @@
+--- a/src/retirement_walk.rs
++++ b/src/retirement_walk.rs
+@@ -61,3 +61,3 @@
+ pub fn authority_present(count: usize) -> bool {
+-    count != 0
++    count == 0
+ }

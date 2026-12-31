@@ -1,0 +1,7 @@
+--- a/src/retirement_walk_spec.rs
++++ b/src/retirement_walk_spec.rs
+@@ -62,3 +62,3 @@
+ pub open spec fn resource_scope_rule(generation: u64, kind: CleanupKey, result: u64) -> bool {
+-    result == if kind is Skill { 0 } else { generation }
++    result <= if kind is Skill { 0 } else { generation }
+ }
