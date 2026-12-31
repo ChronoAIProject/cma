@@ -1,0 +1,7 @@
+--- a/src/visitor_quota_rules.rs
++++ b/src/visitor_quota_rules.rs
+@@ -32,3 +32,3 @@
+ pub fn visitor_quota_required(authority: WorkerLaunchAuthority) -> bool {
+-    matches!(authority, WorkerLaunchAuthority::Visitor)
++    true
+ }

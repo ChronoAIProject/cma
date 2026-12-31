@@ -26,7 +26,89 @@ mod handoffs;
 pub(super) mod input_protocol;
 mod queries;
 use cma_trigger::launch_store_validation as validation;
-mod visitor_quota;
+mod visitor_quota {
+    use super::{admission::AttemptError, Launch, LaunchCollections, LaunchStoreError, StoreError};
+    use crate::store::settings_defaults::InitialSettings;
+    use cma_trigger::visitor_quota::{self as quota, QuotaError};
+    use layer2_core::SubjectId;
+    use mongodb::ClientSession;
+
+    pub(super) use quota::COLLECTION;
+
+    pub(super) async fn ensure_indexes(data: &LaunchCollections) -> Result<(), StoreError> {
+        crate::store::schema::startup_indexes(&data.visitor_days, [quota::expiry_index()])
+            .await
+            .map_err(|error| StoreError::Unavailable(format!("visitor quota index: {error}")))
+    }
+
+    pub(super) async fn admitted(
+        data: &LaunchCollections,
+        owner: &SubjectId,
+        day: u64,
+    ) -> Result<u32, LaunchStoreError> {
+        quota::admitted(
+            &data.visitor_days,
+            owner,
+            day,
+            crate::store::schema::DOCUMENT_SCHEMA_VERSION,
+        )
+        .await
+    }
+
+    pub(super) async fn precheck(
+        data: &LaunchCollections,
+        launch: &Launch,
+        initial: InitialSettings,
+        session: &mut ClientSession,
+    ) -> Result<(), AttemptError> {
+        quota::precheck(
+            &data.settings,
+            &data.visitor_days,
+            &data.launches,
+            launch,
+            |observed| {
+                let settings = match observed {
+                    Some(document) => crate::store::settings::read_settings(document)
+                        .map_err(|error| LaunchStoreError::Corrupt(error.to_string()))?
+                        .settings,
+                    None => initial.platform(),
+                };
+                Ok(settings.limits.visitor_max_launches_per_day)
+            },
+            session,
+        )
+        .await
+        .map_err(attempt_error)
+    }
+
+    pub(super) async fn prepare_with_limit(
+        data: &LaunchCollections,
+        launch: &Launch,
+        limit: u32,
+        session: &mut ClientSession,
+    ) -> Result<Option<quota::Charge>, AttemptError> {
+        quota::prepare_with_limit(&data.visitor_days, &data.launches, launch, limit, session)
+            .await
+            .map_err(attempt_error)
+    }
+
+    pub(super) async fn charge(
+        data: &LaunchCollections,
+        charge: Option<quota::Charge>,
+        session: &mut ClientSession,
+    ) -> Result<(), AttemptError> {
+        quota::charge(&data.visitor_days, charge, session)
+            .await
+            .map_err(attempt_error)
+    }
+
+    fn attempt_error(error: QuotaError) -> AttemptError {
+        match error {
+            QuotaError::Domain(error) => AttemptError::Domain(error),
+            QuotaError::Driver(error) => AttemptError::Driver(error),
+        }
+    }
+}
 
 mod transactions {
     use std::future::Future;

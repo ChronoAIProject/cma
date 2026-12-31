@@ -1,0 +1,6 @@
+--- a/src/visitor_quota_rules_spec.rs
++++ b/src/visitor_quota_rules_spec.rs
+@@ -26,3 +26,2 @@
+         &&& result->0.reset == reset
+-        &&& result->0.expires == expires
+     }

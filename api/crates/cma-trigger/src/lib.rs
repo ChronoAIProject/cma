@@ -36,6 +36,8 @@ pub mod trigger_definition_document_rules;
 pub mod trigger_definition_documents;
 pub mod trigger_definition_indexes;
 pub mod trigger_publisher_erasure;
+pub mod visitor_quota;
+pub mod visitor_quota_rules;
 pub mod waiting_quiet;
 mod worker;
 

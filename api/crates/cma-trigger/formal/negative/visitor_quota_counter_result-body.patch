@@ -1,0 +1,7 @@
+--- a/src/visitor_quota_rules.rs
++++ b/src/visitor_quota_rules.rs
+@@ -39,3 +39,3 @@
+     match observed {
+-        None => Some(0),
++        None => Some(1),
+         Some(used) if 0 <= used && used <= u32::MAX as i64 => Some(used as u32),

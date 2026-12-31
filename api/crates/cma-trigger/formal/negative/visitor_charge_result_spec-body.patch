@@ -1,0 +1,7 @@
+--- a/src/visitor_quota_rules.rs
++++ b/src/visitor_quota_rules.rs
+@@ -74,3 +74,3 @@
+     };
+-    if used >= u64::from(limit) {
++    if used > u64::from(limit) {
+         VisitorChargeDecision::AtLimit

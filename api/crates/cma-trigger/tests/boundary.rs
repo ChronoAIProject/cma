@@ -30,6 +30,8 @@ mod pending_home_readiness;
 mod policy_cases;
 #[path = "service_connection_service_tests.rs"]
 mod service_connection_cases;
+#[path = "visitor_quota.rs"]
+mod visitor_quota;
 #[path = "trigger_service_tests.rs"]
 mod trigger_service_cases;
 

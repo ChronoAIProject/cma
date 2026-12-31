@@ -1,0 +1,7 @@
+--- a/src/visitor_quota_rules.rs
++++ b/src/visitor_quota_rules.rs
+@@ -52,3 +52,3 @@
+     let reset = start.checked_add(SECONDS_PER_DAY)?;
+-    let expires = reset.checked_add(SECONDS_PER_DAY)?;
++    let expires = reset;
+     Some(VisitorQuotaDay {

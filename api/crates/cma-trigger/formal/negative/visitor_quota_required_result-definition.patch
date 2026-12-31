@@ -1,0 +1,7 @@
+--- a/src/visitor_quota_rules_spec.rs
++++ b/src/visitor_quota_rules_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn visitor_quota_required_result(authority: WorkerLaunchAuthority, required: bool) -> bool {
+-    required == (authority is Visitor)
++    authority is Visitor ==> required
+ }

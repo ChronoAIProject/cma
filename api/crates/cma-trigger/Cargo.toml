@@ -2508,6 +2508,41 @@ items = [
     "admitted_agent_readback_rules::require_admitted_agent",
 ]
 
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Account for the visitor's daily Launch quota in the original admission session."
+items = [
+    "visitor_quota",
+    "visitor_quota::COLLECTION",
+    "visitor_quota::Charge",
+    "visitor_quota::QuotaError",
+    "visitor_quota::QuotaError::Domain",
+    "visitor_quota::QuotaError::Domain::0",
+    "visitor_quota::QuotaError::Driver",
+    "visitor_quota::QuotaError::Driver::0",
+    "visitor_quota::expiry_index",
+    "visitor_quota::admitted",
+    "visitor_quota::precheck",
+    "visitor_quota::prepare_with_limit",
+    "visitor_quota::charge",
+    "visitor_quota_rules",
+    "visitor_quota_rules::VisitorQuotaDay",
+    "visitor_quota_rules::VisitorQuotaDay::day",
+    "visitor_quota_rules::VisitorQuotaDay::start",
+    "visitor_quota_rules::VisitorQuotaDay::reset",
+    "visitor_quota_rules::VisitorQuotaDay::expires",
+    "visitor_quota_rules::VisitorChargeDecision",
+    "visitor_quota_rules::VisitorChargeDecision::Corrupt",
+    "visitor_quota_rules::VisitorChargeDecision::AtLimit",
+    "visitor_quota_rules::VisitorChargeDecision::Charge",
+    "visitor_quota_rules::VisitorChargeDecision::Charge::next",
+    "visitor_quota_rules::VisitorChargeDecision::Charge::exists",
+    "visitor_quota_rules::visitor_quota_required",
+    "visitor_quota_rules::visitor_quota_counter",
+    "visitor_quota_rules::visitor_quota_day",
+    "visitor_quota_rules::visitor_charge_result",
+]
+
 [[package.metadata.cma.does_not]]
 check = "person"
 text = "MongoDB collection operations, public route projection, runtime execution, and worker process scheduling belong to the corresponding store, API, runtime, and composition owners."
