@@ -45,21 +45,6 @@ pub(crate) use profile::DurableProfileWorkspaceProvisioner;
 const WORK_BATCH_SIZE: u16 = 50;
 type WorkspaceDueKey = (String, WorkspaceId);
 
-fn same_parent_operation(original: &Sandbox, current: &Sandbox) -> bool {
-    match (original.operation_lease(), current.operation_lease()) {
-        (None, None) => true,
-        (Some(original), Some(current)) => {
-            original.op_id == current.op_id
-                && original.op_kind == current.op_kind
-                && original.op_fence == current.op_fence
-                && original.owner_member == current.owner_member
-                && original.phase == current.phase
-                && original.deadline_at_ms == current.deadline_at_ms
-        }
-        _ => false,
-    }
-}
-
 pub(crate) struct WorkspaceWorkerDependencies {
     pub store: Arc<dyn WorkspaceLifecycleStore>,
     pub adapter: Arc<dyn SandboxAdapter>,
@@ -73,13 +58,16 @@ fn parent_witness(parent: &Sandbox) -> WorkspaceParentWitness<'_> {
         sandbox_id: parent.id.as_str(),
         owner: parent.owner.as_str(),
         status: parent.status,
-        runtime: parent.runtime.as_ref().map(|runtime| WorkspaceRuntimeWitness {
-            boot_id: runtime.boot_id.as_deref(),
-            runtime_id: &runtime.runtime_id,
-            runtime_version: &runtime.runtime_version,
-            provision_generation: runtime.provision_generation,
-            bound_at: &runtime.bound_at,
-        }),
+        runtime: parent
+            .runtime
+            .as_ref()
+            .map(|runtime| WorkspaceRuntimeWitness {
+                boot_id: runtime.boot_id.as_deref(),
+                runtime_id: &runtime.runtime_id,
+                runtime_version: &runtime.runtime_version,
+                provision_generation: runtime.provision_generation,
+                bound_at: &runtime.bound_at,
+            }),
         credential_generation: parent.credential.key_generation,
         runtime_high_water: parent.lifecycle.runtime_generation_high_water,
     }
