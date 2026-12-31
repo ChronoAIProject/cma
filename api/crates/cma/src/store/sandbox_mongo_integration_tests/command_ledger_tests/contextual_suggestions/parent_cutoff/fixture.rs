@@ -39,6 +39,8 @@ impl Fixture {
         let observed = Client::with_options(options).unwrap();
         let mut store = enabled_store(&observed, &name).await;
         let other = Arc::new(enabled_store(&client, &name).await);
+        store.install_sandbox_admission_routing_fixture().unwrap();
+        other.install_sandbox_admission_routing_fixture().unwrap();
         let suffix = if mode.is_some() {
             "00000000000000000000000000000001"
         } else {
