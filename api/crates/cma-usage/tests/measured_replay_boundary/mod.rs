@@ -364,3 +364,27 @@ fn successor_checks_the_original_id_and_the_matching_proof_source() {
         MeasuredReplayWitness::Observation("old"),
     ));
 }
+
+#[test]
+fn coverage_decimal_matches_the_existing_unsigned_parser() {
+    use cma_usage::measured_replay_rules::measured_replay_decimal;
+
+    let cases = [
+        ("", None),
+        ("+", None),
+        ("+00042", Some(42)),
+        ("-0", None),
+        ("00", Some(0)),
+        (" 42", None),
+        ("42\n", None),
+        ("４２", None),
+        ("12,345", None),
+        ("340282366920938463463374607431768211455", Some(u128::MAX)),
+        ("+0340282366920938463463374607431768211455", Some(u128::MAX)),
+        ("340282366920938463463374607431768211456", None),
+    ];
+    for (text, expected) in cases {
+        assert_eq!(text.parse::<u128>().ok(), expected);
+        assert_eq!(measured_replay_decimal(text.as_bytes()), expected);
+    }
+}

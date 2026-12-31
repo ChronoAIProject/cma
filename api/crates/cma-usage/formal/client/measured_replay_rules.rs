@@ -2,13 +2,14 @@ use cma_usage::{
     completeness_publication_rules::CompletenessBindings,
     measured_completeness_rules::{MeasuredManifestScope, MeasuredRebuildScope},
     measured_replay_rules::{
-        measured_bindings_invalidated, measured_refresh_metric, measured_refresh_stage, measured_replay_scope,
+        measured_bindings_invalidated, measured_refresh_metric, measured_refresh_stage, measured_replay_decimal, measured_replay_scope,
         replay_binding_relevant, replay_binding_revokes, replay_covers, replay_range_contains, replay_ranges_contain,
         replay_first_segment, replay_same_assignment, replay_sample_key, replay_support_successor,
         MeasuredReplayWitness, MeasuredReplayAssignment, MeasuredReplayBinding, MeasuredRefreshStage,
         MeasuredReplayManifest, MeasuredReplayTarget,
     },
     sandbox_metrics::Range,
+    usage_outbox_rules::decimal_prefix,
 };
 use vstd::prelude::*;
 
@@ -195,6 +196,22 @@ pub fn a_successor_must_keep_the_original_segment_and_witness() {
     let observed = replay_support_successor("retained", &previous, "retained", &candidate, MeasuredReplayWitness::Observation("candidate"));
     let wrong_observation = replay_support_successor("retained", &previous, "retained", &candidate, MeasuredReplayWitness::Observation("foreign"));
     assert(physical && !wrong_segment && !unverified && observed && !wrong_observation); // checks replay_support_successor_rule as replay_support_successor with measured_replay_rules::a_successor_must_keep_the_original_segment_and_witness in measured_replay_boundary::successor_checks_the_original_id_and_the_matching_proof_source
+}
+
+
+pub fn coverage_decimals_keep_plus_and_padding() {
+    let padded = [b'+', b'0', b'4', b'2'];
+    let bare_plus = [b'+'];
+    let negative = [b'-', b'0'];
+    let amount = measured_replay_decimal(&padded);
+    let missing = measured_replay_decimal(&bare_plus);
+    let signed = measured_replay_decimal(&negative);
+    proof {
+        assert(padded@.subrange(1, 4) =~= seq![b'0', b'4', b'2']);
+        reveal_with_fuel(decimal_prefix, 4);
+        assert(decimal_prefix(seq![b'0', b'4', b'2']) == 42);
+    }
+    assert(amount == Some(42) && missing.is_none() && signed.is_none()); // checks measured_replay_decimal_rule as measured_replay_decimal with measured_replay_rules::coverage_decimals_keep_plus_and_padding in measured_replay_boundary::coverage_decimal_matches_the_existing_unsigned_parser
 }
 
 }

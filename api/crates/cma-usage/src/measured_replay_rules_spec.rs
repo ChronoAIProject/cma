@@ -1,4 +1,5 @@
 use crate::measured_completeness_rules::measured_manifest_scope_rule;
+use crate::usage_outbox_rules::decimal_prefix;
 
 verus! {
 
@@ -146,6 +147,23 @@ pub open spec fn replay_support_successor_rule(
     };
     accepted == (previous_id@ == current_id@ && witness_owned_by_current
         && replay_same_assignment_rule(previous, current, true))
+}
+
+pub open spec fn measured_replay_decimal_start(bytes: Seq<u8>) -> int {
+    if bytes.len() > 0 && bytes[0] == b'+' { 1 } else { 0 }
+}
+
+pub open spec fn measured_replay_decimal_rule(bytes: Seq<u8>, amount: Option<u128>) -> bool {
+    let start = measured_replay_decimal_start(bytes);
+    let end = bytes.len() as int;
+    let entire_decimal = start < end
+        && (forall |j: int| start <= j < end ==> b'0' <= #[trigger] bytes[j] <= b'9')
+        && (forall |j: int| start <= j <= end
+            ==> #[trigger] decimal_prefix(bytes.subrange(start, j)) <= u128::MAX);
+    match amount {
+        Some(amount) => entire_decimal && amount as int == decimal_prefix(bytes.subrange(start, end)),
+        None => !entire_decimal,
+    }
 }
 
 }

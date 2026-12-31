@@ -370,3 +370,53 @@ pub fn replay_support_successor(
     };
     matches_witness && replay_same_assignment(previous, current)
 }
+
+#[cfg_attr(verus_keep_ghost, verus_spec(amount =>
+    ensures measured_replay_decimal_rule(bytes@, amount)
+))]
+pub fn measured_replay_decimal(bytes: &[u8]) -> Option<u128> {
+    let start = if !bytes.is_empty() && bytes[0] == b'+' {
+        1
+    } else {
+        0
+    };
+    if start == bytes.len() {
+        return None;
+    }
+    let mut i = start;
+    let mut value = 0u128;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            start as int == measured_replay_decimal_start(bytes@),
+            start < bytes.len(),
+            start <= i <= bytes.len(),
+            forall |j: int| start <= j < i ==> b'0' <= #[trigger] bytes@[j] <= b'9',
+            forall |j: int| start <= j <= i
+                ==> #[trigger] decimal_prefix(bytes@.subrange(start as int, j)) <= u128::MAX,
+            value as int == decimal_prefix(bytes@.subrange(start as int, i as int)),
+        decreases bytes.len() - i
+    ))]
+    while i < bytes.len() {
+        let byte = bytes[i];
+        if !(b'0' <= byte && byte <= b'9') {
+            return None;
+        }
+        let digit = (byte - b'0') as u128;
+        #[cfg(verus_keep_ghost)]
+        ::vstd::prelude::proof! {
+            let next = bytes@.subrange(start as int, i as int + 1);
+            assert(next.drop_last() =~= bytes@.subrange(start as int, i as int));
+            assert(next.last() == bytes@[i as int]);
+            reveal_with_fuel(decimal_prefix, 2);
+            assert(decimal_prefix(next) == value as int * 10 + digit as int);
+        }
+        let tens = u128::MAX / 10;
+        let units = u128::MAX % 10;
+        if value > tens || value == tens && digit > units {
+            return None;
+        }
+        value = value * 10 + digit;
+        i += 1;
+    }
+    Some(value)
+}

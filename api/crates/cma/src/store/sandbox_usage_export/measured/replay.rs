@@ -5,8 +5,9 @@ use cma_usage::{
         MeasuredReplayInput, MeasuredReplayReadError,
     },
     measured_replay_rules::{
-        measured_refresh_metric, measured_refresh_stage, replay_covers, replay_first_segment,
-        replay_sample_key, MeasuredRefreshMetric, MeasuredRefreshStage, MeasuredReplayWitness,
+        measured_refresh_metric, measured_refresh_stage, measured_replay_decimal, replay_covers,
+        replay_first_segment, replay_sample_key, MeasuredRefreshMetric, MeasuredRefreshStage,
+        MeasuredReplayWitness,
     },
 };
 use layer2_core::{
@@ -75,8 +76,10 @@ impl MeasuredInput {
             .zip(&current.metrics)
             .enumerate()
         {
-            let old_coverage: u128 = old.covered_binding_ms.parse().map_err(|_| corrupt())?;
-            let new_coverage: u128 = new.covered_binding_ms.parse().map_err(|_| corrupt())?;
+            let old_coverage =
+                measured_replay_decimal(old.covered_binding_ms.as_bytes()).ok_or_else(corrupt)?;
+            let new_coverage =
+                measured_replay_decimal(new.covered_binding_ms.as_bytes()).ok_or_else(corrupt)?;
             let reduced = match measured_refresh_metric(
                 old_coverage,
                 new_coverage,
