@@ -270,7 +270,7 @@ impl MongoSandboxStore {
                 self, &mut session, &next, current.revision,
             ).await?;
             crate::store::sandbox_events::append_in_transaction(
-                self, &mut session, &next.id, next.updated_at, event,
+                self, &mut session, &next.id, next.updated_at.clone(), event,
             ).await?;
             if let Some(sink) = &self.notice_publication {
                 sink.stage(
