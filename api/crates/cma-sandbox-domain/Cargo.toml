@@ -2202,6 +2202,7 @@ items = [
     "profiles::rules::matches_heredoc_terminator",
     "profiles::rules::model_connection",
     "profiles::rules::require_profile_command",
+    "profiles::rules::require_profile_command_batch",
     "profiles::rules::sandbox_capacity_refusal",
     "profiles::rules::valid_runtime_image",
     "profiles::rules::workspace_name",

@@ -42,6 +42,21 @@ pub fn check_profile_command_admission(kind: Option<ProfileCommandKind>, complet
     assert(kind == Some(ProfileCommandKind::Multiline) ==> (result == Ok(())) == complete);
 }
 
+pub fn check_profile_command_batch() {
+    let mixed: &[u8] = &[0, 3, 4];
+    let validate = |command: &u8| -> (result: bool)
+        ensures result == (*command == 0)
+    {
+        *command == 0
+    };
+    let over_limit = require_profile_command_batch(mixed, 2, 9u8, 3, validate);
+    assert(over_limit == Err(9)); // checks profile_command_batch_rule with profile_snapshot_client::check_profile_command_batch in profile_snapshot_boundary::profile_command_count_precedes_command_refusal
+    let first_error = require_profile_command_batch(mixed, 4, 9u8, 3, validate);
+    assert(mixed@[1] == 3);
+    assert(!validate.ensures((&mixed@[1],), true));
+    assert(first_error == Err(3));
+}
+
 pub fn check_heredoc_marker(line: &[u8]) {
     let markers: &[u8] = &[b'<'; 3];
     assert(markers@ =~= seq![b'<', b'<', b'<']);

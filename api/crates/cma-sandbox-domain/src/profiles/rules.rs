@@ -403,3 +403,39 @@ pub fn sandbox_capacity_refusal(
         None
     }
 }
+
+/// Check the count before returning the first command refusal in input order.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    requires profile_command_checks_defined(commands, maximum, validate),
+    ensures profile_command_batch_rule(commands, maximum, too_many, invalid, validate, result),
+))]
+pub fn require_profile_command_batch<'a, T, E>(
+    commands: &'a [T],
+    maximum: usize,
+    too_many: E,
+    invalid: E,
+    validate: impl Fn(&'a T) -> bool,
+) -> Result<(), E> {
+    if commands.len() > maximum {
+        return Err(too_many);
+    }
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant index <= commands.len(), commands.len() <= maximum,
+            profile_command_checks_defined(commands, maximum, validate),
+            forall|i: int| 0 <= i < index
+                ==> #[trigger] validate.ensures((&commands@[i],), true),
+        decreases commands.len() - index,
+    ))]
+    while index < commands.len() {
+        if !validate(&commands[index]) {
+            #[cfg(verus_keep_ghost)]
+            proof! {
+                assert(validate.ensures((&commands@[index as int],), false));
+            }
+            return Err(invalid);
+        }
+        index += 1;
+    }
+    Ok(())
+}
