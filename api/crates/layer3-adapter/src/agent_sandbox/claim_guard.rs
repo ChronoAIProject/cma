@@ -276,6 +276,9 @@ pub(super) async fn bounded<T>(
     metric.outcome = match &result {
         Ok(_) => "ready",
         Err(AdapterError::NativeClaimNotReady(NativeClaimGuardReason::Pending)) => "pending",
+        Err(AdapterError::NativeClaimNotReady(NativeClaimGuardReason::RunningMemberPending)) => {
+            "running_member_pending"
+        }
         Err(AdapterError::NativeClaimNotReady(NativeClaimGuardReason::TimedOut)) => "timeout",
         Err(AdapterError::NativeClaimNotReady(NativeClaimGuardReason::Unschedulable)) => {
             "unschedulable"

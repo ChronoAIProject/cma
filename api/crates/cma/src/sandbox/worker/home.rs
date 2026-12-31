@@ -13,7 +13,7 @@ mod dispatch;
 
 use super::fenced_timeout::{OperationContext, PhaseBError};
 use super::initial_runtime::InitialRuntimePurpose;
-use super::native_create::{provider_failure, retry};
+use super::native_create::{cold_provision_failure, provider_failure, retry};
 use super::support::funding_failure;
 use super::{require_sandbox_provider_placement, SandboxWorker};
 use crate::sandbox::home_native::INITIAL_CREATE_ASSIGNMENT;
@@ -369,7 +369,7 @@ impl SandboxWorker {
         let handle = adapter
             .provision_runtime(&request)
             .await
-            .map_err(|error| provider_failure(ctx, error))?;
+            .map_err(|error| cold_provision_failure(ctx, error))?;
         let status = crate::sandbox::runtime_attachment::provisioned_runtime_status(
             adapter,
             &request.spec,

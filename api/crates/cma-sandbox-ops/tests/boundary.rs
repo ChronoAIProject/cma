@@ -1,6 +1,21 @@
 use cma_sandbox_ops::rules::*;
 
 #[test]
+fn create_retry_budget_is_durable_and_bounded() {
+    use cma_sandbox_ops::create_retry::create_retry_delay_ms;
+
+    for attempt in 0..12 {
+        assert_eq!(create_retry_delay_ms(attempt, true), 250);
+    }
+    for attempt in [12, 13, u32::MAX] {
+        assert_eq!(create_retry_delay_ms(attempt, true), 2_000);
+    }
+    for (attempt, expected) in [(0, 250), (1, 500), (2, 1_000), (3, 2_000), (12, 2_000)] {
+        assert_eq!(create_retry_delay_ms(attempt, false), expected);
+    }
+}
+
+#[test]
 fn runtime_observation_handle_rule() {
     use cma_sandbox_ops::review_rules::{
         runtime_observation_handle, ObservationAction, RuntimeObservationResult,

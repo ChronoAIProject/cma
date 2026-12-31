@@ -369,8 +369,32 @@ pub(super) fn retry(ctx: &OperationContext) -> PhaseBError {
     PhaseBError::RetryAfter(create_retry_delay(ctx.attempt))
 }
 
+// formal: core — Convert the ordinary Create retry plan into a Duration. | cma_sandbox_ops::create_retry::create_retry_delay_ms
 fn create_retry_delay(attempt: u32) -> Duration {
-    Duration::from_millis(250 << attempt.min(3))
+    Duration::from_millis(cma_sandbox_ops::create_retry::create_retry_delay_ms(
+        attempt, false,
+    ))
+}
+
+// formal: core — Pass the exact pre-bind observation and the durable attempt into the Create retry rule. | cma_sandbox_ops::create_retry::create_retry_delay_ms
+pub(super) fn cold_provision_failure(ctx: &OperationContext, error: AdapterError) -> PhaseBError {
+    use layer3_adapter::agent_sandbox::NativeClaimGuardReason::RunningMemberPending;
+
+    if matches!(
+        &error,
+        AdapterError::NativeClaimNotReady(RunningMemberPending)
+    ) {
+        let delay = cma_sandbox_ops::create_retry::create_retry_delay_ms(ctx.attempt, true);
+        tracing::debug!(
+            sandbox_id = ctx.sandbox_id.as_str(),
+            attempt = ctx.attempt,
+            delay_ms = delay,
+            "Create waiting for native member readiness after the runtime started"
+        );
+        PhaseBError::RetryAfter(Duration::from_millis(delay))
+    } else {
+        provider_failure(ctx, error)
+    }
 }
 
 pub(in crate::sandbox) fn provider_failure(

@@ -85,6 +85,7 @@ async fn pre_bind_startup_error(
     read_uid: &str,
     cold_member: bool,
     pod_created: &str,
+    running_member_generation: Option<i64>,
 ) -> AdapterError {
     const CLAIM_CREATED: &str = "2026-11-17T00:00:00Z";
     const PODS: &str = "/api/v1/namespaces/cma-test/pods";
@@ -125,6 +126,14 @@ async fn pre_bind_startup_error(
             "finishedAt": "2026-11-17T00:00:02Z"
         }});
     }
+    if let Some(observed_generation) = running_member_generation {
+        member["status"]["conditions"][0]["observedGeneration"] = json!(observed_generation);
+        pod["status"]["phase"] = json!("Running");
+        pod["status"]["podIP"] = json!("10.244.0.2");
+        pod["status"]["containerStatuses"][0]["containerID"] = json!("containerd://original");
+        pod["status"]["containerStatuses"][0]["state"] =
+            json!({"running": {"startedAt": pod_created}});
+    }
     let candidate = pod.clone();
     pod["metadata"]["uid"] = json!(read_uid);
     {
@@ -151,6 +160,7 @@ async fn pre_bind_startup_error(
         .unwrap_err();
     let calls = admission.fixture.state.lock().unwrap().calls.clone();
     assert!(!calls.iter().any(|(call, _)| call == &format!("GET {PODS}")));
+    assert!(calls.iter().all(|(call, _)| call.starts_with("GET ")));
     let pod_reads = calls
         .iter()
         .filter(|(call, _)| call == &format!("GET {pod_path}"))
@@ -169,11 +179,27 @@ async fn pre_bind_startup_error(
 #[tokio::test]
 async fn pre_bind_exit_two_exhausts_the_budget_on_the_third_start() {
     assert!(matches!(
-        pre_bind_startup_error(1, Some(2), "original-pod", true, "2026-11-17T00:00:00Z").await,
+        pre_bind_startup_error(
+            1,
+            Some(2),
+            "original-pod",
+            true,
+            "2026-11-17T00:00:00Z",
+            None
+        )
+        .await,
         AdapterError::Unavailable(_)
     ));
     assert_eq!(
-        pre_bind_startup_error(2, Some(2), "original-pod", true, "2026-11-17T00:00:00Z").await,
+        pre_bind_startup_error(
+            2,
+            Some(2),
+            "original-pod",
+            true,
+            "2026-11-17T00:00:00Z",
+            None
+        )
+        .await,
         AdapterError::RuntimeStartupHold(crate::RuntimeStartupFailure::new(
             crate::RuntimeStartupFailureClass::ExitedBeforeServing,
             3,
@@ -184,7 +210,7 @@ async fn pre_bind_exit_two_exhausts_the_budget_on_the_third_start() {
 #[tokio::test]
 async fn pre_bind_unready_member_without_termination_remains_retryable() {
     assert!(matches!(
-        pre_bind_startup_error(2, None, "original-pod", true, "2026-11-17T00:00:00Z").await,
+        pre_bind_startup_error(2, None, "original-pod", true, "2026-11-17T00:00:00Z", None).await,
         AdapterError::Unavailable(_)
     ));
 }
@@ -192,7 +218,15 @@ async fn pre_bind_unready_member_without_termination_remains_retryable() {
 #[tokio::test]
 async fn pre_bind_termination_from_a_replaced_pod_is_ignored() {
     assert!(matches!(
-        pre_bind_startup_error(2, Some(2), "replaced-pod", true, "2026-11-17T00:00:00Z").await,
+        pre_bind_startup_error(
+            2,
+            Some(2),
+            "replaced-pod",
+            true,
+            "2026-11-17T00:00:00Z",
+            None
+        )
+        .await,
         AdapterError::Unavailable(_)
     ));
 }
@@ -206,11 +240,30 @@ async fn pre_bind_prewarmed_restarts_do_not_exhaust_the_current_claim_budget() {
                 Some(2),
                 "original-pod",
                 cold_member,
-                "2026-11-16T23:59:55Z"
+                "2026-11-16T23:59:55Z",
+                None,
             )
             .await,
             AdapterError::Unavailable(_)
         ));
+    }
+}
+
+#[tokio::test]
+async fn pre_bind_running_pending_is_bound_to_the_exact_pod_and_member_generation() {
+    use crate::agent_sandbox::NativeClaimGuardReason::RunningMemberPending;
+
+    let original_created = "2026-11-17T00:00:00Z";
+    assert_eq!(
+        pre_bind_startup_error(0, None, "original-pod", true, original_created, Some(1)).await,
+        AdapterError::NativeClaimNotReady(RunningMemberPending),
+    );
+    for (pod_uid, generation) in [("replaced-pod", 1), ("original-pod", 0)] {
+        assert_eq!(
+            pre_bind_startup_error(0, None, pod_uid, true, original_created, Some(generation))
+                .await,
+            AdapterError::Unavailable("native pool member is not ready".into()),
+        );
     }
 }
 
