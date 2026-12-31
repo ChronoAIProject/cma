@@ -6,11 +6,12 @@ use crate::workspace_removal_paths::{
     trash_root, validate_tree,
 };
 use cma_runtime::workspace_trash_rules::{
-    reclaim_permit, saved_trash_name_matches, trash_authority, trash_digest_valid,
+    historical_parent_observed, reclaim_permit, reclaim_preparation, saved_trash_name_matches,
+    trash_authority, trash_digest_valid,
     trash_directory_identity, trash_entry, trash_entry_name_offset, trash_historical_source,
     trash_isolation_target, trash_mount_identity, trash_permit_cleanup, trash_permit_inspection,
     trash_permit_path_matches, workspace_trash_inventory_owner, IsolatedPathObservation,
-    ReclaimPermit, TrashAuthority, TrashEntry, TrashHistoricalSource, TrashInventoryLocation,
+    ReclaimPreparation, TrashAuthority, TrashEntry, TrashHistoricalSource, TrashInventoryLocation,
     TrashIsolationTarget, TrashPermitCleanup, TrashPermitInspection, AUTHORIZATION_PREFIX,
     RECLAIM_PREFIX,
 };
@@ -164,27 +165,18 @@ fn reclaim_entry(
         saved.as_deref().map(str::as_bytes),
         isolated_name.as_bytes(),
     );
-    match permit_action {
-        ReclaimPermit::Refuse => return Err(unsafe_path()),
-        ReclaimPermit::Retain => {}
-        ReclaimPermit::AuthorizeThenIsolate
-        | ReclaimPermit::Isolate
-        | ReclaimPermit::AuthorizeIsolated => {
-            if matches!(
-                permit_action,
-                ReclaimPermit::AuthorizeThenIsolate | ReclaimPermit::AuthorizeIsolated
-            ) {
+    for step in reclaim_preparation(permit_action).map_err(|()| unsafe_path())? {
+        match step {
+            ReclaimPreparation::Skip => {}
+            ReclaimPreparation::AuthorizeOriginal => {
                 authorize_trash_entry(legacy, &path, operation, digest, (name_device, inode))?;
             }
-            if matches!(
-                permit_action,
-                ReclaimPermit::AuthorizeThenIsolate | ReclaimPermit::Isolate
-            ) {
+            ReclaimPreparation::IsolateAndAuthorize => {
                 fs_durability::rename_noreplace(&path, &isolated).map_err(io_error)?;
                 require_isolated_identity(&isolated, (device, inode), mount)?;
                 authorize_trash_entry(legacy, &isolated, operation, digest, (name_device, inode))?;
             }
-            save_cleanup(&permit, &isolated_name)?;
+            ReclaimPreparation::SavePermit => save_cleanup(&permit, &isolated_name)?,
         }
     }
 
@@ -232,10 +224,8 @@ fn authorize_trash_entry(
         TrashAuthority::Refuse => return Err(unsafe_path()),
         TrashAuthority::ObserveHistorical => legacy.expect("historical trash authority exists"),
     };
-    if legacy
-        .source_parent(path, operation, digest, identity)?
-        .is_none()
-    {
+    let historical_parent = legacy.source_parent(path, operation, digest, identity)?;
+    if !historical_parent_observed(historical_parent) {
         return Err(unsafe_path());
     }
     Ok(())

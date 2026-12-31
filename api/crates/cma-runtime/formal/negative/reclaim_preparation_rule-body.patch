@@ -1,0 +1,7 @@
+--- a/src/workspace_trash_rules.rs
++++ b/src/workspace_trash_rules.rs
+@@ -297,3 +297,3 @@
+     match permit {
+-        ReclaimPermit::AuthorizeThenIsolate => Ok([AuthorizeOriginal, IsolateAndAuthorize, SavePermit]),
++        ReclaimPermit::AuthorizeThenIsolate => Ok([AuthorizeOriginal, Skip, SavePermit]),
+         ReclaimPermit::Isolate => Ok([Skip, IsolateAndAuthorize, SavePermit]),

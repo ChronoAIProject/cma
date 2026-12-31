@@ -2,6 +2,30 @@ use cma_runtime::filesystem_rules::PathPart;
 use cma_runtime::workspace_trash_rules::*;
 
 #[test]
+fn reclaim_plan_contract() {
+    use ReclaimPreparation::*;
+    assert!(historical_parent_observed(Some(7)));
+    assert!(!historical_parent_observed::<usize>(None));
+    assert_eq!(
+        reclaim_preparation(ReclaimPermit::AuthorizeThenIsolate),
+        Ok([AuthorizeOriginal, IsolateAndAuthorize, SavePermit]),
+    );
+    assert_eq!(
+        reclaim_preparation(ReclaimPermit::Isolate),
+        Ok([Skip, IsolateAndAuthorize, SavePermit]),
+    );
+    assert_eq!(
+        reclaim_preparation(ReclaimPermit::AuthorizeIsolated),
+        Ok([AuthorizeOriginal, Skip, SavePermit]),
+    );
+    assert_eq!(
+        reclaim_preparation(ReclaimPermit::Retain),
+        Ok([Skip, Skip, Skip]),
+    );
+    assert_eq!(reclaim_preparation(ReclaimPermit::Refuse), Err(()));
+}
+
+#[test]
 fn trash_name_contract() {
     assert_eq!(
         trash_entry(b".publish-x", true),

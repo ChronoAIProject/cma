@@ -113,4 +113,22 @@ verus! {
         &&& (result is Keep <==> observed.is_none())
         &&& (forall |parent: T| result == TrashHistoricalSource::SyncParent(parent) <==> observed == Some(parent))
     }
+
+    pub open spec fn historical_parent_observed_rule<T>(parent: Option<T>, result: bool) -> bool {
+        result <==> parent.is_some()
+    }
+
+    pub open spec fn reclaim_preparation_rule(permit: ReclaimPermit, result: Result<[ReclaimPreparation; 3], ()>) -> bool {
+        use ReclaimPreparation::*;
+        let plan = result.unwrap()@;
+        &&& (result.is_err() <==> permit is Refuse)
+        &&& (result.is_ok() ==> {
+            &&& (plan[0] == AuthorizeOriginal <==> permit is AuthorizeThenIsolate || permit is AuthorizeIsolated)
+            &&& (plan[1] == IsolateAndAuthorize <==> permit is AuthorizeThenIsolate || permit is Isolate)
+            &&& (plan[2] == SavePermit <==> !(permit is Retain))
+            &&& (plan[0] == Skip || plan[0] == AuthorizeOriginal)
+            &&& (plan[1] == Skip || plan[1] == IsolateAndAuthorize)
+            &&& (plan[2] == Skip || plan[2] == SavePermit)
+        })
+    }
 }

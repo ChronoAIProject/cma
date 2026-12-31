@@ -274,3 +274,31 @@ pub fn trash_historical_source<T>(observed: Option<T>) -> TrashHistoricalSource<
         Some(parent) => TrashHistoricalSource::SyncParent(parent),
     }
 }
+
+/// A retained source may authorize the entry only when it supplies a parent.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures historical_parent_observed_rule(parent, result)))]
+pub fn historical_parent_observed<T>(parent: Option<T>) -> bool {
+    parent.is_some()
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReclaimPreparation {
+    Skip,
+    AuthorizeOriginal,
+    IsolateAndAuthorize,
+    SavePermit,
+}
+
+/// Apply the authorization and isolation stages in their persisted order.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures reclaim_preparation_rule(permit, result)))]
+pub fn reclaim_preparation(permit: ReclaimPermit) -> Result<[ReclaimPreparation; 3], ()> {
+    use ReclaimPreparation::*;
+    match permit {
+        ReclaimPermit::AuthorizeThenIsolate => Ok([AuthorizeOriginal, IsolateAndAuthorize, SavePermit]),
+        ReclaimPermit::Isolate => Ok([Skip, IsolateAndAuthorize, SavePermit]),
+        ReclaimPermit::AuthorizeIsolated => Ok([AuthorizeOriginal, Skip, SavePermit]),
+        ReclaimPermit::Retain => Ok([Skip, Skip, Skip]),
+        ReclaimPermit::Refuse => Err(()),
+    }
+}

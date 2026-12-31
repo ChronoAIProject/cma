@@ -112,4 +112,18 @@ verus! {
         let missing = trash_historical_source::<u64>(None);
         assert(found == TrashHistoricalSource::SyncParent(7u64) && missing is Keep); // checks trash_historical_source_rule with workspace_trash_rules_client::check_trash_historical_source in workspace_trash_rules::reclaim_permit_contract
     }
+
+    pub fn check_historical_parent_observed() {
+        let found = historical_parent_observed(Some(7u64));
+        let missing = historical_parent_observed::<u64>(None);
+        assert(found && !missing); // checks historical_parent_observed_rule with workspace_trash_rules_client::check_historical_parent_observed in workspace_trash_rules::reclaim_plan_contract
+    }
+
+    pub fn check_reclaim_preparation() {
+        use ReclaimPreparation::*;
+        let ready = reclaim_preparation(ReclaimPermit::AuthorizeThenIsolate);
+        let retained = reclaim_preparation(ReclaimPermit::Retain);
+        let refused = reclaim_preparation(ReclaimPermit::Refuse);
+        assert(ready.is_ok() && ready.unwrap()@[0] == AuthorizeOriginal && ready.unwrap()@[1] == IsolateAndAuthorize && ready.unwrap()@[2] == SavePermit && retained.is_ok() && retained.unwrap()@[2] == Skip && refused.is_err()); // checks reclaim_preparation_rule with workspace_trash_rules_client::check_reclaim_preparation in workspace_trash_rules::reclaim_plan_contract
+    }
 }

@@ -1,0 +1,7 @@
+--- a/src/workspace_trash_rules.rs
++++ b/src/workspace_trash_rules.rs
+@@ -280,3 +280,3 @@
+ pub fn historical_parent_observed<T>(parent: Option<T>) -> bool {
+-    parent.is_some()
++    parent.is_none()
+ }
