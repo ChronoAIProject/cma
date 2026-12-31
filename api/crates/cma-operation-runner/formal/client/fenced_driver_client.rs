@@ -23,6 +23,7 @@ use cma_operation_runner::ownership::OwnerIdentity as StartupStoreOwnerIdentity;
 use cma_operation_runner::fenced_timeout::{
     startup_attempt_completion, startup_ready_confirmation, StartupAttemptCompletion,
     startup_deadline_guard, StartupDeadlineGuard,
+    startup_owner_write_confirmation, StartupOwnerWrite,
     startup_open_pin_fields, StartupOpenPinFields,
     startup_retry_admission, startup_retry_attempt, StartupReadyAction, StartupReadyRefusal,
     StartupRetryAdmission,
@@ -200,6 +201,26 @@ pub fn check_startup_deadline_guard(timing: StartupLeaseTiming) {
         && expired == Some(StartupDeadlineGuard::AtOrAfter { headroom_ms: 3_000 })
         && rollback is None;
     assert(general && examples); // checks startup_deadline_guard_result with check_startup_deadline_guard in fenced_timeout::driver::startup_deadline_guard_preserves_the_three_timing_modes
+}
+
+pub fn check_startup_owner_write_confirmation<E>(observed: StartupOwnerWrite<E>) {
+    let ghost original = observed;
+    let actual = startup_owner_write_confirmation(observed);
+    let ghost outcome = actual;
+    let applied = startup_owner_write_confirmation::<u8>(StartupOwnerWrite::Written { authority_current: true });
+    let displaced = startup_owner_write_confirmation::<u8>(StartupOwnerWrite::Written { authority_current: false });
+    let conflict = startup_owner_write_confirmation::<u8>(StartupOwnerWrite::Conflict);
+    let failed = startup_owner_write_confirmation(StartupOwnerWrite::Failed(41u8));
+    let ghost exact = (outcome == Ok(StartupReadbackConfirmed::Applied(())) <==>
+        original == (StartupOwnerWrite::Written { authority_current: true }))
+        && (original matches StartupOwnerWrite::Failed(error) ==> outcome == Err(error))
+        && (outcome == Ok(StartupReadbackConfirmed::Superseded) <==>
+            (original is Conflict || original == (StartupOwnerWrite::Written { authority_current: false })));
+    let ghost examples = applied == Ok(StartupReadbackConfirmed::Applied(()))
+        && displaced == Ok(StartupReadbackConfirmed::Superseded)
+        && conflict == Ok(StartupReadbackConfirmed::Superseded)
+        && failed == Err(41u8);
+    assert(exact && examples); // checks startup_owner_write_confirmation_result with check_startup_owner_write_confirmation in fenced_timeout::driver::startup_owner_write_requires_current_authority
 }
 
 pub fn check_startup_open_pin_fields<B, S>(

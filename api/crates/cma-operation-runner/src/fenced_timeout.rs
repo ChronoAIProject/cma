@@ -20,7 +20,8 @@ pub use driver::{
     require_startup_open_material, require_startup_open_pin, retry_wake_ms, rollback_fence_cause,
     rollback_finality_read, startup_agent_slot, startup_attempt_completion, startup_confirm_rollback_cause,
     startup_deadline_guard, startup_fence_allows_effect, startup_lease_phase,
-    startup_notice_action, startup_open_origin, startup_open_pin_fields, startup_purge_action,
+    startup_notice_action, startup_open_origin, startup_open_pin_fields, startup_owner_write_confirmation,
+    startup_purge_action,
     startup_retry_admission,
     startup_retry_attempt, startup_retry_within_deadline,
     startup_read_completion, startup_ready_confirmation, startup_retained_rollback, startup_rollback_admission,
@@ -39,7 +40,7 @@ pub use driver::{
     StartupRollbackAdmission,
     StartupRollbackFailureEvidence,
     StartupOpenMaterialRefusal, StartupOpenOrigin, StartupOpenPinFields, StartupWriteCompletion,
-    StartupOpenPinRefusal,
+    StartupOpenPinRefusal, StartupOwnerWrite,
     StartupPurgeAction, StartupPurgeCustody, StartupPurgeReservation, StartupSnapshotAction,
     StartupTransactionOutcome, TimeoutError, TimeoutPersistence, RESTART_AGENT_ROLLBACK_HEADROOM_MS,
 };

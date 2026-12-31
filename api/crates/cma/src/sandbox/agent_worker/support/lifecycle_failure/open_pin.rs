@@ -6,9 +6,9 @@ use crate::store::startup_open::{
 };
 use cma_am_mongo_primitives::guarded::{check_fence, transition_with_fence_where, FenceCheck};
 use cma_operation_runner::fenced_timeout::{
-    startup_fence_allows_effect, startup_open_pin_fields, startup_store_context_matches,
-    startup_store_owner_matches, startup_write_completion, startup_write_witness, StartupOpenPinFields,
-    StartupWriteCompletion,
+    startup_fence_allows_effect, startup_open_pin_fields, startup_owner_write_confirmation,
+    startup_store_context_matches, startup_store_owner_matches, startup_write_completion,
+    startup_write_witness, StartupOpenPinFields, StartupOwnerWrite, StartupWriteCompletion,
 };
 use cma_operation_runner::ownership::OwnerIdentity;
 use layer2_core::agent_ownership::execution_authority;
@@ -60,6 +60,7 @@ impl ScopedTimeout<'_> {
         }
     }
 
+    // formal: blocked — Read and fence the Store owner, then pass the successful write and fresh authority sample or the typed refusal to startup_owner_write_confirmation. | fenced_timeout::driver::startup_owner_write_requires_current_authority
     pub(super) async fn check_typed(
         &self,
         ctx: &OperationContext,
@@ -106,19 +107,20 @@ impl ScopedTimeout<'_> {
         }) else {
             return Ok(Confirmed::Superseded);
         };
-        match self
+        let observed = match self
             .writes
             .ownership
             .fence_transaction_typed(&authority.token, session)
             .await
         {
-            Ok(()) if authority.is_current() => Ok(Confirmed::Applied(())),
-            Ok(()) | Err(FenceError::Domain(SandboxStoreError::Conflict)) => {
-                Ok(Confirmed::Superseded)
-            }
-            Err(FenceError::Domain(error)) => Err(error.into()),
-            Err(FenceError::Driver(error)) => Err(error.into()),
-        }
+            Ok(()) => StartupOwnerWrite::Written {
+                authority_current: authority.is_current(),
+            },
+            Err(FenceError::Domain(SandboxStoreError::Conflict)) => StartupOwnerWrite::Conflict,
+            Err(FenceError::Domain(error)) => StartupOwnerWrite::Failed(WriteError::Store(error)),
+            Err(FenceError::Driver(error)) => StartupOwnerWrite::Failed(WriteError::Driver(error)),
+        };
+        startup_owner_write_confirmation(observed)
     }
 
     // formal: blocked — Await the Store snapshot and guarded write around startup_open_pin_fields and startup_write_witness. The adapter uses BSON driver equality for pin and skill values. | fenced_timeout::driver::startup_open_pin_requires_both_stored_identity_fields

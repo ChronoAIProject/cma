@@ -163,6 +163,16 @@ pub open spec fn startup_store_owner_result(
     result <==> (owner.agent_id@, owner.instance_id@, Some(owner.epoch)) == (agent@, claim.owner@, claim_epoch)
 }
 
+pub open spec fn startup_owner_write_confirmation_result<E>(
+    observed: StartupOwnerWrite<E>, result: Result<Confirmed<()>, E>,
+) -> bool {
+    &&& (result == Ok(Confirmed::Applied(())) <==>
+        observed == (StartupOwnerWrite::Written { authority_current: true }))
+    &&& (result == Ok(Confirmed::Superseded) <==>
+        (observed is Conflict || observed == (StartupOwnerWrite::Written { authority_current: false })))
+    &&& (observed matches StartupOwnerWrite::Failed(error) ==> result == Err(error))
+}
+
 pub open spec fn startup_write_witness_result<W>(
     confirmation: Confirmed<()>, witness: W, result: ((Confirmed<()>, Option<W>), bool),
 ) -> bool {

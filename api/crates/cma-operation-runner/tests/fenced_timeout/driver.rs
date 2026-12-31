@@ -256,6 +256,22 @@ fn startup_deadline_guard_preserves_the_three_timing_modes() {
 }
 
 #[test]
+fn startup_owner_write_requires_current_authority() {
+    use cma_operation_runner::fenced_timeout::{
+        startup_owner_write_confirmation, StartupOwnerWrite,
+    };
+
+    for (observed, expected) in [
+        (StartupOwnerWrite::Written { authority_current: true }, Ok(Confirmed::Applied(()))),
+        (StartupOwnerWrite::Written { authority_current: false }, Ok(Confirmed::Superseded)),
+        (StartupOwnerWrite::Conflict, Ok(Confirmed::Superseded)),
+        (StartupOwnerWrite::Failed("original fence write error"), Err("original fence write error")),
+    ] {
+        assert_eq!(startup_owner_write_confirmation(observed), expected);
+    }
+}
+
+#[test]
 fn startup_open_pin_requires_both_stored_identity_fields() {
     use cma_operation_runner::fenced_timeout::{startup_open_pin_fields, StartupOpenPinFields};
 

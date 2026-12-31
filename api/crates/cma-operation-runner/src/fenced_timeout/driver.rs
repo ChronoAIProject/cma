@@ -435,6 +435,28 @@ pub fn startup_store_owner_matches(
     startup_receiver_owner_matches(owner, agent, claim_epoch) && owner.instance_id == claim.owner
 }
 
+/// The ownership write result and, on success, the following authority sample.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum StartupOwnerWrite<E> {
+    Written { authority_current: bool },
+    Conflict,
+    Failed(E),
+}
+
+/// Rule — Only a successful ownership write with current authority applies. Conflict supersedes and other errors survive unchanged.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures startup_owner_write_confirmation_result(observed, result)))]
+pub fn startup_owner_write_confirmation<E>(
+    observed: StartupOwnerWrite<E>,
+) -> Result<Confirmed<()>, E> {
+    match observed {
+        StartupOwnerWrite::Written { authority_current: true } => Ok(Confirmed::Applied(())),
+        StartupOwnerWrite::Written { authority_current: false } | StartupOwnerWrite::Conflict => {
+            Ok(Confirmed::Superseded)
+        }
+        StartupOwnerWrite::Failed(error) => Err(error),
+    }
+}
+
 /// Rule — Only an applied startup transition may commit with its exact witness.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures startup_write_witness_result(confirmation, witness, result)))]
 pub fn startup_write_witness<W>(
