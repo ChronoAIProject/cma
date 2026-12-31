@@ -17,7 +17,7 @@ pub struct GatewayConfig {
     pub conversation_reset_enabled: bool,
 }
 impl GatewayConfig {
-    // formal: blocked — The setting lookup and URL parser feed nonempty_setting, gateway_address_plan and gateway_origin_end. | process_config_boundary::gateway_and_relay_keep_exact_route_policies
+    // formal: core — Apply the proved Gateway address plan and carry out the configured origin and alias checks. | gateway_config_decision::gateway_address_plan
     pub fn from_lookup(
         lookup: &mut impl FnMut(&str) -> Result<Option<String>, String>,
     ) -> Result<Option<Self>, String> {

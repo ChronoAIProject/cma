@@ -58,7 +58,7 @@ impl Failure {
     }
 }
 impl ClientCredentialsProvider {
-    // formal: blocked — Construct the HTTP provider with the supplied scope and credentials. | oauth_boundary::exact_scope_and_token_response_edges
+    // formal: core — Forward the supplied origin and credentials with the proved producer scope. | producer_oauth_decision::producer_scope_str
     pub fn new(
         base_url: &reqwest::Url,
         client_id: String,
@@ -94,7 +94,7 @@ impl ClientCredentialsProvider {
             ask,
         }))
     }
-    // formal: blocked — Feed clock and token identity observations to oauth_sampled_cache and oauth_sampled_failure. Apply oauth_interrupted_refresh, oauth_attempt_sequence, oauth_cached_error, oauth_retry_base_ms and oauth_cache_success under the async lock. | oauth_boundary::interrupted_refresh_keeps_a_retryable_failure_until_its_deadline
+    // formal: core — Observe the rejected allocation and clocks before applying the proved cache and retry outcomes. | producer_oauth_decision::oauth_sampled_cache
     async fn get(
         &self,
         rejected: Option<&ProducerToken>,
@@ -226,11 +226,11 @@ impl ClientCredentialsProvider {
 }
 #[async_trait]
 impl ProducerTokenProvider for ClientCredentialsProvider {
-    // formal: blocked — Read the process-local token through the async cache. | oauth_boundary::exact_scope_and_token_response_edges
+    // formal: blocked — Forward through async_trait to get without a rejected credential. The boxed future prevents a typed path to oauth_sampled_cache. | oauth_boundary::exact_scope_and_token_response_edges
     async fn token(&self) -> Result<ProducerToken, ProducerTokenError> {
         self.get(None).await
     }
-    // formal: blocked — Ask the async cache to replace a rejected credential identity. | oauth_boundary::rejected_current_identity_refreshes_once
+    // formal: blocked — Forward the exact rejected credential through async_trait to get. The boxed future prevents a typed path to oauth_sampled_cache. | oauth_boundary::rejected_current_identity_refreshes_once
     async fn rejected(
         &self,
         token: &ProducerToken,

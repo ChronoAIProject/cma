@@ -32,7 +32,7 @@ pub fn strict_env(key: &str) -> Result<Option<String>, String> {
     })
 }
 
-// formal: blocked — Read the optional setting and apply the proved precedence before returning owned text. | scalar_boundary::configuration_scalar_boundaries
+// formal: core — Return the configured setting or the supplied default according to the proved precedence. | startup_gate_decision::bundle_value
 pub fn value_or(
     lookup: &mut impl FnMut(&str) -> Result<Option<String>, String>,
     key: &str,
@@ -52,7 +52,7 @@ pub fn required(
     required_value(lookup(key)?).ok_or_else(|| format!("{key} is required"))
 }
 
-// formal: blocked — Read the setting, pass its exact bytes to positive_u32_setting, and construct NonZeroU32. | scalar_boundary::configuration_scalar_boundaries
+// formal: core — Read the setting, apply the exact scalar grammar and bounds, and construct the nonzero value. | scalar_config_decision::positive_u32_setting
 pub fn positive_u32(
     lookup: &mut impl FnMut(&str) -> Result<Option<String>, String>,
     key: &str,
@@ -87,7 +87,7 @@ pub fn parse_usize(key: &str, raw: &str, minimum: usize, maximum: usize) -> Resu
     })
 }
 
-// formal: blocked — Feed config_tokens to IpNet parsing and order its rendered keys with sorted_unique_config_tokens. | scalar_boundary::network_and_environment_lookup_preserve_boundaries
+// formal: core — Parse each configured network and return the canonical keys in proved unique order. | config_token_order::sorted_unique_config_tokens
 pub fn parse_networks(key: &str, raw: &str) -> Result<Vec<IpNet>, String> {
     let mut parsed = Vec::new();
     for value in config_tokens(raw) {
@@ -115,7 +115,7 @@ pub fn parse_service_ids(key: &str, raw: &str) -> Result<Vec<ServiceId>, String>
     }
 }
 
-// formal: blocked — Project IpNet identities and endpoint ranges, then apply cloudflare_network_refusal. | scalar_boundary::network_and_environment_lookup_preserve_boundaries
+// formal: core — Project IpNet identities and ranges and report the proved Cloudflare set or overlap refusal. | proxy_network_decision::cloudflare_network_refusal
 pub fn validate_cloudflare_networks(gfe: &[IpNet], cloudflare: &[IpNet]) -> Result<(), String> {
     let pinned = if cloudflare.is_empty() {
         Vec::new()
@@ -155,7 +155,7 @@ fn proxy_network(network: &IpNet) -> ProxyNetwork {
     }
 }
 
-// formal: blocked — Parse the URL and apply the proved rule to its normalized parts. | access_boundary::origin_and_mongodb_boundaries
+// formal: core — Validate the HTTP origin on the components produced by the URL parser. | access_config_decision::http_origin_valid
 pub fn validate_origin(key: &str, value: &str) -> Result<(), String> {
     let url = reqwest::Url::parse(value).map_err(|error| format!("{key} is not a URL: {error}"))?;
     if !http_origin_valid(&origin_parts(&url)) {
@@ -166,7 +166,7 @@ pub fn validate_origin(key: &str, value: &str) -> Result<(), String> {
     Ok(())
 }
 
-// formal: blocked — Parse and serialize the origin with the URL library before comparing it. | access_boundary::origin_and_mongodb_boundaries
+// formal: core — Require the original HTTPS origin to match its canonical URL serialization. | access_config_decision::canonical_https_origin_valid
 pub fn parse_canonical_https_origin(key: &str, raw: &str) -> Result<String, String> {
     let parsed = reqwest::Url::parse(raw)
         .map_err(|_| format!("{key} must be one canonical absolute HTTPS origin"))?;

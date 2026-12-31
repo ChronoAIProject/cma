@@ -20,7 +20,7 @@ pub struct AgentManagerReplicas {
 }
 
 impl AgentManagerReplicas {
-    // formal: blocked — Read the feature and ownership settings in order and project the URL parser's origin fields. | domain_config_boundary::replicas_preserve_lookup_order_and_relay_bounds
+    // formal: core — Read the replica switch and validate the relay origin and original configured address before constructing the replica settings. | domain_config_decision::replica_origin_valid
     pub fn from_lookup(
         lookup: &mut impl FnMut(&str) -> Result<Option<String>, String>,
     ) -> Result<Option<Self>, String> {

@@ -14,7 +14,7 @@ pub struct Target {
     pub agent_id: String,
 }
 
-// formal: blocked — Read the optional staging selection and construct the proved ordered ID pair as owned strings. | process_config_boundary::staging_settings_keep_the_exact_environment_and_id_order
+// formal: core — Validate the staging environment and preserve both exact IDs around the proved separator. | process_selector_decision::suggestion_target_separator
 pub fn from_lookup(
     lookup: &mut impl FnMut(&str) -> Result<Option<String>, String>,
 ) -> Result<Option<Target>, String> {

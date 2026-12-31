@@ -17,7 +17,7 @@ pub enum ManagedMachineUpdates {
 }
 
 impl ManagedMachineUpdates {
-    // formal: blocked — Read the configuration and convert the selected canary through the UUID library. | startup_boundary::machine_update_modes_enforce_the_exact_canary
+    // formal: core — Read the mode and construct the matching variant with the parsed UUID when selected. | startup_gate_decision::machine_update_mode
     pub(super) fn read(
         lookup: &mut impl FnMut(&str) -> Result<Option<String>, String>,
     ) -> Result<Self, String> {
@@ -44,7 +44,7 @@ impl ManagedMachineUpdates {
         machine_update_label(mode)
     }
 
-    // formal: blocked — Parse the requested UUID and apply machine_canary_matches and machine_update_includes. | startup_boundary::machine_update_modes_enforce_the_exact_canary
+    // formal: core — Apply the proved mode and exact matching UUID to the Sandbox rollout check. | startup_gate_decision::machine_update_includes
     pub fn includes(self, id: &SandboxId) -> bool {
         match self {
             Self::Disabled => machine_update_includes(MachineUpdateMode::Disabled, false),
@@ -60,7 +60,7 @@ impl ManagedMachineUpdates {
     }
 }
 
-// formal: blocked — Convert the exact canary spelling to its UUID representation. | startup_boundary::machine_update_modes_enforce_the_exact_canary
+// formal: core — Validate the exact Sandbox ID before decoding the UUID suffix. | startup_gate_decision::canonical_canary_id
 fn sandbox_uuid(value: &str) -> Option<Uuid> {
     if !canonical_canary_id(value.as_bytes()) {
         return None;

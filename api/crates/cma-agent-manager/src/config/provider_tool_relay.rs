@@ -27,7 +27,7 @@ impl ProviderToolRelay {
     }
 }
 
-// formal: blocked — Decode the setting and parse its URL, then apply relay_endpoints_valid, relay_bindings_valid and sorted_unique_config_tokens. | process_config_boundary::gateway_and_relay_keep_exact_route_policies
+// formal: core — Validate the original relay endpoints and binding list before returning the exact unique bindings. | provider_relay_decision::relay_endpoints_valid
 pub fn parse(
     lookup: &mut impl FnMut(&str) -> Result<Option<String>, String>,
     public_origin: &str,

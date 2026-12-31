@@ -49,7 +49,7 @@ pub fn build_info_router(stamp: Option<BuildInfo>) -> Router {
     Router::new().route(PATH, get(build_info)).with_state(stamp)
 }
 
-// formal: blocked — Serialize the optional stamp and map the proved status to the HTTP response. | observation_boundary::build_info_wire_boundaries
+// formal: core — Return the status selected by the proved stamp-presence rule with the exact stamp body. | build_stamp_decision::build_http_status
 async fn build_info(State(stamp): State<Option<BuildInfo>>) -> impl IntoResponse {
     let status =
         StatusCode::from_u16(build_http_status(stamp.is_some())).expect("valid HTTP status");

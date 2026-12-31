@@ -4,7 +4,7 @@ use crate::config_token_order::sorted_unique_config_tokens;
 use crate::domain_config_decision::nonempty_setting;
 use crate::process_admission_decision::{admission_cohort_entries_valid, split_admission_cohort};
 
-// formal: blocked — Read the setting, apply split_admission_cohort and admission_cohort_entries_valid, then project sorted_unique_config_tokens into Agent IDs. | process_config_boundary::process_tokens_keep_their_setting_specific_grammar
+// formal: core — Validate the original configured Agent cohort and normalize the accepted IDs. | process_admission_decision::admission_cohort_entries_valid
 pub fn from_lookup(
     lookup: &mut impl FnMut(&str) -> Result<Option<String>, String>,
 ) -> Result<Vec<layer2_core::AgentId>, String> {

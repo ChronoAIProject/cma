@@ -10,7 +10,7 @@ pub(super) struct Reservation {
 impl BackgroundBudget {
     /// Reserve before workers start. Busy or invalid reservations fail closed;
     /// they must never fall back to a lane that can still starve recovery.
-    // formal: blocked — Acquire Tokio permits before committing the proved reservation plan. | reservations_leave_one_shared_slot_until_a_lane_drops
+    // formal: core — Acquire the planned permits before committing the reserved count. | background_reservation::reservation_plan
     pub fn reserve(self: &Arc<Self>, capacity: usize) -> Option<Arc<Self>> {
         let mut priority = self.priority.lock().unwrap();
         let (count, next_reserved) = reservation_plan(self.capacity, priority.reserved, capacity)?;
@@ -26,7 +26,7 @@ impl BackgroundBudget {
 }
 
 impl Drop for Reservation {
-    // formal: blocked — Apply reservation_release to the owned Tokio permit's count and release it under the same lock. | reservations_leave_one_shared_slot_until_a_lane_drops
+    // formal: core — Apply the release count to the owned permit under the same lock. | background_reservation::reservation_release
     fn drop(&mut self) {
         // Return capacity and its foreground accounting under the same lock.
         // Work clones keep this reservation alive through the final attempt.

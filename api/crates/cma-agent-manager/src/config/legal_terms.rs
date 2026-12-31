@@ -10,7 +10,7 @@ use crate::domain_config_decision::{legal_terms_separators, nonempty_setting};
 
 const KEY: &str = "CHRONO_LEGAL_TERMS";
 
-// formal: blocked — Read the setting through the lookup, apply nonempty_setting and legal_terms_separators, then construct the lower LegalTerms type. | domain_config_boundary::legal_terms_keep_field_order_and_error_precedence
+// formal: core — Find the two exact separators then pass the three fields to the lower LegalTerms constructor. | domain_config_decision::legal_terms_separators
 pub fn from_lookup(
     lookup: &mut impl FnMut(&str) -> Result<Option<String>, String>,
 ) -> Result<Option<LegalTerms>, String> {

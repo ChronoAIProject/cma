@@ -3,7 +3,7 @@ use std::sync::Arc;
 
 use crate::domain_config_decision::{task_experience_source, TaskExperienceSource};
 
-// formal: blocked — Read the optional policy and use task_experience_source before invoking the lower type's Serde decoder. | domain_config_boundary::task_experience_stays_off_without_an_explicit_policy
+// formal: core — Use the proved default-or-configured selection before decoding the supplied policy. | domain_config_decision::task_experience_source
 pub fn from_lookup(
     lookup: &mut impl FnMut(&str) -> Result<Option<String>, String>,
 ) -> Result<Arc<TaskExperiencePolicy>, String> {

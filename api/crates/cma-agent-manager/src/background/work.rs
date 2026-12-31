@@ -63,7 +63,7 @@ impl BackgroundWork {
 
     /// A deferred attempt is not polled and never enters the driver's queue.
     /// Callers retain durable cursors/identities and retry the same work later.
-    // formal: blocked — Pass one non-resumable operation into the async scheduler. | background_boundary::foreground_allows_one_shared_chain_and_deferral_cannot_be_woken_early
+    // formal: blocked — Await run_with unchanged with a fixed complete result. The compiler does not credit this awaited call to the timed_outcome rule. | background_boundary::foreground_allows_one_shared_chain_and_deferral_cannot_be_woken_early
     pub async fn run<T, F>(
         &self,
         operation: impl FnOnce() -> F,
@@ -75,7 +75,7 @@ impl BackgroundWork {
     }
 
     /// `false` yields a resumable sweep without counting a completion or failure.
-    // formal: blocked — Pass the operation completion value into the async scheduler. | background_boundary::yielded_and_timed_out_attempts_keep_distinct_waits_and_remain_pending
+    // formal: blocked — Await run_with with the operation's exact completion value. The compiler does not credit this awaited call to the timed_outcome rule. | background_boundary::yielded_and_timed_out_attempts_keep_distinct_waits_and_remain_pending
     pub async fn run_resumable<F>(
         &self,
         operation: impl FnOnce() -> F,
@@ -93,7 +93,7 @@ impl BackgroundWork {
         self.budget.slots.clone().acquire_owned().await.unwrap()
     }
 
-    // formal: blocked — Pass the previously granted permit into the async scheduler. | background_boundary::yielded_and_timed_out_attempts_keep_distinct_waits_and_remain_pending
+    // formal: blocked — Await run_with with the exact startup permit and completion value. The compiler does not credit this awaited call to the timed_outcome rule. | background_boundary::yielded_and_timed_out_attempts_keep_distinct_waits_and_remain_pending
     pub async fn run_resumable_with_permit<F>(
         &self,
         permit: Option<OwnedSemaphorePermit>,
@@ -156,7 +156,7 @@ impl BackgroundWork {
         }
     }
 
-    // formal: blocked — Acquire the background budget foreground guard. | background_boundary::foreground_allows_one_shared_chain_and_deferral_cannot_be_woken_early
+    // formal: core — Acquire the background budget's foreground guard. | background_decision::acquire_foreground
     pub fn foreground(&self) -> super::Foreground {
         self.budget.foreground()
     }
@@ -168,7 +168,7 @@ impl BackgroundWork {
 
     /// Shorten an idle interval wait after a post-commit wake without bypassing
     /// failure backoff, budget deferral, or an active/yielded sweep.
-    // formal: blocked — Sample remaining Tokio time for idle_wake_plan and apply wake_deadline under the progress lock. | background_boundary::foreground_allows_one_shared_chain_and_deferral_cannot_be_woken_early
+    // formal: core — Apply the proved idle wake plan to the sampled remaining time. | background_decision::idle_wake_plan
     pub fn wake_idle(&self) -> bool {
         let now = Instant::now();
         let mut progress = self.progress.lock().unwrap();
@@ -186,7 +186,7 @@ impl BackgroundWork {
         true
     }
 
-    // formal: blocked — Request one dedicated Tokio permit before cloning the work. | background_boundary::foreground_allows_one_shared_chain_and_deferral_cannot_be_woken_early
+    // formal: core — Reserve one dedicated slot before constructing the new work handle. | background_reservation::reservation_plan
     pub fn reserve_startup_attempt(&self) -> Option<Self> {
         Some(Self {
             budget: self.budget.reserve(1)?,
@@ -194,7 +194,7 @@ impl BackgroundWork {
         })
     }
 
-    // formal: blocked — Clock and semaphore observations feed background_due, attempt_start_allowed, pending_start, select_work_permit and work_millis. | background_boundary::yielded_and_timed_out_attempts_keep_distinct_waits_and_remain_pending
+    // formal: core — Apply the due state, startup or shared permit selection, and proved deferral delay. | background_work_decision::select_work_permit
     fn try_start(&self, permit: Option<OwnedSemaphorePermit>) -> Option<Attempt> {
         let now = Instant::now();
         let mut progress = self.progress.lock().unwrap();
@@ -245,7 +245,7 @@ struct Attempt {
 }
 
 impl Attempt {
-    // formal: blocked — Apply attempt_finish_plan, work_completion and work_millis under the progress lock using Tokio clock samples. | background_boundary::yielded_and_timed_out_attempts_keep_distinct_waits_and_remain_pending
+    // formal: core — Apply the completion and backoff plan to the locked progress state. | background_decision::attempt_finish_plan
     fn finish(&mut self, reason: &'static str) {
         let mut progress = self.work.progress.lock().unwrap();
         let pending_ms = progress
@@ -284,7 +284,7 @@ impl Attempt {
 }
 
 impl Drop for Attempt {
-    // formal: blocked — Apply work_cancellation before releasing the Tokio permit. | background_boundary::yielded_and_timed_out_attempts_keep_distinct_waits_and_remain_pending
+    // formal: core — Apply cancellation on guard drop exactly when the attempt is unfinished. | background_work_decision::work_cancellation
     fn drop(&mut self) {
         if let Some(reason) = work_cancellation(self.finished) {
             self.finish(reason);

@@ -30,12 +30,12 @@ pub struct BackgroundBudget {
 }
 
 impl BackgroundBudget {
-    // formal: blocked — Construct the default Tokio budget with the configured capacity. | background_boundary::foreground_allows_one_shared_chain_and_deferral_cannot_be_woken_early
+    // formal: core — Construct the default budget through the proved capacity check. | background_decision::background_capacity_valid
     pub fn new() -> Arc<Self> {
         Self::with_concurrency(BACKGROUND_CONCURRENCY)
     }
 
-    // formal: blocked — Build the Tokio semaphore after background_capacity_valid accepts its capacity. | background_boundary::zero_capacity_is_refused_before_starting_work
+    // formal: core — Check the capacity before constructing the Tokio semaphore. | background_decision::background_capacity_valid
     pub fn with_concurrency(capacity: usize) -> Arc<Self> {
         assert!(
             background_capacity_valid(capacity),
@@ -49,7 +49,7 @@ impl BackgroundBudget {
         })
     }
 
-    // formal: blocked — Tokio semaphore effects apply the proved foreground gate. | background_boundary::foreground_allows_one_shared_chain_and_deferral_cannot_be_woken_early
+    // formal: core — Apply the foreground gate to the live permit count before acquiring a shared permit. | background_decision::shared_enter_allowed
     fn try_enter(&self) -> Option<OwnedSemaphorePermit> {
         let priority = self.priority.lock().unwrap();
         // While foreground work runs, admit at most one new background chain.
@@ -68,7 +68,7 @@ impl BackgroundBudget {
         self.slots.clone().try_acquire_owned().ok()
     }
 
-    // formal: blocked — Apply acquire_foreground under the lock before constructing the guard. | foreground_guard_counts_each_acquisition_and_release
+    // formal: core — Store the proved foreground acquisition count under the lock. | background_decision::acquire_foreground
     pub fn foreground(self: &Arc<Self>) -> Foreground {
         let mut priority = self.priority.lock().unwrap();
         priority.foreground =
@@ -80,7 +80,7 @@ impl BackgroundBudget {
 
 pub struct Foreground(Arc<BackgroundBudget>);
 impl Drop for Foreground {
-    // formal: blocked — Apply release_foreground under the lock while destroying the guard. | foreground_guard_counts_each_acquisition_and_release
+    // formal: core — Store the proved foreground release count under the lock. | background_decision::release_foreground
     fn drop(&mut self) {
         let mut priority = self.0.priority.lock().unwrap();
         priority.foreground =
@@ -93,7 +93,7 @@ pub fn shared() -> Arc<BackgroundBudget> {
     SHARED.clone()
 }
 
-// formal: blocked — Hold the foreground guard through Axum response construction. | background_boundary::foreground_allows_one_shared_chain_and_deferral_cannot_be_woken_early
+// formal: core — Apply the foreground guard for the duration of downstream response construction. | background_decision::acquire_foreground
 pub async fn interactive_request(request: Request, next: Next) -> Response {
     let _priority = shared().foreground();
     // Release after response construction, not the lifetime of an SSE body.

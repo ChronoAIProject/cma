@@ -58,7 +58,7 @@ pub struct TokenAsk {
     pub logged_as: &'static str,
 }
 impl From<ProducerScope> for TokenAsk {
-    // formal: blocked — Construct the outgoing request and convert the proved scope tag to owned text. | oauth_boundary::exact_scope_and_token_response_edges
+    // formal: core — Build the token request with the exact proved producer scope. | producer_oauth_decision::producer_scope_str
     fn from(scope: ProducerScope) -> Self {
         Self {
             scope: Some(producer_scope_str(scope).to_owned()),

@@ -37,7 +37,7 @@ pub trait ProcessMemoryProbe {
 pub struct LiveProcessMemoryProbe;
 
 impl ProcessMemoryProbe for LiveProcessMemoryProbe {
-    // formal: blocked — Read the live proc and allocator samples for the public snapshot. | observation_boundary::process_snapshot_reports_coherent_commit
+    // formal: core — Combine the proc sample and the allocator's proved coherent peak result. | observation_decision::coherent_peak_commit
     fn snapshot(&self) -> ProcessMemorySnapshot {
         ProcessMemorySnapshot {
             proc_status: read_proc_status(),
@@ -94,7 +94,7 @@ unsafe extern "C" {
 
 /// Samples current RSS and committed-memory counters from the linked `mimalloc`
 /// global allocator (`libmimalloc-sys` compiles `mi_process_info` into `stats.c`).
-// formal: blocked — Read allocator counters through FFI and apply the proved coherent peak projection. | observation_boundary::process_snapshot_reports_coherent_commit
+// formal: core — Project the coherent peak from the current and peak allocator readings. | observation_decision::coherent_peak_commit
 pub fn sample_allocator_memory() -> AllocatorMemorySnapshot {
     let mut current_rss: usize = 0;
     let mut current_commit: usize = 0;

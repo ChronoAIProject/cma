@@ -10,7 +10,7 @@ const ENABLED: &str = "CHRONO_AGENT_OUTPUT_QUIET_COALESCE_ENABLED";
 const MILLIS: &str = "CHRONO_AGENT_OUTPUT_QUIET_COALESCE_MAX_MS";
 const FRAMES: &str = "CHRONO_AGENT_OUTPUT_QUIET_COALESCE_MAX_FRAMES";
 
-// formal: blocked — Read and check all settings in order, then construct the existing policy. | scalar_boundary::configuration_scalar_boundaries
+// formal: core — Construct the validated coalescing policy and apply the proved rollout setting. | feature_validation::strict_switch
 pub(super) fn from_lookup(
     lookup: &mut impl FnMut(&str) -> Result<Option<String>, String>,
 ) -> Result<Option<AgentOutputCoalescePolicy>, String> {

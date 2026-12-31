@@ -25,7 +25,7 @@ pub struct RateLimitConfig {
 }
 
 impl RateLimitConfig {
-    // formal: blocked — Read each setting in its original order and construct the bounded nonzero rates. | process_config_boundary::rate_limits_keep_defaults_bounds_and_refusal_order
+    // formal: core — Read all rate settings in source order and validate the configured rates. | scalar_config_decision::positive_u32_setting
     pub fn from_lookup(
         lookup: &mut impl FnMut(&str) -> Result<Option<String>, String>,
     ) -> Result<Self, String> {

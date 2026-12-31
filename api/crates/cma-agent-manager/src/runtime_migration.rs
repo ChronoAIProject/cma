@@ -43,15 +43,8 @@ impl FileRuntimeMigrationAuthority {
             proof,
         })
     }
-}
-#[async_trait::async_trait]
-impl RuntimeMigrationAuthority for FileRuntimeMigrationAuthority {
-    // formal: no decision — Borrow the unchanged policy stored by this authority.
-    fn policy(&self) -> &RuntimeMigrationPolicy {
-        &self.policy
-    }
-    // formal: blocked — Read the publication and use select_migration_record and the live verifier before applying migration_observation_update. | migration_authority_reloads_the_bundle_and_validates_the_selected_entry
-    async fn resolve(
+    // formal: core — Select the exact entry and bind any live proof to the same Sandbox and reference. | migration_selection::migration_observation_update
+    async fn resolve_entry(
         &self,
         id: &SandboxId,
     ) -> Result<RuntimeMigrationAuthorityEntry, SandboxStoreError> {
@@ -98,5 +91,21 @@ impl RuntimeMigrationAuthority for FileRuntimeMigrationAuthority {
             layer2_core::sandbox::store::runtime_migration_now_ms()?,
         )?;
         Ok(entry)
+    }
+}
+
+#[async_trait::async_trait]
+impl RuntimeMigrationAuthority for FileRuntimeMigrationAuthority {
+    // formal: no decision — Borrow the unchanged policy stored by this authority.
+    fn policy(&self) -> &RuntimeMigrationPolicy {
+        &self.policy
+    }
+
+    // formal: blocked — Forward the exact Sandbox ID through the boxed async_trait future to resolve_entry and its migration_observation_update rule. | migration_authority_reloads_the_bundle_and_validates_the_selected_entry
+    async fn resolve(
+        &self,
+        id: &SandboxId,
+    ) -> Result<RuntimeMigrationAuthorityEntry, SandboxStoreError> {
+        self.resolve_entry(id).await
     }
 }

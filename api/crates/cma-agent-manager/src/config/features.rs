@@ -7,7 +7,7 @@ mod rollout_tail;
 use crate::feature_validation::sandbox_detail_timings;
 pub use gates::{flag, GRADUATED};
 impl FeatureFlags {
-    // formal: blocked — Read ordered settings and apply strict_switch, sandbox_detail_timings and startup_gate_refusal. | startup_boundary::graduated_defaults_and_startup_refusals_preserve_precedence
+    // formal: core — Read the settings in source order and apply the proved startup and usage cursor refusals. | startup_gate_decision::startup_gate_refusal
     pub fn from_lookup(
         lookup: &mut impl FnMut(&str) -> Result<Option<String>, String>,
     ) -> Result<Self, String> {

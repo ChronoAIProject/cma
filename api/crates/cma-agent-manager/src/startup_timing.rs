@@ -54,7 +54,7 @@ pub fn tracking_progress() -> bool {
     PROGRESS.try_with(|_| ()).is_ok()
 }
 
-// formal: blocked — Emit a payload-free trace at the level selected by scope and image-origin configuration. | startup_timing_boundary::observations_keep_results_and_count_only_success
+// formal: core — Emit the level selected by the proved scope-warning rule. | startup_timing_decision::startup_scope_warns
 pub fn observe_managed_machine_scope(
     scope: ManagedMachineUpdates,
     runtime_image_origin_enabled: bool,
@@ -97,7 +97,7 @@ impl Phase {
         }
     }
 
-    // formal: blocked — Record progress on an accepted outcome and emit the phase observation. | startup_timing_boundary::observations_keep_results_and_count_only_success
+    // formal: core — Advance progress exactly for the phase outcome accepted by the rule. | startup_timing_decision::startup_phase_advances
     pub fn finish(mut self, outcome: &'static str, count: Option<usize>) {
         self.finished = true;
         if startup_phase_advances(outcome) {
@@ -123,7 +123,7 @@ impl Phase {
 }
 
 impl Drop for Phase {
-    // formal: blocked — Emit cancellation only if this phase never reported a finish. | startup_timing_boundary::observations_keep_results_and_count_only_success
+    // formal: core — Emit the cancellation label supplied for an unfinished phase. | startup_timing_decision::startup_phase_drop
     fn drop(&mut self) {
         if let Some(label) = startup_phase_drop(self.finished) {
             self.emit(label, None);
@@ -131,7 +131,7 @@ impl Drop for Phase {
     }
 }
 
-// formal: blocked — Await the operation, project its tracing outcome, and return its original result. | startup_timing_boundary::observations_keep_results_and_count_only_success
+// formal: core — Observe the original result and emit the proved phase label. | startup_timing_decision::startup_phase_label
 pub async fn observe<T, E>(
     name: &'static str,
     future: impl Future<Output = Result<T, E>>,

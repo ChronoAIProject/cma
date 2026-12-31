@@ -3,7 +3,7 @@ use std::num::NonZeroU16;
 const ENABLED: &str = "CHRONO_PUBLIC_OWNER_SANDBOX_LIMIT_ENABLED";
 const LIMIT: &str = "CHRONO_PUBLIC_OWNER_SANDBOX_LIMIT";
 
-// formal: blocked — Read the rollout gate and exact optional limit, then construct the bounded standard type. | process_config_boundary::public_owner_limit_validates_before_it_applies
+// formal: core — Validate the configured owner cap before applying the enabled flag. | process_admission_decision::public_owner_limit
 pub fn from_lookup(
     lookup: &mut impl FnMut(&str) -> Result<Option<String>, String>,
 ) -> Result<Option<NonZeroU16>, String> {

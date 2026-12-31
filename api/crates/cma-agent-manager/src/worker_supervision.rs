@@ -46,7 +46,7 @@ impl Workers {
         let index = first_worker_index(&self.0, name).expect("known worker");
         self.0[index].1.clone()
     }
-    // formal: blocked — Read each worker through its lock- and clock-based snapshot. | observation_boundary::worker_catalog_and_idle_ticker_keep_their_defaults
+    // formal: core — Apply the watchdog freshness check through each worker snapshot. | worker_state_decision::worker_watch
     pub fn snapshot(&self) -> Vec<Snapshot> {
         let mut snapshots = Vec::with_capacity(self.0.len());
         for (_, activity) in &self.0 {
@@ -73,7 +73,7 @@ struct State {
 }
 
 impl State {
-    // formal: blocked — Apply worker_update with a phase clock sample and emit the resulting metrics. | observation_boundary::waiting_status_tracks_the_first_turn
+    // formal: core — Apply the proved phase and availability update using the current clock. | worker_state_decision::worker_update
     fn update(
         &mut self,
         status: &'static str,
@@ -145,7 +145,7 @@ impl Activity {
     pub fn shares_state_with(&self, other: &Activity) -> bool {
         Arc::ptr_eq(&self.0, &other.0)
     }
-    // formal: blocked — Acquire the activity lock and forward the update. | a_late_discovery_marks_unavailable_before_the_scheduling_deadline
+    // formal: core — Apply the proved worker update while holding the activity lock. | worker_state_decision::worker_update
     fn update(
         &self,
         status: &'static str,
@@ -155,7 +155,7 @@ impl Activity {
     ) {
         self.0.lock().unwrap().update(status, phase, waiting, wake);
     }
-    // formal: blocked — Feed one clock sample to worker_restart and apply the startup state under the activity lock. | a_late_discovery_marks_unavailable_before_the_scheduling_deadline
+    // formal: core — Apply the proved restart state to the worker before the new scheduler attempt. | worker_state_decision::worker_restart
     fn begin_attempt(&self) {
         let mut state = self.0.lock().unwrap();
         let restart = worker_restart(Instant::now());
@@ -166,7 +166,7 @@ impl Activity {
         state.phase_started = restart.phase_started;
     }
     /// Called only by the actual scheduler, before its next bounded select.
-    // formal: blocked — Sample the scheduling clock and update the locked activity using the proved status. | observation_boundary::waiting_status_tracks_the_first_turn
+    // formal: core — Publish the proved waiting status and the supplied interval from the sampled clock. | observation_decision::waiting_worker_status
     pub fn waiting(&self, interval: Duration, reason: &'static str) {
         let mut state = self.0.lock().unwrap();
         let now = Instant::now();
@@ -185,7 +185,7 @@ impl Activity {
         self.0.lock().unwrap().reconciliation_started = Some(Instant::now());
         Reconciliation(self.clone())
     }
-    // formal: blocked — Feed the observed Tokio ages to worker_watch and apply its stall status and availability under the lock. | a_late_discovery_marks_unavailable_before_the_scheduling_deadline
+    // formal: core — Apply the proved status and restart outcome to the current worker clock samples. | worker_state_decision::worker_watch
     fn check(&self) -> bool {
         let mut state = self.0.lock().unwrap();
         let now = Instant::now();
@@ -209,7 +209,7 @@ impl Activity {
             .set(f64::from(available));
         restart
     }
-    // formal: blocked — Check live freshness and project the locked state and clock ages. | observation_boundary::waiting_status_tracks_the_first_turn
+    // formal: core — Apply the proved watchdog check before observing the locked worker state. | worker_state_decision::worker_watch
     pub fn snapshot(&self) -> Snapshot {
         // Also evaluate freshness when reading so a stopped watchdog cannot
         // leave a formerly healthy worker ready indefinitely.

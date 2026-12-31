@@ -15,7 +15,7 @@ impl Cache {
         *self.0.write().expect("cohort cache lock") = Some(CohortSample::default());
     }
 
-    // formal: blocked — Feed the sampled clock and last good cache value to cohort_update under the write lock. | observation_boundary::cohort_labels_use_only_the_exact_fixed_reason
+    // formal: core — Apply the proved whole-sample update to the locked cache. | observation_decision::cohort_update
     pub fn update(&self, result: Result<String, &'static str>) {
         let now = cma_kit_telemetry::timestamp();
         let mut sample = self.0.write().expect("cohort cache lock");

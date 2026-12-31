@@ -252,7 +252,7 @@ pub fn with_bundle(
     })
 }
 
-// formal: blocked — Apply bundle_input, bundle_entry_number, bundle_pair_fields and bundle_entry_value around the JSON decoder. | feature_bundles_report_empty_unknown_invalid_and_duplicate_entries
+// formal: core — Decode the configured entries and apply the proved bundle grammar, size limits and refusal order. | feature_bundle_decision::bundle_entry_value
 fn parse(source: &str, raw: &str) -> Result<BTreeMap<String, String>, String> {
     let max_bytes = bundle_source_limit(source);
     let input = match bundle_input(raw, max_bytes) {
@@ -296,7 +296,7 @@ fn parse(source: &str, raw: &str) -> Result<BTreeMap<String, String>, String> {
     Ok(settings)
 }
 
-// formal: blocked — Use the JSON codec's offset and apply bundle_suffix to the remainder. | feature_bundles_report_empty_unknown_invalid_and_duplicate_entries
+// formal: core — Apply the proved bundle suffix after the JSON decoder's consumed byte offset. | feature_bundle_decision::bundle_suffix
 fn parse_string(raw: &str) -> Option<(String, Option<&str>)> {
     let mut values = serde_json::Deserializer::from_str(raw).into_iter::<String>();
     let value = values.next()?.ok()?;
