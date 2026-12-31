@@ -5,14 +5,14 @@ use cma_operation_runner::fenced_timeout::image_update::{
 };
 
 use cma_sandbox_ops::native_image_anchor::{
-    close_image_launch, recover_image_anchor, ImageAnchor, ImageAnchorEffects, ImageAnchorResult,
+    admit_image_rollback, close_image_launch, recover_image_anchor, AdmittedImageRollback,
+    ImageAnchor, ImageAnchorEffects, ImageAnchorResult,
 };
 
 use super::{
     adapter_error, boot_ports::image_boot_permit, confirmed_image_update_value, confirmed_permit,
     store_error, ImageUpdateBoot, ImageUpdateRollbackReceipt, NativeImageUpdate,
 };
-use crate::sandbox::runtime_attachment::recovery_runtime_request;
 use crate::sandbox::worker::fenced_timeout::{
     OperationContext, PhaseBError, QuiescenceAuthority, QuiescenceEvidence, QuiescenceProof,
     QuiescenceTarget,
@@ -22,11 +22,11 @@ use crate::store::{
     ImageUpdateEffect, ImageUpdateRollback, ImageUpdateTarget, ImageUpdateTargetFinality,
 };
 use cma_sandbox_ops::worker::lifecycle::image_stopped_source::{
-    image_runtime_request, prove_stopped_image_source, StoppedImageTarget,
+    prove_stopped_image_source, StoppedImageTarget,
 };
 use cma_sandbox_ops::worker::lifecycle::image_update_admission::{
-    image_anchor_source, image_rollback_finality_current, image_update_leg_admitted,
-    ImageRollbackIdentity, ImageStoppedRollback, ImageUpdateLeg,
+    image_anchor_source, image_rollback_finality_current, ImageRollbackIdentity,
+    ImageStoppedRollback,
 };
 use layer2_core::sandbox::RuntimeBinding;
 use layer3_adapter::{
@@ -169,22 +169,18 @@ impl NativeImageUpdate {
         &self,
         ctx: &OperationContext,
     ) -> Result<Option<(QuiescenceProof, ImageUpdateRollbackReceipt)>, PhaseBError> {
-        if !image_update_leg_admitted(ctx.lease.op_kind, ctx.lease.phase, ImageUpdateLeg::Rollback)
-        {
-            return Err(PhaseBError::CustodyLost);
-        }
-        let (sandbox, target) = self
-            .store
-            .read_image_update_target(ctx)
-            .await
-            .map_err(store_error)?
-            .ok_or(PhaseBError::CustodyLost)?;
-        let original = recovery_runtime_request(&sandbox, &target.original, &self.deployment)
-            .map_err(adapter_error)?;
-        sandbox
-            .require_unpublished_runtime_quiescence()
-            .map_err(|_| PhaseBError::RetryAfter(Duration::from_secs(1)))?;
-        let successor = image_runtime_request(&original, &target.target_image, target.generation);
+        let AdmittedImageRollback {
+            sandbox,
+            target,
+            original,
+            successor,
+        } = admit_image_rollback(
+            ctx,
+            &self.deployment,
+            self.store.read_image_update_target(ctx),
+            stopped_image_target,
+        )
+        .await?;
         let leg = match self
             .store
             .read_anchored_image_rollback(ctx)

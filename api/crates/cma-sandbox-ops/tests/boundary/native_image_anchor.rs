@@ -4,15 +4,163 @@ use std::{
     time::Duration,
 };
 
-use cma_operation_runner::fenced_timeout::PhaseBError;
-use cma_sandbox_ops::native_image_anchor::{
-    recover_image_anchor, ImageAnchor, ImageAnchorEffects, ImageAnchorResult,
+use cma_operation_runner::fenced_timeout::{
+    OperationContext, OperationResource, PhaseBError, QuiescenceTarget,
 };
-use layer2_core::sandbox::RuntimeBinding;
+use cma_sandbox_domain::lease::{MajorOpKind, OpExecPhase};
+use cma_sandbox_ops::native_image_anchor::{
+    admit_image_rollback, recover_image_anchor, ImageAnchor, ImageAnchorEffects, ImageAnchorResult,
+};
+use cma_sandbox_ops::worker::lifecycle::image_stopped_source::StoppedImageTarget;
+use layer2_core::sandbox::{
+    RuntimeBinding, SandboxHomeRecovery, SandboxRotationIdentity, SandboxStatus, SandboxStoreError,
+    SandboxUnpublishedRecoveryProof, SandboxUnpublishedRecoveryState,
+};
 use layer3_adapter::{
     AdapterError, RuntimeAdoptionRequest, RuntimeHandle, RuntimeTransitionAction,
     RuntimeTransitionPermit, SandboxSpec,
 };
+
+#[tokio::test]
+async fn rollback_admission_checks_the_lease_before_reading_the_target() {
+    let (sandbox, status) = super::runtime_authority_fixture();
+    let binding = sandbox.runtime.as_ref().unwrap().clone();
+    let mut context = OperationContext {
+        sandbox_id: sandbox.id.clone(),
+        resource: OperationResource::Sandbox,
+        lease: serde_json::from_value(serde_json::json!({
+            "op_id": "update-image", "op_kind": "update_sandbox_image", "op_fence": 7,
+            "owner_member": "member", "lease_until_ms": 100, "deadline_at_ms": 150,
+            "phase": "fencing_rollback",
+        }))
+        .unwrap(),
+        owner_epoch: 2,
+        runtime_generation: 2,
+        attempt: 0,
+        quiescence_target: QuiescenceTarget::Allocation {
+            allocation_id: "retained-allocation".into(),
+            claim: None,
+            controller: None,
+        },
+    };
+    let view: fn(&RuntimeBinding) -> StoppedImageTarget<'_> = |binding| StoppedImageTarget {
+        request_id: "image-request",
+        operation_id: "update-image",
+        origin_fence: 7,
+        image: "next-image",
+        original: binding,
+        generation: 2,
+    };
+
+    context.lease.phase = OpExecPhase::Executing;
+    let refused = admit_image_rollback(
+        &context,
+        "fixture",
+        async { panic!("unexpected target read") },
+        view,
+    )
+    .await;
+    assert!(matches!(refused, Err(PhaseBError::CustodyLost)));
+    context.lease.phase = OpExecPhase::FencingRollback;
+    context.lease.op_kind = MajorOpKind::ReviveSandbox;
+    let refused = admit_image_rollback(
+        &context,
+        "fixture",
+        async { panic!("unexpected target read") },
+        view,
+    )
+    .await;
+    assert!(matches!(refused, Err(PhaseBError::CustodyLost)));
+    context.lease.op_kind = MajorOpKind::UpdateSandboxImage;
+
+    let missing = admit_image_rollback(&context, "fixture", ready(Ok(None)), view).await;
+    assert!(matches!(missing, Err(PhaseBError::CustodyLost)));
+    let offline = admit_image_rollback(
+        &context,
+        "fixture",
+        ready(Err(SandboxStoreError::Unavailable("target read".into()))),
+        view,
+    )
+    .await;
+    assert!(
+        matches!(offline, Err(PhaseBError::RetryAfter(delay)) if delay == Duration::from_secs(1))
+    );
+    let allowed = admit_image_rollback(
+        &context,
+        "fixture",
+        ready(Ok(Some((sandbox.clone(), binding.clone())))),
+        view,
+    )
+    .await
+    .unwrap();
+    assert_eq!(allowed.sandbox, sandbox);
+    assert_eq!(allowed.target, binding);
+    assert_eq!(allowed.original.generation, 1);
+    assert_eq!(allowed.original.expected_image.as_deref(), Some("image-v1"));
+    assert_eq!(allowed.successor.generation, 2);
+    assert_eq!(allowed.successor.handle, allowed.original.handle);
+    assert_eq!(
+        allowed.successor.expected_image.as_deref(),
+        Some("next-image")
+    );
+
+    let mut rotating = sandbox;
+    rotating.status = SandboxStatus::Rotating;
+    rotating.hydrate_operation_lease(Some(context.lease.clone()));
+    rotating.lifecycle.suspended_runtime = rotating.runtime.take().map(Box::new);
+    rotating.lifecycle.home_recovery = Some(Box::new(SandboxHomeRecovery {
+        home_identity: status.home_identity.clone(),
+        source_generation: 1,
+        resume_pause: None,
+    }));
+    let plan = serde_json::json!({"fixture": true});
+    let recovery = SandboxUnpublishedRecoveryState {
+        operation_id: context.lease.op_id.clone(),
+        admitted_at: rotating.updated_at.clone(),
+        identity: SandboxRotationIdentity::capture(&rotating, &[]).unwrap(),
+        reserved_predecessor: None,
+        proof: Box::new(SandboxUnpublishedRecoveryProof {
+            sandbox_id: rotating.id.clone(),
+            runtime_id: binding.runtime_id.clone(),
+            runtime_generation: 1,
+            reserved_provision: None,
+            observed_provision_generation: None,
+            home_identity: status.home_identity,
+            boot_id: binding.boot_id.clone(),
+            runtime_process_absent: false,
+            requires_native_quiescence: true,
+            provider_plan_sha256: SandboxUnpublishedRecoveryProof::provider_plan_digest(&plan)
+                .unwrap(),
+            provider_plan: plan,
+            conversations: vec![],
+        }),
+        quiescence: None,
+    };
+    recovery.validate_for(&rotating).unwrap();
+    rotating.lifecycle.unpublished_recovery = Some(Box::new(recovery));
+    let foreign = RuntimeBinding {
+        bound_at: "foreign".into(),
+        ..binding.clone()
+    };
+    let bad_binding = admit_image_rollback(
+        &context,
+        "fixture",
+        ready(Ok(Some((rotating.clone(), foreign)))),
+        view,
+    )
+    .await;
+    assert!(matches!(bad_binding, Err(PhaseBError::Fatal)));
+    let pending_quiescence = admit_image_rollback(
+        &context,
+        "fixture",
+        ready(Ok(Some((rotating, binding)))),
+        view,
+    )
+    .await;
+    assert!(
+        matches!(pending_quiescence, Err(PhaseBError::RetryAfter(delay)) if delay == Duration::from_secs(1))
+    );
+}
 
 #[tokio::test(start_paused = true)]
 async fn anchor_reopen_and_stop_keep_the_original_call_order() {
