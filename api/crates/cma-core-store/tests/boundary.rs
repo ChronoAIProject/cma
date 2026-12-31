@@ -989,3 +989,30 @@ mod agent_log_projection_identity;
 
 #[path = "boundary/agent_log_projection_point.rs"]
 mod agent_log_projection_point;
+
+#[test]
+fn isolated_epoch_build_preserves_the_selected_source() {
+    use cma_core_store::transaction_terminal::isolated_pool_rules::{
+        epoch_build_source, ClientSource,
+    };
+
+    let isolated = ClientSource::<String, String>::Isolated("factory".into());
+    let ClientSource::Isolated((factory, epoch)) = epoch_build_source(&isolated, 41) else {
+        panic!("an isolated source must use its factory");
+    };
+    assert_eq!(epoch, 41);
+    let ClientSource::Isolated(original_factory) = &isolated else {
+        panic!("the test source is isolated");
+    };
+    assert!(std::ptr::eq(factory, original_factory));
+
+    let fallback = ClientSource::<String, String>::Fallback("borrowed".into());
+    let ClientSource::Fallback((client, epoch)) = epoch_build_source(&fallback, u64::MAX) else {
+        panic!("a fallback source must borrow its client");
+    };
+    assert_eq!(epoch, u64::MAX);
+    let ClientSource::Fallback(original_client) = &fallback else {
+        panic!("the test source is a fallback");
+    };
+    assert!(std::ptr::eq(client, original_client));
+}

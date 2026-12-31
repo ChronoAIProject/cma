@@ -7,6 +7,23 @@ use vstd::prelude::*;
 include!("isolated_pool_rules_spec.rs");
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum ClientSource<I, F> {
+    Isolated(I),
+    Fallback(F),
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(plan => ensures epoch_build_source_rule(source, epoch, plan)))]
+pub fn epoch_build_source<I, F>(
+    source: &ClientSource<I, F>,
+    epoch: u64,
+) -> ClientSource<(&I, u64), (&F, u64)> {
+    match source {
+        ClientSource::Isolated(factory) => ClientSource::Isolated((factory, epoch)),
+        ClientSource::Fallback(client) => ClientSource::Fallback((client, epoch)),
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 pub enum RetirementAccess {
     LeaveFallback,
     MarkOwned,

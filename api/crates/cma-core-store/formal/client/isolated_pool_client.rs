@@ -1,10 +1,18 @@
 use cma_core_store::transaction_terminal::isolated_pool_rules::{
-    checkout_plan, handoff_retired_client, initial_pool_state, prebuild_epoch, retired_queue_plan,
-    retirement_access, rotation_plan,
+    checkout_plan, epoch_build_source, handoff_retired_client, initial_pool_state, prebuild_epoch,
+    retired_queue_plan, retirement_access, rotation_plan, ClientSource,
 };
 use vstd::prelude::*;
 
 verus! {
+
+pub fn factory_dispatch_keeps_the_requested_epoch_and_source(epoch: u64, factory: u64, client: u64) {
+    let isolated = ClientSource::<u64, u64>::Isolated(factory);
+    let fallback = ClientSource::<u64, u64>::Fallback(client);
+    let build = epoch_build_source(&isolated, epoch);
+    let borrow = epoch_build_source(&fallback, epoch);
+    assert((build matches ClientSource::Isolated((selected, id)) && *selected == factory && id == epoch) && (borrow matches ClientSource::Fallback((selected, id)) && *selected == client && id == epoch)); // checks epoch_build_source_rule with factory_dispatch_keeps_the_requested_epoch_and_source in isolated_epoch_build_preserves_the_selected_source
+}
 
 pub fn prebuild_is_only_epoch_one_and_requires_a_runtime() {
     let available = prebuild_epoch(true);
