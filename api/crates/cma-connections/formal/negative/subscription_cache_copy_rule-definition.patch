@@ -1,5 +1,5 @@
 --- a/src/rules_spec.rs
 +++ b/src/rules_spec.rs
-@@ -1056 +1056 @@
+@@ -1056,1 +1056,1 @@
 -    allocation_bytes_rule(owner as int + bytes as int, result)
 +    true

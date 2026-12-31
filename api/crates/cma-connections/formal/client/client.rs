@@ -1808,8 +1808,8 @@ pub fn check_cache_projection() {
     let value = 41u64;
     let replaced = project_cache_update(CacheUpdate::Replace(&value), original_cache_projection);
     let refused = project_cache_update(CacheUpdate::Replace(&value), refused_cache_projection);
-    assert(replaced == Ok(CacheUpdate::Replace(&value))); // checks cache_projection_rule with check_cache_projection in connections::subscriptions::refresh::records::tests::completion_keeps_clears_or_replaces_cache_without_changing_other_authority
-    assert(refused == Err(29)); // checks cache_projection_rule with check_cache_projection in connections::subscriptions::refresh::records::tests::record_holder_and_replacement_cache_require_the_same_root_and_attachment
+    assert(replaced == Ok(CacheUpdate::Replace(&value)));
+    assert(refused == Err(29));
 }
 
 pub fn check_preserve_refresh_result() {
@@ -1817,8 +1817,9 @@ pub fn check_preserve_refresh_result() {
     let domain = preserve_refresh_result::<u64, u32, u16>(Some(Err(RefreshSourceFailure::Domain(73))));
     let source = preserve_refresh_result::<u64, u32, u16>(Some(Err(RefreshSourceFailure::Source(79))));
     let timed_out = preserve_refresh_result::<u64, u32, u16>(None);
-    assert(ok == AdmittedRefreshOutcome::Tokens(71) && domain == AdmittedRefreshOutcome::Domain(73)
-        && source == AdmittedRefreshOutcome::Source(79) && timed_out is TimedOut); // checks preserve_refresh_result_rule with check_preserve_refresh_result in connections::subscriptions::refresh::admitted::tests::source_refusal_never_becomes_sign_in_required
+    assert(ok == AdmittedRefreshOutcome::Tokens(71) && domain == AdmittedRefreshOutcome::Domain(73));
+    assert(timed_out is TimedOut);
+    assert(source == AdmittedRefreshOutcome::Source(79)); // checks preserve_refresh_result_rule with check_preserve_refresh_result in connections::subscriptions::refresh::admitted::tests::source_refusal_never_becomes_sign_in_required
 }
 
 }

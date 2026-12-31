@@ -1,5 +1,5 @@
 --- a/src/rules_spec.rs
 +++ b/src/rules_spec.rs
-@@ -1073 +1073 @@
+@@ -1073,1 +1073,1 @@
 -    &&& (change is Clear) ==> (result is Ok && result->Ok_0 is Clear)
 +    &&& (change is Clear) ==> (result is Ok)
