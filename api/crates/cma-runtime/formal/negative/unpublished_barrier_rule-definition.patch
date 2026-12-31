@@ -1,0 +1,9 @@
+--- a/src/ledger_aborted_spec.rs
++++ b/src/ledger_aborted_spec.rs
+@@ -79,4 +79,4 @@
+ ) -> bool {
+-    &&& (action is Absent <==> !observed)
+-    &&& (action is Hold <==> observed && descriptor.is_none())
++    &&& (action is Absent <==> !observed || descriptor.is_none())
++    &&& (action is Hold <==> false)
+     &&& (action is Verify ==> action == UnpublishedBarrier::Verify(path, descriptor.unwrap()))

@@ -65,4 +65,28 @@ pub open spec fn unpublished_inventory_rule(
         )))
 }
 
+pub open spec fn unpublished_database_rule<Path>(
+    observed: Option<&Stamp>, stage: Path, proof: UnpublishedDatabase<Path>,
+) -> bool {
+    let nonempty = observed.is_some() && observed.unwrap().size != 0;
+    &&& (proof is InspectClosed <==> nonempty)
+    &&& (proof is InspectClosed ==> proof == UnpublishedDatabase::InspectClosed(stage))
+}
+
+pub open spec fn unpublished_barrier_rule<Path, Descriptor>(
+    observed: bool, path: Path, descriptor: Option<Descriptor>,
+    action: UnpublishedBarrier<Path, Descriptor>,
+) -> bool {
+    &&& (action is Absent <==> !observed)
+    &&& (action is Hold <==> observed && descriptor.is_none())
+    &&& (action is Verify ==> action == UnpublishedBarrier::Verify(path, descriptor.unwrap()))
+}
+
+pub open spec fn unpublished_removal_order_rule<Path>(
+    markers: [Path; 5], database: Path, reserve: Path, writer: Path, paths: [Path; 8],
+) -> bool {
+    &&& (forall |index: int| 0 <= index < 5 ==> #[trigger] paths@[index] == markers@[index])
+    &&& (paths@[5], paths@[6], paths@[7]) == (database, reserve, writer)
+}
+
 }

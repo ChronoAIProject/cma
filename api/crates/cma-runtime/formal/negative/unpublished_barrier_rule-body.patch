@@ -1,0 +1,7 @@
+--- a/src/ledger_aborted.rs
++++ b/src/ledger_aborted.rs
+@@ -188,3 +188,3 @@
+     } else {
+-        UnpublishedBarrier::Hold
++        UnpublishedBarrier::Absent
+     }

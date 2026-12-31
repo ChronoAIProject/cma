@@ -7,10 +7,14 @@ use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 
 use cma_runtime::ledger_aborted::{
-    abandoned_stamp, conversion_stage_entry, reserve_prefix_fits, unpublished_file,
-    unpublished_inventory_matches, unpublished_stage, Stamp,
+    abandoned_stamp, conversion_stage_entry, reserve_prefix_fits, unpublished_barrier,
+    unpublished_database, unpublished_file, unpublished_inventory_matches,
+    unpublished_removal_order, unpublished_stage, Stamp, UnpublishedBarrier, UnpublishedDatabase,
 };
-use cma_runtime::ledger_publication::publication_entry;
+use cma_runtime::ledger_descriptor::{descriptor_install_parts, descriptor_marker_parts};
+use cma_runtime::ledger_publication::{
+    observed_publication_entry, publication_entry, PublicationEntry,
+};
 
 use super::{
     descriptor::Descriptor, hold_at, io, publication, BARRIER, DATABASE, LOCK, MANIFEST, STAGE,
@@ -34,10 +38,12 @@ fn inventory_entries(
 
 /// A stage without a published intent has never supplied serving authority.
 /// Only the publisher holding the same retained source and outer lock may retry.
+// formal: core — Check private staging identities again before deleting the unused conversion stage. | ledger_aborted::unpublished_inventory_matches
 pub(super) fn discard_conversion_stage(stage: &Path) -> Result<()> {
-    if !io::exists(stage)? {
+    let PublicationEntry::Existing(stage) = observed_publication_entry(io::exists(stage)?, stage)
+    else {
         return Ok(());
-    }
+    };
     let mut contents = Inventory::new();
     let names = [
         "writer.lock",
@@ -110,12 +116,17 @@ fn stamp(path: &Path, inventory: &mut Inventory) -> Result<()> {
     Ok(())
 }
 
+// formal: core — Refuse published state first, then inventory the original retained roots and staged files. | ledger_publication::observed_publication_entry
 fn inventory(config: &RuntimeConfig) -> Result<Inventory> {
     // A transport acknowledgement is not the serving commit. Final DB, manifest,
     // durable intent, installation, retirement and unknown authority all exclude
     // this path, even when the database happens to have no application rows.
     for name in [publication::INTENT, MANIFEST, DATABASE, TEMP] {
-        if io::exists(&config.state_root.join(name))? {
+        let path = config.state_root.join(name);
+        if matches!(
+            observed_publication_entry(io::exists(&path)?, path),
+            PublicationEntry::Existing(_)
+        ) {
             return Err(hold_at("recovery.published_or_intent_state"));
         }
     }
@@ -164,17 +175,22 @@ fn inventory(config: &RuntimeConfig) -> Result<Inventory> {
     Ok(result)
 }
 
-fn marker_paths(config: &RuntimeConfig) -> Vec<PathBuf> {
-    let mut paths = vec![config.checkpoint_root.join("runtime-state").join(BARRIER)];
-    for root in [
-        config.state_root.clone(),
-        config.state_root.join("process-generation-1"),
-    ] {
-        for name in ["mutation-authority", "runtime-mutations"] {
-            paths.push(root.join(name).join(BARRIER));
-        }
-    }
-    paths
+// formal: core — Assemble the original transfer, base and generation marker paths in order. | ledger_descriptor::descriptor_marker_parts
+fn marker_paths(config: &RuntimeConfig) -> [PathBuf; 5] {
+    let (transfer_scope, transfer_barrier) = descriptor_install_parts();
+    let (generation, [authority, mutations], barrier) = descriptor_marker_parts(1);
+    let root = &config.state_root;
+    let generation = root.join(format!("process-generation-{generation}"));
+    [
+        config
+            .checkpoint_root
+            .join(transfer_scope)
+            .join(transfer_barrier),
+        root.join(authority).join(barrier),
+        root.join(mutations).join(barrier),
+        generation.join(authority).join(barrier),
+        generation.join(mutations).join(barrier),
+    ]
 }
 
 // formal: core — Require the original metadata constraints before returning the opened file. | ledger_aborted::unpublished_file
@@ -201,6 +217,7 @@ fn private_file(path: &Path, bound: u64) -> Result<File> {
     Ok(file)
 }
 
+// formal: core — Check the present staged directory and its original reserve prefix before accepting incomplete creation. | ledger_aborted::reserve_prefix_fits
 fn incomplete(config: &RuntimeConfig) -> Result<Option<File>> {
     let stage = config.state_root.join(STAGE);
     if !io::exists(&stage)? {
@@ -253,41 +270,41 @@ fn incomplete(config: &RuntimeConfig) -> Result<Option<File>> {
 }
 
 /// Caller holds both the supervisor construction lock and the existing format lock.
+// formal: core — Select the original inspection and revalidate the unchanged inventory before each ordered removal. | ledger_aborted::unpublished_removal_order
 pub(super) fn discard(config: &RuntimeConfig) -> Result<()> {
     let mut snapshot = inventory(config)?;
     let stage = config.state_root.join(STAGE);
     let database = stage.join("ledger.sqlite3");
-    let nonempty = snapshot.get(&database).is_some_and(|stamp| stamp.size != 0);
     let mut descriptor = None;
-    let proof = if nonempty {
-        Some(
-            crate::ledger_storage::inspect_closed(&stage, |db| {
-                let store: Vec<u8> = db
-                    .query_row(
-                        "SELECT store_id FROM metadata WHERE singleton=1",
-                        [],
-                        |row| row.get(0),
-                    )
-                    .map_err(|_| hold_at("recovery.store_identity"))?;
-                let store = uuid::Uuid::from_slice(&store)
-                    .map_err(|_| hold_at("recovery.store_identity"))?
-                    .to_string();
-                Ledger::verify_fresh_publication(db, config, &store)?;
-                descriptor = Some(Descriptor::new(config, store)?);
-                Ok(())
-            })
-            .map_err(|_| hold_at("recovery.nonfresh_database"))?,
-        )
-    } else {
-        None
+    let (proof, _incomplete_writer) = match unpublished_database(snapshot.get(&database), &stage) {
+        UnpublishedDatabase::InspectClosed(stage) => (
+            Some(
+                crate::ledger_storage::inspect_closed(stage, |db| {
+                    let store: Vec<u8> = db
+                        .query_row(
+                            "SELECT store_id FROM metadata WHERE singleton=1",
+                            [],
+                            |row| row.get(0),
+                        )
+                        .map_err(|_| hold_at("recovery.store_identity"))?;
+                    let store = uuid::Uuid::from_slice(&store)
+                        .map_err(|_| hold_at("recovery.store_identity"))?
+                        .to_string();
+                    Ledger::verify_fresh_publication(db, config, &store)?;
+                    descriptor = Some(Descriptor::new(config, store)?);
+                    Ok(())
+                })
+                .map_err(|_| hold_at("recovery.nonfresh_database"))?,
+            ),
+            None,
+        ),
+        UnpublishedDatabase::InspectIncomplete => (None, incomplete(config)?),
     };
-    let _incomplete_writer = if nonempty { None } else { incomplete(config)? };
     for path in marker_paths(config) {
-        if io::exists(&path)? {
-            let expected = descriptor
-                .as_ref()
-                .ok_or_else(|| hold_at("recovery.barrier_without_store"))?;
-            expected.verify([path])?;
+        match unpublished_barrier(io::exists(&path)?, path, descriptor.as_ref()) {
+            UnpublishedBarrier::Absent => {}
+            UnpublishedBarrier::Verify(path, expected) => expected.verify([path])?,
+            UnpublishedBarrier::Hold => return Err(hold_at("recovery.barrier_without_store")),
         }
     }
     if let Some(proof) = &proof {
@@ -298,12 +315,13 @@ pub(super) fn discard(config: &RuntimeConfig) -> Result<()> {
     // Delete barriers before the unused DB. After DB deletion every remaining
     // file is a recognizable empty creation prefix, so another interruption can
     // restart this same bounded cleanup without an absence-based DB proof.
-    let paths = marker_paths(config).into_iter().chain([
+    let paths = unpublished_removal_order(
+        marker_paths(config),
         database,
         stage.join("emergency.reserve"),
         stage.join("writer.lock"),
-    ]);
-    for (index, path) in paths.enumerate() {
+    );
+    for (index, path) in paths.into_iter().enumerate() {
         let _ = index;
         if snapshot.contains_key(&path) {
             if !unpublished_inventory_matches(
@@ -341,6 +359,7 @@ pub(super) fn discard(config: &RuntimeConfig) -> Result<()> {
     Ok(())
 }
 
+// formal: no decision — Log the observed syscall fields and return the existing format hold.
 fn io_failure(
     operation: &'static str,
     predicate: &'static str,
@@ -351,6 +370,7 @@ fn io_failure(
     super::hold()
 }
 
+// formal: no decision — Log the observed metadata and original bound and return the existing format hold.
 fn metadata_failure(
     predicate: &'static str,
     metadata: &std::fs::Metadata,

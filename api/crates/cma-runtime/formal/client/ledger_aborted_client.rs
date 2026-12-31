@@ -1,7 +1,8 @@
 use cma_runtime::filesystem_rules::PathPart;
 use cma_runtime::ledger_aborted::{
     abandoned_stamp, conversion_stage_entry, reserve_prefix_fits, unpublished_file, unpublished_inventory_matches,
-    unpublished_stage, Stamp,
+    unpublished_barrier, unpublished_database, unpublished_removal_order, unpublished_stage,
+    Stamp, UnpublishedBarrier, UnpublishedDatabase,
 };
 use vstd::prelude::*;
 
@@ -57,6 +58,25 @@ pub fn check_unpublished_inventory() {
     let equal = unpublished_inventory_matches(&initial, &initial);
     let changed = unpublished_inventory_matches(&replacement, &initial);
     assert(equal && !changed); // checks unpublished_inventory_rule with ledger_aborted_client::check_unpublished_inventory in ledger_aborted::only_the_original_inventory_authorizes_removal
+}
+
+pub fn check_unpublished_database() {
+    let stamp = Stamp { device: 1, inode: 2, mode: 0o600, size: 5, directory: false };
+    let closed = unpublished_database(Some(&stamp), 7u8);
+    let incomplete = unpublished_database(None, 7u8);
+    assert(closed == UnpublishedDatabase::InspectClosed(7u8) && incomplete is InspectIncomplete); // checks unpublished_database_rule with ledger_aborted_client::check_unpublished_database in ledger_aborted::nonempty_database_requires_closed_inspection
+}
+
+pub fn check_unpublished_barrier() {
+    let matching = unpublished_barrier(true, 3u8, Some(4u8));
+    let missing_descriptor = unpublished_barrier(true, 3u8, None::<u8>);
+    let absent = unpublished_barrier(false, 3u8, None::<u8>);
+    assert(matching == UnpublishedBarrier::Verify(3u8, 4u8) && missing_descriptor is Hold && absent is Absent); // checks unpublished_barrier_rule with ledger_aborted_client::check_unpublished_barrier in ledger_aborted::an_existing_barrier_requires_the_closed_database_descriptor
+}
+
+pub fn check_unpublished_removal_order() {
+    let paths = unpublished_removal_order([1u8, 2, 3, 4, 5], 6, 7, 8);
+    assert(paths@[0] == 1 && paths@[4] == 5 && paths@[5] == 6 && paths@[6] == 7 && paths@[7] == 8); // checks unpublished_removal_order_rule with ledger_aborted_client::check_unpublished_removal_order in ledger_aborted::unpublished_markers_precede_database_reserve_and_writer
 }
 
 }

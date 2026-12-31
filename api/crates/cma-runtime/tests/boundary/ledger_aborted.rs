@@ -1,7 +1,8 @@
 use cma_runtime::filesystem_rules::PathPart;
 use cma_runtime::ledger_aborted::{
-    abandoned_stamp, conversion_stage_entry, reserve_prefix_fits, unpublished_file,
-    unpublished_stage, Stamp,
+    abandoned_stamp, conversion_stage_entry, reserve_prefix_fits, unpublished_barrier,
+    unpublished_database, unpublished_file, unpublished_inventory_matches,
+    unpublished_removal_order, unpublished_stage, Stamp, UnpublishedBarrier, UnpublishedDatabase,
 };
 
 #[test]
@@ -105,4 +106,73 @@ fn only_the_original_inventory_authorizes_removal() {
         &[(vec![PathPart::Normal(b"other")], &original)],
         &expected
     ));
+}
+
+#[test]
+fn nonempty_database_requires_closed_inspection() {
+    let active = Stamp {
+        device: 1,
+        inode: 2,
+        mode: 0o600,
+        size: 5,
+        directory: false,
+    };
+    let empty = Stamp { size: 0, ..active };
+    assert!(matches!(
+        unpublished_database(Some(&active), "stage"),
+        UnpublishedDatabase::InspectClosed("stage")
+    ));
+    assert!(matches!(
+        unpublished_database(Some(&empty), "stage"),
+        UnpublishedDatabase::InspectIncomplete
+    ));
+    assert!(matches!(
+        unpublished_database(None, "stage"),
+        UnpublishedDatabase::InspectIncomplete
+    ));
+}
+
+#[test]
+fn an_existing_barrier_requires_the_closed_database_descriptor() {
+    use UnpublishedBarrier::{Absent, Hold, Verify};
+    assert!(matches!(
+        unpublished_barrier(true, "barrier", Some("descriptor")),
+        Verify("barrier", "descriptor")
+    ));
+    assert!(matches!(
+        unpublished_barrier(true, "barrier", None::<&str>),
+        Hold
+    ));
+    assert!(matches!(
+        unpublished_barrier(false, "barrier", Some("descriptor")),
+        Absent
+    ));
+}
+
+#[test]
+fn unpublished_markers_precede_database_reserve_and_writer() {
+    assert_eq!(
+        unpublished_removal_order(
+            [
+                "transfer",
+                "authority",
+                "mutations",
+                "generation-authority",
+                "generation-mutations"
+            ],
+            "db",
+            "reserve",
+            "writer"
+        ),
+        [
+            "transfer",
+            "authority",
+            "mutations",
+            "generation-authority",
+            "generation-mutations",
+            "db",
+            "reserve",
+            "writer"
+        ],
+    );
 }

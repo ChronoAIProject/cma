@@ -1,0 +1,7 @@
+--- a/src/ledger_aborted_spec.rs
++++ b/src/ledger_aborted_spec.rs
+@@ -70,3 +70,3 @@
+ ) -> bool {
+-    let nonempty = observed.is_some() && observed.unwrap().size != 0;
++    let nonempty = observed.is_some() && observed.unwrap().size == 0;
+     &&& (proof is InspectClosed <==> nonempty)

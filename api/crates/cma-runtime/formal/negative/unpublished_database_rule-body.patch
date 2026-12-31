@@ -1,0 +1,7 @@
+--- a/src/ledger_aborted.rs
++++ b/src/ledger_aborted.rs
+@@ -162,3 +162,3 @@
+     match observed {
+-        Some(stamp) if stamp.size != 0 => UnpublishedDatabase::InspectClosed(stage),
++        Some(stamp) if stamp.size == 0 => UnpublishedDatabase::InspectClosed(stage),
+         _ => UnpublishedDatabase::InspectIncomplete,

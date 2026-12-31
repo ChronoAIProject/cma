@@ -144,3 +144,71 @@ pub fn unpublished_inventory_matches(
     }
     true
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum UnpublishedDatabase<Path> {
+    InspectClosed(Path),
+    InspectIncomplete,
+}
+
+// Rule — A nonempty original database requires the closed-store inspection.
+#[cfg_attr(verus_keep_ghost, verus_spec(proof =>
+    ensures unpublished_database_rule(observed, stage, proof),
+))]
+pub fn unpublished_database<Path>(
+    observed: Option<&Stamp>,
+    stage: Path,
+) -> UnpublishedDatabase<Path> {
+    match observed {
+        Some(stamp) if stamp.size != 0 => UnpublishedDatabase::InspectClosed(stage),
+        _ => UnpublishedDatabase::InspectIncomplete,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum UnpublishedBarrier<Path, Descriptor> {
+    Absent,
+    Verify(Path, Descriptor),
+    Hold,
+}
+
+// Rule — An existing barrier needs the descriptor from the verified original database.
+#[cfg_attr(verus_keep_ghost, verus_spec(action =>
+    ensures unpublished_barrier_rule(observed, path, descriptor, action),
+))]
+pub fn unpublished_barrier<Path, Descriptor>(
+    observed: bool,
+    path: Path,
+    descriptor: Option<Descriptor>,
+) -> UnpublishedBarrier<Path, Descriptor> {
+    if !observed {
+        UnpublishedBarrier::Absent
+    } else if let Some(descriptor) = descriptor {
+        UnpublishedBarrier::Verify(path, descriptor)
+    } else {
+        UnpublishedBarrier::Hold
+    }
+}
+
+// Rule — Remove the original marker paths before the database, its reserve and its writer.
+#[cfg_attr(verus_keep_ghost, verus_spec(paths =>
+    ensures unpublished_removal_order_rule(markers, database, reserve, writer, paths),
+))]
+pub fn unpublished_removal_order<Path>(
+    markers: [Path; 5],
+    database: Path,
+    reserve: Path,
+    writer: Path,
+) -> [Path; 8] {
+    let [transfer, authority, mutations, generation_authority, generation_mutations] = markers;
+    [
+        transfer,
+        authority,
+        mutations,
+        generation_authority,
+        generation_mutations,
+        database,
+        reserve,
+        writer,
+    ]
+}

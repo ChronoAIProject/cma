@@ -1,0 +1,7 @@
+--- a/src/ledger_aborted_spec.rs
++++ b/src/ledger_aborted_spec.rs
+@@ -88,3 +88,3 @@
+     &&& (forall |index: int| 0 <= index < 5 ==> #[trigger] paths@[index] == markers@[index])
+-    &&& (paths@[5], paths@[6], paths@[7]) == (database, reserve, writer)
++    &&& (paths@[5], paths@[6], paths@[7]) == (reserve, database, writer)
+ }
