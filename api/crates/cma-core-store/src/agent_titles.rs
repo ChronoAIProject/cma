@@ -25,6 +25,7 @@ use crate::{
 mod bounded;
 pub mod claims;
 pub mod effects;
+pub mod publication;
 pub mod rules;
 pub mod title_evidence;
 pub mod write_errors;

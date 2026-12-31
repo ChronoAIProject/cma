@@ -48,7 +48,7 @@ pub(super) async fn apply(
             return Ok(Some(TitleApply::Settled(TitleOutcome::Automatic(false))));
         }
     }
-    let (next, entry, stored) = next_title_state(&current, mutation)?;
+    let (next, entry, stored) = next_title_state(&current, mutation).map_err(ApplyError::Domain)?;
     let mut fields = agent_replacement_fields(&next).map_err(map_domain)?;
     crate::store::agent_conversation_store::carry_checkpoint_fields(
         &row,

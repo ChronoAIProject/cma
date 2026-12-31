@@ -4,14 +4,18 @@ use crate::store::agent_log_telemetry::ScanCaller;
 use crate::store::transaction_terminal::GuardedTerminal as _;
 use cma_am_mongo_primitives::guarded::{side_write_generation_filter, RuntimeGenerationField};
 use cma_core_store::agent_title_state::mutation::{CompletionProof, TitleMutation, TitleOutcome};
-use cma_core_store::agent_titles::write_errors::{
-    map_domain, map_reconciliation_log, map_transaction_log, ApplyError,
+use cma_core_store::agent_titles::{
+    publication::{
+        automatic_agent_guard, automatic_parent_guard, next_title_state, publication_fence_write,
+        TitleGuard,
+    },
+    write_errors::{map_domain, map_reconciliation_log, map_transaction_log, ApplyError},
 };
 use layer2_core::ids::AgentId;
 use layer2_core::sandbox::store::SandboxStoreError;
 use layer2_core::sandbox::{
-    Agent, AgentLogEntry, AgentLogKind, AgentTitle, AgentTitleClaim, AgentTitleSource,
-    AgentTitleStoreError, SetAgentTitleOutcome, StoredAgentTitle,
+    Agent, AgentLogEntry, AgentTitle, AgentTitleClaim, AgentTitleSource, AgentTitleStoreError,
+    SetAgentTitleOutcome, StoredAgentTitle,
 };
 use layer2_core::seconds_from_rfc3339;
 use mongodb::bson::{doc, Bson, Document, Timestamp};
@@ -19,9 +23,7 @@ use mongodb::options::ReadConcern;
 
 use super::agent_log::{scan_complete_log_with_session, scan_complete_log_with_snapshot_session};
 use super::agent_log_integrity::{prepare_append, AppendCapacity, LogSummary};
-use super::agent_title_claims::{
-    current_agent_filter, title_lineage, title_parent_filter, CLAIM_LINEAGE,
-};
+use super::agent_title_claims::current_agent_filter;
 use super::agent_title_state::{lease_filter, read_title_state, TitleState, TITLE};
 use super::agent_titles::{map_store_error, snapshot_session};
 use super::agents::{agent_replacement_fields, read_agent};
@@ -216,7 +218,7 @@ async fn apply_title(
     }
 
     let summary = transaction_log(store, &current, session).await?;
-    let (next, entry, stored) = next_title_state(&current, mutation)?;
+    let (next, entry, stored) = next_title_state(&current, mutation).map_err(ApplyError::Domain)?;
 
     let mut fields = agent_replacement_fields(&next).map_err(map_domain)?;
     super::agent_conversation_store::carry_checkpoint_fields(&row, &current, &next, &mut fields)
@@ -310,38 +312,20 @@ async fn apply_title(
     })))
 }
 
-fn next_title_state(
-    current: &Agent,
-    mutation: &TitleMutation,
-) -> Result<(Agent, AgentLogEntry, StoredAgentTitle), ApplyError> {
-    let mut next = current.clone();
-    next.title = Some(mutation.title().as_str().to_owned());
-    next.updated_at = mutation.set_at().to_owned();
-    next.revision = next
-        .revision
-        .checked_add(1)
-        .ok_or(ApplyError::Domain(AgentTitleStoreError::Unavailable))?;
-    next.conversation.last_seq = next
-        .conversation
-        .last_seq
-        .checked_add(1)
-        .ok_or(ApplyError::Domain(AgentTitleStoreError::SequenceConflict))?;
-    let stored = StoredAgentTitle {
-        agent_id: next.id.clone(),
-        title: mutation.title().clone(),
-        source: mutation.source(),
-        set_at: mutation.set_at().to_owned(),
-    };
-    let entry = AgentLogEntry {
-        agent_id: next.id.clone(),
-        seq: next.conversation.last_seq,
-        appended_at: mutation.set_at().to_owned(),
-        kind: AgentLogKind::TitleSet {
-            title: mutation.title().as_str().to_owned(),
-            source: mutation.source().as_str().to_owned(),
-        },
-    };
-    Ok((next, entry, stored))
+/// Bind a guard to the row that must still hold its generation.
+fn guard_filter(
+    id: &str,
+    field: RuntimeGenerationField,
+    guard: TitleGuard,
+) -> Result<Document, ApplyError> {
+    side_write_generation_filter(
+        id,
+        field,
+        guard.generation,
+        guard.predicate,
+        &publication_fence_write(),
+    )
+    .map_err(|_| ApplyError::Domain(AgentTitleStoreError::Corrupt))
 }
 
 fn automatic_parent_filter(
@@ -349,66 +333,33 @@ fn automatic_parent_filter(
     agent: &Agent,
     parent_row: Option<&Document>,
 ) -> Result<Option<Document>, ApplyError> {
-    let (Ok(admitted), Some(parent_row)) = (agent_row.get_document(CLAIM_LINEAGE), parent_row)
-    else {
-        return Ok(None);
-    };
-    let current = title_lineage(agent, parent_row).map_err(ApplyError::Domain)?;
-    if current.as_ref() != Some(admitted) {
-        return Ok(None);
-    }
-    title_generation_filter(
-        agent.sandbox_id.as_str(),
-        RuntimeGenerationField::SandboxProvision,
-        admitted,
-        "parent_generation",
-        title_parent_filter(parent_row, admitted).map_err(ApplyError::Domain)?,
-    )
+    automatic_parent_guard(agent_row, agent, parent_row, super::sandboxes::read_sandbox)
+        .map_err(ApplyError::Domain)?
+        .map(|guard| {
+            guard_filter(
+                agent.sandbox_id.as_str(),
+                RuntimeGenerationField::SandboxProvision,
+                guard,
+            )
+        })
+        .transpose()
 }
 
 fn automatic_agent_filter(
-    mut filter: Document,
+    filter: Document,
     row: &Document,
     agent: &Agent,
 ) -> Result<Option<Document>, ApplyError> {
-    let admitted = row
-        .get_document(CLAIM_LINEAGE)
-        .map_err(|_| ApplyError::Domain(AgentTitleStoreError::Corrupt))?;
-    filter.extend(doc! {
-        CLAIM_LINEAGE:admitted,
-        "owner":agent.owner.as_str(),
-        "sandbox_id":agent.sandbox_id.as_str(),
-    });
-    title_generation_filter(
-        agent.id.as_str(),
-        RuntimeGenerationField::AgentConversation,
-        admitted,
-        "agent_generation",
-        filter,
-    )
-}
-
-fn title_generation_filter(
-    id: &str,
-    field: RuntimeGenerationField,
-    lineage: &Document,
-    key: &str,
-    predicate: Document,
-) -> Result<Option<Document>, ApplyError> {
-    let generation = match lineage.get(key) {
-        Some(Bson::Int64(value)) if *value > 0 => *value as u64,
-        Some(Bson::Null) => return Ok(None),
-        _ => return Err(ApplyError::Domain(AgentTitleStoreError::Corrupt)),
-    };
-    side_write_generation_filter(id, field, generation, predicate, &publication_fence_write())
-        .map(Some)
-        .map_err(|_| ApplyError::Domain(AgentTitleStoreError::Corrupt))
-}
-
-fn publication_fence_write() -> Document {
-    // The log writer owns the aggregate replacement. Touch each guard row
-    // first so a concurrent generation change conflicts with this transaction.
-    doc! {"$inc": {"title_publication_fence": 1_i64}}
+    automatic_agent_guard(filter, row, agent)
+        .map_err(ApplyError::Domain)?
+        .map(|guard| {
+            guard_filter(
+                agent.id.as_str(),
+                RuntimeGenerationField::AgentConversation,
+                guard,
+            )
+        })
+        .transpose()
 }
 
 async fn load_agent(

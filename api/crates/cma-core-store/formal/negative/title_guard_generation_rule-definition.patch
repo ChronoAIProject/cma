@@ -1,0 +1,7 @@
+--- a/src/agent_titles/publication/rules_spec.rs
++++ b/src/agent_titles/publication/rules_spec.rs
+@@ -15,3 +15,3 @@
+         GuardGeneration::Bound(generation) => match stored {
+-            StoredGeneration::Int64(value) => 0 < value && generation as int == value as int,
++            StoredGeneration::Int64(value) => 0 < value,
+             _ => false,

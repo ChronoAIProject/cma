@@ -17,22 +17,14 @@ use mongodb::{
 
 use super::agent_log::scan_complete_log_with_session;
 use super::agent_log_telemetry::ScanCaller;
-use super::agent_titles::{map_store_error, TitleSource};
+use super::agent_titles::TitleSource;
 use super::sandbox_mongo::{
     commit_transaction, is_transient, start_transaction, wait_for_reconciliation, CommitOutcome,
     MongoSandboxStore, TRANSACTION_ATTEMPTS,
 };
 use super::transaction_terminal::GuardedTerminal as _;
 
-pub(super) use claims::{current_agent_filter, title_parent_filter, CLAIM_LINEAGE};
-
-pub(super) fn title_lineage(
-    agent: &Agent,
-    parent_row: &Document,
-) -> Result<Option<Document>, AgentTitleStoreError> {
-    let parent = super::sandboxes::read_sandbox(parent_row).map_err(map_store_error)?;
-    claims::title_lineage(agent, &parent, parent_row)
-}
+pub(super) use claims::current_agent_filter;
 
 struct ClaimSource<'a>(&'a MongoSandboxStore);
 

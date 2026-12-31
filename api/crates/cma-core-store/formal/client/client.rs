@@ -928,6 +928,8 @@ mod title_claims_client;
 
 mod title_effects_client;
 
+mod title_publication_client;
+
 mod credential_issuance_client;
 
 mod credential_purge_client;

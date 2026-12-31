@@ -1337,6 +1337,8 @@ mod title_write_errors;
 mod title_claims;
 #[path = "boundary/title_effects.rs"]
 mod title_effects;
+#[path = "boundary/title_publication.rs"]
+mod title_publication;
 #[path = "boundary/credential_issuance.rs"]
 mod credential_issuance;
 #[path = "boundary/credential_purge.rs"]
