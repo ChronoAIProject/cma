@@ -40,14 +40,14 @@ use std::{
 };
 use tokio::time::Instant;
 
-const CREATED: &str = "1970-01-01T00:00:01Z";
-const LEASES: &str = "observers";
-const MEMBERS: &str = "members";
-const AGENTS: &str = "agents";
-const OLD: &str = "old-member";
-const NEW: &str = "new-member";
+pub(super) const CREATED: &str = "1970-01-01T00:00:01Z";
+pub(super) const LEASES: &str = "observers";
+pub(super) const MEMBERS: &str = "members";
+pub(super) const AGENTS: &str = "agents";
+pub(super) const OLD: &str = "old-member";
+pub(super) const NEW: &str = "new-member";
 
-fn lease(instance: &str, epoch: i64, live: bool) -> Document {
+pub(super) fn lease(instance: &str, epoch: i64, live: bool) -> Document {
     doc! {
         "_id": "agt_fixture", "document_schema_version": 1_i64, "created_at": CREATED,
         "instance_id": instance, "epoch": epoch, "expires_at": DateTime::from_millis(9000),
@@ -55,11 +55,11 @@ fn lease(instance: &str, epoch: i64, live: bool) -> Document {
     }
 }
 
-fn token(instance: &str, epoch: i64) -> AgentObservationToken {
+pub(super) fn token(instance: &str, epoch: i64) -> AgentObservationToken {
     read(&lease(instance, epoch, true)).unwrap().token
 }
 
-fn member(instance: &str, live: bool, draining: bool) -> Document {
+pub(super) fn member(instance: &str, live: bool, draining: bool) -> Document {
     doc! {"_id": instance, "protocol": 1_i64, "draining": draining, "member_is_live": live}
 }
 
@@ -69,20 +69,20 @@ fn refusal(code: i32, name: &str, label: &str) -> Document {
 
 /// What the database holds and how it answers.
 #[derive(Clone)]
-struct Stage {
-    lease: Option<Document>,
-    members: Vec<Document>,
-    winner: Option<Document>,
+pub(super) struct Stage {
+    pub(super) lease: Option<Document>,
+    pub(super) members: Vec<Document>,
+    pub(super) winner: Option<Document>,
     /// The first attempts whose write of the Agent meets this answer.
-    failing: usize,
-    failure: Document,
-    fenced: i32,
-    commit: Document,
+    pub(super) failing: usize,
+    pub(super) failure: Document,
+    pub(super) fenced: i32,
+    pub(super) commit: Document,
 }
 
 impl Stage {
     /// A stored lease and a new member that serves reads.
-    fn with(lease: Option<Document>) -> Self {
+    pub(super) fn with(lease: Option<Document>) -> Self {
         Self {
             lease,
             members: vec![member(NEW, true, false)],
@@ -94,7 +94,7 @@ impl Stage {
         }
     }
 
-    fn answer(&self, attempts: &AtomicUsize, command: &Document) -> Option<Document> {
+    pub(super) fn answer(&self, attempts: &AtomicUsize, command: &Document) -> Option<Document> {
         let name = command.keys().next()?.as_str();
         match (name, command.get_str(name).unwrap_or_default()) {
             ("aggregate", LEASES) => {
@@ -156,7 +156,7 @@ impl Stage {
     }
 }
 
-fn reason(error: ObservationDestinationError) -> String {
+pub(super) fn reason(error: ObservationDestinationError) -> String {
     match error {
         ObservationDestinationError::MemberUnavailable => "member".into(),
         ObservationDestinationError::Dependency(AgentReadError::Unavailable(text)) => text,
@@ -198,13 +198,13 @@ impl Seen {
     }
 }
 
-struct Source {
-    peer: Peer,
-    leases: Collection<Document>,
-    members: Collection<Document>,
-    agents: Collection<Document>,
-    opened: Mutex<Vec<Vec<String>>>,
-    fenced: Mutex<Vec<(&'static str, String)>>,
+pub(super) struct Source {
+    pub(super) peer: Peer,
+    pub(super) leases: Collection<Document>,
+    pub(super) members: Collection<Document>,
+    pub(super) agents: Collection<Document>,
+    pub(super) opened: Mutex<Vec<Vec<String>>>,
+    pub(super) fenced: Mutex<Vec<(&'static str, String)>>,
 }
 
 impl ObservationSource for Source {

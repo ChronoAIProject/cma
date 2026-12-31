@@ -6,7 +6,7 @@ use cma_core_store::{
     agent_log_segments::{
         writer_projection::Projection, Head, AUDITS, FORMAT, HEADS, MIGRATION, PROJECTIONS, READER,
     },
-    agent_output_generation::{read, unreadable},
+    agent_output_generation::{read, read_source, unreadable},
 };
 use layer2_core::sandbox::{
     store::SandboxStoreError, AgentLogEntry, AgentLogKind, AgentLogProjectionState,
@@ -127,6 +127,21 @@ async fn an_unchanged_legacy_agent_is_named_by_its_stored_row() {
     );
     let concern = find.get_document("readConcern").unwrap();
     assert_eq!(concern.get_str("level").ok(), Some("snapshot"));
+}
+
+#[tokio::test]
+async fn the_source_of_an_agent_is_named_by_its_stored_row() {
+    let peer = peer(vec![("agents", segmented())]).await;
+    let store = PeerLog::new(&peer);
+    let generation = read_source(&store, &agent_at(1)).await;
+    let expected = Sha256::digest(segmented().to_vec().unwrap()).to_vec();
+    assert_eq!(generation, Ok(Some(expected)));
+    assert_eq!(reads(&peer), ["agents"], "the log is not read");
+    assert_eq!(read_source(&store, &agent_at(2)).await, Ok(None));
+
+    let empty = super::agent_output_generation::peer(vec![]).await;
+    let missing = read_source(&PeerLog::new(&empty), &agent_at(1)).await;
+    assert_eq!(missing, Err(SandboxStoreError::NotFound));
 }
 
 #[tokio::test]

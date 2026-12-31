@@ -1,0 +1,7 @@
+--- a/src/agent_observation_lease/observer/rules.rs
++++ b/src/agent_observation_lease/observer/rules.rs
+@@ -140,3 +140,3 @@
+         if tokens[index].instance != own {
+-            return false;
++            return true;
+         }

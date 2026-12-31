@@ -1,0 +1,7 @@
+--- a/src/agent_observation_lease/observer/rules.rs
++++ b/src/agent_observation_lease/observer/rules.rs
+@@ -107,3 +107,3 @@
+         Some(stored) => stored == asked,
+-        None => false,
++        None => true,
+     }

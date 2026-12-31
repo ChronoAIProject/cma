@@ -1,22 +1,15 @@
 //! Give the read custody of the core store the rows and the write admission of this process.
 use super::*;
 use crate::store::{
-    agent_ownership::{
-        admission::{store_deadline, AdmittedOpenError},
-        member_from,
-    },
+    agent_ownership::{admission::AdmittedOpenError, member_from},
     agents::read_agent,
     member_write_diagnostics::MemberWrite,
     transaction_terminal::{AdmittedTransaction, GuardedSession},
 };
-use cma_core_store::agent_observation_lease::acquisition::{
-    acquire, ObservationClaim, ObservationSource,
-};
+#[cfg(test)]
+use cma_core_store::agent_observation_lease::acquisition::ObservationClaim;
+use cma_core_store::agent_observation_lease::acquisition::ObservationSource;
 use futures_util::future::BoxFuture;
-use layer2_core::{
-    agent_ownership::{Member, OwnershipError},
-    sandbox::{store::SandboxStoreError, Agent},
-};
 use mongodb::{error::Error as DriverError, results::UpdateResult};
 
 #[cfg(test)]
@@ -74,24 +67,8 @@ impl ObservationSource for MongoAgentObservation {
     }
 }
 
+#[cfg(test)]
 impl MongoAgentObservation {
-    pub(super) async fn acquire(
-        &self,
-        id: &AgentId,
-        created_at: &str,
-        instance: &str,
-        replace: Option<&AgentObservationToken>,
-    ) -> Result<Document, ObservationDestinationError> {
-        let claim = ObservationClaim {
-            id,
-            created_at,
-            instance,
-            replace,
-        };
-        acquire(self, claim, store_deadline()).await
-    }
-
-    #[cfg(test)]
     async fn acquire_in_session(
         &self,
         id: &AgentId,

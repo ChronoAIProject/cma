@@ -1357,6 +1357,8 @@ mod suggestions;
 
 #[path = "boundary/observation_acquisition.rs"]
 mod observation_acquisition;
+#[path = "boundary/observation_reads.rs"]
+mod observation_reads;
 #[path = "boundary/open_reply_loss.rs"]
 mod open_reply_loss;
 
