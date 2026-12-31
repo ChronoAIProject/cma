@@ -59,4 +59,16 @@ pub open spec fn admission_write_family_result(event: AdmissionWriteEvent, activ
     })
 }
 
+pub open spec fn admission_setup_writer_result(writer: &str, result: bool) -> bool {
+    result <==> writer@ == "onboarding_setup"@
+}
+
+pub open spec fn admission_setup_origin_result(active_turn: Option<u64>, sequence: u64, origin: &[u8], result: bool) -> bool {
+    result <==> (
+        active_turn == Some(sequence)
+        && origin@.len() >= 8
+        && origin@.take(8) == (b"command:")@
+    )
+}
+
 }

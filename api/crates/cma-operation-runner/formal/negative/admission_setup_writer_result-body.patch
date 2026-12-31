@@ -1,0 +1,7 @@
+--- a/src/work_telemetry.rs
++++ b/src/work_telemetry.rs
+@@ -465,3 +465,3 @@
+     ::vstd::prelude::proof! { reveal_strlit("onboarding_setup"); }
+-    writer == "onboarding_setup"
++    writer == "onboarding"
+ }

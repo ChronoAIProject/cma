@@ -7,6 +7,7 @@ use cma_sandbox_domain::lease::MajorOpKind;
 use cma_sandbox_domain::status::AgentStatus;
 use cma_types::seconds_from_rfc3339;
 use mongodb::error::Error;
+use sha2::{Digest, Sha256};
 use std::time::Instant;
 
 #[cfg(verus_keep_ghost)]
@@ -428,4 +429,128 @@ pub fn admission_write_family(
         AdmissionWriteEvent::ConversationOpened => "publish_connection",
         _ => return None,
     })
+}
+
+/// The Agent and writer fields of one observed commit.
+pub struct AdmissionWriterCommit<'a> {
+    pub agent: &'a str,
+    pub previous_revision: u64,
+    pub revision: u64,
+    pub last_seq: u64,
+    pub active_turn: Option<u64>,
+    pub writer: &'static str,
+    pub confirmation: &'static str,
+}
+
+/// The fields of a TurnStarted event used to identify the original command.
+pub struct AdmissionTurnOrigin<'a> {
+    pub sequence: u64,
+    pub origin: &'a str,
+}
+
+/// A projection of an existing log row in commit order.
+pub struct AdmissionWriterLog<'a> {
+    pub sequence: u64,
+    pub event: AdmissionWriteEvent,
+    pub turn_origin: Option<AdmissionTurnOrigin<'a>>,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+const COMMAND_ORIGIN_PREFIX: &[u8; 8] = b"command:";
+
+/// Rule — Only the onboarding setup writer inspects command origins for this trace.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures admission_setup_writer_result(writer, result)))]
+pub fn admission_setup_writer(writer: &str) -> bool {
+    #[cfg(verus_keep_ghost)]
+    ::vstd::prelude::proof! { reveal_strlit("onboarding_setup"); }
+    writer == "onboarding_setup"
+}
+
+/// Rule — Only the current turn with the exact command prefix lends the setup origin.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures admission_setup_origin_result(active_turn, sequence, origin, result)))]
+pub fn admission_setup_origin_matches(
+    active_turn: Option<u64>,
+    sequence: u64,
+    origin: &[u8],
+) -> bool {
+    if !matches!(active_turn, Some(turn) if turn == sequence)
+        || origin.len() < COMMAND_ORIGIN_PREFIX.len()
+    {
+        return false;
+    }
+    let mut byte = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant byte <= 8,
+            origin.len() >= 8,
+            forall|i: int| 0 <= i < byte ==> #[trigger] origin@[i] == (b"command:")@[i],
+        decreases 8 - byte
+    ))]
+    while byte < COMMAND_ORIGIN_PREFIX.len() {
+        if origin[byte] != COMMAND_ORIGIN_PREFIX[byte] {
+            return false;
+        }
+        byte += 1;
+    }
+    #[cfg(verus_keep_ghost)]
+    ::vstd::prelude::proof! { assert(origin@.take(8) =~= (b"command:")@); }
+    true
+}
+
+// formal: core — Select the first exact setup origin from the observed log order. | work_telemetry::admission_setup_origin_matches
+fn setup_command_hash<'a>(
+    commit: &AdmissionWriterCommit<'_>,
+    entries: impl Iterator<Item = AdmissionWriterLog<'a>>,
+) -> Option<String> {
+    entries
+        .filter_map(|entry| entry.turn_origin)
+        .find(|turn| {
+            admission_setup_origin_matches(
+                commit.active_turn,
+                turn.sequence,
+                turn.origin.as_bytes(),
+            )
+        })
+        .map(|turn| {
+            // The checked prefix consists of eight ASCII bytes, so its end is a UTF-8 boundary.
+            format!(
+                "{:x}",
+                Sha256::digest(&turn.origin.as_bytes()[COMMAND_ORIGIN_PREFIX.len()..])
+            )
+        })
+}
+
+// formal: core — Require the next committed revision before collecting its admission trace fields. | writer::committed_revision_follows
+pub fn record_admission_writer_commit<'a>(
+    commit: AdmissionWriterCommit<'_>,
+    mut entries: impl Iterator<Item = AdmissionWriterLog<'a>> + Clone,
+) {
+    if !crate::writer::committed_revision_follows(commit.previous_revision, commit.revision) {
+        return;
+    }
+    let mut families: Vec<_> = entries
+        .clone()
+        .filter_map(|entry| admission_write_family(entry.event, commit.active_turn))
+        .collect();
+    families.sort_unstable();
+    families.dedup();
+    if families.is_empty() {
+        return;
+    }
+    let setup_command_hash = admission_setup_writer(commit.writer)
+        .then(|| setup_command_hash(&commit, entries.clone()))
+        .flatten();
+    tracing::info!(
+        target: "cma::agent_manager::writer_publication",
+        agent_hash = %format_args!("{:x}", Sha256::digest(commit.agent)),
+        previous_agent_revision = commit.previous_revision,
+        committed_agent_revision = commit.revision,
+        first_log_seq = ?entries.next().map(|entry| entry.sequence),
+        committed_last_seq = commit.last_seq,
+        active_turn = ?commit.active_turn,
+        ?setup_command_hash,
+        writer = commit.writer,
+        ?families,
+        confirmation = commit.confirmation,
+        "Agent revision committed by admission-relevant writer"
+    );
 }

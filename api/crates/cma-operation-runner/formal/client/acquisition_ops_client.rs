@@ -3,7 +3,8 @@ use cma_operation_runner::agent_ownership::acquisition_ops::{
     AcquisitionCasOutcome,
 };
 use cma_operation_runner::work_telemetry::{
-    admission_outcome_label, admission_write_family, cas_acquisition_outcome, terminal_clock_covers,
+    admission_outcome_label, admission_setup_origin_matches, admission_setup_writer,
+    admission_write_family, cas_acquisition_outcome, terminal_clock_covers,
     transaction_external_call_count, transaction_outcome_label, AdmissionOutcome,
     AdmissionWriteEvent, TransactionOutcome,
 };
@@ -117,6 +118,27 @@ pub fn check_admission_write_family(
     assert(resumed matches Some(label) && label@ == "publish_ready"@);
     let actual = admission_write_family(AdmissionWriteEvent::StatusChanged { from, to }, turn);
     assert(actual is Some <==> (from is Starting || from is Restarting) && to is Ready);
+}
+
+pub fn check_admission_setup_writer(writer: &str) {
+    proof { reveal_strlit("onboarding_setup"); reveal_strlit("onboarding"); }
+    let rejected = admission_setup_writer("onboarding");
+    assert(!rejected); // checks admission_setup_writer_result with check_admission_setup_writer in work_telemetry::admission_writer_trace_keeps_exact_origin_and_log_order
+    let accepted = admission_setup_writer("onboarding_setup");
+    assert(accepted);
+    let actual = admission_setup_writer(writer);
+    assert(writer@ == "onboarding_setup"@ ==> actual);
+}
+
+pub fn check_admission_setup_origin_matches(active_turn: Option<u64>, sequence: u64, origin: &[u8]) {
+    let prefix: &[u8; 8] = b"command:";
+    assert(prefix@.take(8) =~= (b"command:")@);
+    let foreign = admission_setup_origin_matches(Some(7), 8, prefix);
+    assert(!foreign); // checks admission_setup_origin_result with check_admission_setup_origin_matches in work_telemetry::admission_writer_trace_keeps_exact_origin_and_log_order
+    let exact = admission_setup_origin_matches(Some(7), 7, prefix);
+    assert(exact);
+    let actual = admission_setup_origin_matches(active_turn, sequence, origin);
+    assert(actual ==> origin@.take(8) == (b"command:")@);
 }
 
 }

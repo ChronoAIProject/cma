@@ -1,12 +1,11 @@
 //! Process observations after confirmed persistence, never a durable SLI ledger.
 use cma_operation_runner::work_telemetry::{
-    admission_write_family, initialize_terminal_metrics, record_terminal_publication,
-    AdmissionMetrics, AdmissionOutcome, AdmissionWriteEvent, TerminalOutcome,
+    initialize_terminal_metrics, record_admission_writer_commit, record_terminal_publication,
+    AdmissionMetrics, AdmissionOutcome, AdmissionTurnOrigin, AdmissionWriteEvent,
+    AdmissionWriterCommit, AdmissionWriterLog, TerminalOutcome,
 };
-use cma_operation_runner::writer::committed_revision_follows;
 use layer2_core::sandbox::agent_io::{CommandLedgerError, CommandReservationResult};
 use layer2_core::sandbox::{Agent, AgentLogEntry, AgentLogKind, AgentOperationKind};
-use sha2::{Digest, Sha256};
 
 pub(crate) fn initialize() {
     lifecycle::initialize();
@@ -115,6 +114,7 @@ pub(crate) fn published(entries: &[AgentLogEntry], confirmation: &'static str) {
     }
 }
 
+// formal: core — Pass the observed commit and log rows to the checked Runner trace. | work_telemetry::record_admission_writer_commit
 pub(crate) fn admission_writer_committed(
     agent: &Agent,
     previous_revision: u64,
@@ -122,52 +122,38 @@ pub(crate) fn admission_writer_committed(
     writer: &'static str,
     confirmation: &'static str,
 ) {
-    if !committed_revision_follows(previous_revision, agent.revision) {
-        return;
-    }
-    let mut families: Vec<_> = entries
-        .iter()
-        .filter_map(|entry| {
-            admission_write_family(
-                admission_write_event(&entry.kind),
-                agent.conversation.active_turn,
-            )
-        })
-        .collect();
-    families.sort_unstable();
-    families.dedup();
-    if families.is_empty() {
-        return;
-    }
-    let setup_command_hash = (writer == "onboarding_setup")
-        .then(|| {
-            entries.iter().find_map(|entry| match &entry.kind {
-                AgentLogKind::TurnStarted {
-                    turn_sequence,
-                    origin_key: Some(origin),
-                    ..
-                } if Some(*turn_sequence) == agent.conversation.active_turn => {
-                    origin.strip_prefix("command:")
-                }
-                _ => None,
-            })
-        })
-        .flatten()
-        .map(|command| format!("{:x}", Sha256::digest(command)));
-    tracing::info!(
-        target: "cma::agent_manager::writer_publication",
-        agent_hash = %format_args!("{:x}", Sha256::digest(agent.id.as_str())),
-        previous_agent_revision = previous_revision,
-        committed_agent_revision = agent.revision,
-        first_log_seq = ?entries.first().map(|entry| entry.seq),
-        committed_last_seq = agent.conversation.last_seq,
-        active_turn = ?agent.conversation.active_turn,
-        ?setup_command_hash,
-        writer,
-        ?families,
-        confirmation,
-        "Agent revision committed by admission-relevant writer"
+    record_admission_writer_commit(
+        AdmissionWriterCommit {
+            agent: agent.id.as_str(),
+            previous_revision,
+            revision: agent.revision,
+            last_seq: agent.conversation.last_seq,
+            active_turn: agent.conversation.active_turn,
+            writer,
+            confirmation,
+        },
+        entries.iter().map(admission_writer_log),
     );
+}
+
+// formal: no decision — Borrow the original log sequence, event, and TurnStarted origin fields.
+fn admission_writer_log(entry: &AgentLogEntry) -> AdmissionWriterLog<'_> {
+    let turn_origin = match &entry.kind {
+        AgentLogKind::TurnStarted {
+            turn_sequence,
+            origin_key: Some(origin),
+            ..
+        } => Some(AdmissionTurnOrigin {
+            sequence: *turn_sequence,
+            origin,
+        }),
+        _ => None,
+    };
+    AdmissionWriterLog {
+        sequence: entry.seq,
+        event: admission_write_event(&entry.kind),
+        turn_origin,
+    }
 }
 
 // formal: no decision — Project the event's discriminant, including the exact status pair.
@@ -281,6 +267,7 @@ mod tests {
 
     #[test]
     fn admission_write_families_use_typed_events_and_skip_text() {
+        use cma_operation_runner::work_telemetry::admission_write_family;
         use layer2_core::sandbox::{AgentOperationDelivery, AgentRuntimeMetadata};
         use AgentLogKind::{AgentMessageDelta, OperationDeliveryChanged, RuntimeMetadataChanged};
         let f =

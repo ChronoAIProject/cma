@@ -6,6 +6,10 @@ use cma_operation_runner::work_telemetry::{
     AdmissionMetrics, AdmissionOutcome, AdmissionWriteEvent, CasOutcome, CasWorker,
     TerminalOutcome, Transaction, TransactionOutcome, TransactionPhase,
 };
+use cma_operation_runner::work_telemetry::{
+    admission_setup_origin_matches, admission_setup_writer, record_admission_writer_commit,
+    AdmissionTurnOrigin, AdmissionWriterCommit, AdmissionWriterLog,
+};
 use cma_sandbox_domain::lease::MajorOpKind;
 use cma_sandbox_domain::status::AgentStatus;
 use mongodb::{
@@ -287,5 +291,100 @@ fn admission_write_events_require_the_actual_turn_and_status() {
             admission_write_family(Event::StatusChanged { from, to }, Some(7)),
             expected
         );
+    }
+}
+
+#[test]
+fn admission_writer_trace_keeps_exact_origin_and_log_order() {
+    use std::io::{self, Write};
+    use std::sync::{Arc, Mutex};
+    use AdmissionWriteEvent as Event;
+
+    struct TraceOutput(Arc<Mutex<Vec<u8>>>);
+    impl Write for TraceOutput {
+        fn write(&mut self, data: &[u8]) -> io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(data);
+            Ok(data.len())
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    assert!(admission_setup_writer("onboarding_setup"));
+    assert!(!admission_setup_writer("onboarding"));
+    for (active, sequence, origin, expected) in [
+        (Some(7), 7, "command:", true),
+        (Some(7), 7, "command:猫", true),
+        (Some(7), 7, "command", false),
+        (Some(7), 7, "command/fixture", false),
+        (Some(7), 8, "command:fixture", false),
+        (None, 0, "command:fixture", false),
+    ] {
+        assert_eq!(
+            admission_setup_origin_matches(active, sequence, origin.as_bytes()),
+            expected
+        );
+    }
+
+    let output = Arc::new(Mutex::new(Vec::new()));
+    let subscriber = tracing_subscriber::fmt()
+        .without_time()
+        .with_ansi(false)
+        .with_writer({
+            let output = Arc::clone(&output);
+            move || TraceOutput(Arc::clone(&output))
+        })
+        .finish();
+    let data = [
+        (4, Event::Other, None),
+        (5, Event::TurnStarted, Some((8, "command:wrong-turn"))),
+        (6, Event::TurnStarted, Some((7, "not-a-command"))),
+        (7, Event::TurnStarted, Some((7, "command:first"))),
+        (8, Event::TurnStarted, Some((7, "command:later"))),
+        (9, Event::ModeChanged, None),
+    ];
+    let commit = |revision| AdmissionWriterCommit {
+        agent: "agent-fixture",
+        previous_revision: 11,
+        revision,
+        last_seq: 19,
+        active_turn: Some(7),
+        writer: "onboarding_setup",
+        confirmation: "committed",
+    };
+    let logs = || {
+        data.into_iter()
+            .map(|(sequence, event, origin)| AdmissionWriterLog {
+                sequence,
+                event,
+                turn_origin: origin
+                    .map(|(sequence, origin)| AdmissionTurnOrigin { sequence, origin }),
+            })
+    };
+    tracing::subscriber::with_default(subscriber, || {
+        let outside_revision =
+            logs().inspect(|_| panic!("wrong revision must not inspect log rows"));
+        record_admission_writer_commit(commit(13), outside_revision);
+        record_admission_writer_commit(commit(12), logs().take(1));
+        record_admission_writer_commit(commit(12), logs());
+    });
+
+    let bytes = output.lock().unwrap();
+    let trace = std::str::from_utf8(&bytes).unwrap();
+    assert_eq!(trace.lines().count(), 1, "{trace}");
+    for field in [
+        "agent_hash=037082b86e604786e5a2b6a17dd0f1f27367456a6609a2f42d92a56abb51f3d1",
+        "previous_agent_revision=11",
+        "committed_agent_revision=12",
+        "first_log_seq=Some(4)",
+        "committed_last_seq=19",
+        "active_turn=Some(7)",
+        "a7937b64b8caa58f03721bb6bacf5c78cb235febe0e70b1b84cd99541461a08e",
+        "families=[\"runtime_mode\", \"turn_started\"]",
+        "confirmation=\"committed\"",
+    ] {
+        assert!(trace.contains(field), "missing {field} from {trace}");
     }
 }
