@@ -15,4 +15,18 @@ verus! {
             Err(_) => false,
         }) <==> allowed
     }
+
+    pub open spec fn ordinary_observed_row_rule<T, E>(
+        observed: Result<Option<T>, E>, row: Option<T>,
+    ) -> bool {
+        &&& (row is Some) <==> (observed is Ok && observed->Ok_0 is Some)
+        &&& (row is Some) ==> observed == Ok(row)
+    }
+
+    pub open spec fn ordinary_decoded_row_rule<T, E>(
+        decoded: Result<T, E>, row: Option<T>,
+    ) -> bool {
+        &&& (row is Some) <==> (decoded is Ok)
+        &&& (row is Some) ==> decoded == Ok(row->Some_0)
+    }
 }
