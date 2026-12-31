@@ -36,4 +36,32 @@ pub open spec fn live_recovery_watermark_rule(
     result <==> watermark == Some((generation, fence, false))
 }
 
+pub open spec fn registry_before(candidate: (u64, u64), retained: (u64, u64)) -> bool {
+    candidate.0 < retained.0 || candidate.0 == retained.0 && candidate.1 < retained.1
+}
+
+pub open spec fn registry_watermark_order_rule(
+    candidate: (u64, u64),
+    retained: (u64, u64),
+    result: RegistryWatermarkOrder,
+) -> bool {
+    match result {
+        RegistryWatermarkOrder::Older => registry_before(candidate, retained),
+        RegistryWatermarkOrder::Same => candidate == retained,
+        RegistryWatermarkOrder::Newer => registry_before(retained, candidate),
+    }
+}
+
+pub open spec fn registry_authority_admitted_rule(
+    candidate: (u64, u64),
+    watermark: Option<(u64, u64, bool)>,
+    result: bool,
+) -> bool {
+    result <==> candidate.0 > 0 && candidate.1 > 0 && match watermark {
+        None => true,
+        Some((generation, fence, fenced)) => registry_before((generation, fence), candidate)
+            || !fenced && candidate == (generation, fence),
+    }
+}
+
 }

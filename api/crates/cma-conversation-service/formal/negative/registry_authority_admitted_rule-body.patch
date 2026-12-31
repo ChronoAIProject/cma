@@ -1,0 +1,7 @@
+--- a/src/live_recovery_selection.rs
++++ b/src/live_recovery_selection.rs
+@@ -120,3 +120,3 @@
+         RegistryWatermarkOrder::Older => false,
+-        RegistryWatermarkOrder::Same => !fenced,
++        RegistryWatermarkOrder::Same => fenced,
+         RegistryWatermarkOrder::Newer => true,

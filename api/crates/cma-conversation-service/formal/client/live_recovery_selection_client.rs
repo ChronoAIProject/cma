@@ -1,6 +1,7 @@
 use cma_conversation_service::live_recovery_selection::{
     live_recovery_attachment, live_recovery_watermark, reconnect_source, reconnect_target_matches,
-    AttachmentIdentity, AttachmentSlot, ConnectionEnd,
+    registry_authority_admitted, registry_watermark_order, AttachmentIdentity, AttachmentSlot,
+    ConnectionEnd, RegistryWatermarkOrder,
 };
 
 verus! {
@@ -61,6 +62,32 @@ pub fn check_live_recovery_watermark(generation: u64, fence: u64, watermark: Opt
     assert(!stale);
     let result = live_recovery_watermark(generation, fence, watermark);
     assert(result ==> watermark == Some((generation, fence, false)));
+}
+
+pub fn check_registry_watermark_order(candidate: (u64, u64), retained: (u64, u64)) {
+    let later = registry_watermark_order((3, 1), (2, 99));
+    assert(later is Newer); // checks registry_watermark_order_rule with check_registry_watermark_order in live_recovery_selection::registry_watermarks_preserve_generation_precedence
+    let older = registry_watermark_order((2, 99), (3, 1));
+    assert(older is Older);
+    let same = registry_watermark_order((3, 1), (3, 1));
+    assert(same is Same);
+    let result = registry_watermark_order(candidate, retained);
+    assert(result is Same <==> candidate == retained);
+}
+
+pub fn check_registry_authority_admitted(candidate: (u64, u64), watermark: Option<(u64, u64, bool)>) {
+    let fenced = registry_authority_admitted((3, 4), Some((3, 4, true)));
+    assert(!fenced); // checks registry_authority_admitted_rule with check_registry_authority_admitted in live_recovery_selection::registry_watermarks_preserve_generation_precedence
+    let live = registry_authority_admitted((3, 4), Some((3, 4, false)));
+    assert(live);
+    let newer = registry_authority_admitted((4, 1), Some((3, 4, true)));
+    assert(newer);
+    let absent = registry_authority_admitted((1, 1), None);
+    assert(absent);
+    let invalid = registry_authority_admitted((0, 1), None);
+    assert(!invalid);
+    let admitted = registry_authority_admitted(candidate, watermark);
+    assert(admitted ==> candidate.0 > 0 && candidate.1 > 0);
 }
 
 }

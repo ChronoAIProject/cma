@@ -1,5 +1,9 @@
 use super::*;
 use crate::store::agent_runtime_attachment::RuntimeAttachmentWitness;
+use cma_conversation_service::live_recovery_selection::{
+    live_recovery_watermark, registry_authority_admitted, registry_watermark_order,
+    RegistryWatermarkOrder,
+};
 use layer2_core::agent_ownership::Authority;
 
 #[derive(Debug, Default)]
@@ -33,15 +37,10 @@ pub(super) fn validate_authority(
     runtime_generation: u64,
     authority_fence: u64,
 ) -> Result<(), LiveAgentRegistryError> {
-    if runtime_generation == 0 || authority_fence == 0 {
-        return Err(LiveAgentRegistryError::StaleGeneration);
-    }
-    if state.watermarks.get(agent_id).is_some_and(|watermark| {
-        runtime_generation < watermark.runtime_generation
-            || (runtime_generation == watermark.runtime_generation
-                && (authority_fence < watermark.authority_fence
-                    || (watermark.fenced && authority_fence == watermark.authority_fence)))
-    }) {
+    let watermark = state.watermarks.get(agent_id).map(|watermark| {
+        (watermark.runtime_generation, watermark.authority_fence, watermark.fenced)
+    });
+    if !registry_authority_admitted((runtime_generation, authority_fence), watermark) {
         return Err(LiveAgentRegistryError::StaleGeneration);
     }
     Ok(())
@@ -54,8 +53,10 @@ fn accept_authority(
     authority_fence: u64,
 ) {
     let watermark = state.watermarks.entry(agent_id.clone()).or_default();
-    if (runtime_generation, authority_fence)
-        > (watermark.runtime_generation, watermark.authority_fence)
+    if registry_watermark_order(
+        (runtime_generation, authority_fence),
+        (watermark.runtime_generation, watermark.authority_fence),
+    ) == RegistryWatermarkOrder::Newer
     {
         *watermark = AuthorityWatermark {
             runtime_generation,
@@ -72,9 +73,10 @@ pub(super) fn fence_authority(
     authority_fence: u64,
 ) -> bool {
     let watermark = state.watermarks.entry(agent_id.clone()).or_default();
-    if runtime_generation > watermark.runtime_generation
-        || (runtime_generation == watermark.runtime_generation
-            && authority_fence >= watermark.authority_fence)
+    if registry_watermark_order(
+        (runtime_generation, authority_fence),
+        (watermark.runtime_generation, watermark.authority_fence),
+    ) != RegistryWatermarkOrder::Older
     {
         watermark.runtime_generation = runtime_generation;
         watermark.authority_fence = authority_fence;
@@ -94,9 +96,11 @@ pub(super) fn fence_lost_recording(
         .watermarks
         .get_mut(&attachment.agent_id)
         .filter(|watermark| {
-            !watermark.fenced
-                && watermark.runtime_generation == attachment.runtime_generation
-                && watermark.authority_fence == attachment.authority_fence
+            live_recovery_watermark(
+                attachment.runtime_generation,
+                attachment.authority_fence,
+                Some((watermark.runtime_generation, watermark.authority_fence, watermark.fenced)),
+            )
         })
     {
         watermark.fenced = true;

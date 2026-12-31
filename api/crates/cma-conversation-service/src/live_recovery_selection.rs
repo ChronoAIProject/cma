@@ -78,3 +78,47 @@ pub fn live_recovery_watermark(generation: u64, fence: u64, watermark: Option<(u
     matches!(watermark, Some((current_generation, current_fence, false))
         if current_generation == generation && current_fence == fence)
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RegistryWatermarkOrder {
+    Older,
+    Same,
+    Newer,
+}
+
+// Rule — An authority generation takes precedence over its fence in the same generation.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures registry_watermark_order_rule(candidate, retained, result),
+))]
+pub fn registry_watermark_order(
+    candidate: (u64, u64),
+    retained: (u64, u64),
+) -> RegistryWatermarkOrder {
+    use RegistryWatermarkOrder::*;
+    if candidate.0 < retained.0 || (candidate.0 == retained.0 && candidate.1 < retained.1) {
+        Older
+    } else if candidate.0 == retained.0 && candidate.1 == retained.1 {
+        Same
+    } else {
+        Newer
+    }
+}
+
+// Rule — Admit only a positive authority above the retained watermark, or equal to an unfenced one.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures registry_authority_admitted_rule(candidate, watermark, result),
+))]
+pub fn registry_authority_admitted(candidate: (u64, u64), watermark: Option<(u64, u64, bool)>) -> bool {
+    if candidate.0 == 0 || candidate.1 == 0 {
+        return false;
+    }
+    let Some((generation, fence, fenced)) = watermark else {
+        return true;
+    };
+    match registry_watermark_order(candidate, (generation, fence)) {
+        RegistryWatermarkOrder::Older => false,
+        RegistryWatermarkOrder::Same => !fenced,
+        RegistryWatermarkOrder::Newer => true,
+    }
+}

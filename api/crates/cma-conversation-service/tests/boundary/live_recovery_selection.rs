@@ -50,3 +50,22 @@ fn recovery_retains_only_its_exact_attachment_and_owner() {
     assert!(!live_recovery_watermark(3, 4, Some((3, 5, false))));
     assert!(!live_recovery_watermark(3, 4, None));
 }
+
+#[test]
+fn registry_watermarks_preserve_generation_precedence() {
+    use cma_conversation_service::live_recovery_selection::{
+        registry_authority_admitted, registry_watermark_order, RegistryWatermarkOrder,
+    };
+
+    assert_eq!(registry_watermark_order((3, 1), (2, 99)), RegistryWatermarkOrder::Newer);
+    assert_eq!(registry_watermark_order((2, 99), (3, 1)), RegistryWatermarkOrder::Older);
+    assert_eq!(registry_watermark_order((3, 1), (3, 1)), RegistryWatermarkOrder::Same);
+    assert_eq!(registry_watermark_order((3, 1), (3, 2)), RegistryWatermarkOrder::Older);
+    assert!(registry_authority_admitted((3, 4), None));
+    assert!(!registry_authority_admitted((3, 0), None));
+    assert!(!registry_authority_admitted((0, 4), None));
+    assert!(!registry_authority_admitted((3, 4), Some((3, 4, true))));
+    assert!(registry_authority_admitted((3, 4), Some((3, 4, false))));
+    assert!(registry_authority_admitted((4, 1), Some((3, 4, true))));
+    assert!(!registry_authority_admitted((3, 3), Some((3, 4, false))));
+}

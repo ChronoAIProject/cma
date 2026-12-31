@@ -1,0 +1,7 @@
+--- a/src/live_recovery_selection_spec.rs
++++ b/src/live_recovery_selection_spec.rs
+@@ -48,3 +48,3 @@
+     match result {
+-        RegistryWatermarkOrder::Older => registry_before(candidate, retained),
++        RegistryWatermarkOrder::Older => registry_before(candidate, retained) || candidate.0 > retained.0,
+         RegistryWatermarkOrder::Same => candidate == retained,
