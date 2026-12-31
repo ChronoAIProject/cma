@@ -10,6 +10,7 @@ pub mod agent_admission_errors;
 pub mod agent_capacity_recovery;
 pub mod agent_commands;
 pub mod agent_connection_observations;
+pub mod agent_control_attempt;
 pub mod agent_control_lineage;
 pub mod agent_control_receipt;
 pub mod agent_restart_dispatch;

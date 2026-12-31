@@ -1,0 +1,8 @@
+--- a/src/agent_control_attempt/rules.rs
++++ b/src/agent_control_attempt/rules.rs
+@@ -347,4 +347,4 @@
+ pub fn last_error<D, E>(previous: Option<BodyError<D, E>>, late: D) -> BodyError<D, E> {
+     match previous {
+-        Some(error) => error,
++        Some(_) => BodyError::Domain(late),
+         None => BodyError::Domain(late),

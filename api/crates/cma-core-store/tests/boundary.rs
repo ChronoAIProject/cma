@@ -1298,6 +1298,8 @@ mod work_discovery;
 mod work_discovery_documents;
 #[path = "boundary/workspace_control.rs"]
 mod workspace_control;
+#[path = "boundary/control_attempt.rs"]
+mod control_attempt;
 #[path = "boundary/control_lineage.rs"]
 mod control_lineage;
 #[path = "boundary/restart_dispatch.rs"]

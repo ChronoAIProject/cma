@@ -1,0 +1,7 @@
+--- a/src/agent_control_attempt/rules_spec.rs
++++ b/src/agent_control_attempt/rules_spec.rs
+@@ -157,3 +157,3 @@
+         Attempt::UnconfirmedAbort(error) => control_driver_error_rule(error, source),
+-        Attempt::UnconfirmedCommit(_) => source is None,
++        Attempt::UnconfirmedCommit(_) => true,
+     }

@@ -681,6 +681,7 @@ mod scoped_workspace_page_client;
 
 mod workspace_lease_choice_client;
 mod workspace_control_client;
+mod control_attempt_client;
 mod control_lineage_client;
 mod restart_dispatch_client;
 mod restart_predecessor_client;

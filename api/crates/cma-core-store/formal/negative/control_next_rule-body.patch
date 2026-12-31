@@ -1,0 +1,7 @@
+--- a/src/agent_control_attempt/rules.rs
++++ b/src/agent_control_attempt/rules.rs
+@@ -339,3 +339,3 @@
+         Attempt::Retry(error) => Next::Again(error),
+-        Attempt::UnconfirmedAbort(error) => Next::Return(Err(error)),
++        Attempt::UnconfirmedAbort(error) => Next::Again(error),
+         Attempt::UnconfirmedCommit(completion) => Next::Return(Ok(completion)),

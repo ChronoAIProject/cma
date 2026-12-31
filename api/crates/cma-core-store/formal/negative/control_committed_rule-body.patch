@@ -1,0 +1,9 @@
+--- a/src/agent_control_attempt/rules.rs
++++ b/src/agent_control_attempt/rules.rs
+@@ -286,5 +286,5 @@
+             if conflict(&error) {
+                 Attempt::Retry(BodyError::Driver(error))
+             } else {
+-                Attempt::Finished(Err(BodyError::Driver(error)))
++                Attempt::Retry(BodyError::Driver(error))
+             }
