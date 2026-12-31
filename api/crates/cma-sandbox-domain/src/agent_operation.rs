@@ -184,8 +184,10 @@ impl AgentOperationFailure {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
 pub struct AgentOperationRecord {
     pub sequence: u64,
     pub runtime_generation: u64,
@@ -193,18 +195,18 @@ pub struct AgentOperationRecord {
     pub intent: AgentOperationIntent,
     pub state: AgentOperationDelivery,
     pub dispatch_fenced_at: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(not(verus_keep_ghost), serde(default, skip_serializing_if = "Option::is_none"))]
     pub write_confirmed_at: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(not(verus_keep_ghost), serde(default, skip_serializing_if = "Option::is_none"))]
     pub execution_observed_at: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(not(verus_keep_ghost), serde(default, skip_serializing_if = "Option::is_none"))]
     pub failed_at: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(not(verus_keep_ghost), serde(default, skip_serializing_if = "Option::is_none"))]
     pub failure: Option<AgentOperationFailure>,
 }
 
 impl AgentOperationRecord {
-    // formal: open — Prove the initialized fields and exact validation result.
+    // formal: core — Build the exact fenced record from the caller inputs, then run the original validation. | agent_operation::record_validation::initial_operation_record
     pub fn new(
         sequence: u64,
         runtime_generation: u64,
@@ -212,18 +214,13 @@ impl AgentOperationRecord {
         intent: AgentOperationIntent,
         dispatch_fenced_at: String,
     ) -> Result<Self, SandboxModelError> {
-        let record = Self {
+        let record = record_validation::initial_operation_record(
             sequence,
             runtime_generation,
             turn_sequence,
             intent,
-            state: AgentOperationDelivery::DispatchFenced,
             dispatch_fenced_at,
-            write_confirmed_at: None,
-            execution_observed_at: None,
-            failed_at: None,
-            failure: None,
-        };
+        );
         record.validate()?;
         Ok(record)
     }

@@ -266,3 +266,23 @@ fn operation_terminal_delivery_preserves_original_failure_and_refusals() {
     );
     assert_eq!(confirmed, prior);
 }
+
+#[test]
+fn operation_construction_preserves_inputs_and_empty_evidence() {
+    let intent = AgentOperationIntent::send_message("original input");
+    let record = AgentOperationRecord::new(8, 26, 3, intent.clone(), FIRST.into()).unwrap();
+    assert_eq!(record.sequence, 8);
+    assert_eq!(record.runtime_generation, 26);
+    assert_eq!(record.turn_sequence, 3);
+    assert_eq!(record.intent, intent);
+    assert_eq!(record.state, AgentOperationDelivery::DispatchFenced);
+    assert_eq!(record.dispatch_fenced_at, FIRST);
+    assert_eq!(record.write_confirmed_at, None);
+    assert_eq!(record.execution_observed_at, None);
+    assert_eq!(record.failed_at, None);
+    assert_eq!(record.failure, None);
+    assert_eq!(
+        AgentOperationRecord::new(0, 26, 3, intent, "invalid".into()),
+        Err(SandboxModelError::invalid_value("agent.operation"))
+    );
+}

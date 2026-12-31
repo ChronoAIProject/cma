@@ -2423,6 +2423,7 @@ items = [
     "agent_operation::intent_validation",
     "agent_operation::record_validation",
     "agent_operation::record_validation::validate_operation_record",
+    "agent_operation::record_validation::initial_operation_record",
     "agent_operation::record_validation::OperationRecordEvidence",
     "agent_operation::record_validation::OperationRecordEvidence::sequence",
     "agent_operation::record_validation::OperationRecordEvidence::runtime_generation",

@@ -1,0 +1,25 @@
+--- a/src/agent_operation/record_validation.rs
++++ b/src/agent_operation/record_validation.rs
+@@ -82,21 +82,21 @@
+     sequence, runtime_generation, turn_sequence, intent, dispatch_fenced_at, record
+ )))]
+ pub fn initial_operation_record(
+     sequence: u64,
+     runtime_generation: u64,
+     turn_sequence: u64,
+     intent: AgentOperationIntent,
+     dispatch_fenced_at: String,
+ ) -> AgentOperationRecord {
+     AgentOperationRecord {
+-        sequence,
++        sequence: runtime_generation,
+         runtime_generation,
+         turn_sequence,
+         intent,
+         state: AgentOperationDelivery::DispatchFenced,
+         dispatch_fenced_at,
+         write_confirmed_at: None,
+         execution_observed_at: None,
+         failed_at: None,
+         failure: None,
+     }
