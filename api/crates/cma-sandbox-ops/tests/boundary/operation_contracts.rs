@@ -156,7 +156,7 @@ fn turn_custody_rule() {
         0,
     )
     .unwrap();
-    let compare = |current| turn_custody(Some(&observed), Some(current));
+    let compare = |current: &ActiveOpLease| turn_custody(Some(&observed), Some(current));
     assert!(turn_custody(None, None));
     assert!(!turn_custody(Some(&observed), None));
     assert!(!turn_custody(None, Some(&observed)));
