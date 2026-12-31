@@ -1,8 +1,9 @@
 //! Durable identity for one Mongo agent-control invocation.
 
+#[cfg(test)]
+pub(super) use cma_core_store::agent_control_receipt::DELETE_RECEIPT_FIELD;
 pub(super) use cma_core_store::agent_control_receipt::{
-    ControlOperation, ControlRequest, StoredControlReceipts, DELETE_RECEIPT_FIELD,
-    STOP_RECEIPT_FIELD,
+    ControlOperation, ControlRequest, StoredControlReceipts, STOP_RECEIPT_FIELD,
 };
 pub(super) use cma_core_store::agent_restart_predecessor::{
     read_control_receipts, FIELD as RESTART_PREDECESSOR_FIELD,
