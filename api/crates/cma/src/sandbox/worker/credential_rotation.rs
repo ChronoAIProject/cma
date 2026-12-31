@@ -8,6 +8,9 @@ use super::{
 use crate::agent_manager::takeover::ConfirmedSandboxReceiver;
 use crate::sandbox::ManagedSandboxCredentials;
 use crate::store::{MongoSandboxCredentialStore, MongoSandboxStore};
+use cma_sandbox_ops::worker::credential_rules::{
+    credential_rotation_receipt, credential_rotation_receiver,
+};
 use layer2_core::sandbox::store::SandboxStoreError;
 use layer2_core::sandbox::Sandbox;
 use layer2_core::DeterministicKeyTree;
@@ -112,10 +115,11 @@ impl SandboxWorker {
             owner_epoch,
             receiver,
         } = confirmed;
-        if runtime.sandbox_id != sandbox.id.as_str()
-            || binding.provision_generation != Some(runtime.generation)
-            || binding.boot_id.as_deref() != Some(runtime.boot_id.as_str())
-        {
+        if !credential_rotation_receiver(
+            sandbox.id.as_str(),
+            (binding.provision_generation, binding.boot_id.as_deref()),
+            (&runtime.sandbox_id, runtime.generation, &runtime.boot_id),
+        ) {
             return Ok(false);
         }
         let phases = store.sandbox_phases("active");
@@ -262,10 +266,11 @@ impl SandboxWorker {
                 return Ok(false);
             };
             let receipt = receipt.map_err(unavailable)?;
-            if receipt.authority_fence != request.authority_fence
-                || receipt.receipt.rt_op_id != request.request.rt_op_id
-                || !receipt.receipt.installed
-            {
+            if !credential_rotation_receipt(
+                (request.authority_fence, &request.request.rt_op_id),
+                (receipt.authority_fence, &receipt.receipt.rt_op_id),
+                receipt.receipt.installed,
+            ) {
                 return Err(SandboxStoreError::Conflict);
             }
             if !placement_current() {

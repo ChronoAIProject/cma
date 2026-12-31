@@ -1596,6 +1596,8 @@ items = [
     "worker::credential_rules::CredentialDeliveryEvidence::status",
     "worker::credential_rules::CredentialDeliveryEvidence::updated_at",
     "worker::credential_rules::credential_delivery",
+    "worker::credential_rules::credential_rotation_receiver",
+    "worker::credential_rules::credential_rotation_receipt",
     "worker::credential_rules::CredentialPublication",
     "worker::credential_rules::CredentialPublication::Managed",
     "worker::credential_rules::CredentialPublication::Managed::0",

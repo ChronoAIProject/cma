@@ -72,4 +72,26 @@ pub open spec fn credential_rotation_due_rule(issued: u64, expiration: u64, age:
             && (result.unwrap() as int == age_due || result.unwrap() as int == expiry_due)
     }
 }
+
+pub open spec fn credential_rotation_receiver_rule(
+    sandbox: &str,
+    stored: (Option<u64>, Option<&str>),
+    observed: (&str, u64, &str),
+    result: bool,
+) -> bool {
+    result <==> (
+        stored.0.is_some() && stored.1.is_some()
+        && (sandbox@, stored.0.unwrap(), stored.1.unwrap()@) == (observed.0@, observed.1, observed.2@)
+    )
+}
+
+pub open spec fn credential_rotation_receipt_rule(
+    sent: (u64, &str),
+    received: (u64, &str),
+    installed: bool,
+    result: bool,
+) -> bool {
+    result <==> (installed && (sent.0, sent.1@) == (received.0, received.1@))
+}
+
 }

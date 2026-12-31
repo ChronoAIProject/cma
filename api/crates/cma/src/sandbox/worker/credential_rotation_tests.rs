@@ -282,6 +282,17 @@ async fn active_rotation_presents_the_acknowledged_sandbox_owner() {
         .expect("a live acknowledgement sends the rotation")
         .unwrap();
     assert!(receipt.receipt.installed);
+    let sent = (request.authority_fence, request.request.rt_op_id.as_str());
+    assert!(credential_rotation_receipt(
+        sent,
+        (receipt.authority_fence, &receipt.receipt.rt_op_id),
+        receipt.receipt.installed,
+    ));
+    assert!(!credential_rotation_receipt(
+        sent,
+        (receipt.authority_fence, "foreign-operation"),
+        receipt.receipt.installed,
+    ));
     // The transport presents exactly this owner as the Sandbox owner header.
     assert_eq!(
         sent_owners(&fixture.backend, "rotate_credential"),

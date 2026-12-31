@@ -177,3 +177,23 @@ pub fn credential_rotation_due(issued: u64, expiration: u64, age: u64, margin: u
     };
     Some(age_due.min(expiry_due))
 }
+
+// Rule — A rotation receiver must identify the retained Sandbox, runtime generation and boot.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures credential_rotation_receiver_rule(sandbox, stored, observed, result)))]
+pub fn credential_rotation_receiver(
+    sandbox: &str,
+    stored: (Option<u64>, Option<&str>),
+    observed: (&str, u64, &str),
+) -> bool {
+    sandbox == observed.0 && stored.0 == Some(observed.1) && stored.1 == Some(observed.2)
+}
+
+// Rule — Commit rotation only on an installed receipt for the exact sent fence and operation.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures credential_rotation_receipt_rule(sent, received, installed, result)))]
+pub fn credential_rotation_receipt(
+    sent: (u64, &str),
+    received: (u64, &str),
+    installed: bool,
+) -> bool {
+    sent.0 == received.0 && sent.1 == received.1 && installed
+}

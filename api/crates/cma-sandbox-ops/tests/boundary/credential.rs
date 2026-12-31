@@ -270,3 +270,39 @@ fn credential_rotation_due_rule() {
     assert_eq!(credential_rotation_due(u64::MAX, 10, 1, 0), None);
     assert_eq!(credential_rotation_due(0, 299, 10, 300), None);
 }
+
+#[test]
+fn credential_rotation_receiver_rule() {
+    let stored = (Some(8), Some("current-boot"));
+    assert!(credential_rotation_receiver(
+        "sandbox",
+        stored,
+        ("sandbox", 8, "current-boot")
+    ));
+    for foreign in [
+        ("another-sandbox", 8, "current-boot"),
+        ("sandbox", 7, "current-boot"),
+        ("sandbox", 8, "old-boot"),
+    ] {
+        assert!(!credential_rotation_receiver("sandbox", stored, foreign));
+    }
+    assert!(!credential_rotation_receiver(
+        "sandbox",
+        (None, stored.1),
+        ("sandbox", 8, "current-boot")
+    ));
+    assert!(!credential_rotation_receiver(
+        "sandbox",
+        (stored.0, None),
+        ("sandbox", 8, "current-boot")
+    ));
+}
+
+#[test]
+fn credential_rotation_receipt_rule() {
+    let sent = (8, "operation");
+    assert!(credential_rotation_receipt(sent, sent, true));
+    assert!(!credential_rotation_receipt(sent, (7, "operation"), true));
+    assert!(!credential_rotation_receipt(sent, (8, "another"), true));
+    assert!(!credential_rotation_receipt(sent, sent, false));
+}

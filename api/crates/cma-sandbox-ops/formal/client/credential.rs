@@ -126,4 +126,31 @@ pub fn check_credential_rotation_due_rule(issued: u64, expiry: u64, age: u64, ma
     let invalid = credential_rotation_due(100, 299, 400, 300);
     assert(invalid.is_none());
 }
+
+pub fn check_credential_rotation_receiver_rule(
+    sandbox: &str,
+    stored: (Option<u64>, Option<&str>),
+    observed: (&str, u64, &str),
+) {
+    let selected = credential_rotation_receiver(sandbox, stored, observed);
+    assert(selected ==> stored.0 == Some(observed.1) && stored.1.is_some());
+    let exact = credential_rotation_receiver("sandbox", (Some(8), Some("old-boot")), ("sandbox", 8, "old-boot"));
+    assert(exact);
+    let wrong_boot = credential_rotation_receiver("sandbox", (Some(8), Some("old-boot")), ("sandbox", 8, "new-boot"));
+    assert(!wrong_boot); // checks credential_rotation_receiver_rule with check_credential_rotation_receiver_rule in credential::credential_rotation_receiver_rule
+    let unknown = credential_rotation_receiver("sandbox", (None, Some("old-boot")), ("sandbox", 8, "old-boot"));
+    assert(!unknown);
+}
+
+pub fn check_credential_rotation_receipt_rule(sent: (u64, &str), received: (u64, &str), installed: bool) {
+    let accepted = credential_rotation_receipt(sent, received, installed);
+    assert(accepted ==> received.0 == sent.0 && received.1@ == sent.1@ && installed);
+    let exact = credential_rotation_receipt((8, "operation"), (8, "operation"), true);
+    assert(exact);
+    let foreign = credential_rotation_receipt((8, "operation"), (8, "another"), true);
+    assert(!foreign); // checks credential_rotation_receipt_rule with check_credential_rotation_receipt_rule in credential::credential_rotation_receipt_rule
+    let unapplied = credential_rotation_receipt((8, "operation"), (8, "operation"), false);
+    assert(!unapplied);
+}
+
 }
