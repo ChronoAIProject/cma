@@ -26,7 +26,7 @@ impl SuggestionGenerationService {
         Arc::new(Self { store })
     }
 
-    // formal: core — Apply the observed provider outcome to the exact claimed work and publish its ordered replies. | suggestion_generation::rules::suggestion_result, suggestion_generation::rules::suggestion_elapsed, suggestion_generation::rules::suggestion_rank
+    // formal: core — Apply the observed provider outcome to the exact claimed work and publish its ordered replies. | suggestion_generation::rules::suggestion_result
     pub async fn run_next(
         &self,
         generator: &dyn SuggestionGenerator,

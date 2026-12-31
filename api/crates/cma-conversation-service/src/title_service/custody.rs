@@ -4,7 +4,7 @@ use rules::{title_preparation, title_step, TitlePrepared, TitleStage, TitleStep}
 use tokio::time::{timeout_at, Instant};
 
 impl AgentTitleService {
-    // formal: core — Keep preparation before intent and enforce both store fences before the single dispatch. | title_service::rules::title_preparation, title_service::rules::title_step
+    // formal: core — Keep preparation before intent and enforce both store fences before the single dispatch. | title_service::rules::title_preparation
     pub(super) async fn generate_with_custody(
         &self,
         claim: &AgentTitleClaim,

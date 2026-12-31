@@ -184,7 +184,7 @@ impl AgentTitleService {
             .ok_or(AgentTitleServiceError::InconsistentEvidence)
     }
 
-    // formal: core — Preserve the single legacy request, budget refusal, retry limit and user-title readback. | title_service::rules::title_retry, title_service::rules::title_replaced
+    // formal: core — Preserve the single legacy request, budget refusal, retry limit and user-title readback. | title_service::rules::title_retry
     async fn generate_title(
         &self,
         claim: AgentTitleClaim,
