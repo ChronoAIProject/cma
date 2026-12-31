@@ -119,22 +119,17 @@ impl KeyIssuer {
     }
 }
 
+// formal: core — Project the Serde JSON credential source into the exact provider owner rule. | bot_key_rules::provider_bot_owner_matches
 pub fn owner_matches(
     source: &serde_json::Value,
     owner: &layer2_core::resource_access::ResourceOwner,
 ) -> bool {
-    use layer2_core::resource_access::ResourceOwner;
-    match owner {
-        ResourceOwner::Person { .. } => {
-            source.get("type").and_then(serde_json::Value::as_str) == Some("personal")
-        }
-        ResourceOwner::Organization { subject } => {
-            source.get("type").and_then(serde_json::Value::as_str) == Some("org")
-                && source.get("org_id").and_then(serde_json::Value::as_str)
-                    == Some(subject.as_str())
-                && source.get("allowed").and_then(serde_json::Value::as_bool) != Some(false)
-        }
-    }
+    crate::bot_key_rules::provider_bot_owner_matches(
+        owner,
+        source.get("type").and_then(serde_json::Value::as_str),
+        source.get("org_id").and_then(serde_json::Value::as_str),
+        source.get("allowed").and_then(serde_json::Value::as_bool),
+    )
 }
 
 #[derive(Deserialize)]

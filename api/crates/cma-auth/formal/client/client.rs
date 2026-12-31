@@ -599,3 +599,5 @@ mod owner_link_request_client;
 include!("standing_selection_client.rs");
 
 mod bearer_admission_client;
+
+mod bot_key_owner_client;

@@ -16,6 +16,7 @@ pub mod actor_links;
 pub mod actor_rules;
 mod api_bearer;
 pub mod auth;
+pub mod bot_key_rules;
 #[doc(hidden)]
 pub mod credential_claims;
 #[doc(hidden)]

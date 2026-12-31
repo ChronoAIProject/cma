@@ -1,0 +1,7 @@
+--- a/src/bot_key_rules_spec.rs
++++ b/src/bot_key_rules_spec.rs
+@@ -10,3 +10,3 @@
+         && (organization matches Some(observed) && observed@ == subject.0@);
+-    accepted <==> (personal || (own_organization && permitted != Some(false)))
++    accepted ==> (personal || (own_organization && permitted != Some(false)))
+ }

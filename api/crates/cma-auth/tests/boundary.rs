@@ -697,3 +697,6 @@ mod standing_selection;
 
 #[path = "boundary/bearer_admission.rs"]
 mod bearer_admission;
+
+#[path = "boundary/bot_key_owner.rs"]
+mod bot_key_owner;
