@@ -1,0 +1,5 @@
+--- a/src/writer_control_relay_maps/selection_spec.rs
++++ b/src/writer_control_relay_maps/selection_spec.rs
+@@ -36,1 +36,1 @@
+-        && writer_row_image(#[trigger] rows[j], expected) && rows[j].start == base
++        && writer_row_image(#[trigger] rows[j], expected) && rows[j].start >= base

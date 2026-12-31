@@ -35,3 +35,5 @@ pub mod desktop_custody;
 pub mod desktop_admission_plan;
 #[path = "writer_control_relay_maps/rules.rs"]
 pub mod writer_map_rules;
+#[path = "writer_control_relay_maps/selection.rs"]
+pub mod writer_map_selection;

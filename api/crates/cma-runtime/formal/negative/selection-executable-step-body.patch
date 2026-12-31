@@ -1,0 +1,5 @@
+--- a/src/writer_control_relay_maps/selection.rs
++++ b/src/writer_control_relay_maps/selection.rs
+@@ -193,1 +193,1 @@
+-            WriterMapStep::Translator
++            WriterMapStep::InspectLibrary

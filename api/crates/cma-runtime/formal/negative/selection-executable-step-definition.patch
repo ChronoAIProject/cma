@@ -1,0 +1,5 @@
+--- a/src/writer_control_relay_maps/selection_spec.rs
++++ b/src/writer_control_relay_maps/selection_spec.rs
+@@ -94,1 +94,1 @@
+-    &&& (step is Translator) <==> readonly && own
++    &&& (step is Translator) ==> readonly && own

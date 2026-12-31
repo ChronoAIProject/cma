@@ -1,0 +1,5 @@
+--- a/src/writer_control_relay_maps/selection.rs
++++ b/src/writer_control_relay_maps/selection.rs
+@@ -89,1 +89,1 @@
+-        Some(index) => Some(mappings[index].start),
++        Some(index) => Some(mappings[index].start.saturating_add(1)),

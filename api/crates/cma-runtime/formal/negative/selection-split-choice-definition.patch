@@ -1,0 +1,5 @@
+--- a/src/writer_control_relay_maps/selection_spec.rs
++++ b/src/writer_control_relay_maps/selection_spec.rs
+@@ -177,1 +177,1 @@
+-    &&& selected is None ==> !(exists|at: int| #[trigger] writer_is_split_choice(rows@, first, own, loader, argv0, at))
++    &&& !(exists|at: int| #[trigger] writer_is_split_choice(rows@, first, own, loader, argv0, at)) ==> selected is None

@@ -1,0 +1,5 @@
+--- a/src/writer_control_relay_maps/selection_spec.rs
++++ b/src/writer_control_relay_maps/selection_spec.rs
+@@ -105,1 +105,1 @@
+-    &&& (layout is OwnFirst) <==> (candidate && first->Some_0.identity == own)
++    &&& (layout is OwnFirst) ==> (candidate && first->Some_0.identity == own)

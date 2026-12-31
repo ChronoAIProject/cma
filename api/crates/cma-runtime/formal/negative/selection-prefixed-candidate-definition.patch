@@ -1,0 +1,5 @@
+--- a/src/writer_control_relay_maps/selection_spec.rs
++++ b/src/writer_control_relay_maps/selection_spec.rs
+@@ -48,1 +48,1 @@
+-    eligible <==> row.perms@[2] == b'x' && row.identity.2 > 0 && row.identity != own
++    eligible ==> row.perms@[2] == b'x' && row.identity.2 > 0 && row.identity != own

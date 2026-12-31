@@ -1,0 +1,5 @@
+--- a/src/writer_control_relay_maps/selection_spec.rs
++++ b/src/writer_control_relay_maps/selection_spec.rs
+@@ -131,1 +131,1 @@
+-    &&& selected is None ==> !(exists|at: int| #[trigger] writer_prefixed_eligible_image(rows@, own, loader, at))
++    &&& !(exists|at: int| #[trigger] writer_prefixed_eligible_image(rows@, own, loader, at)) ==> selected is None

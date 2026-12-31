@@ -1,0 +1,5 @@
+--- a/src/writer_control_relay_maps/selection.rs
++++ b/src/writer_control_relay_maps/selection.rs
+@@ -115,1 +115,1 @@
+-        && loader != Some(first.identity)
++        && loader == Some(first.identity)

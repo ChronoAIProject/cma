@@ -1,0 +1,5 @@
+--- a/src/writer_control_relay_maps/selection.rs
++++ b/src/writer_control_relay_maps/selection.rs
+@@ -172,1 +172,1 @@
+-        && writer_image_matches(interpreter.0, interpreter.1, first.path, first.identity)
++        && writer_image_matches(interpreter.0, first.identity, first.path, first.identity)

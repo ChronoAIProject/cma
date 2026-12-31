@@ -1,0 +1,5 @@
+--- a/src/writer_control_relay_maps/selection_spec.rs
++++ b/src/writer_control_relay_maps/selection_spec.rs
+@@ -137,1 +137,1 @@
+-    accepted <==> writer_ocf_header_rule(own.0, first, loader, true)
++    accepted ==> writer_ocf_header_rule(own.0, first, loader, true)

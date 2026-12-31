@@ -1,0 +1,5 @@
+--- a/src/writer_control_relay_maps/selection_spec.rs
++++ b/src/writer_control_relay_maps/selection_spec.rs
+@@ -55,1 +55,1 @@
+-    eligible <==> (writer_clean_path_rule(own_path, true)
++    eligible ==> (writer_clean_path_rule(own_path, true)

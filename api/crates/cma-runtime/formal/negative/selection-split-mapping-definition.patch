@@ -1,0 +1,5 @@
+--- a/src/writer_control_relay_maps/selection_spec.rs
++++ b/src/writer_control_relay_maps/selection_spec.rs
+@@ -76,1 +76,1 @@
+-    eligible <==> writer_read_only_mapping_rule(candidate.identity, candidate.perms, candidate.path, true)
++    eligible ==> writer_read_only_mapping_rule(candidate.identity, candidate.perms, candidate.path, true)

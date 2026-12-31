@@ -1,0 +1,5 @@
+--- a/src/writer_control_relay_maps/selection_spec.rs
++++ b/src/writer_control_relay_maps/selection_spec.rs
+@@ -157,1 +157,1 @@
+-    &&& selected is None ==> !(exists|at: int| #[trigger] writer_unique_match(rows@, identity, at))
++    &&& !(exists|at: int| #[trigger] writer_unique_match(rows@, identity, at)) ==> selected is None

@@ -1,0 +1,5 @@
+--- a/src/writer_control_relay_maps/selection_spec.rs
++++ b/src/writer_control_relay_maps/selection_spec.rs
+@@ -82,1 +82,1 @@
+-    eligible <==> writer_row_image(first, interpreter)
++    eligible ==> writer_row_image(first, interpreter)

@@ -1,0 +1,5 @@
+--- a/src/writer_control_relay_maps/selection_spec.rs
++++ b/src/writer_control_relay_maps/selection_spec.rs
+@@ -27,1 +27,1 @@
+-    &&& forall|j: int| 0 <= j < rows.len() && ((first is None) || j < first->Some_0)
++    &&& forall|j: int| 0 <= j < rows.len() && first is Some && j < first->Some_0
