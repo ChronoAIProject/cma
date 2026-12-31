@@ -81,13 +81,13 @@ class Baseline:
             self.control_errors.append(error)
         return rows, prepared
 
-    def verify_target(self, crate, work, target, inventory, rows, claims, *, audit_clean):
+    def verify_target(self, crate, work, target, inventory, rows, claims, *, audit_clean, links=None):
         result = engine.verify_producer(crate, work, target, inventory)
         self.proof_targets.append({
             "package": target.env["CARGO_PKG_NAME"], "kind": target.kind, "target": target.name,
             "verification_results": result["verification-results"],
         })
-        audit(inventory, rows, result, refusals=self.inventory_errors)
+        audit(inventory, rows, result, refusals=self.inventory_errors, links=links)
         if audit_clean and not self.inventory_errors:
             try:
                 engine.audit_controls(work, target, rows, inventory, result)
@@ -194,7 +194,8 @@ class Baseline:
                     try:
                         with TemporaryDirectory() as directory:
                             self.verify_target(crate, Path(directory), replays[id(target)], local,
-                                               target_rows, claims, audit_clean=audit_clean)
+                                               target_rows, claims, audit_clean=audit_clean,
+                                               links=(inventory, rows) if target.kind == "bin" else None)
                     except INPUT_ERRORS as error:
                         self.proof_errors.append(error)
             self.run_controls(crate, targets, prepared, inventory, replays, self.checked_controls)

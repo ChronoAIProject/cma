@@ -115,11 +115,11 @@ class InventoryBodyTests(unittest.TestCase):
         (cls.src / "lib.rs").write_text(SOURCE)
         original = inventory.expanded
 
-        def capture(hir, typed, src, docs, derive_spans, *, drop_free, mir_calls):
+        def capture(hir, typed, src, docs, derive_spans, *, drop_free, mir_calls, library_crate):
             cls.hir, cls.typed = hir.read(), typed.read()
             cls.docs, cls.derive_spans, cls.drop_free = docs, derive_spans, drop_free
             return original(StringIO(cls.hir), StringIO(cls.typed), src, docs, derive_spans,
-                            drop_free=drop_free, mir_calls=mir_calls)
+                            drop_free=drop_free, mir_calls=mir_calls, library_crate=library_crate)
 
         with patch.object(inventory, "expanded", capture):
             cls.complete = inventory.compile_inventory(

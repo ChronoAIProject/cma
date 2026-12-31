@@ -8,12 +8,13 @@ import os
 from pathlib import Path
 import re
 import subprocess
+import sys
 import tempfile
 
 from audit import TRIVIA, balanced_end, require
 from refusals import Refusal
 from inventory_decisions import (
-    async_function_body, call_sites, mir_evidence, nested_bodies, resolve_choices, unit_patterns, unit_variants,
+    async_function_body, call_definition, call_sites, mir_evidence, nested_bodies, resolve_choices, unit_patterns, unit_variants,
 )
 from tool_pins import RUST, RUSTDOC_JSON
 from vocabulary import syntax_tree, tokens
@@ -43,6 +44,9 @@ class Function:
     definition: str = ""
     callees: tuple[str, ...] = ()
     outside_calls: dict[int, str] = field(default_factory=dict)
+    library_definition: tuple[int, str, str] | None = None
+    library_calls: dict[int, tuple[tuple[int, str, str], bool]] = field(default_factory=dict)
+    is_async: bool = False
     unresolved_impl: bool = False
     call_records_complete: bool = False
     statement_span: tuple[int, int] | None = None
@@ -174,7 +178,7 @@ class HirItem:
     decision: str = ""
     call_gaps: tuple[str, ...] = ()
     callees: tuple[str, ...] = ()
-    outside_definitions: dict[int, tuple[str, str]] = field(default_factory=dict)
+    outside_definitions: dict[int, tuple[str, str, bool]] = field(default_factory=dict)
     patterns: tuple[str, ...] = ()
     variants: frozenset[str] = frozenset()
     self_type: HirSpan | None = None
@@ -391,7 +395,7 @@ def external_method_name(crate, method, resolved):
     return resolved if re.fullmatch(qualified, resolved) else ""
 
 
-def expanded(stream, typed, src, data, derive_spans, *, drop_free=(), mir_calls=None):
+def expanded(stream, typed, src, data, derive_spans, *, drop_free=(), mir_calls=None, library_crate=None):
     docs, methods, derived_sites = rustdoc(data)
     inventory = Inventory()
     items = hir_items(stream)
@@ -534,9 +538,16 @@ def expanded(stream, typed, src, data, derive_spans, *, drop_free=(), mir_calls=
         function = Function(rel.removeprefix("src/"), start, end, body.start, "\n".join(lines[start-1:end]),
                             choice=node.choice, decision=node.decision,
                             call_gaps=node.call_gaps, path=rel, call_records_complete=node.call_records_complete,
-                            definition=node.definition, callees=node.callees, body_column=body.column)
-        for index, (target, resolved) in node.outside_definitions.items():
+                            definition=node.definition, callees=node.callees, body_column=body.column,
+                            is_async=bool(node.async_body))
+        if node.call_records_complete and (node.free or node.inherent):
+            _, function.library_definition = call_definition(node.definition)
+        for index, (target, resolved, awaited) in node.outside_definitions.items():
             function.outside_calls[index] = outside_name(function, target, resolved)
+            if library_crate is not None and node.call_records_complete:
+                crate_number, linked_item = call_definition(target)
+                if crate_number == library_crate:
+                    function.library_calls[index] = linked_item, awaited
         if item:
             matched.add(item["id"])
             function.docs = item["docs"] or ""
@@ -722,6 +733,25 @@ def rust_type(data):
     require(False, "INV-COMPILER", "unsupported Rust type in impl identity: " + repr(data))
 
 
+def library_crate_number(log, own_library):
+    """Read rustc's resolved crate table from the very same typed replay."""
+    header = " INFO rustc_metadata::creader resolved crates:\n"
+    if log.count(header) != 1:
+        return None
+    records = re.split(r"(?m)(?=^ +name: )", log.split(header, 1)[1])[1:]
+    identifiers, candidates = set(), []
+    for record in records:
+        number = re.match(r"(?P<indent> +)name: \S+\n(?P=indent)cnum: (?P<number>[1-9]\d*)\n"
+                          r"(?P=indent)hash: [0-9a-f]+\n", record)
+        if not number or number["number"] in identifiers:
+            return None
+        identifiers.add(number["number"])
+        files = re.findall(r"(?m)^ +rlib: (.+)$", record)
+        if len(files) == 1 and Path(files[0]).resolve() == own_library:
+            candidates.append(int(number["number"]))
+    return candidates[0] if len(candidates) == 1 else None
+
+
 def compile_inventory(crate, target):
     # Restrict unstable output flags to this replay of the pinned compiler.
     # Do not enable them for Cargo, dependency builds or the verifier.
@@ -741,14 +771,23 @@ def compile_inventory(crate, target):
         mir_options = ["-Zdump-mir=StateTransform", "-Zdump-mir-graphviz", f"-Zdump-mir-dir={mir}",
                        "-Zmir-include-spans=yes", "-Ztrim-diagnostic-paths=no"]
         with tempfile.TemporaryFile(mode="w+") as stream, tempfile.TemporaryFile(mode="w+") as typed:
+            library_crate = None
             for output, source in (("hir-tree", stream), ("thir-flat", typed)):
                 options = mir_options if output == "thir-flat" else []
-                subprocess.run(["rustc", *args, "-Zunpretty=" + output, *options], stdout=source,
-                               cwd=crate, env=env, timeout=180, check=True)
+                tracing = output == "thir-flat" and target.kind == "bin" and target.library_unit is not None
+                settings = dict(env, RUSTC_LOG="rustc_metadata::creader=info", RUSTC_LOG_STYLE="never") if tracing else env
+                result = subprocess.run(["rustc", *args, "-Zunpretty=" + output, *options], stdout=source,
+                                        stderr=subprocess.PIPE if tracing else None, text=True,
+                                        cwd=crate, env=settings, timeout=180)
+                if tracing and result.returncode:
+                    sys.stderr.write(result.stderr)
+                result.check_returncode()
+                if tracing:
+                    library_crate = library_crate_number(result.stderr, target.library_unit)
                 source.seek(0)
             drop_free, mir_calls = mir_evidence(mir)
             return expanded(stream, typed, crate / "src", data, derive_spans,
-                            drop_free=drop_free, mir_calls=mir_calls)
+                            drop_free=drop_free, mir_calls=mir_calls, library_crate=library_crate)
 
 
 def spec_identity(path):

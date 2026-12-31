@@ -549,15 +549,32 @@ def counts(rows):
 
 
 def local_calls(functions):
-    """Resolve compiler IDs within their own target before comparing revisions."""
-    definitions = {}
+    """Resolve exact compiler definitions within units and across owned library edges."""
+    definitions, libraries = {}, {}
     for name, fn in functions.items():
         if fn.definition:
             key = id(fn.target), fn.definition
             require(key not in definitions, "INV-COMPILER", "ambiguous local definition " + fn.definition)
             definitions[key] = name
+        artifact = getattr(fn.target, "library_unit", None)
+        if artifact is not None and fn.target.kind == "lib" and fn.library_definition:
+            key = artifact, fn.library_definition
+            require(key not in libraries, "INV-COMPILER", "ambiguous library definition " + fn.definition)
+            libraries[key] = name
+
+    def destination(fn, index, definition):
+        if index not in fn.library_calls:
+            return definitions.get((id(fn.target), definition))
+        if getattr(fn.target, "kind", None) != "bin":
+            return None
+        item, awaited = fn.library_calls[index]
+        target = libraries.get((fn.target.library_unit, item))
+        if target is not None and (not functions[target].is_async or awaited):
+            return target
+        return None
+
     return {
-        name: tuple(definitions.get((id(fn.target), target)) for target in fn.callees)
+        name: tuple(destination(fn, index, definition) for index, definition in enumerate(fn.callees, 1))
         for name, fn in functions.items() if fn.definition
     }
 
@@ -591,10 +608,13 @@ def core_edges(graph, caller, core):
     return sorted(call_routes(graph, caller, core)[1])
 
 
-def audit(inventory, rows, result=None, *, boundary_errors=None, refusals=None):
+def audit(inventory, rows, result=None, *, boundary_errors=None, refusals=None, links=None):
     expected = inventory.functions
-    by_name = {row["function"]: row for row in rows}
-    graph = local_calls(expected)
+    # Executable results are target-local. A binary wrapper can still use
+    # the validated call graph and obligations of the whole package.
+    linked_inventory, linked_rows = links if links is not None else (inventory, rows)
+    by_name = {row["function"]: row for row in linked_rows}
+    graph = local_calls(linked_inventory.functions)
     changes = list(drift(expected, rows))
     with collect(refusals):
         require(not changes, "INV-UNLISTED", "function inventory mismatch\n" + "\n".join(changes))

@@ -131,7 +131,8 @@ For `formal: core`, a call in the compiler-generated outer body of an async
 function can reach a proved local rule. An async callee supplies a path through
 its own body when the typed call is the direct operand of the compiler's await
 conversion. Unpolled futures, nested closures and nested async blocks do not
-supply that link.
+supply that link. A binary can reach a proved function of its own Cargo package
+when rustc resolves the call to the exact package library unit and item.
 
 ```sh
 # example: check-write

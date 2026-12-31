@@ -106,8 +106,12 @@ When a macro repeats the same span pair, the call counts in THIR and MIR
 must agree and every MIR target at those spans must be identical. Otherwise
 the comparison keeps the original typed target and flags the unresolved
 owner for review. An unresolved owner on either side triggers the linked
-proof controls even if the implementation number is unchanged. Only local
-typed calls can establish a proof link.
+proof controls even if the implementation number is unchanged. A typed call
+within a Cargo target can establish a proof link. A binary can also use the
+library of the same Cargo package when its typed call resolves to the exact
+Cargo library artifact and the compiler item index and complete path match.
+The proof remains owned by the library target, and the binary receives only
+the delegation link.
 
 Put the assertion on its own line in `formal/client/client.rs` or an included
 client module. Use the predicate, optional control key, proof client and exact

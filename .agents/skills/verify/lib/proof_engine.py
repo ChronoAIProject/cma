@@ -416,9 +416,9 @@ def verify_clients(crate, work, target, inventory, rules, claims):
         require(inventory.functions[name].proof_name in whole, "PROOF-MISSING", "missing linked function " + name)
 
 
-def baseline(crate, work, target, rows, rules, opened, inventory, claims):
+def baseline(crate, work, target, rows, rules, opened, inventory, claims, *, links=None):
     result = verify_producer(crate, work, target, inventory)
-    audit(inventory, rows, result)
+    audit(inventory, rows, result, links=links)
     audit_controls(work, target, rows, inventory, result)
     confirmed(rows, result, inventory)
     verify_clients(crate, work, target, inventory, rules, claims)
@@ -503,4 +503,5 @@ def verify(crate, rows, deps, inventory, claims, *, refresh=None):
         local_claims = {key: claim for key, claim in claims.items() if key in keys or claim.owner in functions}
         with proof_inputs(target, refresh=refresh) as replay, tempfile.TemporaryDirectory() as tmp:
             baseline(crate, Path(tmp), replay, target_rows, rules, opened,
-                     Inventory(functions, inventory.derived_targets[target.prefix], inventory.specs), local_claims)
+                     Inventory(functions, inventory.derived_targets[target.prefix], inventory.specs), local_claims,
+                     links=(inventory, rows) if target.kind == "bin" else None)

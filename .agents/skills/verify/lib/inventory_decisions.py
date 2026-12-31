@@ -52,6 +52,18 @@ UNIT_PATTERN = re.compile(
     re.MULTILINE)
 
 
+CALL_DEFINITION = re.compile(
+    r"DefId\((?P<crate>\d+):(?P<item>\d+) ~ (?P<name>\w+)\[[0-9a-f]+\]::(?P<path>.+)\)")
+
+
+def call_definition(value):
+    """Retain the crate number, item index and complete compiler path."""
+    match = CALL_DEFINITION.fullmatch(value)
+    if match:
+        return int(match["crate"]), (int(match["item"]), match["name"], match["path"])
+    return None, None
+
+
 def call_sites(hir):
     return tuple(call[2] for call in HIR_CALL.finditer(hir))
 
@@ -610,7 +622,7 @@ def resolve_choices(items, stream, drop_free, mir_calls):
                     # Keep direct typed targets for review only. A nested
                     # body, constructor or unresolved call supplies no name.
                     if direct and target and not constructor:
-                        item.outside_definitions[index] = target, name
+                        item.outside_definitions[index] = target, name, awaited
             item.callees = tuple(local)
         if key in decisions:
             item.choice = True
