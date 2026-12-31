@@ -1,0 +1,7 @@
+--- a/src/stale_turns/settlement/rules.rs
++++ b/src/stale_turns/settlement/rules.rs
+@@ -43,3 +43,3 @@
+ pub fn source_is_unsettled(command: SourceCommand) -> bool {
+-    command.same && !command.has_receipt && !command.is_sealed
++    command.same && !command.has_receipt
+ }

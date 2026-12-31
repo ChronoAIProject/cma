@@ -1,0 +1,7 @@
+--- a/src/stale_turns/settlement/rules.rs
++++ b/src/stale_turns/settlement/rules.rs
+@@ -25,3 +25,3 @@
+         Some(instance) => {
+-            owner.coordinated && owner.holds_token && instance == owner.token_instance
++            owner.coordinated && instance == owner.token_instance
+         }

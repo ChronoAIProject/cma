@@ -1303,6 +1303,8 @@ mod work_envelope;
 mod workspaces;
 #[path = "boundary/stale_turn_evidence.rs"]
 mod stale_turn_evidence;
+#[path = "boundary/stale_turn_settlement.rs"]
+mod stale_turn_settlement;
 #[path = "boundary/owner_hierarchy.rs"]
 mod owner_hierarchy;
 #[path = "boundary/work_publication.rs"]
