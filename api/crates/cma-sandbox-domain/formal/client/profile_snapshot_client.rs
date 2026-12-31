@@ -205,4 +205,31 @@ pub fn check_sandbox_capacity() {
     assert(accepted is None);
 }
 
+pub fn check_profile_raw_command() {
+    let empty: &[u8] = &[];
+    let line: &[u8] = &[b'x'; 1];
+    let newline: &[u8] = &[b'\n'; 1];
+    let found = || -> (result: bool) ensures result { true };
+    let missing = || -> (result: bool) ensures !result { false };
+    let wrong = require_raw_profile_command(empty, found, 7u8);
+    assert(empty@.len() == 0);
+    assert(wrong == Err(7)); // checks profile_raw_command_rule with profile_snapshot_client::check_profile_raw_command in profile_snapshot_boundary::profile_commands_preserve_byte_and_heredoc_boundaries
+    assert(line@ =~= seq![b'x']);
+    assert(line@[0] == b'x');
+    assert(forall|i: int| 0 <= i < line@.len() ==> #[trigger] line@[i] != 0);
+    assert(forall|i: int| 0 <= i < line@.len() ==> #[trigger] line@[i] != b'\n');
+    let plain = require_raw_profile_command(line, missing, 7u8);
+    assert(!profile_command_kind_rule(line, None));
+    assert(!profile_command_kind_rule(line, Some(ProfileCommandKind::Multiline)));
+    assert(plain is Ok);
+    assert(newline@ =~= seq![b'\n']);
+    assert(newline@[0] == b'\n');
+    assert(forall|i: int| 0 <= i < newline@.len() ==> #[trigger] newline@[i] != 0);
+    assert(exists|i: int| 0 <= i < newline@.len() && #[trigger] newline@[i] == b'\n');
+    assert(!found.ensures((), false));
+    let closed = require_raw_profile_command(newline, found, 7u8);
+    assert(!profile_command_kind_rule(newline, None));
+    assert(closed is Ok);
 }
+
+} // verus!
