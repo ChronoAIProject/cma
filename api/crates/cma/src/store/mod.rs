@@ -109,9 +109,8 @@ mod agent_log_integrity {
     pub(crate) mod fleet;
     pub(super) mod inactivity {
         //! Name the shared audit of a dormant legacy log for its application caller.
-        pub(in crate::store) use cma_core_store::agent_log_storage::inactivity::{
-            audit::{advance, current, Proof},
-            Preparation,
+        pub(in crate::store) use cma_core_store::agent_log_storage::inactivity::audit::{
+            advance, current, Proof,
         };
 
         #[cfg(test)]
@@ -431,7 +430,7 @@ pub(crate) mod transaction_terminal {
     pub(crate) use cma_core_store::transaction_terminal::{
         box_future, join_cleanup, kill_session, run_admitted, run_admitted_until_settled,
         session_is_admitted_for, with_member_permit, with_member_permit_until_settled,
-        AdmittedTransaction, GuardedSession, GuardedTerminal, QuarantineCapacity, QuarantineScope,
+        AdmittedTransaction, GuardedSession, GuardedTerminal, QuarantineCapacity,
         QuarantinedSession,
     };
 

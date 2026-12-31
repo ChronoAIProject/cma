@@ -46,7 +46,7 @@ use cma_core_store::agent_log_segments::startup_failure::claim::{
 use cma_core_store::agent_log_segments::startup_failure::reservation::ReservedPurge;
 use cma_core_store::agent_log_segments::startup_failure::worktree_refusal::FailedStartup;
 use cma_core_store::guarded::GuardedWriteError;
-use tokio::time::{timeout_at, Instant};
+use tokio::time::Instant;
 
 mod lineage;
 mod notice;
