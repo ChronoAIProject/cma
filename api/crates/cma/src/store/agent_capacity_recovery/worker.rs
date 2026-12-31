@@ -1,6 +1,7 @@
 //! One accepted claim, one restricted attachment and one completion attempt.
 use std::time::{Duration, SystemTime};
 
+use cma_core_store::agent_capacity_recovery::receipt_read::recovery_receipt_request_matches;
 use layer2_core::{
     sandbox::agent_capacity_recovery::{
         activation::RecoveryActivation,
@@ -15,7 +16,7 @@ use layer2_core::{
     Caller,
 };
 
-use super::service::RecoveryService;
+use super::{receipts::request_values, service::RecoveryService};
 
 /// Each operation obtains fresh current authority. The worker cannot turn a
 /// discovery candidate or a prior authorization into permission to activate.
@@ -86,11 +87,12 @@ pub(super) async fn run<S: AcceptedWork, R: CapacityRecoveryRuntime>(
     let started = tokio::time::Instant::now();
     let now = layer2_core::rfc3339_at(at);
     let expires = layer2_core::rfc3339_at(at + Duration::from_secs(60));
+    let requested = request_values(request);
     let claim = match store.claim(request, holder, &now, &expires).await? {
         ClaimOutcome::Claimed(claim) => claim,
         ClaimOutcome::Waiting(work) | ClaimOutcome::Terminal(work) => {
             work.validate()?;
-            if work.request != *request {
+            if !recovery_receipt_request_matches(request_values(&work.request), requested) {
                 return Err(RecoveryError::Conflict);
             }
             if work.phase == RecoveryPhase::Completed {
@@ -118,7 +120,9 @@ pub(super) async fn run<S: AcceptedWork, R: CapacityRecoveryRuntime>(
         ClaimOutcome::Unknown => return Ok(CommitOutcome::Unknown),
     };
     claim.work.validate()?;
-    if claim.work.request != *request || claim.agent.id != request.agent_id {
+    if !recovery_receipt_request_matches(request_values(&claim.work.request), requested)
+        || claim.agent.id != request.agent_id
+    {
         return Err(RecoveryError::Conflict);
     }
     // This timeout is shorter than the claim, including bounded store work.
