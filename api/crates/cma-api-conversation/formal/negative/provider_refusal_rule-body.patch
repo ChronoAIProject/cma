@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -2794,3 +2794,3 @@
+         ProviderRefusal::SenderUnsupported => (422, None),
+-        ProviderRefusal::SenderUnavailable => (503, Some(5)),
++        ProviderRefusal::SenderUnavailable => (503, Some(2)),
+         ProviderRefusal::Invalid => (400, None),

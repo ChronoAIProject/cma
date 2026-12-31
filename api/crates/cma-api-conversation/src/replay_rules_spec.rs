@@ -214,13 +214,13 @@ verus! {
     }
 
     pub open spec fn binding_service_rule<S>(
-        binding_credential: bool,
+        source: BindingSource,
         service: Option<S>,
     ) -> Result<Option<S>, BindingServiceUnavailable> {
-        match (binding_credential, service) {
-            (false, _) => Ok(None),
-            (true, Some(s)) => Ok(Some(s)),
-            (true, None) => Err(BindingServiceUnavailable),
+        match (source, service) {
+            (BindingSource::Binding, Some(s)) => Ok(Some(s)),
+            (BindingSource::Binding, None) => Err(BindingServiceUnavailable),
+            (_, _) => Ok(None),
         }
     }
 
@@ -245,8 +245,8 @@ verus! {
 
     pub open spec fn event_context_key_rule<T>(caller: EventContextCaller<T>) -> Result<T, EventContextKeyRefusal> {
         match caller {
-            EventContextCaller::Authenticated { caller, binding_credential: true } => Ok(caller),
-            EventContextCaller::Authenticated { binding_credential: false, .. } =>
+            EventContextCaller::Authenticated { caller, source: BindingSource::Binding } => Ok(caller),
+            EventContextCaller::Authenticated { .. } =>
                 Err(EventContextKeyRefusal::BindingRequired),
             EventContextCaller::Missing => Err(EventContextKeyRefusal::Unauthenticated),
         }
@@ -1353,6 +1353,78 @@ verus! {
             ApprovalVisibility::OmitToolContent => kind is ToolUpdate && !output,
             ApprovalVisibility::Keep => kind is Other || (kind is ExitCode && exit_codes)
                 || ((kind is ToolOutput || kind is ToolUpdate) && output),
+        }
+    }
+
+    pub open spec fn binding_response_rule(submission: bool, error: BindingFailure, result: BindingResponse) -> bool {
+        match result {
+            BindingResponse::Paused => error is Paused,
+            BindingResponse::Capacity => error is Capacity,
+            BindingResponse::Conceal => error is Missing || error is Forbidden,
+            BindingResponse::GenerationChanged => error is Conflict && submission,
+            BindingResponse::Preparing => error is Conflict && !submission,
+            BindingResponse::Unavailable => error is Other,
+        }
+    }
+
+    pub open spec fn provider_refusal_rule(error: ProviderRefusal, result: (u16, Option<u16>)) -> bool {
+        let retry = match error {
+            ProviderRefusal::AdmissionPaused => Some(60u16),
+            ProviderRefusal::NotReady => Some(2u16),
+            ProviderRefusal::SenderUnavailable => Some(5u16),
+            ProviderRefusal::Unavailable => Some(1u16),
+            _ => None,
+        };
+        result.1 == retry && match result.0 {
+            403 => error is Forbidden || error is SenderInvalid,
+            400 => error is Invalid,
+            422 => error is SenderUnsupported,
+            429 => error is NotReady,
+            503 => error is AdmissionPaused || error is SenderUnavailable || error is Unavailable,
+            _ => false,
+        }
+    }
+
+    pub open spec fn setup_decision_rule<T>(observation: Result<Option<&T>, SetupFailure>, result: SetupDecision) -> bool {
+        match result {
+            SetupDecision::Deliver => observation is Ok && observation->Ok_0 is Some,
+            SetupDecision::Retained => observation is Ok && observation->Ok_0 is None,
+            SetupDecision::Erasing => observation is Err && observation->Err_0 is Erasing,
+            SetupDecision::Forbidden => observation is Err && observation->Err_0 is Forbidden,
+            SetupDecision::Unavailable => observation is Err && observation->Err_0 is Other,
+        }
+    }
+
+    pub open spec fn context_event_rule(envelope: u16, activity: Option<u64>, event: Option<&str>, result: Option<&str>) -> bool {
+        if envelope == 1 && activity == Some(1) { result == event } else { result is None }
+    }
+
+    pub open spec fn binding_admission_rule(error: BindingAdmissionFailure, result: BindingAdmission) -> bool {
+        match result {
+            BindingAdmission::KeyConflict => error is KeyConflict,
+            BindingAdmission::Missing => error is LedgerMissing || error is AccessMissing || error is StoreMissing,
+            BindingAdmission::NotAdmissible => error is NotAdmissible,
+            BindingAdmission::Retry => error is Conflict || error is KnownAborted,
+            BindingAdmission::Other => error is Other,
+        }
+    }
+
+    pub open spec fn retained_conflict_rule<T, E>(observation: Result<Option<&T>, &E>, result: RetainedConflict) -> bool {
+        match result {
+            RetainedConflict::KeyReused => observation is Ok && observation->Ok_0 is Some,
+            RetainedConflict::OrdinaryConflict => observation is Ok && observation->Ok_0 is None,
+            RetainedConflict::ReadFailure => observation is Err,
+        }
+    }
+
+    pub open spec fn binding_context_read_rule<S, C>(
+        setup: Option<&S>, credential: Option<&C>, buffered: bool, result: BindingContextRead,
+    ) -> bool {
+        let setup_ready = setup is Some && credential is Some;
+        let retained = if !buffered { RetainedRead::Direct } else { RetainedRead::Buffered };
+        match result {
+            BindingContextRead::Setup(next) => setup_ready && next == retained,
+            BindingContextRead::Retained(next) => !setup_ready && next == retained,
         }
     }
 }

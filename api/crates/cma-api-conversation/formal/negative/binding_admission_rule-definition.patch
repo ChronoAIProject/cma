@@ -1,0 +1,7 @@
+--- a/src/replay_rules_spec.rs
++++ b/src/replay_rules_spec.rs
+@@ -1406,3 +1406,3 @@
+             BindingAdmission::NotAdmissible => error is NotAdmissible,
+-            BindingAdmission::Retry => error is Conflict || error is KnownAborted,
++            BindingAdmission::Retry => error is Conflict || error is KnownAborted || error is StoreMissing,
+             BindingAdmission::Other => error is Other,

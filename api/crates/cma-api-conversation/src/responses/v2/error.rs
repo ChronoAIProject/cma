@@ -123,60 +123,61 @@ pub(super) fn home_capacity() -> Response {
     response
 }
 
+// formal: core — Render the original binding-specific conflict, missing Agent, permanent refusal or retry. | replay_rules::binding_admission
 pub(super) fn binding_admission(value: CommandAdmissionError) -> Response {
-    if matches!(
-        value,
-        CommandAdmissionError::Ledger(CommandLedgerError::IdempotencyConflict)
-    ) {
-        return message_key_reused();
-    }
-    if matches!(
-        value,
-        CommandAdmissionError::Ledger(CommandLedgerError::NotFound)
-            | CommandAdmissionError::Access(ResourceAccessError::Access(AccessError::NotFound))
-            | CommandAdmissionError::Access(ResourceAccessError::Store(
-                ResourceAccessStoreError::NotFound
-            ))
-    ) {
-        return error(
+    use crate::replay_rules::{binding_admission, BindingAdmission, BindingAdmissionFailure};
+    let failure = match &value {
+        CommandAdmissionError::Ledger(CommandLedgerError::IdempotencyConflict) => {
+            BindingAdmissionFailure::KeyConflict
+        }
+        CommandAdmissionError::Ledger(CommandLedgerError::NotFound) => {
+            BindingAdmissionFailure::LedgerMissing
+        }
+        CommandAdmissionError::Access(ResourceAccessError::Access(AccessError::NotFound)) => {
+            BindingAdmissionFailure::AccessMissing
+        }
+        CommandAdmissionError::Access(ResourceAccessError::Store(
+            ResourceAccessStoreError::NotFound,
+        )) => BindingAdmissionFailure::StoreMissing,
+        CommandAdmissionError::Ledger(CommandLedgerError::NotAdmissible) => {
+            BindingAdmissionFailure::NotAdmissible
+        }
+        CommandAdmissionError::Ledger(CommandLedgerError::Conflict) => {
+            BindingAdmissionFailure::Conflict
+        }
+        CommandAdmissionError::Ledger(CommandLedgerError::KnownAborted) => {
+            BindingAdmissionFailure::KnownAborted
+        }
+        _ => BindingAdmissionFailure::Other,
+    };
+    match binding_admission(failure) {
+        BindingAdmission::KeyConflict => message_key_reused(),
+        BindingAdmission::Missing => error(
             StatusCode::GONE,
             "partition_agent_missing",
             "The binding conversation's Agent is missing. Inspect the binding conversation mapping before reconnecting the channel.",
             Some("conversation"),
-        );
-    }
-    if matches!(
-        value,
-        CommandAdmissionError::Ledger(CommandLedgerError::NotAdmissible)
-    ) {
-        return error(
+        ),
+        BindingAdmission::NotAdmissible => error(
             StatusCode::CONFLICT,
             "partition_agent_unavailable",
             "The binding conversation's Agent cannot accept input. Inspect its lifecycle state before retrying.",
             Some("conversation"),
-        );
-    }
-    // A concurrent Agent/lifecycle write invalidates the reservation snapshot.
-    // Binding clients retry 429 with the same event and key under their bounded
-    // provider retry policy; permanent input and admissibility refusals remain
-    // distinct and must not be reclassified as capacity.
-    if matches!(
-        value,
-        CommandAdmissionError::Ledger(
-            CommandLedgerError::Conflict | CommandLedgerError::KnownAborted
-        )
-    ) {
-        error(
+        ),
+        // A concurrent Agent/lifecycle write invalidates the reservation snapshot.
+        // Binding clients retry 429 with the same event and key under their bounded
+        // provider retry policy. Permanent refusals remain distinct from capacity.
+        BindingAdmission::Retry => error(
             StatusCode::TOO_MANY_REQUESTS,
             "agent_command_admission_conflict",
             "The Agent changed while admitting this event. Retry the same request and idempotency key.",
             None,
-        )
-    } else {
-        admission(value)
+        ),
+        BindingAdmission::Other => admission(value),
     }
 }
 
+// formal: no decision — Supply the fixed idempotency-key refusal.
 pub(super) fn message_key_reused() -> Response {
     field(
         "Idempotency-Key",
@@ -185,13 +186,22 @@ pub(super) fn message_key_reused() -> Response {
     )
 }
 
+// formal: core — Distinguish an observed retained message from an ordinary conflict or failed read. | replay_rules::retained_conflict
 pub(super) fn retained_message_conflict(
     retained: Result<Option<layer2_core::sandbox::agent_io::AgentCommand>, CommandAdmissionError>,
 ) -> Response {
-    match retained {
-        Ok(Some(_)) => message_key_reused(),
-        Ok(None) => admission(CommandLedgerError::IdempotencyConflict.into()),
-        Err(value) => binding_admission(value),
+    use crate::replay_rules::{retained_conflict, RetainedConflict};
+    match retained_conflict(retained.as_ref().map(Option::as_ref)) {
+        RetainedConflict::KeyReused => message_key_reused(),
+        RetainedConflict::OrdinaryConflict => {
+            admission(CommandLedgerError::IdempotencyConflict.into())
+        }
+        RetainedConflict::ReadFailure => {
+            let Err(value) = retained else {
+                unreachable!("read failed")
+            };
+            binding_admission(value)
+        }
     }
 }
 #[cfg(test)]

@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -2768,3 +2768,3 @@
+         BindingFailure::Missing | BindingFailure::Forbidden => BindingResponse::Conceal,
+-        BindingFailure::Conflict if submission => BindingResponse::GenerationChanged,
++        BindingFailure::Conflict if !submission => BindingResponse::GenerationChanged,
+         BindingFailure::Conflict => BindingResponse::Preparing,

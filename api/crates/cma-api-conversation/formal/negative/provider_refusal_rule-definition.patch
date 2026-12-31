@@ -1,0 +1,7 @@
+--- a/src/replay_rules_spec.rs
++++ b/src/replay_rules_spec.rs
+@@ -1373,3 +1373,3 @@
+             ProviderRefusal::NotReady => Some(2u16),
+-            ProviderRefusal::SenderUnavailable => Some(5u16),
++            ProviderRefusal::SenderUnavailable => Some(2u16),
+             ProviderRefusal::Unavailable => Some(1u16),

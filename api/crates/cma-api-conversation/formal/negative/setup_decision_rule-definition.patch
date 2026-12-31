@@ -1,0 +1,7 @@
+--- a/src/replay_rules_spec.rs
++++ b/src/replay_rules_spec.rs
+@@ -1393,3 +1393,3 @@
+             SetupDecision::Forbidden => observation is Err && observation->Err_0 is Forbidden,
+-            SetupDecision::Unavailable => observation is Err && observation->Err_0 is Other,
++            SetupDecision::Unavailable => observation is Err,
+         }

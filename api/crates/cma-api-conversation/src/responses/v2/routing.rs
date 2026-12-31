@@ -18,10 +18,12 @@ pub enum BindingRouteError {
 pub trait BindingEventRouter: Send + Sync {
     /// Pure projection for comparison with an already admitted complete command.
     /// This does not attest a new event or authorize a new admission.
+    // formal: no decision — Return the default unsupported sender projection.
     fn sender_line(&self, _event: &ExternalEventContext) -> Result<String, BindingRouteError> {
         Err(BindingRouteError::SenderUnsupported)
     }
     /// Attest the complete original event and render one deterministic first line.
+    // formal: no decision — Return the default sender verification refusal.
     async fn verified_sender_line(
         &self,
         _caller: &AuthenticatedResourceCaller,
@@ -31,6 +33,7 @@ pub trait BindingEventRouter: Send + Sync {
         Err(BindingRouteError::SenderUnavailable)
     }
     /// The interface captured this generation before resolving any alias.
+    // formal: no decision — Forward the supplied caller and event to the provider route.
     async fn route_at_generation(
         &self,
         caller: &AuthenticatedResourceCaller,
@@ -49,56 +52,69 @@ pub trait BindingEventRouter: Send + Sync {
     ) -> Result<Option<AgentId>, BindingRouteError>;
 }
 
+// formal: core — Render the original public provider failure with the selected retry interval. | replay_rules::provider_refusal
 pub(super) fn error(value: BindingRouteError) -> axum::response::Response {
+    use crate::replay_rules::{provider_refusal, ProviderRefusal};
     use axum::http::{HeaderValue, StatusCode};
-    let (status, code, detail) = match value {
-        BindingRouteError::AdmissionPaused => return super::error::admission_paused(),
+    let (tag, code, detail, field) = match value {
+        BindingRouteError::AdmissionPaused => (
+            ProviderRefusal::AdmissionPaused,
+            "admission_paused",
+            layer2_core::admission::ADMISSION_PAUSED_GUIDANCE,
+            None,
+        ),
         BindingRouteError::SenderInvalid => (
-            StatusCode::FORBIDDEN,
+            ProviderRefusal::SenderInvalid,
             "verified_sender_context_invalid",
             "The gateway did not attest the original event for this binding.",
+            Some("event_context"),
         ),
         BindingRouteError::SenderUnsupported => (
-            StatusCode::UNPROCESSABLE_ENTITY,
+            ProviderRefusal::SenderUnsupported,
             "verified_sender_context_unsupported",
             "The verified sender context cannot be represented within the input contract.",
+            Some("event_context"),
         ),
         BindingRouteError::SenderUnavailable => (
-            StatusCode::SERVICE_UNAVAILABLE,
+            ProviderRefusal::SenderUnavailable,
             "verified_sender_context_unavailable",
             "Sender verification is temporarily unavailable; no turn was admitted.",
+            Some("event_context"),
         ),
         BindingRouteError::Forbidden => (
-            StatusCode::FORBIDDEN,
+            ProviderRefusal::Forbidden,
             "event_identity_invalid",
             "The original event could not be authenticated for this binding.",
+            Some("event_context"),
         ),
         BindingRouteError::Invalid => (
-            StatusCode::BAD_REQUEST,
+            ProviderRefusal::Invalid,
             "event_identity_unsupported",
             "This provider session policy requires a verified human source identity.",
+            Some("event_context"),
         ),
         BindingRouteError::NotReady => (
-            StatusCode::TOO_MANY_REQUESTS,
+            ProviderRefusal::NotReady,
             "conversation_not_ready",
             "The provider-selected agent is preparing.",
+            Some("event_context"),
         ),
         BindingRouteError::Unavailable => (
-            StatusCode::SERVICE_UNAVAILABLE,
+            ProviderRefusal::Unavailable,
             "provider_unavailable",
             "The provider cannot resolve this event now.",
+            Some("event_context"),
         ),
     };
-    let mut response = super::error::error(status, code, detail, Some("event_context"));
-    if matches!(value, BindingRouteError::NotReady) {
-        response
-            .headers_mut()
-            .insert("retry-after", HeaderValue::from_static("2"));
-    }
-    if matches!(value, BindingRouteError::SenderUnavailable) {
-        response
-            .headers_mut()
-            .insert("retry-after", HeaderValue::from_static("5"));
+    let (status, retry) = provider_refusal(tag);
+
+    let status = StatusCode::from_u16(status).expect("fixed provider status");
+    let mut response = super::error::error(status, code, detail, field);
+    if let Some(seconds) = retry {
+        response.headers_mut().insert(
+            "retry-after",
+            HeaderValue::from_str(&seconds.to_string()).expect("fixed retry interval"),
+        );
     }
     response
 }

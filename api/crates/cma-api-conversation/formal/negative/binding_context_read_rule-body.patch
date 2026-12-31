@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -2911,3 +2911,3 @@
+     let retained = if buffered { RetainedRead::Buffered } else { RetainedRead::Direct };
+-    if setup.is_some() && credential.is_some() {
++    if setup.is_some() && credential.is_none() {
+         BindingContextRead::Setup(retained)

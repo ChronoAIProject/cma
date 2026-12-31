@@ -1,0 +1,7 @@
+--- a/src/replay_rules_spec.rs
++++ b/src/replay_rules_spec.rs
+@@ -1414,3 +1414,3 @@
+             RetainedConflict::KeyReused => observation is Ok && observation->Ok_0 is Some,
+-            RetainedConflict::OrdinaryConflict => observation is Ok && observation->Ok_0 is None,
++            RetainedConflict::OrdinaryConflict => observation is Ok,
+             RetainedConflict::ReadFailure => observation is Err,

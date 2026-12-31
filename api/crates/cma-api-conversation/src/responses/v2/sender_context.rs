@@ -60,6 +60,7 @@ impl ResponsesV2State {
             .map(|_| candidate))
     }
 
+    // formal: no decision — Forward the original credential, Agent and idempotency key to the retained read.
     async fn retained_sender_command(
         &self,
         auth: &AuthenticatedResourceCaller,
@@ -92,6 +93,7 @@ impl ResponsesV2State {
     }
 }
 
+// formal: no decision — Attach the fixed conflict tag to the binding admission response.
 fn conflict() -> Box<Response> {
     Box::new(error::binding_admission(
         CommandLedgerError::IdempotencyConflict.into(),

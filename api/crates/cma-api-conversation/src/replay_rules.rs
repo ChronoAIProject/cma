@@ -174,13 +174,24 @@ pub fn matches_binding_principal(caller_matches: bool, expected: Option<u64>, ac
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub struct BindingServiceUnavailable;
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BindingSource {
+    Retained,
+    Delegated,
+    Binding,
+    Independent,
+    IdentityProxy,
+    RequestBoundRead,
+}
+
 // Rule — Only binding credentials use the binding service and refuse when it is unavailable.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == binding_service_rule(binding_credential, service)))]
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == binding_service_rule(source, service)))]
 pub fn binding_service<S>(
-    binding_credential: bool,
+    source: BindingSource,
     service: Option<S>,
 ) -> Result<Option<S>, BindingServiceUnavailable> {
-    if !binding_credential {
+    if !matches!(source, BindingSource::Binding) {
         return Ok(None);
     }
     match service {
@@ -234,7 +245,7 @@ pub fn binding_resolution<I, R>(
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub enum EventContextCaller<T> {
     Missing,
-    Authenticated { caller: T, binding_credential: bool },
+    Authenticated { caller: T, source: BindingSource },
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
@@ -253,9 +264,9 @@ pub fn require_event_context_key<T>(
         EventContextCaller::Missing => Err(EventContextKeyRefusal::Unauthenticated),
         EventContextCaller::Authenticated {
             caller,
-            binding_credential,
+            source,
         } => {
-            if binding_credential {
+            if matches!(source, BindingSource::Binding) {
                 Ok(caller)
             } else {
                 Err(EventContextKeyRefusal::BindingRequired)
@@ -2734,5 +2745,184 @@ pub fn approval_visibility(kind: ApprovalOutput, exit_codes: bool, output: bool)
         ApprovalOutput::ToolOutput if !output => ApprovalVisibility::Hide,
         ApprovalOutput::ToolUpdate if !output => ApprovalVisibility::OmitToolContent,
         _ => ApprovalVisibility::Keep,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum BindingFailure {
+    Paused,
+    Capacity,
+    Missing,
+    Forbidden,
+    Conflict,
+    Other,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum BindingResponse {
+    Paused,
+    Capacity,
+    Conceal,
+    GenerationChanged,
+    Preparing,
+    Unavailable,
+}
+
+// Rule — A generation conflict during submission is distinct from a conversation waiting for its Agent.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures binding_response_rule(submission, error, result)))]
+pub fn binding_response(submission: bool, error: BindingFailure) -> BindingResponse {
+    match error {
+        BindingFailure::Paused => BindingResponse::Paused,
+        BindingFailure::Capacity => BindingResponse::Capacity,
+        BindingFailure::Missing | BindingFailure::Forbidden => BindingResponse::Conceal,
+        BindingFailure::Conflict if submission => BindingResponse::GenerationChanged,
+        BindingFailure::Conflict => BindingResponse::Preparing,
+        BindingFailure::Other => BindingResponse::Unavailable,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum ProviderRefusal {
+    AdmissionPaused,
+    Forbidden,
+    Invalid,
+    NotReady,
+    Unavailable,
+    SenderInvalid,
+    SenderUnsupported,
+    SenderUnavailable,
+}
+
+// Rule — Preserve the exact public response and retry interval for the provider result.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures provider_refusal_rule(error, result)))]
+pub fn provider_refusal(error: ProviderRefusal) -> (u16, Option<u16>) {
+    match error {
+        ProviderRefusal::AdmissionPaused => (503, Some(60)),
+        ProviderRefusal::SenderInvalid | ProviderRefusal::Forbidden => (403, None),
+        ProviderRefusal::SenderUnsupported => (422, None),
+        ProviderRefusal::SenderUnavailable => (503, Some(5)),
+        ProviderRefusal::Invalid => (400, None),
+        ProviderRefusal::NotReady => (429, Some(2)),
+        ProviderRefusal::Unavailable => (503, Some(1)),
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum SetupDecision {
+    Deliver,
+    Retained,
+    Erasing,
+    Forbidden,
+    Unavailable,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum SetupFailure {
+    Erasing,
+    Forbidden,
+    Other,
+}
+
+// Rule — A failed setup read cannot fall through to a retained event.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures setup_decision_rule(observation, result)))]
+pub fn setup_decision<T>(observation: Result<Option<&T>, SetupFailure>) -> SetupDecision {
+    match observation {
+        Ok(Some(_)) => SetupDecision::Deliver,
+        Ok(None) => SetupDecision::Retained,
+        Err(SetupFailure::Erasing) => SetupDecision::Erasing,
+        Err(SetupFailure::Forbidden) => SetupDecision::Forbidden,
+        Err(SetupFailure::Other) => SetupDecision::Unavailable,
+    }
+}
+
+// Rule — Keep the two supplied version numbers and the original event identifier together.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures context_event_rule(envelope, activity, event, result)))]
+pub fn context_event<'a>(envelope: u16, activity: Option<u64>, event: Option<&'a str>) -> Option<&'a str> {
+    if event_context_versions_match(envelope, activity) { event } else { None }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum BindingAdmission {
+    KeyConflict,
+    Missing,
+    NotAdmissible,
+    Retry,
+    Other,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum BindingAdmissionFailure {
+    KeyConflict,
+    LedgerMissing,
+    AccessMissing,
+    StoreMissing,
+    NotAdmissible,
+    Conflict,
+    KnownAborted,
+    Other,
+}
+
+// Rule — Distinguish the missing partition, permanent rejection and retryable ledger conflicts.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures binding_admission_rule(error, result)))]
+pub fn binding_admission(error: BindingAdmissionFailure) -> BindingAdmission {
+    match error {
+        BindingAdmissionFailure::KeyConflict => BindingAdmission::KeyConflict,
+        BindingAdmissionFailure::LedgerMissing
+        | BindingAdmissionFailure::AccessMissing
+        | BindingAdmissionFailure::StoreMissing => BindingAdmission::Missing,
+        BindingAdmissionFailure::NotAdmissible => BindingAdmission::NotAdmissible,
+        BindingAdmissionFailure::Conflict | BindingAdmissionFailure::KnownAborted => BindingAdmission::Retry,
+        BindingAdmissionFailure::Other => BindingAdmission::Other,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum RetainedConflict {
+    KeyReused,
+    OrdinaryConflict,
+    ReadFailure,
+}
+
+// Rule — The retained command distinguishes different input from an ordinary ledger conflict.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures retained_conflict_rule(observation, result)))]
+pub fn retained_conflict<T, E>(observation: Result<Option<&T>, &E>) -> RetainedConflict {
+    match observation {
+        Ok(Some(_)) => RetainedConflict::KeyReused,
+        Ok(None) => RetainedConflict::OrdinaryConflict,
+        Err(_) => RetainedConflict::ReadFailure,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum RetainedRead {
+    Buffered,
+    Direct,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum BindingContextRead {
+    Setup(RetainedRead),
+    Retained(RetainedRead),
+}
+
+// Rule — Use the setup only with the service and credential. A miss preserves the original read mode.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures binding_context_read_rule(setup, credential, buffered, result)))]
+pub fn binding_context_read<S, C>(
+    setup: Option<&S>, credential: Option<&C>, buffered: bool,
+) -> BindingContextRead {
+    let retained = if buffered { RetainedRead::Buffered } else { RetainedRead::Direct };
+    if setup.is_some() && credential.is_some() {
+        BindingContextRead::Setup(retained)
+    } else {
+        BindingContextRead::Retained(retained)
     }
 }

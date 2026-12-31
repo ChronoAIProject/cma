@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -2834,3 +2834,3 @@
+ pub fn context_event<'a>(envelope: u16, activity: Option<u64>, event: Option<&'a str>) -> Option<&'a str> {
+-    if event_context_versions_match(envelope, activity) { event } else { None }
++    if !event_context_versions_match(envelope, activity) { event } else { None }
+ }

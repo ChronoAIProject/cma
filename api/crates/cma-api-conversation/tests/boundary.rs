@@ -1733,3 +1733,81 @@ async fn agent_v2_approval_keeps_the_frozen_page_cursor() {
     assert_eq!(second["through_cursor"], page["through_cursor"]);
     assert!(second["items"][0].get("retained_output").is_none());
 }
+
+async fn submit_binding_request(
+    router: &axum::Router,
+    principal: &layer2_core::sandbox::binding::BindingPrincipal,
+    payload: Value,
+) -> Response {
+    use layer2_core::resource_access::{CallerContext, CredentialSource};
+
+    let mut request = agent::request("/api/v2/responses", None);
+    let context = request.extensions_mut().get_mut::<CallerContext>().unwrap();
+    context.credential_source = CredentialSource::Binding;
+    context.credential.issuer = "binding:local".into();
+    context.credential.credential_id = principal.key_sha256().into();
+    context.caller = principal.caller();
+    request
+        .extensions_mut()
+        .insert(principal.caller().authorization);
+    request
+        .extensions_mut()
+        .insert(cma_api_rest::DelegatedCredential::new("fixture".into()));
+    *request.method_mut() = axum::http::Method::POST;
+    *request.body_mut() = Body::from(payload.to_string());
+    request
+        .headers_mut()
+        .insert("content-type", HeaderValue::from_static("application/json"));
+    request.headers_mut().insert(
+        "idempotency-key",
+        HeaderValue::from_static("binding-observation"),
+    );
+    router.clone().oneshot(request).await.unwrap()
+}
+
+#[tokio::test]
+async fn binding_refuses_stale_generation_before_provider_resolution() {
+    let (router, principal) = agent::binding_router().await;
+    let response = submit_binding_request(
+        &router,
+        &principal,
+        json!({
+            "conversation":"conversation-external", "stream":true, "input":"Hello",
+            "binding_generation":principal.generation()+1,
+            "event_context":{"schema_version":2}
+        }),
+    )
+    .await;
+    assert_eq!(response.status(), 409);
+    assert!(!response.headers().contains_key("x-cma-response-id"));
+    assert!(!response.headers().contains_key("retry-after"));
+    let body: Value =
+        serde_json::from_slice(&to_bytes(response.into_body(), 4096).await.unwrap()).unwrap();
+    assert_eq!(body["error"]["code"], "binding_generation_changed");
+    assert_eq!(body["error"]["param"], "binding_generation");
+}
+
+#[tokio::test]
+async fn binding_checks_both_event_schema_versions_before_resolution() {
+    let (router, principal) = agent::binding_router().await;
+    for (envelope, activity, id) in [
+        (2, json!(1), json!("event-1")),
+        (1, json!(2), json!("event-1")),
+        (1, json!(1.0), json!("event-1")),
+        (1, json!(1), Value::Null),
+    ] {
+        let response = submit_binding_request(&router, &principal, json!({
+            "conversation":"conversation-external", "stream":true, "input":"Hello",
+            "event_context":{
+                "schema_version":envelope, "channel_id":"channel", "conversation_id":"conversation-external",
+                "activity":{"schema_version":activity, "event_id":id}, "event_ref":"reference"
+            }
+        })).await;
+        assert_eq!(response.status(), 422);
+        assert!(!response.headers().contains_key("x-cma-response-id"));
+        let body: Value =
+            serde_json::from_slice(&to_bytes(response.into_body(), 4096).await.unwrap()).unwrap();
+        assert_eq!(body["error"]["code"], "invalid_event_context");
+        assert_eq!(body["error"]["param"], "event_context");
+    }
+}

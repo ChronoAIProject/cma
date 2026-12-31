@@ -1,0 +1,7 @@
+--- a/src/replay_rules_spec.rs
++++ b/src/replay_rules_spec.rs
+@@ -1426,3 +1426,3 @@
+             BindingContextRead::Setup(next) => setup_ready && next == retained,
+-            BindingContextRead::Retained(next) => !setup_ready && next == retained,
++            BindingContextRead::Retained(next) => next == retained,
+         }

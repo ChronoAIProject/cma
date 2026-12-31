@@ -1,0 +1,7 @@
+--- a/src/replay_rules_spec.rs
++++ b/src/replay_rules_spec.rs
+@@ -1364,3 +1364,3 @@
+             BindingResponse::GenerationChanged => error is Conflict && submission,
+-            BindingResponse::Preparing => error is Conflict && !submission,
++            BindingResponse::Preparing => error is Conflict,
+             BindingResponse::Unavailable => error is Other,

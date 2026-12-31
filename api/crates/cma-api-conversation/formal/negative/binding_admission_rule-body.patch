@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -2866,3 +2866,3 @@
+         | BindingAdmissionFailure::AccessMissing
+-        | BindingAdmissionFailure::StoreMissing => BindingAdmission::Missing,
++        | BindingAdmissionFailure::StoreMissing => BindingAdmission::Retry,
+         BindingAdmissionFailure::NotAdmissible => BindingAdmission::NotAdmissible,

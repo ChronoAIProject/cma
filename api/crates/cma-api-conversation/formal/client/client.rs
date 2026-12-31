@@ -1,3 +1,10 @@
+use cma_api_conversation::BindingSource;
+use cma_api_conversation::{
+    binding_admission, binding_context_read, binding_response, context_event, provider_refusal,
+    retained_conflict, setup_decision, BindingAdmission, BindingAdmissionFailure, BindingContextRead,
+    BindingFailure, BindingResponse, ProviderRefusal, RetainedConflict, RetainedRead,
+    SetupDecision, SetupFailure,
+};
 use cma_api_conversation::{
     approval_active_turn, approval_binding, approval_character, approval_header, approval_identity,
     approval_inbox, approval_next, approval_payload, approval_read_path, approval_retained,
@@ -855,18 +862,18 @@ verus! {
         assert(accepted == (matches_caller && (expected.is_none() || expected == Some(current))));
     }
 
-    pub fn check_binding_service(binding_credential: bool, service: Option<u64>) {
-        let direct = binding_service(false, Some(17u64));
-        assert(direct == Ok(None)); // checks binding_service_rule with check_binding_service in binding_aliases_and_agent_ids_share_receipts_and_conceal_foreign_conversations
-        let bound = binding_service(true, Some(17u64));
+    pub fn check_binding_service(source: BindingSource, service: Option<u64>) {
+        let direct = binding_service(BindingSource::Retained, Some(17u64));
+        assert(direct == Ok(None)); // checks binding_service_rule with check_binding_service in binding_conceals_matching_subject_with_a_different_capability_set
+        let bound = binding_service(BindingSource::Binding, Some(17u64));
         assert(bound == Ok(Some(17)));
-        let unavailable = binding_service::<u64>(true, None);
+        let unavailable = binding_service::<u64>(BindingSource::Binding, None);
         assert(unavailable == Err(BindingServiceUnavailable));
 
-        let selected = binding_service(binding_credential, service);
-        assert(selected.is_err() == (binding_credential && service.is_none()));
-        assert((selected == Ok(None)) == !binding_credential);
-        if binding_credential && service.is_some() {
+        let selected = binding_service(source, service);
+        assert(selected.is_err() == (source is Binding && service.is_none()));
+        assert((selected == Ok(None)) == !(source is Binding));
+        if matches!(source, BindingSource::Binding) && service.is_some() {
             assert(selected == Ok(service));
         }
     }
@@ -1007,27 +1014,27 @@ verus! {
         }
     }
 
-    pub fn check_event_context_key(present: bool, caller: u64, binding_credential: bool) {
+    pub fn check_event_context_key(present: bool, caller: u64, source: BindingSource) {
         let other = require_event_context_key(EventContextCaller::Authenticated {
-            caller: 7u64, binding_credential: false,
+            caller: 7u64, source: BindingSource::Independent,
         });
         assert(other == Err(EventContextKeyRefusal::BindingRequired)); // checks event_context_key_rule with check_event_context_key in event_context_distinguishes_missing_and_non_binding_credentials
         let missing = require_event_context_key::<u64>(EventContextCaller::Missing);
         assert(missing == Err(EventContextKeyRefusal::Unauthenticated));
         let binding = require_event_context_key(EventContextCaller::Authenticated {
-            caller: 7u64, binding_credential: true,
+            caller: 7u64, source: BindingSource::Binding,
         });
         assert(binding == Ok(7));
 
         let input = if present {
-            EventContextCaller::Authenticated { caller, binding_credential }
+            EventContextCaller::Authenticated { caller, source }
         } else {
             EventContextCaller::Missing
         };
         let access = require_event_context_key(input);
-        assert((access == Ok(caller)) == (present && binding_credential));
+        assert((access == Ok(caller)) == (present && source is Binding));
         assert((access == Err(EventContextKeyRefusal::Unauthenticated)) == !present);
-        assert((access == Err(EventContextKeyRefusal::BindingRequired)) == (present && !binding_credential));
+        assert((access == Err(EventContextKeyRefusal::BindingRequired)) == (present && !(source is Binding)));
     }
 
     pub fn check_event_context_version(envelope: u16, activity: Option<u64>) {
@@ -2213,5 +2220,74 @@ verus! {
         assert(hidden == ApprovalVisibility::Hide);
         let report = approval_visibility(ApprovalOutput::ToolOutput, false, true);
         assert(report == ApprovalVisibility::Keep);
+    }
+
+    pub fn check_binding_response() {
+        let changed = binding_response(true, BindingFailure::Conflict);
+        assert(changed == BindingResponse::GenerationChanged); // checks binding_response_rule with check_binding_response in binding_refuses_stale_generation_before_provider_resolution
+        let preparing = binding_response(false, BindingFailure::Conflict);
+        assert(preparing == BindingResponse::Preparing);
+        let refused = binding_response(false, BindingFailure::Forbidden);
+        assert(refused == BindingResponse::Conceal);
+    }
+
+    pub fn check_provider_refusal() {
+        let unavailable = provider_refusal(ProviderRefusal::SenderUnavailable);
+        assert(unavailable == (503, Some(5))); // checks provider_refusal_rule with check_provider_refusal in binding_refuses_stale_generation_before_provider_resolution
+        let denied = provider_refusal(ProviderRefusal::SenderInvalid);
+        assert(denied == (403, None));
+        let preparing = provider_refusal(ProviderRefusal::NotReady);
+        assert(preparing == (429, Some(2)));
+    }
+
+    pub fn check_setup_decision() {
+        let refused = setup_decision::<u64>(Err(SetupFailure::Forbidden));
+        assert(refused == SetupDecision::Forbidden); // checks setup_decision_rule with check_setup_decision in binding_checks_both_event_schema_versions_before_resolution
+        let absent = setup_decision::<u64>(Ok(None));
+        assert(absent == SetupDecision::Retained);
+        let value = 8u64;
+        let found = setup_decision(Ok(Some(&value)));
+        assert(found == SetupDecision::Deliver);
+    }
+
+    pub fn check_context_event() {
+        let unsupported = context_event(1, Some(2), Some("event"));
+        assert(unsupported.is_none()); // checks context_event_rule with check_context_event in binding_checks_both_event_schema_versions_before_resolution
+        let missing = context_event(1, Some(1), None);
+        assert(missing.is_none());
+        let event = context_event(1, Some(1), Some("event"));
+        assert(event == Some("event"));
+    }
+
+    pub fn check_binding_admission() {
+        let absent = binding_admission(BindingAdmissionFailure::StoreMissing);
+        assert(absent == BindingAdmission::Missing); // checks binding_admission_rule with check_binding_admission in binding_refuses_stale_generation_before_provider_resolution
+        let aborted = binding_admission(BindingAdmissionFailure::KnownAborted);
+        assert(aborted == BindingAdmission::Retry);
+        let refused = binding_admission(BindingAdmissionFailure::NotAdmissible);
+        assert(refused == BindingAdmission::NotAdmissible);
+        let conflict = binding_admission(BindingAdmissionFailure::KeyConflict);
+        assert(conflict == BindingAdmission::KeyConflict);
+    }
+
+    pub fn check_retained_conflict() {
+        let record = 7u64;
+        let found = retained_conflict::<u64,u8>(Ok(Some(&record)));
+        assert(found == RetainedConflict::KeyReused); // checks retained_conflict_rule with check_retained_conflict in binding_refuses_stale_generation_before_provider_resolution
+        let absent = retained_conflict::<u64,u8>(Ok(None));
+        assert(absent == RetainedConflict::OrdinaryConflict);
+        let failure = retained_conflict::<u64,u8>(Err(&1u8));
+        assert(failure == RetainedConflict::ReadFailure);
+    }
+
+    pub fn check_binding_context_read() {
+        let setup = 1u8;
+        let credential = 2u8;
+        let first = binding_context_read(Some(&setup), Some(&credential), true);
+        assert(first == BindingContextRead::Setup(RetainedRead::Buffered)); // checks binding_context_read_rule with check_binding_context_read in event_context_distinguishes_missing_and_non_binding_credentials
+        let unavailable = binding_context_read(Some(&setup), None::<&u8>, true);
+        assert(unavailable == BindingContextRead::Retained(RetainedRead::Buffered));
+        let retained = binding_context_read(None::<&u8>, Some(&credential), false);
+        assert(retained == BindingContextRead::Retained(RetainedRead::Direct));
     }
 }

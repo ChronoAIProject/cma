@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -2885,3 +2885,3 @@
+     match observation {
+-        Ok(Some(_)) => RetainedConflict::KeyReused,
++        Ok(Some(_)) => RetainedConflict::OrdinaryConflict,
+         Ok(None) => RetainedConflict::OrdinaryConflict,

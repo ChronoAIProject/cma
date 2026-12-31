@@ -1,0 +1,7 @@
+--- a/src/replay_rules_spec.rs
++++ b/src/replay_rules_spec.rs
+@@ -1398,3 +1398,3 @@
+     pub open spec fn context_event_rule(envelope: u16, activity: Option<u64>, event: Option<&str>, result: Option<&str>) -> bool {
+-        if envelope == 1 && activity == Some(1) { result == event } else { result is None }
++        if envelope == 1 && activity == Some(2) { result == event } else { result is None }
+     }

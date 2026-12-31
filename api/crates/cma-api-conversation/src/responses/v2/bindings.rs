@@ -1,12 +1,29 @@
 use super::{error, ResponsesV2State};
 use crate::replay_rules::{
-    binding_resolution, binding_service, BindingCaller, BindingResolution, StoredBindingOwner,
+    binding_resolution, binding_service, BindingCaller, BindingResolution, BindingSource,
+    StoredBindingOwner,
 };
+use crate::replay_rules::{binding_response, BindingFailure, BindingResponse};
 use crate::AuthenticatedResourceCaller;
 use axum::{http::StatusCode, response::Response};
 use layer2_core::{resource_access::CredentialSource, sandbox::binding::BindingError, AgentId};
 
+impl From<CredentialSource> for BindingSource {
+    // formal: no decision — Preserve the exact credential source variant from the authenticated caller.
+    fn from(source: CredentialSource) -> Self {
+        match source {
+            CredentialSource::Retained => Self::Retained,
+            CredentialSource::Delegated { .. } => Self::Delegated,
+            CredentialSource::Binding => Self::Binding,
+            CredentialSource::Independent { .. } => Self::Independent,
+            CredentialSource::IdentityProxy { .. } => Self::IdentityProxy,
+            CredentialSource::RequestBoundRead { .. } => Self::RequestBoundRead,
+        }
+    }
+}
+
 impl ResponsesV2State {
+    // formal: core — Use the original service and generation when reading the binding policy. | replay_rules::binding_response
     pub(super) async fn submission_policy(
         &self,
         auth: &AuthenticatedResourceCaller,
@@ -19,15 +36,7 @@ impl ResponsesV2State {
         bindings
             .submission_policy(&auth.context.credential.credential_id, expected)
             .await
-            .map_err(|value| match value {
-                layer2_core::sandbox::binding::BindingError::Conflict => Box::new(error::error(
-                    StatusCode::CONFLICT,
-                    "binding_generation_changed",
-                    "This event belongs to an unavailable binding generation. Send a new message.",
-                    Some("binding_generation"),
-                )),
-                other => binding_error(other),
-            })
+            .map_err(|value| binding_failure(value, true))
     }
 
     // formal: blocked — Async BindingAccessService authenticates and executes the verified resolution and event order. | replay_rules::binding_service | replay_rules::binding_resolution
@@ -39,7 +48,7 @@ impl ResponsesV2State {
         event: Option<&mut layer2_core::sandbox::agent_io::ExternalEventContext>,
     ) -> Result<AgentId, Box<Response>> {
         let Some(bindings) = binding_service(
-            auth.context.credential_source == CredentialSource::Binding,
+            auth.context.credential_source.into(),
             self.bindings.as_ref(),
         )
         .map_err(|_| Box::new(error::unavailable()))?
@@ -97,6 +106,7 @@ fn authorization_tags(authorization: &layer2_core::Authorization) -> Vec<u8> {
         .collect()
 }
 
+// formal: no decision — Render the fixed binding concealment response.
 fn not_found() -> Box<Response> {
     Box::new(error::error(
         StatusCode::NOT_FOUND,
@@ -105,15 +115,32 @@ fn not_found() -> Box<Response> {
         Some("conversation"),
     ))
 }
+// formal: no decision — Forward the provider failure to the conversation response mapper.
 fn binding_error(error: BindingError) -> Box<Response> {
-    match error {
-        BindingError::AdmissionPaused => Box::new(super::error::admission_paused()),
-        BindingError::GlobalCapacityReached => Box::new(super::error::home_capacity()),
-        BindingError::NotFound | BindingError::Forbidden => not_found(),
-        // A reserved conversation is not admissible until its Agent is ready.
-        // Use the provider contract's retryable capacity response so a gateway
-        // keeps the original event and idempotency key during preparation.
-        BindingError::Conflict => {
+    binding_failure(error, false)
+}
+
+// formal: core — Project the provider error tag and execute the selected refusal. | replay_rules::binding_response
+fn binding_failure(error: BindingError, submission: bool) -> Box<Response> {
+    let tag = match error {
+        BindingError::AdmissionPaused => BindingFailure::Paused,
+        BindingError::GlobalCapacityReached => BindingFailure::Capacity,
+        BindingError::NotFound => BindingFailure::Missing,
+        BindingError::Forbidden => BindingFailure::Forbidden,
+        BindingError::Conflict => BindingFailure::Conflict,
+        _ => BindingFailure::Other,
+    };
+    match binding_response(submission, tag) {
+        BindingResponse::Paused => Box::new(super::error::admission_paused()),
+        BindingResponse::Capacity => Box::new(super::error::home_capacity()),
+        BindingResponse::Conceal => not_found(),
+        BindingResponse::GenerationChanged => Box::new(error::error(
+            StatusCode::CONFLICT,
+            "binding_generation_changed",
+            "This event belongs to an unavailable binding generation. Send a new message.",
+            Some("binding_generation"),
+        )),
+        BindingResponse::Preparing => {
             let mut response = super::error::error(
                 StatusCode::TOO_MANY_REQUESTS,
                 "conversation_not_ready",
@@ -127,7 +154,7 @@ fn binding_error(error: BindingError) -> Box<Response> {
                 .insert("retry-after", axum::http::HeaderValue::from_static("6"));
             Box::new(response)
         }
-        _ => Box::new(super::error::unavailable()),
+        BindingResponse::Unavailable => Box::new(super::error::unavailable()),
     }
 }
 
