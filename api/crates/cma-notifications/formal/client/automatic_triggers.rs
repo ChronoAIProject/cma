@@ -107,4 +107,11 @@ pub fn check_automatic_copy() {
     assert(off == Some(AutomaticCopy::FirstReminder) && on == Some(AutomaticCopy::SecondReminderWithDeletion { earliest_at: 90 }) && missing is None && paused == Some(AutomaticCopy::RuntimeUpdateFailedPaused { version: "v1" }) && running == Some(AutomaticCopy::RuntimeUpdateFailedRunning { version: "v2" })); // checks automatic_copy_result with automatic_triggers::check_automatic_copy in automatic_copy_uses_current_policy_and_retained_runtime
 }
 
+pub fn check_automatic_text() {
+    let off = automatic_text_parts(AutomaticCopy::FirstReminder, "Studio");
+    let on = automatic_text_parts(AutomaticCopy::SecondReminderWithDeletion { earliest_at: 90 }, "Studio");
+    let failed = automatic_text_parts(AutomaticCopy::RuntimeUpdateFailedPaused { version: "v1" }, "Studio");
+    assert(off@ =~= seq![TextPart::Text("Studio"), TextPart::Text(" has been paused for 30 days. Resume it if you still need it."), TextPart::Text(""), TextPart::Text(""), TextPart::Text("")] && on@[2] == TextPart::DeletionDate(90) && failed@[3] == TextPart::Text("v1") && failed@[4] == TextPart::Text(" and is paused.")); // checks automatic_text_result with automatic_triggers::check_automatic_text in automatic_text_parts_use_name_date_and_retained_version
+}
+
 }

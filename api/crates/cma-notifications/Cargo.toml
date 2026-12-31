@@ -253,6 +253,10 @@ items = [
     "triggers::AutomaticUpsert::insert_only",
     "triggers::plan_automatic_upsert",
     "triggers::plan_automatic_copy",
+    "triggers::TextPart",
+    "triggers::TextPart::Text",
+    "triggers::TextPart::DeletionDate",
+    "triggers::automatic_text_parts",
 ]
 
 [[package.metadata.cma.does_not]]

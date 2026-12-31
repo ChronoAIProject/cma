@@ -152,4 +152,19 @@ pub open spec fn automatic_copy_result(
     }
 }
 
+pub open spec fn automatic_text_result(copy: AutomaticCopy<'_>, name: &str, result: [TextPart<'_>; 5]) -> bool {
+    result@ =~= (match copy {
+        AutomaticCopy::SandboxPaused => seq![TextPart::Text("Sandbox "), TextPart::Text(name), TextPart::Text(" is paused."), TextPart::Text(""), TextPart::Text("")],
+        AutomaticCopy::FirstReminder => seq![TextPart::Text(name), TextPart::Text(" has been paused for 30 days. Resume it if you still need it."), TextPart::Text(""), TextPart::Text(""), TextPart::Text("")],
+        AutomaticCopy::FirstReminderWithDeletion => seq![TextPart::Text(name), TextPart::Text(" has been paused for 30 days. Resume it to keep it. Paused Sandboxes can be deleted after 90 days."), TextPart::Text(""), TextPart::Text(""), TextPart::Text("")],
+        AutomaticCopy::SecondReminder => seq![TextPart::Text(name), TextPart::Text(" is still paused. Resume it if you still need it."), TextPart::Text(""), TextPart::Text(""), TextPart::Text("")],
+        AutomaticCopy::SecondReminderWithDeletion { earliest_at } => seq![TextPart::Text(name), TextPart::Text(" is still paused and can be deleted from "), TextPart::DeletionDate(earliest_at), TextPart::Text(" on. Resume it to keep it."), TextPart::Text("")],
+        AutomaticCopy::AgentApprovalNeeded => seq![TextPart::Text("Agent "), TextPart::Text(name), TextPart::Text(" needs your approval to continue. Review the request."), TextPart::Text(""), TextPart::Text("")],
+        AutomaticCopy::RuntimeUpdateFinished => seq![TextPart::Text("Sandbox "), TextPart::Text(name), TextPart::Text(" finished updating."), TextPart::Text(""), TextPart::Text("")],
+        AutomaticCopy::RuntimeUpdateFailedRunning { version } => seq![TextPart::Text("The runtime update for Sandbox "), TextPart::Text(name), TextPart::Text(" failed. It is now on "), TextPart::Text(version), TextPart::Text(" and is running.")],
+        AutomaticCopy::RuntimeUpdateFailedPaused { version } => seq![TextPart::Text("The runtime update for Sandbox "), TextPart::Text(name), TextPart::Text(" failed. It is now on "), TextPart::Text(version), TextPart::Text(" and is paused.")],
+        AutomaticCopy::CreditUsedUp => seq![TextPart::Text("Credit is used up. You can still view your history. Add credit to use your Sandboxes and Agents again."), TextPart::Text(""), TextPart::Text(""), TextPart::Text(""), TextPart::Text("")],
+    })
+}
+
 }

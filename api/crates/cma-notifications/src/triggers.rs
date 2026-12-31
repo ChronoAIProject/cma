@@ -439,3 +439,88 @@ pub fn plan_automatic_copy<'a>(
         AutomaticKind::CreditUsedUp => AutomaticCopy::CreditUsedUp,
     })
 }
+
+/// A deletion date is rendered by the inbox using its existing date formatter.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum TextPart<'a> {
+    Text(&'a str),
+    DeletionDate(i64),
+}
+
+/// Interpolate the name and retained fields from the authorized inbox read.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures automatic_text_result(copy, name, result)))]
+pub fn automatic_text_parts<'a>(copy: AutomaticCopy<'a>, name: &'a str) -> [TextPart<'a>; 5] {
+    match copy {
+        AutomaticCopy::SandboxPaused => [
+            TextPart::Text("Sandbox "),
+            TextPart::Text(name),
+            TextPart::Text(" is paused."),
+            TextPart::Text(""),
+            TextPart::Text(""),
+        ],
+        AutomaticCopy::FirstReminder => [
+            TextPart::Text(name),
+            TextPart::Text(" has been paused for 30 days. Resume it if you still need it."),
+            TextPart::Text(""),
+            TextPart::Text(""),
+            TextPart::Text(""),
+        ],
+        AutomaticCopy::FirstReminderWithDeletion => [
+            TextPart::Text(name),
+            TextPart::Text(" has been paused for 30 days. Resume it to keep it. Paused Sandboxes can be deleted after 90 days."),
+            TextPart::Text(""),
+            TextPart::Text(""),
+            TextPart::Text(""),
+        ],
+        AutomaticCopy::SecondReminder => [
+            TextPart::Text(name),
+            TextPart::Text(" is still paused. Resume it if you still need it."),
+            TextPart::Text(""),
+            TextPart::Text(""),
+            TextPart::Text(""),
+        ],
+        AutomaticCopy::SecondReminderWithDeletion { earliest_at } => [
+            TextPart::Text(name),
+            TextPart::Text(" is still paused and can be deleted from "),
+            TextPart::DeletionDate(earliest_at),
+            TextPart::Text(" on. Resume it to keep it."),
+            TextPart::Text(""),
+        ],
+        AutomaticCopy::AgentApprovalNeeded => [
+            TextPart::Text("Agent "),
+            TextPart::Text(name),
+            TextPart::Text(" needs your approval to continue. Review the request."),
+            TextPart::Text(""),
+            TextPart::Text(""),
+        ],
+        AutomaticCopy::RuntimeUpdateFinished => [
+            TextPart::Text("Sandbox "),
+            TextPart::Text(name),
+            TextPart::Text(" finished updating."),
+            TextPart::Text(""),
+            TextPart::Text(""),
+        ],
+        AutomaticCopy::RuntimeUpdateFailedRunning { version } => [
+            TextPart::Text("The runtime update for Sandbox "),
+            TextPart::Text(name),
+            TextPart::Text(" failed. It is now on "),
+            TextPart::Text(version),
+            TextPart::Text(" and is running."),
+        ],
+        AutomaticCopy::RuntimeUpdateFailedPaused { version } => [
+            TextPart::Text("The runtime update for Sandbox "),
+            TextPart::Text(name),
+            TextPart::Text(" failed. It is now on "),
+            TextPart::Text(version),
+            TextPart::Text(" and is paused."),
+        ],
+        AutomaticCopy::CreditUsedUp => [
+            TextPart::Text("Credit is used up. You can still view your history. Add credit to use your Sandboxes and Agents again."),
+            TextPart::Text(""),
+            TextPart::Text(""),
+            TextPart::Text(""),
+            TextPart::Text(""),
+        ],
+    }
+}

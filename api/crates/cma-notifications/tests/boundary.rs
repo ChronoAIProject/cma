@@ -1664,3 +1664,45 @@ fn automatic_copy_uses_current_policy_and_retained_runtime() {
         );
     }
 }
+
+#[test]
+fn automatic_text_parts_use_name_date_and_retained_version() {
+    use cma_notifications::triggers::{automatic_text_parts, AutomaticCopy, TextPart};
+
+    assert_eq!(
+        automatic_text_parts(AutomaticCopy::FirstReminder, "Studio"),
+        [
+            TextPart::Text("Studio"),
+            TextPart::Text(" has been paused for 30 days. Resume it if you still need it."),
+            TextPart::Text(""),
+            TextPart::Text(""),
+            TextPart::Text(""),
+        ]
+    );
+    assert_eq!(
+        automatic_text_parts(
+            AutomaticCopy::SecondReminderWithDeletion { earliest_at: 90 },
+            "Studio"
+        ),
+        [
+            TextPart::Text("Studio"),
+            TextPart::Text(" is still paused and can be deleted from "),
+            TextPart::DeletionDate(90),
+            TextPart::Text(" on. Resume it to keep it."),
+            TextPart::Text(""),
+        ]
+    );
+    assert_eq!(
+        automatic_text_parts(
+            AutomaticCopy::RuntimeUpdateFailedPaused { version: "v1" },
+            "Studio"
+        ),
+        [
+            TextPart::Text("The runtime update for Sandbox "),
+            TextPart::Text("Studio"),
+            TextPart::Text(" failed. It is now on "),
+            TextPart::Text("v1"),
+            TextPart::Text(" and is paused."),
+        ]
+    );
+}
