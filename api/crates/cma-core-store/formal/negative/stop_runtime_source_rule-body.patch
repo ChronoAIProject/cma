@@ -1,0 +1,7 @@
+--- a/src/agent_stop_runtime/rules.rs
++++ b/src/agent_stop_runtime/rules.rs
+@@ -226,3 +226,3 @@
+                 && stored_text(agent.conversation, old.conversation)
+-                && old.revive_fence < pause_fence
++                && old.revive_fence <= pause_fence
+                 && old.binding.runtime == replaced.runtime

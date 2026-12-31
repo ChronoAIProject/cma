@@ -1,0 +1,7 @@
+--- a/src/agent_stop_runtime/rules.rs
++++ b/src/agent_stop_runtime/rules.rs
+@@ -87,3 +87,3 @@
+         && runtime.home == previous.home
+-        && runtime.generation > previous.generation
++        && runtime.generation >= previous.generation
+         && !runtime.boot.is_empty()

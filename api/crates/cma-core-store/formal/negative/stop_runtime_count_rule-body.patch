@@ -1,0 +1,7 @@
+--- a/src/agent_stop_runtime/rules.rs
++++ b/src/agent_stop_runtime/rules.rs
+@@ -242,3 +242,3 @@
+         Some(replaced) if replaced >= stopped && replaced - stopped < page as u64 => {
+-            let count = replaced - stopped + 2;
++            let count = replaced - stopped + 1;
+             if count <= page as u64 {

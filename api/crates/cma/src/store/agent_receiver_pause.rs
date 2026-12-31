@@ -8,6 +8,5 @@ mod replacement_tests;
 
 pub(crate) use cma_core_store::agent_receiver_pause::pause_receipt_sha256;
 pub(super) use cma_core_store::agent_receiver_pause::{
-    committed_replacement, committed_revive_failure, retain_revive_predecessor, RetirementPause,
-    RetirementReplacement, RevivePauseProof,
+    committed_revive_failure, retain_revive_predecessor, RetirementPause, RetirementReplacement,
 };

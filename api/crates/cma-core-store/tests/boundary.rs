@@ -1643,6 +1643,8 @@ mod publication_receipt;
 mod publication_step;
 #[path = "boundary/publication_write.rs"]
 mod publication_write;
+#[path = "boundary/receiver_pause.rs"]
+mod receiver_pause;
 #[path = "boundary/recovery_discovery.rs"]
 mod recovery_discovery;
 #[path = "boundary/recovery_observations.rs"]
@@ -1653,8 +1655,6 @@ mod restart_dispatch;
 mod restart_dispatch_record;
 #[path = "boundary/restart_pin.rs"]
 mod restart_pin;
-#[path = "boundary/receiver_pause.rs"]
-mod receiver_pause;
 #[path = "boundary/restart_predecessor.rs"]
 mod restart_predecessor;
 #[path = "boundary/restart_ready.rs"]
@@ -1725,6 +1725,8 @@ mod startup_source;
 mod startup_write;
 #[path = "boundary/stop_evidence.rs"]
 mod stop_evidence;
+#[path = "boundary/stop_runtime.rs"]
+mod stop_runtime;
 #[path = "boundary/title_history.rs"]
 mod title_history;
 #[path = "boundary/transaction_publication.rs"]

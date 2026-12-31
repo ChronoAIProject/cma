@@ -20,7 +20,7 @@ use layer3_adapter::{
 use mongodb::bson::{doc, Bson, Document};
 use serde::{Deserialize, Serialize};
 
-const COMPLETED: &str = "2026-09-05T00:00:45Z";
+pub(super) const COMPLETED: &str = "2026-09-05T00:00:45Z";
 
 /// A stored receipt as the runtime owner keeps it: a Stop with its reply, or another control.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -202,8 +202,22 @@ fn an_owner_stop_is_read_back_from_its_own_reply() {
     assert_eq!(none.unwrap(), None);
 }
 
+/// A stopped Agent with the acknowledged Stop of its owner.
+pub(super) fn acknowledged() -> (Agent, ActiveOpLease, Document) {
+    let (mut agent, lease, receipt) = stopping();
+    let time = COMPLETED.to_owned();
+    let kept = OwnerStopAcknowledgement::from_effect(&agent, &lease, &receipt, parts, time);
+    let mut row = kept.unwrap().settlement_fields().unwrap();
+    row.insert("op_lease", record_bson(&lease).unwrap());
+    agent.status = AgentStatus::Stopped;
+    agent.requested_stop_reason = None;
+    agent.stop_reason = Some(AgentStopReason::Owner);
+    agent.stopped_at = Some(COMPLETED.into());
+    (agent, lease, row)
+}
+
 /// A stopped Agent whose unfinished Restart was stopped again at the next fence.
-fn rolled_back() -> (Agent, ActiveOpLease, Document) {
+pub(super) fn rolled_back() -> (Agent, ActiveOpLease, Document) {
     let mut agent = super::retained_decisions::agent();
     agent.status = AgentStatus::Stopped;
     agent.requested_stop_reason = None;

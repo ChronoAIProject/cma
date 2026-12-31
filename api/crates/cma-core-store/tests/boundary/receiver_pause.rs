@@ -75,7 +75,7 @@ fn native_runtime(home: &SandboxHome) -> Option<String> {
     Some(format!("agent-sandbox:{name}:{}", authority.sandbox_uid))
 }
 
-fn lease(id: &str, kind: MajorOpKind, fence: u64) -> ActiveOpLease {
+pub(super) fn lease(id: &str, kind: MajorOpKind, fence: u64) -> ActiveOpLease {
     let mut lease: ActiveOpLease = deserialize_from_document(doc! {
         "op_id": id, "op_kind": "pause_sandbox", "op_fence": 1_i64, "admitted_fence": 6_i64,
         "owner_member": "member", "lease_until_ms": 100_i64, "deadline_at_ms": 200_i64,
@@ -86,7 +86,7 @@ fn lease(id: &str, kind: MajorOpKind, fence: u64) -> ActiveOpLease {
     lease
 }
 
-fn binding(generation: u64, boot: &str, image: &str) -> RuntimeBinding {
+pub(super) fn binding(generation: u64, boot: &str, image: &str) -> RuntimeBinding {
     RuntimeBinding {
         runtime_id: RUNTIME.into(),
         runtime_version: image.into(),
@@ -96,18 +96,19 @@ fn binding(generation: u64, boot: &str, image: &str) -> RuntimeBinding {
     }
 }
 
-fn digest(digit: &str) -> String {
+pub(super) fn digest(digit: &str) -> String {
     digit.repeat(64)
 }
 
+/// A stored Sandbox with the records of its last operation.
 #[derive(Clone)]
-struct Case {
-    row: Document,
-    parent: Sandbox,
+pub(super) struct Case {
+    pub(super) row: Document,
+    pub(super) parent: Sandbox,
 }
 
 impl Case {
-    fn lease(&self) -> ActiveOpLease {
+    pub(super) fn lease(&self) -> ActiveOpLease {
         self.parent.operation_lease().unwrap().clone()
     }
 
@@ -169,7 +170,7 @@ impl Case {
     }
 
     /// The row as the collection keeps it.
-    fn stored(&self) -> Document {
+    pub(super) fn stored(&self) -> Document {
         let mut row = self.row.clone();
         row.insert("record", serialize_to_document(&self.parent).unwrap());
         row.insert("op_lease", serialize_to_document(&self.lease()).unwrap());
@@ -177,26 +178,31 @@ impl Case {
     }
 }
 
-fn identity(parent: &Sandbox) -> String {
+pub(super) fn identity(parent: &Sandbox) -> String {
     let home = parent.lifecycle.home.as_ref().unwrap();
     home.attachment().unwrap().identity().unwrap()
 }
 
 /// A Sandbox whose third start was paused.
-fn paused() -> Case {
+pub(super) fn paused() -> Case {
+    paused_at(3, "first")
+}
+
+/// A Sandbox that was paused on this start.
+pub(super) fn paused_at(generation: u64, boot: &str) -> Case {
     let mut parent = sandbox("sbx_receiver");
     parent.status = SandboxStatus::Paused;
     parent.lifecycle.home = Some(Box::new(native_home(&parent.id)));
     let home_identity = identity(&parent);
     parent.lifecycle.home_recovery = Some(Box::new(SandboxHomeRecovery {
         home_identity: home_identity.clone(),
-        source_generation: 3,
+        source_generation: generation,
         resume_pause: None,
     }));
-    let stopped = binding(3, "first", "before");
+    let stopped = binding(generation, boot, "before");
     let target = QuiescenceTarget::RetainedRuntime {
         runtime_id: RUNTIME.into(),
-        boot_id: "first".into(),
+        boot_id: boot.into(),
         home_identity: home_identity.clone(),
     };
     let row = doc! {
@@ -208,23 +214,29 @@ fn paused() -> Case {
         "op_terminal_result": {"op_fence": 8_i64, "sha256": digest("c")},
     };
     parent.lifecycle.suspended_runtime = Some(Box::new(stopped));
-    parent.lifecycle.runtime_generation_high_water = 3;
+    parent.lifecycle.runtime_generation_high_water = generation;
     parent.hydrate_operation_lease(Some(lease("pause", MajorOpKind::PauseSandbox, 8)));
     Case { row, parent }
 }
 
 /// The same Sandbox after a Revive started it for the fourth time.
-fn revived() -> Case {
+pub(super) fn revived() -> Case {
+    revived_as(paused(), "second")
+}
+
+/// This paused Sandbox after a Revive gave it its next start.
+pub(super) fn revived_as(paused: Case, boot: &str) -> Case {
     let Case {
         mut row,
         mut parent,
-    } = paused();
+    } = paused;
+    let generation = parent.lifecycle.runtime_generation_high_water + 1;
     let revive = lease("revive", MajorOpKind::ReviveSandbox, 9);
     retain_revive_predecessor(&mut row, &parent, &revive).unwrap();
     row.insert(
         "op_revive_dispatch",
         doc! {
-            "runtime_id": RUNTIME, "boot_id": "second", "home_identity": identity(&parent),
+            "runtime_id": RUNTIME, "boot_id": boot, "home_identity": identity(&parent),
             "payload_sha256": digest("d"),
         },
     );
@@ -235,14 +247,14 @@ fn revived() -> Case {
     );
     parent.status = SandboxStatus::Active;
     parent.lifecycle.suspended_runtime = None;
-    parent.runtime = Some(binding(4, "second", "before"));
-    parent.lifecycle.runtime_generation_high_water = 4;
+    parent.runtime = Some(binding(generation, boot, "before"));
+    parent.lifecycle.runtime_generation_high_water = generation;
     parent.hydrate_operation_lease(Some(revive));
     Case { row, parent }
 }
 
 /// The same Sandbox after an image update started it for the fourth time.
-fn updated() -> Case {
+pub(super) fn updated() -> Case {
     let Case { row, mut parent } = revived();
     let update = lease("update", MajorOpKind::UpdateSandboxImage, 9);
     let target = ImageUpdateTarget {
@@ -272,7 +284,7 @@ fn updated() -> Case {
 }
 
 /// The paused Sandbox after a Revive of it was rolled back.
-fn failed_revive() -> Case {
+pub(super) fn failed_revive() -> Case {
     let mut case = paused();
     case.row.insert("op_committed_phase", "fencing_rollback");
     case.row.insert("op_rollback_cause", "deadline");

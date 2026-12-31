@@ -1,5 +1,5 @@
-use super::{committed_replacement, retirement::READERS, RetirementReplacement};
-use cma_core_store::agent_receiver_pause as receiver_pause;
+use super::{retirement::READERS, RetirementReplacement};
+use cma_core_store::agent_receiver_pause::{self as receiver_pause, committed_replacement};
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase, SandboxStatus};
 use layer2_core::sandbox::{RuntimeBinding, Sandbox};
 use layer3_adapter::owner_protocol::ReceiverReplacement;

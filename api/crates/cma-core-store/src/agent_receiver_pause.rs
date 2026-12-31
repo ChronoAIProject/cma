@@ -77,7 +77,7 @@ pub fn pause_receipt_sha256(
 }
 
 // formal: blocked — Borrow a binding for the rules. | Layer 2 runtime binding | Each text is borrowed and the generation is copied unchanged. | receiver_pause::a_revive_replaces_its_runtime_only_as_it_is_recorded
-fn bound(binding: &RuntimeBinding) -> BoundRuntime<'_> {
+pub(crate) fn bound(binding: &RuntimeBinding) -> BoundRuntime<'_> {
     BoundRuntime {
         runtime: &binding.runtime_id,
         version: &binding.runtime_version,
