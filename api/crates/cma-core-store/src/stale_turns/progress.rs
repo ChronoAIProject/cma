@@ -8,34 +8,36 @@ use mongodb::bson::{doc, Document};
 use super::{
     positive,
     rules::{
-        progress_hold_name, progress_quiet, progress_step, ProgressRow, ProgressState, ToolChange,
+        progress_hold_name, progress_quiet, progress_start, progress_step, progress_text,
+        ProgressHold, ProgressRow, ProgressState, ProgressText, ToolChange,
     },
     ScanError,
 };
 
 pub const MAX_ROWS: u64 = 128;
 
-// formal: no decision — Name the size and the bounded scalar fields that one progress row returns.
+// formal: core — Return the size of the row, its numbers and the six bounded texts, never the output. | BSON | MongoDB evaluates the projection before it sends the row. | stale_turns::rules::progress_text
 pub fn projection() -> Document {
     doc! {
         "_id": 0,
         "proof_bytes": {"$bsonSize": "$$ROOT"},
         "seq": 1,
-        "at": bounded_string("$record.appended_at", 64),
-        "kind": bounded_string("$record.kind.type", 64),
+        "at": bounded_text(ProgressText::At),
+        "kind": bounded_text(ProgressText::Kind),
         "turn": "$record.kind.turn_sequence",
-        "origin": bounded_string("$record.kind.origin_key", 256),
-        "call": bounded_string("$record.kind.call_id", 256),
-        "status": bounded_string("$record.kind.status", 64),
-        "approval": bounded_string("$record.kind.approval_id", 256),
+        "origin": bounded_text(ProgressText::Origin),
+        "call": bounded_text(ProgressText::Call),
+        "status": bounded_text(ProgressText::Status),
+        "approval": bounded_text(ProgressText::Approval),
     }
 }
 
-// formal: no decision — Build the MongoDB expression that returns one text only up to the supplied size.
-fn bounded_string(path: &str, max_bytes: i32) -> Document {
+// formal: core — Return a stored value only when it is a text within its size, and null otherwise. | BSON | MongoDB tests the type before it measures the text. | stale_turns::rules::progress_text
+fn bounded_text(field: ProgressText) -> Document {
+    let gate = progress_text(field);
     doc! {"$cond": [
-        {"$eq": [{"$type": path}, "string"]},
-        {"$cond": [{"$lte": [{"$strLenBytes": path}, max_bytes]}, path, null]},
+        {(gate.same): [{(gate.type_of): gate.path}, gate.text]},
+        {"$cond": [{(gate.within): [{(gate.size): gate.path}, gate.max_bytes]}, gate.path, null]},
         null,
     ]}
 }
@@ -47,15 +49,10 @@ pub struct Progress {
 }
 
 impl Progress {
-    // formal: no decision — Start before the first row of the turn with the origin of its command.
+    // formal: core — Start before the first row of the turn with the origin of its command. | standard text and set | No tool runs yet. | stale_turns::rules::progress_start
     pub fn new(turn: u64, command: &AgentCommandId) -> Self {
         Self {
-            state: ProgressState {
-                turn,
-                next: turn,
-                latest_at: 0,
-                hold: None,
-            },
+            state: progress_start(turn),
             origin: ["command:", command.as_str()].concat(),
             tools: BTreeSet::new(),
         }
@@ -87,9 +84,17 @@ impl Progress {
         Ok(())
     }
 
-    // formal: core — Return the quiet time of a completely read turn or the public reason that holds it. | standard set | Pass the number of running tools. | stale_turns::rules::progress_quiet
+    // formal: core — Give the reason that holds a turn its public name. | stale_turns::rules::progress_hold_name
     pub fn finish(self, head: u64, now: u64) -> Result<u64, &'static str> {
-        progress_quiet(self.state, head, self.tools.len(), now).map_err(progress_hold_name)
+        match self.quiet(head, now) {
+            Ok(seconds) => Ok(seconds),
+            Err(hold) => Err(progress_hold_name(hold)),
+        }
+    }
+
+    // formal: core — Return the quiet time of a completely read turn or the reason that holds it. | standard set | Pass the number of running tools. | stale_turns::rules::progress_quiet
+    fn quiet(&self, head: u64, now: u64) -> Result<u64, ProgressHold> {
+        progress_quiet(self.state, head, self.tools.len(), now)
     }
 }
 

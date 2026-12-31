@@ -233,4 +233,65 @@ pub open spec fn owned_wraps_rule(
     &&& result.waiting_action == (second && !first)
 }
 
+pub open spec fn owned_page_rule(
+    agents: usize, lane: Lane, after: Option<(&str, i64)>, page: Option<OwnedPage<'_>>,
+) -> bool {
+    match page {
+        None => agents == 0,
+        Some(page) => {
+            &&& agents > 0
+            &&& page.status@ == lane_name(lane)
+            &&& page.limit == -128
+            &&& match page.after {
+                None => after is None,
+                Some(next) => after is Some && owned_after_rule(after->Some_0.0, after->Some_0.1, next),
+            }
+        },
+    }
+}
+
+pub open spec fn point_read_rule(
+    snapshot: bool, remaining: Option<i64>, row_cap: i64, read: PointRead,
+) -> bool {
+    &&& read.snapshot == snapshot
+    &&& match read.transfer_cap {
+        None => remaining is None,
+        Some(cap) => remaining is Some && budget_transfer_cap_rule(remaining->Some_0, row_cap, cap),
+    }
+}
+
+pub open spec fn point_row_rule<B, T>(budget: Option<B>, row: Option<T>, result: PointRow<B, T>) -> bool {
+    match result {
+        PointRow::Missing => row is None,
+        PointRow::Plain(value) => budget is None && row == Some(value),
+        PointRow::Charged(charged, value) => budget == Some(charged) && row == Some(value),
+    }
+}
+
+pub open spec fn progress_start_rule(turn: u64, state: ProgressState) -> bool {
+    &&& state.turn == turn
+    &&& state.next == turn
+    &&& state.latest_at == 0
+    &&& state.hold is None
+}
+
+pub open spec fn progress_text_path(field: ProgressText) -> Seq<char> {
+    match field {
+        ProgressText::At => "$record.appended_at"@,
+        ProgressText::Kind => "$record.kind.type"@,
+        ProgressText::Origin => "$record.kind.origin_key"@,
+        ProgressText::Call => "$record.kind.call_id"@,
+        ProgressText::Status => "$record.kind.status"@,
+        ProgressText::Approval => "$record.kind.approval_id"@,
+    }
+}
+
+pub open spec fn progress_text_rule(field: ProgressText, gate: TextGate) -> bool {
+    let identity = field is Origin || field is Call || field is Approval;
+    &&& gate.path@ == progress_text_path(field)
+    &&& gate.same@ == "$eq"@ && gate.type_of@ == "$type"@ && gate.text@ == "string"@
+    &&& gate.within@ == "$lte"@ && gate.size@ == "$strLenBytes"@
+    &&& gate.max_bytes == (if identity { 256int } else { 64int })
+}
+
 }

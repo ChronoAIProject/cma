@@ -2,14 +2,15 @@
 
 use cma_core_store::stale_turns::{
     positive,
-    progress::Progress,
+    progress::{projection, Progress},
     proof_budget::ProofBudget,
     rules::{
         budget_charge, budget_transfer_cap, lane_page, lane_status, last_page, other_lane,
-        owned_after, owned_step, owned_wraps, scan_claim, scan_lease, scan_move, stored_lane,
-        BudgetCharge, Lane, OwnedStep, OwnedWraps, ScanClaim,
+        owned_after, owned_page, owned_step, owned_wraps, point_read, point_row, scan_claim,
+        scan_lease, scan_move, stored_lane, BudgetCharge, Lane, OwnedStep, OwnedWraps, PointRow,
+        ScanClaim,
     },
-    scan::{OwnedPosition, Page, Position},
+    scan::{OwnedPosition, Page, Position, ScanStore},
     ScanError,
 };
 use layer2_core::{ids::AgentCommandId, sandbox::store::SandboxStoreError, seconds_from_rfc3339};
@@ -346,4 +347,94 @@ fn a_traversal_ends_only_after_both_lanes() {
         wraps(false, true, first, OwnedStep::Restart),
         (false, false, true)
     );
+}
+
+#[test]
+fn an_owned_page_without_an_agent_reads_nothing() {
+    for lane in [Lane::InProgress, Lane::WaitingAction] {
+        assert_eq!(owned_page(0, lane, None), None);
+        assert_eq!(owned_page(0, lane, Some(("agt_a", 2))), None);
+        let first = owned_page(1, lane, None).unwrap();
+        assert_eq!((first.status, first.after), (lane_status(lane), None));
+        let next = owned_page(9, lane, Some(("agt_a", 2))).unwrap();
+        assert_eq!(next.after, Some(owned_after("agt_a", 2)));
+        assert_eq!((first.limit, next.limit), (-128, -128));
+    }
+}
+
+#[tokio::test]
+async fn an_empty_owner_page_ends_the_lane_without_the_server() {
+    let client = mongodb::Client::with_uri_str(
+        "mongodb://127.0.0.1:1/?serverSelectionTimeoutMS=50&connectTimeoutMS=50",
+    )
+    .await
+    .unwrap();
+    let rows = client.database("stale_fixture").collection("rows");
+    let store = ScanStore {
+        state: &rows,
+        agent_commands: &rows,
+        document_schema_version: 1,
+    };
+    let position = OwnedPosition::default();
+    let page = store
+        .owned_page(&[], &position, Lane::InProgress)
+        .await
+        .unwrap();
+    assert!(page.eof && page.rows.is_empty());
+    let agents = [layer2_core::AgentId::from("agt_a".to_owned())];
+    let read = store.owned_page(&agents, &position, Lane::InProgress).await;
+    assert!(matches!(read, Err(ScanError::Mongo(_))));
+    assert!(matches!(store.claim().await, Err(ScanError::Mongo(_))));
+}
+
+#[test]
+fn a_point_read_is_limited_and_charged_only_inside_a_budget() {
+    for snapshot in [false, true] {
+        let plain = point_read(snapshot, None, 7);
+        assert_eq!((plain.snapshot, plain.transfer_cap), (snapshot, None));
+        for (remaining, cap) in [(0, 0), (6, 6), (7, 7), (8, 7)] {
+            let read = point_read(snapshot, Some(remaining), 7);
+            assert_eq!((read.snapshot, read.transfer_cap), (snapshot, Some(cap)));
+        }
+    }
+    assert_eq!(point_row(None::<u8>, None::<u8>), PointRow::Missing);
+    assert_eq!(point_row(Some(1), None::<u8>), PointRow::Missing);
+    assert_eq!(point_row(None::<u8>, Some(2)), PointRow::Plain(2));
+    assert_eq!(point_row(Some(1), Some(2)), PointRow::Charged(1, 2));
+}
+
+#[tokio::test]
+async fn a_writer_scope_returns_the_result_of_its_work() {
+    let budget = ProofBudget::default();
+    let shared = budget.clone();
+    let result = budget
+        .with_writer(async move { shared.charge(4).map(|()| 7) })
+        .await;
+    assert_eq!(result.unwrap(), 7);
+    assert_eq!(budget.remaining(), MIB - 4);
+}
+
+#[test]
+fn a_progress_row_returns_only_bounded_texts() {
+    let row = projection();
+    let gate = |path: &str, max_bytes: i32| {
+        doc! {"$cond": [
+            {"$eq": [{"$type": path}, "string"]},
+            {"$cond": [{"$lte": [{"$strLenBytes": path}, max_bytes]}, path, null]},
+            null,
+        ]}
+    };
+    let expected = doc! {
+        "_id": 0,
+        "proof_bytes": {"$bsonSize": "$$ROOT"},
+        "seq": 1,
+        "at": gate("$record.appended_at", 64),
+        "kind": gate("$record.kind.type", 64),
+        "turn": "$record.kind.turn_sequence",
+        "origin": gate("$record.kind.origin_key", 256),
+        "call": gate("$record.kind.call_id", 256),
+        "status": gate("$record.kind.status", 64),
+        "approval": gate("$record.kind.approval_id", 256),
+    };
+    assert_eq!(row, expected);
 }

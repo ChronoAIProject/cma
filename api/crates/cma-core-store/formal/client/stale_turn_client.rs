@@ -204,4 +204,43 @@ fn owned_traversal() {
     assert(!first.complete && first.in_progress && !again.complete && both.complete && !both.in_progress && !both.waiting_action); // checks owned_wraps_rule with stale_turn_client::owned_traversal in stale_turns::a_traversal_ends_only_after_both_lanes
 }
 
+fn owned_pages(agents: usize, agent: &str, order: i64) {
+    let nothing = owned_page(0, Lane::InProgress, Some((agent, order)));
+    let first = owned_page(2, Lane::WaitingAction, None);
+    let next = owned_page(2, Lane::InProgress, Some((agent, order)));
+    let any = owned_page(agents, Lane::InProgress, None);
+    assert(nothing is None && (any is None <==> agents == 0) && first is Some && first->Some_0.after is None && first->Some_0.status@ == "waiting_action"@ && next is Some && next->Some_0.limit == -128 && next->Some_0.after is Some && next->Some_0.after->Some_0.same_agent@ == agent@ && next->Some_0.after->Some_0.later_order.1 == order); // checks owned_page_rule with stale_turn_client::owned_pages in stale_turns::an_owned_page_without_an_agent_reads_nothing
+}
+
+fn point_reads(snapshot: bool, remaining: i64) {
+    let plain = point_read(snapshot, None, 9);
+    let budgeted = point_read(snapshot, Some(remaining), 9);
+    assert(plain.snapshot == snapshot && plain.transfer_cap is None && budgeted.snapshot == snapshot && budgeted.transfer_cap is Some && budgeted.transfer_cap->Some_0 <= remaining && budgeted.transfer_cap->Some_0 <= 9); // checks point_read_rule with stale_turn_client::point_reads in stale_turns::a_point_read_is_limited_and_charged_only_inside_a_budget
+}
+
+fn point_rows(budget: u8, row: u64) {
+    let missing = point_row::<u8, u64>(Some(budget), None);
+    let plain = point_row::<u8, u64>(None, Some(row));
+    let charged = point_row(Some(budget), Some(row));
+    assert(missing is Missing && plain == PointRow::<u8, u64>::Plain(row) && charged == PointRow::Charged(budget, row)); // checks point_row_rule with stale_turn_client::point_rows in stale_turns::a_point_read_is_limited_and_charged_only_inside_a_budget
+}
+
+/// What MongoDB returns for one stored value behind the gate.
+spec fn returned(gate: TextGate, is_text: bool, bytes: int) -> bool {
+    gate.same@ == "$eq"@ && gate.type_of@ == "$type"@ && gate.text@ == "string"@ && is_text
+        && gate.size@ == "$strLenBytes"@ && compared(gate.within@, bytes, gate.max_bytes as int)
+}
+
+fn progress_texts(Ghost(is_text): Ghost<bool>, Ghost(bytes): Ghost<int>) {
+    let kind = progress_text(ProgressText::Kind);
+    let call = progress_text(ProgressText::Call);
+    proof { stale_names_differ(); }
+    assert(kind.path@ == "$record.kind.type"@ && returned(kind, is_text, bytes) == (is_text && bytes <= 64) && call.path@ == "$record.kind.call_id"@ && returned(call, is_text, bytes) == (is_text && bytes <= 256)); // checks progress_text_rule with stale_turn_client::progress_texts in stale_turns::a_progress_row_returns_only_bounded_texts
+}
+
+fn progress_starts(turn: u64) {
+    let start = progress_start(turn);
+    assert(start.turn == turn && start.next == turn && start.latest_at == 0 && start.hold is None); // checks progress_start_rule with stale_turn_client::progress_starts in stale_turns::a_row_moves_the_turn_only_in_order_and_for_its_command
+}
+
 }

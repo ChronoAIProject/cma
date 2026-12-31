@@ -1277,3 +1277,9 @@ mod retirement_prefetch;
 
 #[path = "boundary/stale_turns.rs"]
 mod stale_turns;
+
+#[path = "boundary/stored_enum.rs"]
+mod stored_enum;
+
+#[path = "boundary/agent_log_encoding.rs"]
+mod agent_log_encoding;

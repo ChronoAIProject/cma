@@ -1,0 +1,7 @@
+--- a/src/stale_turns/rules.rs
++++ b/src/stale_turns/rules.rs
+@@ -498,3 +498,3 @@
+         transfer_cap: match remaining {
+-            Some(remaining) => Some(budget_transfer_cap(remaining, row_cap)),
++            Some(_) => Some(row_cap),
+             None => None,

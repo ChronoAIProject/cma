@@ -130,7 +130,7 @@ pub struct LanePage<'a> {
 
 /// The two comparisons that continue after one Agent and command order.
 #[cfg_attr(verus_keep_ghost, verus_verify)]
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct OwnedAfter<'a> {
     pub later_agent: (&'static str, &'a str),
     pub same_agent: &'a str,
@@ -424,6 +424,32 @@ pub fn owned_after(agent: &str, order: i64) -> OwnedAfter<'_> {
     }
 }
 
+/// The query for one page of an owned lane.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct OwnedPage<'a> {
+    pub status: &'static str,
+    pub after: Option<OwnedAfter<'a>>,
+    pub limit: i64,
+}
+
+// Rule — Without an Agent there is no query. Otherwise read one lane, and continue strictly after the last pair.
+#[cfg_attr(verus_keep_ghost, verus_spec(page => ensures owned_page_rule(agents, lane, after, page)))]
+pub fn owned_page(agents: usize, lane: Lane, after: Option<(&str, i64)>) -> Option<OwnedPage<'_>> {
+    if agents == 0 {
+        return None;
+    }
+    let after = match after {
+        Some((agent, order)) => Some(owned_after(agent, order)),
+        None => None,
+    };
+    Some(OwnedPage {
+        status: lane_status(lane),
+        after,
+        limit: -(PAGE_ROWS as i64),
+    })
+}
+
 // Rule — A lane starts again only when every row of its last page was examined. Otherwise it continues after the last
 // examined row and never skips one that was not examined.
 #[cfg_attr(verus_keep_ghost, verus_spec(step => ensures owned_step_rule(eof, examined, rows, step)))]
@@ -453,5 +479,102 @@ pub fn owned_wraps(
         in_progress: in_progress && !complete,
         waiting_action: waiting_action && !complete,
         complete,
+    }
+}
+
+/// The read options of one point read inside or outside a proof budget.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PointRead {
+    pub snapshot: bool,
+    pub transfer_cap: Option<i64>,
+}
+
+// Rule — Ask for the snapshot exactly when the caller does. Only a budget limits the transfer, before the row is sent.
+#[cfg_attr(verus_keep_ghost, verus_spec(read => ensures point_read_rule(snapshot, remaining, row_cap, read)))]
+pub fn point_read(snapshot: bool, remaining: Option<i64>, row_cap: i64) -> PointRead {
+    PointRead {
+        snapshot,
+        transfer_cap: match remaining {
+            Some(remaining) => Some(budget_transfer_cap(remaining, row_cap)),
+            None => None,
+        },
+    }
+}
+
+/// What the reader does with the answer of a point read.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PointRow<B, T> {
+    Missing,
+    Plain(T),
+    Charged(B, T),
+}
+
+// Rule — A missing row stays absent and costs nothing. A row is charged exactly when the task has a budget.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures point_row_rule(budget, row, result)))]
+pub fn point_row<B, T>(budget: Option<B>, row: Option<T>) -> PointRow<B, T> {
+    match (budget, row) {
+        (_, None) => PointRow::Missing,
+        (Some(budget), Some(row)) => PointRow::Charged(budget, row),
+        (None, Some(row)) => PointRow::Plain(row),
+    }
+}
+
+/// The six texts that one progress row returns.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ProgressText {
+    At,
+    Kind,
+    Origin,
+    Call,
+    Status,
+    Approval,
+}
+
+/// The test that MongoDB applies to one stored value before it returns the text.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TextGate {
+    pub path: &'static str,
+    pub same: &'static str,
+    pub type_of: &'static str,
+    pub text: &'static str,
+    pub within: &'static str,
+    pub size: &'static str,
+    pub max_bytes: i32,
+}
+
+// Rule — Return a stored value only when it is a text of at most 64 bytes, or 256 bytes for an identity.
+#[cfg_attr(verus_keep_ghost, verus_spec(gate => ensures progress_text_rule(field, gate)))]
+pub fn progress_text(field: ProgressText) -> TextGate {
+    let (path, max_bytes) = match field {
+        ProgressText::At => ("$record.appended_at", 64),
+        ProgressText::Kind => ("$record.kind.type", 64),
+        ProgressText::Origin => ("$record.kind.origin_key", 256),
+        ProgressText::Call => ("$record.kind.call_id", 256),
+        ProgressText::Status => ("$record.kind.status", 64),
+        ProgressText::Approval => ("$record.kind.approval_id", 256),
+    };
+    TextGate {
+        path,
+        same: "$eq",
+        type_of: "$type",
+        text: "string",
+        within: "$lte",
+        size: "$strLenBytes",
+        max_bytes,
+    }
+}
+
+// Rule — A turn starts before its own first row, without an output time and without a hold.
+#[cfg_attr(verus_keep_ghost, verus_spec(state => ensures progress_start_rule(turn, state)))]
+pub fn progress_start(turn: u64) -> ProgressState {
+    ProgressState {
+        turn,
+        next: turn,
+        latest_at: 0,
+        hold: None,
     }
 }

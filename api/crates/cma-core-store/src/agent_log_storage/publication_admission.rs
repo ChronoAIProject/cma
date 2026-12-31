@@ -8,11 +8,12 @@ use mongodb::{
     bson::{self, Binary, Document},
     ClientSession, Database,
 };
-use serde::{Deserialize, Serialize};
+use serde::{de::Error as _, Deserialize, Deserializer, Serialize, Serializer};
 
 use crate::{
     agent_log_reader_rules::{AdmissionRead, PublicationBinding},
     agent_log_segments::{corrupt, digest, required_nullable},
+    stored_enum::variant_name,
 };
 
 #[doc(hidden)]
@@ -20,6 +21,7 @@ pub mod rules;
 pub use rules::{AdmissionKind, GateName, GateProof};
 use rules::{DigestKind, Fingerprint, Request, Stored};
 
+// formal: blocked — Give each BSON binary subtype its own digest kind. | BSON | The driver's subtype list is open, so a later subtype keeps its stored code. | agent_log_encoding::every_binary_subtype_stays_distinct
 pub(crate) fn fingerprint(value: &Binary) -> Fingerprint<'_> {
     use mongodb::bson::spec::BinarySubtype;
     let kind = match value.subtype {
@@ -41,12 +43,67 @@ pub const PENDING_WORKER_PREFIX: &str =
     };
 
 impl GateName {
-    // formal: no decision — The two unit variants have distinct fixed storage tags.
+    // formal: core — Give each gate its own stored name. | agent_log_storage::publication_admission::rules::gate_name
     pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Segments => "agent_log_segments_v1",
-            Self::CapacityRecovery => "agent_log_capacity_recovery_v1",
+        rules::gate_name(self)
+    }
+}
+
+impl Serialize for GateName {
+    // formal: core — Write the stored name of the gate. | Serde | Write one text value. | agent_log_storage::publication_admission::rules::gate_name
+    fn serialize<S: Serializer>(&self, target: S) -> Result<S::Ok, S::Error> {
+        target.serialize_str(rules::gate_name(*self))
+    }
+}
+
+impl<'de> Deserialize<'de> for GateName {
+    // formal: core — Read a gate only from its exact stored name. | Serde | Any other text is a decode error. | agent_log_storage::publication_admission::rules::stored_gate
+    fn deserialize<D: Deserializer<'de>>(source: D) -> Result<Self, D::Error> {
+        let name = variant_name(source)?;
+        rules::stored_gate(&name).ok_or_else(|| D::Error::custom("unknown Agent log gate"))
+    }
+}
+
+impl Serialize for AdmissionKind {
+    // formal: core — Write the stored name of the admission kind. | Serde | Write one text value. | agent_log_storage::publication_admission::rules::admission_kind_name
+    fn serialize<S: Serializer>(&self, target: S) -> Result<S::Ok, S::Error> {
+        target.serialize_str(rules::admission_kind_name(*self))
+    }
+}
+
+impl<'de> Deserialize<'de> for AdmissionKind {
+    // formal: core — Read an admission kind only from its exact stored name. | Serde | Any other text is a decode error. | agent_log_storage::publication_admission::rules::stored_admission_kind
+    fn deserialize<D: Deserializer<'de>>(source: D) -> Result<Self, D::Error> {
+        let name = variant_name(source)?;
+        rules::stored_admission_kind(&name)
+            .ok_or_else(|| D::Error::custom("unknown Agent log admission kind"))
+    }
+}
+
+/// The stored fields of a gate proof, in their original order.
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct StoredGateProof {
+    name: GateName,
+    revision: i64,
+}
+
+impl Serialize for GateProof {
+    // formal: blocked — Write both fields of the proof. | Serde | The format writes the fields in their stored order. | agent_log_strand_c::publication_admission_preserves_the_wire_record
+    fn serialize<S: Serializer>(&self, target: S) -> Result<S::Ok, S::Error> {
+        StoredGateProof {
+            name: self.name,
+            revision: self.revision,
         }
+        .serialize(target)
+    }
+}
+
+impl<'de> Deserialize<'de> for GateProof {
+    // formal: blocked — Read both fields of the proof. | Serde | The format reads the fields and refuses an unknown one. | agent_log_strand_c::publication_admission_preserves_the_wire_record
+    fn deserialize<D: Deserializer<'de>>(source: D) -> Result<Self, D::Error> {
+        StoredGateProof::deserialize(source)
+            .map(|StoredGateProof { name, revision }| Self { name, revision })
     }
 }
 
@@ -60,7 +117,7 @@ pub struct PublicationIdentity {
 }
 
 impl PublicationIdentity {
-    // formal: core — Check request bounds, the BSON digest shape and the parsed timestamp. | BSON and time parser | Pass the request and parsed timestamp observation. | rules::request_valid
+    // formal: core — Check request bounds, the BSON digest shape and the parsed timestamp. | BSON and time parser | Pass the request and parsed timestamp observation. | agent_log_storage::publication_admission::rules::request_valid
     pub fn validate(&self) -> Result<(), SandboxStoreError> {
         let request = Request {
             key: &self.key,
@@ -74,7 +131,7 @@ impl PublicationIdentity {
     }
 }
 
-// formal: core — Encode the unchanged decimal byte lengths and verbatim fields. | rules::identity_frame
+// formal: core — Encode the unchanged decimal byte lengths and verbatim fields. | agent_log_storage::publication_admission::rules::identity_frame
 pub fn publication_identity(agent: &str, incarnation: &str, key: &str) -> String {
     rules::identity_frame(agent, incarnation, key)
 }
@@ -103,7 +160,7 @@ pub struct Admission {
 }
 
 impl Admission {
-    // formal: blocked — Require BSON Int64 fields and the original explicit nullable recovery proof. | BSON decode | agent_log_strand_c::publication_admission_preserves_the_wire_record
+    // formal: blocked — Require BSON Int64 fields and the original explicit nullable recovery proof. | BSON decode | The driver decides the stored widths and Serde the present fields. The decoded record is then validated. | agent_log_strand_c::publication_admission_preserves_the_wire_record
     pub fn read(row: Document) -> Result<Self, SandboxStoreError> {
         for field in ["format_version", "expected_agent_revision", "expected_seq"] {
             row.get_i64(field).map_err(|_| corrupt())?;
@@ -113,7 +170,7 @@ impl Admission {
         Ok(value)
     }
 
-    // formal: core — Validate the exact stored admission identity, timestamps, digest and gate evidence. | BSON and time parser | Parse the two timestamps and pass the original row fields. | rules::receipt_valid
+    // formal: core — Validate the exact stored admission identity, timestamps, digest and gate evidence. | BSON and time parser | Parse the two timestamps and pass the original row fields. | agent_log_storage::publication_admission::rules::receipt_valid
     pub fn validate(&self) -> Result<(), SandboxStoreError> {
         let receipt = Stored {
             id: &self.id,
@@ -150,7 +207,7 @@ impl Admission {
     /// transaction. A known-aborted attempt may replan after a lease or sequence
     /// advance, keeping the same request fingerprint and timestamp. Inserting
     /// the unique result receipt with the batch consumes this finite exception.
-    // formal: core — Verify the exact Agent and operation binding before checked revision and sequence bounds. | Agent and BSON | Project the validated admission and observed position. | rules::permits
+    // formal: core — Verify the exact Agent and operation binding before checked revision and sequence bounds. | Agent and BSON | Project the validated admission and observed position. | agent_log_storage::publication_admission::rules::permits
     pub fn permits(
         &self,
         agent: &Agent,
@@ -175,7 +232,7 @@ impl Admission {
         Ok(())
     }
     /// Compare the decoded admission against the caller's captured Agent and request.
-    // formal: core — Compare the exact stored and requested identity, fingerprint and timestamp. | BSON | Project both typed fingerprints without comparing them in the wrapper. | rules::binding
+    // formal: core — Compare the exact stored and requested identity, fingerprint and timestamp. | BSON | Project both typed fingerprints without comparing them in the wrapper. | agent_log_storage::publication_admission::rules::binding
     pub fn binding(
         &self,
         agent: &Agent,
@@ -204,7 +261,7 @@ impl Admission {
 }
 
 /// Insert one immutable receipt in the session that fenced its required gates.
-// formal: blocked — Preserve the unique insert in the caller's transaction. | MongoDB driver | recovery_admission_requires_both_independent_cohorts_and_aborts_all_fences
+// formal: blocked — Insert the supplied row in the caller's transaction. | MongoDB driver | The unique key of the server refuses a second row. | agent_log_encoding::driver_writes_return_the_drivers_own_error
 pub async fn insert_admission(
     database: &Database,
     row: Document,
