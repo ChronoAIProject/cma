@@ -98,10 +98,15 @@ pub open spec fn kube_census_scopes() -> Seq<&'static str> {
 }
 
 pub open spec fn kube_census_series_rule(index: usize, series: Option<(&str, &str, &str)>) -> bool {
-    &&& (series is Some) == (index < 56)
-    &&& (series is Some ==> series->0.0 == kube_census_resources()[index as int / 8])
-    &&& (series is Some ==> series->0.1 == kube_census_verbs()[(index as int / 2) % 4])
-    &&& (series is Some ==> series->0.2 == kube_census_scopes()[index as int % 2])
+    match series {
+        Some((resource, verb, scope)) => {
+            &&& index < 56
+            &&& resource == kube_census_resources()[index as int / 8]
+            &&& verb == kube_census_verbs()[(index as int / 2) % 4]
+            &&& scope == kube_census_scopes()[index as int % 2]
+        },
+        None => index >= 56,
+    }
 }
 
 }
