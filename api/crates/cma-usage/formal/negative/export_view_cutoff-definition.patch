@@ -1,0 +1,7 @@
+--- a/src/report_view_admission_rules_spec.rs
++++ b/src/report_view_admission_rules_spec.rs
+@@ -62,3 +62,3 @@
+ pub open spec fn view_cutoff_rule(at: u64, delay: u64, result: u64) -> bool {
+-    result as int == if at < delay { 0 } else { at as int - delay as int }
++    result as int >= if at < delay { 0 } else { at as int - delay as int }
+ }

@@ -24,6 +24,9 @@ mod report_query_validation;
 #[cfg(feature = "reporting")]
 mod report_submission;
 mod report_snapshot;
+#[cfg(feature = "reporting")]
+mod report_view_admission;
+mod report_view_finish;
 mod usage_compatibility;
 
 fn daily_policy() -> PlatformBudgetPolicy {

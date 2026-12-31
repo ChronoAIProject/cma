@@ -1,0 +1,7 @@
+--- a/src/report_view_finish_rules.rs
++++ b/src/report_view_finish_rules.rs
+@@ -40,3 +40,3 @@
+ pub fn view_finish_lifetime(expires: u64, leased: u64, at: u64) -> bool {
+-    expires > at && expires == leased
++    expires >= at && expires == leased
+ }

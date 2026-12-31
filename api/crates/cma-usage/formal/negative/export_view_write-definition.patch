@@ -1,0 +1,6 @@
+--- a/src/report_view_admission_rules_spec.rs
++++ b/src/report_view_admission_rules_spec.rs
+@@ -86,3 +86,2 @@
+     &&& result.revision == revision
+-    &&& result.job_id@ == id@
+     &&& result.principal@ == scope.0@

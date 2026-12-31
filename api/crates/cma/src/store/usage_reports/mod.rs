@@ -15,8 +15,6 @@ mod reads;
 mod receipt_sources;
 use cma_usage::report_retirement as retirement;
 mod schema;
-mod view_admission;
-mod view_finish;
 mod views;
 mod work;
 pub(crate) use cma_usage::{chart_documents, now, unavailable};

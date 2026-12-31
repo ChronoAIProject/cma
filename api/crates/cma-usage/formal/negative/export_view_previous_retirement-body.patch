@@ -1,0 +1,7 @@
+--- a/src/report_view_finish_rules.rs
++++ b/src/report_view_finish_rules.rs
+@@ -94,3 +94,3 @@
+ pub fn view_previous_retirement(at: u64) -> Option<u64> {
+-    at.checked_add(READ_GRACE_SECONDS)
++    at.checked_add(READ_GRACE_SECONDS + 1)
+ }

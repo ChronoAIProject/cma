@@ -1,0 +1,7 @@
+--- a/src/report_view_finish_rules.rs
++++ b/src/report_view_finish_rules.rs
+@@ -76,3 +76,3 @@
+         retire_after: if success { expires as i64 } else { at as i64 },
+-        state: if success { "view_ready" } else { "view_failed" },
++        state: "view_failed",
+         publish_latest: success,

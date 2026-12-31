@@ -1,0 +1,7 @@
+--- a/src/report_view_admission_rules.rs
++++ b/src/report_view_admission_rules.rs
+@@ -84,3 +84,3 @@
+ pub fn pointer_expires(retained: u64) -> Option<u64> {
+-    retained.checked_add(86_400)
++    retained.checked_add(86_401)
+ }

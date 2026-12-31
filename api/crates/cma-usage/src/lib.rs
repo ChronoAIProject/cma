@@ -59,6 +59,8 @@ pub use report_owner_allocation_rules::*;
 mod report_retirement_rules;
 pub use report_retirement_rules::*;
 pub mod report_snapshot;
+pub mod report_view_admission_rules;
+pub mod report_view_finish_rules;
 pub mod sandbox_metrics;
 pub mod sandbox_usage;
 pub mod sandbox_usage_evidence;
@@ -130,3 +132,10 @@ pub use store::usage_reports::owner_allocation as report_owner_allocation;
 
 #[cfg(feature = "reporting")]
 pub use store::usage_reports::retirement as report_retirement;
+
+#[cfg(feature = "reporting")]
+pub use store::usage_reports::view_admission as report_view_admission;
+#[cfg(feature = "reporting")]
+pub use report_view_admission::ViewAdmission;
+#[cfg(feature = "reporting")]
+pub use store::usage_reports::ViewFinishRequest;

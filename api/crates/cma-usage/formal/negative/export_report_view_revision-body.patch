@@ -1,0 +1,7 @@
+--- a/src/report_view_admission_rules.rs
++++ b/src/report_view_admission_rules.rs
+@@ -58,3 +58,3 @@
+ pub fn report_view_revision(previous: Option<i64>) -> Option<i64> {
+-    previous.unwrap_or(0).checked_add(1)
++    previous.unwrap_or(0).checked_add(2)
+ }

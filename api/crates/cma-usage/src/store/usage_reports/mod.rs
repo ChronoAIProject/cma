@@ -10,6 +10,9 @@ mod controlled_updates;
 mod initial_snapshot;
 mod projection_authority;
 pub mod snapshot;
+pub mod view_admission;
+mod view_finish;
+pub use view_finish::ViewFinishRequest;
 mod view_authority;
 
 mod diagnostic_store_plan;

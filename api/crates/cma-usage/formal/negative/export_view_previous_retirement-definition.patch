@@ -1,0 +1,7 @@
+--- a/src/report_view_finish_rules_spec.rs
++++ b/src/report_view_finish_rules_spec.rs
+@@ -46,3 +46,3 @@
+     match result {
+-        Some(deadline) => deadline as int == at as int + 30,
++        Some(deadline) => deadline as int <= at as int + 30,
+         None => at as int + 30 > u64::MAX,

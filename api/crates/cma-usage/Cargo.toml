@@ -48,6 +48,93 @@ draft = false
 
 [[package.metadata.cma.does]]
 check = "exports"
+text = "Publish retained reporting replacements under the original lease and frozen child counts."
+items = [
+    "ReportingStore::finish_view",
+    "ViewFinishRequest",
+    "ViewFinishRequest::key",
+    "ViewFinishRequest::revision",
+    "ViewFinishRequest::leased_report",
+    "ViewFinishRequest::generation",
+    "ViewFinishRequest::holder",
+    "ViewFinishRequest::report",
+    "ViewFinishRequest::success",
+    "report_view_finish_rules",
+    "report_view_finish_rules::signed_count",
+    "report_view_finish_rules::view_finish_counts",
+    "report_view_finish_rules::view_finish_lifetime",
+    "report_view_finish_rules::view_finish",
+    "report_view_finish_rules::view_finish_ack",
+    "report_view_finish_rules::view_previous_retirement",
+    "report_view_finish_rules::READ_GRACE_SECONDS",
+    "report_view_finish_rules::ViewFinish",
+    "report_view_finish_rules::ViewFinish::key",
+    "report_view_finish_rules::ViewFinish::revision",
+    "report_view_finish_rules::ViewFinish::report",
+    "report_view_finish_rules::ViewFinish::generation",
+    "report_view_finish_rules::ViewFinish::generated_at",
+    "report_view_finish_rules::ViewFinish::expiry",
+    "report_view_finish_rules::ViewFinish::retire_after",
+    "report_view_finish_rules::ViewFinish::state",
+    "report_view_finish_rules::ViewFinish::publish_latest",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Admit retained reporting views with the existing scope, transaction, reservation and retention rules."
+items = [
+    "report_view_admission",
+    "report_view_admission::check_view_pointer",
+    "ReportingStore::enqueue_view",
+    "ViewAdmission",
+    "ViewAdmission::scope",
+    "ViewAdmission::selection",
+    "ViewAdmission::key",
+    "ViewAdmission::at",
+    "ViewAdmission::schema_version",
+    "ViewAdmission::retain_seconds",
+    "ViewAdmission::budget",
+    "report_view_admission_rules",
+    "report_view_admission_rules::report_view_pointer",
+    "report_view_admission_rules::report_view_capacity",
+    "report_view_admission_rules::report_reservation_room",
+    "report_view_admission_rules::report_view_revision",
+    "report_view_admission_rules::active_view",
+    "report_view_admission_rules::view_expires",
+    "report_view_admission_rules::pointer_expires",
+    "report_view_admission_rules::view_poll_prefix",
+    "report_view_admission_rules::view_queue_room",
+    "report_view_admission_rules::view_cutoff",
+    "report_view_admission_rules::view_scope_matches",
+    "report_view_admission_rules::view_key_matches",
+    "report_view_admission_rules::view_window_matches",
+    "report_view_admission_rules::view_write",
+    "report_view_admission_rules::ViewPointer",
+    "report_view_admission_rules::ViewPointer::version",
+    "report_view_admission_rules::ViewPointer::kind",
+    "report_view_admission_rules::ViewPointer::principal",
+    "report_view_admission_rules::ViewPointer::admin",
+    "report_view_admission_rules::ViewCapacity",
+    "report_view_admission_rules::ViewCapacity::Pointers",
+    "report_view_admission_rules::ViewCapacity::Jobs",
+    "report_view_admission_rules::ActiveView",
+    "report_view_admission_rules::ActiveView::NoJob",
+    "report_view_admission_rules::ActiveView::Job",
+    "report_view_admission_rules::ActiveView::Job::0",
+    "report_view_admission_rules::ActiveView::Malformed",
+    "report_view_admission_rules::ViewWrite",
+    "report_view_admission_rules::ViewWrite::key",
+    "report_view_admission_rules::ViewWrite::revision",
+    "report_view_admission_rules::ViewWrite::job_id",
+    "report_view_admission_rules::ViewWrite::principal",
+    "report_view_admission_rules::ViewWrite::admin",
+    "report_view_admission_rules::ViewWrite::created_at",
+    "report_view_admission_rules::ViewWrite::retain_until",
+    "report_view_admission_rules::ViewWrite::reserved_bytes",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
 text = "Retire expired reports and reclaim their stored children within the original cleanup fence."
 items = [
     "ReportingStore::prune_cache", "ReportingStore::retire_expired_report",

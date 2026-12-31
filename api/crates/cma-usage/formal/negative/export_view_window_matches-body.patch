@@ -1,0 +1,7 @@
+--- a/src/report_view_admission_rules.rs
++++ b/src/report_view_admission_rules.rs
+@@ -127,3 +127,3 @@
+         None => true,
+-        Some(duration) => to.checked_sub(from) == Some(duration),
++        Some(duration) => to.checked_sub(from) != Some(duration),
+     }

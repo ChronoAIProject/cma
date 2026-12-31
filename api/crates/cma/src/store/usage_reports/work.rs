@@ -277,6 +277,30 @@ impl ReportingStore {
         Ok(true)
     }
 
+    // formal: core — The MongoDB publication applies the proved retained view finalization; the application releases its worker after commit. | cma_usage::report_view_finish_rules::view_finish
+    pub(super) async fn finish_view(
+        &self,
+        lease: &ReportLease,
+        report: &Report,
+        success: bool,
+    ) -> Result<()> {
+        let view = lease.view.as_ref().ok_or(MetricsError::Unavailable)?;
+        self.persistence
+            .finish_view(cma_usage::ViewFinishRequest {
+                key: &view.key,
+                revision: view.revision,
+                leased_report: &lease.report,
+                generation: lease.generation,
+                holder: &lease.holder,
+                report,
+                success,
+            })
+            .await?;
+        self.release(&lease.slot, &lease.holder).await?;
+        self.notifications.finished(&report.report_id);
+        Ok(())
+    }
+
     pub(crate) async fn finish_report(
         &self,
         lease: &ReportLease,

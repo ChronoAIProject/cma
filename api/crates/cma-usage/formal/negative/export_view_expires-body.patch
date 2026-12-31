@@ -1,0 +1,7 @@
+--- a/src/report_view_admission_rules.rs
++++ b/src/report_view_admission_rules.rs
+@@ -79,3 +79,3 @@
+ pub fn view_expires(at: u64, retained: u64) -> Option<u64> {
+-    at.checked_add(retained)
++    at.checked_add(0)
+ }

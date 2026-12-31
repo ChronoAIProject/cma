@@ -1,0 +1,7 @@
+--- a/src/report_view_admission_rules_spec.rs
++++ b/src/report_view_admission_rules_spec.rs
+@@ -72,3 +72,3 @@
+ pub open spec fn view_key_matches_rule(requested: &str, actual: &str, matches: bool) -> bool {
+-    matches <==> requested@ == actual@
++    matches ==> requested@ == actual@
+ }

@@ -1,0 +1,7 @@
+--- a/src/report_view_admission_rules_spec.rs
++++ b/src/report_view_admission_rules_spec.rs
+@@ -22,3 +22,3 @@
+             None => revision == 1,
+-            Some(previous) => revision as int == previous as int + 1,
++            Some(previous) => revision as int <= previous as int + 1,
+         },

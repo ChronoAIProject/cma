@@ -1,0 +1,7 @@
+--- a/src/report_view_finish_rules_spec.rs
++++ b/src/report_view_finish_rules_spec.rs
+@@ -36,3 +36,3 @@
+     &&& result.publish_latest == success
+-    &&& (success ==> (result.state@ == "view_ready"@ && result.retire_after == expiry as i64))
++    &&& (success ==> (result.retire_after == expiry as i64))
+     &&& (!success ==> (result.state@ == "view_failed"@ && result.retire_after == at as i64))

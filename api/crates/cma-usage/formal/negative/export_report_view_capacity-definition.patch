@@ -1,0 +1,7 @@
+--- a/src/report_view_admission_rules_spec.rs
++++ b/src/report_view_admission_rules_spec.rs
+@@ -10,3 +10,3 @@
+     let (global_limit, tenant_limit): (int, int) = if kind is Pointers { (64, 8) } else { (512, 64) };
+-    accepted <==> global < global_limit && tenant < tenant_limit
++    accepted ==> global <= global_limit && tenant <= tenant_limit
+ }

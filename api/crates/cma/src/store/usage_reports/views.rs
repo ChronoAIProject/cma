@@ -1,23 +1,10 @@
 //! Latest pointers select immutable namespaces; they never authorize a caller.
 use super::*;
 use layer2_core::sandbox_metrics::{
-    MetricsStore, RefreshState, ReportStatus, ReportView, Scope, ViewRefresh, ViewSelection,
+    MetricsStore, RefreshState, Report, ReportStatus, ReportView, Scope, ViewRefresh, ViewSelection,
 };
 
 pub(super) use cma_usage::report_snapshot::VIEW_KIND;
-
-pub(super) fn check_view_pointer(pointer: &Document, scope: &Scope) -> Result<()> {
-    if pointer.get_i64("document_schema_version").ok()
-        != Some(super::super::schema::DOCUMENT_SCHEMA_VERSION)
-        || pointer.get_str("kind").ok() != Some(VIEW_KIND)
-        || pointer.get_str("principal").ok() != Some(&scope.principal)
-        || pointer.get_bool("admin").ok() != Some(scope.admin)
-    {
-        return Err(MetricsError::Unavailable);
-    }
-    Ok(())
-}
-pub(super) const READ_GRACE_SECONDS: u64 = 30;
 
 #[derive(Clone)]
 pub(crate) struct ViewLease {
@@ -25,6 +12,36 @@ pub(crate) struct ViewLease {
     pub revision: i64,
 }
 impl ReportingStore {
+    // formal: core — The application circuit and notification surround the MongoDB transaction, which calls the proved view admission rules. | cma_usage::report_view_admission_rules::report_view_pointer
+    pub(super) async fn enqueue_view(
+        &self,
+        scope: &Scope,
+        selection: &ViewSelection,
+        at: u64,
+        key: &str,
+    ) -> Result<Report> {
+        self.check_circuit(at)?;
+        let report = self
+            .persistence
+            .enqueue_view(cma_usage::ViewAdmission {
+                scope,
+                selection,
+                key,
+                at,
+                schema_version: super::super::schema::DOCUMENT_SCHEMA_VERSION,
+                retain_seconds: self.view_policy.retain_seconds,
+                budget: cma_usage::AdmissionBudget {
+                    global_bytes: self.budgets.global_bytes,
+                    tenant_bytes: self.budgets.tenant_bytes,
+                    report_bytes: self.budgets.report_bytes,
+                    queue: self.budgets.queue,
+                },
+            })
+            .await?;
+        self.notifications.wake();
+        Ok(report)
+    }
+
     pub(crate) fn with_view_policy(
         &self,
         policy: crate::config::report_views::ViewPolicy,
@@ -83,7 +100,11 @@ impl ReportingStore {
             .map_err(unavailable)?;
         let mut ready = None;
         if let Some(pointer) = &pointer {
-            check_view_pointer(pointer, scope)?;
+            cma_usage::report_view_admission::check_view_pointer(
+                pointer,
+                super::super::schema::DOCUMENT_SCHEMA_VERSION,
+                scope,
+            )?;
             if pointer.contains_key("latest_id") && pointer.get_str("latest_id").is_err() {
                 return Err(MetricsError::Unavailable);
             }

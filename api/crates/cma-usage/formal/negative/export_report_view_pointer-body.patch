@@ -1,0 +1,7 @@
+--- a/src/report_view_admission_rules.rs
++++ b/src/report_view_admission_rules.rs
+@@ -26,3 +26,3 @@
+         && matches!(pointer.principal, Some(actual) if actual == principal)
+-        && pointer.admin == Some(admin)
++        && pointer.admin.is_some()
+ }

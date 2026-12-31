@@ -1,0 +1,7 @@
+--- a/src/report_view_finish_rules_spec.rs
++++ b/src/report_view_finish_rules_spec.rs
+@@ -7,3 +7,3 @@
+ pub open spec fn signed_count_rule(count: u64, result: Option<i64>) -> bool {
+-    result == signed_count_value(count)
++    (count > i64::MAX ==> result.is_none())
+ }
