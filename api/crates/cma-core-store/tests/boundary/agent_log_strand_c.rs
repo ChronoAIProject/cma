@@ -10,6 +10,93 @@ use cma_core_store::{
 use mongodb::bson::{doc, Bson};
 
 #[test]
+fn agent_log_codec_preserves_widths_identity_and_digest_inputs() {
+    use cma_core_store::agent_log_segments::{
+        codec_rules::{framed_digest_bytes, seal_encoded_size_fits, seal_predecessor_matches},
+        digest, require_agent_version, Seal,
+    };
+    use mongodb::bson::{self, spec::BinarySubtype, Binary};
+
+    for version in [Bson::Int32(1), Bson::Int64(2)] {
+        assert_eq!(
+            require_agent_version(&doc! {"document_schema_version": version}),
+            Ok(())
+        );
+    }
+    for version in [Bson::Int32(-1), Bson::Int64(3), Bson::Double(1.0)] {
+        assert_eq!(
+            require_agent_version(&doc! {"document_schema_version": version}),
+            Err("unsupported Agent document schema version".into())
+        );
+    }
+    assert_eq!(
+        require_agent_version(&doc! {}),
+        Err("unsupported Agent document schema version".into())
+    );
+
+    let original = digest::binary([5u8, 7, 9]);
+    assert_eq!(original.subtype, BinarySubtype::Generic);
+    assert_eq!(framed_digest_bytes(&original.bytes), (3, &[5u8, 7, 9][..]));
+    let wrong_type = Binary {
+        subtype: BinarySubtype::UserDefined(0x80),
+        bytes: original.bytes.clone(),
+    };
+    assert!(seal_predecessor_matches(
+        Some(&original),
+        &original,
+        Binary::eq
+    ));
+    assert!(!seal_predecessor_matches(
+        Some(&wrong_type),
+        &original,
+        Binary::eq
+    ));
+    assert!(!seal_predecessor_matches(None, &original, Binary::eq));
+    assert!(seal_encoded_size_fits(1_048_575));
+    assert!(!seal_encoded_size_fits(1_048_576));
+
+    let incarnation = "a".repeat(64);
+    let mut previous = Seal {
+        id: Seal::identity("agt_fixture", &incarnation, 0),
+        format_version: 1,
+        agent_id: "agt_fixture".into(),
+        incarnation,
+        ordinal: 0,
+        start_seq: 1,
+        end_seq: 1,
+        entry_count: 1,
+        encoded_bytes: 12,
+        previous_seal: None,
+        prefix_count: 1,
+        prefix_bytes: 12,
+        leaf_digests: digest::binary([0x12; 32]),
+        seal_digest: digest::binary([]),
+        digest_version: digest::VERSION.into(),
+        sealing_operation: "seal-first".into(),
+        source_format: "legacy_v1".into(),
+        storage_kind: "mongo".into(),
+    };
+    previous.seal_digest = previous.digest();
+    let sealed = bson::serialize_to_document(&previous).unwrap();
+    assert_eq!(Seal::read(sealed.clone()).unwrap(), previous);
+    let mut wrong_width = sealed;
+    wrong_width.insert("ordinal", 0_i32);
+    assert!(Seal::read(wrong_width).is_err());
+
+    let mut successor = previous.clone();
+    successor.ordinal = 1;
+    successor.start_seq = 2;
+    successor.end_seq = 2;
+    successor.prefix_count = 2;
+    successor.prefix_bytes = 24;
+    successor.previous_seal = Some(previous.seal_digest.clone());
+    assert!(successor.follows(&previous).is_ok());
+    successor.previous_seal.as_mut().unwrap().subtype = BinarySubtype::UserDefined(0x80);
+    assert!(successor.follows(&previous).is_err());
+}
+
+
+#[test]
 fn snapshot_requires_exact_server_time_and_one_closed_row() {
     use cma_core_store::agent_log_segments::snapshot::rules::{
         snapshot_cursor, snapshot_find, snapshot_row,

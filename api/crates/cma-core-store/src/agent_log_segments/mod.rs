@@ -10,6 +10,8 @@ pub mod capture_point_rules;
 pub mod capture_points;
 pub mod capture_tail;
 mod codec;
+#[doc(hidden)]
+pub mod codec_rules;
 #[cfg(test)]
 mod codec_tests;
 mod collections;
@@ -51,7 +53,7 @@ pub const MAX_ENTRIES: i64 = crate::rules::SEGMENT_MAX_ENTRIES;
 pub const NORMAL_AGENT_LOG_BYTES: usize = 64 * 1024 * 1024;
 pub const MAX_BYTES: i64 =
     NORMAL_AGENT_LOG_BYTES as i64 + STOP_RESERVE_BYTES as i64 + DELETE_RESERVE_BYTES as i64;
-pub const MAX_SEAL_BYTES: usize = 1024 * 1024;
+pub use codec_rules::MAX_SEAL_BYTES;
 
 // Stop may finish one durable assistant message.
 pub const STOP_RESERVE_BYTES: usize =
