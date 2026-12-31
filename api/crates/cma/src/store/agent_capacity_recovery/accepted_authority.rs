@@ -61,8 +61,12 @@ fn personal(
     let scope = snapshot
         .scope(&target)
         .map_err(|_| SandboxStoreError::Conflict)?;
+    let owner = match &scope.owner {
+        ResourceOwner::Person { subject } => RecoveryOwner::Person(subject.as_str()),
+        ResourceOwner::Organization { subject } => RecoveryOwner::Organization(subject.as_str()),
+    };
     if !accepted_recovery_owner_matches(
-        recovery_owner(&scope.owner),
+        owner,
         agent.owner.as_str(),
         OwnerCreation {
             key: &agent.creation_key,
@@ -76,14 +80,6 @@ fn personal(
         return Err(SandboxStoreError::Conflict.into());
     }
     Ok(())
-}
-
-// formal: no decision — Preserve the declared owner kind and its original subject.
-fn recovery_owner(owner: &ResourceOwner) -> RecoveryOwner<'_> {
-    match owner {
-        ResourceOwner::Person { subject } => RecoveryOwner::Person(subject.as_str()),
-        ResourceOwner::Organization { subject } => RecoveryOwner::Organization(subject.as_str()),
-    }
 }
 
 /// Issue a short-lived in-process capability only after the exact durable result
