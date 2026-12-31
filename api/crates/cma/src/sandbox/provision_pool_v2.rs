@@ -29,9 +29,7 @@ use crate::{
     },
 };
 
-mod cleanup;
 mod cold;
-use cleanup::activate_abort_cleanup;
 #[cfg(test)]
 use cold::deterministic_cold_pool_id;
 use cold::{
@@ -452,6 +450,32 @@ async fn select_and_adopt_with_initial(
 
 fn record_select_outcome(outcome: &'static str) {
     metrics::counter!("cma_warm_pool_select_outcome_total", "outcome" => outcome).increment(1);
+}
+
+async fn activate_abort_cleanup(
+    deps: &ProvisionPoolV2Deps,
+    debt_key: &str,
+    sandbox_id: &str,
+    last_known_sandbox_name: Option<&str>,
+) {
+    let activate = deps.store.tx_activate_pool_claim_cleanup_on_abort(
+        debt_key,
+        last_known_sandbox_name,
+        now_ms(),
+    );
+    let outcome = timed_txn("activate_cleanup", activate).await;
+    cma_pools::abort_cleanup::activate_abort_cleanup(
+        outcome,
+        || deps.wake.outbox_committed(sandbox_id),
+        |error| {
+            tracing::warn!(
+                debt_key,
+                sandbox_id,
+                %error,
+                "failed to activate PoolClaimCleanup on abort; recovery sweep will reconcile"
+            );
+        },
+    );
 }
 
 fn now_ms() -> i64 {
