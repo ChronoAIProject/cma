@@ -2274,13 +2274,27 @@ pub enum WorkerEffectState {
     Applied,
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WorkerEffectSettlement {
+    MarkApplied,
+    Reconcile,
+}
+
+// Rule — The original executing state permits an Applied write, and only recovery-required work uses reconciliation.
+#[cfg_attr(verus_keep_ghost, verus_spec(action => ensures worker_effect_settlement_result(state, action)))]
+pub fn worker_effect_settlement(state: WorkerEffectState) -> Option<WorkerEffectSettlement> {
+    match state {
+        WorkerEffectState::Executing => Some(WorkerEffectSettlement::MarkApplied),
+        WorkerEffectState::RecoveryRequired => Some(WorkerEffectSettlement::Reconcile),
+        WorkerEffectState::Prepared | WorkerEffectState::Applied => None,
+    }
+}
+
 // Rule — Only executing or recovery-required durable effects may call the provider.
 #[cfg_attr(verus_keep_ghost, verus_spec(r => ensures worker_dispatch_result(state, r)))]
 pub fn worker_effect_dispatchable(state: WorkerEffectState) -> bool {
-    matches!(
-        state,
-        WorkerEffectState::Executing | WorkerEffectState::RecoveryRequired
-    )
+    worker_effect_settlement(state).is_some()
 }
 
 // Rule — A retained effect must be of the exact kind requested before the worker observes its dependencies.

@@ -703,6 +703,14 @@ pub open spec fn worker_dispatch_result(state: WorkerEffectState, result: bool) 
     !result == (state is Prepared || state is Applied)
 }
 
+pub open spec fn worker_effect_settlement_result(
+    state: WorkerEffectState, action: Option<WorkerEffectSettlement>,
+) -> bool {
+    &&& (action is None) == (state is Prepared || state is Applied)
+    &&& state is Executing ==> action == Some(WorkerEffectSettlement::MarkApplied)
+    &&& state is RecoveryRequired ==> action == Some(WorkerEffectSettlement::Reconcile)
+}
+
 pub open spec fn worker_effect_kind_result(
     recorded: Option<WorkerEffectKind>, requested: WorkerEffectKind, allowed: bool,
 ) -> bool {

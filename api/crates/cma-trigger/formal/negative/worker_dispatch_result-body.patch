@@ -1,7 +1,7 @@
 --- a/src/rules.rs
 +++ b/src/rules.rs
-@@ -1708,3 +1708,3 @@
-         state,
--        WorkerEffectState::Executing | WorkerEffectState::RecoveryRequired
-+        WorkerEffectState::Executing | WorkerEffectState::RecoveryRequired | WorkerEffectState::Applied
-     )
+@@ -2296,3 +2296,3 @@
+ pub fn worker_effect_dispatchable(state: WorkerEffectState) -> bool {
+-    worker_effect_settlement(state).is_some()
++    worker_effect_settlement(state).is_some() || matches!(state, WorkerEffectState::Applied)
+ }

@@ -1,9 +1,9 @@
 use crate::rules::{
     worker_checkpoint_matches, worker_effect_binding_revision,
-    worker_effect_checkpoint_read_needed, worker_effect_dispatchable, worker_effect_kind_matches,
+    worker_effect_checkpoint_read_needed, worker_effect_kind_matches,
     worker_effect_readback_needed, worker_effect_recheck_checkpoint, worker_effect_result_id,
-    worker_recorded_effect, AgentBindingRevision, RecordedEffect, WorkerEffectKind,
-    WorkerEffectState,
+    worker_effect_settlement, worker_recorded_effect, AgentBindingRevision, RecordedEffect,
+    WorkerEffectKind, WorkerEffectSettlement, WorkerEffectState,
 };
 use std::time::SystemTime;
 
@@ -90,12 +90,11 @@ impl LaunchWorker {
             .as_ref()
             .map(|effect| effect.state)
             .ok_or_else(|| LaunchWorkerError::Corrupt("launch effect disappeared".into()))?;
-        let ready = worker_effect_state(state);
-        if !worker_effect_dispatchable(ready) {
+        let Some(settlement) = worker_effect_settlement(worker_effect_state(state)) else {
             self.settle_resource_failure(launch, invalid_effect(), now)
                 .await?;
             return Ok(EffectOutcome::Halted);
-        }
+        };
 
         let result_id = match self.resources.apply(request).await {
             Ok(result_id) if valid_effect_result(kind, &result_id) => result_id,
@@ -152,8 +151,8 @@ impl LaunchWorker {
         let expected = launch.revision;
         let fence = self.fence(&launch)?;
         let at = rfc3339_at(now);
-        let events = match state {
-            LaunchEffectState::Executing => {
+        let events = match settlement {
+            WorkerEffectSettlement::MarkApplied => {
                 launch
                     .mark_worker_effect_applied(
                         &self.config.holder,
@@ -164,7 +163,7 @@ impl LaunchWorker {
                     .map_err(domain_error)?;
                 Vec::new()
             }
-            LaunchEffectState::RecoveryRequired => launch
+            WorkerEffectSettlement::Reconcile => launch
                 .reconcile_worker_effect(
                     &self.config.holder,
                     fence,
@@ -173,7 +172,6 @@ impl LaunchWorker {
                     at.clone(),
                 )
                 .map_err(domain_error)?,
-            LaunchEffectState::Prepared | LaunchEffectState::Applied => unreachable!("checked"),
         };
         let launch = self.commit(expected, launch, at, events).await?;
         Ok(EffectOutcome::Applied {

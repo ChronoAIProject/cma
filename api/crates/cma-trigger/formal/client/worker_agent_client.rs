@@ -10,8 +10,9 @@ use cma_trigger::rules::{
     worker_assigned_agent_id_matches, worker_retained_admission_allowed,
     worker_retained_agent_receipt_matches, worker_retained_agent_recovery, RetainedAgentRecovery,
     worker_effect_binding_revision, worker_effect_checkpoint_read_needed, worker_effect_kind_matches,
-    worker_effect_readback_needed, worker_effect_recheck_checkpoint, worker_recorded_effect,
-    AgentBindingRevision, RecordedEffect, WorkerEffectKind, WorkerEffectState, WorkerLaunchStep,
+    worker_effect_readback_needed, worker_effect_recheck_checkpoint, worker_effect_settlement,
+    worker_recorded_effect, AgentBindingRevision, RecordedEffect, WorkerEffectKind,
+    WorkerEffectSettlement, WorkerEffectState, WorkerLaunchStep,
     AgentCreationRoute, AgentFinishAction, AgentFinishState, AgentProfileContentView, AgentWaitAction, LaunchProfilePin,
     RepeatPolicy,
 };
@@ -84,6 +85,17 @@ pub fn check_worker_effect_readback(kind: WorkerEffectKind, protocol: bool) {
     assert(!workspace && !legacy && (read ==> kind is CreateAgent && protocol)); // checks worker_effect_readback_result with check_worker_effect_readback in only_agent_effect_with_input_protocol_rereads_the_launch
     let agent = worker_effect_readback_needed(WorkerEffectKind::CreateAgent, true);
     assert(agent);
+}
+
+pub fn check_worker_effect_settlement(state: WorkerEffectState) {
+    let recovering = worker_effect_settlement(WorkerEffectState::RecoveryRequired);
+    let action = worker_effect_settlement(state);
+    assert(recovering == Some(WorkerEffectSettlement::Reconcile) && (state is RecoveryRequired ==> action == Some(WorkerEffectSettlement::Reconcile))); // checks worker_effect_settlement_result with check_worker_effect_settlement in only_started_effects_settle_using_the_original_state
+    let executing = worker_effect_settlement(WorkerEffectState::Executing);
+    assert(executing == Some(WorkerEffectSettlement::MarkApplied));
+    let applied = worker_effect_settlement(WorkerEffectState::Applied);
+    assert(applied is None);
+    assert(state is Prepared || state is Applied ==> action is None);
 }
 
 pub fn check_worker_effect_binding_revision(revision: u64, before: Option<&str>, after: Option<&str>) {

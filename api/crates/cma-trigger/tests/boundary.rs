@@ -2360,6 +2360,17 @@ fn only_sandbox_not_ready_refusal_rechecks_checkpoint() {
 }
 
 #[test]
+fn only_started_effects_settle_using_the_original_state() {
+    use WorkerEffectSettlement::{MarkApplied, Reconcile};
+    use WorkerEffectState::{Applied, Executing, Prepared, RecoveryRequired};
+
+    assert_eq!(worker_effect_settlement(Executing), Some(MarkApplied));
+    assert_eq!(worker_effect_settlement(RecoveryRequired), Some(Reconcile));
+    assert_eq!(worker_effect_settlement(Prepared), None);
+    assert_eq!(worker_effect_settlement(Applied), None);
+}
+
+#[test]
 fn launch_gates_and_replay_preserve_typed_refusals() {
     use cma_trigger::rules::*;
     use layer2_core::trigger_domain::LaunchServiceError as E;

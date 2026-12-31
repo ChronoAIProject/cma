@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -710,3 +710,3 @@
+     &&& state is Executing ==> action == Some(WorkerEffectSettlement::MarkApplied)
+-    &&& state is RecoveryRequired ==> action == Some(WorkerEffectSettlement::Reconcile)
++    &&& state is RecoveryRequired ==> (action == Some(WorkerEffectSettlement::Reconcile) || action == Some(WorkerEffectSettlement::MarkApplied))
+ }
