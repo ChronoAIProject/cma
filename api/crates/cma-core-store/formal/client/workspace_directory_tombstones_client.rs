@@ -31,11 +31,13 @@ verus! {
         assert(low && !space && delete && c1 && !nbsp); // checks tombstone_control_rule as directory-tombstone-control with workspace_directory_tombstones_client::original_control_ranges_are_inclusive in workspace_directory_tombstones::tombstone_text_preserves_home_and_component_rules
     }
 
-    pub fn literal_dot_components_never_name_a_tombstone() {
+    pub fn literal_dot_components_never_name_a_tombstone(component: &str) {
+        proof { reveal_strlit(""); reveal_strlit("."); reveal_strlit(".."); reveal_strlit(".project"); }
+        let named = tombstone_component_allowed(component);
         let empty = tombstone_component_allowed("");
         let dot = tombstone_component_allowed(".");
         let parent = tombstone_component_allowed("..");
         let normal = tombstone_component_allowed(".project");
-        assert(!empty && !dot && !parent && normal); // checks tombstone_component_rule as directory-tombstone-component with workspace_directory_tombstones_client::literal_dot_components_never_name_a_tombstone in workspace_directory_tombstones::tombstone_text_preserves_home_and_component_rules
+        assert((named ==> component@.len() > 0 && component@ != "."@ && component@ != ".."@) && !empty && !dot && !parent && normal); // checks tombstone_component_rule as directory-tombstone-component with workspace_directory_tombstones_client::literal_dot_components_never_name_a_tombstone in workspace_directory_tombstones::tombstone_text_preserves_home_and_component_rules
     }
 }

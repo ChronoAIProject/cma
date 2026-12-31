@@ -17,7 +17,7 @@ pub open spec fn tombstone_control_rule(scalar: u32, control: bool) -> bool {
 }
 
 pub open spec fn tombstone_component_rule(component: &str, valid: bool) -> bool {
-    valid <==> !seq![""@, "."@, ".."@].contains(component@)
+    valid <==> component@.len() > 0 && !set!["."@, ".."@].contains(component@)
 }
 
 }
