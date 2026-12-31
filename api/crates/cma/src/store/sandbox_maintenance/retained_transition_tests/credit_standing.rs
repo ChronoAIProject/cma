@@ -7,6 +7,7 @@ use std::sync::Arc;
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn retained_grant_checks_fresh_standing_before_start_and_replays_its_receipt() {
     let (client, name, store) = database().await;
+    store.install_sandbox_admission_routing_fixture().unwrap();
     let db = client.database(&name);
     let (sandbox, grant) = retained_fixture(&store, "retained-credit").await;
     let request = &grant.request;
@@ -42,12 +43,12 @@ async fn retained_grant_checks_fresh_standing_before_start_and_replays_its_recei
     assert!(standing.calls().is_empty());
 
     let before = rows(&store, &sandbox).await;
-    assert!(matches!(
+    assert_eq!(
         store
             .redeem_retained_runtime_grant(&db, request.clone(), Some(fresh()))
             .await,
         Err(SandboxStoreError::CreditRestricted)
-    ));
+    );
     assert_eq!(rows(&store, &sandbox).await, before);
     let saved = store
         .read_retained_runtime_grant(&request.owner, &request.grant_id)
