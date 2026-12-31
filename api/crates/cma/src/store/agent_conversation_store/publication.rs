@@ -1,5 +1,6 @@
 //! Conversation publication and capacity settlement share one atomic writer.
 use super::*;
+pub(in crate::store) use cma_core_store::agent_log_segments::conversation::ReplayAuthority;
 use layer2_core::agent_ownership::OwnershipToken;
 use layer2_core::sandbox::{store::AgentMessageCheckpoint, AgentStatus, AgentUpdateOutcome};
 use mongodb::bson::{Bson, Document, Timestamp};
@@ -284,18 +285,11 @@ fn saved_checkpoint_lease<'a>(row: &'a Document, update_id: &str) -> Option<&'a 
         .and_then(|record| record.get("lease"))
 }
 
-pub(super) fn checkpoint_lease_record(row: &Document, update_id: &str) -> Document {
+pub(in crate::store) fn checkpoint_lease_record(row: &Document, update_id: &str) -> Document {
     let lease = saved_checkpoint_lease(row, update_id)
         .or_else(|| row.get("op_lease"))
         .unwrap_or(&Bson::Null);
     doc! {"update_id": update_id, "lease": lease}
-}
-
-#[derive(Clone, Copy)]
-pub(in crate::store) struct ReplayAuthority<'a> {
-    pub expected: &'a Agent,
-    pub capacity: bool,
-    pub repair_anchor: bool,
 }
 
 pub(in crate::store) fn require_checkpoint_replay(

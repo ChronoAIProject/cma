@@ -24,10 +24,7 @@ mod codec_tests;
 pub mod collection_lookup;
 mod collections;
 pub mod command_evidence;
-pub mod conversation {
-    //! Publication of conversation work in one transaction of the caller.
-    pub mod retirement;
-}
+pub mod conversation;
 pub mod current_publication;
 pub mod digest;
 mod envelope;

@@ -18,6 +18,7 @@ use crate::telemetry::agent_output::terminal::{
 use layer3_adapter::terminal_observation::Outcome;
 use tokio::time::Instant;
 
+pub(in crate::store) use cma_core_store::agent_log_segments::conversation::checkpoint::Authority;
 #[cfg(test)]
 pub(in crate::store) use cma_core_store::conversation_checkpoint_storage::set_field;
 pub(in crate::store) use cma_core_store::conversation_checkpoint_storage::{
@@ -58,14 +59,6 @@ pub(super) async fn carry(
         .carry_message_checkpoint(row, current, next, session, &CheckpointSource(store))
         .await
         .map_err(storage_error)
-}
-
-pub(in crate::store) enum Authority {
-    Live,
-    StaleTurn,
-    TurnPolicy,
-    Reopen(Box<layer2_core::sandbox::store::AgentReopenGuard>),
-    Capacity(Box<layer2_core::sandbox::store::AgentConversationCapacitySettlement>),
 }
 
 // Allocate the transaction future before the caller starts polling it. Boxing
