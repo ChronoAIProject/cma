@@ -13,7 +13,7 @@ import tempfile
 from audit import TRIVIA, balanced_end, require
 from refusals import Refusal
 from inventory_decisions import (
-    call_sites, mir_evidence, nested_bodies, resolve_choices, unit_patterns, unit_variants,
+    async_function_body, call_sites, mir_evidence, nested_bodies, resolve_choices, unit_patterns, unit_variants,
 )
 from tool_pins import RUST, RUSTDOC_JSON
 from vocabulary import syntax_tree, tokens
@@ -163,6 +163,7 @@ class HirItem:
     spans: list[HirSpan | None] = field(default_factory=list)
     has_body: bool = False
     nested_bodies: tuple[str, ...] = ()
+    async_body: str = ""
     choice: bool = False
     declaration: bool = False
     free: bool = False
@@ -231,6 +232,7 @@ def hir_items(stream):
             node = "".join(node_lines)
             if item.kind == "Fn":
                 item.nested_bodies = nested_bodies(node)
+                item.async_body = async_function_body(node, body_id)
                 if found := CHOICE.search(node):
                     item.choice = True
                     construct = found[0].split()[-1].rstrip("(,")
