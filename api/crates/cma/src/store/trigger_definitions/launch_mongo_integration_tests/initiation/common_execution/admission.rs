@@ -20,10 +20,10 @@ async fn trigger_common_binding_advances_launch_revision_so_stale_commits_confli
     options.command_event_handler = Some(EventHandler::callback(move |event| {
         if let CommandEvent::Started(event) = event {
             let command = event.command;
-            let read = command.get_str("find").ok();
-            if read.is_some_and(|collection| inventory.contains(&collection)) {
-                observed.lock().unwrap().push(command);
-            } else if command.get_str("insert").ok() == Some("agents") {
+            let reads_receipt = command
+                .get_str("find")
+                .is_ok_and(|collection| inventory.contains(&collection));
+            if reads_receipt || command.get_str("insert").ok() == Some("agents") {
                 observed.lock().unwrap().push(command);
             }
         }
@@ -39,7 +39,17 @@ async fn trigger_common_binding_advances_launch_revision_so_stale_commits_confli
         .unwrap();
     {
         let trace = commands.lock().unwrap();
-        let receipts = &trace[..3];
+        let first_insert = trace
+            .iter()
+            .position(|command| command.get_str("insert").ok() == Some("agents"))
+            .expect("Agent admission inserts the Agent");
+        let before_insert = &trace[..first_insert];
+        let receipts = before_insert
+            .windows(inventory.len())
+            .find(|reads| reads[0].get_str("find").ok() == Some(inventory[0]))
+            .expect("read all three Launch records before inserting the Agent");
+        assert!(receipts[0].contains_key("lsid"));
+        assert!(receipts[0].contains_key("txnNumber"));
         for (command, collection) in receipts.iter().zip(inventory) {
             assert_eq!(command.get_str("find").unwrap(), collection);
             assert_eq!(command.get_document("filter").unwrap(), &doc! {"_id": launch.id.as_str()});
