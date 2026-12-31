@@ -216,20 +216,5 @@ pub fn sha256(bytes: &[u8]) -> String {
 
 /// Digest the complete original retained Activity without dropping any fields.
 pub fn activity_digest(value: serde_json::Value) -> String {
-    fn sort(value: serde_json::Value) -> serde_json::Value {
-        match value {
-            serde_json::Value::Object(object) => {
-                let sorted = object
-                    .into_iter()
-                    .map(|(key, value)| (key, sort(value)))
-                    .collect::<std::collections::BTreeMap<_, _>>();
-                serde_json::Value::Object(sorted.into_iter().collect())
-            }
-            serde_json::Value::Array(values) => {
-                serde_json::Value::Array(values.into_iter().map(sort).collect())
-            }
-            other => other,
-        }
-    }
-    sha256(&serde_json::to_vec(&sort(value)).expect("JSON serialization"))
+    cma_types::content_digest(&value).expect("JSON serialization")
 }

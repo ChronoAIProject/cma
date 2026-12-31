@@ -2829,3 +2829,24 @@ fn media_continuation_kind_keeps_old_ordinals_and_tags() {
     assert!(MediaContinuationKind::deserialize(U32Deserializer::<Error>::new(3)).is_err());
     assert!(serde_json::from_str::<MediaContinuationKind>("\"Transcript\"").is_err());
 }
+
+#[test]
+fn retained_activity_digest_keeps_the_original_canonical_bytes() {
+    use cma_conversation_service::media_continuations::protocol::{activity_digest, sha256};
+
+    for (raw, canonical) in [
+        ("null", "null"),
+        ("[-1,5,1.25,-0.0,true,false]", "[-1,5,1.25,-0.0,true,false]"),
+        (
+            r#"{"z":"hello\nthere","漢":["a",{"z":3,"a":4}],"a":[2,1]}"#,
+            r#"{"a":[2,1],"z":"hello\nthere","漢":["a",{"a":4,"z":3}]}"#,
+        ),
+        (
+            r#"{"z":18446744073709551615,"ab":-9223372036854775808,"é":"\\\"","a":{"x":{},"a":[]}}"#,
+            r#"{"a":{"a":[],"x":{}},"ab":-9223372036854775808,"z":18446744073709551615,"é":"\\\""}"#,
+        ),
+    ] {
+        let value: serde_json::Value = serde_json::from_str(raw).unwrap();
+        assert_eq!(activity_digest(value), sha256(canonical.as_bytes()), "{raw}");
+    }
+}
