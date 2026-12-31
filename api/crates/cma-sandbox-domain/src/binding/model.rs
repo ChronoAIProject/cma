@@ -290,7 +290,7 @@ impl BindingConversation {
         Ok(result)
     }
 
-    // formal: open — Prove complete profile agreement and retained authority after the checked identity and lifecycle rules.
+    // formal: core — Check the observed identity and timestamps before validating any attached transfer receipt. | binding::validation::conversation_identity_allowed
     pub fn validate(&self) -> Result<(), String> {
         if !conversation_identity_allowed(ConversationIdentity {
             binding: &self.binding_id,

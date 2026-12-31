@@ -93,3 +93,71 @@ fn conversation_equality_keeps_transfer_custody_and_exact_revision() {
     changed.profile_transfer = None;
     assert_ne!(changed, conversation);
 }
+
+#[test]
+fn conversation_validation_preserves_transfer_refusal_order() {
+    let mut receipt = transfer_receipt();
+    receipt.request.operation_id = "a".repeat(64);
+    receipt.request.request_digest = "b".repeat(64);
+
+    let mut bounded = receipt.request.clone();
+    bounded.expected_agent_id = AgentId("é".repeat(64));
+    assert!(bounded.validate().is_ok());
+    bounded.expected_agent_id.0.push('a');
+    assert!(bounded.validate().is_err());
+
+    receipt.request.owner = ResourceOwner::Organization {
+        subject: SubjectId("owner".into()),
+    };
+    let mut conversation = BindingConversation {
+        binding_id: receipt.request.source_binding_id.clone(),
+        borrowed: false,
+        generation: receipt.request.expected_generation,
+        conversation_id: receipt.source_conversation_id.clone(),
+        owner: SubjectId("owner".into()),
+        sandbox_id: SandboxId("sandbox".into()),
+        workspace_id: WorkspaceId("workspace".into()),
+        agent_id: receipt.request.expected_agent_id.clone(),
+        worktree_id: WorktreeId("old-worktree".into()),
+        state: BindingConversationState::Retired,
+        created_at: "2026-01-01T00:00:00Z".into(),
+        updated_at: "2026-01-01T00:00:01Z".into(),
+        revision: 1,
+        profile_transfer: Some(Box::new(receipt)),
+    };
+    assert_eq!(conversation.validate(), Ok(()));
+
+    let mut wrong = conversation.clone();
+    wrong.revision = 0;
+    wrong
+        .profile_transfer
+        .as_mut()
+        .unwrap()
+        .request
+        .expected_generation = 0;
+    assert_eq!(
+        wrong.validate(),
+        Err("invalid binding conversation record".into())
+    );
+
+    let mut wrong = conversation.clone();
+    let transfer = wrong.profile_transfer.as_mut().unwrap();
+    transfer.request.expected_generation = 0;
+    transfer.destination_generation += 1;
+    assert_eq!(
+        wrong.validate(),
+        Err(
+            cma_sandbox_domain::binding::error::BindingError::InvalidRequest(
+                "invalid profile transfer".into()
+            )
+            .to_string()
+        )
+    );
+
+    let transfer = conversation.profile_transfer.as_mut().unwrap();
+    transfer.destination_generation += 1;
+    assert_eq!(
+        conversation.validate(),
+        Err("profile transfer receipt disagrees with retired source".into())
+    );
+}

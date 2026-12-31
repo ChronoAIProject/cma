@@ -1,0 +1,6 @@
+--- a/src/binding/transfer_identity_spec.rs
++++ b/src/binding/transfer_identity_spec.rs
+@@ -79,3 +79,2 @@
+     valid == (source_identity && source.state is Retired
+-        && receipt.destination_generation == receipt.request.expected_destination_generation
+         && receipt.destination_agent_id.0@ != source.agent_id.0@

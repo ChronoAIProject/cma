@@ -1,5 +1,7 @@
+use cma_sandbox_domain::binding::conversation_identity::{BindingConversation, BindingConversationState};
 use cma_sandbox_domain::binding::transfer_identity::{
-    same_transfer_receipt, same_transfer_request, ProfileTransferReceipt, ProfileTransferRequest,
+    same_transfer_receipt, same_transfer_request, transfer_receipt_matches_source, valid_transfer_request,
+    ProfileTransferReceipt, ProfileTransferRequest,
 };
 use cma_types::{resource_access::ResourceOwner, AgentId, SubjectId, WorktreeId};
 use vstd::prelude::*;
@@ -62,6 +64,19 @@ pub fn check_transfer_receipt_equality(left: &ProfileTransferReceipt, right: &Pr
     let same = same_transfer_receipt(&retained, &retained);
     let differs = same_transfer_receipt(&retained, &changed);
     assert(same && !differs);
+}
+
+pub fn check_retained_transfer_request(request: &ProfileTransferRequest) {
+    let valid = valid_transfer_request(request);
+    assert(valid ==> request.expected_generation > 0 && request.expected_destination_generation > 0); // checks retained_transfer_request_rule with transfer_identity_client::check_retained_transfer_request in binding_transfer_identity::conversation_validation_preserves_transfer_refusal_order
+    assert(valid ==> request.source_binding_id@ != request.destination_binding_id@);
+}
+
+pub fn check_retained_transfer_source(receipt: &ProfileTransferReceipt, source: &BindingConversation) {
+    let valid = transfer_receipt_matches_source(receipt, source);
+    assert(valid ==> receipt.destination_generation == receipt.request.expected_destination_generation); // checks retained_transfer_source_rule with transfer_identity_client::check_retained_transfer_source in binding_transfer_identity::conversation_validation_preserves_transfer_refusal_order
+    assert(valid ==> source.state == BindingConversationState::Retired
+        && receipt.destination_agent_id.0@ != source.agent_id.0@);
 }
 
 }

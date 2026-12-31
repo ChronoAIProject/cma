@@ -1,3 +1,6 @@
+use super::validation::{binding_digest_byte, binding_id_byte};
+use vstd::utf8::encode_utf8;
+
 verus! {
 
 pub open spec fn transfer_request_identity(value: &ProfileTransferRequest)
@@ -33,6 +36,51 @@ pub open spec fn transfer_receipt_equality_rule(
 ) -> bool {
     equal == (transfer_request_identity(&left.request) == transfer_request_identity(&right.request)
         && transfer_receipt_identity(left) == transfer_receipt_identity(right))
+}
+
+pub open spec fn transfer_id(text: Seq<char>, minimum: nat) -> bool {
+    let bytes = encode_utf8(text);
+    minimum <= bytes.len() <= 128
+        && (forall|i: int| 0 <= i < bytes.len() ==> binding_id_byte(#[trigger] bytes[i]))
+}
+
+pub open spec fn transfer_digest(text: Seq<char>) -> bool {
+    let bytes = encode_utf8(text);
+    bytes.len() == 64
+        && (forall|i: int| 0 <= i < bytes.len() ==> binding_digest_byte(#[trigger] bytes[i]))
+}
+
+pub open spec fn retained_transfer_request_rule(request: &ProfileTransferRequest, valid: bool) -> bool {
+    let ids = transfer_id(request.source_binding_id@, 1)
+        && transfer_id(request.destination_binding_id@, 1)
+        && transfer_id(request.conversation_id@, 8)
+        && request.source_binding_id@ != request.destination_binding_id@;
+    let agent_len = encode_utf8(request.expected_agent_id.0@).len();
+    valid == (ids
+        && 0 < request.expected_generation
+        && 0 < request.expected_destination_generation
+        && 1 <= agent_len <= 128
+        && request.manager.0@.len() > 0
+        && transfer_digest(request.operation_id@)
+        && transfer_digest(request.request_digest@))
+}
+
+pub open spec fn retained_transfer_source_rule(
+    receipt: &ProfileTransferReceipt, source: &BindingConversation, valid: bool,
+) -> bool {
+    let owner = match &receipt.request.owner {
+        ResourceOwner::Person { subject } => subject.0@,
+        ResourceOwner::Organization { subject } => subject.0@,
+    };
+    let source_identity = (
+        receipt.request.source_binding_id@, receipt.request.expected_generation,
+        receipt.request.expected_agent_id.0@, receipt.source_conversation_id@, owner,
+    ) == (source.binding_id@, source.generation, source.agent_id.0@, source.conversation_id@, source.owner.0@);
+    valid == (source_identity && source.state is Retired
+        && receipt.destination_generation == receipt.request.expected_destination_generation
+        && receipt.destination_agent_id.0@ != source.agent_id.0@
+        && receipt.destination_agent_id.0@.len() > 0
+        && receipt.destination_worktree_id.0@.len() > 0)
 }
 
 }

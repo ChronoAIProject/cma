@@ -1,31 +1,14 @@
 //! Retained request and receipt for an exact profile transfer.
 use super::error::BindingError;
-use super::{BindingConversation, BindingConversationState, ProviderBinding};
-use cma_types::resource_access::ResourceOwner;
+use super::transfer_identity::{transfer_receipt_matches_source, valid_transfer_request};
+use super::{BindingConversation, ProviderBinding};
 
 pub use super::transfer_identity::{ProfileTransferReceipt, ProfileTransferRequest};
 
 impl ProfileTransferRequest {
-    // formal: open — Prove exact source and destination identity and request byte bounds.
+    // formal: core — Apply the exact transfer request validation and map its refusal. | binding::transfer_identity::valid_transfer_request
     pub fn validate(&self) -> Result<(), BindingError> {
-        if self.source_binding_id == self.destination_binding_id
-            || !super::validation::valid_id(&self.source_binding_id, 1)
-            || !super::validation::valid_id(&self.destination_binding_id, 1)
-            || !super::validation::valid_id(&self.conversation_id, 8)
-            || self.expected_generation == 0
-            || self.expected_destination_generation == 0
-            || self.expected_agent_id.as_str().is_empty()
-            || self.expected_agent_id.as_str().len() > 128
-            || self.manager.as_str().is_empty()
-            || [&self.operation_id, &self.request_digest]
-                .into_iter()
-                .any(|hash| {
-                    hash.len() != 64
-                        || !hash
-                            .bytes()
-                            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
-                })
-        {
+        if !valid_transfer_request(self) {
             return Err(BindingError::InvalidRequest(
                 "invalid profile transfer".into(),
             ));
@@ -52,23 +35,10 @@ impl ProfileTransferRequest {
 }
 
 impl ProfileTransferReceipt {
-    // formal: open — Prove the distinct destination identity and exact retired source receipt.
+    // formal: core — Validate the request first, then apply the exact retired source comparison. | binding::transfer_identity::transfer_receipt_matches_source
     pub fn validate_source(&self, source: &BindingConversation) -> Result<(), String> {
         self.request.validate().map_err(|error| error.to_string())?;
-        let owner = match &self.request.owner {
-            ResourceOwner::Person { subject } | ResourceOwner::Organization { subject } => subject,
-        };
-        if owner != &source.owner
-            || self.request.source_binding_id != source.binding_id
-            || self.request.expected_generation != source.generation
-            || self.request.expected_agent_id != source.agent_id
-            || self.source_conversation_id != source.conversation_id
-            || source.state != BindingConversationState::Retired
-            || self.destination_generation != self.request.expected_destination_generation
-            || self.destination_agent_id == source.agent_id
-            || self.destination_agent_id.as_str().is_empty()
-            || self.destination_worktree_id.as_str().is_empty()
-        {
+        if !transfer_receipt_matches_source(self, source) {
             return Err("profile transfer receipt disagrees with retired source".into());
         }
         Ok(())

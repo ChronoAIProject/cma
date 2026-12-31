@@ -1,0 +1,6 @@
+--- a/src/binding/transfer_identity.rs
++++ b/src/binding/transfer_identity.rs
+@@ -124,3 +124,2 @@
+         && matches!(source.state, BindingConversationState::Retired)
+-        && receipt.destination_generation == receipt.request.expected_destination_generation
+         && receipt.destination_agent_id.as_str() != source.agent_id.as_str()
