@@ -8,7 +8,7 @@ include!("agent_rules_spec.rs");
 
 /// Rule — A list holds every row in its order, or the first row that cannot be read refuses all of them.
 #[cfg_attr(verus_keep_ghost, verus_spec(decoded =>
-    requires forall|row: &D| decode.requires((row,)),
+    requires forall|row: &D| decode.requires((row,)), single_result(decode),
     ensures decoded_rows_rule(rows@, decode, decoded)
 ))]
 pub fn decoded_rows<D, A, E>(rows: &[D], decode: impl Fn(&D) -> Result<A, E>) -> Result<Vec<A>, E> {
