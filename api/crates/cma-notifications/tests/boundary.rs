@@ -10,9 +10,8 @@ use cma_notifications::store::notification_indexes;
 
 #[test]
 fn admin_store_admission_preserves_refusal_order_and_limits() {
-    use cma_kit_mongo::transactions::CommitResolution;
     use cma_notifications::service::{
-        admit_send_capacity, authorize_admin_send, confirmed_send_audience, observe_send_commit,
+        admit_send_capacity, authorize_admin_send, confirmed_send_audience,
         plan_authorized_admin_preview, send_audit_deadline,
     };
 
@@ -69,22 +68,48 @@ fn admin_store_admission_preserves_refusal_order_and_limits() {
     assert_eq!(admit_send_capacity(100), Err(SendError::Capacity));
     assert_eq!(send_audit_deadline(Some(99)), Ok(99));
     assert_eq!(send_audit_deadline(None), Err(SendError::Invalid));
-    assert_eq!(
-        observe_send_commit(17, CommitResolution::<u8>::Committed),
-        SendObservation::Committed(17)
-    );
-    assert_eq!(
-        observe_send_commit(17, CommitResolution::Retry(1)),
-        SendObservation::ConfirmedRetry
-    );
-    assert_eq!(
-        observe_send_commit(17, CommitResolution::Unknown(2)),
-        SendObservation::UnknownCommit
-    );
-    assert_eq!(
-        observe_send_commit(17, CommitResolution::Failed(3)),
-        SendObservation::FailedCommit
-    );
+}
+
+#[tokio::test]
+async fn admin_commit_preserves_the_driver_verdict() {
+    use cma_kit_mongo::transactions::{commit_with, CommitFailure, CommitOperation};
+    use cma_notifications::service::observe_send_commit;
+
+    struct CommitReplies(std::vec::IntoIter<Result<(), CommitFailure<u8>>>);
+
+    impl CommitOperation for CommitReplies {
+        type Error = u8;
+
+        async fn commit(&mut self) -> Result<(), CommitFailure<Self::Error>> {
+            self.0.next().expect("one reply per commit call")
+        }
+    }
+
+    for (replies, expected) in [
+        (vec![Ok(())], SendObservation::Committed(17)),
+        (
+            vec![Err(CommitFailure::Transient(1))],
+            SendObservation::ConfirmedRetry,
+        ),
+        (
+            vec![
+                Err(CommitFailure::Unknown(2)),
+                Err(CommitFailure::Transient(1)),
+            ],
+            SendObservation::UnknownCommit,
+        ),
+        (
+            vec![Err(CommitFailure::Failed(3))],
+            SendObservation::FailedCommit,
+        ),
+    ] {
+        let mut operation = CommitReplies(replies.into_iter());
+        assert_eq!(
+            observe_send_commit(17, commit_with(&mut operation).await),
+            expected
+        );
+        assert!(operation.0.as_slice().is_empty());
+    }
 }
 
 #[test]

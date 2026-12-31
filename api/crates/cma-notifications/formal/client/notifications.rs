@@ -79,7 +79,7 @@ pub fn check_send_commit_observation(item: u64) {
     let retry = observe_send_commit(item, CommitResolution::Retry(1u8));
     let unknown = observe_send_commit(item, CommitResolution::Unknown(2u8));
     let failed = observe_send_commit(item, CommitResolution::Failed(3u8));
-    assert(confirmed == SendObservation::Committed(item) && retry == SendObservation::ConfirmedRetry && unknown == SendObservation::UnknownCommit && failed == SendObservation::FailedCommit); // checks send_commit_observation_result with notifications::check_send_commit_observation in admin_store_admission_preserves_refusal_order_and_limits
+    assert(confirmed == SendObservation::Committed(item) && retry == SendObservation::ConfirmedRetry && unknown == SendObservation::UnknownCommit && failed == SendObservation::FailedCommit); // checks send_commit_observation_result with notifications::check_send_commit_observation in admin_commit_preserves_the_driver_verdict
 }
 
 pub fn check_confirmed_admin_send() {
