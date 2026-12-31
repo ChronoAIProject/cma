@@ -1595,6 +1595,8 @@ mod recovery_observations;
 mod restart_dispatch;
 #[path = "boundary/restart_dispatch_record.rs"]
 mod restart_dispatch_record;
+#[path = "boundary/restart_pin.rs"]
+mod restart_pin;
 #[path = "boundary/restart_predecessor.rs"]
 mod restart_predecessor;
 #[path = "boundary/restart_ready.rs"]

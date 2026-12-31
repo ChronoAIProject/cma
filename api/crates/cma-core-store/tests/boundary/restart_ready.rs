@@ -101,7 +101,7 @@ pub(super) struct Fixture {
     pub(super) agent: Agent,
     pub(super) lease: ActiveOpLease,
     pub(super) accepted: AgentRestartAcceptance,
-    dispatch: PinnedRestartDispatch,
+    pub(super) dispatch: PinnedRestartDispatch,
     receipt: Answered,
     pub(super) sandbox: Sandbox,
     pub(super) workspace: Workspace,
@@ -267,7 +267,7 @@ impl Fixture {
     }
 
     /// The row of the Agent with its Restart, its pinned dispatch and the proof of its log.
-    fn row(&self) -> Document {
+    pub(super) fn row(&self) -> Document {
         let mut row = agent_document(&self.agent).unwrap();
         row.extend(stored(&self.agent, &self.history()));
         row.extend(restart_row(&self.lease, &self.accepted));

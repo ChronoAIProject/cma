@@ -48,7 +48,7 @@ use cma_core_store::agent_control_transaction::{
     CONTROL_WRITER_WAIT,
 };
 pub(in crate::store) use cma_core_store::agent_control_transaction::{
-    insert_renewed_lease_filter, ApplyError, CONTROL_UNCLAIMED,
+    ApplyError, CONTROL_UNCLAIMED,
 };
 
 pub(super) async fn schedule_stop(

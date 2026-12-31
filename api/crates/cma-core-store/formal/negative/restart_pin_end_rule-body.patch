@@ -1,0 +1,7 @@
+--- a/src/agent_control_transaction/restart_pin/rules.rs
++++ b/src/agent_control_transaction/restart_pin/rules.rs
+@@ -62,3 +62,3 @@
+         Completion::Committed(write) => PinEnd::Pinned(write),
+-        Completion::Unknown { write, error, .. } => PinEnd::ReadBack { write, error },
++        Completion::Unknown { write, .. } => PinEnd::Pinned(write),
+     }

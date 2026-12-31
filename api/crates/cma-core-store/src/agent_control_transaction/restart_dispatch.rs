@@ -92,7 +92,10 @@ struct Dispatched {
 
 /// Refuse a value that is not exactly the expected one.
 // formal: core — Refuse an absent value and every other one as a conflict. | Layer 2 equality of the compared type | The type compares itself. | agent_log_segments::writer_commit::rules::stored_exactly
-fn unchanged<T: PartialEq>(stored: Option<&T>, expected: &T) -> Result<(), SandboxStoreError> {
+pub(super) fn unchanged<T: PartialEq>(
+    stored: Option<&T>,
+    expected: &T,
+) -> Result<(), SandboxStoreError> {
     if stored_exactly(stored, expected, <T as PartialEq>::eq) {
         Ok(())
     } else {

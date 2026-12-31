@@ -1,0 +1,6 @@
+--- a/src/agent_control_transaction/restart_pin/rules.rs
++++ b/src/agent_control_transaction/restart_pin/rules.rs
+@@ -53,3 +53,2 @@
+         && named.home == source.home
+-        && named.boot == source.boot
+ }

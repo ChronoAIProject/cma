@@ -4,7 +4,7 @@ use crate::sandbox::agent_process_proof::DurableAgentControlReceipt;
 use crate::store::agent_log_segments::transaction_scope::StoreScope;
 use crate::store::{
     agent_control_lineage::fence_restart_lineage,
-    agent_control_receipt::{RESTART_PREDECESSOR_FIELD, STOP_RECEIPT_FIELD},
+    agent_control_receipt::STOP_RECEIPT_FIELD,
     agent_log_integrity::{AppendCapacity, TransactionLogError},
     agent_log_segments::{
         publication::{self, PublicationIdentity},
@@ -14,6 +14,7 @@ use crate::store::{
     sandbox_mongo::{is_duplicate_key, record_bson},
     work_publication::FenceError,
 };
+use cma_core_store::agent_control_transaction::restart_pin;
 use cma_core_store::agent_restart_dispatch::{decode_field, relay_predecessor};
 use cma_core_store::agent_restart_predecessor::predecessor_fields;
 pub(in crate::store) use cma_core_store::agent_restart_predecessor::{
@@ -508,31 +509,6 @@ impl MongoSandboxStore {
         agent: &Agent,
         lease: &ActiveOpLease,
     ) -> Result<AgentRestartSource, SandboxStoreError> {
-        let mut filter = doc! {
-            "_id": agent.id.as_str(),
-            "owner": agent.owner.as_str(),
-            "revision": signed(agent.revision, "Agent revision").map_err(SandboxStoreError::Corrupt)?,
-            "status": "restarting",
-            "op_lease.lease_until_ms": {"$type": ["long", "int"]},
-        };
-        let lease_min = insert_renewed_lease_filter(&mut filter, lease)?;
-        filter.insert("$expr", lease_min);
-        let row = self
-            .agents
-            .find_one(filter)
-            .projection(doc! {(ACTIVE_RESTART_FIELD): 1, (RESTART_PREDECESSOR_FIELD): 1})
-            .read_concern(ReadConcern::majority())
-            .await
-            .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?
-            .ok_or(SandboxStoreError::Conflict)?;
-        let acceptance: AgentRestartAcceptance = mongodb::bson::deserialize_from_bson(
-            row.get(ACTIVE_RESTART_FIELD)
-                .ok_or(SandboxStoreError::Conflict)?
-                .clone(),
-        )
-        .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
-        qualified_restart_source(&row, agent, lease, &acceptance)
-            .cloned()
-            .ok_or(SandboxStoreError::Conflict)
+        restart_pin::running_source(self.core(), agent, lease).await
     }
 }
