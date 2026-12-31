@@ -1,0 +1,7 @@
+--- a/src/worker/receiver_replay_access_spec.rs
++++ b/src/worker/receiver_replay_access_spec.rs
+@@ -19,3 +19,3 @@
+ ) -> bool {
+-    &&& (permit is Some <==> (replay matches ProviderReplay::ImageUpdate(observed, _) && *observed == effect))
++    &&& ((replay matches ProviderReplay::ImageUpdate(observed, _) && *observed == effect) ==> permit is Some)
+     &&& match replay {

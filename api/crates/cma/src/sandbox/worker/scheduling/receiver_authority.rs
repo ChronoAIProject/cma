@@ -39,11 +39,11 @@ use crate::store::MongoSandboxStore;
 
 mod acquire;
 mod placement;
-mod provider_replay;
-pub(in crate::sandbox) use provider_replay::{
+mod replay_ports;
+pub(in crate::sandbox) use replay_ports::{
     image_update_replay_permit, pause_suspend_replay_permit, revive_resume_replay_permit,
 };
-use provider_replay::{read_provider_replay, ProviderReplay};
+use replay_ports::{read_provider_replay, ProviderReplay};
 
 // formal: core — Project the wire token, the sampled deadline and the exact retained target. | receiver::worker_receiver_authorizes
 fn authorizes_operation(claim: &OperationContext, authority: &SandboxOperationAuthority) -> bool {

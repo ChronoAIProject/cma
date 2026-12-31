@@ -1,0 +1,7 @@
+--- a/src/worker/receiver_replay_access_spec.rs
++++ b/src/worker/receiver_replay_access_spec.rs
+@@ -12,3 +12,3 @@
+ ) -> bool {
+-    &&& (permit is Some <==> replay is Revive)
++    &&& (replay is Revive ==> permit is Some)
+     &&& (replay matches ProviderReplay::Revive(expected) ==> permit == Some(expected))

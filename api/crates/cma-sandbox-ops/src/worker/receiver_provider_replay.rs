@@ -13,6 +13,9 @@ use cma_operation_runner::{
 };
 use cma_sandbox_domain::lease::{MajorOpKind, OpExecPhase};
 
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+
 // formal: blocked — Poll the rollback journal, detached Claim and retained Claim guard in the exact selected order. | Store futures | cold_rollback_step | receiver_provider_replay::cold_rollback_reads_stop_at_the_first_evidence_or_store_error
 pub async fn cold_rollback_evidence<E>(
     journal: impl Future<Output = Result<bool, E>>,
@@ -89,6 +92,7 @@ fn accepted_image_permit<Permit>(
     provider_permit_replay(effect, observed)
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone)]
 pub enum ProviderReplay<Transition, Image> {
     ColdAllocation,

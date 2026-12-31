@@ -1,0 +1,7 @@
+--- a/src/worker/receiver_replay_access_spec.rs
++++ b/src/worker/receiver_replay_access_spec.rs
+@@ -5,3 +5,3 @@
+ ) -> bool {
+-    &&& (permit is Some <==> replay is Pause)
++    &&& (replay is Pause ==> permit is Some)
+     &&& (replay matches ProviderReplay::Pause(expected) ==> permit == Some(expected))

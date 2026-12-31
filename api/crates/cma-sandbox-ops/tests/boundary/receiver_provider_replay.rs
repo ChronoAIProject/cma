@@ -329,3 +329,38 @@ async fn provider_replay_polls_only_the_admitted_source() {
         assert_eq!(calls.into_inner().as_slice(), ports);
     }
 }
+
+#[test]
+fn replay_access_keeps_the_exact_permit_and_effect() {
+    use cma_core_store::sandbox_transactions::image_update_permit::ImageUpdateEffect::*;
+    use cma_sandbox_ops::worker::{
+        receiver_provider_replay::ProviderReplay,
+        receiver_replay_access::{image_replay_permit, pause_replay_permit, revive_replay_permit},
+    };
+    let pause = ProviderReplay::<u64, u64>::Pause(19);
+    let revive = ProviderReplay::<u64, u64>::Revive(23);
+    assert_eq!(pause_replay_permit(&pause), Some(&19));
+    assert!(pause_replay_permit(&revive).is_none());
+    assert_eq!(revive_replay_permit(&revive), Some(&23));
+    assert!(revive_replay_permit(&pause).is_none());
+    assert!(image_replay_permit(&pause, StartTarget).is_none());
+    let effects = [
+        SuspendOriginal,
+        SuspendRollbackSource,
+        StartTarget,
+        SuspendTarget,
+        StartAnchor,
+        SuspendAnchor,
+    ];
+    for (selected, effect) in effects.into_iter().enumerate() {
+        let stored = ProviderReplay::<u64, u64>::ImageUpdate(effect, 29);
+        assert!(pause_replay_permit(&stored).is_none());
+        assert!(revive_replay_permit(&stored).is_none());
+        for (requested, key) in effects.into_iter().enumerate() {
+            assert_eq!(
+                image_replay_permit(&stored, key),
+                (selected == requested).then_some(&29),
+            );
+        }
+    }
+}

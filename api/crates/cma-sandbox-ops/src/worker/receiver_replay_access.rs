@@ -1,93 +1,44 @@
-use cma_sandbox_ops::worker::receiver_provider_replay::{
-    self, cold_rollback_evidence, read_image_replay,
-};
-use layer2_core::sandbox::store::SandboxStoreError;
-use layer3_adapter::RuntimeTransitionPermit;
+//! Borrow only the permit carried by the matching provider replay.
 
-use super::{require_sandbox_provider_placement, RECEIVER_SCOPE};
-use crate::sandbox::worker::fenced_timeout::{OperationContext, PhaseBError};
-use crate::store::{ImageUpdateEffect, ImageUpdatePermit, MongoSandboxStore};
+use cma_core_store::sandbox_transactions::image_update_permit::ImageUpdateEffect;
 
-pub(super) type ProviderReplay =
-    receiver_provider_replay::ProviderReplay<RuntimeTransitionPermit, ImageUpdatePermit>;
+use super::receiver_provider_replay::ProviderReplay;
 
-// formal: blocked — Supply the original durable reads for each admitted replay route. | MongoSandboxStore | receiver_provider_replay::read_provider_replay | sandbox::worker_tests::native_suspension_tests::runtime_update_tests::b4_mongo_contracts::image_update_replays_exact_launch_before_or_after_provider_application
-pub(super) async fn read_provider_replay(
-    store: &MongoSandboxStore,
-    claim: &OperationContext,
-) -> Result<Option<ProviderReplay>, SandboxStoreError> {
-    receiver_provider_replay::read_provider_replay(
-        (claim.lease.op_kind, claim.lease.phase),
-        cold_rollback_evidence(
-            store.has_journaled_cold_allocation(claim),
-            async {
-                Ok(store
-                    .read_detached_v2_create_rollback(claim)
-                    .await?
-                    .is_some())
-            },
-            async {
-                Ok(store
-                    .read_v2_claim_guard_for_rollback(claim)
-                    .await?
-                    .is_some())
-            },
-        ),
-        async { Ok(store.read_prepared_rollback(claim).await?.is_some()) },
-        store.confirm_recorded_cold_allocation(claim),
-        store.read_pause_suspend_replay(claim),
-        store.read_revive_resume_replay(claim),
-        |rollback| {
-            read_image_replay(
-                rollback,
-                store.image_update_permit(claim, ImageUpdateEffect::StartTarget, None),
-                async { Ok(store.read_anchored_image_rollback(claim).await?.is_some()) },
-                store
-                    .image_update_launch_permit_for_rollback(claim, ImageUpdateEffect::StartAnchor),
-                store
-                    .image_update_launch_permit_for_rollback(claim, ImageUpdateEffect::StartTarget),
-            )
-        },
-    )
-    .await
-}
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+include!("receiver_replay_access_spec.rs");
 
-pub(in crate::sandbox) fn pause_suspend_replay_permit(
-    claim: &OperationContext,
-) -> Result<Option<RuntimeTransitionPermit>, PhaseBError> {
-    scoped_replay(claim, |replay| match replay {
-        ProviderReplay::Pause(permit) => Some(permit.clone()),
+// Rule — Only a Pause receipt lends the exact Suspend permit.
+#[cfg_attr(verus_keep_ghost, verus_spec(permit => ensures pause_replay_permit_rule(replay, permit)))]
+pub fn pause_replay_permit<Transition, Image>(
+    replay: &ProviderReplay<Transition, Image>,
+) -> Option<&Transition> {
+    match replay {
+        ProviderReplay::Pause(permit) => Some(permit),
         _ => None,
-    })
+    }
 }
 
-pub(in crate::sandbox) fn revive_resume_replay_permit(
-    claim: &OperationContext,
-) -> Result<Option<RuntimeTransitionPermit>, PhaseBError> {
-    scoped_replay(claim, |replay| match replay {
-        ProviderReplay::Revive(permit) => Some(permit.clone()),
+// Rule — Only a Revive receipt lends the exact Resume permit.
+#[cfg_attr(verus_keep_ghost, verus_spec(permit => ensures revive_replay_permit_rule(replay, permit)))]
+pub fn revive_replay_permit<Transition, Image>(
+    replay: &ProviderReplay<Transition, Image>,
+) -> Option<&Transition> {
+    match replay {
+        ProviderReplay::Revive(permit) => Some(permit),
         _ => None,
-    })
+    }
 }
 
-pub(in crate::sandbox) fn image_update_replay_permit(
-    claim: &OperationContext,
+// Rule — A stored image replay lends its exact permit only for the requested typed effect.
+#[cfg_attr(verus_keep_ghost, verus_spec(permit => ensures image_replay_permit_rule(replay, effect, permit)))]
+pub fn image_replay_permit<Transition, Image>(
+    replay: &ProviderReplay<Transition, Image>,
     effect: ImageUpdateEffect,
-) -> Result<Option<ImageUpdatePermit>, PhaseBError> {
-    scoped_replay(claim, |replay| match replay {
-        ProviderReplay::ImageUpdate(kind, permit) if kind.key() == effect.key() => {
-            Some(permit.clone())
-        }
+) -> Option<&Image> {
+    match replay {
+        ProviderReplay::ImageUpdate(kind, permit) if *kind as u8 == effect as u8 => Some(permit),
         _ => None,
-    })
-}
-
-fn scoped_replay<T>(
-    claim: &OperationContext,
-    select: impl FnOnce(&ProviderReplay) -> Option<T>,
-) -> Result<Option<T>, PhaseBError> {
-    require_sandbox_provider_placement(claim)?;
-    RECEIVER_SCOPE
-        .try_with(|scope| scope.provider_replay.as_ref().and_then(select))
-        .map_err(|_| PhaseBError::CustodyLost)
+    }
 }

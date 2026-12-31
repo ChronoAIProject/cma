@@ -255,6 +255,7 @@ pub mod worker {
     pub mod receiver_placement;
     pub mod receiver_placement_rules;
     pub mod receiver_provider_replay;
+    pub mod receiver_replay_access;
     pub mod receiver_reuse;
     pub mod retry;
     pub mod retry_rules;

@@ -1,0 +1,7 @@
+--- a/src/worker/receiver_replay_access.rs
++++ b/src/worker/receiver_replay_access.rs
+@@ -28,3 +28,3 @@
+     match replay {
+-        ProviderReplay::Revive(permit) => Some(permit),
++        ProviderReplay::Pause(permit) => Some(permit),
+         _ => None,
