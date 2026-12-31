@@ -1,0 +1,7 @@
+--- a/src/mcp_rules_spec.rs
++++ b/src/mcp_rules_spec.rs
+@@ -22,3 +22,3 @@
+                 McpServerPlan::Http { url, required } => is_http(input.transport)
+-                    && input.url == Some(url) && required == (name@ == "cma_access"@),
++                    && input.url == Some(url) && (required ==> name@ == "cma_access"@),
+                 McpServerPlan::Stdio { command } => is_stdio(input.transport) && input.command == Some(command),

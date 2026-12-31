@@ -1,0 +1,7 @@
+--- a/src/mcp_rules.rs
++++ b/src/mcp_rules.rs
+@@ -91,3 +91,3 @@
+ pub fn include_mcp_config(count: usize) -> bool {
+-    count > 0
++    count > 1
+ }

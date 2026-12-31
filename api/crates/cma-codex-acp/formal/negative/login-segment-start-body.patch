@@ -1,0 +1,7 @@
+--- a/src/auth_rules.rs
++++ b/src/auth_rules.rs
+@@ -168,3 +168,3 @@
+             }
+-            return false;
++            return true;
+         }

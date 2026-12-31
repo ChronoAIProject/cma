@@ -745,3 +745,222 @@ fn open_query_requires_exact_action_and_binding() {
     assert!(read_open_record("v1:one", "v1:one"));
     assert!(!read_open_record("v1:one", "v1:two"));
 }
+
+#[test]
+fn credentials_are_bound_to_the_previous_account() {
+    use cma_codex_acp::{credential_mode, CredentialMode};
+
+    assert_eq!(
+        credential_mode(Some("warm"), false, None, None, None),
+        CredentialMode::Warm
+    );
+    assert_eq!(
+        credential_mode(Some("warm"), true, None, None, None),
+        CredentialMode::Refuse
+    );
+    assert_eq!(
+        credential_mode(Some("warm"), false, Some("account-a"), None, None),
+        CredentialMode::Refuse,
+    );
+    assert_eq!(
+        credential_mode(
+            Some("subscription"),
+            true,
+            Some("account-a"),
+            Some("opaque"),
+            Some("account-a")
+        ),
+        CredentialMode::Subscription,
+    );
+    assert_eq!(
+        credential_mode(
+            Some("subscription"),
+            true,
+            Some("account-a"),
+            Some("opaque"),
+            Some("account-b")
+        ),
+        CredentialMode::Refuse,
+    );
+    assert_eq!(
+        credential_mode(
+            Some("subscription"),
+            true,
+            None,
+            Some(""),
+            Some("account-a")
+        ),
+        CredentialMode::Refuse,
+    );
+    assert_eq!(
+        credential_mode(Some("subscription"), true, None, Some("opaque"), Some("")),
+        CredentialMode::Refuse,
+    );
+}
+
+#[test]
+fn login_outcome_and_method_keep_protocol_precedence() {
+    use cma_codex_acp::{
+        login_declined, login_method, login_outcome, select_login_field, LoginMethod,
+    };
+
+    assert_eq!(login_outcome(Some(true), Some("ignored")), Ok(()));
+    assert_eq!(
+        login_outcome(Some(false), Some("provided")),
+        Err("provided")
+    );
+    assert_eq!(login_outcome(None, None), Err("Authentication failed"));
+    assert!(login_declined(Some("decline")));
+    assert!(!login_declined(Some("Decline")));
+    assert!(!login_declined(None));
+    assert_eq!(
+        login_method(Some("chatgpt-α-device-code".as_bytes())),
+        LoginMethod::DeviceCode
+    );
+    assert_eq!(login_method(Some(b"xchatgpty")), LoginMethod::ChatGpt);
+    assert_eq!(login_method(Some(b"ChatGPT")), LoginMethod::Unsupported);
+    assert_eq!(login_method(None), LoginMethod::Missing);
+    assert_eq!(
+        select_login_field(Some(None), Some(Some("second")), Some(Some("third"))),
+        Some(None)
+    );
+    assert_eq!(
+        select_login_field(None, Some("second"), Some("third")),
+        Some("second")
+    );
+    assert_eq!(select_login_field(None, None, Some("third")), Some("third"));
+    assert_eq!(select_login_field::<&str>(None, None, None), None);
+}
+
+#[test]
+fn account_cache_and_status_use_the_observed_kind() {
+    use cma_codex_acp::{account_status, should_fetch_account, AccountStatus};
+
+    assert_eq!(account_status(Some("chatgpt")), AccountStatus::ChatGpt);
+    assert_eq!(account_status(Some("apiKey")), AccountStatus::ApiKey);
+    assert_eq!(
+        account_status(Some("ApiKey")),
+        AccountStatus::Unauthenticated
+    );
+    assert_eq!(account_status(None), AccountStatus::Unauthenticated);
+    assert!(should_fetch_account(false));
+    assert!(!should_fetch_account(true));
+}
+
+#[test]
+fn mcp_transport_distinguishes_fields_and_refusals() {
+    use cma_codex_acp::{plan_mcp_server, McpServerFields, McpServerPlan};
+
+    assert_eq!(plan_mcp_server(None), McpServerPlan::MissingObject);
+    assert_eq!(
+        plan_mcp_server(Some(McpServerFields {
+            name: None,
+            transport: Some("sse"),
+            url: None,
+            command: None,
+        })),
+        McpServerPlan::MissingName
+    );
+    assert_eq!(
+        plan_mcp_server(Some(McpServerFields {
+            name: Some("one"),
+            transport: None,
+            url: None,
+            command: Some("run"),
+        })),
+        McpServerPlan::Stdio { command: "run" }
+    );
+    assert_eq!(
+        plan_mcp_server(Some(McpServerFields {
+            name: Some("one"),
+            transport: Some("stdio"),
+            url: Some("ignored"),
+            command: None,
+        })),
+        McpServerPlan::MissingCommand
+    );
+    assert_eq!(
+        plan_mcp_server(Some(McpServerFields {
+            name: Some("cma_access"),
+            transport: Some("http"),
+            url: None,
+            command: Some("ignored"),
+        })),
+        McpServerPlan::MissingHttpUrl
+    );
+    assert_eq!(
+        plan_mcp_server(Some(McpServerFields {
+            name: Some("cma_access"),
+            transport: Some("http"),
+            url: Some("https://example.test"),
+            command: None,
+        })),
+        McpServerPlan::Http {
+            url: "https://example.test",
+            required: true
+        }
+    );
+    assert_eq!(
+        plan_mcp_server(Some(McpServerFields {
+            name: Some("other"),
+            transport: Some("http"),
+            url: Some("https://example.test"),
+            command: None,
+        })),
+        McpServerPlan::Http {
+            url: "https://example.test",
+            required: false
+        }
+    );
+    assert_eq!(
+        plan_mcp_server(Some(McpServerFields {
+            name: Some("cma_access"),
+            transport: Some("HTTP"),
+            url: Some("https://example.test"),
+            command: None,
+        })),
+        McpServerPlan::Unsupported("HTTP")
+    );
+}
+
+#[test]
+fn mcp_config_handles_header_and_env_presence() {
+    use cma_codex_acp::{include_mcp_config, require_http_header, stdio_env_pair, HeaderRefusal};
+
+    assert_eq!(require_http_header(None), Err(HeaderRefusal::MissingObject));
+    assert_eq!(
+        require_http_header(Some((None, None))),
+        Err(HeaderRefusal::MissingName)
+    );
+    assert_eq!(
+        require_http_header(Some((Some("X"), None))),
+        Err(HeaderRefusal::MissingValue)
+    );
+    assert_eq!(
+        require_http_header(Some((Some("X"), Some("")))),
+        Ok(("X", ""))
+    );
+    assert_eq!(
+        stdio_env_pair(Some("KEY"), Some("value")),
+        Some(("KEY", "value"))
+    );
+    assert_eq!(stdio_env_pair(Some("KEY"), None), None);
+    assert_eq!(stdio_env_pair(None, Some("value")), None);
+    assert!(!include_mcp_config(0));
+    assert!(include_mcp_config(1));
+}
+
+#[test]
+fn login_segment_checks_exact_positions() {
+    use cma_codex_acp::{has_method_segment, matches_method_segment};
+
+    assert!(has_method_segment(b"abc", b"bc"));
+    assert!(!has_method_segment(b"abc", b"cb"));
+    assert!(has_method_segment(b"", b""));
+    assert!(!has_method_segment(b"ab", b"abc"));
+    assert!(matches_method_segment(b"abc", b"bc", 1));
+    assert!(!matches_method_segment(b"abc", b"bc", 0));
+    assert!(!matches_method_segment(b"abc", b"bc", 2));
+    assert!(matches_method_segment(b"abc", b"", 3));
+    assert!(!matches_method_segment(b"abc", b"", 4));
+}

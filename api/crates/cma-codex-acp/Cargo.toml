@@ -113,6 +113,33 @@ items = [
     "read_open_record", "open_query", "OpenQuery", "OpenQuery::Support", "OpenQuery::Current", "OpenQuery::Read", "OpenQuery::Invalid",
 ]
 
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Qualify credential replies, native account labels and login messages for the ACP bridge."
+items = [
+    "credential_mode", "CredentialMode", "CredentialMode::Warm", "CredentialMode::Subscription",
+    "CredentialMode::Refuse", "login_outcome", "login_declined", "account_status",
+    "AccountStatus", "AccountStatus::Unauthenticated", "AccountStatus::ChatGpt", "AccountStatus::ApiKey",
+    "should_fetch_account", "select_login_field", "login_method", "LoginMethod",
+    "has_method_segment", "matches_method_segment",
+    "LoginMethod::DeviceCode", "LoginMethod::ChatGpt", "LoginMethod::Missing",
+    "LoginMethod::Unsupported",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Select the native MCP configuration and exact field refusals from decoded server settings."
+items = [
+    "plan_mcp_server", "McpServerFields", "McpServerFields::name", "McpServerFields::transport",
+    "McpServerFields::url", "McpServerFields::command", "McpServerPlan", "McpServerPlan::MissingObject",
+    "McpServerPlan::MissingName", "McpServerPlan::MissingHttpUrl", "McpServerPlan::MissingCommand",
+    "McpServerPlan::Unsupported", "McpServerPlan::Unsupported::0", "McpServerPlan::Http",
+    "McpServerPlan::Http::url", "McpServerPlan::Http::required", "McpServerPlan::Stdio",
+    "McpServerPlan::Stdio::command", "require_http_header", "HeaderRefusal",
+    "HeaderRefusal::MissingObject", "HeaderRefusal::MissingName", "HeaderRefusal::MissingValue",
+    "stdio_env_pair", "include_mcp_config",
+]
+
 [[package.metadata.cma.does_not]]
 check = "person"
 text = "Keep durable Agent Manager admission and ownership, supervisor home lifecycle, and service configuration outside the bridge."

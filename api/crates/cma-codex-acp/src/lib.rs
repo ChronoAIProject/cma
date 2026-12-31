@@ -2,7 +2,9 @@
 
 #![cfg_attr(verus_keep_ghost, feature(proc_macro_hygiene))]
 
+mod auth_rules;
 mod bridge_open_rules;
+mod mcp_rules;
 mod message_kind;
 mod mode_preset;
 mod open_completion_challenge;
@@ -13,6 +15,11 @@ mod session_open_plan;
 mod stop_plan;
 mod wire_ids;
 
+pub use auth_rules::{
+    account_status, credential_mode, has_method_segment, login_declined, login_method,
+    login_outcome, matches_method_segment, select_login_field, should_fetch_account, AccountStatus,
+    CredentialMode, LoginMethod,
+};
 pub use bridge_open_rules::{
     can_install_open_session, carry_open_record, configured_provider, counted_native_open,
     evict_open_record, generation_target, has_session_title, keep_open_record,
@@ -21,6 +28,10 @@ pub use bridge_open_rules::{
     record_native_result, release_open_slot, reserve_open_slot, select_opened_thread,
     CloseOpenPlan, CompletedOpen, NativeOpenEffects, NativeOpenResult, OpenQuery,
     OpenSessionObservation, SessionLoadPlan,
+};
+pub use mcp_rules::{
+    include_mcp_config, plan_mcp_server, require_http_header, stdio_env_pair, HeaderRefusal,
+    McpServerFields, McpServerPlan,
 };
 pub use message_kind::{classify_message, MessageKind};
 pub use mode_preset::{mode_from_native_policy, ModePreset};
