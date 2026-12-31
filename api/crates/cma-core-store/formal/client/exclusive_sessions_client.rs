@@ -1,3 +1,6 @@
+use cma_types::clock::utc_text_result;
+use cma_types::content_digest::order::{first_difference, lex_less, symbol};
+use vstd::string::StringSliceAdditionalSpecFns;
 use cma_core_store::sandbox_storage::exclusive_sessions::rules::*;
 use vstd::prelude::*;
 
@@ -17,5 +20,82 @@ verus! {
         let retained = exclusive_stamp_millis(15_009);
         let clamped = exclusive_stamp_millis(-9);
         assert((millis > 0 ==> stamp as int == millis as int) && retained == 15_009 && clamped == 0); // checks exclusive_stamp_millis_rule with exclusive_sessions_client::linked_exclusive_stamp_millis in exclusive_sessions::desktop_time_projection_keeps_the_original_epoch_floor
+    }
+
+    pub fn linked_exclusive_parent_fence(previous: u64) {
+        let initial = exclusive_parent_fence(None);
+        let renewed = exclusive_parent_fence(Some(previous));
+        let one = exclusive_parent_fence(Some(1));
+        let ghost expected = renewed matches ParentFence::Keep(stored)
+            && if previous as int <= i64::MAX { stored as int == previous as int } else { stored < 0 };
+        assert(initial == ParentFence::Advance && expected && one == ParentFence::Keep(1)); // checks exclusive_parent_fence_rule with exclusive_sessions_client::linked_exclusive_parent_fence in exclusive_sessions::exclusive_parent_fence_preserves_the_previous_epoch
+    }
+
+    pub fn linked_exclusive_observed_epoch(value: i64) {
+        let decoded = exclusive_observed_epoch(Some(value));
+        let zero = exclusive_observed_epoch(Some(0));
+        let missing = exclusive_observed_epoch(None);
+        let ghost expected = (decoded is Some) == (value >= 0)
+            && (decoded matches Some(epoch) ==> epoch as int == value as int);
+        assert(expected && zero == Some(0u64) && missing is None); // checks exclusive_observed_epoch_rule with exclusive_sessions_client::linked_exclusive_observed_epoch in exclusive_sessions::exclusive_observed_epoch_requires_a_nonnegative_signed_value
+    }
+
+    pub fn linked_exclusive_renewal(matched: u64) {
+        let observed = exclusive_renewal(matched);
+        let one = exclusive_renewal(1);
+        let none = exclusive_renewal(0);
+        assert(observed == (matched == 1) && one && !none); // checks exclusive_renewal_rule with exclusive_sessions_client::linked_exclusive_renewal in exclusive_sessions::exclusive_renewal_needs_exactly_one_lease
+    }
+
+    pub fn linked_exclusive_admission(session: &str, observed: &str, matched: u64, modified: u64) {
+        let applied = exclusive_admission(session, Some(Some(observed)), matched, modified);
+        let retained = exclusive_admission(session, None, matched, modified);
+        let inserted = exclusive_admission("desktop-a", Some(Some("desktop-a")), 0, 0);
+        let foreign = exclusive_admission("desktop-a", Some(Some("desktop-b")), 1, 0);
+        let invalid = exclusive_admission("desktop-a", Some(None), 1, 0);
+        let ghost exact = (applied is Inserted) == (session@ == observed@)
+            && (retained is InspectRetained) == (matched == 1 && modified == 0)
+            && (inserted is Inserted) && (foreign is Unavailable) && (invalid is Unavailable);
+        assert(exact); // checks exclusive_admission_rule with exclusive_sessions_client::linked_exclusive_admission in exclusive_sessions::exclusive_upsert_must_confirm_the_original_session
+    }
+
+    proof fn leading_byte_orders(before: Seq<u8>, after: Seq<u8>)
+        requires before.len() > 0, after.len() > 0, before[0] < after[0],
+        ensures lex_less(before, after), !lex_less(after, before),
+    {
+        assert(first_difference(before, after, 0));
+        if lex_less(after, before) {
+            let i = choose |i: int| #[trigger] first_difference(after, before, i);
+            if i > 0 {
+                assert(symbol(after, 0) == symbol(before, 0));
+            }
+        }
+    }
+
+    pub fn linked_exclusive_retained_reclaim(valid: &str)
+        requires valid.spec_bytes() == seq![
+            49u8, 57, 55, 48, 45, 48, 49, 45, 48, 49, 84, 48, 48, 58, 48, 48, 58, 48, 48, 90,
+        ],
+    {
+        let early: &[u8] = &[b'0'];
+        let late: &[u8] = &[b'Z'];
+        proof {
+            reveal_strlit("");
+            assert(!utc_text_result(valid, None)) by {
+                assert(cma_types::clock::checked::timestamp(seq![
+                    49u8, 57, 55, 48, 45, 48, 49, 45, 48, 49, 84, 48, 48, 58, 48, 48, 58, 48, 48, 90,
+                ], Some(0u64))) by (compute);
+            }
+            assert(utc_text_result("", None)) by {
+                assert(vstd::utf8::encode_utf8(seq![]) == seq![]) by (compute);
+                assert(""@ =~= seq![]);
+            }
+            leading_byte_orders(early@, valid.spec_bytes());
+            leading_byte_orders(valid.spec_bytes(), late@);
+        }
+        let rejected = exclusive_retained_reclaim("", early);
+        let live = exclusive_retained_reclaim(valid, early);
+        let expired = exclusive_retained_reclaim(valid, late);
+        assert(rejected is Unknown && live is Live && expired is Expired); // checks exclusive_retained_reclaim_rule with exclusive_sessions_client::linked_exclusive_retained_reclaim in exclusive_sessions::exclusive_reclaim_requires_valid_nonfuture_retained_text
     }
 }

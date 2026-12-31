@@ -13,7 +13,11 @@ use mongodb::{
 use crate::{CoreStore, DOCUMENT_SCHEMA_VERSION};
 
 pub mod rules;
-use rules::{exclusive_epoch_bson, exclusive_stamp_millis};
+use rules::{
+    exclusive_admission, exclusive_epoch_bson, exclusive_observed_epoch, exclusive_parent_fence,
+    exclusive_renewal, exclusive_retained_reclaim, exclusive_stamp_millis, ExclusiveAdmission,
+    ExclusiveReclaim, ParentFence,
+};
 
 pub enum ExclusiveSessionError {
     Domain(SandboxStoreError),
@@ -31,16 +35,18 @@ impl CoreStore {
         let runtime = mongodb::bson::serialize_to_bson(&request.runtime)
             .map_err(|_| ExclusiveSessionError::Domain(SandboxStoreError::Conflict))?;
         let mut increments = doc! { "desktop_activity_fence": 1_i64 };
-        if previous.is_none() {
-            increments.insert("desktop_session_epoch", 1_i64);
-        }
         let mut filter = doc! {
             "_id": request.sandbox_id.as_str(), "status": "active",
             "document_schema_version": DOCUMENT_SCHEMA_VERSION, "record.runtime": runtime,
         };
-        if let Some(previous) = previous {
-            // Check the renewal fence in the maintenance-serializing write itself.
-            filter.insert("desktop_session_epoch", previous.epoch as i64);
+        match exclusive_parent_fence(previous.map(|authority| authority.epoch)) {
+            ParentFence::Advance => {
+                increments.insert("desktop_session_epoch", 1_i64);
+            }
+            ParentFence::Keep(epoch) => {
+                // Check the renewal fence in the maintenance-serializing write itself.
+                filter.insert("desktop_session_epoch", epoch);
+            }
         }
         // Both session admission and maintenance write this document in their
         // snapshot transaction. A phantom session cannot slip between proof and pause.
@@ -53,10 +59,7 @@ impl CoreStore {
             .await
             .map_err(ExclusiveSessionError::Driver)?
             .ok_or(ExclusiveSessionError::Domain(SandboxStoreError::Conflict))?;
-        let epoch = row
-            .get_i64("desktop_session_epoch")
-            .ok()
-            .and_then(|value| u64::try_from(value).ok())
+        let epoch = exclusive_observed_epoch(row.get_i64("desktop_session_epoch").ok())
             .ok_or(ExclusiveSessionError::Domain(SandboxStoreError::Conflict))?;
         let issued_at_ms = row
             .get_datetime("authority_now")
@@ -93,7 +96,7 @@ impl CoreStore {
                 .session(&mut *session)
                 .await
                 .map_err(ExclusiveSessionError::Driver)?;
-            if changed.matched_count != 1 {
+            if !exclusive_renewal(changed.matched_count) {
                 return Err(ExclusiveSessionError::Domain(SandboxStoreError::Conflict));
             }
         } else {
@@ -114,16 +117,17 @@ impl CoreStore {
                 .session(&mut *session)
                 .await
                 .map_err(ExclusiveSessionError::Driver)?;
-            if inserted.upserted_id.as_ref().and_then(Bson::as_str)
-                == Some(authority.session_id.as_str())
-            {
-                return Ok(authority);
-            }
-            if inserted.matched_count != 1
-                || inserted.modified_count != 0
-                || inserted.upserted_id.is_some()
-            {
-                return Err(ExclusiveSessionError::Domain(unavailable()));
+            match exclusive_admission(
+                &authority.session_id,
+                inserted.upserted_id.as_ref().map(Bson::as_str),
+                inserted.matched_count,
+                inserted.modified_count,
+            ) {
+                ExclusiveAdmission::Inserted => return Ok(authority),
+                ExclusiveAdmission::InspectRetained => {}
+                ExclusiveAdmission::Unavailable => {
+                    return Err(ExclusiveSessionError::Domain(unavailable()));
+                }
             }
             // Existing evidence is the slow path. The expiry index supplies the
             // latest lease so an older row cannot hide a live legacy session.
@@ -139,11 +143,14 @@ impl CoreStore {
             let latest_expiry = latest
                 .get_str("lease_expires_at")
                 .map_err(|_| ExclusiveSessionError::Domain(unavailable()))?;
-            if layer2_core::seconds_from_rfc3339(latest_expiry).is_none() {
-                return Err(ExclusiveSessionError::Domain(unavailable()));
-            }
-            if latest_expiry > now.as_str() {
-                return Err(ExclusiveSessionError::Domain(SandboxStoreError::Conflict));
+            match exclusive_retained_reclaim(latest_expiry, now.as_bytes()) {
+                ExclusiveReclaim::Unknown => {
+                    return Err(ExclusiveSessionError::Domain(unavailable()));
+                }
+                ExclusiveReclaim::Live => {
+                    return Err(ExclusiveSessionError::Domain(SandboxStoreError::Conflict));
+                }
+                ExclusiveReclaim::Expired => {}
             }
             // The permanent epoch is on the Sandbox. Reclaim expired evidence
             // only when the read proved it exists, without resetting that epoch.

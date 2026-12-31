@@ -1,3 +1,7 @@
+use std::cmp::Ordering;
+
+use cma_types::{content_digest::order::compare, seconds_from_rfc3339};
+
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 
@@ -21,5 +25,82 @@ pub fn exclusive_stamp_millis(millis: i64) -> u64 {
         0
     } else {
         millis as u64
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum ParentFence {
+    Advance,
+    Keep(i64),
+}
+
+/// Initial admission advances the parent epoch. Renewal requires the exact previous epoch.
+#[cfg_attr(verus_keep_ghost, verus_spec(fence => ensures exclusive_parent_fence_rule(previous, fence)))]
+pub fn exclusive_parent_fence(previous: Option<u64>) -> ParentFence {
+    match previous {
+        None => ParentFence::Advance,
+        Some(epoch) => ParentFence::Keep(exclusive_epoch_bson(epoch)),
+    }
+}
+
+/// Read a signed BSON long, preserving zero for validation of the full authority.
+#[cfg_attr(verus_keep_ghost, verus_spec(epoch => ensures exclusive_observed_epoch_rule(stored, epoch)))]
+pub fn exclusive_observed_epoch(stored: Option<i64>) -> Option<u64> {
+    match stored {
+        Some(value) if value >= 0 => Some(value as u64),
+        _ => None,
+    }
+}
+
+/// Renewal must match exactly one retained lease.
+#[cfg_attr(verus_keep_ghost, verus_spec(confirmed => ensures exclusive_renewal_rule(matched, confirmed)))]
+pub fn exclusive_renewal(matched: u64) -> bool {
+    matched == 1
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum ExclusiveAdmission {
+    Inserted,
+    InspectRetained,
+    Unavailable,
+}
+
+/// The original upsert ID confirms insertion, otherwise inspect only an untouched match.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures exclusive_admission_rule(session, upsert, matched, modified, result)
+))]
+pub fn exclusive_admission(
+    session: &str,
+    upsert: Option<Option<&str>>,
+    matched: u64,
+    modified: u64,
+) -> ExclusiveAdmission {
+    match upsert {
+        Some(Some(id)) if id == session => ExclusiveAdmission::Inserted,
+        None if matched == 1 && modified == 0 => ExclusiveAdmission::InspectRetained,
+        _ => ExclusiveAdmission::Unavailable,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum ExclusiveReclaim {
+    Unknown,
+    Live,
+    Expired,
+}
+
+/// A retained lease is reclaimable only when its date parses and its stored text is at most now.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures exclusive_retained_reclaim_rule(expiry, now, result)))]
+pub fn exclusive_retained_reclaim(expiry: &str, now: &[u8]) -> ExclusiveReclaim {
+    if seconds_from_rfc3339(expiry).is_none() {
+        return ExclusiveReclaim::Unknown;
+    }
+    if matches!(compare(expiry.as_bytes(), now), Ordering::Greater) {
+        ExclusiveReclaim::Live
+    } else {
+        ExclusiveReclaim::Expired
     }
 }
