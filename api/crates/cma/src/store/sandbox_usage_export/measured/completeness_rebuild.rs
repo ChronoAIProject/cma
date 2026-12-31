@@ -1,6 +1,6 @@
 //! A correction may concern a minute outside the ordinary replay horizon.
 use super::{freeze::Manifest, *};
-use crate::store::sandbox_usage_export::completeness::MinuteOutcome;
+use cma_usage::completeness_delivery_storage::MinuteOutcome;
 use cma_usage::completeness_contract::Basis;
 use mongodb::{bson::DateTime, ClientSession};
 

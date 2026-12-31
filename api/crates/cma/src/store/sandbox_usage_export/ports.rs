@@ -406,3 +406,92 @@ impl CaptureStore {
             .map_err(map_usage_transaction_error)
     }
 }
+
+impl CaptureStore {
+    // formal: no decision — Borrow the existing completeness configuration switch.
+    pub(crate) fn completeness_enabled(&self) -> bool {
+        self.config.completeness_enabled
+    }
+
+    // formal: core — Use the existing collection and fence coordinates in the caller's session. | completeness_backfill_rules::backfill_fence_coordinates
+    pub(super) async fn fence_completeness_source(
+        &self,
+        session: &mut ClientSession,
+        stream: &Stream,
+    ) -> Result<(), TransactionEventError> {
+        CompletenessStorage::new(self, self.namespace())
+            .fence_completeness_source(session, stream, self.completeness_enabled())
+            .await
+            .map_err(map_usage_session_error)
+    }
+
+    // formal: core — Preserve the live switch and exact original page cursor. | completeness_backfill_rules::backfill_source_page
+    pub(crate) async fn completeness_source_page(
+        &self,
+        after: &str,
+    ) -> Result<Vec<String>, SandboxStoreError> {
+        CompletenessStorage::new(self, self.namespace())
+            .completeness_source_page(self.completeness_enabled(), after)
+            .await
+            .map_err(map_usage_transaction_error)
+    }
+
+    // formal: core — Publish only the verified closed prefix for the original stream. | completeness_prefix::closed_minute
+    pub(crate) async fn backfill_completeness(&self, stream: &str) -> Result<bool, SandboxStoreError> {
+        CompletenessStorage::new(self, self.namespace())
+            .backfill_completeness(self.completeness_enabled(), stream)
+            .await
+            .map_err(map_usage_transaction_error)
+    }
+
+    // formal: core — Borrow the original stream, basis and window coordinates in the same session. | completeness_publication_rules::completeness_retained_digest
+    pub(super) async fn retained_statement(
+        &self,
+        session: &mut ClientSession,
+        source: &str,
+        minute: u64,
+        basis: cma_usage::completeness_contract::Basis,
+    ) -> Result<Option<cma_usage::completeness_contract::Statement>, TransactionEventError> {
+        CompletenessStorage::new(self, self.namespace())
+            .retained_statement(session, source, minute, basis)
+            .await
+            .map_err(map_usage_session_error)
+    }
+
+    // formal: core — Stage the original statement and its verified predecessor in the same session. | completeness_publication_rules::completeness_stage_head
+    pub(super) async fn stage_statement(
+        &self,
+        session: &mut ClientSession,
+        source: &str,
+        minute: u64,
+        statement: cma_usage::completeness_contract::Statement,
+    ) -> Result<MinuteOutcome, TransactionEventError> {
+        CompletenessStorage::new(self, self.namespace())
+            .stage_statement(session, source, minute, statement)
+            .await
+            .map_err(map_usage_session_error)
+    }
+
+    // formal: core — Use the original outcome and collection owner inside the caller's session. | completeness_outcomes::outcome_write
+    pub(super) async fn record_outcome(
+        &self,
+        session: &mut ClientSession,
+        source: &str,
+        minute: u64,
+        basis: cma_usage::completeness_contract::Basis,
+        outcome: MinuteOutcome,
+    ) -> Result<(), TransactionEventError> {
+        CompletenessStorage::new(self, self.namespace())
+            .record_outcome(session, source, minute, basis, outcome)
+            .await
+            .map_err(map_usage_session_error)
+    }
+}
+
+// formal: core — Keep the existing domain and MongoDB driver distinction at the caller's transaction boundary. | allocated_project_rules::projection_body_retry
+fn map_usage_session_error(error: ProjectError<SandboxStoreError>) -> TransactionEventError {
+    match error {
+        ProjectError::Driver(error) => TransactionEventError::Driver(error),
+        other => TransactionEventError::Domain(map_usage_transaction_error(other)),
+    }
+}

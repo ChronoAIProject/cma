@@ -1,7 +1,5 @@
 --- a/src/measured_delivery_plan_spec.rs
 +++ b/src/measured_delivery_plan_spec.rs
-@@ -19,3 +19,3 @@
- pub open spec fn measured_delivery_key_rule(stored: &str, prefix: &str, stream: &str, accepted: bool) -> bool {
+@@ -20,1 +20,1 @@
 -    accepted <==> stored.spec_bytes() == prefix.spec_bytes() + stream.spec_bytes()
 +    accepted ==> stored.spec_bytes() == prefix.spec_bytes() + stream.spec_bytes()
- }

@@ -25,40 +25,50 @@ pub fn measured_delivery_fields(version: Option<i64>, stream: &str, source: &str
     measured_delivery_key_rule(stored, prefix, stream, result)
 ))]
 pub fn measured_delivery_key(stored: &str, prefix: &str, stream: &str) -> bool {
-    let stored = stored.as_bytes();
-    let prefix = prefix.as_bytes();
-    let stream = stream.as_bytes();
-    if stored.len().checked_sub(prefix.len()) != Some(stream.len()) {
+    let stored_bytes = stored.as_bytes();
+    let prefix_bytes = prefix.as_bytes();
+    let stream_bytes = stream.as_bytes();
+    if stored_bytes.len().checked_sub(prefix_bytes.len()) != Some(stream_bytes.len()) {
         return false;
     }
     #[cfg(verus_keep_ghost)]
-    ::vstd::prelude::proof_decl! { let ghost joined = prefix@ + stream@; }
+    ::vstd::prelude::proof_decl! { let ghost joined = prefix.spec_bytes() + stream.spec_bytes(); }
     let mut index = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
-            index <= stored.len(),
-            joined.len() == stored.len(),
-            prefix.len() <= stored.len(),
-            stored.len() == prefix.len() + stream.len(),
-            joined == prefix@ + stream@,
-            forall |i: int| 0 <= i < index ==> #[trigger] stored@[i] == joined[i],
-        decreases stored.len() - index,
+            index <= stored_bytes.len(),
+            joined.len() == stored_bytes.len(),
+            prefix_bytes.len() <= stored_bytes.len(),
+            stored_bytes.len() == prefix_bytes.len() + stream_bytes.len(),
+            stored_bytes@ == stored.spec_bytes(), prefix_bytes@ == prefix.spec_bytes(),
+            stream_bytes@ == stream.spec_bytes(), joined == prefix_bytes@ + stream_bytes@,
+            forall |i: int| 0 <= i < index ==> #[trigger] stored_bytes@[i] == joined[i],
+        decreases stored_bytes.len() - index,
     ))]
-    while index < stored.len() {
-        let expected = if index < prefix.len() {
-            prefix[index]
+    while index < stored_bytes.len() {
+        let expected = if index < prefix_bytes.len() {
+            prefix_bytes[index]
         } else {
-            stream[index - prefix.len()]
+            stream_bytes[index - prefix_bytes.len()]
         };
         #[cfg(verus_keep_ghost)]
         ::vstd::prelude::proof! { assert(expected == joined[index as int]); }
-        if stored[index] != expected {
+        if stored_bytes[index] != expected {
+            #[cfg(verus_keep_ghost)]
+            ::vstd::prelude::proof! {
+                assert(stored.spec_bytes() != joined) by {
+                    if stored.spec_bytes() == joined {
+                        assert(stored_bytes@[index as int] == joined[index as int]);
+                    }
+                }
+                assert(measured_delivery_key_rule(stored, prefix, stream, false));
+            }
             return false;
         }
         index += 1;
     }
     #[cfg(verus_keep_ghost)]
-    ::vstd::prelude::proof! { assert(stored@ =~= joined); }
+    ::vstd::prelude::proof! { assert(stored.spec_bytes() =~= joined); }
     true
 }
 

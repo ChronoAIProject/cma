@@ -1,0 +1,5 @@
+--- a/src/completeness_backfill_rules.rs
++++ b/src/completeness_backfill_rules.rs
+@@ -22,1 +22,1 @@
+-        Some(minute) if matches!(retry_turn, Some(true)) || cursor_end > last_end => (minute, true),
++        Some(minute) if matches!(retry_turn, Some(true)) || cursor_end >= last_end => (minute, true),

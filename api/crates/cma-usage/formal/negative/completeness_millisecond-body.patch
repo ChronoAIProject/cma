@@ -1,0 +1,5 @@
+--- a/src/completeness_publication_rules.rs
++++ b/src/completeness_publication_rules.rs
+@@ -14,1 +14,1 @@
+-    match seconds.checked_mul(1000) {
++    match seconds.checked_mul(100) {

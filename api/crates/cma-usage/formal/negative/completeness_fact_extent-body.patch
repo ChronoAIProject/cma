@@ -1,0 +1,5 @@
+--- a/src/completeness_publication_rules.rs
++++ b/src/completeness_publication_rules.rs
+@@ -127,1 +127,1 @@
+-        return FactExtent::Retry;
++        return FactExtent::Corrupt;

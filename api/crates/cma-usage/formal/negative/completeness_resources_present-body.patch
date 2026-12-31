@@ -1,0 +1,5 @@
+--- a/src/completeness_publication_rules.rs
++++ b/src/completeness_publication_rules.rs
+@@ -280,1 +280,1 @@
+-    (!running || compute.is_some()) && (disk_gib == 0 || home.is_some())
++    disk_gib == 0 || home.is_some()

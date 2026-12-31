@@ -1,0 +1,5 @@
+--- a/src/completeness_backfill_rules_spec.rs
++++ b/src/completeness_backfill_rules_spec.rs
+@@ -94,1 +94,1 @@
+-    result.is_none() == caught_up && (result matches Some((prior, end)) ==> prior == revision && end == scope_end)
++    result.is_none() == caught_up && (result matches Some((prior, end)) ==> prior == revision)

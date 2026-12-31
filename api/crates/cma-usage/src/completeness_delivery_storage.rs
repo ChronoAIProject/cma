@@ -24,6 +24,9 @@ use mongodb::{
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+mod publication;
+pub use publication::MinuteOutcome;
+
 #[derive(Clone, Debug)]
 pub struct CompletenessAttempt {
     pub id: String,

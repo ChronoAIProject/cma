@@ -1,0 +1,5 @@
+--- a/src/completeness_backfill_rules.rs
++++ b/src/completeness_backfill_rules.rs
+@@ -89,1 +89,1 @@
+-        sequence: sequence as i64,
++        sequence: 0,

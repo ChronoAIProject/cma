@@ -1,7 +1,9 @@
 //! Retained source custody and bounded projection, independent of transport.
-mod completeness;
 mod ports;
-pub(crate) use completeness::{CompletenessAttempt, CompletenessReceipt, CompletenessResult};
+pub(crate) use cma_usage::completeness_delivery_storage::{
+    CompletenessAttempt, CompletenessReceipt, CompletenessResult,
+};
+use cma_usage::completeness_delivery_storage::MinuteOutcome;
 #[cfg(test)]
 mod delivery {
     use super::*;

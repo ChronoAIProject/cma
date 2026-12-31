@@ -4,7 +4,7 @@ use super::{
     *,
 };
 use crate::store::sandbox_events::TransactionEventError;
-use crate::store::sandbox_usage_export::completeness::MinuteOutcome;
+use cma_usage::completeness_delivery_storage::MinuteOutcome;
 use cma_usage::completeness_contract::{
     Basis, Contribution, ContributionKind, Coverage, Dimension, FactRef, Interval, Number,
     Position, Resource,

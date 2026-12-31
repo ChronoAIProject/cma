@@ -60,12 +60,14 @@ pub mod capacity_bounds;
 pub mod cold_allocation_clock;
 #[cfg(feature = "reporting")]
 pub mod cold_allocation_telemetry;
+pub mod completeness_backfill_rules;
 pub mod completeness_contract;
 pub mod completeness_delivery;
 pub mod completeness_delivery_rules;
 #[cfg(feature = "reporting")]
 pub mod completeness_delivery_storage;
 pub mod completeness_prefix;
+pub mod completeness_publication_rules;
 #[path = "completeness/completeness_outcome_plan.rs"]
 pub mod completeness_outcomes;
 #[path = "completeness/retry_keys.rs"]

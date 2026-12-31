@@ -1,0 +1,5 @@
+--- a/src/completeness_publication_rules.rs
++++ b/src/completeness_publication_rules.rs
+@@ -304,1 +304,1 @@
+-        Some(relative) => Some(relative / MAX_FACTS as u64),
++        Some(relative) => Some(relative),

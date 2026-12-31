@@ -1,0 +1,5 @@
+--- a/src/completeness_publication_rules_spec.rs
++++ b/src/completeness_publication_rules_spec.rs
+@@ -75,1 +75,1 @@
+-        FactExtent::Exact => same_start && same_end,
++        FactExtent::Exact => same_start,
