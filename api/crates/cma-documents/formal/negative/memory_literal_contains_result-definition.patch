@@ -1,0 +1,7 @@
+--- a/src/rules/memory_spec.rs
++++ b/src/rules/memory_spec.rs
+@@ -44,3 +44,3 @@
+ pub open spec fn memory_literal_contains_result(subject: Seq<u8>, query: Seq<u8>, result: bool) -> bool {
+-    result == recipient_match_before(subject, query, subject.len() - query.len() + 1)
++    result == recipient_match_before(subject, query, subject.len() - query.len())
+ }

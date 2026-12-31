@@ -1,0 +1,7 @@
+--- a/src/rules/memory_spec.rs
++++ b/src/rules/memory_spec.rs
+@@ -76,3 +76,3 @@
+ pub open spec fn memory_listing_position_result(id: Seq<u8>, title: Seq<u8>, cursor: Option<&[u8]>, search: Option<&[u8]>, result: bool) -> bool {
+-    result == ((cursor is None || after_cursor_result(id, cursor->Some_0@, true))
++    result == ((cursor is None || !after_cursor_result(cursor->Some_0@, id, true))
+         && (search is None || memory_literal_contains_result(title, search->Some_0@, true)))

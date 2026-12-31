@@ -431,3 +431,113 @@ async fn document_deletion_fences_owner_revision_and_replays_the_original_receip
     assert!(store.get(&doc.id).await.unwrap().is_none());
     assert!(store.tombstone(&doc.id).await.unwrap().is_some());
 }
+
+#[tokio::test]
+async fn memory_document_store_preserves_owner_revision_and_tombstones() {
+    let (service, store) = fixture();
+    let owner = caller("owner");
+    let doc = service.create(&owner, "create", body()).await.unwrap();
+    let row = store.get(&doc.id).await.unwrap().unwrap();
+    let mut wrong_owner = row.clone();
+    wrong_owner.metadata.owner_subject = "guest".into();
+    assert!(!store.insert(&row).await.unwrap());
+    assert!(!store
+        .compare_exchange(doc.revision, &wrong_owner)
+        .await
+        .unwrap());
+    assert!(!store
+        .compare_exchange(doc.revision + 1, &row)
+        .await
+        .unwrap());
+    assert!(store.compare_exchange(doc.revision, &row).await.unwrap());
+
+    let mut tombstone = DocumentTombstone {
+        owner_hash: digest(b"guest"),
+        request_hash: digest(b"delete"),
+        expected_revision: doc.revision,
+        receipt: DocumentDeletionReceipt {
+            id: doc.id.clone(),
+            revision: doc.revision + 1,
+            deleted_at: "2025-01-01T00:00:00Z".into(),
+        },
+    };
+    assert_eq!(
+        store.delete("owner", &tombstone).await,
+        Err(DocumentError::Corrupt)
+    );
+    assert!(!store.delete("guest", &tombstone).await.unwrap());
+    tombstone.owner_hash = digest(b"owner");
+    assert!(store.delete("owner", &tombstone).await.unwrap());
+    assert!(!store.delete("owner", &tombstone).await.unwrap());
+    assert_eq!(store.tombstone(&doc.id).await.unwrap(), Some(tombstone));
+    assert!(store.get(&doc.id).await.unwrap().is_none());
+    assert!(!store.insert(&row).await.unwrap());
+}
+
+#[tokio::test]
+async fn memory_directory_preserves_exact_identity_and_literal_order() {
+    let directory = memory::recipient_directory(&["x雪.a", "unrelated", "雪.a", "x雪.a"]);
+    let known = SubjectId::new("雪.a");
+    let wrong = SubjectId::new("雪.A");
+    let display = directory
+        .display_names(&[known.clone(), wrong.clone()])
+        .await
+        .unwrap();
+    assert_eq!(display.len(), 1);
+    assert_eq!(display.get("雪.a").map(String::as_str), Some("Name 雪.a"));
+    assert_eq!(
+        directory.exact_user(&known).await.unwrap().unwrap().subject,
+        known
+    );
+    assert!(directory.exact_user(&wrong).await.unwrap().is_none());
+    let selected = directory.share_recipients("雪.a").await.unwrap();
+    let subjects: Vec<_> = selected
+        .iter()
+        .map(|identity| identity.subject.as_str())
+        .collect();
+    assert_eq!(subjects, ["x雪.a", "雪.a", "x雪.a"]);
+    assert_eq!(directory.share_recipients("").await.unwrap().len(), 4);
+    assert!(directory.share_recipients("雪.A").await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn memory_document_store_preserves_scope_search_and_cursor() {
+    let (service, store) = fixture();
+    let owner = caller("owner");
+    let mut input = body();
+    input.title = "Page 雪 Mark".into();
+    let doc = service.create(&owner, "create", input).await.unwrap();
+    service
+        .grant(
+            &owner,
+            &doc.id,
+            "grant",
+            "guest",
+            GrantDocument {
+                expected_revision: doc.revision,
+                permission: DocumentPermission::Read,
+            },
+        )
+        .await
+        .unwrap();
+
+    let mut query = DocumentQuery {
+        scope: Some("shared".into()),
+        q: Some("雪 MARK".into()),
+        ..DocumentQuery::default()
+    };
+    assert!(store.list("owner", &query).await.unwrap().is_empty());
+    assert_eq!(
+        store.list("guest", &query).await.unwrap()[0].metadata.id,
+        doc.id
+    );
+    assert!(store.list("outsider", &query).await.unwrap().is_empty());
+    query.scope = Some("owned".into());
+    assert_eq!(
+        store.list("owner", &query).await.unwrap()[0].metadata.id,
+        doc.id
+    );
+    assert!(store.list("guest", &query).await.unwrap().is_empty());
+    query.cursor = Some(doc.id);
+    assert!(store.list("owner", &query).await.unwrap().is_empty());
+}

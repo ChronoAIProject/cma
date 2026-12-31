@@ -1,0 +1,7 @@
+--- a/src/rules/memory.rs
++++ b/src/rules/memory.rs
+@@ -23,3 +23,3 @@
+         Some((stored_owner, stored_revision)) => {
+-            stored_owner == owner && stored_revision == revision
++            stored_owner == owner && stored_revision >= revision
+         }

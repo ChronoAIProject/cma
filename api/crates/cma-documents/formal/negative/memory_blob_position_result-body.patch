@@ -1,0 +1,7 @@
+--- a/src/rules/memory.rs
++++ b/src/rules/memory.rs
+@@ -181,3 +181,3 @@
+ pub fn memory_blob_position(key: &[u8], prefix: &[u8], cursor: Option<&[u8]>) -> bool {
+-    byte_prefix(key, prefix)
++    !byte_prefix(key, prefix)
+         && match cursor {

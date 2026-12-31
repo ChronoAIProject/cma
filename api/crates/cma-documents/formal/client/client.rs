@@ -8,6 +8,8 @@ mod mongo_query_client;
 mod mongo_quota_client;
 #[path = "mongo_write_client.rs"]
 mod mongo_write_client;
+#[path = "memory_client.rs"]
+mod memory_client;
 
 use cma_documents::rules::*;
 use cma_documents::document_artifacts::{DocumentSourceFence, DocumentSourceWrite, DocumentListing, DocumentQuery, listed_owner_visibility, listing_page};

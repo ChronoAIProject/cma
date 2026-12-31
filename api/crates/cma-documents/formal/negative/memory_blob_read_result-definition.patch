@@ -1,0 +1,7 @@
+--- a/src/rules/memory_spec.rs
++++ b/src/rules/memory_spec.rs
+@@ -60,3 +60,3 @@
+ pub open spec fn memory_blob_read_result<T>(stored: Option<T>, result: Result<T, DocumentError>) -> bool {
+-    result == match stored { Some(value) => Ok(value), None => Err(DocumentError::Unavailable) }
++    result == match stored { Some(value) => Ok(value), None => Err(DocumentError::Corrupt) }
+ }

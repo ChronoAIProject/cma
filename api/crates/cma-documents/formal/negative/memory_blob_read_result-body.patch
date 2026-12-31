@@ -1,0 +1,7 @@
+--- a/src/rules/memory.rs
++++ b/src/rules/memory.rs
+@@ -119,3 +119,3 @@
+         Some(value) => Ok(value),
+-        None => Err(DocumentError::Unavailable),
++        None => Err(DocumentError::Corrupt),
+     }

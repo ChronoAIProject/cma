@@ -19,6 +19,30 @@ async fn memory_blob_maintenance_deletes_idempotently_and_allows_rewrite() {
 }
 
 #[tokio::test]
+async fn memory_blob_rewrite_requires_the_exact_original_bytes() {
+    let blobs = MemoryDocumentBlobs::default();
+    let prefix = format!("documents/{}/doc_{}/", digest(b"owner"), "a".repeat(32));
+    let key = format!("{prefix}{}.md", digest(b"source"));
+    assert_eq!(blobs.get(&key).await, Err(DocumentError::Unavailable));
+    blobs.put(&key, b"source".to_vec()).await.unwrap();
+    blobs.put(&key, b"source".to_vec()).await.unwrap();
+    assert_eq!(
+        blobs.put(&key, b"sourcf".to_vec()).await,
+        Err(DocumentError::Corrupt)
+    );
+    assert_eq!(
+        blobs.put(&key, b"sourc".to_vec()).await,
+        Err(DocumentError::Corrupt)
+    );
+    assert_eq!(blobs.get(&key).await.unwrap(), b"source");
+    assert_eq!(
+        blobs.delete(&format!("{key}.md")).await.unwrap_err().error,
+        DocumentError::Invalid
+    );
+    assert_eq!(blobs.delete(&key).await.unwrap(), BlobDeletion::Deleted);
+}
+
+#[tokio::test]
 async fn memory_blob_maintenance_pages_stably_and_refuses_foreign_prefixes() {
     let blobs = MemoryDocumentBlobs::default();
     let prefix = format!("documents/{}/", digest(b"owner"));
