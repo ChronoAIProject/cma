@@ -6,12 +6,13 @@ use crate::sandbox::worker::credential_rotation::{
 use crate::sandbox::worker::execution::persisted_sandbox_status;
 use crate::sandbox::worker::fenced_timeout::{Confirmed, OperationContext};
 use crate::store::{MongoSandboxCredentialStore, MongoSandboxStore};
+pub(crate) use cma_sandbox_ops::credential_material::IssuanceIdentity;
 use cma_sandbox_ops::credential_material_rules::{
-    issuance_generation_allowed, issuance_operation_allowed, issuance_resume, IssuanceResume,
+    issuance_generation_allowed, issuance_operation_allowed, issuance_resume,
+    CredentialIssuanceOperation, IssuanceResume,
 };
 #[cfg(test)]
 use layer2_core::operation_keys::DeterministicKeyTree;
-use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
 use layer2_core::sandbox::RepositoryCredentialRequirement;
 use layer2_core::ServiceId;
 use serde::{Deserialize, Serialize};
@@ -23,18 +24,6 @@ mod mint_result;
 pub(crate) enum IssuanceState {
     Unknown,
     Accepted,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
-pub(crate) enum IssuanceIdentity {
-    Prepared {
-        provider_identity: String,
-        request_digest: String,
-    },
-    /// An old worker may have dispatched without recording a request. Preserve
-    /// that uncertainty rather than inventing a digest or a no-send proof.
-    LegacyUnobserved,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -115,13 +104,18 @@ impl ManagedSandboxCredentials {
         if !issuance_operation_allowed(
             operation.sandbox_id.as_str(),
             sandbox.id.as_str(),
-            operation.lease.op_kind == MajorOpKind::ReviveSandbox,
-            operation.lease.phase == OpExecPhase::Executing,
+            CredentialIssuanceOperation::Revive,
+            operation.lease.op_kind,
+            operation.lease.phase,
         ) || sandbox.validate().is_err()
             || !sandbox.credential.source.is_managed()
             || !issuance_generation_allowed(
-                sandbox.credential.pending.is_some(),
-                sandbox.credential.next_generation(),
+                sandbox
+                    .credential
+                    .pending
+                    .as_ref()
+                    .map(|pending| pending.generation),
+                sandbox.credential.key_generation,
                 generation,
             )
         {

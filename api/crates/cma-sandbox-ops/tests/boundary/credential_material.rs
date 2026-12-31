@@ -1,3 +1,5 @@
+use cma_sandbox_domain::{lease::MajorOpKind, OpExecPhase};
+use cma_sandbox_ops::credential_material::IssuanceIdentity;
 use cma_sandbox_ops::credential_material_rules::*;
 
 #[test]
@@ -139,8 +141,12 @@ fn image_credential_matches_exact_custody() {
 
 #[test]
 fn replayed_material_rule() {
+    let prepared = IssuanceIdentity::Prepared {
+        provider_identity: "issuer".into(),
+        request_digest: "digest".into(),
+    };
     assert!(replayed_material(
-        true,
+        &prepared,
         7,
         7,
         2,
@@ -151,7 +157,7 @@ fn replayed_material_rule() {
         50
     ));
     assert!(!replayed_material(
-        true,
+        &prepared,
         7,
         7,
         2,
@@ -162,7 +168,7 @@ fn replayed_material_rule() {
         50
     ));
     assert!(!replayed_material(
-        true,
+        &prepared,
         8,
         7,
         2,
@@ -173,7 +179,7 @@ fn replayed_material_rule() {
         50
     ));
     assert!(!replayed_material(
-        true,
+        &prepared,
         7,
         7,
         2,
@@ -184,7 +190,7 @@ fn replayed_material_rule() {
         50
     ));
     assert!(!replayed_material(
-        false,
+        &IssuanceIdentity::LegacyUnobserved,
         7,
         7,
         2,
@@ -194,6 +200,56 @@ fn replayed_material_rule() {
         Some(51),
         50
     ));
+    assert!(!replayed_material(
+        &prepared,
+        7,
+        7,
+        3,
+        2,
+        "at",
+        "at",
+        Some(51),
+        50
+    ));
+    assert!(!replayed_material(
+        &prepared, 7, 7, 2, 2, "at", "at", None, 50
+    ));
+}
+
+#[test]
+fn issuance_identity_keeps_durable_wire_forms() {
+    let prepared = IssuanceIdentity::Prepared {
+        provider_identity: "issuer".into(),
+        request_digest: "digest".into(),
+    };
+    let prepared_wire = serde_json::json!({
+        "kind": "prepared",
+        "provider_identity": "issuer",
+        "request_digest": "digest",
+    });
+    let legacy_wire = serde_json::json!({"kind": "legacy_unobserved"});
+    assert_eq!(serde_json::to_value(&prepared).unwrap(), prepared_wire);
+    assert_eq!(
+        serde_json::from_value::<IssuanceIdentity>(prepared_wire).unwrap(),
+        prepared
+    );
+    assert_eq!(
+        serde_json::to_value(&IssuanceIdentity::LegacyUnobserved).unwrap(),
+        legacy_wire
+    );
+    assert_eq!(
+        serde_json::from_value::<IssuanceIdentity>(legacy_wire).unwrap(),
+        IssuanceIdentity::LegacyUnobserved
+    );
+    assert!(
+        serde_json::from_value::<IssuanceIdentity>(serde_json::json!({
+            "kind": "prepared",
+            "provider_identity": "issuer",
+            "request_digest": "digest",
+            "unrecognized": true,
+        }))
+        .is_err()
+    );
 }
 
 #[test]
@@ -254,18 +310,73 @@ fn issuance_scope_current_rule() {
 
 #[test]
 fn issuance_operation_allowed_rule() {
-    assert!(issuance_operation_allowed("s", "s", true, true));
-    assert!(!issuance_operation_allowed("foreign", "s", true, true));
-    assert!(!issuance_operation_allowed("s", "s", false, true));
-    assert!(!issuance_operation_allowed("s", "s", true, false));
+    use CredentialIssuanceOperation::{Create, Revive};
+    use MajorOpKind::{ClaimPreparedSandbox, PauseSandbox, ProvisionSandbox, ReviveSandbox};
+    use OpExecPhase::{Executing, FencingRollback};
+
+    assert!(issuance_operation_allowed(
+        "s",
+        "s",
+        Create,
+        ClaimPreparedSandbox,
+        Executing
+    ));
+    assert!(!issuance_operation_allowed(
+        "foreign",
+        "s",
+        Create,
+        ClaimPreparedSandbox,
+        Executing,
+    ));
+    assert!(!issuance_operation_allowed(
+        "s",
+        "s",
+        Create,
+        PauseSandbox,
+        Executing
+    ));
+    assert!(!issuance_operation_allowed(
+        "s",
+        "s",
+        Create,
+        ClaimPreparedSandbox,
+        FencingRollback,
+    ));
+
+    for (request, kind, expected) in [
+        (Create, ProvisionSandbox, true),
+        (Revive, ReviveSandbox, true),
+        (Revive, ClaimPreparedSandbox, false),
+        (Revive, ProvisionSandbox, false),
+        (Create, ReviveSandbox, false),
+        (Revive, PauseSandbox, false),
+    ] {
+        assert_eq!(
+            issuance_operation_allowed("s", "s", request, kind, Executing),
+            expected,
+            "{request:?} from {kind:?}"
+        );
+        assert!(!issuance_operation_allowed(
+            "foreign", "s", request, kind, Executing
+        ));
+        assert!(!issuance_operation_allowed(
+            "s",
+            "s",
+            request,
+            kind,
+            FencingRollback
+        ));
+    }
 }
 
 #[test]
 fn issuance_generation_allowed_rule() {
-    assert!(issuance_generation_allowed(false, Some(4), 4));
-    assert!(!issuance_generation_allowed(true, Some(4), 4));
-    assert!(!issuance_generation_allowed(false, Some(5), 4));
-    assert!(!issuance_generation_allowed(false, None, 4));
+    assert!(issuance_generation_allowed(None, 3, 4));
+    assert!(!issuance_generation_allowed(Some(4), 3, 4));
+    assert!(!issuance_generation_allowed(None, 4, 4));
+    assert!(!issuance_generation_allowed(None, u64::MAX, 4));
+    assert!(issuance_generation_allowed(None, u64::MAX - 1, u64::MAX));
+    assert!(!issuance_generation_allowed(None, u64::MAX, 0));
 }
 
 #[test]

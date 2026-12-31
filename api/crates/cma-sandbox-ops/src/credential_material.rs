@@ -10,6 +10,28 @@ use layer2_core::{
     },
     SandboxId, ServiceId, SubjectId,
 };
+use serde::{Deserialize, Serialize};
+
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+
+/// Durable identity of a credential issuance attempt.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(
+    not(verus_keep_ghost),
+    serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)
+)]
+pub enum IssuanceIdentity {
+    Prepared {
+        provider_identity: String,
+        request_digest: String,
+    },
+    /// An old worker may have dispatched without recording a request. Preserve
+    /// that uncertainty rather than inventing a digest or a no-send proof.
+    LegacyUnobserved,
+}
 
 #[derive(Debug, Clone)]
 pub struct CredentialMaterial {

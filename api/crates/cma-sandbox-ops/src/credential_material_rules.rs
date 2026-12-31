@@ -1,4 +1,7 @@
 //! Exact selected connection, repository and provider-key material qualification.
+use crate::credential_material::IssuanceIdentity;
+use cma_sandbox_domain::{lease::MajorOpKind, OpExecPhase};
+
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
@@ -165,10 +168,10 @@ pub fn image_credential_identity_matches(
 }
 
 // Rule — A recovered prepared issuance belongs to its exact immutable origin, generation and issued timestamp and has not expired.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures replayed_material_rule(prepared, original_fence, admitted_fence, authority_generation, intent_generation, issued, created, expires, now, result)))]
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures replayed_material_rule(identity, original_fence, admitted_fence, authority_generation, intent_generation, issued, created, expires, now, result)))]
 #[allow(clippy::too_many_arguments)]
 pub fn replayed_material(
-    prepared: bool,
+    identity: &IssuanceIdentity,
     original_fence: u64,
     admitted_fence: u64,
     authority_generation: u64,
@@ -178,7 +181,7 @@ pub fn replayed_material(
     expires: Option<u64>,
     now: u64,
 ) -> bool {
-    prepared
+    matches!(identity, IssuanceIdentity::Prepared { .. })
         && original_fence == admitted_fence
         && authority_generation == intent_generation
         && issued == created
@@ -289,21 +292,39 @@ pub fn issuance_scope_current(issued: u64, floor: u64, scope_matches: bool) -> b
     issued > floor && scope_matches
 }
 
-// Rule — Credential issuance may use only an executing operation of the admitted kind for the exact Sandbox.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures issuance_operation_allowed_rule(admitted_sandbox, sandbox, admitted_kind, executing, result)))]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CredentialIssuanceOperation {
+    Create,
+    Revive,
+}
+
+// Rule — Credential issuance requires the exact Sandbox and an executing prepared claim or provision for create, or an executing Sandbox revive for revive.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures issuance_operation_allowed_rule(admitted_sandbox, sandbox, issuance, kind, phase, result)))]
 pub fn issuance_operation_allowed(
     admitted_sandbox: &str,
     sandbox: &str,
-    admitted_kind: bool,
-    executing: bool,
+    issuance: CredentialIssuanceOperation,
+    kind: MajorOpKind,
+    phase: OpExecPhase,
 ) -> bool {
-    admitted_sandbox == sandbox && admitted_kind && executing
+    let kind_matches = matches!(
+        (issuance, kind),
+        (
+            CredentialIssuanceOperation::Create,
+            MajorOpKind::ClaimPreparedSandbox | MajorOpKind::ProvisionSandbox
+        ) | (
+            CredentialIssuanceOperation::Revive,
+            MajorOpKind::ReviveSandbox
+        )
+    );
+    admitted_sandbox == sandbox && kind_matches && matches!(phase, OpExecPhase::Executing)
 }
 
 // Rule — Create and revive may issue only the next exact generation without an existing pending credential.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures issuance_generation_allowed_rule(pending, next, requested, result)))]
-pub fn issuance_generation_allowed(pending: bool, next: Option<u64>, requested: u64) -> bool {
-    !pending && next == Some(requested)
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures issuance_generation_allowed_rule(pending, committed, requested, result)))]
+pub fn issuance_generation_allowed(pending: Option<u64>, committed: u64, requested: u64) -> bool {
+    pending.is_none() && committed.checked_add(1) == Some(requested)
 }
 
 // Rule — A persisted result reconciles the mint only if its owner, source, authority, route and secret value all agree.

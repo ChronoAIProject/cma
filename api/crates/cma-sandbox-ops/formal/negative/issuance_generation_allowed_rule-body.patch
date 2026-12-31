@@ -1,5 +1,7 @@
 --- a/src/credential_material_rules.rs
 +++ b/src/credential_material_rules.rs
-@@ -200,1 +200,1 @@
--    !pending && next == Some(requested)
-+    next == Some(requested)
+@@ -220,3 +220,3 @@
+ pub fn issuance_generation_allowed(pending: Option<u64>, committed: u64, requested: u64) -> bool {
+-    pending.is_none() && committed.checked_add(1) == Some(requested)
++    committed.checked_add(1) == Some(requested)
+ }

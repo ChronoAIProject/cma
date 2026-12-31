@@ -1,5 +1,7 @@
 --- a/src/credential_material_rules.rs
 +++ b/src/credential_material_rules.rs
-@@ -80,1 +80,1 @@
+@@ -82,3 +82,3 @@
+         && match expires {
 -            Some(expiry) => expiry > now,
 +            Some(expiry) => expiry >= now,
+             None => false,

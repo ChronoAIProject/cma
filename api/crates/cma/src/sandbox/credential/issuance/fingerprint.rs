@@ -26,7 +26,7 @@ pub(super) fn replay_material(
         .map_err(|_| CredentialError::Uncertain)?
         .as_secs();
     if !replayed_material(
-        matches!(intent.identity, IssuanceIdentity::Prepared { .. }),
+        &intent.identity,
         intent.original_fence,
         operation.lease.originating_fence(),
         authority.generation,

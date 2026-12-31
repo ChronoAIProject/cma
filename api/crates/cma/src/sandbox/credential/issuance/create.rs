@@ -11,11 +11,9 @@ impl ManagedSandboxCredentials {
         if !issuance_operation_allowed(
             operation.sandbox_id.as_str(),
             sandbox.id.as_str(),
-            matches!(
-                operation.lease.op_kind,
-                MajorOpKind::ClaimPreparedSandbox | MajorOpKind::ProvisionSandbox
-            ),
-            operation.lease.phase == OpExecPhase::Executing,
+            CredentialIssuanceOperation::Create,
+            operation.lease.op_kind,
+            operation.lease.phase,
         ) || sandbox.validate().is_err()
         {
             return Err(CredentialError::Security(
@@ -32,8 +30,12 @@ impl ManagedSandboxCredentials {
             return owned_material(material, sandbox);
         }
         if !issuance_generation_allowed(
-            sandbox.credential.pending.is_some(),
-            sandbox.credential.next_generation(),
+            sandbox
+                .credential
+                .pending
+                .as_ref()
+                .map(|pending| pending.generation),
+            sandbox.credential.key_generation,
             1,
         ) {
             return Err(CredentialError::Uncertain);
