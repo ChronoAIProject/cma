@@ -1,0 +1,7 @@
+--- a/src/outbox_quota_release_rules.rs
++++ b/src/outbox_quota_release_rules.rs
+@@ -121,3 +121,3 @@
+ pub fn quota_owner_fence(fence: i64) -> bool {
+-    fence >= 0
++    fence >= -1
+ }

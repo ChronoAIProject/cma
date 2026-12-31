@@ -104,6 +104,8 @@ pub mod outbox_payable_mint;
 pub mod outbox_payable_mint_rules;
 pub mod outbox_pending_authorization;
 pub mod outbox_pending_authorization_rules;
+pub mod outbox_quota_release;
+pub mod outbox_quota_release_rules;
 pub mod outbox_refill_recovery;
 pub mod outbox_refill_rules;
 pub mod outbox_rules;

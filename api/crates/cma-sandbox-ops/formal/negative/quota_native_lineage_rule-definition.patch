@@ -1,0 +1,13 @@
+--- a/src/outbox_quota_release_rules_spec.rs
++++ b/src/outbox_quota_release_rules_spec.rs
+@@ -36,6 +36,6 @@
+ ) -> bool {
+-    accepted == match admitted {
+-        Some(fence) if fence < 0 => None,
+-        Some(fence) => Some(exact_quota_native_lineage(origin, current_op, release, fence as u64, current_fence)),
+-        None => Some(exact_quota_native_lineage(origin, current_op, release, current_fence, current_fence)),
++    match admitted {
++        Some(fence) if fence < 0 => accepted is None,
++        Some(fence) => accepted is Some && (exact_quota_native_lineage(origin, current_op, release, fence as u64, current_fence) ==> accepted == Some(true)),
++        None => accepted == Some(exact_quota_native_lineage(origin, current_op, release, current_fence, current_fence)),
+     }

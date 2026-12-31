@@ -1,0 +1,7 @@
+--- a/src/outbox_quota_release_rules.rs
++++ b/src/outbox_quota_release_rules.rs
+@@ -110,3 +110,3 @@
+ ) -> bool {
+-    actual_fence == original_fence
++    actual_fence >= original_fence
+         && match (recorded, expected) {

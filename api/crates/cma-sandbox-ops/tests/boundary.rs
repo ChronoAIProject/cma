@@ -2701,3 +2701,6 @@ mod outbox_payable_mint;
 
 #[path = "boundary/outbox_pending_authorization.rs"]
 mod outbox_pending_authorization;
+
+#[path = "boundary/outbox_quota_release.rs"]
+mod outbox_quota_release;

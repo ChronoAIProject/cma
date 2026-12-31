@@ -439,6 +439,7 @@ mod identity;
 mod pool_claim_diagnostic;
 mod pool_claim_guard;
 mod prepared_home;
+#[path = "outbox_debts/quota_port.rs"]
 mod quota;
 mod reauthorization;
 mod row_state;

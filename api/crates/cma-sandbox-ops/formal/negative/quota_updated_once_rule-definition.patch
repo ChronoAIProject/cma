@@ -1,0 +1,7 @@
+--- a/src/outbox_quota_release_rules_spec.rs
++++ b/src/outbox_quota_release_rules_spec.rs
+@@ -79,3 +79,3 @@
+ pub open spec fn quota_updated_once_rule(count: u64, matched: bool) -> bool {
+-    matched <==> count == 1
++    count == 1 ==> matched
+ }

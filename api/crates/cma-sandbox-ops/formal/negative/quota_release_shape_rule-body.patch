@@ -1,0 +1,7 @@
+--- a/src/outbox_quota_release_rules.rs
++++ b/src/outbox_quota_release_rules.rs
+@@ -49,3 +49,3 @@
+ pub fn quota_release_shape(fields: usize) -> bool {
+-    fields == 2
++    fields >= 1
+ }

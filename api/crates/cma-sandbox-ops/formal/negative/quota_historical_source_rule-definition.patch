@@ -1,0 +1,7 @@
+--- a/src/outbox_quota_release_rules_spec.rs
++++ b/src/outbox_quota_release_rules_spec.rs
+@@ -55,3 +55,3 @@
+ pub open spec fn quota_historical_source_rule(status: &str, allowed: bool) -> bool {
+-    allowed <==> status@ == "failed"@
++    status@ == "failed"@ ==> allowed
+ }
