@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/claim_inventory_policy.rs
++++ b/src/agent_sandbox/pool/claim_inventory_policy.rs
+@@ -18,3 +18,3 @@
+ pub fn claim_inventory_label(observed: Option<&str>, deployment: &str) -> bool {
+-    matches!(observed, Some(observed) if observed == deployment)
++    observed.is_some()
+ }

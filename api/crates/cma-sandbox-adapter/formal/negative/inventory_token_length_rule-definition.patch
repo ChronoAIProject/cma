@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/claim_inventory_policy_spec.rs
++++ b/src/agent_sandbox/pool/claim_inventory_policy_spec.rs
+@@ -45,3 +45,3 @@
+ pub open spec fn inventory_token_length_rule(length: usize, result: bool) -> bool {
+-    result <==> length <= 16_384
++    result <==> length < 16_384
+ }

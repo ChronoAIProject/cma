@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/claim_inventory_policy.rs
++++ b/src/agent_sandbox/pool/claim_inventory_policy.rs
+@@ -87,3 +87,3 @@
+ pub fn inventory_token_length(length: usize) -> bool {
+-    length <= MAX_TOKEN_BYTES
++    length < MAX_TOKEN_BYTES
+ }

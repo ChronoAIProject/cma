@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/claim_inventory_policy_spec.rs
++++ b/src/agent_sandbox/pool/claim_inventory_policy_spec.rs
+@@ -41,3 +41,3 @@
+ pub open spec fn inventory_continuation_rule(cursor: Option<&str>, result: Option<&str>) -> bool {
+-    result == if cursor.is_some() && cursor.unwrap()@.len() > 0 { cursor } else { None }
++    result == if cursor.is_some() { cursor } else { None }
+ }

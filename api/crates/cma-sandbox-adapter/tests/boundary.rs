@@ -19,6 +19,9 @@ mod native_capacity_admission;
 #[path = "boundary/native_capacity_model.rs"]
 mod native_capacity_model;
 
+#[path = "boundary/native_claim_inventory.rs"]
+mod native_claim_inventory;
+
 #[path = "boundary/native_connection.rs"]
 mod native_connection;
 

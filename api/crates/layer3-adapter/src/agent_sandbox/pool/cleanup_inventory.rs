@@ -1,11 +1,9 @@
 use std::collections::BTreeSet;
 
-use kube::{
-    api::{DynamicObject, ListParams},
-    Api, ResourceExt,
-};
+use kube::{api::DynamicObject, Api, ResourceExt};
 
 use crate::HomeVolumeAttachment;
+use cma_sandbox_adapter::native_claim_inventory::PageCursor;
 
 use super::{
     api_error, association::owners, rejected, unavailable, AgentSandboxPools, NativePoolClaim,
@@ -220,80 +218,15 @@ where
     let mut objects = Vec::new();
     loop {
         let page = api.list(&cursor.params()).await.map_err(api_error)?;
-        let complete = cursor.accept(&page)?;
+        let complete = cursor
+            .accept(&page)
+            .map_err(super::claim_inventory::page_error)?;
         objects.extend(page.items);
         if complete {
             let version = cursor
-                .version
+                .into_version()
                 .ok_or_else(|| unavailable("native cleanup inventory has no version"))?;
             return Ok((objects, version));
         }
-    }
-}
-
-#[derive(Clone, Default)]
-pub(super) struct PageCursor {
-    cursor: Option<String>,
-    cursors: BTreeSet<String>,
-    identities: BTreeSet<String>,
-    version: Option<String>,
-    pages: usize,
-}
-
-impl PageCursor {
-    pub(super) fn params(&self) -> ListParams {
-        let params = ListParams::default().limit(200);
-        self.cursor
-            .as_ref()
-            .map_or(params.clone(), |cursor| params.continue_token(cursor))
-    }
-
-    pub(super) fn accept<K>(&mut self, page: &kube::api::ObjectList<K>) -> Result<bool>
-    where
-        K: kube::Resource + Clone,
-    {
-        // Validate on a temporary checkpoint so an invalid later page cannot
-        // partially advance identity, continuation or snapshot authority.
-        let mut next = self.clone();
-        let observed = page
-            .metadata
-            .resource_version
-            .as_ref()
-            .filter(|v| !v.is_empty())
-            .ok_or_else(|| unavailable("native cleanup inventory has no version"))?;
-        if next.version.as_ref().is_some_and(|v| v != observed) {
-            return Err(unavailable(
-                "native cleanup inventory changed between pages",
-            ));
-        }
-        next.version = Some(observed.clone());
-        for object in &page.items {
-            if !next.identities.insert(
-                object
-                    .uid()
-                    .filter(|v| !v.is_empty())
-                    .ok_or_else(|| rejected("native cleanup object has no UID"))?,
-            ) {
-                return Err(rejected("native cleanup inventory repeats an identity"));
-            }
-            if next.identities.len() > 10_000 {
-                return Err(unavailable("native cleanup inventory exceeds its bound"));
-            }
-        }
-        next.pages += 1;
-        next.cursor = page.metadata.continue_.clone().filter(|v| !v.is_empty());
-        if let Some(cursor) = &next.cursor {
-            if cursor.len() > 16_384 || !next.cursors.insert(cursor.clone()) {
-                return Err(unavailable("native cleanup inventory did not advance"));
-            }
-            if next.pages >= 100 {
-                return Err(unavailable(
-                    "native cleanup inventory exceeds its page bound",
-                ));
-            }
-        }
-        let complete = next.cursor.is_none();
-        *self = next;
-        Ok(complete)
     }
 }

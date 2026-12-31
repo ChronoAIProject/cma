@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/claim_inventory_policy.rs
++++ b/src/agent_sandbox/pool/claim_inventory_policy.rs
+@@ -70,3 +70,3 @@
+         Err(InventoryPageError::RepeatedIdentity)
+-    } else if count > MAX_IDENTITIES {
++    } else if count >= MAX_IDENTITIES {
+         Err(InventoryPageError::IdentityLimit)

@@ -16,6 +16,7 @@ mod metadata_token;
 mod metric_controller;
 mod native_capacity_admission;
 mod native_capacity_model;
+mod native_claim_inventory;
 mod native_connection_retry;
 mod native_pod_binding;
 mod native_pod_tracking;

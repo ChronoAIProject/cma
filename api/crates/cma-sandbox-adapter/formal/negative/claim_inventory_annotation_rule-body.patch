@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/claim_inventory_policy.rs
++++ b/src/agent_sandbox/pool/claim_inventory_policy.rs
+@@ -23,3 +23,3 @@
+ pub fn claim_inventory_annotation(bytes: usize) -> bool {
+-    bytes <= MAX_REQUEST_BYTES
++    bytes < MAX_REQUEST_BYTES
+ }

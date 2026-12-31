@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/claim_inventory_policy.rs
++++ b/src/agent_sandbox/pool/claim_inventory_policy.rs
+@@ -80,3 +80,3 @@
+     match cursor {
+-        Some(cursor) if !cursor.is_empty() => Some(cursor),
++        Some(cursor) => Some(cursor),
+         _ => None,

@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/claim_inventory_policy_spec.rs
++++ b/src/agent_sandbox/pool/claim_inventory_policy_spec.rs
+@@ -15,4 +15,2 @@
+         result == Err(InventoryPageError::MissingVersion)
+-    } else if previous.is_some() && previous.unwrap()@ != observed.unwrap()@ {
+-        result == Err(InventoryPageError::VersionChanged)
+     } else {

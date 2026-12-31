@@ -1,0 +1,9 @@
+--- a/src/agent_sandbox/pool/claim_inventory_policy_spec.rs
++++ b/src/agent_sandbox/pool/claim_inventory_policy_spec.rs
+@@ -36,4 +36,4 @@
+     &&& (result == Err(InventoryPageError::RepeatedIdentity) <==> !inserted)
+-    &&& (result == Err(InventoryPageError::IdentityLimit) <==> inserted && count > 10_000)
+-    &&& (result == Ok(()) <==> inserted && count <= 10_000)
++    &&& (result == Err(InventoryPageError::IdentityLimit) <==> inserted && count >= 10_000)
++    &&& (result == Ok(()) <==> inserted && count < 10_000)
+ }

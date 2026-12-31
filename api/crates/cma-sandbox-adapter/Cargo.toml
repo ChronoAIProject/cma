@@ -542,6 +542,47 @@ items = [
     "pod_binding_policy::binding_retirement_observation",
 ]
 
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Read claims owned by one deployment and expose a native inventory only after its snapshot is complete."
+items = [
+    "native_claim_inventory",
+    "native_claim_inventory::parse_claim",
+    "native_claim_inventory::ClaimInventory",
+    "native_claim_inventory::ClaimInventory::params",
+    "native_claim_inventory::ClaimInventory::accept",
+    "native_claim_inventory::ClaimInventoryError",
+    "native_claim_inventory::ClaimInventoryError::MissingRequest",
+    "native_claim_inventory::ClaimInventoryError::InvalidRequest",
+    "native_claim_inventory::ClaimInventoryError::Authority",
+    "native_claim_inventory::ClaimInventoryError::Page",
+    "native_claim_inventory::PageCursor",
+    "native_claim_inventory::PageCursor::params",
+    "native_claim_inventory::PageCursor::into_version",
+    "native_claim_inventory::PageCursor::accept",
+    "claim_inventory_policy",
+    "claim_inventory_policy::InventoryPageError",
+    "claim_inventory_policy::InventoryPageError::MissingVersion",
+    "claim_inventory_policy::InventoryPageError::VersionChanged",
+    "claim_inventory_policy::InventoryPageError::MissingIdentity",
+    "claim_inventory_policy::InventoryPageError::RepeatedIdentity",
+    "claim_inventory_policy::InventoryPageError::IdentityLimit",
+    "claim_inventory_policy::InventoryPageError::ContinuationDidNotAdvance",
+    "claim_inventory_policy::InventoryPageError::PageLimit",
+    "claim_inventory_policy::MAX_REQUEST_BYTES",
+    "claim_inventory_policy::MAX_IDENTITIES",
+    "claim_inventory_policy::MAX_TOKEN_BYTES",
+    "claim_inventory_policy::MAX_PAGES",
+    "claim_inventory_policy::claim_inventory_label",
+    "claim_inventory_policy::claim_inventory_annotation",
+    "claim_inventory_policy::inventory_snapshot_version",
+    "claim_inventory_policy::inventory_identity",
+    "claim_inventory_policy::inventory_registered_identity",
+    "claim_inventory_policy::inventory_continuation",
+    "claim_inventory_policy::inventory_token_length",
+    "claim_inventory_policy::inventory_next_page",
+]
+
 [[package.metadata.cma.does_not]]
 check = "person"
 text = "Keep neutral adapter contracts, provider transport, request extensions, retry middleware and runtime execution with their owners. Return fixed labels so diagnostics carry no raw scheduler text."

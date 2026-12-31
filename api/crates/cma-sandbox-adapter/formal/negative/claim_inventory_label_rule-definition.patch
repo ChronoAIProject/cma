@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/claim_inventory_policy_spec.rs
++++ b/src/agent_sandbox/pool/claim_inventory_policy_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn claim_inventory_label_rule(observed: Option<&str>, deployment: &str, result: bool) -> bool {
+-    result <==> observed.is_some() && observed.unwrap()@ == deployment@
++    result <==> observed.is_some()
+ }

@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/claim_inventory_policy_spec.rs
++++ b/src/agent_sandbox/pool/claim_inventory_policy_spec.rs
+@@ -7,3 +7,3 @@
+ pub open spec fn claim_inventory_annotation_rule(bytes: usize, result: bool) -> bool {
+-    result <==> bytes <= 131_072
++    result <==> bytes < 131_072
+ }

@@ -1,0 +1,9 @@
+--- a/src/agent_sandbox/pool/claim_inventory_policy_spec.rs
++++ b/src/agent_sandbox/pool/claim_inventory_policy_spec.rs
+@@ -52,4 +52,4 @@
+     &&& (result == Err(InventoryPageError::ContinuationDidNotAdvance) <==> !inserted)
+-    &&& (result == Err(InventoryPageError::PageLimit) <==> inserted && pages >= 100)
+-    &&& (result == Ok(()) <==> inserted && pages < 100)
++    &&& (result == Err(InventoryPageError::PageLimit) <==> inserted && pages > 100)
++    &&& (result == Ok(()) <==> inserted && pages <= 100)
+ }

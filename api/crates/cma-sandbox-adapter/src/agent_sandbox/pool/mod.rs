@@ -1,6 +1,8 @@
 //! Native Sandbox pool provider policies.
 
 pub mod association;
+pub mod claim_inventory;
+pub mod claim_inventory_policy;
 pub mod metric_controller;
 pub mod metric_controller_policy;
 pub mod model_verify;

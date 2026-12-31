@@ -1,0 +1,8 @@
+--- a/src/agent_sandbox/pool/claim_inventory_policy.rs
++++ b/src/agent_sandbox/pool/claim_inventory_policy.rs
+@@ -49,5 +49,2 @@
+     }
+-    if matches!(previous, Some(previous) if previous != observed) {
+-        return Err(InventoryPageError::VersionChanged);
+-    }
+     Ok(observed)

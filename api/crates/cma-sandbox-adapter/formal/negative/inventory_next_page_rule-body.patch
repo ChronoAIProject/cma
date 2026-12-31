@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/claim_inventory_policy.rs
++++ b/src/agent_sandbox/pool/claim_inventory_policy.rs
+@@ -94,3 +94,3 @@
+         Err(InventoryPageError::ContinuationDidNotAdvance)
+-    } else if pages >= MAX_PAGES {
++    } else if pages > MAX_PAGES {
+         Err(InventoryPageError::PageLimit)
