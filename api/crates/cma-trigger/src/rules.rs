@@ -2404,6 +2404,40 @@ pub fn worker_publisher_revision_check<T>(
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SandboxRecoveryOperation {
+    Revive,
+    RepairServiceGrant,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WaitSandboxAction {
+    Inspect,
+    Replace,
+    Recover(SandboxRecoveryOperation),
+    Refuse,
+}
+
+// Rule — Waiting Sandbox work resumes the exact retained command, or inspects the Sandbox when no command is retained.
+#[cfg_attr(verus_keep_ghost, verus_spec(action => ensures worker_wait_sandbox_effect_result(recorded, action)))]
+pub fn worker_wait_sandbox_effect(recorded: Option<WorkerEffectKind>) -> WaitSandboxAction {
+    match recorded {
+        None => WaitSandboxAction::Inspect,
+        Some(WorkerEffectKind::CreateSandbox) => WaitSandboxAction::Replace,
+        Some(WorkerEffectKind::ReviveSandbox) => WaitSandboxAction::Recover(SandboxRecoveryOperation::Revive),
+        Some(WorkerEffectKind::RepairSandboxServiceGrant) => WaitSandboxAction::Recover(SandboxRecoveryOperation::RepairServiceGrant),
+        Some(WorkerEffectKind::CreateWorkspace | WorkerEffectKind::CreateAgent) => WaitSandboxAction::Refuse,
+    }
+}
+
+// Rule — Sandbox recovery must return the exact requested Sandbox ID.
+#[cfg_attr(verus_keep_ghost, verus_spec(matches => ensures worker_sandbox_recovery_result(expected, observed, matches)))]
+pub fn worker_sandbox_recovery_matches(expected: &str, observed: &str) -> bool {
+    expected == observed
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RetainedAgentRecovery {
     Retire,
     KeepApplied,

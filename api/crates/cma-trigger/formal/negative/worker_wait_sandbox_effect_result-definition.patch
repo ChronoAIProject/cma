@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -779,3 +779,3 @@
+     &&& recorded == Some(WorkerEffectKind::RepairSandboxServiceGrant)
+-        ==> action == WaitSandboxAction::Recover(SandboxRecoveryOperation::RepairServiceGrant)
++        ==> (action == WaitSandboxAction::Recover(SandboxRecoveryOperation::RepairServiceGrant) || action == WaitSandboxAction::Recover(SandboxRecoveryOperation::Revive))
+ }

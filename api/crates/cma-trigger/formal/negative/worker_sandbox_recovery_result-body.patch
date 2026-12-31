@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -2435,3 +2435,3 @@
+ pub fn worker_sandbox_recovery_matches(expected: &str, observed: &str) -> bool {
+-    expected == observed
++    expected == observed || !observed.is_empty()
+ }

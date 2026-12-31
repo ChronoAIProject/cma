@@ -526,6 +526,60 @@ async fn erased_publisher_recovers_the_admitted_agent_before_provider_dispatch()
 }
 
 #[tokio::test]
+async fn reused_sandbox_revive_refuses_a_valid_receipt_for_a_foreign_sandbox() {
+    let kind = LaunchEffectKind::ReviveSandbox;
+    for foreign in [false, true] {
+        let sandbox_id = SandboxId("sbx_original".into());
+        let mut harness = Harness::new(
+            LaunchAuthorityClass::Visitor,
+            reused_resolution(sandbox_id.clone(), None, None),
+            Vec::new(),
+            false,
+        );
+        let calls = harness.record_worker_calls();
+        harness.driver.put_sandbox(sandbox_resource(
+            &harness.inputs.profiles,
+            harness.launch().owner,
+            sandbox_id.clone(),
+            SandboxStatus::Paused,
+            SandboxOrigin::Manual,
+        ));
+        if foreign {
+            harness
+                .driver
+                .set_invalid_result(kind, "sbx_foreign_readback");
+        }
+
+        harness.run(1).await;
+
+        let mut expected = vec![
+            WorkerCall::ReadSandbox(sandbox_id.clone()),
+            WorkerCall::Commit(kind, LaunchEffectState::Prepared),
+            WorkerCall::Commit(kind, LaunchEffectState::Executing),
+            WorkerCall::Apply(kind),
+            WorkerCall::Commit(kind, LaunchEffectState::Applied),
+        ];
+        let stored = harness.launch();
+        assert_eq!(
+            stored.resolution.sandbox,
+            ResolvedResource::Reused(sandbox_id)
+        );
+        if foreign {
+            expected.extend([
+                WorkerCall::Commit(kind, LaunchEffectState::Applied),
+                WorkerCall::RecordFailure("sandbox_effect_mismatch".into()),
+            ]);
+            assert_eq!(stored.state, LaunchState::FailedTerminal);
+            assert_eq!(stored.failure.unwrap().code, "sandbox_effect_mismatch");
+        } else {
+            assert_eq!(stored.state, LaunchState::SandboxPending);
+            assert!(stored.work.effect.is_none());
+        }
+        assert_eq!(*calls.lock().unwrap(), expected);
+    }
+}
+
+#[tokio::test]
 async fn reused_paused_sandbox_reblocks_until_revive_becomes_active() {
     let sandbox_id = SandboxId("sbx_paused".into());
     let harness = Harness::new(

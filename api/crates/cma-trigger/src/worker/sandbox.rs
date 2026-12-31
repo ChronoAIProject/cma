@@ -4,8 +4,13 @@ use layer2_core::rfc3339_at;
 use layer2_core::sandbox::{CreateSandbox, SandboxOrigin, SandboxStatus};
 use layer2_core::trigger_domain::{Launch, LaunchEffectKind, ResolvedResource};
 
+use crate::rules::{
+    worker_sandbox_recovery_matches, worker_wait_sandbox_effect, SandboxRecoveryOperation,
+    WaitSandboxAction,
+};
+
 use super::driver::LaunchResourceEffect;
-use super::effects::EffectOutcome;
+use super::effects::{worker_effect_kind, EffectOutcome};
 use super::sandbox_progress::invalid_sandbox_result;
 use super::support::{domain_error, validate_sandbox_id};
 use super::{FrozenLaunchContext, LaunchWorker, LaunchWorkerError};
@@ -43,27 +48,26 @@ impl LaunchWorker {
         }
     }
 
+    // formal: core — Apply the exact recorded Sandbox effect or inspect the Sandbox when no effect is retained. | rules::worker_wait_sandbox_effect
     pub(super) async fn wait_for_sandbox(
         &self,
         launch: Launch,
         context: &FrozenLaunchContext,
         now: SystemTime,
     ) -> Result<(), LaunchWorkerError> {
-        if let Some(effect) = launch.work.effect.as_ref() {
-            return match effect.kind {
-                LaunchEffectKind::CreateSandbox => {
-                    self.create_sandbox(launch, context, true, now).await
-                }
-                LaunchEffectKind::ReviveSandbox => {
-                    self.apply_wait_sandbox_effect(launch, true, now).await
-                }
-                LaunchEffectKind::RepairSandboxServiceGrant => {
-                    self.apply_wait_sandbox_effect(launch, false, now).await
-                }
-                _ => self.fail_invalid_sandbox(launch, now).await,
-            };
+        let recorded = launch
+            .work
+            .effect
+            .as_ref()
+            .map(|effect| worker_effect_kind(effect.kind));
+        match worker_wait_sandbox_effect(recorded) {
+            WaitSandboxAction::Inspect => self.wait_for_sandbox_state(launch, context, now).await,
+            WaitSandboxAction::Replace => self.create_sandbox(launch, context, true, now).await,
+            WaitSandboxAction::Recover(operation) => {
+                self.apply_wait_sandbox_effect(launch, operation, now).await
+            }
+            WaitSandboxAction::Refuse => self.fail_invalid_sandbox(launch, now).await,
         }
-        self.wait_for_sandbox_state(launch, context, now).await
     }
 
     pub(super) async fn create_sandbox(
@@ -157,7 +161,7 @@ impl LaunchWorker {
             return Ok(());
         };
         let launch = *launch;
-        if result_id != id.as_str() {
+        if !worker_sandbox_recovery_matches(id.as_str(), &result_id) {
             return self
                 .settle_resource_failure(launch, invalid_sandbox_result(), now)
                 .await;
@@ -192,30 +196,32 @@ impl LaunchWorker {
     async fn apply_wait_sandbox_effect(
         &self,
         launch: Launch,
-        revive: bool,
+        operation: SandboxRecoveryOperation,
         now: SystemTime,
     ) -> Result<(), LaunchWorkerError> {
         let (id, reused) = resolved_sandbox(&launch)?;
         let (caller, _) = self.caller(&launch);
         let launch_id = launch.id.to_string();
-        let request = if revive {
-            LaunchResourceEffect::ReviveSandbox {
+        let request = match operation {
+            SandboxRecoveryOperation::Revive => LaunchResourceEffect::ReviveSandbox {
                 caller,
                 sandbox_id: id.clone(),
                 launch_id,
                 reused,
-            }
-        } else {
-            LaunchResourceEffect::RepairSandboxServiceGrant {
-                caller,
-                sandbox_id: id.clone(),
-                launch_id,
+            },
+            SandboxRecoveryOperation::RepairServiceGrant => {
+                LaunchResourceEffect::RepairSandboxServiceGrant {
+                    caller,
+                    sandbox_id: id.clone(),
+                    launch_id,
+                }
             }
         };
         let outcome = self.apply_effect(launch, request, now).await?;
         self.after_wait_sandbox_effect(outcome, id, now).await
     }
 
+    // formal: core — Require the exact Sandbox receipt before settling the original effect and fence. | rules::worker_sandbox_recovery_matches
     pub(super) async fn after_wait_sandbox_effect(
         &self,
         outcome: EffectOutcome,
@@ -226,7 +232,7 @@ impl LaunchWorker {
             return Ok(());
         };
         let mut launch = *launch;
-        if result_id != expected_id.as_str() {
+        if !worker_sandbox_recovery_matches(expected_id.as_str(), &result_id) {
             return self
                 .settle_resource_failure(launch, invalid_sandbox_result(), now)
                 .await;

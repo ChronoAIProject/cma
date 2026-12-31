@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -783,3 +783,3 @@
+ pub open spec fn worker_sandbox_recovery_result(expected: &str, observed: &str, matches: bool) -> bool {
+-    matches == (expected@ == observed@)
++    expected@ == observed@ ==> matches
+ }

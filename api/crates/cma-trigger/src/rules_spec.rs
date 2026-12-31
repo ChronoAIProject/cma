@@ -767,6 +767,23 @@ pub open spec fn worker_publisher_revision_result<T>(
     &&& (action is Corrupt) == (revision is Err && !revision->Err_0.retryable)
 }
 
+pub open spec fn worker_wait_sandbox_effect_result(
+    recorded: Option<WorkerEffectKind>, action: WaitSandboxAction,
+) -> bool {
+    &&& (action is Inspect) == (recorded is None)
+    &&& (action is Replace) == (recorded == Some(WorkerEffectKind::CreateSandbox))
+    &&& (action is Refuse) == (recorded == Some(WorkerEffectKind::CreateWorkspace)
+        || recorded == Some(WorkerEffectKind::CreateAgent))
+    &&& recorded == Some(WorkerEffectKind::ReviveSandbox)
+        ==> action == WaitSandboxAction::Recover(SandboxRecoveryOperation::Revive)
+    &&& recorded == Some(WorkerEffectKind::RepairSandboxServiceGrant)
+        ==> action == WaitSandboxAction::Recover(SandboxRecoveryOperation::RepairServiceGrant)
+}
+
+pub open spec fn worker_sandbox_recovery_result(expected: &str, observed: &str, matches: bool) -> bool {
+    matches == (expected@ == observed@)
+}
+
 pub open spec fn worker_retained_agent_recovery_result(
     state: Option<WorkerEffectState>, action: RetainedAgentRecovery,
 ) -> bool {

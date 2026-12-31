@@ -2384,6 +2384,27 @@ fn publisher_recheck_preserves_only_observed_revision_evidence() {
 }
 
 #[test]
+fn waiting_sandbox_replays_the_exact_sandbox_operation() {
+    use SandboxRecoveryOperation::{RepairServiceGrant, Revive};
+    use WaitSandboxAction::{Inspect, Recover, Refuse, Replace};
+    use WorkerEffectKind::*;
+
+    assert_eq!(worker_wait_sandbox_effect(None), Inspect);
+    assert_eq!(worker_wait_sandbox_effect(Some(CreateSandbox)), Replace);
+    assert_eq!(worker_wait_sandbox_effect(Some(ReviveSandbox)), Recover(Revive));
+    assert_eq!(worker_wait_sandbox_effect(Some(RepairSandboxServiceGrant)), Recover(RepairServiceGrant));
+    assert_eq!(worker_wait_sandbox_effect(Some(CreateWorkspace)), Refuse);
+    assert_eq!(worker_wait_sandbox_effect(Some(CreateAgent)), Refuse);
+}
+
+#[test]
+fn sandbox_recovery_receipt_requires_the_original_id() {
+    assert!(worker_sandbox_recovery_matches("sbx_original", "sbx_original"));
+    assert!(!worker_sandbox_recovery_matches("sbx_original", "sbx_foreign_readback"));
+    assert!(!worker_sandbox_recovery_matches("sbx_original", "sbx_originaL"));
+}
+
+#[test]
 fn launch_gates_and_replay_preserve_typed_refusals() {
     use cma_trigger::rules::*;
     use layer2_core::trigger_domain::LaunchServiceError as E;

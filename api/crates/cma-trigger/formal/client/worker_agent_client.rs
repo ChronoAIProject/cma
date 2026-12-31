@@ -11,9 +11,10 @@ use cma_trigger::rules::{
     worker_retained_agent_receipt_matches, worker_retained_agent_recovery, RetainedAgentRecovery,
     worker_effect_binding_revision, worker_effect_checkpoint_read_needed, worker_effect_kind_matches,
     worker_effect_readback_needed, worker_effect_recheck_checkpoint, worker_effect_settlement,
-    worker_publisher_revision_check, worker_recorded_effect, AgentBindingRevision, LaunchResourceError,
-    PublisherRevisionCheck, RecordedEffect, WorkerEffectKind, WorkerEffectSettlement,
-    WorkerEffectState, WorkerLaunchStep,
+    worker_publisher_revision_check, worker_recorded_effect, worker_sandbox_recovery_matches,
+    worker_wait_sandbox_effect, AgentBindingRevision, LaunchResourceError, PublisherRevisionCheck,
+    RecordedEffect, SandboxRecoveryOperation, WaitSandboxAction, WorkerEffectKind,
+    WorkerEffectSettlement, WorkerEffectState, WorkerLaunchStep,
     AgentCreationRoute, AgentFinishAction, AgentFinishState, AgentProfileContentView, AgentWaitAction, LaunchProfilePin,
     RepeatPolicy,
 };
@@ -143,6 +144,30 @@ pub fn check_worker_publisher_revision(original: LaunchResourceError, revision: 
     assert(observed is Ok && observed->Ok_0 is Some ==> result == PublisherRevisionCheck::ReadErasure(Some(original_value)));
     assert(observed is Err && observed->Err_0.retryable ==> result == PublisherRevisionCheck::Retry(observed->Err_0));
     assert(observed is Err && !observed->Err_0.retryable ==> result is Corrupt);
+}
+
+pub fn check_worker_wait_sandbox_effect(recorded: Option<WorkerEffectKind>) {
+    let repair = worker_wait_sandbox_effect(Some(WorkerEffectKind::RepairSandboxServiceGrant));
+    let action = worker_wait_sandbox_effect(recorded);
+    assert(repair == WaitSandboxAction::Recover(SandboxRecoveryOperation::RepairServiceGrant) && (recorded == Some(WorkerEffectKind::RepairSandboxServiceGrant) ==> action == WaitSandboxAction::Recover(SandboxRecoveryOperation::RepairServiceGrant))); // checks worker_wait_sandbox_effect_result with check_worker_wait_sandbox_effect in waiting_sandbox_replays_the_exact_sandbox_operation
+    let revive = worker_wait_sandbox_effect(Some(WorkerEffectKind::ReviveSandbox));
+    assert(revive == WaitSandboxAction::Recover(SandboxRecoveryOperation::Revive));
+    let foreign = worker_wait_sandbox_effect(Some(WorkerEffectKind::CreateAgent));
+    assert(foreign is Refuse);
+    assert((action is Inspect) == (recorded is None));
+}
+
+pub fn check_worker_sandbox_recovery_matches(expected: &str, observed: &str) {
+    proof {
+        reveal_strlit("sbx_original");
+        reveal_strlit("sbx_foreign_readback");
+    }
+    let foreign = worker_sandbox_recovery_matches("sbx_original", "sbx_foreign_readback");
+    let accepted = worker_sandbox_recovery_matches(expected, observed);
+    assert(!foreign && (accepted ==> expected@ == observed@)); // checks worker_sandbox_recovery_result with check_worker_sandbox_recovery_matches in sandbox_recovery_receipt_requires_the_original_id
+    let matched = worker_sandbox_recovery_matches("sbx_original", "sbx_original");
+    assert(matched);
+    assert(expected@ == observed@ ==> accepted);
 }
 
 pub fn check_worker_retained_agent_recovery(state: Option<WorkerEffectState>) {

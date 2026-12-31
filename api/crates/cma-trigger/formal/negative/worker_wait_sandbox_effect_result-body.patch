@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -2427,3 +2427,3 @@
+         Some(WorkerEffectKind::ReviveSandbox) => WaitSandboxAction::Recover(SandboxRecoveryOperation::Revive),
+-        Some(WorkerEffectKind::RepairSandboxServiceGrant) => WaitSandboxAction::Recover(SandboxRecoveryOperation::RepairServiceGrant),
++        Some(WorkerEffectKind::RepairSandboxServiceGrant) => WaitSandboxAction::Recover(SandboxRecoveryOperation::Revive),
+         Some(WorkerEffectKind::CreateWorkspace | WorkerEffectKind::CreateAgent) => WaitSandboxAction::Refuse,
