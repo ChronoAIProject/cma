@@ -29,8 +29,13 @@ pub open spec fn unpublished_stage_rule(directory: bool, mode: u32) -> bool {
     directory && mode & 0o077 == 0
 }
 
-pub open spec fn reserve_prefix_rule(total: u64, limit: u64, chunk: Seq<u8>) -> bool {
-    total <= limit && (forall |i: int| 0 <= i < chunk.len() ==> #[trigger] chunk[i] == 0xa5)
+pub open spec fn reserve_prefix_rule(
+    total: u64, limit: u64, chunk: Seq<u8>, next: Option<u64>,
+) -> bool {
+    let new_total = total as int + chunk.len();
+    &&& (next.is_some() <==> new_total <= limit
+        && (forall |i: int| 0 <= i < chunk.len() ==> #[trigger] chunk[i] == 0xa5))
+    &&& (next.is_some() ==> next.unwrap() == new_total)
 }
 
 pub open spec fn conversion_stage_entry_rule(

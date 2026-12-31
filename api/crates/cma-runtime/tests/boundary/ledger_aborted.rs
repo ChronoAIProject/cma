@@ -40,9 +40,9 @@ fn incomplete_stage_must_be_a_private_directory() {
 
 #[test]
 fn reserve_prefix_requires_every_fill_byte_and_the_original_limit() {
-    assert!(reserve_prefix_fits(16, 16, &[0xa5, 0xa5]));
-    assert!(!reserve_prefix_fits(17, 16, &[0xa5, 0xa5]));
-    assert!(!reserve_prefix_fits(16, 16, &[0xa5, 0x00]));
+    assert_eq!(reserve_prefix_fits(14, 16, &[0xa5, 0xa5]), Some(16));
+    assert!(reserve_prefix_fits(15, 16, &[0xa5, 0xa5]).is_none());
+    assert!(reserve_prefix_fits(14, 16, &[0xa5, 0x00]).is_none());
 }
 
 #[test]

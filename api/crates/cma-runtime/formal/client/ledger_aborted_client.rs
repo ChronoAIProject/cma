@@ -35,7 +35,7 @@ pub fn check_unpublished_stage() {
 pub fn check_reserve_prefix() {
     let accepted = reserve_prefix_fits(16, 16, &[]);
     let oversize = reserve_prefix_fits(17, 16, &[]);
-    assert(accepted && !oversize); // checks reserve_prefix_rule with ledger_aborted_client::check_reserve_prefix in ledger_aborted::reserve_prefix_requires_every_fill_byte_and_the_original_limit
+    assert(accepted == Some(16u64) && oversize.is_none()); // checks reserve_prefix_rule with ledger_aborted_client::check_reserve_prefix in ledger_aborted::reserve_prefix_requires_every_fill_byte_and_the_original_limit
 }
 
 pub fn check_conversion_stage_entry() {

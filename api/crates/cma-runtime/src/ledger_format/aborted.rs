@@ -231,14 +231,12 @@ fn incomplete(config: &RuntimeConfig) -> Result<Option<File>> {
             if size == 0 {
                 break;
             }
-            total += size as u64;
-            if !reserve_prefix_fits(
+            total = reserve_prefix_fits(
                 total,
                 crate::ledger_storage::reserve::BYTES,
                 &buffer[..size],
-            ) {
-                return Err(hold_at("recovery.reserve_content"));
-            }
+            )
+            .ok_or_else(|| hold_at("recovery.reserve_content"))?;
         }
     }
     Ok(lock)

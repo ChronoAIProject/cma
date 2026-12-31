@@ -70,28 +70,30 @@ pub fn unpublished_stage(directory: bool, mode: u32) -> bool {
     directory && mode & 0o077 == 0
 }
 
-// Rule — Check the entire loaded reserve chunk and its cumulative length before continuing.
-#[cfg_attr(verus_keep_ghost, verus_spec(valid =>
-    ensures valid == reserve_prefix_rule(total, limit, chunk@),
+// Rule — Check every fill byte and include the whole chunk in the exact cumulative length.
+#[cfg_attr(verus_keep_ghost, verus_spec(next =>
+    ensures reserve_prefix_rule(total, limit, chunk@, next),
 ))]
-pub fn reserve_prefix_fits(total: u64, limit: u64, chunk: &[u8]) -> bool {
-    if total > limit {
-        return false;
+pub fn reserve_prefix_fits(total: u64, limit: u64, chunk: &[u8]) -> Option<u64> {
+    let added = chunk.len() as u64;
+    if total > limit || added > limit - total {
+        return None;
     }
     let mut index = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant index <= chunk.len(),
-            total <= limit,
+            added as int == chunk.len(),
+            total as int + added <= limit,
             forall |i: int| 0 <= i < index ==> #[trigger] chunk@[i] == 0xa5,
         decreases chunk.len() - index,
     ))]
     while index < chunk.len() {
         if chunk[index] != 0xa5 {
-            return false;
+            return None;
         }
         index += 1;
     }
-    true
+    Some(total + added)
 }
 
 // Rule — Only the private stage is a directory, and every other private entry is a file.
