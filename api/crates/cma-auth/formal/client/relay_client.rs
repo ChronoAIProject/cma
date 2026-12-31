@@ -1,4 +1,4 @@
-use cma_auth::rules::{relay_peer_cookie_matches, relay_peer_version_allowed, relay_verification_key_matches, RelayVerificationKey, relay_ingress_recent, relay_peer_claim_horizon, relay_peer_remaining, relay_target_matches};
+use cma_auth::rules::{relay_peer_digest_matches, relay_peer_version_allowed, relay_verification_key_matches, RelayVerificationKey, relay_ingress_recent, relay_peer_claim_horizon, relay_peer_remaining, relay_target_matches};
 use vstd::prelude::*;
 
 verus! {
@@ -73,9 +73,9 @@ pub fn check_relay_wire(version: u8, provider: bool) {
 }
 
 pub fn check_peer_cookie(expected: &[u8; 32], other: &[u8; 32]) {
-    let absent = relay_peer_cookie_matches(expected, None);
-    let exact = relay_peer_cookie_matches(expected, Some(expected));
-    let mismatch = relay_peer_cookie_matches(expected, Some(other));
+    let absent = relay_peer_digest_matches(expected, None);
+    let exact = relay_peer_digest_matches(expected, Some(expected));
+    let mismatch = relay_peer_digest_matches(expected, Some(other));
     assert(!absent && exact && (mismatch <==> expected@ =~= other@)); // checks relay_peer_cookie_rule with relay_client::check_peer_cookie in relay::peer_setup_requires_version_one_and_the_retained_cookie
 }
 

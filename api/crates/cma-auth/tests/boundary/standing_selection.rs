@@ -158,3 +158,41 @@ fn relay_authority_requires_the_exact_live_subject_and_grants() {
         expected,
     ));
 }
+
+#[test]
+fn peer_authority_requires_retained_source_and_the_exact_caller() {
+    use cma_auth::standing_rules::relay_peer_authority_matches;
+    use cma_types::{resource_access::CredentialSource, Capability};
+
+    let retained = CredentialSource::<u64>::Retained;
+    let bound = CredentialSource::<u64>::Binding;
+    let capabilities = &[Capability::UseOwnSandboxes];
+    assert!(relay_peer_authority_matches(
+        &retained,
+        "owner",
+        "owner",
+        capabilities,
+        capabilities
+    ));
+    assert!(!relay_peer_authority_matches(
+        &bound,
+        "owner",
+        "owner",
+        capabilities,
+        capabilities
+    ));
+    assert!(!relay_peer_authority_matches(
+        &retained,
+        "other",
+        "owner",
+        capabilities,
+        capabilities
+    ));
+    assert!(!relay_peer_authority_matches(
+        &retained,
+        "owner",
+        "owner",
+        capabilities,
+        &[]
+    ));
+}

@@ -160,4 +160,12 @@ pub open spec fn relay_authority_rule(
         && forall|i: int| 0 <= i < expected.len() ==> #[trigger] expected[i] == actual@[i])
 }
 
+
+pub open spec fn relay_peer_authority_rule<Time>(
+    source: &CredentialSource<Time>, current: &str, requested: &str,
+    published: Seq<Capability>, expected: Seq<Capability>, accepted: bool,
+) -> bool {
+    accepted <==> source is Retained && current@ =~= requested@ && published =~= expected
+}
+
 }

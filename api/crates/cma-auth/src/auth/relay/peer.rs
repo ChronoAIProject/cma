@@ -2,9 +2,10 @@
 use super::*;
 use crate::auth::RequestAuth;
 use crate::rules::{
-    browser_expiry_is_live, relay_peer_claim_horizon, relay_peer_cookie_matches,
+    browser_expiry_is_live, relay_peer_claim_horizon, relay_peer_digest_matches,
     relay_peer_remaining, relay_peer_version_allowed,
 };
+use crate::standing_rules::relay_peer_authority_matches;
 use layer2_core::{Authorization, SubjectId};
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
@@ -97,7 +98,7 @@ impl PeerBrowserClaim {
         }
         let cookie = session_routes::request_cookie(headers, super::super::AUTH_COOKIE)
             .map(|value| SecretDigest::identify(super::super::AUTH_COOKIE_DOMAIN, value));
-        if !relay_peer_cookie_matches(&self.login, cookie.as_ref().map(SecretDigest::as_bytes)) {
+        if !relay_peer_digest_matches(&self.login, cookie.as_ref().map(SecretDigest::as_bytes)) {
             return Err(StatusCode::UNAUTHORIZED);
         }
         let remaining = relay_peer_remaining(
@@ -153,14 +154,29 @@ impl PeerBrowserReceipt {
         self.claim.matches(method, uri)
     }
 
+    // The original credential digest is checked only after subject, authority and both clocks.
+    // formal: core — Bind the live peer receipt to the current retained caller and exact presented credential. | standing_rules::relay_peer_authority_matches
     pub(super) fn matches_caller(&self, context: &CallerContext, credential: Option<&str>) -> bool {
-        self.require_time().is_ok()
-            && context.credential_source == CredentialSource::Retained
-            && self.claim.subject == context.caller.subject
-            && self.claim.authorization == context.caller.authorization
-            && credential.is_some_and(|value| {
-                SecretDigest::identify("peer-browser-credential", value) == self.credential
-            })
+        if self.require_time().is_err() {
+            return false;
+        }
+        let published: Vec<_> = self.claim.authorization.iter().collect();
+        let expected: Vec<_> = context.caller.authorization.iter().collect();
+        if !relay_peer_authority_matches(
+            &context.credential_source,
+            self.claim.subject.as_str(),
+            context.caller.subject.as_str(),
+            &published,
+            &expected,
+        ) {
+            return false;
+        }
+        let observed =
+            credential.map(|value| SecretDigest::identify("peer-browser-credential", value));
+        crate::rules::relay_peer_digest_matches(
+            self.credential.as_bytes(),
+            observed.as_ref().map(SecretDigest::as_bytes),
+        )
     }
 
     pub(super) async fn current(&self, auth: &AuthState) -> Result<(), StatusCode> {

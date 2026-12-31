@@ -96,7 +96,7 @@ fn reuse_requires_the_exact_current_verification_key() {
 
 #[test]
 fn peer_setup_requires_version_one_and_the_retained_cookie() {
-    use cma_auth::rules::{relay_peer_cookie_matches, relay_peer_version_allowed};
+    use cma_auth::rules::{relay_peer_digest_matches, relay_peer_version_allowed};
 
     assert!(relay_peer_version_allowed(1, true));
     assert!(!relay_peer_version_allowed(0, true));
@@ -105,7 +105,7 @@ fn peer_setup_requires_version_one_and_the_retained_cookie() {
     let expected = [1; 32];
     let mut other = expected;
     other[31] = 0;
-    assert!(relay_peer_cookie_matches(&expected, Some(&expected)));
-    assert!(!relay_peer_cookie_matches(&expected, Some(&other)));
-    assert!(!relay_peer_cookie_matches(&expected, None));
+    assert!(relay_peer_digest_matches(&expected, Some(&expected)));
+    assert!(!relay_peer_digest_matches(&expected, Some(&other)));
+    assert!(!relay_peer_digest_matches(&expected, None));
 }

@@ -356,11 +356,11 @@ pub fn relay_peer_version_allowed(version: u8, provider: bool) -> bool {
     version == 1 && provider
 }
 
-// Rule — A peer claim requires the presented cookie to hash to its exact retained digest.
+// Rule — The presented peer credential must hash to the exact retained digest.
 #[cfg_attr(verus_keep_ghost, verus_spec(accepted =>
     ensures relay_peer_cookie_rule(expected, observed, accepted),
 ))]
-pub fn relay_peer_cookie_matches(expected: &[u8; 32], observed: Option<&[u8; 32]>) -> bool {
+pub fn relay_peer_digest_matches(expected: &[u8; 32], observed: Option<&[u8; 32]>) -> bool {
     match observed {
         Some(observed) => observed == expected,
         None => false,

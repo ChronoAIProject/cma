@@ -303,3 +303,18 @@ pub fn relay_authority_matches(
     }
     true
 }
+
+// Rule — A peer receipt carries only the original retained subject and complete capability set.
+#[cfg_attr(verus_keep_ghost, verus_spec(accepted =>
+    ensures relay_peer_authority_rule(source, current, requested, published@, expected@, accepted),
+))]
+pub fn relay_peer_authority_matches<Time>(
+    source: &CredentialSource<Time>,
+    current: &str,
+    requested: &str,
+    published: &[Capability],
+    expected: &[Capability],
+) -> bool {
+    matches!(source, CredentialSource::Retained)
+        && relay_authority_matches(current, requested, Some(published), expected)
+}

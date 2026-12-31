@@ -1,0 +1,9 @@
+--- a/src/standing_rules.rs
++++ b/src/standing_rules.rs
+@@ -317,4 +317,3 @@
+ ) -> bool {
+-    matches!(source, CredentialSource::Retained)
+-        && relay_authority_matches(current, requested, Some(published), expected)
+-}
++    relay_authority_matches(current, requested, Some(published), expected)
++}

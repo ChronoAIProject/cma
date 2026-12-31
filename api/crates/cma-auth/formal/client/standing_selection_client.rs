@@ -76,4 +76,21 @@ pub fn check_relay_authority() {
     assert(exact && !inactive && !extra && !other); // checks relay_authority_rule with check_relay_authority in standing_selection::relay_authority_requires_the_exact_live_subject_and_grants
 }
 
+
+pub fn check_relay_peer_authority() {
+    use cma_types::Capability;
+    let observed = &[Capability::UseOwnSandboxes];
+    let retained = CredentialSource::<u64>::Retained;
+    let bound = CredentialSource::<u64>::Binding;
+    let exact = relay_peer_authority_matches(&retained, "subject", "subject", observed, observed);
+    let wrong_source = relay_peer_authority_matches(&bound, "subject", "subject", observed, observed);
+    let wrong_scope = relay_peer_authority_matches(&retained, "subject", "subject", observed, &[]);
+    let wrong_subject = relay_peer_authority_matches(&retained, "other", "subject", observed, observed);
+    proof {
+        reveal_strlit("subject");
+        reveal_strlit("other");
+    }
+    assert(exact && !wrong_source && !wrong_scope && !wrong_subject); // checks relay_peer_authority_rule with check_relay_peer_authority in standing_selection::peer_authority_requires_retained_source_and_the_exact_caller
+}
+
 }
