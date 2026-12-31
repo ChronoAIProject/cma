@@ -21,20 +21,35 @@ pub fn prepared_admission_instructions(
     }
 }
 
-// Rule — Supplied instructions carry the exact previous value into the update, including when the instructions are empty.
+/// A supplied instruction updates either the existing value or a new one.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum InstructionUpdate<'a, T> {
+    Keep(Option<T>),
+    Existing(&'a str, T),
+    New(&'a str),
+}
+
+// Rule — Missing instructions preserve the original value. Supplied instructions keep their exact text and choose an existing or new value from its presence.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures guidance_instruction_update_rule(instructions, previous, result)))]
 pub fn instruction_update<T>(
     instructions: Option<&str>,
     previous: Option<T>,
-) -> Option<(&str, Option<T>)> {
+) -> InstructionUpdate<'_, T> {
     let Some(text) = instructions else {
-        return None;
+        return InstructionUpdate::Keep(previous);
     };
-    Some((text, previous))
+    match previous {
+        Some(value) => InstructionUpdate::Existing(text, value),
+        None => InstructionUpdate::New(text),
+    }
 }
 
 // formal: blocked — Compose the original owner bytes through the existing String formatter only for supplied instructions. | String composition | instruction_update, compose_managed | lifecycle_guidance::profile_update_distinguishes_absence_and_empty_guidance
 pub fn profile_prompt_update(instructions: Option<&str>, owner: Option<&str>) -> Option<String> {
-    instruction_update(instructions, owner)
-        .map(|(managed, owner)| compose_managed(Some(managed), owner.unwrap_or_default()))
+    match instruction_update(instructions, owner) {
+        InstructionUpdate::Keep(_) => None,
+        InstructionUpdate::Existing(managed, owner) => Some(compose_managed(Some(managed), owner)),
+        InstructionUpdate::New(managed) => Some(compose_managed(Some(managed), "")),
+    }
 }

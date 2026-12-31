@@ -1,4 +1,4 @@
-use cma_sandbox_ops::lifecycle_guidance_admission::instruction_update;
+use cma_sandbox_ops::lifecycle_guidance_admission::{instruction_update, InstructionUpdate};
 use cma_sandbox_ops::lifecycle_guidance_rules::*;
 use vstd::prelude::*;
 
@@ -73,6 +73,12 @@ pub fn check_guidance_instruction_update_rule<T>(instructions: Option<&str>, pre
     let updated = instruction_update(instructions, previous);
     let absent = instruction_update(None, Some(3u8));
     let present_empty = instruction_update(Some(""), Some(7u8));
-    assert((updated is Some ==> instructions == Some(updated->Some_0.0) && updated->Some_0.1 == previous) && (updated is None ==> instructions is None) && absent is None && present_empty == Some(("", Some(7u8)))); // checks guidance_instruction_update_rule with lifecycle_guidance_client::check_guidance_instruction_update_rule in lifecycle_guidance::profile_update_distinguishes_absence_and_empty_guidance
+    let create = instruction_update(Some("managed"), None::<u8>);
+    assert(absent == InstructionUpdate::Keep(Some(3u8)) && present_empty == InstructionUpdate::Existing("", 7u8) && create == InstructionUpdate::New("managed")); // checks guidance_instruction_update_rule with lifecycle_guidance_client::check_guidance_instruction_update_rule in lifecycle_guidance::profile_update_distinguishes_absence_and_empty_guidance
+    match updated {
+        InstructionUpdate::Keep(original) => assert(instructions is None && original == previous),
+        InstructionUpdate::Existing(managed, original) => assert(instructions == Some(managed) && previous == Some(original)),
+        InstructionUpdate::New(managed) => assert(instructions == Some(managed) && previous is None),
+    }
 }
 }

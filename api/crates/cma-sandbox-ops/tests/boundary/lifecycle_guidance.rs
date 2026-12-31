@@ -146,14 +146,20 @@ fn configured_guidance_keeps_historical_revisions() {
 #[test]
 fn profile_update_distinguishes_absence_and_empty_guidance() {
     use cma_sandbox_ops::lifecycle_guidance_admission::{
-        instruction_update, profile_prompt_update,
+        instruction_update, profile_prompt_update, InstructionUpdate,
     };
 
-    assert_eq!(instruction_update(None, Some(7)), None);
-    assert_eq!(instruction_update(Some(""), Some(7)), Some(("", Some(7))));
+    assert_eq!(
+        instruction_update(None, Some(7)),
+        InstructionUpdate::Keep(Some(7))
+    );
+    assert_eq!(
+        instruction_update(Some(""), Some(7)),
+        InstructionUpdate::Existing("", 7)
+    );
     assert_eq!(
         instruction_update(Some("managed"), None::<u8>),
-        Some(("managed", None))
+        InstructionUpdate::New("managed")
     );
     assert_eq!(profile_prompt_update(None, Some("owner")), None);
     assert_eq!(profile_prompt_update(Some(""), None).as_deref(), Some(""));

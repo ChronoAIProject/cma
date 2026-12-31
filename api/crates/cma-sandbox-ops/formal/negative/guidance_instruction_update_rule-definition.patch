@@ -1,7 +1,7 @@
 --- a/src/lifecycle_guidance_admission_spec.rs
 +++ b/src/lifecycle_guidance_admission_spec.rs
-@@ -4,3 +4,3 @@
-         Some((managed, original)) => instructions == Some(managed) && original == previous,
--        None => instructions is None,
-+        None => true,
+@@ -5,3 +5,3 @@
+         InstructionUpdate::Existing(managed, original) => instructions == Some(managed) && previous == Some(original),
+-        InstructionUpdate::New(managed) => instructions == Some(managed) && previous is None,
++        InstructionUpdate::New(managed) => instructions == Some(managed),
      }

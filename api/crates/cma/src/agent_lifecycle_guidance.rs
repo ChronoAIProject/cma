@@ -10,7 +10,7 @@ pub(crate) use cma_sandbox_ops::lifecycle_guidance::{
     DOCUMENTS_V1, FIRST_PERMISSION_REPORT_V1, GITHUB_PERMISSION_V1, MANUAL_SERVICE_RECOVERY_V1,
     MEMORY_V1, PERMISSION_REMEDIATION_V1, PUBLIC_GITHUB_SOURCE_V1, SESSION_GUIDANCE_V1,
 };
-use cma_sandbox_ops::lifecycle_guidance_admission as admission;
+use cma_sandbox_ops::lifecycle_guidance_admission::{self as admission, InstructionUpdate};
 use layer1_public::rest::{AgentLifecycleCreateRequest, AgentLifecycleProfile};
 
 /// Mixed-version deployments require every replica to read prepared plans.
@@ -57,14 +57,16 @@ pub(super) fn provisioning_request(
     instructions: Option<&str>,
 ) -> AgentLifecycleCreateRequest {
     let mut request = request.clone();
-    if let Some((instructions, profile)) =
-        admission::instruction_update(instructions, request.profile.as_ref())
-    {
-        request.profile = Some(profile_with_instructions(
-            profile.cloned().unwrap_or_default(),
+    request.profile = match admission::instruction_update(instructions, request.profile.take()) {
+        InstructionUpdate::Keep(profile) => profile,
+        InstructionUpdate::Existing(instructions, profile) => {
+            Some(profile_with_instructions(profile, Some(instructions)))
+        }
+        InstructionUpdate::New(instructions) => Some(profile_with_instructions(
+            AgentLifecycleProfile::default(),
             Some(instructions),
-        ));
-    }
+        )),
+    };
     request
 }
 

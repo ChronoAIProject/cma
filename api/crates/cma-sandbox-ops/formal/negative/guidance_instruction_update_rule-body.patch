@@ -1,7 +1,7 @@
 --- a/src/lifecycle_guidance_admission.rs
 +++ b/src/lifecycle_guidance_admission.rs
-@@ -32,3 +32,3 @@
-     };
--    Some((text, previous))
-+    Some((text, None))
- }
+@@ -42,3 +42,3 @@
+     match previous {
+-        Some(value) => InstructionUpdate::Existing(text, value),
++        Some(_value) => InstructionUpdate::New(text),
+         None => InstructionUpdate::New(text),
