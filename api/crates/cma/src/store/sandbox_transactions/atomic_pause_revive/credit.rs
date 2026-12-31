@@ -155,6 +155,25 @@ impl MongoSandboxStore {
         if !matches_active_target(payer, target, &durable) {
             return Ok(CreditPauseStage::NoWrite(TargetChanged));
         }
+        // A persisted owner subject can also name an organizational resource.
+        // Its sidecar, when present, must confirm the exact personal custody.
+        if let Some(policy) = scope
+            .find_one(
+                &self.resource_policies,
+                doc! { "_id": target.sandbox.as_str() },
+            )
+            .await
+            .map_err(ApplyError::Driver)?
+        {
+            let policy = crate::store::resource_access::read_inventory_policy(&policy)
+                .map_err(|error| corrupt(error.to_string()))?;
+            if !policy
+                .personal_owner_of(&durable)
+                .map_err(|error| corrupt(error.to_string()))?
+            {
+                return Ok(CreditPauseStage::NoWrite(TargetChanged));
+            }
+        }
         if durable.pause_eligibility().is_err() {
             return Ok(CreditPauseStage::NoWrite(PendingDrain));
         }

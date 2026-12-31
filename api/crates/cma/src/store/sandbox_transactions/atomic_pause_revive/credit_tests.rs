@@ -159,6 +159,9 @@ impl OwnerCreditStanding for Standing {
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn credit_pause_requires_current_standing_and_replays_exact_target() {
+    use layer2_core::resource_access::{
+        OrganizationOwnershipEvidence, ResourceActor, ResourceOwner, ResourcePolicyRecord,
+    };
     use CreditPauseProgress::*;
 
     let uri = std::env::var("CHRONO_TEST_MONGODB_URI").expect("disposable MongoDB replica set");
@@ -232,6 +235,42 @@ async fn credit_pause_requires_current_standing_and_replays_exact_target() {
         TargetChanged
     );
     assert_eq!(standing.fenced.load(Ordering::SeqCst), 1);
+
+    let organizational = ResourcePolicyRecord {
+        sandbox_id: active.id.clone(),
+        sandbox_created_at: active.created_at.clone(),
+        owner: ResourceOwner::Organization {
+            subject: active.owner.clone(),
+        },
+        organization_evidence: Some(OrganizationOwnershipEvidence {
+            organization: active.owner.clone(),
+            issuer: ISSUER.into(),
+            admitted_by: ResourceActor::Human {
+                subject: SubjectId::new("fixture-admin"),
+            },
+            verified_at: active.created_at.clone(),
+        }),
+        revision: 1,
+    };
+    let policy = crate::store::resource_access::records::policy_document(&organizational).unwrap();
+    store.resource_policies.insert_one(policy).await.unwrap();
+    assert_eq!(
+        store
+            .admit_owner_credit_pause(&target, authority, &[])
+            .await
+            .unwrap(),
+        TargetChanged
+    );
+    assert_eq!(standing.fenced.load(Ordering::SeqCst), 1);
+    assert_eq!(
+        store.get_sandbox(&active.id).await.unwrap(),
+        Some(active.clone())
+    );
+    store
+        .resource_policies
+        .delete_one(doc! { "_id": active.id.as_str() })
+        .await
+        .unwrap();
 
     standing.allow_fence.store(true, Ordering::SeqCst);
     let peer = Client::with_uri_str(uri).await.unwrap().database(&name);
