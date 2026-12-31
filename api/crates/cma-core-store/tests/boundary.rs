@@ -1275,6 +1275,8 @@ mod agent_observation_refresh_round;
 
 #[path = "boundary/agent_observation_lease.rs"]
 mod agent_observation_lease;
+#[path = "boundary/skill_claim.rs"]
+mod skill_claim;
 #[path = "boundary/creation_admission.rs"]
 mod creation_admission;
 #[path = "boundary/recovery_observations.rs"]

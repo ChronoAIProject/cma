@@ -890,6 +890,7 @@ mod agent_observation_refresh_round_client;
 
 mod agent_observation_lease_client;
 mod creation_admission_client;
+mod skill_claim_client;
 mod recovery_observations_client;
 mod recovery_presence_client;
 mod recovery_discovery_client;

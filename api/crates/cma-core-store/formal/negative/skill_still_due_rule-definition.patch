@@ -1,0 +1,7 @@
+--- a/src/agent_worker_store/skill_claim/rules_spec.rs
++++ b/src/agent_worker_store/skill_claim/rules_spec.rs
+@@ -68,3 +68,3 @@
+ pub open spec fn skill_still_due_rule(read: (&str, &str), candidate: (&str, &str), leased: bool, due: bool, result: bool) -> bool {
+-    result == (read.0@ == candidate.0@ && read.1@ == candidate.1@ && !leased && due)
++    result == (read.0@ == candidate.0@ && read.1@ == candidate.1@ && due)
+ }

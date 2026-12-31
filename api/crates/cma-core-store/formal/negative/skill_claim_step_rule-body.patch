@@ -1,0 +1,7 @@
+--- a/src/agent_worker_store/skill_claim/rules.rs
++++ b/src/agent_worker_store/skill_claim/rules.rs
+@@ -243,3 +243,3 @@
+             if conflict(&refusal) {
+-                Err(ClaimLeave::Unclaimed)
++                Err(ClaimLeave::Refused(refusal))
+             } else {

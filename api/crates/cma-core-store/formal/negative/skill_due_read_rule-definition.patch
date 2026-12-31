@@ -1,0 +1,7 @@
+--- a/src/agent_worker_store/skill_claim/rules_spec.rs
++++ b/src/agent_worker_store/skill_claim/rules_spec.rs
+@@ -14,3 +14,3 @@
+         DueRead::InvalidPage => !(1 <= limit <= greatest),
+-        DueRead::Nothing => 1 <= limit <= greatest && !(accepted && buckets > 0),
++        DueRead::Nothing => 1 <= limit <= greatest,
+         DueRead::Rows => 1 <= limit <= greatest && accepted && buckets > 0,
