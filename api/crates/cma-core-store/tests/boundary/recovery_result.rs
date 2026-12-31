@@ -261,3 +261,26 @@ fn recovery_result_checks_the_exact_completion_log() {
         ));
     }
 }
+
+#[test]
+fn every_domain_phase_keeps_its_own_tag() {
+    use cma_core_store::agent_capacity_recovery::records::result_phase;
+    use layer2_core::sandbox::agent_capacity_recovery::state::RecoveryPhase;
+
+    assert!(matches!(
+        result_phase(RecoveryPhase::Admitted),
+        ResultPhase::Admitted
+    ));
+    assert!(matches!(
+        result_phase(RecoveryPhase::Attaching),
+        ResultPhase::Attaching
+    ));
+    assert!(matches!(
+        result_phase(RecoveryPhase::Completed),
+        ResultPhase::Completed
+    ));
+    assert!(matches!(
+        result_phase(RecoveryPhase::Superseded),
+        ResultPhase::Superseded
+    ));
+}

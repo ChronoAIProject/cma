@@ -279,6 +279,36 @@ pub struct RetainedReview<'a, T> {
     pub confirmed: bool,
 }
 
+/// What the park field of one Agent row holds.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug)]
+pub enum StoredPark<T> {
+    Missing,
+    Document(T),
+    /// Any other stored value, null included.
+    Other,
+}
+
+/// How a refused confirmation goes on after it has read the park again.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug)]
+pub enum ParkReadback<T> {
+    /// The park is gone, so nothing is left to confirm.
+    Settled,
+    Compare(T),
+    Corrupt,
+}
+
+// Rule — Only a missing park settles a refused confirmation. A stored document is compared, and every other value is corrupt.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures park_readback_rule(stored, result)))]
+pub fn park_readback<T>(stored: StoredPark<T>) -> ParkReadback<T> {
+    match stored {
+        StoredPark::Missing => ParkReadback::Settled,
+        StoredPark::Document(park) => ParkReadback::Compare(park),
+        StoredPark::Other => ParkReadback::Corrupt,
+    }
+}
+
 // Rule — A refused confirmation is settled by another park or by this park already confirmed.
 #[cfg_attr(verus_keep_ghost, verus_spec(result =>
     requires forall |left: &'a T, right: &'a T| #[trigger] equal.requires((left, right)),
@@ -305,6 +335,12 @@ pub fn refusal_owner_matches(admitted: &RetryOwner<'_>, refused: &RetryOwner<'_>
         && admitted.instance == refused.instance
         && admitted.epoch == refused.epoch
         && admitted.protocol == refused.protocol
+}
+
+// Rule — Clear the retry marker whenever the observation captured a value, whatever that value is.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures marker_clear_rule(prior, result)))]
+pub fn marker_cleared<T>(prior: Option<&T>) -> bool {
+    prior.is_some()
 }
 
 // Rule — An unknown commit succeeded only when its named result is stored.

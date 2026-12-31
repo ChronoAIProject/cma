@@ -4,6 +4,7 @@ use super::rules::{
     ConfirmMarker, ConfirmOwner, ConfirmPlan, ParkPair, StoredProof,
 };
 use super::*;
+use crate::agent_access_requests::worker_rules::exactly_one_match;
 
 /// The exact Agent claim, its consumed park and the parent binding that one answer confirms.
 pub struct InspectionConfirmation {
@@ -102,7 +103,7 @@ impl CoreStore {
     }
 
     /// Fence the parent, then mark the exact park confirmed in the caller's transaction.
-    // formal: no decision — Report whether both exact rows matched, parent first.
+    // formal: core — Report whether both exact rows matched, parent first. | MongoDB driver | Fence the parent, then update the Agent only after the one parent matched. | agent_access_requests::worker_rules::exactly_one_match
     pub async fn confirm_inspected_work(
         &self,
         confirmation: &InspectionConfirmation,
@@ -117,7 +118,7 @@ impl CoreStore {
             .session(&mut *session)
             .await
             .map_err(ApplyError::Driver)?;
-        if locked.matched_count != 1 {
+        if !exactly_one_match(locked.matched_count) {
             return Ok(false);
         }
         let updated = self
@@ -129,11 +130,11 @@ impl CoreStore {
             .session(&mut *session)
             .await
             .map_err(ApplyError::Driver)?;
-        Ok(updated.matched_count == 1)
+        Ok(exactly_one_match(updated.matched_count))
     }
 
     /// Whether a commit with an unknown result stored this confirmation.
-    // formal: no decision — Read the same claim with its confirmed park, without the clock conditions.
+    // formal: blocked — Read the same claim with its confirmed park, without the clock conditions. | MongoDB driver | The driver returns one projected row or none. | agent_inspection_park::a_confirmation_needs_its_own_claim
     pub async fn inspection_confirmed(
         &self,
         confirmation: &InspectionConfirmation,

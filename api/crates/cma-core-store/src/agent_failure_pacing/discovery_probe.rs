@@ -1,6 +1,10 @@
 //! Bounded indexed pre-probes that narrow Agent work discovery to active arms and filters.
 use super::discovery::{acquisition_cooldown, startup_candidate, DiscoveryContext};
-use super::discovery_rules::{discovery_index, WorkIndex};
+use super::discovery_rules::{
+    discovery_index, discovery_plan, marker_reads, startup_page_plan, DiscoveryRequest,
+    ForeignCustody, FreeLease, StartupPageRequest, WorkIndex,
+};
+use super::rules::{latest_delay, LatestDelay};
 use super::*;
 use crate::core_store::{SANDBOXES, WORKSPACES};
 use layer2_core::agent_ownership::{ScopedCursor, WorkScope};
@@ -51,25 +55,31 @@ pub fn pipeline_hint(scope: DiscoveryScope) -> Option<Hint> {
     })
 }
 
-// formal: no decision — Add the longest delay to the current time.
+// formal: core — Name the latest end of a delay that is recorded now. | Layer 2 time parser and formatter | Parse the current time and format the selected second. | agent_failure_pacing::rules::latest_delay
 pub fn pacing_latest(now: &str) -> String {
-    layer2_core::seconds_from_rfc3339(now)
-        .map(|seconds| {
-            layer2_core::rfc3339_at(
-                SystemTime::UNIX_EPOCH + Duration::from_secs(seconds.saturating_add(MAX_DELAY)),
-            )
-        })
-        .unwrap_or_else(|| now.to_owned())
+    match latest_delay(now, layer2_core::seconds_from_rfc3339(now)) {
+        LatestDelay::Second(second) => {
+            layer2_core::rfc3339_at(SystemTime::UNIX_EPOCH + Duration::from_secs(second))
+        }
+        LatestDelay::Unread(now) => now.to_owned(),
+    }
 }
 
-// formal: no decision — Build the shared condition of pending, unstarted-excluded work.
+// formal: core — Build the shared condition of pending, unstarted-excluded work. | MongoDB query | Pass the claim choice, then encode the selected claim condition. | agent_failure_pacing::discovery_rules::discovery_plan
 fn probe_base(now: &str, include_claimed: bool) -> Document {
     let mut filter = doc! {
         "document_schema_version": {"$in": [1_i64, 2_i64]},
         "work_pending": true,
         "op_lease.op_kind": {"$ne": "start_agent"},
     };
-    if !include_claimed {
+    let plan = discovery_plan(&DiscoveryRequest {
+        ordinary: true,
+        paced: true,
+        hints: false,
+        hints_enabled: false,
+        include_claimed,
+    });
+    if plan.unclaimed_only {
         filter.insert(
             "$or",
             vec![
@@ -81,14 +91,14 @@ fn probe_base(now: &str, include_claimed: bool) -> Document {
     filter
 }
 
-// formal: no decision — Build the due work condition.
+// formal: core — Build the due work condition. | MongoDB query | Add the due time to the shared condition. | agent_failure_pacing::discovery_rules::discovery_plan
 pub fn ordinary_probe_filter(now: &str, include_claimed: bool) -> Document {
     let mut filter = probe_base(now, include_claimed);
     filter.insert("work_ready_at", doc! {"$lte": now});
     filter
 }
 
-// formal: no decision — Build the delayed work condition.
+// formal: core — Build the delayed work condition. | MongoDB query | Add the bounded end time to the shared condition. | agent_failure_pacing::discovery_rules::discovery_plan
 pub fn paced_probe_filter(now: &str, latest: &str, include_claimed: bool) -> Document {
     let mut filter = probe_base(now, include_claimed);
     filter.insert(
@@ -98,7 +108,7 @@ pub fn paced_probe_filter(now: &str, latest: &str, include_claimed: bool) -> Doc
     filter
 }
 
-// formal: no decision — Build the presence condition of one marker.
+// formal: blocked — Build the presence condition of one marker. | MongoDB query | The named field must exist on pending work. | work_discovery_documents::probes_read_pending_work_within_the_longest_delay
 pub fn marker_probe_filter(field: &str) -> Document {
     doc! {
         "work_pending": true,
@@ -108,7 +118,7 @@ pub fn marker_probe_filter(field: &str) -> Document {
 }
 
 impl CoreStore {
-    // formal: no decision — Read at most one identity through the named index.
+    // formal: blocked — Read at most one identity through the named index. | MongoDB driver | The driver returns one projected row or none. | work_discovery_documents::an_unreachable_store_keeps_the_driver_text
     async fn work_exists(&self, filter: Document, index: &str) -> Result<bool, SandboxStoreError> {
         self.agents()
             .find_one(filter)
@@ -119,13 +129,13 @@ impl CoreStore {
             .map_err(unavailable)
     }
 
-    // formal: no decision — Skip the marker read of a disabled feature.
+    // formal: blocked — Read one selected marker through the due index. | MongoDB driver | The driver returns one projected row or none; an unselected marker is absent without a read. | work_discovery::a_marker_is_read_only_for_enabled_work
     async fn optional_marker_exists(
         &self,
-        enabled: bool,
+        read: bool,
         field: &str,
     ) -> Result<bool, SandboxStoreError> {
-        if !enabled {
+        if !read {
             return Ok(false);
         }
         self.work_exists(marker_probe_filter(field), DUE_WORK_INDEX)
@@ -135,7 +145,7 @@ impl CoreStore {
     /// Probe the indexed candidate arms first, then advisory marker presence only
     /// when at least one due or paced arm exists. Claims and preflight still
     /// revalidate the exact document atomically if a marker is written concurrently.
-    // formal: core — Read the markers only when one arm has work. | MongoDB | Read both arms together, then both enabled markers together. | agent_failure_pacing::discovery_rules::discovery_index
+    // formal: core — Read the markers only when one arm has work. | MongoDB driver | Read both arms together, then both selected markers together. | agent_failure_pacing::discovery_rules::marker_reads
     pub async fn probe_agent_work(
         &self,
         context: &DiscoveryContext,
@@ -150,20 +160,17 @@ impl CoreStore {
                 PACED_WORK_INDEX,
             ),
         )?;
-        if discovery_index(ordinary, paced).is_none() {
-            return Ok(DiscoveryScope {
-                ordinary: false,
-                paced: false,
-                inspection_park: false,
-                ownership_hints: false,
-            });
-        }
+        let reads = marker_reads(
+            discovery_index(ordinary, paced),
+            context.inspection_park,
+            context.ownership_hints,
+        );
         let (inspection_park, ownership_hints) = tokio::try_join!(
             self.optional_marker_exists(
-                context.inspection_park,
+                reads.inspection_park,
                 crate::agent_inspection_park::FIELD,
             ),
-            self.optional_marker_exists(context.ownership_hints, super::ownership::FIELD),
+            self.optional_marker_exists(reads.ownership_hints, super::ownership::FIELD),
         )?;
         Ok(DiscoveryScope {
             ordinary,
@@ -174,7 +181,7 @@ impl CoreStore {
     }
 }
 
-// formal: no decision — Build the bounded startup page with its parent and custody joins.
+// formal: core — Build the bounded startup page with its parent and custody joins. | MongoDB aggregation | Name the request, then encode the selected lease and custody conditions and the caller's cursor and holds. | agent_failure_pacing::discovery_rules::startup_page_plan
 pub fn startup_pipeline(
     owned: bool,
     scope: &WorkScope<'_>,
@@ -184,18 +191,21 @@ pub fn startup_pipeline(
     filter: AgentWorkDiscovery<'_>,
     terminated_owners: &[String],
 ) -> Vec<Document> {
+    let plan = startup_page_plan(&StartupPageRequest {
+        owned,
+        ended: terminated_owners.len(),
+        limit,
+    });
     // Keep the coarse string bound for the index and compare parsed dates before paging.
     let retry_ready_at = doc! {"$dateFromString": {
         "dateString": "$work_ready_at", "onError": null, "onNull": null,
     }};
-    let lease_available = if terminated_owners.is_empty() {
-        doc! {"$lte": ["$op_lease.lease_until_ms", {"$toLong": "$$NOW"}]}
-    } else {
-        let dead: Vec<&str> = terminated_owners.iter().map(String::as_str).collect();
-        doc! {"$or": [
-            {"$lte": ["$op_lease.lease_until_ms", {"$toLong": "$$NOW"}]},
-            {"$in": ["$op_lease.owner_member", dead]},
-        ]}
+    let expired = doc! {"$lte": ["$op_lease.lease_until_ms", {"$toLong": "$$NOW"}]};
+    let lease_available = match plan.lease {
+        FreeLease::Expired => expired,
+        FreeLease::ExpiredOrEnded => {
+            doc! {"$or": [expired, {"$in": ["$op_lease.owner_member", terminated_owners]}]}
+        }
     };
     let mut first = doc! {
         "shard_id": {"$in": scope.buckets.iter().copied().map(i32::from).collect::<Vec<_>>()},
@@ -256,15 +266,19 @@ pub fn startup_pipeline(
         first.insert("$nor", excluded);
     }
     let mut stages = vec![doc! {"$match": first}];
-    if owned {
-        let foreign_instance = if terminated_owners.is_empty() {
-            doc! {"$type": "string", "$ne": scope.member_instance_id}
-        } else {
+    let foreign_instance = match plan.custody {
+        ForeignCustody::Unchecked => None,
+        ForeignCustody::OtherInstance => {
+            Some(doc! {"$type": "string", "$ne": scope.member_instance_id})
+        }
+        ForeignCustody::OtherLiveInstance => {
             let mut excluded = Vec::with_capacity(terminated_owners.len() + 1);
             excluded.push(scope.member_instance_id);
             excluded.extend(terminated_owners.iter().map(String::as_str));
-            doc! {"$type": "string", "$nin": excluded}
-        };
+            Some(doc! {"$type": "string", "$nin": excluded})
+        }
+    };
+    if let Some(foreign_instance) = foreign_instance {
         stages.extend([
             doc! {"$lookup": {
                 "from": "cma_agent_manager_owners", "localField": "_id", "foreignField": "_id",
@@ -307,13 +321,13 @@ pub fn startup_pipeline(
     }
     stages.extend([
         doc! {"$sort": {"work_ready_at": 1, "_id": 1}},
-        doc! {"$limit": i64::from(limit) + 1},
+        doc! {"$limit": plan.rows},
         doc! {"$project": {"_id": 1, "sandbox_id": 1, "shard_id": 1, "work_ready_at": 1}},
     ]);
     stages
 }
 
-// formal: no decision — Build an unstarted Agent whose operation deadline is ahead.
+// formal: blocked — Build an unstarted Agent whose operation deadline is ahead. | MongoDB aggregation | The server compares the stored deadline with its own time. | work_discovery_documents::a_startup_page_frees_the_work_of_ended_members
 fn startup_before_deadline() -> Document {
     let mut candidate = startup_candidate();
     candidate.insert(
@@ -323,7 +337,7 @@ fn startup_before_deadline() -> Document {
     candidate
 }
 
-// formal: no decision — Build the exact startup match for one refused acquisition.
+// formal: core — Build the exact startup match for one refused acquisition. | MongoDB query | Join the selected match with the startup condition; an unstorable number builds none. | agent_failure_pacing::discovery_rules::cooldown_match
 fn startup_acquisition_cooldown(
     (id, work): (&AgentId, &layer2_core::sandbox::store::PendingAgentWork),
 ) -> Option<Document> {

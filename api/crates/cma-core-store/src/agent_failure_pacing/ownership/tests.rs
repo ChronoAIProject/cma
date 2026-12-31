@@ -127,3 +127,11 @@ fn ownership_retry_hint_diagnostics_do_not_inherit_private_request_fields() {
         assert_eq!(event["fields"]["duration_ms"], HOLD_MS);
     }
 }
+
+#[test]
+fn a_failed_read_keeps_its_text() {
+    assert!(matches!(
+        unavailable("driver text"),
+        SandboxStoreError::Unavailable(kept) if kept == "driver text"
+    ));
+}

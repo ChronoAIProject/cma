@@ -24,7 +24,7 @@ pub enum Phase {
 
 impl Phase {
     // formal: no decision — Return the fixed metric label of this phase.
-    fn label(self) -> &'static str {
+    fn label(&self) -> &'static str {
         match self {
             Self::Presence => "presence",
             Self::AdmittedQuery => "admitted_query",
@@ -41,7 +41,7 @@ pub struct Observation {
 }
 
 impl Observation {
-    // formal: no decision — Start the timer and report cancellation until a result is set.
+    // formal: blocked — Start the timer and report cancellation until a result is set. | Rust monotonic clock | The clock supplies the start time. | recovery_observations::labels_follow_the_reported_result
     pub fn new(phase: Phase) -> Self {
         Self {
             phase,
@@ -93,7 +93,7 @@ impl Observation {
 }
 
 impl Drop for Observation {
-    // formal: no decision — Emit the counter and duration with the current labels.
+    // formal: blocked — Emit the counter and duration with the current labels. | metrics recorder and Rust monotonic clock | The recorder receives the two current labels and the elapsed seconds once. | recovery_observations::labels_follow_the_reported_result
     fn drop(&mut self) {
         let phase = self.phase.label();
         let outcome = self.outcome;
@@ -106,34 +106,43 @@ impl Drop for Observation {
     }
 }
 
-// formal: no decision — Emit one counter with the fixed labels of the supplied stage and outcome.
-pub fn cohort(stage: Stage, outcome: Outcome) {
-    let stage = match stage {
+// formal: no decision — Return the fixed metric label of this stage.
+fn stage_label(stage: &Stage) -> &'static str {
+    match stage {
         Stage::Scanned => "scanned",
         Stage::Eligible => "eligible",
         Stage::Admitted => "admitted",
         Stage::Completed => "completed",
         Stage::Skipped => "skipped",
         Stage::Blocked => "blocked",
-    };
-    let outcome = match outcome {
+    }
+}
+
+// formal: no decision — Return the fixed metric label of this outcome.
+fn outcome_label(outcome: &Outcome) -> &'static str {
+    match outcome {
         Outcome::Observed => "observed",
         Outcome::Committed => "committed",
         Outcome::Replay => "replay",
         Outcome::Refused => "refused",
         Outcome::KnownAbort => "known_abort",
         Outcome::Unknown => "unknown",
-    };
-    metrics::counter!("cma_capacity_recovery_cohort_total", "stage" => stage,
-        "outcome" => outcome)
+    }
+}
+
+// formal: blocked — Emit one counter with the fixed labels of the supplied stage and outcome. | metrics recorder | The recorder receives both labels once. | recovery_observations::labels_follow_the_reported_result
+pub fn cohort(stage: Stage, outcome: Outcome) {
+    metrics::counter!("cma_capacity_recovery_cohort_total", "stage" => stage_label(&stage),
+        "outcome" => outcome_label(&outcome))
     .increment(1);
 }
 
-// formal: no decision — Rename each disposition to its proof variant.
-fn reported(disposition: CapacityRecoveryDisposition) -> ReportedDisposition {
+// formal: core — Count one scanned preflight and its selected cohort. | library type | Rename the disposition and emit the selected labels. | agent_capacity_recovery::observations::rules::preflight_cohort
+pub fn preflight(disposition: CapacityRecoveryDisposition) {
+    cohort(Stage::Scanned, Outcome::Observed);
     use CapacityRecoveryDisposition as D;
     use ReportedDisposition as R;
-    match disposition {
+    let reported = match disposition {
         D::EvidenceRequired => R::EvidenceRequired,
         D::ContinueOriginalWork => R::ContinueOriginalWork,
         D::ParentRecoveryRequired => R::ParentRecoveryRequired,
@@ -150,13 +159,8 @@ fn reported(disposition: CapacityRecoveryDisposition) -> ReportedDisposition {
         D::EffectReconciliationRequired => R::EffectReconciliationRequired,
         D::FailureEvidenceMismatch => R::FailureEvidenceMismatch,
         D::SourceChanged => R::SourceChanged,
-    }
-}
-
-// formal: core — Count one scanned preflight and its selected cohort. | library type | Rename the disposition and emit the selected labels. | agent_capacity_recovery::observations::rules::preflight_cohort
-pub fn preflight(disposition: CapacityRecoveryDisposition) {
-    cohort(Stage::Scanned, Outcome::Observed);
-    let (stage, outcome) = preflight_cohort(reported(disposition));
+    };
+    let (stage, outcome) = preflight_cohort(reported);
     cohort(stage, outcome);
 }
 

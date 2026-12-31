@@ -65,6 +65,16 @@ pub struct RecoveryAgent<'a> {
     pub ready_at: &'a str,
 }
 
+/// Where the conversation of one Agent stands.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct RecoveryPosition<'a> {
+    pub id: &'a str,
+    pub conversation: Option<&'a str>,
+    pub generation: Option<u64>,
+    pub last_seq: u64,
+}
+
 /// The conversation position stored when a quiet reconnection was admitted.
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy, Debug)]
@@ -168,9 +178,9 @@ pub fn connection_completion(entry: &RecoveryEntry<'_>) -> bool {
 }
 
 // Rule — The retained clock belongs to the verified head of this conversation and is not after it.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures reconnection_clock_rule(agent, head, clock, result)))]
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures reconnection_clock_rule(position, head, clock, result)))]
 pub fn clock_matches(
-    agent: &RecoveryAgent<'_>,
+    position: &RecoveryPosition<'_>,
     head: &RecoveryEntry<'_>,
     clock: &RecoveryClock<'_>,
 ) -> bool {
@@ -180,12 +190,12 @@ pub fn clock_matches(
     };
     ordered
         && connection_completion(head)
-        && head.agent == agent.id
-        && head.seq == agent.last_seq
+        && head.agent == position.id
+        && head.seq == position.last_seq
         && clock.seq == head.seq
         && clock.appended_at == head.appended_at
-        && agent.conversation == Some(clock.conversation)
-        && agent.generation == Some(clock.generation)
+        && position.conversation == Some(clock.conversation)
+        && position.generation == Some(clock.generation)
 }
 
 // Rule — Compare every field of the stored and the current schedule.
@@ -235,8 +245,14 @@ pub fn completed_publication<'a>(
     {
         return None;
     }
+    let position = RecoveryPosition {
+        id: current.id,
+        conversation: current.conversation,
+        generation: current.generation,
+        last_seq: current.last_seq,
+    };
     let activity = match clock {
-        Some(clock) if clock_matches(current, previous, &clock) => RecoveryActivity::Carried,
+        Some(clock) if clock_matches(&position, previous, &clock) => RecoveryActivity::Carried,
         _ => RecoveryActivity::PreviousEntry,
     };
     Some((scheduled, activity))

@@ -1,0 +1,7 @@
+--- a/src/agent_failure_pacing/discovery_rules.rs
++++ b/src/agent_failure_pacing/discovery_rules.rs
+@@ -288,3 +288,3 @@
+         Some(HeldReady {
+-            skill,
++            skill: first_message,
+             first_message,

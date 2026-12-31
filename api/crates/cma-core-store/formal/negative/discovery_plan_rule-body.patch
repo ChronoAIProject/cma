@@ -1,0 +1,7 @@
+--- a/src/agent_failure_pacing/discovery_rules.rs
++++ b/src/agent_failure_pacing/discovery_rules.rs
+@@ -125,3 +125,3 @@
+         arms,
+-        hints: request.hints && request.hints_enabled,
++        hints: request.hints,
+         unclaimed_only: !request.include_claimed,

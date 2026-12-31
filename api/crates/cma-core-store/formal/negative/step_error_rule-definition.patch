@@ -1,0 +1,7 @@
+--- a/src/agent_admission_errors/rules_spec.rs
++++ b/src/agent_admission_errors/rules_spec.rs
+@@ -16,3 +16,3 @@
+         StepError::Domain(kept) => !result.converted && result.error == kept,
+-        StepError::Driver(source) => result.converted && convert.ensures((source,), result.error),
++        StepError::Driver(source) => result.converted,
+     }

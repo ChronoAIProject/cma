@@ -37,10 +37,10 @@ pub enum ConnectionRetryRefusal {
 
 impl ConnectionRetryRefusal {
     // formal: no decision — Name the stored class.
-    fn name(self) -> &'static str {
+    fn name(&self) -> &'static str {
         match self {
-            Self::RuntimeUnavailable => super::CLASS,
-            Self::ParentNotReady => super::PARENT_CLASS,
+            Self::RuntimeUnavailable => "agent_runtime_unavailable",
+            Self::ParentNotReady => "agent_parent_not_ready",
         }
     }
 }
@@ -86,7 +86,7 @@ pub struct ConnectionRetryWrite {
 }
 
 impl ConnectionRetryWrite {
-    // formal: no decision — Return the owner that admitted the observation.
+    // formal: blocked — Return the owner that admitted the observation. | Rust Option borrow | The stored owner is borrowed unchanged. | retained_retry::only_the_admitting_owner_parks_a_refusal
     pub fn owner(&self) -> Option<&OwnershipToken> {
         self.fence.owner.as_ref()
     }
@@ -116,12 +116,12 @@ struct RetryMarker {
 }
 
 impl RetryMarker {
-    // formal: no decision — Decode the captured marker or ignore it.
+    // formal: blocked — Decode the captured marker or ignore it. | BSON and Serde decoder | The decoder yields the whole typed marker or nothing. | retained_retry::a_marker_holds_its_own_observation
     fn read(prior: Option<&Bson>) -> Option<Self> {
         mongodb::bson::deserialize_from_bson(prior?.clone()).ok()
     }
 
-    // formal: no decision — Borrow every stored value and parse the end time.
+    // formal: blocked — Borrow every stored value and parse the end time. | Layer 2 time parser | The parser yields seconds or nothing; the rules judge every value. | retained_retry::a_marker_holds_its_own_observation
     fn stored(&self) -> StoredRetry<'_> {
         StoredRetry {
             class: self.class.name(),
@@ -150,7 +150,7 @@ fn revisions(observed: &AgentRetryObservation) -> RetryRevisions {
     }
 }
 
-// formal: no decision — Borrow every field of the candidate.
+// formal: blocked — Borrow every field of the candidate. | Layer 2 recovery candidate | The exhaustive pattern names each field; texts are borrowed and numbers are copied. | retained_retry::only_the_same_candidate_is_current
 fn candidate_facts(candidate: &AgentConnectionRecoveryCandidate) -> RetryCandidate<'_> {
     let AgentConnectionRecoveryCandidate {
         agent_id,
@@ -398,13 +398,13 @@ impl ConnectionRetryObservation {
     }
 
     /// Clear the captured retry marker after verifying the retained attachment.
-    // formal: no decision — Remove the marker that the observation captured, if there was one.
+    // formal: core — Remove the marker that the observation captured, or write nothing without one. | MongoDB update document | Bind the fixed removal to the captured rows. | agent_failure_pacing::retained_connection::rules::marker_cleared
     pub fn cleared(&self) -> Option<ConnectionRetryWrite> {
-        self.prior.as_ref()?;
-        Some(self.write(doc! {"$unset": {(FIELD): ""}}, None))
+        rules::marker_cleared(self.prior.as_ref())
+            .then(|| self.write(doc! {"$unset": {(FIELD): ""}}, None))
     }
 
-    // formal: no decision — Bind one change to the captured rows.
+    // formal: blocked — Bind one change to the captured rows. | BSON and MongoDB update types | The captured filters are cloned unchanged. | retained_retry::captured_fields_keep_their_value_or_absence
     fn write(
         &self,
         mutation: impl Into<UpdateModifications>,
@@ -418,7 +418,7 @@ impl ConnectionRetryObservation {
     }
 }
 
-// formal: no decision — Read one row by its identity.
+// formal: blocked — Read one row by its identity. | MongoDB driver | The driver returns the row or none. | retained_retry::every_parent_names_the_same_chain
 async fn find_id(
     rows: Collection<Document>,
     id: &str,
@@ -426,7 +426,7 @@ async fn find_id(
     rows.find_one(doc! {"_id": id}).await.map_err(unavailable)
 }
 
-// formal: no decision — Read the captured row on the caller's session and report whether it decodes.
+// formal: blocked — Read the captured row on the caller's session and report whether it decodes. | MongoDB driver and caller decoder | The driver matches the captured row and the supplied reader judges it. | retained_retry::captured_fields_keep_their_value_or_absence
 async fn retry_source_valid(
     collection: &Collection<Document>,
     filter: &Document,
@@ -536,7 +536,7 @@ fn parent_filter(row: &Document, fields: &[&str]) -> Document {
     filter
 }
 
-// formal: no decision — Name one captured field of the stored record.
+// formal: core — Name one captured field of the stored record. | BSON | Read the field of the stored record and require it, or its absence. | agent_failure_pacing::retained_connection::rules::captured_field
 fn exact_record(filter: &mut Document, row: &Document, field: &str) {
     exact(
         filter,

@@ -1279,6 +1279,9 @@ mod publication_log;
 mod failure_pacing;
 #[path = "boundary/work_discovery.rs"]
 mod work_discovery;
+
+#[path = "boundary/work_discovery_documents.rs"]
+mod work_discovery_documents;
 #[path = "boundary/ownership_hold.rs"]
 mod ownership_hold;
 #[path = "boundary/retained_retry.rs"]

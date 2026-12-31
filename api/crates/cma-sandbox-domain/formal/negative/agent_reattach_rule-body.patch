@@ -1,0 +1,7 @@
+--- a/src/connection_recovery.rs
++++ b/src/connection_recovery.rs
+@@ -53,3 +53,3 @@
+                 && matches!(lease.phase, OpExecPhase::Executing)
+-                && lease.fence == agent.operation_fence
++                && lease.fence <= agent.operation_fence
+         }

@@ -140,7 +140,7 @@ impl ResultBinding {
         Ok(())
     }
 
-    // formal: no decision — Project the original revision, through coordinate and time.
+    // formal: blocked — Project the original revision, through coordinate and time. | Rust String borrow | The stored time is borrowed unchanged. | recovery_result::recovery_result_requires_the_exact_completion_time
     fn facts(&self) -> RecoveryResultFacts<'_> {
         RecoveryResultFacts {
             revision: self.agent_revision,
@@ -150,7 +150,7 @@ impl ResultBinding {
     }
 }
 
-// formal: no decision — Project the immutable receipt without interpreting its values.
+// formal: blocked — Project the immutable receipt without interpreting its values. | Rust String borrow | The four numbers are copied and the time is borrowed unchanged. | recovery_result::recovery_result_checks_the_exact_immutable_publication
 pub fn publication_values(receipt: &Publication) -> RecoveryPublication<'_> {
     RecoveryPublication {
         expected_revision: receipt.expected_revision,
@@ -161,7 +161,7 @@ pub fn publication_values(receipt: &Publication) -> RecoveryPublication<'_> {
     }
 }
 
-// formal: no decision — Project the four domain phases to their exact rule tags.
+// formal: blocked — Project the four domain phases to their exact rule tags. | Layer 2 phase type | The shared type is outside this proof; each phase maps to the tag of the same name. | recovery_result::every_domain_phase_keeps_its_own_tag
 pub fn result_phase(phase: RecoveryPhase) -> ResultPhase {
     match phase {
         RecoveryPhase::Admitted => ResultPhase::Admitted,

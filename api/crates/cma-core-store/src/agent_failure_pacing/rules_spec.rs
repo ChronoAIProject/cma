@@ -99,4 +99,13 @@ pub open spec fn pacing_parent_unchanged_rule(
     result <==> envelope == Some(observed) && record == Some(observed)
 }
 
+pub open spec fn pacing_latest_rule(now: &str, seconds: Option<u64>, result: LatestDelay) -> bool {
+    match (seconds, result) {
+        (Some(seconds), LatestDelay::Second(end)) =>
+            end as int == if seconds + 300 < u64::MAX { seconds + 300 } else { u64::MAX as int },
+        (None, LatestDelay::Unread(kept)) => kept@ == now@,
+        _ => false,
+    }
+}
+
 }

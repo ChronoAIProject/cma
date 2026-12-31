@@ -210,7 +210,7 @@ fn nullable<'a, T>(
     recovery_carrier_nullable(field).map_err(|()| invalid())
 }
 
-// formal: no decision — Borrow a nested document or return the fixed refusal.
+// formal: blocked — Borrow a nested document or return the fixed refusal. | BSON typed reader | The reader yields the document or an error of any kind, and every error is the same refusal. | recovery_carrier_shape::stored_carrier_keeps_every_field_type_and_refuses_each_other_form
 fn object<'a>(row: &'a Document, key: &str) -> Checked<&'a Document> {
     row.get_document(key).map_err(|_| invalid())
 }

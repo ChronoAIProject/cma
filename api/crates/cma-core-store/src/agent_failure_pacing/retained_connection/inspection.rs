@@ -3,7 +3,7 @@
 //! Retained recovery has no admitted operation. Its authority is the owner epoch that admitted
 //! it and the exact Agent, parent, Workspace and Worktree rows it observed. The park, its
 //! operator retry, and its retirement are written only under that same fence.
-use super::rules::{RetainedObservation, RetryOwner};
+use super::rules::{ParkReadback, RetainedObservation, RetryOwner, StoredPark};
 use super::*;
 use cma_kit_mongo::signed;
 use layer2_core::agent_ownership::OwnershipFailure;
@@ -58,7 +58,7 @@ impl Retained {
 
 impl ConnectionRetryObservation {
     /// The bound runtime this recovery reads. A refusal from any other receiver is not its evidence.
-    // formal: no decision — Return the captured runtime identity.
+    // formal: blocked — Return the captured runtime identity. | Rust Option borrow | The captured text is borrowed unchanged. | retained_retry::a_park_needs_its_connection_and_runtime
     pub fn inspected_runtime(&self) -> Option<&str> {
         self.inspection
             .as_ref()
@@ -66,14 +66,14 @@ impl ConnectionRetryObservation {
     }
 
     /// This recovery consumed a park. It reports success only after retiring it.
-    // formal: no decision — Return the claim that this recovery recorded.
+    // formal: blocked — Return the claim that this recovery recorded. | Rust Option | Without a captured park there is no claim. | retained_retry::a_refused_confirmation_reads_the_stored_park
     pub fn consumed_park(&self) -> bool {
         self.inspection
             .as_ref()
             .is_some_and(|inspection| inspection.claimed)
     }
 
-    // formal: no decision — Return the admitting owner with its epoch as a stored number.
+    // formal: blocked — Return the admitting owner with its epoch as a stored number. | Kit number conversion | The checked conversion refuses an epoch that the store cannot hold. | retained_retry::only_the_admitting_owner_parks_a_refusal
     fn owner_epoch(&self) -> Result<Option<(&OwnershipToken, i64)>, SandboxStoreError> {
         let Some(owner) = &self.fence.owner else {
             return Ok(None);
@@ -223,8 +223,10 @@ impl CoreStore {
         accepted: &Document,
         tried: &Document,
     ) -> Result<Option<Document>, SandboxStoreError> {
-        let Some(requeued) = self.current_retained_marker(agent).await? else {
-            return Ok(None);
+        let requeued = match self.current_retained_marker(agent).await? {
+            ParkReadback::Settled => return Ok(None),
+            ParkReadback::Compare(requeued) => requeued,
+            ParkReadback::Corrupt => return Err(invalid_park()),
         };
         let retry = park::marker_custody(agent, &requeued)?.flags.retry;
         let mut review = requeued.clone();
@@ -240,24 +242,24 @@ impl CoreStore {
         Ok(continues.then_some(requeued))
     }
 
-    // formal: no decision — Read the current park or report a value that is not a document.
+    // formal: core — Read the park that is stored now. | MongoDB driver and BSON | Read the projected row once and name the stored value as missing, a document or any other type. | agent_failure_pacing::retained_connection::rules::park_readback
     async fn current_retained_marker(
         &self,
         agent: &str,
-    ) -> Result<Option<Document>, SandboxStoreError> {
+    ) -> Result<ParkReadback<Document>, SandboxStoreError> {
         let row = self
             .agents()
             .find_one(doc! {"_id": agent})
             .projection(doc! {park::FIELD: 1})
             .await
             .map_err(unavailable)?;
-        match row.and_then(|mut row| row.remove(park::FIELD)) {
-            None => Ok(None),
-            Some(Bson::Document(marker)) => Ok(Some(marker)),
-            Some(_) => Err(SandboxStoreError::Corrupt(
-                "invalid retained park document".into(),
-            )),
-        }
+        Ok(rules::park_readback(
+            match row.and_then(|mut row| row.remove(park::FIELD)) {
+                None => StoredPark::Missing,
+                Some(Bson::Document(marker)) => StoredPark::Document(marker),
+                Some(_) => StoredPark::Other,
+            },
+        ))
     }
 
     /// A refused confirmation: the park is settled once it is removed, superseded by another
@@ -268,8 +270,10 @@ impl CoreStore {
         agent: &str,
         expected: &park::MarkerCustody<'_>,
     ) -> Result<bool, SandboxStoreError> {
-        let Some(current) = self.current_retained_marker(agent).await? else {
-            return Ok(true);
+        let current = match self.current_retained_marker(agent).await? {
+            ParkReadback::Settled => return Ok(true),
+            ParkReadback::Compare(current) => current,
+            ParkReadback::Corrupt => return Err(invalid_park()),
         };
         let current = park::marker_custody(agent, &current)?;
         Ok(rules::retained_review_settled(
@@ -327,7 +331,12 @@ impl CoreStore {
     }
 }
 
-// formal: no decision — Write the marker change, or nothing without a complete captured fence.
+// formal: blocked — Name a stored park that is not a document. | shared store error | The fixed text reaches the caller unchanged. | retained_retry::a_refused_confirmation_reads_the_stored_park
+fn invalid_park() -> SandboxStoreError {
+    SandboxStoreError::Corrupt("invalid retained park document".into())
+}
+
+// formal: core — Write the marker change, or nothing without a complete captured fence. | caller transaction writer | Bind the exact marker to the captured fence, then hand the write to the caller. | agent_inspection_park::rules::hold_query
 async fn replace_retained_marker(
     writer: &impl ConnectionRetryWriter,
     observed: &ConnectionRetryObservation,
@@ -340,7 +349,7 @@ async fn replace_retained_marker(
     }
 }
 
-// formal: no decision — Borrow the identity, both documents and the confirmation of one park.
+// formal: blocked — Borrow the identity, both documents and the confirmation of one park. | UUID type | The identity is read as its number and both documents are borrowed unchanged. | retained_retry::a_refused_confirmation_reads_the_stored_park
 fn retained_review<'a>(custody: &park::MarkerCustody<'a>) -> rules::RetainedReview<'a, Document> {
     rules::RetainedReview {
         id: custody.id.as_u128(),
@@ -350,7 +359,7 @@ fn retained_review<'a>(custody: &park::MarkerCustody<'a>) -> rules::RetainedRevi
     }
 }
 
-// formal: no decision — Borrow every field of the owner.
+// formal: blocked — Borrow every field of the owner. | Layer 2 ownership token | The exhaustive pattern names each field; texts are borrowed and numbers are copied. | retained_retry::only_the_admitting_owner_parks_a_refusal
 fn owner_facts(token: &OwnershipToken) -> RetryOwner<'_> {
     let OwnershipToken {
         agent_id,
@@ -366,7 +375,7 @@ fn owner_facts(token: &OwnershipToken) -> RetryOwner<'_> {
     }
 }
 
-// formal: no decision — Name the Agent row that one park write leaves behind.
+// formal: blocked — Name the Agent row that one park write leaves behind. | BSON | The written identity and epoch are copied into the query; a park without an identity is corrupt. | retained_retry::a_refused_confirmation_reads_the_stored_park
 fn committed(agent: &str, marker: &Document, epoch: i64) -> Result<Document, SandboxStoreError> {
     let id = marker
         .get_str("id")

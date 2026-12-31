@@ -46,7 +46,7 @@ pub fn append_error(error: mongodb::error::Error) -> TransactionLogError {
 
 impl CoreStore {
     /// Append the prepared rows in order on the caller's session.
-    // formal: no decision — Insert one row after another and stop at the first classified error.
+    // formal: blocked — Insert one row after another and stop at the first classified error. | MongoDB driver | The driver inserts in the supplied order and session. | publication_log::an_occupied_sequence_is_a_sequence_conflict
     pub async fn insert_log_batch(
         &self,
         logs: &[RawDocumentBuf],

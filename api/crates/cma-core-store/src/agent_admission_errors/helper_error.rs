@@ -1,20 +1,17 @@
 //! Keep transactional helper failures typed until their owning retry loop.
-use super::ApplyError;
+use super::{
+    rules::{admission_error, step_error, StepError},
+    ApplyError,
+};
 use layer2_core::sandbox::SandboxStoreError;
 use mongodb::error::Error;
 
-pub enum HelperError {
-    Domain(SandboxStoreError),
-    Driver(Error),
-}
+pub type HelperError = StepError<SandboxStoreError, Error>;
 
 impl HelperError {
-    // formal: no decision — Keep the original domain error or pass the unchanged driver error to the supplied converter.
+    // formal: core — Keep the original domain error or pass the unchanged driver error to the supplied converter. | supplied driver conversion | Hand over the error and the converter. | agent_admission_errors::rules::step_error
     pub fn into_store_error(self, driver: fn(Error) -> SandboxStoreError) -> SandboxStoreError {
-        match self {
-            Self::Domain(error) => error,
-            Self::Driver(error) => driver(error),
-        }
+        step_error(self, driver).error
     }
 }
 
@@ -26,11 +23,8 @@ impl From<SandboxStoreError> for HelperError {
 }
 
 impl From<HelperError> for ApplyError {
-    // formal: no decision — Preserve the original error category and payload when lifting it into ApplyError.
+    // formal: core — Preserve the original error category and payload when lifting it into ApplyError. | MongoDB driver error type | Hand over the error. | agent_admission_errors::rules::admission_error
     fn from(error: HelperError) -> Self {
-        match error {
-            HelperError::Domain(error) => Self::Domain(error),
-            HelperError::Driver(error) => Self::Driver(error),
-        }
+        admission_error(error)
     }
 }

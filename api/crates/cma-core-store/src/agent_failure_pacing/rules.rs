@@ -167,6 +167,25 @@ pub fn pacing_delay(base: u64, repeats: u32) -> u64 {
     }
 }
 
+/// The latest end of a delay that is recorded now.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug)]
+pub enum LatestDelay<'a> {
+    Second(u64),
+    /// The current time is not readable, so it is kept as written.
+    Unread(&'a str),
+}
+
+// Rule — The latest delay ends 300 seconds after the current time and never passes the last second; an unreadable time stays as written.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures pacing_latest_rule(now, seconds, result)))]
+pub fn latest_delay<'a>(now: &'a str, seconds: Option<u64>) -> LatestDelay<'a> {
+    match seconds {
+        Some(seconds) if seconds <= u64::MAX - 300 => LatestDelay::Second(seconds + 300),
+        Some(_) => LatestDelay::Second(u64::MAX),
+        None => LatestDelay::Unread(now),
+    }
+}
+
 // Rule — A hint delays only the exact attempt that it recorded, until its end at most 300 seconds away.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures pacing_applies_rule(pacing, work, now, result)))]
 pub fn pacing_applies(pacing: &StoredPacing<'_>, work: &PacedWork<'_>, now: Option<u64>) -> bool {

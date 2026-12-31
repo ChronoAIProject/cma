@@ -92,7 +92,7 @@ pub fn for_claim<'a>(
     )
 }
 
-// formal: no decision — Write the consumed retry with its next observation and the successor fence.
+// formal: core — Write the consumed retry with its next observation and the successor fence. | BSON | Number the next observation, then replace the fixed fields of the stored park. | agent_inspection_park::rules::next_generation
 fn consumed(
     agent: &AgentId,
     marker: &Document,

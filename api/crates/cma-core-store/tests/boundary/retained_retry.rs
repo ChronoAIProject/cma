@@ -1,10 +1,11 @@
 use cma_core_store::agent_failure_pacing::retained_connection::rules::{
-    captured_field, parent_fence_range, refusal_owner_matches, requeued_review_continues,
-    retained_inspection_applies, retained_observation, retained_review_settled,
-    retry_candidate_current, retry_held, retry_lineage_intact, retry_owner_accepted,
-    retry_parents_ready, retry_step, same_observation, unknown_retry_committed, CapturedField,
-    RequeuedReview, RetainedObservation, RetainedReview, RetryCandidate, RetryLineage, RetryOwner,
-    RetryRevisions, RetryStep, StoredRetry,
+    captured_field, marker_cleared, parent_fence_range, park_readback, refusal_owner_matches,
+    requeued_review_continues, retained_inspection_applies, retained_observation,
+    retained_review_settled, retry_candidate_current, retry_held, retry_lineage_intact,
+    retry_owner_accepted, retry_parents_ready, retry_step, same_observation,
+    unknown_retry_committed, CapturedField, ParkReadback, RequeuedReview, RetainedObservation,
+    RetainedReview, RetryCandidate, RetryLineage, RetryOwner, RetryRevisions, RetryStep,
+    StoredPark, StoredRetry,
 };
 use layer2_core::sandbox::{SandboxStatus, WorkspaceStatus, WorktreeStatus};
 use mongodb::bson::{doc, Bson, Document};
@@ -361,4 +362,27 @@ fn captured_fields_keep_their_value_or_absence() {
     );
     assert!(unknown_retry_committed(true, true));
     assert!(!unknown_retry_committed(true, false) && !unknown_retry_committed(false, false));
+}
+
+#[test]
+fn only_a_missing_park_settles_the_confirmation() {
+    assert!(matches!(
+        park_readback::<u8>(StoredPark::Missing),
+        ParkReadback::Settled
+    ));
+    assert!(matches!(
+        park_readback(StoredPark::Document(7)),
+        ParkReadback::Compare(7)
+    ));
+    assert!(matches!(
+        park_readback::<u8>(StoredPark::Other),
+        ParkReadback::Corrupt
+    ));
+}
+
+#[test]
+fn any_captured_marker_is_cleared() {
+    assert!(marker_cleared(Some(&Bson::Null)));
+    assert!(marker_cleared(Some(&Bson::from(doc! {"attempts": 1}))));
+    assert!(!marker_cleared::<Bson>(None));
 }

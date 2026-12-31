@@ -133,4 +133,11 @@ fn both_stored_revisions_keep_a_parent() {
     assert(exact && !envelope && !record && !absent); // checks pacing_parent_unchanged_rule with failure_pacing_client::both_stored_revisions_keep_a_parent in failure_pacing::one_changed_revision_wakes_the_work
 }
 
+fn the_latest_delay_ends_in_five_minutes() {
+    let usual = latest_delay("12:00", Some(100));
+    let last = latest_delay("12:00", Some(u64::MAX));
+    let unread = latest_delay("12:00", None);
+    assert((usual matches LatestDelay::Second(end) && end == 400) && (last matches LatestDelay::Second(end) && end == u64::MAX) && (unread matches LatestDelay::Unread(now) && now@ == "12:00"@)); // checks pacing_latest_rule with failure_pacing_client::the_latest_delay_ends_in_five_minutes in failure_pacing::the_latest_delay_ends_in_five_minutes
+}
+
 }

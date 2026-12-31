@@ -42,13 +42,13 @@ pub open spec fn reconnection_completion_rule(entry: &RecoveryEntry, result: boo
 }
 
 pub open spec fn reconnection_clock_rule(
-    agent: &RecoveryAgent, head: &RecoveryEntry, clock: &RecoveryClock, result: bool,
+    position: &RecoveryPosition, head: &RecoveryEntry, clock: &RecoveryClock, result: bool,
 ) -> bool {
     result <==> {
-        &&& reconnection_completion_rule(head, true) && head.agent@ == agent.id@ && head.seq == agent.last_seq
+        &&& reconnection_completion_rule(head, true) && head.agent@ == position.id@ && head.seq == position.last_seq
         &&& clock.seq == head.seq && clock.appended_at@ == head.appended_at@
-        &&& reconnection_text(agent.conversation) == Some(clock.conversation@)
-            && agent.generation == Some(clock.generation)
+        &&& reconnection_text(position.conversation) == Some(clock.conversation@)
+            && position.generation == Some(clock.generation)
         &&& clock.activity_seconds matches Some(activity) && head.appended_seconds matches Some(appended)
             && activity <= appended
     }
@@ -60,6 +60,12 @@ pub open spec fn reconnection_schedule_retained_rule(
     result <==> (stored matches Some(stored) && stored.conversation@ == current.conversation@
         && stored.due_at@ == current.due_at@ && (stored.generation, stored.previous_seq, stored.fence)
             == (current.generation, current.previous_seq, current.fence))
+}
+
+pub open spec fn reconnection_position<'a>(agent: &RecoveryAgent<'a>) -> RecoveryPosition<'a> {
+    RecoveryPosition {
+        id: agent.id, conversation: agent.conversation, generation: agent.generation, last_seq: agent.last_seq,
+    }
 }
 
 // The reopened Agent is settled in the same conversation, and exactly its completion follows the scheduled head.
@@ -85,7 +91,7 @@ pub open spec fn reconnection_publication_rule(
         Some((schedule, activity)) => {
             &&& reconnection_completed(current, next, stored, previous, entry)
             &&& reconnection_schedule_rule(current, Some(schedule))
-            &&& (activity is Carried <==> (clock matches Some(clock) && reconnection_clock_rule(current, previous, &clock, true)))
+            &&& (activity is Carried <==> (clock matches Some(clock) && reconnection_clock_rule(&reconnection_position(current), previous, &clock, true)))
         },
     }
 }

@@ -1,0 +1,7 @@
+--- a/src/agent_failure_pacing/discovery_rules.rs
++++ b/src/agent_failure_pacing/discovery_rules.rs
+@@ -219,3 +219,3 @@
+             (true, false) => ForeignCustody::OtherInstance,
+-            (true, true) => ForeignCustody::OtherLiveInstance,
++            (true, true) => ForeignCustody::OtherInstance,
+         },

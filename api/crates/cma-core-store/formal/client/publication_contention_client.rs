@@ -32,4 +32,11 @@ fn a_fast_single_attempt_is_not_reported() {
     assert(!fast && slow && repeated); // checks publication_reported_rule with publication_contention_client::a_fast_single_attempt_is_not_reported in publication_contention::only_repeated_or_slow_publications_wait_and_report
 }
 
+fn a_long_time_stays_at_the_largest_number() {
+    let short = elapsed_milliseconds(1_500);
+    let last = elapsed_milliseconds(0xffff_ffff_ffff_ffff);
+    let over = elapsed_milliseconds(0x1_0000_0000_0000_0000);
+    assert(short == 1_500 && last == u64::MAX && over == u64::MAX); // checks elapsed_time_rule with publication_contention_client::a_long_time_stays_at_the_largest_number in publication_contention::a_long_time_stays_at_the_largest_number
+}
+
 }

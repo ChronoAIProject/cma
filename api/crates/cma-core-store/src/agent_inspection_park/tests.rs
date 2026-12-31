@@ -112,3 +112,19 @@ fn the_active_park_filter_keeps_its_stored_query() {
     assert_eq!(filter(true, false), stages(doc! {"$not": [parked]}));
     assert!(filter(false, true).is_empty() && filter(false, false).is_empty());
 }
+
+#[test]
+fn a_failed_read_keeps_its_text() {
+    assert!(matches!(
+        unavailable("driver text"),
+        SandboxStoreError::Unavailable(kept) if kept == "driver text"
+    ));
+}
+
+#[test]
+fn an_operator_line_names_only_the_digest() {
+    assert_eq!(
+        agent_hash(&AgentId("abc".into())),
+        "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+    );
+}

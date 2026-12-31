@@ -890,6 +890,7 @@ mod retry_audit_client;
 mod publication_log_client;
 mod failure_pacing_client;
 mod work_discovery_client;
+mod hold_query_client;
 mod ownership_hold_client;
 mod retained_retry_client;
 mod publication_contention_client;

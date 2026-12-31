@@ -25,13 +25,17 @@ fn admission_errors_preserve_original_category_and_payload() {
 
 #[test]
 fn admission_helper_errors_keep_original_category_and_converter() {
-    use cma_core_store::agent_admission_errors::helper_error::HelperError;
+    use cma_core_store::agent_admission_errors::{helper_error::HelperError, rules::step_error};
 
     fn convert(error: mongodb::error::Error) -> SandboxStoreError {
         assert_eq!(error.get_custom::<&str>().copied(), Some("helper driver"));
         SandboxStoreError::Unavailable("exact converted driver".into())
     }
 
+    let kept = step_error(HelperError::from(SandboxStoreError::Conflict), convert);
+    assert!(!kept.converted && kept.error == SandboxStoreError::Conflict);
+    let source = mongodb::error::Error::custom("helper driver");
+    assert!(step_error(HelperError::Driver(source), convert).converted);
     let original = HelperError::from(SandboxStoreError::Conflict);
     assert_eq!(
         original.into_store_error(convert),

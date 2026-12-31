@@ -23,4 +23,8 @@ pub open spec fn publication_reported_rule(elapsed_ms: u64, attempts: usize, res
     result <==> elapsed_ms >= 100 || attempts >= 2
 }
 
+pub open spec fn elapsed_time_rule(milliseconds: u128, result: u64) -> bool {
+    result as int == if milliseconds <= u64::MAX { milliseconds as int } else { u64::MAX as int }
+}
+
 }

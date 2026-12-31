@@ -88,12 +88,15 @@ fn the_clock_belongs_to_the_verified_head(lease: &ActiveOpLease) {
     let head = completion(40, 500);
     let clock = RecoveryClock {
         conversation: "talk-a", generation: 3, seq: 40, appended_at: "12:05", activity_seconds: Some(500) };
-    let exact = clock_matches(&agent, &head, &clock);
-    let later = clock_matches(&agent, &head, &RecoveryClock { activity_seconds: Some(501), ..clock });
-    let unread = clock_matches(&agent, &head, &RecoveryClock { activity_seconds: None, ..clock });
-    let rebuilt = clock_matches(&agent, &head, &RecoveryClock { generation: 4, ..clock });
-    let moved = clock_matches(&RecoveryAgent { last_seq: 41, ..agent }, &head, &clock);
-    let older = clock_matches(&agent, &head, &RecoveryClock { seq: 39, ..clock });
+    let position = RecoveryPosition {
+        id: agent.id, conversation: agent.conversation, generation: agent.generation, last_seq: agent.last_seq,
+    };
+    let exact = clock_matches(&position, &head, &clock);
+    let later = clock_matches(&position, &head, &RecoveryClock { activity_seconds: Some(501), ..clock });
+    let unread = clock_matches(&position, &head, &RecoveryClock { activity_seconds: None, ..clock });
+    let rebuilt = clock_matches(&position, &head, &RecoveryClock { generation: 4, ..clock });
+    let moved = clock_matches(&RecoveryPosition { last_seq: 41, ..position }, &head, &clock);
+    let older = clock_matches(&position, &head, &RecoveryClock { seq: 39, ..clock });
     assert(exact && !later && !unread && !rebuilt && !moved && !older); // checks reconnection_clock_rule with connection_recovery_activity_client::the_clock_belongs_to_the_verified_head in connection_recovery_activity::the_retained_clock_belongs_to_the_verified_head
 }
 

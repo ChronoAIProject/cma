@@ -42,7 +42,7 @@ pub fn recovery_agent_fence_plan<'a>(
     }
 }
 
-// formal: core — Render the exact Agent fence with the original envelope constraints. | recovery_agent_fence_plan
+// formal: core — Render the exact Agent fence with the original envelope constraints. | agent_capacity_recovery::agent_fence::recovery_agent_fence_plan
 pub fn recovery_agent_fence_filter(
     id: &str,
     owner: &str,

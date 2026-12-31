@@ -2,6 +2,7 @@
 use std::time::{Duration, SystemTime};
 
 use cma_kit_mongo::signed;
+use cma_sandbox_domain::connection_recovery::agent_reattaches;
 use layer2_core::sandbox::store::{
     AgentConnectionRecoveryCandidate, AgentRetryObservation, AgentWorkMutation, SandboxStoreError,
 };
@@ -25,7 +26,6 @@ pub mod rules;
 pub const FIELD: &str = "worker_failure_pacing_v1";
 const CLASS: &str = "agent_runtime_unavailable";
 const PARENT_CLASS: &str = "agent_parent_not_ready";
-pub const MAX_DELAY: u64 = 300;
 
 /// Stored readers that the calling store still owns.
 #[derive(Clone, Copy)]
@@ -35,10 +35,9 @@ pub struct StoredReaders {
     pub versions: fn(&str, Document) -> Document,
 }
 
-// formal: no decision — Read the reattachment decision of the domain candidate.
+// formal: core — Ask whether the Agent may reattach to its conversation. | Layer 2 Agent | Copy the status, the conversation, the stop request and the operation. | cma_sandbox_domain::connection_recovery::agent_reattaches
 pub fn retained_recovery_eligible(agent: &Agent) -> bool {
-    AgentConnectionRecoveryCandidate::from_agent(agent)
-        .is_some_and(|candidate| candidate.recovery_eligible)
+    agent_reattaches(&AgentConnectionRecoveryCandidate::reattach_agent(agent))
 }
 
 // formal: core — Read the stored command admission counter. | BSON | Observe the absent, signed or other value. | agent_failure_pacing::rules::command_counter
@@ -66,12 +65,12 @@ struct Pacing {
 }
 
 impl Pacing {
-    // formal: no decision — Decode the stored hint or ignore it.
+    // formal: blocked — Decode the stored hint or ignore it. | BSON and Serde decoder | The decoder yields the whole typed hint or nothing. | failure_pacing::a_hint_delays_only_its_own_attempt
     fn read(row: &Document) -> Option<Self> {
         mongodb::bson::deserialize_from_bson(row.get(FIELD)?.clone()).ok()
     }
 
-    // formal: no decision — Borrow every stored value and parse the end time.
+    // formal: blocked — Borrow every stored value and parse the end time. | Layer 2 time parser | The parser yields seconds or nothing; the rules judge every value. | failure_pacing::a_hint_delays_only_its_own_attempt
     fn stored(&self) -> StoredPacing<'_> {
         StoredPacing {
             class: &self.class,
@@ -275,7 +274,7 @@ fn retained_connection_failure(entry: &AgentLogKind) -> Option<TypedFailure> {
     serde_json::from_value(payload["failure"].clone()).ok()
 }
 
-// formal: no decision — Keep the driver text of a failed read or write.
+// formal: blocked — Keep the driver text of a failed read or write. | MongoDB error text | The driver formats its own error. | work_discovery_documents::an_unreachable_store_keeps_the_driver_text
 fn unavailable(error: mongodb::error::Error) -> SandboxStoreError {
     SandboxStoreError::Unavailable(error.to_string())
 }

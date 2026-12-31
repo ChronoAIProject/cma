@@ -21,12 +21,12 @@ impl CoreStore {
         cma_kit_mongo::majority_collection(&self.database, crate::operation_claims::OPERATIONS)
     }
 
-    // formal: no decision — Construct the existing majority handle for the retained Agent operations.
+    // formal: blocked — Construct the existing majority handle for the retained Agent operations. | MongoDB driver handle | The Kit constructor receives the fixed collection name. | sandbox_collections::keeps_original_collection_order_and_owner_names
     pub(crate) fn lifecycle_operation_rows(&self) -> Collection<Document> {
         cma_kit_mongo::majority_collection(&self.database, "agent_lifecycle_operations")
     }
 
-    // formal: no decision — Construct the existing majority handle for capacity recovery work.
+    // formal: blocked — Construct the existing majority handle for capacity recovery work. | MongoDB driver handle | The Kit constructor receives the fixed collection name. | sandbox_collections::keeps_original_collection_order_and_owner_names
     pub(crate) fn capacity_recovery_rows(&self) -> Collection<Document> {
         cma_kit_mongo::majority_collection(
             &self.database,
@@ -74,7 +74,7 @@ impl CoreStore {
         cma_kit_mongo::majority_collection(&self.database, SANDBOX_EVENTS)
     }
 
-    // formal: no decision — Construct the existing majority handle for Workspace rows.
+    // formal: blocked — Construct the existing majority handle for Workspace rows. | MongoDB driver handle | The Kit constructor receives the fixed collection name. | sandbox_collections::keeps_original_collection_order_and_owner_names
     pub(crate) fn workspace_rows(&self) -> Collection<Document> {
         cma_kit_mongo::majority_collection(&self.database, WORKSPACES)
     }

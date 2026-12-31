@@ -1,5 +1,6 @@
 use cma_core_store::agent_failure_pacing::discovery_rules::*;
 use cma_sandbox_domain::placement::WorkScope;
+use cma_sandbox_domain::status::AgentStatus;
 use vstd::prelude::*;
 
 verus! {
@@ -36,6 +37,62 @@ fn due_work_selects_the_due_index() {
     let paced = discovery_index(false, true);
     let none = discovery_index(false, false);
     assert(both == Some(WorkIndex::Due) && due == Some(WorkIndex::Due) && paced == Some(WorkIndex::Paced) && none is None); // checks discovery_index_rule with work_discovery_client::due_work_selects_the_due_index in work_discovery::the_outer_scan_uses_the_index_of_its_first_arm
+}
+
+fn a_discovery_reads_only_its_requested_arms() {
+    let all = DiscoveryRequest { ordinary: true, paced: true, hints: true, hints_enabled: true, include_claimed: false };
+    let both = discovery_plan(&all);
+    let due = discovery_plan(&DiscoveryRequest { paced: false, hints: false, include_claimed: true, ..all });
+    let paced = discovery_plan(&DiscoveryRequest { ordinary: false, hints_enabled: false, ..all });
+    let none = discovery_plan(&DiscoveryRequest { ordinary: false, paced: false, ..all });
+    assert(both.arms is Union && both.hints && both.unclaimed_only && due.arms is Due && !due.hints && !due.unclaimed_only && paced.arms is Paced && !paced.hints && none.arms is Empty); // checks discovery_plan_rule with work_discovery_client::a_discovery_reads_only_its_requested_arms in work_discovery::a_discovery_reads_only_its_requested_arms
+}
+
+fn a_refusal_holds_only_the_same_step() {
+    let ready = RefusedStep { status: AgentStatus::Ready, operation: false, skill: true, first_message: false };
+    let skill = cooldown_match(&ready);
+    let message = cooldown_match(&RefusedStep { operation: true, skill: false, first_message: true, ..ready });
+    let starting = cooldown_match(&RefusedStep { status: AgentStatus::Starting, ..ready });
+    let started = cooldown_match(&RefusedStep { status: AgentStatus::Starting, operation: true, ..ready });
+    assert(skill.operation is Unchecked && (skill.ready matches Some(step) && step.skill is Exact && step.first_message is NoneOpen) && message.operation is Exact && (message.ready matches Some(step) && step.skill is NoneOpen && step.first_message is Exact) && starting.operation is NotStarting && starting.ready is None && started.operation is Exact); // checks cooldown_match_rule with work_discovery_client::a_refusal_holds_only_the_same_step in work_discovery::a_refusal_holds_only_the_same_step
+}
+
+fn a_marker_is_read_only_for_enabled_work() {
+    let both = marker_reads(Some(WorkIndex::Paced), true, true);
+    let hints = marker_reads(Some(WorkIndex::Due), false, true);
+    let park = marker_reads(Some(WorkIndex::Due), true, false);
+    let idle = marker_reads(None, true, true);
+    assert(both.inspection_park && both.ownership_hints && !hints.inspection_park && hints.ownership_hints && park.inspection_park && !park.ownership_hints && !idle.inspection_park && !idle.ownership_hints); // checks marker_reads_rule with work_discovery_client::a_marker_is_read_only_for_enabled_work in work_discovery::a_marker_is_read_only_for_enabled_work
+}
+
+fn an_ended_member_holds_nothing() {
+    let page = StartupPageRequest { owned: true, ended: 0, limit: 65535 };
+    let live = startup_page_plan(&page);
+    let ended = startup_page_plan(&StartupPageRequest { ended: 1, ..page });
+    let shared = startup_page_plan(&StartupPageRequest { owned: false, ended: 1, limit: 7 });
+    assert(live.lease is Expired && live.custody is OtherInstance && live.rows == 65536 && ended.lease is ExpiredOrEnded && ended.custody is OtherLiveInstance && shared.lease is ExpiredOrEnded && shared.custody is Unchecked && shared.rows == 8); // checks startup_page_plan_rule with work_discovery_client::an_ended_member_holds_nothing in work_discovery_documents::a_startup_page_frees_the_work_of_ended_members
+}
+
+fn only_named_owners_are_looked_up() {
+    let owners = [Some("a"), None, Some(""), Some("b")];
+    let empty = [None, Some("")];
+    let slice: &[Option<&str>] = &owners;
+    let unnamed: &[Option<&str>] = &empty;
+    let named = named_startup_owners(slice);
+    let nobody = named_startup_owners(unnamed);
+    proof {
+        reveal_strlit("a"); reveal_strlit("b"); reveal_strlit("");
+        reveal_with_fuel(named_owners, 5);
+        assert(slice@.drop_last() =~= seq![Some("a"), None, Some("")]);
+        assert(slice@.drop_last().drop_last() =~= seq![Some("a"), None]);
+        assert(slice@.drop_last().drop_last().drop_last() =~= seq![Some("a")]);
+        assert(slice@.drop_last().drop_last().drop_last().drop_last() =~= seq![]);
+        assert(named_owners(slice@) =~= seq!["a"@, "b"@]);
+        assert(unnamed@.drop_last() =~= seq![None]);
+        assert(unnamed@.drop_last().drop_last() =~= seq![]);
+        assert(named_owners(unnamed@).len() == 0);
+    }
+    assert(named is Some && owner_texts(named->0@) == seq!["a"@, "b"@] && nobody is None); // checks startup_owners_rule with work_discovery_client::only_named_owners_are_looked_up in work_discovery::only_named_startup_owners_are_looked_up
 }
 
 }

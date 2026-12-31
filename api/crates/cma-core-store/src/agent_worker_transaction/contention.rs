@@ -9,14 +9,19 @@ use rules::RefusalSource;
 
 pub mod rules;
 
-// formal: no decision — Report one named failure without stored identities.
-pub fn diagnose(mutation: &AgentWorkMutation, failure: PublicationFailure) {
-    let failure = match failure {
+// formal: no decision — Return the fixed label of this failure.
+fn failure_label(failure: &PublicationFailure) -> &'static str {
+    match failure {
         PublicationFailure::KnownAbortedCas => "known_aborted_cas",
         PublicationFailure::OwnerAuthorityRefused => "owner_authority_refused",
         PublicationFailure::WorkLeaseChanged => "work_lease_changed",
         PublicationFailure::UnknownCommit => "unknown_commit",
-    };
+    }
+}
+
+// formal: blocked — Report one named failure without stored identities. | tracing subscriber and SHA-256 library | The line carries the fixed failure label and digests only. | publication_contention::boundary_lines_name_the_failure_without_identities
+pub fn diagnose(mutation: &AgentWorkMutation, failure: PublicationFailure) {
+    let failure = failure_label(&failure);
     tracing::info!(
         target: "agent_scheduler_failure",
         phase = "publication",
@@ -35,7 +40,7 @@ pub fn diagnose_write_conflict(mutation: &AgentWorkMutation, error: &mongodb::er
     }
 }
 
-// formal: no decision — Report the committed publication of a prepared Agent.
+// formal: blocked — Report the committed publication of a prepared Agent. | tracing subscriber and SHA-256 library | The line carries revisions and digests only. | publication_contention::boundary_lines_name_the_failure_without_identities
 pub fn diagnose_prepared_commit(mutation: &AgentWorkMutation, observed: &PreparedAgentOpenContext) {
     let work_lease = format!("{}:{}", mutation.fence, mutation.holder);
     tracing::info!(
@@ -81,7 +86,7 @@ pub async fn backoff(attempt: usize, jitter: u64) {
     }
 }
 
-// formal: no decision — Report the spent retry budget and return the conflict.
+// formal: blocked — Report the spent retry budget and return the conflict. | tracing subscriber | The line carries the last driver code; the result is always the conflict. | publication_contention::boundary_lines_name_the_failure_without_identities
 pub fn exhausted(
     mutation: &AgentWorkMutation,
     last: Option<&mongodb::error::Error>,
@@ -99,7 +104,7 @@ pub fn exhausted(
     SandboxStoreError::Conflict
 }
 
-// formal: no decision — Read the code of a command or write error.
+// formal: blocked — Read the code of a command or write error. | MongoDB error types | Only these two error kinds carry a server code. | publication_contention::boundary_lines_name_the_failure_without_identities
 fn driver_code(error: &mongodb::error::Error) -> Option<i32> {
     match error.kind.as_ref() {
         mongodb::error::ErrorKind::Command(error) => Some(error.code),
@@ -135,7 +140,7 @@ pub struct PublicationTiming<'a> {
 }
 
 impl<'a> PublicationTiming<'a> {
-    // formal: no decision — Start the clock of one publication.
+    // formal: blocked — Start the clock of one publication. | Rust monotonic clock | The clock supplies the start time. | publication_contention::only_repeated_or_slow_publications_wait_and_report
     pub fn new(mutation: &'a AgentWorkMutation) -> Self {
         Self {
             mutation,
@@ -146,9 +151,9 @@ impl<'a> PublicationTiming<'a> {
         }
     }
 
-    // formal: no decision — Record how long the publication waited for its permit.
+    // formal: core — Record how long the publication waited for its permit. | Rust monotonic clock | Read the elapsed time. | agent_worker_transaction::contention::rules::elapsed_milliseconds
     pub fn acquired(&mut self) {
-        self.queue_ms = self.started.elapsed().as_millis() as u64;
+        self.queue_ms = rules::elapsed_milliseconds(self.started.elapsed().as_millis());
     }
 
     // formal: no decision — Count one transaction attempt.
@@ -165,7 +170,7 @@ impl<'a> PublicationTiming<'a> {
 impl Drop for PublicationTiming<'_> {
     // formal: core — Report only a slow or repeated publication. | Clock | Read the elapsed time and the attempts. | agent_worker_transaction::contention::rules::publication_reported
     fn drop(&mut self) {
-        let elapsed_ms = self.started.elapsed().as_millis() as u64;
+        let elapsed_ms = rules::elapsed_milliseconds(self.started.elapsed().as_millis());
         if rules::publication_reported(elapsed_ms, self.attempts) {
             tracing::info!(
                 agent_id = %self.mutation.agent.id,

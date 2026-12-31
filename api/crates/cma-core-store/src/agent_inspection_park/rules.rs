@@ -497,7 +497,7 @@ pub fn retained_refusal<
         let held = holds_retained(prior, current.connection, current.binding, equal);
         let fields = ["revision", "epoch", "phase", "reason", "http_status"];
         #[cfg(verus_keep_ghost)]
-        proof! { assert(fields@ =~= inspection_park_retained_fields()); }
+        ::vstd::prelude::proof! { assert(fields@ =~= inspection_park_retained_fields()); }
         let same_report = same_fields(prior.marker, current.marker, &fields, same_field);
         if held && !prior.flags.inspection_confirmed {
             if !prior.flags.retry_claimed && !prior.flags.retry && same_report {
@@ -541,7 +541,7 @@ pub fn numbered_refusal<'a, T, G: Copy + Fn(&'a T, &'a T, &'static str) -> bool>
         ];
         let effect = ["operation", "originating_fence", "binding"];
         #[cfg(verus_keep_ghost)]
-        proof! {
+        ::vstd::prelude::proof! {
             assert(report@ =~= inspection_park_report_fields());
             assert(effect@ =~= inspection_park_effect_fields());
         }

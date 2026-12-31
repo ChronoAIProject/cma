@@ -94,3 +94,14 @@ fn a_parent_filter_binds_every_captured_field() {
     assert_eq!(filter.get("op_lease"), Some(&absent));
     assert_eq!(filter.len(), 20);
 }
+
+#[test]
+fn a_driver_failure_keeps_its_text() {
+    let error = mongodb::error::Error::from(std::io::Error::other("driver text"));
+    let text = error.to_string();
+    assert!(text.contains("driver text"));
+    assert!(matches!(
+        super::super::unavailable(error),
+        SandboxStoreError::Unavailable(kept) if kept == text
+    ));
+}

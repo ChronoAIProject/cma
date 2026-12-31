@@ -1,0 +1,8 @@
+--- a/src/agent_failure_pacing/discovery_rules.rs
++++ b/src/agent_failure_pacing/discovery_rules.rs
+@@ -81,4 +81,4 @@
+     MarkerReads {
+         inspection_park: work && inspection_park,
+-        ownership_hints: work && ownership_hints,
++        ownership_hints,
+     }

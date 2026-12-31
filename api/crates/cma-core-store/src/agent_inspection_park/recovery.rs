@@ -1,10 +1,11 @@
 //! Let the database operator requeue one observed park after a receiver repair.
 //! A numbered park names its operation lease; a retained park names its conversation.
 use super::*;
+use crate::agent_access_requests::worker_rules::exactly_one_match;
 
 impl CoreStore {
     /// The operator's view of the unconfirmed park that this Agent's current custody holds.
-    // formal: no decision — Read the reviewed fields of the current park.
+    // formal: blocked — Read the reviewed fields of the current park. | MongoDB driver | The driver returns the projected park or none. | agent_inspection_park::recovery_follows_the_progress_of_its_park
     pub async fn inspection_park_review(
         &self,
         agent: &str,
@@ -25,7 +26,7 @@ impl CoreStore {
     }
 
     /// Grant one retry to the exact park that the operator reviewed.
-    // formal: no decision — Set the retry on the current park with this identity and no earlier retry.
+    // formal: core — Set the retry on the current park with this identity and no earlier retry. | MongoDB driver | Update the one matching park and count the changed rows. | agent_access_requests::worker_rules::exactly_one_match
     pub async fn requeue_inspection_park(
         &self,
         agent: &str,
@@ -38,7 +39,7 @@ impl CoreStore {
             .agents()
             .update_one(filter, doc! {"$set": {format!("{FIELD}.retry"): true}})
             .await?;
-        Ok(result.modified_count == 1)
+        Ok(exactly_one_match(result.modified_count))
     }
 }
 

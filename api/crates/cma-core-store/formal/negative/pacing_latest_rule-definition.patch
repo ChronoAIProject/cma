@@ -1,0 +1,7 @@
+--- a/src/agent_failure_pacing/rules_spec.rs
++++ b/src/agent_failure_pacing/rules_spec.rs
+@@ -104,3 +104,3 @@
+         (Some(seconds), LatestDelay::Second(end)) =>
+-            end as int == if seconds + 300 < u64::MAX { seconds + 300 } else { u64::MAX as int },
++            end as int >= seconds,
+         (None, LatestDelay::Unread(kept)) => kept@ == now@,

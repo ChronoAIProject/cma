@@ -1,9 +1,9 @@
 use cma_core_store::agent_failure_pacing::{
     command_generation,
     rules::{
-        agent_unchanged, connection_failure_step, failure_evidence, pacing_applies, pacing_base,
-        pacing_delay, pacing_repeats, parent_unchanged, FailedRetry, FailureEvidence,
-        ObservedParents, PacedWork, StoredPacing,
+        agent_unchanged, connection_failure_step, failure_evidence, latest_delay, pacing_applies,
+        pacing_base, pacing_delay, pacing_repeats, parent_unchanged, FailedRetry, FailureEvidence,
+        LatestDelay, ObservedParents, PacedWork, StoredPacing,
     },
 };
 use mongodb::bson::{doc, Bson, Document};
@@ -190,4 +190,16 @@ fn one_changed_revision_wakes_the_work() {
     assert!(!parent_unchanged(3, Some(4), Some(3)));
     assert!(!parent_unchanged(3, Some(3), Some(4)));
     assert!(!parent_unchanged(3, None, Some(3)));
+}
+
+#[test]
+fn the_latest_delay_ends_in_five_minutes() {
+    let end = |seconds| match latest_delay("now", seconds) {
+        LatestDelay::Second(second) => Ok(second),
+        LatestDelay::Unread(now) => Err(now),
+    };
+    assert_eq!(end(Some(0)), Ok(300));
+    assert_eq!(end(Some(u64::MAX - 300)), Ok(u64::MAX));
+    assert_eq!(end(Some(u64::MAX - 299)), Ok(u64::MAX));
+    assert_eq!(end(None), Err("now"));
 }

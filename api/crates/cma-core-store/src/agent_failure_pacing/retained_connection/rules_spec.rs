@@ -136,4 +136,14 @@ pub open spec fn parent_fence_range_rule(result: ParentFenceRange) -> bool {
     &&& result.below == i64::MAX
 }
 
+pub open spec fn park_readback_rule<T>(stored: StoredPark<T>, result: ParkReadback<T>) -> bool {
+    &&& result is Settled <==> stored is Missing
+    &&& result is Corrupt <==> stored is Other
+    &&& stored matches StoredPark::Document(park) ==> result == ParkReadback::Compare(park)
+}
+
+pub open spec fn marker_clear_rule<T>(prior: Option<&T>, result: bool) -> bool {
+    match prior { Some(_) => result, None => !result }
+}
+
 }

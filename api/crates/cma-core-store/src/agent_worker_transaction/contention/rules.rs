@@ -60,3 +60,13 @@ pub fn retry_waits(attempt: usize) -> bool {
 pub fn publication_reported(elapsed_ms: u64, attempts: usize) -> bool {
     elapsed_ms >= 100 || attempts > 1
 }
+
+// Rule — An elapsed time keeps its milliseconds, or the largest number that the report can hold.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures elapsed_time_rule(milliseconds, result)))]
+pub fn elapsed_milliseconds(milliseconds: u128) -> u64 {
+    if milliseconds <= u64::MAX as u128 {
+        milliseconds as u64
+    } else {
+        u64::MAX
+    }
+}

@@ -1,79 +1,42 @@
 //! Type-guard every partial BSON expression; Mongo $and does not short circuit.
+use super::query_rules::{
+    hold_numbers, hold_optional, hold_texts, lifecycle_name, parent_join, quiet_parent,
+    EqualColumns,
+};
 use super::*;
 use crate::core_store::SANDBOXES;
 
 const MAX_BYTES: i64 = 4096;
+const PARENT: &str = "$_ownership_retry_parent";
 
-const STRINGS: &[(&str, &str)] = &[
-    ("owner", "$record.owner"),
-    ("sandbox", "$record.sandbox_id"),
-    ("workspace", "$record.workspace_id"),
-    ("worktree", "$record.worktree_id"),
-    ("conversation", "$record.conversation.conversation_id"),
-    ("ready_at", "$record.work.ready_at"),
-    (
-        "runtime_id",
-        "$_ownership_retry_parent.record.runtime.runtime_id",
-    ),
-    (
-        "runtime_version",
-        "$_ownership_retry_parent.record.runtime.runtime_version",
-    ),
-    (
-        "bound_at",
-        "$_ownership_retry_parent.record.runtime.bound_at",
-    ),
-];
-const NUMBERS: &[(&str, &str, i64, i64)] = &[
-    (
-        "generation",
-        "$record.conversation.runtime_generation",
-        1,
-        i64::MAX,
-    ),
-    ("attempts", "$record.work.attempts", 0, u32::MAX as i64),
-    (
-        "command_generation",
-        "$agent_command_admission_fence",
-        0,
-        i64::MAX,
-    ),
-    (
-        "high_water",
-        "$_ownership_retry_parent.record.lifecycle.runtime_generation_high_water",
-        0,
-        i64::MAX,
-    ),
-];
-
-// formal: no decision — Build a type test for one stored path.
+// formal: blocked — Build a type test for one stored path. | MongoDB aggregation | The server evaluates the fixed expression on the stored value. | ownership_hold::an_enabled_hint_is_checked_with_the_reader_bounds
 fn is_type(path: &str, types: &[&str]) -> Document {
     doc! {"$in": [{"$type": path}, types]}
 }
-// formal: no decision — Read a stored text or the empty text.
+// formal: blocked — Read a stored text or the empty text. | MongoDB aggregation | The server evaluates the fixed expression on the stored value. | ownership_hold::an_enabled_hint_is_checked_with_the_reader_bounds
 fn string(path: &str) -> Document {
     doc! {"$cond": [is_type(path, &["string"]), path, ""]}
 }
-// formal: no decision — Build the 1 to 512 byte test for one stored text.
+// formal: blocked — Build the 1 to 512 byte test for one stored text. | MongoDB aggregation | The server evaluates the fixed expression on the stored value. | ownership_hold::an_enabled_hint_is_checked_with_the_reader_bounds
 fn bounded_string(path: &str) -> Document {
     doc! {"$and": [is_type(path, &["string"]),
     {"$gt": [{"$strLenBytes": string(path)}, 0]},
     {"$lte": [{"$strLenBytes": string(path)}, 512]}]}
 }
-// formal: no decision — Build the integer type and range test for one stored path.
+// formal: blocked — Build the integer type and range test for one stored path. | MongoDB aggregation | The server evaluates the fixed expression on the stored value. | ownership_hold::an_enabled_hint_is_checked_with_the_reader_bounds
 fn number(path: &str, min: i64, max: i64) -> Document {
     doc! {"$and": [is_type(path, &["int", "long"]), {"$gte": [path, min]}, {"$lte": [path, max]}]}
 }
-// formal: no decision — Read a stored object or the empty object.
+// formal: blocked — Read a stored object or the empty object. | MongoDB aggregation | The server evaluates the fixed expression on the stored value. | ownership_hold::an_enabled_hint_is_checked_with_the_reader_bounds
 fn object(path: &str) -> Document {
     doc! {"$cond": [is_type(path, &["object"]), path, {}]}
 }
-// formal: no decision — Read a missing value as null.
+// formal: blocked — Read a missing value as null. | MongoDB aggregation | The server evaluates the fixed expression on the stored value. | ownership_hold::an_enabled_hint_is_checked_with_the_reader_bounds
 fn normalized(path: &str) -> Document {
     doc! {"$ifNull": [path, Bson::Null]}
 }
 
-// formal: no decision — Build the version and protocol relation of the retained work reader.
+// formal: blocked — Build the version and protocol relation of the retained work reader. | MongoDB aggregation | The server evaluates the fixed expression on the joined parent. | ownership_hold::an_enabled_hint_is_checked_with_the_reader_bounds
 fn parent_schema() -> Document {
     use crate::work_schema::{
         MANAGED_MACHINE_ORIGIN_VERSION, PREPARED_VERSION, RENEWED_VERSION,
@@ -111,7 +74,7 @@ fn parent_schema() -> Document {
     ]}
 }
 
-// formal: no decision — Build the stored hint check with the same bounds as the reader.
+// formal: blocked — Build the stored hint check with the same bounds as the reader. | MongoDB aggregation | The server evaluates the fixed expression on the stored hint. | ownership_hold::an_enabled_hint_is_checked_with_the_reader_bounds
 pub fn active(now: &Bson) -> Document {
     let h = format!("${FIELD}");
     let mut valid = vec![
@@ -136,11 +99,15 @@ pub fn active(now: &Bson) -> Document {
     ] {
         valid.push(is_type(&format!("{h}.{field}"), &["int", "long"]));
     }
-    for (field, _) in STRINGS {
-        valid.push(bounded_string(&format!("{h}.key.{field}")));
+    for column in hold_texts() {
+        valid.push(bounded_string(&format!("{h}.key.{}", column.key)));
     }
-    for (field, _, min, max) in NUMBERS {
-        valid.push(number(&format!("{h}.key.{field}"), *min, *max));
+    for column in hold_numbers() {
+        valid.push(number(
+            &format!("{h}.key.{}", column.key),
+            column.from,
+            column.to,
+        ));
     }
     let boot = format!("{h}.key.boot_id");
     let provision = format!("{h}.key.provision_generation");
@@ -158,77 +125,47 @@ pub fn active(now: &Bson) -> Document {
     doc! {"$and": valid}
 }
 
-// formal: no decision — Drop the held Agents only when hints are enabled, with the same key comparison as the reader.
+// formal: core — Drop the held Agents only when hints are enabled, with the same key comparison as the reader. | MongoDB aggregation | Render the join, the quiet parent and each compared column; the server joins the exact parent and removes the rows whose hint holds. | agent_failure_pacing::ownership::query_rules::hold_numbers
 pub fn filter(enabled: bool, now: &Bson) -> Vec<Document> {
     if !enabled {
         return vec![];
     }
-    let h = format!("${FIELD}.key");
-    let p = "$_ownership_retry_parent.record";
     // `active(now)` gates the `$lookup` sub-pipeline via `$$active`. When it
     // is false, `_ownership_retry_parents` is empty, `_ownership_retry_parent`
     // is missing, and the parent checks below evaluate to false without
     // duplicating the hint validation AST.
-    let mut equal = vec![
-        super::super::discovery::retained_connection(),
-        doc! {"$eq": [format!("{p}.status"), "active"]},
-        doc! {"$eq": [format!("{p}.id"), "$record.sandbox_id"]},
-        doc! {"$eq": [format!("{p}.owner"), "$record.owner"]},
-        doc! {"$eq": ["$_ownership_retry_parent._id", "$record.sandbox_id"]},
-        doc! {"$eq": ["$_ownership_retry_parent.owner", "$record.owner"]},
-        doc! {"$eq": ["$_ownership_retry_parent.revision", format!("{p}.revision")]},
-        is_type("$_ownership_retry_parent.revision", &["long"]),
-        number("$_ownership_retry_parent.revision", 1, i64::MAX),
-        number(&format!("{p}.revision"), 1, i64::MAX),
-        parent_schema(),
-    ];
-    for field in ["requested_stop_reason", "deleted_at"] {
-        equal.push(doc! {"$eq": [normalized(&format!("$record.{field}")), Bson::Null]});
+    let mut equal = joined_parent();
+    let h = format!("${FIELD}.key");
+    for column in hold_texts() {
+        equal.push(doc! {"$eq": [format!("{h}.{}", column.key), column.stored]});
     }
-    for field in [
-        "checkpoint_capture",
-        "runtime_update",
-        "runtime_provision",
-        "suspended_runtime",
-        "home_recovery",
-        "unpublished_recovery",
-    ] {
-        equal.push(doc! {"$eq": [normalized(&format!("{p}.lifecycle.{field}")), Bson::Null]});
+    for column in hold_numbers() {
+        let missing = is_type(column.stored, &["missing"]);
+        let mut present = number(column.stored, column.from, column.to);
+        if column.long_only {
+            present = doc! {"$and": [is_type(column.stored, &["long"]), present]};
+        }
+        let mut current = Bson::String(column.stored.into());
+        if column.missing_is_zero {
+            present = doc! {"$or": [missing.clone(), present]};
+            current = Bson::Document(doc! {"$cond": [missing, 0_i64, column.stored]});
+        }
+        equal.push(present);
+        equal.push(doc! {"$eq": [format!("{h}.{}", column.key), current]});
     }
-    equal.push(doc! {"$or": [
-        {"$eq": [normalized(&format!("{p}.lifecycle.retirement_archive")), Bson::Null]},
-        {"$ne": [normalized(&format!("{p}.lifecycle.retirement_archive.verified")), Bson::Null]},
-    ]});
-    for (field, path) in STRINGS {
-        equal.push(doc! {"$eq": [format!("{h}.{field}"), *path]});
-    }
-    for (field, path, min, max) in NUMBERS {
-        let default_zero = matches!(*field, "command_generation" | "high_water");
-        equal.push(if default_zero {
-            let present = if *field == "command_generation" {
-                doc! {"$and": [is_type(path, &["long"]), number(path, *min, *max)]}
-            } else {
-                number(path, *min, *max)
-            };
-            doc! {"$or": [is_type(path, &["missing"]), present]}
+    let optional = hold_optional();
+    for field in [optional.boot, optional.provision] {
+        let stored = format!("{PARENT}.record.runtime.{field}");
+        let current = if optional.missing_is_null {
+            Bson::Document(normalized(&stored))
         } else {
-            number(path, *min, *max)
-        });
-        let current = if default_zero {
-            Bson::Document(doc! {"$cond": [is_type(path, &["missing"]), 0_i64, *path]})
-        } else {
-            Bson::String((*path).into())
+            Bson::String(stored)
         };
         equal.push(doc! {"$eq": [format!("{h}.{field}"), current]});
     }
-    for field in ["boot_id", "provision_generation"] {
-        equal.push(
-            doc! {"$eq": [format!("{h}.{field}"), normalized(&format!("{p}.runtime.{field}"))]},
-        );
-    }
-    let provision = format!("{p}.runtime.provision_generation");
+    let provision = format!("{PARENT}.record.runtime.{}", optional.provision);
     equal.push(
-        doc! {"$or": [is_type(&provision, &["null", "missing"]), number(&provision, 1, i64::MAX)]},
+        doc! {"$or": [is_type(&provision, &["null", "missing"]), number(&provision, optional.provision_from, i64::MAX)]},
     );
     vec![
         doc! {"$lookup": {"from": SANDBOXES,
@@ -250,4 +187,40 @@ pub fn filter(enabled: bool, now: &Bson) -> Vec<Document> {
         doc! {"$match": {"$expr": {"$not": [{"$and": equal}]}}},
         doc! {"$unset": ["_ownership_retry_parents", "_ownership_retry_parent"]},
     ]
+}
+
+// formal: core — Match the exact, quiet parent of an Agent that may reattach. | MongoDB aggregation | Add the fixed reattachment and version conditions to each pair of equal columns, the status and each absent column. | agent_failure_pacing::ownership::query_rules::quiet_parent
+fn joined_parent() -> Vec<Document> {
+    let join = parent_join();
+    let parent = quiet_parent();
+    let same = |pair: &EqualColumns| doc! {"$eq": [pair.parent, pair.other]};
+    let absent = |path: &str| doc! {"$eq": [normalized(path), Bson::Null]};
+    let mut equal = vec![
+        super::super::discovery::retained_connection(),
+        doc! {"$eq": [format!("{PARENT}.record.status"), parent.status.name()]},
+        same(&join.record_id),
+        same(&join.record_owner),
+        same(&join.row_id),
+        same(&join.row_owner),
+        same(&join.revisions),
+        is_type(join.revisions.parent, &["long"]),
+        number(join.revisions.parent, join.revision_from, i64::MAX),
+        number(join.revisions.other, join.revision_from, i64::MAX),
+        parent_schema(),
+    ];
+    equal.extend(
+        join.agent_absent
+            .map(|field| absent(&format!("$record.{field}"))),
+    );
+    let lifecycle = format!("{PARENT}.record.lifecycle");
+    for work in parent.absent {
+        equal.push(absent(&format!("{lifecycle}.{}", lifecycle_name(work))));
+    }
+    if parent.archive_settled {
+        equal.push(doc! {"$or": [
+            absent(&format!("{lifecycle}.retirement_archive")),
+            {"$ne": [normalized(&format!("{lifecycle}.retirement_archive.verified")), Bson::Null]},
+        ]});
+    }
+    equal
 }

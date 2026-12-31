@@ -13,9 +13,11 @@ use mongodb::{
 use serde::{Deserialize, Serialize};
 
 use crate::CoreStore;
+use query_rules::{hint_event_level, EventLevel};
 use rules::{HoldAgent, HoldHint, HoldKey, HoldNumbers, HoldSandbox, HoldTime};
 
 pub mod discovery;
+pub mod query_rules;
 pub mod rules;
 #[cfg(test)]
 mod tests;
@@ -94,7 +96,7 @@ impl Key {
         rules::hold_key_valid(&texts, boot, &self.facts().numbers)
     }
 
-    // formal: no decision — Borrow every field of the key.
+    // formal: blocked — Borrow every field of the key. | Rust String borrow | Every text is borrowed and every number is copied unchanged. | ownership_hold::any_changed_custody_ends_the_hold
     fn facts(&self) -> HoldKey<'_> {
         HoldKey {
             owner: &self.owner,
@@ -153,7 +155,7 @@ enum Reason {
     ChallengeLifetimeMismatch,
 }
 
-// formal: no decision — Emit one bounded event outside the request span.
+// formal: core — Emit one bounded event outside the request span, as a warning only when the hint could not be read. | tracing subscriber | A detached root span carries only the fixed event, the reason name and the duration. | agent_failure_pacing::ownership::query_rules::hint_event_level
 fn emit(event: &'static str, reason: Option<Reason>) {
     // JSON tracing includes the current span even for parent:none events.
     // Enter a detached, field-free root so request payloads cannot be inherited.
@@ -168,14 +170,13 @@ fn emit(event: &'static str, reason: Option<Reason>) {
         Reason::ChallengeProtocolMismatch => "challenge_protocol_mismatch",
         Reason::ChallengeLifetimeMismatch => "challenge_lifetime_mismatch",
     });
-    if event == "unavailable" {
-        tracing::warn!(target: "ownership_retry_hint", parent: None,
+    match hint_event_level(event) {
+        EventLevel::Warn => tracing::warn!(target: "ownership_retry_hint", parent: None,
             event, reason, phase = "challenge", duration_ms = HOLD_MS,
-            "Ownership reconnect hint unavailable");
-    } else {
-        tracing::debug!(target: "ownership_retry_hint", parent: None,
+            "Ownership reconnect hint unavailable"),
+        EventLevel::Debug => tracing::debug!(target: "ownership_retry_hint", parent: None,
             event, reason, phase = "challenge", duration_ms = HOLD_MS,
-            "Ownership reconnect hint decision");
+            "Ownership reconnect hint decision"),
     }
 }
 
@@ -257,13 +258,13 @@ fn valid_observation_id(value: &str) -> bool {
 }
 
 /// Whether this row carries a hint that is worth the parent read.
-// formal: no decision — Report the presence of a current hint.
+// formal: core — Report the presence of a current hint. | BSON dates | Decode the stored hint and place the time in its interval. | agent_failure_pacing::ownership::rules::hold_time
 pub fn hint_is_current(row: &Document, now: DateTime) -> bool {
     Hint::current(row, now).is_some()
 }
 
 /// Record that the hint could not be read within its budget.
-// formal: no decision — Emit the fixed unavailable event.
+// formal: blocked — Emit the fixed unavailable event. | tracing subscriber | The event carries no reason. | ownership_hold::a_reported_hint_names_only_its_fixed_fields
 pub fn hint_unavailable() {
     emit("unavailable", None);
 }
@@ -282,14 +283,14 @@ pub fn holds(row: &Document, agent: &Agent, parent: &Sandbox, now: DateTime) -> 
     active
 }
 
-// formal: no decision — Keep the driver text of a failed read.
+// formal: blocked — Keep the driver text of a failed read. | MongoDB error text | The driver formats its own error. | work_discovery_documents::an_unreachable_store_keeps_the_driver_text
 fn unavailable(error: impl std::fmt::Display) -> SandboxStoreError {
     SandboxStoreError::Unavailable(error.to_string())
 }
 
 impl CoreStore {
     /// Read one Agent beside the clock that discovery uses, including inside the claim transaction.
-    // formal: no decision — Read one row and its server time within the budget.
+    // formal: blocked — Read one row and its server time within the budget. | MongoDB driver | The driver evaluates the supplied clock beside the row in the supplied session. | ownership_hold::a_current_hint_holds_only_its_exact_agent
     pub async fn agent_at_hint_time(
         &self,
         id: &AgentId,

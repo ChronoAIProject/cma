@@ -2,6 +2,7 @@ mod connection_scope_client;
 use cma_sandbox_domain::{status::*, SandboxCredentialRefusal, SandboxModelError};
 use vstd::prelude::*;
 
+mod connection_recovery_client;
 mod connection_scope_client;
 mod first_message_shape_client;
 

@@ -449,3 +449,11 @@ fn a_confirmation_needs_its_own_claim() {
     };
     assert_eq!(plan(&waiting, &stop, &bound, same), ConfirmPlan::Conflict);
 }
+
+#[test]
+fn an_operator_line_names_only_the_digest() {
+    assert_eq!(
+        cma_core_store::agent_inspection_park::agent_hash(&layer2_core::AgentId("abc".into())),
+        "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+    );
+}

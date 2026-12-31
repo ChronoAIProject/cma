@@ -9,7 +9,7 @@ use crate::CoreStore;
 pub mod rules;
 use rules::{select_admission, StoredAdmission, StoredFlag, StoredRequest};
 
-// formal: no decision — Name an absent flag, a boolean, or a value of another type.
+// formal: blocked — Name an absent flag, a boolean, or a value of another type. | BSON value type | A BSON boolean keeps its value; any other type is named as malformed. | creation_admission::typed_flags_reach_only_their_owner
 fn flag(request: &Document, key: &str) -> StoredFlag {
     match request.get(key) {
         None => StoredFlag::Missing,
@@ -47,7 +47,7 @@ fn admission(record: &Document, owner: &str) -> Option<AgentCreateAdmission> {
 
 impl CoreStore {
     /// The original durable admission of a lifecycle-created Agent, if its record still exists.
-    // formal: no decision — Read one projected row by its operation identity within 200 ms.
+    // formal: core — Read one projected row by its operation identity within 200 ms. | MongoDB driver | Only a lifecycle Agent has an operation; the owner check judges the row. | agent_worker_store::creation_admission::rules::select_admission
     pub async fn agent_create_admission(
         &self,
         agent: &Agent,

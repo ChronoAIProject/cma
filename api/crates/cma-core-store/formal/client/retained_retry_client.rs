@@ -182,4 +182,17 @@ fn a_parent_fence_can_still_advance() {
     assert(range.stored_type@ == "long"@ && range.from == 0 && range.below == i64::MAX); // checks parent_fence_range_rule with retained_retry_client::a_parent_fence_can_still_advance in retained_retry::captured_fields_keep_their_value_or_absence
 }
 
+fn only_a_missing_park_settles_the_confirmation() {
+    let missing = park_readback::<u64>(StoredPark::Missing);
+    let stored = park_readback(StoredPark::Document(7u64));
+    let other = park_readback::<u64>(StoredPark::Other);
+    assert(missing is Settled && stored == ParkReadback::Compare(7u64) && other is Corrupt); // checks park_readback_rule with retained_retry_client::only_a_missing_park_settles_the_confirmation in retained_retry::only_a_missing_park_settles_the_confirmation
+}
+
+fn any_captured_marker_is_cleared(marker: &u64) {
+    let captured = marker_cleared(Some(marker));
+    let absent = marker_cleared::<u64>(None);
+    assert(captured && !absent); // checks marker_clear_rule with retained_retry_client::any_captured_marker_is_cleared in retained_retry::any_captured_marker_is_cleared
+}
+
 }

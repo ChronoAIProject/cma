@@ -3,14 +3,17 @@ pub use super::discovery_probe::{
     marker_probe_filter, ordinary_probe_filter, paced_probe_filter, pacing_latest, pipeline_hint,
     startup_pipeline, DiscoveryScope, DUE_WORK_INDEX, PACED_WORK_INDEX,
 };
-use super::discovery_rules::{startup_page_accepted, startup_row_accepted, StartupRow};
+use super::discovery_rules::{
+    cooldown_match, discovery_plan, named_startup_owners, startup_page_accepted,
+    startup_row_accepted, DiscoveryArms, DiscoveryRequest, HeldOperation, HeldStep, RefusedStep,
+    StartupRow,
+};
 use super::*;
 use crate::core_store::{SANDBOXES, WORKSPACES, WORKTREES};
 use crate::create_rollback::STARTUP_UNCLAIMED;
 use crate::AGENTS;
 use layer2_core::agent_ownership::{DuePage, ScopedCandidate, ScopedCursor, WorkScope};
 use layer2_core::sandbox::store::{AgentWorkDiscovery, PendingAgentWork, StartupWorkFilter};
-use layer2_core::sandbox::AgentStatus;
 use layer2_core::{sandbox_shard_id, AgentId, SandboxId};
 use mongodb::Collection;
 
@@ -92,8 +95,10 @@ impl CoreStore {
                 });
             }
             let row: Document = cursor.deserialize_current().map_err(unavailable)?;
-            let id = AgentId(row.get_str("_id").map_err(corrupt_candidate)?.to_owned());
-            let ready_at = row.get_str("work_ready_at").map_err(corrupt_candidate)?;
+            let corrupt =
+                |error: mongodb::bson::error::Error| SandboxStoreError::Corrupt(error.to_string());
+            let id = AgentId(row.get_str("_id").map_err(corrupt)?.to_owned());
+            let ready_at = row.get_str("work_ready_at").map_err(corrupt)?;
             next_key = Some((ready_at.to_owned(), id.clone()));
             if let Some(candidate) = startup_row(scope, &row, &id, ready_at) {
                 candidates.push(candidate);
@@ -107,7 +112,7 @@ impl CoreStore {
         })
     }
 
-    // formal: no decision — List the startup owners whose member row shows that they ended.
+    // formal: core — List the named startup owners whose member row shows that they ended. | MongoDB driver | The driver reads the owners of the scanned shards, then keeps those in the terminated set by majority from the primary. | agent_failure_pacing::discovery_rules::named_startup_owners
     async fn terminated_startup_owners(
         &self,
         scope: &WorkScope<'_>,
@@ -132,16 +137,10 @@ impl CoreStore {
             )
             .await
             .map_err(unavailable)?;
-        let foreign: Vec<String> = owners
-            .into_iter()
-            .filter_map(|value| match value {
-                Bson::String(member) if !member.is_empty() => Some(member),
-                _ => None,
-            })
-            .collect();
-        if foreign.is_empty() {
+        let owners: Vec<Option<&str>> = owners.iter().map(Bson::as_str).collect();
+        let Some(foreign) = named_startup_owners(&owners) else {
             return Ok(Vec::new());
-        }
+        };
         let mut termination = members.terminated;
         termination.insert("_id", doc! {"$in": foreign});
         let rows: Vec<Document> = members
@@ -193,12 +192,7 @@ fn startup_row(
     })
 }
 
-// formal: no decision — Keep the decoder text of a row without an identity or time.
-fn corrupt_candidate(error: mongodb::bson::error::Error) -> SandboxStoreError {
-    SandboxStoreError::Corrupt(error.to_string())
-}
-
-// formal: no decision — Build the discovery of unclaimed work.
+// formal: core — Build the discovery of unclaimed work. | MongoDB aggregation | Pass every argument unchanged to the pipeline builder. | agent_failure_pacing::discovery_rules::discovery_plan
 pub fn filtered_pipeline_scoped(
     context: &DiscoveryContext,
     now: &str,
@@ -211,7 +205,7 @@ pub fn filtered_pipeline_scoped(
 
 /// Ownership recovery may replace a previous epoch's live worker claim. Keep
 /// the same pacing/wakeup predicates and paginate before choosing local owners.
-// formal: no decision — Build the discovery of all work, claimed work included.
+// formal: core — Build the discovery of all work, claimed work included. | MongoDB aggregation | Pass every argument unchanged to the pipeline builder. | agent_failure_pacing::discovery_rules::discovery_plan
 pub fn filtered_owned_pipeline_scoped(
     context: &DiscoveryContext,
     now: &str,
@@ -223,9 +217,24 @@ pub fn filtered_owned_pipeline_scoped(
     build_scoped(context, now, limit, after, true, filter, scope)
 }
 
+// formal: no decision — Name the requested arms, hints and claim state of one discovery.
+fn request(
+    context: &DiscoveryContext,
+    include_claimed: bool,
+    scope: DiscoveryScope,
+) -> DiscoveryRequest {
+    DiscoveryRequest {
+        ordinary: scope.ordinary,
+        paced: scope.paced,
+        hints: scope.ownership_hints,
+        hints_enabled: context.ownership_hints,
+        include_claimed,
+    }
+}
+
 /// Owned discovery needs claim metadata. On single-arm ordinary sweeps, project it directly from
 /// the scanned Agent document instead of self-joining `agents` via `$lookup`.
-// formal: no decision — Project the claim metadata directly, or join it after a paced union.
+// formal: core — Project the claim metadata directly, or join it after a paced union. | MongoDB aggregation | Name the requested arms, then encode the selected final stage. | agent_failure_pacing::discovery_rules::discovery_plan
 pub fn filtered_owned_candidates_pipeline_scoped(
     context: &DiscoveryContext,
     now: &str,
@@ -236,14 +245,15 @@ pub fn filtered_owned_candidates_pipeline_scoped(
     projection: Document,
 ) -> Vec<Document> {
     let mut pipeline = filtered_owned_pipeline_scoped(context, now, limit, after, filter, scope);
-    if scope.is_empty() {
-        return pipeline;
-    }
-    if scope.ordinary && !scope.paced {
-        if let Some(last) = pipeline.last_mut() {
-            *last = doc! {"$project": projection};
+    match discovery_plan(&request(context, true, scope)).arms {
+        DiscoveryArms::Empty => return pipeline,
+        DiscoveryArms::Due => {
+            if let Some(last) = pipeline.last_mut() {
+                *last = doc! {"$project": projection};
+            }
+            return pipeline;
         }
-        return pipeline;
+        DiscoveryArms::Paced | DiscoveryArms::Union => {}
     }
     pipeline.extend([
         doc! {"$lookup": {
@@ -259,7 +269,7 @@ pub fn filtered_owned_candidates_pipeline_scoped(
     pipeline
 }
 
-// formal: no decision — Build the bounded arms of the given scope as one MongoDB pipeline.
+// formal: core — Build the bounded arms of the given scope as one MongoDB pipeline. | MongoDB aggregation | Name the requested arms, then encode the conditions of each selected arm before its sort and limit. | agent_failure_pacing::discovery_rules::discovery_plan
 fn build_scoped(
     context: &DiscoveryContext,
     now: &str,
@@ -269,7 +279,8 @@ fn build_scoped(
     filter: AgentWorkDiscovery<'_>,
     scope: DiscoveryScope,
 ) -> Vec<Document> {
-    if scope.is_empty() {
+    let plan = discovery_plan(&request(context, include_claimed, scope));
+    if plan.arms == DiscoveryArms::Empty {
         return vec![
             doc! {"$match": {"_id": {"$in": Vec::<Bson>::new()}}},
             doc! {"$project": {"_id": 1}},
@@ -328,7 +339,7 @@ fn build_scoped(
     if !excluded.is_empty() {
         available.insert("$nor", excluded);
     }
-    if !include_claimed {
+    if plan.unclaimed_only {
         available.insert(
             "$or",
             vec![
@@ -340,8 +351,9 @@ fn build_scoped(
     if let Some(after) = after {
         available.insert("_id", doc! {"$gt": after});
     }
-    let include_ownership_hints = scope.ownership_hints && context.ownership_hints;
-    let ordinary_arm = scope.ordinary.then(|| {
+    let include_ownership_hints = plan.hints;
+    let due = matches!(plan.arms, DiscoveryArms::Due | DiscoveryArms::Union);
+    let ordinary_arm = due.then(|| {
         let mut ordinary = available.clone();
         ordinary.insert("work_ready_at", doc! {"$lte": now});
         ordinary.insert("$expr", doc! {"$not": [candidate.clone()]});
@@ -361,8 +373,8 @@ fn build_scoped(
         arm.extend(page(limit));
         arm
     });
-    if !scope.paced {
-        return ordinary_arm.expect("non-empty scope has at least one arm");
+    if plan.arms == DiscoveryArms::Due {
+        return ordinary_arm.expect("a due arm was built");
     }
 
     // Only future paced work needs the three exact parent-index probes. Both
@@ -441,7 +453,7 @@ fn build_scoped(
     pipeline
 }
 
-// formal: no decision — Build the stored form of the domain reattachment check.
+// formal: blocked — Build the stored form of the domain reattachment check. | MongoDB aggregation | The server evaluates the fixed expression on each row. | work_discovery_documents::delayed_work_is_matched_against_its_stored_hint
 pub(super) fn retained_connection() -> Document {
     doc! {"$and": [
         {"$in": ["$record.status", ["ready", "working", "waiting_approval"]]},
@@ -462,7 +474,7 @@ pub(super) fn retained_connection() -> Document {
     ]}
 }
 
-// formal: no decision — Build the stored form of an unstarted Agent without other work.
+// formal: blocked — Build the stored form of an unstarted Agent without other work. | MongoDB query | The server matches the fixed condition on each row. | work_discovery_documents::a_startup_hold_excludes_only_unstarted_siblings
 pub(super) fn startup_candidate() -> Document {
     // An Agent with uncertain runtime work, or an explicit control step, must
     // remain visible even when its siblings are waiting for the same Sandbox.
@@ -478,7 +490,7 @@ pub(super) fn startup_candidate() -> Document {
     }
 }
 
-// formal: no decision — Build the exact match for one refused acquisition, or none for an unstorable number.
+// formal: core — Build the exact match for one refused acquisition, or none for an unstorable number. | MongoDB query and BSON | Name the refused step, then encode the selected operation, skill and message conditions with their stored numbers. | agent_failure_pacing::discovery_rules::cooldown_match
 pub(super) fn acquisition_cooldown((id, work): (&AgentId, &PendingAgentWork)) -> Option<Document> {
     use cma_kit_mongo::record_bson;
     let mut exact = doc! {
@@ -491,21 +503,33 @@ pub(super) fn acquisition_cooldown((id, work): (&AgentId, &PendingAgentWork)) ->
     if let Some(revision) = work.control_revision {
         exact.insert("record.revision", i64::try_from(revision).ok()?);
     }
-    if let Some((kind, operation_id, fence, phase)) = &work.operation {
-        exact.extend(doc! {
-            "op_lease.op_kind": record_bson(kind).ok()?,
-            "op_lease.op_id": operation_id,
-            "op_lease.op_fence": i64::try_from(*fence).ok()?,
-            "op_lease.phase": record_bson(phase).ok()?,
-        });
-    } else if work.status == AgentStatus::Starting {
-        exact.insert("op_lease.op_kind", doc! {"$ne": "start_agent"});
+    let held = cooldown_match(&RefusedStep {
+        status: work.status,
+        operation: work.operation.is_some(),
+        skill: work.skill.is_some(),
+        first_message: work.first_message.is_some(),
+    });
+    match held.operation {
+        HeldOperation::Exact => {
+            let (kind, operation_id, fence, phase) = work.operation.as_ref()?;
+            exact.extend(doc! {
+                "op_lease.op_kind": record_bson(kind).ok()?,
+                "op_lease.op_id": operation_id,
+                "op_lease.op_fence": i64::try_from(*fence).ok()?,
+                "op_lease.phase": record_bson(phase).ok()?,
+            });
+        }
+        HeldOperation::NotStarting => {
+            exact.insert("op_lease.op_kind", doc! {"$ne": "start_agent"});
+        }
+        HeldOperation::Unchecked => {}
     }
-    if work.status == AgentStatus::Ready {
+    if let Some(ready) = held.ready {
         exact.insert("record.requested_stop_reason", Bson::Null);
         let skill = doc! {"$cond": [{"$isArray": "$record.work.live_skills"},
         {"$arrayElemAt": ["$record.work.live_skills", -1]}, Bson::Null]};
-        let pending_skill = if let Some((operation_id, fence)) = &work.skill {
+        let pending_skill = if ready.skill == HeldStep::Exact {
+            let (operation_id, fence) = work.skill.as_ref()?;
             doc! {"$and": [
                 {"$eq": ["$$skill.status", "pending"]},
                 {"$eq": ["$$skill.origin.operation_id", {"$literal": operation_id}]},
@@ -521,7 +545,8 @@ pub(super) fn acquisition_cooldown((id, work): (&AgentId, &PendingAgentWork)) ->
             "$expr",
             doc! {"$let": {"vars": {"skill": skill}, "in": pending_skill}},
         );
-        if let Some((origin, attempt, recovery, dispatch)) = &work.first_message {
+        if ready.first_message == HeldStep::Exact {
+            let (origin, attempt, recovery, dispatch) = work.first_message.as_ref()?;
             let dispatch = if *dispatch == 0 {
                 Bson::Document(doc! {"$in": [Bson::Int64(0), Bson::Null]})
             } else {
@@ -544,7 +569,7 @@ pub(super) fn acquisition_cooldown((id, work): (&AgentId, &PendingAgentWork)) ->
     Some(exact)
 }
 
-// formal: no decision — Build the stable order, the page limit and the identity projection.
+// formal: blocked — Build the stable order, the page limit and the identity projection. | MongoDB aggregation | The server sorts before the limit. | work_discovery_documents::a_startup_hold_excludes_only_unstarted_siblings
 fn page(limit: u16) -> [Document; 3] {
     [
         doc! {"$sort": {"_id": 1}},

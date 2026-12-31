@@ -174,7 +174,7 @@ fn candidate(
     ))
 }
 
-// formal: no decision — Borrow the stored identity fields; a missing or differently typed field is absent.
+// formal: blocked — Borrow the stored identity fields; a missing or differently typed field is absent. | BSON typed readers | Each reader yields the typed value or nothing; the candidate rule judges every field. | recovery_discovery::a_candidate_names_its_own_request
 fn stored_row<'a>(row: &'a Document, work: &'a Document) -> CandidateRow<'a> {
     CandidateRow {
         format: row.get_i64("format_version").ok(),

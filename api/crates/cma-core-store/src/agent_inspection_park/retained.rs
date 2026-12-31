@@ -69,7 +69,7 @@ pub fn connection(row: &Document) -> Option<Document> {
 }
 
 /// The earlier marker with the retained conversation and parent binding that it names.
-// formal: no decision — Decode the earlier park and borrow its two stored documents.
+// formal: core — Decode the earlier park and borrow its two stored documents. | BSON | A missing value is no park; any other value must pass the marker check. | agent_inspection_park::rules::retained_marker_valid
 fn prior_retained<'a>(
     agent: &str,
     prior: Option<&'a Bson>,
@@ -87,12 +87,12 @@ fn prior_retained<'a>(
     }))
 }
 
-// formal: no decision — Compare two stored documents exactly, including the order of their fields.
+// formal: blocked — Compare two stored documents exactly, including the order of their fields. | BSON equality | The library compares the two complete documents. | agent_inspection_park::a_repeated_refusal_keeps_its_retained_park
 pub(crate) fn same_document(stored: &Document, current: &Document) -> bool {
     stored == current
 }
 
-// formal: no decision — Compare one stored field exactly; a missing field equals only a missing field.
+// formal: blocked — Compare one stored field exactly; a missing field equals only a missing field. | BSON equality | The library compares the two optional values. | agent_inspection_park::a_repeated_refusal_keeps_its_retained_park
 pub(super) fn same_field(stored: &Document, current: &Document, field: &str) -> bool {
     stored.get(field) == current.get(field)
 }
@@ -293,7 +293,7 @@ fn stored_flags(marker: &Document) -> Result<ParkFlags, SandboxStoreError> {
     .ok_or_else(invalid_observation)
 }
 
-// formal: no decision — Log the recorded park for operators.
+// formal: blocked — Log the recorded park for operators. | tracing subscriber | The line carries the digest, epoch, identity and reported failure. | agent_inspection_park::a_repeated_refusal_keeps_its_retained_park
 pub fn log_retained_park(agent: &AgentId, id: &str, epoch: i64, failure: OwnershipFailure) {
     tracing::warn!(
         agent_hash = %agent_hash(agent), epoch, park_id = %id, custody = "retained_connection",

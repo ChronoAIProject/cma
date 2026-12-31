@@ -1,6 +1,7 @@
 //! Decide which indexed arms and rows one bounded Agent work discovery reads.
 
 use cma_sandbox_domain::placement::WorkScope;
+use cma_sandbox_domain::status::AgentStatus;
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
@@ -59,4 +60,237 @@ pub fn discovery_index(ordinary: bool, paced: bool) -> Option<WorkIndex> {
     } else {
         None
     }
+}
+
+/// The optional marker reads of one probe.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MarkerReads {
+    pub inspection_park: bool,
+    pub ownership_hints: bool,
+}
+
+// Rule — Look for a marker only when one arm has work and the feature of that marker is enabled.
+#[cfg_attr(verus_keep_ghost, verus_spec(reads => ensures marker_reads_rule(arm, inspection_park, ownership_hints, reads)))]
+pub fn marker_reads(
+    arm: Option<WorkIndex>,
+    inspection_park: bool,
+    ownership_hints: bool,
+) -> MarkerReads {
+    let work = arm.is_some();
+    MarkerReads {
+        inspection_park: work && inspection_park,
+        ownership_hints: work && ownership_hints,
+    }
+}
+
+/// What one discovery was asked to read.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug)]
+pub struct DiscoveryRequest {
+    pub ordinary: bool,
+    pub paced: bool,
+    pub hints: bool,
+    pub hints_enabled: bool,
+    pub include_claimed: bool,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DiscoveryArms {
+    Empty,
+    Due,
+    Paced,
+    Union,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug)]
+pub struct DiscoveryPlan {
+    pub arms: DiscoveryArms,
+    pub hints: bool,
+    pub unclaimed_only: bool,
+}
+
+// Rule — Read exactly the requested arms, apply hints only when they are requested and enabled, and keep claimed work only on request.
+#[cfg_attr(verus_keep_ghost, verus_spec(plan => ensures discovery_plan_rule(request, plan)))]
+pub fn discovery_plan(request: &DiscoveryRequest) -> DiscoveryPlan {
+    let arms = match (request.ordinary, request.paced) {
+        (true, true) => DiscoveryArms::Union,
+        (true, false) => DiscoveryArms::Due,
+        (false, true) => DiscoveryArms::Paced,
+        (false, false) => DiscoveryArms::Empty,
+    };
+    DiscoveryPlan {
+        arms,
+        hints: request.hints && request.hints_enabled,
+        unclaimed_only: !request.include_claimed,
+    }
+}
+
+// Rule — Ask only for the startup owners that have a name, in their order, and ask nothing when none has one.
+#[cfg_attr(verus_keep_ghost, verus_spec(named => ensures startup_owners_rule(owners@, named)))]
+pub fn named_startup_owners<'a>(owners: &[Option<&'a str>]) -> Option<Vec<&'a str>> {
+    let mut named: Vec<&'a str> = Vec::new();
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            index <= owners.len(),
+            owner_texts(named@) == named_owners(owners@.take(index as int)),
+        decreases owners.len() - index
+    ))]
+    while index < owners.len() {
+        #[cfg(verus_keep_ghost)]
+        ::vstd::prelude::proof! {
+            assert(owners@.take(index as int + 1).drop_last() =~= owners@.take(index as int));
+        }
+        if let Some(owner) = owners[index] {
+            if !owner.is_empty() {
+                #[cfg(verus_keep_ghost)]
+                ::vstd::prelude::proof! {
+                    assert(owner_texts(named@.push(owner)) =~= owner_texts(named@).push(owner@));
+                }
+                named.push(owner);
+            }
+        }
+        index += 1;
+    }
+    #[cfg(verus_keep_ghost)]
+    ::vstd::prelude::proof! {
+        assert(owners@.take(owners@.len() as int) =~= owners@);
+        assert(owner_texts(named@).len() == named@.len());
+    }
+    if named.is_empty() {
+        None
+    } else {
+        Some(named)
+    }
+}
+
+/// What one startup page was asked to read.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug)]
+pub struct StartupPageRequest {
+    /// Whether Agents have an owning instance here.
+    pub owned: bool,
+    /// How many startup owners have ended.
+    pub ended: usize,
+    pub limit: u16,
+}
+
+/// Which held startup leases are free.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FreeLease {
+    Expired,
+    ExpiredOrEnded,
+}
+
+/// Which owning instances keep an Agent out of the page.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ForeignCustody {
+    Unchecked,
+    OtherInstance,
+    OtherLiveInstance,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug)]
+pub struct StartupPagePlan {
+    pub lease: FreeLease,
+    pub custody: ForeignCustody,
+    /// One row more than the page shows that another page exists.
+    pub rows: i64,
+}
+
+// Rule — An ended member holds neither its startup lease nor its Agent; every other owner of an owned scan does; read one row past the page.
+#[cfg_attr(verus_keep_ghost, verus_spec(plan => ensures startup_page_plan_rule(request, plan)))]
+pub fn startup_page_plan(request: &StartupPageRequest) -> StartupPagePlan {
+    let ended = request.ended > 0;
+    StartupPagePlan {
+        lease: if ended {
+            FreeLease::ExpiredOrEnded
+        } else {
+            FreeLease::Expired
+        },
+        custody: match (request.owned, ended) {
+            (false, _) => ForeignCustody::Unchecked,
+            (true, false) => ForeignCustody::OtherInstance,
+            (true, true) => ForeignCustody::OtherLiveInstance,
+        },
+        rows: request.limit as i64 + 1,
+    }
+}
+
+/// The step that a refused acquisition was tried with.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug)]
+pub struct RefusedStep {
+    pub status: AgentStatus,
+    pub operation: bool,
+    pub skill: bool,
+    pub first_message: bool,
+}
+
+/// How the stored operation must stand for the refusal to hold.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HeldOperation {
+    Exact,
+    NotStarting,
+    Unchecked,
+}
+
+/// Whether a ready Agent must still have the refused step, or none that is open.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HeldStep {
+    Exact,
+    NoneOpen,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug)]
+pub struct HeldReady {
+    pub skill: HeldStep,
+    pub first_message: HeldStep,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug)]
+pub struct CooldownMatch {
+    pub operation: HeldOperation,
+    pub ready: Option<HeldReady>,
+}
+
+// Rule — A refusal holds only the same step: its exact operation, and for a ready Agent its exact skill and first message, or their absence.
+#[cfg_attr(verus_keep_ghost, verus_spec(held => ensures cooldown_match_rule(step, held)))]
+pub fn cooldown_match(step: &RefusedStep) -> CooldownMatch {
+    let operation = if step.operation {
+        HeldOperation::Exact
+    } else if matches!(step.status, AgentStatus::Starting) {
+        HeldOperation::NotStarting
+    } else {
+        HeldOperation::Unchecked
+    };
+    let skill = if step.skill {
+        HeldStep::Exact
+    } else {
+        HeldStep::NoneOpen
+    };
+    let first_message = if step.first_message {
+        HeldStep::Exact
+    } else {
+        HeldStep::NoneOpen
+    };
+    let ready = if matches!(step.status, AgentStatus::Ready) {
+        Some(HeldReady {
+            skill,
+            first_message,
+        })
+    } else {
+        None
+    };
+    CooldownMatch { operation, ready }
 }

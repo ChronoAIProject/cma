@@ -32,7 +32,7 @@ pub const FIELD: &str = "runtime_inspection_park_v1";
 pub const CLAIM_PROOF: &str = "runtime_inspection_claim_v1";
 const PARENT: &str = "__inspection_park_parent";
 
-// formal: no decision — Report whether the row stores a park field.
+// formal: blocked — Report whether the row stores a park field. | BSON document | The document reports the presence of the fixed key. | agent_inspection_park::only_a_complete_park_is_readable
 pub fn has_marker(row: &Document) -> bool {
     row.contains_key(FIELD)
 }
@@ -88,7 +88,7 @@ fn active(marker: &str) -> Document {
 }
 
 /// Aggregation custody of a retained park on the Agent row being matched.
-// formal: no decision — Bind the retained custody expression to the stored park field.
+// formal: core — Bind the retained custody expression to the stored park field. | MongoDB aggregation | Encode the resolved types and fences for the fixed field. | agent_inspection_park::rules::hold_query
 pub fn retained_custody() -> Document {
     retained::custody(&format!("${FIELD}"))
 }
@@ -276,7 +276,7 @@ impl CoreStore {
     }
 
     /// Whether this exact park was stored by a commit whose result is unknown.
-    // formal: no decision — Read the same exact Agent filter with the new park identity.
+    // formal: blocked — Read the same exact Agent filter with the new park identity. | MongoDB driver | The driver returns one projected row or none. | agent_inspection_park::a_numbered_park_schedules_one_probe
     pub async fn inspection_park_recorded(
         &self,
         park: &NumberedPark,
@@ -293,7 +293,7 @@ impl CoreStore {
     }
 }
 
-// formal: no decision — Decode the stored park, if any, through the checked marker custody.
+// formal: core — Decode the stored park, if any, through the checked marker custody. | BSON | A missing field is no park; any other value must pass the marker check. | agent_inspection_park::rules::retained_marker_valid
 fn prior_park<'a>(
     agent_id: &str,
     row: &'a Document,
@@ -306,7 +306,7 @@ fn prior_park<'a>(
     Ok(Some((previous, custody.flags)))
 }
 
-// formal: no decision — Name the exact stored width of a number, or its absence.
+// formal: blocked — Name the exact stored width of a number, or its absence. | BSON value type | Each BSON integer keeps its width and value; any other type is named as other. | agent_inspection_park::a_numbered_park_schedules_one_probe
 fn number(document: &Document, key: &str) -> ParkNumber {
     match document.get(key) {
         None => ParkNumber::Absent,
@@ -316,7 +316,7 @@ fn number(document: &Document, key: &str) -> ParkNumber {
     }
 }
 
-// formal: no decision — Borrow a stored text, or name its absence or other type.
+// formal: blocked — Borrow a stored text, or name its absence or other type. | BSON value type | A BSON string is borrowed unchanged; any other type is named as other. | agent_inspection_park::a_numbered_park_schedules_one_probe
 fn text<'a>(document: &'a Document, key: &str) -> ParkText<'a> {
     match document.get(key) {
         None => ParkText::Absent,
@@ -331,7 +331,7 @@ fn next_observation_generation(previous: Option<&Document>) -> Result<i64, Sandb
     next_generation(stored).ok_or_else(invalid_observation)
 }
 
-// formal: no decision — Decode the stored operation lease.
+// formal: blocked — Decode the stored operation lease. | BSON and Serde decoder | The decoder yields the whole typed lease or the fixed corrupt error. | agent_inspection_park::only_the_lease_owner_may_park
 fn row_lease(row: &Document) -> Result<ActiveOpLease, SandboxStoreError> {
     let lease = row
         .get_document("op_lease")
@@ -339,7 +339,7 @@ fn row_lease(row: &Document) -> Result<ActiveOpLease, SandboxStoreError> {
     mongodb::bson::deserialize_from_document(lease.clone()).map_err(|_| invalid_observation())
 }
 
-// formal: no decision — Pass the operation and its original fence to the observation key.
+// formal: core — Pass the operation and its original fence to the observation key. | Layer 2 operation lease | Read the original fence of the lease. | agent_inspection_park::rules::observation_key_accepted
 fn observation_id(
     agent: &AgentId,
     lease: &ActiveOpLease,
@@ -371,18 +371,18 @@ fn observation_key(
         .map_err(|_| invalid_observation())
 }
 
-// formal: no decision — Construct the fixed corrupt observation error.
+// formal: blocked — Construct the fixed corrupt observation error. | Rust String conversion | The fixed text is copied into the shared error. | agent_inspection_park::only_a_complete_park_is_readable
 fn invalid_observation() -> SandboxStoreError {
     SandboxStoreError::Corrupt("invalid persisted Agent inspection observation".into())
 }
 
-// formal: no decision — Hash the Agent identity for an operator log line.
+// formal: blocked — Hash the Agent identity for an operator log line. | SHA-256 library | The digest is written as lowercase hexadecimal. | agent_inspection_park::an_operator_line_names_only_the_digest
 pub fn agent_hash(agent: &AgentId) -> String {
     use sha2::{Digest, Sha256};
     format!("{:x}", Sha256::digest(agent.as_str().as_bytes()))
 }
 
-// formal: no decision — Keep the driver's text in the unavailable error.
+// formal: blocked — Keep the driver's text in the unavailable error. | MongoDB error text | The driver formats its own error. | work_discovery_documents::an_unreachable_store_keeps_the_driver_text
 fn unavailable(error: impl std::fmt::Display) -> SandboxStoreError {
     SandboxStoreError::Unavailable(error.to_string())
 }
