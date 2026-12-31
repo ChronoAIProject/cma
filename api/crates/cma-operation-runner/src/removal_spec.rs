@@ -52,6 +52,174 @@ pub open spec fn child_scope_result(
     result == same_scope
 }
 
+pub open spec fn same_byte_prefix(left: Seq<u8>, right: Seq<u8>, end: int) -> bool {
+    forall|i: int| 0 <= i < end ==> #[trigger] left[i] == right[i]
+}
+
+pub open spec fn removal_bytes_before(left: Seq<u8>, right: Seq<u8>) -> bool {
+    (left.len() < right.len() && same_byte_prefix(left, right, left.len() as int))
+        || exists|i: int| 0 <= i < left.len() && i < right.len()
+            && #[trigger] left[i] < right[i] && same_byte_prefix(left, right, i)
+}
+
+pub proof fn removal_compare_at_difference(left: Seq<u8>, right: Seq<u8>, diff: int)
+    requires
+        0 <= diff < left.len(), diff < right.len(),
+        same_byte_prefix(left, right, diff),
+        left[diff] != right[diff],
+    ensures removal_bytes_before(left, right) <==> left[diff] < right[diff],
+{
+    if left[diff] < right[diff] {
+        assert(exists|i: int| 0 <= i < left.len() && i < right.len()
+            && #[trigger] left[i] < right[i] && same_byte_prefix(left, right, i));
+    } else {
+        assert(!same_byte_prefix(left, right, left.len() as int));
+        assert forall|i: int| 0 <= i < left.len() && i < right.len()
+            && #[trigger] left[i] < right[i] implies !same_byte_prefix(left, right, i) by {
+            if i < diff {
+                assert(left[i] == right[i]);
+            } else if i == diff {
+                assert(left[i] >= right[i]);
+            } else if same_byte_prefix(left, right, i) {
+                assert(left[diff] == right[diff]);
+            }
+        }
+    }
+}
+
+
+pub proof fn removal_compare_at_boundary(left: Seq<u8>, right: Seq<u8>, end: int)
+    requires
+        0 <= end <= left.len(), end <= right.len(),
+        same_byte_prefix(left, right, end),
+        end == left.len() || end == right.len() || left[end] != right[end],
+    ensures removal_bytes_before(left, right)
+        <==> end < right.len() && (end == left.len() || left[end] < right[end]),
+{
+    if end < left.len() && end < right.len() {
+        removal_compare_at_difference(left, right, end);
+    } else if right.len() == end {
+        assert forall|i: int| 0 <= i < right.len() implies #[trigger] left[i] == right[i] by {};
+    }
+}
+
+pub open spec fn checked_removal_prefix(
+    workspace: RemovalChildScope<'_>, children: Seq<RemovalChild<'_>>, order: Seq<usize>, end: int,
+) -> bool {
+    &&& forall|p: int| 0 <= p < end ==> (#[trigger] order[p]) < children.len()
+        && child_scope_result(workspace, children[order[p] as int].scope, true)
+    &&& forall|p: int, q: int| #![trigger order[p], order[q]]
+        0 <= p < q < end ==> order[p] != order[q]
+    &&& forall|p: int| 0 < p < end ==> removal_bytes_before(
+        vstd::utf8::encode_utf8(children[order[p - 1] as int].id@),
+        vstd::utf8::encode_utf8((#[trigger] children[order[p] as int]).id@))
+}
+
+pub open spec fn slots_match_order(
+    children: Seq<RemovalChild<'_>>, order: Seq<usize>, slots: Seq<&str>, end: int,
+) -> bool {
+    &&& slots.len() == end
+    &&& forall|p: int| 0 <= p < end ==> #[trigger] slots[p] == children[order[p] as int].id
+}
+
+pub open spec fn removal_seen(used: Seq<bool>, order: Seq<usize>, end: int, size: int) -> bool {
+    &&& used.len() == size
+    &&& forall|id: int| 0 <= id < size ==> (#[trigger] used[id] <==>
+        exists|p: int| 0 <= p < end && (#[trigger] order[p]) as int == id)
+}
+
+pub proof fn removal_seen_after_insert(
+    before: Seq<bool>, after: Seq<bool>, order: Seq<usize>, end: int, size: int,
+)
+    requires
+        0 <= end < order.len(),
+        order[end] < size,
+        removal_seen(before, order, end, size),
+        after == before.update(order[end] as int, true),
+    ensures removal_seen(after, order, end + 1, size),
+{
+    assert forall|id: int| 0 <= id < size implies (#[trigger] after[id] <==>
+        exists|p: int| 0 <= p < end + 1 && (#[trigger] order[p]) as int == id) by {
+        if id == order[end] as int {
+            assert(order[end] as int == id);
+        } else if exists|p: int| 0 <= p < end + 1 && (#[trigger] order[p]) as int == id {
+            let p = choose|p: int| 0 <= p < end + 1 && (#[trigger] order[p]) as int == id;
+            assert(0 <= p < end && order[p] as int == id);
+        }
+    }
+}
+
+proof fn removal_order_set_size(sequence: Seq<usize>)
+    requires sequence.no_duplicates(),
+    ensures sequence.to_set().len() == sequence.len(),
+    decreases sequence.len(),
+{
+    if sequence.len() == 0 {
+        assert(sequence.to_set() =~= Set::<usize>::empty());
+    } else {
+        let prefix = sequence.drop_last();
+        let last = sequence.last();
+        assert(prefix.push(last) =~= sequence);
+        assert(prefix.no_duplicates());
+        assert(!prefix.contains(last));
+        removal_order_set_size(prefix);
+        assert(sequence.to_set() =~= prefix.to_set().insert(last));
+        assert(!prefix.to_set().contains(last));
+        vstd::set::lemma_set_insert_len(prefix.to_set(), last);
+    }
+}
+
+pub proof fn removal_order_covers_source(order: Seq<usize>, count: usize)
+    requires
+        order.len() == count,
+        forall|p: int| 0 <= p < order.len() ==> (#[trigger] order[p]) < count,
+        forall|p: int, q: int| #![trigger order[p], order[q]]
+            0 <= p < q < order.len() ==> order[p] != order[q],
+    ensures forall|index: usize| index < count ==> #[trigger] order.contains(index),
+{
+    let indices = Seq::new(count as nat, |p: int| p as usize);
+    let expected = indices.to_set();
+    let actual = order.to_set();
+
+    assert(order.no_duplicates()) by {
+        assert forall|p: int, q: int| #![trigger order[p], order[q]]
+            0 <= p < order.len() && 0 <= q < order.len() && p != q implies order[p] != order[q] by {};
+    }
+    assert forall|p: int, q: int| 0 <= p < q < count
+        implies (#[trigger] indices[p]) != (#[trigger] indices[q]) by {};
+    assert(indices.no_duplicates());
+    removal_order_set_size(order);
+    removal_order_set_size(indices);
+
+    assert forall|index: usize| actual.contains(index) implies expected.contains(index) by {
+        assert(order.contains(index));
+        let p = choose|p: int| 0 <= p < order.len() && (#[trigger] order[p]) == index;
+        assert(index < count);
+        assert(indices[index as int] == index);
+        assert(indices.contains(index));
+    }
+    assert(actual.subset_of(expected));
+    assert(actual.len() == expected.len());
+    vstd::set_lib::lemma_subset_equality(actual, expected);
+    assert(actual =~= expected);
+    assert forall|index: usize| index < count implies #[trigger] order.contains(index) by {
+        assert(indices[index as int] == index);
+        assert(indices.contains(index));
+        assert(expected.contains(index));
+        assert(actual.contains(index));
+    }
+}
+
+pub open spec fn removal_child_slots_result(
+    workspace: RemovalChildScope<'_>, children: Seq<RemovalChild<'_>>, order: Seq<usize>,
+    result: &Option<Vec<&str>>,
+) -> bool {
+    &&& (*result is Some <==> children.len() == order.len()
+        && checked_removal_prefix(workspace, children, order, order.len() as int))
+    &&& (*result is Some ==> forall|index: usize| index < children.len() ==> #[trigger] order.contains(index))
+    &&& (*result matches Some(slots) ==> slots_match_order(children, order, slots@, order.len() as int))
+}
+
 pub open spec fn settled_child_result(child: ChildDeleteState, result: bool) -> bool {
     let unsettled = !child.deleted || !child.work_settled
         || child.has_operation || child.has_requested_stop || child.has_active_turn;

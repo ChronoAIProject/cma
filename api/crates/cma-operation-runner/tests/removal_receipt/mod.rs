@@ -1,8 +1,9 @@
 use cma_operation_runner::removal::{
     classify_removal_reply, offline_removal_allowed, removal_cascade, removal_child_belongs,
-    removal_child_is_settled, removal_finality_budget_ms, removal_receipt_matches,
-    removal_request_allowed, removal_victims_match, ChildDeleteState, RemovalCascade,
-    RemovalChildScope, RemovalPublication, RemovalSendFailure, RemovalVictims,
+    removal_child_is_settled, removal_child_slots, removal_finality_budget_ms,
+    removal_receipt_matches, removal_request_allowed, removal_victims_match, ChildDeleteState,
+    RemovalCascade, RemovalChild, RemovalChildScope, RemovalPublication, RemovalSendFailure,
+    RemovalVictims,
 };
 use cma_runtime_wire::fenced::{FencedReceipt, FencedRequest};
 use cma_runtime_wire::wire::v4::{RemoveWorkspacePayloadWithSlots, RemoveWorkspaceReceipt};
@@ -128,6 +129,73 @@ fn removal_reply_selects_only_matching_publication_or_the_exact_offline_error() 
         ),
         RemovalPublication::TryOffline(73),
     );
+}
+
+#[test]
+fn child_inventory_returns_every_exact_slot_once() {
+    let scope = RemovalChildScope {
+        workspace_id: "workspace",
+        sandbox_id: "sandbox",
+        owner: "owner",
+    };
+    let child = |id| RemovalChild { id, scope };
+    let children = [child("é"), child("a-b"), child("a"), child("z"), child("α")];
+
+    assert_eq!(
+        removal_child_slots(scope, &children, &[2, 1, 3, 0, 4]),
+        Some(vec!["a", "a-b", "z", "é", "α"])
+    );
+    assert_eq!(removal_child_slots(scope, &[], &[]), Some(Vec::new()));
+    assert_eq!(
+        removal_child_slots(scope, &[child("")], &[0]),
+        Some(vec![""])
+    );
+    assert_eq!(
+        removal_child_slots(scope, &children, &[1, 2, 3, 0, 4]),
+        None
+    );
+    assert_eq!(removal_child_slots(scope, &children, &[2, 1, 3, 0]), None);
+    assert_eq!(
+        removal_child_slots(scope, &children, &[2, 1, 3, 0, 0]),
+        None
+    );
+    assert_eq!(
+        removal_child_slots(scope, &children, &[2, 1, 3, 0, usize::MAX]),
+        None
+    );
+    assert_eq!(
+        removal_child_slots(scope, &[child("same"), child("same")], &[0, 1]),
+        None
+    );
+    for foreign in [
+        RemovalChildScope {
+            workspace_id: "other",
+            ..scope
+        },
+        RemovalChildScope {
+            sandbox_id: "other",
+            ..scope
+        },
+        RemovalChildScope {
+            owner: "other",
+            ..scope
+        },
+    ] {
+        assert_eq!(
+            removal_child_slots(
+                scope,
+                &[
+                    child("a"),
+                    RemovalChild {
+                        id: "b",
+                        scope: foreign
+                    }
+                ],
+                &[0, 1]
+            ),
+            None,
+        );
+    }
 }
 
 #[test]
