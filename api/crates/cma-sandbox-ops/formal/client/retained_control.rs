@@ -51,6 +51,21 @@ pub fn check_missing_restart_stop_rule(turn: bool, first: bool) {
     assert(outcome is ControlConflict); // checks missing_restart_stop_rule with retained_control::check_missing_restart_stop_rule in retained_control::missing_restart_stop_rule
 }
 
+pub fn check_restart_stop_evidence_rule(observed: Option<u64>, turn: bool, first: bool) {
+    let outcome = restart_stop_evidence(observed, turn, first);
+    let original = restart_stop_evidence(Some(42u64), true, true);
+    let missing = restart_stop_evidence(None::<u64>, false, true);
+    let ghost exact = match observed {
+        Some(record) => outcome == Ok(record),
+        None => if turn || first {
+            outcome == Err(MissingRestartStop::TurnUnsettled)
+        } else {
+            outcome == Err(MissingRestartStop::ControlConflict)
+        },
+    };
+    assert(exact && original == Ok(42u64) && missing == Err(MissingRestartStop::TurnUnsettled)); // checks restart_stop_evidence_rule with retained_control::check_restart_stop_evidence_rule in retained_control::restart_uses_original_stop_or_exact_missing_evidence_refusal
+}
+
 pub fn check_retained_grant_owner_rule(owner: &str, revision: u64, original: &str, expected: u64) {
     let admitted = retained_grant_owner(owner, revision, original, expected);
     assert(admitted ==> owner@ == original@);

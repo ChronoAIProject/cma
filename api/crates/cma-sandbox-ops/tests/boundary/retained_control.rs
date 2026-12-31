@@ -6,22 +6,155 @@ use layer2_core::{
 
 use super::retained_agent_fixture;
 
+#[tokio::test]
+async fn restart_observation_refuses_before_read_and_preserves_store_error() {
+    use cma_sandbox_ops::retained_restart_observation::{
+        prove_closed, RestartStopEvidence, RestartStopReader,
+    };
+    use layer2_core::sandbox::store::SandboxStoreError;
+    use layer2_core::sandbox::{Agent, AgentServiceError, Sandbox, WorkspaceStatus};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    struct RecordingReader {
+        calls: AtomicUsize,
+        next: std::sync::Mutex<Option<Result<Option<RestartStopEvidence>, SandboxStoreError>>>,
+    }
+
+    #[async_trait::async_trait]
+    impl RestartStopReader for RecordingReader {
+        async fn read_stop(
+            &self,
+            agent: &Agent,
+            sandbox: &Sandbox,
+        ) -> Result<Option<RestartStopEvidence>, SandboxStoreError> {
+            assert_eq!(agent.sandbox_id, sandbox.id);
+            self.calls.fetch_add(1, Ordering::SeqCst);
+            self.next.lock().unwrap().take().unwrap()
+        }
+    }
+
+    let (agent, sandbox, mut workspace, worktree) = close_proof_parents();
+    let reader = RecordingReader {
+        calls: AtomicUsize::new(0),
+        next: std::sync::Mutex::new(Some(Err(SandboxStoreError::Conflict))),
+    };
+    workspace.status = WorkspaceStatus::Removing;
+    assert!(matches!(
+        prove_closed(&reader, &agent, &sandbox, &workspace, &worktree).await,
+        Err(AgentServiceError::ControlConflict),
+    ));
+    assert_eq!(reader.calls.load(Ordering::SeqCst), 0);
+
+    workspace.status = WorkspaceStatus::Ready;
+    assert!(matches!(
+        prove_closed(&reader, &agent, &sandbox, &workspace, &worktree).await,
+        Err(AgentServiceError::ControlConflict),
+    ));
+    assert_eq!(reader.calls.load(Ordering::SeqCst), 1);
+
+    *reader.next.lock().unwrap() = Some(Err(SandboxStoreError::Unavailable("fixture".into())));
+    let result = prove_closed(&reader, &agent, &sandbox, &workspace, &worktree).await;
+    assert!(matches!(result, Err(AgentServiceError::Unavailable(_))));
+
+    *reader.next.lock().unwrap() = Some(Ok(None));
+    let result = prove_closed(&reader, &agent, &sandbox, &workspace, &worktree).await;
+    assert!(matches!(result, Err(AgentServiceError::ControlConflict)));
+
+    let runtime = AgentRuntimeLineage {
+        sandbox_id: sandbox.id.clone(),
+        generation: 2,
+        home_identity: "retained-home".into(),
+        boot_id: "retained-boot".into(),
+    };
+    let stop = AgentStopReceipt {
+        agent_id: agent.id.clone(),
+        workspace_id: workspace.id.clone(),
+        runtime: AgentRuntimeLineage {
+            generation: 1,
+            ..runtime.clone()
+        },
+        operation_id: "original-stop".into(),
+        originating_fence: 7,
+        completed_at: agent.updated_at.clone(),
+    };
+    *reader.next.lock().unwrap() = Some(Ok(Some(RestartStopEvidence {
+        conversation_id: "original-conversation".into(),
+        stop: stop.clone(),
+        qualified_runtime: Some(runtime.clone()),
+    })));
+    let result = prove_closed(&reader, &agent, &sandbox, &workspace, &worktree)
+        .await
+        .unwrap();
+    assert_eq!(result.conversation_id, "original-conversation");
+    assert_eq!(result.stop, stop);
+    assert_eq!(result.qualified_runtime, Some(runtime));
+    assert_eq!(result.sandbox_revision, sandbox.revision);
+    assert_eq!(result.workspace_revision, workspace.revision);
+    assert_eq!(result.worktree_revision, worktree.revision);
+    assert_eq!(reader.calls.load(Ordering::SeqCst), 4);
+}
+
+#[test]
+fn restart_uses_original_stop_or_exact_missing_evidence_refusal() {
+    assert_eq!(
+        restart_stop_evidence(Some("original"), true, true),
+        Ok("original")
+    );
+    assert_eq!(
+        restart_stop_evidence(None::<u64>, false, true),
+        Err(MissingRestartStop::TurnUnsettled),
+    );
+    assert_eq!(
+        restart_stop_evidence(None::<u64>, true, false),
+        Err(MissingRestartStop::TurnUnsettled),
+    );
+    assert_eq!(
+        restart_stop_evidence(None::<u64>, false, false),
+        Err(MissingRestartStop::ControlConflict),
+    );
+}
+
 #[test]
 fn parent_projection_preserves_stop_and_restart_admission() {
     use cma_sandbox_ops::agent_process_proof::parents_permit_close_proof;
+    use layer2_core::{sandbox::WorkspaceStatus, SubjectId};
+
+    let (agent, sandbox, mut workspace, mut worktree) = close_proof_parents();
+    assert!(parents_permit_close_proof(
+        &agent, &sandbox, &workspace, &worktree, false
+    ));
+    workspace.status = WorkspaceStatus::Removing;
+    assert!(parents_permit_close_proof(
+        &agent, &sandbox, &workspace, &worktree, true
+    ));
+    assert!(!parents_permit_close_proof(
+        &agent, &sandbox, &workspace, &worktree, false
+    ));
+    worktree.owner = SubjectId("replacement".into());
+    assert!(!parents_permit_close_proof(
+        &agent, &sandbox, &workspace, &worktree, true
+    ));
+}
+
+fn close_proof_parents() -> (
+    layer2_core::sandbox::Agent,
+    layer2_core::sandbox::Sandbox,
+    layer2_core::sandbox::Workspace,
+    layer2_core::sandbox::Worktree,
+) {
     use layer2_core::{
         profiles::{WorkspaceLocation, WorkspaceProfileContent, WorkspaceProfileSnapshot},
         sandbox::{
             Workspace, WorkspaceOrigin, WorkspaceSource, WorkspaceStatus, WorkspaceWorkState,
             Worktree, WorktreeStatus,
         },
-        SubjectId, WorkspaceProfileId,
+        WorkspaceProfileId,
     };
 
     let (sandbox, _) = super::runtime_authority_fixture();
     let mut agent = retained_agent_fixture::agent_fixture();
     agent.sandbox_id = sandbox.id.clone();
-    let mut workspace = Workspace {
+    let workspace = Workspace {
         id: agent.workspace_id.clone(),
         sandbox_id: sandbox.id.clone(),
         owner: agent.owner.clone(),
@@ -52,7 +185,7 @@ fn parent_projection_preserves_stop_and_restart_admission() {
         removed_at: None,
         revision: 1,
     };
-    let mut worktree = Worktree {
+    let worktree = Worktree {
         id: agent.worktree_id.clone(),
         workspace_id: workspace.id.clone(),
         sandbox_id: sandbox.id.clone(),
@@ -66,20 +199,7 @@ fn parent_projection_preserves_stop_and_restart_admission() {
         revision: 1,
     };
 
-    assert!(parents_permit_close_proof(
-        &agent, &sandbox, &workspace, &worktree, false
-    ));
-    workspace.status = WorkspaceStatus::Removing;
-    assert!(parents_permit_close_proof(
-        &agent, &sandbox, &workspace, &worktree, true
-    ));
-    assert!(!parents_permit_close_proof(
-        &agent, &sandbox, &workspace, &worktree, false
-    ));
-    worktree.owner = SubjectId("replacement".into());
-    assert!(!parents_permit_close_proof(
-        &agent, &sandbox, &workspace, &worktree, true
-    ));
+    (agent, sandbox, workspace, worktree)
 }
 
 #[test]

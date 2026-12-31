@@ -74,6 +74,19 @@ pub fn missing_restart_stop(turn: bool, owner_first_message: bool) -> MissingRes
     }
 }
 
+// Rule — A recorded Stop returns its original evidence. A missing Stop refuses as unsettled only while a conversation turn remains.
+#[cfg_attr(verus_keep_ghost, verus_spec(outcome => ensures restart_stop_evidence_rule(observed, turn, owner_first_message, outcome)))]
+pub fn restart_stop_evidence<T>(
+    observed: Option<T>,
+    turn: bool,
+    owner_first_message: bool,
+) -> Result<T, MissingRestartStop> {
+    match observed {
+        Some(stop) => Ok(stop),
+        None => Err(missing_restart_stop(turn, owner_first_message)),
+    }
+}
+
 // Rule — Preview and fresh redemption require the same Sandbox owner and admitted revision.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures retained_grant_owner_rule(owner, revision, expected_owner, expected_revision, result)))]
 pub fn retained_grant_owner(

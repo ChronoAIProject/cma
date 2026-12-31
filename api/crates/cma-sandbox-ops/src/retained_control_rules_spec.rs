@@ -19,6 +19,12 @@ pub open spec fn missing_restart_stop_rule(turn: bool, owner_first_message: bool
         MissingRestartStop::ControlConflict => !turn && !owner_first_message,
     }
 }
+pub open spec fn restart_stop_evidence_rule<T>(observed: Option<T>, turn: bool, owner_first_message: bool, outcome: Result<T, MissingRestartStop>) -> bool {
+    match outcome {
+        Ok(stop) => observed == Some(stop),
+        Err(refusal) => observed is None && missing_restart_stop_rule(turn, owner_first_message, refusal),
+    }
+}
 pub open spec fn retained_grant_owner_rule(owner: &str, revision: u64, expected_owner: &str, expected_revision: u64, result: bool) -> bool {
     result == (expected_owner@ == owner@ && expected_revision == revision)
 }

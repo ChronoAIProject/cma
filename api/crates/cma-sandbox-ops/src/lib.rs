@@ -149,6 +149,7 @@ pub mod reconciliation_telemetry_rules;
 pub mod reconciliation_transient;
 pub mod reconciliation_updates;
 pub mod retained_control_rules;
+pub mod retained_restart_observation;
 pub mod retained_reaches;
 pub mod retained_recovery;
 pub mod retired_purge;
