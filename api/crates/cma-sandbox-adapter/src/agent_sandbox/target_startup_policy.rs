@@ -3,7 +3,7 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 include!("target_startup_policy_spec.rs");
 
-/// The desired active state in https://github.com/kubernetes-sigs/agent-sandbox/blob/main/api/v1beta1/sandbox_types.go.
+/// The desired active state in <https://github.com/kubernetes-sigs/agent-sandbox/blob/main/api/v1beta1/sandbox_types.go>.
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 const RUNNING: &str = "Running";
 

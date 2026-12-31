@@ -3,7 +3,7 @@ use std::time::Duration;
 
 use super::observation_policy::observation_delay_millis;
 
-// formal: core — Feed the elapsed duration's whole seconds into the inclusive observation thresholds. | observation_policy::observation_delay_millis
+// formal: core — Feed the elapsed duration's whole seconds into the inclusive observation thresholds. | agent_sandbox::observation_policy::observation_delay_millis
 pub fn refresh_delay(elapsed: Duration) -> Duration {
     Duration::from_millis(observation_delay_millis(elapsed.as_secs()))
 }

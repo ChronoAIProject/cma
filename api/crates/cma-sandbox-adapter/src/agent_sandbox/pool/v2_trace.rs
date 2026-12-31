@@ -143,7 +143,7 @@ impl PoolReconcileTrace {
     }
 
     /// Answer only the last outstanding Create, using its classified response.
-    // formal: core — Apply the exact Create settlement rule to this trace's outstanding writes. | v2_trace::settle_pool_create
+    // formal: core — Apply the exact Create settlement rule to this trace's outstanding writes. | agent_sandbox::pool::v2_trace::settle_pool_create
     pub fn create_answered(&mut self, create: ProviderWrite, disposition: CreateDisposition) {
         settle_pool_create(&mut self.creates_unanswered, create, disposition);
     }

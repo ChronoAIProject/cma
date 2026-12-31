@@ -21,7 +21,7 @@ pub struct TargetStartupExpectation {
     pub target_image: String,
 }
 
-// formal: core — Project the Sandbox and Pod fields and build the receipt from the checked exit evidence. | target_startup_policy::startup_exit_container
+// formal: core — Project the Sandbox and Pod fields and build the receipt from the checked exit evidence. | agent_sandbox::target_startup_policy::startup_exit_container
 pub fn nonzero_startup_exit(
     object: &DynamicObject,
     pod: &Pod,
@@ -83,7 +83,7 @@ pub fn nonzero_startup_exit(
     })
 }
 
-// formal: core — Select the first Kubernetes runtime entry in each list and check its observed images. | target_startup_policy::startup_image_id_matches
+// formal: core — Select the first Kubernetes runtime entry in each list and check its observed images. | agent_sandbox::target_startup_policy::startup_image_id_matches
 pub fn runtime_for_image<'a>(pod: &'a Pod, image: &str) -> Option<&'a ContainerStatus> {
     let containers = &pod.spec.as_ref()?.containers;
     let names: Vec<_> = containers
@@ -110,7 +110,7 @@ pub fn image_sha256(uri: &str) -> String {
     URL_SAFE_NO_PAD.encode(Sha256::digest(uri.as_bytes()))
 }
 
-// formal: core — Project every Kubernetes JSON container record for the checked template search. | target_startup_policy::startup_template_has_runtime_image
+// formal: core — Project every Kubernetes JSON container record for the checked template search. | agent_sandbox::target_startup_policy::startup_template_has_runtime_image
 fn sandbox_template_runtime_image_matches(object: &DynamicObject, target_image: &str) -> bool {
     let observed: Vec<_> = object
         .data
@@ -128,7 +128,7 @@ fn sandbox_template_runtime_image_matches(object: &DynamicObject, target_image: 
     startup_template_has_runtime_image(&observed, target_image)
 }
 
-// formal: core — Apply checked termination precedence to the current and last Kubernetes states. | target_startup_policy::startup_termination_source
+// formal: core — Apply checked termination precedence to the current and last Kubernetes states. | agent_sandbox::target_startup_policy::startup_termination_source
 fn terminated_runtime_instance(runtime: &ContainerStatus) -> Option<&ContainerStateTerminated> {
     let current = runtime
         .state

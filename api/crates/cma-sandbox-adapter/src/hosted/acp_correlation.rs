@@ -10,7 +10,7 @@ use crate::acp_correlation_plan::{
 
 use cma_runtime_wire::hosted::acp_inbound::{valid_call, MAX_CALL_BYTES};
 
-// formal: core — Project the original JSON tag and apply the checked plan using Wire validation or serde_json::to_writer with the fixed-capacity Cursor. | call_validation_plan
+// formal: core — Project the original JSON tag and apply the checked plan using Wire validation or serde_json::to_writer with the fixed-capacity Cursor. | acp_correlation_plan::call_validation_plan
 pub fn valid_call_with_policy(call: &Value, bounded: bool) -> bool {
     let observed = match call {
         Value::String(_) | Value::Number(_) => CallValue::StringOrNumber(call),
@@ -28,7 +28,7 @@ pub fn valid_call_with_policy(call: &Value, bounded: bool) -> bool {
     }
 }
 
-// formal: core — Borrow the original JSON ID and perform validation and cloning in the checked order. | permission_call_plan
+// formal: core — Borrow the original JSON ID and perform validation and cloning in the checked order. | acp_correlation_plan::permission_call_plan
 pub fn permission_call(frame: &Value, bounded: bool) -> Option<Value> {
     match permission_call_plan(frame.get("id"), bounded) {
         PermissionCallPlan::Missing => None,
