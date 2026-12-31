@@ -132,6 +132,13 @@ pub open spec fn descriptor_open_result_rule(raw: i32, opened: Option<i32>) -> b
     }
 }
 
+pub open spec fn descriptor_directory_read_rule(errno: i32, failure: Option<i32>) -> bool {
+    match failure {
+        None => errno == 0,
+        Some(code) => errno != 0 && code == errno,
+    }
+}
+
 pub open spec fn descriptor_effect_result_rule(status: i64, success: bool) -> bool {
     success == (status == 0)
 }

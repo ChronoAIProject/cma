@@ -212,6 +212,16 @@ pub fn descriptor_open_result(raw: i32) -> Option<i32> {
     }
 }
 
+/// Distinguish clean end of directory from a read error after a null entry.
+#[cfg_attr(verus_keep_ghost, verus_spec(failure => ensures descriptor_directory_read_rule(errno, failure)))]
+pub fn descriptor_directory_read_error(errno: i32) -> Option<i32> {
+    if errno == 0 {
+        None
+    } else {
+        Some(errno)
+    }
+}
+
 /// Preserve the native zero-success convention for filesystem effects.
 #[cfg_attr(verus_keep_ghost, verus_spec(success => ensures descriptor_effect_result_rule(status, success)))]
 pub fn descriptor_effect_succeeded(status: i64) -> bool {

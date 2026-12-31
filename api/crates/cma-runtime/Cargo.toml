@@ -533,6 +533,7 @@ items = [
     "filesystem_rules::descriptor_open_flags",
     "filesystem_rules::descriptor_open_result",
     "filesystem_rules::descriptor_effect_succeeded",
+    "filesystem_rules::descriptor_directory_read_error",
     "filesystem_rules::descriptor_rename_collision",
     "filesystem_rules::descriptor_unlink_flags",
     "filesystem_rules::descriptor_entry_visible",

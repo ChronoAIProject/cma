@@ -2,9 +2,9 @@
 use super::{io_error, rejected};
 use crate::failure::{Result, RuntimeError};
 use cma_runtime::filesystem_rules::{
-    descriptor_component_allowed, descriptor_effect_succeeded, descriptor_entry_visible,
-    descriptor_listing_count_allowed, descriptor_open_flags, descriptor_open_result,
-    descriptor_rename_collision, descriptor_unlink_flags,
+    descriptor_component_allowed, descriptor_directory_read_error, descriptor_effect_succeeded,
+    descriptor_entry_visible, descriptor_listing_count_allowed, descriptor_open_flags,
+    descriptor_open_result, descriptor_rename_collision, descriptor_unlink_flags,
 };
 use cma_runtime_wire::agent_filesystem::MAX_AGENT_FILE_ENTRIES;
 use std::{
@@ -77,8 +77,21 @@ pub(crate) fn stat(parent: &File, name: &str) -> Result<libc::stat> {
     // SAFETY: successful fstatat initialized the entire stat structure.
     Ok(unsafe { metadata.assume_init() })
 }
-// formal: core — Keep original child names and refuse the first count above the limit. | filesystem_rules::descriptor_listing_count_allowed
+// formal: core — Read the directory stream through the checked end-or-error rule. | filesystem_rules::descriptor_directory_read_error
 pub(crate) fn names(directory: &File) -> Result<Vec<String>> {
+    // SAFETY: readdir returns a valid entry until the next read, or null with errno.
+    unsafe { names_with(directory, |stream, _| libc::readdir(stream)) }
+}
+
+/// Collect the directory entries produced by the supplied reader.
+///
+/// # Safety
+/// The reader must follow readdir's stream, entry lifetime and errno contract.
+// formal: core — Return the collected children only after the checked end of directory. | filesystem_rules::descriptor_directory_read_error
+pub(super) unsafe fn names_with(
+    directory: &File,
+    mut read_entry: impl FnMut(*mut libc::DIR, *mut libc::c_int) -> *mut libc::dirent,
+) -> Result<Vec<String>> {
     use std::os::fd::IntoRawFd as _;
     let fd = directory.try_clone().map_err(io_error)?.into_raw_fd();
     // SAFETY: fdopendir takes ownership of this fresh directory FD on success.
@@ -97,11 +110,22 @@ pub(crate) fn names(directory: &File) -> Result<Vec<String>> {
         }
     }
     let stream = Directory(stream);
+    // SAFETY: each platform accessor returns the calling thread's live errno.
+    #[cfg(target_os = "linux")]
+    let errno = unsafe { libc::__errno_location() };
+    #[cfg(target_os = "macos")]
+    let errno = unsafe { libc::__error() };
+
     let mut out = Vec::new();
     loop {
-        // SAFETY: stream is valid and only used by this synchronous scope.
-        let entry = unsafe { libc::readdir(stream.0) };
+        // POSIX readdir() returns null for both EOF and errors (pubs.opengroup.org/onlinepubs/9799919799/functions/readdir.html).
+        unsafe { errno.write(0) };
+        let entry = read_entry(stream.0, errno);
         if entry.is_null() {
+            let observed = unsafe { errno.read() };
+            if let Some(code) = descriptor_directory_read_error(observed) {
+                return Err(io_error(std::io::Error::from_raw_os_error(code)));
+            }
             break;
         }
         // SAFETY: d_name is a NUL-terminated name valid until the next readdir.
