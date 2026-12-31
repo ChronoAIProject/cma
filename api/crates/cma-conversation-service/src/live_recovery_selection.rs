@@ -193,3 +193,24 @@ pub fn registry_remove_fenced(retained: (u64, u64), generation: Option<u64>, fen
     };
     matches_generation && retained.1 <= fence
 }
+
+// Rule — Only a published entry from the exact conversation may resolve to the caller.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures published_connection_identity_rule(expected, retained, published, result),
+))]
+pub fn published_connection_identity(expected: &str, retained: &str, published: bool) -> bool {
+    published && expected == retained
+}
+
+// Rule — A published target is available only with a live writer at its exact runtime coordinates.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures published_target_available_rule(expected, retained, published, writer, result),
+))]
+pub fn published_target_available(
+    expected: (&str, u64),
+    retained: (&str, u64),
+    published: bool,
+    writer: bool,
+) -> bool {
+    published && writer && reconnect_target_matches(expected, retained)
+}

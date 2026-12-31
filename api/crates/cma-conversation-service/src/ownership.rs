@@ -96,6 +96,11 @@ fn stamp(token: &OwnershipToken) -> OwnerStamp<'_> {
     borrow_owner_stamp(&token.agent_id.0, &token.instance_id, token.epoch, token.protocol)
 }
 
+// formal: core — Compare the original expected token with every field of the retained token. | ownership::exact_owner
+pub fn exact_ownership_token(expected: &OwnershipToken, retained: Option<&OwnershipToken>) -> bool {
+    exact_owner(stamp(expected), retained.map(stamp))
+}
+
 /// Conversation, runtime generation, publication state, task and its captured authority.
 pub type RecordingEntry<'a> = (&'a str, u64, bool, &'a AbortHandle, Option<&'a Authority>);
 

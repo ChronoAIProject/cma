@@ -1,0 +1,8 @@
+--- a/src/live_recovery_selection_spec.rs
++++ b/src/live_recovery_selection_spec.rs
+@@ -109,3 +109,4 @@
+ ) -> bool {
+-    result <==> published && writer && (expected.0@, expected.1) == (retained.0@, retained.1)
++    let same = published && (expected.0@, expected.1) == (retained.0@, retained.1);
++    (result ==> same) && (same && writer ==> result)
+ }

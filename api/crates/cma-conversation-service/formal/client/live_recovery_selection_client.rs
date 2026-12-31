@@ -1,6 +1,6 @@
 use cma_conversation_service::live_recovery_selection::{
     live_recovery_attachment, live_recovery_watermark, lost_recording, publication_lost,
-    reconnect_source, reconnect_target_matches,
+    published_connection_identity, published_target_available, reconnect_source, reconnect_target_matches,
     registry_authority_admitted, registry_remove_fenced, registry_replacement,
     registry_watermark_order, AttachmentIdentity, AttachmentSlot,
     ConnectionEnd, RegistryWatermarkOrder,
@@ -145,6 +145,29 @@ pub fn check_registry_remove_fenced(retained: (u64, u64), generation: Option<u64
     assert(!newer);
     let result = registry_remove_fenced(retained, generation, fence);
     assert(result ==> retained.1 <= fence);
+}
+
+pub fn check_published_connection_identity(expected: &str, retained: &str, published: bool) {
+    proof { reveal_strlit("live"); reveal_strlit("retired"); }
+    let staged = published_connection_identity("live", "live", false);
+    assert(!staged); // checks published_connection_identity_rule with check_published_connection_identity in live_recovery_selection::published_writers_keep_their_exact_runtime
+    let foreign = published_connection_identity("live", "retired", true);
+    assert(!foreign);
+    let current = published_connection_identity("live", "live", true);
+    assert(current);
+    let result = published_connection_identity(expected, retained, published);
+    assert(result ==> published && expected@ == retained@);
+}
+
+pub fn check_published_target_available(expected: (&str, u64), retained: (&str, u64), published: bool, writer: bool) {
+    let stopped = published_target_available(("live", 3), ("live", 3), true, false);
+    assert(!stopped); // checks published_target_available_rule with check_published_target_available in live_recovery_selection::published_writers_keep_their_exact_runtime
+    let changed = published_target_available(("live", 3), ("live", 4), true, true);
+    assert(!changed);
+    let current = published_target_available(("live", 3), ("live", 3), true, true);
+    assert(current);
+    let result = published_target_available(expected, retained, published, writer);
+    assert(result ==> published && expected.0@ == retained.0@ && expected.1 == retained.1);
 }
 
 }

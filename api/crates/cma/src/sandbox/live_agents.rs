@@ -311,16 +311,17 @@ impl LiveAgentRegistry {
             .ok_or(AgentRuntimeError::NotFound)?;
         if entry.runtime_generation != target.runtime_generation
             || owner.is_some_and(|token| {
-                entry
-                    .manager_authority
-                    .as_ref()
-                    .is_none_or(|bound| &bound.token != token)
-                    || entry.task.is_finished()
+                let retained = entry.manager_authority.as_ref().map(|bound| &bound.token);
+                !ownership::exact_ownership_token(token, retained) || entry.task.is_finished()
             })
         {
             return Err(AgentRuntimeError::StaleGeneration);
         }
-        if !entry.published || entry.conversation_id != target.conversation_id {
+        if !cma_conversation_service::live_recovery_selection::published_connection_identity(
+            &target.conversation_id,
+            &entry.conversation_id,
+            entry.published,
+        ) {
             return Err(AgentRuntimeError::NotFound);
         }
         if entry
@@ -477,14 +478,13 @@ fn target_matches_published(
     target: &LiveAgentTarget,
 ) -> bool {
     entries.get(&target.agent_id).is_some_and(|entry| {
-        entry.published
-            && entry.input.sender().is_some()
-            && entry.conversation_id == target.conversation_id
-            && entry.runtime_generation == target.runtime_generation
-            && entry
-                .manager_authority
-                .as_ref()
-                .is_none_or(|owner| owner.is_current())
+        let writer = entry.published && entry.input.sender().is_some();
+        cma_conversation_service::live_recovery_selection::published_target_available(
+            (&target.conversation_id, target.runtime_generation),
+            (&entry.conversation_id, entry.runtime_generation),
+            entry.published,
+            writer,
+        ) && entry.manager_authority.as_ref().is_none_or(|owner| owner.is_current())
     })
 }
 

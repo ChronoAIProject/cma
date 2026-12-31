@@ -115,3 +115,21 @@ fn registry_replacement_and_removal_preserve_fence_order() {
     assert!(registry_remove_fenced((3, 4), None, 5));
     assert!(!registry_remove_fenced((3, 5), None, 4));
 }
+
+#[test]
+fn published_writers_keep_their_exact_runtime() {
+    use cma_conversation_service::live_recovery_selection::{
+        published_connection_identity, published_target_available,
+    };
+
+    assert!(published_connection_identity("live", "live", true));
+    assert!(!published_connection_identity("live", "live", false));
+    assert!(!published_connection_identity("live", "retired", true));
+
+    let target = ("live", 3);
+    assert!(published_target_available(target, target, true, true));
+    assert!(!published_target_available(target, target, true, false));
+    assert!(!published_target_available(target, target, false, true));
+    assert!(!published_target_available(target, ("live", 4), true, true));
+    assert!(!published_target_available(target, ("retired", 3), true, true));
+}

@@ -98,4 +98,16 @@ pub open spec fn registry_remove_fenced_rule(
     result <==> (generation is None || generation == Some(retained.0)) && retained.1 <= fence
 }
 
+pub open spec fn published_connection_identity_rule(
+    expected: &str, retained: &str, published: bool, result: bool,
+) -> bool {
+    result <==> published && expected@ == retained@
+}
+
+pub open spec fn published_target_available_rule(
+    expected: (&str, u64), retained: (&str, u64), published: bool, writer: bool, result: bool,
+) -> bool {
+    result <==> published && writer && (expected.0@, expected.1) == (retained.0@, retained.1)
+}
+
 }
