@@ -683,16 +683,11 @@ fn worktree_store_checks_workspace_name_before_revision_and_pages_by_id() {
 
 #[test]
 fn agent_store_checks_creation_evidence_before_worktree_and_pages_only_the_owner() {
-    use cma_sandbox_domain::agent::{Agent, AgentOrigin, ConversationState};
     use cma_sandbox_domain::agent_skill_records::AgentSkillInstallation;
-    use cma_sandbox_domain::agent_work::AgentWorkState;
-    use cma_sandbox_domain::profiles::{
-        AgentProfileContent, AgentProfileSnapshot, PermissionLevel, SkillRef, SkillSource,
-        ThinkingEffort,
-    };
+    use cma_sandbox_domain::profiles::{SkillRef, SkillSource};
     use cma_sandbox_domain::status::AgentStatus;
     use cma_sandbox_domain::store::{agent_occupies_worktree, check_fresh_agent};
-    use cma_types::{AgentId, AgentProfileId, SkillId, SubjectId, WorkspaceId, WorktreeId};
+    use cma_types::{AgentId, SkillId, SubjectId, WorktreeId};
 
     assert_eq!(
         check_fresh_agent(false, 0, 1),
@@ -703,56 +698,7 @@ fn agent_store_checks_creation_evidence_before_worktree_and_pages_only_the_owner
     assert!(!agent_occupies_worktree("a", "b", AgentStatus::Ready));
     let now = "2026-01-01T00:00:00Z";
     let owner = SubjectId("owner".into());
-    let first = Agent {
-        id: AgentId("agent-b".into()),
-        worktree_id: WorktreeId("worktree-1".into()),
-        workspace_id: WorkspaceId("workspace-1".into()),
-        sandbox_id: SandboxId("sandbox-1".into()),
-        owner: owner.clone(),
-        creation_key: "creation-1".into(),
-        creation_fingerprint: "a".repeat(64),
-        profile: AgentProfileSnapshot {
-            id: AgentProfileId("profile-1".into()),
-            revision: 1,
-            digest: "c".repeat(64),
-            content: AgentProfileContent {
-                isolated_agent: false,
-                model: Some("model-a".into()),
-                thinking_effort: ThinkingEffort::High,
-                permission_level: PermissionLevel::Guarded,
-                skills: vec![],
-                system_prompt: "Be exact.".into(),
-            },
-        },
-        capabilities: Default::default(),
-        status: AgentStatus::Ready,
-        conversation: ConversationState {
-            observations: Default::default(),
-            settings: None,
-            preferences: Default::default(),
-            managed_guidance_revision: 0,
-            conversation_id: None,
-            runtime_generation: None,
-            last_seq: 0,
-            first_message: None,
-            active_turn: None,
-            turn_timeout: None,
-            operation: None,
-            queued_messages: vec![],
-        },
-        work: AgentWorkState::settled(now.into()),
-        failure: None,
-        title: None,
-        created_at: now.into(),
-        updated_at: now.into(),
-        ready_at: Some(now.into()),
-        stopped_at: None,
-        requested_stop_reason: None,
-        stop_reason: None,
-        deleted_at: None,
-        origin: AgentOrigin::Manual,
-        revision: 1,
-    };
+    let first = sample_agent(&owner, now);
     let mut state: MemoryState = MemoryState::default();
     state.create_agent(first.clone()).unwrap();
     let mut replacement = first.clone();
@@ -1585,4 +1531,123 @@ fn agent_work_claim_carries_the_same_store_error_and_detail() {
     let plain = AgentWorkClaimError::from(SandboxStoreError::Unavailable("fixture".into()));
     assert!(matches!(plain.store_error, SandboxStoreError::Unavailable(text) if text == "fixture"));
     assert_eq!(plain.detail, None);
+}
+
+
+fn sample_agent(owner: &cma_types::SubjectId, now: &str) -> cma_sandbox_domain::agent::Agent {
+    use cma_sandbox_domain::agent::{Agent, AgentOrigin, ConversationState};
+    use cma_sandbox_domain::agent_work::AgentWorkState;
+    use cma_sandbox_domain::profiles::{
+        AgentProfileContent, AgentProfileSnapshot, PermissionLevel, ThinkingEffort,
+    };
+    use cma_sandbox_domain::status::AgentStatus;
+    use cma_types::{AgentId, AgentProfileId, WorkspaceId, WorktreeId};
+
+    Agent {
+        id: AgentId("agent-b".into()),
+        worktree_id: WorktreeId("worktree-1".into()),
+        workspace_id: WorkspaceId("workspace-1".into()),
+        sandbox_id: SandboxId("sandbox-1".into()),
+        owner: owner.clone(),
+        creation_key: "creation-1".into(),
+        creation_fingerprint: "a".repeat(64),
+        profile: AgentProfileSnapshot {
+            id: AgentProfileId("profile-1".into()),
+            revision: 1,
+            digest: "c".repeat(64),
+            content: AgentProfileContent {
+                isolated_agent: false,
+                model: Some("model-a".into()),
+                thinking_effort: ThinkingEffort::High,
+                permission_level: PermissionLevel::Guarded,
+                skills: vec![],
+                system_prompt: "Be exact.".into(),
+            },
+        },
+        capabilities: Default::default(),
+        status: AgentStatus::Ready,
+        conversation: ConversationState {
+            observations: Default::default(),
+            settings: None,
+            preferences: Default::default(),
+            managed_guidance_revision: 0,
+            conversation_id: None,
+            runtime_generation: None,
+            last_seq: 0,
+            first_message: None,
+            active_turn: None,
+            turn_timeout: None,
+            operation: None,
+            queued_messages: vec![],
+        },
+        work: AgentWorkState::settled(now.into()),
+        failure: None,
+        title: None,
+        created_at: now.into(),
+        updated_at: now.into(),
+        ready_at: Some(now.into()),
+        stopped_at: None,
+        requested_stop_reason: None,
+        stop_reason: None,
+        deleted_at: None,
+        origin: AgentOrigin::Manual,
+        revision: 1,
+    }
+}
+
+#[test]
+fn agent_lifecycle_rollback_requires_all_runtime_effects_absent() {
+    use cma_sandbox_domain::agent::{Agent, AgentOrigin};
+    use cma_sandbox_domain::agent_operation::{AgentOperationIntent, AgentOperationRecord};
+    use cma_sandbox_domain::agent_skill_records::AgentSkillInstallation;
+    use cma_sandbox_domain::agent_work::{AgentCleanupDebt, AgentEffect, AgentWorkReceipt};
+    use cma_sandbox_domain::profiles::{SkillRef, SkillSource};
+    use cma_sandbox_domain::queued_message::QueuedAgentMessage;
+    use cma_types::{SkillId, SubjectId};
+
+    const NOW: &str = "2026-01-01T00:00:00Z";
+    let mut original = sample_agent(&SubjectId("owner".into()), NOW);
+    original.ready_at = None;
+    assert!(!original.has_no_runtime_effects(), "manual");
+    original.origin = AgentOrigin::WorkspaceProfile { index: 0 };
+    assert!(!original.has_no_runtime_effects(), "workspace profile");
+    original.origin = AgentOrigin::Trigger {
+        trigger_id: "trigger".into(),
+        launch_id: "launch".into(),
+    };
+    assert!(!original.has_no_runtime_effects(), "trigger");
+    original.origin = AgentOrigin::Lifecycle {
+        operation_id: "operation".into(),
+    };
+    assert!(original.has_no_runtime_effects());
+    type Effect = (&'static str, fn(&mut Agent));
+    let effects: [Effect; 11] = [
+        ("work receipt", |agent| agent.work.receipts.push(AgentWorkReceipt {
+            effect: AgentEffect::AddWorktree, operation_id: "worktree".into(),
+            request_sha256: "a".repeat(64), completed_at: NOW.into(),
+        })),
+        ("cleanup debt", |agent| agent.work.cleanup_debt.push(AgentCleanupDebt::open(
+            "open".into(), "a".repeat(64),
+        ))),
+        ("resolved empty skills", |agent| agent.work.resolved_skills = Some(Vec::new())),
+        ("warm conversation", |agent| agent.work.warm_conversation_id = Some("warm".into())),
+        ("live skill", |agent| agent.work.live_skills.push(AgentSkillInstallation::new(SkillRef {
+            source: SkillSource::Ornn, id: SkillId("skill".into()), version: None,
+        }))),
+        ("conversation", |agent| agent.conversation.conversation_id = Some("open".into())),
+        ("runtime generation", |agent| agent.conversation.runtime_generation = Some(0)),
+        ("active turn", |agent| agent.conversation.active_turn = Some(0)),
+        ("conversation operation", |agent| agent.conversation.operation = Some(
+            AgentOperationRecord::new(1, 1, 1, AgentOperationIntent::Interrupt, NOW.into()).unwrap(),
+        )),
+        ("queued message", |agent| agent.conversation.queued_messages.push(
+            QueuedAgentMessage::new(1, "hello".into(), NOW.into()).unwrap(),
+        )),
+        ("ready timestamp", |agent| agent.ready_at = Some(NOW.into())),
+    ];
+    for (label, populate) in effects {
+        let mut changed = original.clone();
+        populate(&mut changed);
+        assert!(!changed.has_no_runtime_effects(), "{label}");
+    }
 }

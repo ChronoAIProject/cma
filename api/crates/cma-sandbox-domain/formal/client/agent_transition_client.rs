@@ -1,3 +1,5 @@
+use cma_sandbox_domain::agent::AgentOrigin;
+use cma_sandbox_domain::agent_transition::{no_agent_runtime_effects, AgentRuntimeEffects};
 use cma_sandbox_domain::agent_transition::{plan_agent_transition, AgentTransitionStamp, AgentTransitionState};
 use cma_sandbox_domain::status::AgentStatus;
 use cma_sandbox_domain::SandboxModelError;
@@ -28,6 +30,28 @@ pub fn check_transition_plan() {
     };
     let accepted = plan_agent_transition(first_ready, AgentStatus::Ready, None);
     assert(accepted == Ok((AgentStatus::Ready, 1, AgentTransitionStamp::FirstReady)));
+}
+
+pub fn check_agent_runtime_effects() {
+    let lifecycle = AgentOrigin::Lifecycle { operation_id: "original".to_owned() };
+    let empty = AgentRuntimeEffects {
+        work_receipts: false,
+        cleanup_debt: false,
+        resolved_skills: false,
+        warm_conversation_id: false,
+        live_skills: false,
+        conversation_id: false,
+        runtime_generation: false,
+        active_turn: false,
+        operation: false,
+        queued_messages: false,
+        ready_at: false,
+    };
+    let present = AgentRuntimeEffects { cleanup_debt: true, ..empty };
+    let fresh = no_agent_runtime_effects(&lifecycle, empty);
+    let involved = no_agent_runtime_effects(&lifecycle, present);
+    let manual = no_agent_runtime_effects(&AgentOrigin::Manual, empty);
+    assert(fresh && !involved && !manual); // checks agent_runtime_effects_rule with agent_transition_client::check_agent_runtime_effects in store_cases::agent_lifecycle_rollback_requires_all_runtime_effects_absent
 }
 
 } // verus!
