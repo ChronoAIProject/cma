@@ -1,0 +1,6 @@
+--- a/src/money_rules_spec.rs
++++ b/src/money_rules_spec.rs
+@@ -38,2 +38,1 @@
+-            &&& (choice is RetainAll <==> concurrency.is_none())
+-            &&& (choice is RetainAgentOpen <==> concurrency.is_some() && concurrency.unwrap().is_none())
++            &&& ((choice is RetainAll || choice is RetainAgentOpen) <==> concurrency.is_none() || concurrency.unwrap().is_none())

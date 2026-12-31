@@ -1870,3 +1870,214 @@ async fn document_mutations_require_the_key_before_json() {
         }
     }
 }
+
+#[test]
+fn spend_refusals_precede_accounting_writes() {
+    use cma_api_rest::money_rules::{
+        cloud_observation, evaluated_time, spend_admission, ObservationError, SpendAdmissionError,
+    };
+
+    assert_eq!(
+        spend_admission(Err("forbidden"), None::<u8>, Err::<u16, _>("invalid")),
+        Err(SpendAdmissionError::Authority("forbidden"))
+    );
+    assert_eq!(
+        spend_admission(Ok::<_, u8>(()), None::<u8>, Err::<u16, _>("invalid")),
+        Err(SpendAdmissionError::Unavailable)
+    );
+    assert_eq!(
+        spend_admission(Ok::<_, u8>(()), Some(7), Err::<u16, _>("invalid")),
+        Err(SpendAdmissionError::InvalidBody)
+    );
+    assert_eq!(
+        spend_admission(Ok::<_, u8>(()), Some(7), Ok::<_, u8>(17)),
+        Ok((7, 17))
+    );
+    for (instant, clock, units, expected) in [
+        (0, Some(0), 0, Ok((0, 0))),
+        (
+            4,
+            Some(4),
+            9_007_199_254_740_991,
+            Ok((4, 9_007_199_254_740_991)),
+        ),
+        (
+            4,
+            Some(4),
+            9_007_199_254_740_992,
+            Err(ObservationError::Invalid),
+        ),
+        (5, Some(4), 0, Err(ObservationError::Invalid)),
+        (u64::MAX, None, u64::MAX, Err(ObservationError::Unavailable)),
+        (u64::MAX, Some(u64::MAX), 13, Ok((u64::MAX, 13))),
+    ] {
+        assert_eq!(cloud_observation(instant, clock, units), expected);
+    }
+    assert_eq!(evaluated_time(0), None);
+    assert_eq!(evaluated_time(1), Some(1));
+    assert_eq!(evaluated_time(u64::MAX), Some(u64::MAX));
+}
+
+#[test]
+fn settings_writes_preserve_omitted_fields_and_refusal_order() {
+    use cma_api_rest::money_rules::{
+        agent_open_patch, decoded_patch_field, patch_presence, patch_value, settings_patch,
+        settings_replacement, ConcurrencyReplacement, PatchField, PatchPresence, PatchRefusal,
+        ReplacementPlan, SettingsPatchPresence,
+    };
+    use ConcurrencyReplacement::{RetainAgentOpen, RetainAll, UseSubmitted};
+    use PatchPresence::{Missing, Null, Value};
+
+    for (limits, budget, expected) in [
+        (
+            None,
+            false,
+            ReplacementPlan::Edit {
+                retain_budget: true,
+                concurrency: RetainAll,
+            },
+        ),
+        (
+            None,
+            true,
+            ReplacementPlan::Edit {
+                retain_budget: false,
+                concurrency: RetainAll,
+            },
+        ),
+        (
+            Some(None),
+            true,
+            ReplacementPlan::Edit {
+                retain_budget: false,
+                concurrency: RetainAgentOpen,
+            },
+        ),
+        (
+            Some(None),
+            false,
+            ReplacementPlan::Edit {
+                retain_budget: true,
+                concurrency: RetainAgentOpen,
+            },
+        ),
+        (
+            Some(Some(None)),
+            false,
+            ReplacementPlan::Edit {
+                retain_budget: true,
+                concurrency: UseSubmitted,
+            },
+        ),
+        (Some(Some(None)), true, ReplacementPlan::Configure),
+        (Some(Some(Some(41))), true, ReplacementPlan::Configure),
+    ] {
+        assert_eq!(settings_replacement(limits, budget), expected);
+    }
+    assert_eq!(agent_open_patch(None, Some(23)), Some(23));
+    assert_eq!(agent_open_patch(Some(None), Some(23)), None);
+    assert_eq!(agent_open_patch(Some(Some(7)), Some(23)), Some(7));
+    assert_eq!(agent_open_patch(Some(Some(0)), None), Some(0));
+
+    let supplied = decoded_patch_field(Some(43u16));
+    let null = decoded_patch_field(None::<u16>);
+    let absent = PatchField::<u16>::default();
+    assert_eq!(patch_presence(&supplied), Value);
+    assert_eq!(patch_presence(&null), Null);
+    assert_eq!(patch_presence(&absent), Missing);
+    assert_eq!(patch_value(supplied), Some(43));
+    assert_eq!(patch_value(null), None);
+    assert_eq!(patch_value(absent), None);
+
+    let empty = SettingsPatchPresence {
+        concurrency: Missing,
+        model_budget: Missing,
+        usage_reporting: Missing,
+        defaults: Missing,
+        inactivity: Missing,
+        retention: Missing,
+        limits: Missing,
+        triggers: Missing,
+        marketplace: Missing,
+    };
+    assert_eq!(settings_patch(empty), Err(PatchRefusal::Empty));
+    assert_eq!(
+        settings_patch(SettingsPatchPresence {
+            model_budget: Value,
+            ..empty
+        }),
+        Ok(())
+    );
+    assert_eq!(
+        settings_patch(SettingsPatchPresence {
+            concurrency: Null,
+            model_budget: Null,
+            ..empty
+        }),
+        Err(PatchRefusal::Null("concurrency"))
+    );
+    assert_eq!(
+        settings_patch(SettingsPatchPresence {
+            concurrency: Value,
+            model_budget: Null,
+            defaults: Null,
+            ..empty
+        }),
+        Err(PatchRefusal::Null("model_budget"))
+    );
+    assert_eq!(
+        settings_patch(SettingsPatchPresence {
+            usage_reporting: Null,
+            defaults: Null,
+            ..empty
+        }),
+        Err(PatchRefusal::Null("usage_reporting"))
+    );
+    assert_eq!(
+        settings_patch(SettingsPatchPresence {
+            defaults: Null,
+            inactivity: Null,
+            ..empty
+        }),
+        Err(PatchRefusal::Null("defaults"))
+    );
+    assert_eq!(
+        settings_patch(SettingsPatchPresence {
+            inactivity: Null,
+            retention: Null,
+            ..empty
+        }),
+        Err(PatchRefusal::Null("inactivity"))
+    );
+    assert_eq!(
+        settings_patch(SettingsPatchPresence {
+            retention: Null,
+            limits: Null,
+            ..empty
+        }),
+        Err(PatchRefusal::Null("retention"))
+    );
+    assert_eq!(
+        settings_patch(SettingsPatchPresence {
+            limits: Null,
+            triggers: Null,
+            ..empty
+        }),
+        Err(PatchRefusal::Null("limits"))
+    );
+    assert_eq!(
+        settings_patch(SettingsPatchPresence {
+            triggers: Null,
+            marketplace: Null,
+            ..empty
+        }),
+        Err(PatchRefusal::Null("triggers"))
+    );
+    assert_eq!(
+        settings_patch(SettingsPatchPresence {
+            marketplace: Null,
+            ..empty
+        }),
+        Err(PatchRefusal::Null("marketplace"))
+    );
+}

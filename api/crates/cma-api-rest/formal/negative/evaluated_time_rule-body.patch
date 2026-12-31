@@ -1,0 +1,5 @@
+--- a/src/money_rules.rs
++++ b/src/money_rules.rs
+@@ -66,1 +66,1 @@
+-    if seconds > 0 {
++    if seconds > 1 {

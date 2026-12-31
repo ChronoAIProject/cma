@@ -1,0 +1,12 @@
+--- a/src/money_rules_spec.rs
++++ b/src/money_rules_spec.rs
+@@ -18,4 +18,5 @@
+-    &&& (result is Ok <==> admitted)
+-    &&& (admitted ==> result == Ok((observed, units)))
+-    &&& (result == Err(ObservationError::Unavailable) <==> now.is_none())
+-    &&& (result == Err(ObservationError::Invalid) <==> now.is_some() && !admitted)
++    (now.is_none() || observed <= now.unwrap()) ==> (
++        (result is Ok <==> admitted)
++        && (admitted ==> result == Ok((observed, units)))
++        && (result == Err(ObservationError::Unavailable) <==> now.is_none())
++        && (result == Err(ObservationError::Invalid) <==> now.is_some() && !admitted))

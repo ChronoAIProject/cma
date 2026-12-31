@@ -1,0 +1,5 @@
+--- a/src/money_rules.rs
++++ b/src/money_rules.rs
+@@ -57,1 +57,1 @@
+-    if units > MAXIMUM_OBSERVATION_UNITS || observed > now {
++    if units > MAXIMUM_OBSERVATION_UNITS || observed >= now {

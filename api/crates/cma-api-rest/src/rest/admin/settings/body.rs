@@ -7,8 +7,13 @@ use layer2_core::{
     PlatformDefaults, PlatformLimits, PlatformSettings, RetentionSettings, SandboxProfileId,
     TriggerSettings, WorkspaceProfileId,
 };
-use serde::{de::DeserializeOwned, Deserialize, Deserializer, Serialize};
+use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use utoipa::ToSchema;
+
+use crate::money_rules::{
+    agent_open_patch, patch_presence, patch_value, settings_patch, PatchField, PatchRefusal,
+    SettingsPatchPresence,
+};
 
 use super::budget::BudgetSettingsBody;
 use super::Failure;
@@ -118,18 +123,14 @@ impl From<PlatformSettingsBody> for PlatformSettings {
 }
 
 impl PlatformSettingsBody {
-    pub(super) fn has_concurrency(&self) -> bool {
-        self.concurrency.is_some()
-    }
-
-    pub(super) fn has_agent_open_limit(&self) -> bool {
-        self.concurrency
-            .as_ref()
-            .is_some_and(|limits| limits.agent_open_concurrency.is_some())
-    }
-
-    pub(super) fn has_model_budget(&self) -> bool {
-        self.model_budget.is_some()
+    // formal: core — Project the exact presence of the submitted concurrency section, Agent-open field, and budget. | money_rules::settings_replacement
+    pub(super) fn replacement_plan(&self) -> crate::money_rules::ReplacementPlan {
+        crate::money_rules::settings_replacement(
+            self.concurrency
+                .as_ref()
+                .map(|limits| limits.agent_open_concurrency),
+            self.model_budget.is_some(),
+        )
     }
 }
 
@@ -244,23 +245,6 @@ impl From<MarketplaceSettingsBody> for MarketplaceSettings {
     }
 }
 
-#[derive(Debug, Default)]
-enum PatchField<T> {
-    #[default]
-    Missing,
-    Null,
-    Value(T),
-}
-
-impl<'de, T: Deserialize<'de>> Deserialize<'de> for PatchField<T> {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        Ok(match Option::<T>::deserialize(deserializer)? {
-            Some(value) => Self::Value(value),
-            None => Self::Null,
-        })
-    }
-}
-
 #[derive(Debug, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct ReplaceRequest {
@@ -302,51 +286,52 @@ pub(crate) struct PatchRequest {
 }
 
 impl PatchRequest {
+    // formal: core — Validate all named fields in their refusal order, then apply only supplied values using the Agent-open retention rule. | money_rules::settings_patch
     pub(super) fn apply(
         mut self,
         mut settings: PlatformSettings,
     ) -> Result<PlatformSettings, Failure> {
+        let fields = SettingsPatchPresence {
+            concurrency: patch_presence(&self.concurrency),
+            model_budget: patch_presence(&self.model_budget),
+            usage_reporting: patch_presence(&self.usage_reporting),
+            defaults: patch_presence(&self.defaults),
+            inactivity: patch_presence(&self.inactivity),
+            retention: patch_presence(&self.retention),
+            limits: patch_presence(&self.limits),
+            triggers: patch_presence(&self.triggers),
+            marketplace: patch_presence(&self.marketplace),
+        };
+        match settings_patch(fields) {
+            Ok(()) => (),
+            Err(PatchRefusal::Null(path)) => {
+                return Err(Failure::Invalid(Some((path.into(), path.into()))))
+            }
+            Err(PatchRefusal::Empty) => return Err(Failure::Invalid(None)),
+        }
         if let PatchField::Value(limits) = &mut self.concurrency {
-            limits
-                .agent_open_concurrency
-                .get_or_insert(settings.concurrency.agent_open_concurrency);
+            limits.agent_open_concurrency = Some(agent_open_patch(
+                limits.agent_open_concurrency,
+                settings.concurrency.agent_open_concurrency,
+            ));
         }
-        let mut changed = apply(self.concurrency, &mut settings.concurrency, "concurrency")?;
-        changed |= apply(
-            self.model_budget,
-            &mut settings.model_budget,
-            "model_budget",
-        )?;
-        changed |= apply(
-            self.usage_reporting,
-            &mut settings.usage_reporting,
-            "usage_reporting",
-        )?;
-        changed |= apply(self.defaults, &mut settings.defaults, "defaults")?;
-        changed |= apply(self.inactivity, &mut settings.inactivity, "inactivity")?;
-        changed |= apply(self.retention, &mut settings.retention, "retention")?;
-        changed |= apply(self.limits, &mut settings.limits, "limits")?;
-        changed |= apply(self.triggers, &mut settings.triggers, "triggers")?;
-        changed |= apply(self.marketplace, &mut settings.marketplace, "marketplace")?;
-        if !changed {
-            return Err(Failure::Invalid(None));
-        }
+        apply(self.concurrency, &mut settings.concurrency);
+        apply(self.model_budget, &mut settings.model_budget);
+        apply(self.usage_reporting, &mut settings.usage_reporting);
+        apply(self.defaults, &mut settings.defaults);
+        apply(self.inactivity, &mut settings.inactivity);
+        apply(self.retention, &mut settings.retention);
+        apply(self.limits, &mut settings.limits);
+        apply(self.triggers, &mut settings.triggers);
+        apply(self.marketplace, &mut settings.marketplace);
         Ok(settings)
     }
 }
 
-fn apply<T: Into<U>, U>(
-    field: PatchField<T>,
-    target: &mut U,
-    path: &'static str,
-) -> Result<bool, Failure> {
-    match field {
-        PatchField::Missing => Ok(false),
-        PatchField::Null => Err(Failure::Invalid(Some((path.into(), path.into())))),
-        PatchField::Value(value) => {
-            *target = value.into();
-            Ok(true)
-        }
+// formal: core — Assign the exact supplied field selected by the patch rule. | money_rules::patch_value
+fn apply<T: Into<U>, U>(field: PatchField<T>, target: &mut U) {
+    if let Some(value) = patch_value(field) {
+        *target = value.into();
     }
 }
 

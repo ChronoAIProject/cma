@@ -18,7 +18,10 @@ mod budget;
 mod concurrency;
 pub(crate) use concurrency::ConcurrencyBody;
 
-use crate::AuthenticatedCaller;
+use crate::{
+    money_rules::{ConcurrencyReplacement, ReplacementPlan},
+    AuthenticatedCaller,
+};
 
 use super::NotAnOperator;
 use crate::rest::{problem_document, problem_response};
@@ -192,39 +195,49 @@ pub(crate) async fn read(
 }
 
 #[utoipa::path(put, path = "/api/v1/admin/settings", tag = "administration", request_body = ReplaceRequest, responses((status = 200, body = SettingsView), (status = 409, body = crate::rest::ProblemDocument), (status = 503, body = crate::rest::ProblemDocument)))]
+// formal: core — Apply the exact replacement plan and retain only the settings it names. | money_rules::settings_replacement
 pub(crate) async fn replace(
     State(SettingsState { service, users }): State<SettingsState>,
     AuthenticatedCaller(caller): AuthenticatedCaller,
     SettingsJson(body): SettingsJson<ReplaceRequest>,
 ) -> Result<Json<SettingsView>, Failure> {
-    let has_concurrency = body.settings.has_concurrency();
-    let has_agent_open_limit = body.settings.has_agent_open_limit();
-    let has_budget = body.settings.has_model_budget();
+    let plan = body.settings.replacement_plan();
     let mut settings: PlatformSettings = body.settings.into();
-    let stored = if has_agent_open_limit && has_budget {
-        service
-            .configure_platform(&caller, body.expected_revision, &settings)
-            .await?
-    } else {
-        service
-            .edit_platform(&caller, body.expected_revision, |current| {
-                if !has_budget {
-                    settings.model_budget = current.model_budget.clone();
-                }
-                if !has_concurrency {
-                    settings.concurrency = current.concurrency;
-                } else if !has_agent_open_limit {
-                    settings.concurrency.agent_open_concurrency =
-                        current.concurrency.agent_open_concurrency;
-                }
-                Ok::<_, Failure>(settings)
-            })
-            .await?
+    let stored = match plan {
+        ReplacementPlan::Configure => {
+            service
+                .configure_platform(&caller, body.expected_revision, &settings)
+                .await?
+        }
+        ReplacementPlan::Edit {
+            retain_budget,
+            concurrency,
+        } => {
+            service
+                .edit_platform(&caller, body.expected_revision, |current| {
+                    if retain_budget {
+                        settings.model_budget = current.model_budget.clone();
+                    }
+                    match concurrency {
+                        ConcurrencyReplacement::RetainAll => {
+                            settings.concurrency = current.concurrency
+                        }
+                        ConcurrencyReplacement::RetainAgentOpen => {
+                            settings.concurrency.agent_open_concurrency =
+                                current.concurrency.agent_open_concurrency;
+                        }
+                        ConcurrencyReplacement::UseSubmitted => (),
+                    }
+                    Ok::<_, Failure>(settings)
+                })
+                .await?
+        }
     };
     Ok(Json(view(stored, &service, &users, &caller).await))
 }
 
 #[utoipa::path(patch, path = "/api/v1/admin/settings", tag = "administration", request_body = PatchRequest, responses((status = 200, body = SettingsView), (status = 409, body = crate::rest::ProblemDocument), (status = 503, body = crate::rest::ProblemDocument)))]
+// formal: core — Submit the decoded patch to the verified field-presence and refusal rules within the platform edit. | money_rules::settings_patch
 pub(crate) async fn patch(
     State(SettingsState { service, users }): State<SettingsState>,
     AuthenticatedCaller(caller): AuthenticatedCaller,

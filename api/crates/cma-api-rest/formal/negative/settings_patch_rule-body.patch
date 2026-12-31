@@ -1,0 +1,5 @@
+--- a/src/money_rules.rs
++++ b/src/money_rules.rs
+@@ -195,1 +195,1 @@
+-        return Err(PatchRefusal::Null("concurrency"));
++        return Err(PatchRefusal::Null("model_budget"));

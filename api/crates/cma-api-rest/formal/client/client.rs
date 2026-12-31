@@ -1088,3 +1088,5 @@ pub fn check_management_audit<T>(
 }
 
 mod deletion_client;
+
+mod money_client;

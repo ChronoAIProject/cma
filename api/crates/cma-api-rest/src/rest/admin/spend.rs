@@ -20,9 +20,12 @@ use utoipa::{OpenApi, ToSchema};
 
 use super::{AdminState, NotAnOperator};
 use crate::rest::{problem_document, problem_response};
-use crate::AuthenticatedCaller;
-
-const MAXIMUM_UNITS: u64 = (1 << 53) - 1;
+use crate::{
+    money_rules::{
+        cloud_observation, evaluated_time, spend_admission, ObservationError, SpendAdmissionError,
+    },
+    AuthenticatedCaller,
+};
 
 #[cfg(test)]
 #[path = "spend_contract_tests.rs"]
@@ -68,24 +71,33 @@ async fn read(
         (status = 503, description = "model_budget_writes_unavailable: observation writes disabled; platform_spend_unavailable: service absent or accounting could not be read or changed", body = crate::rest::ProblemDocument, content_type = "application/problem+json")
     )
 )]
+// formal: core — Consume the capability and service observations in order, parse time, validate the exact units and timestamp, and submit the resulting observation. | money_rules::spend_admission
 async fn observe(
     State(state): State<Arc<AdminState>>,
     AuthenticatedCaller(caller): AuthenticatedCaller,
     body: Result<Json<ObservationRequest>, JsonRejection>,
 ) -> Result<Json<SpendView>, SpendFailure> {
-    caller.require(layer2_core::Capability::ConfigurePlatform)?;
-    let service = state.spend.as_ref().ok_or(SpendFailure::Unavailable)?;
-    let Json(body) = body.map_err(|_| SpendFailure::Invalid(None))?;
-    let observed_through = layer2_core::seconds_from_rfc3339(&body.observed_through)
+    let (service, Json(body)) = match spend_admission(
+        caller.require(layer2_core::Capability::ConfigurePlatform),
+        state.spend.as_ref(),
+        body,
+    ) {
+        Ok(parts) => parts,
+        Err(SpendAdmissionError::Authority(error)) => return Err(error.into()),
+        Err(SpendAdmissionError::Unavailable) => return Err(SpendFailure::Unavailable),
+        Err(SpendAdmissionError::InvalidBody) => return Err(SpendFailure::Invalid(None)),
+    };
+    let observed = layer2_core::seconds_from_rfc3339(&body.observed_through)
         .ok_or(SpendFailure::Invalid(None))?;
-    let now = layer2_core::seconds_from_rfc3339(&layer2_core::now_rfc3339())
-        .ok_or(SpendFailure::Unavailable)?;
-    if body.units > MAXIMUM_UNITS || observed_through > now {
-        return Err(SpendFailure::Invalid(None));
-    }
+    let now = layer2_core::seconds_from_rfc3339(&layer2_core::now_rfc3339());
+    let (observed_through, units) = match cloud_observation(observed, now, body.units) {
+        Ok(input) => input,
+        Err(ObservationError::Unavailable) => return Err(SpendFailure::Unavailable),
+        Err(ObservationError::Invalid) => return Err(SpendFailure::Invalid(None)),
+    };
     let input = CloudObservationInput {
         observed_through,
-        units: body.units,
+        units,
     };
     Ok(Json(
         service
@@ -236,6 +248,7 @@ impl From<PlatformSpendState> for SpendView {
 }
 
 impl From<PlatformPeriodLedger> for LedgerView {
+    // formal: core — Project ledger fields and format the evaluated timestamp only when the rule supplies one. | money_rules::evaluated_time
     fn from(value: PlatformPeriodLedger) -> Self {
         Self {
             period_start: at(value.period_start),
@@ -260,7 +273,7 @@ impl From<PlatformPeriodLedger> for LedgerView {
                     committed_at_entry: closure.committed_at_entry,
                 })
                 .collect(),
-            evaluated_at: (value.evaluated_at > 0).then(|| at(value.evaluated_at)),
+            evaluated_at: evaluated_time(value.evaluated_at).map(at),
         }
     }
 }

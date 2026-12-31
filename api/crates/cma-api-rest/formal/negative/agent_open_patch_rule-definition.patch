@@ -1,0 +1,5 @@
+--- a/src/money_rules_spec.rs
++++ b/src/money_rules_spec.rs
+@@ -50,1 +50,1 @@
+-    &&& (submitted.is_none() ==> result == current)
++    &&& (submitted.is_none() && current.is_none() ==> result.is_none())
