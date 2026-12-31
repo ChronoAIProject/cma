@@ -3,5 +3,5 @@
 @@ -11,3 +11,3 @@
      selected <==> failed
 -        && server.is_some() && server.unwrap()@ == "cma_access"@
-+        && server.is_some() && server.unwrap()@ != "cma_access"@
++        && server.is_some()
          && tool.is_some() && tool.unwrap()@ == "describe_deliverable"@

@@ -3,5 +3,5 @@
 @@ -73,3 +73,3 @@
      failed
 -        && matches!(server, Some(server) if server == "cma_access")
-+        && matches!(server, Some(server) if server != "cma_access")
++        && server.is_some()
          && matches!(tool, Some(tool) if tool == "describe_deliverable")

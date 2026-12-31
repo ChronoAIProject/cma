@@ -9,9 +9,10 @@ verus! {
 pub fn check_deliverable_route() {
     let selected = deliverable_route(true, Some("cma_access"), Some("describe_deliverable"));
     let other = deliverable_route(true, Some("cma_access"), Some("describe_deliverable_more"));
+    let other_server = deliverable_route(true, Some("other"), Some("describe_deliverable"));
     let success = deliverable_route(false, Some("cma_access"), Some("describe_deliverable"));
     let absent = deliverable_route(true, None, Some("describe_deliverable"));
-    assert(selected && !other && !success && !absent); // checks deliverable_route_rule with deliverable_output_client::check_deliverable_route in deliverable_output::only_the_exact_failed_deliverable_route_is_selected
+    assert(selected && !other && !other_server && !success && !absent); // checks deliverable_route_rule with deliverable_output_client::check_deliverable_route in deliverable_output::only_the_exact_failed_deliverable_route_is_selected
 }
 
 pub fn check_deliverable_disposition() {

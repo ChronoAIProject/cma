@@ -20,6 +20,10 @@ fn only_the_exact_failed_deliverable_route_is_selected() {
             "tool": "describe_deliverable_more"
         }))
     ));
+    assert!(!is_failed_deliverable(
+        Some(&ToolCallStatus::Failed),
+        Some(&json!({"server": "other", "tool": "describe_deliverable"}))
+    ));
     assert_eq!(
         failure_summary(None, Some(&route), Some(&json!({"error": "opaque"}))),
         None
