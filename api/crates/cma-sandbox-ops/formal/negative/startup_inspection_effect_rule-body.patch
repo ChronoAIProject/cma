@@ -1,0 +1,10 @@
+--- a/src/sandbox/reconciliation_startup_binding_rules.rs
++++ b/src/sandbox/reconciliation_startup_binding_rules.rs
+@@ -142,5 +142,4 @@
+         (BindingInspection::Unavailable, Some(_)) => InspectionEffect::Refused,
+-        (BindingInspection::Unavailable | BindingInspection::OtherError, _) => {
+-            InspectionEffect::Propagate
+-        }
++        (BindingInspection::Unavailable, None) => InspectionEffect::Refused,
++        (BindingInspection::OtherError, _) => InspectionEffect::Propagate,
+     }

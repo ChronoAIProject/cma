@@ -1,0 +1,7 @@
+--- a/src/sandbox/reconciliation_startup_binding_rules.rs
++++ b/src/sandbox/reconciliation_startup_binding_rules.rs
+@@ -48,3 +48,3 @@
+ pub fn startup_inspection_generation(recorded: Option<u64>, requested: u64) -> bool {
+-    requested != 0 && recorded == Some(requested)
++    recorded == Some(requested)
+ }

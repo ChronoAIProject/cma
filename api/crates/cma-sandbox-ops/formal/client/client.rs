@@ -1121,6 +1121,8 @@ mod title_schedule_client;
 mod title_budget_client;
 #[path = "unavailable_credentials_client.rs"]
 mod unavailable_credentials_client;
+#[path = "credential_create_client.rs"]
+mod credential_create_client;
 
 include!("startup_targets.rs");
 

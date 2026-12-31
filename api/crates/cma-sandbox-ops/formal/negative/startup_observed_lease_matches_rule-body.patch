@@ -1,0 +1,7 @@
+--- a/src/sandbox/reconciliation_startup_binding_rules.rs
++++ b/src/sandbox/reconciliation_startup_binding_rules.rs
+@@ -75,3 +75,3 @@
+         (None, None) => true,
+-        (Some(recorded), Some(observed)) => observed.renews(recorded) && recorded.renews(observed),
++        (Some(recorded), Some(observed)) => observed.renews(recorded),
+         _ => false,

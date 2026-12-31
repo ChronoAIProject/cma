@@ -1,0 +1,7 @@
+--- a/src/sandbox/reconciliation_startup_binding_rules_spec.rs
++++ b/src/sandbox/reconciliation_startup_binding_rules_spec.rs
+@@ -67,3 +67,3 @@
+         InspectionEffect::Raced => inspection is Missing || inspection is Conflict,
+-        InspectionEffect::Refused => inspection is WithoutStatus
++        InspectionEffect::Refused => inspection is WithoutStatus || (unavailable && failure is None)
+             || (unavailable && failure is Some && !provider_unavailable),

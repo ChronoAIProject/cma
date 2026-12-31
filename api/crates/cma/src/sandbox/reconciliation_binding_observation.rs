@@ -18,6 +18,7 @@ use cma_am_mongo_primitives::guarded::{
     check_fence, side_write_with_generation, FenceCheck, GuardedWriteError, TransitionOutcome,
 };
 use cma_sandbox_ops::reconciliation_binding_holds::BindingHolds;
+pub(in crate::sandbox::reconciliation) use cma_sandbox_ops::sandbox::reconciliation_startup_binding_rules::Publication;
 use layer2_core::binding_diagnostics::BindingHoldSample;
 use layer2_core::{
     agent_ownership::WorkScope,
@@ -41,14 +42,6 @@ pub(in crate::sandbox::reconciliation) struct BindingObservation<'a> {
     pub generation: u64,
     pub status: &'a RuntimeStatus,
     pub observed_at: SystemTime,
-}
-
-#[derive(Debug, PartialEq, Eq)]
-pub(in crate::sandbox::reconciliation) enum Publication {
-    Published,
-    AlreadyObserved,
-    Superseded,
-    StaleFence,
 }
 
 pub(in crate::sandbox::reconciliation) struct MongoBindingPublisher<'a> {

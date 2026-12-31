@@ -9,6 +9,8 @@ use cma_sandbox_ops::worker::retry::{
     initial_home_recheck_enabled, initial_native_home, initial_native_retry_class,
 };
 #[cfg(test)]
+use cma_sandbox_ops::worker::startup_hold;
+#[cfg(test)]
 use layer2_core::sandbox::lifecycle::MajorOpKind;
 #[cfg(test)]
 use layer2_core::sandbox::work_retry::{work_retry_policy, WorkRetryDecision};
@@ -38,7 +40,7 @@ impl SandboxWorker {
             };
         }
         let floor = if failure.is_startup_hold() {
-            super::startup_hold::delay(base, sandbox.work.attempts)
+            startup_hold::delay(base, sandbox.work.attempts)
         } else {
             base
         };

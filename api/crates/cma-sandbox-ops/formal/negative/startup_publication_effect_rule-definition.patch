@@ -1,0 +1,7 @@
+--- a/src/sandbox/reconciliation_startup_binding_rules_spec.rs
++++ b/src/sandbox/reconciliation_startup_binding_rules_spec.rs
+@@ -54,3 +54,3 @@
+         Publication::Published => effect is WakeAndSettle,
+-        Publication::AlreadyObserved => effect is Settle,
++        Publication::AlreadyObserved => effect is Settle || effect is WakeAndSettle,
+         Publication::Superseded | Publication::StaleFence => effect is Conflict,

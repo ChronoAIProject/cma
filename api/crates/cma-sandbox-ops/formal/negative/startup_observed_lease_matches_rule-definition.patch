@@ -1,0 +1,7 @@
+--- a/src/sandbox/reconciliation_startup_binding_rules_spec.rs
++++ b/src/sandbox/reconciliation_startup_binding_rules_spec.rs
+@@ -42,3 +42,3 @@
+ ) -> bool {
+-    matches <==> (match (recorded, observed) {
++    matches || !(match (recorded, observed) {
+         (Some(recorded), Some(observed)) => lease_facts(recorded) == lease_facts(observed),

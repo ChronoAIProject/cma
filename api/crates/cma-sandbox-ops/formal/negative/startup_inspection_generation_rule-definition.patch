@@ -1,0 +1,7 @@
+--- a/src/sandbox/reconciliation_startup_binding_rules_spec.rs
++++ b/src/sandbox/reconciliation_startup_binding_rules_spec.rs
+@@ -24,3 +24,3 @@
+ ) -> bool {
+-    matches <==> (recorded == Some(requested) && 0 < requested)
++    matches || !(recorded == Some(requested) && 0 < requested)
+ }

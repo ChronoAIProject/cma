@@ -19,4 +19,57 @@ pub open spec fn startup_binding_route_rule(
     }
 }
 
+pub open spec fn startup_inspection_generation_rule(
+    recorded: Option<u64>, requested: u64, matches: bool,
+) -> bool {
+    matches <==> (recorded == Some(requested) && 0 < requested)
+}
+
+pub open spec fn startup_inspection_matches_rule(
+    expected: StartupInspectionIdentity<'_>,
+    observed: StartupInspectionIdentity<'_>,
+    running: bool,
+    matches: bool,
+) -> bool {
+    matches <==> (running && expected.0@ == observed.0@ && expected.1@ == observed.1@
+        && expected.2 == observed.2 && expected.3@ == observed.3@)
+}
+
+pub open spec fn startup_observed_lease_matches_rule(
+    recorded: Option<&ActiveOpLease>,
+    observed: Option<&ActiveOpLease>,
+    matches: bool,
+) -> bool {
+    matches <==> (match (recorded, observed) {
+        (Some(recorded), Some(observed)) => lease_facts(recorded) == lease_facts(observed),
+        (None, None) => true,
+        _ => false,
+    })
+}
+
+pub open spec fn startup_publication_effect_rule(
+    publication: Publication, effect: BindingPublication,
+) -> bool {
+    match publication {
+        Publication::Published => effect is WakeAndSettle,
+        Publication::AlreadyObserved => effect is Settle,
+        Publication::Superseded | Publication::StaleFence => effect is Conflict,
+    }
+}
+
+pub open spec fn startup_inspection_effect_rule(
+    inspection: BindingInspection, failure: Option<StartupFailure>, effect: InspectionEffect,
+) -> bool {
+    let unavailable = inspection is Unavailable;
+    let provider_unavailable = failure is Some && failure.unwrap() is Unavailable;
+    match effect {
+        InspectionEffect::Proceed => inspection is WithStatus,
+        InspectionEffect::Raced => inspection is Missing || inspection is Conflict,
+        InspectionEffect::Refused => inspection is WithoutStatus
+            || (unavailable && failure is Some && !provider_unavailable),
+        InspectionEffect::Unavailable => unavailable && provider_unavailable,
+        InspectionEffect::Propagate => inspection is OtherError || (unavailable && failure is None),
+    }
+}
+
 }

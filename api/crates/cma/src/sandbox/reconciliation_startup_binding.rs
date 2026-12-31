@@ -1,11 +1,17 @@
 //! Retryable startup failures defer one binding while its authority stays fenced.
 use super::super::binding_holds::BindingAttempt;
 use super::super::{diagnostics, provider_error, transient, SandboxReconciler};
-use super::{bound_store_step, BindingObservation, Publication, ScopedBindingStore, STORE_STEP};
+#[cfg(test)]
+use super::Publication;
+use super::{bound_store_step, BindingObservation, ScopedBindingStore, STORE_STEP};
 #[cfg(test)]
 use crate::sandbox::reconciliation::binding_observation::MongoBindingPublisher;
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
-use cma_sandbox_ops::sandbox::reconciliation_startup_binding_rules::{startup_binding_route, BindingRoute};
+use cma_sandbox_ops::sandbox::reconciliation_startup_binding_rules::{
+    startup_binding_route, startup_inspection_effect, startup_inspection_generation,
+    startup_inspection_matches, startup_observed_lease_matches, startup_publication_effect,
+    BindingInspection, BindingPublication, BindingRoute, InspectionEffect,
+};
 use layer2_core::agent_ownership::WorkScope;
 use layer2_core::sandbox::store::ReconciliationSandbox;
 use layer2_core::sandbox::{Sandbox, SandboxStatus, SandboxStoreError};
@@ -61,7 +67,8 @@ impl SandboxReconciler {
             sandbox.operation_lease().map(|lease| lease.op_kind),
         ) {
             BindingRoute::ResumeRevive => {
-                let ok = Box::pin(self.reconcile_dispatched_revive(scope, sandbox, current)).await?;
+                let ok =
+                    Box::pin(self.reconcile_dispatched_revive(scope, sandbox, current)).await?;
                 return Ok(if ok {
                     settle_hold(&self.binding_holds, Some(sandbox), hold)
                 } else {
@@ -134,30 +141,35 @@ impl SandboxReconciler {
                 ));
             }
         };
-        let inspection = match inspection {
-            Ok(Some(inspection)) => inspection,
-            Err(SandboxStoreError::Unavailable(_))
-                if failure == Some(transient::StartupFailure::Unavailable) =>
-            {
+        let outcome = match &inspection {
+            Ok(Some(inspection)) if inspection.status.is_some() => BindingInspection::WithStatus,
+            Ok(Some(_)) => BindingInspection::WithoutStatus,
+            Ok(None) => BindingInspection::Missing,
+            Err(SandboxStoreError::Conflict) => BindingInspection::Conflict,
+            Err(SandboxStoreError::Unavailable(_)) => BindingInspection::Unavailable,
+            Err(_) => BindingInspection::OtherError,
+        };
+        let status = match startup_inspection_effect(outcome, failure) {
+            InspectionEffect::Proceed => inspection?.and_then(|inspection| inspection.status),
+            InspectionEffect::Unavailable => {
                 hold.take().unwrap().unavailable();
                 return Err(SandboxStoreError::Unavailable(
                     "startup binding observation is unavailable".into(),
                 ));
             }
-            Err(SandboxStoreError::Conflict) | Ok(None) => {
+            InspectionEffect::Raced => {
                 hold.take().unwrap().raced();
                 return Ok(BindingStep::Settled);
             }
-            Err(SandboxStoreError::Unavailable(_)) if failure.is_some() => {
+            InspectionEffect::Refused => {
                 hold.take().unwrap().refused();
                 return Ok(BindingStep::Settled);
             }
-            Err(error) => return Err(error),
+            InspectionEffect::Propagate => return inspection.map(|_| BindingStep::Settled),
         };
-        let Some(status) = inspection.status.as_ref() else {
-            hold.take().unwrap().refused();
-            return Ok(BindingStep::Settled);
-        };
+        let status = status
+            .as_ref()
+            .expect("qualified inspection carries process status");
         if !current() {
             return Ok(BindingStep::AuthorityLost);
         }
@@ -175,7 +187,7 @@ impl SandboxReconciler {
             None
         };
         if cma_sandbox_ops::rules::replaced_process_proved(active, process_matches) {
-            if lease.as_ref() != sandbox.operation_lease() {
+            if !startup_observed_lease_matches(sandbox.operation_lease(), lease.as_ref()) {
                 return Ok(conflict_step(current, false));
             }
             // A healthy binding does not carry the runtime-loss transaction on its worker stack.
@@ -196,13 +208,13 @@ impl SandboxReconciler {
         if !current() {
             return Ok(BindingStep::AuthorityLost);
         }
-        match publication {
-            Publication::Published => {
+        match startup_publication_effect(publication) {
+            BindingPublication::WakeAndSettle => {
                 publisher.wake_sandbox(&sandbox.id);
                 Ok(settle_hold(&self.binding_holds, None, hold))
             }
-            Publication::AlreadyObserved => Ok(settle_hold(&self.binding_holds, None, hold)),
-            Publication::StaleFence | Publication::Superseded => Ok(conflict_step(current, true)),
+            BindingPublication::Settle => Ok(settle_hold(&self.binding_holds, None, hold)),
+            BindingPublication::Conflict => Ok(conflict_step(current, true)),
         }
     }
 
@@ -250,11 +262,9 @@ impl SandboxReconciler {
         sandbox: &Sandbox,
         generation: u64,
     ) -> Result<Option<RuntimeInspection>, SandboxStoreError> {
-        let Some(binding) = sandbox
-            .runtime
-            .as_ref()
-            .filter(|binding| generation != 0 && binding.provision_generation == Some(generation))
-        else {
+        let Some(binding) = sandbox.runtime.as_ref().filter(|binding| {
+            startup_inspection_generation(binding.provision_generation, generation)
+        }) else {
             return Ok(None);
         };
         let request = RuntimeAdoptionRequest::new(
@@ -281,12 +291,21 @@ impl SandboxReconciler {
             .observe_inventory(sandbox, std::slice::from_ref(observed));
         let expected_image =
             URL_SAFE_NO_PAD.encode(Sha256::digest(binding.runtime_version.as_bytes()));
-        if observed.sandbox_id != sandbox.id.as_str()
-            || observed.handle != request.handle
-            || observed.generation != generation
-            || observed.image_sha256 != expected_image
-            || !observed.lifecycle.is_running()
-        {
+        if !startup_inspection_matches(
+            (
+                sandbox.id.as_str(),
+                request.handle.as_str(),
+                generation,
+                &expected_image,
+            ),
+            (
+                observed.sandbox_id.as_str(),
+                observed.handle.as_str(),
+                observed.generation,
+                &observed.image_sha256,
+            ),
+            observed.lifecycle.is_running(),
+        ) {
             return Err(SandboxStoreError::Conflict);
         }
         Ok(Some(inspection))

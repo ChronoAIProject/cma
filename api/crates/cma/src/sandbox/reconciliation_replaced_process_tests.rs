@@ -16,6 +16,7 @@ enum Report {
     Unavailable,
     Missing,
     NoStatus,
+    ForeignImage,
 }
 
 /// One retained provider runtime whose supervisor may have restarted in place.
@@ -56,12 +57,17 @@ impl SandboxAdapter for RestartAdapter {
             }
             Report::Missing => return Ok(None),
             Report::NoStatus => ("", false),
+            Report::ForeignImage => (RECORDED_BOOT, true),
             Report::Boot {
                 boot_id,
                 credential_ready,
             } => (boot_id, credential_ready),
         };
-        let image = request.expected_image.as_deref().unwrap_or("image-v1");
+        let image = if matches!(self.report, Report::ForeignImage) {
+            "foreign-image"
+        } else {
+            request.expected_image.as_deref().unwrap_or("image-v1")
+        };
         let home_identity = request
             .spec
             .home_volume
@@ -319,6 +325,21 @@ async fn routed_binding_page_publishes_a_matching_boot_without_recovery() {
     assert_eq!(fixture.stored().await, row);
     assert!(fixture.wakes().is_empty());
     assert!(!fixture.reconciler.binding_is_held(&row.id));
+}
+
+#[tokio::test]
+async fn routed_binding_page_holds_current_running_runtime_with_a_foreign_image() {
+    let fixture = routed(recorded_active(0), Report::ForeignImage).await;
+    let row = fixture.row.clone();
+    assert!(matches!(
+        fixture.page().await.unwrap(),
+        StartupPage::Settled { next: None }
+    ));
+    assert_eq!(fixture.adapter.inspections.load(Ordering::SeqCst), 1);
+    assert_eq!(fixture.publisher.publications.load(Ordering::SeqCst), 0);
+    assert_eq!(fixture.stored().await, row);
+    assert!(fixture.wakes().is_empty());
+    assert_eq!(fixture.hold_reasons(), [HoldReason::Raced]);
 }
 
 #[tokio::test]

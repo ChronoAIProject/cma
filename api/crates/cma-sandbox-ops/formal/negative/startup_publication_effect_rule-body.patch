@@ -1,0 +1,7 @@
+--- a/src/sandbox/reconciliation_startup_binding_rules.rs
++++ b/src/sandbox/reconciliation_startup_binding_rules.rs
+@@ -104,3 +104,3 @@
+         Publication::Published => BindingPublication::WakeAndSettle,
+-        Publication::AlreadyObserved => BindingPublication::Settle,
++        Publication::AlreadyObserved => BindingPublication::WakeAndSettle,
+         Publication::Superseded | Publication::StaleFence => BindingPublication::Conflict,

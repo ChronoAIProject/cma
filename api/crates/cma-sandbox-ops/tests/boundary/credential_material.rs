@@ -286,6 +286,81 @@ fn image_credential_matches_exact_custody() {
 }
 
 #[test]
+fn create_credential_uses_exact_custody_or_first_mint() {
+    use std::cell::Cell;
+    use std::future::ready;
+
+    use cma_operation_runner::fenced_timeout::{
+        OperationContext, OperationResource, QuiescenceTarget,
+    };
+    use cma_sandbox_domain::lease::ActiveOpLease;
+    use cma_sandbox_ops::credential_create::issue_for_create;
+    use cma_sandbox_ops::credential_material::CredentialError;
+    use layer2_core::{sandbox::{Sandbox, SandboxCredentialSource}, SandboxId};
+
+    let (mut sandbox, _) = super::runtime_authority_fixture();
+    let mut operation = OperationContext {
+        sandbox_id: SandboxId("foreign".into()),
+        resource: OperationResource::Sandbox,
+        lease: ActiveOpLease::successor(
+            None,
+            "create".into(),
+            MajorOpKind::ProvisionSandbox,
+            "member".into(),
+            1,
+        )
+        .unwrap(),
+        owner_epoch: 1,
+        runtime_generation: 1,
+        attempt: 1,
+        quiescence_target: QuiescenceTarget::Allocation {
+            allocation_id: "fixture".into(),
+            claim: None,
+            controller: None,
+        },
+    };
+    let read = Cell::new(None);
+    let mint = Cell::new(None);
+    let read_material = |generation| {
+        assert_eq!(read.replace(Some(generation)), None);
+        ready(Ok(None))
+    };
+    let issue = |generation| {
+        assert_eq!(mint.replace(Some(generation)), None);
+        ready(Err(CredentialError::Unavailable("fixture mint".into())))
+    };
+    let runtime = tokio::runtime::Builder::new_current_thread().build().unwrap();
+    let run = |sandbox: &Sandbox, operation: &OperationContext| {
+        runtime.block_on(issue_for_create(sandbox, operation, read_material, issue))
+    };
+    assert!(matches!(
+        run(&sandbox, &operation),
+        Err(CredentialError::Security(detail)) if detail == "credential issuance does not match the admitted create"
+    ));
+    assert_eq!((read.get(), mint.get()), (None, None));
+
+    operation.sandbox_id = sandbox.id.clone();
+    assert!(matches!(run(&sandbox, &operation), Err(CredentialError::Uncertain)));
+    assert_eq!((read.get(), mint.get()), (None, None));
+
+    sandbox.credential.delivered = false;
+    sandbox.credential.current = None;
+    sandbox.credential.key_generation = 0;
+    assert!(sandbox.validate().is_ok());
+    assert!(matches!(
+        run(&sandbox, &operation),
+        Err(CredentialError::Unavailable(detail)) if detail == "fixture mint"
+    ));
+    assert_eq!((read.get(), mint.take()), (None, Some(1)));
+
+    sandbox.credential.source = SandboxCredentialSource::Provided { key_sha256: "a".repeat(64) };
+    sandbox.credential.key_generation = 9;
+    assert!(sandbox.validate().is_ok());
+    assert!(matches!(run(&sandbox, &operation), Err(CredentialError::Uncertain)));
+    assert_eq!((read.get(), mint.get()), (Some(9), None));
+}
+
+#[test]
 fn unavailable_credentials_refuse_and_return_no_material() {
     use cma_sandbox_ops::credential_material::CredentialError;
     use cma_sandbox_ops::unavailable_credentials::UnavailableSandboxCredentials;

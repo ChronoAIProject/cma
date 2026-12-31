@@ -27,6 +27,133 @@ use layer3_adapter::{
 
 type Page = StartupPage<ScopedCursor<String>>;
 
+#[test]
+fn startup_inspection_preserves_classified_and_unclassified_errors() {
+    use cma_sandbox_ops::{
+        review_rules::StartupFailure,
+        sandbox::reconciliation_startup_binding_rules::{
+            startup_inspection_effect, BindingInspection, InspectionEffect,
+        },
+    };
+
+    for (observed, failure, effect) in [
+        (
+            BindingInspection::WithStatus,
+            None,
+            InspectionEffect::Proceed,
+        ),
+        (
+            BindingInspection::WithoutStatus,
+            None,
+            InspectionEffect::Refused,
+        ),
+        (BindingInspection::Missing, None, InspectionEffect::Raced),
+        (BindingInspection::Conflict, None, InspectionEffect::Raced),
+        (
+            BindingInspection::Unavailable,
+            None,
+            InspectionEffect::Propagate,
+        ),
+        (
+            BindingInspection::OtherError,
+            None,
+            InspectionEffect::Propagate,
+        ),
+        (
+            BindingInspection::Unavailable,
+            Some(StartupFailure::Unavailable),
+            InspectionEffect::Unavailable,
+        ),
+        (
+            BindingInspection::Unavailable,
+            Some(StartupFailure::NativeHomeIdentity),
+            InspectionEffect::Refused,
+        ),
+    ] {
+        assert_eq!(startup_inspection_effect(observed, failure), effect);
+    }
+}
+
+#[test]
+fn startup_publication_wakes_only_after_the_confirmed_write() {
+    use cma_sandbox_ops::sandbox::reconciliation_startup_binding_rules::{
+        startup_publication_effect, BindingPublication, Publication,
+    };
+
+    for (outcome, effect) in [
+        (Publication::Published, BindingPublication::WakeAndSettle),
+        (Publication::AlreadyObserved, BindingPublication::Settle),
+        (Publication::Superseded, BindingPublication::Conflict),
+        (Publication::StaleFence, BindingPublication::Conflict),
+    ] {
+        assert_eq!(startup_publication_effect(outcome), effect);
+    }
+}
+
+#[test]
+fn startup_inspection_requires_the_recorded_positive_generation() {
+    use cma_sandbox_ops::sandbox::reconciliation_startup_binding_rules::startup_inspection_generation;
+
+    assert!(startup_inspection_generation(Some(7), 7));
+    assert!(!startup_inspection_generation(Some(7), 8));
+    assert!(!startup_inspection_generation(None, 7));
+    assert!(!startup_inspection_generation(Some(0), 0));
+}
+
+#[test]
+fn startup_inspection_refuses_a_foreign_image() {
+    use cma_sandbox_ops::sandbox::reconciliation_startup_binding_rules::startup_inspection_matches;
+
+    let expected = ("sandbox", "runtime", 7, "expected");
+    assert!(startup_inspection_matches(expected, expected, true));
+    for foreign in [
+        ("other-sandbox", "runtime", 7, "expected"),
+        ("sandbox", "other-runtime", 7, "expected"),
+        ("sandbox", "runtime", 8, "expected"),
+        ("sandbox", "runtime", 7, "foreign"),
+    ] {
+        assert!(!startup_inspection_matches(expected, foreign, true));
+    }
+    assert!(!startup_inspection_matches(expected, expected, false));
+}
+
+#[test]
+fn startup_replaced_process_requires_the_exact_optional_lease() {
+    use cma_sandbox_domain::lease::{ActiveOpLease, MajorOpKind};
+    use cma_sandbox_ops::sandbox::reconciliation_startup_binding_rules::startup_observed_lease_matches;
+
+    let lease = ActiveOpLease::successor(
+        None,
+        "op".into(),
+        MajorOpKind::ReviveSandbox,
+        "owner".into(),
+        1,
+    )
+    .unwrap();
+    let renewed = lease.renew(2).unwrap();
+    assert!(renewed.renews(&lease));
+    assert!(!startup_observed_lease_matches(
+        Some(&lease),
+        Some(&renewed)
+    ));
+    assert!(startup_observed_lease_matches(Some(&lease), Some(&lease)));
+    assert!(startup_observed_lease_matches(None, None));
+    assert!(!startup_observed_lease_matches(Some(&lease), None));
+    assert!(!startup_observed_lease_matches(None, Some(&lease)));
+
+    let mut wire = serde_json::to_value(&lease).unwrap();
+    wire["admitted_fence"] = serde_json::json!(lease.op_fence);
+    let explicit_origin: ActiveOpLease = serde_json::from_value(wire).unwrap();
+    assert_eq!(
+        lease.originating_fence(),
+        explicit_origin.originating_fence()
+    );
+    assert!(!startup_observed_lease_matches(
+        Some(&lease),
+        Some(&explicit_origin)
+    ));
+}
+
 struct PageRecorder {
     startup: Mutex<VecDeque<Result<Page, SandboxStoreError>>>,
     seen: Mutex<Vec<(bool, Option<ScopedCursor<String>>)>>,

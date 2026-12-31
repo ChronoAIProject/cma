@@ -18,6 +18,7 @@ use std::{borrow::Cow, time::Duration};
 use tokio::{sync::watch, time::Instant};
 
 use cma_sandbox_ops::reconciliation_startup_batch::run as run_startup_batch;
+use cma_sandbox_ops::reconciliation_startup_targets::independent;
 
 #[cfg(test)]
 pub(super) mod batch {
@@ -27,7 +28,8 @@ pub(super) mod batch {
 }
 #[path = "reconciliation_startup_binding.rs"]
 mod binding;
-#[path = "reconciliation_startup_targets.rs"]
+#[cfg(test)]
+#[path = "reconciliation_startup_targets_test_helpers.rs"]
 pub(super) mod targets;
 
 const BINDING_CONCURRENCY: usize = 8;
@@ -183,7 +185,7 @@ impl SandboxReconciler {
         &self,
         sandboxes: impl Iterator<Item = &'a Sandbox>,
     ) -> usize {
-        match targets::independent(sandboxes) {
+        match independent(sandboxes) {
             Ok(handles)
                 if self
                     .adapter

@@ -1,5 +1,3 @@
-pub(super) use cma_sandbox_ops::reconciliation_startup_targets::independent;
-
 #[cfg(test)]
 pub(super) mod mongo_fixture {
     use super::inventory_fixture::{policy, Homes, InventoryFailure};

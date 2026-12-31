@@ -6,6 +6,7 @@ use crate::sandbox::worker::credential_rotation::{
 use crate::sandbox::worker::execution::persisted_sandbox_status;
 use crate::sandbox::worker::fenced_timeout::{Confirmed, OperationContext};
 use crate::store::{MongoSandboxCredentialStore, MongoSandboxStore};
+use cma_sandbox_ops::credential_create;
 use cma_sandbox_ops::credential_fingerprint;
 pub(crate) use cma_sandbox_ops::credential_material::{
     CredentialIssuance, IssuanceIdentity, IssuanceState,
@@ -66,6 +67,33 @@ impl ManagedSandboxCredentials {
                 holder: &original.holder,
                 fence: original.fence,
             },
+        )
+        .await
+    }
+
+    // formal: core — Bind the original create custody and mint effects to the shared credential route | credential_create::rules::credential_create_route
+    pub(crate) async fn issue_for_create(
+        &self,
+        custody: &MongoSandboxCredentialStore,
+        sandbox: &Sandbox,
+        operation: &OperationContext,
+        now: SystemTime,
+    ) -> Result<CredentialMaterial, CredentialError> {
+        credential_create::issue_for_create(
+            sandbox,
+            operation,
+            |generation| async move {
+                custody.get(&sandbox.id, generation).await.map_err(custody_error)
+            },
+            |generation| self.issue_with_grant(
+                sandbox,
+                generation,
+                now,
+                IssuanceGrant::Admitted {
+                    custody,
+                    fence: CredentialIssuanceFence::Create(operation),
+                },
+            ),
         )
         .await
     }
@@ -447,6 +475,5 @@ impl ManagedSandboxCredentials {
     }
 }
 
-mod create;
 #[cfg(test)]
 mod observation;

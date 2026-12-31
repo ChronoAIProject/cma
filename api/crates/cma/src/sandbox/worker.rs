@@ -53,7 +53,6 @@ pub(in crate::sandbox) use scheduling::receiver_authority::{
     image_update_replay_permit, pause_suspend_replay_permit, require_sandbox_provider_placement,
     revive_resume_replay_permit, stopped_sandbox_provider, with_confirmed_sandbox_receiver,
 };
-mod startup_hold;
 mod support;
 
 pub(crate) use cma_sandbox_ops::worker::credential_policy::{

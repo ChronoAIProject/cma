@@ -1,5 +1,9 @@
-use cma_sandbox_domain::{lease::MajorOpKind, status::SandboxStatus};
+use cma_sandbox_domain::{
+    lease::{lease_facts, lease_renews_rule, ActiveOpLease, MajorOpKind},
+    status::SandboxStatus,
+};
 use cma_sandbox_ops::sandbox::reconciliation_startup_binding_rules::*;
+use cma_sandbox_ops::review_rules::StartupFailure;
 use vstd::prelude::*;
 
 verus! {
@@ -18,5 +22,67 @@ pub fn check_startup_binding_route_rule() {
     assert(terminal == BindingRoute::RetireHold);
     let attached = startup_binding_route(SandboxStatus::Reviving, true, None);
     assert(attached == BindingRoute::Inspect);
+}
+
+pub fn check_startup_inspection_generation_rule() {
+    let zero = startup_inspection_generation(Some(0), 0);
+    assert(!zero); // checks startup_inspection_generation_rule with reconciliation_startup_binding_client::check_startup_inspection_generation_rule in reconciliation_loss::startup_inspection_requires_the_recorded_positive_generation
+    let different = startup_inspection_generation(Some(7), 8);
+    assert(!different);
+    let missing = startup_inspection_generation(None, 7);
+    assert(!missing);
+    let matching = startup_inspection_generation(Some(7), 7);
+    assert(matching);
+}
+
+pub fn check_startup_inspection_matches_rule(expected: &str, observed: &str)
+    requires expected@ != observed@,
+{
+    let foreign = startup_inspection_matches(("sandbox", "runtime", 7, expected), ("sandbox", "runtime", 7, observed), true);
+    assert(!foreign); // checks startup_inspection_matches_rule with reconciliation_startup_binding_client::check_startup_inspection_matches_rule in reconciliation_loss::startup_inspection_refuses_a_foreign_image
+    let matching = startup_inspection_matches(("sandbox", "runtime", 7, expected), ("sandbox", "runtime", 7, expected), true);
+    assert(matching);
+    let stopped = startup_inspection_matches(("sandbox", "runtime", 7, expected), ("sandbox", "runtime", 7, expected), false);
+    assert(!stopped);
+}
+
+pub fn check_startup_observed_lease_matches_rule(recorded: &ActiveOpLease, observed: &ActiveOpLease)
+    requires lease_facts(recorded).5 < lease_facts(observed).5,
+        lease_renews_rule(recorded, observed, true),
+{
+    let renewed = startup_observed_lease_matches(Some(recorded), Some(observed));
+    assert(!renewed); // checks startup_observed_lease_matches_rule with reconciliation_startup_binding_client::check_startup_observed_lease_matches_rule in reconciliation_loss::startup_replaced_process_requires_the_exact_optional_lease
+    let both_absent = startup_observed_lease_matches(None, None);
+    assert(both_absent);
+    let missing = startup_observed_lease_matches(Some(recorded), None);
+    assert(!missing);
+    let matching = startup_observed_lease_matches(Some(recorded), Some(recorded));
+    assert(matching);
+}
+
+pub fn check_startup_publication_effect_rule() {
+    let already_observed = startup_publication_effect(Publication::AlreadyObserved);
+    assert(already_observed == BindingPublication::Settle); // checks startup_publication_effect_rule with reconciliation_startup_binding_client::check_startup_publication_effect_rule in reconciliation_loss::startup_publication_wakes_only_after_the_confirmed_write
+    let published = startup_publication_effect(Publication::Published);
+    assert(published == BindingPublication::WakeAndSettle);
+    let superseded = startup_publication_effect(Publication::Superseded);
+    assert(superseded == BindingPublication::Conflict);
+    let stale = startup_publication_effect(Publication::StaleFence);
+    assert(stale == BindingPublication::Conflict);
+}
+
+pub fn check_startup_inspection_effect_rule() {
+    let uncategorized = startup_inspection_effect(BindingInspection::Unavailable, None);
+    assert(uncategorized == InspectionEffect::Propagate); // checks startup_inspection_effect_rule with reconciliation_startup_binding_client::check_startup_inspection_effect_rule in reconciliation_loss::startup_inspection_preserves_classified_and_unclassified_errors
+    let transient = startup_inspection_effect(BindingInspection::Unavailable, Some(StartupFailure::Unavailable));
+    assert(transient == InspectionEffect::Unavailable);
+    let refusal = startup_inspection_effect(BindingInspection::Unavailable, Some(StartupFailure::NativeHomeIdentity));
+    assert(refusal == InspectionEffect::Refused);
+    let raced = startup_inspection_effect(BindingInspection::Conflict, Some(StartupFailure::Unavailable));
+    assert(raced == InspectionEffect::Raced);
+    let no_status = startup_inspection_effect(BindingInspection::WithoutStatus, None);
+    assert(no_status == InspectionEffect::Refused);
+    let ready = startup_inspection_effect(BindingInspection::WithStatus, None);
+    assert(ready == InspectionEffect::Proceed);
 }
 }
