@@ -1,0 +1,7 @@
+--- a/src/shard_lifecycle_spec.rs
++++ b/src/shard_lifecycle_spec.rs
+@@ -24,3 +24,3 @@
+ pub open spec fn shard_revision_notice_result(before: u64, after: u64, result: Option<u64>) -> bool {
+-    &&& (result is Some <==> before != after)
++    &&& (result is Some ==> before != after)
+     &&& (result matches Some(revision) ==> revision == after)

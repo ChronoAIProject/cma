@@ -16,4 +16,14 @@ pub open spec fn lifecycle_lane_wake_result(revised: bool, requested: bool, wake
     !wake <==> !revised || !requested
 }
 
+
+pub open spec fn shard_sample_window_result(start_span_ns: i128, expiry_span_ns: i128, live: bool) -> bool {
+    !live <==> start_span_ns > 0 || expiry_span_ns <= 0
+}
+
+pub open spec fn shard_revision_notice_result(before: u64, after: u64, result: Option<u64>) -> bool {
+    &&& (result is Some <==> before != after)
+    &&& (result matches Some(revision) ==> revision == after)
+}
+
 }

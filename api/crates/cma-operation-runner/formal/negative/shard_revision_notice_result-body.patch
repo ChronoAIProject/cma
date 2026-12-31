@@ -1,0 +1,7 @@
+--- a/src/shard_lifecycle.rs
++++ b/src/shard_lifecycle.rs
+@@ -33,3 +33,3 @@
+ pub fn shard_revision_notice(before: u64, after: u64) -> Option<u64> {
+-    (before != after).then_some(after)
++    (before != after).then_some(before)
+ }

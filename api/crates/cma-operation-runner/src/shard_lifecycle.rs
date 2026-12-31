@@ -22,6 +22,18 @@ pub fn lifecycle_scope_windows(member_span_ns: i128, view_span_ns: i128) -> bool
     member_span_ns > 0 && view_span_ns > 0
 }
 
+/// Accept a sample at or after its start and strictly before its expiry.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures shard_sample_window_result(start_span_ns, expiry_span_ns, result)))]
+pub fn shard_sample_window(start_span_ns: i128, expiry_span_ns: i128) -> bool {
+    start_span_ns <= 0 && expiry_span_ns > 0
+}
+
+/// Publish the exact resulting revision when the locked state changed it.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures shard_revision_notice_result(before, after, result)))]
+pub fn shard_revision_notice(before: u64, after: u64) -> Option<u64> {
+    (before != after).then_some(after)
+}
+
 /// Only a revised placement with a lane request needs a readiness sample.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures lifecycle_lane_wake_result(revised, requested, result)))]
 pub fn lifecycle_lane_wake(revised: bool, requested: bool) -> bool {

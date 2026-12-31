@@ -1108,6 +1108,8 @@ items = [
     "shard_lifecycle::lifecycle_lane_wake",
     "shard_lifecycle::run_membership_updates",
     "shard_lifecycle::lifecycle_scope_is_live",
+    "shard_lifecycle::shard_sample_window",
+    "shard_lifecycle::shard_revision_notice",
     "receiver::drain_revocation",
     "receiver::drain_failure_phase",
     "receiver::DrainCause",

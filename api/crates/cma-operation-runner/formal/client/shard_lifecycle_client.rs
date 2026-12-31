@@ -1,5 +1,6 @@
 use cma_operation_runner::shard_lifecycle::{
     lifecycle_generations_match, lifecycle_lane_wake, lifecycle_scope_windows,
+    shard_revision_notice, shard_sample_window,
 };
 use vstd::prelude::*;
 
@@ -30,6 +31,21 @@ pub fn check_lifecycle_lane_wake() {
     let unchanged = lifecycle_lane_wake(false, true);
     let quiet = lifecycle_lane_wake(true, false);
     assert(!unchanged && !quiet);
+}
+
+pub fn check_shard_sample_window() {
+    let started = shard_sample_window(0, 1);
+    assert(started); // checks shard_sample_window_result with check_shard_sample_window in shard_lifecycle::sample_requires_inclusive_start_and_strict_expiry
+    let future = shard_sample_window(1, 2);
+    let expired = shard_sample_window(-1, 0);
+    assert(!future && !expired);
+}
+
+pub fn check_shard_revision_notice() {
+    let changed = shard_revision_notice(9, 10);
+    assert(changed == Some(10)); // checks shard_revision_notice_result with check_shard_revision_notice in shard_lifecycle::revision_notices_carry_only_the_new_value
+    let unchanged = shard_revision_notice(10, 10);
+    assert(unchanged is None);
 }
 
 }

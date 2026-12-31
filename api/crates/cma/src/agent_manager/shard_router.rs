@@ -1,6 +1,11 @@
 use std::sync::{Arc, Mutex};
 
-use cma_operation_runner::routing::{self, eligible_members, Publication, TopologyPlan};
+use cma_operation_runner::{
+    agent_ownership::remaining_ns,
+    ownership::lease_span_is_live,
+    routing::{self, eligible_members, Publication, TopologyPlan},
+    shard_lifecycle::{shard_revision_notice, shard_sample_window, PlacementChange},
+};
 use layer2_core::{
     agent_ownership::{
         ConfirmedMembership, Member, Membership, MembershipUpdate, OwnershipCoordinator,
@@ -14,8 +19,6 @@ use tokio::{sync::watch, time::Instant};
 mod lifecycle;
 
 const BUCKETS: usize = SHARD_BUCKET_COUNT as usize;
-
-use cma_operation_runner::shard_lifecycle::PlacementChange;
 
 #[derive(Default)]
 struct Published {
@@ -101,7 +104,7 @@ impl ShardRouter {
                 }
             };
             let after = published.revision;
-            (result, (after != before).then_some(after))
+            (result, shard_revision_notice(before, after))
         };
         if let Some(revision) = notify_revision {
             self.revisions.send_replace(revision);
@@ -137,7 +140,10 @@ impl ShardRouter {
         previous_generation: u64,
         now: Instant,
     ) -> Result<PlacementChange, OwnershipError> {
-        if sample.sample_started_at > now || sample.valid_until <= now {
+        if !shard_sample_window(
+            remaining_ns(sample.sample_started_at, now),
+            remaining_ns(sample.valid_until, now),
+        ) {
             return Err(OwnershipError::Stale);
         }
         let eligible = eligible_members(&sample.membership)?;
@@ -149,7 +155,7 @@ impl ShardRouter {
             ));
         }
         let valid_until = local_deadline(sample, &eligible)?;
-        if valid_until <= now {
+        if !lease_span_is_live(remaining_ns(valid_until, now)) {
             return Err(OwnershipError::Stale);
         }
 
@@ -157,7 +163,7 @@ impl ShardRouter {
         let old = published
             .view
             .as_deref()
-            .filter(|view| !self.standalone || now < view.valid_until);
+            .filter(|view| !self.standalone || lease_span_is_live(remaining_ns(view.valid_until, now)));
         let plan = routing::topology_plan(
             old.map(|view| view.members.as_slice()),
             &members,
@@ -255,11 +261,11 @@ impl ShardRouter {
         }
         let now = Instant::now();
         let view = published.view.as_ref()?;
-        if now >= view.valid_until {
+        if !lease_span_is_live(remaining_ns(view.valid_until, now)) {
             metrics::gauge!("cma_shard_owned_buckets").set(0);
             return None;
         }
-        (requested_at < view.valid_until).then(|| view.clone())
+        lease_span_is_live(remaining_ns(view.valid_until, requested_at)).then(|| view.clone())
     }
 
     /// Synchronously and permanently withdraw this generation's dispatch scope.
@@ -269,7 +275,7 @@ impl ShardRouter {
             let before = published.revision;
             published.draining = true;
             published.withdraw();
-            (published.revision != before).then_some(published.revision)
+            shard_revision_notice(before, published.revision)
         };
         if let Some(revision) = notify_revision {
             self.revisions.send_replace(revision);
@@ -349,10 +355,11 @@ fn dispatch_current<T>(
     let MembershipUpdate::Confirmed(sample) = &*latest else {
         return None;
     };
-    if now >= sample.valid_until {
+    if !lease_span_is_live(remaining_ns(sample.valid_until, now)) {
         return None;
     }
-    select(sample, now).filter(|_| Instant::now() < sample.valid_until)
+    select(sample, now)
+        .filter(|_| lease_span_is_live(remaining_ns(sample.valid_until, Instant::now())))
 }
 
 impl Published {
