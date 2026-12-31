@@ -63,7 +63,7 @@ impl BackgroundWork {
 
     /// A deferred attempt is not polled and never enters the driver's queue.
     /// Callers retain durable cursors/identities and retry the same work later.
-    // formal: blocked — Await run_with unchanged with a fixed complete result. The compiler does not credit this awaited call to the timed_outcome rule. | background_boundary::foreground_allows_one_shared_chain_and_deferral_cannot_be_woken_early
+    // formal: core — Await the timeout and completion plan with the fixed completion result. | background_work_decision::timed_outcome
     pub async fn run<T, F>(
         &self,
         operation: impl FnOnce() -> F,
@@ -75,7 +75,7 @@ impl BackgroundWork {
     }
 
     /// `false` yields a resumable sweep without counting a completion or failure.
-    // formal: blocked — Await run_with with the operation's exact completion value. The compiler does not credit this awaited call to the timed_outcome rule. | background_boundary::yielded_and_timed_out_attempts_keep_distinct_waits_and_remain_pending
+    // formal: core — Await the timeout and completion plan with the operation's exact completion result. | background_work_decision::timed_outcome
     pub async fn run_resumable<F>(
         &self,
         operation: impl FnOnce() -> F,
@@ -93,7 +93,7 @@ impl BackgroundWork {
         self.budget.slots.clone().acquire_owned().await.unwrap()
     }
 
-    // formal: blocked — Await run_with with the exact startup permit and completion value. The compiler does not credit this awaited call to the timed_outcome rule. | background_boundary::yielded_and_timed_out_attempts_keep_distinct_waits_and_remain_pending
+    // formal: core — Await the timeout and completion plan with the exact startup permit and completion result. | background_work_decision::timed_outcome
     pub async fn run_resumable_with_permit<F>(
         &self,
         permit: Option<OwnedSemaphorePermit>,
