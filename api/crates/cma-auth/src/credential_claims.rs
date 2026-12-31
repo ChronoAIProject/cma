@@ -308,3 +308,97 @@ pub fn bearer_metadata_allowed(purpose: BearerPurpose, evidence: &ParsedBearer) 
         },
     }
 }
+
+/// How a verified credential will be consumed.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BearerUse {
+    Request,
+    Read,
+    Poll,
+    Profile,
+    Submission,
+}
+
+// Rule — Only profile checks have an independent verification digest domain.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures bearer_flight_domain_rule(usage, result),
+))]
+pub fn bearer_flight_domain(usage: BearerUse) -> &'static str {
+    match usage {
+        BearerUse::Profile => "independent-bearer-profile-verification",
+        BearerUse::Request | BearerUse::Read | BearerUse::Poll | BearerUse::Submission => {
+            "independent-bearer-verification"
+        }
+    }
+}
+
+/// How a verification flight is admitted and timed.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub struct BearerFlightPlan {
+    pub paced: bool,
+    pub two_checks: bool,
+    pub signal_submission: bool,
+    pub reuse_caller_start: bool,
+}
+
+// Rule — Pace noninteractive checks, reserve two provider checks for profile or submission,
+// and retain the interactive caller's start only when the whole provider window is available.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures bearer_flight_plan_rule(usage, need_profile, budget, provider_budget, result),
+))]
+pub fn bearer_flight_plan(
+    usage: BearerUse,
+    need_profile: bool,
+    budget: u128,
+    provider_budget: u128,
+) -> BearerFlightPlan {
+    let paced = !matches!(usage, BearerUse::Request);
+    let submission = matches!(usage, BearerUse::Submission);
+    BearerFlightPlan {
+        paced,
+        two_checks: need_profile || submission,
+        signal_submission: submission,
+        reuse_caller_start: !paced && budget == provider_budget,
+    }
+}
+
+// Rule — Only polling may reuse a local verification receipt without making a fresh provider check.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures bearer_poll_reuse_rule(usage, result),
+))]
+pub fn bearer_may_poll_locally(usage: BearerUse) -> bool {
+    matches!(usage, BearerUse::Poll)
+}
+
+/// Cache publication after a successful live verification.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum BearerPollReceipt {
+    Leave,
+    PublishWithReadKey,
+    PublishWithCurrentKey,
+}
+
+// Rule — Only the leader of a request without explicit metadata seeds a polling receipt.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures bearer_poll_receipt_rule(has_metadata, role, usage, result),
+))]
+pub fn bearer_poll_receipt(has_metadata: bool, role: &str, usage: BearerUse) -> BearerPollReceipt {
+    if has_metadata || role != "led" {
+        BearerPollReceipt::Leave
+    } else if matches!(usage, BearerUse::Profile) {
+        BearerPollReceipt::PublishWithReadKey
+    } else {
+        BearerPollReceipt::PublishWithCurrentKey
+    }
+}
+
+// Rule — Reused authority carries the exact digest for this requested credential.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures bearer_receipt_key_rule(retained, candidate, result),
+))]
+pub fn bearer_receipt_key_matches(retained: &[u8; 32], candidate: &[u8; 32]) -> bool {
+    retained == candidate
+}

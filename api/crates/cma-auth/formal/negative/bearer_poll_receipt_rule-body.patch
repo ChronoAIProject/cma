@@ -1,0 +1,7 @@
+--- a/src/credential_claims.rs
++++ b/src/credential_claims.rs
+@@ -388,3 +388,3 @@
+ pub fn bearer_poll_receipt(has_metadata: bool, role: &str, usage: BearerUse) -> BearerPollReceipt {
+-    if has_metadata || role != "led" {
++    if has_metadata {
+         BearerPollReceipt::Leave

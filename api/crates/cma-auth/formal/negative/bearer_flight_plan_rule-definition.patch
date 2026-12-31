@@ -1,0 +1,7 @@
+--- a/src/credential_claims_spec.rs
++++ b/src/credential_claims_spec.rs
+@@ -140,3 +140,3 @@
+     &&& plan.signal_submission <==> usage is Submission
+-    &&& plan.reuse_caller_start <==> usage is Request && budget == full
++    &&& plan.reuse_caller_start ==> usage is Request
+ }

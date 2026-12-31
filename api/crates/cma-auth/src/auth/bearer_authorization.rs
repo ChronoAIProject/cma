@@ -4,6 +4,12 @@ use std::collections::HashMap;
 use std::sync::{Arc, Weak};
 use std::time::Duration;
 
+pub(super) use crate::credential_claims::BearerUse;
+use crate::credential_claims::{
+    bearer_flight_domain, bearer_flight_plan, bearer_may_poll_locally, bearer_poll_receipt,
+    BearerPollReceipt,
+};
+
 use tokio::sync::{Notify, OnceCell};
 use tokio::time::{timeout_at, Instant};
 
@@ -18,24 +24,10 @@ use super::{
 const PROVIDER_VERIFICATION_TIMEOUT: Duration = super::identity_retry::DEADLINE;
 const MAX_VERIFICATION_FLIGHTS: usize = 256;
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum BearerUse {
-    Request,
-    Read,
-    Poll,
-    Profile,
-    Submission,
-}
-
 impl BearerUse {
+    // formal: core — Pass the original credential to SecretDigest in the selected verification domain. | credential_claims::bearer_flight_domain
     fn key(self, credential: &str) -> SecretDigest {
-        let domain = match self {
-            Self::Profile => "independent-bearer-profile-verification",
-            Self::Read | Self::Poll | Self::Request | Self::Submission => {
-                "independent-bearer-verification"
-            }
-        };
-        SecretDigest::identify(domain, credential)
+        SecretDigest::identify(bearer_flight_domain(self), credential)
     }
 }
 
@@ -55,6 +47,7 @@ impl std::ops::Deref for VerificationFlight {
 }
 
 impl VerificationFlight {
+    // formal: core — Execute Tokio admission and verification with the selected pacing and timing plan. | credential_claims::bearer_flight_plan
     pub(super) async fn resolve<F>(
         &self,
         auth: &AuthState,
@@ -69,18 +62,21 @@ impl VerificationFlight {
     where
         F: std::future::Future<Output = Result<Arc<VerifiedSubject>, VerificationFailure>>,
     {
-        let paced = usage != BearerUse::Request;
-        // The command worker checks the credential again before deferred execution.
-        let two_checks = need_profile || usage == BearerUse::Submission;
-        if usage == BearerUse::Submission {
+        let plan = bearer_flight_plan(
+            usage,
+            need_profile,
+            timeout.as_nanos(),
+            PROVIDER_VERIFICATION_TIMEOUT.as_nanos(),
+        );
+        if plan.signal_submission {
             super::inventory_admission::SubmissionDeadline::joining(&self.admitted);
         }
-        if !paced {
+        if !plan.paced {
             // A control sharing the bearer can start a queued read immediately.
             self.expedited.notify_one();
         }
         // Queuing reads must preserve the budget for a fresh provider verification.
-        let caller_budget = if paced {
+        let caller_budget = if plan.paced {
             timeout + super::inventory_admission::MAX_DELAY
         } else {
             timeout
@@ -91,10 +87,10 @@ impl VerificationFlight {
             started + caller_budget,
             self.result.get_or_init(|| async {
                 led.store(true, std::sync::atomic::Ordering::Relaxed);
-                let _inventory_permit = if paced {
+                let _inventory_permit = if plan.paced {
                     Some(
                         auth.inventory_admission
-                            .admit(&self.expedited, two_checks)
+                            .admit(&self.expedited, plan.two_checks)
                             .await?,
                     )
                 } else {
@@ -112,7 +108,7 @@ impl VerificationFlight {
                 // deadline. A shorter caller can only cancel its own wait,
                 // and paced callers start their budget after admission.
                 verify(VerificationWindow {
-                    start: if !paced && timeout == PROVIDER_VERIFICATION_TIMEOUT {
+                    start: if plan.reuse_caller_start {
                         started
                     } else {
                         Instant::now()
@@ -286,7 +282,7 @@ pub(super) async fn verify_request(
 ) -> Result<Arc<VerifiedSubject>, ProviderVerificationError> {
     let polling = &auth.bearer_verifications.polling;
     let key = BearerUse::Read.key(credential);
-    if usage == BearerUse::Poll {
+    if bearer_may_poll_locally(usage) {
         if let Some(evidence) = polling.get(auth, &key) {
             super::identity_lifetime::retain(&evidence);
             super::identity_observations::resolution("local_read");
@@ -348,12 +344,12 @@ async fn verify_optional_metadata(
         }
         // Only the request that led the live check can seed a personal poll.
         // A later waiter must not shift the receipt's original deadline.
-        if metadata.is_none() && source == "led" {
-            let read_key = if profile {
-                BearerUse::Read.key(credential)
-            } else {
-                key
-            };
+        let receipt_key = match bearer_poll_receipt(metadata.is_some(), source, usage) {
+            BearerPollReceipt::Leave => None,
+            BearerPollReceipt::PublishWithReadKey => Some(BearerUse::Read.key(credential)),
+            BearerPollReceipt::PublishWithCurrentKey => Some(key),
+        };
+        if let Some(read_key) = receipt_key {
             auth.bearer_verifications
                 .polling
                 .remember(auth, read_key, started, &evidence);

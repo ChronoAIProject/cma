@@ -1,0 +1,7 @@
+--- a/src/credential_claims_spec.rs
++++ b/src/credential_claims_spec.rs
+@@ -150,3 +150,3 @@
+ ) -> bool {
+-    let can_publish = !metadata && role@ == "led"@;
++    let can_publish = !metadata;
+     &&& plan is Leave <==> !can_publish

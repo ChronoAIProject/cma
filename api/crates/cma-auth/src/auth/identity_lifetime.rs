@@ -60,8 +60,9 @@ impl VerificationLifetime {
         self
     }
 
+    // formal: core — Project the digest field of the clock and epoch receipt into the equality rule. | credential_claims::bearer_receipt_key_matches
     pub(super) fn matches_key(&self, key: &TokenHash) -> bool {
-        self.key == *key
+        crate::credential_claims::bearer_receipt_key_matches(&self.key, key)
     }
 
     fn failure(&self, auth: &AuthState) -> Option<VerificationCause> {

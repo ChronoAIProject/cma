@@ -1,0 +1,7 @@
+--- a/src/credential_claims_spec.rs
++++ b/src/credential_claims_spec.rs
+@@ -130,3 +130,3 @@
+ pub open spec fn bearer_flight_domain_rule(usage: BearerUse, result: &str) -> bool {
+-    &&& usage is Profile <==> result@ == "independent-bearer-profile-verification"@
++    &&& result@ == "independent-bearer-profile-verification"@ ==> usage is Profile
+     &&& !(usage is Profile) <==> result@ == "independent-bearer-verification"@

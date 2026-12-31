@@ -1,0 +1,7 @@
+--- a/src/credential_claims.rs
++++ b/src/credential_claims.rs
+@@ -362,3 +362,3 @@
+         signal_submission: submission,
+-        reuse_caller_start: !paced && budget == provider_budget,
++        reuse_caller_start: !paced,
+     }

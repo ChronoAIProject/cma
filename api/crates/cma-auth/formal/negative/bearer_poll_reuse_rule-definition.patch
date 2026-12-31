@@ -1,0 +1,7 @@
+--- a/src/credential_claims_spec.rs
++++ b/src/credential_claims_spec.rs
+@@ -144,3 +144,3 @@
+ pub open spec fn bearer_poll_reuse_rule(usage: BearerUse, reusable: bool) -> bool {
+-    reusable <==> usage is Poll
++    reusable ==> usage is Poll
+ }

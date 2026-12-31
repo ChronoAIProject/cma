@@ -126,4 +126,38 @@ pub open spec fn bearer_metadata_rule(
         || ambient && evidence is UnreadableClaims)
 }
 
+
+pub open spec fn bearer_flight_domain_rule(usage: BearerUse, result: &str) -> bool {
+    &&& usage is Profile <==> result@ == "independent-bearer-profile-verification"@
+    &&& !(usage is Profile) <==> result@ == "independent-bearer-verification"@
+}
+
+pub open spec fn bearer_flight_plan_rule(
+    usage: BearerUse, profile: bool, budget: u128, full: u128, plan: BearerFlightPlan,
+) -> bool {
+    &&& !plan.paced <==> usage is Request
+    &&& !plan.two_checks <==> !profile && !(usage is Submission)
+    &&& plan.signal_submission <==> usage is Submission
+    &&& plan.reuse_caller_start <==> usage is Request && budget == full
+}
+
+pub open spec fn bearer_poll_reuse_rule(usage: BearerUse, reusable: bool) -> bool {
+    reusable <==> usage is Poll
+}
+
+pub open spec fn bearer_poll_receipt_rule(
+    metadata: bool, role: &str, usage: BearerUse, plan: BearerPollReceipt,
+) -> bool {
+    let can_publish = !metadata && role@ == "led"@;
+    &&& plan is Leave <==> !can_publish
+    &&& plan is PublishWithReadKey <==> can_publish && usage is Profile
+    &&& plan is PublishWithCurrentKey <==> can_publish && !(usage is Profile)
+}
+
+pub open spec fn bearer_receipt_key_rule(
+    retained: &[u8; 32], candidate: &[u8; 32], result: bool,
+) -> bool {
+    result <==> retained@ =~= candidate@
+}
+
 }

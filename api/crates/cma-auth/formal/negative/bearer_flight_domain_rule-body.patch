@@ -1,0 +1,7 @@
+--- a/src/credential_claims.rs
++++ b/src/credential_claims.rs
+@@ -328,3 +328,3 @@
+     match usage {
+-        BearerUse::Profile => "independent-bearer-profile-verification",
++        BearerUse::Profile => "independent-bearer-verification",
+         BearerUse::Request | BearerUse::Read | BearerUse::Poll | BearerUse::Submission => {

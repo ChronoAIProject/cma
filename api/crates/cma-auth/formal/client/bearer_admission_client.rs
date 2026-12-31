@@ -1,6 +1,8 @@
 use cma_auth::credential_claims::{
     bearer_decode_plan, bearer_header_is_valid, bearer_metadata_allowed, credential_parts,
     request_proof_type, BearerDecodePlan, BearerPurpose, JwtClaims, ParsedBearer, TokenType,
+    bearer_flight_domain, bearer_flight_plan, bearer_may_poll_locally, bearer_poll_receipt,
+    bearer_receipt_key_matches, BearerPollReceipt, BearerUse,
 };
 use vstd::{prelude::*, string::StringSliceAdditionalSpecFns};
 
@@ -89,6 +91,63 @@ pub fn check_metadata_policy() {
     assert(ambient_opaque && personal_opaque && !command_opaque
         && ambient_unreadable && !personal_unreadable && !ambient_proof
         && ambient_service && !personal_service && command); // checks bearer_metadata_rule with check_metadata_policy in bearer_admission::metadata_policy_keeps_each_authority_distinct
+}
+
+
+pub fn check_flight_domain(usage: BearerUse) {
+    let domain = bearer_flight_domain(usage);
+    let profile = bearer_flight_domain(BearerUse::Profile);
+    let request = bearer_flight_domain(BearerUse::Request);
+    proof {
+        reveal_strlit("independent-bearer-profile-verification");
+        reveal_strlit("independent-bearer-verification");
+    }
+    assert((usage is Profile <==> domain@ == "independent-bearer-profile-verification"@)
+        && profile@ == "independent-bearer-profile-verification"@
+        && request@ == "independent-bearer-verification"@); // checks bearer_flight_domain_rule with check_flight_domain in bearer_admission::verification_uses_the_same_domain_and_budget
+}
+
+pub fn check_flight_plan(usage: BearerUse, need_profile: bool, budget: u128, full: u128) {
+    let plan = bearer_flight_plan(usage, need_profile, budget, full);
+    let request = bearer_flight_plan(BearerUse::Request, false, 5, 5);
+    let short = bearer_flight_plan(BearerUse::Request, true, 4, 5);
+    let submission = bearer_flight_plan(BearerUse::Submission, false, 5, 5);
+    assert((plan.reuse_caller_start <==> usage is Request && budget == full)
+        && !request.paced && request.reuse_caller_start && !request.two_checks
+        && short.two_checks && !short.reuse_caller_start
+        && submission.paced && submission.signal_submission && submission.two_checks
+        && !submission.reuse_caller_start); // checks bearer_flight_plan_rule with check_flight_plan in bearer_admission::verification_uses_the_same_domain_and_budget
+}
+
+pub fn check_poll_reuse(usage: BearerUse) {
+    let selected = bearer_may_poll_locally(usage);
+    let poll = bearer_may_poll_locally(BearerUse::Poll);
+    let request = bearer_may_poll_locally(BearerUse::Request);
+    assert((selected <==> usage is Poll) && poll && !request); // checks bearer_poll_reuse_rule with check_poll_reuse in bearer_admission::poll_receipts_require_the_live_leader_and_actual_key
+}
+
+pub fn check_poll_receipt(metadata: bool, role: &str, usage: BearerUse) {
+    let selected = bearer_poll_receipt(metadata, role, usage);
+    let leader = bearer_poll_receipt(false, "led", BearerUse::Request);
+    let profile = bearer_poll_receipt(false, "led", BearerUse::Profile);
+    let waiter = bearer_poll_receipt(false, "shared", BearerUse::Request);
+    let with_metadata = bearer_poll_receipt(true, "led", BearerUse::Profile);
+    proof {
+        reveal_strlit("led");
+        reveal_strlit("shared");
+    }
+    assert((selected is PublishWithReadKey <==> !metadata && role@ == "led"@ && usage is Profile)
+        && leader is PublishWithCurrentKey && profile is PublishWithReadKey
+        && waiter is Leave && with_metadata is Leave); // checks bearer_poll_receipt_rule with check_poll_receipt in bearer_admission::poll_receipts_require_the_live_leader_and_actual_key
+}
+
+pub fn check_receipt_key(a: &[u8; 32], b: &[u8; 32]) {
+    let same = bearer_receipt_key_matches(a, b);
+    let zeros = [0u8; 32];
+    let bytes = [1u8; 32];
+    let accepted = bearer_receipt_key_matches(&zeros, &zeros);
+    let refused = bearer_receipt_key_matches(&zeros, &bytes);
+    assert((same <==> a@ =~= b@) && accepted && !refused); // checks bearer_receipt_key_rule with check_receipt_key in bearer_admission::poll_receipts_require_the_live_leader_and_actual_key
 }
 
 }

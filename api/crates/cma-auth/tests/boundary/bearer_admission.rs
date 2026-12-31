@@ -115,3 +115,66 @@ fn metadata_policy_keeps_each_authority_distinct() {
         );
     }
 }
+
+#[test]
+fn verification_uses_the_same_domain_and_budget() {
+    use cma_auth::credential_claims::{bearer_flight_domain, bearer_flight_plan, BearerUse};
+
+    for usage in [
+        BearerUse::Request,
+        BearerUse::Read,
+        BearerUse::Poll,
+        BearerUse::Submission,
+    ] {
+        assert_eq!(
+            bearer_flight_domain(usage),
+            "independent-bearer-verification"
+        );
+    }
+    assert_eq!(
+        bearer_flight_domain(BearerUse::Profile),
+        "independent-bearer-profile-verification"
+    );
+    let interactive = bearer_flight_plan(BearerUse::Request, false, 5, 5);
+    assert!(!interactive.paced && !interactive.two_checks && interactive.reuse_caller_start);
+    let short = bearer_flight_plan(BearerUse::Request, true, 4, 5);
+    assert!(short.two_checks && !short.reuse_caller_start && !short.signal_submission);
+    let submission = bearer_flight_plan(BearerUse::Submission, false, 5, 5);
+    assert!(submission.paced && submission.two_checks && submission.signal_submission);
+    assert!(!submission.reuse_caller_start);
+    let poll = bearer_flight_plan(BearerUse::Poll, false, 5, 5);
+    assert!(poll.paced && !poll.two_checks && !poll.signal_submission && !poll.reuse_caller_start);
+}
+
+#[test]
+fn poll_receipts_require_the_live_leader_and_actual_key() {
+    use cma_auth::credential_claims::{
+        bearer_may_poll_locally, bearer_poll_receipt, bearer_receipt_key_matches,
+        BearerPollReceipt, BearerUse,
+    };
+
+    assert!(bearer_may_poll_locally(BearerUse::Poll));
+    assert!(!bearer_may_poll_locally(BearerUse::Read));
+    assert!(!bearer_may_poll_locally(BearerUse::Request));
+    assert_eq!(
+        bearer_poll_receipt(false, "led", BearerUse::Profile),
+        BearerPollReceipt::PublishWithReadKey
+    );
+    assert_eq!(
+        bearer_poll_receipt(false, "led", BearerUse::Read),
+        BearerPollReceipt::PublishWithCurrentKey
+    );
+    assert_eq!(
+        bearer_poll_receipt(true, "led", BearerUse::Profile),
+        BearerPollReceipt::Leave
+    );
+    assert_eq!(
+        bearer_poll_receipt(false, "shared", BearerUse::Profile),
+        BearerPollReceipt::Leave
+    );
+    let key = [0; 32];
+    let mut different = key;
+    different[31] = 1;
+    assert!(bearer_receipt_key_matches(&key, &key));
+    assert!(!bearer_receipt_key_matches(&key, &different));
+}

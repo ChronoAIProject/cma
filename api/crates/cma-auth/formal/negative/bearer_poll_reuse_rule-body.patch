@@ -1,0 +1,7 @@
+--- a/src/credential_claims.rs
++++ b/src/credential_claims.rs
+@@ -371,3 +371,3 @@
+ pub fn bearer_may_poll_locally(usage: BearerUse) -> bool {
+-    matches!(usage, BearerUse::Poll)
++    matches!(usage, BearerUse::Read)
+ }
