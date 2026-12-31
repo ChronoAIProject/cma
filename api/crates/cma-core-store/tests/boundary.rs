@@ -854,3 +854,6 @@ mod recovery_lineage_bounds;
 
 #[path = "boundary/recovery_admission_source.rs"]
 mod recovery_admission_source;
+
+#[path = "boundary/recovery_restart_route.rs"]
+mod recovery_restart_route;
