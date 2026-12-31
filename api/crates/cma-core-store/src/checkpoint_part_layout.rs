@@ -43,6 +43,23 @@ pub fn parse_checkpoint_part_size(raw: &[u8], maximum: u64) -> Option<u64> {
         if next > u128::from(maximum) {
             #[cfg(verus_keep_ghost)]
             ::vstd::prelude::proof! {
+                proof fn part_size_prefix_bound(raw: Seq<u8>, length: int)
+                    requires 0 <= length <= raw.len(), part_size_digits(raw),
+                    ensures 0 <= part_size_decimal(raw.take(length)) <= part_size_decimal(raw),
+                    decreases raw.len(),
+                {
+                    if raw.len() as int == length {
+                        assert(raw.take(length) =~= raw);
+                        if length > 0 {
+                            part_size_prefix_bound(raw.drop_last(), length - 1);
+                        }
+                    } else {
+                        part_size_prefix_bound(raw.drop_last(), length);
+                        part_size_prefix_bound(raw.drop_last(), raw.len() - 1);
+                        assert(raw.drop_last().take(length) =~= raw.take(length));
+                    }
+                }
+
                 if part_size_digits(raw@) {
                     part_size_prefix_bound(raw@, (index + 1) as int);
                 }
