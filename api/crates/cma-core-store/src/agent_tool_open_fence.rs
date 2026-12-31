@@ -8,8 +8,6 @@ use cma_sandbox_domain::{
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
-use cma_sandbox_domain::status::agent_live;
-#[cfg(verus_keep_ghost)]
 include!("agent_tool_open_fence_spec.rs");
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
