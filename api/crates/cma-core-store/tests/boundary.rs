@@ -1072,3 +1072,6 @@ mod agent_log_segment_scan;
 
 #[path = "boundary/capacity_source_receipt.rs"]
 mod capacity_source_receipt;
+
+#[path = "boundary/recovery_receipt_read.rs"]
+mod recovery_receipt_read;
