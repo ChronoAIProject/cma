@@ -903,3 +903,5 @@ mod runtime_cutover_client;
 mod creation_coverage_client;
 
 mod transaction_terminal_client;
+
+mod transaction_publication_client;

@@ -1,0 +1,9 @@
+--- a/src/transaction_terminal/publication_rules_spec.rs
++++ b/src/transaction_terminal/publication_rules_spec.rs
+@@ -12,5 +12,5 @@
+     requested: bool, write_conflict: bool, cleanup: FenceCleanup,
+ ) -> bool {
+-    (cleanup is ConfirmAbort) == (requested && write_conflict)
++    (cleanup is ConfirmAbort) ==> requested
+ }
+ 

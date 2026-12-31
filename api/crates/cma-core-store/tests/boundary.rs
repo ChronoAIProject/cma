@@ -1333,3 +1333,6 @@ mod creation_coverage;
 
 #[path = "boundary/transaction_terminal.rs"]
 mod transaction_terminal;
+
+#[path = "boundary/transaction_publication.rs"]
+mod transaction_publication;
