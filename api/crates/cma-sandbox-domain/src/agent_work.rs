@@ -6,6 +6,8 @@ use cma_types::SkillId;
 use super::SandboxModelError;
 
 mod fence;
+mod settlement;
+pub use settlement::{ordinary_agent_settled, pending_skill_due, pending_skill_record};
 pub use fence::{last_allocated_work_fence, ordinary_work_owner_matches};
 pub use fence::{
     hydrated_operation_fence, ordinary_work_assignment, ordinary_work_retry,
@@ -330,36 +332,40 @@ impl AgentWorkState {
         }
     }
 
-    // formal: open — Prove the selection of only the final pending installation.
+    // formal: core — Take the last retained row and select it only in the pending state. | agent_work::settlement::pending_skill_record
     pub fn pending_skill(&self) -> Option<&crate::agent_skill_records::AgentSkillInstallation> {
-        self.live_skills.last().filter(|skill| {
-            skill.status == crate::agent_skill_status::AgentSkillInstallStatus::Pending
-        })
+        pending_skill_record(self.live_skills.last().map(|skill| (skill, skill.status)))
     }
 
-    // formal: open — Prove the operation, cleanup and skill predicates.
+    // formal: core — Pass the actual operation, cleanup, timestamp and retained pending skill. | agent_work::settlement::ordinary_agent_settled
     pub fn is_settled(&self) -> bool {
-        self.op_lease.is_none() && self.is_settled_except_operation_lease()
+        ordinary_agent_settled(
+            self.op_lease.as_ref(),
+            &self.cleanup_debt,
+            self.cleanup_not_before.as_deref(),
+            self.pending_skill(),
+        )
     }
 
-    // formal: open — Prove the cleanup and pending skill predicates.
+    // formal: core — Check the same exact cleanup and pending skill fields while ignoring numbered custody. | agent_work::settlement::ordinary_agent_settled
     pub fn is_settled_except_operation_lease(&self) -> bool {
-        self.cleanup_debt.is_empty()
-            && self.cleanup_not_before.is_none()
-            && self.pending_skill().is_none()
+        ordinary_agent_settled::<crate::lease::ActiveOpLease, _, _>(
+            None,
+            &self.cleanup_debt,
+            self.cleanup_not_before.as_deref(),
+            self.pending_skill(),
+        )
     }
 
-    // formal: open — Prove exact scheduling, expiry and pending-installation observations.
+    // formal: core — Check the original numbered custody, ready time, pending skill origin and ordinary expiry. | agent_work::settlement::pending_skill_due
     pub fn skill_is_due(&self, now: &str) -> bool {
-        self.op_lease.is_none()
-            && self.ready_at.as_str() <= now
-            && self
-                .pending_skill()
-                .is_some_and(|skill| skill.origin.is_some())
-            && self
-                .lease
-                .as_ref()
-                .is_none_or(|lease| lease.expires_at.as_str() <= now)
+        pending_skill_due(
+            self.op_lease.as_ref(),
+            &self.ready_at,
+            now,
+            self.pending_skill().and_then(|skill| skill.origin.as_ref()),
+            self.lease.as_ref().map(|lease| lease.expires_at.as_str()),
+        )
     }
 
     /// Acquire a claim for the persisted pending skill without changing its effect identity.

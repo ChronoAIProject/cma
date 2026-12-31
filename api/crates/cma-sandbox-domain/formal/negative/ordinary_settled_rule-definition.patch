@@ -1,0 +1,7 @@
+--- a/src/agent_work/settlement_spec.rs
++++ b/src/agent_work/settlement_spec.rs
+@@ -18,3 +18,3 @@
+ ) -> bool {
+-    result <==> operation is None && cleanup@.len() == 0 && cleanup_at is None && pending is None
++    result <==> operation is None && cleanup@.len() == 0 && cleanup_at is None
+ }

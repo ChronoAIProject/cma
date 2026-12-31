@@ -1,0 +1,7 @@
+--- a/src/agent_work/settlement.rs
++++ b/src/agent_work/settlement.rs
+@@ -41,3 +41,3 @@
+ ) -> bool {
+-    operation.is_none()
++    operation.is_some()
+         && !activity_ids_ordered(now.as_bytes(), ready.as_bytes())
