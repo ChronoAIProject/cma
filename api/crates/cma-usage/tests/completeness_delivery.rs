@@ -58,31 +58,6 @@ fn keeps_completeness_delivery_boundaries() {
         "not-an-id"
     ));
 
-    assert!(completeness_claim_identity(
-        "statement",
-        "statement",
-        "namespace",
-        "namespace",
-        "digest",
-        "digest"
-    ));
-    assert!(!completeness_claim_identity(
-        "statement",
-        "statement",
-        "different",
-        "namespace",
-        "digest",
-        "digest"
-    ));
-    assert!(!completeness_claim_identity(
-        "statement",
-        "statement",
-        "namespace",
-        "namespace",
-        "changed",
-        "digest"
-    ));
-
     assert_eq!(
         completeness_deadline(500, COMPLETENESS_LEASE_MS),
         Some(120_500)
@@ -95,11 +70,31 @@ fn keeps_completeness_delivery_boundaries() {
     ));
     for (seconds, expected) in [(0, 1000), (31, 31_000), (u64::MAX, 3_600_000)] {
         assert!(
-            matches!(completeness_delivery_finish::<u64>(CompletenessDeliveryOutcome::Retry(seconds)), CompletenessFinish::DueAfter(delay) if delay == expected)
+            matches!(completeness_delivery_finish::<u64>(CompletenessDeliveryOutcome::Retry(seconds)), CompletenessFinish::DueAfter { delay, release: false } if delay == expected)
         );
     }
     assert!(matches!(
         completeness_delivery_finish::<u64>(CompletenessDeliveryOutcome::Hold),
         CompletenessFinish::Hold
     ));
+    assert!(matches!(
+        completeness_delivery_finish::<u64>(CompletenessDeliveryOutcome::WaitForPredecessor(12)),
+        CompletenessFinish::DueAfter {
+            delay: 12_000,
+            release: true
+        }
+    ));
+    assert!(matches!(
+        completeness_delivery_finish::<u64>(CompletenessDeliveryOutcome::HoldStream),
+        CompletenessFinish::HoldStream
+    ));
+    assert_eq!(completeness_next_generation(Some(4)), Some(5));
+    assert_eq!(completeness_next_generation(Some(i64::MAX)), None);
+    assert_eq!(completeness_next_generation(None), None);
+    assert_eq!(completeness_stream_restriction(None), Some(false));
+    assert_eq!(completeness_stream_restriction(Some(None)), None);
+    assert_eq!(
+        completeness_stream_restriction(Some(Some(true))),
+        Some(true)
+    );
 }

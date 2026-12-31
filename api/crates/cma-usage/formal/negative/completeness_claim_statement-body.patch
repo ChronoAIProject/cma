@@ -1,0 +1,8 @@
+--- a/src/completeness_delivery.rs
++++ b/src/completeness_delivery.rs
+@@ -64,5 +64,2 @@
+ pub fn claim_statement_guard(held: bool, pending: Option<&str>, id: &str) -> bool {
+-    if held {
+-        return false;
+-    }
+     match pending {

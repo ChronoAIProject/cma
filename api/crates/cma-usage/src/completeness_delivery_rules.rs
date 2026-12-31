@@ -31,22 +31,6 @@ pub fn completeness_receipt_custody(
         && matches!(outbox_decimal(receipt.accepted_at), Some(accepted) if accepted > 0)
 }
 
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures completeness_claim_identity_rule(
-    actual_statement, statement, actual_namespace, namespace, payload_digest, stored_digest, result,
-)))]
-pub fn completeness_claim_identity(
-    actual_statement: &str,
-    statement: &str,
-    actual_namespace: &str,
-    namespace: &str,
-    payload_digest: &str,
-    stored_digest: &str,
-) -> bool {
-    actual_statement == statement
-        && actual_namespace == namespace
-        && payload_digest == stored_digest
-}
-
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub struct CompletenessDeliveryPage<'a> {
     pub namespace: &'a str,
@@ -139,14 +123,17 @@ pub fn completeness_deadline(now: i64, delay: u32) -> Option<i64> {
 pub enum CompletenessDeliveryOutcome<R> {
     Accepted(R),
     Retry(u64),
+    WaitForPredecessor(u64),
     Hold,
+    HoldStream,
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub enum CompletenessFinish<R> {
     Accept(R),
-    DueAfter(u32),
+    DueAfter { delay: u32, release: bool },
     Hold,
+    HoldStream,
 }
 
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures completeness_delivery_finish_rule(outcome, result)))]
@@ -155,9 +142,29 @@ pub fn completeness_delivery_finish<R>(
 ) -> CompletenessFinish<R> {
     match outcome {
         CompletenessDeliveryOutcome::Accepted(receipt) => CompletenessFinish::Accept(receipt),
-        CompletenessDeliveryOutcome::Retry(seconds) => {
-            CompletenessFinish::DueAfter((seconds.clamp(1, 3600) * 1000) as u32)
-        }
+        CompletenessDeliveryOutcome::Retry(seconds)
+        | CompletenessDeliveryOutcome::WaitForPredecessor(seconds) => CompletenessFinish::DueAfter {
+            delay: (seconds.clamp(1, 3600) * 1000) as u32,
+            release: matches!(outcome, CompletenessDeliveryOutcome::WaitForPredecessor(_)),
+        },
         CompletenessDeliveryOutcome::Hold => CompletenessFinish::Hold,
+        CompletenessDeliveryOutcome::HoldStream => CompletenessFinish::HoldStream,
     }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures completeness_next_generation_rule(stored, result)
+))]
+pub fn completeness_next_generation(stored: Option<i64>) -> Option<i64> {
+    match stored {
+        Some(previous) => previous.checked_add(1),
+        None => None,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures completeness_stream_restriction_rule(stored, result)
+))]
+pub fn completeness_stream_restriction(stored: Option<Option<bool>>) -> Option<bool> {
+    stored.unwrap_or(Some(false))
 }

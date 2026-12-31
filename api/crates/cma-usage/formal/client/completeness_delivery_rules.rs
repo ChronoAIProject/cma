@@ -60,13 +60,6 @@ pub fn receipt_requires_exact_statement_and_persisted_custody(id: &str, one: &st
     assert(accepted && !refused); // checks completeness_receipt_custody_rule as completeness_receipt_custody with completeness_delivery_rules::receipt_requires_exact_statement_and_persisted_custody in completeness_delivery::keeps_completeness_delivery_boundaries
 }
 
-pub fn claim_requires_all_retained_coordinates() {
-    proof { reveal_strlit("namespace"); reveal_strlit("other"); }
-    let accepted = completeness_claim_identity("statement", "statement", "namespace", "namespace", "digest", "digest");
-    let refused = completeness_claim_identity("statement", "statement", "other", "namespace", "digest", "digest");
-    assert(accepted && !refused); // checks completeness_claim_identity_rule as completeness_claim_identity with completeness_delivery_rules::claim_requires_all_retained_coordinates in completeness_delivery::keeps_completeness_delivery_boundaries
-}
-
 pub fn page_keeps_the_exact_namespace_cursor_and_bounds() {
     let enabled = completeness_delivery_page(true, "namespace", "previous");
     let disabled = completeness_delivery_page(false, "namespace", "previous");
@@ -98,7 +91,24 @@ pub fn finish_keeps_receipt_hold_and_retry_bounds() {
     let accepted = completeness_delivery_finish(CompletenessDeliveryOutcome::Accepted(7u64));
     let retry_low = completeness_delivery_finish::<u64>(CompletenessDeliveryOutcome::Retry(0));
     let retry_high = completeness_delivery_finish::<u64>(CompletenessDeliveryOutcome::Retry(u64::MAX));
+    let wait = completeness_delivery_finish::<u64>(CompletenessDeliveryOutcome::WaitForPredecessor(12));
     let hold = completeness_delivery_finish::<u64>(CompletenessDeliveryOutcome::Hold);
-    assert((accepted matches CompletenessFinish::Accept(value) && value == 7) && (retry_low matches CompletenessFinish::DueAfter(millis) && millis == 1000) && (retry_high matches CompletenessFinish::DueAfter(millis) && millis == 3600000) && hold is Hold); // checks completeness_delivery_finish_rule as completeness_delivery_finish with completeness_delivery_rules::finish_keeps_receipt_hold_and_retry_bounds in completeness_delivery::keeps_completeness_delivery_boundaries
+    let seal = completeness_delivery_finish::<u64>(CompletenessDeliveryOutcome::HoldStream);
+    assert((accepted matches CompletenessFinish::Accept(value) && value == 7) && (retry_low matches CompletenessFinish::DueAfter { delay, release } && delay == 1000 && !release) && (retry_high matches CompletenessFinish::DueAfter { delay, release } && delay == 3600000 && !release) && (wait matches CompletenessFinish::DueAfter { delay, release } && delay == 12000 && release) && hold is Hold && seal is HoldStream); // checks completeness_delivery_finish_rule as completeness_delivery_finish with completeness_delivery_rules::finish_keeps_receipt_hold_and_retry_bounds in completeness_delivery::keeps_completeness_delivery_boundaries
+}
+
+pub fn claim_generation_requires_a_signed_successor() {
+    let next = completeness_next_generation(Some(4));
+    let overflow = completeness_next_generation(Some(i64::MAX));
+    let missing = completeness_next_generation(None);
+    assert(next == Some(5) && overflow.is_none() && missing.is_none()); // checks completeness_next_generation_rule as completeness_next_generation with completeness_delivery_rules::claim_generation_requires_a_signed_successor in completeness_delivery::keeps_completeness_delivery_boundaries
+}
+
+pub fn only_an_absent_stream_defaults_to_unrestricted() {
+    let absent = completeness_stream_restriction(None);
+    let malformed = completeness_stream_restriction(Some(None));
+    let open = completeness_stream_restriction(Some(Some(false)));
+    let held = completeness_stream_restriction(Some(Some(true)));
+    assert(absent == Some(false) && malformed.is_none() && open == Some(false) && held == Some(true)); // checks completeness_stream_restriction_rule as completeness_stream_restriction with completeness_delivery_rules::only_an_absent_stream_defaults_to_unrestricted in completeness_delivery::keeps_completeness_delivery_boundaries
 }
 }

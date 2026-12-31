@@ -18,7 +18,7 @@ use cma_usage::{
     allocated_producer,
     allocated_project::{self, ProjectCommit, ProjectError, ProjectionTransaction},
     allocated_projection::{run_allocated_projection, AllocatedProjectionSource},
-    completeness_delivery,
+    completeness_delivery_storage::CompletenessStorage,
 };
 use layer2_core::{
     sandbox::Sandbox,
@@ -365,23 +365,32 @@ impl CaptureStore {
         &self,
         after: &str,
     ) -> Result<Vec<String>, SandboxStoreError> {
-        completeness_delivery::delivery_page(
-            self,
-            self.completeness_enabled(),
-            self.namespace(),
-            after,
-        )
-        .await
-        .map_err(map_usage_transaction_error)
+        CompletenessStorage::new(self, self.namespace())
+            .delivery_page(self.completeness_enabled(), after)
+            .await
+            .map_err(map_usage_transaction_error)
     }
 
-    // formal: core — Supply the original statement ID and destination to the verified custody path. | completeness_delivery_rules::completeness_claim_identity
+    // formal: core — Supply the original statement ID and destination to the verified custody path. | completeness_delivery::frozen_statement
     pub(crate) async fn claim_completeness(
         &self,
         id: &str,
         destination: &str,
     ) -> Result<Option<CompletenessAttempt>, SandboxStoreError> {
-        completeness_delivery::claim(self, self.namespace(), id, destination)
+        CompletenessStorage::new(self, self.namespace()).claim(id, destination)
+            .await
+            .map_err(map_usage_transaction_error)
+    }
+
+    // formal: core — Use the caller's clock for the same guarded claim. | completeness_delivery::claim_statement_guard
+    pub(super) async fn claim_completeness_at(
+        &self,
+        id: &str,
+        destination: &str,
+        now: mongodb::bson::DateTime,
+    ) -> Result<Option<CompletenessAttempt>, SandboxStoreError> {
+        CompletenessStorage::new(self, self.namespace())
+            .claim_at(id, destination, now)
             .await
             .map_err(map_usage_transaction_error)
     }
@@ -392,7 +401,7 @@ impl CaptureStore {
         attempt: &CompletenessAttempt,
         result: CompletenessResult,
     ) -> Result<(), SandboxStoreError> {
-        completeness_delivery::finish(self, self.namespace(), attempt, result)
+        CompletenessStorage::new(self, self.namespace()).finish(attempt, result)
             .await
             .map_err(map_usage_transaction_error)
     }

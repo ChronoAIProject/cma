@@ -134,6 +134,9 @@ pub async fn claim_delivery<T: AllocatedDeliverySource>(
         io.duplicate_key(error)
     })
     .await?
+        || crate::completeness_delivery_storage::CompletenessStorage::new(io, namespace)
+            .stream_held(stream)
+            .await?
     {
         return Ok(None);
     }

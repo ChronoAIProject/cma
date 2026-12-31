@@ -16,14 +16,6 @@ pub open spec fn completeness_receipt_custody_rule(
         && !outbox_decimal_rule(accepted, None) && 0 < decimal_prefix(accepted))
 }
 
-pub open spec fn completeness_claim_identity_rule(
-    actual_statement: &str, statement: &str, actual_namespace: &str, namespace: &str,
-    payload_digest: &str, stored_digest: &str, result: bool,
-) -> bool {
-    result == (actual_statement@ == statement@ && actual_namespace@ == namespace@
-        && payload_digest@ == stored_digest@)
-}
-
 pub open spec fn completeness_delivery_page_rule(
     enabled: bool, namespace: &str, after: &str, result: Option<CompletenessDeliveryPage<'_>>,
 ) -> bool {
@@ -51,14 +43,35 @@ pub open spec fn completeness_delivery_finish_rule<R>(
     match (outcome, result) {
         (CompletenessDeliveryOutcome::Accepted(receipt), CompletenessFinish::Accept(actual)) =>
             receipt == actual,
-        (CompletenessDeliveryOutcome::Retry(seconds), CompletenessFinish::DueAfter(millis)) =>
-            1000 <= millis <= 3_600_000
-            && (seconds == 0 ==> millis == 1000)
-            && (1 <= seconds <= 3600 ==> millis as int == seconds as int * 1000)
-            && (seconds > 3600 ==> millis == 3_600_000),
+        (CompletenessDeliveryOutcome::Retry(seconds), CompletenessFinish::DueAfter { delay, release }) =>
+            !release && completeness_retry_delay_rule(seconds, delay),
+        (CompletenessDeliveryOutcome::WaitForPredecessor(seconds), CompletenessFinish::DueAfter { delay, release }) =>
+            release && completeness_retry_delay_rule(seconds, delay),
         (CompletenessDeliveryOutcome::Hold, CompletenessFinish::Hold) => true,
+        (CompletenessDeliveryOutcome::HoldStream, CompletenessFinish::HoldStream) => true,
         _ => false,
     }
+}
+
+pub open spec fn completeness_retry_delay_rule(seconds: u64, millis: u32) -> bool {
+    1000 <= millis <= 3_600_000
+        && (seconds == 0 ==> millis == 1000)
+        && (1 <= seconds <= 3600 ==> millis as int == seconds as int * 1000)
+        && (seconds > 3600 ==> millis == 3_600_000)
+}
+
+pub open spec fn completeness_next_generation_rule(stored: Option<i64>, result: Option<i64>) -> bool {
+    match result {
+        Some(next) => stored matches Some(previous) && next as int == previous as int + 1,
+        None => stored.is_none() || stored == Some(i64::MAX),
+    }
+}
+
+pub open spec fn completeness_stream_restriction_rule(
+    stored: Option<Option<bool>>, result: Option<bool>,
+) -> bool {
+    (stored.is_none() ==> result == Some(false))
+        && (stored matches Some(held) ==> result == held)
 }
 
 }

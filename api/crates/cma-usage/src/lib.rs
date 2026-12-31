@@ -61,9 +61,11 @@ pub mod cold_allocation_clock;
 #[cfg(feature = "reporting")]
 pub mod cold_allocation_telemetry;
 pub mod completeness_contract;
+pub mod completeness_delivery;
 pub mod completeness_delivery_rules;
 #[cfg(feature = "reporting")]
-pub mod completeness_delivery;
+pub mod completeness_delivery_storage;
+pub mod completeness_prefix;
 #[path = "completeness/completeness_outcome_plan.rs"]
 pub mod completeness_outcomes;
 #[path = "completeness/retry_keys.rs"]
