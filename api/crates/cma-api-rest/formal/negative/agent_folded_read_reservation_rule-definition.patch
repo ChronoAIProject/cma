@@ -1,0 +1,7 @@
+--- a/src/agent_admission_rules_spec.rs
++++ b/src/agent_admission_rules_spec.rs
+@@ -70,3 +70,3 @@
+ ) -> bool {
+-    &&& (result ==> !fallback_reported && kind != FoldedRefusalKind::Other)
++    &&& (result ==> !fallback_reported)
+     &&& (!result ==> fallback_reported || kind == FoldedRefusalKind::Other)

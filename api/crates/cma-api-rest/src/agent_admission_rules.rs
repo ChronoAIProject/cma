@@ -102,6 +102,27 @@ pub fn agent_accepted_body(message: bool) -> Option<bool> {
     }
 }
 
+/// Error tags used to decide whether a folded reservation was attempted.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum FoldedRefusalKind {
+    Authority,
+    Input,
+    ModelMismatch,
+    Other,
+}
+
+/// An explicit fallback wins before the reservation-attempt flag is read.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures agent_folded_read_reservation_rule(kind, fallback_reported, result)))]
+pub fn agent_folded_read_reservation(kind: FoldedRefusalKind, fallback_reported: bool) -> bool {
+    !fallback_reported
+        && matches!(
+            kind,
+            FoldedRefusalKind::Authority
+                | FoldedRefusalKind::Input
+                | FoldedRefusalKind::ModelMismatch
+        )
+}
+
 /// Observations of one folded admission attempt after the service returns.
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub enum FoldedAdmission<E> {

@@ -2458,3 +2458,28 @@ fn legacy_agent_fence_acknowledges_only_an_authorized_retained_receipt() {
         FencedAdmissionReply::RefuseLookup("authorized lookup refused")
     ));
 }
+
+#[test]
+fn legacy_agent_folded_reservation_is_read_only_for_eligible_refusals() {
+    use cma_api_rest::agent_admission_rules::{agent_folded_read_reservation, FoldedRefusalKind};
+
+    for kind in [
+        FoldedRefusalKind::Authority,
+        FoldedRefusalKind::Input,
+        FoldedRefusalKind::ModelMismatch,
+    ] {
+        assert!(agent_folded_read_reservation(kind, false));
+    }
+    for kind in [
+        FoldedRefusalKind::Authority,
+        FoldedRefusalKind::Input,
+        FoldedRefusalKind::ModelMismatch,
+        FoldedRefusalKind::Other,
+    ] {
+        assert!(!agent_folded_read_reservation(kind, true));
+    }
+    assert!(!agent_folded_read_reservation(
+        FoldedRefusalKind::Other,
+        false
+    ));
+}

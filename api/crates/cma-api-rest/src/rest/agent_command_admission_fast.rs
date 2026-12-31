@@ -1,8 +1,8 @@
 //! Folded and direct single-transaction command admission fast paths.
 
 use crate::agent_admission_rules::{
-    agent_direct_refusal, agent_direct_reply, agent_folded_reply, DirectAdmissionOutcome,
-    DirectAdmissionReply, FoldedAdmission,
+    agent_direct_refusal, agent_direct_reply, agent_folded_read_reservation, agent_folded_reply,
+    DirectAdmissionOutcome, DirectAdmissionReply, FoldedAdmission, FoldedRefusalKind,
 };
 use axum::response::{IntoResponse, Response};
 use layer2_core::account_deletion::AccountDeletionError;
@@ -120,17 +120,16 @@ pub(super) async fn try_folded_admission(attempt: FoldedAttempt<'_>) -> Option<R
         },
         Err(error) => {
             let fallback_reported = completion.needs_fallback();
-            let reservation_attempted = if !fallback_reported
-                && matches!(
-                    error,
-                    CommandAdmissionError::Authority(_)
-                        | CommandAdmissionError::Input(_)
-                        | CommandAdmissionError::ModelMismatch
-                ) {
-                Some(completion.was_reservation_attempted())
-            } else {
-                None
+            let kind = match &error {
+                CommandAdmissionError::Authority(_) => FoldedRefusalKind::Authority,
+                CommandAdmissionError::Input(_) => FoldedRefusalKind::Input,
+                CommandAdmissionError::ModelMismatch => FoldedRefusalKind::ModelMismatch,
+                CommandAdmissionError::Access(_) | CommandAdmissionError::Ledger(_) => {
+                    FoldedRefusalKind::Other
+                }
             };
+            let reservation_attempted = agent_folded_read_reservation(kind, fallback_reported)
+                .then(|| completion.was_reservation_attempted());
             FoldedAdmission::Failed {
                 error,
                 fallback_reported,

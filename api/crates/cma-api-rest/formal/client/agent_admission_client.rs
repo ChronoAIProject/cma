@@ -1,10 +1,10 @@
 use cma_api_rest::{
     agent_admission_rules::{
         agent_accepted_body, agent_body_intake, agent_command_step, agent_completion,
-        agent_direct_refusal, agent_direct_reply, agent_fenced_reply, agent_folded_reply,
+        agent_direct_refusal, agent_direct_reply, agent_fenced_reply, agent_folded_read_reservation, agent_folded_reply,
         agent_lookup_before_admit, agent_receipt_step, AgentBodyIntake, AgentCommandStep,
         AgentCompletion, AgentReceiptStep, DirectAdmissionOutcome, DirectAdmissionReply,
-        FencedAdmissionReply, FoldedAdmission,
+        FencedAdmissionReply, FoldedAdmission, FoldedRefusalKind,
     },
     idempotency_guard::IdempotencyGuard,
     IdempotencyProblem,
@@ -75,6 +75,17 @@ pub fn check_agent_accepted_body() {
     assert(message == Some(true)); // checks agent_accepted_body_rule with agent_admission_client::check_agent_accepted_body in legacy_agent_message_alone_has_the_original_queued_body
     let control = agent_accepted_body(false);
     assert(control.is_none());
+}
+
+pub fn check_agent_folded_read_reservation(kind: FoldedRefusalKind) {
+    let other = agent_folded_read_reservation(FoldedRefusalKind::Other, false);
+    assert(!other); // checks agent_folded_read_reservation_rule with agent_admission_client::check_agent_folded_read_reservation in legacy_agent_folded_reservation_is_read_only_for_eligible_refusals
+    let authority = agent_folded_read_reservation(FoldedRefusalKind::Authority, false);
+    let input = agent_folded_read_reservation(FoldedRefusalKind::Input, false);
+    let model = agent_folded_read_reservation(FoldedRefusalKind::ModelMismatch, false);
+    let explicit_fallback = agent_folded_read_reservation(kind, true);
+    assert(authority && input && model);
+    assert(!explicit_fallback);
 }
 
 pub fn check_agent_folded_reply(response: u16, error: u32) {

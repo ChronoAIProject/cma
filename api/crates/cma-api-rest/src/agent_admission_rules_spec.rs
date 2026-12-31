@@ -65,6 +65,13 @@ pub open spec fn agent_accepted_body_rule(message: bool, result: Option<bool>) -
     &&& (result.is_some() ==> result == Some(true))
 }
 
+pub open spec fn agent_folded_read_reservation_rule(
+    kind: FoldedRefusalKind, fallback_reported: bool, result: bool,
+) -> bool {
+    &&& (result ==> !fallback_reported && kind != FoldedRefusalKind::Other)
+    &&& (!result ==> fallback_reported || kind == FoldedRefusalKind::Other)
+}
+
 pub open spec fn agent_folded_reply_rule<R, E>(
     reply: R, observed: FoldedAdmission<E>, result: Result<Option<R>, E>,
 ) -> bool {
