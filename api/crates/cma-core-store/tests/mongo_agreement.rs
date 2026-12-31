@@ -176,5 +176,45 @@ async fn archive_census_and_ambiguous_commit_agree_with_snapshot_readback() {
         Ok(false)
     );
     assert_eq!(archive.count_documents(doc! {}).await.unwrap(), 1);
+    events
+        .insert_many([
+            doc! {"_id":4, "record":{"target":{"kind":"account", "id":"/api/v1/agents/%61/log"}}},
+            doc! {"_id":5, "record":{"target":{"kind":"resource", "id":"a1"}}},
+            doc! {"_id":6, "record":{"target":{"kind":"resource", "id":"/api/v1/agents/a10/log"}}},
+        ])
+        .await
+        .unwrap();
+    let mut live = client.start_session().await.unwrap();
+    let filter = activity::selection(&db, &["a1".to_owned()], &["s_root".to_owned()], &mut live)
+        .await
+        .unwrap();
+    let mut cursor = events
+        .find(filter)
+        .sort(doc! {"_id":1})
+        .session(&mut live)
+        .await
+        .unwrap();
+    let selected = cursor
+        .stream(&mut live)
+        .try_collect::<Vec<_>>()
+        .await
+        .unwrap();
+    assert_eq!(
+        selected
+            .iter()
+            .map(|row| row.get_i32("_id").unwrap())
+            .collect::<Vec<_>>(),
+        [1, 2, 5]
+    );
+    events
+        .insert_one(
+            doc! {"_id":7, "record":{"target":{"kind":"resource", "id":"/api/v1/agents/%61/log"}}},
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        activity::selection(&db, &["a1".to_owned()], &["s_root".to_owned()], &mut live).await,
+        Err("retirement archive command refused or incomplete; reconcile the original operation")
+    );
     db.drop().await.unwrap();
 }

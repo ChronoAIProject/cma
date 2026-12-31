@@ -1,5 +1,7 @@
 //! Persisted retirement archive formats and census queries.
 pub mod activity;
+#[doc(hidden)]
+pub mod activity_rules;
 pub mod budget;
 mod census;
 #[doc(hidden)]

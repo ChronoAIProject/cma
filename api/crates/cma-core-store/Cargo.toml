@@ -521,6 +521,31 @@ items = [
     "agent_commands::command_row_rules::ReconcileApprovalPolicy::Policy::approval_present",
 ]
 
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Select exact resource targets for retirement activity census."
+items = [
+    "retirement_archive::activity_rules",
+    "retirement_archive::activity_rules::ActivityProbe",
+    "retirement_archive::activity_rules::ActivityProbe::collection",
+    "retirement_archive::activity_rules::ActivityProbe::kind_field",
+    "retirement_archive::activity_rules::ActivityProbe::kind",
+    "retirement_archive::activity_rules::ActivityProbe::target_field",
+    "retirement_archive::activity_rules::ActivityProbe::encoded_path",
+    "retirement_archive::activity_rules::ActivityProbe::timeout_seconds",
+    "retirement_archive::activity_rules::ActivitySelection",
+    "retirement_archive::activity_rules::ActivitySelection::resources",
+    "retirement_archive::activity_rules::ActivitySelection::sandboxes",
+    "retirement_archive::activity_rules::ActivitySelection::sandbox_prefix",
+    "retirement_archive::activity_rules::ActivitySelection::api_path",
+    "retirement_archive::activity_rules::ActivitySelection::target_expression",
+    "retirement_archive::activity_rules::ActivitySelection::empty_target",
+    "retirement_archive::activity_rules::ActivitySelection::segment_separator",
+    "retirement_archive::activity_rules::ActivitySelection::matches_greater_than",
+    "retirement_archive::activity_rules::activity_probe",
+    "retirement_archive::activity_rules::activity_selection",
+]
+
 [[package.metadata.cma.does_not]]
 check = "person"
 text = "Keep service readiness, migration scheduling and transactions involving multiple domain owners in the application."

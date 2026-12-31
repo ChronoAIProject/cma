@@ -1,0 +1,7 @@
+--- a/src/retirement_archive/activity_rules.rs
++++ b/src/retirement_archive/activity_rules.rs
+@@ -37,3 +37,3 @@
+         target_field: "record.target.id",
+-        encoded_path: "^/.*%",
++        encoded_path: "^/api/v1/.*%",
+         timeout_seconds: 30,
