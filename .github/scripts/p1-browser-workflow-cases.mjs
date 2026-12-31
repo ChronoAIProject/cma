@@ -19,7 +19,7 @@ function verifyWorkflow(workflow) {
   const everywhere = Object.values(workflow.jobs).flatMap((entry) => entry.steps ?? []);
   const mechanics = steps.filter((step) => step.name === "Design, shell and auth gate mechanics");
   assert.equal(mechanics.length, 1);
-  assert.equal(mechanics[0].if, undefined);
+  assert.equal(mechanics[0].if, "!cancelled() && steps.browser_install.outcome == 'success'");
   assert.equal(mechanics[0].run, "node --test ../.github/scripts/p1-browser-ci.test.mjs");
   // The lanes serve this job's own production bundle in its own pinned browser.
   const build = steps.findIndex((s) => s.name === "Production build");
@@ -32,11 +32,8 @@ function verifyWorkflow(workflow) {
     assert.equal(everywhere.filter((s) => s.id === `p1_${suite}`).length, 1);
     const step = selected[0];
     assert.equal(step.run, `node ../.github/scripts/p1-browser-ci.mjs ${suite}`);
-    const condition = {
-      auth: "!cancelled() && steps.p1_mechanics.outcome == 'success'",
-      task_home: "!cancelled() && (steps.p1_design.outcome == 'success' || steps.p1_design.outcome == 'failure')",
-    };
-    assert.equal(step.if, condition[suite]);
+    // A failed or slow suite must not hide the suites after it.
+    assert.equal(step.if, "!cancelled() && steps.p1_mechanics.outcome == 'success'");
     assert.ok(steps.indexOf(mechanics[0]) < steps.indexOf(step));
     // Parallel jobs have no order between them; within one job the lanes keep their place.
     const agent = steps.findIndex((s) => s.id === "agent_v2");
@@ -74,6 +71,7 @@ test("workflow executes the guard and all suites, fails closed and uploads match
     (j) => (j.steps.find((s) => s.id === "p1_design")["continue-on-error"] = true),
     (j) => (j.steps.find((s) => s.id === "p1_design").if = "false"),
     (j) => delete j.steps.find((s) => s.id === "p1_auth").if,
+    (j) => delete j.steps.find((s) => s.id === "p1_shell").if,
     (j) => (j.steps.find((s) => s.id === "p1_auth").if = "always()"),
     (j) => (j.steps.find((s) => s.name === "Design browser failure evidence").with.path = "wrong"),
     (j) => delete j.steps.find((s) => s.name === "Design browser failure evidence").with["if-no-files-found"],
