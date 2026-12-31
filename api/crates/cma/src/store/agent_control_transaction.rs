@@ -238,6 +238,21 @@ pub(super) enum ApplyError {
     Driver(mongodb::error::Error),
 }
 
+// formal: core — Turn the exact retained publication outcome into the local control error. | Driver and domain error types | Invoke the proved routing, then use the original control mapping. | cma_core_store::control_publication_error::rules::control_failure
+fn publication_apply_error(
+    error: cma_core_store::control_publication_error::PublicationError,
+) -> ApplyError {
+    use cma_core_store::control_publication_error::rules::ControlFailure;
+    match error.into_control() {
+        ControlFailure::TurnUnsettled => {
+            ApplyError::Domain(AgentControlStoreError::RestartTurnUnsettled)
+        }
+        ControlFailure::Conflict => ApplyError::Domain(AgentControlStoreError::Conflict),
+        ControlFailure::Domain(error) => ApplyError::Domain(store_error(error)),
+        ControlFailure::Driver(error) => ApplyError::Driver(error),
+    }
+}
+
 impl From<LineageError> for ApplyError {
     fn from(error: LineageError) -> Self {
         match error {

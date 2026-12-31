@@ -288,7 +288,7 @@ async fn apply_control(
         AggregateUpdate { filter, fields },
     )
     .await
-    .map_err(restart_publication::PublicationError::into_control)?;
+    .map_err(super::publication_apply_error)?;
     scope
         .settle_agent_control_admission(store, &current, &next, &lease, request_at, admitted_at)
         .await?;

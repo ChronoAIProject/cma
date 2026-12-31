@@ -28,9 +28,7 @@ use mongodb::{
     ClientSession,
 };
 
-#[path = "publication_error.rs"]
-mod error;
-pub(in crate::store) use error::PublicationError;
+pub(in crate::store) use cma_core_store::control_publication_error::PublicationError;
 
 async fn legacy_summary(
     store: &MongoSandboxStore,
@@ -75,7 +73,7 @@ pub(in crate::store) async fn record<'session>(
 ) -> Result<(Option<RecordedRestart>, &'session mut ClientSession), ApplyError> {
     let recorded = record_in_scope(store, &mut scope, row, input, update)
         .await
-        .map_err(PublicationError::into_control)?;
+        .map_err(super::publication_apply_error)?;
     Ok((recorded, scope.release()))
 }
 

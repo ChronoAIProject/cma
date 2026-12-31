@@ -1,14 +1,13 @@
 //! Preserve the control error of a legacy semantic refusal separately from log storage failures.
 
-use cma_core_store::control_publication_error::rules::{
+use super::rules::{
     control_failure, log_failure, ControlFailure, LogFailure, Publication, StorageFailure,
 };
 
-use super::super::{store_error, ApplyError};
-use crate::store::agent_log_integrity::TransactionLogError;
-use layer2_core::sandbox::store::{AgentControlStoreError, SandboxStoreError};
+use crate::agent_log_segments::TransactionLogError;
+use layer2_core::sandbox::store::SandboxStoreError;
 
-pub(in crate::store) enum PublicationError {
+pub enum PublicationError {
     Log(TransactionLogError),
     LegacyTurnUnsettled,
     LegacyConflict,
@@ -29,8 +28,8 @@ impl From<SandboxStoreError> for PublicationError {
 }
 
 impl PublicationError {
-    // formal: core — Carry the driver's original error and map the two control refusals. | control_publication_error::rules::control_failure
-    pub(in crate::store) fn into_control(self) -> ApplyError {
+    // formal: core — Carry the original driver and domain error or the exact control refusal. | MongoDB driver and domain error types | Project the concrete error once and return the proved routing result. | control_publication_error::rules::control_failure
+    pub fn into_control(self) -> ControlFailure<SandboxStoreError, mongodb::error::Error> {
         let publication = match self {
             Self::LegacyTurnUnsettled => Publication::LegacyTurnUnsettled,
             Self::LegacyConflict => Publication::LegacyConflict,
@@ -42,18 +41,11 @@ impl PublicationError {
                 TransactionLogError::Driver(error) => StorageFailure::Driver(error),
             }),
         };
-        match control_failure(publication) {
-            ControlFailure::TurnUnsettled => {
-                ApplyError::Domain(AgentControlStoreError::RestartTurnUnsettled)
-            }
-            ControlFailure::Conflict => ApplyError::Domain(AgentControlStoreError::Conflict),
-            ControlFailure::Domain(error) => ApplyError::Domain(store_error(error)),
-            ControlFailure::Driver(error) => ApplyError::Driver(error),
-        }
+        control_failure(publication)
     }
 
-    // formal: core — Preserve the log error exactly and map the two legacy refusals. | control_publication_error::rules::log_failure
-    pub(in crate::store) fn into_log(self) -> TransactionLogError {
+    // formal: core — Preserve the log error exactly and map the two legacy refusals. | Domain and MongoDB driver errors | Return the exact log refusal and carry any original error unchanged. | control_publication_error::rules::log_failure
+    pub fn into_log(self) -> TransactionLogError {
         let publication = match self {
             Self::LegacyTurnUnsettled => Publication::LegacyTurnUnsettled,
             Self::LegacyConflict => Publication::LegacyConflict,

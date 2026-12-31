@@ -94,6 +94,12 @@ check = "exports"
 text = "Route legacy and segmented Agent control publication refusals for control and log consumers."
 items = [
     "control_publication_error",
+    "control_publication_error::PublicationError",
+    "control_publication_error::PublicationError::Log",
+    "control_publication_error::PublicationError::LegacyTurnUnsettled",
+    "control_publication_error::PublicationError::LegacyConflict",
+    "control_publication_error::PublicationError::into_control",
+    "control_publication_error::PublicationError::into_log",
     "control_publication_error::rules",
     "control_publication_error::rules::Publication",
     "control_publication_error::rules::Publication::Log",
