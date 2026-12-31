@@ -3,6 +3,7 @@
 #![cfg_attr(verus_keep_ghost, feature(proc_macro_hygiene))]
 
 mod create;
+pub mod receiver_renewal;
 mod retry;
 mod scheduling;
 
