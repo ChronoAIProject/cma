@@ -36,7 +36,7 @@ pub(crate) use native_runtime_proof::NativeRuntimeProof;
 pub(crate) use pool::NativeHomeRevision;
 mod network_policy;
 mod nonexecuting;
-mod observation;
+use cma_sandbox_adapter::observation;
 mod pods;
 mod pool;
 mod pool_runtime;

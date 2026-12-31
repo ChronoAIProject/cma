@@ -721,3 +721,23 @@ fn target_startup_runtime_name_image_and_readiness_are_exact() {
     assert!(startup_runtime_unready(false));
     assert!(!startup_runtime_unready(true));
 }
+
+#[test]
+fn observation_delay_respects_exact_duration_edges() {
+    use cma_sandbox_adapter::observation::refresh_delay;
+    use std::time::Duration;
+
+    for (elapsed, expected_millis) in [
+        (Duration::ZERO, 20),
+        (Duration::new(4, 999_999_999), 20),
+        (Duration::from_secs(5), 250),
+        (Duration::new(29, 999_999_999), 250),
+        (Duration::from_secs(30), 500),
+        (Duration::MAX, 500),
+    ] {
+        assert_eq!(
+            refresh_delay(elapsed),
+            Duration::from_millis(expected_millis)
+        );
+    }
+}

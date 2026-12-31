@@ -1,14 +1,11 @@
 //! Observe short lifecycle transitions promptly without raising long-running load.
 use std::time::Duration;
 
-pub(super) fn refresh_delay(elapsed: Duration) -> Duration {
-    if elapsed < Duration::from_secs(5) {
-        Duration::from_millis(20)
-    } else if elapsed < Duration::from_secs(30) {
-        Duration::from_millis(250)
-    } else {
-        Duration::from_millis(500)
-    }
+use super::observation_policy::observation_delay_millis;
+
+// formal: core — Feed the elapsed duration's whole seconds into the inclusive observation thresholds. | observation_policy::observation_delay_millis
+pub fn refresh_delay(elapsed: Duration) -> Duration {
+    Duration::from_millis(observation_delay_millis(elapsed.as_secs()))
 }
 
 #[cfg(test)]

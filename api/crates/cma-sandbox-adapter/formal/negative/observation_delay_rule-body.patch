@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/observation_policy.rs
++++ b/src/agent_sandbox/observation_policy.rs
+@@ -8,3 +8,3 @@
+ pub fn observation_delay_millis(elapsed_secs: u64) -> u64 {
+-    if elapsed_secs < 5 {
++    if elapsed_secs <= 5 {
+         20

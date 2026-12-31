@@ -1,5 +1,6 @@
 mod acp_correlation_plan_client;
 mod codex_recovery_redaction;
+mod observation_policy_client;
 mod target_startup;
 
 #[path = "receiver_renewal_client.rs"]
