@@ -705,6 +705,12 @@ pub fn active_image_update_source_matches(
         }
 }
 
+/// Rule — An active grant readback must have the pinned owner epoch and write fence.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures active_grant_numbers_result(observed, pinned, result)))]
+pub fn active_grant_numbers_match(observed: (u64, u64), pinned: (u64, u64)) -> bool {
+    observed.0 == pinned.0 && observed.1 == pinned.1
+}
+
 /// Rule — Return the exact retained runtime identity only for a Sandbox target with a nonempty runtime handle.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures retained_sandbox_receiver_result(resource, target, result)))]
 pub fn retained_sandbox_receiver<'a>(

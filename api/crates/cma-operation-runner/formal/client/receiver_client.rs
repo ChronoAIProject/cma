@@ -1,5 +1,5 @@
 use cma_operation_runner::fenced_timeout::OperationResource;
-use cma_operation_runner::receiver::{active_image_update_source_matches, takeover_operation_scope};
+use cma_operation_runner::receiver::{active_grant_numbers_match, active_image_update_source_matches, takeover_operation_scope};
 use cma_sandbox_domain::runtime_binding::RuntimeBinding;
 use cma_operation_runner::receiver::{provider_object_frame_matches, receiver_claim_context_matches, ReceiverQuiescence, ReceiverResource};
 use cma_operation_runner::receiver::{
@@ -91,6 +91,14 @@ pub fn check_cold_native_handle_matches(runtime: &[u8], name: &[u8], uid: &[u8])
     let actual = cold_native_handle_matches(runtime, name, uid);
     assert(actual ==> runtime@.len() == 15 + name@.len() + uid@.len());
     assert(runtime@ =~= (b"agent-sandbox:")@ + name@ + seq![58u8] + uid@ ==> actual);
+}
+
+pub fn check_active_grant_numbers_match(observed: (u64, u64), pinned: (u64, u64)) {
+    let exact = active_grant_numbers_match((3, 9), (3, 9));
+    let epoch = active_grant_numbers_match((4, 9), (3, 9));
+    let fence = active_grant_numbers_match((3, 4), (3, 9));
+    let actual = active_grant_numbers_match(observed, pinned);
+    assert(exact && !epoch && !fence && (actual <==> observed.0 == pinned.0 && observed.1 == pinned.1)); // checks active_grant_numbers_result with check_active_grant_numbers_match in receiver_cases::active_grant_readback_pins_both_numbers
 }
 
 pub fn check_active_image_update_source_matches(observed: &RuntimeBinding, original: &RuntimeBinding) {

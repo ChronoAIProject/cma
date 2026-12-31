@@ -1,5 +1,5 @@
 use cma_operation_runner::fenced_timeout::OperationResource;
-use cma_operation_runner::receiver::{active_image_update_source_matches, takeover_operation_scope};
+use cma_operation_runner::receiver::{active_grant_numbers_match, active_image_update_source_matches, takeover_operation_scope};
 use cma_sandbox_domain::runtime_binding::RuntimeBinding;
 use cma_operation_runner::ownership::OwnerIdentity;
 use cma_operation_runner::receiver::{
@@ -1476,6 +1476,15 @@ fn receiver_expiry_uses_the_budget_only_while_executing() {
         receiver_operation_expiry(FencingRollback, 120, 100, 120),
         None
     );
+}
+
+#[test]
+fn active_grant_readback_pins_both_numbers() {
+    assert!(active_grant_numbers_match((3, 9), (3, 9)));
+    assert!(!active_grant_numbers_match((3, 8), (3, 9)));
+    assert!(!active_grant_numbers_match((4, 9), (3, 9)));
+    assert!(!active_grant_numbers_match((9, 3), (3, 9)));
+    assert!(active_grant_numbers_match((0, u64::MAX), (0, u64::MAX)));
 }
 
 #[test]

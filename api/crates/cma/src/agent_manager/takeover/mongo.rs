@@ -12,9 +12,9 @@ use cma_operation_runner::receiver::image_update_takeover::{
     observe_image_update, ImageRollbackAnchor, ImageUpdateReceiverPort,
 };
 use cma_operation_runner::receiver::{
-    idle_reopen_read, receiver_operation_expiry, receiver_remaining_ms, revive_dispatch_read,
-    revive_receiver_read, takeover_read, IdleReopenRead, ReviveReceiverRead, TakeoverRead,
-    takeover_operation_scope, TakeoverTarget,
+    active_grant_numbers_match, idle_reopen_read, receiver_operation_expiry, receiver_remaining_ms,
+    receiver_window_live, revive_dispatch_read, revive_receiver_read, takeover_operation_scope,
+    takeover_read, IdleReopenRead, ReviveReceiverRead, TakeoverRead, TakeoverTarget,
 };
 use cma_operation_runner::routing::grant_scope_matches;
 use layer2_core::{
@@ -252,7 +252,7 @@ impl MongoOperationGrant {
             }))
     }
 
-    // formal: core — Apply the signed grant interval to the sampled clock and clamp to local placement. | receiver::receiver_remaining_ms
+    // formal: core — Apply the signed grant interval and compare the sampled placement cap through receiver_window_live. | receiver::receiver_remaining_ms
     fn active_deadline(
         &self,
         scope: &WorkScope<'_>,
@@ -264,9 +264,11 @@ impl MongoOperationGrant {
         let remaining_ms = receiver_remaining_ms(expires_at_ms, server_now_ms)?;
         let database_until = started.checked_add(Duration::from_millis(remaining_ms))?;
         let until = database_until.min(self.placement_deadline(scope, shard)?);
-        (Instant::now() < until).then_some(until)
+        receiver_window_live(until.saturating_duration_since(Instant::now()).as_nanos())
+            .then_some(until)
     }
 
+    // formal: core — Sample the placement and clock in order and return the exact live grant. | receiver::receiver_window_live
     fn clamped_grant(
         &self,
         scope: &WorkScope<'_>,
@@ -276,13 +278,15 @@ impl MongoOperationGrant {
         until: Instant,
     ) -> Option<ReceiverGrant> {
         let until = until.min(self.placement_deadline(scope, shard)?);
-        (Instant::now() < until).then_some(ReceiverGrant {
-            target,
-            write_fence,
-            until,
-        })
+        receiver_window_live(until.saturating_duration_since(Instant::now()).as_nanos())
+            .then_some(ReceiverGrant {
+                target,
+                write_fence,
+                until,
+            })
     }
 
+    // formal: core — Read or renew the active grant and check both observed numbers before projecting its deadline. | receiver::active_grant_numbers_match
     async fn confirm_active_grant(
         &self,
         scope: &WorkScope<'_>,
@@ -306,7 +310,10 @@ impl MongoOperationGrant {
                 .await?
         };
         let Some(current) = current.filter(|current| {
-            current.owner_epoch == grant.target.epoch && current.write_fence == grant.write_fence
+            active_grant_numbers_match(
+                (current.owner_epoch, current.write_fence),
+                (grant.target.epoch, grant.write_fence),
+            )
         }) else {
             return Ok(None);
         };
@@ -392,7 +399,10 @@ impl ReceiverGrantStore for MongoOperationGrant {
         Ok(self
             .placement_deadline(scope, shard)
             .map(|current| until.min(current))
-            .filter(|until| proven && Instant::now() < *until))
+            .filter(|until| {
+                proven
+                    && receiver_window_live(until.saturating_duration_since(Instant::now()).as_nanos())
+            }))
     }
 
     async fn renew_grant(

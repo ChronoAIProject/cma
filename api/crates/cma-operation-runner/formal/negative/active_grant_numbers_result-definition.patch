@@ -1,0 +1,7 @@
+--- a/src/receiver_spec.rs
++++ b/src/receiver_spec.rs
+@@ -44,3 +44,3 @@
+ pub open spec fn active_grant_numbers_result(observed: (u64, u64), pinned: (u64, u64), matches: bool) -> bool {
+-    matches <==> observed == pinned
++    observed == pinned ==> matches
+ }
