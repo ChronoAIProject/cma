@@ -229,8 +229,14 @@ impl CoreStore {
         let retry = park::marker_custody(agent, &requeued)?.flags.retry;
         let mut review = requeued.clone();
         review.remove("retry");
-        let continues =
-            rules::requeued_review_continues(retry, &review == accepted, &requeued == tried);
+        let park = rules::RequeuedReview {
+            retry,
+            review: &review,
+            accepted,
+            requeued: &requeued,
+            tried,
+        };
+        let continues = rules::requeued_review_continues(&park, park::same_document);
         Ok(continues.then_some(requeued))
     }
 
@@ -267,11 +273,9 @@ impl CoreStore {
         };
         let current = park::marker_custody(agent, &current)?;
         Ok(rules::retained_review_settled(
-            current.id.as_u128(),
-            expected.id.as_u128(),
-            current.connection == expected.connection,
-            current.binding == expected.binding,
-            current.flags.inspection_confirmed,
+            &retained_review(&current),
+            &retained_review(expected),
+            park::same_document,
         ))
     }
 
@@ -333,6 +337,16 @@ async fn replace_retained_marker(
     match observed.marker_replacement(expected, next) {
         Some(write) => writer.write_connection_retry(&write).await,
         None => Ok(false),
+    }
+}
+
+// formal: no decision — Borrow the identity, both documents and the confirmation of one park.
+fn retained_review<'a>(custody: &park::MarkerCustody<'a>) -> rules::RetainedReview<'a, Document> {
+    rules::RetainedReview {
+        id: custody.id.as_u128(),
+        connection: custody.connection,
+        binding: custody.binding,
+        confirmed: custody.flags.inspection_confirmed,
     }
 }
 

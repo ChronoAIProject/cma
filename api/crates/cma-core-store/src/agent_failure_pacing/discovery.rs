@@ -172,9 +172,9 @@ fn startup_row(
 ) -> Option<ScopedCandidate<AgentId>> {
     let sandbox_id = SandboxId(row.get_str("sandbox_id").ok()?.to_owned());
     let shard_id = sandbox_shard_id(sandbox_id.as_str());
-    startup_row_accepted(&StartupRow {
-        named: !id.as_str().is_empty(),
-        utc: ready_at.ends_with('Z'),
+    let observed = StartupRow {
+        id: id.as_str().as_bytes(),
+        ready_at: ready_at.as_bytes(),
         ready_ms: mongodb::bson::DateTime::parse_rfc3339_str(ready_at)
             .ok()
             .map(|timestamp| timestamp.timestamp_millis()),
@@ -184,9 +184,8 @@ fn startup_row(
             .or_else(|_| row.get_i64("shard_id"))
             .ok(),
         sandbox_shard: shard_id,
-        scanned: scope.buckets.binary_search(&shard_id).is_ok(),
-    })
-    .then(|| ScopedCandidate {
+    };
+    startup_row_accepted(scope, &observed).then(|| ScopedCandidate {
         id: id.clone(),
         sandbox_id,
         shard_id,

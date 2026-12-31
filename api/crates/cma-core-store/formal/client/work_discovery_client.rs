@@ -1,4 +1,5 @@
 use cma_core_store::agent_failure_pacing::discovery_rules::*;
+use cma_sandbox_domain::placement::WorkScope;
 use vstd::prelude::*;
 
 verus! {
@@ -13,16 +14,20 @@ fn a_page_keeps_its_limits_and_placement() {
 }
 
 fn a_row_needs_its_own_scanned_shard() {
-    let row = StartupRow { named: true, utc: true, ready_ms: Some(0), stored_shard: Some(9), sandbox_shard: 9, scanned: true };
-    let exact = startup_row_accepted(&row);
-    let unnamed = startup_row_accepted(&StartupRow { named: false, ..row });
-    let local = startup_row_accepted(&StartupRow { utc: false, ..row });
-    let early = startup_row_accepted(&StartupRow { ready_ms: Some(-1), ..row });
-    let unread = startup_row_accepted(&StartupRow { ready_ms: None, ..row });
-    let wrong = startup_row_accepted(&StartupRow { stored_shard: Some(8), ..row });
-    let absent = startup_row_accepted(&StartupRow { stored_shard: None, ..row });
-    let outside = startup_row_accepted(&StartupRow { scanned: false, ..row });
-    assert(exact && !unnamed && !local && !early && !unread && !wrong && !absent && !outside); // checks startup_row_rule with work_discovery_client::a_row_needs_its_own_scanned_shard in work_discovery::a_startup_row_needs_its_own_scanned_shard
+    let own: &[u16] = &[9u16];
+    let other: &[u16] = &[8u16];
+    let scope = WorkScope { member_instance_id: "a", protocol: 1, buckets: own, placement_revision: 4 };
+    let row = StartupRow { id: &[97u8], ready_at: &[48u8, 90u8], ready_ms: Some(0), stored_shard: Some(9), sandbox_shard: 9 };
+    let exact = startup_row_accepted(&scope, &row);
+    let unnamed = startup_row_accepted(&scope, &StartupRow { id: &[], ..row });
+    let offset = startup_row_accepted(&scope, &StartupRow { ready_at: &[90u8, 48u8], ..row });
+    let undated = startup_row_accepted(&scope, &StartupRow { ready_at: &[], ..row });
+    let early = startup_row_accepted(&scope, &StartupRow { ready_ms: Some(-1), ..row });
+    let unread = startup_row_accepted(&scope, &StartupRow { ready_ms: None, ..row });
+    let wrong = startup_row_accepted(&scope, &StartupRow { stored_shard: Some(8), ..row });
+    let absent = startup_row_accepted(&scope, &StartupRow { stored_shard: None, ..row });
+    let outside = startup_row_accepted(&WorkScope { member_instance_id: "a", protocol: 1, buckets: other, placement_revision: 4 }, &row);
+    assert(exact && !unnamed && !offset && !undated && !early && !unread && !wrong && !absent && !outside); // checks startup_row_rule with work_discovery_client::a_row_needs_its_own_scanned_shard in work_discovery::a_startup_row_needs_its_own_scanned_shard
 }
 
 fn due_work_selects_the_due_index() {

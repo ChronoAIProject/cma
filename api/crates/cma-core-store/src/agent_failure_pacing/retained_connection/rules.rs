@@ -1,4 +1,5 @@
 //! Decide whether one retained connection may retry and when its park is settled.
+use crate::agent_inspection_park::rules::{same_stored, ParkPair};
 use cma_sandbox_domain::status::{SandboxStatus, WorkspaceStatus, WorktreeStatus};
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
@@ -243,22 +244,58 @@ pub fn retained_observation(connection: bool, runtime: bool, park: bool) -> Reta
     }
 }
 
+/// The stored park read after a refused confirmation, beside the accepted review and the last try.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct RequeuedReview<'a, T> {
+    pub retry: bool,
+    /// The stored park without its retry.
+    pub review: &'a T,
+    pub accepted: &'a T,
+    /// The stored park as read.
+    pub requeued: &'a T,
+    pub tried: &'a T,
+}
+
 // Rule — Confirm again only the accepted review that the operator requeued since the last try.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures requeued_review_rule(retry, accepted, tried, result)))]
-pub fn requeued_review_continues(retry: bool, accepted: bool, tried: bool) -> bool {
-    retry && accepted && !tried
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    requires forall |left: &'a T, right: &'a T| #[trigger] equal.requires((left, right)),
+    ensures requeued_review_rule(park, equal, result),
+))]
+pub fn requeued_review_continues<'a, T, F: Copy + Fn(&'a T, &'a T) -> bool>(
+    park: &RequeuedReview<'a, T>,
+    equal: F,
+) -> bool {
+    let accepted = equal(park.review, park.accepted);
+    let tried = equal(park.requeued, park.tried);
+    park.retry && accepted && !tried
+}
+
+/// One decoded park with the two documents that name its custody.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct RetainedReview<'a, T> {
+    pub id: u128,
+    pub connection: Option<&'a T>,
+    pub binding: &'a T,
+    pub confirmed: bool,
 }
 
 // Rule — A refused confirmation is settled by another park or by this park already confirmed.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures retained_settled_rule(current, expected, connection, binding, confirmed, result)))]
-pub fn retained_review_settled(
-    current: u128,
-    expected: u128,
-    connection: bool,
-    binding: bool,
-    confirmed: bool,
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    requires forall |left: &'a T, right: &'a T| #[trigger] equal.requires((left, right)),
+    ensures retained_settled_rule(current, expected, equal, result),
+))]
+pub fn retained_review_settled<'a, T, F: Copy + Fn(&'a T, &'a T) -> bool>(
+    current: &RetainedReview<'a, T>,
+    expected: &RetainedReview<'a, T>,
+    equal: F,
 ) -> bool {
-    current != expected || (connection && binding && confirmed)
+    let connections = ParkPair {
+        stored: current.connection,
+        current: expected.connection,
+    };
+    let connection = same_stored(&connections, equal);
+    let binding = equal(current.binding, expected.binding);
+    current.id != expected.id || (connection && binding && current.confirmed)
 }
 
 // Rule — Only the exact owner that admitted the recovery may park its refusal.

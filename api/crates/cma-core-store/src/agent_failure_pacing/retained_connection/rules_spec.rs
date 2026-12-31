@@ -1,3 +1,5 @@
+use crate::agent_inspection_park::rules::inspection_park_same_rule;
+
 verus! {
 
 pub open spec fn retry_owner_rule(owner: Option<&str>, agent: &str, result: bool) -> bool {
@@ -85,14 +87,27 @@ pub open spec fn retained_observation_rule(
     }
 }
 
-pub open spec fn requeued_review_rule(retry: bool, accepted: bool, tried: bool, result: bool) -> bool {
-    result <==> retry && accepted && !tried
+#[verifier::prophetic]
+pub open spec fn requeued_review_rule<'a, T, F: Fn(&'a T, &'a T) -> bool>(
+    park: &RequeuedReview<'a, T>, equal: F, result: bool,
+) -> bool {
+    exists |accepted: bool, tried: bool| {
+        &&& #[trigger] equal.ensures((park.review, park.accepted), accepted)
+        &&& #[trigger] equal.ensures((park.requeued, park.tried), tried)
+        &&& (result <==> park.retry && accepted && !tried)
+    }
 }
 
-pub open spec fn retained_settled_rule(
-    current: u128, expected: u128, connection: bool, binding: bool, confirmed: bool, result: bool,
+#[verifier::prophetic]
+pub open spec fn retained_settled_rule<'a, T, F: Fn(&'a T, &'a T) -> bool>(
+    current: &RetainedReview<'a, T>, expected: &RetainedReview<'a, T>, equal: F, result: bool,
 ) -> bool {
-    result <==> (current == expected ==> connection && binding && confirmed)
+    exists |connection: bool, binding: bool| {
+        &&& #[trigger] inspection_park_same_rule(
+            &ParkPair { stored: current.connection, current: expected.connection }, equal, connection)
+        &&& #[trigger] equal.ensures((current.binding, expected.binding), binding)
+        &&& (result <==> (current.id == expected.id ==> connection && binding && current.confirmed))
+    }
 }
 
 pub open spec fn refusal_owner_rule(admitted: &RetryOwner, refused: &RetryOwner, result: bool) -> bool {

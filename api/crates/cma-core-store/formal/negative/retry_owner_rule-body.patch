@@ -1,6 +1,6 @@
 --- a/src/agent_failure_pacing/retained_connection/rules.rs
 +++ b/src/agent_failure_pacing/retained_connection/rules.rs
-@@ -110,4 +110,4 @@
+@@ -111,4 +111,4 @@
      match owner {
 -        Some(owner) => owner == agent,
 -        None => true,

@@ -2,6 +2,7 @@ use cma_core_store::agent_failure_pacing::{
     discovery::{pipeline_hint, DiscoveryScope, DUE_WORK_INDEX, PACED_WORK_INDEX},
     discovery_rules::{startup_page_accepted, startup_row_accepted, StartupRow},
 };
+use cma_sandbox_domain::placement::WorkScope;
 use mongodb::options::Hint;
 
 #[test]
@@ -14,20 +15,34 @@ fn a_startup_page_keeps_its_limits_and_placement() {
 #[test]
 fn a_startup_row_needs_its_own_scanned_shard() {
     let row = StartupRow {
-        named: true,
-        utc: true,
+        id: b"agent",
+        ready_at: b"1970-01-01T00:00:00Z",
         ready_ms: Some(0),
         stored_shard: Some(9),
         sandbox_shard: 9,
-        scanned: true,
     };
-    assert!(startup_row_accepted(&row));
+    let scope = |buckets| WorkScope {
+        member_instance_id: "member",
+        protocol: 1,
+        buckets,
+        placement_revision: 4,
+    };
+    let scanned = scope(&[2, 9, 40]);
+    assert!(startup_row_accepted(&scanned, &row));
+    for buckets in [&[][..], &[2, 8, 10, 40]] {
+        assert!(!startup_row_accepted(&scope(buckets), &row));
+    }
     for refused in [
+        StartupRow { id: b"", ..row },
+        // The same instant written with an offset instead of Z.
         StartupRow {
-            named: false,
+            ready_at: b"1970-01-01T00:00:00+00:00",
             ..row
         },
-        StartupRow { utc: false, ..row },
+        StartupRow {
+            ready_at: b"",
+            ..row
+        },
         StartupRow {
             ready_ms: Some(-1),
             ..row
@@ -44,12 +59,8 @@ fn a_startup_row_needs_its_own_scanned_shard() {
             stored_shard: None,
             ..row
         },
-        StartupRow {
-            scanned: false,
-            ..row
-        },
     ] {
-        assert!(!startup_row_accepted(&refused), "{refused:?}");
+        assert!(!startup_row_accepted(&scanned, &refused), "{refused:?}");
     }
 }
 

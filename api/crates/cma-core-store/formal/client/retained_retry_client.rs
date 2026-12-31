@@ -118,21 +118,39 @@ fn a_park_without_its_custody_is_corrupt() {
     assert(captured is Captured && fresh is Captured && unsettled is Corrupt && unbound is Corrupt && absent is Absent); // checks retained_observation_rule with retained_retry_client::a_park_without_its_custody_is_corrupt in retained_retry::a_park_needs_its_connection_and_runtime
 }
 
+// One stored document, reduced to a retry and one other field.
+struct Stored { boot: u64, retry: bool }
+
+fn same_stored_value(left: &Stored, right: &Stored) -> (same: bool)
+    ensures same == (*left == *right),
+{
+    left.boot == right.boot && left.retry == right.retry
+}
+
 fn a_requeued_review_is_confirmed_once_more() {
-    let requeued = requeued_review_continues(true, true, false);
-    let waiting = requeued_review_continues(false, true, false);
-    let other = requeued_review_continues(true, false, false);
-    let tried = requeued_review_continues(true, true, true);
+    let review = Stored { boot: 1, retry: false };
+    let again = Stored { boot: 1, retry: true };
+    let changed = Stored { boot: 2, retry: false };
+    let park = RequeuedReview { retry: true, review: &review, accepted: &review, requeued: &again, tried: &review };
+    let requeued = requeued_review_continues(&park, same_stored_value);
+    let waiting = requeued_review_continues(&RequeuedReview { retry: false, ..park }, same_stored_value);
+    let other = requeued_review_continues(&RequeuedReview { review: &changed, ..park }, same_stored_value);
+    let tried = requeued_review_continues(&RequeuedReview { tried: &again, ..park }, same_stored_value);
     assert(requeued && !waiting && !other && !tried); // checks requeued_review_rule with retained_retry_client::a_requeued_review_is_confirmed_once_more in retained_retry::a_refused_confirmation_reads_the_stored_park
 }
 
 fn another_or_a_confirmed_park_settles_the_review() {
-    let replaced = retained_review_settled(2, 1, false, false, false);
-    let confirmed = retained_review_settled(1, 1, true, true, true);
-    let waiting = retained_review_settled(1, 1, true, true, false);
-    let connection = retained_review_settled(1, 1, false, true, true);
-    let binding = retained_review_settled(1, 1, true, false, true);
-    assert(replaced && confirmed && !waiting && !connection && !binding); // checks retained_settled_rule with retained_retry_client::another_or_a_confirmed_park_settles_the_review in retained_retry::a_refused_confirmation_reads_the_stored_park
+    let first = Stored { boot: 1, retry: false };
+    let moved = Stored { boot: 2, retry: false };
+    let expected = RetainedReview { id: 1, connection: Some(&first), binding: &first, confirmed: false };
+    let done = RetainedReview { confirmed: true, ..expected };
+    let replaced = retained_review_settled(&RetainedReview { id: 2, connection: None, binding: &moved, confirmed: false }, &expected, same_stored_value);
+    let confirmed = retained_review_settled(&done, &expected, same_stored_value);
+    let waiting = retained_review_settled(&expected, &expected, same_stored_value);
+    let connection = retained_review_settled(&RetainedReview { connection: Some(&moved), ..done }, &expected, same_stored_value);
+    let removed = retained_review_settled(&RetainedReview { connection: None, ..done }, &expected, same_stored_value);
+    let binding = retained_review_settled(&RetainedReview { binding: &moved, ..done }, &expected, same_stored_value);
+    assert(replaced && confirmed && !waiting && !connection && !removed && !binding); // checks retained_settled_rule with retained_retry_client::another_or_a_confirmed_park_settles_the_review in retained_retry::a_refused_confirmation_reads_the_stored_park
 }
 
 fn only_the_admitting_owner_parks_a_refusal() {

@@ -3,10 +3,11 @@ use cma_core_store::agent_failure_pacing::retained_connection::rules::{
     retained_inspection_applies, retained_observation, retained_review_settled,
     retry_candidate_current, retry_held, retry_lineage_intact, retry_owner_accepted,
     retry_parents_ready, retry_step, same_observation, unknown_retry_committed, CapturedField,
-    RetainedObservation, RetryCandidate, RetryLineage, RetryOwner, RetryRevisions, RetryStep,
-    StoredRetry,
+    RequeuedReview, RetainedObservation, RetainedReview, RetryCandidate, RetryLineage, RetryOwner,
+    RetryRevisions, RetryStep, StoredRetry,
 };
 use layer2_core::sandbox::{SandboxStatus, WorkspaceStatus, WorktreeStatus};
+use mongodb::bson::{doc, Bson, Document};
 
 const OUTAGE: &str = "agent_runtime_unavailable";
 const OBSERVED: RetryRevisions = RetryRevisions {
@@ -247,24 +248,77 @@ fn a_park_needs_its_connection_and_runtime() {
 
 #[test]
 fn a_refused_confirmation_reads_the_stored_park() {
-    assert!(requeued_review_continues(true, true, false));
-    for (retry, accepted, tried) in [
-        (false, true, false),
-        (true, false, false),
-        (true, true, true),
+    let same = |left: &Document, right: &Document| left == right;
+    let accepted = doc! {"id": "park", "generation": 1_i64, "binding": {"runtime_id": "runtime"}};
+    let mut requeued = accepted.clone();
+    requeued.insert("retry", true);
+    let park = RequeuedReview {
+        retry: true,
+        review: &accepted,
+        accepted: &accepted,
+        requeued: &requeued,
+        tried: &accepted,
+    };
+    assert!(requeued_review_continues(&park, same));
+    let unasked = RequeuedReview {
+        retry: false,
+        ..park
+    };
+    assert!(!requeued_review_continues(&unasked, same));
+    let repeated = RequeuedReview {
+        tried: &requeued,
+        ..park
+    };
+    assert!(!requeued_review_continues(&repeated, same));
+    let restarted = doc! {"runtime_id": "runtime", "boot_id": "second"};
+    for (field, value) in [
+        ("generation", Bson::Int64(2)),
+        ("generation", Bson::Int32(1)),
+        ("binding", restarted.clone().into()),
     ] {
-        assert!(!requeued_review_continues(retry, accepted, tried));
+        let mut review = accepted.clone();
+        review.insert(field, value);
+        let changed = RequeuedReview {
+            review: &review,
+            ..park
+        };
+        assert!(!requeued_review_continues(&changed, same), "{field}");
     }
-    assert!(retained_review_settled(2, 1, false, false, false));
-    assert!(retained_review_settled(1, 1, true, true, true));
-    for (connection, binding, confirmed) in [
-        (true, true, false),
-        (false, true, true),
-        (true, false, true),
+
+    let connection = doc! {"conversation_id": "conversation", "settled_fence": 3_i64};
+    let other = doc! {"conversation_id": "conversation", "settled_fence": 4_i64};
+    let binding = doc! {"runtime_id": "runtime"};
+    let expected = RetainedReview {
+        id: 1,
+        connection: Some(&connection),
+        binding: &binding,
+        confirmed: false,
+    };
+    let done = RetainedReview {
+        confirmed: true,
+        ..expected
+    };
+    assert!(retained_review_settled(&done, &expected, same));
+    assert!(!retained_review_settled(&expected, &expected, same));
+    let replaced = RetainedReview {
+        id: 2,
+        connection: None,
+        binding: &restarted,
+        confirmed: false,
+    };
+    assert!(retained_review_settled(&replaced, &expected, same));
+    // The same park, already confirmed, refuses another conversation, none, and another boot.
+    for (connection, binding) in [
+        (Some(&other), &binding),
+        (None, &binding),
+        (Some(&connection), &restarted),
     ] {
-        assert!(!retained_review_settled(
-            1, 1, connection, binding, confirmed
-        ));
+        let changed = RetainedReview {
+            connection,
+            binding,
+            ..done
+        };
+        assert!(!retained_review_settled(&changed, &expected, same));
     }
 }
 
