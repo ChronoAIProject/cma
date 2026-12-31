@@ -1331,3 +1331,6 @@ mod launch_repair_readback;
 mod cold_allocation;
 #[path = "boundary/create_progress.rs"]
 mod create_progress;
+
+#[path = "boundary/image_update_request.rs"]
+mod image_update_request;
