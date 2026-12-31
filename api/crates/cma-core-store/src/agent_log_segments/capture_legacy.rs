@@ -5,7 +5,7 @@ use super::{
     read_observation::{ReadObservation, ReadPort},
     Head, TransactionLogError, MAX_BYTES, MAX_ENTRIES, MIGRATION, READER,
 };
-use crate::agent_log_codec::read_entry;
+use crate::{agent_log_codec::read_entry, agent_log_reader_rules::charge_segment_row};
 use futures_util::future::BoxFuture;
 use layer2_core::sandbox::{
     normalize_reply_preview, store::SandboxStoreError, Agent, AgentLogEntry,
@@ -15,9 +15,11 @@ use layer2_core::sandbox::{
 use mongodb::{
     bson::{doc, Binary, Document, RawDocumentBuf},
     options::ReadConcern,
-    ClientSession, Collection,
+    ClientSession, Collection, SessionCursor,
 };
 use std::future::{Future, IntoFuture};
+
+pub mod rules;
 
 pub trait LegacyScan: Send {
     // An explicit Send return lets transaction callers await the observed
@@ -44,7 +46,7 @@ pub struct LegacyCapture {
     pub active_leaf_digests: Binary,
 }
 
-// formal: open — Certify the original sequence interval, event fold, bytes and leaf evidence.
+// formal: core — Admit and read the full legacy source in its original transaction. | MongoDB driver | rules::admits_full_capture, capture_rows
 pub async fn read<P: ReadPort, S: LegacyScan>(
     source_rows: &Collection<Document>,
     agent: &Agent,
@@ -52,13 +54,12 @@ pub async fn read<P: ReadPort, S: LegacyScan>(
     snapshot: bool,
     begin_scan: impl FnOnce() -> S + Send,
 ) -> Result<LegacyCapture, TransactionLogError> {
-    if agent.conversation.last_seq > MAX_ENTRIES as u64 {
+    if !rules::admits_full_capture(agent.conversation.last_seq, MAX_ENTRIES as u64) {
         return Err(SandboxStoreError::AgentLogCapacityExceeded.into());
     }
     let mut scan = begin_scan();
-    let incarnation = digest::incarnation(agent);
     let source = source_rows.clone_with_type::<RawDocumentBuf>();
-    let mut read = P::find(source.name());
+    let read = P::find(source.name());
     let query = source
         .find(doc! {"agent_id":agent.id.as_str()})
         .sort(doc! {"seq":1})
@@ -69,10 +70,35 @@ pub async fn read<P: ReadPort, S: LegacyScan>(
     } else {
         query
     };
-    let mut cursor = scan
+    let cursor = scan
         .observe(query.session(&mut *session).into_future(), false)
         .await
         .map_err(TransactionLogError::Driver)?;
+    let mut rows = MongoLegacy::<P, S> {
+        cursor,
+        session,
+        read,
+        scan,
+    };
+    capture_rows(&mut rows, agent).await
+}
+
+pub trait LegacyRows {
+    fn next(
+        &mut self,
+    ) -> impl Future<Output = Result<Option<RawDocumentBuf>, TransactionLogError>> + Send;
+    fn complete(&mut self);
+}
+
+// formal: core — Certify complete legacy custody and original leaf order before completing the read. | Raw BSON, SHA-256 and driver cursor | rules::admits_full_capture, rules::capture_row, rules::capture_complete, rules::observe_generation, charge_segment_row, BoundedAgentLogFold
+pub async fn capture_rows<R: LegacyRows>(
+    rows: &mut R,
+    agent: &Agent,
+) -> Result<LegacyCapture, TransactionLogError> {
+    if !rules::admits_full_capture(agent.conversation.last_seq, MAX_ENTRIES as u64) {
+        return Err(SandboxStoreError::AgentLogCapacityExceeded.into());
+    }
+    let incarnation = digest::incarnation(agent);
     let mut fold = BoundedAgentLogFold::default();
     let mut leaves = Vec::new();
     let mut count = 0_i64;
@@ -80,42 +106,31 @@ pub async fn read<P: ReadPort, S: LegacyScan>(
     let mut latest_entry = None;
     let mut max_opened_generation = 0;
     let mut max_retired_generation = 0;
-    while let Some(raw) = scan
-        .observe(read.next_in_session(&mut cursor, session), true)
-        .await
-        .map_err(TransactionLogError::Driver)?
-    {
-        scan.document(raw.as_bytes().len());
+    while let Some(raw) = rows.next().await? {
         let entry = read_entry(&Document::try_from(&raw).map_err(|_| corrupt())?)?;
-        count += 1;
-        if count > MAX_ENTRIES
-            || entry.agent_id != agent.id
-            || entry.seq != count as u64
-            || entry.seq > agent.conversation.last_seq
-        {
-            return Err(SandboxStoreError::SequenceConflict.into());
-        }
+        count = rules::capture_row(
+            agent.id.as_str(),
+            entry.agent_id.as_str(),
+            count,
+            entry.seq,
+            agent.conversation.last_seq,
+            MAX_ENTRIES,
+        )
+        .ok_or(SandboxStoreError::SequenceConflict)?;
         let length = i64::try_from(raw.as_bytes().len()).map_err(|_| corrupt())?;
-        bytes = bytes
-            .checked_add(length)
-            .filter(|n| *n <= MAX_BYTES)
+        bytes = charge_segment_row(bytes, length, MAX_BYTES)
             .ok_or(SandboxStoreError::AgentLogCapacityExceeded)?;
-        if length > 16 * 1024 * 1024 {
-            return Err(SandboxStoreError::AgentLogCapacityExceeded.into());
-        }
-        match &entry.kind {
+        let generation = match &entry.kind {
             AgentLogKind::ConversationOpened {
                 runtime_generation, ..
-            } => {
-                max_opened_generation = max_opened_generation.max(*runtime_generation);
-            }
+            } => rules::Generation::Opened(*runtime_generation),
             AgentLogKind::RuntimeGenerationRetired {
                 runtime_generation, ..
-            } => {
-                max_retired_generation = max_retired_generation.max(*runtime_generation);
-            }
-            _ => {}
-        }
+            } => rules::Generation::Retired(*runtime_generation),
+            _ => rules::Generation::Other,
+        };
+        (max_opened_generation, max_retired_generation) =
+            rules::observe_generation(max_opened_generation, max_retired_generation, generation);
         // The shared fold validates original creation lineage, semantic order,
         // native identity and the exact aggregate, including queued input hashes.
         fold.observe(agent, &entry)
@@ -125,7 +140,7 @@ pub async fn read<P: ReadPort, S: LegacyScan>(
         );
         latest_entry = Some(entry);
     }
-    if count as u64 != agent.conversation.last_seq {
+    if !rules::capture_complete(count, agent.conversation.last_seq) {
         return Err(SandboxStoreError::SequenceConflict.into());
     }
     let projection = fold.finish(agent).map_err(SandboxStoreError::Corrupt)?;
@@ -149,8 +164,7 @@ pub async fn read<P: ReadPort, S: LegacyScan>(
         required_reader: READER.into(),
     };
     head.validate()?;
-    read.complete();
-    scan.complete();
+    rows.complete();
     Ok(LegacyCapture {
         incarnation,
         latest_entry,
@@ -160,6 +174,37 @@ pub async fn read<P: ReadPort, S: LegacyScan>(
         active_head: head,
         active_leaf_digests: digest::binary(leaves),
     })
+}
+
+struct MongoLegacy<'a, P: ReadPort, S> {
+    cursor: SessionCursor<RawDocumentBuf>,
+    session: &'a mut ClientSession,
+    read: P::Observation,
+    scan: S,
+}
+
+impl<P: ReadPort, S: LegacyScan> LegacyRows for MongoLegacy<'_, P, S> {
+    // formal: core — Observe the original cursor and raw document size before decoding. | MongoDB driver and read observation | capture_rows
+    async fn next(&mut self) -> Result<Option<RawDocumentBuf>, TransactionLogError> {
+        let row = self
+            .scan
+            .observe(
+                self.read.next_in_session(&mut self.cursor, self.session),
+                true,
+            )
+            .await
+            .map_err(TransactionLogError::Driver)?;
+        if let Some(row) = &row {
+            self.scan.document(row.as_bytes().len());
+        }
+        Ok(row)
+    }
+
+    // formal: no decision — Complete the original read and scan observations in order.
+    fn complete(&mut self) {
+        self.read.complete();
+        self.scan.complete();
+    }
 }
 
 mod tail;
