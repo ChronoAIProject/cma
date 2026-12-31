@@ -209,7 +209,6 @@ impl Seal {
 }
 
 mod admission;
-pub(in crate::store) mod claim_fold;
 mod finish;
 mod merged_finish;
 pub(in crate::store) mod operator_recovery;

@@ -304,3 +304,103 @@ pub fn claim_selector<'a, T>(
         predicate,
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum FoldedOutcome<O> {
+    Absent,
+    Unreadable,
+    Stored(O),
+}
+
+/// The fields read from a prefetched claim. A field with another BSON type is absent.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct FoldedClaimEvidence<'a, O> {
+    pub schema: Option<i64>,
+    pub outcome: FoldedOutcome<O>,
+    pub expires_at_ms: Option<i64>,
+    pub fingerprint: Option<&'a [u8]>,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum FoldedClaimDecision<O> {
+    Replay(O),
+    FingerprintMismatch,
+    Fallback,
+}
+
+/// Rule — Replay only a readable, retained and identical claim. Every uncertain row uses the outer reservation.
+#[cfg_attr(verus_keep_ghost, verus_spec(decision => ensures folded_claim_decision_rule(stored, fingerprint, observed_ns, decision)))]
+pub fn folded_claim_decision<O>(
+    stored: FoldedClaimEvidence<'_, O>,
+    fingerprint: &[u8],
+    observed_ns: i128,
+) -> FoldedClaimDecision<O> {
+    let Some(schema) = stored.schema else {
+        return FoldedClaimDecision::Fallback;
+    };
+    if !operation_schema_matches(schema) {
+        return FoldedClaimDecision::Fallback;
+    }
+    let outcome = match stored.outcome {
+        FoldedOutcome::Unreadable => return FoldedClaimDecision::Fallback,
+        FoldedOutcome::Absent => None,
+        FoldedOutcome::Stored(outcome) => Some(outcome),
+    };
+    if outcome.is_some() {
+        if let Some(deadline) = stored.expires_at_ms {
+            if claim_time_elapsed(deadline, observed_ns) {
+                return FoldedClaimDecision::Fallback;
+            }
+        }
+    }
+    let Some(recorded) = stored.fingerprint else {
+        return FoldedClaimDecision::Fallback;
+    };
+    if recorded.len() != 32 {
+        return FoldedClaimDecision::Fallback;
+    }
+    if !same_bytes(recorded, fingerprint) {
+        return FoldedClaimDecision::FingerprintMismatch;
+    }
+    match outcome {
+        Some(outcome) => FoldedClaimDecision::Replay(outcome),
+        None => FoldedClaimDecision::Fallback,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct CommittedClaimSelector<'a> {
+    pub scope_path: &'static str,
+    pub scope: ClaimScope<'a>,
+    pub schema_path: &'static str,
+    pub schema: i64,
+    pub owner_path: &'static str,
+    pub claim_id: &'a str,
+    pub outcome_path: &'static str,
+    pub outcome_type: &'static str,
+}
+
+/// Rule — Confirm a commit only from the completed row written under this claim ID.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures committed_claim_selector_rule(scope, claim_id, &result)))]
+pub fn committed_claim_selector<'a>(
+    scope: ClaimScope<'a>,
+    claim_id: &'a str,
+) -> CommittedClaimSelector<'a> {
+    CommittedClaimSelector {
+        scope_path: "_id",
+        scope,
+        schema_path: "document_schema_version",
+        schema: crate::DOCUMENT_SCHEMA_VERSION,
+        owner_path: "claim_id",
+        claim_id,
+        outcome_path: "outcome",
+        outcome_type: "binData",
+    }
+}
+
+/// Rule — A duplicate key is another owner's claim unless the commit result is unknown.
+#[cfg_attr(verus_keep_ghost, verus_spec(collided => ensures claim_insert_collision_rule(unknown, duplicate, collided)))]
+pub fn claim_insert_collision(unknown: bool, duplicate: bool) -> bool {
+    !unknown && duplicate
+}
