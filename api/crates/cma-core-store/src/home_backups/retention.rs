@@ -1,6 +1,6 @@
 //! Publish fixed retention under the capture schedule's existing fenced write.
 use cma_sandbox_domain::home_backup::retention::{retain_ready_points, ReadyPoint};
-use cma_sandbox_domain::home_backup::{increment, HomeBackup, HomeBackupError, HomeBackupState};
+use cma_sandbox_domain::home_backup::{increment, HomeBackup, HomeBackupError};
 use cma_types::{rfc3339_at, seconds_from_rfc3339};
 use futures_util::TryStreamExt;
 use mongodb::{
@@ -11,11 +11,12 @@ use mongodb::{
 use super::codec::{backup_document, read_backup, signed};
 use super::retention_rules::{
     home_backup_history_cutoff, home_backup_history_query_limit, home_backup_history_row_allowed,
+    home_backup_retention_target, HomeBackupRetentionTarget,
 };
 use super::{failed, malformed};
 use crate::legacy_history::rules::legacy_history_match;
 
-// formal: core — Use the proved history window and bound around the same-session retention scan and replacements. | home_backups::retention_rules::home_backup_history_cutoff
+// formal: core — Apply the checked retention target to the incoming or exact historical row on the capture session. | home_backups::retention_rules::home_backup_retention_target
 pub async fn publish(
     backups: &Collection<Document>,
     incoming: &mut HomeBackup,
@@ -75,17 +76,19 @@ pub async fn publish(
         })
         .collect::<Result<_, HomeBackupError>>()?;
     for decision in retain_ready_points(&points)? {
-        if decision.backup_id == incoming.id {
-            incoming.retention = decision.retention;
-            continue;
-        }
-        let previous = history
-            .iter()
-            .find(|row| row.id == decision.backup_id)
-            .ok_or(HomeBackupError::Conflict)?;
-        if previous.state != HomeBackupState::Ready || previous.retention == decision.retention {
-            continue;
-        }
+        let previous = match home_backup_retention_target(
+            &decision.backup_id,
+            &incoming.id,
+            &history,
+            &decision.retention,
+        )? {
+            HomeBackupRetentionTarget::Incoming => {
+                incoming.retention = decision.retention;
+                continue;
+            }
+            HomeBackupRetentionTarget::Skip => continue,
+            HomeBackupRetentionTarget::Replace(previous) => previous,
+        };
         let mut updated = previous.clone();
         updated.retention = decision.retention;
         updated.revision = increment(previous.revision)?;

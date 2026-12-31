@@ -2,6 +2,6 @@
 +++ b/src/home_backups/codec_rules_spec.rs
 @@ -13,3 +13,3 @@
  ) -> bool {
--    accepted == (observed_fields == encoded_fields)
-+    accepted ==> (observed_fields == encoded_fields)
- }
+-    accepted == (
++    accepted ==> (
+         observed_fields == encoded_fields && fields.len() == encoded_fields

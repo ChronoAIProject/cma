@@ -1,10 +1,27 @@
 use cma_core_store::checkpoint_tombstone::{
     checkpoint_tombstone_finalization_confirmed, checkpoint_tombstone_id_valid,
     checkpoint_tombstone_key_matches, checkpoint_tombstone_manifest_removed,
-    checkpoint_tombstone_next_attempt, checkpoint_tombstone_object_name_offset,
-    checkpoint_tombstone_reconciled, checkpoint_tombstone_retry_time,
-    checkpoint_tombstone_schedule_valid, checkpoint_tombstone_schema_valid,
+    checkpoint_tombstone_may_finalize, checkpoint_tombstone_next_attempt,
+    checkpoint_tombstone_object_name_offset, checkpoint_tombstone_reconciled,
+    checkpoint_tombstone_retry_time, checkpoint_tombstone_schedule_valid,
+    checkpoint_tombstone_schema_valid,
 };
+
+#[test]
+fn only_unheld_archive_allows_finalization() {
+    assert_eq!(
+        checkpoint_tombstone_may_finalize(Ok::<_, &str>(false)),
+        Ok(true)
+    );
+    assert_eq!(
+        checkpoint_tombstone_may_finalize(Ok::<_, &str>(true)),
+        Ok(false)
+    );
+    assert_eq!(
+        checkpoint_tombstone_may_finalize(Err("archive read failed")),
+        Err("archive read failed")
+    );
+}
 
 #[test]
 fn checkpoint_tombstone_needs_one_positive_timestamp() {

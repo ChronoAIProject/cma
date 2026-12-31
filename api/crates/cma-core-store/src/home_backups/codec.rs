@@ -6,9 +6,74 @@ use mongodb::bson::{deserialize_from_document, serialize_to_document, Document};
 use serde::{Deserialize, Serialize};
 
 use crate::home_backups::codec_rules::{
-    home_backup_envelope_count_matches, home_backup_id_matches, home_backup_restore_pins,
+    home_backup_envelope_matches, home_backup_id_matches, home_backup_restore_pins,
     home_backup_version_matches, HOME_BACKUP_SCHEMA_VERSION,
 };
+
+// The persisted tags and fields retain their original Serde representation
+// when the corresponding Domain types are imported as Verus exports.
+#[derive(Serialize, Deserialize)]
+#[serde(remote = "HomeBackupScheduleState", rename_all = "snake_case")]
+enum ScheduleStateWire {
+    Active,
+    Retiring,
+    Erasing,
+    Restoring,
+    Closed,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(remote = "HomeBackupState", rename_all = "snake_case")]
+enum BackupStateWire {
+    Requested,
+    Creating,
+    Ready,
+    Failed,
+    Expiring,
+    Deleted,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(remote = "HomeBackupFailure", rename_all = "snake_case")]
+enum BackupFailureWire {
+    SourceChanged,
+    CopyTimedOut,
+    SourceUnavailable,
+    CopyUnavailable,
+    CopyMissing,
+    CaptureCancelled,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(remote = "HomeBackupRetentionClass", rename_all = "snake_case")]
+enum RetentionClassWire {
+    Short,
+    Hourly,
+    Daily,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(remote = "HomeBackupRetention", deny_unknown_fields)]
+struct RetentionWire {
+    #[serde(with = "RetentionClassWire")]
+    class: HomeBackupRetentionClass,
+    expires_at: String,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(remote = "HomeBackupErasure", deny_unknown_fields)]
+struct ErasureWire {
+    erased_at: String,
+    receipt: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(transparent)]
+struct StoredFailure(#[serde(with = "BackupFailureWire")] HomeBackupFailure);
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(transparent)]
+struct StoredErasure(#[serde(with = "ErasureWire")] HomeBackupErasure);
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -44,6 +109,7 @@ impl StoredLease {
 struct StoredSchedule {
     id: String,
     home: StoredHome,
+    #[serde(with = "ScheduleStateWire")]
     state: HomeBackupScheduleState,
     next_due_at: String,
     last_ready_at: Option<String>,
@@ -71,14 +137,16 @@ struct StoredBackup {
     cut: StoredCut,
     storage: StoredStorage,
     custody: StoredCustody,
+    #[serde(with = "RetentionWire")]
     retention: HomeBackupRetention,
+    #[serde(with = "BackupStateWire")]
     state: HomeBackupState,
     restore_pins: i64,
     lease: Option<StoredLease>,
     next_fence: i64,
     revision: i64,
-    failure: Option<HomeBackupFailure>,
-    erasure: Option<HomeBackupErasure>,
+    failure: Option<StoredFailure>,
+    erasure: Option<StoredErasure>,
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -113,7 +181,7 @@ struct StoredCustody {
 
 // formal: core — Validate the schedule and encode its versioned BSON after checked fence conversions. | home_backups::codec::signed
 pub fn schedule_document(value: &HomeBackupSchedule) -> Result<Document, StoreError> {
-    value.validate().map_err(corrupt)?;
+    value.validate().map_err(corrupt_home_backup)?;
     let stored = StoredSchedule {
         id: value.id.clone(),
         home: StoredHome {
@@ -139,7 +207,7 @@ pub fn schedule_document(value: &HomeBackupSchedule) -> Result<Document, StoreEr
 
 // formal: core — Validate the backup and encode its versioned BSON after checked counter conversions. | home_backups::codec::signed
 pub fn backup_document(value: &HomeBackup) -> Result<Document, StoreError> {
-    value.validate().map_err(corrupt)?;
+    value.validate().map_err(corrupt_home_backup)?;
     let stored = StoredBackup {
         id: value.id.clone(),
         sandbox_id: value.sandbox_id.clone(),
@@ -172,8 +240,8 @@ pub fn backup_document(value: &HomeBackup) -> Result<Document, StoreError> {
         lease: value.lease.as_ref().map(StoredLease::encode).transpose()?,
         next_fence: signed(value.next_fence)?,
         revision: signed(value.revision)?,
-        failure: value.failure,
-        erasure: value.erasure.clone(),
+        failure: value.failure.map(StoredFailure),
+        erasure: value.erasure.clone().map(StoredErasure),
     };
     let mut document = serialize_to_document(&stored).map_err(corrupt)?;
     document.insert("_id", value.id.clone());
@@ -214,7 +282,7 @@ pub fn read_schedule(mut document: Document) -> Result<HomeBackupSchedule, Store
     if !home_backup_id_matches(&value.id, &id) {
         return Err(corrupt("schedule id disagrees with _id"));
     }
-    value.validate().map_err(corrupt)?;
+    value.validate().map_err(corrupt_home_backup)?;
     let expected = schedule_document(&value)?;
     require_exact(&original, &expected)?;
     Ok(value)
@@ -270,13 +338,13 @@ pub fn read_backup(mut document: Document) -> Result<HomeBackup, StoreError> {
         lease: stored.lease.map(StoredLease::decode).transpose()?,
         next_fence: unsigned(stored.next_fence)?,
         revision: unsigned(stored.revision)?,
-        failure: stored.failure,
-        erasure: stored.erasure,
+        failure: stored.failure.map(|value| value.0),
+        erasure: stored.erasure.map(|value| value.0),
     };
     if !home_backup_id_matches(&value.id, &id) {
         return Err(corrupt("backup id disagrees with _id"));
     }
-    value.validate().map_err(corrupt)?;
+    value.validate().map_err(corrupt_home_backup)?;
     let expected = backup_document(&value)?;
     require_exact(&original, &expected)?;
     Ok(value)
@@ -296,18 +364,23 @@ fn stored_counter_out_of_range() -> StoreError {
     corrupt("out of range integral type conversion attempted")
 }
 
+// formal: core — Retain the Domain validation error's exact message in the adapter error. | home_backups::codec_rules::home_backup_error_message
+fn corrupt_home_backup(error: HomeBackupError) -> StoreError {
+    corrupt(super::codec_rules::home_backup_error_message(&error))
+}
+
 // formal: no decision — Wrap the existing error display in StoreError::Malformed.
 fn corrupt(error: impl std::fmt::Display) -> StoreError {
     StoreError::Malformed(error.to_string())
 }
 
-// formal: core — Require equal field counts and exact BSON equality for every re-encoded field. | home_backups::codec_rules::home_backup_envelope_count_matches
+// formal: core — Feed every expected field's observed BSON lookup and equality into the exact envelope rule. | home_backups::codec_rules::home_backup_envelope_matches
 fn require_exact(actual: &Document, expected: &Document) -> Result<(), StoreError> {
-    if !home_backup_envelope_count_matches(actual.len(), expected.len())
-        || expected
-            .iter()
-            .any(|(key, value)| actual.get(key) != Some(value))
-    {
+    let mut fields = Vec::with_capacity(expected.len());
+    for (key, value) in expected {
+        fields.push(actual.get(key).map(|observed| observed == value));
+    }
+    if !home_backup_envelope_matches(actual.len(), expected.len(), &fields) {
         return Err(corrupt("home backup envelope disagrees with strict record"));
     }
     Ok(())

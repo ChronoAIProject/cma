@@ -19,4 +19,36 @@ pub open spec fn home_backup_history_query_limit_rule(limit: i64) -> bool {
     limit == 4097
 }
 
+
+pub open spec fn home_backup_retention_target_rule(
+    id: &str, incoming_id: &str, history: Seq<HomeBackup>, selected: &HomeBackupRetention,
+    target: Result<HomeBackupRetentionTarget<'_>, HomeBackupError>,
+) -> bool {
+    if id@ == incoming_id@ {
+        target == Ok(HomeBackupRetentionTarget::Incoming)
+    } else {
+        let has_match = exists |i: int| 0 <= i < history.len() && #[trigger] history[i].id@ == id@;
+        if !has_match {
+            target == Err(HomeBackupError::Conflict)
+        } else {
+            exists |i: int| {
+                &&& 0 <= i < history.len()
+                &&& #[trigger] history[i].id@ == id@
+                &&& forall |prior: int| 0 <= prior < i ==> #[trigger] history[prior].id@ != id@
+                &&& if history[i].state is Ready && (
+                    history[i].retention.class as u8 != selected.class as u8
+                    || history[i].retention.expires_at@ != selected.expires_at@
+                ) {
+                    match target {
+                        Ok(HomeBackupRetentionTarget::Replace(row)) => *row == history[i],
+                        _ => false,
+                    }
+                } else {
+                    target == Ok(HomeBackupRetentionTarget::Skip)
+                }
+            }
+        }
+    }
+}
+
 }

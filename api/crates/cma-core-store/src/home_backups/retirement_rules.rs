@@ -1,5 +1,7 @@
 //! Qualification of the seed and retained home for schedule retirement.
 
+use cma_sandbox_domain::home_backup::HomeBackupScheduleState;
+
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
@@ -8,7 +10,7 @@ include!("retirement_rules_spec.rs");
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy)]
 pub struct HomeBackupRetirementSeed {
-    pub active: bool,
+    pub state: HomeBackupScheduleState,
     pub revision: u64,
     pub next_fence: u64,
     pub has_lease: bool,
@@ -21,7 +23,7 @@ pub struct HomeBackupRetirementSeed {
     ensures home_backup_retirement_seed_rule(seed, allowed)
 ))]
 pub fn home_backup_retirement_seed_allowed(seed: HomeBackupRetirementSeed) -> bool {
-    seed.active
+    matches!(seed.state, HomeBackupScheduleState::Active)
         && seed.revision == 1
         && seed.next_fence == 1
         && !seed.has_lease
@@ -56,5 +58,31 @@ pub fn home_backup_retirement_home_matches(
         (None, None) => true,
         (Some(observed), Some(expected)) => observed == expected,
         _ => false,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HomeBackupRetirementAction {
+    Refuse,
+    Replay,
+    Advance,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(action =>
+    ensures home_backup_retirement_action_rule(state, observed, expected, action)
+))]
+pub fn home_backup_retirement_action(
+    state: HomeBackupScheduleState,
+    observed: HomeBackupRetirementHome<'_>,
+    expected: HomeBackupRetirementHome<'_>,
+) -> HomeBackupRetirementAction {
+    if !home_backup_retirement_home_matches(observed, expected) {
+        return HomeBackupRetirementAction::Refuse;
+    }
+    match state {
+        HomeBackupScheduleState::Active => HomeBackupRetirementAction::Advance,
+        HomeBackupScheduleState::Retiring => HomeBackupRetirementAction::Replay,
+        _ => HomeBackupRetirementAction::Refuse,
     }
 }

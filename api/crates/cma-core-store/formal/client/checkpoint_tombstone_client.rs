@@ -73,6 +73,13 @@ fn check_checkpoint_tombstone_manifest_removed(deleted: u64) {
     assert((accepted ==> deleted == 1) && exact && !absent && !many); // checks checkpoint_tombstone_manifest_removed_rule with check_checkpoint_tombstone_manifest_removed in checkpoint_tombstone::admission_requires_exactly_one_manifest_removal
 }
 
+fn check_checkpoint_tombstone_archive_hold() {
+    let unheld = checkpoint_tombstone_may_finalize(Ok::<bool, u64>(false));
+    let held = checkpoint_tombstone_may_finalize(Ok::<bool, u64>(true));
+    let failed = checkpoint_tombstone_may_finalize(Err::<bool, u64>(7));
+    assert(unheld == Ok(true) && held == Ok(false) && failed == Err(7)); // checks checkpoint_tombstone_archive_hold_rule with check_checkpoint_tombstone_archive_hold in checkpoint_tombstone::only_unheld_archive_allows_finalization
+}
+
 fn check_checkpoint_tombstone_finalization(reply: &Result<bool, u64>) {
     let accepted = checkpoint_tombstone_finalization_confirmed(reply);
     let confirmed = checkpoint_tombstone_finalization_confirmed(&Ok::<bool, u64>(true));

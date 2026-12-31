@@ -60,6 +60,15 @@ pub open spec fn checkpoint_tombstone_manifest_removed_rule(deleted: u64, remove
     removed == (deleted == 1)
 }
 
+pub open spec fn checkpoint_tombstone_archive_hold_rule<E>(
+    reply: Result<bool, E>, finalize: Result<bool, E>,
+) -> bool {
+    finalize == match reply {
+        Ok(held) => Ok(held == false),
+        Err(error) => Err(error),
+    }
+}
+
 pub open spec fn checkpoint_tombstone_finalization_rule<E>(
     reply: &Result<bool, E>, confirmed: bool,
 ) -> bool {

@@ -1,5 +1,7 @@
 //! Acceptance rules for the Home Backup BSON envelope.
 
+use cma_sandbox_domain::home_backup::HomeBackupError;
+
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 
@@ -24,11 +26,33 @@ pub fn home_backup_id_matches(record_id: &str, envelope_id: &str) -> bool {
     record_id == envelope_id
 }
 
+/// Require one present and equal lookup for every field in the encoded envelope.
 #[cfg_attr(verus_keep_ghost, verus_spec(accepted =>
-    ensures home_backup_envelope_count_rule(observed_fields, encoded_fields, accepted)
+    ensures home_backup_envelope_rule(observed_fields, encoded_fields, fields@, accepted)
 ))]
-pub fn home_backup_envelope_count_matches(observed_fields: usize, encoded_fields: usize) -> bool {
-    observed_fields == encoded_fields
+pub fn home_backup_envelope_matches(
+    observed_fields: usize,
+    encoded_fields: usize,
+    fields: &[Option<bool>],
+) -> bool {
+    if observed_fields != encoded_fields || fields.len() != encoded_fields {
+        return false;
+    }
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            index <= fields.len(),
+            observed_fields == encoded_fields, fields.len() == encoded_fields,
+            forall |i: int| 0 <= i < index ==> #[trigger] fields@[i] == Some(true),
+        decreases fields.len() - index,
+    ))]
+    while index < fields.len() {
+        if !matches!(fields[index], Some(true)) {
+            return false;
+        }
+        index += 1;
+    }
+    true
 }
 
 #[cfg_attr(verus_keep_ghost, verus_spec(pins =>
@@ -39,4 +63,22 @@ pub fn home_backup_restore_pins(value: i64) -> Option<u32> {
         return None;
     }
     Some(value as u32)
+}
+
+/// Preserve the Domain validation error text at the BSON boundary.
+#[cfg_attr(verus_keep_ghost, verus_spec(message =>
+    ensures home_backup_error_message_rule(error, message@)
+))]
+pub fn home_backup_error_message(error: &HomeBackupError) -> String {
+    match error {
+        HomeBackupError::Invalid(reason) => {
+            let mut message = "invalid home backup: ".to_owned();
+            message.push_str(reason);
+            message
+        }
+        HomeBackupError::Conflict => "home backup authority changed".to_owned(),
+        HomeBackupError::Exhausted => "home backup counter exhausted".to_owned(),
+        HomeBackupError::Unavailable => "home backup store unavailable".to_owned(),
+        HomeBackupError::CommitUnknown => "home backup transaction outcome unknown".to_owned(),
+    }
 }

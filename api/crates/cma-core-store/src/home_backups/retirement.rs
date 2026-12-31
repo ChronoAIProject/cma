@@ -1,7 +1,5 @@
 //! Retirement and late schedule discovery serialize on the schedule document.
-use cma_sandbox_domain::home_backup::{
-    HomeBackupError, HomeBackupHome, HomeBackupSchedule, HomeBackupScheduleState,
-};
+use cma_sandbox_domain::home_backup::{HomeBackupError, HomeBackupHome, HomeBackupSchedule};
 use mongodb::{
     bson::{doc, Document},
     options::ReturnDocument,
@@ -10,12 +8,12 @@ use mongodb::{
 
 use super::codec::{read_schedule, schedule_document, signed};
 use super::retirement_rules::{
-    home_backup_retirement_home_matches, home_backup_retirement_seed_allowed,
+    home_backup_retirement_action, home_backup_retirement_seed_allowed, HomeBackupRetirementAction,
     HomeBackupRetirementHome, HomeBackupRetirementSeed,
 };
 use super::{failed, malformed};
 
-// formal: core — Apply the pristine seed check, exact retained home comparison and schedule CAS around the existing MongoDB effects. | home_backups::retirement_rules::home_backup_retirement_home_matches
+// formal: core — Apply the pristine seed check and the exact stored Home and state decision before the original schedule CAS. | home_backups::retirement_rules::home_backup_retirement_action
 pub async fn retire_schedule(
     schedules: &Collection<Document>,
     seed: &HomeBackupSchedule,
@@ -36,16 +34,19 @@ pub async fn retire_schedule(
         .map_err(failed)?
         .ok_or(HomeBackupError::Conflict)
         .and_then(|row| read_schedule(row).map_err(malformed))?;
-    if !home_backup_retirement_home_matches(
+    match home_backup_retirement_action(
+        previous.state,
         retirement_home(&previous.home),
         retirement_home(&seed.home),
     ) {
-        return Err(HomeBackupError::Conflict);
+        HomeBackupRetirementAction::Refuse => return Err(HomeBackupError::Conflict),
+        HomeBackupRetirementAction::Replay => {
+            previous.validate()?;
+            return Ok(previous);
+        }
+        HomeBackupRetirementAction::Advance => (),
     }
     let next = previous.retiring()?;
-    if previous.state == HomeBackupScheduleState::Retiring {
-        return Ok(previous);
-    }
     let mut fields = schedule_document(&next).map_err(malformed)?;
     fields.remove("_id");
     let row = schedules
@@ -79,7 +80,7 @@ fn retirement_home(home: &HomeBackupHome) -> HomeBackupRetirementHome<'_> {
 fn validate_seed(seed: &HomeBackupSchedule) -> Result<(), HomeBackupError> {
     seed.validate()?;
     let evidence = HomeBackupRetirementSeed {
-        active: seed.state == HomeBackupScheduleState::Active,
+        state: seed.state,
         revision: seed.revision,
         next_fence: seed.next_fence,
         has_lease: seed.lease.is_some(),

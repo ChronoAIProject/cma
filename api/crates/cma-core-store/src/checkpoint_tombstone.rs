@@ -117,6 +117,17 @@ pub fn checkpoint_tombstone_manifest_removed(deleted: u64) -> bool {
     deleted == 1
 }
 
+/// Finalization may start only after an unheld archive read. Preserve its failure.
+#[cfg_attr(verus_keep_ghost, verus_spec(finalize =>
+    ensures checkpoint_tombstone_archive_hold_rule(reply, finalize)
+))]
+pub fn checkpoint_tombstone_may_finalize<E>(reply: Result<bool, E>) -> Result<bool, E> {
+    match reply {
+        Ok(held) => Ok(!held),
+        Err(error) => Err(error),
+    }
+}
+
 /// Retire a retry schedule only when storage confirmed the deletion fence.
 #[cfg_attr(verus_keep_ghost, verus_spec(confirmed =>
     ensures checkpoint_tombstone_finalization_rule(reply, confirmed)

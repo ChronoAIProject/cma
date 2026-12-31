@@ -1,12 +1,14 @@
 use cma_core_store::home_backups::retirement_rules::{
-    home_backup_retirement_home_matches, home_backup_retirement_seed_allowed,
-    HomeBackupRetirementHome, HomeBackupRetirementSeed,
+    home_backup_retirement_action, home_backup_retirement_home_matches,
+    home_backup_retirement_seed_allowed, HomeBackupRetirementAction, HomeBackupRetirementHome,
+    HomeBackupRetirementSeed,
 };
+use cma_sandbox_domain::home_backup::HomeBackupScheduleState;
 
 #[test]
 fn retirement_seed_must_be_pristine() {
     let seed = HomeBackupRetirementSeed {
-        active: true,
+        state: HomeBackupScheduleState::Active,
         revision: 1,
         next_fence: 1,
         has_lease: false,
@@ -17,7 +19,7 @@ fn retirement_seed_must_be_pristine() {
     assert!(home_backup_retirement_seed_allowed(seed));
     for candidate in [
         HomeBackupRetirementSeed {
-            active: false,
+            state: HomeBackupScheduleState::Retiring,
             ..seed
         },
         HomeBackupRetirementSeed {
@@ -46,6 +48,33 @@ fn retirement_seed_must_be_pristine() {
         },
     ] {
         assert!(!home_backup_retirement_seed_allowed(candidate));
+    }
+}
+
+#[test]
+fn only_matching_active_advances_and_matching_retiring_replays() {
+    use HomeBackupRetirementAction::{Advance, Refuse, Replay};
+    use HomeBackupScheduleState::{Active, Closed, Erasing, Restoring, Retiring};
+
+    let home = HomeBackupRetirementHome {
+        mode: "full_home",
+        source_id: "volume-fixture",
+        identity: "home-fixture",
+        reference: None,
+    };
+    let foreign = HomeBackupRetirementHome {
+        identity: "other-home",
+        ..home
+    };
+    for (state, action) in [
+        (Active, Advance),
+        (Retiring, Replay),
+        (Closed, Refuse),
+        (Erasing, Refuse),
+        (Restoring, Refuse),
+    ] {
+        assert_eq!(home_backup_retirement_action(state, home, home), action);
+        assert_eq!(home_backup_retirement_action(state, home, foreign), Refuse);
     }
 }
 

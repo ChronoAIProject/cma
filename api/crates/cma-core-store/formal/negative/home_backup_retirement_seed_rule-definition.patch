@@ -4,4 +4,4 @@
  ) -> bool {
 -    allowed == (
 +    allowed ==> (
-         seed.active && seed.revision == 1 && seed.next_fence == 1
+         seed.state is Active && seed.revision == 1 && seed.next_fence == 1

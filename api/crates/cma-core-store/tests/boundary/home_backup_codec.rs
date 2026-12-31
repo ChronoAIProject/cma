@@ -1,7 +1,7 @@
 use cma_core_store::home_backups::codec::{
     backup_document, read_backup, read_schedule, schedule_document, signed,
 };
-use cma_core_store::home_backups::codec_rules::home_backup_envelope_count_matches;
+use cma_core_store::home_backups::codec_rules::home_backup_envelope_matches;
 use cma_sandbox_domain::home_backup::*;
 use cma_types::StoreError;
 use mongodb::bson::Bson;
@@ -100,19 +100,35 @@ fn record_requires_the_exact_envelope_identity() {
 fn exact_envelope_rejects_changed_record_fields() {
     let record = schedule();
     let row = schedule_document(&record).unwrap();
-    assert!(home_backup_envelope_count_matches(row.len(), row.len()));
+    assert!(home_backup_envelope_matches(
+        2,
+        2,
+        &[Some(true), Some(true)]
+    ));
+    assert!(!home_backup_envelope_matches(2, 2, &[Some(true), None]));
+    assert!(!home_backup_envelope_matches(
+        2,
+        2,
+        &[Some(true), Some(false)]
+    ));
+    assert!(!home_backup_envelope_matches(2, 2, &[Some(true)]));
     assert_eq!(read_schedule(row.clone()).unwrap(), record);
 
     let mut missing_optional = row.clone();
     assert_eq!(missing_optional.remove("lease"), Some(Bson::Null));
-    assert!(!home_backup_envelope_count_matches(
-        missing_optional.len(),
-        row.len()
-    ));
     assert!(
         matches!(read_schedule(missing_optional), Err(StoreError::Malformed(reason))
         if reason == "home backup envelope disagrees with strict record")
     );
+
+    let mut renamed = row.clone();
+    renamed.remove("lease");
+    renamed.insert("renamed_lease", Bson::Null);
+    assert_eq!(renamed.len(), row.len());
+    assert!(matches!(
+        read_schedule(renamed),
+        Err(StoreError::Malformed(_))
+    ));
 
     let mut changed_bson_width = row;
     changed_bson_width.insert("revision", 1_i32);
@@ -140,4 +156,53 @@ fn restore_pins_preserve_exact_unsigned_width() {
     assert_eq!(signed(i64::MAX as u64).unwrap(), i64::MAX);
     assert!(matches!(signed(i64::MAX as u64 + 1),
         Err(StoreError::Malformed(reason)) if reason == "fence exceeds signed storage range"));
+}
+
+#[test]
+fn validation_error_keeps_the_domain_message() {
+    let mut invalid = schedule();
+    invalid.revision = 0;
+    let expected = invalid.validate().unwrap_err().to_string();
+    assert!(matches!(schedule_document(&invalid),
+        Err(StoreError::Malformed(reason)) if reason == expected));
+}
+
+#[test]
+fn wire_records_keep_original_state_and_optional_tags() {
+    let retiring = schedule().retiring().unwrap();
+    let row = schedule_document(&retiring).unwrap();
+    assert_eq!(row.get_str("state").unwrap(), "retiring");
+    assert_eq!(read_schedule(row).unwrap(), retiring);
+
+    let mut failed = backup();
+    failed.state = HomeBackupState::Failed;
+    failed.failure = Some(HomeBackupFailure::CopyMissing);
+    let row = backup_document(&failed).unwrap();
+    assert_eq!(row.get_str("state").unwrap(), "failed");
+    assert_eq!(row.get_str("failure").unwrap(), "copy_missing");
+    assert_eq!(
+        row.get_document("retention")
+            .unwrap()
+            .get_str("class")
+            .unwrap(),
+        "daily"
+    );
+    assert_eq!(read_backup(row).unwrap(), failed);
+
+    let mut deleted = backup();
+    deleted.state = HomeBackupState::Deleted;
+    deleted.erasure = Some(HomeBackupErasure {
+        erased_at: "2026-11-17T00:00:00Z".into(),
+        receipt: "fixture-erasure".into(),
+    });
+    let row = backup_document(&deleted).unwrap();
+    assert_eq!(row.get_str("state").unwrap(), "deleted");
+    assert_eq!(
+        row.get_document("erasure")
+            .unwrap()
+            .get_str("receipt")
+            .unwrap(),
+        "fixture-erasure"
+    );
+    assert_eq!(read_backup(row).unwrap(), deleted);
 }

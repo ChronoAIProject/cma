@@ -6,7 +6,8 @@ use cma_core_store::checkpoint_objects::tombstones::{
     Tombstone,
 };
 use cma_core_store::checkpoint_tombstone::{
-    checkpoint_tombstone_finalization_confirmed, checkpoint_tombstone_reconciled,
+    checkpoint_tombstone_finalization_confirmed, checkpoint_tombstone_may_finalize,
+    checkpoint_tombstone_reconciled,
 };
 use cma_core_store::CoreStore;
 use layer2_core::StoreError;
@@ -106,7 +107,7 @@ pub(super) async fn retain(
     }
 }
 
-// formal: core — Observe the original archive hold before requesting object deletion and settle only a confirmed fence. | cma_core_store::checkpoint_tombstone::checkpoint_tombstone_finalization_confirmed
+// formal: core — Gate object deletion on the actual archive read and settle only a confirmed fence. | cma_core_store::checkpoint_tombstone::checkpoint_tombstone_may_finalize
 pub(super) async fn cleanup_due(
     store: &MongoCheckpointObjectStore,
     now: DateTime,
@@ -116,12 +117,13 @@ pub(super) async fn cleanup_due(
     let mut error = None;
     for document in documents {
         let tombstone = read_checkpoint_tombstone(document)?;
-        if crate::store::retirement_archive::holds_checkpoint_key(
+        let hold = crate::store::retirement_archive::holds_checkpoint_key(
             &store.client.database(&store.manifests.namespace().db),
             tombstone.object_key(),
         )
-        .await
-        .map_err(|_| unavailable("retirement archive authority is unavailable"))?
+        .await;
+        if !checkpoint_tombstone_may_finalize(hold)
+            .map_err(|_| unavailable("retirement archive authority is unavailable"))?
         {
             continue;
         }
