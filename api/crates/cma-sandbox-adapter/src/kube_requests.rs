@@ -82,7 +82,7 @@ where
 /// Classify one request as `(verb, resource, scope)`. Paths outside a
 /// resource collection (discovery, version) count as `get` of `discovery`.
 // formal: core — Classify the logical verb using the raw route and watch field. | http | Uri exposes the route and query; the raw watch-value check delegates to kube_watch_pair. | kube_request_fields::kube_request_verb
-pub fn classify(method: &Method, uri: &Uri) -> (&'static str, String, &'static str) {
+fn classify(method: &Method, uri: &Uri) -> (&'static str, String, &'static str) {
     let Some((scope, resource, named)) = resource_path(uri.path()) else {
         return ("get", "discovery".to_owned(), "cluster");
     };

@@ -200,7 +200,7 @@ check = "exports"
 text = "Record one Kubernetes census observation for each dispatched request and register the fixed startup series."
 items = [
     "kube_requests", "kube_requests::KUBE_REQUESTS", "kube_requests::initialize",
-    "kube_requests::KubeRequestLayer", "kube_requests::KubeRequestCounter", "kube_requests::classify",
+    "kube_requests::KubeRequestLayer", "kube_requests::KubeRequestCounter",
     "kube_request_fields", "kube_request_fields::KubeResourceFields", "kube_request_fields::first_api_segment",
     "kube_request_fields::kube_resource_fields", "kube_request_fields::kube_resource_label_valid",
     "kube_request_fields::kube_watch_pair", "kube_request_fields::kube_request_verb",
