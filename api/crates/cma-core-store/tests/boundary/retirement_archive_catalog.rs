@@ -213,9 +213,9 @@ fn an_older_archive_is_compared_only_with_empty_newer_collections() {
 }
 
 #[test]
-fn only_sandbox_rows_have_work_versions() {
-    assert!(archive_has_work_version("sandboxes"));
+fn only_the_sandbox_collection_is_special() {
+    assert!(archive_sandbox_collection("sandboxes"));
     for other in ["sandbox", "agents", "Sandboxes", ""] {
-        assert!(!archive_has_work_version(other), "{other}");
+        assert!(!archive_sandbox_collection(other), "{other}");
     }
 }

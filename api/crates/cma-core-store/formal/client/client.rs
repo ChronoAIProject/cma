@@ -931,3 +931,5 @@ mod checkpoint_publication_client;
 mod retirement_archive_lineage_client;
 
 mod retirement_archive_selection_client;
+
+mod retirement_archive_export_client;

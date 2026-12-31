@@ -34,8 +34,8 @@ pub open spec fn archive_census_compare_rule(current: bool, same: bool, compare:
     &&& (compare == CensusCompare::Reduce <==> current && !same)
 }
 
-pub open spec fn archive_work_version_rule(collection: &str, work: bool) -> bool {
-    work == (collection@ == "sandboxes"@)
+pub open spec fn archive_sandbox_collection_rule(collection: &str, sandbox: bool) -> bool {
+    sandbox == (collection@ == "sandboxes"@)
 }
 
 }

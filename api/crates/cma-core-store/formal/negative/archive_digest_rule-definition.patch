@@ -1,0 +1,7 @@
+--- a/src/retirement_archive/export_rules_spec.rs
++++ b/src/retirement_archive/export_rules_spec.rs
+@@ -28,3 +28,3 @@
+ pub open spec fn archive_digest_rule(stored: &str, computed: &str, same: bool) -> bool {
+-    same == (stored@ == computed@)
++    stored@ == computed@ ==> same
+ }

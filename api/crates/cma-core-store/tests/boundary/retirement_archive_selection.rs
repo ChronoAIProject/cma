@@ -125,10 +125,17 @@ fn the_debt_filter_finds_open_and_unclear_debts() {
 
 #[test]
 fn only_a_known_deletion_record_passes() {
-    let known = |row: &Document| row.contains_key("audit");
+    let known = |row: &Document| match row.get_i64("document_schema_version") {
+        Ok(3) => Err(REFUSED),
+        _ => Ok(row.contains_key("audit")),
+    };
     assert_eq!(require_known_shape(&doc! {"audit": {}}, known), Ok(()));
     assert_eq!(
         require_known_shape(&doc! {"record": {}}, known),
+        Err(REFUSED)
+    );
+    assert_eq!(
+        require_known_shape(&doc! {"audit": {}, "document_schema_version": 3_i64}, known),
         Err(REFUSED)
     );
 }
@@ -137,7 +144,7 @@ fn only_a_known_deletion_record_passes() {
 fn sandbox_rows_use_the_versions_of_the_application() {
     let shapes = ShapeChecks {
         unknown_sandbox: doc! {"document_schema_version": {"$nin": [1_i64, 2]}},
-        known_deletion: |_| false,
+        known_deletion: |_| Ok(false),
     };
     assert_eq!(
         unknown_version("sandboxes", &shapes),

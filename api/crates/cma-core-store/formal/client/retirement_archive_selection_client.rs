@@ -43,12 +43,12 @@ fn check_archive_census_compare() {
     assert(stale == CensusCompare::Refuse && whole == CensusCompare::Whole && reduce == CensusCompare::Reduce); // checks archive_census_compare_rule with check_archive_census_compare in retirement_archive_catalog::an_older_archive_is_compared_only_with_empty_newer_collections
 }
 
-fn check_archive_work_version(other: &str)
+fn check_archive_sandbox_collection(other: &str)
     requires other@ != "sandboxes"@,
 {
-    let sandbox = archive_has_work_version("sandboxes");
-    let plain = archive_has_work_version(other);
-    assert(sandbox && !plain); // checks archive_work_version_rule with check_archive_work_version in retirement_archive_catalog::only_sandbox_rows_have_work_versions
+    let sandbox = archive_sandbox_collection("sandboxes");
+    let plain = archive_sandbox_collection(other);
+    assert(sandbox && !plain); // checks archive_sandbox_collection_rule with check_archive_sandbox_collection in retirement_archive_catalog::only_the_sandbox_collection_is_special
 }
 
 fn check_archive_resource_collection() {

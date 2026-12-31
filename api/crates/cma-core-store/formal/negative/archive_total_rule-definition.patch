@@ -1,0 +1,7 @@
+--- a/src/retirement_archive/export_rules_spec.rs
++++ b/src/retirement_archive/export_rules_spec.rs
+@@ -16,3 +16,3 @@
+ pub open spec fn archive_total_rule(documents: u64, bytes: u64, allowed: bool) -> bool {
+-    allowed == (documents <= 2_000_000 && bytes <= 34_359_738_368)
++    allowed ==> documents <= 2_000_000
+ }

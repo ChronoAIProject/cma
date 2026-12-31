@@ -116,10 +116,10 @@ pub fn archive_census_compare(current: bool, same: bool) -> CensusCompare {
     }
 }
 
-// Rule — Only Sandbox rows have the versions of the work schema.
-#[cfg_attr(verus_keep_ghost, verus_spec(work =>
-    ensures archive_work_version_rule(collection, work)
+// Rule — Only the Sandbox collection has work versions and keeps its original row in an archive.
+#[cfg_attr(verus_keep_ghost, verus_spec(sandbox =>
+    ensures archive_sandbox_collection_rule(collection, sandbox)
 ))]
-pub fn archive_has_work_version(collection: &str) -> bool {
+pub fn archive_sandbox_collection(collection: &str) -> bool {
     collection == "sandboxes"
 }

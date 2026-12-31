@@ -2,20 +2,20 @@
 
 use std::{collections::BTreeSet, future::Future, time::Duration};
 
-use layer2_core::sandbox::{store::SandboxStoreError, Agent, AgentLogEntry, AgentLogKind};
+use layer2_core::sandbox::{store::SandboxStoreError, Agent, AgentLogEntry, AgentLogKind, Sandbox};
 use mongodb::{
     bson::{doc, Document},
     ClientSession, Database,
 };
 
-use super::catalog_rules::{archive_has_work_version, archive_policy_checks, Policy};
+use super::catalog_rules::{archive_policy_checks, archive_sandbox_collection, Policy};
 use super::lineage::{Lineage, ProvenanceReader};
 use super::lineage_rules::{archive_lineage_creation_binds, archive_lineage_fits};
 pub use super::selection_rules::ResourceKind;
 use super::selection_rules::{
     archive_resource_accepted, archive_resource_collection, archive_rows_absent,
 };
-use super::{activity, budget, Result, REFUSED};
+use super::{activity, budget, Request, Result, REFUSED};
 use crate::core_store::SANDBOXES;
 
 /// The longest check of one whole collection.
@@ -41,8 +41,9 @@ pub struct StoredResource {
 
 /// What the application reads for an archive.
 pub trait ArchivePort: Sync {
-    /// Read the owner from the Sandbox row.
-    fn read_owner(&self, parent: &Document) -> Result<String>;
+    fn read_sandbox(&self, row: &Document) -> Result<Sandbox>;
+    /// Require the row of an admitted archive for exactly this request.
+    fn require_accepted(&self, row: &Document, request: &Request, bytes: &[u8]) -> Result<()>;
     /// Read one live resource. An Agent must have a complete log.
     fn read_resource(
         &self,
@@ -53,13 +54,16 @@ pub trait ArchivePort: Sync {
     ) -> impl Future<Output = Result<StoredResource>> + Send;
 }
 
+/// Tell whether a row is a deletion record, or refuse a damaged one.
+pub type DeletionCheck = fn(&Document) -> Result<bool>;
+
 /// The application's checks of rows that are not plain records.
 #[derive(Clone)]
 pub struct ShapeChecks {
     /// The filter for a Sandbox row of an unknown work version.
     pub unknown_sandbox: Document,
     /// Tell whether a document row is a known deletion record.
-    pub known_deletion: fn(&Document) -> bool,
+    pub known_deletion: DeletionCheck,
 }
 
 /// Require the creation entry of an Agent to name its own resources.
@@ -149,9 +153,9 @@ pub async fn selection(
 }
 
 /// Ask for the rows with an unknown version.
-// formal: core — Use the work versions for Sandbox rows and version one for every other row. | retirement_archive::catalog_rules::archive_has_work_version
+// formal: core — Use the work versions for Sandbox rows and version one for every other row. | retirement_archive::catalog_rules::archive_sandbox_collection
 pub fn unknown_version(name: &str, shapes: &ShapeChecks) -> Document {
-    if archive_has_work_version(name) {
+    if archive_sandbox_collection(name) {
         shapes.unknown_sandbox.clone()
     } else {
         doc! {"document_schema_version":{"$ne":1_i64}}
@@ -230,7 +234,7 @@ async fn refuse_any(
 async fn require_known_document_shapes(
     db: &Database,
     name: &str,
-    known_deletion: fn(&Document) -> bool,
+    known_deletion: DeletionCheck,
     session: &mut ClientSession,
 ) -> Result<()> {
     let mut rows = db
@@ -250,8 +254,8 @@ async fn require_known_document_shapes(
 
 /// Require a known deletion record.
 // formal: blocked — Refuse a row that the document decoder does not know as a deletion record. | Document decoder | The decoder belongs to the application; the test passes a known and an unknown row. | retirement_archive_selection::only_a_known_deletion_record_passes
-pub fn require_known_shape(row: &Document, known_deletion: fn(&Document) -> bool) -> Result<()> {
-    if known_deletion(row) {
+pub fn require_known_shape(row: &Document, known_deletion: DeletionCheck) -> Result<()> {
+    if known_deletion(row)? {
         Ok(())
     } else {
         Err(REFUSED)
@@ -287,7 +291,7 @@ pub async fn identities<P: ArchivePort>(
         .await
         .map_err(|_| REFUSED)?
         .ok_or(REFUSED)?;
-    let owner = port.read_owner(&parent)?;
+    let owner = port.read_sandbox(&parent)?.owner.to_string();
     let mut ids = BTreeSet::from([sandbox.to_string()]);
     let mut agents = BTreeSet::new();
     for kind in [

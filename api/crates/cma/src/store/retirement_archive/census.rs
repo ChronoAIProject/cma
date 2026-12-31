@@ -1,14 +1,17 @@
 //! What the application reads for the ownership closure of an archive.
 use super::*;
-pub(super) use cma_core_store::retirement_archive::selection::Closure;
+#[cfg(test)]
+use cma_core_store::retirement_archive::selection::{self, Closure};
 use cma_core_store::retirement_archive::selection::{
-    self, require_own_creation, ArchivePort, ResourceKind, ShapeChecks, StoredResource,
+    require_own_creation, ArchivePort, ResourceKind, ShapeChecks, StoredResource,
 };
 
+#[cfg(test)]
 pub(super) fn validate_catalog() -> Result<()> {
     super::schema::catalog().validate()
 }
 
+#[cfg(test)]
 pub(super) async fn selection(
     db: &Database,
     name: &str,
@@ -16,20 +19,23 @@ pub(super) async fn selection(
     session: &mut ClientSession,
 ) -> Result<Document> {
     let policy = super::schema::catalog().policy(name)?;
-    let shapes = ShapeChecks {
+    selection::selection(db, name, policy, closure, &shapes(), session).await
+}
+
+pub(super) fn shapes() -> ShapeChecks {
+    ShapeChecks {
         unknown_sandbox: crate::store::schema::unknown_version_filter(
             crate::store::sandbox_mongo::SANDBOXES,
         ),
         known_deletion: |row| {
-            matches!(
-                crate::document_artifacts::deletion::decode_audit(row),
-                Ok(Some(_))
-            )
+            crate::document_artifacts::deletion::decode_audit(row)
+                .map(|deletion| deletion.is_some())
+                .map_err(|_| REFUSED)
         },
-    };
-    selection::selection(db, name, policy, closure, &shapes, session).await
+    }
 }
 
+#[cfg(test)]
 pub(super) async fn identities(
     db: &Database,
     sandbox: &str,
@@ -45,11 +51,15 @@ pub(super) async fn identities(
     .await
 }
 
-struct ArchiveRows;
+pub(super) struct ArchiveRows;
 
 impl ArchivePort for ArchiveRows {
-    fn read_owner(&self, parent: &Document) -> Result<String> {
-        Ok(read_sandbox(parent).map_err(|_| REFUSED)?.owner.to_string())
+    fn read_sandbox(&self, row: &Document) -> Result<Sandbox> {
+        read_sandbox(row).map_err(|_| REFUSED)
+    }
+
+    fn require_accepted(&self, row: &Document, request: &Request, bytes: &[u8]) -> Result<()> {
+        accepted(row, request, bytes).map(|_| ())
     }
 
     async fn read_resource(

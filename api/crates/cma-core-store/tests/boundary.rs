@@ -1342,3 +1342,5 @@ mod retirement_archive_lineage;
 mod retirement_archive_catalog;
 #[path = "boundary/retirement_archive_selection.rs"]
 mod retirement_archive_selection;
+#[path = "boundary/retirement_archive_export.rs"]
+mod retirement_archive_export;
