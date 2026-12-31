@@ -1,0 +1,7 @@
+--- a/src/indexed_authority_spec.rs
++++ b/src/indexed_authority_spec.rs
+@@ -6,3 +6,3 @@
+     match scope {
+-        Scope::Slot(slot) => result is Some && result->Some_0@ == slot@,
++        Scope::Slot(slot) => result is Some ==> result->Some_0@ == slot@,
+         _ => result is None,

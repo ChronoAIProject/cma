@@ -1,0 +1,7 @@
+--- a/src/indexed_authority.rs
++++ b/src/indexed_authority.rs
+@@ -148,3 +148,3 @@
+ pub fn row_lineage(fence: u64, observed: Disposition, expected: Disposition, scope: u64, stored_scope: u64) -> bool {
+-    fence != 0 && scope == stored_scope
++    fence != 0 && scope <= stored_scope
+         && matches!((observed, expected), (Disposition::Present, Disposition::Present) | (Disposition::Absent, Disposition::Absent))

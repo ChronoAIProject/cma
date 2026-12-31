@@ -1,0 +1,7 @@
+--- a/src/indexed_authority_spec.rs
++++ b/src/indexed_authority_spec.rs
+@@ -65,3 +65,3 @@
+     let latest = !(endpoint is FirstAbsent) && (current is Some ==> candidate >= current->Some_0);
+-    result <==> (correct_column && (first || latest))
++    result ==> (correct_column && (first || latest))
+ }

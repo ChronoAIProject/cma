@@ -1,0 +1,7 @@
+--- a/src/indexed_authority_spec.rs
++++ b/src/indexed_authority_spec.rs
+@@ -30,3 +30,3 @@
+ pub open spec fn pending_member_rule(member: Option<&str>, target: Option<&str>, result: bool) -> bool {
+-    !result <==> (member is Some && target is Some && member->Some_0@ != target->Some_0@)
++    !result <== (member is Some && target is Some && member->Some_0@ != target->Some_0@)
+ }

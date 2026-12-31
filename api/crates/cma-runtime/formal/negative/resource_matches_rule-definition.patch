@@ -1,0 +1,7 @@
+--- a/src/indexed_authority_spec.rs
++++ b/src/indexed_authority_spec.rs
+@@ -78,3 +78,3 @@
+ pub open spec fn resource_matches_rule(a: Resource<'_>, b: Resource<'_>, result: bool) -> bool {
+-    result <==> resource_identity(a) == resource_identity(b)
++    result ==> resource_identity(a) == resource_identity(b)
+ }

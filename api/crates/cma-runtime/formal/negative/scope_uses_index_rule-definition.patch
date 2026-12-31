@@ -1,0 +1,7 @@
+--- a/src/indexed_authority_spec.rs
++++ b/src/indexed_authority_spec.rs
+@@ -83,3 +83,3 @@
+ pub open spec fn scope_uses_index_rule(scope: Scope<'_>, result: bool) -> bool {
+-    !result <==> (scope is Sandbox || scope is Credential)
++    !result <== (scope is Sandbox || scope is Credential)
+ }

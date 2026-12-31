@@ -1,0 +1,9 @@
+--- a/src/indexed_authority_spec.rs
++++ b/src/indexed_authority_spec.rs
+@@ -14,4 +14,4 @@
+     &&& (result is Target <==> !global)
+-    &&& (result is Global <==> global && descendants is Invalidate)
+-    &&& (result is Skip <==> global && !(descendants is Invalidate))
++    &&& (result is Global ==> global && descendants is Invalidate)
++    &&& (global && !(descendants is Invalidate) ==> result is Skip)
+ }

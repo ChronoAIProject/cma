@@ -1,0 +1,7 @@
+--- a/src/indexed_authority.rs
++++ b/src/indexed_authority.rs
+@@ -92,3 +92,3 @@
+ pub fn authority_bytes(bytes: usize, budget: usize) -> bool {
+-    bytes <= budget
++    bytes < budget
+ }

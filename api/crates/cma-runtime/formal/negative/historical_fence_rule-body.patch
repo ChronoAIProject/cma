@@ -1,0 +1,7 @@
+--- a/src/indexed_authority.rs
++++ b/src/indexed_authority.rs
+@@ -202,3 +202,3 @@
+ pub fn historical_fence(high: Option<&[u8]>) -> Option<u64> {
+-    crate::enforcement::read_stored_fence(high)
++    crate::enforcement::read_stored_fence(None)
+ }

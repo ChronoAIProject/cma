@@ -1,0 +1,7 @@
+--- a/src/indexed_authority.rs
++++ b/src/indexed_authority.rs
+@@ -27,3 +27,3 @@
+     match scope {
+-        Scope::Slot(slot) => Some(slot),
++        Scope::Slot(_) => None,
+         _ => None,

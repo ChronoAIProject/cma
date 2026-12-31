@@ -1,0 +1,7 @@
+--- a/src/indexed_authority_spec.rs
++++ b/src/indexed_authority_spec.rs
+@@ -54,3 +54,3 @@
+ pub open spec fn creates_authority_rule(records: usize, result: bool) -> bool {
+-    !result <==> records > 0
++    !result <== records > 0
+ }

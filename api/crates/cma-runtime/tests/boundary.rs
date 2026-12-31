@@ -1904,6 +1904,8 @@ mod mutation_receipt;
 mod conflict_lineage;
 #[path = "boundary/conflict_capture.rs"]
 mod conflict_capture;
+#[path = "boundary/indexed_authority.rs"]
+mod indexed_authority;
 
 #[path = "boundary/indexed_deactivation_rules.rs"]
 mod indexed_deactivation_rules;

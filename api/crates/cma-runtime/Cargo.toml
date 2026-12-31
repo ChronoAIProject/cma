@@ -471,6 +471,61 @@ items = [
 
 [[package.metadata.cma.does]]
 check = "exports"
+text = "Check indexed authority rows and select the reconciliation read for a held mutation."
+items = [
+    "indexed_authority",
+    "indexed_authority::Disposition",
+    "indexed_authority::Disposition::Present",
+    "indexed_authority::Disposition::Absent",
+    "indexed_authority::Scope",
+    "indexed_authority::Scope::Sandbox",
+    "indexed_authority::Scope::Credential",
+    "indexed_authority::Scope::Workspace",
+    "indexed_authority::Scope::Slot",
+    "indexed_authority::Scope::Slot::0",
+    "indexed_authority::PendingRead",
+    "indexed_authority::PendingRead::Global",
+    "indexed_authority::PendingRead::Target",
+    "indexed_authority::PendingRead::Skip",
+    "indexed_authority::TargetRead",
+    "indexed_authority::TargetRead::Hold",
+    "indexed_authority::TargetRead::Descendants",
+    "indexed_authority::TargetRead::Clear",
+    "indexed_authority::Endpoint",
+    "indexed_authority::Endpoint::LatestPresent",
+    "indexed_authority::Endpoint::FirstAbsent",
+    "indexed_authority::Endpoint::LastAbsent",
+    "indexed_authority::Resource",
+    "indexed_authority::Resource::Worktree",
+    "indexed_authority::Resource::Worktree::0",
+    "indexed_authority::Resource::Worktree::1",
+    "indexed_authority::Resource::Home",
+    "indexed_authority::Resource::Home::0",
+    "indexed_authority::Resource::Skill",
+    "indexed_authority::Resource::Skill::0",
+    "indexed_authority::Resource::Skill::1",
+    "indexed_authority::Resource::Process",
+    "indexed_authority::Resource::Process::0",
+    "indexed_authority::Resource::Process::1",
+    "indexed_authority::slot_identity",
+    "indexed_authority::pending_read",
+    "indexed_authority::target_read",
+    "indexed_authority::historical_worktree",
+    "indexed_authority::pending_member",
+    "indexed_authority::authority_bytes",
+    "indexed_authority::authority_column",
+    "indexed_authority::absence_bounds",
+    "indexed_authority::high_water",
+    "indexed_authority::creates_authority",
+    "indexed_authority::row_lineage",
+    "indexed_authority::endpoint_replaced",
+    "indexed_authority::resource_matches",
+    "indexed_authority::scope_uses_index",
+    "indexed_authority::historical_fence",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
 text = "Maintain runtime-local operation receipts and enforce filesystem, proxy, recovery and retained home rules."
 items = [
     "enforcement",

@@ -1,0 +1,7 @@
+--- a/src/indexed_authority.rs
++++ b/src/indexed_authority.rs
+@@ -142,3 +142,3 @@
+ pub fn creates_authority(records: usize) -> bool {
+-    records == 0
++    records != 0
+ }

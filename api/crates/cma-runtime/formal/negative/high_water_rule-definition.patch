@@ -1,0 +1,7 @@
+--- a/src/indexed_authority_spec.rs
++++ b/src/indexed_authority_spec.rs
+@@ -49,3 +49,3 @@
+ pub open spec fn high_water_rule(fences: &[u64], stored: u64, result: bool) -> bool {
+-    result <==> ((exists|i: int| 0 <= i < fences@.len() && #[trigger] fences@[i] == stored)
++    result ==> ((exists|i: int| 0 <= i < fences@.len() && #[trigger] fences@[i] == stored)
+         && (forall|i: int| 0 <= i < fences@.len() ==> #[trigger] fences@[i] <= stored))

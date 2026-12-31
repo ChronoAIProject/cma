@@ -1,0 +1,7 @@
+--- a/src/indexed_authority.rs
++++ b/src/indexed_authority.rs
+@@ -77,3 +77,3 @@
+ pub fn historical_worktree(worktree: Option<&str>, slot: Option<&str>, workspace: Option<&str>) -> bool {
+-    worktree.is_none() || (slot.is_some() && workspace.is_some())
++    worktree.is_none() || (slot.is_some() || workspace.is_some())
+ }

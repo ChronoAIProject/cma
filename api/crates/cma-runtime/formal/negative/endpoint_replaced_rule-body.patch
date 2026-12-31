@@ -1,0 +1,7 @@
+--- a/src/indexed_authority.rs
++++ b/src/indexed_authority.rs
+@@ -165,3 +165,3 @@
+         Endpoint::LatestPresent if matches!(disposition, Disposition::Present) => match current { Some(fence) => candidate >= fence, None => true },
+-        Endpoint::FirstAbsent if matches!(disposition, Disposition::Absent) => match current { Some(fence) => candidate < fence, None => true },
++        Endpoint::FirstAbsent if matches!(disposition, Disposition::Absent) => match current { Some(fence) => candidate <= fence, None => true },
+         Endpoint::LastAbsent if matches!(disposition, Disposition::Absent) => match current { Some(fence) => candidate >= fence, None => true },

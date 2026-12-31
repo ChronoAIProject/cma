@@ -1,0 +1,7 @@
+--- a/src/indexed_authority_spec.rs
++++ b/src/indexed_authority_spec.rs
+@@ -87,3 +87,3 @@
+ pub open spec fn historical_fence_rule(high: Option<&[u8]>, result: Option<u64>) -> bool {
+-    &&& (result == Some(0u64) <==> high is None)
++    &&& (result == Some(0u64) ==> high is None)
+     &&& (high is Some ==> crate::enforcement::fence_decoding_rule(high->Some_0@, result))

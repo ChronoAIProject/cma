@@ -1,0 +1,7 @@
+--- a/src/indexed_authority.rs
++++ b/src/indexed_authority.rs
+@@ -100,3 +100,3 @@
+         0 => (Disposition::Present, None),
+-        1 => (Disposition::Absent, Some(0)),
++        1 => (Disposition::Absent, Some(1)),
+         _ => (Disposition::Absent, Some(1)),

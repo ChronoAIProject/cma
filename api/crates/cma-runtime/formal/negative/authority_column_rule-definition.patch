@@ -1,0 +1,9 @@
+--- a/src/indexed_authority_spec.rs
++++ b/src/indexed_authority_spec.rs
+@@ -40,4 +40,4 @@
+     &&& (result.1 is None <==> column == 0)
+-    &&& (result.1 == Some(0usize) <==> column == 1)
+-    &&& (result.1 == Some(1usize) <==> column >= 2)
++    &&& (result.1 == Some(0usize) ==> column == 1)
++    &&& (column >= 2 ==> result.1 == Some(1usize))
+ }

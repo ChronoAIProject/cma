@@ -1,0 +1,7 @@
+--- a/src/indexed_authority.rs
++++ b/src/indexed_authority.rs
+@@ -188,3 +188,3 @@
+         (Resource::Home(x), Resource::Home(y)) => x == y,
+-        (Resource::Process(x, n), Resource::Process(y, m)) => x == y && n == m,
++        (Resource::Process(x, n), Resource::Process(y, m)) => x == y,
+         _ => false,

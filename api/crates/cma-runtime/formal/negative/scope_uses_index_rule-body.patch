@@ -1,0 +1,7 @@
+--- a/src/indexed_authority.rs
++++ b/src/indexed_authority.rs
+@@ -196,3 +196,3 @@
+ pub fn scope_uses_index(scope: Scope<'_>) -> bool {
+-    matches!(scope, Scope::Workspace | Scope::Slot(_))
++    matches!(scope, Scope::Workspace)
+ }

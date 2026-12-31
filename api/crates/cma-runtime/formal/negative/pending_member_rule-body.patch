@@ -1,0 +1,7 @@
+--- a/src/indexed_authority.rs
++++ b/src/indexed_authority.rs
+@@ -84,3 +84,3 @@
+     match (member, target) {
+-        (Some(member), Some(target)) => member == target,
++        (Some(member), Some(target)) => member != target,
+         _ => true,

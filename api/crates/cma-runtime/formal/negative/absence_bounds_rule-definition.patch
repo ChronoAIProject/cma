@@ -1,0 +1,7 @@
+--- a/src/indexed_authority_spec.rs
++++ b/src/indexed_authority_spec.rs
+@@ -45,3 +45,3 @@
+ pub open spec fn absence_bounds_rule(first: Option<u64>, last: Option<u64>, result: bool) -> bool {
+-    result <==> ((first is Some <==> last is Some) && (first is Some ==> first->Some_0 <= last->Some_0))
++    result ==> ((first is Some <==> last is Some) && (first is Some ==> first->Some_0 <= last->Some_0))
+ }

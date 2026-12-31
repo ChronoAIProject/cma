@@ -1,0 +1,7 @@
+--- a/src/indexed_authority.rs
++++ b/src/indexed_authority.rs
+@@ -110,3 +110,3 @@
+         (None, None) => true,
+-        (Some(a), Some(b)) => a <= b,
++        (Some(a), Some(b)) => a < b,
+         _ => false,

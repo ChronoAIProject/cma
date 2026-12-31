@@ -1,0 +1,7 @@
+--- a/src/indexed_authority.rs
++++ b/src/indexed_authority.rs
+@@ -65,3 +65,3 @@
+ pub fn target_read(held: bool, pending: bool, scope: Scope<'_>, descendants: Descendants) -> TargetRead {
+-    if held || pending {
++    if held && pending {
+         TargetRead::Hold

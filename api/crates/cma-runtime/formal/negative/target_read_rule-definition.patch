@@ -1,0 +1,9 @@
+--- a/src/indexed_authority_spec.rs
++++ b/src/indexed_authority_spec.rs
+@@ -21,4 +21,4 @@
+     &&& (result is Hold <==> held || pending)
+-    &&& (result is Descendants <==> !held && !pending && scan)
+-    &&& (result is Clear <==> !held && !pending && !scan)
++    &&& (result is Descendants ==> !held && !pending && scan)
++    &&& (!held && !pending && !scan ==> result is Clear)
+ }

@@ -1,0 +1,7 @@
+--- a/src/indexed_authority.rs
++++ b/src/indexed_authority.rs
+@@ -46,3 +46,3 @@
+         Scope::Sandbox | Scope::Credential => match descendants {
+-            Descendants::Invalidate => PendingRead::Global,
++            Descendants::Invalidate => PendingRead::Skip,
+             _ => PendingRead::Skip,

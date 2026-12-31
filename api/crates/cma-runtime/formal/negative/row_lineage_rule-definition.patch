@@ -1,0 +1,7 @@
+--- a/src/indexed_authority_spec.rs
++++ b/src/indexed_authority_spec.rs
+@@ -58,3 +58,3 @@
+ pub open spec fn row_lineage_rule(fence: u64, observed: Disposition, expected: Disposition, scope: u64, stored_scope: u64, result: bool) -> bool {
+-    result <==> (fence > 0 && (observed, scope) == (expected, stored_scope))
++    result ==> (fence > 0 && (observed, scope) == (expected, stored_scope))
+ }
