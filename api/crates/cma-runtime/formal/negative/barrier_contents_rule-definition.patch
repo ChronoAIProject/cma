@@ -3,5 +3,5 @@
 @@ -115,3 +115,3 @@
  ) -> &'a [u8] {
 -    if exists |j: int| 0 <= j < paths.len() && descriptor_path_rule(path, #[trigger] paths[j]@) {
-+    if exists |j: int| 0 == j < paths.len() && descriptor_path_rule(path, #[trigger] paths[j]@) {
++    if exists |j: int| j == 0 && j < paths.len() && descriptor_path_rule(path, #[trigger] paths[j]@) {
          historical
