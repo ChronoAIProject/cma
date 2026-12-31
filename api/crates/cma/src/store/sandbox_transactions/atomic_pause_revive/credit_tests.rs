@@ -119,7 +119,8 @@ impl OwnerCreditStanding for Standing {
         assert_eq!(target.sandbox, self.sandbox);
         // A real write in the supplied session checks that refusal aborts
         // the same transaction that would otherwise publish the Pause.
-        self.database
+        let database = session.client().database(self.database.name());
+        database
             .collection::<mongodb::bson::Document>(FENCES)
             .insert_one(doc! { "revision": i64::try_from(observation.revision).unwrap() })
             .session(session)
@@ -128,7 +129,7 @@ impl OwnerCreditStanding for Standing {
         if !self.allow_fence.load(Ordering::SeqCst) {
             return Ok(false);
         }
-        let store = standing_store(&session.client().database(self.database.name()));
+        let store = standing_store(&database);
         let current = store
             .read_in_session(session, payer.as_str())
             .await
@@ -415,34 +416,84 @@ async fn credit_pause_verifies_exact_settled_interrupt() {
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn credit_interrupt_authority_uses_the_committed_target_after_top_up() {
     use crate::store::sandbox_mongo::start_transaction;
-    use crate::store::sandbox_mongo_integration_tests::command_ledger_tests::{
-        record, work_tests::live_request,
+    use crate::store::sandbox_mongo_integration_tests::{
+        command_ledger_tests::{
+            execution_tests::fixture_interruptible_command_execution, record,
+            work_tests::live_request,
+        },
+        ready_workspace,
+        sandbox_lifecycle_tests::active_pause_fixture_with,
     };
     use layer2_core::sandbox::{
         agent_io::{
-            AgentCommandStore, AgentCommandWorkerStore, CommandClaimRequest, CommandLedgerError,
+            AgentCommandAuthorizer, AgentCommandEnvelope, AgentCommandStore, AgentCommandWorker,
+            CommandAuthorizationError, CommandLedgerError,
         },
-        store::{
-            AgentConversationMutation, AgentConversationStore, AgentStore, SandboxMutationGuard,
-        },
-        AgentLogKind, AgentOperationDelivery, AgentOperationIntent, AgentOperationKind,
-        AgentOperationRecord, AgentStatus,
+        store::{AgentStore, WorkspaceStore, WorktreeStore},
+        Worktree, WorktreeStatus,
     };
-    use std::time::{Duration, SystemTime};
+    use layer2_core::{Caller, RuntimeCapabilities, RuntimeCapability};
+    use layer3_adapter::{ConversationInput, ConversationInputSender};
+    use std::time::{Duration, UNIX_EPOCH};
+
+    struct InternalOnly;
+    #[async_trait::async_trait]
+    impl AgentCommandAuthorizer for InternalOnly {
+        async fn authorize_command(
+            &self,
+            _: &AgentCommandEnvelope,
+        ) -> std::result::Result<Caller, CommandAuthorizationError> {
+            panic!("the committed credit Interrupt must not request personal custody");
+        }
+    }
 
     let uri = std::env::var("CHRONO_TEST_MONGODB_URI").expect("disposable MongoDB replica set");
     let client = Client::with_uri_str(&uri).await.unwrap();
     let name = format!("credit_interrupt_{}", uuid::Uuid::new_v4().simple());
     let database = client.database(&name);
-    let store = MongoSandboxStore::open(&client, &name).await.unwrap();
+    let store = Arc::new(MongoSandboxStore::open(&client, &name).await.unwrap());
     store.install_sandbox_admission_routing_fixture().unwrap();
     database.create_collection(FENCES).await.unwrap();
     database
         .create_collection(CREDIT_STANDING_COLLECTION)
         .await
         .unwrap();
-    let (sandbox, agents) = active_pause_fixture(&store, "credit_interrupt").await;
+    let (sandbox, agents) = active_pause_fixture_with(&store, "credit_interrupt", |agent| {
+        agent.capabilities = RuntimeCapabilities::new([
+            RuntimeCapability::Conversation,
+            RuntimeCapability::Interrupt,
+        ]);
+    })
+    .await;
     let agent = &agents[0];
+    let workspace = ready_workspace(&sandbox, agent.workspace_id.as_str(), "credit-interrupt");
+    store.create_workspace(workspace).await.unwrap();
+    store
+        .create_worktree(Worktree {
+            id: agent.worktree_id.clone(),
+            workspace_id: agent.workspace_id.clone(),
+            sandbox_id: sandbox.id.clone(),
+            owner: sandbox.owner.clone(),
+            name: "credit-interrupt-worktree".into(),
+            path: "/home/cma/project/.worktrees/credit".into(),
+            branch: "cma/credit".into(),
+            base_commit: "0123456789abcdef".into(),
+            status: WorktreeStatus::Ready,
+            agent_id: Some(agent.id.clone()),
+            revision: 1,
+        })
+        .await
+        .unwrap();
+
+    let cancels = Arc::new(AtomicUsize::new(0));
+    let count = cancels.clone();
+    let input = ConversationInputSender::spawn(4, move |input| {
+        if matches!(input, ConversationInput::Cancel) {
+            count.fetch_add(1, Ordering::SeqCst);
+        }
+        async { Ok(()) }
+    });
+    let (mut execution, _) = fixture_interruptible_command_execution(&store, agent, input);
     let source = record(
         store
             .reserve_command(live_request(agent, &sandbox, "source"))
@@ -456,76 +507,20 @@ async fn credit_interrupt_authority_uses_the_committed_target_after_top_up() {
             .unwrap(),
         None
     );
-    let now = SystemTime::now();
-    let claimed = store
-        .claim_next_command(CommandClaimRequest {
-            agent_id: agent.id.clone(),
-            holder: "credit-interrupt-fixture".into(),
-            now: layer2_core::rfc3339_at(now),
-            expires_at: layer2_core::rfc3339_at(now + Duration::from_secs(30)),
-        })
-        .await
-        .unwrap()
-        .unwrap();
-    let claim = claimed.work.lease.unwrap().claim;
-    let at = layer2_core::now_rfc3339();
-    let mut working = agent.clone();
-    let sequence = agent.conversation.last_seq + 1;
-    let turn = sequence + 1;
-    let generation = agent.conversation.runtime_generation.unwrap();
-    working
-        .transition(AgentStatus::Working, at.clone(), None)
-        .unwrap();
-    working.conversation.active_turn = Some(turn);
-    working.conversation.operation = Some(
-        AgentOperationRecord::new(
-            sequence,
-            generation,
-            turn,
-            AgentOperationIntent::send_message("Inspect this."),
-            at.clone(),
-        )
-        .unwrap(),
-    );
-    working.conversation.last_seq += 4;
-    store
-        .commit_agent_conversation(AgentConversationMutation {
-            settings_fence: None,
-            command_claim: Some(claim.clone()),
-            execution_fence: None,
-            trigger_execution_fence: None,
-            admission_guard: Some(SandboxMutationGuard::capture(&sandbox)),
-            expected_agent_revision: agent.revision,
-            expected_last_seq: agent.conversation.last_seq,
-            runtime_generation: generation,
-            agent: working,
-            appended_at: at,
-            agent_logs: vec![
-                AgentLogKind::OperationDeliveryChanged {
-                    operation_sequence: sequence,
-                    operation: AgentOperationKind::SendMessage,
-                    state: AgentOperationDelivery::DispatchFenced,
-                },
-                AgentLogKind::TurnStarted {
-                    model: Some(agent.settings().model),
-                    turn_sequence: turn,
-                    origin_key: Some(format!("command:{}", claim.command_id.as_str())),
-                },
-                AgentLogKind::OwnerMessage {
-                    content: "Inspect this.".into(),
-                },
-                AgentLogKind::StatusChanged {
-                    from: AgentStatus::Ready,
-                    to: AgentStatus::Working,
-                },
-            ],
-        })
+    let worker =
+        AgentCommandWorker::new(store.clone(), execution.clone(), "credit-source".into()).unwrap();
+    worker
+        .run_scheduled(&source.receipt.envelope.command_id)
         .await
         .unwrap();
-    store
-        .release_command_claim(&claim, layer2_core::now_rfc3339())
-        .await
-        .unwrap();
+    drop(worker);
+
+    let active = store.get_agent(&agent.id).await.unwrap().unwrap();
+    let turn = active
+        .conversation
+        .active_turn
+        .expect("source was published");
+    let generation = active.conversation.runtime_generation.unwrap();
 
     let standing = Arc::new(Standing {
         payer: sandbox.owner.clone(),
@@ -643,8 +638,10 @@ async fn credit_interrupt_authority_uses_the_committed_target_after_top_up() {
         store.read_credit_interrupt_authority(&altered).await,
         Err(CommandLedgerError::StaleClaim)
     );
-    let mut extended = saved;
-    extended.queue_deadline = layer2_core::rfc3339_at(SystemTime::now() + Duration::from_secs(600));
+    let mut extended = saved.clone();
+    let deadline = layer2_core::seconds_from_rfc3339(&saved.queue_deadline).unwrap();
+    extended.queue_deadline =
+        layer2_core::rfc3339_at(UNIX_EPOCH + Duration::from_secs(deadline + 60));
     assert_eq!(
         store.read_credit_interrupt_authority(&extended).await,
         Err(CommandLedgerError::StaleClaim)
@@ -658,6 +655,51 @@ async fn credit_interrupt_authority_uses_the_committed_target_after_top_up() {
             .conversation
             .active_turn,
         Some(turn)
+    );
+    Arc::get_mut(&mut execution).unwrap().authority = Arc::new(InternalOnly);
+    let worker =
+        AgentCommandWorker::new(store.clone(), execution, "credit-interrupt".into()).unwrap();
+    let command = &saved.receipt.envelope.command_id;
+    worker.run_scheduled(command).await.unwrap();
+    let dispatched = store.get_command(command).await.unwrap().unwrap();
+    assert_eq!(dispatched.receipt, saved.receipt);
+    assert_eq!(dispatched.queue_deadline, saved.queue_deadline);
+    let dispatch = dispatched.work.dispatch.unwrap();
+    assert_eq!(dispatch.turn_sequence, turn);
+    assert_eq!(dispatch.runtime_generation, generation);
+    let row = store
+        .agent_commands
+        .find_one(doc! { "_id": command.as_str() })
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        row.get_document("turn_cancel")
+            .unwrap()
+            .get("credit_stop_dispatch"),
+        Some(&mongodb::bson::serialize_to_bson(&dispatch).unwrap())
+    );
+    assert_eq!(
+        store
+            .command_authorization_audits
+            .count_documents(doc! { "command_id": command.as_str() })
+            .await
+            .unwrap(),
+        0
+    );
+    worker.run_scheduled(command).await.unwrap();
+    assert_eq!(cancels.load(Ordering::SeqCst), 1);
+    store
+        .agent_commands
+        .update_one(
+            doc! { "_id": command.as_str() },
+            doc! { "$unset": { "turn_cancel.credit_stop_dispatch": "" } },
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        store.read_credit_interrupt_authority(&saved).await,
+        Err(CommandLedgerError::Corrupt)
     );
     database.drop().await.unwrap();
 }

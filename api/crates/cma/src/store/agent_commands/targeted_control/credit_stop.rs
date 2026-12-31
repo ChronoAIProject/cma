@@ -31,7 +31,7 @@ use super::super::{control_resources, records, ApplyError};
 use super::{apply, checked_cancel, Mode};
 
 mod authority;
-pub(super) use authority::retained_credit_stop;
+pub(in crate::store::agent_commands) use authority::retained_credit_stop;
 
 const CREDIT_ACTOR: &str = "cma-credit-stop";
 

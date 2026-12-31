@@ -19,6 +19,7 @@ use crate::store::sandbox_mongo::{
 mod apply;
 pub(super) use apply::binding;
 mod credit_stop;
+pub(super) use credit_stop::retained_credit_stop;
 mod fences;
 mod publication;
 pub(super) use publication::recover_missed_interrupt;

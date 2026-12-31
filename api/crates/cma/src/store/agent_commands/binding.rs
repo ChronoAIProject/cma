@@ -474,6 +474,15 @@ pub(in crate::store) async fn bind(
         mutation,
         &layer2_core::now_rfc3339(),
     )?;
+    if credit_reservation {
+        if pending.is_some() {
+            worker_apply::write(store, &command, revision, &lane, session).await?;
+        } else {
+            worker_apply::write_command(store, &command, revision, session).await?;
+        }
+        record_credit_dispatch(store, &command, &dispatch, session).await?;
+        return Ok(Some(dispatch));
+    }
     if command.receipt.envelope.has_guild_launch_authority()
         && matches!(
             command.receipt.envelope.command,
@@ -512,6 +521,36 @@ pub(in crate::store) async fn bind(
         }
     }
     Ok(Some(dispatch))
+}
+
+// formal: blocked — Persist the dispatch of the verified internal Interrupt with the original command and claim. | MongoDB driver | Use the same guarded command transaction and its existing typed dispatch. | credit_interrupt_authority_uses_the_committed_target_after_top_up
+async fn record_credit_dispatch(
+    store: &MongoSandboxStore,
+    command: &AdmittedAgentCommand,
+    dispatch: &CommandDispatch,
+    session: &mut ClientSession,
+) -> Result<(), ApplyError> {
+    let revision = signed(command.revision, "credit interrupt revision")
+        .map_err(|_| CommandLedgerError::Corrupt)?;
+    let dispatch = record_bson(dispatch).map_err(|_| CommandLedgerError::Corrupt)?;
+    let write = store
+        .agent_commands
+        .update_one(
+            doc! {
+                "_id": command.receipt.envelope.command_id.as_str(),
+                "revision": revision,
+                "record.work.dispatch": &dispatch,
+                "turn_cancel.credit_stop": { "$exists": true },
+                "turn_cancel.credit_stop_dispatch": { "$exists": false },
+            },
+            doc! { "$set": { "turn_cancel.credit_stop_dispatch": dispatch } },
+        )
+        .session(session)
+        .await?;
+    if write.matched_count != 1 {
+        return Err(CommandLedgerError::StaleClaim.into());
+    }
+    Ok(())
 }
 
 /// The command identity is part of ambiguous-commit proof. Two identical

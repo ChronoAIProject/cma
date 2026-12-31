@@ -3,7 +3,8 @@ use cma_core_store::credit_standing::{
 };
 use layer2_core::resource_access::{ResourceActor, ResourceOwner, ResourcePolicyFence};
 use layer2_core::sandbox::agent_io::{
-    command_key_digest, AdmittedAgentCommand, AgentCommand, AgentSourceKind, CommandLedgerError,
+    command_key_digest, AdmittedAgentCommand, AgentCommand, AgentSourceKind, CommandDispatch,
+    CommandLedgerError,
 };
 use layer2_core::{SandboxId, SubjectId};
 use mongodb::{
@@ -33,15 +34,17 @@ struct CreditReservation {
 }
 
 // formal: blocked — Decode the private credit reservation and verify the original command identity. | BSON codec | Bind the existing targeted-control receipt and typed episode to the same deterministic identifiers. | credit_pause_verifies_exact_settled_interrupt
-pub(in crate::store::agent_commands::targeted_control) fn retained_credit_stop(
+pub(in crate::store::agent_commands) fn retained_credit_stop(
     row: &Document,
     record: &AdmittedAgentCommand,
 ) -> Result<Option<CreditInterruptAuthority>, CommandLedgerError> {
-    let Some(value) = row
-        .get_document("turn_cancel")
-        .ok()
-        .and_then(|cancel| cancel.get("credit_stop"))
-    else {
+    let Ok(cancel_row) = row.get_document("turn_cancel") else {
+        return Ok(None);
+    };
+    let Some(value) = cancel_row.get("credit_stop") else {
+        if cancel_row.contains_key("credit_stop_dispatch") {
+            return Err(CommandLedgerError::Corrupt);
+        }
         return Ok(None);
     };
     let saved: CreditReservation = mongodb::bson::deserialize_from_bson(value.clone())
@@ -49,6 +52,14 @@ pub(in crate::store::agent_commands::targeted_control) fn retained_credit_stop(
     let Some((binding, cancel)) = read_turn_cancel(row, record)? else {
         return Err(CommandLedgerError::Corrupt);
     };
+    let dispatched: Option<CommandDispatch> = cancel_row
+        .get("credit_stop_dispatch")
+        .map(|value| mongodb::bson::deserialize_from_bson(value.clone()))
+        .transpose()
+        .map_err(|_| CommandLedgerError::Corrupt)?;
+    if dispatched != record.work.dispatch {
+        return Err(CommandLedgerError::Corrupt);
+    }
     let envelope = &record.receipt.envelope;
     let payer = SubjectId::new(saved.payer.as_str());
     let target = CreditStopTarget {
