@@ -52,6 +52,31 @@ async fn startup_permit_takes_priority_over_shared_admission() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn startup_work_keeps_its_reserved_lane_until_it_drops() {
+    let work = BackgroundWork::new(
+        BackgroundBudget::with_concurrency(2),
+        "dedicated-startup",
+        Duration::from_secs(1),
+        Duration::from_secs(30),
+    );
+    let reserved = work.reserve_startup_attempt().expect("one dedicated slot");
+    assert!(work.reserve_startup_attempt().is_none());
+
+    let permit = reserved.acquire_startup_permit().await;
+    assert_eq!(
+        reserved
+            .run_resumable_with_permit(Some(permit), || async { Ok(true) })
+            .await
+            .unwrap(),
+        Some(true),
+    );
+    assert!(work.reserve_startup_attempt().is_none());
+
+    drop(reserved);
+    assert!(work.reserve_startup_attempt().is_some());
+}
+
+#[tokio::test(start_paused = true)]
 async fn cancelled_attempt_defers_the_sweep() {
     let work = BackgroundWork::new(
         BackgroundBudget::new(),
