@@ -25,6 +25,7 @@ use layer2_core::{
 use mongodb::bson::{Bson, Document, RawDocumentBuf};
 use std::time::Duration;
 
+pub mod history;
 pub mod rules;
 use rules::{
     audited_capacity, capacity_expected, capacity_marker, digest_kept, failure_detail,

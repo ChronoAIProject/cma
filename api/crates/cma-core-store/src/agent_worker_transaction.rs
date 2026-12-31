@@ -7,3 +7,4 @@ pub mod publication_log;
 pub mod retry_audit;
 pub mod sign_in;
 pub mod skill_result;
+pub mod title_history;

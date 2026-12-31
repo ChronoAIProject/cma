@@ -1,0 +1,7 @@
+--- a/src/agent_control_retry/history/rules_spec.rs
++++ b/src/agent_control_retry/history/rules_spec.rs
+@@ -18,3 +18,3 @@
+         HistoryEnd::Invalid => same_end && (checked matches Some((_, valid)) && !valid),
+-        HistoryEnd::Moved => !same_end || checked is None,
++        HistoryEnd::Moved => true,
+     }

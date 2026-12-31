@@ -942,6 +942,8 @@ mod recovery_presence_client;
 mod recovery_discovery_client;
 mod agent_inspection_park_client;
 mod retry_audit_client;
+mod retry_history_client;
+mod title_history_client;
 mod retry_audit_telemetry_client;
 mod publication_log_client;
 mod failure_pacing_client;

@@ -40,13 +40,11 @@ pub(super) use restart_dispatch::{
 };
 
 mod retry;
-mod retry_history;
 
 use cma_core_store::agent_control_retry::{
-    is_capacity_marker, legacy_capacity_hint, legacy_retry_capacity, published_head_matches,
-    retained_retry_matches, retry_admitted, retry_delay, retry_logs,
-    rules::{history_kept, starts_now},
-    same_operation, segmented_retry_capacity, select_capacity_marker, RETRY_FIELD,
+    is_capacity_marker, legacy_retry_capacity, published_head_matches, retry_admitted, retry_delay,
+    retry_logs, rules::starts_now, same_operation, segmented_retry_capacity,
+    select_capacity_marker, RETRY_FIELD,
 };
 
 pub(in crate::store) async fn legacy_publication_matches(

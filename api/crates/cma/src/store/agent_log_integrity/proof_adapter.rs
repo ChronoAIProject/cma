@@ -47,6 +47,27 @@ impl CompleteLogReader for MongoSandboxStore {
             caller, self, agent_id, through, session, visit,
         ))
     }
+
+    // formal: no decision — Forward the complete scan with the damage policy of the caller.
+    fn scan_in_transaction<'a>(
+        &'a self,
+        caller: ScanCaller,
+        agent_id: &'a AgentId,
+        through: u64,
+        session: &'a mut ClientSession,
+        failure_policy: IntegrityFailurePolicy,
+        visit: &'a mut LogVisit<'a>,
+    ) -> BoxFuture<'a, Result<LogSummary, TransactionLogError>> {
+        Box::pin(scan_complete_log_with_policy(
+            caller,
+            self,
+            agent_id,
+            through,
+            session,
+            failure_policy,
+            visit,
+        ))
+    }
 }
 
 impl LegacyProofStore for MongoSandboxStore {

@@ -1545,10 +1545,16 @@ mod retirement_credential_marker;
 mod retirement_parent_custody;
 #[path = "boundary/retirement_prefetch.rs"]
 mod retirement_prefetch;
+#[path = "boundary/history_log.rs"]
+mod history_log;
 #[path = "boundary/retry_audit.rs"]
 mod retry_audit;
 #[path = "boundary/retry_audit_telemetry.rs"]
 mod retry_audit_telemetry;
+#[path = "boundary/retry_history.rs"]
+mod retry_history;
+#[path = "boundary/title_history.rs"]
+mod title_history;
 #[path = "boundary/runtime_attachment.rs"]
 mod runtime_attachment;
 #[path = "boundary/runtime_cutover.rs"]

@@ -1,0 +1,7 @@
+--- a/src/agent_control_retry/history/rules.rs
++++ b/src/agent_control_retry/history/rules.rs
+@@ -44,3 +44,3 @@
+ pub fn scan_reason<C>(full: bool, capacity: C, publication: C) -> C {
+-    if full {
++    if !full {
+         capacity

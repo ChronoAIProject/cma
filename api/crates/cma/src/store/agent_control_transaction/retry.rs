@@ -1,4 +1,3 @@
-use super::retry_history::legacy_history;
 use super::*;
 use crate::store::agent_log_segments::transaction_scope::StoreScope;
 use crate::store::{
@@ -22,6 +21,7 @@ use crate::store::{
 use cma_am_mongo_primitives::guarded::{
     lifecycle_admission_filter, FenceCheck, GuardedWriteError, TransitionOutcome,
 };
+use cma_core_store::agent_control_retry::history::{legacy_history, RetriedControl};
 use layer2_core::sandbox::{lifecycle::ActiveOpLease, AgentLogEntry};
 use mongodb::{
     bson::{Bson, Document, RawDocumentBuf, Timestamp},
@@ -378,10 +378,21 @@ impl MongoSandboxStore {
             } else {
                 let session = scope.release();
                 let retained_marker = is_capacity_marker(observed_tail);
-                let (summary, audited_at) =
-                    legacy_history(self, agent, lease, &row, observed_tail, &pending, session)
-                        .await
-                        .map_err(attempt_log)?;
+                let (summary, audited_at) = legacy_history(
+                    self,
+                    RetriedControl {
+                        agent,
+                        lease,
+                        row: &row,
+                        observed_tail,
+                        pending: &pending,
+                        bounded: self.bounded_close_retries,
+                        audits: &self.retry_audits,
+                    },
+                    session,
+                )
+                .await
+                .map_err(attempt_log)?;
                 let capacity = legacy_retry_capacity(retained_marker, || {
                     ensure_append_capacity(&summary, &pending, AppendCapacity::Normal)
                 })?;
