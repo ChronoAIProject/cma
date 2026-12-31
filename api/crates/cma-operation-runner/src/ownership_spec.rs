@@ -46,7 +46,7 @@ pub open spec fn retry_evidence_action_result<Evidence>(
     retained: Option<Evidence>, registered: usize, action: RetryEvidenceAction<Evidence>,
 ) -> bool {
     &&& (action is Reuse <==> retained is Some)
-    &&& (action is Reuse ==> action->Reuse_0 == retained->Some_0)
+    &&& (action matches RetryEvidenceAction::Reuse(evidence) ==> retained == Some(evidence))
     &&& (action is Install <==> retained is None && registered == 0)
     &&& (action is Refuse <==> retained is None && registered != 0)
 }
