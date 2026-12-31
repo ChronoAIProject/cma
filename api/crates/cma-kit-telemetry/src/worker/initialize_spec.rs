@@ -20,4 +20,18 @@ pub open spec fn worker_initialization_rule(
     &&& metrics[6].2->Some_0@ == "reconciliation"@
 }
 
+pub open spec fn initial_observation_rule(
+    worker: &str, metric: InitialMetric, result: InitialObservation,
+) -> bool {
+    &&& result.name@ == metric.0@
+    &&& result.worker.0@ == "worker"@
+    &&& result.worker.1@ == worker@
+    &&& (result.phase.is_none() <==> metric.2.is_none())
+    &&& (result.phase matches Some((label, phase)) ==> {
+        label@ == "phase"@ && phase@ == metric.2->Some_0@
+    })
+    &&& result.write == metric.1
+    &&& result.value == 0
+}
+
 }

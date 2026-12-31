@@ -127,7 +127,10 @@ pub fn check_completion_gauge(worker: &'static str, phase: &'static str, outcome
 
 use cma_kit_telemetry::{
     background_labels, scoped_context,
-    worker::{worker_drop_plan, worker_initialization, worker_queue_plan, worker_start_plan},
+    worker::{
+        initial_observation, worker_drop_plan, worker_initialization, worker_queue_plan,
+        worker_start_plan, InitialWrite,
+    },
 };
 
 verus! {
@@ -163,6 +166,18 @@ pub fn check_worker_initialization(worker: &'static str) {
     assert(example@ == "observer"@ && series@[0].0@ == "cma_worker_alive"@ // checks worker_initialization_rule with check_worker_initialization in worker_initialization_records_supplied_workers_at_zero
         && series@[4].2->Some_0@ == "discovery"@ && series@[5].2->Some_0@ == "execution"@
         && series@[6].2->Some_0@ == "reconciliation"@);
+}
+
+pub fn check_initial_observation(name: &'static str, worker: &'static str, phase: &'static str) {
+    let gauge = initial_observation(worker, (name, InitialWrite::Gauge, Some(phase)));
+    assert(gauge.name@ == name@ && gauge.worker.0@ == "worker"@ && gauge.worker.1@ == worker@
+        && (gauge.phase matches Some((key, value)) && key@ == "phase"@ && value@ == phase@)
+        && gauge.write is Gauge);
+    assert(gauge.value == 0); // checks initial_observation_rule with check_initial_observation in worker_initialization_records_supplied_workers_at_zero
+
+    let counter = initial_observation("observer", ("restarts", InitialWrite::Counter, None));
+    assert(counter.name@ == "restarts"@ && counter.worker.1@ == "observer"@
+        && counter.phase.is_none() && counter.write is Counter);
 }
 
 pub fn check_background_labels() {

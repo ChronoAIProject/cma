@@ -1,0 +1,7 @@
+--- a/src/worker/initialize.rs
++++ b/src/worker/initialize.rs
+@@ -77,3 +77,3 @@
+         write,
+-        value: 0,
++        value: 1,
+     }

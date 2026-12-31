@@ -1,0 +1,7 @@
+--- a/src/worker/initialize_spec.rs
++++ b/src/worker/initialize_spec.rs
+@@ -33,3 +33,3 @@
+     &&& result.write == metric.1
+-    &&& result.value == 0
++    &&& result.value <= 1
+ }

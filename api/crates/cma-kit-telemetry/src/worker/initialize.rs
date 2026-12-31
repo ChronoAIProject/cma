@@ -51,19 +51,52 @@ pub fn worker_initialization(worker: &'static str) -> (&'static str, [InitialMet
     )
 }
 
-// formal: blocked — The metrics recorder applies worker_initialization in order using the original recorder metadata. | worker_initialization_records_supplied_workers_at_zero
+type MetricLabel = (&'static str, &'static str);
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct InitialObservation {
+    pub name: &'static str,
+    pub worker: MetricLabel,
+    pub phase: Option<MetricLabel>,
+    pub write: InitialWrite,
+    pub value: u64,
+}
+
+// Rule — Carry the original instrument, worker and optional phase with a zero-valued update.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures initial_observation_rule(worker, metric, result)))]
+pub fn initial_observation(worker: &'static str, metric: InitialMetric) -> InitialObservation {
+    let (name, write, phase) = metric;
+    let phase = match phase {
+        Some(phase) => Some(("phase", phase)),
+        None => None,
+    };
+    InitialObservation {
+        name,
+        worker: ("worker", worker),
+        phase,
+        write,
+        value: 0,
+    }
+}
+
+// formal: blocked — metrics::Key and metrics::with_recorder apply worker_initialization and initial_observation with the original recorder metadata. | worker_initialization_records_supplied_workers_at_zero
 pub fn initialize(workers: &[&'static str]) {
     for &worker in workers {
         let (worker, metrics) = worker_initialization(worker);
-        for (name, write, phase) in metrics {
-            let mut labels = vec![Label::new("worker", worker)];
-            if let Some(phase) = phase {
-                labels.push(Label::new("phase", phase));
-            }
-            let key = Key::from_parts(name, labels);
-            metrics::with_recorder(|recorder| match write {
-                InitialWrite::Gauge => recorder.register_gauge(&key, &METADATA).set(0),
-                InitialWrite::Counter => recorder.register_counter(&key, &METADATA).absolute(0),
+        for metric in metrics {
+            let observation = initial_observation(worker, metric);
+            let labels: Vec<_> = std::iter::once(observation.worker)
+                .chain(observation.phase)
+                .map(|(key, value)| Label::new(key, value))
+                .collect();
+            let key = Key::from_parts(observation.name, labels);
+            metrics::with_recorder(|recorder| match observation.write {
+                InitialWrite::Gauge => recorder
+                    .register_gauge(&key, &METADATA)
+                    .set(observation.value as f64),
+                InitialWrite::Counter => recorder
+                    .register_counter(&key, &METADATA)
+                    .absolute(observation.value),
             });
         }
     }
