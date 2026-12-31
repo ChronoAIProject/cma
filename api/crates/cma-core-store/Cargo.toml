@@ -881,9 +881,15 @@ check = "exports"
 text = "Check the original Agent projections and retained turn-timeout presence before retired Sandbox purge."
 items = [
     "turn_timeout_purge",
+    "turn_timeout_purge::PurgeAgentsError",
+    "turn_timeout_purge::PurgeAgentsError::Conflict",
+    "turn_timeout_purge::PurgeAgentsError::Driver",
+    "turn_timeout_purge::PurgeAgentsError::Driver::0",
+    "turn_timeout_purge::load_purgeable_agents",
     "turn_timeout_purge::agent_filter",
     "turn_timeout_purge::row_disposition",
     "turn_timeout_purge::rules",
+    "turn_timeout_purge::rules::decoded_row_purgeable",
     "turn_timeout_purge::rules::PurgeSelector",
     "turn_timeout_purge::rules::PurgeSelector::disjunction",
     "turn_timeout_purge::rules::PurgeSelector::mirrored_field",

@@ -22,7 +22,6 @@ use super::{
 #[path = "turn_timeouts/discovery_port.rs"]
 pub(crate) mod discovery;
 pub(in crate::store) mod floor;
-pub(in crate::store) mod purge;
 
 // formal: core — Apply the guarded commit result and confirm an unknown outcome through the original receipt read. | cma_core_store::turn_timeout_publication::rules::commit_action
 pub(crate) async fn settle(
