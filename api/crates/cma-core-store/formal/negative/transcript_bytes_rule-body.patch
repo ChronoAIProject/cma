@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/transcript_materialize/messages.rs
++++ b/src/agent_log_segments/transcript_materialize/messages.rs
+@@ -56,3 +56,3 @@
+         Some((text, has_agent_messages)) => {
+-            object.checked_add(text.checked_add(if has_agent_messages { 1 } else { 0 })?)?
++            object.checked_add(text)?
+         }

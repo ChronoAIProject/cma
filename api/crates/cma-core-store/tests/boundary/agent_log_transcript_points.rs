@@ -6,7 +6,7 @@ use layer2_core::sandbox::{
     store::SandboxStoreError, AgentLogTurnFacts, AgentTranscriptRole, AgentTurnOutcome,
 };
 
-fn facts() -> AgentLogTurnFacts {
+pub(super) fn facts() -> AgentLogTurnFacts {
     AgentLogTurnFacts {
         turn_sequence: 4,
         previous_turn: None,
