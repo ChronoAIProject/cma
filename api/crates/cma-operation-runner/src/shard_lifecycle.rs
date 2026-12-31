@@ -31,7 +31,11 @@ pub fn shard_sample_window(start_span_ns: i128, expiry_span_ns: i128) -> bool {
 /// Publish the exact resulting revision when the locked state changed it.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures shard_revision_notice_result(before, after, result)))]
 pub fn shard_revision_notice(before: u64, after: u64) -> Option<u64> {
-    (before != after).then_some(after)
+    if before == after {
+        None
+    } else {
+        Some(after)
+    }
 }
 
 /// Only a revised placement with a lane request needs a readiness sample.
