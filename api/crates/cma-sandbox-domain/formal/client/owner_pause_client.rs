@@ -1,7 +1,7 @@
 use cma_sandbox_domain::owner_pause::{
-    credit_active_turns, credit_pause_agent_ready,
+    credit_active_turns, credit_interrupt_target_matches, credit_pause_agent_ready,
     credit_drain_step, credit_pause_cause, credit_pause_episode_matches, credit_pause_target_matches, revive_may_write,
-    CreditDrainState, CreditDrainStep, CreditInterruptProgress, CreditPauseCoordinates,
+    CreditDrainState, CreditDrainStep, CreditInterruptCoordinates, CreditInterruptProgress, CreditInterruptSnapshot, CreditPauseCoordinates,
     CreditPauseSnapshot, OwnerPauseCause,
 };
 use cma_sandbox_domain::{status::{AgentStatus, SandboxStatus}, OpExecPhase};
@@ -100,6 +100,21 @@ fn check_credit_pause_target() {
     }));
     let absent = credit_pause_target_matches(target, None);
     assert(exact && !wrong_payer && !stale && !rolled && !absent); // checks credit_pause_target_rule with owner_pause_client::check_credit_pause_target in owner_pause::credit_pause_fresh_drain_requires_the_original_active_target
+}
+
+fn check_credit_interrupt_target(
+    target: CreditInterruptCoordinates<'_>,
+    observed: CreditInterruptSnapshot<'_>,
+) {
+    let accepted = credit_interrupt_target_matches(target, observed);
+    let ghost expected = target.payer@ == observed.payer@
+        && target.sandbox@ == observed.sandbox@
+        && target.agent@ == observed.agent@
+        && target.created_at@ == observed.created_at@
+        && observed.generation == Some(target.generation)
+        && observed.active_turn == Some(target.turn)
+        && target.generation > 0 && target.turn > 0;
+    assert(accepted == expected); // checks credit_interrupt_target_rule with owner_pause_client::check_credit_interrupt_target in owner_pause::credit_interrupt_matches_exact_agent_generation_and_turn
 }
 
 fn check_revive_credit_preflight(status: SandboxStatus, phase: Option<OpExecPhase>, runtime: bool, pending: bool) {

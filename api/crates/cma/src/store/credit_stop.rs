@@ -1,15 +1,16 @@
 //! Credit Pause authority and exact drain receipts at the Store boundary.
 
 use cma_core_store::credit_standing::owner_pause::{
-    credit_pause_cause, credit_pause_target_matches, CreditPauseCoordinates, CreditPauseSnapshot,
-    OwnerPauseCause,
+    credit_interrupt_target_matches, credit_pause_cause, credit_pause_target_matches,
+    CreditInterruptCoordinates, CreditInterruptSnapshot, CreditPauseCoordinates,
+    CreditPauseSnapshot, OwnerPauseCause,
 };
-use cma_core_store::credit_standing::{CreditObservation, CreditStopTarget};
+use cma_core_store::credit_standing::{CreditObservation, CreditStopAction, CreditStopTarget};
 use layer2_core::ids::AgentCommandId;
 use layer2_core::resource_access::ResourcePolicyFence;
 use layer2_core::sandbox::agent_io::TargetedResponse;
 use layer2_core::sandbox::store::SandboxStoreError;
-use layer2_core::sandbox::Sandbox;
+use layer2_core::sandbox::{Agent, Sandbox};
 use layer2_core::{AgentId, SubjectId};
 
 use super::{mongo_request_unavailable, MongoSandboxStore};
@@ -76,6 +77,41 @@ impl CreditPauseAuthority<'_> {
         let OwnerPauseCause::CreditStop(episode) = self.cause;
         sandbox_key(episode.key(), target)
     }
+}
+
+// formal: core — Pass the real stored Agent identity, conversation generation and active turn to the counted rule. | credit_interrupt_target_matches
+pub(super) fn matches_active_interrupt(
+    payer: &str,
+    target: &CreditStopTarget,
+    observed: &Agent,
+) -> bool {
+    let CreditStopAction::Interrupt {
+        agent,
+        agent_created_at,
+        agent_runtime_generation,
+        turn,
+    } = &target.action
+    else {
+        return false;
+    };
+    credit_interrupt_target_matches(
+        CreditInterruptCoordinates {
+            payer,
+            sandbox: target.sandbox.as_str(),
+            agent: agent.as_str(),
+            created_at: agent_created_at,
+            generation: *agent_runtime_generation,
+            turn: *turn,
+        },
+        CreditInterruptSnapshot {
+            payer: observed.owner.as_str(),
+            sandbox: observed.sandbox_id.as_str(),
+            agent: observed.id.as_str(),
+            created_at: &observed.created_at,
+            generation: observed.conversation.runtime_generation,
+            active_turn: observed.conversation.active_turn,
+        },
+    )
 }
 
 // formal: no decision — Serialize the same episode and Sandbox coordinates for admission and readback.

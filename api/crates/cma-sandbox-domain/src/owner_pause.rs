@@ -103,6 +103,46 @@ pub fn credit_pause_target_matches(
         && sandbox.generation_high_water == target.generation
 }
 
+/// The Agent identity and turn admitted for a targeted Credit Stop Interrupt.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug)]
+pub struct CreditInterruptCoordinates<'a> {
+    pub payer: &'a str,
+    pub sandbox: &'a str,
+    pub agent: &'a str,
+    pub created_at: &'a str,
+    pub generation: u64,
+    pub turn: u64,
+}
+
+/// Current Agent state read from the same snapshot as the Sandbox and response.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug)]
+pub struct CreditInterruptSnapshot<'a> {
+    pub payer: &'a str,
+    pub sandbox: &'a str,
+    pub agent: &'a str,
+    pub created_at: &'a str,
+    pub generation: Option<u64>,
+    pub active_turn: Option<u64>,
+}
+
+// Rule — A credit Interrupt authorizes one Agent birth, conversation generation and active turn under the original payer and Sandbox.
+#[cfg_attr(verus_keep_ghost, verus_spec(accepted => ensures credit_interrupt_target_rule(target, observed, accepted)))]
+pub fn credit_interrupt_target_matches(
+    target: CreditInterruptCoordinates<'_>,
+    observed: CreditInterruptSnapshot<'_>,
+) -> bool {
+    target.generation > 0
+        && target.turn > 0
+        && observed.payer == target.payer
+        && observed.sandbox == target.sandbox
+        && observed.agent == target.agent
+        && observed.created_at == target.created_at
+        && observed.generation == Some(target.generation)
+        && observed.active_turn == Some(target.turn)
+}
+
 // Rule — Select all observed active turns exactly once in Agent roster order.
 #[cfg_attr(verus_keep_ghost, verus_spec(selected => ensures credit_active_turns_rule(turns@, turns@.len() as int, selected@)))]
 pub fn credit_active_turns(turns: &[Option<u64>]) -> Vec<(usize, u64)> {

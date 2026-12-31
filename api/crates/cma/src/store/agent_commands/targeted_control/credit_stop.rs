@@ -18,7 +18,8 @@ use mongodb::{
 };
 
 use crate::store::credit_stop::{
-    matches_active_target, CreditInterruptProgress, CreditInterruptReceipt, CreditPauseAuthority,
+    matches_active_interrupt, matches_active_target, CreditInterruptProgress,
+    CreditInterruptReceipt, CreditPauseAuthority,
 };
 use crate::store::sandbox_mongo::{
     commit_transaction, is_confirmed_body_retry, start_transaction, CommitOutcome,
@@ -166,12 +167,7 @@ async fn stage_interrupt(
     let (payer, _, _) = episode.key();
     let (_, agent, parent, policy, _) =
         control_resources::read(store, agent_id, None, session).await?;
-    if !matches_active_target(payer, target, &parent)
-        || agent.owner != parent.owner
-        || agent.sandbox_id != parent.id
-        || agent.created_at != *agent_created_at
-        || agent.conversation.runtime_generation != Some(*agent_runtime_generation)
-    {
+    if !matches_active_target(payer, target, &parent) {
         return Ok((TargetChanged, false));
     }
     let sandbox_key = authority
@@ -231,7 +227,7 @@ async fn stage_interrupt(
             false,
         ));
     }
-    if agent.conversation.active_turn != Some(*turn) {
+    if !matches_active_interrupt(payer, target, &agent) {
         return Ok((TargetChanged, false));
     }
     let turn_i64 = crate::store::sandbox_mongo::signed(*turn, "credit interrupt turn")

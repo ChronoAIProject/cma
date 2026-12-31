@@ -51,6 +51,18 @@ pub open spec fn credit_pause_target_rule(
             && sandbox.generation_high_water == generation))
 }
 
+pub open spec fn credit_interrupt_target_rule(
+    target: CreditInterruptCoordinates<'_>,
+    observed: CreditInterruptSnapshot<'_>,
+    accepted: bool,
+) -> bool {
+    accepted <==> ((observed.payer@, observed.sandbox@, observed.agent@, observed.created_at@)
+        == (target.payer@, target.sandbox@, target.agent@, target.created_at@)
+        && (observed.generation matches Some(generation)
+            && generation == target.generation && generation > 0)
+        && (observed.active_turn matches Some(turn) && turn == target.turn && turn > 0))
+}
+
 pub open spec fn credit_active_turns_prefix(turns: Seq<Option<u64>>, end: int) -> Seq<(usize, u64)>
     decreases end
 {

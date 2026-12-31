@@ -1,6 +1,38 @@
 use cma_sandbox_domain::owner_pause::{credit_pause_agent_ready, credit_pause_cause, revive_may_write, OwnerPauseCause};
 
 #[test]
+fn credit_interrupt_matches_exact_agent_generation_and_turn() {
+    use cma_sandbox_domain::owner_pause::{
+        credit_interrupt_target_matches, CreditInterruptCoordinates, CreditInterruptSnapshot,
+    };
+
+    let target = CreditInterruptCoordinates {
+        payer: "payer", sandbox: "sandbox", agent: "agent", created_at: "birth",
+        generation: 12, turn: 36,
+    };
+    let observed = CreditInterruptSnapshot {
+        payer: target.payer, sandbox: target.sandbox, agent: target.agent,
+        created_at: target.created_at, generation: Some(12), active_turn: Some(36),
+    };
+    assert!(credit_interrupt_target_matches(target, observed));
+    for changed in [
+        CreditInterruptSnapshot { payer: "other", ..observed },
+        CreditInterruptSnapshot { sandbox: "other", ..observed },
+        CreditInterruptSnapshot { agent: "other", ..observed },
+        CreditInterruptSnapshot { created_at: "later", ..observed },
+        CreditInterruptSnapshot { generation: Some(13), ..observed },
+        CreditInterruptSnapshot { active_turn: Some(37), ..observed },
+        CreditInterruptSnapshot { active_turn: None, ..observed },
+    ] {
+        assert!(!credit_interrupt_target_matches(target, changed));
+    }
+    assert!(!credit_interrupt_target_matches(
+        CreditInterruptCoordinates { generation: 0, turn: 0, ..target },
+        CreditInterruptSnapshot { generation: Some(0), active_turn: Some(0), ..observed },
+    ));
+}
+
+#[test]
 fn credit_pause_agent_requires_a_settled_turn_and_writer() {
     use cma_sandbox_domain::status::AgentStatus::*;
 

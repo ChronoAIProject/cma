@@ -12,7 +12,9 @@ use mongodb::{
 };
 use serde::Deserialize;
 
-use crate::store::credit_stop::{matches_active_target, sandbox_key, CreditInterruptAuthority};
+use crate::store::credit_stop::{
+    matches_active_interrupt, matches_active_target, sandbox_key, CreditInterruptAuthority,
+};
 use crate::store::MongoSandboxStore;
 
 use super::super::read_turn_cancel;
@@ -158,11 +160,7 @@ async fn read_in_session(
         .transpose()
         .map_err(|_| CommandLedgerError::Corrupt)?;
     if !matches_active_target(authority.payer.as_str(), &authority.target, &parent)
-        || agent.owner != authority.payer
-        || agent.sandbox_id != authority.target.sandbox
-        || agent.created_at != binding.agent_created_at
-        || agent.conversation.runtime_generation != Some(cancel.runtime_generation)
-        || agent.conversation.active_turn != Some(binding.turn_sequence)
+        || !matches_active_interrupt(authority.payer.as_str(), &authority.target, &agent)
         || policy.as_ref().map_or(0, |policy| policy.revision) != authority.policy.policy_revision
         || policy
             .as_ref()
