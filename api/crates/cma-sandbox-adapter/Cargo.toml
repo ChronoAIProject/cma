@@ -655,3 +655,17 @@ items = [
     "codex_filesystem_policy",
     "codex_filesystem_policy::protect_provider_credentials",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Render hosted Codex Home and launch settings and select the ACP permission with the original credential ownership."
+items = [
+    "codex_hosted_runtime",
+    "codex_hosted_runtime::CodexRuntime",
+    "codex_hosted_runtime::CodexRuntime::new",
+    "codex_hosted_runtime::CodexRuntime::render_home",
+    "codex_hosted_runtime::CodexRuntime::render_process",
+    "codex_hosted_runtime::codex_already_initialized_error",
+    "codex_hosted_runtime_policy",
+    "codex_hosted_runtime_policy::codex_hosted_open",
+]

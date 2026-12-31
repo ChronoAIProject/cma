@@ -818,3 +818,6 @@ mod codex_prepared_adoption;
 
 #[path = "boundary/codex_filesystem.rs"]
 mod codex_filesystem;
+
+#[path = "boundary/codex_hosted_runtime.rs"]
+mod codex_hosted_runtime;

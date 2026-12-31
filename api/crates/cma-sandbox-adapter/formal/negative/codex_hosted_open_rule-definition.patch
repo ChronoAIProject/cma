@@ -1,0 +1,7 @@
+--- a/src/codex/hosted_runtime_policy_spec.rs
++++ b/src/codex/hosted_runtime_policy_spec.rs
+@@ -7,3 +7,3 @@
+ ) -> bool {
+-    settings.1 == own_credential
++    (!own_credential ==> !settings.1)
+         && (permission is Guarded ==> settings.0@ == "read-only"@)

@@ -29,9 +29,8 @@ mod home {
         codex_home::render_launch(request).map_err(Into::into)
     }
 }
-mod hosted_runtime;
 mod recovery;
-use hosted_runtime::CodexRuntime;
+use cma_sandbox_adapter::codex_hosted_runtime::CodexRuntime;
 
 use std::sync::Arc;
 

@@ -1,0 +1,7 @@
+--- a/src/codex/hosted_runtime_policy.rs
++++ b/src/codex/hosted_runtime_policy.rs
+@@ -17,3 +17,3 @@
+         PermissionLevel::Guarded => "read-only",
+-        PermissionLevel::Autonomous => "agent-full-access",
++        PermissionLevel::Autonomous => "read-only",
+     };

@@ -491,3 +491,4 @@ mod codex_home_plan_client;
 mod codex_prepared_paths_client;
 mod codex_prepared_adoption;
 mod codex_filesystem;
+mod codex_hosted_runtime;

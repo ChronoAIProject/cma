@@ -432,9 +432,7 @@ fn own_credentials_never_receive_the_managed_placeholder() {
 
 #[test]
 fn acp_open_settings_map_permissions_and_preserve_credential_ownership() {
-    let runtime = CodexRuntime {
-        config: CodexConfig::default(),
-    };
+    let runtime = CodexRuntime::new(CodexConfig::default());
     for (permission, expected_mode) in [
         (PermissionLevel::Guarded, "read-only"),
         (PermissionLevel::Autonomous, "agent-full-access"),
@@ -450,6 +448,18 @@ fn acp_open_settings_map_permissions_and_preserve_credential_ownership() {
                 .expect("Codex ACP settings render");
             assert_eq!(settings.permission_mode.as_deref(), Some(expected_mode));
             assert_eq!(settings.own_credential, own_credential);
+            assert_eq!(
+                settings.already_initialized_error,
+                Some(serde_json::json!({
+                    "code": -32603,
+                    "message": "Internal error",
+                    "data": { "details": "Already initialized" },
+                })),
+            );
+            assert_eq!(
+                settings.open_completion,
+                Some(crate::hosted::HostedOpenCompletionProtocol::V1),
+            );
         }
     }
 }

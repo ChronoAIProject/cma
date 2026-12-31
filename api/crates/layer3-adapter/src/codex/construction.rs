@@ -15,9 +15,7 @@ pub struct CodexAdapter {
 
 impl CodexAdapter {
     pub fn new(backend: Arc<dyn HostedBackend>, spec: CodexSandboxSpec) -> Self {
-        let runtime = Arc::new(CodexRuntime {
-            config: spec.config,
-        });
+        let runtime = Arc::new(CodexRuntime::new(spec.config));
         Self {
             hosted: HostedAdapter::new(backend, runtime, spec.deployment),
         }
@@ -72,5 +70,45 @@ impl CodexAdapter {
     ) -> Self {
         self.hosted = self.hosted.with_channel_tools(source);
         self
+    }
+}
+
+impl HostedAgentRuntime for CodexRuntime {
+    fn home_plan(&self, request: &AgentHomeRequest) -> crate::Result<AgentHomePlan> {
+        self.render_home(request).map_err(Into::into)
+    }
+
+    fn launch(&self, request: &AgentOpenRequest) -> crate::Result<AgentLaunch> {
+        self.render_process(request).map_err(Into::into)
+    }
+
+    fn open_settings(&self, request: &AgentOpenRequest) -> crate::Result<HostedAgentOpenSettings> {
+        use cma_sandbox_adapter::{
+            codex_hosted_runtime::codex_already_initialized_error,
+            codex_hosted_runtime_policy::codex_hosted_open,
+        };
+
+        let (permission_mode, own_credential) =
+            codex_hosted_open(request.options.permission, request.options.own_credential);
+        Ok(HostedAgentOpenSettings {
+            coordinated_ingress: false,
+            retained_json: false,
+            bounded_raw_output: false,
+            bounded_permission_state: false,
+            output_json_budget: false,
+            shared_runtime_output: false,
+            // Only the exact established bridge error permits reattachment.
+            already_initialized_error: Some(codex_already_initialized_error()),
+            open_completion: Some(crate::hosted::HostedOpenCompletionProtocol::V1),
+            context_refresh: None,
+            permission_mode: Some(permission_mode.into()),
+            retained_permission: None,
+            own_credential,
+            channel_tool: None,
+            provider_tool: None,
+            access_tool: None,
+            recovered_prompt: None,
+            recovered_context_sequence: None,
+        })
     }
 }
