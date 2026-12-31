@@ -1,20 +1,37 @@
-use super::MongoSandboxStore;
+use crate::CoreStore;
 use layer3_adapter::hosted::HostedOpenReplyLoss;
 use mongodb::bson::{doc, Document};
 use mongodb::Collection;
 use std::time::Duration;
 
-const CLAIMED_FIELD: &str = "staging_open_reply_loss_claimed";
+pub mod rules;
 
-pub(crate) struct OpenReplyLossClaim {
+use rules::{open_reply_claim_ack, open_reply_claim_plan, ClaimAcknowledgement};
+
+// formal: core — Render the exact Sandbox claim predicate, marker and timeout. | sandbox_storage::open_reply_loss::rules::open_reply_claim_plan
+pub fn claim_documents(sandbox: &str) -> (Document, Document, Duration) {
+    let plan = open_reply_claim_plan(sandbox);
+    (
+        doc! {
+            (plan.sandbox.0): plan.sandbox.1,
+            (plan.status.0): plan.status.1,
+            (plan.absent.0): { (plan.absent.1): plan.absent.2 },
+        },
+        doc! { (plan.update.0): { (plan.update.1): plan.update.2 } },
+        Duration::from_secs(plan.timeout_seconds),
+    )
+}
+
+pub struct OpenReplyLossClaim {
     sandboxes: Collection<Document>,
     sandbox_id: String,
 }
 
-impl MongoSandboxStore {
-    pub(crate) fn open_reply_loss_claim(&self, sandbox_id: String) -> OpenReplyLossClaim {
+impl CoreStore {
+    // formal: no decision — Retain the owned Sandbox collection and exact caller ID.
+    pub fn open_reply_loss_claim(&self, sandbox_id: String) -> OpenReplyLossClaim {
         OpenReplyLossClaim {
-            sandboxes: self.sandboxes.clone(),
+            sandboxes: self.sandboxes(),
             sandbox_id,
         }
     }
@@ -22,20 +39,20 @@ impl MongoSandboxStore {
 
 #[async_trait::async_trait]
 impl HostedOpenReplyLoss for OpenReplyLossClaim {
+    // formal: core — Report exactly one confirmed modification and preserve the warning for unconfirmed claims. | sandbox_storage::open_reply_loss::rules::open_reply_claim_ack
     async fn claim(&self) -> bool {
-        // The existing Sandbox document keeps the one-shot marker across
-        // worker takeovers and releases it with the fixture's own retention.
-        let update = self.sandboxes.update_one(
-            doc! {
-                "_id": &self.sandbox_id,
-                "status": "active",
-                CLAIMED_FIELD: { "$exists": false },
-            },
-            doc! { "$set": { CLAIMED_FIELD: true } },
-        );
-        match tokio::time::timeout(Duration::from_secs(2), update).await {
-            Ok(Ok(result)) => result.modified_count == 1,
-            _ => {
+        // The Sandbox document keeps the one-shot marker across worker takeovers.
+        let (filter, marker, timeout) = claim_documents(&self.sandbox_id);
+        let update = self.sandboxes.update_one(filter, marker);
+        let response = tokio::time::timeout(timeout, update).await;
+        let modified = response
+            .ok()
+            .and_then(Result::ok)
+            .map(|result| result.modified_count);
+        match open_reply_claim_ack(modified) {
+            ClaimAcknowledgement::Claimed => true,
+            ClaimAcknowledgement::Unchanged => false,
+            ClaimAcknowledgement::Unconfirmed => {
                 tracing::warn!(
                     "staging ACP open reply retained because its one-shot claim was unconfirmed"
                 );
@@ -48,6 +65,7 @@ impl HostedOpenReplyLoss for OpenReplyLossClaim {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rules::CLAIMED_FIELD;
 
     #[tokio::test]
     #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
@@ -56,9 +74,8 @@ mod tests {
         let database = format!("cma_open_reply_loss_{}", uuid::Uuid::new_v4().simple());
         let first = mongodb::Client::with_uri_str(&uri).await.unwrap();
         let second = mongodb::Client::with_uri_str(&uri).await.unwrap();
-        let rows = |client: &mongodb::Client| {
-            super::super::majority_collection(&client.database(&database), super::super::SANDBOXES)
-        };
+        let rows =
+            |client: &mongodb::Client| CoreStore::new(client.database(&database)).sandboxes();
         let one = OpenReplyLossClaim {
             sandboxes: rows(&first),
             sandbox_id: "target".into(),

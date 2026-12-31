@@ -4,6 +4,7 @@ pub mod event_records;
 mod event_retry;
 pub mod event_rules;
 pub mod executing_home_recovery;
+pub mod open_reply_loss;
 pub mod operation_readback;
 pub mod receiver_incarnation_readback;
 mod records;

@@ -12,7 +12,6 @@ use crate::agent_manager::shard_router::DispatchRouting;
 
 mod handles;
 mod isolated;
-mod open_reply_loss;
 pub(super) use cma_core_store::sandbox_storage::{
     i64_field_matches, nullable, read_record, record_bson, require_transaction_topology,
     require_version, signed, string_field_matches, unsigned, SANDBOX_SESSIONS,
