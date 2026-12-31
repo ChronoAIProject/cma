@@ -1,0 +1,7 @@
+--- a/src/agent_share_link_rules.rs
++++ b/src/agent_share_link_rules.rs
+@@ -13,3 +13,3 @@
+     match (selector, link) {
+-        (ResourceSelector::Agent { agent_id }, Some(link)) => Some((agent_id, link)),
++        (ResourceSelector::Agent { .. }, Some(_)) => None,
+         _ => None,

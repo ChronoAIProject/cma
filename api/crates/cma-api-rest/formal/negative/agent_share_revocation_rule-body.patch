@@ -1,0 +1,7 @@
+--- a/src/agent_share_link_rules.rs
++++ b/src/agent_share_link_rules.rs
+@@ -28,3 +28,3 @@
+     match workflow {
+-        Some(workflow) => AgentShareRevocation::Tracked(workflow, command),
++        Some(_) => AgentShareRevocation::Direct(command),
+         None => AgentShareRevocation::Direct(command),

@@ -1,0 +1,7 @@
+--- a/src/agent_share_link_rules_spec.rs
++++ b/src/agent_share_link_rules_spec.rs
+@@ -7,3 +7,3 @@
+     &&& (if let Some((agent_id, selected_link)) = result {
+-        selector == (ResourceSelector::Agent { agent_id }) && link == Some(selected_link)
++        selector == (ResourceSelector::Agent { agent_id }) && link.is_some()
+     } else {

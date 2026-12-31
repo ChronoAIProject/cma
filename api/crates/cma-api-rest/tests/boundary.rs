@@ -2678,3 +2678,45 @@ fn agent_attachment_problem_keeps_exact_public_refusals() {
         assert_eq!((actual_status, actual_code, actual_detail), (status, code, detail));
     }
 }
+
+#[test]
+fn agent_share_view_requires_the_original_agent_and_link() {
+    use cma_api_rest::agent_share_link_rules::agent_share_link_parts;
+    use cma_types::{resource_access::ResourceSelector, AgentId, SandboxId};
+
+    assert_eq!(
+        agent_share_link_parts(
+            ResourceSelector::Agent { agent_id: AgentId("agent-one".into()) },
+            Some("link-two"),
+        ),
+        Some((AgentId("agent-one".into()), "link-two"))
+    );
+    assert_eq!(
+        agent_share_link_parts(
+            ResourceSelector::Agent { agent_id: AgentId("agent-one".into()) },
+            None::<&str>,
+        ),
+        None
+    );
+    assert_eq!(
+        agent_share_link_parts(
+            ResourceSelector::Sandbox { sandbox_id: SandboxId("sandbox-one".into()) },
+            Some("link-two"),
+        ),
+        None
+    );
+}
+
+#[test]
+fn agent_share_revocation_preserves_the_command_and_backend() {
+    use cma_api_rest::agent_share_link_rules::{agent_share_revocation, AgentShareRevocation};
+
+    assert!(matches!(
+        agent_share_revocation(Some("tracked workflow"), "original revocation"),
+        AgentShareRevocation::Tracked("tracked workflow", "original revocation")
+    ));
+    assert!(matches!(
+        agent_share_revocation(None::<&str>, "original revocation"),
+        AgentShareRevocation::Direct("original revocation")
+    ));
+}
