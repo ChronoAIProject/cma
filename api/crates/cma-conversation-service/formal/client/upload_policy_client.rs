@@ -38,6 +38,13 @@ pub fn writer_cannot_replace_receipt_path() {
     assert(same && !wrong); // checks exact_attachment_receipt_rule with writer_cannot_replace_receipt_path in media_upload_policy_requires_exact_record_body_and_receipt
 }
 
+pub fn upload_authority_keeps_the_resource_error(original: u64) {
+    let transient = media_upload_authority_failure::<u64>(UploadAuthorityFailure::CustodyUnavailable);
+    let denied = media_upload_authority_failure::<u64>(UploadAuthorityFailure::CustodyRefused);
+    let retained = media_upload_authority_failure(UploadAuthorityFailure::Resource(original));
+    assert(transient is Unavailable && denied is Forbidden && retained == UploadAuthorityRoute::Resource(original)); // checks media_upload_authority_rule with upload_authority_keeps_the_resource_error in media_upload_authority_preserves_custody_and_resource_errors
+}
+
 pub fn pending_upload_or_exact_receipt(
     expected: AttachmentReceiptFields,
     observed: AttachmentReceiptFields,

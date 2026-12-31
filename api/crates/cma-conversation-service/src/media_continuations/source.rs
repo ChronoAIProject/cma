@@ -10,13 +10,14 @@ use super::protocol::{sha256, MediaArtifactClaim};
 use super::require_media_evidence;
 use super::upload_policy::MediaEvidence;
 use super::upload_policy::{
-    upload_parent_binding_matches, ObservedParentBinding, UploadParentBinding,
+    media_upload_authority_failure, upload_parent_binding_matches, ObservedParentBinding,
+    UploadAuthorityFailure, UploadAuthorityRoute, UploadParentBinding,
 };
 use super::MediaError as Error;
 use super::{source_window_is_current, MediaContinuations, MediaUploadRecord};
 use layer2_core::sandbox::agent_io::{
     AdmissionReceipt, AgentCommand, AgentCommandEnvelope, AgentContent, CommandAuthorizationError,
-    CommandSourceGuard,
+    CommandSourceGuard, ResourceCommandAuthorizationError,
 };
 use serde::Deserialize;
 
@@ -123,6 +124,7 @@ impl MediaContinuations {
         let result: Attestation = serde_json::from_slice(&bytes).map_err(|_| Error::Unavailable)?;
         require_attestation_action(AttestationObservation::CurrentFlag(result.current))
     }
+    // formal: core — Recheck the exact stored parent and carry resource or custody refusal before attesting. | media_continuations::upload_policy::media_upload_authority_failure
     pub(super) async fn check_upload(
         &self,
         record: &MediaUploadRecord,
@@ -159,15 +161,7 @@ impl MediaContinuations {
             .authority
             .authorize_resource_command(&self.access, parent)
             .await
-            .map_err(|error| match error {
-                layer2_core::sandbox::agent_io::ResourceCommandAuthorizationError::Custody(
-                    CommandAuthorizationError::Unavailable,
-                ) => Error::Unavailable,
-                layer2_core::sandbox::agent_io::ResourceCommandAuthorizationError::Resource(
-                    error,
-                ) => super::parent::resource_error(error),
-                _ => Error::Forbidden,
-            })?;
+            .map_err(upload_authority_error)?;
         authority
             .current_snapshot()
             .await
@@ -182,24 +176,44 @@ impl MediaContinuations {
         Ok(receipt)
     }
 }
+// formal: core — Keep the original resource error and distinguish transient custody from refusal. | media_continuations::upload_policy::media_upload_authority_failure
+fn upload_authority_error(error: ResourceCommandAuthorizationError) -> Error {
+    let observed = match error {
+        ResourceCommandAuthorizationError::Custody(CommandAuthorizationError::Unavailable) => {
+            UploadAuthorityFailure::CustodyUnavailable
+        }
+        ResourceCommandAuthorizationError::Custody(
+            CommandAuthorizationError::Revoked | CommandAuthorizationError::RenewalRequired,
+        ) => UploadAuthorityFailure::CustodyRefused,
+        ResourceCommandAuthorizationError::Resource(error) => UploadAuthorityFailure::Resource(error),
+    };
+    match media_upload_authority_failure(observed) {
+        UploadAuthorityRoute::Unavailable => Error::Unavailable,
+        UploadAuthorityRoute::Forbidden => Error::Forbidden,
+        UploadAuthorityRoute::Resource(error) => super::parent::resource_error(error),
+    }
+}
+
 #[async_trait::async_trait]
 impl CommandSourceGuard for MediaContinuations {
+    // formal: core — Retry a continuation only for the original unavailable or not-ready result. | media_continuations::continuation_policy::retry_source_guard
     async fn check(
         &self,
         envelope: &AgentCommandEnvelope,
     ) -> Result<(), CommandAuthorizationError> {
-        self.check_continuation(envelope).await.map_err(|error| {
-            let failure = match error {
-                Error::Unavailable => SourceGuardFailure::Unavailable,
-                Error::NotReady => SourceGuardFailure::NotReady,
-                _ => SourceGuardFailure::Refused,
-            };
-            if retry_source_guard(failure) {
-                CommandAuthorizationError::Unavailable
-            } else {
-                CommandAuthorizationError::Revoked
-            }
-        })
+        let Err(error) = self.check_continuation(envelope).await else {
+            return Ok(());
+        };
+        let failure = match error {
+            Error::Unavailable => SourceGuardFailure::Unavailable,
+            Error::NotReady => SourceGuardFailure::NotReady,
+            _ => SourceGuardFailure::Refused,
+        };
+        if retry_source_guard(failure) {
+            Err(CommandAuthorizationError::Unavailable)
+        } else {
+            Err(CommandAuthorizationError::Revoked)
+        }
     }
 }
 impl MediaContinuations {

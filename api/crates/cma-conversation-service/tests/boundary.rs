@@ -2710,3 +2710,23 @@ fn retained_upload_receipt_accepts_pending_or_exact() {
         assert!(!retained_upload_receipt_is_valid(Some((receipt, observed))));
     }
 }
+
+#[test]
+fn media_upload_authority_preserves_custody_and_resource_errors() {
+    use cma_conversation_service::media_continuations::upload_policy::{
+        media_upload_authority_failure, UploadAuthorityFailure, UploadAuthorityRoute,
+    };
+
+    assert_eq!(
+        media_upload_authority_failure::<String>(UploadAuthorityFailure::CustodyUnavailable),
+        UploadAuthorityRoute::Unavailable,
+    );
+    assert_eq!(
+        media_upload_authority_failure::<String>(UploadAuthorityFailure::CustodyRefused),
+        UploadAuthorityRoute::Forbidden,
+    );
+    assert_eq!(
+        media_upload_authority_failure(UploadAuthorityFailure::Resource("exact failure".to_owned())),
+        UploadAuthorityRoute::Resource("exact failure".to_owned()),
+    );
+}

@@ -1,0 +1,6 @@
+--- a/src/media_continuations/upload_policy_spec.rs
++++ b/src/media_continuations/upload_policy_spec.rs
+@@ -84,2 +84,2 @@
+-        UploadAuthorityRoute::Forbidden => observed is CustodyRefused,
++        UploadAuthorityRoute::Forbidden => true,
+         UploadAuthorityRoute::Resource(actual) => match observed {

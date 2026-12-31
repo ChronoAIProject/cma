@@ -179,6 +179,31 @@ pub fn media_access_failure(observed: MediaAccessObservation) -> MediaAccessFail
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum UploadAuthorityFailure<E> {
+    CustodyUnavailable,
+    CustodyRefused,
+    Resource(E),
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum UploadAuthorityRoute<E> {
+    Unavailable,
+    Forbidden,
+    Resource(E),
+}
+
+// Rule — Retry unavailable custody, refuse other custody errors and retain the original resource error.
+#[cfg_attr(verus_keep_ghost, verus_spec(route => ensures media_upload_authority_rule(&observed, &route)))]
+pub fn media_upload_authority_failure<E>(observed: UploadAuthorityFailure<E>) -> UploadAuthorityRoute<E> {
+    match observed {
+        UploadAuthorityFailure::CustodyUnavailable => UploadAuthorityRoute::Unavailable,
+        UploadAuthorityFailure::CustodyRefused => UploadAuthorityRoute::Forbidden,
+        UploadAuthorityFailure::Resource(error) => UploadAuthorityRoute::Resource(error),
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 pub enum AttachmentWriterFailure<C> {
     RuntimeCapacity(C),
     Invalid,

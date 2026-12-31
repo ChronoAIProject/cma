@@ -75,6 +75,20 @@ pub open spec fn media_access_failure_rule(observed: MediaAccessObservation, res
     &&& result is Forbidden ==> observed is Refused
 }
 
+pub open spec fn media_upload_authority_rule<E>(
+    observed: &UploadAuthorityFailure<E>,
+    route: &UploadAuthorityRoute<E>,
+) -> bool {
+    match route {
+        UploadAuthorityRoute::Unavailable => observed is CustodyUnavailable,
+        UploadAuthorityRoute::Forbidden => observed is CustodyRefused,
+        UploadAuthorityRoute::Resource(actual) => match observed {
+            UploadAuthorityFailure::Resource(original) => *actual == *original,
+            _ => false,
+        },
+    }
+}
+
 pub open spec fn media_writer_failure_rule<C>(observed: &AttachmentWriterFailure<C>, result: &MediaWriterFailure<C>) -> bool {
     let resource = match observed {
         AttachmentWriterFailure::Resource(error) => Some(error),
