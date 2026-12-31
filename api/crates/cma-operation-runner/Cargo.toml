@@ -1443,7 +1443,6 @@ items = [
     "shard_router::DispatchRouting",
     "shard_router::DispatchRouting::new",
     "shard_router::DispatchRouting::standalone",
-    "shard_router::DispatchRouting::from_publisher",
     "shard_router::DispatchRouting::snapshot",
     "shard_router::DispatchRouting::subscribe_placement_revision",
     "shard_router::DispatchRouting::refresh_placement_view",

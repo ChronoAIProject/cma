@@ -142,7 +142,11 @@ fn bucket_owner_reads_the_addressed_member() {
 #[test]
 fn a_slot_stays_below_the_member_count() {
     assert_eq!(shard_slot(7, 0), None);
-    assert_eq!(shard_slot(7, u32::MAX as usize + 1), None);
+    let most = u32::MAX as usize;
+    assert!(shard_slot(7, most).is_some_and(|slot| slot < most));
+    if let Some(above) = most.checked_add(1) {
+        assert_eq!(shard_slot(7, above), None);
+    }
     assert_eq!(shard_slot(1, 8), Some(6));
     for bucket in 0..1024 {
         let mut previous = shard_slot(bucket, 1).unwrap();
@@ -158,6 +162,14 @@ fn a_slot_stays_below_the_member_count() {
 #[test]
 fn every_bucket_has_one_owner_and_a_rank_lists_its_own() {
     assert_eq!(shard_assignments(0, Some(0)), (None, Vec::new()));
+    let most = u32::MAX as usize;
+    let (table, own) = shard_assignments(most, Some(0));
+    let table = table.unwrap();
+    assert!(table.iter().all(|&slot| slot < most));
+    assert_eq!(own.len(), table.iter().filter(|&&slot| slot == 0).count());
+    if let Some(above) = most.checked_add(1) {
+        assert_eq!(shard_assignments(above, Some(0)), (None, Vec::new()));
+    }
     for members in [1, 3, 8] {
         let mut owners = [0; BUCKETS];
         for rank in 0..members {
