@@ -127,7 +127,7 @@ pub fn roster_step(pending: bool, rows: usize, page_size: u32) -> RosterStep {
 
 /// Publication of a retained Agent, with its attachment, operation and predecessor where the operation has them.
 #[cfg_attr(verus_keep_ghost, verus_verify)]
-#[cfg_attr(not(verus_keep_ghost), derive(Clone, Copy))]
+#[derive(Clone, Copy)]
 pub enum AgentPublication<'a, Attachment, Lease> {
     PauseAdmission,
     PauseCancellation,
