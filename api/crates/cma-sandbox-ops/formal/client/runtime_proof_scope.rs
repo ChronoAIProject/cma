@@ -31,4 +31,18 @@ pub fn check_runtime_scope_protects_rule(wanted: &str) {
     let protected = scope.protects(wanted);
     assert(!protected); // checks runtime_scope_protects_rule with runtime_proof_scope::check_runtime_scope_protects_rule in runtime_scope_protects_rule
 }
+
+pub fn check_runtime_release_status_rule() {
+    proof { reveal_strlit("sandbox"); reveal_strlit("foreign"); }
+    let use_before = release_status(1, true, Some("sandbox"), ReleaseRequest::Use("sandbox"));
+    assert(use_before);
+    let at_deadline = release_status(1, false, Some("sandbox"), ReleaseRequest::Use("sandbox"));
+    assert(!at_deadline); // checks runtime_release_status_rule with runtime_proof_scope::check_runtime_release_status_rule in public_runtime_proof_expires_and_cannot_be_reused_for_other_sandbox
+    let exhausted = release_status(0, false, Some("sandbox"), ReleaseRequest::CandidateExpired("sandbox"));
+    assert(!exhausted);
+    let foreign = release_status(1, false, Some("sandbox"), ReleaseRequest::CandidateExpired("foreign"));
+    assert(!foreign);
+    let fleet = release_status(0, false, None, ReleaseRequest::FleetExpired);
+    assert(fleet);
+}
 }

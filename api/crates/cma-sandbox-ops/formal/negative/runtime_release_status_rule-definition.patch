@@ -1,0 +1,5 @@
+--- a/src/runtime_proof_rules_spec.rs
++++ b/src/runtime_proof_rules_spec.rs
+@@ -8,1 +8,1 @@
+-        ReleaseRequest::Use(id) => remaining > 0 && before_deadline
++        ReleaseRequest::Use(id) => remaining > 0 && (before_deadline || (result && remaining == 1))

@@ -115,6 +115,16 @@ fn native_and_retained_images_follow_the_exact_authority_order() {
         Some(POOL_IMAGE),
     );
 
+    sandbox.lifecycle.suspended_runtime = Some(Box::new(original_runtime.clone()));
+    assert_eq!(
+        sandbox_spec(&sandbox, "mapping")
+            .unwrap()
+            .runtime_image
+            .as_deref(),
+        Some("image-v1"),
+    );
+    sandbox.lifecycle.suspended_runtime = None;
+
     sandbox.profile.content.runtime_image = Some(CUSTOM_IMAGE.into());
     assert_eq!(
         sandbox_spec(&sandbox, "mapping")

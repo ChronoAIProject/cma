@@ -1,5 +1,18 @@
 verus! {
 
+pub open spec fn runtime_release_status_rule(
+    remaining: usize, before_deadline: bool, candidate: Option<&str>,
+    request: ReleaseRequest<'_>, result: bool,
+) -> bool {
+    result <==> match request {
+        ReleaseRequest::Use(id) => remaining > 0 && before_deadline
+            && (candidate.is_none() || candidate.unwrap()@ == id@),
+        ReleaseRequest::FleetExpired => !before_deadline && candidate.is_none(),
+        ReleaseRequest::CandidateExpired(id) => remaining > 0 && !before_deadline
+            && candidate.is_some() && candidate.unwrap()@ == id@,
+    }
+}
+
 pub open spec fn runtime_proof_lifetime_rule(result: u64) -> bool {
     result == 5
 }

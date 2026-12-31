@@ -1,0 +1,5 @@
+--- a/src/runtime_mapping_rules_spec.rs
++++ b/src/runtime_mapping_rules_spec.rs
+@@ -26,1 +26,1 @@
+-                || (binding.is_none() && pool.is_some() && image@ == pool.unwrap()@)
++                || (binding.is_none() && pool.is_some())

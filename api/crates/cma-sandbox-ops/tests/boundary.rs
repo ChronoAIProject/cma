@@ -595,11 +595,15 @@ async fn public_runtime_proof_expires_and_cannot_be_reused_for_other_sandbox() {
     use tokio::time::Instant;
     let mut proof = RuntimeProof::for_candidate("sandbox".into(), true, Instant::now());
     assert!(proof.is_current_for("sandbox"));
+    assert!(!proof.fleet_expired());
+    assert!(!proof.candidate_expired("sandbox"));
     assert!(proof.protects("sandbox"));
     assert!(!proof.is_current_for("other"));
     tokio::time::advance(Duration::from_secs(5)).await;
     assert!(!proof.is_current_for("sandbox"));
     assert!(proof.candidate_expired("sandbox"));
+    assert!(!proof.candidate_expired("other"));
+    assert!(!proof.fleet_expired());
     proof.consume();
     assert!(!proof.candidate_expired("sandbox"));
     assert!(!proof.is_current_for("sandbox"));
@@ -1433,6 +1437,29 @@ fn public_profile_runtime_mapping_preserves_agent_options() {
     assert_eq!(options.working_directory, "/fixture/worktree");
     assert_eq!(options.home_directory, "/home/cma/.cma/agents/agent-a/home");
     assert_eq!(options.slot.0, "agent-a");
+
+    let mut autonomous = agent;
+    autonomous.permission_level = PermissionLevel::Autonomous;
+    let mut managed = sandbox;
+    managed.model_access = ModelAccess::ChronoaiManaged;
+    for (profile_effort, expected) in [
+        (ThinkingEffort::Minimal, layer3_adapter::ReasoningEffort::Minimal),
+        (ThinkingEffort::Low, layer3_adapter::ReasoningEffort::Low),
+        (ThinkingEffort::Medium, layer3_adapter::ReasoningEffort::Medium),
+        (ThinkingEffort::High, layer3_adapter::ReasoningEffort::High),
+        (ThinkingEffort::XHigh, layer3_adapter::ReasoningEffort::XHigh),
+    ] {
+        autonomous.thinking_effort = profile_effort;
+        let options = profile_runtime_options(
+            &autonomous,
+            &managed,
+            &AgentId("agent-a".into()),
+            "/fixture/worktree",
+        );
+        assert_eq!(options.reasoning_effort, expected);
+        assert_eq!(options.permission, layer3_adapter::PermissionLevel::Autonomous);
+        assert!(!options.own_credential);
+    }
 }
 
 #[test]

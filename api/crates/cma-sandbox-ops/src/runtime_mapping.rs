@@ -1,15 +1,15 @@
 use std::collections::BTreeMap;
 
-use layer2_core::profiles::{ModelAccess, PermissionLevel, SandboxProfileSnapshot, ThinkingEffort};
+use layer2_core::profiles::{ModelAccess, SandboxProfileSnapshot};
 use layer2_core::sandbox::{Agent, Sandbox, SandboxCredentialSource, Worktree};
 use layer2_core::{RuntimeCapabilities, RuntimeCapability};
 use layer3_adapter::{
     AdapterCapabilities, AgentSlot, RuntimeOptions, SandboxCapacity, SandboxSpec,
 };
 
-use crate::review_rules::{self, Capabilities, Capability, Effort, LaunchPermission};
-use crate::rules::{retained_journal_policy, retained_pool_image};
-use crate::runtime_mapping_rules::{self as mapping, CredentialSource, ImageSource};
+use crate::review_rules::{self, Capabilities, Capability};
+use crate::rules::retained_journal_policy;
+use crate::runtime_mapping_rules::{self as mapping, CredentialSource};
 
 // formal: blocked — Legacy aggregate projections delegate to profile_runtime_options for the slot, model and credential mapping | public_profile_runtime_mapping_preserves_agent_options
 pub fn runtime_options(agent: &Agent, sandbox: &Sandbox, worktree: &Worktree) -> RuntimeOptions {
@@ -21,40 +21,24 @@ pub fn runtime_options(agent: &Agent, sandbox: &Sandbox, worktree: &Worktree) ->
     )
 }
 
-// formal: core — Legacy profile enum projections feed the exact launch effort and permission rule; formatting constructs the original runtime paths | review_rules::launch_options
+// formal: core — Use the actual profile enums in profile_options; formatting supplies the original runtime paths. | runtime_mapping_rules::profile_options
 pub fn profile_runtime_options(
     agent: &layer2_core::profiles::AgentProfileContent,
     sandbox: &layer2_core::profiles::SandboxProfileContent,
     agent_id: &layer2_core::AgentId,
     worktree_path: &str,
 ) -> RuntimeOptions {
-    let effort = match agent.thinking_effort {
-        ThinkingEffort::Minimal => Effort::Minimal,
-        ThinkingEffort::Low => Effort::Low,
-        ThinkingEffort::Medium => Effort::Medium,
-        ThinkingEffort::High => Effort::High,
-        ThinkingEffort::XHigh => Effort::XHigh,
-    };
-    let options = review_rules::launch_options(
-        effort,
-        agent.permission_level == PermissionLevel::Autonomous,
-        sandbox.model_access == ModelAccess::OwnCredentials,
+    let (reasoning_effort, permission, own_credential) = mapping::profile_options(
+        agent.thinking_effort,
+        agent.permission_level,
+        sandbox.model_access,
     );
     RuntimeOptions {
         isolated_agent: agent.isolated_agent,
         model: agent.model.clone(),
-        reasoning_effort: match options.effort {
-            Effort::Minimal => layer3_adapter::ReasoningEffort::Minimal,
-            Effort::Low => layer3_adapter::ReasoningEffort::Low,
-            Effort::Medium => layer3_adapter::ReasoningEffort::Medium,
-            Effort::High => layer3_adapter::ReasoningEffort::High,
-            Effort::XHigh => layer3_adapter::ReasoningEffort::XHigh,
-        },
-        permission: match options.permission {
-            LaunchPermission::Guarded => layer3_adapter::PermissionLevel::Guarded,
-            LaunchPermission::Autonomous => layer3_adapter::PermissionLevel::Autonomous,
-        },
-        own_credential: options.own_credential,
+        reasoning_effort,
+        permission,
+        own_credential,
         working_directory: worktree_path.into(),
         home_directory: format!("/home/cma/.cma/agents/{agent_id}/home"),
         slot: AgentSlot::new(agent_id.to_string()),
@@ -97,7 +81,7 @@ pub fn runtime_capabilities(capabilities: AdapterCapabilities) -> RuntimeCapabil
     clippy::result_large_err,
     reason = "Preserve the legacy adapter error and caller contract"
 )]
-// formal: core — Legacy Sandbox, adapter attachment, and BSON-free environment projections delegate image, endpoint, reaches, and journal selection to the proved rules. | runtime_mapping_rules::image_source
+// formal: core — Legacy Sandbox, adapter attachment, and BSON-free environment projections delegate image, endpoint, reaches, and journal selection to the proved rules. | runtime_mapping_rules::materialized_image
 pub fn sandbox_spec(sandbox: &Sandbox, deployment_id: &str) -> layer3_adapter::Result<SandboxSpec> {
     let custom_image = sandbox
         .custom_runtime_image_for_binding()
@@ -151,24 +135,15 @@ pub fn sandbox_spec(sandbox: &Sandbox, deployment_id: &str) -> layer3_adapter::R
     let native_image = home
         .and_then(|home| home.native_pool.as_deref())
         .map(|pool| pool.request.pool.spec.image.uri.as_str());
-    let pool_image = |image| {
-        retained_pool_image(
-            image,
-            sandbox
-                .retained_runtime_binding()
-                .map(|binding| binding.runtime_version.as_str()),
-        )
-        .to_owned()
-    };
-    // The immutable pool or retained claim provides the fallback. Only a
-    // pool-backed runtime can use an updated image from its retained binding.
-    spec.runtime_image = match mapping::image_source(custom_image, native_image) {
-        ImageSource::Custom(image) => Some(image.to_owned()),
-        ImageSource::NativePool(image) => Some(pool_image(image)),
-        ImageSource::RetainedClaim => home
-            .and_then(|home| home.retained_native_claim())
-            .map(|claim| pool_image(&claim.request.pool.spec.image.uri)),
-    };
+    let claim_image = home
+        .and_then(|home| home.retained_native_claim())
+        .map(|claim| claim.request.pool.spec.image.uri.as_str());
+    let binding_image = sandbox
+        .retained_runtime_binding()
+        .map(|binding| binding.runtime_version.as_str());
+    spec.runtime_image =
+        mapping::materialized_image(custom_image, native_image, claim_image, binding_image)
+            .map(str::to_owned);
     Ok(spec)
 }
 

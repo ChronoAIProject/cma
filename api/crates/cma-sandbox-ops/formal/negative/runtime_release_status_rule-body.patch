@@ -1,0 +1,5 @@
+--- a/src/runtime_proof_rules.rs
++++ b/src/runtime_proof_rules.rs
+@@ -26,1 +26,1 @@
+-            crate::rules::proof_current(remaining, before_deadline, candidate, id)
++            crate::rules::proof_current(remaining, true, candidate, id)

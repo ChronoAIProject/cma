@@ -1,0 +1,5 @@
+--- a/src/runtime_mapping_rules.rs
++++ b/src/runtime_mapping_rules.rs
+@@ -37,1 +37,1 @@
+-        ImageSource::NativePool(image) => Some(crate::rules::retained_pool_image(image, binding)),
++        ImageSource::NativePool(image) => Some(image),

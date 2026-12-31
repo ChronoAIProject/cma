@@ -268,12 +268,12 @@ pub open spec fn recovery_request_generation_rule(
     suspended: Option<RuntimeBindingEvidence<'_>>, result: Result<u64, RecoveryGenerationRefusal>,
 ) -> bool {
     let exact = binding_option_eq(suspended, Some(requested));
-    match result {
-        Ok(generation) => (observed.is_none() && generation == base)
-            || (observed == Some(Ok(generation)) && exact),
-        Err(RecoveryGenerationRefusal::InvalidAllocation) => observed == Some(Err(())),
-        Err(RecoveryGenerationRefusal::ForeignSource) =>
-            observed.is_some() && observed.unwrap().is_ok() && !exact,
+    match (observed, result) {
+        (None, Ok(generation)) => generation == base,
+        (Some(Err(())), Err(RecoveryGenerationRefusal::InvalidAllocation)) => true,
+        (Some(Ok(source)), Ok(generation)) => exact && generation == source,
+        (Some(Ok(_)), Err(RecoveryGenerationRefusal::ForeignSource)) => !exact,
+        _ => false,
     }
 }
 

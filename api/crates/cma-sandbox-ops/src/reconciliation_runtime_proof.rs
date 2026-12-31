@@ -4,7 +4,9 @@ use tokio::time::Instant;
 
 use crate::{
     rules,
-    runtime_proof_rules::{runtime_proof_lifetime_secs, RuntimeProofScope},
+    runtime_proof_rules::{
+        release_status, runtime_proof_lifetime_secs, ReleaseRequest, RuntimeProofScope,
+    },
 };
 
 pub const RUNTIME_PROOF_AGE: Duration = Duration::from_secs(runtime_proof_lifetime_secs());
@@ -41,30 +43,35 @@ impl RuntimeProof {
         }
     }
 
-    // formal: core — Tokio Instant comparison and candidate scope projection | rules::proof_current
+    // formal: core — Sample the monotonic deadline comparison and apply the exact candidate, capacity and freshness test. | runtime_proof_rules::release_status
     pub fn is_current_for(&self, sandbox_id: &str) -> bool {
-        rules::proof_current(
+        release_status(
             self.remaining,
-            self.remaining != 0 && Instant::now() < self.valid_until,
+            Instant::now() < self.valid_until,
             self.scope.candidate(),
-            sandbox_id,
+            ReleaseRequest::Use(sandbox_id),
         )
     }
 
-    // formal: core — Tokio Instant expiry projection | rules::fleet_expired
+    // formal: core — Sample deadline and project scope for the exact fleet expiration decision. | runtime_proof_rules::release_status
     pub fn fleet_expired(&self) -> bool {
-        let exact = self.scope.candidate();
-        rules::fleet_expired(exact, exact.is_none() && Instant::now() >= self.valid_until)
+        let candidate = self.scope.candidate();
+        release_status(
+            self.remaining,
+            Instant::now() < self.valid_until,
+            candidate,
+            ReleaseRequest::FleetExpired,
+        )
     }
 
-    // formal: core — Tokio Instant expiry projection | rules::candidate_expired
+    // formal: core — Sample deadline and project actual candidate custody for the exact directed expiration decision. | runtime_proof_rules::release_status
     pub fn candidate_expired(&self, sandbox_id: &str) -> bool {
-        let exact = self.scope.candidate();
-        rules::candidate_expired(
+        let candidate = self.scope.candidate();
+        release_status(
             self.remaining,
-            exact,
-            sandbox_id,
-            self.remaining != 0 && exact == Some(sandbox_id) && Instant::now() >= self.valid_until,
+            Instant::now() < self.valid_until,
+            candidate,
+            ReleaseRequest::CandidateExpired(sandbox_id),
         )
     }
 
