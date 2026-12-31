@@ -1,0 +1,8 @@
+--- a/src/suggestion_worker_rules.rs
++++ b/src/suggestion_worker_rules.rs
+@@ -67,4 +67,4 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(available => ensures suggestion_slot_available_rule(in_flight, available)))]
+ pub fn suggestion_slot_available(in_flight: usize) -> bool {
+-    in_flight < 2
++    in_flight <= 2
+ }

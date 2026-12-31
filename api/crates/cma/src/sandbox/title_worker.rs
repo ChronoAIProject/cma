@@ -21,7 +21,6 @@ use layer3_adapter::provider::ProviderEndpoint;
 
 use super::credential::{CredentialMaterial, SandboxCredentialController};
 use super::titles::HttpAgentTitleGenerator;
-use crate::auth::persistence::SecretValue;
 
 const PREPARE_TIMEOUT: Duration = Duration::from_secs(5);
 
@@ -44,15 +43,7 @@ impl TitleScheduleWork for AgentTitleWorker {
     }
 }
 
-#[async_trait::async_trait]
-pub(crate) trait TitleRuntimeEndpoint: Send + Sync {
-    async fn endpoint(&self, sandbox: &Sandbox) -> Option<TitleProxy>;
-}
-
-pub(crate) struct TitleProxy {
-    pub endpoint: ProviderEndpoint,
-    pub authorization: Option<SecretValue>,
-}
+pub(crate) use cma_sandbox_ops::suggestion_worker::{TitleProxy, TitleRuntimeEndpoint};
 
 /// Resolve the scoped model service independently of the Sandbox hosting provider.
 /// Native homes have no legacy provider port endpoint; title generation only

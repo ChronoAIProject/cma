@@ -171,6 +171,8 @@ pub mod runtime_proof_rules;
 pub mod scheduler_retry_rules;
 pub mod skill_rules;
 pub mod suggestion_response_rules;
+pub mod suggestion_worker;
+pub mod suggestion_worker_rules;
 pub mod suggestions;
 pub mod title_budget;
 pub mod title_prepared;

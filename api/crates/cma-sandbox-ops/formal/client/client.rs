@@ -1621,3 +1621,6 @@ include!("sandbox_operation_renewal.rs");
 include!("reconciliation_direct_attempt.rs");
 
 include!("ownership_acquisition.rs");
+
+#[path = "suggestion_worker.rs"]
+mod suggestion_worker;

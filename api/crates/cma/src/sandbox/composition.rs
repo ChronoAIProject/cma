@@ -231,7 +231,7 @@ impl SandboxLifecycleComposition {
             config.incremental_text,
         );
         let registry = Arc::clone(&dependencies.registry);
-        let suggestions = super::suggestion_worker::SuggestionWorker::new(
+        let suggestions = super::suggestion_worker::new(
             dependencies.store.clone(),
             dependencies.credentials.clone(),
             dependencies.title_runtime.clone(),

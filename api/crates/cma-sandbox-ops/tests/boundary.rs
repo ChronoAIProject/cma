@@ -2738,3 +2738,6 @@ mod reconciliation_direct_attempt;
 
 #[path = "boundary/ownership_acquisition.rs"]
 mod ownership_acquisition;
+
+#[path = "boundary/suggestion_worker.rs"]
+mod suggestion_worker;

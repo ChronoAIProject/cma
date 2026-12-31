@@ -1,4 +1,5 @@
 use super::*;
+use std::time::{Duration, SystemTime};
 use crate::auth::persistence::SecretValue;
 use crate::sandbox::{
     credential::CredentialError,
@@ -209,15 +210,15 @@ impl Fixture {
             }))
             .unwrap(),
         );
-        let mut worker = SuggestionWorker::with_dependencies(
+        let worker = with_dependencies(
             store.clone(),
             reading.clone(),
             credentials.clone(),
             endpoint,
             MODEL.into(),
             policy,
+            Some(budget.clone()),
         );
-        Arc::get_mut(&mut worker).unwrap().request_budget = Some(budget.clone());
         let work = SuggestionWork {
             id: "suggestion-dispatch-fixture".into(),
             owner: agent.owner.clone(),

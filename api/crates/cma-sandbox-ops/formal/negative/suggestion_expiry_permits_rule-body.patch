@@ -1,0 +1,9 @@
+--- a/src/suggestion_worker_rules.rs
++++ b/src/suggestion_worker_rules.rs
+@@ -40,5 +40,5 @@
+ pub fn suggestion_expiry_permits(expiry: Option<u64>, now: u64, window: u64) -> bool {
+     match expiry {
+-        Some(expiry) => expiry as u128 > now as u128 + window as u128,
++        Some(expiry) => expiry as u128 >= now as u128 + window as u128,
+         None => false,
+     }

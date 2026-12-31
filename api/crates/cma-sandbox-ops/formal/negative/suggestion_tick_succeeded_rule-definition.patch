@@ -1,0 +1,9 @@
+--- a/src/suggestion_worker_rules_spec.rs
++++ b/src/suggestion_worker_rules_spec.rs
+@@ -29,5 +29,5 @@
+
+ pub open spec fn suggestion_tick_succeeded_rule<T, E>(result: &Option<Result<T, E>>, succeeded: bool) -> bool {
+-    succeeded <==> ((*result) matches Some(outcome) && outcome is Ok)
++    succeeded ==> result.is_some()
+ }
+ pub open spec fn suggestion_credential_authorized_rule(

@@ -1,0 +1,8 @@
+--- a/src/suggestion_worker_rules.rs
++++ b/src/suggestion_worker_rules.rs
+@@ -33,4 +33,4 @@
+         && !matches!(model, ModelAccess::OwnCredentials)
+         && runtime.is_some()
+-        && runtime == agent
++        && agent.is_some()
+ }

@@ -1,0 +1,8 @@
+--- a/src/suggestion_worker_rules_spec.rs
++++ b/src/suggestion_worker_rules_spec.rs
+@@ -13,4 +13,4 @@
+ ) -> bool {
+     allowed <==> status is Active && model is ChronoaiManaged && !in_flight
+-        && (runtime matches Some(generation) && agent == Some(generation))
++        && (runtime.is_some() && agent.is_some())
+ }

@@ -1,0 +1,8 @@
+--- a/src/suggestion_worker_rules.rs
++++ b/src/suggestion_worker_rules.rs
+@@ -11,4 +11,4 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(allowed => ensures suggestion_owner_scope_rule(agent, work, sandbox, allowed)))]
+ pub fn suggestion_owner_scope(agent: &str, work: &str, sandbox: &str) -> bool {
+-    agent == work && agent == sandbox
++    agent == work || agent == sandbox
+ }

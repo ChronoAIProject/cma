@@ -1,0 +1,8 @@
+--- a/src/suggestion_worker_rules.rs
++++ b/src/suggestion_worker_rules.rs
+@@ -17,4 +17,4 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(same => ensures suggestion_value_matches_rule(observed, expected, same)))]
+ pub fn suggestion_value_matches(observed: &str, expected: &str) -> bool {
+-    observed == expected
++    observed.len() == expected.len()
+ }

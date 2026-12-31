@@ -139,7 +139,7 @@ fn suggestion_worker(
     f: &Fixture,
     endpoint: Arc<dyn TitleRuntimeEndpoint>,
 ) -> Arc<crate::sandbox::suggestion_worker::SuggestionWorker> {
-    crate::sandbox::suggestion_worker::SuggestionWorker::with_dependencies(
+    crate::sandbox::suggestion_worker::with_dependencies(
         f.store.clone(),
         Arc::new(Reading),
         f.credentials.clone(),
@@ -151,6 +151,7 @@ fn suggestion_worker(
             }))
             .unwrap(),
         ),
+        None,
     )
 }
 

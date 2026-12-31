@@ -1,0 +1,8 @@
+--- a/src/suggestion_worker_rules.rs
++++ b/src/suggestion_worker_rules.rs
+@@ -73,4 +73,4 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(succeeded => ensures suggestion_tick_succeeded_rule(result, succeeded)))]
+ pub fn suggestion_tick_succeeded<T, E>(result: &Option<Result<T, E>>) -> bool {
+-    matches!(result, Some(Ok(_)))
++    result.is_some()
+ }
