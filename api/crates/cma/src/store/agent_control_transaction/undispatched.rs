@@ -23,10 +23,7 @@ use layer2_core::sandbox::{
     AgentLogEntry, AgentLogKind, AgentOrigin, AgentStatus, Sandbox, SandboxOrigin, SandboxStatus,
     Workspace, WorkspaceOrigin, Worktree, WorktreeStatus,
 };
-use mongodb::{
-    bson::{Bson, Document},
-    options::ReadConcern,
-};
+use mongodb::{bson::Bson, options::ReadConcern};
 use std::time::SystemTime;
 
 use super::{
