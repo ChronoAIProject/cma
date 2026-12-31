@@ -78,8 +78,12 @@ pub open spec fn issuer_retryable_status_rule(status: u16, result: bool) -> bool
 pub open spec fn legacy_retirement_scope_rule(admitted: Option<u64>, baseline: Option<u64>, result: bool) -> bool {
     result == (admitted == None && baseline != None)
 }
-pub open spec fn retirement_observation_current_rule(scope_matches: bool, observed: Option<u64>, baseline: Option<u64>, result: bool) -> bool {
-    result == (scope_matches && (baseline.is_none() || (observed.is_some() && observed.unwrap() >= baseline.unwrap())))
+pub open spec fn retirement_observation_current_rule(
+    observed_scope: &[u8; 32], baseline_scope: &[u8; 32],
+    observed: Option<u64>, baseline: Option<u64>, result: bool,
+) -> bool {
+    result == (owner_scopes_equal(observed_scope, baseline_scope)
+        && (baseline.is_none() || (observed.is_some() && observed.unwrap() >= baseline.unwrap())))
 }
 pub open spec fn retirement_verdict_rule(unchanged: bool, replaceable: bool, legacy: bool, result: RetirementVerdict) -> bool {
     (result is Admitted <==> unchanged)
@@ -109,7 +113,13 @@ pub open spec fn issuance_resume_rule(
 pub open spec fn issuance_scope_current_rule(
     issued: u64, floor: u64, retained: &[u8; 32], required: &[u8; 32], result: bool,
 ) -> bool {
-    result == (issued > floor && forall|i: int| 0 <= i < 32 ==> #[trigger] retained@[i] == required@[i])
+    result == (issued > floor && owner_scopes_equal(retained, required))
+}
+pub open spec fn same_owner_scope_rule(observed: &[u8; 32], expected: &[u8; 32], result: bool) -> bool {
+    result == owner_scopes_equal(observed, expected)
+}
+pub open spec fn owner_scopes_equal(observed: &[u8; 32], expected: &[u8; 32]) -> bool {
+    forall|i: int| 0 <= i < 32 ==> #[trigger] observed@[i] == expected@[i]
 }
 pub open spec fn issuance_operation_allowed_rule(
     admitted_sandbox: &str, sandbox: &str, issuance: CredentialIssuanceOperation,

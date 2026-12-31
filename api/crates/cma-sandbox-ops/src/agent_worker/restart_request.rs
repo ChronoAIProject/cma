@@ -1,6 +1,6 @@
 //! Prepare the request and exact retained target for a numbered Restart.
 
-use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
+use cma_sandbox_domain::lease::ActiveOpLease;
 use layer2_core::sandbox::{
     store::{AgentRestartSource, AgentRuntimeLineage, SandboxStoreError},
     Agent, Sandbox,
@@ -14,7 +14,7 @@ use layer3_adapter::wire::FencedRequest;
 use layer3_adapter::{AdapterError, AgentOpenRequest, AgentSlot, ConversationId};
 
 use super::restart_rules::{
-    admits_agent_restart, restart_rollback_target_matches, restart_stop_fence,
+    restart_admitted_fences, restart_rollback_target_matches, restart_stop_fence,
     RestartRollbackTarget,
 };
 
@@ -22,27 +22,22 @@ use super::restart_rules::{
     clippy::result_large_err,
     reason = "Preserve the legacy adapter contract"
 )]
-// formal: blocked — Carry the admitted Agent, conversation and receiver to the Restart request. | legacy AgentRestartSource, wire FencedRequest, render_launch and DeterministicKeyTree | admits_agent_restart proves the phase and fence before constructing the payload. | worker_custody::restart_request_preserves_the_admitted_source
+// formal: core — Qualify the actual Restart lease before launch rendering and use its admitted fences in the request and provenance | agent_worker::restart_rules::restart_admitted_fences
 pub fn restart_request(
     agent: &Agent,
     source: &AgentRestartSource,
     lease: &ActiveOpLease,
     attachment: &AgentOpenRequest,
 ) -> Result<RestartAgentRequest, AdapterError> {
-    let originating_fence = lease.originating_fence();
-    if !admits_agent_restart(
-        lease.op_kind == MajorOpKind::RestartAgent,
-        lease.phase == OpExecPhase::Executing,
-        originating_fence,
-        lease.op_fence,
-    ) {
+    let Some((originating_fence, authority_fence)) = restart_admitted_fences(lease.observe())
+    else {
         return Err(AdapterError::Rejected(
             "invalid admitted Agent Restart fence".into(),
         ));
-    }
+    };
     let launch = render_launch(attachment)?;
     Ok(FencedRequest::new_v4(
-        lease.op_fence,
+        authority_fence,
         RestartAgentPayload {
             rt_op_id: lease
                 .effect_keys(agent.id.as_str())

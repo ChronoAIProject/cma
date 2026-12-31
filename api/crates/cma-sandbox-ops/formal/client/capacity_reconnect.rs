@@ -15,15 +15,26 @@ pub fn check_capacity_reconnect_plan_rule(revision: u64, accepted: u64) {
     assert(one == CapacityReconnectPlan::Return(ReconnectAction::Ordinary { expected_revision: 7 }));
 }
 
-pub fn check_capacity_reconnect_completion_rule(evidence: Option<bool>) {
-    let action = capacity_reconnect_completion(evidence);
-    assert(action == ReconnectAction::Recovered ==> evidence == Some(true)); // checks capacity_reconnect_completion_rule with check_capacity_reconnect_completion_rule in capacity_reconnect::only_recorded_completion_reports_recovery
-    let exact = capacity_reconnect_completion(Some(true));
-    assert(exact == ReconnectAction::Recovered);
-    let pending = capacity_reconnect_completion(Some(false));
-    assert(pending == ReconnectAction::Deferred);
-    let uncertain = capacity_reconnect_completion(None);
-    assert(uncertain == ReconnectAction::Deferred);
+pub fn check_capacity_reconnect_completion_rule(reply: CapacityReconnectReply) {
+    use CapacityReconnectReply::*;
+
+    let action = capacity_reconnect_completion(reply);
+    assert(action == ReconnectAction::Recovered ==> reply == RecordedCompleted); // checks capacity_reconnect_completion_rule with check_capacity_reconnect_completion_rule in capacity_reconnect::only_recorded_completion_reports_recovery
+    assert(reply != RecordedCompleted ==> action == ReconnectAction::Deferred);
+    assert(reply == RecordedCompleted ==> action == ReconnectAction::Recovered);
+
+    let admitted = capacity_reconnect_completion(RecordedAdmitted);
+    let attaching = capacity_reconnect_completion(RecordedAttaching);
+    let completed = capacity_reconnect_completion(RecordedCompleted);
+    let superseded = capacity_reconnect_completion(RecordedSuperseded);
+    let aborted = capacity_reconnect_completion(KnownAbort);
+    let unknown = capacity_reconnect_completion(Unknown);
+    assert(admitted == ReconnectAction::Deferred);
+    assert(attaching == ReconnectAction::Deferred);
+    assert(completed == ReconnectAction::Recovered);
+    assert(superseded == ReconnectAction::Deferred);
+    assert(aborted == ReconnectAction::Deferred);
+    assert(unknown == ReconnectAction::Deferred);
 }
 
 }

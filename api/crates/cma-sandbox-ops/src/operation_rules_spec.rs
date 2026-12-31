@@ -55,6 +55,11 @@ pub open spec fn runtime_hold_rule(class: &str, result: RuntimeHold) -> bool {
         RuntimeHold::Other => class@ != "agent_runtime_startup_hold"@ && class@ != "agent_runtime_ledger_hold"@,
     }
 }
+pub open spec fn ledger_hold_total_rule(previous: u64, result: u64) -> bool {
+    if previous == u64::MAX { result == u64::MAX }
+    else { result as int == previous as int + 1 }
+}
+
 pub open spec fn skill_locator_rule(bytes: usize, scheme: &str, host: bool, username_absent: bool, password_absent: bool, fragment_absent: bool, result: bool) -> bool {
     result == (bytes <= 2048 && scheme@ == "https"@ && host && username_absent && password_absent && fragment_absent)
 }

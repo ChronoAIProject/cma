@@ -44,11 +44,23 @@ pub fn capacity_reconnect_plan<Request>(
     }
 }
 
+/// The commit outcome and phase reported by the recovery store.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CapacityReconnectReply {
+    RecordedAdmitted,
+    RecordedAttaching,
+    RecordedCompleted,
+    RecordedSuperseded,
+    KnownAbort,
+    Unknown,
+}
+
 // Rule — CLAUDE.md §5, The database is the only authority. Only the recorded
 // completion of the accepted operation discharges a recovery route.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures capacity_reconnect_completion_rule(recorded_completed, result)))]
-pub fn capacity_reconnect_completion(recorded_completed: Option<bool>) -> ReconnectAction {
-    if recorded_completed == Some(true) {
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures capacity_reconnect_completion_rule(reply, result)))]
+pub fn capacity_reconnect_completion(reply: CapacityReconnectReply) -> ReconnectAction {
+    if matches!(reply, CapacityReconnectReply::RecordedCompleted) {
         ReconnectAction::Recovered
     } else {
         ReconnectAction::Deferred

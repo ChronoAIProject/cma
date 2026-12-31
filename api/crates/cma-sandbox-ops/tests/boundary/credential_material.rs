@@ -271,11 +271,43 @@ fn legacy_retirement_scope_rule() {
 
 #[test]
 fn retirement_observation_current_rule() {
-    assert!(retirement_observation_current(true, Some(7), Some(7)));
-    assert!(retirement_observation_current(true, None, None));
-    assert!(!retirement_observation_current(true, None, Some(7)));
-    assert!(!retirement_observation_current(true, Some(6), Some(7)));
-    assert!(!retirement_observation_current(false, Some(8), Some(7)));
+    let scope = [1; 32];
+    let mut other = scope;
+    other[31] = 2;
+    assert!(retirement_observation_current(
+        &scope,
+        &scope,
+        Some(7),
+        Some(7)
+    ));
+    assert!(retirement_observation_current(&scope, &scope, None, None));
+    assert!(!retirement_observation_current(
+        &scope,
+        &scope,
+        None,
+        Some(7)
+    ));
+    assert!(!retirement_observation_current(
+        &scope,
+        &scope,
+        Some(6),
+        Some(7)
+    ));
+    assert!(!retirement_observation_current(
+        &scope,
+        &other,
+        Some(8),
+        Some(7)
+    ));
+}
+
+#[test]
+fn same_owner_scope_rule() {
+    let scope = [1; 32];
+    let mut other = scope;
+    other[31] = 2;
+    assert!(same_owner_scope(&scope, &scope));
+    assert!(!same_owner_scope(&scope, &other));
 }
 
 #[test]

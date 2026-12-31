@@ -15,10 +15,10 @@ pub open spec fn capacity_reconnect_plan_rule<Request>(
 }
 
 pub open spec fn capacity_reconnect_completion_rule(
-    recorded_completed: Option<bool>, result: ReconnectAction,
+    reply: CapacityReconnectReply, result: ReconnectAction,
 ) -> bool {
-    (result == ReconnectAction::Recovered <==> recorded_completed == Some(true))
-        && (result == ReconnectAction::Deferred <==> recorded_completed != Some(true))
+    (result == ReconnectAction::Recovered <==> reply == CapacityReconnectReply::RecordedCompleted)
+        && (result == ReconnectAction::Deferred <==> reply != CapacityReconnectReply::RecordedCompleted)
 }
 
 }

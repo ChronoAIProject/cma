@@ -1,5 +1,6 @@
 --- a/src/agent_worker/restart_rules.rs
 +++ b/src/agent_worker/restart_rules.rs
-@@ -9,1 +9,1 @@
--    restart && executing && origin != 0 && origin <= current
-+    restart && executing && origin != 0
+@@ -11,2 +11,1 @@
+-    if matches!(lease.kind, MajorOpKind::RestartAgent)
+-        && matches!(lease.phase, OpExecPhase::Executing)
++    if matches!(lease.phase, OpExecPhase::Executing)

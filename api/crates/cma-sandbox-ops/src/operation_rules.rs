@@ -156,6 +156,12 @@ pub fn runtime_hold(class: &str) -> RuntimeHold {
     }
 }
 
+// Rule — A ledger hold advances the warning count by one, saturating at the largest representable count.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures ledger_hold_total_rule(previous, result)))]
+pub fn ledger_hold_total(previous: u64) -> u64 {
+    previous.saturating_add(1)
+}
+
 // Rule — Immutable runtime skill locators must be bounded HTTPS URLs with a host, without user credentials or a fragment.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures skill_locator_rule(bytes, scheme, host, username_absent, password_absent, fragment_absent, result)))]
 pub fn skill_locator(
