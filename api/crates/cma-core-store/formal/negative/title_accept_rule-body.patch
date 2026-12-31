@@ -1,0 +1,7 @@
+--- a/src/agent_titles/effects/rules.rs
++++ b/src/agent_titles/effects/rules.rs
+@@ -81,3 +81,3 @@
+             answered: true,
+-        } => TitleAccept::Settled(same_answer),
++        } => TitleAccept::Settled(true),
+         RetainedRequest::Unknown

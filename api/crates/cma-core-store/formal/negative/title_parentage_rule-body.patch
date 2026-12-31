@@ -1,0 +1,6 @@
+--- a/src/agent_titles/claims/rules.rs
++++ b/src/agent_titles/claims/rules.rs
+@@ -178,3 +178,2 @@
+         || facts.parent != facts.agent_sandbox
+-        || facts.parent_owner != facts.agent_owner
+     {

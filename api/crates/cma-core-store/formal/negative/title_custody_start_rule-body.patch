@@ -1,0 +1,7 @@
+--- a/src/agent_titles/claims/rules.rs
++++ b/src/agent_titles/claims/rules.rs
+@@ -140,3 +140,3 @@
+         TitleCustodyStart::Unchanged
+-    } else if attempted {
++    } else if !attempted {
+         TitleCustodyStart::Unresolved

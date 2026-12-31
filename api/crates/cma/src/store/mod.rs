@@ -55,9 +55,9 @@ pub(crate) mod agent_runtime_attachment;
 mod agent_stop_runtime;
 mod agent_task_status;
 mod agent_title_claims;
-mod agent_title_effect;
 #[cfg(test)]
 mod agent_title_rollback_tests;
+use agent_titles::effect as agent_title_effect;
 use cma_core_store::agent_title_state;
 mod agent_title_writes;
 mod agent_titles;

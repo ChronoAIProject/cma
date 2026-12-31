@@ -1,6 +1,6 @@
 //! Application assembly for durable Agent title storage.
 
-use cma_core_store::agent_titles::{self, TitleReadPort};
+use cma_core_store::agent_titles::{self, effects::TitleEffects, TitleReadPort};
 use layer2_core::{
     ids::AgentId,
     sandbox::{
@@ -37,6 +37,14 @@ impl MongoSandboxStore {
         self.bounded_title_reads = enabled;
         self
     }
+
+    fn title_effects(&self) -> TitleEffects<'_> {
+        TitleEffects {
+            store: self.core(),
+            custody: self.title_effect_custody,
+            read_agent: super::agents::read_agent,
+        }
+    }
 }
 
 #[async_trait::async_trait]
@@ -45,21 +53,21 @@ impl AgentTitleStore for MongoSandboxStore {
         &self,
         id: &AgentId,
     ) -> Result<layer2_core::sandbox::AgentTitleEffectState, AgentTitleStoreError> {
-        super::agent_title_effect::state(self, id).await
+        self.title_effects().state(id).await
     }
     async fn begin_agent_title_effect(
         &self,
         claim: &AgentTitleClaim,
         intent: &layer2_core::sandbox::AgentTitleEffectIntent,
     ) -> Result<bool, AgentTitleStoreError> {
-        super::agent_title_effect::begin(self, claim, intent).await
+        self.title_effects().begin(claim, intent).await
     }
     async fn validate_agent_title_effect(
         &self,
         claim: &AgentTitleClaim,
         intent: &layer2_core::sandbox::AgentTitleEffectIntent,
     ) -> Result<bool, AgentTitleStoreError> {
-        super::agent_title_effect::validate(self, claim, intent).await
+        self.title_effects().validate(claim, intent).await
     }
     async fn accept_agent_title_effect(
         &self,
@@ -67,7 +75,7 @@ impl AgentTitleStore for MongoSandboxStore {
         intent: &layer2_core::sandbox::AgentTitleEffectIntent,
         title: &AgentTitle,
     ) -> Result<bool, AgentTitleStoreError> {
-        super::agent_title_effect::accept(self, claim, intent, title).await
+        self.title_effects().accept(claim, intent, title).await
     }
 
     async fn agent_title_candidates(
@@ -152,7 +160,7 @@ pub(super) async fn snapshot_session(
     agent_titles::snapshot_session(&store.client, snapshot_time).await
 }
 
-struct TitleSource<'a>(&'a MongoSandboxStore);
+pub(super) struct TitleSource<'a>(pub(super) &'a MongoSandboxStore);
 
 impl TitleReadPort for TitleSource<'_> {
     type Capture = capture::CapturedLog;
@@ -269,5 +277,33 @@ pub(super) fn map_log_error(error: TransactionLogError) -> AgentTitleStoreError 
     match error {
         TransactionLogError::Domain(error) => map_store_error(error),
         TransactionLogError::Driver(_) => AgentTitleStoreError::Unavailable,
+    }
+}
+
+/// The retained effect of an Agent title and its purge.
+pub(super) mod effect {
+    #[cfg(test)]
+    pub(in crate::store) use cma_core_store::agent_title_state::effect::initial_fields;
+    pub(in crate::store) use cma_core_store::agent_titles::effects::publication_filter;
+
+    pub(in crate::store) mod purge {
+        use super::super::{Document, MongoSandboxStore};
+        use crate::store::{agent_log_integrity::TransactionLogError, agent_provenance};
+        use cma_core_store::agent_title_state::effect::purge as core;
+        use layer2_core::sandbox::Sandbox;
+
+        pub(in crate::store) async fn require_finality(
+            store: &MongoSandboxStore,
+            rows: &[Document],
+            sandbox: Option<&Sandbox>,
+            session: &mut mongodb::ClientSession,
+        ) -> Result<(), TransactionLogError> {
+            let source = core::TitlePurgeSource {
+                store: store.core(),
+                provenance: &store.agent_creation_provenance,
+                read_provenance: |row| agent_provenance::read(row).map(drop),
+            };
+            core::require_finality(rows, sandbox, session, &source).await
+        }
     }
 }

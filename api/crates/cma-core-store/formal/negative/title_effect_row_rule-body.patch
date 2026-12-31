@@ -1,0 +1,7 @@
+--- a/src/agent_titles/effects/rules.rs
++++ b/src/agent_titles/effects/rules.rs
+@@ -113,3 +113,3 @@
+         Some(row) => Ok(row),
+-        None => Err(TitleFailure::NotFound),
++        None => Err(TitleFailure::Unavailable),
+     }

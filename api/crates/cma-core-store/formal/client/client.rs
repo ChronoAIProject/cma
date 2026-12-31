@@ -922,6 +922,10 @@ mod title_purge_client;
 
 mod title_write_errors_client;
 
+mod title_claims_client;
+
+mod title_effects_client;
+
 mod credential_issuance_client;
 
 mod credential_purge_client;

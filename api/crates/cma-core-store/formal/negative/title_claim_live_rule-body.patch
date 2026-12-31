@@ -1,0 +1,6 @@
+--- a/src/agent_titles/effects/rules.rs
++++ b/src/agent_titles/effects/rules.rs
+@@ -103,3 +103,2 @@
+     agent.same_agent
+-        && !agent.deleted
+         && agent.leased

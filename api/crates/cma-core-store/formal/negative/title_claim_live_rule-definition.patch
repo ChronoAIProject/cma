@@ -1,0 +1,7 @@
+--- a/src/agent_titles/effects/rules_spec.rs
++++ b/src/agent_titles/effects/rules_spec.rs
+@@ -30,3 +30,3 @@
+ pub open spec fn title_claim_live_rule(agent: ClaimedAgent, live: bool) -> bool {
+-    live <==> {
++    live ==> {
+         &&& agent.same_agent && agent.leased
