@@ -1,0 +1,9 @@
+--- a/src/ledger_import_json_spec.rs
++++ b/src/ledger_import_json_spec.rs
+@@ -14,4 +14,4 @@
+ ) -> bool {
+-    &&& (result == JsonAdmission::Capacity(4097) <==> remaining.is_none())
+-    &&& (result is Invalid <==> remaining.is_some() && decoded.is_err())
++    &&& (result == JsonAdmission::Capacity(4097) <==> remaining.is_none() && decoded.is_ok())
++    &&& (result is Invalid <==> decoded.is_err())
+     &&& (result is CheckEnd <==> remaining.is_some() && decoded.is_ok())

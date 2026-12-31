@@ -1,0 +1,7 @@
+--- a/src/ledger_import_json_spec.rs
++++ b/src/ledger_import_json_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn json_node_quota_rule(remaining: Option<usize>) -> bool {
+-    remaining == Some(4096usize)
++    remaining == Some(4097usize)
+ }

@@ -1,0 +1,7 @@
+--- a/src/ledger_import_json.rs
++++ b/src/ledger_import_json.rs
+@@ -20,3 +20,3 @@
+ pub fn json_node_quota() -> Option<usize> {
+-    Some(4096)
++    Some(4097)
+ }

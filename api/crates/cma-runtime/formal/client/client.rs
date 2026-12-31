@@ -32,6 +32,7 @@ mod persistent_home_rules_client;
 mod ledger_import_budget_client;
 mod ledger_import_inventory_client;
 mod ledger_import_isolation_client;
+mod ledger_import_json_client;
 mod ledger_import_mounts_client;
 mod ledger_import_io_client;
 mod ledger_import_seal_client;

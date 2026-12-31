@@ -1,0 +1,12 @@
+--- a/src/ledger_import_json.rs
++++ b/src/ledger_import_json.rs
+@@ -39,6 +39,6 @@
+ pub fn json_admission<E>(remaining: Option<usize>, decoded: Result<(), E>) -> JsonAdmission {
+-    if remaining.is_none() {
++    if decoded.is_err() {
++        JsonAdmission::Invalid
++    } else if remaining.is_none() {
+         JsonAdmission::Capacity(4097)
+-    } else if decoded.is_err() {
+-        JsonAdmission::Invalid
+     } else {

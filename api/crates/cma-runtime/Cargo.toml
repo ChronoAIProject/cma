@@ -203,6 +203,21 @@ items = [
 
 [[package.metadata.cma.does]]
 check = "exports"
+text = "Bound inventory JSON nodes and preserve the node-budget refusal before decoding errors."
+items = [
+    "ledger_import_json",
+    "ledger_import_json::JsonAdmission",
+    "ledger_import_json::JsonAdmission::Capacity",
+    "ledger_import_json::JsonAdmission::Capacity::0",
+    "ledger_import_json::JsonAdmission::Invalid",
+    "ledger_import_json::JsonAdmission::CheckEnd",
+    "ledger_import_json::json_node_quota",
+    "ledger_import_json::json_node_charge",
+    "ledger_import_json::json_admission",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
 text = "Require exact, stable mount topology and bound the number of migration isolation attempts."
 items = [
     "ledger_import_mounts",

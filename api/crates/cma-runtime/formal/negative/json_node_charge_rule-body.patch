@@ -1,0 +1,7 @@
+--- a/src/ledger_import_json.rs
++++ b/src/ledger_import_json.rs
+@@ -29,3 +29,3 @@
+     match remaining {
+-        Some(count) => count.checked_sub(1),
++        Some(count) => count.checked_sub(2),
+         None => None,

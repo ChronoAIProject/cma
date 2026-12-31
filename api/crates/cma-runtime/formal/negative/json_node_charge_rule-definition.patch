@@ -1,0 +1,9 @@
+--- a/src/ledger_import_json_spec.rs
++++ b/src/ledger_import_json_spec.rs
+@@ -7,4 +7,4 @@
+ pub open spec fn json_node_charge_rule(remaining: Option<usize>, next: Option<usize>) -> bool {
+-    &&& (next.is_some() <==> remaining.is_some() && 0 < remaining.unwrap())
+-    &&& (next.is_some() ==> next.unwrap() as int + 1 == remaining.unwrap())
++    &&& (next.is_some() <==> remaining.is_some() && 1 < remaining.unwrap())
++    &&& (next.is_some() ==> next.unwrap() as int + 2 == remaining.unwrap())
+ }
