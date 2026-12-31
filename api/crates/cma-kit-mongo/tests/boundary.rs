@@ -24,6 +24,8 @@ use std::cell::Cell;
 use std::collections::VecDeque;
 use std::time::Duration;
 
+#[path = "boundary/record_envelope.rs"]
+mod record_envelope;
 #[path = "boundary/topology_query.rs"]
 mod topology_query;
 #[path = "boundary/transaction_classification.rs"]
