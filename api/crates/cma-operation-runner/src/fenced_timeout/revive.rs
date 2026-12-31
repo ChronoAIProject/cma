@@ -48,7 +48,7 @@ pub trait RetainedRevivePort: Sync {
     ) -> Result<Self::Receipt, Self::Error>;
 }
 
-// formal: blocked — The async ports read dispatch, reserve current custody, inspect or resume the provider, and verify the same successor. revive_resume_read selects the next observation, and revive_resume_route carries the exact dispatch into the selected effect. | fenced_timeout::retained_revive::revive_replays_a_dispatched_boot_without_resuming_again
+// formal: core — Apply the proved read plan before provider effects, then inspect the exact dispatch or reserve and Resume as selected by revive_resume_route. | fenced_timeout::revive_rules::revive_resume_read
 pub async fn resume_retained<P: RetainedRevivePort>(
     port: &P,
     target: P::Target,
@@ -146,7 +146,7 @@ pub async fn confirm_revive_stop<P: ReviveRollbackPort + ReviveStopAuthority>(
         .map(|target| ConfirmedReviveStop { context, target }))
 }
 
-// formal: blocked — The async store and provider ports execute revive_rollback_lookup, revive_resume_fence, revive_original_stop and revive_replacement_step in order, returning only the physically confirmed target. | fenced_timeout::retained_revive::revive_rollback_requires_physical_absence
+// formal: core — Apply revive_rollback_lookup, revive_resume_fence and revive_original_stop before the proved replacement step plan. Return only the physically confirmed target. | fenced_timeout::revive_rules::revive_replacement_step
 pub async fn stop_revive<P: ReviveRollbackPort>(
     port: &P,
     original: P::Target,
