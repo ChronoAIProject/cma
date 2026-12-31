@@ -6,7 +6,7 @@ import { readSignupOptions, type SignupOptions } from '../auth/signup';
 import { Button } from '../ui/Button';
 import { focusWhenUnclaimed } from '../ui/focusWhenUnclaimed';
 import { useRetryCooldown } from '../ui/useRetryCooldown';
-import { limitMessage, retryDeadline } from '../vocabulary/limits';
+import { limitRefusal, type Refusal } from '../vocabulary/limits';
 import { LegalNotice } from '../auth/LegalNotice';
 import type { LegalTerms } from '../auth/types';
 import { buttonNames, publicCopy, signupSentence } from '../vocabulary/needs';
@@ -31,7 +31,7 @@ export function Landing({
 }) {
   const read = useBootstrapRead();
   const [signup, setSignup] = useState<SignupOptions | 'unavailable'>();
-  const [throttle, setThrottle] = useState<{ message: string; retryAt?: number }>();
+  const [throttle, setThrottle] = useState<Refusal>();
   const [attempt, retry] = useState(0);
   const [checking, setChecking] = useState(false);
   const recheckButton = useRef<HTMLButtonElement>(null);
@@ -63,10 +63,9 @@ export function Landing({
       },
       (error: unknown) => {
         if (request.cancelled) return;
-        const retryAt = error instanceof ApiError ? retryDeadline(error.retryAfterMs) : undefined;
-        const message = error instanceof ApiError ? limitMessage(error, retryAt) : undefined;
-        finish(message !== undefined);
-        setThrottle(message === undefined ? undefined : { message, retryAt });
+        const limit = error instanceof ApiError ? limitRefusal(error) : undefined;
+        finish(limit !== undefined);
+        setThrottle(limit);
         setSignup('unavailable');
       },
     );

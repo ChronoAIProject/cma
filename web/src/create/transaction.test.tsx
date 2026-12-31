@@ -2,9 +2,13 @@ import { SandboxFundingContext } from '../data/sandboxStanding';
 import { fundingRefusal, fundingState } from '../test/sandboxFunding';
 import type { PropsWithChildren } from 'react';
 import { act, renderHook, waitFor } from '@testing-library/react';
-import { expect, it, vi } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
+import { ApiError } from '@cma/client';
 import type { CommandOptions } from '../api/client';
+import { retrySentence } from '../vocabulary/limits';
 import { useCreationCommand } from './transaction';
+
+afterEach(() => vi.useRealTimers());
 
 it.each([
   { status: 401, code: 'unauthorized' },
@@ -41,6 +45,29 @@ it.each([
   ]);
   expect(onCreated).toHaveBeenCalledExactlyOnceWith('original workspace');
   expect(result.current.locked).toBe(false);
+  expect(result.current.failure).toBeUndefined();
+});
+
+it('states the wait of a refused retry and keeps the original request', async () => {
+  vi.useFakeTimers();
+  const operation = vi
+    .fn<(options: CommandOptions) => Promise<string>>()
+    .mockRejectedValueOnce(new TypeError('response lost'))
+    .mockRejectedValueOnce(new ApiError(429, 'Refused', 'rate_limited', undefined, 35_000))
+    .mockResolvedValueOnce('original workspace');
+  const { result } = renderHook(() => useCreationCommand(vi.fn()));
+  await act(() => result.current.submit(operation));
+  expect(result.current.waiting).toBe(false);
+  await act(async () => result.current.retry());
+  expect(result.current.failure).toMatchObject({
+    uncertain: true,
+    message: `This retry was refused. The original creation is still unresolved. ${retrySentence(Date.now() + 35_000)} Retry uses the same request.`,
+  });
+  expect(result.current.waiting).toBe(true);
+  await act(() => vi.advanceTimersByTimeAsync(35_000));
+  expect(result.current.waiting).toBe(false);
+  await act(async () => result.current.retry());
+  expect(new Set(operation.mock.calls.map(([options]) => options.idempotencyKey)).size).toBe(1);
   expect(result.current.failure).toBeUndefined();
 });
 

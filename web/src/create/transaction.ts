@@ -4,6 +4,7 @@ import { SandboxFundingError } from '@cma/client';
 import { SandboxFundingContext } from '../data/sandboxStanding';
 import { useContext, useLayoutEffect, useRef, useState } from 'react';
 import { CommandKeys, type CommandOptions } from '../api/client';
+import { useRetryCooldown } from '../ui/useRetryCooldown';
 import { creationFailure, type CreationFailure } from './failure';
 
 type CreationOperation<Result> = (options: CommandOptions, retrying: boolean) => Promise<Result>;
@@ -34,6 +35,7 @@ export function useCreationCommand<Result>(
       ? { kind: 'ordinary', failure: creationFailure(new Error('Unconfirmed creation'), true) }
       : undefined,
   );
+  const waiting = useRetryCooldown(failure?.failure.retryAt);
   const active = useRef<AbortController | undefined>(undefined);
   const retained = useRef(restored?.operation);
   const restoredKey = useRef(restored?.key);
@@ -104,6 +106,8 @@ export function useCreationCommand<Result>(
               ) ?? failure.failure.message,
           }
         : failure?.failure,
+    /** The server stated when it accepts another attempt, and that time has not come. */
+    waiting,
     locked: pending || failure?.failure.uncertain === true,
     submit,
     retry: () => {

@@ -93,3 +93,15 @@ export function limitMessage(
       : `The budget window resets at ${utcTime(reset)}. Outstanding reservations still count. Try again once budget is available.`;
   return `${message} ${recovery}`;
 }
+
+/** A refusal's text and, if the server stated a wait, the deadline its button follows. */
+export interface Refusal {
+  readonly message: string;
+  readonly retryAt?: number;
+}
+
+export function limitRefusal(problem: LimitProblem): Refusal | undefined {
+  const retryAt = retryDeadline(problem.retryAfterMs);
+  const message = limitMessage(problem, retryAt);
+  return message === undefined ? undefined : { message, retryAt };
+}
