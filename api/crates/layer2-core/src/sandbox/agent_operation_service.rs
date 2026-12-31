@@ -365,6 +365,20 @@ impl AgentOperationService {
         }
     }
 
+    /// The ledger shows a send without a result. Ask for the runtime's answer.
+    // formal: no decision — Pass on a hint. The durable records decide the check.
+    pub fn request_command_proof(&self, command: &super::agent_io::AdmittedAgentCommand) {
+        if command
+            .work
+            .observation
+            .as_ref()
+            .is_some_and(|observed| observed.delivery == AgentOperationDelivery::RecoveryRequired)
+        {
+            self.runtimes
+                .report_unclear_send(&command.receipt.envelope.agent_id);
+        }
+    }
+
     pub(super) async fn execute_approval(
         &self,
         caller: &Caller,

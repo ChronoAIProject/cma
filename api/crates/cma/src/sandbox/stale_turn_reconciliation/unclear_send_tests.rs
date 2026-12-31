@@ -1,4 +1,4 @@
-//! Drive the production worker over one unclear send with automatic stops off.
+//! Drive the production check over one send whose result is open.
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use layer2_core::agent_ownership::Authority;
@@ -26,6 +26,13 @@ struct OriginalRuntime {
     declines: AtomicUsize,
     reads: AtomicUsize,
     stops: AtomicUsize,
+}
+
+impl OriginalRuntime {
+    fn calls(&self) -> (usize, usize) {
+        let stops = self.reads.load(Ordering::SeqCst) + self.stops.load(Ordering::SeqCst);
+        (self.declines.load(Ordering::SeqCst), stops)
+    }
 }
 
 #[async_trait::async_trait]
@@ -146,6 +153,8 @@ impl UnclearSendCheck {
         owner: &Arc<Authority>,
         agent: &Agent,
         output: RuntimeOutputSource,
+        input: ConversationInputSender,
+        automatic_stops: bool,
     ) -> Self {
         let registry = Arc::new(LiveAgentRegistry::default());
         registry.install_ownership(manager.clone());
@@ -159,7 +168,7 @@ impl UnclearSendCheck {
                         agent.conversation.runtime_generation.unwrap(),
                         1,
                         agent.capabilities.clone(),
-                        ConversationInputSender::spawn(1, |_| async { Ok(()) }),
+                        input,
                         receive,
                         DurableAgentUpdateRecorder::new(store.clone()),
                     )
@@ -177,11 +186,26 @@ impl UnclearSendCheck {
         });
         Self {
             worker: Worker::new(store, manager, registry, Some(runtime.clone()))
-                .with_automatic_stops(false),
+                .with_automatic_stops(automatic_stops),
             runtime,
             agent: agent.id.clone(),
             _output: send,
         }
+    }
+
+    /// The registry that the command worker sends through and reports to.
+    pub(crate) fn registry(&self) -> Arc<LiveAgentRegistry> {
+        self.worker.registry.clone()
+    }
+
+    /// Wait for the hint of a lost send and run the check that it starts.
+    pub(crate) async fn ask_when_reported(&mut self) {
+        let reported = self.worker.registry.unclear_sends.take();
+        let agents = tokio::time::timeout(Duration::from_secs(5), reported)
+            .await
+            .expect("no send without a result was reported");
+        assert_eq!(agents, [self.agent.clone()]);
+        self.worker.ask_now(&agents).await.unwrap();
     }
 
     /// Run the check that a hint starts.
@@ -199,12 +223,48 @@ impl UnclearSendCheck {
         self.runtime.answers.store(true, Ordering::SeqCst);
     }
 
-    pub(crate) fn declines(&self) -> usize {
-        self.runtime.declines.load(Ordering::SeqCst)
+    /// How often the runtime was asked, and how often a stop was read or requested.
+    pub(crate) fn calls(&self) -> (usize, usize) {
+        self.runtime.calls()
     }
 
-    /// Calls that would read or request the stop of a running turn.
-    pub(crate) fn stop_calls(&self) -> usize {
-        self.runtime.reads.load(Ordering::SeqCst) + self.runtime.stops.load(Ordering::SeqCst)
+    /// Why the last checks left their turns open.
+    pub(crate) fn holds(&self) -> Vec<&'static str> {
+        self.worker
+            .reported
+            .values()
+            .map(|(reason, _)| *reason)
+            .collect()
+    }
+
+    /// Hand the check to the loop that production runs.
+    pub(crate) fn start(self) -> RunningCheck {
+        let (shutdown, stopped) = watch::channel(false);
+        let activity = worker_supervision::Workers::new().get(NAME);
+        RunningCheck {
+            task: self.worker.spawn(stopped, activity),
+            shutdown,
+            runtime: self.runtime,
+            _output: self._output,
+        }
+    }
+}
+
+/// The production loop with its own hints and its own interval.
+pub(crate) struct RunningCheck {
+    task: JoinHandle<()>,
+    shutdown: watch::Sender<bool>,
+    runtime: Arc<OriginalRuntime>,
+    _output: tokio::sync::mpsc::Sender<ConversationUpdate>,
+}
+
+impl RunningCheck {
+    pub(crate) fn calls(&self) -> (usize, usize) {
+        self.runtime.calls()
+    }
+
+    pub(crate) async fn stop(self) {
+        self.shutdown.send(true).unwrap();
+        self.task.await.unwrap();
     }
 }

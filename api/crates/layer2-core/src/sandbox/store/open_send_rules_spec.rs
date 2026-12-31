@@ -65,6 +65,25 @@ pub open spec fn asks_runtime_rule(
     asks == may_ask(command, operation)
 }
 
+/// Both records of this send say that its writer ended without a result.
+pub open spec fn writer_ended(command: CommandSend, operation: Option<OperationSend>) -> bool {
+    command.observed == Some(AgentOperationDelivery::RecoveryRequired) && same_send(
+        command,
+        operation,
+    ) && operation->0.delivery is RecoveryRequired
+}
+
+pub open spec fn asks_now_rule(
+    command: CommandSend,
+    operation: Option<OperationSend>,
+    claimed_until: Option<u64>,
+    now: u64,
+    asks: bool,
+) -> bool {
+    let claimed = claimed_until is Some && now < claimed_until->0;
+    asks == (may_ask(command, operation) && (!claimed || writer_ended(command, operation)))
+}
+
 pub open spec fn settled_end_rule(
     command: CommandSend,
     operation: Option<OperationSend>,

@@ -563,6 +563,28 @@ fn a_refused_unwritten_prompt_releases_the_lane_without_execution_evidence() {
         &unclear.agent,
         &base.command
     ));
+    // The claim of the send can outlive its writer. It holds the question back
+    // until the command has copied that the writer ended.
+    let mut claimed = base.command.clone();
+    claimed.work.lease = Some(crate::sandbox::agent_io::CommandLease {
+        claim: claimed.work.dispatch.as_ref().unwrap().claim.clone(),
+        expires_at: "2026-11-28T00:00:30Z".into(),
+    });
+    let asks = |agent: &Agent, command: &AdmittedAgentCommand, now: &str| {
+        StaleTurnSettlement::may_ask_now(agent, command, now)
+    };
+    for agent in [&base.snapshot.agent, &unclear.agent] {
+        assert!(!asks(agent, &claimed, NOW));
+        assert!(asks(agent, &claimed, "2026-11-28T00:00:30Z"));
+        assert!(asks(agent, &base.command, NOW));
+        assert!(!asks(agent, &claimed, "no time"));
+    }
+    claimed.work.observation = Some(crate::sandbox::agent_io::CommandObservation {
+        event_cursor: unclear.agent.conversation.last_seq,
+        delivery: AgentOperationDelivery::RecoveryRequired,
+    });
+    assert!(asks(&unclear.agent, &claimed, NOW));
+    assert!(!asks(&base.snapshot.agent, &claimed, NOW));
     let mut silent = seal.clone();
     silent.prompt_id = "another prompt".into();
     assert!(StaleTurnSettlement::prepare(
