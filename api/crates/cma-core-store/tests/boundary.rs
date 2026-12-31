@@ -25,8 +25,20 @@ mod turn_timeout_publication;
 #[path = "boundary/turn_timeout_purge.rs"]
 mod turn_timeout_purge;
 
+#[path = "boundary/command_control_resources.rs"]
+mod command_control_resources;
 #[path = "boundary/command_review_bounds.rs"]
 mod command_review_bounds;
+#[path = "boundary/pending_interrupt_pickup.rs"]
+mod pending_interrupt_pickup;
+#[path = "boundary/published_response.rs"]
+mod published_response;
+#[path = "boundary/queued_resource_fences.rs"]
+mod queued_resource_fences;
+#[path = "boundary/targeted_control_fences.rs"]
+mod targeted_control_fences;
+#[path = "boundary/unclaimed.rs"]
+mod unclaimed;
 
 #[path = "boundary/executing_home_recovery.rs"]
 mod executing_home_recovery;

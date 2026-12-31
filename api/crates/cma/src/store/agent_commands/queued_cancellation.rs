@@ -14,7 +14,6 @@ use crate::store::sandbox_mongo::{
 };
 
 pub(in crate::store) mod apply;
-pub(super) mod fences;
 
 pub(super) async fn run(
     store: &MongoSandboxStore,
@@ -90,4 +89,59 @@ pub(super) async fn run(
         }
     }
     Err(CommandLedgerError::Conflict)
+}
+
+use layer2_core::sandbox::agent_io::validate_command_reservation_policy;
+use layer2_core::sandbox::{Agent, Sandbox};
+use mongodb::{bson::Document, ClientSession};
+
+pub(in crate::store::agent_commands) async fn current_with_observation(
+    store: &MongoSandboxStore,
+    request: &QueuedCancellationReservation,
+    session: &mut ClientSession,
+    matches: impl FnOnce(&Agent, &Sandbox) -> bool,
+) -> Result<Option<(Agent, Sandbox, Document)>, ApplyError> {
+    store
+        .bindings
+        .conversation_authority(request.command.binding.as_ref(), session)
+        .await
+        .map_err(crate::store::bindings::command_fence_error)?;
+    let (row, agent, parent, policy_row, _) = super::read_control_resources(
+        store,
+        &request.command.envelope.agent_id,
+        None,
+        session,
+    )
+    .await?;
+    request.validate_current_identity(&agent, &parent)?;
+    if !matches(&agent, &parent) {
+        return Ok(None);
+    }
+    let policy = policy_row
+        .as_ref()
+        .map(crate::store::resource_access::read_inventory_policy)
+        .transpose()
+        .map_err(|_| CommandLedgerError::Corrupt)?;
+    validate_command_reservation_policy(&request.command, &parent, policy.as_ref())?;
+    Ok(Some((agent, parent, row)))
+}
+
+
+pub(super) async fn fence_resources(
+    store: &MongoSandboxStore,
+    agent: &Agent,
+    parent: &Sandbox,
+    agent_update: Option<Document>,
+    session: &mut ClientSession,
+) -> Result<(), ApplyError> {
+    cma_core_store::agent_commands::queued_resource_fences::resources(
+        &store.agents,
+        &store.sandboxes,
+        agent,
+        parent,
+        agent_update,
+        session,
+        crate::store::work_schema::for_collection,
+    )
+    .await
 }

@@ -13,6 +13,9 @@ pub mod lane_records;
 pub mod lane_settlement_rules;
 mod ledger;
 pub mod pickup;
+pub mod pickup_page;
+pub mod published_response;
+pub mod queued_resource_fences;
 pub mod reconcile_head_lookup;
 mod reconcile_heads;
 pub mod reconciliation_filter;
@@ -20,6 +23,8 @@ pub mod reconciliation_park;
 pub mod reconciliation_reason;
 pub mod records;
 pub mod settlement_readback;
+pub mod targeted_control_fences;
+pub mod unclaimed;
 
 use layer2_core::sandbox::agent_io::CommandLedgerError;
 

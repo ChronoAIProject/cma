@@ -7,7 +7,7 @@ use mongodb::{
     ClientSession,
 };
 
-use super::super::queued_cancellation::fences;
+use super::super::queued_cancellation;
 use super::super::{audit, lane_records, records, worker_apply, ApplyError};
 use crate::store::sandbox_mongo::{record_bson, MongoSandboxStore};
 
@@ -36,7 +36,7 @@ pub(super) async fn apply(
         })
         .transpose()?;
     let Some((agent, parent, _)) =
-        fences::current_with_observation(store, &request.cancellation, session, |agent, parent| {
+        queued_cancellation::current_with_observation(store, &request.cancellation, session, |agent, parent| {
             request
                 .cancellation
                 .current_observation_matches(agent, parent)
@@ -56,7 +56,7 @@ pub(super) async fn apply(
             .transpose()?
             .ok_or(CommandLedgerError::Corrupt)?;
         let result = request.replay(record, Some(binding), response)?;
-        fences::resources(store, &agent, &parent, None, session).await?;
+        queued_cancellation::fence_resources(store, &agent, &parent, None, session).await?;
         return Ok(QueuedInputOutcome::Applied(Box::new(result)));
     }
     let mut response = store
@@ -72,8 +72,8 @@ pub(super) async fn apply(
     if request.cancellation.target.expected_command_revision < response.revision {
         // A committed source write excludes older in-flight cancellation or
         // dispatch. The source revision can never return to the old intent.
-        fences::source(store, &response, session).await?;
-        fences::resources(store, &agent, &parent, None, session).await?;
+        store.core().fence_queued_cancellation_source_in_session(&response, session).await?;
+        queued_cancellation::fence_resources(store, &agent, &parent, None, session).await?;
         return Ok(QueuedInputOutcome::NotAdmitted);
     }
     let document = store
@@ -102,7 +102,7 @@ pub(super) async fn apply(
             .record(lane.last_order, agent.conversation.last_seq, None)?;
     record.status = AgentResponseStatus::Completed;
     let result = request.bind(record, response)?;
-    fences::resources(store, &agent, &parent, None, session).await?;
+    queued_cancellation::fence_resources(store, &agent, &parent, None, session).await?;
     worker_apply::write(store, &result.response, revision, &lane, session).await?;
     if let Some(evidence) = &request.cancellation.command.admission_audit {
         audit::append(

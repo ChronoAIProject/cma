@@ -11,16 +11,51 @@ use layer2_core::sandbox::agent_io::{
 pub(super) mod audit;
 pub(in crate::store) mod batch_settle;
 pub(super) mod binding;
-pub(super) mod command_review;
-mod control_resources;
 mod indexes;
 mod interrupting_message;
-pub(in crate::store) mod lane_records;
-mod pickup;
+#[cfg(test)]
+mod lane_record_tests;
 pub(in crate::store) mod queued_cancellation;
 mod queued_input;
 pub(in crate::store) mod reconcile;
-pub(super) mod reconcile_park;
+pub(super) mod reconcile_park {
+    pub(crate) mod recovery;
+    #[cfg(test)]
+    pub(in crate::store) use recovery::{
+        assert_stale_predecessor_park_is_fenced, publish_fixture_review_park,
+    };
+
+    pub(in crate::store) use cma_core_store::agent_commands::command_review::RECONCILIATION_MARKER as FIELD;
+    pub(super) use cma_core_store::agent_commands::reconciliation_filter::blocks_discovery;
+    pub(crate) use cma_core_store::agent_commands::reconciliation_filter::Reason;
+    pub(crate) use cma_core_store::agent_commands::reconciliation_park::Block;
+    #[cfg(test)]
+    use cma_core_store::agent_commands::reconciliation_park::requires_review;
+    pub(super) use cma_core_store::agent_commands::reconciliation_park::{
+        blocked, parked, stop_response_recheck, unchecked_predecessor_park,
+    };
+    use mongodb::{bson::Document, ClientSession};
+    use super::{ApplyError, MongoSandboxStore};
+
+    pub(super) const SOURCE: &str = match option_env!("CHRONO_BUILD_SHA") {
+        Some(source) => source,
+        None => "development",
+    };
+
+    pub(super) async fn block(
+        store: &MongoSandboxStore,
+        command: &Document,
+        reason: Reason,
+        agent: Option<&Document>,
+        lane: Option<&Document>,
+        session: &mut ClientSession,
+    ) -> Result<Block, ApplyError> {
+        store
+            .core()
+            .record_reconciliation_block_in_session(command, reason, agent, lane, SOURCE, session)
+            .await
+    }
+}
 pub(in crate::store) mod reconcile_readback;
 pub(in crate::store) mod records;
 pub(in crate::store) mod reserve;
@@ -31,18 +66,52 @@ mod startup;
 #[cfg(test)]
 mod startup_tests;
 pub(in crate::store) mod targeted_control;
-pub(in crate::store) mod unclaimed;
 pub(in crate::store) mod worker;
 pub(in crate::store) mod worker_apply;
 
 pub(super) use indexes::ensure_indexes;
 pub(super) use lane_records::read as read_command_lane;
-pub(in crate::store) use pickup::pending_interrupt_index;
+pub(in crate::store) use cma_core_store::agent_commands::pickup::pending_interrupt_index;
 #[cfg(test)]
 pub(super) use records::document as command_document;
 pub(super) use records::read as read_command;
 
+pub(super) use cma_core_store::agent_commands::command_review;
+pub(in crate::store) use cma_core_store::agent_commands::lane_records;
 pub use cma_core_store::agent_commands::ApplyError;
+
+async fn read_control_resources(
+    store: &MongoSandboxStore,
+    agent: &layer2_core::AgentId,
+    target: Option<&layer2_core::sandbox::agent_io::TargetedControlReservation>,
+    session: &mut mongodb::ClientSession,
+) -> Result<
+    (
+        mongodb::bson::Document,
+        layer2_core::sandbox::Agent,
+        layer2_core::sandbox::Sandbox,
+        Option<mongodb::bson::Document>,
+        cma_core_store::command_control_resources::TargetRows,
+    ),
+    ApplyError,
+> {
+    use cma_core_store::command_control_resources::{read, Collections};
+
+    read(
+        Collections {
+            agents: &store.agents,
+            sandboxes: store.sandboxes.name(),
+            policies: store.resource_policies.name(),
+            commands: store.agent_commands.name(),
+        },
+        agent,
+        target,
+        session,
+        |row| super::agents::read_agent(row).map_err(|_| CommandLedgerError::Corrupt),
+        |row| super::sandboxes::read_sandbox(row).map_err(|_| CommandLedgerError::Corrupt),
+    )
+    .await
+}
 
 impl From<super::agent_conversation_store::ApplyError> for ApplyError {
     fn from(error: super::agent_conversation_store::ApplyError) -> Self {
@@ -65,7 +134,38 @@ impl From<super::agent_conversation_store::ApplyError> for ApplyError {
     }
 }
 
+use cma_core_store::agent_commands::{pickup::ControlCursor, pickup_page::InterruptEvidence};
+
+impl InterruptEvidence for MongoSandboxStore {
+    async fn read_checked_command(
+        &self,
+        row: &mongodb::bson::Document,
+    ) -> Result<AdmittedAgentCommand, CommandLedgerError> {
+        targeted_control::read_checked_command(self, row).await
+    }
+}
+
 impl MongoSandboxStore {
+    pub(crate) async fn pending_interrupts(
+        &self,
+        owners: Option<Vec<String>>,
+        after: Option<ControlCursor>,
+        limit: u16,
+    ) -> Result<
+        (Vec<layer2_core::sandbox::agent_io::ScheduledAgentCommand>, Option<ControlCursor>),
+        CommandLedgerError,
+    > {
+        self.core()
+            .pending_interrupt_page(
+                owners,
+                after,
+                limit,
+                crate::worker_supervision::DISCOVERY_DEADLINE,
+                self,
+            )
+            .await
+    }
+
     async fn response_identity_conflicts(
         &self,
         request: &CommandReservation,
@@ -415,7 +515,9 @@ impl AgentCommandStore for MongoSandboxStore {
         after: u64,
         limit: usize,
     ) -> Result<layer2_core::sandbox::store::Page<AdmittedAgentCommand>, CommandLedgerError> {
-        command_review::page(self, agent, owner, after, limit).await
+        self.core()
+            .owner_command_review_page(agent, owner, after, limit)
+            .await
     }
 
     async fn response_source_matches(
@@ -448,7 +550,7 @@ impl AgentCommandStore for MongoSandboxStore {
 
 #[cfg(test)]
 mod mongo_contracts {
-    use super::{lane_records, retry_tests, startup_tests};
+    use super::{lane_record_tests, retry_tests, startup_tests};
     use layer2_core::sandbox::{Agent, AgentStatus, AgentStopReason};
     use mongodb::bson::{doc, Document};
 
@@ -510,6 +612,6 @@ mod mongo_contracts {
     #[tokio::test]
     #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
     async fn settle_unfinished_covers_historical_and_canonical_states() {
-        lane_records::exercise_destructive_settlement().await;
+        lane_record_tests::exercise_destructive_settlement().await;
     }
 }

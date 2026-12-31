@@ -4673,3 +4673,154 @@ items = [
     "CoreStore::load_sandbox_agents",
     "CoreStore::sandbox_agent_page",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Read the Agent, parent and optional command evidence on the caller's transaction."
+items = [
+    "command_control_resources",
+    "command_control_resources::Collections",
+    "command_control_resources::Collections::agents",
+    "command_control_resources::Collections::commands",
+    "command_control_resources::Collections::policies",
+    "command_control_resources::Collections::sandboxes",
+    "command_control_resources::SnapshotRows",
+    "command_control_resources::SnapshotRows::next",
+    "command_control_resources::TargetRows",
+    "command_control_resources::TargetRows::existing",
+    "command_control_resources::TargetRows::response",
+    "command_control_resources::read",
+    "command_control_resources::read_rows",
+    "command_control_resources::rules",
+    "command_control_resources::rules::IncompleteSnapshot",
+    "command_control_resources::rules::Lookup",
+    "command_control_resources::rules::Lookup::Resources",
+    "command_control_resources::rules::Lookup::Targeted",
+    "command_control_resources::rules::Resource",
+    "command_control_resources::rules::Resource::Agent",
+    "command_control_resources::rules::Resource::Parent",
+    "command_control_resources::rules::command_row",
+    "command_control_resources::rules::lookups",
+    "command_control_resources::rules::required_row",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Read scoped pending Interrupt work in deadline and command order with retained cancellation evidence."
+items = [
+    "agent_commands::pickup",
+    "agent_commands::pickup::ControlCursor",
+    "agent_commands::pickup::CoreStore::pending_interrupt_rows",
+    "agent_commands::pickup::pending_interrupt_index",
+    "agent_commands::pickup::rules",
+    "agent_commands::pickup::rules::PendingQuery",
+    "agent_commands::pickup::rules::PendingQuery::after",
+    "agent_commands::pickup::rules::PendingQuery::lease_expired_at",
+    "agent_commands::pickup::rules::PendingQuery::limit",
+    "agent_commands::pickup::rules::PendingQuery::owners",
+    "agent_commands::pickup::rules::PendingQuery::queue_live_after",
+    "agent_commands::pickup::rules::checked_pair",
+    "agent_commands::pickup::rules::permits_discovery",
+    "agent_commands::pickup::rules::plan",
+    "agent_commands::pickup::rules::writes_cursor",
+    "agent_commands::pickup_page",
+    "agent_commands::pickup_page::CoreStore::pending_interrupt_page",
+    "agent_commands::pickup_page::InterruptEvidence",
+    "agent_commands::pickup_page::InterruptEvidence::read_checked_command",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Find the exact published turn's originating command on the caller's transaction."
+items = [
+    "agent_commands::published_response",
+    "agent_commands::published_response::read",
+    "agent_commands::published_response::read_with",
+    "agent_commands::published_response::rules",
+    "agent_commands::published_response::rules::CandidateKey",
+    "agent_commands::published_response::rules::CandidateKey::agent",
+    "agent_commands::published_response::rules::CandidateKey::origin",
+    "agent_commands::published_response::rules::candidate_key",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Confirm an exact recorded reconciliation park on the causal client."
+items = ["agent_commands::reconciliation_park::confirmation::CoreStore::confirmed_reconciliation_block"]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Apply the queued cancellation and edit resource fences in order on the caller's session."
+items = [
+    "agent_commands::queued_resource_fences",
+    "agent_commands::queued_resource_fences::resources",
+    "agent_commands::queued_resource_fences::rules",
+    "agent_commands::queued_resource_fences::rules::FenceStep",
+    "agent_commands::queued_resource_fences::rules::FenceStep::prepared_update",
+    "agent_commands::queued_resource_fences::rules::FenceStep::resource",
+    "agent_commands::queued_resource_fences::rules::FenceStep::row",
+    "agent_commands::queued_resource_fences::rules::FenceStep::schema",
+    "agent_commands::queued_resource_fences::rules::Resource",
+    "agent_commands::queued_resource_fences::rules::Resource::created_at",
+    "agent_commands::queued_resource_fences::rules::Resource::id",
+    "agent_commands::queued_resource_fences::rules::Resource::revision",
+    "agent_commands::queued_resource_fences::rules::RowKind",
+    "agent_commands::queued_resource_fences::rules::RowKind::Agent",
+    "agent_commands::queued_resource_fences::rules::RowKind::Sandbox",
+    "agent_commands::queued_resource_fences::rules::SchemaVersion",
+    "agent_commands::queued_resource_fences::rules::SchemaVersion::Either",
+    "agent_commands::queued_resource_fences::rules::SchemaVersion::Exact",
+    "agent_commands::queued_resource_fences::rules::fence_plan",
+    "agent_commands::queued_resource_fences::rules::matched_resource",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Retain observed output bounds and apply the original targeted command fences."
+items = [
+    "agent_commands::targeted_control_fences",
+    "agent_commands::targeted_control_fences::ResourceWriteError",
+    "agent_commands::targeted_control_fences::ResourceWriteError::Agent",
+    "agent_commands::targeted_control_fences::ResourceWriteError::Sandbox",
+    "agent_commands::targeted_control_fences::ResourceWriteError::SandboxRevision",
+    "agent_commands::targeted_control_fences::advance_response_fence",
+    "agent_commands::targeted_control_fences::resources",
+    "agent_commands::targeted_control_fences::response",
+    "agent_commands::targeted_control_fences::revision_mode",
+    "agent_commands::targeted_control_fences::rules",
+    "agent_commands::targeted_control_fences::rules::OutputFence",
+    "agent_commands::targeted_control_fences::rules::OutputFence::fresh_floor",
+    "agent_commands::targeted_control_fences::rules::OutputFence::has_presentation",
+    "agent_commands::targeted_control_fences::rules::OutputFence::observed_advance",
+    "agent_commands::targeted_control_fences::rules::ResourceFence",
+    "agent_commands::targeted_control_fences::rules::ResourceFence::Agent",
+    "agent_commands::targeted_control_fences::rules::ResourceFence::Sandbox",
+    "agent_commands::targeted_control_fences::rules::ResponseFenceField",
+    "agent_commands::targeted_control_fences::rules::ResponseFenceField::Absent",
+    "agent_commands::targeted_control_fences::rules::ResponseFenceField::Integer",
+    "agent_commands::targeted_control_fences::rules::ResponseFenceField::Invalid",
+    "agent_commands::targeted_control_fences::rules::RevisionMode",
+    "agent_commands::targeted_control_fences::rules::RevisionMode::Exact",
+    "agent_commands::targeted_control_fences::rules::RevisionMode::PairedInterrupt",
+    "agent_commands::targeted_control_fences::rules::RevisionMode::PublicCancel",
+    "agent_commands::targeted_control_fences::rules::earliest_floor",
+    "agent_commands::targeted_control_fences::rules::next_response_fence",
+    "agent_commands::targeted_control_fences::rules::output_fence",
+    "agent_commands::targeted_control_fences::rules::resource_order",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Refuse the exact undispatched command and preserve the ordering of its parent fence, command write and reserve release."
+items = [
+    "agent_commands::unclaimed",
+    "agent_commands::unclaimed::apply",
+    "agent_commands::unclaimed::rules",
+    "agent_commands::unclaimed::rules::RefusalWrite",
+    "agent_commands::unclaimed::rules::RefusalWrite::FenceParent",
+    "agent_commands::unclaimed::rules::RefusalWrite::WriteCommand",
+    "agent_commands::unclaimed::rules::RefusalWrite::ReleaseBudget",
+    "agent_commands::unclaimed::rules::refusal_writes",
+    "agent_commands::unclaimed::rules::retains_refusal_identity",
+    "agent_commands::unclaimed::rules::revive_owns_command",
+]

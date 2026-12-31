@@ -1,0 +1,7 @@
+--- a/src/agent_commands/unclaimed/rules_spec.rs
++++ b/src/agent_commands/unclaimed/rules_spec.rs
+@@ -28,3 +28,3 @@
+         let matching_key = observed_key@ == expected_key@;
+-        (same_receipt.ensures(receipts, true) && result == matching_key)
++        (same_receipt.ensures(receipts, true) && (result ==> matching_key))
+             || (same_receipt.ensures(receipts, false) && !result)

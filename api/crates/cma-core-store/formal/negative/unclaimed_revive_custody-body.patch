@@ -1,0 +1,7 @@
+--- a/src/agent_commands/unclaimed/rules.rs
++++ b/src/agent_commands/unclaimed/rules.rs
+@@ -14,3 +14,3 @@
+     match status {
+-        Some(status) => status == ADMITTED && has_revive,
++        Some(status) => status == "queued" && has_revive,
+         None => false,

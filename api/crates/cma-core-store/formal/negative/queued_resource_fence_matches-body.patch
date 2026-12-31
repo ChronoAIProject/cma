@@ -1,0 +1,7 @@
+--- a/src/agent_commands/queued_resource_fences/rules.rs
++++ b/src/agent_commands/queued_resource_fences/rules.rs
+@@ -65,3 +65,3 @@
+ pub fn matched_resource(matched: u64) -> bool {
+-    matched == 1
++    matched <= 1
+ }

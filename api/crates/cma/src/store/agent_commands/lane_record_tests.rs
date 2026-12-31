@@ -1,17 +1,8 @@
-pub(in crate::store) use cma_core_store::agent_commands::lane_records::{
-    fields, invalid_counters, read, require_destructive_settlement,
-};
-
-#[cfg(test)]
 use super::super::sandbox_mongo::DOCUMENT_SCHEMA_VERSION;
-#[cfg(test)]
 use layer2_core::sandbox::agent_io::CommandLedgerError;
-#[cfg(test)]
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
-#[cfg(test)]
 use mongodb::bson::doc;
 
-#[cfg(test)]
 pub(super) async fn take_over_fixture_lease(
     store: &super::MongoSandboxStore,
     tx: &mut mongodb::ClientSession,
@@ -35,7 +26,6 @@ pub(super) async fn take_over_fixture_lease(
     next
 }
 
-#[cfg(test)]
 pub(super) async fn exercise_destructive_settlement() {
     use super::records::{
         CommandCutoff, CommandSettlementCounts, CommandSettlementTarget, Interrupted, UNFINISHED,
@@ -228,7 +218,6 @@ pub(super) async fn exercise_destructive_settlement() {
     client.database(&name).drop().await.unwrap();
 }
 
-#[cfg(test)]
 pub(super) async fn configure_test_budget(
     store: &super::MongoSandboxStore,
     owner: &layer2_core::SubjectId,

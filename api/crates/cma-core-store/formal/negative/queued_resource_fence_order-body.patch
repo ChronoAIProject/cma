@@ -1,0 +1,7 @@
+--- a/src/agent_commands/queued_resource_fences/rules.rs
++++ b/src/agent_commands/queued_resource_fences/rules.rs
+@@ -50,3 +50,3 @@
+             resource: agent,
+-            schema: SchemaVersion::Either([1, 2]),
++            schema: SchemaVersion::Either([2, 2]),
+             prepared_update: agent_update,

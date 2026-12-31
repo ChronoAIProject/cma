@@ -1,35 +1,43 @@
 //! Read-only pickup. The worker claims the exact row by revision at dispatch.
-use super::MongoSandboxStore;
-use cma_core_store::agent_commands::pickup::ControlCursor;
+use std::{future::Future, time::Duration};
+
+use super::pickup::{rules, ControlCursor};
+use crate::CoreStore;
 use futures_util::TryStreamExt;
 use layer2_core::{
     ids::AgentCommandId,
-    sandbox::agent_io::{CommandLedgerError, InterruptPickup, ScheduledAgentCommand},
+    sandbox::agent_io::{
+        AdmittedAgentCommand, CommandLedgerError, InterruptPickup, ScheduledAgentCommand,
+    },
     AgentId,
 };
 
-pub(in crate::store) use cma_core_store::agent_commands::pickup::pending_interrupt_index;
+use mongodb::bson::Document;
 
-impl MongoSandboxStore {
-    pub(crate) async fn pending_interrupts(
+/// Retained cancellation evidence is read by the command owner.
+pub trait InterruptEvidence: Sync {
+    fn read_checked_command<'a>(
+        &'a self,
+        row: &'a Document,
+    ) -> impl Future<Output = Result<AdmittedAgentCommand, CommandLedgerError>> + Send + 'a;
+}
+
+impl CoreStore {
+    // formal: core — Keep the owner scope, exact cursor position and checked evidence on discovery. | MongoDB BSON | Use the exact full-page cursor and keep the scheduled ID when checked_pair supplies no evidence. | agent_commands::pickup::rules::permits_discovery
+    pub async fn pending_interrupt_page(
         &self,
         owners: Option<Vec<String>>,
         after: Option<ControlCursor>,
         limit: u16,
+        discovery_deadline: Duration,
+        evidence: &impl InterruptEvidence,
     ) -> Result<(Vec<ScheduledAgentCommand>, Option<ControlCursor>), CommandLedgerError> {
-        if owners.as_ref().is_some_and(Vec::is_empty) {
+        if !rules::permits_discovery(owners.as_ref().map(Vec::len)) {
             return Ok((Vec::new(), None));
         }
         let now = layer2_core::now_rfc3339();
         let mut rows = self
-            .core()
-            .pending_interrupt_rows(
-                owners,
-                after,
-                limit,
-                &now,
-                crate::worker_supervision::DISCOVERY_DEADLINE,
-            )
+            .pending_interrupt_rows(owners, after, limit, &now, discovery_deadline)
             .await?;
         let mut items = Vec::new();
         let mut next = None;
@@ -48,8 +56,8 @@ impl MongoSandboxStore {
             let lane = row
                 .get_document("lane")
                 .ok()
-                .and_then(|lane| super::lane_records::read(lane, &agent_id).ok());
-            if items.len() + 1 == usize::from(limit) {
+                .map(|lane| super::lane_records::read(lane, &agent_id));
+            if rules::writes_cursor(items.len(), limit) {
                 next = Some((field("queue_deadline")?, id.clone()));
             }
             items.push(ScheduledAgentCommand {
@@ -58,11 +66,11 @@ impl MongoSandboxStore {
                 interrupt: true,
                 // A malformed row must not hide later controls. Fall back to
                 // the ordinary checked read for that one identity.
-                pending_interrupt: super::targeted_control::read_checked_command(self, &row)
-                    .await
-                    .ok()
-                    .zip(lane)
-                    .map(|(command, lane)| Box::new(InterruptPickup { command, lane })),
+                pending_interrupt: rules::checked_pair(
+                    evidence.read_checked_command(&row).await,
+                    lane,
+                )
+                .map(|(command, lane)| Box::new(InterruptPickup { command, lane })),
                 dispatched: false,
                 reconcile_current: false,
                 streaming_progress: false,
