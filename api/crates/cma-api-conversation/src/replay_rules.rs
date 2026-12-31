@@ -3091,3 +3091,198 @@ pub fn send_now_preference(field: &[u8]) -> bool {
     }
     true
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum ReceiptPath {
+    Other,
+    Private,
+    Timed,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub const CONTROL_RECEIPT_PATH: &str =
+    "/api/v2/agents/{agent_id}/responses/{response_id}/controls/lookup";
+
+// Rule — Only the matched lookup POST installs the ingress deadline.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures receipt_path_rule(path, method, result)))]
+pub fn receipt_path(path: Option<&str>, method: &str) -> ReceiptPath {
+    if path != Some(CONTROL_RECEIPT_PATH) {
+        ReceiptPath::Other
+    } else if method == "POST" {
+        ReceiptPath::Timed
+    } else {
+        ReceiptPath::Private
+    }
+}
+
+// Rule — The completion time is strictly before the original deadline, including on a successful reply.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == receipt_completion_rule(remaining, reply)))]
+pub fn receipt_completion<T>(remaining: u128, reply: Option<&T>) -> bool {
+    remaining > 0 && reply.is_some()
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum ReceiptDeadlineChoice {
+    Ingress,
+    Data,
+}
+
+// Rule — Data access uses at most the supplied budget and may never extend an existing deadline.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures receipt_budget_rule(remaining, maximum, result)))]
+pub fn receipt_budget(remaining: Option<u128>, maximum: u128) -> ReceiptDeadlineChoice {
+    match remaining {
+        Some(value) if value <= maximum => ReceiptDeadlineChoice::Ingress,
+        _ => ReceiptDeadlineChoice::Data,
+    }
+}
+
+// Rule — Only a cancellation may enter the control receipt reader.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == receipt_command_rule(command)))]
+pub fn receipt_command(command: ControlCommand) -> bool {
+    matches!(command, ControlCommand::Cancel)
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum ReceiptRefusal {
+    Missing,
+    Authentication,
+    Forbidden,
+    Query,
+    Admit,
+}
+
+// Rule — Apply endpoint availability, authentication and the input receipt binding restriction before decoding.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures receipt_refusal_rule(enabled, input, source, credential, query, result)))]
+pub fn receipt_refusal<D,Q>(
+    enabled: bool, input: bool, source: Option<BindingSource>, credential: Option<&D>, query: Option<&Q>,
+) -> ReceiptRefusal {
+    if !enabled {
+        ReceiptRefusal::Missing
+    } else if source.is_none() || credential.is_none() {
+        ReceiptRefusal::Authentication
+    } else if input && matches!(source, Some(BindingSource::Binding)) {
+        ReceiptRefusal::Forbidden
+    } else if !input && query.is_none() {
+        ReceiptRefusal::Query
+    } else {
+        ReceiptRefusal::Admit
+    }
+}
+
+// Rule — Preserve the original receipt key only when the request has exactly one textual value.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures receipt_key_rule(first, second, result)))]
+pub fn receipt_key<'a>(first: Option<&'a str>, second: Option<&[u8]>) -> Option<&'a str> {
+    if second.is_none() { first } else { None }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum ReceiptObservation {
+    Admitted,
+    Unknown,
+    Unauthenticated,
+    Refusal,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum ReceiptError {
+    Revoked,
+    Other,
+}
+
+// Rule — Distinguish an indeterminate miss from a revoked independent caller and other read failures.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures receipt_observation_rule(source, observation, result)))]
+pub fn receipt_observation<T>(
+    source: BindingSource, observation: Result<Option<&T>, ReceiptError>,
+) -> ReceiptObservation {
+    match observation {
+        Ok(Some(_)) => ReceiptObservation::Admitted,
+        Ok(None) => ReceiptObservation::Unknown,
+        Err(ReceiptError::Revoked) if matches!(source, BindingSource::Independent) => ReceiptObservation::Unauthenticated,
+        Err(_) => ReceiptObservation::Refusal,
+    }
+}
+
+// Rule — Decode one canonical positive decimal admission order without truncation.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures receipt_after_rule(bytes@, result)))]
+pub fn receipt_after(bytes: &[u8]) -> Option<u64> {
+    let after = parse_decimal_bytes(bytes)?;
+    if after == 0 || after > i64::MAX as u64 { None } else { Some(after) }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum InputReceipt {
+    ExternalEvent,
+    ReadOnly,
+    Legacy,
+}
+
+// Rule — The input receipt reader handles only ordinary Agent input.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures input_receipt_rule(event, read_only, result)))]
+pub fn input_receipt<T>(event: Option<&T>, read_only: bool) -> InputReceipt {
+    if event.is_some() {
+        InputReceipt::ExternalEvent
+    } else if read_only {
+        InputReceipt::ReadOnly
+    } else {
+        InputReceipt::Legacy
+    }
+}
+
+// Rule — Preserve the original UTF-8 text only when a nonblank interruption fits the message limit.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == interruption_text_rule(text, limit)))]
+pub fn interruption_text(text: &str, limit: usize) -> bool {
+    text.as_bytes().len() <= limit && response_nonblank(Some(text)).is_some()
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum InterruptionResult {
+    Accepted,
+    Stale,
+    Unsupported,
+    Refused,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum InterruptionFailure {
+    NotAdmitted,
+    CapabilityUnsupported,
+    Admission,
+}
+
+// Rule — Only the committed operation can publish both the interruption and its separate response.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures interruption_result_rule(observed, result)))]
+pub fn interruption_result<T>(observed: Result<&T, InterruptionFailure>) -> InterruptionResult {
+    match observed {
+        Ok(_) => InterruptionResult::Accepted,
+        Err(InterruptionFailure::NotAdmitted) => InterruptionResult::Stale,
+        Err(InterruptionFailure::CapabilityUnsupported) => InterruptionResult::Unsupported,
+        Err(InterruptionFailure::Admission) => InterruptionResult::Refused,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReadPolicy {
+    Concealed,
+    RetainedOutput,
+}
+
+// Rule — A normal response observes the requested receipt through the concealed reader.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == response_read_policy_rule(policy)))]
+pub fn response_read_policy(policy: ReadPolicy) -> bool {
+    matches!(policy, ReadPolicy::Concealed)
+}
+
+// Rule — Omit the limit to use the command review maximum. A supplied value must be in range.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == review_limit_rule(limit, maximum)))]
+pub fn review_limit(limit: Option<usize>, maximum: usize) -> Option<usize> {
+    let selected = limit.unwrap_or(maximum);
+    if selected == 0 || selected > maximum { None } else { Some(selected) }
+}

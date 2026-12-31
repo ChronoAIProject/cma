@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -3239,3 +3239,3 @@
+ pub fn interruption_text(text: &str, limit: usize) -> bool {
+-    text.as_bytes().len() <= limit && response_nonblank(Some(text)).is_some()
++    text.as_bytes().len() < limit && response_nonblank(Some(text)).is_some()
+ }

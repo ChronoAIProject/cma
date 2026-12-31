@@ -1,0 +1,7 @@
+--- a/src/replay_rules_spec.rs
++++ b/src/replay_rules_spec.rs
+@@ -1539,3 +1539,3 @@
+             ReceiptRefusal::Missing => !enabled,
+-            ReceiptRefusal::Authentication => enabled && !authenticated,
++            ReceiptRefusal::Authentication => !authenticated,
+             ReceiptRefusal::Forbidden => available && input && source == Some(BindingSource::Binding),

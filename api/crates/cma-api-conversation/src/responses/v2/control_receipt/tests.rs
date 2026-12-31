@@ -2,7 +2,11 @@ use super::*;
 use crate::responses::v2::controls::fixtures::{
     call, fixture, fixture_with_receipt, intent, request, PATH,
 };
-use axum::{body::Body, http::StatusCode, middleware, Router};
+use axum::{
+    body::Body,
+    http::{Method, StatusCode},
+    middleware, Router,
+};
 use layer2_core::{sandbox::store::AgentStore, AgentId};
 use serde_json::{json, Value};
 use tower::ServiceExt;

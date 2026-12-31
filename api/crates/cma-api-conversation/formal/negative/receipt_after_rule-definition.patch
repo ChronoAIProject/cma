@@ -1,0 +1,7 @@
+--- a/src/replay_rules_spec.rs
++++ b/src/replay_rules_spec.rs
+@@ -1567,3 +1567,3 @@
+         let decoded = crate::decimal_cursor::decoded_decimal_bytes(bytes);
+-        if decoded is Some && 1 <= decoded->Some_0 <= i64::MAX as u64 {
++        if decoded is Some && 0 <= decoded->Some_0 <= i64::MAX as u64 {
+             result == decoded

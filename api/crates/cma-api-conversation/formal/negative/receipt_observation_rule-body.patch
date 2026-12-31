@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -3203,3 +3203,3 @@
+         Ok(Some(_)) => ReceiptObservation::Admitted,
+-        Ok(None) => ReceiptObservation::Unknown,
++        Ok(None) => ReceiptObservation::Admitted,
+         Err(ReceiptError::Revoked) if matches!(source, BindingSource::Independent) => ReceiptObservation::Unauthenticated,

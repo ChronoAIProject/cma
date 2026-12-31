@@ -1,0 +1,7 @@
+--- a/src/replay_rules_spec.rs
++++ b/src/replay_rules_spec.rs
+@@ -1528,3 +1528,3 @@
+     pub open spec fn receipt_command_rule(command: ControlCommand) -> bool {
+-        !(command is Steer || command is ResolveApproval)
++        !(command is Cancel || command is ResolveApproval)
+     }

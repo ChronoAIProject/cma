@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -3161,3 +3161,3 @@
+ ) -> ReceiptRefusal {
+-    if !enabled {
++    if enabled {
+         ReceiptRefusal::Missing

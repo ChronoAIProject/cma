@@ -1916,3 +1916,99 @@ async fn queued_inputs_enforce_their_exclusive_order() {
     assert_eq!(body["data"], json!([]));
     assert_eq!(body["next_after"], Value::Null);
 }
+
+#[tokio::test]
+async fn control_receipt_preserves_private_refusal_order() {
+    let app = agent::router(false).await;
+    let path = "/api/v2/agents/agt_fixture/responses/resp_fixture/controls/lookup";
+    let response = app
+        .clone()
+        .oneshot(Request::post(path).body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 404);
+    assert_eq!(response.headers()["cache-control"], "private, no-store");
+
+    let input = "/api/v2/agents/agt_fixture/responses/receipt";
+    let mut request = agent::request(input, None);
+    *request.method_mut() = axum::http::Method::POST;
+    let response = app.clone().oneshot(request).await.unwrap();
+    assert_eq!(response.status(), 401);
+    assert_eq!(response.headers()["cache-control"], "private, no-store");
+
+    for (duplicate, expected) in [
+        (true, "invalid_idempotency_key"),
+        (false, "responses_field_unsupported"),
+    ] {
+        let mut request = agent::request(input, None);
+        *request.method_mut() = axum::http::Method::POST;
+        request
+            .extensions_mut()
+            .insert(cma_api_rest::DelegatedCredential::new("fixture".into()));
+        request
+            .headers_mut()
+            .insert("content-type", HeaderValue::from_static("application/json"));
+        request
+            .headers_mut()
+            .insert("idempotency-key", HeaderValue::from_static("original"));
+        if duplicate {
+            request
+                .headers_mut()
+                .append("idempotency-key", HeaderValue::from_static("second"));
+        }
+        *request.body_mut() = Body::from(r#"{"input":"Hello","stream":true,"event_context":null}"#);
+        let response = app.clone().oneshot(request).await.unwrap();
+        assert_eq!(response.status(), 422);
+        assert_eq!(response.headers()["cache-control"], "private, no-store");
+        assert!(!response.headers().contains_key("x-cma-response-id"));
+        let body: Value =
+            serde_json::from_slice(&to_bytes(response.into_body(), 4096).await.unwrap()).unwrap();
+        assert_eq!(body["error"]["code"], expected);
+    }
+}
+
+#[tokio::test]
+async fn command_review_requires_a_positive_decimal_position() {
+    let app = agent::router(false).await;
+    let path = "/api/v2/agents/agt_fixture/command-reviews";
+    for query in [
+        "after=0",
+        "after=01",
+        "after=-1",
+        "after=%2B1",
+        "after=9223372036854775808",
+        "limit=0",
+        "limit=5",
+    ] {
+        let response = app
+            .clone()
+            .oneshot(agent::request(&format!("{path}?{query}"), None))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), 422, "{query}");
+        assert_eq!(response.headers()["cache-control"], "private, no-store");
+        let body: Value =
+            serde_json::from_slice(&to_bytes(response.into_body(), 4096).await.unwrap()).unwrap();
+        assert_eq!(body["error"]["code"], "invalid_command_review_page");
+    }
+    let path = "/api/v2/agents/agt_fixture/responses/resp_fixture/interrupt";
+    for text in ["  ".to_string(), "é".repeat(131073)] {
+        let mut request = agent::request(path, None);
+        *request.method_mut() = axum::http::Method::POST;
+        request
+            .extensions_mut()
+            .insert(cma_api_rest::DelegatedCredential::new("fixture".into()));
+        request
+            .headers_mut()
+            .insert("content-type", HeaderValue::from_static("application/json"));
+        *request.body_mut() = Body::from(
+            json!({"turn_sequence":1,"expected_agent_revision":1,"text":text}).to_string(),
+        );
+        let response = app.clone().oneshot(request).await.unwrap();
+        assert_eq!(response.status(), 422);
+        let body: Value =
+            serde_json::from_slice(&to_bytes(response.into_body(), 4096).await.unwrap()).unwrap();
+        assert_eq!(body["error"]["code"], "invalid_interrupt_request");
+        assert_eq!(body["error"]["param"], "text");
+    }
+}

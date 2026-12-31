@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -3279,3 +3279,3 @@
+ pub fn response_read_policy(policy: ReadPolicy) -> bool {
+-    matches!(policy, ReadPolicy::Concealed)
++    matches!(policy, ReadPolicy::RetainedOutput)
+ }

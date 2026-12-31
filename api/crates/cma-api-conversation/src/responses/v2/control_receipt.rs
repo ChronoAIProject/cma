@@ -2,15 +2,12 @@ use std::time::Duration;
 
 use axum::{
     extract::{Extension, MatchedPath, Path, Request, State},
-    http::{HeaderMap, Method},
+    http::HeaderMap,
     middleware::Next,
     response::{IntoResponse, Response},
     Json,
 };
-use layer2_core::{
-    resource_access::CredentialSource,
-    sandbox::agent_io::{CommandAdmissionError, CommandAuthorizationError},
-};
+use layer2_core::sandbox::agent_io::{CommandAdmissionError, CommandAuthorizationError};
 use serde::Serialize;
 use tokio::time::Instant;
 use utoipa::ToSchema;
@@ -22,11 +19,11 @@ use crate::AuthenticatedResourceCaller;
 mod tests;
 use controls::shapes::{V2ResponseControl, V2ResponseControlCommand, V2ResponseControlRequest};
 
-pub const CONTROL_RECEIPT_PATH: &str =
-    "/api/v2/agents/{agent_id}/responses/{response_id}/controls/lookup";
+pub use crate::replay_rules::CONTROL_RECEIPT_PATH;
 const INGRESS_BUDGET: Duration = Duration::from_secs(5);
 const DATA_BUDGET: Duration = Duration::from_secs(2);
 
+// formal: no decision — Forward the fixed unavailable response to the ingress adapter.
 pub fn control_receipt_unavailable() -> Response {
     error::unavailable()
 }
@@ -35,23 +32,31 @@ pub fn control_receipt_unavailable() -> Response {
 pub(super) struct ReceiptDeadline(Instant);
 
 /// Installed before resource authentication in the application router.
+// formal: core — Use the matched route and method to preserve the original ingress deadline and privacy header. | replay_rules::receipt_path
 pub async fn bound_control_receipt_request(mut request: Request, next: Next) -> Response {
-    if request
+    use crate::replay_rules::{receipt_completion, receipt_path, ReceiptPath};
+    let path = request
         .extensions()
         .get::<MatchedPath>()
-        .is_none_or(|path| path.as_str() != CONTROL_RECEIPT_PATH)
-    {
-        return next.run(request).await;
-    }
-    let mut response = if request.method() == Method::POST {
-        let deadline = Instant::now() + INGRESS_BUDGET;
-        request.extensions_mut().insert(ReceiptDeadline(deadline));
-        match tokio::time::timeout_at(deadline, next.run(request)).await {
-            Ok(response) if Instant::now() < deadline => response,
-            _ => error::unavailable(),
+        .map(MatchedPath::as_str);
+    let mut response = match receipt_path(path, request.method().as_str()) {
+        ReceiptPath::Other => return next.run(request).await,
+        ReceiptPath::Private => next.run(request).await,
+        ReceiptPath::Timed => {
+            let deadline = Instant::now() + INGRESS_BUDGET;
+            request.extensions_mut().insert(ReceiptDeadline(deadline));
+            let reply = tokio::time::timeout_at(deadline, next.run(request))
+                .await
+                .ok();
+            let remaining = deadline
+                .saturating_duration_since(Instant::now())
+                .as_nanos();
+            if receipt_completion(remaining, reply.as_ref()) {
+                reply.expect("completed lookup")
+            } else {
+                error::unavailable()
+            }
         }
-    } else {
-        next.run(request).await
     };
     response.headers_mut().insert(
         axum::http::header::CACHE_CONTROL,
@@ -75,6 +80,7 @@ pub(super) enum V2ControlReceiptObservation {
         (status = 401, body = serde_json::Value), (status = 403, body = serde_json::Value),
         (status = 404, body = serde_json::Value), (status = 409, body = serde_json::Value),
         (status = 422, body = serde_json::Value), (status = 503, body = serde_json::Value)))]
+// formal: no decision — Attach the private cache policy to every receipt outcome.
 pub(super) async fn lookup(
     State(state): State<ResponsesV2State>,
     auth: Result<AuthenticatedResourceCaller, crate::auth::NotAuthenticated>,
@@ -99,6 +105,7 @@ pub(super) async fn lookup(
     .await
 }
 
+// formal: core — Apply the cancellation-only gate, original read deadline and exact observed record. | replay_rules::receipt_observation
 async fn lookup_receipt(
     state: ResponsesV2State,
     auth: Result<AuthenticatedResourceCaller, crate::auth::NotAuthenticated>,
@@ -108,23 +115,44 @@ async fn lookup_receipt(
     query: controls::QueryResult,
     body: Result<Json<V2ResponseControlRequest>, axum::extract::rejection::JsonRejection>,
 ) -> Response {
-    if !state.control_receipt_lookup {
-        return error::missing();
-    }
-    let Ok(auth) = auth else {
-        return error::unauthenticated();
+    use crate::replay_rules::{
+        receipt_budget, receipt_command, receipt_observation, receipt_refusal, ControlCommand,
+        ReceiptDeadlineChoice, ReceiptError, ReceiptObservation, ReceiptRefusal,
     };
-    let Some(credential) = auth.credential.as_ref() else {
-        return error::unauthenticated();
-    };
-    if query.is_err() {
-        return controls::query_error();
+    let source = auth
+        .as_ref()
+        .ok()
+        .map(|value| value.context.credential_source.into());
+    match receipt_refusal(
+        state.control_receipt_lookup,
+        false,
+        source,
+        auth.as_ref()
+            .ok()
+            .and_then(|value| value.credential.as_ref()),
+        query.as_ref().ok(),
+    ) {
+        ReceiptRefusal::Missing => return error::missing(),
+        ReceiptRefusal::Authentication => return error::unauthenticated(),
+        ReceiptRefusal::Query => return controls::query_error(),
+        ReceiptRefusal::Forbidden => unreachable!("control lookup has no input-only restriction"),
+        ReceiptRefusal::Admit => {}
     }
+    let auth = auth.expect("authenticated receipt caller");
+    let credential = auth
+        .credential
+        .as_ref()
+        .expect("delegated receipt credential");
     let body = match controls::decode_body(body) {
         Ok(body) => body,
         Err(response) => return *response,
     };
-    if !matches!(body.command, V2ResponseControlCommand::Cancel {}) {
+    let command = match &body.command {
+        V2ResponseControlCommand::Cancel {} => ControlCommand::Cancel,
+        V2ResponseControlCommand::Steer { .. } => ControlCommand::Steer,
+        V2ResponseControlCommand::ResolveApproval { .. } => ControlCommand::ResolveApproval,
+    };
+    if !receipt_command(command) {
         return error::field(
             "command.type",
             "invalid_control_request",
@@ -135,27 +163,46 @@ async fn lookup_receipt(
         Ok(intent) => intent,
         Err(response) => return *response,
     };
-    let data_end = Instant::now() + DATA_BUDGET;
-    let end = deadline.map_or(data_end, |Extension(deadline)| deadline.0.min(data_end));
-    match state
+    let now = Instant::now();
+    let ingress = deadline.map(|Extension(deadline)| deadline.0);
+    let remaining = ingress.map(|at| at.saturating_duration_since(now).as_nanos());
+    let end = match receipt_budget(remaining, DATA_BUDGET.as_nanos()) {
+        ReceiptDeadlineChoice::Ingress => ingress.expect("original ingress deadline"),
+        ReceiptDeadlineChoice::Data => now + DATA_BUDGET,
+    };
+    let result = state
         .commands
         .observe_control_receipt(&auth.context, credential.value(), intent, end)
-        .await
-    {
-        Ok(Some(value)) => Json(V2ControlReceiptObservation::Admitted {
-            control: Box::new(value.into()),
-        })
-        .into_response(),
-        Ok(None) => Json(V2ControlReceiptObservation::Unknown {}).into_response(),
-        Err(CommandAdmissionError::Authority(CommandAuthorizationError::Revoked))
-            if matches!(
-                auth.context.credential_source,
-                CredentialSource::Independent { .. }
-            ) =>
-        {
+        .await;
+    let observed = match &result {
+        Ok(value) => Ok(value.as_ref()),
+        Err(CommandAdmissionError::Authority(CommandAuthorizationError::Revoked)) => {
+            Err(ReceiptError::Revoked)
+        }
+        Err(_) => Err(ReceiptError::Other),
+    };
+    match receipt_observation(auth.context.credential_source.into(), observed) {
+        ReceiptObservation::Admitted => {
+            let Ok(Some(value)) = result else {
+                unreachable!("admitted control")
+            };
+            Json(V2ControlReceiptObservation::Admitted {
+                control: Box::new(value.into()),
+            })
+            .into_response()
+        }
+        ReceiptObservation::Unknown => {
+            Json(V2ControlReceiptObservation::Unknown {}).into_response()
+        }
+        ReceiptObservation::Unauthenticated => {
             tracing::debug!("Stop receipt lookup refused an invalid independent credential");
             error::unauthenticated()
         }
-        Err(value) => controls::error::admission(value),
+        ReceiptObservation::Refusal => {
+            let Err(value) = result else {
+                unreachable!("refused control")
+            };
+            controls::error::admission(value)
+        }
     }
 }

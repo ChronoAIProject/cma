@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -3227,3 +3227,3 @@
+ pub fn input_receipt<T>(event: Option<&T>, read_only: bool) -> InputReceipt {
+-    if event.is_some() {
++    if event.is_none() {
+         InputReceipt::ExternalEvent

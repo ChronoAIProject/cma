@@ -1,0 +1,7 @@
+--- a/src/replay_rules_spec.rs
++++ b/src/replay_rules_spec.rs
+@@ -1583,3 +1583,3 @@
+     pub open spec fn interruption_text_rule(text: &str, limit: usize) -> bool {
+-        nonblank_response_text(text) && text.spec_bytes().len() <= limit
++        nonblank_response_text(text) && text.spec_bytes().len() < limit
+     }

@@ -1,0 +1,7 @@
+--- a/src/replay_rules_spec.rs
++++ b/src/replay_rules_spec.rs
+@@ -1596,3 +1596,3 @@
+     pub open spec fn response_read_policy_rule(policy: ReadPolicy) -> bool {
+-        !(policy is RetainedOutput)
++        policy is RetainedOutput
+     }

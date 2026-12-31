@@ -248,14 +248,17 @@ pub(super) fn read(error: AgentReadError) -> Response {
     }
 }
 
+// formal: no decision — Attach the private read policy to the command refusal.
 pub fn response_read_status_error(error: CommandAdmissionError) -> Response {
     private_read_error(admission(error))
 }
 
+// formal: no decision — Attach the private read policy to the Agent refusal.
 pub fn response_read_authorization_error(error: AgentReadError) -> Response {
     private_read_error(read(error))
 }
 
+// formal: no decision — Set the fixed private no-store header.
 fn private_read_error(mut response: Response) -> Response {
     response.headers_mut().insert(
         axum::http::header::CACHE_CONTROL,

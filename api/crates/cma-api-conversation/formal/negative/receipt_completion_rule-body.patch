@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -3121,3 +3121,3 @@
+ pub fn receipt_completion<T>(remaining: u128, reply: Option<&T>) -> bool {
+-    remaining > 0 && reply.is_some()
++    remaining >= 0 && reply.is_some()
+ }

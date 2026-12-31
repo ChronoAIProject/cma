@@ -1504,4 +1504,104 @@ verus! {
     pub open spec fn send_now_preference_rule(field: Seq<u8>) -> bool {
         forall|i: int| 0 <= i < field.len() ==> #[trigger] field[i] != b'"'
     }
+
+    pub open spec fn receipt_path_rule(path: Option<&str>, method: &str, result: ReceiptPath) -> bool {
+        let lookup = path is Some && path->Some_0@ == "/api/v2/agents/{agent_id}/responses/{response_id}/controls/lookup"@;
+        match result {
+            ReceiptPath::Other => !lookup,
+            ReceiptPath::Private => lookup && method@ != "POST"@,
+            ReceiptPath::Timed => lookup && method@ == "POST"@,
+        }
+    }
+
+    pub open spec fn receipt_completion_rule<T>(remaining: u128, reply: Option<&T>) -> bool {
+        !(remaining == 0 || reply is None)
+    }
+
+    pub open spec fn receipt_budget_rule(remaining: Option<u128>, maximum: u128, result: ReceiptDeadlineChoice) -> bool {
+        match result {
+            ReceiptDeadlineChoice::Ingress => remaining is Some && remaining->Some_0 <= maximum,
+            ReceiptDeadlineChoice::Data => remaining is None || remaining->Some_0 > maximum,
+        }
+    }
+
+    pub open spec fn receipt_command_rule(command: ControlCommand) -> bool {
+        !(command is Steer || command is ResolveApproval)
+    }
+
+    pub open spec fn receipt_refusal_rule<D,Q>(
+        enabled: bool, input: bool, source: Option<BindingSource>, credential: Option<&D>,
+        query: Option<&Q>, result: ReceiptRefusal,
+    ) -> bool {
+        let authenticated = source is Some && credential is Some;
+        let available = enabled && authenticated;
+        match result {
+            ReceiptRefusal::Missing => !enabled,
+            ReceiptRefusal::Authentication => enabled && !authenticated,
+            ReceiptRefusal::Forbidden => available && input && source == Some(BindingSource::Binding),
+            ReceiptRefusal::Query => available && !input && query is None,
+            ReceiptRefusal::Admit => available && if input { source != Some(BindingSource::Binding) } else { query is Some },
+        }
+    }
+
+    pub open spec fn receipt_key_rule(first: Option<&str>, second: Option<&[u8]>, result: Option<&str>) -> bool {
+        match result {
+            None => first is None || second is Some,
+            Some(key) => first == Some(key) && second is None,
+        }
+    }
+
+    pub open spec fn receipt_observation_rule<T>(
+        source: BindingSource, observation: Result<Option<&T>, ReceiptError>, result: ReceiptObservation,
+    ) -> bool {
+        let revoked = observation is Err && observation->Err_0 is Revoked && source is Independent;
+        match result {
+            ReceiptObservation::Admitted => observation is Ok && observation->Ok_0 is Some,
+            ReceiptObservation::Unknown => observation is Ok && observation->Ok_0 is None,
+            ReceiptObservation::Unauthenticated => revoked,
+            ReceiptObservation::Refusal => observation is Err && !revoked,
+        }
+    }
+
+    pub open spec fn receipt_after_rule(bytes: Seq<u8>, result: Option<u64>) -> bool {
+        let decoded = crate::decimal_cursor::decoded_decimal_bytes(bytes);
+        if decoded is Some && 1 <= decoded->Some_0 <= i64::MAX as u64 {
+            result == decoded
+        } else {
+            result is None
+        }
+    }
+
+    pub open spec fn input_receipt_rule<T>(event: Option<&T>, read_only: bool, result: InputReceipt) -> bool {
+        match result {
+            InputReceipt::ExternalEvent => event is Some,
+            InputReceipt::ReadOnly => event is None && read_only,
+            InputReceipt::Legacy => event is None && !read_only,
+        }
+    }
+
+    pub open spec fn interruption_text_rule(text: &str, limit: usize) -> bool {
+        nonblank_response_text(text) && text.spec_bytes().len() <= limit
+    }
+
+    pub open spec fn interruption_result_rule<T>(observed: Result<&T, InterruptionFailure>, result: InterruptionResult) -> bool {
+        match result {
+            InterruptionResult::Accepted => observed is Ok,
+            InterruptionResult::Stale => observed is Err && observed->Err_0 is NotAdmitted,
+            InterruptionResult::Unsupported => observed is Err && observed->Err_0 is CapabilityUnsupported,
+            InterruptionResult::Refused => observed is Err && observed->Err_0 is Admission,
+        }
+    }
+
+    pub open spec fn response_read_policy_rule(policy: ReadPolicy) -> bool {
+        !(policy is RetainedOutput)
+    }
+
+    pub open spec fn review_limit_rule(limit: Option<usize>, maximum: usize) -> Option<usize> {
+        match limit {
+            None if maximum > 0 => Some(maximum),
+            Some(count) if 1 <= count <= maximum => Some(count),
+            _ => None,
+        }
+    }
 }

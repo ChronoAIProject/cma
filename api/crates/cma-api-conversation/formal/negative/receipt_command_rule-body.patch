@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -3143,3 +3143,3 @@
+ pub fn receipt_command(command: ControlCommand) -> bool {
+-    matches!(command, ControlCommand::Cancel)
++    matches!(command, ControlCommand::Steer)
+ }

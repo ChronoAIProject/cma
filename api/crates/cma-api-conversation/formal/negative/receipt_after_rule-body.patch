@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -3213,3 +3213,3 @@
+     let after = parse_decimal_bytes(bytes)?;
+-    if after == 0 || after > i64::MAX as u64 { None } else { Some(after) }
++    if after > i64::MAX as u64 { None } else { Some(after) }
+ }

@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -3177,3 +3177,3 @@
+ pub fn receipt_key<'a>(first: Option<&'a str>, second: Option<&[u8]>) -> Option<&'a str> {
+-    if second.is_none() { first } else { None }
++    if second.is_some() { first } else { None }
+ }

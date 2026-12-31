@@ -1,0 +1,8 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -3286,3 +3286,3 @@
+     let selected = limit.unwrap_or(maximum);
+-    if selected == 0 || selected > maximum { None } else { Some(selected) }
+-}
++    if selected == 0 || selected >= maximum { None } else { Some(selected) }
++}

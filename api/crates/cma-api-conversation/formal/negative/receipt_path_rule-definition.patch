@@ -1,0 +1,7 @@
+--- a/src/replay_rules_spec.rs
++++ b/src/replay_rules_spec.rs
+@@ -1511,3 +1511,3 @@
+             ReceiptPath::Other => !lookup,
+-            ReceiptPath::Private => lookup && method@ != "POST"@,
++            ReceiptPath::Private => lookup,
+             ReceiptPath::Timed => lookup && method@ == "POST"@,

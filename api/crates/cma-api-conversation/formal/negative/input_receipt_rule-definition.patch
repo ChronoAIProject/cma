@@ -1,0 +1,7 @@
+--- a/src/replay_rules_spec.rs
++++ b/src/replay_rules_spec.rs
+@@ -1577,3 +1577,3 @@
+             InputReceipt::ExternalEvent => event is Some,
+-            InputReceipt::ReadOnly => event is None && read_only,
++            InputReceipt::ReadOnly => read_only,
+             InputReceipt::Legacy => event is None && !read_only,

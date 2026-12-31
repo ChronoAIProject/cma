@@ -40,6 +40,7 @@ pub struct V2Interruption {
 }
 
 impl From<InterruptingMessageStatusView> for V2Interruption {
+    // formal: no decision — Carry both committed statuses and the original target into the wire projection.
     fn from(value: InterruptingMessageStatusView) -> Self {
         Self {
             object: "cma.response.interruption",
@@ -53,6 +54,7 @@ impl From<InterruptingMessageStatusView> for V2Interruption {
 
 type Auth = Result<AuthenticatedResourceCaller, crate::auth::NotAuthenticated>;
 
+// formal: core — Supply the original coordinates to the shared cancellation parser. | replay_rules::control_coordinates
 pub(super) fn parse_target(
     agent_id: String,
     response_id: String,
@@ -82,6 +84,7 @@ pub(super) fn parse_target(
         (status = 404, body = serde_json::Value), (status = 409, body = serde_json::Value),
         (status = 422, body = serde_json::Value), (status = 429, body = serde_json::Value),
         (status = 503, body = serde_json::Value)))]
+// formal: core — Validate the current caller and interruption text before applying the original target and key. | replay_rules::interruption_text
 pub(super) async fn submit(
     State(state): State<ResponsesV2State>,
     auth: Auth,
@@ -90,18 +93,27 @@ pub(super) async fn submit(
     query: controls::QueryResult,
     body: Result<Json<V2InterruptRequest>, axum::extract::rejection::JsonRejection>,
 ) -> Response {
-    let Ok(auth) = auth else {
-        return error::unauthenticated();
-    };
-    let Some(credential) = auth.credential.as_ref() else {
-        return error::unauthenticated();
-    };
-    if query.is_err() {
-        return controls::query_error();
+    use crate::replay_rules::{control_read, interruption_text, ControlRead};
+    match control_read(
+        auth.as_ref().ok(),
+        auth.as_ref()
+            .ok()
+            .and_then(|value| value.credential.as_ref()),
+        true,
+        query.as_ref().ok(),
+    ) {
+        ControlRead::Unauthenticated => return error::unauthenticated(),
+        ControlRead::Query => return controls::query_error(),
+        ControlRead::Permit => {}
     }
-    let body = match body {
-        Ok(Json(body)) => body,
-        Err(axum::extract::rejection::JsonRejection::JsonDataError(_)) => {
+    let auth = auth.expect("authenticated interruption caller");
+    let credential = auth
+        .credential
+        .as_ref()
+        .expect("delegated interruption credential");
+    let body = match controls::decode_control(body) {
+        Ok(body) => body,
+        Err(422) => {
             return error::field(
                 "body",
                 "invalid_interrupt_request",
@@ -117,10 +129,7 @@ pub(super) async fn submit(
             )
         }
     };
-    if layer2_core::sandbox::agent_io::AgentInput::text(body.text.clone())
-        .canonical()
-        .is_err()
-    {
+    if !interruption_text(&body.text, layer2_core::sandbox::MAX_AGENT_MESSAGE_BYTES) {
         return error::field(
             "text",
             "invalid_interrupt_request",
@@ -155,19 +164,35 @@ pub(super) async fn submit(
     respond(result)
 }
 
+// formal: core — Map the original interruption outcome and its distinct admitted response. | replay_rules::interruption_result
 pub(super) fn respond(
     result: Result<InterruptingMessageStatusView, TargetedControlError>,
 ) -> Response {
-    match result {
-        Ok(value) => (StatusCode::ACCEPTED, Json(V2Interruption::from(value))).into_response(),
-        Err(TargetedControlError::NotAdmitted) => error::error(
+    use crate::replay_rules::{interruption_result, InterruptionFailure, InterruptionResult};
+    let observed = match &result {
+        Ok(value) => Ok(value),
+        Err(TargetedControlError::NotAdmitted) => Err(InterruptionFailure::NotAdmitted),
+        Err(TargetedControlError::CapabilityUnsupported) => {
+            Err(InterruptionFailure::CapabilityUnsupported)
+        }
+        Err(TargetedControlError::Admission(_)) => Err(InterruptionFailure::Admission),
+    };
+    match interruption_result(observed) {
+        InterruptionResult::Accepted => {
+            let Ok(value) = result else { unreachable!("admitted interruption") };
+            (StatusCode::ACCEPTED, Json(V2Interruption::from(value))).into_response()
+        }
+        InterruptionResult::Stale => error::error(
             StatusCode::CONFLICT, "response_interrupt_not_admitted",
             "The original interruption was not admitted and its Agent revision is permanently stale. Observe again before creating a new intent.", None,
         ),
-        Err(TargetedControlError::CapabilityUnsupported) => error::error(
+        InterruptionResult::Unsupported => error::error(
             StatusCode::UNPROCESSABLE_ENTITY, "capability_unsupported",
             "The observed Agent runtime does not support interruption.", None,
         ),
-        Err(TargetedControlError::Admission(value)) => controls::error::admission(value),
+        InterruptionResult::Refused => {
+            let Err(TargetedControlError::Admission(value)) = result else { unreachable!("refused interruption") };
+            controls::error::admission(value)
+        }
     }
 }

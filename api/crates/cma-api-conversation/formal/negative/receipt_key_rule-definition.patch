@@ -1,0 +1,7 @@
+--- a/src/replay_rules_spec.rs
++++ b/src/replay_rules_spec.rs
+@@ -1549,3 +1549,3 @@
+             None => first is None || second is Some,
+-            Some(key) => first == Some(key) && second is None,
++            Some(key) => first == Some(key),
+         }

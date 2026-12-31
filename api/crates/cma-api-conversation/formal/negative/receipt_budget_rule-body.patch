@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -3135,3 +3135,3 @@
+     match remaining {
+-        Some(value) if value <= maximum => ReceiptDeadlineChoice::Ingress,
++        Some(value) if value < maximum => ReceiptDeadlineChoice::Ingress,
+         _ => ReceiptDeadlineChoice::Data,

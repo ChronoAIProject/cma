@@ -1,0 +1,7 @@
+--- a/src/replay_rules_spec.rs
++++ b/src/replay_rules_spec.rs
+@@ -1517,3 +1517,3 @@
+     pub open spec fn receipt_completion_rule<T>(remaining: u128, reply: Option<&T>) -> bool {
+-        !(remaining == 0 || reply is None)
++        !(reply is None)
+     }

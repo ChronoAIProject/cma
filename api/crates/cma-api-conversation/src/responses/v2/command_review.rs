@@ -39,6 +39,7 @@ pub(crate) struct V2CommandReviewPage {
 #[utoipa::path(get, path = "/api/v2/agents/{agent_id}/command-reviews", tag = "response controls v2",
     params(("agent_id" = String, Path), ("after" = Option<String>, Query, description = "Exclusive decimal admission order"), ("limit" = Option<usize>, Query, description = "Candidate window from 1 through 4")),
     responses((status = 200, body = V2CommandReviewPage), (status = 401, body = serde_json::Value), (status = 403, body = serde_json::Value), (status = 404, body = serde_json::Value), (status = 422, body = serde_json::Value), (status = 503, body = serde_json::Value)))]
+// formal: core — Require the original review position and page bound before the authorized candidate read. | replay_rules::review_limit
 pub(super) async fn list(
     State(state): State<ResponsesV2State>,
     auth: Auth,
@@ -54,10 +55,10 @@ pub(super) async fn list(
     let Some(after) = query.after.as_deref().map_or(Some(0), parse_after) else {
         return invalid();
     };
-    let limit = query.limit.unwrap_or(MAX_COMMAND_REVIEW_PAGE);
-    if !(1..=MAX_COMMAND_REVIEW_PAGE).contains(&limit) {
+    let Some(limit) = crate::replay_rules::review_limit(query.limit, MAX_COMMAND_REVIEW_PAGE)
+    else {
         return invalid();
-    }
+    };
     match state
         .commands
         .command_reviews(
@@ -92,17 +93,12 @@ pub(super) async fn list(
     }
 }
 
+// formal: core — Read the supplied decimal cursor without truncating it to the signed ledger range. | replay_rules::receipt_after
 fn parse_after(value: &str) -> Option<u64> {
-    if value.starts_with('0') || !value.bytes().all(|byte| byte.is_ascii_digit()) {
-        return None;
-    }
-    value
-        .parse::<i64>()
-        .ok()
-        .filter(|after| *after > 0)
-        .map(|after| after as u64)
+    crate::replay_rules::receipt_after(value.as_bytes())
 }
 
+// formal: no decision — Return the fixed command review refusal.
 fn invalid() -> Response {
     error::field(
         "query",

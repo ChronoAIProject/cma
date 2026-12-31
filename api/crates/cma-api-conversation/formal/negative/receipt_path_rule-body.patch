@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -3111,3 +3111,3 @@
+         ReceiptPath::Other
+-    } else if method == "POST" {
++    } else if method == "GET" {
+         ReceiptPath::Timed

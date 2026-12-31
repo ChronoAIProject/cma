@@ -1,0 +1,7 @@
+--- a/src/replay_rules_spec.rs
++++ b/src/replay_rules_spec.rs
+@@ -1591,3 +1591,3 @@
+             InterruptionResult::Unsupported => observed is Err && observed->Err_0 is CapabilityUnsupported,
+-            InterruptionResult::Refused => observed is Err && observed->Err_0 is Admission,
++            InterruptionResult::Refused => observed is Err,
+         }

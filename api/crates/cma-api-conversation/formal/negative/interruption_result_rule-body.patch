@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -3263,3 +3263,3 @@
+         Ok(_) => InterruptionResult::Accepted,
+-        Err(InterruptionFailure::NotAdmitted) => InterruptionResult::Stale,
++        Err(InterruptionFailure::NotAdmitted) => InterruptionResult::Refused,
+         Err(InterruptionFailure::CapabilityUnsupported) => InterruptionResult::Unsupported,

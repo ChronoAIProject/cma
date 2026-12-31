@@ -1,0 +1,7 @@
+--- a/src/replay_rules_spec.rs
++++ b/src/replay_rules_spec.rs
+@@ -1602,3 +1602,3 @@
+             None if maximum > 0 => Some(maximum),
+-            Some(count) if 1 <= count <= maximum => Some(count),
++            Some(count) if 1 <= count < maximum => Some(count),
+             _ => None,

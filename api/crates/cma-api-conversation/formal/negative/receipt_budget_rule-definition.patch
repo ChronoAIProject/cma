@@ -1,0 +1,7 @@
+--- a/src/replay_rules_spec.rs
++++ b/src/replay_rules_spec.rs
+@@ -1523,3 +1523,3 @@
+             ReceiptDeadlineChoice::Ingress => remaining is Some && remaining->Some_0 <= maximum,
+-            ReceiptDeadlineChoice::Data => remaining is None || remaining->Some_0 > maximum,
++            ReceiptDeadlineChoice::Data => remaining is None || remaining->Some_0 >= maximum,
+         }

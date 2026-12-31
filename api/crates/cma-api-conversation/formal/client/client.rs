@@ -1,4 +1,11 @@
 use cma_api_conversation::{
+    input_receipt, interruption_result, interruption_text, receipt_after, receipt_budget,
+    receipt_command, receipt_completion, receipt_key, receipt_observation, receipt_path,
+    receipt_refusal, response_read_policy, review_limit, InputReceipt, InterruptionFailure,
+    InterruptionResult, ReadPolicy, ReceiptDeadlineChoice, ReceiptError, ReceiptObservation,
+    ReceiptPath, ReceiptRefusal,
+};
+use cma_api_conversation::{
     control_body, control_coordinates, control_header, control_key, control_origin, control_read,
     queued_cursor, queued_distinct, queued_eligibility, queued_limit, queued_row, send_now_preference,
     ControlBodyKind, ControlCommand, ControlCoordinates, ControlRead,
@@ -2415,5 +2422,145 @@ verus! {
         assert(plain@ == seq![b'a', b',', b'b']);
         let accepted = send_now_preference(&plain);
         assert(accepted);
+    }
+
+    pub fn check_receipt_path() {
+        proof! { reveal_strlit("POST"); reveal_strlit("GET"); reveal_strlit("/api/v2/agents/{agent_id}/responses/{response_id}/controls/lookup"); }
+        let path = Some("/api/v2/agents/{agent_id}/responses/{response_id}/controls/lookup");
+        let timed = receipt_path(path, "POST");
+        assert(timed == ReceiptPath::Timed); // checks receipt_path_rule with check_receipt_path in control_receipt_preserves_private_refusal_order
+        let read = receipt_path(path, "GET");
+        assert(read == ReceiptPath::Private);
+        let other = receipt_path(None, "POST");
+        assert(other == ReceiptPath::Other);
+    }
+
+    pub fn check_receipt_completion() {
+        let reply = 1u8;
+        let late = receipt_completion(0, Some(&reply));
+        assert(!late); // checks receipt_completion_rule with check_receipt_completion in control_receipt_preserves_private_refusal_order
+        let timely = receipt_completion(1, Some(&reply));
+        assert(timely);
+        let missing = receipt_completion::<u8>(1, None);
+        assert(!missing);
+    }
+
+    pub fn check_receipt_budget() {
+        let shorter = receipt_budget(Some(2_000_000_000), 2_000_000_000);
+        assert(shorter == ReceiptDeadlineChoice::Ingress); // checks receipt_budget_rule with check_receipt_budget in control_receipt_preserves_private_refusal_order
+        let longer = receipt_budget(Some(3_000_000_000), 2_000_000_000);
+        assert(longer == ReceiptDeadlineChoice::Data);
+        let no_limit = receipt_budget(None, 2_000_000_000);
+        assert(no_limit == ReceiptDeadlineChoice::Data);
+    }
+
+    pub fn check_receipt_command() {
+        let cancel = receipt_command(ControlCommand::Cancel);
+        assert(cancel); // checks receipt_command_rule with check_receipt_command in control_receipt_preserves_private_refusal_order
+        let approval = receipt_command(ControlCommand::ResolveApproval);
+        assert(!approval);
+        let steer = receipt_command(ControlCommand::Steer);
+        assert(!steer);
+    }
+
+    pub fn check_receipt_refusal() {
+        let caller = 1u8;
+        let hidden = receipt_refusal(false, false, None, None::<&u8>, None::<&u8>);
+        assert(hidden == ReceiptRefusal::Missing); // checks receipt_refusal_rule with check_receipt_refusal in control_receipt_preserves_private_refusal_order
+        let missing = receipt_refusal(true, true, Some(BindingSource::Binding), None::<&u8>, None::<&u8>);
+        assert(missing == ReceiptRefusal::Authentication);
+        let binding = receipt_refusal(true, true, Some(BindingSource::Binding), Some(&caller), None::<&u8>);
+        assert(binding == ReceiptRefusal::Forbidden);
+        let control = receipt_refusal(true, false, Some(BindingSource::Binding), Some(&caller), Some(&caller));
+        assert(control == ReceiptRefusal::Admit);
+    }
+
+    pub fn check_receipt_key() {
+        let repeated = receipt_key(Some("key"), Some(&[b'k']));
+        assert(repeated.is_none()); // checks receipt_key_rule with check_receipt_key in control_receipt_preserves_private_refusal_order
+        let supplied = receipt_key(Some("key"), None);
+        assert(supplied == Some("key"));
+        let missing = receipt_key(None, None);
+        assert(missing.is_none());
+    }
+
+    pub fn check_receipt_observation() {
+        let miss = receipt_observation::<u64>(BindingSource::Independent, Ok(None));
+        assert(miss == ReceiptObservation::Unknown); // checks receipt_observation_rule with check_receipt_observation in control_receipt_preserves_private_refusal_order
+        let refused = receipt_observation::<u64>(BindingSource::Independent, Err(ReceiptError::Revoked));
+        assert(refused == ReceiptObservation::Unauthenticated);
+        let other = receipt_observation::<u64>(BindingSource::Retained, Err(ReceiptError::Revoked));
+        assert(other == ReceiptObservation::Refusal);
+    }
+
+    pub fn check_receipt_after() {
+        reveal_with_fuel(decimal_value, 4);
+        let zero = [b'0'];
+        assert(zero@ == seq![48u8]);
+        let missing = receipt_after(&zero);
+        assert(missing.is_none()); // checks receipt_after_rule with check_receipt_after in command_review_requires_a_positive_decimal_position
+        let sequence = [b'8'];
+        assert(sequence@ == seq![56u8]);
+        let valid = receipt_after(&sequence);
+        assert(valid == Some(8));
+        let padded = [b'0', b'8'];
+        assert(padded@ == seq![48u8, 56u8]);
+        let rejected = receipt_after(&padded);
+        assert(rejected.is_none());
+    }
+
+    pub fn check_input_receipt() {
+        let event = 1u8;
+        let event_source = input_receipt(Some(&event), true);
+        assert(event_source == InputReceipt::ExternalEvent); // checks input_receipt_rule with check_input_receipt in control_receipt_preserves_private_refusal_order
+        let read = input_receipt::<u8>(None, true);
+        assert(read == InputReceipt::ReadOnly);
+        let legacy = input_receipt::<u8>(None, false);
+        assert(legacy == InputReceipt::Legacy);
+    }
+
+    pub fn check_interruption_text() {
+        proof! {
+            reveal_strlit("a"); reveal_strlit(" ");
+            assert("a"@ =~= seq!['a']);
+            assert(" "@ =~= seq![' ']);
+            is_ascii_spec_bytes("a");
+            assert("a".spec_bytes() =~= seq![97u8]);
+        }
+        let exact = interruption_text("a", 1);
+        assert(exact); // checks interruption_text_rule with check_interruption_text in command_review_requires_a_positive_decimal_position
+        let short = interruption_text("a", 0);
+        assert(!short);
+        let blank = interruption_text(" ", 1);
+        assert(!blank);
+    }
+
+    pub fn check_interruption_result() {
+        let stale = interruption_result::<u8>(Err(InterruptionFailure::NotAdmitted));
+        assert(stale == InterruptionResult::Stale); // checks interruption_result_rule with check_interruption_result in command_review_requires_a_positive_decimal_position
+        let accepted = interruption_result(Ok(&1u8));
+        assert(accepted == InterruptionResult::Accepted);
+        let unsupported = interruption_result::<u8>(Err(InterruptionFailure::CapabilityUnsupported));
+        assert(unsupported == InterruptionResult::Unsupported);
+        let refused = interruption_result::<u8>(Err(InterruptionFailure::Admission));
+        assert(refused == InterruptionResult::Refused);
+    }
+
+    pub fn check_response_read_policy() {
+        let secured = response_read_policy(ReadPolicy::Concealed);
+        assert(secured); // checks response_read_policy_rule with check_response_read_policy in control_receipt_preserves_private_refusal_order
+        let output = response_read_policy(ReadPolicy::RetainedOutput);
+        assert(!output);
+    }
+
+    pub fn check_review_limit() {
+        let exact = review_limit(Some(4), 4);
+        assert(exact == Some(4)); // checks review_limit_rule with check_review_limit in command_review_requires_a_positive_decimal_position
+        let default = review_limit(None, 4);
+        assert(default == Some(4));
+        let empty = review_limit(Some(0), 4);
+        assert(empty.is_none());
+        let oversized = review_limit(Some(5), 4);
+        assert(oversized.is_none());
     }
 }

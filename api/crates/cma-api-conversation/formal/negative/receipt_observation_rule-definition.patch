@@ -1,0 +1,7 @@
+--- a/src/replay_rules_spec.rs
++++ b/src/replay_rules_spec.rs
+@@ -1558,3 +1558,3 @@
+         match result {
+-            ReceiptObservation::Admitted => observation is Ok && observation->Ok_0 is Some,
++            ReceiptObservation::Admitted => observation is Ok,
+             ReceiptObservation::Unknown => observation is Ok && observation->Ok_0 is None,

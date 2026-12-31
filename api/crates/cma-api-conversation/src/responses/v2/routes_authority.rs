@@ -6,12 +6,10 @@ use layer2_core::{
     sandbox::{agent_io::CommandStatusView, AgentEventStreamAuthorization},
 };
 
-#[derive(Clone, Copy)]
-pub(super) enum ReadPolicy {
-    Concealed,
-    RetainedOutput,
-}
+use crate::replay_rules::response_read_policy;
+pub(super) use crate::replay_rules::ReadPolicy;
 
+// formal: core — Use the selected reader and its original privacy mapping for both the receipt and Agent authorization. | replay_rules::response_read_policy
 pub(super) async fn authorize(
     state: &ResponsesV2State,
     auth: &AuthenticatedResourceCaller,
@@ -21,14 +19,15 @@ pub(super) async fn authorize(
     policy: ReadPolicy,
 ) -> Result<(AgentEventStreamAuthorization, CommandStatusView), Box<Response>> {
     let credential = auth.credential.as_ref().map(|value| value.value());
-    let value = match policy {
-        ReadPolicy::Concealed => {
+    let concealed = response_read_policy(policy);
+    let value = match concealed {
+        true => {
             state
                 .commands
                 .response_read_status(&auth.context, credential, id, opening)
                 .await
         }
-        ReadPolicy::RetainedOutput => {
+        false => {
             state
                 .commands
                 .response_status(&auth.context, credential, id)
@@ -42,9 +41,9 @@ pub(super) async fn authorize(
                 crate::stream_telemetry::CloseReason::command(&value).label(),
             ));
         }
-        Box::new(match policy {
-            ReadPolicy::Concealed => error::response_read_status_error(value),
-            ReadPolicy::RetainedOutput => error::admission(value),
+        Box::new(match concealed {
+            true => error::response_read_status_error(value),
+            false => error::admission(value),
         })
     })?;
     if let Some(failures) = &mut failures {
@@ -63,9 +62,9 @@ pub(super) async fn authorize(
             if let Some(failures) = failures {
                 failures.record_open(("authorization_open", read_category(&value)));
             }
-            Box::new(match policy {
-                ReadPolicy::Concealed => error::response_read_authorization_error(value),
-                ReadPolicy::RetainedOutput => error::read(value),
+            Box::new(match concealed {
+                true => error::response_read_authorization_error(value),
+                false => error::read(value),
             })
         })?;
     Ok((authorization, value))

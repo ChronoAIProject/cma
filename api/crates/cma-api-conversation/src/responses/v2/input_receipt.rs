@@ -4,9 +4,7 @@ use axum::{
     response::{IntoResponse, Response},
     Json,
 };
-use layer2_core::{
-    resource_access::CredentialSource, sandbox::agent_io::CommandSubmissionSource, AgentId,
-};
+use layer2_core::{sandbox::agent_io::CommandSubmissionSource, AgentId};
 use serde_json::Value;
 
 use super::{
@@ -21,6 +19,7 @@ use crate::AuthenticatedResourceCaller;
     responses((status = 200, body = Option<V2CommandStatus>), (status = 400, body = Value),
         (status = 401, body = Value), (status = 403, body = Value), (status = 404, body = Value),
         (status = 409, body = Value), (status = 422, body = Value), (status = 503, body = Value)))]
+// formal: core — Require the delegated caller and original input before selecting its receipt reader. | replay_rules::input_receipt
 pub(super) async fn lookup(
     State(state): State<ResponsesV2State>,
     auth: Result<AuthenticatedResourceCaller, crate::auth::NotAuthenticated>,
@@ -28,33 +27,47 @@ pub(super) async fn lookup(
     headers: HeaderMap,
     body: Result<Json<Value>, axum::extract::rejection::JsonRejection>,
 ) -> Response {
-    let Ok(auth) = auth else {
-        return error::unauthenticated();
+    use crate::replay_rules::{
+        input_receipt, receipt_key, receipt_refusal, InputReceipt, ReceiptRefusal,
     };
-    let Some(credential) = auth.credential.as_ref() else {
-        return error::unauthenticated();
-    };
-    if auth.context.credential_source == CredentialSource::Binding {
-        return error::error(
-            StatusCode::FORBIDDEN,
-            "forbidden",
-            "This receipt is unavailable to this caller.",
-            None,
-        );
-    }
-    let mut keys = headers.get_all("idempotency-key").iter();
-    let key = match (
-        keys.next().and_then(|value| value.to_str().ok()),
-        keys.next(),
+    match receipt_refusal(
+        true,
+        true,
+        auth.as_ref()
+            .ok()
+            .map(|value| value.context.credential_source.into()),
+        auth.as_ref()
+            .ok()
+            .and_then(|value| value.credential.as_ref()),
+        None::<&()>,
     ) {
-        (Some(key), None) => key.to_owned(),
-        _ => {
-            return error::field(
-                "Idempotency-Key",
-                "invalid_idempotency_key",
-                "Supply the original idempotency key.",
+        ReceiptRefusal::Authentication => return error::unauthenticated(),
+        ReceiptRefusal::Forbidden => {
+            return error::error(
+                StatusCode::FORBIDDEN,
+                "forbidden",
+                "This receipt is unavailable to this caller.",
+                None,
             )
         }
+        ReceiptRefusal::Missing | ReceiptRefusal::Query => unreachable!("input receipt route"),
+        ReceiptRefusal::Admit => {}
+    }
+    let auth = auth.expect("authenticated input receipt caller");
+    let credential = auth
+        .credential
+        .as_ref()
+        .expect("delegated input credential");
+    let mut keys = headers.get_all("idempotency-key").iter();
+    let Some(key) = receipt_key(
+        keys.next().and_then(|value| value.to_str().ok()),
+        keys.next().map(|value| value.as_bytes()),
+    ) else {
+        return error::field(
+            "Idempotency-Key",
+            "invalid_idempotency_key",
+            "Supply the original idempotency key.",
+        );
     };
     let Ok(Json(body)) = body else {
         return error::error(
@@ -64,18 +77,19 @@ pub(super) async fn lookup(
             Some("body"),
         );
     };
-    if body.get("event_context").is_some() {
+    let read = input_receipt(body.get("event_context"), state.read_only_input_receipts);
+    if matches!(read, InputReceipt::ExternalEvent) {
         return error::field(
             "event_context",
             "responses_field_unsupported",
             "Only Agent input receipts can be recovered here.",
         );
     }
-    let submission = match super::parse::parse(body, Some(AgentId(agent_id)), key) {
+    let submission = match super::parse::parse(body, Some(AgentId(agent_id)), key.to_owned()) {
         Ok(submission) => submission,
         Err(response) => return *response,
     };
-    let result = if state.read_only_input_receipts {
+    let result = if matches!(read, InputReceipt::ReadOnly) {
         state
             .commands
             .lookup_admitted_read_only(
