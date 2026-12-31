@@ -4,6 +4,8 @@ use cma_core_store::creation_legacy::rules::{
     legacy_source, lifecycle_identity, receipt_created, ClaimAnswer, ClaimFacts, IdentityAnswer,
     LegacyGap, LegacyOperation, LegacySource, StoredClaim, WireAlgorithm,
 };
+use cma_core_store::creation_legacy::{generic_bytes, receipt, stored_claim};
+use mongodb::bson::{doc, spec::BinarySubtype, Binary, Bson, Document};
 
 const ID: &str = "0123456789abcdef0123456789abcdef";
 const OTHER: &str = "ffffffffffffffffffffffffffffffff";
@@ -217,4 +219,73 @@ fn an_operation_answers_only_for_its_own_id() {
             IdentityAnswer::Unreadable
         );
     }
+}
+
+#[test]
+fn stored_values_are_read_only_in_their_own_type() {
+    let binary = |subtype, bytes: &[u8]| {
+        Bson::Binary(Binary {
+            subtype,
+            bytes: bytes.to_vec(),
+        })
+    };
+    let row = |field: &str, value: &Bson| doc! {field: value.clone()};
+    assert_eq!(generic_bytes(None), None);
+    for bytes in [&b""[..], b"stored"] {
+        let value = binary(BinarySubtype::Generic, bytes);
+        assert_eq!(generic_bytes(Some(&value)), Some(bytes));
+        assert!(
+            matches!(receipt(&row("outcome", &value)), RetainedReceipt::Generic(found) if found == bytes)
+        );
+        assert_eq!(stored_claim(&row("claim_id", &value)), StoredClaim::Other);
+    }
+    for subtype in [
+        BinarySubtype::Function,
+        BinarySubtype::BinaryOld,
+        BinarySubtype::UuidOld,
+        BinarySubtype::Uuid,
+        BinarySubtype::Md5,
+        BinarySubtype::Encrypted,
+        BinarySubtype::Column,
+        BinarySubtype::Sensitive,
+        BinarySubtype::UserDefined(0x80),
+    ] {
+        let value = binary(subtype, b"stored");
+        assert_eq!(generic_bytes(Some(&value)), None);
+        assert!(matches!(
+            receipt(&row("outcome", &value)),
+            RetainedReceipt::Invalid
+        ));
+    }
+    for value in [
+        Bson::Int64(1),
+        Bson::Boolean(false),
+        Bson::Array(vec![Bson::Int32(1)]),
+        Bson::Document(doc! {"claim_id": "stored"}),
+    ] {
+        assert_eq!(generic_bytes(Some(&value)), None);
+        assert!(matches!(
+            receipt(&row("outcome", &value)),
+            RetainedReceipt::Invalid
+        ));
+        assert_eq!(stored_claim(&row("claim_id", &value)), StoredClaim::Other);
+    }
+    let text = Bson::String("stored".into());
+    assert_eq!(generic_bytes(Some(&text)), None);
+    assert!(matches!(
+        receipt(&row("outcome", &text)),
+        RetainedReceipt::Invalid
+    ));
+    assert_eq!(
+        stored_claim(&row("claim_id", &text)),
+        StoredClaim::Text("stored")
+    );
+    for missing in [
+        Document::new(),
+        doc! {"outcome": Bson::Null, "claim_id": Bson::Null},
+    ] {
+        assert!(matches!(receipt(&missing), RetainedReceipt::Absent));
+        assert_eq!(stored_claim(&missing), StoredClaim::Absent);
+    }
+    assert_eq!(generic_bytes(Some(&Bson::Null)), None);
 }

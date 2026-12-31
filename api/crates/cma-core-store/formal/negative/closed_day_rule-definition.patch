@@ -1,7 +1,7 @@
 --- a/src/creation_coverage/rules_spec.rs
 +++ b/src/creation_coverage/rules_spec.rs
-@@ -118,3 +118,3 @@
-     match answer {
--        ClosedDay::Closed => usable && row.first_day is Some && row.closed_day is Some && row.first_day->0 <= day <= row.closed_day->0,
-+        ClosedDay::Closed => usable && row.first_day is Some && row.closed_day is Some,
-         ClosedDay::Unreadable => !contained && (row.first_day is None || row.first_day->0 <= day && row.closed_day is None),
+@@ -135,3 +135,3 @@
+             None => answer is ReadCertificate,
+-            Some(None) => answer is Open,
++            Some(None) => true,
+             Some(Some(row)) => {

@@ -1,0 +1,7 @@
+--- a/src/creation_coverage/rules.rs
++++ b/src/creation_coverage/rules.rs
+@@ -106,3 +106,3 @@
+     } else {
+-        -(((-(clock_ms + 1)) as u64 / 86_400_000) as i64) - 1
++        -(((-(clock_ms + 1)) as u64 / 86_400_000) as i64)
+     }

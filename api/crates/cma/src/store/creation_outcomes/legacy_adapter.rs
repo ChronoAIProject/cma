@@ -25,6 +25,20 @@ fn reason(gap: LegacyGap) -> UnknownReason {
     }
 }
 
+fn legacy_operation(operation: Operation) -> LegacyOperation {
+    match operation {
+        Operation::Sandbox => LegacyOperation::Sandbox,
+        Operation::AgentBootstrap => LegacyOperation::AgentBootstrap,
+    }
+}
+
+fn wire_algorithm(algorithm: Algorithm) -> WireAlgorithm {
+    match algorithm {
+        Algorithm::NyxidWire => WireAlgorithm::Nyxid,
+        Algorithm::Sha256Wire => WireAlgorithm::Sha256,
+    }
+}
+
 impl CreationOutcomes {
     fn legacy_rows(&self) -> LegacyCreation {
         LegacyCreation {
@@ -44,14 +58,8 @@ impl CreationOutcomes {
         session: &mut ClientSession,
     ) -> Result<Outcome, StatusCode> {
         let request = LegacyRequest {
-            operation: match identity.operation {
-                Operation::Sandbox => LegacyOperation::Sandbox,
-                Operation::AgentBootstrap => LegacyOperation::AgentBootstrap,
-            },
-            algorithm: match identity.algorithm {
-                Algorithm::NyxidWire => WireAlgorithm::Nyxid,
-                Algorithm::Sha256Wire => WireAlgorithm::Sha256,
-            },
+            operation: legacy_operation(identity.operation),
+            algorithm: wire_algorithm(identity.algorithm),
             owner: identity.owner.as_str(),
             key: identity.key,
             deployment: identity.deployment,
@@ -102,5 +110,52 @@ impl CreationOutcomes {
                 cached_response,
             },
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_word_of_the_public_contract_keeps_its_meaning() {
+        for (public, stored) in [
+            (Operation::Sandbox, LegacyOperation::Sandbox),
+            (Operation::AgentBootstrap, LegacyOperation::AgentBootstrap),
+        ] {
+            assert_eq!(legacy_operation(public), stored);
+        }
+        for (public, stored) in [
+            (Algorithm::NyxidWire, WireAlgorithm::Nyxid),
+            (Algorithm::Sha256Wire, WireAlgorithm::Sha256),
+        ] {
+            assert_eq!(wire_algorithm(public), stored);
+        }
+        for (gap, public) in [
+            (
+                LegacyGap::NoDurableEvidence,
+                UnknownReason::NoDurableEvidence,
+            ),
+            (
+                LegacyGap::FingerprintUnavailable,
+                UnknownReason::LegacyFingerprintUnavailable,
+            ),
+            (
+                LegacyGap::GenerationAmbiguous,
+                UnknownReason::GenerationAmbiguous,
+            ),
+            (LegacyGap::RecoveryRequired, UnknownReason::RecoveryRequired),
+            (
+                LegacyGap::CoverageUnavailable,
+                UnknownReason::CoverageUnavailable,
+            ),
+        ] {
+            assert_eq!(reason(gap), public);
+        }
+        assert_eq!(
+            status(LegacyRefusal::Unavailable),
+            StatusCode::SERVICE_UNAVAILABLE
+        );
+        assert_eq!(status(LegacyRefusal::Conflict), StatusCode::CONFLICT);
     }
 }

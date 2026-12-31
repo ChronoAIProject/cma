@@ -84,17 +84,37 @@ pub fn check_coverage_lookup(epoch: &str, other: &str)
     assert(configured is Configured && held is Refuse && retired is Retired); // checks coverage_lookup_rule with creation_coverage_client::check_coverage_lookup in creation_coverage::a_held_epoch_still_answers_for_earlier_ones
 }
 
+pub fn check_utc_day() {
+    let start = utc_day(0);
+    let last = utc_day(86_399_999);
+    let next = utc_day(86_400_000);
+    let before = utc_day(-1);
+    let earlier = utc_day(-86_400_001);
+    assert(start == 0 && last == 0 && next == 1 && before == -1 && earlier == -2); // checks utc_day_rule with creation_coverage_client::check_utc_day in creation_coverage::the_day_of_a_clock_is_rounded_down
+}
+
+pub fn check_compare_operator() {
+    let least = compare_operator(Compare::AtLeast);
+    let above = compare_operator(Compare::Above);
+    let most = compare_operator(Compare::AtMost);
+    assert(least@ == "$gte"@ && above@ == "$gt"@ && most@ == "$lte"@); // checks compare_operator_rule with creation_coverage_client::check_compare_operator in creation_coverage::every_term_of_the_day_window_keeps_its_query_text
+}
+
 pub fn check_closed_day() {
     let row = stored(100, 105);
-    let clock = closed_day(true, 103, row, None);
-    let closed = closed_day(true, 103, row, Some(107));
-    let young = closed_day(true, 103, row, Some(106));
-    let after = closed_day(true, 106, row, Some(108));
-    let before = closed_day(false, 99, row, None);
-    let plain = closed_day(false, 105, row, None);
-    let partial = closed_day(false, 105, Certificate { first_day: Some(100), closed_day: None, admissions: None, current_version: true }, None);
-    let ghost open = young is Open && after is Open && before is Open;
-    assert(open && clock is AskClock && closed is Closed && plain is Closed && partial is Unreadable); // checks closed_day_rule with creation_coverage_client::check_closed_day in creation_coverage::the_closed_days_equal_the_original_expressions
+    let held = closed_day(true, false, 103, Some(Some(row)), None);
+    let unread = closed_day(false, true, 103, None, None);
+    let missing = closed_day(false, false, 103, Some(None), None);
+    let clock = closed_day(false, true, 103, Some(Some(row)), None);
+    let closed = closed_day(false, true, 103, Some(Some(row)), Some(107));
+    let young = closed_day(false, true, 103, Some(Some(row)), Some(106));
+    let after = closed_day(false, true, 106, Some(Some(row)), Some(108));
+    let before = closed_day(false, false, 99, Some(Some(row)), None);
+    let plain = closed_day(false, false, 105, Some(Some(row)), None);
+    let partial = closed_day(false, false, 105, Some(Some(Certificate { first_day: Some(100), closed_day: None, admissions: None, current_version: true })), None);
+    let ghost open = held is Open && missing is Open && young is Open && after is Open && before is Open;
+    let ghost asked = unread is ReadCertificate && clock is AskClock;
+    assert(open && asked && closed is Closed && plain is Closed && partial is Unreadable); // checks closed_day_rule with creation_coverage_client::check_closed_day in creation_coverage::the_closed_days_equal_the_original_expressions
 }
 
 }

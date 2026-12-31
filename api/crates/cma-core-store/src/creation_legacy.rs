@@ -321,8 +321,9 @@ impl LegacyCreation {
     }
 }
 
-// formal: no decision — Borrow the bytes of a generic binary value.
-fn generic_bytes(value: Option<&Bson>) -> Option<&[u8]> {
+// formal: blocked — Borrow the bytes of a generic binary value and of no other value. | BSON binary subtype | Decided by creation_legacy::rules::claim_answer from this view. | creation_legacy::stored_values_are_read_only_in_their_own_type
+#[doc(hidden)]
+pub fn generic_bytes(value: Option<&Bson>) -> Option<&[u8]> {
     match value {
         Some(Bson::Binary(binary)) if binary.subtype == BinarySubtype::Generic => {
             Some(&binary.bytes)
@@ -331,8 +332,9 @@ fn generic_bytes(value: Option<&Bson>) -> Option<&[u8]> {
     }
 }
 
-// formal: no decision — Tell a missing response from generic bytes and from any other value.
-fn receipt(row: &Document) -> RetainedReceipt<'_> {
+// formal: blocked — Tell a missing response from generic bytes and from any other value. | BSON Document | Decided by creation_legacy::rules::claim_answer and creation_evidence::legacy_receipt_bytes from this view. | creation_legacy::stored_values_are_read_only_in_their_own_type
+#[doc(hidden)]
+pub fn receipt(row: &Document) -> RetainedReceipt<'_> {
     match (row.get("outcome"), generic_bytes(row.get("outcome"))) {
         (None | Some(Bson::Null), _) => RetainedReceipt::Absent,
         (_, Some(bytes)) => RetainedReceipt::Generic(bytes),
@@ -340,8 +342,9 @@ fn receipt(row: &Document) -> RetainedReceipt<'_> {
     }
 }
 
-// formal: no decision — Tell a missing claim ID from text and from any other value.
-fn stored_claim(row: &Document) -> StoredClaim<'_> {
+// formal: blocked — Tell a missing claim ID from text and from any other value. | BSON Document | Decided by creation_legacy::rules::claim_answer from this view. | creation_legacy::stored_values_are_read_only_in_their_own_type
+#[doc(hidden)]
+pub fn stored_claim(row: &Document) -> StoredClaim<'_> {
     match row.get("claim_id") {
         None | Some(Bson::Null) => StoredClaim::Absent,
         Some(Bson::String(id)) => StoredClaim::Text(id),

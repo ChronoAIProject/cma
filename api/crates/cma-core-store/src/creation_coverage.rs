@@ -14,12 +14,10 @@ use crate::DOCUMENT_SCHEMA_VERSION as VERSION;
 
 pub mod rules;
 use rules::{
-    admission_window, closed_day, confirmed_coverage, coverage_health, coverage_lookup,
-    coverage_may_start, coverage_start_raced, coverage_writable, Certificate, ClosedDay, Compare,
-    ConfirmedCoverage, CoverageLookup, DayTerm, HealthStep, CLOSING_DELAY_DAYS,
+    admission_window, closed_day, compare_operator, confirmed_coverage, coverage_health,
+    coverage_lookup, coverage_may_start, coverage_start_raced, coverage_writable, Certificate,
+    ClosedDay, ConfirmedCoverage, CoverageLookup, DayTerm, HealthStep, CLOSING_DELAY_DAYS, DAY_MS,
 };
-
-const DAY_MS: i64 = 86_400_000;
 
 /// The certificate of one deployment and epoch, with the flags that were read at startup.
 pub struct CreationCoverage<'a> {
@@ -35,22 +33,21 @@ pub struct CreationCoverage<'a> {
     pub damaged_row: fn(&str, Option<&Bson>),
 }
 
-// formal: no decision — Name the current UTC day in the clock of the database server.
-fn current_day() -> Document {
+// formal: blocked — Write the current UTC day of the server's own clock. | MongoDB BSON | No choice here. The server divides its clock by one day and rounds down, as creation_coverage::rules::utc_day does. | creation_coverage::every_term_of_the_day_window_keeps_its_query_text
+#[doc(hidden)]
+pub fn current_day() -> Document {
     doc! {"$toLong": {"$floor": {"$divide": [{"$toLong": "$$NOW"}, DAY_MS]}}}
 }
 
-// formal: core — Read a whole number stored in either BSON width. | BSON Document | The two integer widths hold the same number. | creation_coverage::rules::stored_whole_number
+// formal: core — Read a whole number stored in either BSON width. | BSON Document | Each accessor returns a value only for its own integer width. | creation_coverage::rules::stored_whole_number
 fn integer_field(row: &Document, field: &str) -> Option<i64> {
-    match row.get(field) {
-        Some(Bson::Int64(value)) => rules::stored_whole_number(Some(*value), None),
-        Some(Bson::Int32(value)) => rules::stored_whole_number(None, Some(*value)),
-        _ => rules::stored_whole_number(None, None),
-    }
+    let value = row.get(field);
+    rules::stored_whole_number(value.and_then(Bson::as_i64), value.and_then(Bson::as_i32))
 }
 
-// formal: no decision — Read the four checked fields of a certificate row.
-fn certificate(row: &Document) -> Certificate {
+// formal: blocked — Read the four checked fields of a certificate row. | BSON Document | A missing field and a field of another type are both absent. Decided by creation_coverage::rules::coverage_health and creation_coverage::rules::closed_day from these facts. | creation_coverage::a_certificate_row_keeps_only_whole_numbers_and_the_current_version
+#[doc(hidden)]
+pub fn certificate(row: &Document) -> Certificate {
     Certificate {
         first_day: row.get_i64("first_day").ok(),
         closed_day: integer_field(row, "closed_day"),
@@ -59,8 +56,9 @@ fn certificate(row: &Document) -> Certificate {
     }
 }
 
-// formal: no decision — Write one term of the day window in the query language of the database.
-fn day_term(term: DayTerm) -> Bson {
+// formal: blocked — Write one term of the day window in the query language of the database. | MongoDB BSON | No choice here. The terms come from creation_coverage::rules::admission_window. | creation_coverage::every_term_of_the_day_window_keeps_its_query_text
+#[doc(hidden)]
+pub fn day_term(term: DayTerm) -> Bson {
     match term {
         DayTerm::Day(day) => day.into(),
         DayTerm::FirstDay => "$first_day".into(),
@@ -69,28 +67,22 @@ fn day_term(term: DayTerm) -> Bson {
     }
 }
 
-// formal: no decision — Write one comparison in the query language of the database.
-fn compare_operator(compare: Compare) -> &'static str {
-    match compare {
-        Compare::AtLeast => "$gte",
-        Compare::Above => "$gt",
-        Compare::AtMost => "$lte",
-    }
-}
-
 impl CreationCoverage<'_> {
-    // formal: no decision — Address the certificate of an epoch.
-    fn coverage_id(&self, epoch: &str) -> String {
+    // formal: blocked — Address the certificate of an epoch. | String formatting | No choice here. Both values are written as given. | creation_coverage::a_certificate_and_its_hold_keep_their_stored_names
+    #[doc(hidden)]
+    pub fn coverage_id(&self, epoch: &str) -> String {
         format!("coverage:{}:{epoch}", self.deployment)
     }
 
-    // formal: no decision — Address the hold of an epoch.
-    fn coverage_hold_id(&self, epoch: &str) -> String {
+    // formal: blocked — Address the hold of an epoch. | String formatting | No choice here. Both values are written as given. | creation_coverage::a_certificate_and_its_hold_keep_their_stored_names
+    #[doc(hidden)]
+    pub fn coverage_hold_id(&self, epoch: &str) -> String {
         format!("coverage-hold:{}:{epoch}", self.deployment)
     }
 
-    // formal: no decision — Address the configured certificate with its version and first day.
-    fn coverage_filter(&self) -> Document {
+    // formal: blocked — Address the configured certificate with its version and first day. | BSON Document | No choice here. | creation_coverage::a_certificate_and_its_hold_keep_their_stored_names
+    #[doc(hidden)]
+    pub fn coverage_filter(&self) -> Document {
         doc! {"_id": self.coverage_id(self.epoch), "document_schema_version": VERSION, "first_day": self.first_day}
     }
 
@@ -136,7 +128,7 @@ impl CreationCoverage<'_> {
         }
     }
 
-    // formal: no decision — Record the hold of the configured epoch beside its certificate.
+    // formal: blocked — Record the hold of the configured epoch beside its certificate. | MongoDB driver | No choice here. The upsert only inserts, so a stored hold stays as it is. | creation_coverage::a_lost_server_is_reported_by_every_read_and_write
     pub async fn persist_hold(&self) -> Result<(), StoreError> {
         // The original certificate remains in place. A successor must still
         // refuse it if a previously future day has since elapsed.
@@ -150,7 +142,7 @@ impl CreationCoverage<'_> {
         Ok(())
     }
 
-    // formal: no decision — Send one described insert through the migration fence.
+    // formal: blocked — Send one described insert through the migration fence. | MongoDB driver and migration fence | No choice here. The fence and the driver report their own errors. | creation_coverage::a_lost_server_is_reported_by_every_read_and_write
     async fn upsert(
         &self,
         operation: &str,
@@ -221,7 +213,7 @@ impl CreationCoverage<'_> {
         Ok(health)
     }
 
-    // formal: no decision — Read the UTC day from the clock of the database server.
+    // formal: core — Read the UTC day from the clock of the database server. | MongoDB | An answer without a clock is refused. | creation_coverage::rules::utc_day
     async fn database_day(&self) -> Result<i64, StoreError> {
         let clock = self
             .database
@@ -231,7 +223,7 @@ impl CreationCoverage<'_> {
         let now = clock
             .get_datetime("localTime")
             .map_err(|_| StoreError::Malformed("database clock unavailable".into()))?;
-        Ok(now.timestamp_millis().div_euclid(DAY_MS))
+        Ok(rules::utc_day(now.timestamp_millis()))
     }
 
     // formal: core — Close every day up to the closing delay, unless the certificate is held. | creation_coverage::rules::coverage_writable
@@ -279,7 +271,7 @@ impl CreationCoverage<'_> {
         Ok(row.and_then(|row| row.get_datetime("admission_clock").ok().copied()))
     }
 
-    // formal: core — Answer whether a certificate durably closed this day, in the caller's snapshot. | creation_coverage::rules::closed_day
+    // formal: core — Answer whether a certificate durably closed this day, in the caller's snapshot. | MongoDB | A held configured epoch is refused by creation_coverage::rules::coverage_lookup before the first read. | creation_coverage::rules::closed_day
     pub async fn is_closed(
         &self,
         records: &Collection<Document>,
@@ -297,48 +289,49 @@ impl CreationCoverage<'_> {
             }
         };
         // A hold remains authoritative across flag changes and epoch rotation.
-        if records
+        let hold = records
             .find_one(doc! {"_id": self.coverage_hold_id(epoch)})
             .projection(doc! {"_id": 1})
             .max_time(self.io_budget)
             .session(&mut *session)
             .await
-            .map_err(self.driver_error)?
-            .is_some()
-        {
-            return Ok(false);
-        }
-        let projection = if self.contain_documents {
-            doc! {"first_day":1,"closed_day":1,"admissions":1}
-        } else {
-            doc! {"first_day":1,"closed_day":1}
-        };
-        let row = records
-            .find_one(filter)
-            .projection(projection)
-            .max_time(self.io_budget)
-            .session(session)
-            .await
             .map_err(self.driver_error)?;
-        let Some(row) = row else { return Ok(false) };
-        let certificate = certificate(&row);
-        let mut answer = closed_day(self.contain_documents, day, certificate, None);
+        let contained = self.contain_documents;
+        let mut found = None;
+        let mut answer = closed_day(hold.is_some(), contained, day, found, None);
+        if answer == ClosedDay::ReadCertificate {
+            let projection = if contained {
+                doc! {"first_day":1,"closed_day":1,"admissions":1}
+            } else {
+                doc! {"first_day":1,"closed_day":1}
+            };
+            let row = records
+                .find_one(filter)
+                .projection(projection)
+                .max_time(self.io_budget)
+                .session(session)
+                .await
+                .map_err(self.driver_error)?;
+            found = Some(row.as_ref().map(certificate));
+            answer = closed_day(false, contained, day, found, None);
+        }
         if answer == ClosedDay::AskClock {
             let today = self.database_day().await?;
-            answer = closed_day(self.contain_documents, day, certificate, Some(today));
+            answer = closed_day(false, contained, day, found, Some(today));
         }
         match answer {
             ClosedDay::Closed => Ok(true),
             ClosedDay::Open => Ok(false),
-            ClosedDay::Unreadable | ClosedDay::AskClock => Err(StoreError::Malformed(
-                "creation coverage certificate is unreadable".into(),
-            )),
+            ClosedDay::Unreadable | ClosedDay::ReadCertificate | ClosedDay::AskClock => Err(
+                StoreError::Malformed("creation coverage certificate is unreadable".into()),
+            ),
         }
     }
 }
 
-// formal: no decision — Read the server's code of a refused single write.
-fn write_error_code(error: &mongodb::error::Error) -> Option<i32> {
+// formal: blocked — Read the server's code of a refused single write and of no other error. | MongoDB driver error | Decided by creation_coverage::rules::coverage_start_raced from this code. | creation_coverage::only_a_refused_single_write_has_a_code
+#[doc(hidden)]
+pub fn write_error_code(error: &mongodb::error::Error) -> Option<i32> {
     match error.kind.as_ref() {
         mongodb::error::ErrorKind::Write(mongodb::error::WriteFailure::WriteError(write)) => {
             Some(write.code)
