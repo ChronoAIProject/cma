@@ -436,6 +436,28 @@ pub fn check_caller(auth: Authorization) {
     assert(!authz::bound(other, auth, c));
 }
 
+pub fn check_allocation_name_text() {
+    let name = DeterministicKeyTree::runtime_allocation_name("sbx:é");
+    proof { reveal_strlit("sbx-"); reveal_strlit("sbx:é"); reveal_strlit("sbx-sbx:é"); }
+    assert(name@ =~= "sbx-sbx:é"@); // checks allocation_name_text with check_allocation_name_text in checks::operations::durable_names_and_status
+}
+
+pub fn check_operation_digest_text(input: &[u8; 32]) {
+    let result = operation_keys::operation_digest_text(input);
+    let ghost alphabet = seq!['0', '1', '2', '3', '4', '5', '6', '7', '8', '9', 'a', 'b', 'c', 'd', 'e', 'f'];
+    let ghost expected = result@.len() == 64 && forall |i: int| 0 <= i < 32 ==> {
+        let byte = #[trigger] input@[i] as int;
+        result@[2 * i] == alphabet[byte / 16] && result@[2 * i + 1] == alphabet[byte % 16]
+    };
+    assert(expected); // checks operation_digest_text_rule with check_operation_digest_text in checks::operations::ingress_and_shards
+}
+
+pub fn check_delegated_grant_input() {
+    let text = delegated_grant_input("é\0k");
+    proof { reveal_strlit("cma-delegated-custody\0"); reveal_strlit("é\0k"); reveal_strlit("cma-delegated-custody\0é\0k"); }
+    assert(text@ =~= "cma-delegated-custody\0é\0k"@); // checks delegated_input_text with check_delegated_grant_input in checks::access::context_and_errors
+}
+
 pub fn check_deterministic_key_tree() {
     let tree = DeterministicKeyTree::from_identity(" r ".to_owned(), " x ".to_owned(), 7);
     proof { reveal_strlit(" r "); reveal_strlit(" x "); }

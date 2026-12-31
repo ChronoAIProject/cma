@@ -109,12 +109,18 @@ pub enum CredentialSource<Time = SystemTime> {
 
 impl CredentialSource {
     /// Called by trusted authentication after validating the named actor grant.
-    // formal: no decision — Derive the delegated grant digest with its custody prefix.
+    // formal: core — Hash the exact delegated grant ID under the custody prefix. | resource_access::context::delegated_grant_input
     pub fn delegated(grant_id: &str) -> Self {
         use sha2::{Digest, Sha256};
         Self::Delegated {
-            grant_digest: Sha256::digest(format!("cma-delegated-custody\0{grant_id}").as_bytes())
-                .into(),
+            grant_digest: Sha256::digest(delegated_grant_input(grant_id).as_bytes()).into(),
         }
     }
+}
+
+/// Construct the original domain-separated text for a delegated grant digest.
+#[doc(hidden)]
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures delegated_input_text(grant_id, &result)))]
+pub fn delegated_grant_input(grant_id: &str) -> String {
+    crate::ids::generated_identifier_text("cma-delegated-custody\0", grant_id)
 }
