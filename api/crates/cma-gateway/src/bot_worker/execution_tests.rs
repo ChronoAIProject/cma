@@ -199,7 +199,10 @@ async fn management_creation_survives_the_key_and_a_bound_bot_needs_origin_evide
             requested: &[String],
         ) -> Result<(), BotError> {
             assert_eq!(id, "decider");
-            assert_eq!(services, &[layer2_core::ServiceId::new("chrono-llm-public")]);
+            assert_eq!(
+                services,
+                &[layer2_core::ServiceId::new("chrono-llm-public")]
+            );
             if requested.is_empty() {
                 Ok(())
             } else {

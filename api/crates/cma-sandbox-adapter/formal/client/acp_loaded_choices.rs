@@ -1,6 +1,7 @@
 //! Independently check the decisions used by the live ACP attachment.
 use layer3_adapter::rules::{
-    after_reload, effort_outcome, model_request, reply_action, restore_plan, retry_plan, ReplyPhase, RetainedPlan,
+    after_reload, effort_outcome, model_request, reply_action, restore_plan, retry_plan,
+    ReplyPhase, RetainedPlan,
 };
 use vstd::prelude::*;
 

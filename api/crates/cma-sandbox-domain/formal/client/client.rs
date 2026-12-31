@@ -1,9 +1,9 @@
+mod agent_profile_equality_client;
 mod connection_scope_client;
 mod profile_snapshot_client;
 mod runtime_binding_client;
-mod workspace_profile_equality_client;
-mod agent_profile_equality_client;
 mod sandbox_profile_equality_client;
+mod workspace_profile_equality_client;
 
 use cma_sandbox_domain::{status::*, SandboxCredentialRefusal, SandboxModelError};
 use vstd::prelude::*;
