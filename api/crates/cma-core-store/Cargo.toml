@@ -824,6 +824,15 @@ items = [
 check = "person"
 text = "Keep service readiness, migration scheduling and transactions involving multiple domain owners in the application."
 
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Encode the exact Agent log key and match the retained BSON identity mirrors."
+items = [
+    "agent_log_codec::key",
+    "agent_log_codec::key::agent_log_key",
+    "agent_log_codec::key::header_matches",
+]
+
 [[package.metadata.cma.use_when]]
 check = "callers"
 text = "Agent Manager composition calls this crate to read or write its core records. Account implements the shared same-session deletion fence."

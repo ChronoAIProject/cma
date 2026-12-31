@@ -12,12 +12,12 @@ use crate::DOCUMENT_SCHEMA_VERSION;
 
 pub mod key;
 
-// formal: core — Render the exact Agent log key from the original Agent ID and sequence. | layer2_core AgentId | key::agent_log_key
+// formal: core — Render the exact Agent log key from the original Agent ID and sequence. | layer2_core AgentId | Pass the original text ID and sequence to the proved key encoder. | agent_log_codec::key::agent_log_key
 pub fn log_id(id: &AgentId, seq: u64) -> String {
     key::agent_log_key(id.as_str(), seq)
 }
 
-// formal: core — Encode the original ordered Agent log envelope. | BSON and layer2_core AgentLogEntry | key::agent_log_key, cma_kit_mongo::integer::signed_value
+// formal: core — Encode the original ordered Agent log envelope. | BSON and layer2_core AgentLogEntry | Use the proved key and signed conversion and preserve the original record and BSON field order. | agent_log_codec::key::agent_log_key
 pub fn log_document(entry: &AgentLogEntry) -> Result<Document, SandboxStoreError> {
     Ok(doc! {
         "_id": log_id(&entry.agent_id, entry.seq),
