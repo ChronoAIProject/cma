@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -4157,3 +4157,3 @@
+         PageRetryHint::Header(error) | PageRetryHint::Release(error) => PageRetry::Recover(error),
+-        PageRetryHint::SourceAndRelease { source: ReadFault::Dependency | ReadFault::Advanced, release } => PageRetry::Recover(release),
++        PageRetryHint::SourceAndRelease { source: ReadFault::Dependency, release } => PageRetry::Recover(release),
+         PageRetryHint::LedgerUnavailable if observation.is_some() => PageRetry::Resume,

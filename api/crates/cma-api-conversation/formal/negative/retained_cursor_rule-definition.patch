@@ -1,0 +1,7 @@
+--- a/src/replay_rules_spec.rs
++++ b/src/replay_rules_spec.rs
+@@ -2166,3 +2166,3 @@
+             && field->Some_0->Some_0.1 is Some && retained_id_rule(field->Some_0->Some_0.0@));
+-        result == valid
++        result || !valid
+     }

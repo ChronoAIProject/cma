@@ -1,0 +1,7 @@
+--- a/src/replay_rules_spec.rs
++++ b/src/replay_rules_spec.rs
+@@ -2074,3 +2074,3 @@
+             DiagnosticDelivery::Closing => recovery is None,
+-            DiagnosticDelivery::First => recovery is Some && !recorded,
++            DiagnosticDelivery::First => recovery is Some,
+             DiagnosticDelivery::Ignore => recovery is Some && recorded,

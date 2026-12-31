@@ -1,0 +1,7 @@
+--- a/src/replay_rules_spec.rs
++++ b/src/replay_rules_spec.rs
+@@ -2140,3 +2140,3 @@
+     pub open spec fn page_bounded_rule<T>(observation: Option<&T>, durable: bool, result: bool) -> bool {
+-        result == !(observation is None && !durable)
++        !result || !(observation is None && !durable)
+     }

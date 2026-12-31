@@ -2227,3 +2227,77 @@ async fn response_read_preserves_missing_and_unauthenticated_refusals() {
         assert!(!body.to_string().contains("private input"));
     }
 }
+
+#[tokio::test]
+async fn response_output_refuses_an_unrelated_cursor() {
+    let router = agent::router(true).await;
+    for cursor in [
+        "other:0",
+        "legacy:",
+        "indexed:18446744073709551616",
+        "legacy:0:1",
+        "indexed:0",
+        "legacy:1",
+    ] {
+        let path = format!("/api/v2/responses/resp_fixture/output?after={cursor}");
+        let response = router
+            .clone()
+            .oneshot(agent::request(&path, None))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), 422);
+        let body: Value =
+            serde_json::from_slice(&to_bytes(response.into_body(), 4096).await.unwrap()).unwrap();
+        assert_eq!(body["error"]["code"], "invalid_output_cursor");
+        assert_eq!(body["error"]["param"], "after");
+    }
+    let path = "/api/v2/responses/resp_fixture/output?after=legacy:%2B000";
+    let response = router.oneshot(agent::request(path, None)).await.unwrap();
+    assert_eq!(response.status(), 200);
+    let body: Value =
+        serde_json::from_slice(&to_bytes(response.into_body(), 4096).await.unwrap()).unwrap();
+    assert_eq!(body["object"], "cma.response.output_page");
+    assert_eq!(body["response_id"], "resp_fixture");
+    assert_eq!(body["data"], json!([]));
+    assert_eq!(body["has_more"], false);
+    assert_eq!(body["next_after"], Value::Null);
+}
+
+#[tokio::test]
+async fn retained_output_rejects_bad_identifiers_and_unbound_cursors() {
+    let router = agent::router(true).await;
+    let digest = "Aa".repeat(32);
+    for cursor in [
+        format!("retained_{digest}"),
+        format!("retained_{digest}0:0"),
+        format!("retained_{}g:0", &digest[..63]),
+        format!("retained_{digest}:18446744073709551616"),
+        format!("retained_{digest}:%2B000"),
+    ] {
+        let path = format!("/api/v2/responses/resp_fixture/retained-output?cursor={cursor}");
+        let response = router.clone().oneshot(agent::request(&path, None)).await.unwrap();
+        assert_eq!(response.status(), 422);
+        let body: Value =
+            serde_json::from_slice(&to_bytes(response.into_body(), 4096).await.unwrap()).unwrap();
+        assert_eq!(body["error"]["code"], "invalid_retained_output_cursor");
+        assert_eq!(body["error"]["param"], "cursor");
+    }
+}
+
+#[tokio::test]
+async fn response_query_dispatch_uses_the_complete_suffix() {
+    let headers = HeaderMap::new();
+    let base = "/api/v2/responses/resp_fixture";
+    for (suffix, query) in [("", ""), ("/events", "starting_after=0"), ("/output", "after=legacy:0")] {
+        let uri = format!("{base}{suffix}?{query}").parse().unwrap();
+        assert!(validate_response_read_query(&uri, &headers).is_ok());
+    }
+    for suffix in ["", "/events/extra", "/output/", "/EVENTS"] {
+        let uri = format!("{base}{suffix}?starting_after=0").parse().unwrap();
+        let response = *validate_response_read_query(&uri, &headers).unwrap_err();
+        let body: Value =
+            serde_json::from_slice(&to_bytes(response.into_body(), 4096).await.unwrap()).unwrap();
+        assert_eq!(body["error"]["code"], "responses_field_unsupported");
+        assert_eq!(body["error"]["param"], "query");
+    }
+}

@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -4104,3 +4104,3 @@
+ pub fn retained_page<T>(binding: Option<&T>, cursor: Option<&str>) -> bool {
+-    binding.is_some() || cursor.is_none()
++    binding.is_some() || cursor.is_some()
+ }

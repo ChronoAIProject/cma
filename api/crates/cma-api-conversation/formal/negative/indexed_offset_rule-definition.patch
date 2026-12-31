@@ -1,0 +1,7 @@
+--- a/src/replay_rules_spec.rs
++++ b/src/replay_rules_spec.rs
+@@ -2151,3 +2151,3 @@
+             IndexedOffset::Read(n) => index is Some && offset == Some(n),
+-            IndexedOffset::Empty => index is None && offset == Some(0),
++            IndexedOffset::Empty => index is None && offset is Some,
+             IndexedOffset::Invalid => offset is None || (index is None && offset != Some(0)),

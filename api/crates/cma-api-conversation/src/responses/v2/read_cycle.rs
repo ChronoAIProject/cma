@@ -1,7 +1,9 @@
 use crate::replay_rules::{
+    diagnostic_cursor, diagnostic_delivery, diagnostic_fields, diagnostic_method, diagnostic_site,
     read_action, read_advanced, read_category_name, read_custody, read_recovery, read_stream_code,
-    replay_read_before_deadline, replay_retry, replay_timeout, source_observation, ReadAction,
-    ReadFault, ReplayRetryBudget, ReplayTimeout, ResponseReadFailure,
+    replay_read_before_deadline, replay_retry, replay_timeout, source_observation,
+    DiagnosticDelivery, DiagnosticSource, ReadAction, ReadFault, ReplayRetryBudget, ReplayTimeout,
+    ResponseReadFailure,
 };
 use crate::stream_telemetry::CloseReason;
 use layer2_core::sandbox::{
@@ -178,34 +180,28 @@ impl ReadFailure {
         }
     }
 
+    // formal: core — Keep the source category and independent release outcome for the complete failure. | replay_rules::diagnostic_fields
     pub fn diagnostic(&self) -> FailureDiagnostic {
-        let (stage, category) = match self {
-            Self::Command(error) => ("command_read", CloseReason::command(error).label()),
-            Self::Header(error) => ("header_read", read_category(error)),
-            Self::Source(error) if self.advanced() => ("capture_open", read_category(error)),
-            Self::Source(error) => ("source_projection", read_category(error)),
-            Self::SourceAndRelease {
-                source: AgentReadError::CaptureAdvanced,
-                ..
-            } => ("capture_open", "capture_advanced"),
-            Self::SourceAndRelease { source, .. } => ("source_projection", read_category(source)),
-            Self::Release(error) => ("refresh_authorization", read_category(error)),
-            Self::Receipt => ("receipt_check", "receipt_mismatch"),
-            Self::Projection => ("source_projection", "invalid_projection"),
-            Self::Pagination => ("source_projection", "pagination_required"),
-            Self::ReviewRequired => ("command_read", super::review::CODE),
-            Self::Deadline => ("refresh", "deadline"),
-            Self::Expired => ("refresh_authorization", "expired"),
+        let source = match self {
+            Self::Command(error) => DiagnosticSource::Command(CloseReason::command(error).label()),
+            Self::Header(error) => DiagnosticSource::Header(read_category(error)),
+            Self::Source(error) => DiagnosticSource::Source(read_category(error)),
+            Self::SourceAndRelease { source, release } => {
+                DiagnosticSource::Both(read_category(source), read_category(release))
+            }
+            Self::Release(error) => DiagnosticSource::Release(read_category(error)),
+            Self::Receipt => DiagnosticSource::Receipt,
+            Self::Projection => DiagnosticSource::Projection,
+            Self::Pagination => DiagnosticSource::Pagination,
+            Self::ReviewRequired => DiagnosticSource::Review,
+            Self::Deadline => DiagnosticSource::Deadline,
+            Self::Expired => DiagnosticSource::Expired,
         };
-        let release = match self {
-            Self::SourceAndRelease { release, .. } => Some(read_category(release)),
-            Self::Release(error) => Some(read_category(error)),
-            _ => None,
-        };
+        let fields = diagnostic_fields(source);
         FailureDiagnostic {
-            stage,
-            category,
-            release,
+            stage: fields.stage,
+            category: fields.category,
+            release: fields.release,
         }
     }
 }
@@ -253,22 +249,25 @@ impl ObservationFailures {
         self.request_id.clone()
     }
 
+    // formal: core — Preserve the original request method and observed inputs. | replay_rules::diagnostic_method
     pub fn new(request_id: Option<&str>, post: bool, after: Option<u64>) -> Self {
         Self {
             command: None,
             request_id: request_id.map(str::to_owned),
-            method: if post { "POST" } else { "GET" },
+            method: diagnostic_method(post),
             after,
             started: Instant::now(),
             recovery_recorded: false,
         }
     }
 
+    // formal: no decision — Record the original command correlation using the existing digest.
     pub fn bind(&mut self, receipt: &CommandReceiptView) {
         let digest = Sha256::digest(receipt.command_id.to_string().as_bytes());
         self.command = Some(format!("{:x}", digest)[..24].to_owned());
     }
 
+    // formal: no decision — Attach the observed cursor and original HTTP correlation.
     pub fn capture_span(&self, next: u64) -> tracing::Span {
         tracing::debug_span!(
             "responses_v2_capture",
@@ -279,11 +278,13 @@ impl ObservationFailures {
         )
     }
 
+    // formal: core — Record the first undelivered cursor with the original saturation bound. | replay_rules::diagnostic_cursor
     pub fn record_open(&mut self, failure: (&'static str, &'static str)) {
-        let next = self.after.map_or(0, |after| after.saturating_add(1));
+        let next = diagnostic_cursor(self.after);
         self.record("open", next, failure, "none", None, None);
     }
 
+    // formal: core — Emit only the first recovery and disclose the proof site only for source integrity. | replay_rules::diagnostic_delivery
     pub fn record(
         &mut self,
         path: &'static str,
@@ -294,18 +295,16 @@ impl ObservationFailures {
         deadlines: Option<(Instant, Option<Instant>)>,
     ) {
         let rejected = layer2_core::dependency_diagnostics::response_integrity::take();
-        let disposition = if recovery.is_some() {
-            if self.recovery_recorded {
-                return;
+        let disposition = match diagnostic_delivery(self.recovery_recorded, recovery) {
+            DiagnosticDelivery::Ignore => return,
+            DiagnosticDelivery::First => {
+                self.recovery_recorded = true;
+                "first"
             }
-            self.recovery_recorded = true;
-            "first"
-        } else {
-            "closing"
+            DiagnosticDelivery::Closing => "closing",
         };
         let failure = failure.into();
-        let rejected = rejected
-            .filter(|_| failure.stage == "source_projection" && failure.category == "integrity");
+        let rejected = rejected.filter(|_| diagnostic_site(failure.stage, failure.category));
         let instance = std::env::var("HOSTNAME")
             .ok()
             .map(|name| format!("{:x}", Sha256::digest(name.as_bytes()))[..24].to_owned());

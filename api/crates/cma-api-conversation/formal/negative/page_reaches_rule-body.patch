@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -4323,3 +4323,3 @@
+ pub fn page_reaches(next: u64, sequence: Option<u64>) -> bool {
+-    matches!(sequence, Some(n) if n >= next)
++    matches!(sequence, Some(n) if n > next)
+ }

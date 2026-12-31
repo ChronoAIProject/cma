@@ -1,0 +1,7 @@
+--- a/src/replay_rules_spec.rs
++++ b/src/replay_rules_spec.rs
+@@ -2003,3 +2003,3 @@
+             OutputCursor::Initial => field is None,
+-            OutputCursor::Indexed(n) => indexed && parsed.1 == Some(n),
++            OutputCursor::Indexed(n) => supplied && parsed.1 == Some(n),
+             OutputCursor::Legacy(n) => legacy && parsed.1 == Some(n as u64),

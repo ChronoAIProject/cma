@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -4059,3 +4059,3 @@
+ pub fn legacy_output(start: usize, count: usize) -> Option<OutputSpan> {
+-    if start > count {
++    if start >= count {
+         return None;

@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -4315,3 +4315,3 @@
+     if opening {
+-        return after.is_some() && matches!(fault, PageFault::SourceCursor);
++        return after.is_none() && matches!(fault, PageFault::SourceCursor);
+     }

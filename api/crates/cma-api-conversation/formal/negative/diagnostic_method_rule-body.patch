@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -4202,3 +4202,3 @@
+ pub fn diagnostic_method(post: bool) -> &'static str {
+-    if post { "POST" } else { "GET" }
++    if post { "GET" } else { "GET" }
+ }

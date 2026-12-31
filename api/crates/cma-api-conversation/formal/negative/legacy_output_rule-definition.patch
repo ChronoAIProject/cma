@@ -1,0 +1,7 @@
+--- a/src/replay_rules_spec.rs
++++ b/src/replay_rules_spec.rs
+@@ -2012,3 +2012,3 @@
+             None => start > count,
+-            Some(page) => start <= count && page.next <= count && page.next <= start as int + 1
++            Some(page) => start <= count + 1 && page.next <= count && page.next <= start as int + 1
+                 && (page.next == count || page.next == start as int + 1)

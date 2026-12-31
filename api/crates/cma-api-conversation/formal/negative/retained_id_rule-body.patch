@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -4078,3 +4078,3 @@
+ pub fn retained_id(id: &[u8]) -> bool {
+-    if id.len() != 73 || id[0] != b'r' || id[1] != b'e' || id[2] != b't'
++    if id.len() != 73 || id[9] == 102 || id[0] != b'r' || id[1] != b'e' || id[2] != b't'
+         || id[3] != b'a' || id[4] != b'i' || id[5] != b'n'

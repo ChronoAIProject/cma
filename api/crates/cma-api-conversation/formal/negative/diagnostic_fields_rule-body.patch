@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -4240,3 +4240,3 @@
+             let stage = if label == "capture_advanced" { "capture_open" } else { "source_projection" };
+-            (stage, label, Some(release))
++            (stage, label, None)
+         }

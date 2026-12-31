@@ -2,14 +2,15 @@
 use super::{
     error, projection,
     read_cycle::{
-        custody, read_category, read_cycle, recover_after_custody_loss, ObservationFailures,
-        ReadFailure,
+        custody, read_category, read_cycle, read_fault, recover_after_custody_loss,
+        ObservationFailures, ReadFailure,
     },
     review, stream, ResponsesV2State,
 };
 use crate::replay_rules::{
-    binding_release, observation_notice, replay_fallback, BindingRelease, ObservationNotice,
-    ResponseDispatch,
+    binding_release, observation_notice, page_action, page_reaches, page_refusal, page_retry,
+    replay_fallback, BindingRelease, ObservationNotice, PageAction, PageFault, PageRetry,
+    PageRetryHint, PageState, ResponseDispatch,
 };
 use crate::stream_telemetry::{CloseReason, Contract, ContractKind, Kind, Poll};
 use axum::response::{sse::Event, Response};
@@ -46,6 +47,7 @@ impl<'a> From<&'a CommandOutputBinding> for ResponseDispatch<'a> {
     }
 }
 
+// formal: core — Select the authorized fallback, current cursor and release checks on the paged stream. | replay_rules::page_action
 pub(super) async fn open(
     state: ResponsesV2State,
     mut authorization: AgentEventStreamAuthorization,
@@ -147,17 +149,15 @@ pub(super) async fn open(
     };
     if prepare_bound_page {
         if let Err(failure) = open.refresh().await {
-            return match failure {
-                // A source-only failure has passed the read's release fence.
-                ReadFailure::Source(AgentReadError::InvalidPage) if after.is_some() => {
-                    error::field(
-                        "starting_after",
-                        "invalid_replay_cursor",
-                        "The cursor is ahead of this response's durable events.",
-                    )
-                }
-                failure => stream::http_error(failure),
-            };
+            // A source-only failure has passed the read's release fence.
+            if page_refusal(true, after, page_fault(&failure)) {
+                return error::field(
+                    "starting_after",
+                    "invalid_replay_cursor",
+                    "The cursor is ahead of this response's durable events.",
+                );
+            }
+            return stream::http_error(failure);
         }
         if let Err(failure) = open.release_frame().await {
             return stream::http_error(failure);
@@ -166,77 +166,90 @@ pub(super) async fn open(
     stream::response(
         unfold(open, |mut open| async move {
             loop {
-                if open.failed {
-                    return None;
-                }
-                if open.prepare_bound_page && open.first {
+                let action = page_action(PageState {
+                    failed: open.failed,
+                    first: open.first,
+                    prepared: open.prepare_bound_page,
+                    pending: open.pending.len(),
+                    pagination: open.pagination_required,
+                    terminal: open.terminal,
+                    more: open.more,
+                    after: open.after,
+                    last: open.last,
+                });
+                if open.prepare_bound_page {
                     open.first = false;
-                    if !crate::replay_rules::response_page_cursor(open.after, open.last) {
-                        return open.fail("invalid_replay_cursor");
-                    }
                 }
-                if let Some(event) = open.pending.pop_front() {
-                    let sequence = event["sequence_number"]
-                        .as_u64()
-                        .expect("generated sequence");
-                    let frame = crate::replay_rules::replay_frame(open.next, sequence);
-                    if frame == crate::replay_rules::ReplayFrame::Duplicate {
-                        continue;
+                match action {
+                    PageAction::End => return None,
+                    PageAction::InvalidCursor => return open.fail("invalid_replay_cursor"),
+                    PageAction::Pagination => return open.fail("response_pagination_required"),
+                    PageAction::Terminal => {
+                        open.evidence.record(CloseReason::NormalTerminal);
+                        return None;
                     }
-                    let read_deadline = open.authorization.read_deadline();
-                    match open.release_frame().await {
-                        Ok(true) => {}
-                        Ok(false) => continue,
-                        Err(failure) => {
-                            if let ReadFailure::Release(error) | ReadFailure::Header(error) =
-                                &failure
-                            {
-                                if open.recover_after("frame_authorization", error, read_deadline) {
+                    PageAction::Frame => {
+                        let event = open.pending.pop_front().expect("pending frame");
+                        let sequence = event["sequence_number"]
+                            .as_u64()
+                            .expect("generated sequence");
+                        let frame = crate::replay_rules::replay_frame(open.next, sequence);
+                        if frame == crate::replay_rules::ReplayFrame::Duplicate {
+                            continue;
+                        }
+                        let read_deadline = open.authorization.read_deadline();
+                        match open.release_frame().await {
+                            Ok(true) => {}
+                            Ok(false) => continue,
+                            Err(failure) => {
+                                if let ReadFailure::Release(error) | ReadFailure::Header(error) =
+                                    &failure
+                                {
+                                    if open.recover_after(
+                                        "frame_authorization",
+                                        error,
+                                        read_deadline,
+                                    ) {
+                                        continue;
+                                    }
+                                }
+                                open.evidence.record(failure.close_reason());
+                                return open.fail(failure.stream_code());
+                            }
+                        }
+                        let crate::replay_rules::ReplayFrame::Send(next) = frame else {
+                            return open.fail(ReadFailure::Projection.stream_code());
+                        };
+                        open.next = next;
+                        return Some((Ok(stream::sse(event)), open));
+                    }
+                    PageAction::Refresh => {}
+                    PageAction::Wait => {
+                        #[cfg(any(test, feature = "test-support"))]
+                        open.state.wait_for_replay_refresh(open.next).await;
+                        let interval = if open.durable_recovery {
+                            OBSERVATION_INTERVAL
+                        } else {
+                            Duration::from_millis(250)
+                        };
+                        let wake = tokio::time::Instant::now() + interval;
+                        let wake = open
+                            .authorization
+                            .revalidation_deadline()
+                            .map_or(wake, |expires| expires.min(wake));
+                        if let Some(observation) = &mut open.observation {
+                            // Every notice checks current command state even if its
+                            // durable log coordinate is unchanged.
+                            if let Err(error) = observation.changed().await {
+                                if open.recover_after("subscription_notice", &error, wake) {
                                     continue;
                                 }
+                                open.evidence.record(CloseReason::read(&error));
+                                return open.fail("response_observation_unavailable");
                             }
-                            open.evidence.record(failure.close_reason());
-                            return open.fail(failure.stream_code());
+                        } else {
+                            tokio::time::sleep_until(wake).await;
                         }
-                    }
-                    let crate::replay_rules::ReplayFrame::Send(next) = frame else {
-                        return open.fail(ReadFailure::Projection.stream_code());
-                    };
-                    open.next = next;
-                    return Some((Ok(stream::sse(event)), open));
-                }
-                if open.pagination_required {
-                    return open.fail("response_pagination_required");
-                }
-                if open.terminal {
-                    open.evidence.record(CloseReason::NormalTerminal);
-                    return None;
-                }
-                if !open.first && !open.more {
-                    #[cfg(any(test, feature = "test-support"))]
-                    open.state.wait_for_replay_refresh(open.next).await;
-                    let interval = if open.durable_recovery {
-                        OBSERVATION_INTERVAL
-                    } else {
-                        Duration::from_millis(250)
-                    };
-                    let wake = tokio::time::Instant::now() + interval;
-                    let wake = open
-                        .authorization
-                        .revalidation_deadline()
-                        .map_or(wake, |expires| expires.min(wake));
-                    if let Some(observation) = &mut open.observation {
-                        // Every notice checks current command state even if its
-                        // durable log coordinate is unchanged.
-                        if let Err(error) = observation.changed().await {
-                            if open.recover_after("subscription_notice", &error, wake) {
-                                continue;
-                            }
-                            open.evidence.record(CloseReason::read(&error));
-                            return open.fail("response_observation_unavailable");
-                        }
-                    } else {
-                        tokio::time::sleep_until(wake).await;
                     }
                 }
                 let poll = (!open.first).then(|| Poll::new(Kind::ResponsesV2));
@@ -253,20 +266,14 @@ pub(super) async fn open(
                             poll.complete(
                                 changed
                                     && open.pending.back().is_some_and(|last| {
-                                        last["sequence_number"]
-                                            .as_u64()
-                                            .is_some_and(|last| last >= open.next)
+                                        page_reaches(open.next, last["sequence_number"].as_u64())
                                     }),
                             );
                         }
                     }
                     Err(failure) => {
                         open.evidence.record(failure.close_reason());
-                        let code = if matches!(
-                            failure,
-                            ReadFailure::Header(AgentReadError::InvalidPage)
-                                | ReadFailure::Source(AgentReadError::InvalidPage)
-                        ) {
+                        let code = if page_refusal(false, open.after, page_fault(&failure)) {
                             "invalid_replay_cursor"
                         } else {
                             failure.stream_code()
@@ -282,7 +289,15 @@ pub(super) async fn open(
     )
 }
 
-#[derive(PartialEq, Eq)]
+// formal: no decision — Project the source of the original invalid page failure.
+fn page_fault(failure: &ReadFailure) -> PageFault {
+    match failure {
+        ReadFailure::Header(AgentReadError::InvalidPage) => PageFault::HeaderCursor,
+        ReadFailure::Source(AgentReadError::InvalidPage) => PageFault::SourceCursor,
+        _ => PageFault::Other,
+    }
+}
+
 struct Seen {
     command: AgentResponseReading,
     header: AgentEventStreamHeader,
@@ -311,6 +326,7 @@ struct Open {
 }
 
 impl Open {
+    // formal: core — Apply the original single retry to the selected source, release or ledger observation. | replay_rules::page_retry
     async fn refresh(&mut self) -> Result<bool, ReadFailure> {
         let deadline = self.authorization.read_deadline();
         let grant_deadline = self.authorization.revalidation_deadline();
@@ -335,20 +351,27 @@ impl Open {
             },
             |open, failure, available| {
                 let custody = custody(open.observation.as_ref());
-                let retry = available
-                    && match failure {
-                        ReadFailure::Header(error) | ReadFailure::Release(error) => {
-                            open.resume_from_durable_history(error)
-                        }
-                        ReadFailure::SourceAndRelease {
-                            source: AgentReadError::Unavailable(_) | AgentReadError::CaptureAdvanced,
+                let hint = match failure {
+                    ReadFailure::Header(error) => PageRetryHint::Header(error),
+                    ReadFailure::Release(error) => PageRetryHint::Release(error),
+                    ReadFailure::Source(error) => PageRetryHint::Source(read_fault(error)),
+                    ReadFailure::SourceAndRelease { source, release } => {
+                        PageRetryHint::SourceAndRelease {
+                            source: read_fault(source),
                             release,
-                        } => open.resume_from_durable_history(release),
-                        ReadFailure::Command(CommandAdmissionError::Ledger(
-                            CommandLedgerError::Unavailable,
-                        )) if open.observation.is_some() => open.resume_from_durable(),
-                        _ => failure.advanced(),
-                    };
+                        }
+                    }
+                    ReadFailure::Command(CommandAdmissionError::Ledger(
+                        CommandLedgerError::Unavailable,
+                    )) => PageRetryHint::LedgerUnavailable,
+                    _ => PageRetryHint::Other,
+                };
+                let retry = match page_retry(available, open.observation.as_ref(), hint) {
+                    PageRetry::Stop => false,
+                    PageRetry::Recover(error) => open.resume_from_durable_history(error),
+                    PageRetry::Resume => open.resume_from_durable(),
+                    PageRetry::Recapture => true,
+                };
                 let diagnostic = failure.diagnostic();
                 #[cfg(feature = "test-support")]
                 if let (Some(starting_after), Some(failures)) =

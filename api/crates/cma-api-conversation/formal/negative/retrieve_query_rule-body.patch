@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -4128,3 +4128,3 @@
+ pub fn retrieve_query(fields: Option<usize>) -> bool {
+-    matches!(fields, Some(0))
++    matches!(fields, None)
+ }

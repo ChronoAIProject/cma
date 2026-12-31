@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -4329,3 +4329,3 @@
+ pub fn page_bounded<T>(observation: Option<&T>, durable: bool) -> bool {
+-    observation.is_some() || durable
++    observation.is_some() && durable
+ }

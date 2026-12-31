@@ -1,4 +1,18 @@
 use cma_api_conversation::{
+    indexed_offset, legacy_offset, page_action, page_bounded, page_reaches, page_refusal,
+    retained_cursor, IndexedOffset, PageAction, PageFault, PageState,
+};
+use cma_api_conversation::{
+    diagnostic_cursor, diagnostic_delivery, diagnostic_method, diagnostic_site, DiagnosticDelivery,
+    diagnostic_fields, DiagnosticSource,
+};
+use cma_api_conversation::{page_retry, PageRetry, PageRetryHint};
+use cma_api_conversation::{
+    legacy_output, output_budget, output_cursor, retained_id, retained_page, response_query,
+    retrieve_query, seen_metadata, seen_reading, OutputCursor, OutputSpan, ResponseQuery,
+    SeenCommand, SeenHeader,
+};
+use cma_api_conversation::{
     agent_http, agent_problem, agent_read_refusal, cursor_refusal, denied_frame, terminal_trace,
     AgentReadFault, AgentRefusal, DeniedFrame,
 };
@@ -3153,6 +3167,326 @@ verus! {
         }
         if matches!(error, AgentRefusal::Missing) {
             assert(public.0@ == "agent_not_found"@);
+        }
+    }
+
+    pub fn check_seen_metadata(left: &[&str], right: &[&str]) {
+        let changed = ["a","new"];
+        let prior = ["a","old"];
+        let accepted = seen_metadata(&prior, &changed);
+        proof! { reveal_strlit("old"); reveal_strlit("new"); }
+        assert(prior@[1]@ != changed@[1]@);
+        assert(!accepted); // checks seen_metadata_rule with check_seen_metadata in response_replay_numbers_durable_frames_but_not_future_cursor_errors
+        let matching = seen_metadata(&prior, &prior);
+        assert(matching);
+        let result = seen_metadata(left,right);
+        assert(result == (left@.len() == right@.len()
+            && forall|i: int| 0 <= i < left@.len() ==> #[trigger] left@[i]@ == right@[i]@));
+    }
+
+    pub fn check_seen_reading(
+        old: SeenCommand<'_>, old_head: SeenHeader<'_>, new: SeenCommand<'_>, new_head: SeenHeader<'_>,
+    ) {
+        let empty: [&str; 0] = [];
+        let receipt = ResponseReceipt { command: "c", agent: "a", response: None, admitted: "t", order: 1, cursor: 9 };
+        let original = SeenCommand {
+            receipt, dispatch: None, deferred: None, queue_deadline: "t", status: 1, turn: Some(2),
+            observed: Some(9), delivery: None, failure: None, review: false, metadata: &empty,
+        };
+        let changed = SeenCommand { review: true, ..original };
+        let head = SeenHeader { agent: "a", created_at: "t", generation: None, active: None, head: 9 };
+        let held = seen_reading(original, head, changed, head);
+        assert(!held); // checks seen_reading_rule with check_seen_reading in response_replay_numbers_durable_frames_but_not_future_cursor_errors
+        let matching = seen_reading(original, head, original, head);
+        assert(matching);
+        let result = seen_reading(old, old_head, new, new_head);
+        if result {
+            assert(old.review == new.review && old.turn == new.turn && old.status == new.status);
+            assert(old.failure == new.failure && old.observed == new.observed && old.delivery == new.delivery);
+            assert(old_head.head == new_head.head && old_head.generation == new_head.generation);
+            assert(old_head.active == new_head.active && old_head.agent@ == new_head.agent@);
+            assert(old.receipt.command@ == new.receipt.command@ && old.receipt.agent@ == new.receipt.agent@);
+            assert(old.metadata@.len() == new.metadata@.len());
+        }
+    }
+
+    pub fn check_output_cursor(field: Option<Option<(&str, Option<u64>)>>) {
+        let invalid = output_cursor(Some(Some(("other", Some(5)))));
+        proof! { reveal_strlit("indexed"); reveal_strlit("legacy"); reveal_strlit("other"); }
+        assert(invalid == OutputCursor::Invalid); // checks output_cursor_rule with check_output_cursor in response_output_refuses_an_unrelated_cursor
+        let offset = output_cursor(Some(Some(("indexed", Some(9)))));
+        assert(offset == OutputCursor::Indexed(9));
+        let legacy = output_cursor(Some(Some(("legacy", Some(3)))));
+        assert(legacy == OutputCursor::Legacy(3));
+        let absent = output_cursor(None);
+        assert(absent == OutputCursor::Initial);
+        let result = output_cursor(field);
+        assert((result is Initial) == field.is_none());
+        if let OutputCursor::Indexed(n) = result {
+            assert(field is Some && field->Some_0 is Some);
+            assert(field->Some_0->Some_0.0@ == "indexed"@ && field->Some_0->Some_0.1 == Some(n));
+        }
+    }
+
+    pub fn check_legacy_output(start: usize, count: usize) {
+        let denied = legacy_output(5, 4);
+        assert(denied.is_none()); // checks legacy_output_rule with check_legacy_output in response_output_refuses_an_unrelated_cursor
+        let end = legacy_output(4, 4);
+        assert(end == Some(OutputSpan { next: 4, more: false }));
+        let first = legacy_output(0, 4);
+        assert(first == Some(OutputSpan { next: 1, more: true }));
+        let result = legacy_output(start, count);
+        assert(result.is_none() == (start > count));
+        if let Some(page) = result {
+            assert(page.next == if start == count { count as int } else { start as int + 1 });
+            assert(page.more == (page.next < count));
+        }
+    }
+
+    pub fn check_output_budget(bytes: Option<usize>, limit: usize) {
+        let exact = output_budget(Some(100), 2148);
+        assert(exact);
+        let large = output_budget(Some(101), 2148);
+        assert(!large); // checks output_budget_rule with check_output_budget in response_output_refuses_an_unrelated_cursor
+        let missing = output_budget(None, 2148);
+        assert(!missing);
+        let result = output_budget(bytes, limit);
+        assert(result == (bytes is Some && bytes->Some_0 as int + 2048 <= limit as int));
+    }
+
+    pub fn check_retained_id(id: &[u8]) {
+        let short = retained_id(b"retained_a");
+        assert(!short);
+        let mut sample = [b'0'; 73];
+        sample[0] = b'X';
+        sample[1] = b'e';
+        sample[2] = b't';
+        sample[3] = b'a';
+        sample[4] = b'i';
+        sample[5] = b'n';
+        sample[6] = b'e';
+        sample[7] = b'd';
+        sample[8] = b'_';
+        let prefix = retained_id(&sample);
+        assert(!prefix); // checks retained_id_rule with check_retained_id in retained_output_rejects_bad_identifiers_and_unbound_cursors
+        sample[0] = b'r';
+        assert forall|i: int| 9 <= i < 73 implies #[trigger] sample@[i] == b'0' by {}
+        let valid = retained_id(&sample);
+        assert(valid);
+        sample[72] = b'g';
+        let wrong = retained_id(&sample);
+        assert(sample@[72] == b'g');
+        if wrong { assert(48 <= sample@[72] <= 57 || 65 <= sample@[72] <= 70 || 97 <= sample@[72] <= 102); }
+        assert(!wrong);
+        let result = retained_id(id);
+        if result {
+            assert(id.len() == 73 && id@[0] == b'r' && id@[8] == b'_');
+            assert forall|i: int| 9 <= i < 73 implies
+                (48 <= #[trigger] id@[i] <= 57 || 65 <= id@[i] <= 70 || 97 <= id@[i] <= 102) by {}
+        }
+    }
+
+    pub fn check_retained_page(binding: Option<&u64>, cursor: Option<&str>) {
+        let unbound = retained_page::<u64>(None, Some("cursor"));
+        assert(!unbound); // checks retained_page_rule with check_retained_page in retained_output_rejects_bad_identifiers_and_unbound_cursors
+        let empty = retained_page::<u64>(None, None);
+        assert(empty);
+        let bound = retained_page(Some(&1u64), Some("cursor"));
+        assert(bound);
+        let result = retained_page(binding, cursor);
+        assert(result == (cursor.is_none() || binding.is_some()));
+    }
+
+    pub fn check_response_query(suffix: Option<&str>) {
+        let events = response_query(Some("events"));
+        assert(events == ResponseQuery::Events); // checks response_query_rule with check_response_query in response_query_dispatch_uses_the_complete_suffix
+        let output = response_query(Some("output"));
+        assert(output == ResponseQuery::Output);
+        let original = response_query(None);
+        assert(original == ResponseQuery::Retrieve);
+        let result = response_query(suffix);
+        assert((result is Output) == (suffix is Some && suffix->Some_0@ == "output"@));
+        assert((result is Events) == (suffix is Some && suffix->Some_0@ == "events"@));
+    }
+
+    pub fn check_retrieve_query(fields: Option<usize>) {
+        let absent = retrieve_query(None);
+        assert(!absent); // checks retrieve_query_rule with check_retrieve_query in response_query_dispatch_uses_the_complete_suffix
+        let first = retrieve_query(Some(1));
+        assert(!first);
+        let empty = retrieve_query(Some(0));
+        assert(empty);
+        let result = retrieve_query(fields);
+        assert(result == (fields == Some(0)));
+    }
+
+    pub fn check_page_retry(available: bool, observation: Option<&u64>, fault: PageRetryHint<u64>) {
+        let release = page_retry::<u64,u64>(true, None, PageRetryHint::SourceAndRelease {
+            source: ReadFault::Advanced, release: 7,
+        });
+        assert(release == PageRetry::Recover(7)); // checks page_retry_rule with check_page_retry in response_replay_numbers_durable_frames_but_not_future_cursor_errors
+        let exhausted = page_retry::<u64,u64>(false, None, PageRetryHint::Header(7));
+        assert(exhausted == PageRetry::Stop);
+        let recapture = page_retry::<u64,u64>(true, None, PageRetryHint::Source(ReadFault::Advanced));
+        assert(recapture == PageRetry::Recapture);
+        let ghost ledger = fault is LedgerUnavailable;
+        let result = page_retry(available, observation, fault);
+        assert(!available ==> result is Stop);
+        assert((result is Resume) == (available && observation.is_some() && ledger));
+    }
+
+    pub fn check_diagnostic_delivery(recorded: bool, recovery: Option<&str>) {
+        let repeated = diagnostic_delivery(true, Some("retry"));
+        assert(repeated == DiagnosticDelivery::Ignore); // checks diagnostic_delivery_rule with check_diagnostic_delivery in response_read_preserves_missing_and_unauthenticated_refusals
+        let first = diagnostic_delivery(false, Some("retry"));
+        assert(first == DiagnosticDelivery::First);
+        let closing = diagnostic_delivery(true, None);
+        assert(closing == DiagnosticDelivery::Closing);
+        let result = diagnostic_delivery(recorded, recovery);
+        assert((result is Closing) == recovery.is_none());
+        assert((result is Ignore) == (recorded && recovery.is_some()));
+    }
+
+    pub fn check_diagnostic_site(stage: &str, category: &str) {
+        proof! { reveal_strlit("source_projection"); reveal_strlit("integrity"); reveal_strlit("other"); }
+        let wrong = diagnostic_site("other", "integrity");
+        assert(!wrong); // checks diagnostic_site_rule with check_diagnostic_site in response_read_preserves_missing_and_unauthenticated_refusals
+        let valid = diagnostic_site("source_projection", "integrity");
+        assert(valid);
+        let result = diagnostic_site(stage, category);
+        assert(result == (stage@ == "source_projection"@ && category@ == "integrity"@));
+    }
+
+    pub fn check_diagnostic_cursor(after: Option<u64>) {
+        let last = diagnostic_cursor(Some(u64::MAX));
+        assert(last == u64::MAX); // checks diagnostic_cursor_rule with check_diagnostic_cursor in responses_paged_replay_refuses_a_cursor_without_a_successor
+        let empty = diagnostic_cursor(None);
+        assert(empty == 0);
+        let next = diagnostic_cursor(Some(3));
+        assert(next == 4);
+        let result = diagnostic_cursor(after);
+        assert((result == 0) == after.is_none());
+        if let Some(position) = after {
+            assert(result >= position);
+            assert(position < u64::MAX ==> result == position + 1);
+        }
+    }
+
+    pub fn check_diagnostic_method(post: bool) {
+        let get = diagnostic_method(false);
+        assert(get == "GET"); // checks diagnostic_method_rule with check_diagnostic_method in response_read_preserves_missing_and_unauthenticated_refusals
+        let create = diagnostic_method(true);
+        assert(create == "POST");
+        let result = diagnostic_method(post);
+        proof! { reveal_strlit("GET"); reveal_strlit("POST"); }
+        assert((result == "POST") == post);
+        assert((result == "GET") == !post);
+    }
+
+    pub fn check_diagnostic_fields(source: DiagnosticSource) {
+        let both = diagnostic_fields(DiagnosticSource::Both("capture_advanced", "forbidden"));
+        assert(both.release == Some("forbidden")); // checks diagnostic_fields_rule with check_diagnostic_fields in response_read_preserves_missing_and_unauthenticated_refusals
+        assert(both.stage@ == "capture_open"@ && both.category@ == "capture_advanced"@);
+        let ordinary = diagnostic_fields(DiagnosticSource::Source("integrity"));
+        proof! { reveal_strlit("integrity"); reveal_strlit("capture_advanced"); }
+        assert(ordinary.stage@ == "source_projection"@ && ordinary.release.is_none());
+        let ghost prior = source;
+        let result = diagnostic_fields(source);
+        assert(result.release.is_some() == (prior is Both || prior is Release));
+        assert(match prior {
+            DiagnosticSource::Both(label, release) => result.category@ == label@ && result.release == Some(release),
+            DiagnosticSource::Header(label) => result.stage@ == "header_read"@ && result.category@ == label@,
+            _ => true,
+        });
+    }
+
+    pub fn check_page_action(state: PageState) {
+        let initial = PageState {
+            failed: false, first: true, prepared: true, pending: 1, pagination: true,
+            terminal: true, more: false, after: Some(9), last: Some(8),
+        };
+        let refused = page_action(initial);
+        assert(refused == PageAction::InvalidCursor); // checks page_action_rule with check_page_action in response_replay_numbers_durable_frames_but_not_future_cursor_errors
+        let queued = page_action(PageState { last: Some(9), ..initial });
+        assert(queued == PageAction::Frame);
+        let limited = page_action(PageState { pending: 0, after: None, ..initial });
+        assert(limited == PageAction::Pagination);
+        let quiet = page_action(PageState { pending: 0, after: None, terminal: false, pagination: false, ..initial });
+        assert(quiet == PageAction::Wait);
+        let result = page_action(state);
+        assert((result is End) == state.failed);
+        let ghost valid = !state.first || !state.prepared || state.after.is_none()
+            || (state.last.is_some() && state.after->Some_0 <= state.last->Some_0);
+        assert((result is Frame) == (!state.failed && valid && state.pending > 0));
+        assert((result is Wait) == (!state.failed && valid && state.pending == 0
+            && !state.pagination && !state.terminal && !state.more && (!state.first || state.prepared)));
+    }
+
+    pub fn check_page_refusal(opening: bool, after: Option<u64>, fault: PageFault) {
+        let refused = page_refusal(true, None, PageFault::SourceCursor);
+        assert(!refused); // checks page_refusal_rule with check_page_refusal in response_replay_numbers_durable_frames_but_not_future_cursor_errors
+        let header = page_refusal(true, Some(2), PageFault::HeaderCursor);
+        assert(!header);
+        let later = page_refusal(false, None, PageFault::HeaderCursor);
+        assert(later);
+        let result = page_refusal(opening, after, fault);
+        assert(result == if opening { fault is SourceCursor && after.is_some() } else { !(fault is Other) });
+    }
+
+    pub fn check_page_reaches(next: u64, sequence: Option<u64>) {
+        let first = page_reaches(3, Some(3));
+        assert(first); // checks page_reaches_rule with check_page_reaches in response_replay_numbers_durable_frames_but_not_future_cursor_errors
+        let stale = page_reaches(3, Some(2));
+        assert(!stale);
+        let missing = page_reaches(0, None);
+        assert(!missing);
+        let result = page_reaches(next, sequence);
+        assert(result == (sequence.is_some() && sequence->Some_0 >= next));
+    }
+
+    pub fn check_page_bounded(observation: Option<&u64>, durable: bool) {
+        let recovered = page_bounded::<u64>(None, true);
+        assert(recovered); // checks page_bounded_rule with check_page_bounded in response_replay_numbers_durable_frames_but_not_future_cursor_errors
+        let legacy = page_bounded::<u64>(None, false);
+        assert(!legacy);
+        let result = page_bounded(observation, durable);
+        assert(result == (observation.is_some() || durable));
+    }
+
+    pub fn check_indexed_offset(cursor: &OutputCursor, index: Option<&u64>) {
+        let beyond = indexed_offset::<u64>(&OutputCursor::Indexed(1), None);
+        assert(beyond == IndexedOffset::Invalid); // checks indexed_offset_rule with check_indexed_offset in response_output_refuses_an_unrelated_cursor
+        let empty = indexed_offset::<u64>(&OutputCursor::Initial, None);
+        assert(empty == IndexedOffset::Empty);
+        let some = indexed_offset(&OutputCursor::Indexed(1), Some(&9u64));
+        assert(some == IndexedOffset::Read(1));
+        let result = indexed_offset(cursor, index);
+        assert((result is Empty) == (index.is_none() && (cursor is Initial || matches!(cursor, OutputCursor::Indexed(0)))));
+        assert(cursor is Legacy ==> result is Invalid);
+    }
+
+    pub fn check_legacy_offset(cursor: &OutputCursor) {
+        let wrong = legacy_offset(&OutputCursor::Indexed(0));
+        assert(wrong.is_none()); // checks legacy_offset_rule with check_legacy_offset in response_output_refuses_an_unrelated_cursor
+        let correct = legacy_offset(&OutputCursor::Legacy(5));
+        assert(correct == Some(5));
+        let result = legacy_offset(cursor);
+        assert(result.is_some() == (cursor is Initial || cursor is Legacy));
+        assert(cursor is Initial ==> result == Some(0));
+        if let OutputCursor::Legacy(n) = cursor { assert(result == Some(*n)); }
+    }
+
+    pub fn check_retained_cursor(field: Option<Option<(&[u8], Option<usize>)>>) {
+        let missing = retained_cursor(Some(None));
+        assert(!missing); // checks retained_cursor_rule with check_retained_cursor in retained_output_rejects_bad_identifiers_and_unbound_cursors
+        let empty = retained_cursor(None);
+        assert(empty);
+        let short = retained_cursor(Some(Some((b"retained_a", Some(0)))));
+        assert(!short);
+        let result = retained_cursor(field);
+        if result && field.is_some() {
+            assert(field->Some_0 is Some && field->Some_0->Some_0.1 is Some);
+            assert(field->Some_0->Some_0.0@.len() == 73);
         }
     }
 }

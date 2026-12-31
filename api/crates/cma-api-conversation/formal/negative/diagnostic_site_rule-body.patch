@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -4187,3 +4187,3 @@
+ pub fn diagnostic_site(stage: &str, category: &str) -> bool {
+-    stage == "source_projection" && category == "integrity"
++    stage == "source_projection" || category == "integrity"
+ }

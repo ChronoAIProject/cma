@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -4119,3 +4119,3 @@
+     if let Some(suffix) = suffix {
+-        if suffix == "events" { return ResponseQuery::Events; }
++        if suffix == "output" { return ResponseQuery::Events; }
+         if suffix == "output" { return ResponseQuery::Output; }

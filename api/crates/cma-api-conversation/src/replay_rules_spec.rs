@@ -1969,4 +1969,201 @@ verus! {
             AgentRefusal::ExternalApprovalCapability => code == "external_approval_capability_required"@ && message == "This conversation requires external approval support. Reload with a compatible client."@,
         }
     }
+
+    pub open spec fn seen_metadata_rule(left: Seq<&str>, right: Seq<&str>) -> bool {
+        left.len() == right.len() && forall|i: int| 0 <= i < left.len() ==> #[trigger] left[i]@ == right[i]@
+    }
+
+    pub open spec fn seen_reading_rule(
+        old: SeenCommand<'_>, old_head: SeenHeader<'_>, new: SeenCommand<'_>, new_head: SeenHeader<'_>,
+    ) -> bool {
+        let deferred = match (old.deferred, new.deferred) {
+            (None, None) => true,
+            (Some(a), Some(b)) => a@ == b@,
+            _ => false,
+        };
+        let coordinates = old_head.agent@ == new_head.agent@ && old_head.created_at@ == new_head.created_at@
+            && old_head.generation == new_head.generation && old_head.active == new_head.active
+            && old_head.head == new_head.head;
+        let status = old.status == new.status && old.queue_deadline@ == new.queue_deadline@
+            && old.turn == new.turn && old.observed == new.observed
+            && old.delivery == new.delivery && old.failure == new.failure && old.review == new.review;
+        coordinates && status && deferred && seen_metadata_rule(old.metadata@, new.metadata@)
+            && receipt_read_rule(old.receipt, new.receipt, false, ReceiptRead::Continue)
+            && same_dispatch(old.dispatch, new.dispatch)
+    }
+
+    pub open spec fn output_cursor_rule(field: Option<Option<(&str, Option<u64>)>>, result: OutputCursor) -> bool {
+        let supplied = field is Some && field->Some_0 is Some;
+        let parsed = field->Some_0->Some_0;
+        let valid = supplied && parsed.1 is Some;
+        let indexed = valid && parsed.0@ == "indexed"@;
+        let legacy = valid && parsed.0@ == "legacy"@ && parsed.1->Some_0 <= usize::MAX as u64;
+        match result {
+            OutputCursor::Initial => field is None,
+            OutputCursor::Indexed(n) => indexed && parsed.1 == Some(n),
+            OutputCursor::Legacy(n) => legacy && parsed.1 == Some(n as u64),
+            OutputCursor::Invalid => field is Some && !indexed && !legacy,
+        }
+    }
+
+    pub open spec fn legacy_output_rule(start: usize, count: usize, result: Option<OutputSpan>) -> bool {
+        match result {
+            None => start > count,
+            Some(page) => start <= count && page.next <= count && page.next <= start as int + 1
+                && (page.next == count || page.next == start as int + 1)
+                && (page.more == (page.next < count)),
+        }
+    }
+
+    pub open spec fn output_budget_rule(bytes: Option<usize>, limit: usize) -> bool {
+        bytes is Some && bytes->Some_0 as int + 2048 <= limit as int
+    }
+
+    pub open spec fn retained_hex_digit(byte: u8) -> bool {
+        (48 <= byte <= 57) || (65 <= byte <= 70) || (97 <= byte <= 102)
+    }
+
+    pub open spec fn retained_id_rule(id: Seq<u8>) -> bool {
+        id.len() == 73 && id[0] == 114 && id[1] == 101 && id[2] == 116
+            && id[3] == 97 && id[4] == 105 && id[5] == 110 && id[6] == 101 && id[7] == 100 && id[8] == 95
+            && forall|i: int| 9 <= i < 73 ==> retained_hex_digit(#[trigger] id[i])
+    }
+
+    pub open spec fn retained_page_rule<T>(binding: Option<&T>, cursor: Option<&str>) -> bool {
+        !(binding is None && cursor is Some)
+    }
+
+    pub open spec fn response_query_rule(suffix: Option<&str>, result: ResponseQuery) -> bool {
+        match result {
+            ResponseQuery::Events => suffix is Some && suffix->Some_0@ == "events"@,
+            ResponseQuery::Output => suffix is Some && suffix->Some_0@ == "output"@,
+            ResponseQuery::Retrieve => suffix is None
+                || (suffix->Some_0@ != "events"@ && suffix->Some_0@ != "output"@),
+        }
+    }
+
+    pub open spec fn retrieve_query_rule(fields: Option<usize>) -> bool {
+        fields == Some(0)
+    }
+
+    pub open spec fn page_retry_rule<T,E>(
+        available: bool, observation: Option<&T>, failure: PageRetryHint<E>, result: PageRetry<E>,
+    ) -> bool {
+        let release = match failure {
+            PageRetryHint::Release(error) | PageRetryHint::Header(error) => Some(error),
+            PageRetryHint::SourceAndRelease { source, release } =>
+                if source is Advanced || source is Dependency { Some(release) } else { None },
+            _ => None,
+        };
+        let resume = observation is Some && failure is LedgerUnavailable;
+        let recapture = match failure {
+            PageRetryHint::Source(fault) => fault is Advanced,
+            _ => false,
+        };
+        match result {
+            PageRetry::Stop => !available || (release is None && !resume && !recapture),
+            PageRetry::Recover(error) => available && release == Some(error),
+            PageRetry::Resume => available && resume,
+            PageRetry::Recapture => available && recapture,
+        }
+    }
+
+    pub open spec fn diagnostic_delivery_rule(recorded: bool, recovery: Option<&str>, result: DiagnosticDelivery) -> bool {
+        match result {
+            DiagnosticDelivery::Closing => recovery is None,
+            DiagnosticDelivery::First => recovery is Some && !recorded,
+            DiagnosticDelivery::Ignore => recovery is Some && recorded,
+        }
+    }
+
+    pub open spec fn diagnostic_site_rule(stage: &str, category: &str) -> bool {
+        stage@ == "source_projection"@ && category@ == "integrity"@
+    }
+
+    pub open spec fn diagnostic_cursor_rule(after: Option<u64>) -> u64 {
+        if after is None { 0 }
+        else if after->Some_0 == u64::MAX { u64::MAX }
+        else { (after->Some_0 + 1) as u64 }
+    }
+
+    pub open spec fn diagnostic_method_rule(post: bool) -> &'static str {
+        match post {
+            true => "POST",
+            false => "GET",
+        }
+    }
+
+    pub open spec fn diagnostic_fields_rule(source: DiagnosticSource, result: DiagnosticFields) -> bool {
+        let stage = result.stage@;
+        let category = result.category@;
+        let original = match source {
+            DiagnosticSource::Command(label) => stage == "command_read"@ && category == label@,
+            DiagnosticSource::Header(label) => stage == "header_read"@ && category == label@,
+            DiagnosticSource::Source(label) | DiagnosticSource::Both(label, _) =>
+                category == label@ && (if label@ == "capture_advanced"@ { stage == "capture_open"@ } else { stage == "source_projection"@ }),
+            DiagnosticSource::Release(label) => stage == "refresh_authorization"@ && category == label@,
+            DiagnosticSource::Receipt => stage == "receipt_check"@ && category == "receipt_mismatch"@,
+            DiagnosticSource::Projection => stage == "source_projection"@ && category == "invalid_projection"@,
+            DiagnosticSource::Pagination => stage == "source_projection"@ && category == "pagination_required"@,
+            DiagnosticSource::Review => stage == "command_read"@ && category == "response_review_required"@,
+            DiagnosticSource::Deadline => stage == "refresh"@ && category == "deadline"@,
+            DiagnosticSource::Expired => stage == "refresh_authorization"@ && category == "expired"@,
+        };
+        original && match source {
+            DiagnosticSource::Both(_, release) | DiagnosticSource::Release(release) => result.release == Some(release),
+            _ => result.release is None,
+        }
+    }
+
+    pub open spec fn page_action_rule(state: PageState, result: PageAction) -> bool {
+        let cursor = !state.first || !state.prepared || response_page_cursor_rule(state.after, state.last);
+        let fresh = state.first && !state.prepared;
+        let expected = if state.failed { PageAction::End }
+        else if !cursor { PageAction::InvalidCursor }
+        else if state.pending > 0 { PageAction::Frame }
+        else if state.pagination { PageAction::Pagination }
+        else if state.terminal { PageAction::Terminal }
+        else if fresh || state.more { PageAction::Refresh }
+        else { PageAction::Wait };
+        result == expected
+    }
+
+    pub open spec fn page_refusal_rule(opening: bool, after: Option<u64>, fault: PageFault, result: bool) -> bool {
+        result == ((fault is SourceCursor && (!opening || after is Some)) || (fault is HeaderCursor && !opening))
+    }
+
+    pub open spec fn page_reaches_rule(next: u64, sequence: Option<u64>, result: bool) -> bool {
+        result == (sequence is Some && next <= sequence->Some_0)
+    }
+
+    pub open spec fn page_bounded_rule<T>(observation: Option<&T>, durable: bool, result: bool) -> bool {
+        result == !(observation is None && !durable)
+    }
+
+    pub open spec fn indexed_offset_rule<T>(cursor: &OutputCursor, index: Option<&T>, result: IndexedOffset) -> bool {
+        let offset = match cursor {
+            OutputCursor::Initial => Some(0u64),
+            OutputCursor::Indexed(n) => Some(*n),
+            _ => None,
+        };
+        match result {
+            IndexedOffset::Read(n) => index is Some && offset == Some(n),
+            IndexedOffset::Empty => index is None && offset == Some(0),
+            IndexedOffset::Invalid => offset is None || (index is None && offset != Some(0)),
+        }
+    }
+
+    pub open spec fn legacy_offset_rule(cursor: &OutputCursor, result: Option<usize>) -> bool {
+        match result {
+            Some(n) => (cursor is Initial && n == 0) || (match cursor { OutputCursor::Legacy(x) => *x == n, _ => false }),
+            None => !(cursor is Initial) && !(cursor is Legacy),
+        }
+    }
+
+    pub open spec fn retained_cursor_rule(field: Option<Option<(&[u8], Option<usize>)>>, result: bool) -> bool {
+        let valid = field is None || (field->Some_0 is Some
+            && field->Some_0->Some_0.1 is Some && retained_id_rule(field->Some_0->Some_0.0@));
+        result == valid
+    }
 }

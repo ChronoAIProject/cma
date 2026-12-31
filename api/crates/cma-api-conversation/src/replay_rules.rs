@@ -3939,3 +3939,438 @@ pub fn agent_problem(error: AgentRefusal) -> (&'static str, &'static str) {
         AgentRefusal::ExternalApprovalCapability => ("external_approval_capability_required", "This conversation requires external approval support. Reload with a compatible client."),
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy)]
+pub struct SeenCommand<'a> {
+    pub receipt: ResponseReceipt<'a>,
+    pub dispatch: Option<ResponseDispatch<'a>>,
+    pub deferred: Option<&'a str>,
+    pub queue_deadline: &'a str,
+    pub status: u8,
+    pub turn: Option<u64>,
+    pub observed: Option<u64>,
+    pub delivery: Option<u8>,
+    pub failure: Option<u8>,
+    pub review: bool,
+    pub metadata: &'a [&'a str],
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy)]
+pub struct SeenHeader<'a> {
+    pub agent: &'a str,
+    pub created_at: &'a str,
+    pub generation: Option<u64>,
+    pub active: Option<u64>,
+    pub head: u64,
+}
+
+// Rule — All ordered metadata keys and values must agree, including their multiplicity.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == seen_metadata_rule(left@, right@)))]
+pub fn seen_metadata(left: &[&str], right: &[&str]) -> bool {
+    if left.len() != right.len() {
+        return false;
+    }
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            left.len() == right.len(),
+            index <= left.len(),
+            forall|i: int| 0 <= i < index ==> #[trigger] left@[i]@ == right@[i]@,
+        decreases left.len() - index
+    ))]
+    while index < left.len() {
+        if left[index] != right[index] {
+            return false;
+        }
+        index += 1;
+    }
+    true
+}
+
+// Rule — A cached reading can be reused only when its entire command and current Agent header are equal.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == seen_reading_rule(old, old_head, new, new_head)))]
+pub fn seen_reading(
+    old: SeenCommand<'_>, old_head: SeenHeader<'_>, new: SeenCommand<'_>, new_head: SeenHeader<'_>,
+) -> bool {
+    if old_head.agent != new_head.agent || old_head.created_at != new_head.created_at
+        || old_head.generation != new_head.generation || old_head.active != new_head.active
+        || old_head.head != new_head.head
+    {
+        return false;
+    }
+    if !matches!(receipt_read(old.receipt, new.receipt, false), ReceiptRead::Continue)
+        || !matches!(binding_release(old.dispatch, new.dispatch), BindingRelease::Send)
+    {
+        return false;
+    }
+    if old.queue_deadline != new.queue_deadline || old.status != new.status
+        || old.turn != new.turn || old.observed != new.observed || old.delivery != new.delivery
+        || old.failure != new.failure || old.review != new.review
+    {
+        return false;
+    }
+    match (old.deferred, new.deferred) {
+        (Some(left), Some(right)) if left == right => {}
+        (None, None) => {}
+        _ => return false,
+    }
+    seen_metadata(old.metadata, new.metadata)
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum OutputCursor {
+    Initial,
+    Indexed(u64),
+    Legacy(usize),
+    Invalid,
+}
+
+// Rule — Keep the source named by the cursor. A present field needs a usable offset for that source.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures output_cursor_rule(field, result)))]
+pub fn output_cursor(field: Option<Option<(&str, Option<u64>)>>) -> OutputCursor {
+    let Some(parsed) = field else { return OutputCursor::Initial };
+    let Some((kind, offset)) = parsed else { return OutputCursor::Invalid };
+    if kind == "indexed" {
+        return match offset {
+            Some(n) => OutputCursor::Indexed(n),
+            None => OutputCursor::Invalid,
+        };
+    }
+    if kind == "legacy" {
+        if let Some(n) = offset {
+            if n <= usize::MAX as u64 { return OutputCursor::Legacy(n as usize); }
+        }
+    }
+    OutputCursor::Invalid
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub struct OutputSpan {
+    pub next: usize,
+    pub more: bool,
+}
+
+// Rule — A legacy page may start exactly at the end. Return at most one output item.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures legacy_output_rule(start, count, result)))]
+pub fn legacy_output(start: usize, count: usize) -> Option<OutputSpan> {
+    if start > count {
+        return None;
+    }
+    let next = if start == count { count } else { start + 1 };
+    Some(OutputSpan { next, more: next < count })
+}
+
+// Rule — Reserve 2,048 bytes for the output page's envelope before accepting its payload.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == output_budget_rule(bytes, limit)))]
+pub fn output_budget(bytes: Option<usize>, limit: usize) -> bool {
+    match bytes {
+        Some(payload) if payload <= limit => limit - payload >= 2048,
+        _ => false,
+    }
+}
+
+// Rule — A retained-output cursor includes exactly 64 hexadecimal bytes after its literal prefix.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == retained_id_rule(id@)))]
+pub fn retained_id(id: &[u8]) -> bool {
+    if id.len() != 73 || id[0] != b'r' || id[1] != b'e' || id[2] != b't'
+        || id[3] != b'a' || id[4] != b'i' || id[5] != b'n'
+        || id[6] != b'e' || id[7] != b'd' || id[8] != b'_'
+    {
+        return false;
+    }
+    let mut i = 9;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            id.len() == 73,
+            9 <= i <= 73,
+            forall|j: int| 9 <= j < i ==> retained_hex_digit(#[trigger] id@[j]),
+        decreases 73 - i
+    ))]
+    while i < id.len() {
+        if !id[i].is_ascii_hexdigit() {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+// Rule — A retained cursor may only ask for an existing bound page.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == retained_page_rule(binding, cursor)))]
+pub fn retained_page<T>(binding: Option<&T>, cursor: Option<&str>) -> bool {
+    binding.is_some() || cursor.is_none()
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum ResponseQuery {
+    Events,
+    Output,
+    Retrieve,
+}
+
+// Rule — Only the exact events and output suffixes select specialized query decoders.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures response_query_rule(suffix, result)))]
+pub fn response_query(suffix: Option<&str>) -> ResponseQuery {
+    if let Some(suffix) = suffix {
+        if suffix == "events" { return ResponseQuery::Events; }
+        if suffix == "output" { return ResponseQuery::Output; }
+    }
+    ResponseQuery::Retrieve
+}
+
+// Rule — An ordinary retrieval accepts only a decoded query with no fields.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == retrieve_query_rule(fields)))]
+pub fn retrieve_query(fields: Option<usize>) -> bool {
+    matches!(fields, Some(0))
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum PageRetryHint<E> {
+    Header(E),
+    Release(E),
+    Source(ReadFault),
+    SourceAndRelease { source: ReadFault, release: E },
+    LedgerUnavailable,
+    Other,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum PageRetry<E> {
+    Stop,
+    Recover(E),
+    Resume,
+    Recapture,
+}
+
+// Rule — Only one recovery can spend the remaining retry budget. Revalidate a paired release failure.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures page_retry_rule(available, observation, failure, result)))]
+pub fn page_retry<T,E>(available: bool, observation: Option<&T>, failure: PageRetryHint<E>) -> PageRetry<E> {
+    if !available { return PageRetry::Stop; }
+    match failure {
+        PageRetryHint::Header(error) | PageRetryHint::Release(error) => PageRetry::Recover(error),
+        PageRetryHint::SourceAndRelease { source: ReadFault::Dependency | ReadFault::Advanced, release } => PageRetry::Recover(release),
+        PageRetryHint::LedgerUnavailable if observation.is_some() => PageRetry::Resume,
+        PageRetryHint::Source(ReadFault::Advanced) => PageRetry::Recapture,
+        _ => PageRetry::Stop,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum DiagnosticDelivery {
+    Ignore,
+    First,
+    Closing,
+}
+
+// Rule — Report the first recovery and every terminal closure. Suppress later recovery notices.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures diagnostic_delivery_rule(recorded, recovery, result)))]
+pub fn diagnostic_delivery(recorded: bool, recovery: Option<&str>) -> DiagnosticDelivery {
+    if recovery.is_none() {
+        DiagnosticDelivery::Closing
+    } else if recorded {
+        DiagnosticDelivery::Ignore
+    } else {
+        DiagnosticDelivery::First
+    }
+}
+
+// Rule — Only an integrity fault during source projection exposes the rejected proof location.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == diagnostic_site_rule(stage, category)))]
+pub fn diagnostic_site(stage: &str, category: &str) -> bool {
+    stage == "source_projection" && category == "integrity"
+}
+
+// Rule — Preserve the first undelivered cursor in the opening diagnostic, saturating at the unsigned limit.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == diagnostic_cursor_rule(after)))]
+pub fn diagnostic_cursor(after: Option<u64>) -> u64 {
+    match after {
+        Some(position) => position.saturating_add(1),
+        None => 0,
+    }
+}
+
+// Rule — Record the request method selected by the actual route.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == diagnostic_method_rule(post)))]
+pub fn diagnostic_method(post: bool) -> &'static str {
+    if post { "POST" } else { "GET" }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum DiagnosticSource {
+    Command(&'static str),
+    Header(&'static str),
+    Source(&'static str),
+    Release(&'static str),
+    Both(&'static str, &'static str),
+    Receipt,
+    Projection,
+    Pagination,
+    Review,
+    Deadline,
+    Expired,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub struct DiagnosticFields {
+    pub stage: &'static str,
+    pub category: &'static str,
+    pub release: Option<&'static str>,
+}
+
+// Rule — Preserve the source and release categories together, with the capture stage reserved for an advanced source.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures diagnostic_fields_rule(source, result)))]
+pub fn diagnostic_fields(source: DiagnosticSource) -> DiagnosticFields {
+    let (stage, category, release) = match source {
+        DiagnosticSource::Command(label) => ("command_read", label, None),
+        DiagnosticSource::Header(label) => ("header_read", label, None),
+        DiagnosticSource::Source(label) => {
+            let stage = if label == "capture_advanced" { "capture_open" } else { "source_projection" };
+            (stage, label, None)
+        }
+        DiagnosticSource::Both(label, release) => {
+            let stage = if label == "capture_advanced" { "capture_open" } else { "source_projection" };
+            (stage, label, Some(release))
+        }
+        DiagnosticSource::Release(label) => ("refresh_authorization", label, Some(label)),
+        DiagnosticSource::Receipt => ("receipt_check", "receipt_mismatch", None),
+        DiagnosticSource::Projection => ("source_projection", "invalid_projection", None),
+        DiagnosticSource::Pagination => ("source_projection", "pagination_required", None),
+        DiagnosticSource::Review => ("command_read", "response_review_required", None),
+        DiagnosticSource::Deadline => ("refresh", "deadline", None),
+        DiagnosticSource::Expired => ("refresh_authorization", "expired", None),
+    };
+    DiagnosticFields { stage, category, release }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct PageState {
+    pub failed: bool,
+    pub first: bool,
+    pub prepared: bool,
+    pub pending: usize,
+    pub pagination: bool,
+    pub terminal: bool,
+    pub more: bool,
+    pub after: Option<u64>,
+    pub last: Option<u64>,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(PartialEq, Eq)]
+pub enum PageAction {
+    End,
+    InvalidCursor,
+    Frame,
+    Pagination,
+    Terminal,
+    Wait,
+    Refresh,
+}
+
+// Rule — A prepared page checks the original cursor before any frame. Drain queued frames before ending or waiting.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures page_action_rule(state,result)))]
+pub fn page_action(state: PageState) -> PageAction {
+    if state.failed {
+        return PageAction::End;
+    }
+    if state.first && state.prepared && !response_page_cursor(state.after, state.last) {
+        return PageAction::InvalidCursor;
+    }
+    if state.pending != 0 {
+        return PageAction::Frame;
+    }
+    if state.pagination {
+        return PageAction::Pagination;
+    }
+    if state.terminal {
+        return PageAction::Terminal;
+    }
+    if !state.more && (!state.first || state.prepared) {
+        return PageAction::Wait;
+    }
+    PageAction::Refresh
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum PageFault {
+    HeaderCursor,
+    SourceCursor,
+    Other,
+}
+
+// Rule — Before headers only a source-only cursor error with an explicit position is public. During streaming a header cursor error also qualifies.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures page_refusal_rule(opening, after, fault, result)))]
+pub fn page_refusal(opening: bool, after: Option<u64>, fault: PageFault) -> bool {
+    if opening {
+        return after.is_some() && matches!(fault, PageFault::SourceCursor);
+    }
+    matches!(fault, PageFault::HeaderCursor | PageFault::SourceCursor)
+}
+
+// Rule — A durable sequence can enter a pending page or signal progress only at or beyond the outstanding cursor.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures page_reaches_rule(next, sequence, result)))]
+pub fn page_reaches(next: u64, sequence: Option<u64>) -> bool {
+    matches!(sequence, Some(n) if n >= next)
+}
+
+// Rule — Live observation and durable recovery both require bounded page reads.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures page_bounded_rule(observation, durable, result)))]
+pub fn page_bounded<T>(observation: Option<&T>, durable: bool) -> bool {
+    observation.is_some() || durable
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum IndexedOffset {
+    Invalid,
+    Empty,
+    Read(u64),
+}
+
+// Rule — A missing index admits only offset zero. A legacy cursor never addresses an indexed source.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures indexed_offset_rule(cursor, index, result)))]
+pub fn indexed_offset<T>(cursor: &OutputCursor, index: Option<&T>) -> IndexedOffset {
+    let offset = match cursor {
+        OutputCursor::Initial => 0,
+        OutputCursor::Indexed(value) => *value,
+        _ => return IndexedOffset::Invalid,
+    };
+    if index.is_some() {
+        IndexedOffset::Read(offset)
+    } else if offset == 0 {
+        IndexedOffset::Empty
+    } else {
+        IndexedOffset::Invalid
+    }
+}
+
+// Rule — A legacy source starts at zero or the supplied legacy offset only.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures legacy_offset_rule(cursor, result)))]
+pub fn legacy_offset(cursor: &OutputCursor) -> Option<usize> {
+    match cursor {
+        OutputCursor::Initial => Some(0),
+        OutputCursor::Legacy(value) => Some(*value),
+        _ => None,
+    }
+}
+
+// Rule — A supplied retained cursor needs both the entire identifier and a successfully decoded offset.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures retained_cursor_rule(field, result)))]
+pub fn retained_cursor(field: Option<Option<(&[u8], Option<usize>)>>) -> bool {
+    match field {
+        None => true,
+        Some(Some((id, Some(_)))) => retained_id(id),
+        _ => false,
+    }
+}

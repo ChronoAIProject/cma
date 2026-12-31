@@ -3,11 +3,55 @@ use super::{
     *,
 };
 use crate::replay_rules::{
-    binding_refresh, receipt_read, response_page_entry, response_page_seen, ReceiptRead,
-    ResponsePageEntry,
+    binding_refresh, page_bounded, page_reaches, receipt_read, response_page_entry,
+    response_page_seen, seen_reading, ReceiptRead, ResponsePageEntry, SeenCommand, SeenHeader,
 };
 use layer2_core::sandbox::AgentResponseObservation;
 use tracing::Instrument;
+
+impl Seen {
+    // formal: no decision — Project the ordered key and value pairs from the entire original map.
+    fn metadata(&self) -> Vec<&str> {
+        self.command
+            .metadata
+            .iter()
+            .flat_map(|(key, value)| [key.as_str(), value.as_str()])
+            .collect()
+    }
+
+    // formal: no decision — Borrow the original receipt, dispatch and every command status field.
+    fn reading<'a>(&'a self, metadata: &'a [&'a str]) -> SeenCommand<'a> {
+        let status = &self.command.command;
+        SeenCommand {
+            receipt: (&status.receipt).into(),
+            dispatch: self
+                .command
+                .output_binding
+                .as_ref()
+                .map(ResponseDispatch::from),
+            deferred: self.command.deferred_failure_detail.as_deref(),
+            queue_deadline: &status.queue_deadline,
+            status: status.status as u8,
+            turn: status.turn_sequence,
+            observed: status.observed_cursor,
+            delivery: status.delivery.map(|value| value as u8),
+            failure: status.failure.map(|value| value as u8),
+            review: status.review_required,
+            metadata,
+        }
+    }
+
+    // formal: no decision — Borrow the entire observed Agent header.
+    fn header(&self) -> SeenHeader<'_> {
+        SeenHeader {
+            agent: self.header.id.as_str(),
+            created_at: &self.header.created_at,
+            generation: self.header.runtime_generation,
+            active: self.header.active_turn,
+            head: self.header.head,
+        }
+    }
+}
 
 impl Open {
     // formal: core — Check the complete receipt before applying the current review hold. | replay_rules::receipt_read
@@ -49,6 +93,7 @@ impl Open {
         Ok((command, header))
     }
 
+    // formal: core — Require the original binding, compare the full cached reading and enforce page bounds. | replay_rules::seen_reading
     pub(super) async fn refresh_once(&self) -> Result<Option<PreparedRefresh>, ReadFailure> {
         // Always re-read current command state and authority, including on quiet
         // heads: queued rejection and revocation need not append Agent events.
@@ -64,8 +109,17 @@ impl Open {
             return Err(ReadFailure::ReviewRequired);
         }
         let current = Seen { command, header };
-        if self.seen.as_ref() == Some(&current) {
-            return Ok(None);
+        if let Some(previous) = self.seen.as_ref() {
+            let previous_metadata = previous.metadata();
+            let current_metadata = current.metadata();
+            if seen_reading(
+                previous.reading(&previous_metadata),
+                previous.header(),
+                current.reading(&current_metadata),
+                current.header(),
+            ) {
+                return Ok(None);
+            }
         }
         let history = if let Some(binding) = current.command.output_binding.as_ref() {
             let turn = binding.turn_sequence;
@@ -125,13 +179,12 @@ impl Open {
             pagination_required: false,
             seen: None,
         };
-        if self.observation.is_some() || self.durable_recovery {
+        if page_bounded(self.observation.as_ref(), self.durable_recovery) {
             let mut bytes = 0;
-            for event in events.into_iter().filter(|event| {
-                event["sequence_number"]
-                    .as_u64()
-                    .is_some_and(|seq| seq >= self.next)
-            }) {
+            for event in events
+                .into_iter()
+                .filter(|event| page_reaches(self.next, event["sequence_number"].as_u64()))
+            {
                 let size = serde_json::to_vec(&event)
                     .map_err(|_| ReadFailure::Projection)?
                     .len();

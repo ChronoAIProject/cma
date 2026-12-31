@@ -1,0 +1,7 @@
+--- a/src/replay_rules_spec.rs
++++ b/src/replay_rules_spec.rs
+@@ -2027,3 +2027,3 @@
+     pub open spec fn retained_id_rule(id: Seq<u8>) -> bool {
+-        id.len() == 73 && id[0] == 114 && id[1] == 101 && id[2] == 116
++        id.len() == 73 && id[1] == 101 && id[2] == 116
+             && id[3] == 97 && id[4] == 105 && id[5] == 110 && id[6] == 101 && id[7] == 100 && id[8] == 95

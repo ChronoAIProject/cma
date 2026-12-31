@@ -1,5 +1,8 @@
 use super::{error, routes::output::OutputQuery};
-use crate::replay_rules::{responses_replay_cursor, ReplayHeader, ReplayRefusal};
+use crate::replay_rules::{
+    response_query, responses_replay_cursor, retrieve_query, ReplayHeader, ReplayRefusal,
+    ResponseQuery,
+};
 use axum::{
     extract::{rejection::QueryRejection, Query},
     http::{HeaderMap, Uri},
@@ -14,19 +17,21 @@ pub(super) struct ReplayQuery {
     starting_after: Option<u64>,
 }
 
+// formal: core — Accept only successful decoding with no fields. | replay_rules::retrieve_query
 pub(super) fn retrieve(
     query: Result<Query<BTreeMap<String, String>>, QueryRejection>,
 ) -> Result<(), Box<Response>> {
-    match query {
-        Ok(Query(query)) if query.is_empty() => Ok(()),
-        _ => Err(Box::new(error::field(
-            "query",
-            "responses_field_unsupported",
-            "Retrieve the durable response without query parameters. Use the documented events extension for replay.",
-        ))),
+    if retrieve_query(query.ok().map(|Query(fields)| fields.len())) {
+        return Ok(());
     }
+    Err(Box::new(error::field(
+        "query",
+        "responses_field_unsupported",
+        "Retrieve the durable response without query parameters. Use the documented events extension for replay.",
+    )))
 }
 
+// formal: core — Resolve the decoded query and original header occurrence before reporting a typed refusal. | replay_rules::responses_replay_cursor
 pub(super) fn replay_cursor(
     query: Result<Query<ReplayQuery>, QueryRejection>,
     headers: &HeaderMap,
@@ -64,6 +69,7 @@ pub(super) fn replay_cursor(
     })
 }
 
+// formal: no decision — Forward the decoded output query or its fixed decoding failure.
 pub(super) fn output(
     query: Result<Query<OutputQuery>, QueryRejection>,
 ) -> Result<OutputQuery, Box<Response>> {
@@ -77,15 +83,16 @@ pub(super) fn output(
 }
 
 /// Check request syntax before the observation relay looks up the Response.
+// formal: core — Dispatch the exact endpoint suffix to the matching query decoder. | replay_rules::response_query
 pub fn validate_response_read_query(uri: &Uri, headers: &HeaderMap) -> Result<(), Box<Response>> {
     let suffix = uri
         .path()
         .strip_prefix("/api/v2/responses/")
         .and_then(|tail| tail.split_once('/'))
         .map(|(_, suffix)| suffix);
-    match suffix {
-        Some("events") => replay_cursor(Query::try_from_uri(uri), headers).map(|_| ()),
-        Some("output") => output(Query::try_from_uri(uri)).map(|_| ()),
-        _ => retrieve(Query::try_from_uri(uri)),
+    match response_query(suffix) {
+        ResponseQuery::Events => replay_cursor(Query::try_from_uri(uri), headers).map(|_| ()),
+        ResponseQuery::Output => output(Query::try_from_uri(uri)).map(|_| ()),
+        ResponseQuery::Retrieve => retrieve(Query::try_from_uri(uri)),
     }
 }

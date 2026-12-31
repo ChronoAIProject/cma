@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -4070,3 +4070,3 @@
+     match bytes {
+-        Some(payload) if payload <= limit => limit - payload >= 2048,
++        Some(payload) if payload <= limit => limit - payload > 2048,
+         _ => false,

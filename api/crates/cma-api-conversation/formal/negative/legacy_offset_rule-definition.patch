@@ -1,0 +1,7 @@
+--- a/src/replay_rules_spec.rs
++++ b/src/replay_rules_spec.rs
+@@ -2158,3 +2158,3 @@
+         match result {
+-            Some(n) => (cursor is Initial && n == 0) || (match cursor { OutputCursor::Legacy(x) => *x == n, _ => false }),
++            Some(n) => (cursor is Initial && n == 0) || (match cursor { OutputCursor::Legacy(x) => *x == n, _ => false } || cursor is Indexed),
+             None => !(cursor is Initial) && !(cursor is Legacy),

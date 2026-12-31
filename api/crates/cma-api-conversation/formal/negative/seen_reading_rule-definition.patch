@@ -1,0 +1,7 @@
+--- a/src/replay_rules_spec.rs
++++ b/src/replay_rules_spec.rs
+@@ -1989,3 +1989,3 @@
+             && old.turn == new.turn && old.observed == new.observed
+-            && old.delivery == new.delivery && old.failure == new.failure && old.review == new.review;
++            && old.delivery == new.delivery && old.failure == new.failure;
+         coordinates && status && deferred && seen_metadata_rule(old.metadata@, new.metadata@)

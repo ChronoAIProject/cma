@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -4288,3 +4288,3 @@
+     }
+-    if state.pending != 0 {
++    if state.pending == 0 {
+         return PageAction::Frame;

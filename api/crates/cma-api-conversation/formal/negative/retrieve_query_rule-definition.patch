@@ -1,0 +1,7 @@
+--- a/src/replay_rules_spec.rs
++++ b/src/replay_rules_spec.rs
+@@ -2046,3 +2046,3 @@
+     pub open spec fn retrieve_query_rule(fields: Option<usize>) -> bool {
+-        fields == Some(0)
++        fields is None
+     }

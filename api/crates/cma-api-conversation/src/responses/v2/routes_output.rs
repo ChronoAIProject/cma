@@ -1,5 +1,6 @@
 use super::super::{review, stream};
 use super::*;
+use crate::replay_rules::{indexed_offset, legacy_offset, legacy_output, output_budget, output_cursor, IndexedOffset, OutputCursor};
 use serde::Deserialize;
 
 #[derive(Default, Deserialize)]
@@ -17,6 +18,7 @@ pub(in crate::responses::v2) struct OutputQuery {
         (status = 503, description = "Caller-wide access checks or an authorized read are temporarily unavailable (response_unavailable)", body = error::ResponsesV2ErrorEnvelope,
             headers(("Retry-After" = u64, description = "Seconds to wait before retrying")))
     ))]
+// formal: core — Select the cursor's actual source and limit the authorized page to the original budget. | replay_rules::output_cursor
 pub(in crate::responses::v2) async fn output_page(
     State(state): State<ResponsesV2State>,
     auth: Auth,
@@ -44,15 +46,10 @@ pub(in crate::responses::v2) async fn output_page(
         Ok(value) => value,
         Err(value) => return *value,
     };
-    if query.after.as_deref().is_some_and(|cursor| {
-        !cursor
-            .split_once(':')
-            .is_some_and(|(format, offset)| match format {
-                "indexed" => offset.parse::<u64>().is_ok(),
-                "legacy" => offset.parse::<usize>().is_ok(),
-                _ => false,
-            })
-    }) {
+    let cursor = output_cursor(query.after.as_deref().map(|value| {
+        value.split_once(':').map(|(format, number)| (format, number.parse::<u64>().ok()))
+    }));
+    if cursor == OutputCursor::Invalid {
         return error::field(
             "after",
             "invalid_output_cursor",
@@ -77,16 +74,15 @@ pub(in crate::responses::v2) async fn output_page(
         ) == crate::replay_rules::ReceiptRead::Continue => value,
         _ => return error::unavailable(),
     };
-    let cursor = query.after.clone();
+    let legacy = legacy_offset(&cursor);
     let page=state.reads.with_bound_output_observation(&authorization,reading.command.turn_sequence,reading.output_binding.as_ref(),move |source|Box::pin(async move {
-        let from=match cursor {
-            None=>0,Some(cursor)=>cursor.strip_prefix("indexed:").and_then(|s|s.parse::<u64>().ok()).ok_or(layer2_core::sandbox::AgentReadError::InvalidPage)?,
-        };
+        let offset = indexed_offset(&cursor, source.metadata().index.as_ref());
         let through=source.metadata().through;
-        if source.metadata().index.is_none() {
-            if from!=0 {return Err(layer2_core::sandbox::AgentReadError::InvalidPage);}
-            return Ok(serde_json::json!({"data":[],"has_more":false,"next_after":null,"through":through}));
-        }
+        let from = match offset {
+            IndexedOffset::Invalid => return Err(layer2_core::sandbox::AgentReadError::InvalidPage),
+            IndexedOffset::Empty => return Ok(serde_json::json!({"data":[],"has_more":false,"next_after":null,"through":through})),
+            IndexedOffset::Read(from) => from,
+        };
         let page=super::super::projection::indexed::output_page(source,from).await?;
         Ok(serde_json::json!({"data":page.items,"has_more":page.more,"next_after":page.more.then(||format!("indexed:{}",page.next)),"through":through}))
     })).await;
@@ -98,40 +94,32 @@ pub(in crate::responses::v2) async fn output_page(
                     Ok(value) => value,
                     Err(error) => return error,
                 };
-            let from = match query.after {
-                None => 0,
-                Some(cursor) => match cursor
-                    .strip_prefix("legacy:")
-                    .and_then(|s| s.parse::<usize>().ok())
-                {
-                    Some(value) => value,
-                    None => {
-                        return error::field(
-                            "after",
-                            "invalid_output_cursor",
-                            "The cursor does not match this source format.",
-                        )
-                    }
-                },
+            let Some(from) = legacy else {
+                return error::field(
+                    "after",
+                    "invalid_output_cursor",
+                    "The cursor does not match this source format.",
+                );
             };
-            if from > response.output.len() {
+            let Some(span) = legacy_output(from, response.output.len()) else {
                 return error::field(
                     "after",
                     "invalid_output_cursor",
                     "The cursor is beyond the output.",
                 );
-            }
-            let next = response.output.len().min(from.saturating_add(1));
-            if serde_json::to_vec(&response.output[from..next]).map_or(true, |b| {
-                b.len() + 2048 > layer2_core::sandbox::store::indexed::OUTPUT_PAGE_BYTES
-            }) {
+            };
+            let next = span.next;
+            if !output_budget(
+                serde_json::to_vec(&response.output[from..next]).ok().map(|bytes| bytes.len()),
+                layer2_core::sandbox::store::indexed::OUTPUT_PAGE_BYTES,
+            ) {
                 return error::field(
                     "output",
                     "response_output_item_too_large",
                     "One output item exceeds the page budget.",
                 );
             }
-            serde_json::json!({"data":&response.output[from..next],"has_more":next<response.output.len(),"next_after":(next<response.output.len()).then(||format!("legacy:{next}"))})
+            serde_json::json!({"data":&response.output[from..next],"has_more":span.more,"next_after":span.more.then(||format!("legacy:{next}"))})
         }
         Err(layer2_core::sandbox::AgentReadError::InvalidPage) => {
             return error::field(

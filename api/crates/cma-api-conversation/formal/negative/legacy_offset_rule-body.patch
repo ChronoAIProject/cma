@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -4361,3 +4361,3 @@
+     match cursor {
+-        OutputCursor::Initial => Some(0),
++        OutputCursor::Initial => Some(1),
+         OutputCursor::Legacy(value) => Some(*value),

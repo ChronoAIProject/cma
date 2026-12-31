@@ -1,0 +1,7 @@
+--- a/src/replay_rules_spec.rs
++++ b/src/replay_rules_spec.rs
+@@ -2132,3 +2132,3 @@
+     pub open spec fn page_refusal_rule(opening: bool, after: Option<u64>, fault: PageFault, result: bool) -> bool {
+-        result == ((fault is SourceCursor && (!opening || after is Some)) || (fault is HeaderCursor && !opening))
++        result || !((fault is SourceCursor && (!opening || after is Some)) || (fault is HeaderCursor && !opening))
+     }

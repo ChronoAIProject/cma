@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -4035,3 +4035,3 @@
+     let Some((kind, offset)) = parsed else { return OutputCursor::Invalid };
+-    if kind == "indexed" {
++    if kind == "other" {
+         return match offset {

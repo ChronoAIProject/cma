@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -4009,3 +4009,3 @@
+         || old.turn != new.turn || old.observed != new.observed || old.delivery != new.delivery
+-        || old.failure != new.failure || old.review != new.review
++        || old.failure != new.failure || old.review == new.review
+     {

@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -4350,3 +4350,3 @@
+         IndexedOffset::Read(offset)
+-    } else if offset == 0 {
++    } else if offset == 1 {
+         IndexedOffset::Empty

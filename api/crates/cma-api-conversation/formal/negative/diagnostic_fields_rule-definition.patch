@@ -1,0 +1,7 @@
+--- a/src/replay_rules_spec.rs
++++ b/src/replay_rules_spec.rs
+@@ -2113,3 +2113,3 @@
+         original && match source {
+-            DiagnosticSource::Both(_, release) | DiagnosticSource::Release(release) => result.release == Some(release),
++            DiagnosticSource::Both(_, release) | DiagnosticSource::Release(release) => result.release is Some,
+             _ => result.release is None,

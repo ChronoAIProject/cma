@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -4177,3 +4177,3 @@
+         DiagnosticDelivery::Closing
+-    } else if recorded {
++    } else if !recorded {
+         DiagnosticDelivery::Ignore

@@ -1,10 +1,12 @@
 use super::super::{review, stream};
 use super::*;
+use crate::replay_rules::{retained_cursor, retained_page};
 use crate::rest::agent_retained_output::{RetainedOutputPageView, RetainedOutputQuery};
 
 #[utoipa::path(get, path = "/api/v2/responses/{response_id}/retained-output", tag = "responses v2",
     params(("response_id" = String, Path), ("cursor" = Option<String>, Query)),
     responses((status = 200, body = RetainedOutputPageView), (status = 404, body = Value)))]
+// formal: core — Validate the retained output identifier and bind a supplied cursor to a current output. | replay_rules::retained_cursor
 pub(in crate::responses::v2) async fn read(
     State(state): State<ResponsesV2State>,
     auth: Auth,
@@ -27,13 +29,12 @@ pub(in crate::responses::v2) async fn read(
             Ok(value) => value,
             Err(value) => return *value,
         };
-    if query.cursor.as_deref().is_some_and(|cursor| {
-        !cursor.split_once(':').is_some_and(|(id, offset)| {
-            id.strip_prefix("retained_").is_some_and(|digest| {
-                digest.len() == 64 && digest.bytes().all(|byte| byte.is_ascii_hexdigit())
-            }) && offset.parse::<usize>().is_ok()
-        })
-    }) {
+    let cursor = query.cursor.as_deref().map(|value| {
+        value
+            .split_once(':')
+            .map(|(id, offset)| (id.as_bytes(), offset.parse::<usize>().ok()))
+    });
+    if !retained_cursor(cursor) {
         return error::field(
             "cursor",
             "invalid_retained_output_cursor",
@@ -57,7 +58,7 @@ pub(in crate::responses::v2) async fn read(
             .validate_event_stream(&authority)
             .await
             .and_then(|()| {
-                if query.cursor.is_some() {
+                if !retained_page(binding.as_ref(), query.cursor.as_deref()) {
                     Err(layer2_core::sandbox::AgentReadError::InvalidPage)
                 } else {
                     Ok(Default::default())

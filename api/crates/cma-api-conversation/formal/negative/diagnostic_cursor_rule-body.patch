@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -4194,3 +4194,3 @@
+     match after {
+-        Some(position) => position.saturating_add(1),
++        Some(position) => position.saturating_add(2),
+         None => 0,

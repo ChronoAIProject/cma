@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -3983,3 +3983,3 @@
+     while index < left.len() {
+-        if left[index] != right[index] {
++        if left[index] == right[index] {
+             return false;

@@ -1,0 +1,7 @@
+--- a/src/replay_rules_spec.rs
++++ b/src/replay_rules_spec.rs
+@@ -2039,3 +2039,3 @@
+             ResponseQuery::Events => suffix is Some && suffix->Some_0@ == "events"@,
+-            ResponseQuery::Output => suffix is Some && suffix->Some_0@ == "output"@,
++            ResponseQuery::Output => suffix is Some && (suffix->Some_0@ == "output"@ || suffix->Some_0@ == "events"@),
+             ResponseQuery::Retrieve => suffix is None

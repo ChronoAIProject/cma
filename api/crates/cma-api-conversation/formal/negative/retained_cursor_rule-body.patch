@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -4371,3 +4371,3 @@
+     match field {
+-        None => true,
++        None => false,
+         Some(Some((id, Some(_)))) => retained_id(id),

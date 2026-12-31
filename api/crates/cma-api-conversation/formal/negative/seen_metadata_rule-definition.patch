@@ -1,0 +1,7 @@
+--- a/src/replay_rules_spec.rs
++++ b/src/replay_rules_spec.rs
+@@ -1973,3 +1973,3 @@
+     pub open spec fn seen_metadata_rule(left: Seq<&str>, right: Seq<&str>) -> bool {
+-        left.len() == right.len() && forall|i: int| 0 <= i < left.len() ==> #[trigger] left[i]@ == right[i]@
++        left.len() == right.len()
+     }
