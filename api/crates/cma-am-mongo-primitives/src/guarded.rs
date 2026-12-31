@@ -337,8 +337,7 @@ pub async fn side_write_with_generation(
     validate_mutation(&mutation, &[LEASE, STATUS, GENERATION])?;
     let mut filter = doc! { "_id": id, GENERATION: generation };
     filter.extend(nonterminal());
-    let matched = apply_side_write(coll, session, filter, mutation).await?;
-    Ok(rules::guarded_side_write_outcome(matched))
+    apply_side_write(coll, session, filter, mutation).await
 }
 
 /// Attach metadata to a terminal publication under its exact revision and
@@ -383,8 +382,7 @@ pub async fn side_write_on_terminal(
             { "$eq": ["$op_lease", { "$literal": expected_lease }] },
         ] },
     };
-    let matched = apply_side_write(coll, session, filter, mutation).await?;
-    Ok(rules::guarded_side_write_outcome(matched))
+    apply_side_write(coll, session, filter, mutation).await
 }
 
 /// Apply a metadata write for a persisted Agent or Sandbox generation.
@@ -402,8 +400,7 @@ pub async fn side_write_with_generation_where(
 ) -> Result<TransitionOutcome, GuardedWriteError> {
     let filter =
         side_write_generation_filter(id, field, expected_generation, predicate, &mutation)?;
-    let matched = apply_side_write(coll, session, filter, mutation).await?;
-    Ok(rules::guarded_side_write_outcome(matched))
+    apply_side_write(coll, session, filter, mutation).await
 }
 
 /// Build the same metadata guard for an update owned by a transaction wrapper.
@@ -450,19 +447,19 @@ pub fn side_write_generation_filter(
     })
 }
 
-// formal: no decision — Send the original side write and return the observed match count or driver error.
+// formal: core — Map the acknowledged match count to the side-write outcome. | driver boundary | MongoDB supplies the count or the original driver error. | guarded::rules::guarded_side_write_outcome
 async fn apply_side_write(
     coll: &Collection<Document>,
     session: &mut ClientSession,
     filter: Document,
     mutation: Document,
-) -> Result<u64, GuardedWriteError> {
-    coll.update_one(filter, mutation)
+) -> Result<TransitionOutcome, GuardedWriteError> {
+    let result = coll
+        .update_one(filter, mutation)
         .comment(Bson::from("lifecycle.side_write"))
         .session(session)
-        .await
-        .map(|result| result.matched_count)
-        .map_err(GuardedWriteError::from)
+        .await?;
+    Ok(rules::guarded_side_write_outcome(result.matched_count))
 }
 
 /// Build a lifecycle transition future with mandatory fence and status predicates.

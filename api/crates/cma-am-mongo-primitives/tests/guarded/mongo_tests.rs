@@ -1,9 +1,9 @@
 use bson::{doc, oid::ObjectId, Bson, Document};
 use cma_am_mongo_primitives::guarded::{
     check_fence, lifecycle_admission_filter, preempt_with_fence, side_write_generation_filter,
-    side_write_with_generation, side_write_with_generation_where, transition_with_fence,
-    transition_with_fence_where, FenceCheck, GuardedWriteError, PreemptionOutcome,
-    RuntimeGenerationField, TransitionOutcome,
+    side_write_on_terminal, side_write_with_generation, side_write_with_generation_where,
+    transition_with_fence, transition_with_fence_where, FenceCheck, GuardedWriteError,
+    PreemptionOutcome, RuntimeGenerationField, TransitionOutcome,
 };
 use mongodb::{
     event::{command::CommandEvent, EventHandler},
@@ -514,6 +514,49 @@ async fn mongo_side_writes_require_current_generation_and_live_status() {
         coll.count_documents(doc! { "title": "synthetic" })
             .await
             .unwrap(),
+        1
+    );
+    coll.drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
+async fn mongo_terminal_side_write_binds_the_exact_lease_and_revision() {
+    use TransitionOutcome::{Applied, Superseded};
+
+    let (coll, mut session) = fixture().await;
+    let lease = doc! { FENCE: 4_i64, "worker": "fixture-worker" };
+    coll.insert_many([
+        doc! { "_id": "terminal", STATUS: "retired", "revision": 7_i64, LEASE: lease.clone() },
+        doc! { "_id": "different-lease", STATUS: "retired", "revision": 7_i64, LEASE: { FENCE: 4_i64, "worker": "other-worker" } },
+        doc! { "_id": "advanced", STATUS: "retired", "revision": 8_i64, LEASE: lease.clone() },
+        doc! { "_id": "active", STATUS: "active", "revision": 7_i64, LEASE: lease.clone() },
+    ])
+    .await
+    .unwrap();
+    let mutation = doc! { "$set": { "title": "synthetic" } };
+    for (id, expected) in [
+        ("different-lease", Superseded),
+        ("advanced", Superseded),
+        ("active", Superseded),
+        ("missing", Superseded),
+        ("terminal", Applied),
+        ("terminal", Applied),
+    ] {
+        let actual =
+            side_write_on_terminal(&coll, &mut session, id, "retired", 7, &lease, mutation.clone())
+                .await
+                .unwrap();
+        assert_eq!(actual, expected, "{id}");
+    }
+    let stored = coll
+        .find_one(doc! { "title": "synthetic" })
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(stored.get_str("_id").unwrap(), "terminal");
+    assert_eq!(
+        coll.count_documents(doc! { "title": "synthetic" }).await.unwrap(),
         1
     );
     coll.drop().await.unwrap();
