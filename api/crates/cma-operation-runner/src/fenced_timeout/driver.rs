@@ -327,12 +327,13 @@ pub trait TimeoutError: Error + Send + Sync + 'static {
 pub trait TimeoutPersistence: Send + Sync {
     type Error: TimeoutError;
 
+    /// Return the context for the next guarded step, or None when custody is gone.
+    /// The guarded write must check custody again. A returned context alone does
+    /// not prove a fresh read.
     async fn refresh_incarnation(
         &self,
         ctx: &OperationContext,
-    ) -> Result<Option<OperationContext>, Self::Error> {
-        Ok(Some(ctx.clone()))
-    }
+    ) -> Result<Option<OperationContext>, Self::Error>;
 
     /// Install R1 and keep its original cause. None requests a confirmed R1
     /// read for recovery after restart.
