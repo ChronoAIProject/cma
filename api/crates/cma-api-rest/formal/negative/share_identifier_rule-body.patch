@@ -1,0 +1,5 @@
+--- a/src/release_rules.rs
++++ b/src/release_rules.rs
+@@ -19,1 +19,1 @@
+-    if bytes.len() > 128 {
++    if bytes.len() >= 128 {

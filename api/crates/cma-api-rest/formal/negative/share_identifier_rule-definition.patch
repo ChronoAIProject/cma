@@ -1,0 +1,5 @@
+--- a/src/release_rules_spec.rs
++++ b/src/release_rules_spec.rs
+@@ -18,1 +18,1 @@
+-    result <==> nonblank_share(value)
++    value.spec_bytes().len() <= 128 ==> (result <==> nonblank_share(value))

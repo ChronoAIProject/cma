@@ -1,0 +1,5 @@
+--- a/src/release_rules.rs
++++ b/src/release_rules.rs
+@@ -148,1 +148,1 @@
+-        Err(error) => return Err(RevocationPartsError::Body(error)),
++        Err(error) => return match key { Ok(_) => Err(RevocationPartsError::Body(error)), Err(key_error) => Err(RevocationPartsError::Key(key_error)) },

@@ -2081,3 +2081,144 @@ fn settings_writes_preserve_omitted_fields_and_refusal_order() {
         Err(PatchRefusal::Null("marketplace"))
     );
 }
+
+#[test]
+fn revocation_keeps_share_identity_and_revision_bounds() {
+    use cma_api_rest::release_rules::{
+        revocation_admission, revocation_link_allowed, revocation_parts, share_action,
+        share_identifier, RevocationAdmissionError, RevocationPartsError, ShareAction,
+    };
+    assert!(!share_identifier(""));
+    assert!(!share_identifier("\t \u{2003}"));
+    assert!(share_identifier(" \u{200b} "));
+    assert!(share_identifier(&"a".repeat(128)));
+    assert!(!share_identifier(&"a".repeat(129)));
+    assert!(share_identifier(&"界".repeat(42)));
+    assert!(!share_identifier(&"界".repeat(43)));
+    assert_eq!(revocation_admission(Some("port"), "share", 1), Ok("port"));
+    assert_eq!(
+        revocation_admission(Some("port"), "share", 9_223_372_036_854_775_807),
+        Ok("port")
+    );
+    assert_eq!(
+        revocation_admission(None::<&str>, "share", 9_223_372_036_854_775_808),
+        Err(RevocationAdmissionError::Invalid)
+    );
+    assert_eq!(
+        revocation_admission(None::<&str>, "share", 0),
+        Err(RevocationAdmissionError::Invalid)
+    );
+    assert_eq!(
+        revocation_admission(None::<&str>, "share", 1),
+        Err(RevocationAdmissionError::Unavailable)
+    );
+    assert!(revocation_link_allowed(&[b'A'; 64]));
+    assert!(revocation_link_allowed(&[b'7'; 64]));
+    assert!(!revocation_link_allowed(&[b'G'; 64]));
+    assert!(!revocation_link_allowed(&[b'a'; 63]));
+    assert!(!revocation_link_allowed(&[b'a'; 65]));
+    assert_eq!(
+        revocation_parts(Err::<u8, _>("bad body"), Err::<u16, _>("missing key")),
+        Err(RevocationPartsError::Body("bad body"))
+    );
+    assert_eq!(
+        revocation_parts(Ok::<_, &str>(7u8), Err::<u16, _>("missing key")),
+        Err(RevocationPartsError::Key("missing key"))
+    );
+    assert_eq!(
+        revocation_parts(Ok::<_, &str>(7u8), Ok::<_, &str>(999u16)),
+        Ok((7, 999))
+    );
+    assert_eq!(
+        share_action("share", None::<u8>),
+        ShareAction::Revoke("share")
+    );
+    assert_eq!(
+        share_action("other-share", Some(7u8)),
+        ShareAction::SetMode("other-share", 7)
+    );
+}
+
+#[test]
+fn export_requires_owner_evidence_and_exact_page_window() {
+    use cma_api_rest::release_rules::{
+        export_append_allowed, export_cursor_allowed, export_query, export_transcript_request,
+        export_window, ExportAdmissionError, ExportTranscriptWindow,
+    };
+    assert_eq!(
+        export_query(None::<u8>, Err::<u16, _>("invalid")),
+        Err(ExportAdmissionError::OwnerSessionRequired)
+    );
+    assert_eq!(
+        export_query(Some(7u8), Err::<u16, _>("invalid")),
+        Err(ExportAdmissionError::InvalidQuery)
+    );
+    assert_eq!(export_query(Some(7u8), Ok::<_, &str>(257u16)), Ok((7, 257)));
+    assert!(export_cursor_allowed(None));
+    assert!(export_cursor_allowed(Some(b"Ab_9-")));
+    assert!(!export_cursor_allowed(Some(b"")));
+    assert!(!export_cursor_allowed(Some(b"a/b")));
+    assert!(export_cursor_allowed(Some(&[b'A'; 128])));
+    assert!(!export_cursor_allowed(Some(&[b'A'; 129])));
+    assert_eq!(
+        export_transcript_request("agent-1", None, None, None, None, None),
+        Some(ExportTranscriptWindow {
+            turn: None,
+            after: None,
+            through: None,
+            limit: 32
+        })
+    );
+    assert_eq!(
+        export_transcript_request("agent-1", None, None, None, None, Some(0)),
+        Some(ExportTranscriptWindow {
+            turn: None,
+            after: None,
+            through: None,
+            limit: 0
+        })
+    );
+    assert_eq!(
+        export_transcript_request(
+            "agent-1",
+            Some("agent-1"),
+            Some(5),
+            Some(7),
+            Some(11),
+            Some(13)
+        ),
+        Some(ExportTranscriptWindow {
+            turn: Some(5),
+            after: Some(7),
+            through: Some(11),
+            limit: 13
+        })
+    );
+    assert!(export_transcript_request(
+        "agent-1",
+        Some("agent-2"),
+        Some(5),
+        Some(7),
+        Some(11),
+        Some(13)
+    )
+    .is_none());
+    assert!(export_transcript_request(
+        "agent-1",
+        Some("agent-1"),
+        Some(5),
+        Some(7),
+        Some(11),
+        None
+    )
+    .is_none());
+    assert!(export_transcript_request("agent/1", None, None, None, None, None).is_none());
+    assert!(export_transcript_request("agent-1", None, Some(5), None, None, None).is_none());
+    assert_eq!(export_window(Some(5), Some(7), Some(11)), Some((5, 7, 11)));
+    assert_eq!(export_window(Some(5), Some(7), None), None);
+    assert!(export_append_allowed(1048575, 1));
+    assert!(!export_append_allowed(1048575, 2));
+    assert!(export_append_allowed(1048576, 0));
+    assert!(!export_append_allowed(1048576, 1));
+    assert!(!export_append_allowed(usize::MAX, usize::MAX));
+}

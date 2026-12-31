@@ -19,7 +19,12 @@ use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
 use super::account_deletion::AccountReader;
-use crate::AuthenticatedCaller;
+use crate::{
+    release_rules::{
+        export_cursor_allowed, export_query, export_transcript_request, ExportAdmissionError,
+    },
+    AuthenticatedCaller,
+};
 #[cfg(test)]
 use {axum::Extension, layer2_core::account_deletion::OwnerSessionAuthority};
 
@@ -64,21 +69,21 @@ struct Inventory<'a> {
     params(("cursor" = Option<String>, Query)),
     responses((status = 200, body = Inventory), (status = 400), (status = 401),
         (status = 403), (status = 404), (status = 409), (status = 503)))]
+// formal: core — Check export authority and cursor before querying the domain service; encode and finish before releasing the data. | release_rules::export_query
 async fn inventory(
     State(service): State<Arc<PrivacyExport>>,
     AuthenticatedCaller(caller): AuthenticatedCaller,
     AccountReader(authority): AccountReader,
     query: Result<Query<InventoryQuery>, axum::extract::rejection::QueryRejection>,
 ) -> Result<Response, Problem> {
-    let authority = authority
-        .as_ref()
-        .ok_or(PrivacyExportError::OwnerSessionRequired)?;
-    let Query(query) = query.map_err(|_| Problem::Invalid)?;
-    if query
-        .cursor
-        .as_deref()
-        .is_some_and(|cursor| !valid_id(cursor))
-    {
+    let (authority, Query(query)) = match export_query(authority.as_ref(), query) {
+        Ok(inputs) => inputs,
+        Err(ExportAdmissionError::OwnerSessionRequired) => {
+            return Err(PrivacyExportError::OwnerSessionRequired.into())
+        }
+        Err(ExportAdmissionError::InvalidQuery) => return Err(Problem::Invalid),
+    };
+    if !export_cursor_allowed(query.cursor.as_deref().map(str::as_bytes)) {
         return Err(Problem::Invalid);
     }
     within_deadline(async {
@@ -121,6 +126,7 @@ struct TranscriptQuery {
         ("limit" = Option<u16>, Query, description = "Source entries per page, 1–32")),
     responses((status = 200, body = package::TranscriptPackage), (status = 400), (status = 401),
         (status = 403), (status = 404), (status = 409), (status = 413), (status = 503)))]
+// formal: core — Require personal authority then a complete bound request, call the domain export, and finish the transcript before returning it. | release_rules::export_query
 async fn transcript(
     State(service): State<Arc<PrivacyExport>>,
     AuthenticatedCaller(caller): AuthenticatedCaller,
@@ -128,18 +134,27 @@ async fn transcript(
     Path(id): Path<String>,
     query: Result<Query<TranscriptQuery>, axum::extract::rejection::QueryRejection>,
 ) -> Result<Response, Problem> {
-    let authority = authority
-        .as_ref()
-        .ok_or(PrivacyExportError::OwnerSessionRequired)?;
-    let Query(query) = query.map_err(|_| Problem::Invalid)?;
-    if !valid_id(&id) || !valid_continuation(&id, &query) {
-        return Err(Problem::Invalid);
-    }
+    let (authority, Query(query)) = match export_query(authority.as_ref(), query) {
+        Ok(inputs) => inputs,
+        Err(ExportAdmissionError::OwnerSessionRequired) => {
+            return Err(PrivacyExportError::OwnerSessionRequired.into())
+        }
+        Err(ExportAdmissionError::InvalidQuery) => return Err(Problem::Invalid),
+    };
+    let window = export_transcript_request(
+        &id,
+        query.agent.as_deref(),
+        query.turn,
+        query.after,
+        query.through,
+        query.limit,
+    )
+    .ok_or(Problem::Invalid)?;
     let request = AgentTranscriptPageRequest {
-        turn: query.turn,
-        after: query.after,
-        through: query.through,
-        limit: query.limit.unwrap_or(32),
+        turn: window.turn,
+        after: window.after,
+        through: window.through,
+        limit: window.limit,
     };
     within_deadline(async {
         let reading = service
@@ -156,19 +171,6 @@ async fn transcript(
         Ok(json_response(body))
     })
     .await
-}
-
-fn valid_continuation(id: &str, query: &TranscriptQuery) -> bool {
-    crate::transcript_continuation(
-        id,
-        query.agent.as_deref(),
-        (query.turn, query.after, query.through),
-        query.limit,
-    )
-}
-
-fn valid_id(value: &str) -> bool {
-    super::is_embed_identifier(value)
 }
 
 fn encode(value: &impl Serialize) -> Result<Vec<u8>, Problem> {

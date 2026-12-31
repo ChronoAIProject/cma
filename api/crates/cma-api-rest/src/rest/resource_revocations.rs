@@ -19,7 +19,13 @@ use super::{
     resource_access_shapes::*,
     BodyProblem,
 };
-use crate::AuthenticatedResourceCaller;
+use crate::{
+    release_rules::{
+        revocation_admission, revocation_link_allowed, revocation_parts, share_action,
+        RevocationAdmissionError, RevocationPartsError, ShareAction,
+    },
+    AuthenticatedResourceCaller,
+};
 
 pub(super) type Revocations = Extension<Arc<dyn ResourceRevocations>>;
 
@@ -154,6 +160,7 @@ pub(super) fn problem(error: ExecutionError) -> Response {
     super::problem_response(status, super::problem_document(status, code, detail, code))
 }
 
+// formal: core — Build the status link only if the actual operation identifier meets the hexadecimal format. | release_rules::revocation_link_allowed
 pub(super) fn pending(value: &RevocationStatus) -> Response {
     let status = StatusCode::CONFLICT;
     let mut response = super::problem_response(
@@ -173,7 +180,7 @@ pub(super) fn pending(value: &RevocationStatus) -> Response {
         .append_pair("kind", kind)
         .append_pair("id", id)
         .finish();
-    if value.operation_id.len() == 64 && value.operation_id.bytes().all(|b| b.is_ascii_hexdigit()) {
+    if revocation_link_allowed(value.operation_id.as_bytes()) {
         if let Ok(link) = HeaderValue::from_str(&format!(
             "</api/v1/resource-revocations/{}?{query}>; rel=\"status\"",
             value.operation_id,
@@ -190,49 +197,52 @@ pub(super) fn pending(value: &RevocationStatus) -> Response {
 #[utoipa::path(post, path="/api/v1/resource-revocations", tag="resource-access",
     params(("Idempotency-Key"=String, Header)), request_body=RevocationBody,
     responses((status=202,body=RevocationStatusView),(status=400,body=super::ProblemDocument,content_type="application/problem+json"),(status=401,body=super::ProblemDocument,content_type="application/problem+json"),(status=422,body=super::ProblemDocument,content_type="application/problem+json"),(status=429,body=super::ProblemDocument,content_type="application/problem+json"),(status=404,body=super::ProblemDocument,content_type="application/problem+json"),(status=409,body=super::ProblemDocument,content_type="application/problem+json"),(status=503,body=super::ProblemDocument,content_type="application/problem+json")))]
+// formal: core — Preserve body/key refusal order, delegate selector validation, admit the share and revision, and pass the typed change with the original identity. | release_rules::revocation_admission
 pub(crate) async fn create(
     revocations: Option<Revocations>,
     caller: AuthenticatedResourceCaller,
     key: IdempotencyKey,
     body: Result<RequestBody<RevocationBody>, BodyProblem>,
 ) -> Response {
-    let body = match body.and_then(|body| body.into_parts().0) {
-        Ok(value) => value,
-        Err(error) => return error.into_response(),
-    };
-    let key = match key.into_required_value() {
-        Ok(value) => value,
-        Err(error) => return error.into_response(),
+    let (body, key) = match revocation_parts(
+        body.and_then(|body| body.into_parts().0),
+        key.into_required_value(),
+    ) {
+        Ok(parts) => parts,
+        Err(RevocationPartsError::Body(error)) => return error.into_response(),
+        Err(RevocationPartsError::Key(error)) => return error.into_response(),
     };
     let selector = match super::resource_access::selector(&body.kind, body.id) {
         Ok(value) => value,
         Err(error) => return error.into_response(),
     };
-    if body.share_id.trim().is_empty()
-        || body.share_id.len() > 128
-        || body.expected_revision == 0
-        || body.expected_revision > i64::MAX as u64
-    {
-        return super::resource_access_problem::ResourceProblem(
-            layer2_core::resource_access::ResourceAccessStoreError::Invalid.into(),
-        )
-        .into_response();
-    }
-    let Some(Extension(service)) = revocations else {
-        return problem(ExecutionError::Disabled);
-    };
+    let Extension(service) =
+        match revocation_admission(revocations, &body.share_id, body.expected_revision) {
+            Ok(service) => service,
+            Err(RevocationAdmissionError::Invalid) => {
+                return super::resource_access_problem::ResourceProblem(
+                    layer2_core::resource_access::ResourceAccessStoreError::Invalid.into(),
+                )
+                .into_response()
+            }
+            Err(RevocationAdmissionError::Unavailable) => return problem(ExecutionError::Disabled),
+        };
     match service
         .request(
             &caller.context,
             caller.credential.as_ref().map(|c| c.value()),
             ShareCommand {
                 selector,
-                change: match body.change {
-                    RevocationChange::Revoke => ShareChange::Revoke {
-                        share_id: body.share_id,
+                change: match share_action(
+                    body.share_id,
+                    match body.change {
+                        RevocationChange::Revoke => None,
+                        RevocationChange::SetMode { mode } => Some(mode),
                     },
-                    RevocationChange::SetMode { mode } => ShareChange::SetMode {
-                        share_id: body.share_id,
+                ) {
+                    ShareAction::Revoke(share_id) => ShareChange::Revoke { share_id },
+                    ShareAction::SetMode(share_id, mode) => ShareChange::SetMode {
+                        share_id,
                         mode: mode.into(),
                     },
                 },

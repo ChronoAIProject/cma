@@ -9,7 +9,7 @@ use utoipa::ToSchema;
 
 use super::Problem;
 
-const MAX_PAYLOAD_BYTES: usize = 1024 * 1024;
+use crate::release_rules::{export_append_allowed, export_window};
 
 #[derive(Serialize, ToSchema)]
 pub(super) struct TranscriptPackage<'a> {
@@ -165,8 +165,9 @@ pub(super) fn transcript_package<'a>(
     })
 }
 
+// formal: core — Project the exact complete retained continuation, then run the domain validator. | release_rules::export_window
 fn continuation(agent: &str, next: &AgentTranscriptPageRequest) -> Result<Continuation, Problem> {
-    let (Some(turn), Some(after), Some(through)) = (next.turn, next.after, next.through) else {
+    let Some((turn, after, through)) = export_window(next.turn, next.after, next.through) else {
         return Err(Problem::Unavailable);
     };
     next.validate().map_err(|_| Problem::Unavailable)?;
@@ -202,8 +203,9 @@ impl Payload {
 }
 
 impl io::Write for Payload {
+    // formal: core — Append the original bytes only after the exact export capacity check. | release_rules::export_append_allowed
     fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-        if bytes.len() > MAX_PAYLOAD_BYTES - self.bytes.len() {
+        if !export_append_allowed(self.bytes.len(), bytes.len()) {
             return Err(io::Error::other(
                 "privacy export payload exceeds delivery limit",
             ));

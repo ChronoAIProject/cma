@@ -1,0 +1,5 @@
+--- a/src/release_rules_spec.rs
++++ b/src/release_rules_spec.rs
+@@ -61,1 +61,1 @@
+-    result <==> written as int + new as int <= 1048576
++    result ==> written as int + new as int <= 1048576

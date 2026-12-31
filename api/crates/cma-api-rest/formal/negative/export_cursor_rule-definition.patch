@@ -1,0 +1,5 @@
+--- a/src/release_rules_spec.rs
++++ b/src/release_rules_spec.rs
+@@ -50,1 +50,1 @@
+-    result <==> cursor.is_none() || crate::request_rules::embed_identifier_rule(cursor.unwrap()@, true)
++    (cursor.is_none() || cursor.unwrap()@.len() != 0) ==> (result <==> cursor.is_none() || crate::request_rules::embed_identifier_rule(cursor.unwrap()@, true))

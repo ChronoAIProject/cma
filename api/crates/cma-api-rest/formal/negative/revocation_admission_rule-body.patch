@@ -1,0 +1,5 @@
+--- a/src/release_rules.rs
++++ b/src/release_rules.rs
+@@ -45,1 +45,1 @@
+-    if !share_identifier(share) || revision == 0 || revision > i64::MAX as u64 {
++    if !share_identifier(share) || revision > i64::MAX as u64 {

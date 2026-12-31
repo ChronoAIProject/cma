@@ -1,0 +1,5 @@
+--- a/src/release_rules_spec.rs
++++ b/src/release_rules_spec.rs
+@@ -74,1 +74,1 @@
+-    &&& (mode.is_none() <==> result == ShareAction::Revoke(share))
++    &&& (result == ShareAction::Revoke(share) ==> mode.is_none())
