@@ -464,7 +464,7 @@ pub(in crate::store) mod checkpoint {
     //! Bind the shared checkpoint to the error of the conversation store.
     use super::*;
     use cma_core_store::agent_log_segments::conversation::checkpoint as shared;
-    use layer2_core::sandbox::{store::StaleTurnSettlement, turn_timeout::TurnTimeoutSettlement};
+    use layer2_core::sandbox::turn_timeout::TurnTimeoutSettlement;
     use shared::Authority;
 
     pub(in crate::store) async fn apply_turn_policy(
@@ -473,14 +473,6 @@ pub(in crate::store) mod checkpoint {
         scope: &mut TransactionScope<'_>,
     ) -> Result<AdmittedAgentCommand, ApplyError> {
         Ok(shared::apply_turn_policy(store, proof, scope).await?)
-    }
-
-    pub(in crate::store) async fn apply_stale_turn(
-        store: &MongoSandboxStore,
-        proof: &StaleTurnSettlement,
-        scope: &mut TransactionScope<'_>,
-    ) -> Result<(), ApplyError> {
-        Ok(shared::apply_stale_turn(store, proof, scope).await?)
     }
 
     pub(in crate::store) async fn apply(

@@ -1,7 +1,8 @@
 //! Lend the owner, the readers, the budget records and the log writer to the settlement in Core Store.
 
 use cma_core_store::agent_log_segments::{
-    transaction_scope::TransactionScope, TransactionLogError,
+    conversation::checkpoint::apply_stale_turn, transaction_scope::TransactionScope,
+    TransactionLogError,
 };
 use cma_core_store::stale_turns::settlement::{SettlementPort, SettlementStore};
 use futures_util::future::BoxFuture;
@@ -19,12 +20,9 @@ use tokio::sync::{MutexGuard, OwnedMutexGuard};
 
 use super::{ProofBudget, StaleTurnStore};
 use crate::store::{
-    agent_commands::targeted_control,
-    agent_conversation_store::ApplyError,
-    agent_log_segments::{
-        capture::stale_turn_segment_bytes, conversation::checkpoint::apply_stale_turn,
-    },
-    agents, budget, sandboxes, MongoSandboxStore,
+    agent_commands::targeted_control, agent_conversation_store::ApplyError,
+    agent_log_segments::capture::stale_turn_segment_bytes, agents, budget, sandboxes,
+    MongoSandboxStore,
 };
 
 impl StaleTurnStore {
@@ -117,11 +115,7 @@ impl SettlementPort for MongoSandboxStore {
         scope: &'a mut TransactionScope<'_>,
         proof: &'a StaleTurnSettlement,
     ) -> BoxFuture<'a, Result<(), TransactionLogError>> {
-        Box::pin(async move {
-            apply_stale_turn(self, proof, scope)
-                .await
-                .map_err(log_error)
-        })
+        Box::pin(apply_stale_turn(self, proof, scope))
     }
 
     fn published(entries: &[AgentLogEntry], confirmation: &'static str) {
