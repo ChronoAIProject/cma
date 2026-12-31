@@ -1,5 +1,5 @@
 --- a/src/held_import_rules.rs
 +++ b/src/held_import_rules.rs
-@@ -203,1 +203,1 @@
+@@ -207,1 +207,1 @@
 -    status == SQLITE_OK
 +    status >= SQLITE_OK
