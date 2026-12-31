@@ -1,0 +1,7 @@
+--- a/src/store/sandbox_credit_admission_rules_spec.rs
++++ b/src/store/sandbox_credit_admission_rules_spec.rs
+@@ -55,3 +55,3 @@
+         MaintenanceImage::FleetRotation(image) => result == Some(image),
+-        MaintenanceImage::Custom(image) => result == Some(image),
++        MaintenanceImage::Custom(_) => result is None,
+         _ => result is None,

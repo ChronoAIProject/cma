@@ -1,4 +1,5 @@
 //! Admit owner-approved quiescence and its workflow receipt in one transaction.
+use crate::store::sandbox_credit_admission_rules::access_revival_needs_credit;
 use crate::store::sandbox_controls::atomic_pause_revive::SameImageRevive;
 #[cfg(test)]
 use crate::store::sandbox_controls::atomic_pause_revive::{RetainedPause, RetainedPauseCause};
@@ -155,8 +156,7 @@ impl MongoSandboxStore {
     }
 }
 
-// formal: blocked — Qualify the durable lease before refreshing Usage outside
-// MongoDB. The admission transaction rechecks the current parent and replay.
+// formal: blocked — Refresh the stored requester standing only for an unrecorded revival under a live lease. | MongoDB and record decoding | Use the exact durable lease filter and apply access_revival_needs_credit to the decoded phase and operation. | consented_revival_requires_fresh_standing_and_replays_exact_operation
 async fn access_revival_credit_preflight(
     store: &MongoSandboxStore,
     lease: &AgentAccessLease,
@@ -171,7 +171,7 @@ async fn access_revival_credit_preflight(
         .await
         .ok()??;
     let record = access::read(&row).ok()?;
-    if record.phase != AgentAccessPhase::Reviving || record.progress.revive_operation_id.is_some() {
+    if !access_revival_needs_credit(record.phase, record.progress.revive_operation_id.as_deref()) {
         return None;
     }
     store

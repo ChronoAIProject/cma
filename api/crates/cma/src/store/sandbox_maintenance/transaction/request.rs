@@ -17,6 +17,7 @@ use super::{
     load_sandbox_agents, ApplyError, LifecycleLoadError, MongoSandboxStore, SandboxStoreError,
     TransactionEventError, TransactionLogError,
 };
+use crate::store::sandbox_credit_admission_rules::{maintenance_image_target, MaintenanceImage};
 use crate::store::sandbox_transactions::ApplyError as LifecycleError;
 
 pub(in crate::store::sandbox_maintenance) enum MaintenanceRequest {
@@ -62,14 +63,20 @@ impl MaintenanceRequest {
         }
     }
 
+    // formal: core — Select the image from the exact maintenance variant. | store::sandbox_credit_admission_rules::maintenance_image_target
     pub(super) fn image_update_target(&self) -> Option<&str> {
-        match self {
-            Self::Rotation(request) | Self::FleetRotation(request, _) => {
-                Some(&request.expected_runtime_version)
+        maintenance_image_target(match self {
+            Self::Inactivity(_) => MaintenanceImage::Inactivity,
+            Self::Rotation(request) => {
+                MaintenanceImage::Rotation(&request.expected_runtime_version)
             }
-            Self::Custom(admission) => Some(&admission.migration.target_image),
-            _ => None,
-        }
+            Self::FleetRotation(request, _) => {
+                MaintenanceImage::FleetRotation(&request.expected_runtime_version)
+            }
+            Self::Custom(admission) => MaintenanceImage::Custom(&admission.migration.target_image),
+            Self::RetainedTransition { .. } => MaintenanceImage::RetainedTransition,
+            Self::RetainedTransitionAbort { .. } => MaintenanceImage::RetainedTransitionAbort,
+        })
     }
 
     pub(in crate::store::sandbox_maintenance) fn requested_at(&self) -> &str {

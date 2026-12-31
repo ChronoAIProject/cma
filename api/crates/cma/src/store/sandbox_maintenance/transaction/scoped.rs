@@ -2,6 +2,7 @@ use super::*;
 use crate::store::{
     agent_capacity_recovery::source::sandbox_uses_segments,
     agent_log_segments::transaction_scope::TransactionScope,
+    sandbox_credit_admission_rules::rotation_needs_credit,
     sandbox_controls::atomic_pause_revive::{RetainedPause, RetainedPauseCause},
     sandbox_events::{event_id, read_event},
     sandbox_transactions::{
@@ -165,16 +166,16 @@ pub(in crate::store::sandbox_maintenance) async fn attempt(
         .await
 }
 
-// formal: blocked — reads the Sandbox and refreshes Usage before opening
-// the transaction. The numbered stage owns the same-session admission read.
+// formal: blocked — Refresh the stored Sandbox owner for an image rotation on Active or Paused. | MongoDB | Read only requests with an image target and apply rotation_needs_credit to that target and the persisted status. | queued_image_rotation_checks_fresh_standing_and_replays_its_revive
 async fn rotation_credit_preflight(
     store: &MongoSandboxStore,
     request: &MaintenanceRequest,
 ) -> Option<CreditPreflight> {
     store.credit_standing()?;
-    request.image_update_target()?;
+    let target = request.image_update_target();
+    target?;
     let parent = store.get_sandbox(request.sandbox_id()).await.ok()??;
-    if !matches!(parent.status, SandboxStatus::Active | SandboxStatus::Paused) {
+    if !rotation_needs_credit(target, parent.status) {
         return None;
     }
     store

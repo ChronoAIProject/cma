@@ -3,6 +3,7 @@ use super::super::{resource_access, sandbox_events, sandboxes};
 use super::atomic_pause_revive::{conflict, corrupt, guarded_error, numeric_matches};
 use super::{preparation, records, ApplyError, Change};
 use crate::store::agent_log_segments::transaction_scope::TransactionScope;
+use crate::store::sandbox_credit_admission_rules::control_credit_target;
 use crate::store::sandbox_mongo::signed;
 use crate::store::sandbox_transactions::ApplyError as RetainedApplyError;
 use cma_am_mongo_primitives::guarded::lifecycle_admission_filter;
@@ -175,6 +176,7 @@ fn lifecycle_error(error: RetainedApplyError) -> ApplyError {
     }
 }
 
+// formal: blocked — Reserve one replay-safe Sandbox command under the authorized snapshot. | MongoDB driver | Apply control_credit_target to the same-session command and parent status before a new insertion. | durable_revive_reservation_checks_fresh_credit_after_exact_replay
 async fn reserve(
     store: &MongoSandboxStore,
     record: &SandboxControlRecord,
@@ -229,12 +231,7 @@ async fn reserve(
         return Err(SandboxControlError::Conflict.into());
     }
     let parent = &snapshot.lineage.sandbox;
-    if record.envelope.command == SandboxControl::Revive
-        && matches!(
-            parent.status,
-            SandboxStatus::Paused | SandboxStatus::Pausing
-        )
-    {
+    if control_credit_target(record.envelope.command, parent.status) {
         store
             .check_fresh_runtime_credit(session, parent, credit)
             .await?

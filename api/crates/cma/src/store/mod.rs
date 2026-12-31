@@ -227,6 +227,7 @@ pub(crate) mod sandbox_admission_mongo_integration_tests;
 pub(crate) mod sandbox_billing;
 pub(crate) mod sandbox_colors;
 mod sandbox_controls;
+mod sandbox_credit_admission_rules;
 mod sandbox_credentials;
 mod sandbox_events;
 pub(crate) mod sandbox_maintenance;

@@ -1,0 +1,7 @@
+--- a/src/store/sandbox_credit_admission_rules_spec.rs
++++ b/src/store/sandbox_credit_admission_rules_spec.rs
+@@ -63,3 +63,3 @@
+ ) -> bool {
+-    result <==> (target is Some && (status is Active || status is Paused))
++    result <==> (target is Some)
+ }

@@ -404,6 +404,14 @@ async fn consented_revival_requires_fresh_standing_and_replays_exact_operation()
     let events = store.sandbox_events(&original.id, 0, 100).await.unwrap();
     let standing = Arc::new(FreshRuntimeStanding::new(CreditAdmission::Restricted));
     store.install_credit_standing(standing.clone()).unwrap();
+    let mut stale = lease.clone();
+    stale.token = "stale-token".into();
+    assert_eq!(
+        store.schedule_access_request_revival(&stale).await,
+        Err(AgentAccessError::Conflict)
+    );
+    assert!(standing.calls().is_empty());
+
     assert_eq!(
         store.schedule_access_request_revival(lease).await,
         Err(AgentAccessError::Unavailable)
