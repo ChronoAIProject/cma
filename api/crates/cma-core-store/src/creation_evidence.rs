@@ -149,3 +149,24 @@ pub fn legacy_creation_sandbox<'a>(
         _ => Some(origin.sandbox_id),
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+const SECONDS_PER_DAY: u64 = 86_400;
+
+/// Apply the retained Account watermark before relying on Creation day coverage.
+#[cfg_attr(verus_keep_ghost, verus_spec(covered =>
+    requires (status matches Some(value) && value@ == "completed"@)
+        ==> request_seconds.requires(()),
+    ensures creation_owner_day_coverage(day, status, request_seconds, covered)
+))]
+pub fn retained_owner_day_coverage(
+    day: i64,
+    status: Option<&str>,
+    request_seconds: impl FnOnce() -> Option<u64>,
+) -> Option<bool> {
+    if status? != "completed" {
+        return Some(false);
+    }
+    let request_day = request_seconds()? / SECONDS_PER_DAY;
+    Some(day > request_day as i64)
+}

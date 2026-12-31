@@ -94,4 +94,27 @@ pub fn check_creation_legacy_origin(
     assert(agrees); // checks creation_legacy_origin with creation_evidence_client::check_creation_legacy_origin in strand_c::retained_creation_requires_the_exact_sandbox_origin
 }
 
+pub fn check_creation_owner_day_coverage(day: i64, seconds: u64) {
+    proof {
+        reveal_strlit("completed");
+        reveal_strlit("requested");
+    }
+    let observed = retained_owner_day_coverage(day, Some("completed"),
+        || -> (output: Option<u64>) ensures output == Some(seconds), { Some(seconds) });
+    let equal_day = retained_owner_day_coverage(1, Some("completed"),
+        || -> (output: Option<u64>) ensures output == Some(172_799), { Some(172_799) });
+    let next_day = retained_owner_day_coverage(2, Some("completed"),
+        || -> (output: Option<u64>) ensures output == Some(172_799), { Some(172_799) });
+    let missing_time = retained_owner_day_coverage(2, Some("completed"),
+        || -> (output: Option<u64>) ensures output is None, { None });
+    let pending = retained_owner_day_coverage(2, Some("requested"),
+        || -> Option<u64> requires false, { None });
+    let missing_status = retained_owner_day_coverage(2, None,
+        || -> Option<u64> requires false, { None });
+    let ghost exact = observed == Some(day as int > seconds as int / 86_400)
+        && equal_day == Some(false) && next_day == Some(true) && missing_time is None
+        && pending == Some(false) && missing_status is None;
+    assert(exact); // checks creation_owner_day_coverage with creation_evidence_client::check_creation_owner_day_coverage in strand_c::creation_day_coverage_refuses_the_erasure_day
+}
+
 }

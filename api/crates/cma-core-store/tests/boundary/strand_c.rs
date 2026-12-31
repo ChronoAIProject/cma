@@ -203,3 +203,35 @@ fn retained_creation_requires_the_exact_sandbox_origin() {
         assert_eq!(resolve(sandbox_id, owner, kind, operation, saved), None);
     }
 }
+
+#[test]
+fn creation_day_coverage_refuses_the_erasure_day() {
+    use cma_core_store::creation_evidence::retained_owner_day_coverage;
+
+    assert_eq!(
+        retained_owner_day_coverage(2, None, || panic!("missing status reads time")),
+        None
+    );
+    assert_eq!(
+        retained_owner_day_coverage(2, Some("requested"), || panic!("pending row reads time")),
+        Some(false)
+    );
+    assert_eq!(
+        retained_owner_day_coverage(2, Some("completed"), || None),
+        None
+    );
+    for (day, seconds, covered) in [
+        (0, 0, false),
+        (1, 86_399, true),
+        (1, 86_400, false),
+        (1, 172_799, false),
+        (2, 172_799, true),
+        (213_503_982_334_601, u64::MAX, false),
+        (213_503_982_334_602, u64::MAX, true),
+    ] {
+        assert_eq!(
+            retained_owner_day_coverage(day, Some("completed"), || Some(seconds)),
+            Some(covered)
+        );
+    }
+}

@@ -55,4 +55,19 @@ pub open spec fn creation_legacy_origin(
     result == if bound { Some(origin.sandbox_id) } else { None }
 }
 
+#[verifier::prophetic]
+pub open spec fn creation_owner_day_coverage<F: FnOnce() -> Option<u64>>(
+    day: i64, status: Option<&str>, request_seconds: F, result: Option<bool>,
+) -> bool {
+    match status {
+        None => result is None,
+        Some(value) if value@ != "completed"@ => result == Some(false),
+        Some(_) => exists |observed: Option<u64>| #[trigger] request_seconds.ensures((), observed)
+            && match observed {
+                Some(seconds) => result == Some(day as int > seconds as int / 86_400),
+                None => result is None,
+            },
+    }
+}
+
 }
