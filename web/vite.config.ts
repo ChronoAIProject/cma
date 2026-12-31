@@ -35,11 +35,22 @@ export default defineConfig(({ command, mode }) => {
           handler(_html, { bundle }) {
             // Advertise the compiled URL without making the route a dependency of the entry.
             const output = Object.values(bundle ?? {});
+            const application = output.find(
+              (item) =>
+                item.type === 'chunk' &&
+                item.moduleIds.some((id) => id.endsWith('/src/application.tsx')),
+            );
+            if (application?.type !== 'chunk') throw new Error('Application module is missing');
+            const applicationMarker = {
+              tag: 'meta',
+              attrs: { name: 'cma-application-module', content: base + application.fileName },
+              injectTo: 'head' as const,
+            };
             const route = output.find(
               (item) =>
                 item.type === 'chunk' && item.facadeModuleId?.endsWith('/agent/AgentRoutes.ts'),
             );
-            if (route?.type !== 'chunk') return;
+            if (route?.type !== 'chunk') return [applicationMarker];
             const modules = new Set<string>();
             const styles = new Set<string>();
             const visit = (file: string) => {
@@ -52,6 +63,7 @@ export default defineConfig(({ command, mode }) => {
             };
             visit(route.fileName);
             return [
+              applicationMarker,
               ...Array.from(modules, (file) => ({
                 tag: 'meta',
                 attrs: { name: 'cma-agent-route-module', content: base + file },
