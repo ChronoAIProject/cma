@@ -26,8 +26,8 @@ const MAX_HISTORY_BYTES: usize = 16 * 1024 * 1024;
 mod interval_admission;
 #[path = "ledger/period.rs"]
 mod period;
-#[path = "ledger/receipt.rs"]
-mod receipt;
+#[path = "ledger/receipt_sources.rs"]
+mod receipt_sources;
 pub(crate) use period::{ExactPeriodReadRequest, PeriodReadRequest, SelectedWindow};
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

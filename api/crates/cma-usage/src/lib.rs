@@ -53,6 +53,10 @@ pub mod deployment_capacity;
 pub mod limits;
 pub mod measured_export_payload;
 pub mod receipt_authority;
+#[allow(dead_code, reason = "used by the reporting storage feature")]
+mod receipt_query_plan;
+#[allow(dead_code, reason = "used by the reporting storage feature")]
+mod receipt_window;
 pub mod report_admission_rules;
 pub mod report_options_rules;
 mod report_owner_allocation_rules;
@@ -79,6 +83,7 @@ mod store {
     pub mod measured_export_keys;
     pub mod measured_export_records;
     pub mod mongo;
+    pub(super) mod measured_receipt;
     pub mod transaction_scope;
     pub(super) mod usage_reports;
 }
@@ -140,3 +145,6 @@ pub use store::usage_reports::view_admission as report_view_admission;
 pub use report_view_admission::ViewAdmission;
 #[cfg(feature = "reporting")]
 pub use store::usage_reports::ViewFinishRequest;
+
+#[cfg(feature = "reporting")]
+pub use store::measured_receipt::{measured_receipt_at, MeasuredReceiptHistory};

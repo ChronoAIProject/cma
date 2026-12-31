@@ -33,3 +33,6 @@ pub use crate::diagnostic_bindings_rules::{diagnostic_assignment_clear, diagnost
 pub use crate::diagnostic_freshness::{infrastructure_read, option_binary64_equal};
 pub use crate::diagnostic_identity::{diagnostic_start, same_diagnostic_binding, same_optional_number, same_optional_restart, same_optional_text, DiagnosticBinding};
 pub use crate::diagnostic_keys::{diagnostic_key, physical_binding_key};
+
+pub use crate::receipt_query_plan::{receipt_history_position, receipt_window_query, ReceiptWindowQuery};
+pub use crate::receipt_window::{window_decision, IndexedWindow, ReceiptPoint, WindowDecision};

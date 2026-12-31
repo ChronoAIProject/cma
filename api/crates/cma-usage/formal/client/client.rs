@@ -912,3 +912,5 @@ mod report_view_admission;
 mod report_view_finish;
 mod report_admission;
 mod owner_page_access;
+mod receipt_window;
+mod receipt_query_plan;

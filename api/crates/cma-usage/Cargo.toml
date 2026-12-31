@@ -48,6 +48,15 @@ draft = false
 
 [[package.metadata.cma.does]]
 check = "exports"
+text = "Discover the original measured receipt window and read its history under the caller snapshot."
+items = [
+    "measured_receipt_at", "MeasuredReceiptHistory", "MeasuredReceiptHistory::Error",
+    "MeasuredReceiptHistory::unavailable", "MeasuredReceiptHistory::corrupt",
+    "MeasuredReceiptHistory::decode", "MeasuredReceiptHistory::history",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
 text = "Check owner-page scope before pagination and decorate the selected rows."
 items = [
     "sandbox_metrics::authorized_owner_page",
