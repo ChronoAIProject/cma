@@ -325,4 +325,11 @@ pub open spec fn browser_subject_read_rule<SubjectRequest, Subject>(
     }
 }
 
+pub open spec fn browser_retry_receipt_rule<Request, Receipt>(
+    observed: Option<(Request, Option<Receipt>)>, selected: Option<(Request, Option<Receipt>)>,
+) -> bool {
+    &&& selected.is_some() <==> (observed matches Some((_, Some(_))))
+    &&& selected is Some ==> selected == observed
+}
+
 }

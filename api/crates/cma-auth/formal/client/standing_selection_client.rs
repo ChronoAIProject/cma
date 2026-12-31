@@ -289,4 +289,12 @@ pub fn check_browser_subject_read(enabled: bool, subject: u64, joined: Option<u6
     assert((current matches BrowserSubjectRead::Lookup(address) ==> !enabled && address == subject) && (point matches BrowserSubjectRead::Lookup(address) && address == 7) && (found matches BrowserSubjectRead::UseJoined(value) && value == Some(19)) && (absent matches BrowserSubjectRead::UseJoined(value) && value is None)); // checks browser_subject_read_rule with check_browser_subject_read in standing_selection::browser_subject_selection_retains_joined_absence_and_point_address
 }
 
+pub fn check_browser_retry_receipt(observed: Option<(u64, Option<u64>)>) {
+    let selected = browser_retry_receipt(observed);
+    let with_receipt = browser_retry_receipt(Some((7, Some(17))));
+    let missing = browser_retry_receipt::<_, u64>(Some((7, None)));
+    let absent = browser_retry_receipt::<u64, u64>(None);
+    assert((selected.is_some() ==> selected == observed && (selected matches Some((_, Some(_))))) && with_receipt == Some((7, Some(17))) && missing is None && absent is None); // checks browser_retry_receipt_rule with check_browser_retry_receipt in standing_selection::browser_retry_releases_only_the_original_receipt
+}
+
 }

@@ -1654,6 +1654,7 @@ items = [
     "standing_rules::browser_verification_plan",
     "standing_rules::browser_point_login",
     "standing_rules::browser_subject_read",
+    "standing_rules::browser_retry_receipt",
     "standing_rules::BrowserSubjectRead",
     "standing_rules::BrowserSubjectRead::UseJoined",
     "standing_rules::BrowserSubjectRead::UseJoined::0",

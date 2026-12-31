@@ -1,0 +1,7 @@
+--- a/src/standing_rules_spec.rs
++++ b/src/standing_rules_spec.rs
+@@ -330,3 +330,3 @@
+ ) -> bool {
+-    &&& selected.is_some() <==> (observed matches Some((_, Some(_))))
++    &&& selected.is_some() <==> observed.is_some()
+     &&& selected is Some ==> selected == observed

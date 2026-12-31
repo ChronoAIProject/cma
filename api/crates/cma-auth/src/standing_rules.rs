@@ -653,3 +653,16 @@ pub fn browser_subject_read<SubjectRequest, Subject>(
         BrowserSubjectRead::Lookup(subject)
     }
 }
+
+// Rule — A retry may release its original request only when it also carries the original receipt.
+#[cfg_attr(verus_keep_ghost, verus_spec(selected =>
+    ensures browser_retry_receipt_rule(observed, selected),
+))]
+pub fn browser_retry_receipt<Request, Receipt>(
+    observed: Option<(Request, Option<Receipt>)>,
+) -> Option<(Request, Option<Receipt>)> {
+    match observed {
+        Some((request, Some(receipt))) => Some((request, Some(receipt))),
+        _ => None,
+    }
+}

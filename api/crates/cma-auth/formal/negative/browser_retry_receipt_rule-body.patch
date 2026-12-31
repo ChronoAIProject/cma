@@ -1,0 +1,7 @@
+--- a/src/standing_rules.rs
++++ b/src/standing_rules.rs
+@@ -664,3 +664,3 @@
+     match observed {
+-        Some((request, Some(receipt))) => Some((request, Some(receipt))),
++        Some((request, receipt)) => Some((request, receipt)),
+         _ => None,

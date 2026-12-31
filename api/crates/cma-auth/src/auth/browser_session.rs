@@ -208,10 +208,9 @@ impl AuthState {
         }
         metrics::counter!(counter, "outcome" => "retry").increment(1);
         // A token may expire between the generation check and verification.
-        Ok(self
-            .verify_browser_attempt(id, &login, &state, deadline, BearerUse::Request)
-            .await?
-            .filter(|(_, receipt)| receipt.is_some()))
+        self.verify_browser_attempt(id, &login, &state, deadline, BearerUse::Request)
+            .await
+            .map(crate::standing_rules::browser_retry_receipt)
     }
 
     async fn verify_browser_attempt(
@@ -223,7 +222,7 @@ impl AuthState {
         usage: BearerUse,
     ) -> Result<Option<(RequestAuth, Option<BrowserVerification>)>, CustodyError> {
         let budget = deadline.saturating_duration_since(Instant::now());
-        if budget.is_zero() {
+        if !crate::rules::browser_expiry_is_live(Some(budget.as_nanos())) {
             return Err(CustodyError::Changed);
         }
         let mut receipt = None;

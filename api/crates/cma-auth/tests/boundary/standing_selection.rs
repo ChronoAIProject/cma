@@ -508,3 +508,11 @@ fn browser_subject_selection_retains_joined_absence_and_point_address() {
         BrowserSubjectRead::UseJoined(None)
     ));
 }
+
+#[test]
+fn browser_retry_releases_only_the_original_receipt() {
+    use cma_auth::standing_rules::browser_retry_receipt;
+    assert_eq!(browser_retry_receipt(Some((7, Some(17)))), Some((7, Some(17))));
+    assert_eq!(browser_retry_receipt::<_, u64>(Some((7, None))), None);
+    assert_eq!(browser_retry_receipt::<u64, u64>(None), None);
+}
