@@ -945,6 +945,47 @@ items = [
     "restart_acceptance_receipt::rules::historical_source",
 ]
 
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Check the retained Agent capacity recovery result and its immutable publication."
+items = [
+    "agent_capacity_recovery::result_rules",
+    "agent_capacity_recovery::result_rules::recovery_identity_matches",
+    "agent_capacity_recovery::result_rules::recovery_result_bounds_match",
+    "agent_capacity_recovery::result_rules::recovery_result_completion_matches",
+    "agent_capacity_recovery::result_rules::recovery_result_publication_matches",
+    "agent_capacity_recovery::result_rules::recovery_result_log_matches",
+    "agent_capacity_recovery::result_rules::RecoveryIdentity",
+    "agent_capacity_recovery::result_rules::RecoveryIdentity::agent",
+    "agent_capacity_recovery::result_rules::RecoveryIdentity::key",
+    "agent_capacity_recovery::result_rules::RecoveryIdentity::fingerprint",
+    "agent_capacity_recovery::result_rules::RecoveryResultFacts",
+    "agent_capacity_recovery::result_rules::RecoveryResultFacts::revision",
+    "agent_capacity_recovery::result_rules::RecoveryResultFacts::through",
+    "agent_capacity_recovery::result_rules::RecoveryResultFacts::published_at",
+    "agent_capacity_recovery::result_rules::ResultPhase",
+    "agent_capacity_recovery::result_rules::ResultPhase::Admitted",
+    "agent_capacity_recovery::result_rules::ResultPhase::Attaching",
+    "agent_capacity_recovery::result_rules::ResultPhase::Completed",
+    "agent_capacity_recovery::result_rules::ResultPhase::Superseded",
+    "agent_capacity_recovery::result_rules::RecoveryPublication",
+    "agent_capacity_recovery::result_rules::RecoveryPublication::expected_revision",
+    "agent_capacity_recovery::result_rules::RecoveryPublication::result_revision",
+    "agent_capacity_recovery::result_rules::RecoveryPublication::expected_seq",
+    "agent_capacity_recovery::result_rules::RecoveryPublication::last_seq",
+    "agent_capacity_recovery::result_rules::RecoveryPublication::appended_at",
+    "agent_capacity_recovery::result_rules::RecoveryLog",
+    "agent_capacity_recovery::result_rules::RecoveryLog::agent",
+    "agent_capacity_recovery::result_rules::RecoveryLog::sequence",
+    "agent_capacity_recovery::result_rules::RecoveryLog::appended_at",
+    "agent_capacity_recovery::result_rules::RecoveryLog::from",
+    "agent_capacity_recovery::result_rules::RecoveryLog::to",
+    "agent_capacity_recovery::result_rules::RecoveryLogBatch",
+    "agent_capacity_recovery::result_rules::RecoveryLogBatch::Empty",
+    "agent_capacity_recovery::result_rules::RecoveryLogBatch::OneStatus",
+    "agent_capacity_recovery::result_rules::RecoveryLogBatch::Other",
+]
+
 [[package.metadata.cma.does_not]]
 check = "person"
 text = "Keep service readiness, migration scheduling and transactions involving multiple domain owners in the application."
