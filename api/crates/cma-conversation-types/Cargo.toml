@@ -75,6 +75,7 @@ items = [
     "sandbox::agent_io::AgentSourceKind::Onboarding",
     "sandbox::agent_io::AgentSourceKind::Trigger",
     "sandbox::agent_io::AgentSourceKind::UserInterface",
+    "sandbox::agent_io::first_message_origin",
     "sandbox::agent_io::ExternalEventContext",
     "sandbox::agent_io::ExternalEventContext::conversation_id",
     "sandbox::agent_io::ExternalEventContext::event_id",

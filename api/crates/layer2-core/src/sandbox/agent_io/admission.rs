@@ -8,6 +8,7 @@ use crate::sandbox::AgentOperationError;
 use crate::AgentId;
 
 use super::{AgentCommand, AGENT_IO_SCHEMA_VERSION};
+use cma_conversation_types::sandbox::agent_io::first_message_origin;
 
 pub use crate::resource_access::{ResourceActor as AgentActor, ResourceOwner as AgentOwner};
 
@@ -65,11 +66,7 @@ impl AgentCommandEnvelope {
     }
 
     pub fn is_first_message(&self) -> bool {
-        matches!(self.actor, AgentActor::Trigger { .. })
-            || matches!(
-                self.source.kind,
-                AgentSourceKind::Trigger | AgentSourceKind::Onboarding
-            )
+        first_message_origin(&self.actor, self.source.kind)
     }
 
     pub fn is_ordinary_append(&self) -> bool {

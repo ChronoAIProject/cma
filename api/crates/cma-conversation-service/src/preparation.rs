@@ -25,7 +25,7 @@ impl ResourceCommandExecution {
         let envelope = &command.receipt.envelope;
         let route = preparation_route(
             matches!(envelope.actor, AgentActor::Channel { .. }),
-            super::trigger_execution::is_first_message(command),
+            envelope.is_first_message(),
             matches!(envelope.command, AgentCommand::Message { .. }),
             envelope.has_startup_command_authority(),
         );

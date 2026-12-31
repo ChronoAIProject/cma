@@ -7,10 +7,12 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use crate::sandbox::AgentOperationKind;
-use cma_types::AgentId;
+use cma_types::{resource_access::ResourceActor, AgentId};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(rename_all = "snake_case"))]
 pub enum AgentSourceKind {
     UserInterface,
     Api,
@@ -19,8 +21,9 @@ pub enum AgentSourceKind {
     Channel,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
 pub struct AgentCommandSource {
     pub kind: AgentSourceKind,
     pub reference: String,
@@ -186,4 +189,11 @@ pub fn replay_principal_allowed(principal: Option<&str>) -> bool {
             return false;
         }
     }
+}
+
+// Rule — A Trigger actor or a Trigger or Onboarding source identifies a first message.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures first_message_origin_rule(actor, source, result)))]
+pub fn first_message_origin(actor: &ResourceActor, source: AgentSourceKind) -> bool {
+    matches!(actor, ResourceActor::Trigger { .. })
+        || matches!(source, AgentSourceKind::Trigger | AgentSourceKind::Onboarding)
 }

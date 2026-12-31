@@ -7,7 +7,7 @@ mod external_event;
 mod input;
 
 pub use admission::{
-    AgentAuthorizationRevision, AgentCommandSource, AgentResponseStatus, AgentSourceKind,
+    first_message_origin, AgentAuthorizationRevision, AgentCommandSource, AgentResponseStatus, AgentSourceKind,
     GUILD_LAUNCH_AUTHORITY_PREFIX, STARTUP_COMMAND_AUTHORITY_PREFIX,
 };
 pub use command::AgentInputOrder;

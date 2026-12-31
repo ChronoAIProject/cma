@@ -161,7 +161,7 @@ fn inspect_lineage_target(
 fn command_entry_for(command: &AdmittedAgentCommand) -> CommandEntry {
     command_entry(
         matches!(command.receipt.envelope.actor, AgentActor::Channel { .. }),
-        super::trigger_execution::is_first_message(command),
+        command.receipt.envelope.is_first_message(),
     )
 }
 
