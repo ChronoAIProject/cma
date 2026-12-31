@@ -3,10 +3,7 @@
 use super::{epoch_millis, unavailable, MongoSandboxStore, UsageCheckpointAuthority};
 use cma_usage::sandbox_usage::minute_checkpoint::{paced_cutoff, CHECKPOINT_SECONDS};
 use futures_util::{stream, StreamExt, TryStreamExt};
-use layer2_core::{
-    sandbox::lifecycle::SandboxStatus,
-    sandbox::store::SandboxStoreError,
-};
+use layer2_core::{sandbox::lifecycle::SandboxStatus, sandbox::store::SandboxStoreError};
 use mongodb::bson::doc;
 use sha2::{Digest, Sha256};
 use std::{collections::BTreeMap, sync::Arc, time::Duration};
@@ -180,10 +177,21 @@ impl MongoSandboxStore {
 }
 
 impl LowCheckpointSchedule {
-    pub(super) fn covers(&self, payer: &str, now_ms: u64) -> bool {
-        self.owners
-            .get(payer)
-            .is_some_and(|expires| now_ms < *expires)
+    // formal: no decision — Copy the recorded expiry for the exact payer key.
+    pub(super) fn owner_expiry(&self, payer: &str) -> Option<u64> {
+        self.owners.get(payer).copied()
+    }
+
+    fn covers(&self, payer: &str, now_ms: u64) -> bool {
+        self.owner_expiry(payer)
+            .is_some_and(|expires| now_ms < expires)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn with_owner_for_test(payer: String, expiry_ms: u64) -> Self {
+        let mut schedule = Self::default();
+        schedule.owners.insert(payer, expiry_ms);
+        schedule
     }
 
     fn due(

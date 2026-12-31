@@ -10,8 +10,8 @@ use cma_am_mongo_primitives::guarded::{
 };
 use cma_usage::checkpoint_sweep::{
     checkpoint_attempt_plan, checkpoint_commit_plan, checkpoint_exhausted, checkpoint_step,
-    CheckpointAbort, CheckpointAttempt, CheckpointAttemptPlan, CheckpointCommit,
-    CheckpointCommitPlan, CheckpointConflicts, CheckpointFailure,
+    skip_periodic_checkpoint, CheckpointAbort, CheckpointAttempt, CheckpointAttemptPlan,
+    CheckpointCommit, CheckpointCommitPlan, CheckpointConflicts, CheckpointFailure,
 };
 use cma_usage::sandbox_usage::minute_checkpoint::{minute_record_at, CheckpointWatermark};
 use futures_util::TryStreamExt;
@@ -139,7 +139,7 @@ impl MongoSandboxStore {
         }
     }
 
-    // formal: blocked — Advance the MongoDB page cursor only after the proved checkpoint decision permits it. | cma_usage::checkpoint_sweep::checkpoint_step
+    // formal: blocked — Read each MongoDB page and use skip_periodic_checkpoint and checkpoint_step to decide whether to advance. | store::sandbox_mongo_integration_tests::sandbox_usage_tests::sandbox_usage_checkpoint_sweep_continues_after_persistent_identity_conflict
     pub(in crate::store) async fn checkpoint_usage(
         &self,
         schedule: &tokio::sync::watch::Receiver<LowCheckpointSchedule>,
@@ -160,9 +160,16 @@ impl MongoSandboxStore {
             while let Some(document) = cursor.try_next().await.map_err(unavailable)? {
                 let at = observation_time();
                 let authority = UsageCheckpointAuthority::read(&document)?;
-                let is_active =
-                    document.get_str("status").ok() == Some(SandboxStatus::Active.as_str());
-                if !is_active || !schedule.borrow().covers(&authority.owner, epoch_millis()) {
+                let skip = {
+                    let schedule = schedule.borrow();
+                    let now_ms = epoch_millis();
+                    skip_periodic_checkpoint(
+                        document.get_str("status").ok(),
+                        schedule.owner_expiry(&authority.owner),
+                        now_ms,
+                    )
+                };
+                if !skip {
                     let result = self
                         .checkpoint_usage_detailed(
                             &authority.sandbox_id,

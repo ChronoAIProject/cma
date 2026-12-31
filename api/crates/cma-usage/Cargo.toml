@@ -299,6 +299,7 @@ check = "exports"
 text = "Choose checkpoint transaction effects, advance the periodic scan after isolated conflicts, and preserve other errors."
 items = [
     "checkpoint_sweep", "checkpoint_sweep::checkpoint_step",
+    "checkpoint_sweep::skip_periodic_checkpoint",
     "checkpoint_sweep::checkpoint_attempt_plan", "checkpoint_sweep::checkpoint_commit_plan",
     "checkpoint_sweep::checkpoint_exhausted",
     "checkpoint_sweep::CheckpointAttempt", "checkpoint_sweep::CheckpointAttempt::ReadOnly",
