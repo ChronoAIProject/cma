@@ -1,0 +1,7 @@
+--- a/src/provider/home_creation_policy.rs
++++ b/src/provider/home_creation_policy.rs
+@@ -111,3 +111,3 @@
+     match observed {
+-        Ok(Some(claim)) => HomeRecovery::Existing(claim),
++        Ok(Some(_)) => HomeRecovery::PostFailed(post_error),
+         Ok(None) => HomeRecovery::PostFailed(post_error),

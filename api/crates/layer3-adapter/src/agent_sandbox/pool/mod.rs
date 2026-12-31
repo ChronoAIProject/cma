@@ -79,7 +79,7 @@ pub use v2_control::{
 pub use v2_mock::{MockNativePoolControlV2, MockWarmPoolAdapter, MockWarmPoolFault};
 pub use v2_trace::{PoolReconcileTrace, PoolWriteDecision, ProviderWrite};
 pub(crate) use cma_sandbox_adapter::NATIVE_HOME_ANNOTATION;
-pub(crate) const NATIVE_HOME_REQUEST_LABEL: &str = "cma/home-request";
+pub(crate) use cma_sandbox_adapter::home_native_recovery::NATIVE_HOME_REQUEST_LABEL;
 pub(super) use model::contains as contains_spec;
 pub(super) use runtime::RUNTIME_REQUEST_ANNOTATION;
 

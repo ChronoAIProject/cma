@@ -1,0 +1,7 @@
+--- a/src/provider/home_native_recovery_policy.rs
++++ b/src/provider/home_native_recovery_policy.rs
+@@ -79,3 +79,3 @@
+     }
+-    Some(&digest[..52])
++    Some(&digest[..51])
+ }

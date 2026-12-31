@@ -1,0 +1,7 @@
+--- a/src/provider/home_inventory_policy.rs
++++ b/src/provider/home_inventory_policy.rs
+@@ -26,3 +26,3 @@
+     }
+-    if prior == Some(cursor) {
++    if prior.is_some() {
+         return Err("durable home inventory did not advance");

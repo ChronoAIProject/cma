@@ -1,5 +1,6 @@
 use k8s_openapi::api::core::v1::{PersistentVolumeClaim, Pod};
-use kube::api::{Api, DeleteParams, DynamicObject, PostParams, Preconditions};
+use cma_sandbox_adapter::home_inventory::{HomeInventory, HomeInventoryError};
+use kube::api::{Api, DeleteParams, DynamicObject, Preconditions};
 use kube::core::{ApiResource, GroupVersionKind};
 
 use crate::{
@@ -10,10 +11,7 @@ use crate::{
 #[path = "home_volume_identity.rs"]
 mod identity;
 
-#[path = "home_native_recovery.rs"]
-mod native_recovery;
-
-#[path = "home_original_claim.rs"]
+#[path = "home_original_claim_caller.rs"]
 mod original_claim;
 
 #[path = "home_finality_receipts.rs"]
@@ -41,6 +39,33 @@ pub struct PersistentHomeVolumes {
 }
 
 impl PersistentHomeVolumes {
+    // formal: core — Validate the typed request, then translate the provider inventory result. | cma_sandbox_adapter::home_native_recovery_policy::native_home_recovery_page
+    pub(crate) async fn recover_native_claim(
+        claims: &Api<PersistentVolumeClaim>,
+        namespace: &str,
+        controller: &str,
+        request: &HomeVolumeRequest,
+    ) -> Result<Option<PersistentVolumeClaim>> {
+        use cma_sandbox_adapter::home_native_recovery::{
+            recover_native_claim, NativeHomeRecoveryError,
+        };
+
+        request.validate()?;
+        recover_native_claim(
+            claims,
+            controller,
+            &request.computed_sha256(),
+            |claim| identity::validate_claim(namespace, controller, request, claim).map(|_| ()),
+        )
+        .await
+        .map_err(|error| match error {
+            NativeHomeRecoveryError::List(error) => failure("recover native durable home", error),
+            NativeHomeRecoveryError::Claim(error) => error,
+            NativeHomeRecoveryError::Rejected(detail) => AdapterError::Rejected(detail.into()),
+            NativeHomeRecoveryError::Unavailable(detail) => AdapterError::Unavailable(detail.into()),
+        })
+    }
+
     fn validate_request_scope(&self, request: &HomeVolumeRequest) -> Result<()> {
         request.validate()?;
         if request.policy.is_native_vct() {
@@ -266,7 +291,7 @@ impl HomeVolumeStore for PersistentHomeVolumes {
     }
 
     async fn inventory(&self) -> Result<Vec<HomeVolumeAttachment>> {
-        let mut cursor = inventory::Cursor::new(self.clone());
+        let mut cursor = HomeVolumeInventoryCursor::new(self.clone());
         loop {
             if let Some(items) = crate::InventoryCursor::advance(&mut cursor).await? {
                 return Ok(items);
@@ -275,7 +300,7 @@ impl HomeVolumeStore for PersistentHomeVolumes {
     }
 
     fn inventory_cursor(&self) -> Option<Box<dyn crate::InventoryCursor<HomeVolumeAttachment>>> {
-        Some(Box::new(inventory::Cursor::new(self.clone())))
+        Some(Box::new(HomeVolumeInventoryCursor::new(self.clone())))
     }
 
     async fn prepare(&self, request: &HomeVolumeRequest) -> Result<HomeVolumeReceipt> {
@@ -388,5 +413,43 @@ fn failure(operation: &str, error: kube::Error) -> AdapterError {
 #[path = "home_volumes_tests.rs"]
 mod tests;
 
-#[path = "home_inventory.rs"]
-mod inventory;
+struct HomeVolumeInventoryCursor {
+    store: PersistentHomeVolumes,
+    inventory: HomeInventory<HomeVolumeAttachment>,
+}
+
+impl HomeVolumeInventoryCursor {
+    // formal: no decision — Construct a checkpoint from the existing controller and retain the original store.
+    fn new(store: PersistentHomeVolumes) -> Self {
+        let inventory = HomeInventory::new(&store.controller);
+        Self { store, inventory }
+    }
+}
+
+#[async_trait::async_trait]
+impl crate::InventoryCursor<HomeVolumeAttachment> for HomeVolumeInventoryCursor {
+    // formal: core — Obtain the timed provider inventory page and apply typed claim validation. | cma_sandbox_adapter::home_inventory_policy::durable_home_cursor
+    async fn advance(&mut self) -> Result<Option<Vec<HomeVolumeAttachment>>> {
+        use crate::inventory_cursor::{request, Child};
+
+        let page = request(Child::RouteList, async {
+            self.store
+                .claims
+                .list(self.inventory.list_params())
+                .await
+                .map_err(|error| failure("list durable home authority", error))
+        })
+        .await?;
+        self.inventory
+            .accept_page(page, |claim| {
+                let request = identity::recorded_request(claim)?;
+                let receipt = self.store.receipt(&request, claim)?;
+                receipt.validate_for(&request)?;
+                Ok((request.volume_id.clone(), HomeVolumeAttachment { request, receipt }))
+            })
+            .map_err(|error| match error {
+                HomeInventoryError::Claim(error) => error,
+                HomeInventoryError::Rejected(message) => AdapterError::Rejected(message.into()),
+            })
+    }
+}

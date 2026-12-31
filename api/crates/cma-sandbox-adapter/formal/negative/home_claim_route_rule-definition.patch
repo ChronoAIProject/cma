@@ -1,0 +1,7 @@
+--- a/src/provider/home_creation_policy_spec.rs
++++ b/src/provider/home_creation_policy_spec.rs
+@@ -18,3 +18,3 @@
+         HomeClaimRoute::Create => existing is None,
+-        HomeClaimRoute::Recover(claim) => !require_ack && existing == Some(claim),
++        HomeClaimRoute::Recover(claim) => existing == Some(claim),
+         HomeClaimRoute::AlreadyPresent => require_ack && existing is Some,

@@ -1,0 +1,7 @@
+--- a/src/provider/home_creation_policy.rs
++++ b/src/provider/home_creation_policy.rs
+@@ -84,3 +84,3 @@
+         (None, None) => true,
+-        (Some(requested), Some(observed)) => requested == observed,
++        (Some(requested), Some(observed)) => requested != observed,
+         _ => false,

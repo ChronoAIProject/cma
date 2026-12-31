@@ -1,0 +1,7 @@
+--- a/src/provider/home_creation_policy.rs
++++ b/src/provider/home_creation_policy.rs
+@@ -8,3 +8,3 @@
+ pub fn home_recovered_claim_allowed(deleting: bool) -> bool {
+-    !deleting
++    deleting
+ }

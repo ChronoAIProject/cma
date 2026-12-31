@@ -1,0 +1,7 @@
+--- a/src/provider/home_creation_policy.rs
++++ b/src/provider/home_creation_policy.rs
+@@ -53,3 +53,3 @@
+         (Err(error), false) => HomePostRoute::CheckForRecovery(error),
+-        (Err(error), true) => HomePostRoute::Rejected(error),
++        (Err(error), true) => HomePostRoute::CheckForRecovery(error),
+     }

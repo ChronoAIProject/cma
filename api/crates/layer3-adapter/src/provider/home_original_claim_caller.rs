@@ -1,15 +1,21 @@
 use super::*;
 use crate::{HomePreparation, HomeProvisionReceipt};
-
-const DISPATCH_LABEL: &str = "cma/provider-home-dispatch";
+use cma_sandbox_adapter::home_creation_policy::{
+    home_claim_route, home_receipt_route, home_recovered_claim_allowed, HomeClaimRoute,
+    HomeReceiptRoute,
+};
+use cma_sandbox_adapter::home_original_claim::{
+    post_home_claim, HomePostError, HomePostEvidence, DISPATCH_LABEL,
+};
 
 impl PersistentHomeVolumes {
+    // formal: core — Require a live claim before verifying its typed receipt. | cma_sandbox_adapter::home_creation_policy::home_recovered_claim_allowed
     pub(super) fn recovered_claim(
         &self,
         request: &HomeVolumeRequest,
         claim: &PersistentVolumeClaim,
     ) -> Result<HomeVolumeReceipt> {
-        if claim.metadata.deletion_timestamp.is_some() {
+        if !home_recovered_claim_allowed(claim.metadata.deletion_timestamp.is_some()) {
             return Err(AdapterError::Unavailable(
                 "durable home is being released".into(),
             ));
@@ -17,6 +23,7 @@ impl PersistentHomeVolumes {
         self.receipt(request, claim)
     }
 
+    // formal: core — Prepare the original request and issue a receipt only from verified acknowledgement. | cma_sandbox_adapter::home_creation_policy::home_receipt_route
     pub(super) async fn plan_claim<'a>(
         &'a self,
         request: &'a HomeVolumeRequest,
@@ -28,15 +35,18 @@ impl PersistentHomeVolumes {
         let marker = operation
             .map(crate::provider::dispatch_marker)
             .transpose()?;
-        if let Some(claim) = self.read(request).await? {
-            if require_ack {
+        match home_claim_route(self.read(request).await?, require_ack) {
+            HomeClaimRoute::AlreadyPresent => {
                 return Err(AdapterError::Unavailable(
                     "existing home cannot acquire original creation acknowledgement".into(),
                 ));
             }
-            return Ok(HomePreparation::Existing(
-                self.recovered_claim(request, &claim)?,
-            ));
+            HomeClaimRoute::Recover(claim) => {
+                return Ok(HomePreparation::Existing(
+                    self.recovered_claim(request, &claim)?,
+                ));
+            }
+            HomeClaimRoute::Create => {}
         }
         let mut desired = identity::desired_claim(&self.namespace, &self.controller, request)?;
         if let Some(marker) = &marker {
@@ -50,37 +60,43 @@ impl PersistentHomeVolumes {
             .map(|_| crate::agent_sandbox::single_create_request(&self.claims, &desired))
             .transpose()?;
         Ok(HomePreparation::Create(Box::pin(async move {
-            let response = match original_post {
-                Some(request) => self.client.request(request).await,
-                None => self.claims.create(&PostParams::default(), &desired).await,
-            };
-            let claim = match response {
-                Ok(claim) => claim,
-                Err(error) => {
-                    if !require_ack {
-                        if let Some(claim) = self.read(request).await? {
-                            return Ok((self.recovered_claim(request, &claim)?, None));
-                        }
-                    }
+            let claim = match post_home_claim(
+                &self.claims,
+                &self.client,
+                &desired,
+                original_post,
+                require_ack,
+                self.read(request),
+            )
+            .await
+            {
+                Ok(HomePostEvidence::Acknowledged(claim)) => claim,
+                Ok(HomePostEvidence::Recovered(claim)) => {
+                    return Ok((self.recovered_claim(request, &claim)?, None));
+                }
+                Err(HomePostError::Post(error)) => {
                     return Err(failure("allocate durable home", error));
                 }
+                Err(HomePostError::Recovery(error)) => return Err(error),
             };
             let receipt = self.receipt(request, &claim)?;
-            if claim.metadata.deletion_timestamp.is_some() {
-                return Err(invalid());
-            }
-            let Some(operation_id) = operation else {
-                return Ok((receipt, None));
-            };
-            if claim
+            let observed_marker = claim
                 .metadata
                 .labels
                 .as_ref()
                 .and_then(|labels| labels.get(DISPATCH_LABEL))
-                != marker.as_ref()
-            {
-                return Err(invalid());
-            }
+                .map(String::as_str);
+            let (operation_id, version) = match home_receipt_route(
+                claim.metadata.deletion_timestamp.is_some(),
+                operation,
+                marker.as_deref(),
+                observed_marker,
+                claim.metadata.resource_version.as_deref(),
+            ) {
+                Some(HomeReceiptRoute::WithReceipt { operation, version }) => (operation, version),
+                Some(HomeReceiptRoute::WithoutReceipt) => return Ok((receipt, None)),
+                None => return Err(invalid()),
+            };
             let result = HomeProvisionReceipt {
                 provider_scope: self.scope.clone(),
                 home: HomeVolumeAttachment {
@@ -88,11 +104,7 @@ impl PersistentHomeVolumes {
                     receipt: receipt.clone(),
                 },
                 operation_id: operation_id.to_owned(),
-                creation_resource_version: claim
-                    .metadata
-                    .resource_version
-                    .clone()
-                    .ok_or_else(invalid)?,
+                creation_resource_version: version.to_owned(),
                 creation_response_sha256: crate::provider_request_digest(&claim)?,
             };
             result.validate()?;
@@ -100,6 +112,7 @@ impl PersistentHomeVolumes {
         })))
     }
 }
+// formal: no decision — Construct the original receipt refusal.
 fn invalid() -> AdapterError {
     AdapterError::Rejected("original home creation response is invalid".into())
 }

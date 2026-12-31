@@ -59,6 +59,36 @@ async fn original_home_creation_requires_actual_post_acknowledgement() {
 }
 
 #[tokio::test]
+async fn original_home_refuses_incomplete_or_releasing_claim_evidence() {
+    let operation = "home-original-dispatch";
+    for failure in ["marker", "version", "deleting"] {
+        let mut created = claim("11", "original-claim-uid");
+        let marker = if failure == "marker" {
+            "different-operation".into()
+        } else {
+            crate::provider::dispatch_marker(operation).unwrap()
+        };
+        created.metadata.labels.as_mut().unwrap().insert(DISPATCH_LABEL.into(), marker);
+        if failure == "version" {
+            created.metadata.resource_version = None;
+        }
+        if failure == "deleting" {
+            created.metadata.deletion_timestamp = serde_json::from_value(json!("2026-12-31T00:00:00Z")).unwrap();
+        }
+        let fixture = serve(vec![template(), status(404), row(created)]).await;
+        assert!(matches!(fixture.store.prepare_receipted(&request(), operation).await,
+            Err(AdapterError::Rejected(message)) if message == "original home creation response is invalid"));
+        assert_eq!(fixture.finish().await.len(), 3);
+    }
+    let mut releasing = claim("11", "original-claim-uid");
+    releasing.metadata.deletion_timestamp = serde_json::from_value(json!("2026-12-31T00:00:00Z")).unwrap();
+    let fixture = serve(vec![template(), row(releasing)]).await;
+    assert!(matches!(fixture.store.prepare(&request()).await,
+        Err(AdapterError::Unavailable(message)) if message == "durable home is being released"));
+    assert_eq!(fixture.finish().await.len(), 2);
+}
+
+#[tokio::test]
 async fn original_home_delete_ack_and_claim_absence_use_only_namespaced_pvc_authority() {
     let fixture = serve(vec![
         row(claim("12", "original-claim-uid")),

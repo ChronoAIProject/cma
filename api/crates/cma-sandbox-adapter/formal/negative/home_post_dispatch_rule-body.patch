@@ -1,0 +1,7 @@
+--- a/src/provider/home_creation_policy.rs
++++ b/src/provider/home_creation_policy.rs
+@@ -20,3 +20,3 @@
+     match prepared {
+-        Some(request) => HomePostDispatch::Prepared(request),
++        Some(_) => HomePostDispatch::Ordinary,
+         None => HomePostDispatch::Ordinary,

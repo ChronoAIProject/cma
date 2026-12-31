@@ -1,0 +1,7 @@
+--- a/src/provider/home_native_recovery_policy_spec.rs
++++ b/src/provider/home_native_recovery_policy_spec.rs
+@@ -6,3 +6,3 @@
+ ) -> bool {
+-    accepted <==> (previous is None && annotation is Some && (match observed {
++    accepted ==> (previous is None && annotation is Some && (match observed {
+         Some(value) => value@ == expected@,

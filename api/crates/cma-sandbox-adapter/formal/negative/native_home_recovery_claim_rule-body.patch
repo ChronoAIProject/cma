@@ -1,0 +1,7 @@
+--- a/src/provider/home_native_recovery_policy.rs
++++ b/src/provider/home_native_recovery_policy.rs
+@@ -27,3 +27,3 @@
+     previous.is_none()
+-        && annotation.is_some()
++        && annotation.is_none()
+         && match observed_label {
