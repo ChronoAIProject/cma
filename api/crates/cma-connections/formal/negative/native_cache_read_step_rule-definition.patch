@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -1273,3 +1273,3 @@
+             &&& used as int + observed->Ok_0 as int <= usize::MAX
+-                ==> next as int == used as int + observed->Ok_0 as int
++                ==> next as int <= used as int + observed->Ok_0 as int
+             &&& used as int + observed->Ok_0 as int > usize::MAX

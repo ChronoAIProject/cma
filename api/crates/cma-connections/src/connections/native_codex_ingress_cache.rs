@@ -14,7 +14,7 @@ use zeroize::Zeroizing;
 use super::{SecretValue, SubscriptionError, SubscriptionTokens};
 use crate::connections::subscription_tokens::CacheDecodeError;
 
-const MAX_CACHE_BYTES: usize = 128 * 1024;
+const MAX_CACHE_BYTES: usize = crate::rules::NATIVE_CACHE_BYTES as usize;
 const READ_BYTES: usize = MAX_CACHE_BYTES + 1;
 
 /// This owns only the byte buffer and returned cache. The caller must supply
@@ -47,16 +47,16 @@ pub(super) struct CacheRead {
     expect(dead_code, reason = "native cache opener unavailable on this target")
 )]
 impl CacheRead {
+    // formal: core — owned_payload | foreign_root_is_rejected_before_storage_admission
     pub(super) fn admit(
         input: &SharedOwned<SecretValue>,
         policy: &IngressOwnershipPolicy,
     ) -> Result<Self, CacheDecodeError> {
-        if !input.shares_custody_domain(policy) {
-            return Err(AdmissionRefusal::InvalidPlan {
+        crate::rules::owned_payload(input.shares_custody_domain(policy), input).ok_or(
+            AdmissionRefusal::InvalidPlan {
                 phase: "native cache read ownership",
-            }
-            .into());
-        }
+            },
+        )?;
         let storage = policy.admit(IngressClass::Data, read_plan()?)?;
         Ok(Self {
             bytes: Zeroizing::new(vec![0; READ_BYTES]),
@@ -67,46 +67,48 @@ impl CacheRead {
 
     /// Validate the opened object, then read that same descriptor. No path is
     /// reopened and no metadata length is used as an allocation bound.
+    // formal: core — native_opened_cache | non_regular_opened_object_is_rejected
     pub(super) fn read_file(
         self,
         file: &mut File,
     ) -> Result<SharedOwned<SecretValue>, CacheDecodeError> {
-        let metadata = file
-            .metadata()
-            .map_err(|_| CacheDecodeError::Account(SubscriptionError::InvalidAccount))?;
-        if !metadata.is_file() {
-            return Err(CacheDecodeError::Account(SubscriptionError::InvalidAccount));
-        }
+        crate::rules::native_opened_cache(file.metadata().ok().map(|metadata| metadata.is_file()))
+            .map_err(CacheDecodeError::Account)?;
         file.rewind()
             .map_err(|_| CacheDecodeError::Account(SubscriptionError::Unavailable))?;
         self.read(file)
     }
 
+    // formal: core — native_cache_read_step, native_cache_length_fits, native_utf8_result | one_byte_reads_and_interrupted_calls_preserve_the_cache
     fn read(
         mut self,
         reader: &mut impl Read,
     ) -> Result<SharedOwned<SecretValue>, CacheDecodeError> {
+        use crate::rules::NativeCacheReadStep;
         let mut used = 0;
-        while used < READ_BYTES {
-            match reader.read(&mut self.bytes[used..]) {
-                Ok(0) => break,
-                Ok(count) => used += count,
-                Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
-                Err(_) => return Err(CacheDecodeError::Account(SubscriptionError::Unavailable)),
+        while crate::rules::native_frame_remaining(&self.bytes, used).is_some() {
+            let observed = reader
+                .read(&mut self.bytes[used..])
+                .map_err(|error| error.kind() == std::io::ErrorKind::Interrupted);
+            match crate::rules::native_cache_read_step(used, observed, |used, count| used + count) {
+                NativeCacheReadStep::Finish => break,
+                NativeCacheReadStep::Advance(next) => used = next,
+                NativeCacheReadStep::Retry => continue,
+                NativeCacheReadStep::Refuse(error) => return Err(CacheDecodeError::Account(error)),
             }
         }
-        if used > MAX_CACHE_BYTES {
+        if !crate::rules::native_cache_length_fits(used) {
             return Err(CacheDecodeError::Account(SubscriptionError::InvalidAccount));
         }
         // Truncation preserves capacity. UTF-8 validation moves the same backing
         // into String; its unused, initially zeroed suffix contains no input.
         self.bytes.truncate(used);
         let bytes = std::mem::take(&mut *self.bytes);
-        let text = match String::from_utf8(bytes) {
+        let text = match crate::rules::native_utf8_result(String::from_utf8(bytes)) {
             Ok(text) => text,
-            Err(error) => {
+            Err((error, refusal)) => {
                 drop(Zeroizing::new(error.into_bytes()));
-                return Err(CacheDecodeError::Account(SubscriptionError::Unavailable));
+                return Err(CacheDecodeError::Account(refusal));
             }
         };
         let cache = self.storage.initialize(|| SecretValue::new(text));
@@ -120,6 +122,7 @@ impl CacheRead {
     }
 }
 
+// formal: core — retained_read_bytes | exact_limit_preserves_original_bytes_and_owner
 fn read_plan() -> Result<AllocationPlan, AdmissionRefusal> {
     crate::connections::ingress_plan(
         "native original cache read",

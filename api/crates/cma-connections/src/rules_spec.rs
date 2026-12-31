@@ -1219,4 +1219,74 @@ pub open spec fn native_login_failure_rule(error: SubscriptionError, result: Log
     &&& (result is Cancelled) <==> error is Cancelled
 }
 
+pub open spec fn native_request_wire_rule(
+    request: NativeRefreshRequest, version: &str, result: NativeRequestWire,
+) -> bool {
+    match result {
+        NativeRequestWire::Initialize { id, method, client_name, version: sent, experimental_api } => {
+            &&& request == NativeRefreshRequest::Initialize { id }
+            &&& method@ == "initialize"@
+            &&& client_name@ == "cma_subscription_connection"@
+            &&& sent@ == version@
+            &&& !experimental_api
+        },
+        NativeRequestWire::Initialized { method } => {
+            request is Initialized && method@ == "initialized"@
+        },
+        NativeRequestWire::ReadAccount { id, method, refresh_token } => {
+            request == NativeRefreshRequest::ReadAccount { id } && method@ == "account/read"@ && refresh_token
+        },
+    }
+}
+
+pub open spec fn native_request_suffix_rule<E>(serialized: Result<(), E>, result: Result<&[u8], E>) -> bool {
+    match result {
+        Ok(bytes) => serialized is Ok && bytes@ =~= seq![10u8],
+        Err(error) => serialized == Err(error),
+    }
+}
+
+pub open spec fn native_opened_cache_rule(regular: Option<bool>, result: Result<(), SubscriptionError>) -> bool {
+    &&& (result is Ok) <==> regular == Some(true)
+    &&& (result is Err) ==> result == Err(SubscriptionError::InvalidAccount)
+}
+
+#[verifier::prophetic]
+pub open spec fn native_cache_read_overflow_available<F: FnOnce(usize, usize) -> usize>(
+    used: usize, observed: Result<usize, bool>, overflow: F,
+) -> bool {
+    match observed {
+        Ok(count) => used as int + count as int > usize::MAX ==> overflow.requires((used, count)),
+        _ => true,
+    }
+}
+
+#[verifier::prophetic]
+pub open spec fn native_cache_read_step_rule<F: FnOnce(usize, usize) -> usize>(
+    used: usize, observed: Result<usize, bool>, overflow: F, result: NativeCacheReadStep,
+) -> bool {
+    match result {
+        NativeCacheReadStep::Finish => observed == Ok(0),
+        NativeCacheReadStep::Advance(next) => {
+            &&& observed is Ok
+            &&& observed->Ok_0 > 0
+            &&& used as int + observed->Ok_0 as int <= usize::MAX
+                ==> next as int == used as int + observed->Ok_0 as int
+            &&& used as int + observed->Ok_0 as int > usize::MAX
+                ==> overflow.ensures((used, observed->Ok_0), next)
+        },
+        NativeCacheReadStep::Retry => observed == Err(true),
+        NativeCacheReadStep::Refuse(error) => observed == Err(false) && error is Unavailable,
+    }
+}
+
+pub open spec fn native_utf8_result_rule<T, E>(
+    observed: Result<T, E>, result: Result<T, (E, SubscriptionError)>,
+) -> bool {
+    match result {
+        Ok(text) => observed == Ok(text),
+        Err((bytes, error)) => observed == Err(bytes) && error is Unavailable,
+    }
+}
+
 }

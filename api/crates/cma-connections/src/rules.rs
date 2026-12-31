@@ -2201,3 +2201,98 @@ pub fn native_login_failure(error: SubscriptionError) -> LoginFailure {
         _ => LoginFailure::Failed,
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum NativeRequestWire<'a> {
+    Initialize {
+        id: u64,
+        method: &'static str,
+        client_name: &'static str,
+        version: &'a str,
+        experimental_api: bool,
+    },
+    Initialized {
+        method: &'static str,
+    },
+    ReadAccount {
+        id: u64,
+        method: &'static str,
+        refresh_token: bool,
+    },
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures native_request_wire_rule(request, version, result)))]
+pub fn native_request_wire(request: NativeRefreshRequest, version: &str) -> NativeRequestWire<'_> {
+    match request {
+        NativeRefreshRequest::Initialize { id } => NativeRequestWire::Initialize {
+            id,
+            method: "initialize",
+            client_name: "cma_subscription_connection",
+            version,
+            experimental_api: false,
+        },
+        NativeRefreshRequest::Initialized => NativeRequestWire::Initialized {
+            method: "initialized",
+        },
+        NativeRefreshRequest::ReadAccount { id } => NativeRequestWire::ReadAccount {
+            id,
+            method: "account/read",
+            refresh_token: true,
+        },
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures native_request_suffix_rule(serialized, result)))]
+pub fn native_request_suffix<E>(serialized: Result<(), E>) -> Result<&'static [u8], E> {
+    match serialized {
+        Ok(()) => Ok(b"\n"),
+        Err(error) => Err(error),
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures native_opened_cache_rule(regular, result)))]
+pub fn native_opened_cache(regular: Option<bool>) -> Result<(), SubscriptionError> {
+    if regular == Some(true) {
+        Ok(())
+    } else {
+        Err(SubscriptionError::InvalidAccount)
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum NativeCacheReadStep {
+    Finish,
+    Advance(usize),
+    Retry,
+    Refuse(SubscriptionError),
+}
+
+/// Classify one read and retain the exact cursor. The overflow callback retains
+/// ordinary Rust addition behavior if a reader reports an impossible count.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    requires native_cache_read_overflow_available(used, observed, overflow),
+    ensures native_cache_read_step_rule(used, observed, overflow, result),
+))]
+pub fn native_cache_read_step<F: FnOnce(usize, usize) -> usize>(
+    used: usize,
+    observed: Result<usize, bool>,
+    overflow: F,
+) -> NativeCacheReadStep {
+    match observed {
+        Ok(0) => NativeCacheReadStep::Finish,
+        Ok(count) => NativeCacheReadStep::Advance(match used.checked_add(count) {
+            Some(next) => next,
+            None => overflow(used, count),
+        }),
+        Err(true) => NativeCacheReadStep::Retry,
+        Err(false) => NativeCacheReadStep::Refuse(SubscriptionError::Unavailable),
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures native_utf8_result_rule(observed, result)))]
+pub fn native_utf8_result<T, E>(observed: Result<T, E>) -> Result<T, (E, SubscriptionError)> {
+    match observed {
+        Ok(text) => Ok(text),
+        Err(bytes) => Err((bytes, SubscriptionError::Unavailable)),
+    }
+}

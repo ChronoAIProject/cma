@@ -1,0 +1,14 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -1287,6 +1287,6 @@
+         Ok(text) => observed == Ok(text),
+-        Err((bytes, error)) => observed == Err(bytes) && error is Unavailable,
+-    }
+-}
+-
+-}
++        Err((bytes, _)) => observed == Err(bytes),
++    }
++}
++
++}

@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -2283,3 +2283,3 @@
+         Ok(count) => NativeCacheReadStep::Advance(match used.checked_add(count) {
+-            Some(next) => next,
++            Some(_) => used,
+             None => overflow(used, count),

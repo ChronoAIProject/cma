@@ -19,6 +19,7 @@ pub(super) enum NativeFrameError {
 }
 
 impl From<AdmissionRefusal> for NativeFrameError {
+    // formal: no decision — Carry the original adapter refusal in its error variant.
     fn from(error: AdmissionRefusal) -> Self {
         Self::Refused(error)
     }
@@ -43,6 +44,7 @@ pub(super) struct NativeFrameStream<R> {
     expect(dead_code, reason = "native protocol stream qualification pending")
 )]
 impl<R: AsyncBufRead + Unpin + Send + 'static> NativeFrameStream<R> {
+    // formal: no decision — Construct a fresh usable stream around the original reader.
     pub(super) fn new(reader: R) -> Self {
         Self {
             reader,
@@ -50,6 +52,7 @@ impl<R: AsyncBufRead + Unpin + Send + 'static> NativeFrameStream<R> {
         }
     }
 
+    // formal: no decision — Read the retained stream flag.
     pub(super) fn is_usable(&self) -> bool {
         self.usable
     }
@@ -60,16 +63,16 @@ impl<R: AsyncBufRead + Unpin + Send + 'static> NativeFrameStream<R> {
     expect(dead_code, reason = "native protocol worker qualification pending")
 )]
 impl NativeFrameRead {
+    // formal: core — owned_payload | foreign_scope_is_rejected_before_buffer_construction
     pub(super) fn admit(
         source: &IngressWorkScope,
         policy: &IngressOwnershipPolicy,
     ) -> Result<Self, NativeFrameError> {
-        if !source.shares_custody_domain(policy) {
-            return Err(AdmissionRefusal::InvalidPlan {
+        crate::rules::owned_payload(source.shares_custody_domain(policy), source).ok_or(
+            AdmissionRefusal::InvalidPlan {
                 phase: "native frame byte ownership",
-            }
-            .into());
-        }
+            },
+        )?;
         let storage = policy.admit(IngressClass::Data, frame_plan()?)?;
         Ok(Self {
             bytes: Zeroizing::new(vec![0; READ_BYTES]),
@@ -139,6 +142,7 @@ impl NativeFrameRead {
     }
 }
 
+// formal: core — retained_read_bytes | exact_limit_preserves_bytes_and_custody
 fn frame_plan() -> Result<AllocationPlan, AdmissionRefusal> {
     crate::connections::ingress_plan(
         "native original frame bytes",

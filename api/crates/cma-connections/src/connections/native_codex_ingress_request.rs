@@ -11,13 +11,17 @@ use zeroize::Zeroizing;
 
 use super::{ingress_protocol::NativeFrameError, SecretValue};
 
-use crate::rules::{native_request_bytes, write_native_request, NativeRefreshRequest};
+use crate::rules::{
+    native_request_bytes, native_request_suffix, native_request_wire, owned_payload,
+    write_native_request, NativeRefreshRequest, NativeRequestWire,
+};
 
 #[cfg_attr(
     not(test),
     expect(dead_code, reason = "native refresh request qualification pending")
 )]
 impl NativeRefreshRequest {
+    // formal: core — native_request_bytes | all_messages_match_exact_legacy_bytes_at_id_boundaries
     pub(super) fn encode_owned(
         self,
         source: &IngressWorkScope,
@@ -35,40 +39,44 @@ impl NativeRefreshRequest {
         })
     }
 
+    // formal: core — native_request_wire | all_messages_match_exact_legacy_bytes_at_id_boundaries
     fn write(self, writer: &mut BoundedWriter<'_>, version: &str) -> serde_json::Result<()> {
         #[cfg(test)]
         tests::SERIALIZER_ENTRIES.with(|entries| entries.set(entries.get() + 1));
-        match self {
-            Self::Initialize { id } => serde_json::to_writer(
+        match native_request_wire(self, version) {
+            NativeRequestWire::Initialize {
+                id,
+                method,
+                client_name,
+                version,
+                experimental_api,
+            } => serde_json::to_writer(
                 writer,
                 &Request {
                     id,
-                    method: "initialize",
+                    method,
                     params: Initialize {
                         client_info: ClientInfo {
-                            name: "cma_subscription_connection",
+                            name: client_name,
                             version,
                         },
-                        capabilities: Capabilities {
-                            experimental_api: false,
-                        },
+                        capabilities: Capabilities { experimental_api },
                     },
                 },
             ),
-            Self::Initialized => serde_json::to_writer(
-                writer,
-                &Notification {
-                    method: "initialized",
-                },
-            ),
-            Self::ReadAccount { id } => serde_json::to_writer(
+            NativeRequestWire::Initialized { method } => {
+                serde_json::to_writer(writer, &Notification { method })
+            }
+            NativeRequestWire::ReadAccount {
+                id,
+                method,
+                refresh_token,
+            } => serde_json::to_writer(
                 writer,
                 &Request {
                     id,
-                    method: "account/read",
-                    params: ReadAccount {
-                        refresh_token: true,
-                    },
+                    method,
+                    params: ReadAccount { refresh_token },
                 },
             ),
         }
@@ -118,17 +126,17 @@ struct RequestBuffer {
 }
 
 impl RequestBuffer {
+    // formal: core — owned_payload | foreign_roots_refuse_request_admission
     fn admit(
         source: &IngressWorkScope,
         policy: &IngressOwnershipPolicy,
         capacity: usize,
     ) -> Result<Self, NativeFrameError> {
-        if !source.shares_custody_domain(policy) {
-            return Err(AdmissionRefusal::InvalidPlan {
+        owned_payload(source.shares_custody_domain(policy), source).ok_or(
+            AdmissionRefusal::InvalidPlan {
                 phase: "native refresh request ownership",
-            }
-            .into());
-        }
+            },
+        )?;
         let storage = policy.admit(IngressClass::Data, request_plan(capacity)?)?;
         Ok(Self {
             bytes: Zeroizing::new(vec![0; capacity]),
@@ -136,21 +144,22 @@ impl RequestBuffer {
         })
     }
 
+    // formal: core — native_request_suffix | exact_capacity_and_one_byte_short_include_newline
     fn encode(
         self,
         request: NativeRefreshRequest,
         version: &str,
     ) -> Result<SharedOwned<SecretValue>, NativeFrameError> {
         self.finish(|writer| {
-            request
-                .write(writer, version)
+            let suffix = native_request_suffix(request.write(writer, version))
                 .map_err(|_| NativeFrameError::Unavailable)?;
             writer
-                .write_all(b"\n")
+                .write_all(suffix)
                 .map_err(|_| NativeFrameError::Unavailable)
         })
     }
 
+    // formal: core — request_output_bytes | invalid_utf8_test_writer_returns_static_failure
     fn finish(
         mut self,
         write: impl FnOnce(&mut BoundedWriter<'_>) -> Result<(), NativeFrameError>,
@@ -195,6 +204,7 @@ impl io::Write for BoundedWriter<'_> {
             .ok_or_else(|| io::ErrorKind::WriteZero.into())
     }
 
+    // formal: no decision — The memory sink has no data to flush.
     fn flush(&mut self) -> io::Result<()> {
         Ok(())
     }

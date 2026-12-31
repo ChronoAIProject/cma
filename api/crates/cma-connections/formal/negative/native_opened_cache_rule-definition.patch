@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -1249,3 +1249,3 @@
+ pub open spec fn native_opened_cache_rule(regular: Option<bool>, result: Result<(), SubscriptionError>) -> bool {
+-    &&& (result is Ok) <==> regular == Some(true)
++    &&& (result is Ok) ==> regular is Some
+     &&& (result is Err) ==> result == Err(SubscriptionError::InvalidAccount)

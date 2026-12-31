@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -2254,3 +2254,3 @@
+ pub fn native_opened_cache(regular: Option<bool>) -> Result<(), SubscriptionError> {
+-    if regular == Some(true) {
++    if regular.is_some() {
+         Ok(())

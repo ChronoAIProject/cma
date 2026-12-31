@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -1243,3 +1243,3 @@
+     match result {
+-        Ok(bytes) => serialized is Ok && bytes@ =~= seq![10u8],
++        Ok(_) => serialized is Ok,
+         Err(error) => serialized == Err(error),

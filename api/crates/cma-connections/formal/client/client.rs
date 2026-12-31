@@ -2000,4 +2000,70 @@ pub fn check_native_login_failure() {
     assert(cancelled is Cancelled); // checks native_login_failure_rule with check_native_login_failure in connections::subscriptions::tests::login_is_owner_bound_resumable_and_cancellation_fences_completion
 }
 
+pub fn check_native_request_wire() {
+    proof {
+        reveal_strlit("initialize"); reveal_strlit("initialized"); reveal_strlit("account/read");
+        reveal_strlit("cma_subscription_connection"); reveal_strlit("synthetic");
+    }
+    let version = "synthetic";
+    let boot = native_request_wire(NativeRefreshRequest::Initialize { id: u64::MAX }, version);
+    let ready = native_request_wire(NativeRefreshRequest::Initialized, version);
+    let account = native_request_wire(NativeRefreshRequest::ReadAccount { id: 0 }, version);
+    assert(match boot {
+        NativeRequestWire::Initialize { id, method, client_name, version, experimental_api } =>
+            id == u64::MAX && method@ == "initialize"@ && client_name@ == "cma_subscription_connection"@
+                && version@ == "synthetic"@ && !experimental_api,
+        _ => false,
+    }); // checks native_request_wire_rule with check_native_request_wire in connections::native_codex::ingress_request::tests::all_messages_match_exact_legacy_bytes_at_id_boundaries
+    assert(match ready {
+        NativeRequestWire::Initialized { method } => method@ == "initialized"@,
+        _ => false,
+    });
+    assert(match account {
+        NativeRequestWire::ReadAccount { id, method, refresh_token } =>
+            id == 0 && method@ == "account/read"@ && refresh_token,
+        _ => false,
+    });
+}
+
+pub fn check_native_request_suffix() {
+    let complete = native_request_suffix::<u64>(Ok(()));
+    let failed = native_request_suffix(Err(17u64));
+    assert(failed == Err(17));
+    assert(complete is Ok && complete->Ok_0@ =~= seq![10u8]); // checks native_request_suffix_rule with check_native_request_suffix in connections::native_codex::ingress_request::tests::exact_capacity_and_one_byte_short_include_newline
+}
+
+pub fn check_native_opened_cache() {
+    let regular = native_opened_cache(Some(true));
+    let directory = native_opened_cache(Some(false));
+    let lost_metadata = native_opened_cache(None);
+    assert(regular == Ok(()));
+    assert(directory == Err(SubscriptionError::InvalidAccount) && lost_metadata == directory); // checks native_opened_cache_rule with check_native_opened_cache in connections::native_codex::ingress_cache::tests::non_regular_opened_object_is_rejected
+}
+
+fn preserve_read_overflow(_: usize, _: usize) -> (next: usize)
+    ensures next == 7,
+{
+    7
+}
+
+pub fn check_native_cache_read_step() {
+    let eof = native_cache_read_step(0, Ok(0), preserve_read_overflow);
+    let advanced = native_cache_read_step(1, Ok(2), preserve_read_overflow);
+    let interrupted = native_cache_read_step(1, Err(true), preserve_read_overflow);
+    let failed = native_cache_read_step(1, Err(false), preserve_read_overflow);
+    let overflow = native_cache_read_step(usize::MAX, Ok(1), preserve_read_overflow);
+    assert(eof is Finish && interrupted is Retry);
+    assert(advanced is Advance && advanced->Advance_0 == 3); // checks native_cache_read_step_rule with check_native_cache_read_step in connections::native_codex::ingress_cache::tests::one_byte_reads_and_interrupted_calls_preserve_the_cache
+    assert(failed is Refuse && failed->Refuse_0 is Unavailable);
+    assert(overflow is Advance && overflow->Advance_0 == 7);
+}
+
+pub fn check_native_utf8_result() {
+    let logical = native_utf8_result::<u64, u8>(Ok(11));
+    let invalid = native_utf8_result::<u64, u8>(Err(3));
+    assert(logical == Ok(11));
+    assert(invalid == Err((3, SubscriptionError::Unavailable))); // checks native_utf8_result_rule with check_native_utf8_result in connections::native_codex::ingress_cache::tests::invalid_utf8_keeps_legacy_unavailable_classification
+}
+
 }

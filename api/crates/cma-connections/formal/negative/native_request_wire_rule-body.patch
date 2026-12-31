@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -2231,3 +2231,3 @@
+             version,
+-            experimental_api: false,
++            experimental_api: true,
+         },
