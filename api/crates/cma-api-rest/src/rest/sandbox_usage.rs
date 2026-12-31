@@ -190,12 +190,13 @@ impl UsageQuery {
 }
 type Service = State<Arc<SandboxUsageService>>;
 
+// formal: core — Preserve the decoded Axum query and use the invalid-page refusal on extraction failure. | sandbox_usage_rules::usage_query
 fn parse_query(
     query: Result<Query<UsageQuery>, QueryRejection>,
 ) -> Result<UsageQuery, UsageReadError> {
-    query
+    crate::sandbox_usage_rules::usage_query(query, SandboxStoreError::InvalidPage)
         .map(|Query(query)| query)
-        .map_err(|_| SandboxStoreError::InvalidPage.into())
+        .map_err(UsageReadError::from)
 }
 
 /// Lifetime allocated resource-time for the authenticated owner.
@@ -282,7 +283,10 @@ async fn list_response(
         .await
     {
         Ok(value) => {
-            let as_of = value.as_of.unwrap_or_else(now);
+            let as_of = match crate::sandbox_usage_rules::usage_snapshot_time(value.as_of) {
+                crate::sandbox_usage_rules::UsageSnapshotTime::Retained(as_of) => as_of,
+                crate::sandbox_usage_rules::UsageSnapshotTime::ReadClock => now(),
+            };
             let items = value
                 .page
                 .items

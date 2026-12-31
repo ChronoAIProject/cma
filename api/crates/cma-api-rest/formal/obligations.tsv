@@ -345,3 +345,5 @@ sandbox_usage_rules::sandbox_usage_observation_time	deciding	statement	Select th
 sandbox_usage_rules::sandbox_usage_page	deciding	statement	Keep the exact cursor and limit, using 50 only when a limit is omitted.	Production postcondition and independent client.	proof	sandbox_usage_page_rule
 sandbox_usage_rules::sandbox_usage_display	deciding	statement	Keep the original resource counters and correspond them to the exact unit divisors used for display.	Production postcondition and independent client.	proof	sandbox_usage_display_rule
 sandbox_usage_rules::sandbox_usage_clock_seconds	deciding	statement	Keep the observed epoch seconds or return zero on the clock conversion error.	Production postcondition and independent client.	proof	sandbox_usage_clock_rule
+sandbox_usage_rules::usage_snapshot_time	deciding	statement	Retain the original snapshot timestamp or indicate the need for a clock reading.	Production postcondition and independent client.	proof	usage_snapshot_time_rule
+sandbox_usage_rules::usage_query	deciding	statement	Keep the original parsed query or supply the invalid-page refusal.	Production postcondition and independent client.	proof	usage_query_rule

@@ -39,4 +39,22 @@ pub fn check_sandbox_usage_clock(observed: Result<u64, ()>) {
     assert((observed is Ok ==> result == observed->Ok_0) && max == u64::MAX);
 }
 
+pub fn check_usage_snapshot_time(retained: Option<u64>) {
+    use cma_api_rest::sandbox_usage_rules::{usage_snapshot_time, UsageSnapshotTime};
+    let result = usage_snapshot_time(retained);
+    let missing = usage_snapshot_time(None);
+    let epoch = usage_snapshot_time(Some(0));
+    assert((retained.is_none() ==> result is ReadClock) && missing is ReadClock); // checks usage_snapshot_time_rule with sandbox_usage_client::check_usage_snapshot_time in sandbox_usage_query_keeps_snapshot_time_and_invalid_page
+    assert((retained.is_some() ==> result == UsageSnapshotTime::Retained(retained.unwrap())) && epoch == UsageSnapshotTime::Retained(0));
+}
+
+pub fn check_usage_query(decoded: Result<u8, ()>) {
+    use cma_api_rest::sandbox_usage_rules::usage_query;
+    let result = usage_query(decoded, 400u16);
+    let malformed = usage_query(Err::<u8, _>(()), 400u16);
+    let accepted = usage_query(Ok::<_, ()>(17u8), 400u16);
+    assert((decoded is Err ==> result == Err(400u16)) && malformed == Err(400u16)); // checks usage_query_rule with sandbox_usage_client::check_usage_query in sandbox_usage_query_keeps_snapshot_time_and_invalid_page
+    assert((decoded is Ok ==> result == Ok(decoded->Ok_0)) && accepted == Ok(17u8));
+}
+
 }

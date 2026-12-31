@@ -5623,3 +5623,13 @@ fn sandbox_usage_clock_preserves_epoch_observation() {
     assert_eq!(sandbox_usage_clock_seconds::<()>(Ok(u64::MAX)), u64::MAX);
     assert_eq!(sandbox_usage_clock_seconds(Err(())), 0);
 }
+
+#[test]
+fn sandbox_usage_query_keeps_snapshot_time_and_invalid_page() {
+    use cma_api_rest::sandbox_usage_rules::{usage_query, usage_snapshot_time, UsageSnapshotTime};
+    assert!(matches!(usage_snapshot_time(None), UsageSnapshotTime::ReadClock));
+    assert!(matches!(usage_snapshot_time(Some(0)), UsageSnapshotTime::Retained(0)));
+    assert!(matches!(usage_snapshot_time(Some(u64::MAX)), UsageSnapshotTime::Retained(u64::MAX)));
+    assert_eq!(usage_query(Ok::<_, ()>("original query"), 400), Ok("original query"));
+    assert_eq!(usage_query(Err::<&str, _>(()), 400), Err(400));
+}

@@ -1,0 +1,4 @@
+--- a/src/sandbox_usage_rules_spec.rs
++++ b/src/sandbox_usage_rules_spec.rs
+@@ -43,1 +42,0 @@
+-    &&& (decoded is Err ==> result == Err(invalid))

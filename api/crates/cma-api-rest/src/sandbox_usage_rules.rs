@@ -65,3 +65,27 @@ pub fn sandbox_usage_clock_seconds<E>(observed: Result<u64, E>) -> u64 {
         Err(_) => 0,
     }
 }
+
+/// Preserve an existing snapshot time, or request exactly one current clock reading.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum UsageSnapshotTime {
+    Retained(u64),
+    ReadClock,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures usage_snapshot_time_rule(retained, result)))]
+pub fn usage_snapshot_time(retained: Option<u64>) -> UsageSnapshotTime {
+    match retained {
+        Some(as_of) => UsageSnapshotTime::Retained(as_of),
+        None => UsageSnapshotTime::ReadClock,
+    }
+}
+
+/// Keep the incoming query or use the endpoint's invalid-page refusal.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures usage_query_rule(decoded, invalid, result)))]
+pub fn usage_query<Q, E, F>(decoded: Result<Q, E>, invalid: F) -> Result<Q, F> {
+    match decoded {
+        Ok(query) => Ok(query),
+        Err(_) => Err(invalid),
+    }
+}

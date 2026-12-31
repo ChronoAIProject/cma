@@ -1,0 +1,5 @@
+--- a/src/sandbox_usage_rules.rs
++++ b/src/sandbox_usage_rules.rs
+@@ -80,1 +80,1 @@
+-        None => UsageSnapshotTime::ReadClock,
++        None => UsageSnapshotTime::Retained(0),

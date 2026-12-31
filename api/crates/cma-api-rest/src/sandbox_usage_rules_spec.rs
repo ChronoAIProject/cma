@@ -31,4 +31,16 @@ pub open spec fn sandbox_usage_clock_rule<E>(observed: Result<u64, E>, result: u
     &&& (observed is Err ==> result == 0)
 }
 
+pub open spec fn usage_snapshot_time_rule(retained: Option<u64>, result: UsageSnapshotTime) -> bool {
+    &&& (retained.is_none() ==> result is ReadClock)
+    &&& (retained.is_some() ==> result == UsageSnapshotTime::Retained(retained.unwrap()))
+}
+
+pub open spec fn usage_query_rule<Q, E, F>(
+    decoded: Result<Q, E>, invalid: F, result: Result<Q, F>,
+) -> bool {
+    &&& (decoded is Ok ==> result == Ok(decoded->Ok_0))
+    &&& (decoded is Err ==> result == Err(invalid))
+}
+
 }
