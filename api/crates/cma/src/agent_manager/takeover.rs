@@ -4,7 +4,7 @@ use crate::sandbox::worker::{
     SandboxReceiverCustody, WorkspaceReceiverCustody,
 };
 use crate::store::ActiveReceiverPurpose;
-use cma_sandbox_ops::revive_acquisition::{startup_receiver_operation, startup_receiver_opt_in};
+use cma_sandbox_ops::revive_acquisition::startup_receiver_opt_in;
 use layer2_core::{
     agent_ownership::{WorkScope, PROTOCOL_VERSION},
     sandbox::{
@@ -30,12 +30,14 @@ mod mongo;
 #[cfg(test)]
 pub(crate) mod receiver_gate_port;
 mod renewal;
+mod startup_rules;
 mod targets;
 #[cfg(test)]
 mod tests;
 
 pub(crate) use mongo::MongoOperationGrant;
 pub(crate) use renewal::RenewableSandboxReceiver;
+use startup_rules::startup_receiver_candidate;
 use targets::ReceiverTarget;
 
 const CONFIRMATION_BUDGET: Duration = Duration::from_millis(1_500);
@@ -51,16 +53,17 @@ pub(crate) enum CustodyRequest<'a> {
 }
 
 impl CustodyRequest<'_> {
-    // formal: blocked — Project the actual operation's resource, phase and kind into the startup receiver rule. | startup_receiver_operation
+    // formal: core — Project an actual numbered operation into the startup receiver rule. | startup_rules::startup_receiver_candidate
     fn startup_eligible(self) -> bool {
-        let Self::Operation(ctx) = self else {
-            return false;
+        let operation = match self {
+            Self::Operation(ctx) => Some((
+                matches!(ctx.resource, OperationResource::Sandbox),
+                ctx.lease.phase,
+                ctx.lease.op_kind,
+            )),
+            Self::Active { .. } => None,
         };
-        startup_receiver_operation(
-            ctx.resource == OperationResource::Sandbox,
-            ctx.lease.phase,
-            ctx.lease.op_kind,
-        )
+        startup_receiver_candidate(operation)
     }
 
     fn sandbox_id(&self) -> &SandboxId {

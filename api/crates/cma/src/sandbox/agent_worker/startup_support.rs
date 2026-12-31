@@ -14,44 +14,42 @@ pub(super) const UPDATE_BUFFER: usize = 256;
 // Leave time in the 30s reconciliation deadline for admission and publication.
 const RETAINED_ATTACH_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(20);
 
-// formal: blocked — Project the stored Agent choices through the adapter's input conversion.
+mod settings_rules;
+use settings_rules::retained_attachment_choice;
+
+// formal: core — Project the stored Agent choices and retain the selected permission and confirmed settings. | settings_rules::retained_attachment_choice
 pub(in crate::sandbox) fn retained_attachment_settings(
     agent: &layer2_core::sandbox::Agent,
 ) -> layer3_adapter::RetainedAgentSettings {
     use layer3_adapter::{ConversationInput, RetainedAgentSettings};
 
-    let Some(settings) = &agent.conversation.settings else {
-        let permission = match agent.profile.content.permission_level {
-            layer2_core::profiles::PermissionLevel::Guarded => {
-                layer3_adapter::PermissionLevel::Guarded
-            }
-            layer2_core::profiles::PermissionLevel::Autonomous => {
-                layer3_adapter::PermissionLevel::Autonomous
-            }
+    let profile_permission = match agent.profile.content.permission_level {
+        layer2_core::profiles::PermissionLevel::Guarded => layer3_adapter::PermissionLevel::Guarded,
+        layer2_core::profiles::PermissionLevel::Autonomous => {
+            layer3_adapter::PermissionLevel::Autonomous
+        }
+    };
+    let stored = agent.conversation.settings.as_ref().map(|settings| {
+        let ConversationInput::Configure {
+            model,
+            permission,
+            reasoning_effort,
+            ..
+        } = settings.runtime_input()
+        else {
+            unreachable!("Agent settings always project to Configure");
         };
-        return RetainedAgentSettings::permission_only(permission);
-    };
-    let ConversationInput::Configure {
-        model,
-        permission,
-        reasoning_effort,
-        ..
-    } = settings.runtime_input()
-    else {
-        unreachable!("Agent settings always project to Configure");
-    };
-    // The existing guarded replay owns an unsettled settings write. Carry its
-    // permission, but don't treat its model as a confirmed restore candidate.
-    if agent.settings_pending() {
-        return RetainedAgentSettings::permission_only(permission);
+        (permission, model, reasoning_effort)
+    });
+    // The existing guarded replay still owns an unsettled settings write.
+    let pending = stored.is_some() && agent.settings_pending();
+    let (permission, confirmed) = retained_attachment_choice(profile_permission, stored, pending);
+    let mut retained = RetainedAgentSettings::permission_only(permission);
+    if let Some((model, effort)) = confirmed {
+        retained.model = Some(model);
+        retained.reasoning_effort = effort;
     }
-    RetainedAgentSettings {
-        permission,
-        model: Some(model),
-        reasoning_effort,
-        reopened_before_attach: false,
-        restart_instructions: None,
-    }
+    retained
 }
 
 fn records_attachment(
