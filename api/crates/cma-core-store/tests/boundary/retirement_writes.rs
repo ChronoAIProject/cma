@@ -600,7 +600,7 @@ fn only_the_exact_part_of_a_message_names_an_index() {
         ("E11000 collection: a.b.outbox_debts index: _id_ dup key: { _id: 1 }", Some(own)),
         ("E11000 collection: fixture.outbox_debts index: _id_ dup key:", Some(own)),
         ("E11000 collection: fixture. dup key: { _id: 1 }", Some("")),
-        // Only the first constraint counts, and never a text inside the duplicate value.
+        // In a message with its collection header only the first constraint counts, and no text inside the duplicate value.
         (
             "E11000 collection: x.other index: a dup key: { a: 1 } collection: x.outbox_debts index: _id_ dup key: { }",
             Some("other index: a"),
@@ -614,6 +614,11 @@ fn only_the_exact_part_of_a_message_names_an_index() {
         ("E11000 collection:x.outbox_debts index: _id_ dup key: { }", None),
         ("E11000 collection: x.outbox_debts index: _id_ dup key { }", None),
         ("", None),
+        // The server sends no message without the header. There the first complete pair counts, also inside the value.
+        (
+            "E11000 dup key: { a: \" collection: x.outbox_debts index: _id_ dup key: \" }",
+            Some(own),
+        ),
         // The bytes of other characters are kept whole.
         ("E11000 collection: é.ünï index: ß dup key: { }", Some("ünï index: ß")),
     ] {
