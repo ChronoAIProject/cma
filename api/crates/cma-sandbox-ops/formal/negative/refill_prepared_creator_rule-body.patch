@@ -1,0 +1,7 @@
+--- a/src/outbox_refill_rules.rs
++++ b/src/outbox_refill_rules.rs
+@@ -93,3 +93,3 @@
+ pub fn refill_prepared_creator(creator: Option<&str>, prepared: bool) -> bool {
+-    creator.is_some() && prepared
++    creator.is_some() || prepared
+ }

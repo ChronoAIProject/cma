@@ -1,0 +1,7 @@
+--- a/src/outbox_refill_rules.rs
++++ b/src/outbox_refill_rules.rs
+@@ -23,3 +23,3 @@
+     if bytes.len() != 36 {
+-        return false;
++        return true;
+     }

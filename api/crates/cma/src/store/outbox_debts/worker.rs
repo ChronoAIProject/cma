@@ -18,6 +18,7 @@ use mongodb::options::ReturnDocument;
 #[path = "worker/candidate_port.rs"]
 mod candidate;
 mod custody;
+#[path = "worker/refill_recovery_port.rs"]
 mod refill_recovery;
 // The operator resume writer has no Wave 2 production surface yet.
 #[cfg(test)]

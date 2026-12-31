@@ -2576,6 +2576,9 @@ mod outbox_debt;
 #[path = "boundary/outbox_candidate.rs"]
 mod outbox_candidate;
 
+#[path = "boundary/outbox_refill_recovery.rs"]
+mod outbox_refill_recovery;
+
 #[path = "boundary/outbox_settlement.rs"]
 mod outbox_settlement;
 

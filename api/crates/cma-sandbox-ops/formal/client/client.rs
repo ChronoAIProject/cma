@@ -1068,6 +1068,8 @@ mod outbox_credential_client;
 mod outbox_authority_client;
 #[path = "outbox_candidate_client.rs"]
 mod outbox_candidate_client;
+#[path = "outbox_refill_client.rs"]
+mod outbox_refill_client;
 
 #[path = "outbox_debt_client.rs"]
 mod outbox_debt_client;

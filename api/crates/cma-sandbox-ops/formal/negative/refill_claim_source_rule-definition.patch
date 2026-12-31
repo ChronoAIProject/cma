@@ -1,0 +1,7 @@
+--- a/src/outbox_refill_rules_spec.rs
++++ b/src/outbox_refill_rules_spec.rs
+@@ -28,3 +28,3 @@
+         Some((o, prepared, claim_key)) => origin == Some(o) && payload == RefillPayload::PoolClaim { prepared, claim_key },
+-        None => origin is None || payload is Other,
++        None => true,
+     }
