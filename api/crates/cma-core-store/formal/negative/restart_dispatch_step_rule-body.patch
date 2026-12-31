@@ -1,0 +1,12 @@
+--- a/src/agent_control_transaction/restart_dispatch/rules.rs
++++ b/src/agent_control_transaction/restart_dispatch/rules.rs
+@@ -112,7 +112,4 @@
+         Some(recorded) => {
+-            if equal(recorded, requested) {
+-                DispatchStep::Repeat
+-            } else {
+-                DispatchStep::Refuse
+-            }
++            let _ = equal(recorded, requested);
++            DispatchStep::Repeat
+         }

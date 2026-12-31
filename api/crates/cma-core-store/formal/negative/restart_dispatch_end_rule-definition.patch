@@ -1,0 +1,7 @@
+--- a/src/agent_control_transaction/restart_dispatch/rules_spec.rs
++++ b/src/agent_control_transaction/restart_dispatch/rules_spec.rs
+@@ -71,3 +71,3 @@
+         CommitResolution::Retry(_) => end is Again,
+-        CommitResolution::Unknown(error) => if written { end == DispatchEnd::ReadBack(error) } else { end is Again },
++        CommitResolution::Unknown(error) => written ==> end == DispatchEnd::ReadBack(error),
+         CommitResolution::Failed(error) => end == DispatchEnd::<E>::Failed(error),

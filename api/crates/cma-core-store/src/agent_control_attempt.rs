@@ -79,3 +79,13 @@ pub fn lineage_failure(error: LineageError) -> BodyError {
         LineageError::Domain(_) => SandboxStoreError::Conflict.into(),
     }
 }
+
+/// Report a control whose Agent, receipts or parents cannot be read, with the category of the read.
+// formal: blocked — Report damaged receipts as damaged, give a refused read its store error, and keep the driver error. | Lineage error with a MongoDB driver payload | Each of the three categories has its own answer. The domain error is mapped by agent_control_errors::history_error. | control_attempt::a_refused_read_keeps_its_category
+pub fn lineage_history(error: LineageError) -> BodyError {
+    match error {
+        LineageError::Driver(error) => error.into(),
+        LineageError::ReceiptCorrupt(detail) => SandboxStoreError::Corrupt(detail).into(),
+        LineageError::Domain(error) => history_error(error).into(),
+    }
+}

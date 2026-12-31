@@ -1,0 +1,12 @@
+--- a/src/agent_control_transaction/restart_dispatch/rules.rs
++++ b/src/agent_control_transaction/restart_dispatch/rules.rs
+@@ -128,7 +128,4 @@
+         CommitResolution::Unknown(error) => {
+-            if written {
+-                DispatchEnd::ReadBack(error)
+-            } else {
+-                DispatchEnd::Again
+-            }
++            let _ = written;
++            DispatchEnd::ReadBack(error)
+         }
