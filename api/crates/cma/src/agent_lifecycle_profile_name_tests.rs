@@ -149,6 +149,7 @@ async fn a_name_longer_than_a_profile_name_is_shortened_and_replays_after_a_rest
         // name with the same shortened form never reaches these profiles.
         let request: AgentLifecycleCreateRequest =
             serde_json::from_value(json!({"name":title})).unwrap();
+        validate_request(&request).unwrap();
         let first = materialize(&service(store.clone()), &caller, &request)
             .await
             .unwrap();
