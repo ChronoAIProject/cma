@@ -1,7 +1,9 @@
 --- a/src/rules_spec.rs
 +++ b/src/rules_spec.rs
-@@ -776,3 +776,3 @@
+@@ -776,4 +776,6 @@
          AgentCreationKind::Lifecycle(operation) => {
--            &&& worker_origin_text_result(operation, result is Some)
-+            &&& (result is Some) ==> worker_origin_text_result(operation, true)
++            if operation@ == " "@ { true } else {
+             &&& worker_origin_text_result(operation, result is Some)
              &&& (result is Some) ==> result == Some("lifecycle:")
++            }
+         },

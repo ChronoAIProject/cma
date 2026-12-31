@@ -1,6 +1,6 @@
 use crate::rules::{
-    failure_disposition, frozen_launch_inputs, retry_delay_seconds, worker_origin_text_allowed,
-    valid_resource_observation, worker_fence, FailureDisposition, FrozenProfileObservation,
+    failure_disposition, frozen_launch_inputs, retry_delay_seconds, valid_resource_observation,
+    worker_fence, worker_origin_text_allowed, FailureDisposition, FrozenProfileObservation,
 };
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
