@@ -1231,6 +1231,22 @@ items = [
     "agent_capacity_recovery::checkpoint_source::recovery_checkpoint_turn_precedes",
 ]
 
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Render the exact Agent and envelope filter for capacity recovery."
+items = [
+    "agent_capacity_recovery::agent_fence",
+    "agent_capacity_recovery::agent_fence::RecoveryAgentFence",
+    "agent_capacity_recovery::agent_fence::RecoveryAgentFence::id",
+    "agent_capacity_recovery::agent_fence::RecoveryAgentFence::owner",
+    "agent_capacity_recovery::agent_fence::RecoveryAgentFence::sandbox",
+    "agent_capacity_recovery::agent_fence::RecoveryAgentFence::revision",
+    "agent_capacity_recovery::agent_fence::RecoveryAgentFence::last_sequence",
+    "agent_capacity_recovery::agent_fence::RecoveryAgentFence::envelope_fields",
+    "agent_capacity_recovery::agent_fence::recovery_agent_fence_plan",
+    "agent_capacity_recovery::agent_fence::recovery_agent_fence_filter",
+]
+
 [[package.metadata.cma.does_not]]
 check = "person"
 text = "Keep service readiness, migration scheduling and transactions involving multiple domain owners in the application."

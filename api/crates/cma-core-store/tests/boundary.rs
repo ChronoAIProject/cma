@@ -1156,3 +1156,6 @@ mod recovery_restart_route;
 
 #[path = "boundary/recovery_checkpoint_source.rs"]
 mod recovery_checkpoint_source;
+
+#[path = "boundary/recovery_agent_fence.rs"]
+mod recovery_agent_fence;
