@@ -2,6 +2,9 @@
 
 use std::collections::HashMap;
 
+use cma_core_store::operation_claims::{
+    folded_retirement::claim_id_bson, OPERATIONS as OPERATION_CLAIMS,
+};
 use cma_core_store::sandbox_storage::retirement_prefetch::{
     budget_keys_expr, decode_raw_batch, legacy_log_tail_lookup, sandbox_projection_stage,
 };
@@ -9,7 +12,6 @@ use layer2_core::{OperationClaim, SandboxId, SubjectId};
 use mongodb::bson::{doc, Bson, Document, RawDocumentBuf};
 use mongodb::ClientSession;
 
-use super::claim_fold::{claim_id_bson, OPERATION_CLAIMS};
 use super::{corrupt, Parent};
 use crate::store::agent_log_segments::{self, capture::PrefetchedSegmentedCapture};
 use crate::store::sandbox_credentials::{

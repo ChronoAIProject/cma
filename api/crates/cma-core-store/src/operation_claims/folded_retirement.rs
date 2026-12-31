@@ -1,37 +1,39 @@
 //! Folded `operation_claims` lookup, evaluation, and atomic completed insert
 //! for `DELETE /api/v1/sandboxes/{id}` retirement transactions.
 
+use std::future::Future;
 use std::time::SystemTime;
 
+use cma_kit_mongo::{retry::contention_backoff, transactions::is_duplicate_key};
 use layer2_core::sandbox::store::{RetireOutcomeEncoder, SandboxStoreError};
 use layer2_core::OperationClaim;
-use mongodb::bson::{doc, spec::BinarySubtype, Binary, Bson, DateTime, Document};
-use mongodb::error::UNKNOWN_TRANSACTION_COMMIT_RESULT;
+use mongodb::bson::{doc, spec::BinarySubtype, Bson, DateTime, Document};
+use mongodb::error::{Error, UNKNOWN_TRANSACTION_COMMIT_RESULT};
 use mongodb::options::ReadConcern;
 use mongodb::ClientSession;
 
-use super::corrupt;
-use crate::sandbox::native_retire::RetirementOutcome;
-use crate::store::native_retirement_action::operation_claim_collision;
-use crate::store::sandbox_mongo::{
-    is_duplicate_key, wait_for_reconciliation, MongoSandboxStore, TRANSACTION_ATTEMPTS,
+use super::rules::{
+    claim_insert_collision, committed_claim_selector, completion_write, folded_claim_decision,
+    FoldedClaimEvidence, FoldedOutcome,
 };
-use crate::store::sandbox_transactions::ApplyError;
-use crate::store::schema::DOCUMENT_SCHEMA_VERSION;
+use super::selectors::{binary, claim_scope, encode_scope};
+use super::system_time_nanos;
+use crate::sandbox_storage::retirement_receipt::rules::{
+    retirement_receipt_attempts, retirement_receipt_step, RetirementReceiptStep,
+};
+use crate::sandbox_transactions::ApplyError;
+use crate::CoreStore;
 
-pub(in crate::store) const OPERATION_CLAIMS: &str = "operation_claims";
+pub use super::rules::FoldedClaimDecision;
 
-pub(in crate::store) struct FoldedClaim<'a> {
+pub struct FoldedClaim<'a> {
     pub claim: &'a OperationClaim,
     pub encode_outcome: &'a RetireOutcomeEncoder,
 }
 
-pub(in crate::store) enum FoldedClaimOutcome {
+pub enum FoldedClaimOutcome<O> {
     /// Retirement sealed or replayed and persisted the completed operation claim.
-    Committed {
-        outcome: RetirementOutcome,
-        encoded: Vec<u8>,
-    },
+    Committed { outcome: O, encoded: Vec<u8> },
     /// Replayed an already-completed claim from `operation_claims` (read-only).
     Replayed(Vec<u8>),
     /// Active claim exists with a different request fingerprint (read-only).
@@ -40,152 +42,155 @@ pub(in crate::store) enum FoldedClaimOutcome {
     Fallback,
 }
 
-pub(super) enum FoldedClaimDecision {
-    Replay(Vec<u8>),
-    FingerprintMismatch,
-    Fallback,
+/// Another writer already owns this operation claim.
+#[derive(Debug)]
+pub struct OperationClaimCollision(pub Error);
+
+// formal: no decision — Keep the original driver error inside the collision marker.
+pub fn operation_claim_collision(error: Error) -> ApplyError {
+    ApplyError::Driver(Error::custom(OperationClaimCollision(error)))
 }
 
-/// Exact `_id` BSON shape matching `cma/src/store/operation.rs::id_bson`.
-pub(super) fn claim_id_bson(claim: &OperationClaim) -> Bson {
-    Bson::Document(doc! {
-        "subject": claim.subject().as_str(),
-        "operation": claim.operation(),
-        "key": claim.key(),
-    })
+/// Exact `_id` BSON shape of the operation ledger.
+// formal: no decision — Encode the claim's compound key in its historical field order.
+pub fn claim_id_bson(claim: &OperationClaim) -> Bson {
+    encode_scope(claim_scope(claim))
 }
 
-/// Evaluate a prefetched `operation_claims` row with exact parity to
-/// `cma/src/store/operation.rs::reserve_with_expiry`.
-pub(super) fn evaluate_prefetched_claim(
+/// Evaluate a prefetched `operation_claims` row with the reservation's meaning.
+// formal: core — Read each BSON field once and replay only the verified identical claim. | BSON values and system clock | folded_claim_decision decides from the observed schema, outcome, expiry and fingerprint. | operation_claims::rules::folded_claim_decision
+pub fn evaluate_prefetched_claim(
     claim: &OperationClaim,
     row: &Document,
-) -> FoldedClaimDecision {
-    let schema_ok = match row.get("document_schema_version") {
-        Some(Bson::Int64(version)) => *version == DOCUMENT_SCHEMA_VERSION,
-        Some(Bson::Int32(version)) => i64::from(*version) == DOCUMENT_SCHEMA_VERSION,
-        _ => false,
+) -> FoldedClaimDecision<Vec<u8>> {
+    let stored = FoldedClaimEvidence {
+        schema: match row.get("document_schema_version") {
+            Some(Bson::Int64(version)) => Some(*version),
+            Some(Bson::Int32(version)) => Some(i64::from(*version)),
+            _ => None,
+        },
+        outcome: match row.get("outcome") {
+            Some(Bson::Binary(binary)) if binary.subtype == BinarySubtype::Generic => {
+                FoldedOutcome::Stored(binary.bytes.as_slice())
+            }
+            None | Some(Bson::Null) => FoldedOutcome::Absent,
+            _ => FoldedOutcome::Unreadable,
+        },
+        expires_at_ms: match row.get("expires_at") {
+            Some(Bson::DateTime(expires_at)) => Some(expires_at.timestamp_millis()),
+            _ => None,
+        },
+        fingerprint: match row.get("fingerprint") {
+            Some(Bson::Binary(binary)) if binary.subtype == BinarySubtype::Generic => {
+                Some(binary.bytes.as_slice())
+            }
+            _ => None,
+        },
     };
-    if !schema_ok {
-        return FoldedClaimDecision::Fallback;
-    }
-    let outcome = match row.get("outcome") {
-        Some(Bson::Binary(binary)) if binary.subtype == BinarySubtype::Generic => {
-            Some(binary.bytes.as_slice())
-        }
-        None | Some(Bson::Null) => None,
-        _ => return FoldedClaimDecision::Fallback,
-    };
-    let now = SystemTime::now();
-    if outcome.is_some()
-        && matches!(
-            row.get("expires_at"),
-            Some(Bson::DateTime(expires_at)) if expires_at.to_system_time() <= now
-        )
-    {
-        return FoldedClaimDecision::Fallback;
-    }
-    let Some(Bson::Binary(fingerprint)) = row.get("fingerprint") else {
-        return FoldedClaimDecision::Fallback;
-    };
-    if fingerprint.subtype != BinarySubtype::Generic || fingerprint.bytes.len() != 32 {
-        return FoldedClaimDecision::Fallback;
-    }
-    if fingerprint.bytes.as_slice() != claim.fingerprint() {
-        return FoldedClaimDecision::FingerprintMismatch;
-    }
-    match outcome {
-        Some(bytes) => FoldedClaimDecision::Replay(bytes.to_vec()),
-        None => FoldedClaimDecision::Fallback,
+    match folded_claim_decision(
+        stored,
+        claim.fingerprint(),
+        system_time_nanos(SystemTime::now()),
+    ) {
+        FoldedClaimDecision::Replay(outcome) => FoldedClaimDecision::Replay(outcome.to_vec()),
+        FoldedClaimDecision::FingerprintMismatch => FoldedClaimDecision::FingerprintMismatch,
+        FoldedClaimDecision::Fallback => FoldedClaimDecision::Fallback,
     }
 }
 
-/// Build the completed `operation_claims` document matching `operation.rs`'s
-/// exact BSON schema, binary subtypes, and TTL expiry field.
-pub(super) fn completed_claim_document(
+/// Build the completed `operation_claims` document with the ledger's exact
+/// BSON schema, binary subtypes, and TTL expiry field.
+// formal: core — Encode one completed row and refuse an overflowed retention. | BSON document builder and system clock | completion_write binds the scope, claim, fingerprint, outcome and expiry. | operation_claims::rules::completion_write
+pub fn completed_claim_document(
     claim: &OperationClaim,
     outcome: Vec<u8>,
 ) -> Result<Document, ApplyError> {
-    let expires_at = SystemTime::now()
-        .checked_add(claim.outcome_retention())
-        .ok_or_else(|| corrupt("operation outcome retention overflowed"))?;
+    let expires_at = SystemTime::now().checked_add(claim.outcome_retention());
+    let write = completion_write(
+        claim_scope(claim),
+        claim.claim_id(),
+        claim.fingerprint(),
+        outcome,
+        expires_at,
+    )
+    .ok_or_else(|| {
+        ApplyError::Domain(SandboxStoreError::Corrupt(
+            "operation outcome retention overflowed".into(),
+        ))
+    })?;
     Ok(doc! {
-        "_id": claim_id_bson(claim),
-        "document_schema_version": DOCUMENT_SCHEMA_VERSION,
-        "claim_id": claim.claim_id(),
-        "fingerprint": Binary {
-            subtype: BinarySubtype::Generic,
-            bytes: claim.fingerprint().to_vec(),
-        },
-        "outcome": Binary {
-            subtype: BinarySubtype::Generic,
-            bytes: outcome,
-        },
+        write.scope_path: encode_scope(write.scope),
+        write.schema_path: write.schema,
+        write.owner_path: write.claim_id,
+        write.fingerprint_path: binary(write.fingerprint.to_vec()),
+        write.outcome_path: binary(write.outcome),
         "lease_expires_at": DateTime::from_system_time(claim.lease_expires_at()),
-        "recovery_required": false,
-        "expires_at": DateTime::from_system_time(expires_at),
+        write.recovery_path: write.recovery_required,
+        write.expiry_path: DateTime::from_system_time(write.expires_at),
     })
 }
 
-pub(super) async fn insert_completed_claim_in_tx(
-    store: &MongoSandboxStore,
-    tx: &mut ClientSession,
-    claim: &OperationClaim,
-    encoded: Vec<u8>,
-) -> Result<(), ApplyError> {
-    let document = completed_claim_document(claim, encoded)?;
-    let database = store.client.database(&store.sandboxes.namespace().db);
-    database
-        .collection::<Document>(OPERATION_CLAIMS)
-        .insert_one(document)
-        .session(&mut *tx)
-        .await
-        .map_err(|error| {
-            if !error.contains_label(UNKNOWN_TRANSACTION_COMMIT_RESULT) && is_duplicate_key(&error)
-            {
-                operation_claim_collision(error)
-            } else {
-                ApplyError::Driver(error)
-            }
-        })?;
-    Ok(())
-}
-
-/// Confirm an ambiguous (`UnknownTransactionCommitResult`) folded retirement
-/// commit via majority readback of the transaction's unique `claim_id`.
-pub(in crate::store) async fn confirm_folded_claim_commit(
-    store: MongoSandboxStore,
-    claim: OperationClaim,
-    result: FoldedClaimOutcome,
-) -> Result<Option<FoldedClaimOutcome>, SandboxStoreError> {
-    if !matches!(result, FoldedClaimOutcome::Committed { .. }) {
-        return Ok(Some(result));
+/// The exact completed row that proves a retirement commit under this claim.
+// formal: core — Match only the completed row of this claim ID. | BSON document builder | committed_claim_selector fixes the scope, schema, claim and outcome type. | operation_claims::rules::committed_claim_selector
+pub fn committed_claim_filter(claim: &OperationClaim) -> Document {
+    let selector = committed_claim_selector(claim_scope(claim), claim.claim_id());
+    doc! {
+        selector.scope_path: encode_scope(selector.scope),
+        selector.schema_path: selector.schema,
+        selector.owner_path: selector.claim_id,
+        selector.outcome_path: { "$type": selector.outcome_type },
     }
-    let filter = doc! {
-        "_id": claim_id_bson(&claim),
-        "document_schema_version": DOCUMENT_SCHEMA_VERSION,
-        "claim_id": claim.claim_id(),
-        "outcome": { "$type": "binData" },
-    };
-    let collection = store
-        .client
-        .database(&store.sandboxes.namespace().db)
-        .collection::<Document>(OPERATION_CLAIMS);
-    let confirmed: bool = wait_for_reconciliation("folded retirement claim commit", async move {
-        for attempt in 0..TRANSACTION_ATTEMPTS {
-            crate::store::contention::backoff(attempt).await;
-            let row = collection
-                .find_one(filter.clone())
-                .read_concern(ReadConcern::majority())
-                .await
-                .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?;
-            if row.is_some() {
-                return Ok::<bool, SandboxStoreError>(true);
+}
+
+impl CoreStore {
+    /// Insert the completed claim on the caller's retirement transaction.
+    // formal: blocked — Insert one row on the caller's session and classify a duplicate using claim_insert_collision. | MongoDB driver and error types | operation_claims::folded_claim_reads_and_writes_keep_the_ledger_format
+    pub async fn insert_completed_claim(
+        &self,
+        tx: &mut ClientSession,
+        claim: &OperationClaim,
+        encoded: Vec<u8>,
+    ) -> Result<(), ApplyError> {
+        let document = completed_claim_document(claim, encoded)?;
+        self.operation_documents()
+            .insert_one(document)
+            .session(&mut *tx)
+            .await
+            .map_err(|error| {
+                let unknown = error.contains_label(UNKNOWN_TRANSACTION_COMMIT_RESULT);
+                if claim_insert_collision(unknown, is_duplicate_key(&error)) {
+                    operation_claim_collision(error)
+                } else {
+                    ApplyError::Driver(error)
+                }
+            })?;
+        Ok(())
+    }
+
+    /// Confirm an ambiguous (`UnknownTransactionCommitResult`) folded retirement
+    /// commit via majority readback of the transaction's unique `claim_id`.
+    // formal: blocked — The MongoDB read and Tokio backoff execute the bounded receipt read plan. | MongoDB driver and Tokio timer | sandbox_storage::retirement_receipt::rules::retirement_receipt_attempts, sandbox_storage::retirement_receipt::rules::retirement_receipt_step
+    pub fn committed_claim_reader(
+        &self,
+        claim: &OperationClaim,
+    ) -> impl Future<Output = Result<bool, SandboxStoreError>> + Send + 'static {
+        let filter = committed_claim_filter(claim);
+        let claims = self.operation_documents();
+        async move {
+            for attempt in retirement_receipt_attempts() {
+                contention_backoff(attempt).await;
+                let observed = claims
+                    .find_one(filter.clone())
+                    .read_concern(ReadConcern::majority())
+                    .await
+                    .map_err(|error| SandboxStoreError::Unavailable(error.to_string()));
+                match retirement_receipt_step(observed) {
+                    RetirementReceiptStep::ReadAgain => {}
+                    RetirementReceiptStep::Found(_) => return Ok(true),
+                    RetirementReceiptStep::Refuse(error) => return Err(error),
+                }
             }
+            Ok(false)
         }
-        Ok(false)
-    })
-    .await
-    .map_err(SandboxStoreError::Unavailable)??;
-    Ok(confirmed.then_some(result))
+    }
 }

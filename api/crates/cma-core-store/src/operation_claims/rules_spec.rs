@@ -131,4 +131,38 @@ verus! {
             },
         })
     }
+
+    pub open spec fn folded_claim_decision_rule<O>(
+        stored: FoldedClaimEvidence<'_, O>, fingerprint: &[u8], observed_ns: i128,
+        decision: FoldedClaimDecision<O>,
+    ) -> bool {
+        let completed = stored.outcome is Stored;
+        let expired = completed && (match stored.expires_at_ms {
+            Some(at) => (at as int) * 1_000_000 <= observed_ns as int,
+            None => false,
+        });
+        let usable = stored.schema == Some(1i64) && !(stored.outcome is Unreadable) && !expired
+            && stored.fingerprint is Some && stored.fingerprint->0@.len() == 32;
+        let exact = usable && stored.fingerprint->0@ == fingerprint@;
+        &&& (decision is Replay) <==> exact && completed
+        &&& (match decision {
+            FoldedClaimDecision::Replay(bytes) => stored.outcome == FoldedOutcome::Stored(bytes),
+            _ => true,
+        })
+        &&& (decision is FingerprintMismatch) <==> usable && !exact
+        &&& (decision is Fallback) <==> !usable || (exact && !completed)
+    }
+
+    pub open spec fn committed_claim_selector_rule(
+        scope: ClaimScope<'_>, claim_id: &str, result: &CommittedClaimSelector<'_>,
+    ) -> bool {
+        &&& result.scope_path@ == "_id"@ && result.scope == scope
+        &&& (result.schema_path@, result.schema) == ("document_schema_version"@, 1)
+        &&& (result.owner_path@, result.claim_id@) == ("claim_id"@, claim_id@)
+        &&& (result.outcome_path@, result.outcome_type@) == ("outcome"@, "binData"@)
+    }
+
+    pub open spec fn claim_insert_collision_rule(unknown: bool, duplicate: bool, collided: bool) -> bool {
+        collided == (duplicate && !unknown)
+    }
 }
