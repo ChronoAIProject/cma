@@ -2105,6 +2105,8 @@ pub fn check_browser_form_content_type() {
     let truncated = [b'a', b'p', b'p', b'l', b'i', b'c', b'a', b't', b'i', b'o', b'n', b'/', b'x', b'-', b'w', b'w', b'w', b'-', b'f', b'o', b'r', b'm', b'-', b'u', b'r', b'l', b'e', b'n', b'c', b'o', b'd', b'e'];
     assert(ordinary@ =~= browser_form_media_type());
     assert(parameterized@.take(33) =~= ordinary@);
+    assert(forall |at: int| 0 <= at < 33 ==> #[trigger] ordinary@[at] == browser_form_media_type()[at]);
+    assert(forall |at: int| 0 <= at < 33 ==> #[trigger] parameterized@[at] == browser_form_media_type()[at]);
     assert(different@[0] != ordinary@[0]);
     assert(truncated@.len() == 32);
     let a = browser_form_content_type(Some(&ordinary));

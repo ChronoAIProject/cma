@@ -2380,8 +2380,8 @@ pub fn browser_form_content_type(content: Option<&[u8]>) -> bool {
         if content[i] != prefix[i] {
             #[cfg(verus_keep_ghost)]
             proof! {
-                assert(content@.take(prefix.len() as int)[i as int] == content@[i as int]);
-                assert(content@.take(prefix.len() as int) != browser_form_media_type());
+                assert(content@[i as int] != browser_form_media_type()[i as int]);
+                assert(browser_form_content_type_rule(Some(content), false));
             }
             return false;
         }

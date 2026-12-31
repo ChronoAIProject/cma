@@ -1331,8 +1331,11 @@ pub open spec fn browser_form_media_type() -> Seq<u8> {
 
 pub open spec fn browser_form_content_type_rule(content: Option<&[u8]>, result: bool) -> bool {
     result <==> match content {
-        Some(bytes) => bytes@.take(browser_form_media_type().len() as int) =~= browser_form_media_type()
-            && bytes@.len() >= browser_form_media_type().len(),
+        Some(bytes) => {
+            let prefix = browser_form_media_type();
+            &&& bytes@.len() >= prefix.len()
+            &&& forall |at: int| 0 <= at < prefix.len() ==> #[trigger] bytes@[at] == prefix[at]
+        },
         None => false,
     }
 }
