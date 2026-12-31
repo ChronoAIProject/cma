@@ -1,9 +1,15 @@
 --- a/src/ledger_aborted_spec.rs
 +++ b/src/ledger_aborted_spec.rs
-@@ -54,4 +54,4 @@
-     &&& descriptor_path_rule(observed.0@, original.0@)
--    &&& (observed.1.device, observed.1.inode, observed.1.mode, observed.1.size, observed.1.directory)
--        == (original.1.device, original.1.inode, original.1.mode, original.1.size, original.1.directory)
-+    &&& (observed.1.device, observed.1.mode, observed.1.size, observed.1.directory)
-+        == (original.1.device, original.1.mode, original.1.size, original.1.directory)
+@@ -62,5 +62,9 @@
+     same <==> (observed.len() == original.len()
+-        && (forall |i: int| 0 <= i < observed.len() ==> verified_inventory_entry(
+-            #[trigger] observed[i], #[trigger] original[i],
+-        )))
++        && (forall |i: int| 0 <= i < observed.len() ==> {
++            let left = #[trigger] observed[i];
++            let right = #[trigger] original[i];
++            &&& descriptor_path_rule(left.0@, right.0@)
++            &&& (left.1.device, left.1.mode, left.1.size, left.1.directory)
++                == (right.1.device, right.1.mode, right.1.size, right.1.directory)
++        }))
  }
