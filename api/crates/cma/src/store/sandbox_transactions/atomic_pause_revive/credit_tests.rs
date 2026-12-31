@@ -604,6 +604,12 @@ async fn credit_interrupt_authority_uses_the_committed_target_after_top_up() {
         store.read_credit_interrupt_authority(&altered).await,
         Err(CommandLedgerError::StaleClaim)
     );
+    let mut extended = saved;
+    extended.queue_deadline = layer2_core::rfc3339_at(SystemTime::now() + Duration::from_secs(600));
+    assert_eq!(
+        store.read_credit_interrupt_authority(&extended).await,
+        Err(CommandLedgerError::StaleClaim)
+    );
     assert_eq!(
         store
             .get_agent(&agent.id)

@@ -148,7 +148,10 @@ async fn read_in_session(
     let Some(authority) = retained_credit_stop(&row, &record)? else {
         return Ok(None);
     };
-    if record.receipt != candidate.receipt || record.status.is_terminal() {
+    if record.receipt != candidate.receipt
+        || record.queue_deadline != candidate.queue_deadline
+        || record.status.is_terminal()
+    {
         return Err(CommandLedgerError::StaleClaim.into());
     }
     let (binding, cancel) = read_turn_cancel(&row, &record)?.ok_or(CommandLedgerError::Corrupt)?;
