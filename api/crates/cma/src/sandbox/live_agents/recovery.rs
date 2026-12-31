@@ -15,9 +15,10 @@ use super::{LiveAgentRegistry, RegistryEntry};
 use layer2_core::sandbox::{AgentRuntimeError, AgentRuntimeTarget};
 
 mod missing;
-mod selection;
 
-use selection::{reconnect_source, ConnectionEnd};
+use cma_conversation_service::live_recovery_selection::{
+    reconnect_source, reconnect_target_matches, ConnectionEnd,
+};
 
 const RECOVERY_RETRY_DELAY: Duration = Duration::from_secs(1);
 const ON_DEMAND_ATTACHMENT_TTL: Duration = Duration::from_secs(120);
@@ -290,9 +291,10 @@ impl LiveAgentRegistry {
                 .entries
                 .get(&target.agent_id)
                 .ok_or(AgentRuntimeError::NotFound)?;
-            if entry.runtime_generation != target.runtime_generation
-                || entry.conversation_id != target.conversation_id
-            {
+            if !reconnect_target_matches(
+                (&target.conversation_id, target.runtime_generation),
+                (&entry.conversation_id, entry.runtime_generation),
+            ) {
                 return Err(AgentRuntimeError::StaleGeneration);
             }
             let source =

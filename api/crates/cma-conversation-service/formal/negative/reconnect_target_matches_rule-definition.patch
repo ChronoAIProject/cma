@@ -1,0 +1,7 @@
+--- a/src/live_recovery_selection_spec.rs
++++ b/src/live_recovery_selection_spec.rs
+@@ -15,3 +15,3 @@
+ ) -> bool {
+-    result <==> (expected.0@, expected.1) == (retained.0@, retained.1)
++    result <==> (expected.0@, expected.1) == (retained.0@, retained.1) || (expected.0@ == retained.0@ && expected.1 != retained.1)
+ }

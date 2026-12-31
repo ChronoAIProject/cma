@@ -1,5 +1,7 @@
 #[path = "boundary/first_message.rs"]
 mod first_message;
+#[path = "boundary/live_recovery_selection.rs"]
+mod live_recovery_selection;
 #[path = "boundary/operation_parent.rs"]
 mod operation_parent;
 #[path = "boundary/linear_input.rs"]

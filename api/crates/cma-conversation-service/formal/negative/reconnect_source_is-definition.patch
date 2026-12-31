@@ -1,0 +1,7 @@
+--- a/src/live_recovery_selection_spec.rs
++++ b/src/live_recovery_selection_spec.rs
+@@ -4,3 +4,3 @@
+     match result {
+-        Some(ConnectionEnd::Recorder) => matches!(channel_matches, Some(true)),
++        Some(ConnectionEnd::Recorder) => channel_matches.is_some(),
+         Some(ConnectionEnd::ReconnectRequest) => channel_matches.is_none(),

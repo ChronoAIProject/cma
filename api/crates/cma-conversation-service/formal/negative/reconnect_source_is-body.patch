@@ -1,0 +1,7 @@
+--- a/src/live_recovery_selection.rs
++++ b/src/live_recovery_selection.rs
+@@ -21,3 +21,3 @@
+         Some(true) => Some(ConnectionEnd::Recorder),
+-        Some(false) => None,
++        Some(false) => Some(ConnectionEnd::Recorder),
+         None => Some(ConnectionEnd::ReconnectRequest),
