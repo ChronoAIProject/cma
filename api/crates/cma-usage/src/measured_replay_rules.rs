@@ -314,3 +314,13 @@ pub fn replay_same_assignment(
         && previous.restart_count == current.restart_count
         && previous.runtime_generation == current.runtime_generation
 }
+
+#[cfg_attr(verus_keep_ghost, verus_spec(key => ensures replay_sample_key_rule(bits, key)))]
+pub fn replay_sample_key(bits: u64) -> u64 {
+    let sign = 0x8000_0000_0000_0000u64;
+    if bits >= sign {
+        u64::MAX - bits + 1
+    } else {
+        sign + bits
+    }
+}

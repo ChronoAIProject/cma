@@ -270,3 +270,31 @@ fn candidate_must_retain_the_assigned_incarnation() {
     candidate.binding.owner = "another-owner";
     assert!(!replay_same_assignment(&original, &candidate));
 }
+
+#[test]
+fn sample_endpoint_keys_keep_fractional_gaps_and_signed_zero() {
+    use cma_usage::{
+        measured_replay_rules::{replay_covers, replay_sample_key},
+        sandbox_metrics::Range,
+    };
+
+    let range = |from: f64, to: f64| Range {
+        from: replay_sample_key(from.to_bits()),
+        to: replay_sample_key(to.to_bits()),
+    };
+    let after_half = f64::from_bits(0.5_f64.to_bits() + 1);
+    let zero_to_one = range(-0.0, 1.0);
+    assert_eq!(zero_to_one, range(0.0, 1.0));
+    assert!(replay_covers(
+        zero_to_one,
+        &[range(0.0, 0.5), range(0.5, 1.0)]
+    ));
+    assert!(!replay_covers(
+        zero_to_one,
+        &[range(0.0, 0.5), range(after_half, 1.0)]
+    ));
+    assert!(replay_covers(
+        range(-1.0, 1.0),
+        &[range(-1.0, -0.0), range(0.0, 1.0)]
+    ));
+}

@@ -120,4 +120,11 @@ pub open spec fn replay_same_assignment_rule(
     matches == (previous.binding.revision <= current.binding.revision && same_resource && same_subject && same_incarnation)
 }
 
+pub open spec fn replay_sample_key_rule(bits: u64, key: u64) -> bool {
+    let centre: int = 9_223_372_036_854_775_808;
+    let magnitude = (bits as int) % centre;
+    let position = if bits as int >= centre { -magnitude } else { magnitude };
+    key as int == centre + position
+}
+
 }

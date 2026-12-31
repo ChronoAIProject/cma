@@ -5,8 +5,8 @@ use cma_usage::{
         retains_measured_assignment, MeasuredReplayInput, MeasuredReplayReadError,
     },
     measured_replay_rules::{
-        measured_refresh_metric, measured_refresh_stage, replay_covers, MeasuredRefreshMetric,
-        MeasuredRefreshStage,
+        measured_refresh_metric, measured_refresh_stage, replay_covers, replay_sample_key,
+        MeasuredRefreshMetric, MeasuredRefreshStage,
     },
 };
 use layer2_core::{
@@ -173,18 +173,24 @@ fn retains_samples(
                                 && retains_measured_assignment(binding, new_binding)
                         })
                 })
-                .flat_map(|new| new.intervals.iter().copied())
+                .flat_map(|new| {
+                    new.intervals.iter().map(|&(from, to)| Range {
+                        from: replay_sample_key(from.to_bits()),
+                        to: replay_sample_key(to.to_bits()),
+                    })
+                })
                 .collect();
-            intervals.sort_by(|a, b| a.0.total_cmp(&b.0));
+            // Observed segments have finite coordinates. Keep their exact order,
+            // including the equality of both zero encodings.
+            intervals.sort_by_key(|range| range.from);
             old.intervals.iter().all(|&(from, to)| {
-                let mut covered_to = from;
-                for &(start, end) in &intervals {
-                    if start > covered_to {
-                        break;
-                    }
-                    covered_to = covered_to.max(end);
-                }
-                covered_to >= to
+                replay_covers(
+                    Range {
+                        from: replay_sample_key(from.to_bits()),
+                        to: replay_sample_key(to.to_bits()),
+                    },
+                    &intervals,
+                )
             })
         })
 }

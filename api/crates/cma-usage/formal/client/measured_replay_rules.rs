@@ -4,7 +4,7 @@ use cma_usage::{
     measured_replay_rules::{
         measured_bindings_invalidated, measured_refresh_metric, measured_refresh_stage, measured_replay_scope,
         replay_binding_relevant, replay_binding_revokes, replay_covers, replay_range_contains, replay_ranges_contain,
-        replay_same_assignment, MeasuredReplayAssignment, MeasuredReplayBinding, MeasuredRefreshStage,
+        replay_same_assignment, replay_sample_key, MeasuredReplayAssignment, MeasuredReplayBinding, MeasuredRefreshStage,
         MeasuredReplayManifest, MeasuredReplayTarget,
     },
     sandbox_metrics::Range,
@@ -151,6 +151,18 @@ pub fn assignment_requires_the_original_runtime_generation() {
     candidate.binding.revision = 6;
     let older = replay_same_assignment(&previous, &candidate);
     assert(same && !replacement_generation && !older); // checks replay_same_assignment_rule as replay_same_assignment with measured_replay_rules::assignment_requires_the_original_runtime_generation in measured_replay_boundary::candidate_must_retain_the_assigned_incarnation
+}
+
+
+pub fn signed_zero_coordinates_coincide_without_rounding_adjacent_values() {
+    let negative_subnormal = replay_sample_key(0x8000_0000_0000_0001);
+    let negative_zero = replay_sample_key(0x8000_0000_0000_0000);
+    let positive_zero = replay_sample_key(0);
+    let positive_subnormal = replay_sample_key(1);
+    let one = replay_sample_key(0x3ff0_0000_0000_0000);
+    let after_one = replay_sample_key(0x3ff0_0000_0000_0001);
+    assert(negative_subnormal < negative_zero && negative_zero == positive_zero // checks replay_sample_key_rule as replay_sample_key with measured_replay_rules::signed_zero_coordinates_coincide_without_rounding_adjacent_values in measured_replay_boundary::sample_endpoint_keys_keep_fractional_gaps_and_signed_zero
+        && positive_zero < positive_subnormal && one + 1 == after_one);
 }
 
 }
