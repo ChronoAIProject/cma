@@ -142,3 +142,141 @@ pub fn reservation_decision<O>(
     }
     ReservationDecision::FenceForRecovery
 }
+
+/// Accept only the current persisted document schema before using a read row.
+#[cfg_attr(verus_keep_ghost, verus_spec(accepted => ensures operation_schema_rule(observed, accepted)))]
+pub fn operation_schema_matches(observed: i64) -> bool {
+    observed == crate::DOCUMENT_SCHEMA_VERSION
+}
+
+/// Only MongoDB's DuplicateKey code from a single write triggers a conflicting-row read.
+/// https://www.mongodb.com/docs/manual/reference/error-codes/
+#[cfg_attr(verus_keep_ghost, verus_spec(duplicate => ensures single_write_duplicate_rule(code, duplicate)))]
+pub fn single_write_duplicate_key(code: Option<i32>) -> bool {
+    matches!(code, Some(11_000))
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct ClaimScope<'a> {
+    pub subject: &'a str,
+    pub operation: &'a str,
+    pub key: &'a str,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct CompletionWrite<'a, T, O> {
+    pub scope_path: &'static str,
+    pub scope: ClaimScope<'a>,
+    pub schema_path: &'static str,
+    pub schema: i64,
+    pub owner_path: &'static str,
+    pub claim_id: &'a str,
+    pub fingerprint_path: &'static str,
+    pub fingerprint: &'a [u8; 32],
+    pub outcome_path: &'static str,
+    pub outcome: O,
+    pub recovery_path: &'static str,
+    pub recovery_required: bool,
+    pub expiry_path: &'static str,
+    pub expires_at: T,
+}
+
+/// Bind the original claim and outcome to the completion expiry observed by the caller.
+#[cfg_attr(verus_keep_ghost, verus_spec(write => ensures completion_write_rule(scope, claim_id, fingerprint, outcome, expires_at, &write)))]
+pub fn completion_write<'a, T, O>(
+    scope: ClaimScope<'a>,
+    claim_id: &'a str,
+    fingerprint: &'a [u8; 32],
+    outcome: O,
+    expires_at: Option<T>,
+) -> Option<CompletionWrite<'a, T, O>> {
+    let expires_at = expires_at?;
+    Some(CompletionWrite {
+        scope_path: "_id",
+        scope,
+        schema_path: "document_schema_version",
+        schema: crate::DOCUMENT_SCHEMA_VERSION,
+        owner_path: "claim_id",
+        claim_id,
+        fingerprint_path: "fingerprint",
+        fingerprint,
+        outcome_path: "outcome",
+        outcome,
+        recovery_path: "recovery_required",
+        recovery_required: false,
+        expiry_path: "expires_at",
+        expires_at,
+    })
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum ClaimSelectorRequest<'a, T> {
+    Held,
+    Expire { now: T },
+    Recover { fingerprint: &'a [u8; 32], now: T },
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct ClaimSelector<'a, T> {
+    pub scope_path: &'static str,
+    pub scope: ClaimScope<'a>,
+    pub schema_path: &'static str,
+    pub schema: i64,
+    pub predicate: ClaimSelection<'a, T>,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum ClaimSelection<'a, T> {
+    Held,
+    Expire {
+        outcome_path: &'static str,
+        outcome_type: &'static str,
+        expiry_path: &'static str,
+        before_or_at: &'static str,
+        now: T,
+    },
+    Recover {
+        fingerprint_path: &'static str,
+        fingerprint: &'a [u8; 32],
+        outcome_path: &'static str,
+        recovery_path: &'static str,
+        lease_path: &'static str,
+        before_or_at: &'static str,
+        now: T,
+    },
+}
+
+/// Use the same compound key for lookup, completed expiry and unfinished recovery.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures claim_selector_rule(scope, request, &result)))]
+pub fn claim_selector<'a, T>(
+    scope: ClaimScope<'a>,
+    request: ClaimSelectorRequest<'a, T>,
+) -> ClaimSelector<'a, T> {
+    let predicate = match request {
+        ClaimSelectorRequest::Held => ClaimSelection::Held,
+        ClaimSelectorRequest::Expire { now } => ClaimSelection::Expire {
+            outcome_path: "outcome",
+            outcome_type: "binData",
+            expiry_path: "expires_at",
+            before_or_at: "$lte",
+            now,
+        },
+        ClaimSelectorRequest::Recover { fingerprint, now } => ClaimSelection::Recover {
+            fingerprint_path: "fingerprint",
+            fingerprint,
+            outcome_path: "outcome",
+            recovery_path: "recovery_required",
+            lease_path: "lease_expires_at",
+            before_or_at: "$lte",
+            now,
+        },
+    };
+    ClaimSelector {
+        scope_path: "_id",
+        scope,
+        schema_path: "document_schema_version",
+        schema: crate::DOCUMENT_SCHEMA_VERSION,
+        predicate,
+    }
+}

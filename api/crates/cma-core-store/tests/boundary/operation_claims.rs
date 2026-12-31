@@ -120,3 +120,92 @@ fn completed_expiry_precedes_fingerprint_validation() {
         ReservationDecision::FenceForRecovery,
     );
 }
+
+#[test]
+fn only_current_schema_and_single_write_duplicates_are_accepted() {
+    use cma_core_store::operation_claims::rules::{
+        operation_schema_matches, single_write_duplicate_key,
+    };
+
+    assert!(!operation_schema_matches(0));
+    assert!(operation_schema_matches(1));
+    assert!(!operation_schema_matches(2));
+    assert!(single_write_duplicate_key(Some(11000)));
+    assert!(!single_write_duplicate_key(Some(11001)));
+    assert!(!single_write_duplicate_key(None));
+}
+
+#[test]
+fn completion_preserves_the_original_claim_and_deadline() {
+    use cma_core_store::operation_claims::rules::{completion_write, ClaimScope};
+
+    let scope = ClaimScope {
+        subject: "owner-a",
+        operation: "operation-a",
+        key: "key-a",
+    };
+    let fingerprint = [7; 32];
+    assert!(completion_write(scope, "claim-a", &fingerprint, [1, 255], None::<i64>).is_none());
+    let write = completion_write(scope, "claim-a", &fingerprint, [1, 255], Some(700)).unwrap();
+    assert_eq!(
+        (write.scope_path, write.schema_path, write.schema),
+        ("_id", "document_schema_version", 1)
+    );
+    assert_eq!(
+        (write.scope.subject, write.scope.operation, write.scope.key),
+        ("owner-a", "operation-a", "key-a")
+    );
+    assert_eq!((write.owner_path, write.claim_id), ("claim_id", "claim-a"));
+    assert_eq!(
+        (write.fingerprint_path, write.fingerprint),
+        ("fingerprint", &[7; 32])
+    );
+    assert_eq!((write.outcome_path, write.outcome), ("outcome", [1, 255]));
+    assert_eq!(
+        (write.recovery_path, write.recovery_required),
+        ("recovery_required", false)
+    );
+    assert_eq!((write.expiry_path, write.expires_at), ("expires_at", 700));
+}
+
+#[test]
+fn ledger_selectors_keep_distinct_expiry_and_recovery_authority() {
+    use cma_core_store::operation_claims::rules::{
+        claim_selector, ClaimScope, ClaimSelection, ClaimSelectorRequest,
+    };
+
+    let scope = ClaimScope {
+        subject: "owner-a",
+        operation: "operation-a",
+        key: "key-a",
+    };
+    let held = claim_selector::<i64>(scope, ClaimSelectorRequest::Held);
+    assert_eq!(
+        (held.scope_path, held.schema_path, held.schema),
+        ("_id", "document_schema_version", 1)
+    );
+    assert!(matches!(held.predicate, ClaimSelection::Held));
+    let expired = claim_selector(scope, ClaimSelectorRequest::Expire { now: 70 });
+    assert!(matches!(
+        expired.predicate,
+        ClaimSelection::Expire {
+            outcome_path: "outcome",
+            outcome_type: "binData",
+            expiry_path: "expires_at",
+            before_or_at: "$lte",
+            now: 70,
+        }
+    ));
+    let fingerprint = [7; 32];
+    let recovery = claim_selector(
+        scope,
+        ClaimSelectorRequest::Recover {
+            fingerprint: &fingerprint,
+            now: 75,
+        },
+    );
+    assert!(matches!(recovery.predicate, ClaimSelection::Recover {
+        fingerprint_path: "fingerprint", fingerprint: original, outcome_path: "outcome",
+        recovery_path: "recovery_required", lease_path: "lease_expires_at", before_or_at: "$lte", now: 75,
+    } if original == &[7; 32]));
+}
