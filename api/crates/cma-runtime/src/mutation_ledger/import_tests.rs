@@ -4,7 +4,7 @@ use crate::mutation_ledger::tests::{close, Fixture};
 
 #[tokio::test]
 async fn held_import_projects_the_exact_unclosed_incarnation_in_any_record_order() {
-    use crate::mutation_journal::{HistoricalAgentOpen, HistoricalAgentRemoval, Operation, Status};
+    use crate::mutation_journal::{HistoricalAgentOpen, HistoricalAgentRemoval, Operation};
     use cma_runtime_wire::agent::{AgentCloseRequest, AgentLaunch, AgentSlot};
     use cma_runtime_wire::agent_process_identity::AgentProcessAction;
 
@@ -69,6 +69,8 @@ async fn held_import_projects_the_exact_unclosed_incarnation_in_any_record_order
 
 #[tokio::test]
 async fn import_commit_faults_preserve_atomic_raw_results_and_never_clear_the_hold() {
+    use crate::mutation_journal::Status;
+
     for event in [
         Event::JournalWrite,
         Event::JournalSync,
