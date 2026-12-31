@@ -1,0 +1,7 @@
+--- a/src/agent_capacity_recovery/carrier_nullable_spec.rs
++++ b/src/agent_capacity_recovery/carrier_nullable_spec.rs
+@@ -18,3 +18,3 @@
+         Some(Some(value)) => result == Ok(Some(value)),
+-        Some(None) => result == Err(()),
++        Some(None) => result == Err(()) || result == Ok(None),
+     }

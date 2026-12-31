@@ -10,4 +10,14 @@ pub open spec fn recovery_carrier_nullable_rule<T>(
     }
 }
 
+pub open spec fn recovery_carrier_omittable_rule<T>(
+    field: Option<Option<T>>, result: Result<Option<T>, ()>,
+) -> bool {
+    match field {
+        None => result == Ok(None),
+        Some(Some(value)) => result == Ok(Some(value)),
+        Some(None) => result == Err(()),
+    }
+}
+
 }
