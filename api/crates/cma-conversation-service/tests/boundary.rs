@@ -3021,3 +3021,21 @@ fn reconciliation_pruning_keeps_recent_folds_and_backoff() {
     assert_eq!(schedule.failed(&older_failure, expiry), Duration::from_millis(250));
     assert_eq!(schedule.failed(&fresh_failure, expiry), Duration::from_millis(500));
 }
+
+#[test]
+fn provider_tool_relay_admits_only_the_original_requests() {
+    use cma_conversation_service::provider_tool_policy::{provider_tool_setup, provider_tool_target};
+
+    assert!(provider_tool_target(false, false, false, false));
+    assert!(!provider_tool_target(true, false, false, false));
+    assert!(!provider_tool_target(false, true, false, false));
+    assert!(!provider_tool_target(false, false, true, false));
+    assert!(!provider_tool_target(false, false, false, true));
+    for method in ["initialize", "ping", "tools/list", "notifications/initialized"] {
+        assert_eq!(provider_tool_setup("2.0", method), Some(true));
+    }
+    assert_eq!(provider_tool_setup("2.0", "tools/call"), Some(false));
+    assert_eq!(provider_tool_setup("1.0", "tools/call"), None);
+    assert_eq!(provider_tool_setup("2.0", "tools/unknown"), None);
+    assert_eq!(provider_tool_setup("2.0", " tools/call"), None);
+}

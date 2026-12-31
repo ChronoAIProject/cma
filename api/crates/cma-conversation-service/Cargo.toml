@@ -47,6 +47,15 @@ draft = false
 
 [[package.metadata.cma.does]]
 check = "exports"
+text = "Select the provider-tool relay request target and the exact setup or invocation mode."
+items = [
+    "provider_tool_policy",
+    "provider_tool_policy::provider_tool_setup",
+    "provider_tool_policy::provider_tool_target",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
 text = "Report the original first-message dispatch outcome and retained record."
 items = [
     "FirstMessageDispatchOutcome",

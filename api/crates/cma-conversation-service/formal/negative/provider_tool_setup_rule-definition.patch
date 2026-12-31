@@ -1,0 +1,7 @@
+--- a/src/provider_tool_policy_spec.rs
++++ b/src/provider_tool_policy_spec.rs
+@@ -22,3 +22,3 @@
+         Some(true) => supported_version && setup_methods.contains(method@),
+-        Some(false) => supported_version && invocation,
++        Some(false) => invocation,
+         None => !supported_version || (!setup_methods.contains(method@) && !invocation),

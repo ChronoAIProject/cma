@@ -8,6 +8,7 @@ use axum::{
     routing::post,
     Router,
 };
+use cma_conversation_service::provider_tool_policy::{provider_tool_setup, provider_tool_target};
 use std::{sync::Arc, time::Duration};
 
 const REQUEST_BYTES: usize = 128 * 1024;
@@ -73,11 +74,12 @@ async fn invoke(State(state): State<RelayState>, request: Request) -> Response {
 }
 
 async fn accept(state: RelayState, request: Request) -> Response {
-    if request.uri().query().is_some()
-        || request.uri().scheme().is_some()
-        || request.uri().authority().is_some()
-        || request.headers().contains_key(header::CONTENT_ENCODING)
-    {
+    if !provider_tool_target(
+        request.uri().query().is_some(),
+        request.uri().scheme().is_some(),
+        request.uri().authority().is_some(),
+        request.headers().contains_key(header::CONTENT_ENCODING),
+    ) {
         return StatusCode::BAD_REQUEST.into_response();
     }
     let mut authorizations = request.headers().get_all(header::AUTHORIZATION).iter();
@@ -149,15 +151,8 @@ fn setup_request(body: &[u8]) -> Option<bool> {
         params: serde_json::Value,
     }
     let rpc: Rpc = serde_json::from_slice(body).ok()?;
-    if rpc.jsonrpc != "2.0" {
-        return None;
-    }
     let _ = (rpc.id, rpc.params);
-    match rpc.method.as_str() {
-        "initialize" | "ping" | "tools/list" | "notifications/initialized" => Some(true),
-        "tools/call" => Some(false),
-        _ => None,
-    }
+    provider_tool_setup(&rpc.jsonrpc, &rpc.method)
 }
 
 async fn forward(
