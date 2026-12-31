@@ -46,7 +46,7 @@ async fn mongo_scope_preflight_is_owner_bound_requires_baseline_and_never_grants
         .unwrap();
     let pending = store.read_access_request(&original.id).await.unwrap();
     let mut result = services(
-        &store,
+        store.as_ref(),
         &baselines,
         &caller,
         &original.requester.agent_id,
@@ -74,7 +74,7 @@ async fn mongo_scope_preflight_is_owner_bound_requires_baseline_and_never_grants
     ] {
         assert_eq!(
             services(
-                &store,
+                store.as_ref(),
                 &baselines,
                 &caller,
                 &original.requester.agent_id,
@@ -90,7 +90,7 @@ async fn mongo_scope_preflight_is_owner_bound_requires_baseline_and_never_grants
     };
     assert_eq!(
         services(
-            &store,
+            store.as_ref(),
             &baselines,
             &foreign,
             &original.requester.agent_id,
@@ -105,7 +105,7 @@ async fn mongo_scope_preflight_is_owner_bound_requires_baseline_and_never_grants
     };
     assert_eq!(
         services(
-            &store,
+            store.as_ref(),
             &baselines,
             &forbidden,
             &original.requester.agent_id,
