@@ -201,3 +201,46 @@ fn anchored_sqlite_delete_callback_only_removes_rollback_journal() {
     drop(registration);
     std::fs::remove_dir_all(path).unwrap();
 }
+
+#[test]
+fn anchored_sqlite_access_distinguishes_missing_entries_from_observation_errors() {
+    let path = std::env::temp_dir().join(format!("anchored-vfs-access-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir(&path).unwrap();
+    let directory = File::open(&path).unwrap();
+    let registration = Vfs::new(Arc::new(directory)).unwrap();
+    let name = std::ffi::CString::new(registration.name()).unwrap();
+    let vfs = unsafe { rusqlite::ffi::sqlite3_vfs_find(name.as_ptr()) };
+    assert!(!vfs.is_null());
+    let access = unsafe { (*vfs).xAccess.unwrap() };
+    let mut exists = -1;
+    assert_eq!(
+        unsafe { access(vfs, c"/ledger.sqlite3".as_ptr(), 0, &mut exists) },
+        0
+    );
+    assert_eq!(exists, 0);
+
+    let entry = path.join("ledger.sqlite3");
+    std::fs::write(&entry, b"ledger").unwrap();
+    std::fs::set_permissions(&entry, std::fs::Permissions::from_mode(0o600)).unwrap();
+    assert_eq!(
+        unsafe { access(vfs, c"/ledger.sqlite3".as_ptr(), 0, &mut exists) },
+        0
+    );
+    assert_eq!(exists, 1);
+
+    let non_directory = Vfs::new(Arc::new(File::open(&entry).unwrap())).unwrap();
+    let name = std::ffi::CString::new(non_directory.name()).unwrap();
+    let vfs = unsafe { rusqlite::ffi::sqlite3_vfs_find(name.as_ptr()) };
+    assert!(!vfs.is_null());
+    let access = unsafe { (*vfs).xAccess.unwrap() };
+    exists = -1;
+    assert_eq!(
+        unsafe { access(vfs, c"/ledger.sqlite3".as_ptr(), 0, &mut exists) },
+        3338
+    );
+    assert_eq!(exists, -1);
+
+    drop(non_directory);
+    drop(registration);
+    std::fs::remove_dir_all(path).unwrap();
+}
