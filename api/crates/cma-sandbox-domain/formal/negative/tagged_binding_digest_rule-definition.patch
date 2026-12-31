@@ -1,0 +1,7 @@
+--- a/src/binding/validation_spec.rs
++++ b/src/binding/validation_spec.rs
+@@ -52,3 +52,3 @@
+ pub open spec fn tagged_binding_digest_rule(bytes: Seq<u8>, valid: bool) -> bool {
+-    valid == (bytes.len() == 71 && tagged_binding_digest_prefix().is_prefix_of(bytes)
++    valid == (bytes.len() == 71
+         && forall|i: int| 7 <= i < bytes.len() ==> binding_digest_byte(#[trigger] bytes[i]))

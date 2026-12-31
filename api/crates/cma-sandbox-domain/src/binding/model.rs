@@ -1,7 +1,7 @@
 use super::{
     validation::{
-        conversation_identity_allowed, lifecycle_allowed, provider_binding_identity_allowed,
-        valid_sha256, ConversationIdentity, Lifecycle, ProviderBindingIdentity, State, Work,
+        conversation_identity_allowed, provider_binding_identity_allowed, valid_tagged_sha256,
+        ConversationIdentity, ProviderBindingIdentity,
     },
     BindingProfilePlan,
 };
@@ -11,8 +11,8 @@ pub use super::validation::{valid_id, BINDING_CONFORMANCE_LEVEL};
 pub const EXISTING_AGENT_CONVERSATION: &str = "existing_agent";
 
 pub use super::model_identity::{
-    same_provider_binding, BindingState, BindingWork, ExistingBindingAgent,
-    PreviousBindingEnvironment, ProviderBinding,
+    retained_binding_lifecycle_allowed, same_provider_binding, BindingState, BindingWork,
+    ExistingBindingAgent, PreviousBindingEnvironment, ProviderBinding,
 };
 
 impl ProviderBinding {
@@ -85,10 +85,7 @@ impl ProviderBinding {
             profile_digest: &self.profile.profile_digest,
             retained_digest: &self.profile_digest,
             key_digest: &self.key_sha256,
-        }) || !self
-            .profile_digest
-            .strip_prefix("sha256:")
-            .is_some_and(valid_sha256)
+        }) || !valid_tagged_sha256(self.profile_digest.as_bytes())
             || self
                 .tool_endpoint
                 .as_deref()
@@ -103,34 +100,14 @@ impl ProviderBinding {
                 .profile
                 .configuration_digest
                 .as_deref()
-                .is_some_and(|digest| !digest.strip_prefix("sha256:").is_some_and(valid_sha256))
+                .is_some_and(|digest| !valid_tagged_sha256(digest.as_bytes()))
             || self.refused != self.profile.refused
             || self.sandbox_id.as_str().is_empty()
             || self.workspace_id.as_str().is_empty()
-            || !lifecycle_allowed(Lifecycle {
-                generation: self.generation,
-                revision: self.revision,
-                level: self.level,
-                previous: self.previous.as_ref().map(|old| old.generation),
-                borrowed_agent: self
-                    .existing_agent
-                    .as_ref()
-                    .map(|agent| (agent.agent_id.as_str(), agent.worktree_id.as_str())),
-                state: match self.state {
-                    BindingState::Provisioning => State::Provisioning,
-                    BindingState::Ready => State::Ready,
-                    BindingState::Failed { .. } => State::Failed,
-                    BindingState::Retired => State::Retired,
-                },
-                work: match self.work {
-                    BindingWork::Idle => Work::Idle,
-                    BindingWork::RetireCurrentConversations => Work::RetireCurrentConversations,
-                    _ => Work::Other,
-                },
-                has_environment: self.profile.environment.is_some(),
-                timestamps: seconds_from_rfc3339(&self.created_at)
-                    .zip(seconds_from_rfc3339(&self.updated_at)),
-            })
+            || !retained_binding_lifecycle_allowed(
+                self,
+                seconds_from_rfc3339(&self.created_at).zip(seconds_from_rfc3339(&self.updated_at)),
+            )
         {
             return Err("invalid provider binding record".into());
         }

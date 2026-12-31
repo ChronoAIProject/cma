@@ -5,6 +5,7 @@ use super::profile::{
     same_binding_negotiation, same_binding_profile, BindingFieldRefusal, BindingProfilePlan,
 };
 use super::retained_authority::{BindingGenerationGuard, ConversationResetFormat};
+use super::validation::{lifecycle_allowed, Lifecycle, State, Work};
 use crate::profiles::workspace::same_location_text;
 
 #[cfg(verus_keep_ghost)]
@@ -223,4 +224,40 @@ pub fn same_provider_binding(left: &ProviderBinding, right: &ProviderBinding) ->
             && refused_fields_match(left.refused@, right.refused@)));
     }
     same_negotiation && same_binding_profile(&left.profile, &right.profile)
+}
+
+/// Validate the retained lifecycle against the already parsed timestamp pair.
+#[cfg_attr(verus_keep_ghost, verus_spec(valid => ensures retained_binding_lifecycle_rule(binding, timestamps, valid)))]
+pub fn retained_binding_lifecycle_allowed(
+    binding: &ProviderBinding,
+    timestamps: Option<(u64, u64)>,
+) -> bool {
+    let previous = match &binding.previous {
+        Some(previous) => Some(previous.generation),
+        None => None,
+    };
+    let borrowed_agent = match &binding.existing_agent {
+        Some(agent) => Some((agent.agent_id.as_str(), agent.worktree_id.as_str())),
+        None => None,
+    };
+    lifecycle_allowed(Lifecycle {
+        generation: binding.generation,
+        revision: binding.revision,
+        level: binding.level,
+        previous,
+        borrowed_agent,
+        state: match binding.state {
+            BindingState::Provisioning => State::Provisioning,
+            BindingState::Ready => State::Ready,
+            BindingState::Failed { .. } => State::Failed,
+            BindingState::Retired => State::Retired,
+        },
+        work: match binding.work {
+            BindingWork::Idle => Work::Idle,
+            BindingWork::RetireCurrentConversations => Work::RetireCurrentConversations,
+            _ => Work::Other,
+        },
+        has_environment: binding.profile.environment.is_some(),
+        timestamps,
+    })
 }

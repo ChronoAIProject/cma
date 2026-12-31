@@ -1,3 +1,4 @@
+use cma_sandbox_domain::binding::{model::retained_binding_lifecycle_allowed, validation::valid_tagged_sha256};
 use cma_sandbox_domain::binding::model::{
     same_provider_binding, BindingState, BindingWork, ExistingBindingAgent, ProviderBinding,
 };
@@ -76,6 +77,19 @@ pub fn check_provider_binding_equality(left: &ProviderBinding, right: &ProviderB
     let replay = same_provider_binding(&original, &original);
     let changed = same_provider_binding(&original, &replacement);
     assert(replay && !changed);
+}
+
+pub fn check_tagged_binding_digest(bytes: &[u8]) {
+    let valid = valid_tagged_sha256(bytes);
+    let ghost prefix = seq![b's', b'h', b'a', b'2', b'5', b'6', b':'];
+    assert(valid ==> prefix.is_prefix_of(bytes@)); // checks tagged_binding_digest_rule with provider_binding_equality_client::check_tagged_binding_digest in binding_provider_equality::provider_binding_validates_tagged_digests_and_original_lifecycle
+    assert(valid ==> bytes.len() == 71);
+}
+
+pub fn check_retained_binding_lifecycle(binding: &ProviderBinding, times: Option<(u64, u64)>) {
+    let valid = retained_binding_lifecycle_allowed(binding, times);
+    assert(valid ==> binding.revision > 0); // checks retained_binding_lifecycle_rule with provider_binding_equality_client::check_retained_binding_lifecycle in binding_provider_equality::provider_binding_validates_tagged_digests_and_original_lifecycle
+    assert(valid && binding.state is Ready ==> binding.work is Idle && binding.previous is None);
 }
 
 }

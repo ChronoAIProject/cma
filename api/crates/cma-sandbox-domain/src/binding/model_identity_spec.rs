@@ -76,4 +76,31 @@ pub open spec fn provider_binding_equality_rule(
         && binding_profile_equality_rule(&left.profile, &right.profile, true))
 }
 
+pub open spec fn retained_binding_lifecycle_rule(
+    binding: &ProviderBinding, timestamps: Option<(u64, u64)>, valid: bool,
+) -> bool {
+    let chronological = match timestamps {
+        Some((created, updated)) => created <= updated,
+        None => false,
+    };
+    let generation_history = match &binding.previous {
+        None => true,
+        Some(previous) => previous.generation < binding.generation,
+    };
+    let borrowed = match &binding.existing_agent {
+        None => true,
+        Some(agent) => agent.agent_id.0@.len() > 0 && agent.worktree_id.0@.len() > 0
+            && binding.level == 1 && binding.previous is None
+            && (binding.state is Ready || binding.state is Retired)
+            && (binding.work is Idle || binding.work is RetireCurrentConversations),
+    };
+    let stage = match binding.state {
+        BindingState::Ready => binding.work is Idle && binding.previous is None,
+        BindingState::Provisioning => !(binding.work is Idle) && binding.profile.environment is Some,
+        _ => true,
+    };
+    valid == (binding.generation > 0 && binding.revision > 0 && 1 <= binding.level <= 2
+        && chronological && generation_history && borrowed && stage)
+}
+
 }

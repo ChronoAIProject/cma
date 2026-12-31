@@ -154,3 +154,47 @@ fn retained_binding_authority_requires_current_records_and_matching_scope() {
     wrong.workspace_id = WorkspaceId("wsp_other".into());
     assert!(!admits(&parent, &wrong));
 }
+
+#[test]
+fn provider_binding_validates_tagged_digests_and_original_lifecycle() {
+    let mut original = binding();
+    original.level = 1;
+    original.key_sha256 = "a".repeat(64);
+    original.profile_digest = format!("sha256:{}", "b".repeat(64));
+    original.profile.profile_digest = original.profile_digest.clone();
+    original.honoured.clone_from(&original.profile.honoured);
+    assert_eq!(original.validate(), Ok(()));
+
+    for digest in [
+        "b".repeat(64),
+        format!("sha512:{}", "b".repeat(64)),
+        format!("sha256:{}", "B".repeat(64)),
+        format!("sha256:{}", "b".repeat(63)),
+        format!("sha256:{}", "b".repeat(65)),
+        format!("sha256:{}", "é".repeat(32)),
+    ] {
+        let mut other = original.clone();
+        other.profile_digest.clone_from(&digest);
+        other.profile.profile_digest = digest.clone();
+        assert_eq!(
+            other.validate(),
+            Err("invalid provider binding record".into())
+        );
+        let mut other = original.clone();
+        other.profile.configuration_digest = Some(digest);
+        assert_eq!(
+            other.validate(),
+            Err("invalid provider binding record".into())
+        );
+    }
+
+    let mut other = original.clone();
+    other.revision = 0;
+    assert!(other.validate().is_err());
+    other.revision = original.revision;
+    other.updated_at = "not-a-time".into();
+    assert!(other.validate().is_err());
+    other.updated_at = original.updated_at.clone();
+    other.work = cma_sandbox_domain::binding::model::BindingWork::RetireCurrentConversations;
+    assert!(other.validate().is_err());
+}

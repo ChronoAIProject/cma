@@ -1,0 +1,7 @@
+--- a/src/binding/model_identity_spec.rs
++++ b/src/binding/model_identity_spec.rs
+@@ -101,3 +101,3 @@
+     };
+-    valid == (binding.generation > 0 && binding.revision > 0 && 1 <= binding.level <= 2
++    valid == (binding.generation > 0 && 1 <= binding.level <= 2
+         && chronological && generation_history && borrowed && stage)

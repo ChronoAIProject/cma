@@ -45,6 +45,15 @@ pub open spec fn binding_digest_shape(value: &str, result: bool) -> bool {
         && forall |i: int| 0 <= i < bytes.len() ==> binding_digest_byte(#[trigger] bytes[i]))
 }
 
+pub open spec fn tagged_binding_digest_prefix() -> Seq<u8> {
+    seq![b's', b'h', b'a', b'2', b'5', b'6', b':']
+}
+
+pub open spec fn tagged_binding_digest_rule(bytes: Seq<u8>, valid: bool) -> bool {
+    valid == (bytes.len() == 71 && tagged_binding_digest_prefix().is_prefix_of(bytes)
+        && forall|i: int| 7 <= i < bytes.len() ==> binding_digest_byte(#[trigger] bytes[i]))
+}
+
 pub open spec fn provider_binding_identity_rule(identity: ProviderBindingIdentity, result: bool) -> bool {
     let linked_profile = (identity.owner@, identity.retained_digest@)
         == (identity.profile_owner@, identity.profile_digest@);

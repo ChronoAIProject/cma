@@ -94,6 +94,32 @@ pub fn valid_sha256(value: &str) -> bool {
     )
 }
 
+/// Profile digests carry the exact algorithm tag ahead of the stored hex.
+#[cfg_attr(verus_keep_ghost, verus_spec(valid => ensures tagged_binding_digest_rule(bytes@, valid)))]
+pub fn valid_tagged_sha256(bytes: &[u8]) -> bool {
+    let prefix = [b's', b'h', b'a', b'2', b'5', b'6', b':'];
+    if bytes.len() != 71 || !bytes.starts_with(&prefix) {
+        return false;
+    }
+    let mut index = 7;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            bytes.len() == 71,
+            tagged_binding_digest_prefix().is_prefix_of(bytes@),
+            7 <= index <= bytes.len(),
+            forall|i: int| 7 <= i < index ==> binding_digest_byte(#[trigger] bytes@[i]),
+        decreases bytes.len() - index,
+    ))]
+    while index < bytes.len() {
+        let byte = bytes[index];
+        if !byte.is_ascii_digit() && !(b'a'..=b'f').contains(&byte) {
+            return false;
+        }
+        index += 1;
+    }
+    true
+}
+
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub struct ProviderBindingIdentity<'a> {
     pub binding: &'a str,
