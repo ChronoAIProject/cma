@@ -54,7 +54,7 @@ pub fn trace_preserves_marker_priority_and_original_error_labels() {
     let rejected = relay_trace_outcome(None, Some(RelayErrorKind::Rejected));
     let unavailable = relay_trace_outcome(Some(RelayMarkerKind::Ready), Some(RelayErrorKind::Unavailable));
     let capacity = relay_trace_outcome(None, Some(RelayErrorKind::Capacity));
-    assert(matches!(unreadable, RelayTraceOutcome::Open(text) if text@ == "unreadable"@) && matches!(invalid, RelayTraceOutcome::Open(text) if text@ == "invalid"@) && ready is MarkerReady && silent is Silent && matches!(rejected, RelayTraceOutcome::Open(text) if text@ == "rejected"@) && matches!(unavailable, RelayTraceOutcome::Open(text) if text@ == "unavailable"@) && matches!(capacity, RelayTraceOutcome::Open(text) if text@ == "capacity"@)); // checks relay_trace_outcome_rule with relay_readiness_retry::trace_preserves_marker_priority_and_original_error_labels in relay_readiness_retry::relay_retry_preserves_original_error_and_deadlines
+    assert((unreadable matches RelayTraceOutcome::Open(text) && text@ == "unreadable"@) && (invalid matches RelayTraceOutcome::Open(text) && text@ == "invalid"@) && ready is MarkerReady && silent is Silent && (rejected matches RelayTraceOutcome::Open(text) && text@ == "rejected"@) && (unavailable matches RelayTraceOutcome::Open(text) && text@ == "unavailable"@) && (capacity matches RelayTraceOutcome::Open(text) && text@ == "capacity"@)); // checks relay_trace_outcome_rule with relay_readiness_retry::trace_preserves_marker_priority_and_original_error_labels in relay_readiness_retry::relay_retry_preserves_original_error_and_deadlines
 }
 
 }

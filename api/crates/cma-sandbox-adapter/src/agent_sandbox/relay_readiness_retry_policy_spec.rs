@@ -39,13 +39,13 @@ pub open spec fn relay_trace_outcome_rule(
     marker: Option<RelayMarkerKind>, error: Option<RelayErrorKind>, result: RelayTraceOutcome,
 ) -> bool {
     match marker {
-        Some(RelayMarkerKind::Unreadable) => matches!(result, RelayTraceOutcome::Open(text) if text@ == "unreadable"@),
-        Some(RelayMarkerKind::Invalid) => matches!(result, RelayTraceOutcome::Open(text) if text@ == "invalid"@),
+        Some(RelayMarkerKind::Unreadable) => (result matches RelayTraceOutcome::Open(text) && text@ == "unreadable"@),
+        Some(RelayMarkerKind::Invalid) => (result matches RelayTraceOutcome::Open(text) && text@ == "invalid"@),
         _ => match error {
             None => if marker.is_some() { result is MarkerReady } else { result is Silent },
-            Some(RelayErrorKind::Rejected) => matches!(result, RelayTraceOutcome::Open(text) if text@ == "rejected"@),
-            Some(RelayErrorKind::Capacity) => matches!(result, RelayTraceOutcome::Open(text) if text@ == "capacity"@),
-            Some(_) => matches!(result, RelayTraceOutcome::Open(text) if text@ == "unavailable"@),
+            Some(RelayErrorKind::Rejected) => (result matches RelayTraceOutcome::Open(text) && text@ == "rejected"@),
+            Some(RelayErrorKind::Capacity) => (result matches RelayTraceOutcome::Open(text) && text@ == "capacity"@),
+            Some(_) => (result matches RelayTraceOutcome::Open(text) && text@ == "unavailable"@),
         },
     }
 }

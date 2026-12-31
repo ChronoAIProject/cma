@@ -1,7 +1,7 @@
 --- a/src/agent_sandbox/relay_readiness_retry_policy_spec.rs
 +++ b/src/agent_sandbox/relay_readiness_retry_policy_spec.rs
 @@ -46,3 +46,3 @@
-             Some(RelayErrorKind::Rejected) => matches!(result, RelayTraceOutcome::Open(text) if text@ == "rejected"@),
--            Some(RelayErrorKind::Capacity) => matches!(result, RelayTraceOutcome::Open(text) if text@ == "capacity"@),
-+            Some(RelayErrorKind::Capacity) => matches!(result, RelayTraceOutcome::Open(text) if text@ == "unavailable"@),
-             Some(_) => matches!(result, RelayTraceOutcome::Open(text) if text@ == "unavailable"@),
+             Some(RelayErrorKind::Rejected) => (result matches RelayTraceOutcome::Open(text) && text@ == "rejected"@),
+-            Some(RelayErrorKind::Capacity) => (result matches RelayTraceOutcome::Open(text) && text@ == "capacity"@),
++            Some(RelayErrorKind::Capacity) => (result matches RelayTraceOutcome::Open(text) && text@ == "unavailable"@),
+             Some(_) => (result matches RelayTraceOutcome::Open(text) && text@ == "unavailable"@),
