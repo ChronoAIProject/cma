@@ -644,7 +644,7 @@ async fn credit_notice_accepts_the_configured_identity_byte_bounds() {
 
     for bytes in [255, 256] {
         let issuer = format!("{ISSUER}/{}", "i".repeat(bytes - ISSUER.len() - 1));
-        let service = "s".repeat(bytes);
+        let service = format!("{}{}", "é".repeat(bytes / 2), "s".repeat(bytes % 2));
         let f = Fixture::with_standing_identity(true, &issuer, &service).await;
         let payer = SubjectId::new(PAYER);
         let mut exhausted = answer(7, "restricted", "credits_exhausted");
@@ -652,27 +652,68 @@ async fn credit_notice_accepts_the_configured_identity_byte_bounds() {
         exhausted["service_id"] = json!(&service);
         f.peer.respond(StatusCode::OK, exhausted);
 
-        let observed = f.standing.refresh_restriction(&payer).await.unwrap().unwrap();
+        let collection = cma_notifications::rules::notification_schema().items;
+        if bytes == 256 {
+            let database = &f.standing.database;
+            database
+                .run_command(doc! {
+                    "collMod": collection,
+                    "validator": {"recipient": {"$exists": false}},
+                })
+                .await
+                .unwrap();
+            let error = f.standing.refresh_restriction(&payer).await.unwrap_err();
+            assert!(matches!(
+                error.kind.as_ref(),
+                mongodb::error::ErrorKind::Write(mongodb::error::WriteFailure::WriteError(error))
+                    if error.code == 121
+            ));
+            database
+                .run_command(doc! {"collMod": collection, "validator": {}})
+                .await
+                .unwrap();
+        }
+
+        // At 256 bytes this retries the same episode on the same payer and service.
+        let observed = f
+            .standing
+            .refresh_restriction(&payer)
+            .await
+            .unwrap()
+            .unwrap();
         assert_eq!(observed.restricted_since_revision, Some(7));
-        let rows = f.replica.database.collection::<Document>(CREDIT_STANDING_COLLECTION);
-        let standing = rows.find_one(doc! {
-            "_id.service": &service, "_id.issuer": &issuer, "_id.payer": PAYER,
-        }).await.unwrap().unwrap();
+        let rows = f
+            .replica
+            .database
+            .collection::<Document>(CREDIT_STANDING_COLLECTION);
+        let standing = rows
+            .find_one(doc! {
+                "_id.service": &service, "_id.issuer": &issuer, "_id.payer": PAYER,
+            })
+            .await
+            .unwrap()
+            .unwrap();
         assert_eq!(standing.get_i64("last_exhaustion_episode").unwrap(), 7);
-        let clock = rows.find_one(doc! {
-            "_id.issuer": &issuer, "_id.payer": PAYER, "_id.credit_notice_clock": true,
-        }).await.unwrap().unwrap();
+        let clock = rows
+            .find_one(doc! {
+                "_id.issuer": &issuer, "_id.payer": PAYER, "_id.credit_notice_clock": true,
+            })
+            .await
+            .unwrap()
+            .unwrap();
         assert!(clock.get_i64("last_credit_notice_ms").unwrap() > 0);
-        let items = f.replica.database.collection::<Document>(
-            cma_notifications::rules::notification_schema().items,
-        );
-        let item = items.find_one(doc! {
-            "_id": {
-                "kind": "credit_used_up",
-                "object": &issuer,
-                "cause": {"owner": PAYER, "service": &service, "id": "7"},
-            },
-        }).await.unwrap().unwrap();
+        let items = f.replica.database.collection::<Document>(collection);
+        let item = items
+            .find_one(doc! {
+                "_id": {
+                    "kind": "credit_used_up",
+                    "object": &issuer,
+                    "cause": {"owner": PAYER, "service": &service, "id": "7"},
+                },
+            })
+            .await
+            .unwrap()
+            .unwrap();
         assert_eq!(item.get_str("recipient").unwrap(), PAYER);
         assert_eq!(items.count_documents(doc! {}).await.unwrap(), 1);
         f.finish().await;
@@ -691,10 +732,20 @@ async fn credit_notice_without_a_plan_rolls_back_standing_and_both_latches() {
     let mut normal = answer(6, "normal", "ok");
     normal["owner_ref"]["issuer"] = json!(&issuer);
     f.peer.respond(StatusCode::OK, normal);
-    let before = f.standing.preflight(&payer, CreditStart::FreshRuntime).await.unwrap();
-    assert_eq!(read_admission(&f.replica, &payer, &before).await, CreditAdmission::Allowed);
+    let before = f
+        .standing
+        .preflight(&payer, CreditStart::FreshRuntime)
+        .await
+        .unwrap();
+    assert_eq!(
+        read_admission(&f.replica, &payer, &before).await,
+        CreditAdmission::Allowed
+    );
 
-    let rows = f.replica.database.collection::<Document>(CREDIT_STANDING_COLLECTION);
+    let rows = f
+        .replica
+        .database
+        .collection::<Document>(CREDIT_STANDING_COLLECTION);
     let standing_key = doc! {"_id.service": SERVICE, "_id.issuer": &issuer, "_id.payer": PAYER};
     let baseline = rows.find_one(standing_key.clone()).await.unwrap().unwrap();
     assert!(!baseline.contains_key("last_exhaustion_episode"));
@@ -702,17 +753,24 @@ async fn credit_notice_without_a_plan_rolls_back_standing_and_both_latches() {
     exhausted["owner_ref"]["issuer"] = json!(&issuer);
     f.peer.respond(StatusCode::OK, exhausted);
 
-    assert!(f.standing.refresh_restriction(&payer).await.is_err());
+    let error = f.standing.refresh_restriction(&payer).await.unwrap_err();
+    assert_eq!(
+        error.get_custom::<&str>(),
+        Some(&"credit exhaustion notice has no write plan"),
+    );
     assert_eq!(rows.find_one(standing_key).await.unwrap(), Some(baseline));
     assert_eq!(
         rows.find_one(doc! {
             "_id.issuer": &issuer, "_id.payer": PAYER, "_id.credit_notice_clock": true,
-        }).await.unwrap(),
+        })
+        .await
+        .unwrap(),
         None,
     );
-    let items = f.replica.database.collection::<Document>(
-        cma_notifications::rules::notification_schema().items,
-    );
+    let items = f
+        .replica
+        .database
+        .collection::<Document>(cma_notifications::rules::notification_schema().items);
     assert_eq!(items.count_documents(doc! {}).await.unwrap(), 0);
     f.finish().await;
 }
