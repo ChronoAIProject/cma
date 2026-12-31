@@ -28,7 +28,13 @@ pub(super) async fn publish(
         {
             continue;
         }
-        let mut logs = materialize_logs(current, change, &mutation.appended_at)?;
+        let mut logs = materialize_logs(
+            &current.id,
+            current.conversation.last_seq,
+            &change.logs,
+            &mutation.appended_at,
+        )
+        .map_err(ApplyError::Domain)?;
         let mut next = change.agent.clone();
         crate::store::agent_conversation_store::checkpoint::finish_published_text(
             &row, current, &mut next, &mut logs,

@@ -39,6 +39,7 @@ pub mod legacy_finalization;
 pub mod legacy_history;
 pub mod legacy_reuse_lifecycle;
 pub mod legacy_sandbox;
+pub mod lifecycle_transaction;
 pub mod message_feedback;
 pub mod operation_claims;
 pub mod outbox_debt_state;

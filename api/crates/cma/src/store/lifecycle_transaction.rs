@@ -8,19 +8,18 @@ use crate::store::transaction_terminal::{run_admitted, GuardedTerminal as _};
 use std::collections::BTreeMap;
 
 mod checkpoint_receipt;
-mod integrity_write;
 pub(super) mod reconciliation;
 mod reopen_refusal;
 mod segmented;
-use integrity_write::{
-    advance_agent, classify_aggregate_write, classify_log_write, materialize_logs,
+use cma_core_store::lifecycle_transaction::integrity_write::{
+    classify_aggregate_write, classify_log_write, materialize_logs,
 };
 
 use layer2_core::sandbox::store::{
     validate_lifecycle_mutation, ReopenRefusalFence, SandboxLifecycleMutation, SandboxStoreError,
 };
 use layer2_core::sandbox::{Agent, AgentLogEntry, Sandbox, SandboxEvent, SandboxEventKind};
-use mongodb::bson::{doc, Bson, Timestamp};
+use mongodb::bson::{doc, Timestamp};
 use mongodb::options::ReadConcern;
 
 use super::agent_log::{read_entry, scan_complete_log_with_session};
@@ -32,8 +31,8 @@ use super::sandbox_events::{
     append_in_transaction, reconcile_event_with_snapshot_session, TransactionEventError,
 };
 use super::sandbox_mongo::{
-    commit_transaction, is_duplicate_key, is_transient, signed, wait_for_reconciliation,
-    CommitOutcome, MongoSandboxStore, DOCUMENT_SCHEMA_VERSION, TRANSACTION_ATTEMPTS,
+    commit_transaction, is_transient, signed, wait_for_reconciliation, CommitOutcome,
+    MongoSandboxStore, DOCUMENT_SCHEMA_VERSION, TRANSACTION_ATTEMPTS,
 };
 use super::sandboxes::{read_sandbox, sandbox_replacement_fields};
 
@@ -52,6 +51,16 @@ pub(super) enum ApplyError {
     Domain(SandboxStoreError),
     Driver(mongodb::error::Error),
     NeedMembers(Vec<String>),
+}
+
+impl From<cma_core_store::sandbox_transactions::ApplyError> for ApplyError {
+    fn from(error: cma_core_store::sandbox_transactions::ApplyError) -> Self {
+        use cma_core_store::sandbox_transactions::ApplyError as StoreError;
+        match error {
+            StoreError::Domain(error) => Self::Domain(error),
+            StoreError::Driver(error) => Self::Driver(error),
+        }
+    }
 }
 
 impl From<LifecycleLoadError> for ApplyError {
@@ -328,10 +337,18 @@ async fn apply_fenced_lifecycle(
             )
             .await?,
         );
-        let mut batch = materialize_logs(stored, change, &mutation.appended_at)?;
+        let mut batch = materialize_logs(
+            &stored.id,
+            stored.conversation.last_seq,
+            &change.logs,
+            &mutation.appended_at,
+        )
+        .map_err(ApplyError::Domain)?;
         let mut next = change.agent.clone();
         if stored.conversation.active_turn != next.conversation.active_turn {
-            integrity_write::finish_published_text(store, stored, &mut next, &mut batch, session)
+            store
+                .core()
+                .finish_lifecycle_text(stored, &mut next, &mut batch, session)
                 .await?;
         }
 
@@ -385,7 +402,11 @@ async fn apply_fenced_lifecycle(
                 "lifecycle integrity receipt missing".into(),
             )))?;
         encoded_logs.extend(integrity.documents);
-        advance_agent(store, stored, &next, integrity.integrity, session).await?;
+        let fields = agent_replacement_fields(&next).map_err(ApplyError::Domain)?;
+        store
+            .core()
+            .advance_lifecycle_agent(stored, &next, fields, integrity.integrity, session)
+            .await?;
     }
     for entry in &encoded_logs {
         store
