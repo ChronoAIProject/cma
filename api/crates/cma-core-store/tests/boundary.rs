@@ -1238,6 +1238,9 @@ mod transaction_terminal;
 #[path = "boundary/transaction_publication.rs"]
 mod transaction_publication;
 
+#[path = "boundary/unanswered_reads.rs"]
+mod unanswered_reads;
+
 #[path = "boundary/pause_publication.rs"]
 mod pause_publication;
 #[path = "boundary/pause_suspend_source.rs"]

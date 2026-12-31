@@ -285,3 +285,119 @@ fn a_controller_needs_a_target_under_the_same_custody() {
         assert_eq!(launch_controller(previous), controller);
     }
 }
+
+#[tokio::test]
+async fn a_launch_reserves_nothing_before_its_reads_are_answered() {
+    use super::retained_decisions::sandbox;
+    use super::retained_revive_readback::unreachable_session;
+    use cma_core_store::sandbox_transactions::launch_repair_readback::qualify_launch_workspace;
+    use cma_core_store::sandbox_transactions::ApplyError;
+    use futures_util::future::BoxFuture;
+    use layer2_core::profiles::{
+        WorkspaceLocation, WorkspaceProfileContent, WorkspaceProfileRef, WorkspaceProfileSnapshot,
+    };
+    use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
+    use layer2_core::WorkspaceProfileId;
+    use mongodb::bson::{doc, Document};
+    use mongodb::ClientSession;
+
+    type Profile<'a> = BoxFuture<'a, Result<WorkspaceProfileSnapshot, ApplyError>>;
+    type ReadProfile =
+        for<'a> fn(&'a (), &'a mut ClientSession, &'a WorkspaceProfileRef) -> Profile<'a>;
+    fn unread<'a>(_: &'a (), _: &'a mut ClientSession, _: &'a WorkspaceProfileRef) -> Profile<'a> {
+        panic!("no profile is read")
+    }
+    fn failed<'a>(_: &'a (), _: &'a mut ClientSession, _: &'a WorkspaceProfileRef) -> Profile<'a> {
+        Box::pin(async {
+            Err(ApplyError::Driver(mongodb::error::Error::custom(
+                "no reply",
+            )))
+        })
+    }
+    fn found<'a>(_: &'a (), _: &'a mut ClientSession, _: &'a WorkspaceProfileRef) -> Profile<'a> {
+        Box::pin(async {
+            Ok(WorkspaceProfileSnapshot {
+                id: WorkspaceProfileId("wkp_first".into()),
+                revision: 2,
+                digest: "b".repeat(64),
+                content: WorkspaceProfileContent {
+                    location: WorkspaceLocation::Directory {
+                        name: "first".into(),
+                    },
+                    name: "first".into(),
+                    setup_commands: vec![],
+                    agent_profiles: vec![],
+                },
+            })
+        })
+    }
+
+    let (database, _, mut session) = unreachable_session().await;
+    let mut current = sandbox();
+    current.profile.content.workspace_profiles = vec![WorkspaceProfileRef::new(
+        WorkspaceProfileId("wkp_first".into()),
+        2,
+    )];
+    let create = |predecessor: Option<&ActiveOpLease>| {
+        ActiveOpLease::successor(
+            predecessor,
+            format!("create:{}", current.id),
+            MajorOpKind::ProvisionSandbox,
+            "member-a".into(),
+            0,
+        )
+        .unwrap()
+    };
+    let first = create(None);
+    let mut unleased = current.clone();
+    unleased.hydrate_operation_lease(None);
+    let mut original = current.clone();
+    original.hydrate_operation_lease(Some(first));
+
+    let mut fields = Document::new();
+    let workspaces = database.collection("workspaces");
+    // The successor needs its operation, and a missing pin needs the original one.
+    for (before, next) in [(&original, &unleased), (&unleased, &original)] {
+        let refused = qualify_launch_workspace(
+            &(),
+            &workspaces,
+            &mut session,
+            &doc! {},
+            before,
+            next,
+            &mut fields,
+            unread,
+            |_, _| panic!("no profile is compared"),
+        )
+        .await;
+        assert!(matches!(
+            refused,
+            Err(ApplyError::Domain(SandboxStoreError::Conflict))
+        ));
+    }
+    for (read, valid, driver) in [
+        (failed as ReadProfile, true, true),
+        (found, false, false),
+        // Only the check for occupied rows is left, and it reads the database.
+        (found, true, true),
+    ] {
+        let result = qualify_launch_workspace(
+            &(),
+            &workspaces,
+            &mut session,
+            &doc! {},
+            &original,
+            &original,
+            &mut fields,
+            read,
+            if valid { |_, _| true } else { |_, _| false },
+        )
+        .await;
+        match result {
+            Err(ApplyError::Driver(_)) => assert!(driver),
+            Err(ApplyError::Domain(SandboxStoreError::Conflict)) => assert!(!driver),
+            _ => panic!("nothing can be reserved"),
+        }
+    }
+    assert!(fields.is_empty());
+}

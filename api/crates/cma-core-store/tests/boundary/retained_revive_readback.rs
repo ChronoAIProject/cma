@@ -14,7 +14,7 @@ use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, SandboxStatus}
 use layer2_core::sandbox::{store::SandboxStoreError, Agent, Sandbox};
 use layer3_adapter::wire::v4::RetainedDirectoryTombstone;
 use mongodb::bson::{doc, Document};
-use mongodb::{options::ClientOptions, Client, ClientSession};
+use mongodb::{options::ClientOptions, Client, ClientSession, Database};
 use std::time::Duration;
 
 /// These reads must end before any stored row is decoded.
@@ -40,10 +40,21 @@ impl RetainedReviveRecords for NoRows {
     }
 }
 
-pub(super) async fn unreachable_store() -> CoreStore {
+async fn unreachable_database() -> Database {
     let mut options = ClientOptions::parse("mongodb://127.0.0.1:1").await.unwrap();
     options.server_selection_timeout = Some(Duration::from_millis(20));
-    CoreStore::new(Client::with_options(options).unwrap().database("cma"))
+    Client::with_options(options).unwrap().database("cma")
+}
+
+pub(super) async fn unreachable_store() -> CoreStore {
+    CoreStore::new(unreachable_database().await)
+}
+
+/// The database, its store and a session of the same client.
+pub(super) async fn unreachable_session() -> (Database, CoreStore, ClientSession) {
+    let database = unreachable_database().await;
+    let session = database.client().start_session().await.unwrap();
+    (database.clone(), CoreStore::new(database), session)
 }
 
 fn revive_lease() -> ActiveOpLease {
@@ -189,4 +200,56 @@ fn a_snapshot_accepts_only_a_renewal_of_its_lease() {
         !retained_snapshot_matches(&doc! {}, &expected, |_| Ok(changed.clone())).unwrap(),
         "every other stored field must be unchanged"
     );
+}
+
+#[test]
+fn a_revive_publication_needs_its_own_dispatch() {
+    use cma_core_store::retained_provider_readback::revive_readback::read_revive_authority;
+    use layer2_core::sandbox::{RuntimeBinding, SandboxHomeRecovery};
+
+    let mut source = sandbox();
+    source.lifecycle.runtime_generation_high_water = 7;
+    source.lifecycle.suspended_runtime = Some(Box::new(RuntimeBinding {
+        boot_id: Some("stopped".into()),
+        runtime_id: "runtime".into(),
+        runtime_version: "image".into(),
+        provision_generation: Some(6),
+        bound_at: "2026-09-05T00:00:00Z".into(),
+    }));
+    source.lifecycle.home_recovery = Some(Box::new(SandboxHomeRecovery {
+        home_identity: "home".into(),
+        source_generation: 6,
+        resume_pause: None,
+    }));
+    let row = doc! {
+        "runtime_image": "image",
+        "op_revive_dispatch": {
+            "runtime_id": "runtime",
+            "boot_id": "started",
+            "home_identity": "home",
+            "payload_sha256": "payload",
+        },
+    };
+    let (read, dispatch) =
+        read_revive_authority(&row, 7, "payload", |_| Ok(source.clone())).unwrap();
+    assert_eq!(
+        (read, dispatch.boot_id.as_str()),
+        (source.clone(), "started")
+    );
+    for (generation, payload) in [(8, "payload"), (6, "payload"), (7, "other")] {
+        assert!(matches!(
+            read_revive_authority(&row, generation, payload, |_| Ok(source.clone())),
+            Err(ApplyError::Domain(SandboxStoreError::Conflict))
+        ));
+    }
+    // The dispatch is decoded before the Sandbox of its row.
+    let undecoded = |_: &Document| panic!("the dispatch comes first");
+    assert!(matches!(
+        read_revive_authority(&doc! {}, 7, "payload", undecoded),
+        Err(ApplyError::Domain(SandboxStoreError::Conflict))
+    ));
+    assert!(matches!(
+        read_revive_authority(&doc! { "op_revive_dispatch": {} }, 7, "payload", undecoded),
+        Err(ApplyError::Domain(SandboxStoreError::Corrupt(_)))
+    ));
 }

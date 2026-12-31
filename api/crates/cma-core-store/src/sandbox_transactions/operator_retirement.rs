@@ -49,8 +49,8 @@ fn conflict() -> ApplyError {
     ApplyError::Domain(SandboxStoreError::Conflict)
 }
 
-// formal: blocked — Observe the Create dispatches and its guard, then require that nothing is left to settle. | MongoDB driver, BSON and Sandbox aggregates | sandbox_transactions::operator_retirement_rules::creates_sandbox, sandbox_transactions::operator_retirement_rules::adopted_create_rollback, sandbox_transactions::operator_retirement_rules::create_dispatch_clear, sandbox_transactions::operator_retirement_rules::create_guard_clear
-async fn require_clear_create_effects(
+// formal: blocked — Observe the Create dispatches and its guard, then require that nothing is left to settle. | MongoDB driver, BSON and Sandbox aggregates | Decided by sandbox_transactions::operator_retirement_rules::creates_sandbox, sandbox_transactions::operator_retirement_rules::adopted_create_rollback, sandbox_transactions::operator_retirement_rules::create_dispatch_clear and sandbox_transactions::operator_retirement_rules::create_guard_clear. | operator_retirement::an_unsettled_create_keeps_its_sandbox
+pub async fn require_clear_create_effects(
     records: &impl OperatorRetirementRecords,
     session: &mut ClientSession,
     row: &Document,
@@ -118,7 +118,7 @@ async fn require_clear_create_effects(
 impl CoreStore {
     // This read and the seal share a snapshot. Any concurrent change to the
     // predecessor forces the transaction to retry against this same request.
-    // formal: blocked — Read the Sandbox once and refuse any other predecessor before its Create effects. | MongoDB driver, BSON and Sandbox aggregates | sandbox_transactions::operator_retirement_rules::operator_predecessor_clear
+    // formal: blocked — Read the Sandbox once and refuse any other predecessor before its Create effects. | MongoDB driver, BSON and Sandbox aggregates | Decided by sandbox_transactions::operator_retirement_rules::operator_predecessor_clear. | operator_retirement::an_unsettled_create_keeps_its_sandbox
     pub async fn check_operator_retirement(
         &self,
         records: &impl OperatorRetirementRecords,

@@ -1,8 +1,19 @@
+use super::retained_decisions::sandbox;
+use super::retained_revive_readback::unreachable_session;
+use cma_core_store::sandbox_transactions::operator_retirement::{
+    require_clear_create_effects, CreateGuard, OperatorRetirementRecords,
+};
 use cma_core_store::sandbox_transactions::operator_retirement_rules::{
     adopted_create_rollback, create_dispatch_clear, create_guard_clear, creates_sandbox,
     operator_predecessor_clear, CreateGuardFacts, CreateRollback, GuardEvidence, MintMarker,
 };
+use cma_core_store::sandbox_transactions::ApplyError;
 use cma_sandbox_domain::{lease::MajorOpKind, OpExecPhase};
+use futures_util::future::BoxFuture;
+use layer2_core::sandbox::lifecycle::ActiveOpLease;
+use layer2_core::sandbox::{store::SandboxStoreError, Sandbox, SandboxStatus};
+use mongodb::bson::{doc, Document};
+use mongodb::ClientSession;
 
 #[test]
 fn only_the_expected_record_without_other_work_is_clear() {
@@ -140,4 +151,90 @@ fn a_minted_credential_must_be_settled_or_adopted() {
             expected
         );
     }
+}
+
+/// The credential guard that the check finds. Nothing else is read.
+struct Guard(fn() -> mongodb::error::Result<CreateGuard>);
+
+impl OperatorRetirementRecords for Guard {
+    fn readable_versions(&self) -> Document {
+        doc! { "$in": [1_i64] }
+    }
+
+    fn decode_sandbox(&self, _row: &Document) -> Result<Sandbox, SandboxStoreError> {
+        panic!("no Sandbox row was read")
+    }
+
+    fn has_retirement_action(&self, _row: &Document) -> Result<bool, SandboxStoreError> {
+        panic!("no Sandbox row was read")
+    }
+
+    fn has_detached_authority(&self, _row: &Document) -> bool {
+        false
+    }
+
+    fn create_guard<'a>(
+        &'a self,
+        _session: &'a mut ClientSession,
+        _current: &'a Sandbox,
+        create: &'a ActiveOpLease,
+    ) -> BoxFuture<'a, mongodb::error::Result<CreateGuard>> {
+        assert_eq!(create.op_id, "create-a");
+        Box::pin(async { (self.0)() })
+    }
+}
+
+#[tokio::test]
+async fn an_unsettled_create_keeps_its_sandbox() {
+    let (_, store, mut session) = unreachable_session().await;
+    let unread = Guard(|| panic!("no guard was read"));
+    assert!(matches!(
+        store
+            .check_operator_retirement(&unread, &mut session, &sandbox())
+            .await,
+        Err(ApplyError::Driver(_))
+    ));
+
+    // A Sandbox that is no longer created has no Create effect to settle.
+    let mut created = sandbox();
+    created.hydrate_operation_lease(None);
+    assert!(
+        require_clear_create_effects(&unread, &mut session, &doc! {}, &created)
+            .await
+            .is_ok()
+    );
+
+    created.status = SandboxStatus::Provisioning;
+    created.hydrate_operation_lease(Some(
+        ActiveOpLease::successor(
+            None,
+            "create-a".into(),
+            MajorOpKind::ProvisionSandbox,
+            "member-a".into(),
+            0,
+        )
+        .unwrap(),
+    ));
+    for field in ["op_create_allocation_dispatch", "op_create_home_dispatch"] {
+        assert!(matches!(
+            require_clear_create_effects(
+                &unread,
+                &mut session,
+                &doc! { field: { "op_id": "create-a" } },
+                &created,
+            )
+            .await,
+            Err(ApplyError::Domain(SandboxStoreError::Conflict))
+        ));
+    }
+    let failed = Guard(|| Err(mongodb::error::Error::custom("no reply")));
+    assert!(matches!(
+        require_clear_create_effects(&failed, &mut session, &doc! {}, &created).await,
+        Err(ApplyError::Driver(_))
+    ));
+    let refused = Guard(|| Ok(CreateGuard::Refused));
+    assert!(matches!(
+        require_clear_create_effects(&refused, &mut session, &doc! {}, &created).await,
+        Err(ApplyError::Domain(SandboxStoreError::Conflict))
+    ));
 }
