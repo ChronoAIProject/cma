@@ -1,0 +1,5 @@
+--- a/src/allocated_transport_rules.rs
++++ b/src/allocated_transport_rules.rs
+@@ -254,1 +254,1 @@
+-        Ok(bounds.contiguous)
++        Ok(bounds.highest)

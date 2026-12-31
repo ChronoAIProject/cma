@@ -10,6 +10,7 @@ pub mod allocated_project_rules;
 pub mod allocated_producer_rules;
 pub mod allocated_projection_rules;
 pub mod allocated_stream_rules;
+pub mod allocated_transport_rules;
 mod owner_labels;
 mod allocation_deadline_rule;
 mod capacity_request;
@@ -138,6 +139,8 @@ pub mod allocated_projection;
 pub mod allocated_outbox;
 #[cfg(feature = "reporting")]
 pub mod allocated_stream_records;
+#[cfg(feature = "reporting")]
+pub mod allocated_transport;
 #[cfg(feature = "reporting")]
 pub mod metric_bindings;
 #[cfg(feature = "reporting")]

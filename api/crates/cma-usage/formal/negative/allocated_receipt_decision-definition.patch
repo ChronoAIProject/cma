@@ -1,0 +1,5 @@
+--- a/src/allocated_transport_rules_spec.rs
++++ b/src/allocated_transport_rules_spec.rs
+@@ -74,1 +74,1 @@
+-        Err(TransportError::Conflict) => accepted_valid && (!identity || (sequence_valid && !bound)),
++        Err(TransportError::Conflict) => accepted_valid,

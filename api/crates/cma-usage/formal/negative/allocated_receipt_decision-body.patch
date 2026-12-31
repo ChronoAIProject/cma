@@ -1,0 +1,5 @@
+--- a/src/allocated_transport_rules.rs
++++ b/src/allocated_transport_rules.rs
+@@ -124,1 +124,1 @@
+-    let latest = receipt_latest(now);
++    let latest = receipt_latest(0);

@@ -1,0 +1,5 @@
+--- a/src/allocated_transport_rules.rs
++++ b/src/allocated_transport_rules.rs
+@@ -76,1 +76,1 @@
+-    now.saturating_add(30_000)
++    now.saturating_add(20_000)
