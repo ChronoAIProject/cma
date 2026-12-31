@@ -1428,6 +1428,8 @@ items = [
     "command_control_resources::Collections::commands",
     "command_control_resources::Collections::policies",
     "command_control_resources::Collections::sandboxes",
+    "command_control_resources::SnapshotRows",
+    "command_control_resources::SnapshotRows::next",
     "command_control_resources::TargetRows",
     "command_control_resources::TargetRows::existing",
     "command_control_resources::TargetRows::response",
