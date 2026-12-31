@@ -56,7 +56,9 @@ mod agent_stop_runtime;
 mod agent_task_status;
 mod agent_title_claims;
 mod agent_title_effect;
-mod agent_title_state;
+#[cfg(test)]
+mod agent_title_rollback_tests;
+use cma_core_store::agent_title_state;
 mod agent_title_writes;
 mod agent_titles;
 mod agent_tool_open;

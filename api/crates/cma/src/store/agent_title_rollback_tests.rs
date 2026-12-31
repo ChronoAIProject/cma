@@ -1,6 +1,9 @@
 //! Exercise persisted producer output against develop's pre-regeneration reader.
-use super::super::agents::{agent_document, agent_replacement_fields, read_agent};
-use super::*;
+use super::agents::{agent_document, agent_replacement_fields, read_agent};
+use cma_core_store::agent_title_state::{
+    automatic_completion_fields, claim_fields, lease_filter, read_title_state,
+    user_completion_fields, TITLE,
+};
 use layer2_core::ids::{AgentId, AgentProfileId, SandboxId, SubjectId, WorkspaceId, WorktreeId};
 use layer2_core::profiles::{
     AgentProfileContent, AgentProfileSnapshot, PermissionLevel, ThinkingEffort,
