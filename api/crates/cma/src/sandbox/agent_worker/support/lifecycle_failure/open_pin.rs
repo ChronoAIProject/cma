@@ -6,7 +6,7 @@ use crate::store::startup_open::{
 };
 use cma_am_mongo_primitives::guarded::{check_fence, transition_with_fence_where, FenceCheck};
 use cma_operation_runner::fenced_timeout::{
-    startup_write_completion, startup_write_witness, startup_store_context_matches,
+    startup_fence_allows_effect, startup_write_completion, startup_write_witness, startup_store_context_matches,
     startup_store_owner_matches, StartupWriteCompletion,
 };
 use cma_operation_runner::ownership::OwnerIdentity;
@@ -129,7 +129,7 @@ impl ScopedTimeout<'_> {
         session: &mut ClientSession,
     ) -> Result<(OpenPin, bool), WriteError> {
         let checked = self.check_typed(context, session).await?;
-        if checked != Confirmed::Applied(()) {
+        if !startup_fence_allows_effect(checked) {
             return Ok(((checked, None), false));
         }
         let encode_error =

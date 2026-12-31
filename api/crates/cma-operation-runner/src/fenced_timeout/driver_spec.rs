@@ -241,6 +241,10 @@ pub open spec fn startup_rollback_custody_refusal_result(
     }
 }
 
+pub open spec fn startup_fence_allows_effect_result(observed: Confirmed<()>, result: bool) -> bool {
+    result <==> observed is Applied
+}
+
 pub open spec fn startup_retained_rollback_result(
     previous: RollbackCause, scope_current: bool, result: (Confirmed<RollbackCause>, bool),
 ) -> bool {

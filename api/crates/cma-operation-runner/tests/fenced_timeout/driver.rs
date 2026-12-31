@@ -40,6 +40,16 @@ fn startup_retained_rollback_preserves_scope_and_custody() {
 }
 
 #[test]
+fn startup_fence_allows_only_applied_effects() {
+    use cma_operation_runner::fenced_timeout::startup_fence_allows_effect;
+
+    assert!(startup_fence_allows_effect(Confirmed::Applied(())));
+    assert!(!startup_fence_allows_effect(Confirmed::Replayed(())));
+    assert!(!startup_fence_allows_effect(Confirmed::StaleFence));
+    assert!(!startup_fence_allows_effect(Confirmed::Superseded));
+}
+
+#[test]
 fn startup_rollback_keeps_the_first_failure_evidence() {
     use cma_operation_runner::fenced_timeout::{
         startup_rollback_failure_evidence, StartupRollbackFailureEvidence,

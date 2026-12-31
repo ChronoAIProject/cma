@@ -561,6 +561,12 @@ pub fn startup_rollback_custody_refusal(observed: Confirmed<()>) -> Option<Confi
     }
 }
 
+/// Rule — Only an applied Store fence may start an Open pin, retry write or rollback lease read.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures startup_fence_allows_effect_result(observed, result)))]
+pub fn startup_fence_allows_effect(observed: Confirmed<()>) -> bool {
+    matches!(observed, Confirmed::Applied(()))
+}
+
 /// Rule — Return the original retained rollback cause and commit only under current scope.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures startup_retained_rollback_result(previous, scope_current, result)))]
 pub fn startup_retained_rollback(

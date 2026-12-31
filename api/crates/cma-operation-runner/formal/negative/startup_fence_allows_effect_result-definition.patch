@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/driver_spec.rs
++++ b/src/fenced_timeout/driver_spec.rs
+@@ -244,3 +244,3 @@
+ pub open spec fn startup_fence_allows_effect_result(observed: Confirmed<()>, result: bool) -> bool {
+-    result <==> observed is Applied
++    (observed is Applied ==> result) && (result ==> observed is Applied || observed is Replayed)
+ }

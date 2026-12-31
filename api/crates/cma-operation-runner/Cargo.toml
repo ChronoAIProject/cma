@@ -1299,6 +1299,7 @@ items = [
     "fenced_timeout::startup_store_context_matches",
     "fenced_timeout::startup_store_owner_matches",
     "fenced_timeout::startup_confirm_rollback_cause",
+    "fenced_timeout::startup_fence_allows_effect",
     "fenced_timeout::startup_lease_phase",
     "fenced_timeout::startup_rollback_admission",
     "fenced_timeout::startup_rollback_failure_evidence",

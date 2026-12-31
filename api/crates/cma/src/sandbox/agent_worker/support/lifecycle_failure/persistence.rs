@@ -1,7 +1,7 @@
 use cma_am_mongo_primitives::guarded::{check_fence, transition_with_fence_where, FenceCheck};
 use cma_am_mongo_primitives::transactions::commit_with;
 use cma_operation_runner::fenced_timeout::{
-    startup_confirm_rollback_cause, startup_lease_phase, startup_open_origin,
+    startup_confirm_rollback_cause, startup_fence_allows_effect, startup_lease_phase, startup_open_origin,
     startup_retained_rollback, startup_retry_within_deadline, startup_rollback_admission,
     startup_rollback_custody_refusal, startup_rollback_failure_evidence,
     startup_snapshot_action,
@@ -209,7 +209,8 @@ impl StartupAttemptPersistence for ScopedTimeout<'_> {
             |&(persistence, context), transaction| {
                 Box::pin(async move {
                     let session = transaction.release();
-                    if persistence.check_typed(context, session).await? != Confirmed::Applied(()) {
+                    let checked = persistence.check_typed(context, session).await?;
+                    if !startup_fence_allows_effect(checked) {
                         return Ok((None, false));
                     }
                     let Some(row) = persistence
@@ -420,7 +421,7 @@ impl TimeoutPersistence for ScopedTimeout<'_> {
                 Box::pin(async move {
                     let session = transaction.release();
                     let checked = persistence.check_typed(context, session).await?;
-                    if checked != Confirmed::Applied(()) {
+                    if !startup_fence_allows_effect(checked) {
                         return Ok(((checked, None), false));
                     }
                     let mut filter = persistence.filter(StartupTiming::Executing)?;

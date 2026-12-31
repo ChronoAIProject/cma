@@ -1,7 +1,8 @@
 use cma_operation_runner::fenced_timeout::{
     refreshed_timeout_custody, require_startup_open_material, require_startup_open_pin,
     rollback_fence_cause, rollback_finality_read,
-    startup_agent_slot, startup_confirm_rollback_cause, startup_lease_phase, startup_notice_action,
+    startup_agent_slot, startup_confirm_rollback_cause, startup_fence_allows_effect,
+    startup_lease_phase, startup_notice_action,
     startup_open_origin, startup_retained_rollback, startup_rollback_admission,
     startup_rollback_custody_refusal, startup_rollback_failure_evidence,
     startup_write_witness,
@@ -32,6 +33,13 @@ pub fn check_startup_rollback_custody_refusal(observed: StartupReadbackConfirmed
     let replayed = startup_rollback_custody_refusal(StartupReadbackConfirmed::Replayed(()));
     let ghost allowed = refused is None <==> observed is Applied || observed is Replayed;
     assert(allowed && stale == Some(StartupReadbackConfirmed::StaleFence) && replaced == Some(StartupReadbackConfirmed::Superseded) && replayed is None); // checks startup_rollback_custody_refusal_result with check_startup_rollback_custody_refusal in fenced_timeout::driver::startup_retained_rollback_preserves_scope_and_custody
+}
+
+pub fn check_startup_fence_allows_effect(observed: StartupReadbackConfirmed<()>) {
+    let allowed = startup_fence_allows_effect(observed);
+    let applied = startup_fence_allows_effect(StartupReadbackConfirmed::Applied(()));
+    let replayed = startup_fence_allows_effect(StartupReadbackConfirmed::Replayed(()));
+    assert(applied && !replayed && (allowed <==> observed is Applied)); // checks startup_fence_allows_effect_result with check_startup_fence_allows_effect in fenced_timeout::driver::startup_fence_allows_only_applied_effects
 }
 
 pub fn check_startup_retained_rollback(previous: RollbackCause, scope_current: bool) {
