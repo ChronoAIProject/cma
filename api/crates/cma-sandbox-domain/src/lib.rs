@@ -14,11 +14,13 @@ pub mod connection_scope;
 mod error;
 mod execution_phase;
 pub mod home_backup;
+pub mod key_expiry;
 pub mod lease;
 pub mod owner_pause;
 pub mod pause;
 pub mod placement;
 pub mod readiness;
+pub mod retirement_expiry_evidence;
 pub mod status;
 
 pub use error::SandboxModelError;

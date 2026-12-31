@@ -23,6 +23,28 @@ export default defineConfig(({ command, mode }) => {
     // `npm run dev:fixtures` only: answers /auth and /api locally (build/devFixtures.ts).
     plugins: [
       react(),
+      {
+        name: 'cma-agent-route-preload',
+        apply: 'build',
+        transformIndexHtml: {
+          order: 'post',
+          handler(_html, { bundle }) {
+            // Advertise the compiled URL without making the route a dependency of the entry.
+            const route = Object.values(bundle ?? {}).find(
+              (item) =>
+                item.type === 'chunk' && item.facadeModuleId?.endsWith('/agent/AgentRoutes.ts'),
+            );
+            if (!route) return;
+            return [
+              {
+                tag: 'meta',
+                attrs: { name: 'cma-agent-route-module', content: route.fileName },
+                injectTo: 'head',
+              },
+            ];
+          },
+        },
+      },
       htmlPreview(),
       componentCatalogue(),
       compressLargeChunks(),

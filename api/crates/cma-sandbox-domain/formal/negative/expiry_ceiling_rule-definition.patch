@@ -1,0 +1,9 @@
+--- a/src/key_expiry_spec.rs
++++ b/src/key_expiry_spec.rs
+@@ -9,3 +9,5 @@
+             match bound {
+-                Some(ms) => issued < expiry && ms as int == next_second_ms,
++                Some(ms) => issued < expiry
++                    && next_second_ms <= i64::MAX as int
++                    && (ms as int == next_second_ms || ms as int == next_second_ms - 1_000),
+                 None => issued >= expiry || next_second_ms > i64::MAX as int,

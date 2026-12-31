@@ -1,0 +1,11 @@
+--- a/src/store/outbox_debts/worker/expiry_policy.rs
++++ b/src/store/outbox_debts/worker/expiry_policy.rs
+@@ -9,7 +9,7 @@
+
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures expiry_page_enabled(buckets, limit, result)))]
+ pub fn scan_expiry_page(buckets: usize, limit: u16) -> bool {
+-    buckets != 0 && limit != 0
++    buckets != 0 || limit != 0
+ }
+
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures expiry_scan_wraps(examined, limit, result)))]

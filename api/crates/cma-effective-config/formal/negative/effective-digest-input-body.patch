@@ -1,0 +1,7 @@
+--- a/src/canonical.rs
++++ b/src/canonical.rs
+@@ -158,3 +158,3 @@
+ pub fn effective_input(service: Service, rows: &[Row]) -> HashInput<Vec<EffectiveEntry<'_>>> {
+-    hash_input(HashDomain::Effective, service, select_effective(rows))
++    hash_input(HashDomain::Inventory, service, select_effective(rows))
+ }

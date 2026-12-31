@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -106,3 +106,3 @@
+ pub fn before_deadline(elapsed_seconds: u64) -> bool {
+-    elapsed_seconds < DEADLINE_SECS
++    elapsed_seconds <= DEADLINE_SECS
+ }

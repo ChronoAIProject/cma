@@ -1,0 +1,5 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -956,1 +956,1 @@
+-    result as int == (revision as int + 1) % 18446744073709551616int
++    result as int <= (revision as int + 1) % 18446744073709551616int

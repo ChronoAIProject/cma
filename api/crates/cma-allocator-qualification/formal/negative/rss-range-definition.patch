@@ -1,0 +1,7 @@
+--- a/src/status_range_spec.rs
++++ b/src/status_range_spec.rs
+@@ -94,3 +94,3 @@
+ pub open spec fn rss_range_rule(status: Seq<u8>, result: Option<(usize, usize)>) -> bool {
+-    status_value_range(status, b"VmRSS:"@, result)
++    status_value_range(status, b"VmSize:"@, result)
+ }

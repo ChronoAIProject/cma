@@ -5,6 +5,8 @@ mod completeness_prefix;
 mod minute_checkpoint;
 mod aggregate_rules;
 mod credit_active_sweep;
+
+mod checkpoint_sweep;
 mod quantize;
 mod projection;
 mod projection_batch;

@@ -250,6 +250,7 @@ pub(in crate::sandbox) fn acknowledged_receiver(
             },
         },
         valid_until: tokio::time::Instant::now() + valid_for,
+        lease: layer3_adapter::owner_protocol::SandboxReceiverLease::Standard,
     }
 }
 

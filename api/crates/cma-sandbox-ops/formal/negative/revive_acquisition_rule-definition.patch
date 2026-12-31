@@ -1,7 +1,7 @@
---- a/src/revive_acquisition.rs
-+++ b/src/revive_acquisition.rs
-@@ -47,3 +47,3 @@
- #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures
--    result == revive_acquisition_rule(is_revive, is_executing, claimed, candidate)
-+    result == revive_acquisition_rule(is_revive, is_executing, claimed, candidate) || !is_executing
- ))]
+--- a/src/revive_acquisition_spec.rs
++++ b/src/revive_acquisition_spec.rs
+@@ -19,3 +19,3 @@
+     ) -> bool {
+-        result == ((is_revive, is_executing, claimed@) == (true, true, candidate@))
++        result == ((is_revive, is_executing, claimed@) == (true, true, candidate@)) || !is_executing
+     }

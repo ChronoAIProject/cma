@@ -1,12 +1,15 @@
 //! Hosted sandbox implementation shared by agent providers.
 
 mod acp;
+mod acp_choice_refusal;
 mod acp_context_refresh;
 mod acp_correlation;
 mod acp_credit_diagnostic;
 mod acp_credit_failure;
 mod acp_handshake;
+mod acp_handshake_rules;
 mod acp_inbound;
+mod acp_loaded_choices;
 mod acp_observations;
 mod acp_open_completion;
 mod acp_open_reply_loss;

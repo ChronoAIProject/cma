@@ -1,0 +1,7 @@
+--- a/src/auth/owner_renewal_rules_spec.rs
++++ b/src/auth/owner_renewal_rules_spec.rs
+@@ -108,3 +108,3 @@
+ ) -> bool {
+-    eligible == (live && !stopping
++    eligible ==> (live && !stopping
+         && approved.agent@ == observed.agent@

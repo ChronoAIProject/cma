@@ -73,6 +73,7 @@ export function ConsoleContent({
   const surfaceRef = useViewArrival(routePath(route), true, false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const selectedAgent = route.kind === 'agent' ? route.agentId : undefined;
+  const routeNavigation = useContext(RouteNavigationContext);
   const positions = useMemo(() => new AgentViewPositions(user.id), [user.id]);
   const viewPosition = useMemo(() => positions.forAgent(selectedAgent), [positions, selectedAgent]);
   const [artifactPublicationScope] = useState(() => new ArtifactPublicationScope());
@@ -91,6 +92,7 @@ export function ConsoleContent({
     onNavigate,
     visible,
     scope.agentAuthority,
+    routeNavigation?.sequence === 0,
   );
   const { agentAccess, accessUncertain, shared, personalAgentId, fileDownload } = access;
   const selectedRetired = personalAgentId && !accessUncertain ? observedRetired : undefined;
@@ -109,7 +111,6 @@ export function ConsoleContent({
     settlements,
     route.kind === 'sandbox' ? route.sandboxId : agentAccess.personalLineage?.sandboxId,
   );
-  const routeNavigation = useContext(RouteNavigationContext);
   const usageOverlay = routeNavigation?.path === '/usage' && access.canKeepPersonalView;
   const agent = useAgentController(client, personalAgentId, {
     viewerId: user.id,

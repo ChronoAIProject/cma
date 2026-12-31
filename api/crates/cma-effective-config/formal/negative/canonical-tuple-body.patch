@@ -1,0 +1,7 @@
+--- a/src/canonical.rs
++++ b/src/canonical.rs
+@@ -68,3 +68,3 @@
+ pub fn hash_input<T>(domain: HashDomain, service: Service, value: T) -> HashInput<T> {
+-    (domain, service, value)
++    (domain, Service::AgentManager, value)
+ }

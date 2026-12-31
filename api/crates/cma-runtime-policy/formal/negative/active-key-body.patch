@@ -1,0 +1,7 @@
+--- a/src/registry.rs
++++ b/src/registry.rs
+@@ -282,3 +282,3 @@
+     pub fn active(self) -> bool {
+-        rules::active_switch(self as isize)
++        rules::active_switch(11)
+     }

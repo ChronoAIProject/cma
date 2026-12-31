@@ -1,3 +1,6 @@
+#[path = "boundary/owner_grant_fence.rs"]
+mod owner_grant_fence;
+
 #[path = "boundary/account_access.rs"]
 mod account_access;
 
@@ -6,6 +9,9 @@ mod audit_writer;
 
 #[path = "boundary/credit_hint.rs"]
 mod credit_hint;
+
+#[path = "boundary/owner_renewal.rs"]
+mod owner_renewal;
 
 #[path = "../../cma/src/auth/http_projection.rs"]
 mod http_projection;

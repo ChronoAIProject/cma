@@ -1,0 +1,7 @@
+--- a/src/snapshot_rules.rs
++++ b/src/snapshot_rules.rs
+@@ -34,3 +34,3 @@
+     if !event_fits(payload, framing) {
+-        return None;
++        return payload.checked_add(framing);
+     }

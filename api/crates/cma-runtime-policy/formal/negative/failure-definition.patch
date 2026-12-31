@@ -1,0 +1,6 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -23,2 +23,3 @@
+     result == (!marked_stale && (!authority_order.is_some() || authority_order->Some_0 <= 0))
++        || (!marked_stale && authority_order == Some(0) && !result)
+ }

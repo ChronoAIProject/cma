@@ -1,0 +1,7 @@
+--- a/src/observation_rules_spec.rs
++++ b/src/observation_rules_spec.rs
+@@ -68,3 +68,3 @@
+     ) -> bool {
+-        redacted == !(!protected && (!effective || has_value))
++        !effective || redacted == (protected || !has_value)
+     }

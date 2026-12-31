@@ -1,0 +1,5 @@
+--- a/src/observation_rules.rs
++++ b/src/observation_rules.rs
+@@ -43,1 +43,1 @@
+-    if previous.state != offered.state || previous.origin != offered.origin {
++    if previous.state != offered.state {

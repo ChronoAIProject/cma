@@ -1,0 +1,7 @@
+--- a/src/status_range.rs
++++ b/src/status_range.rs
+@@ -124,3 +124,3 @@
+     let (_, suffix) = status.as_bytes().split_at(start);
+-    Some(suffix.split_at(end - start).0)
++    Some(suffix.split_at(end - start).1)
+ }

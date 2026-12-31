@@ -1,0 +1,7 @@
+--- a/src/registry_spec.rs
++++ b/src/registry_spec.rs
+@@ -66,3 +66,3 @@
+ pub open spec fn catalog_order(left: RuntimeSwitchKey, right: RuntimeSwitchKey, order: std::cmp::Ordering) -> bool {
+-    crate::rules::key_order(key_name(left).spec_bytes(), key_name(right).spec_bytes(), order)
++    crate::rules::key_order(key_name(left).spec_bytes(), key_name(left).spec_bytes(), order)
+ }
