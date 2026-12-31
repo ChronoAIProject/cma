@@ -246,6 +246,12 @@ pub fn local_key_name_offset(name: &[u8], deployment: &[u8]) -> Option<usize> {
     ))]
     while index < deployment.len() {
         if name[4 + index] != deployment[index] {
+            #[cfg(verus_keep_ghost)]
+            proof! {
+                assert(name@[index as int + 4] != deployment@[index as int]);
+                assert(!(forall|i: int| 0 <= i < deployment@.len()
+                    ==> #[trigger] name@[i + 4] == deployment@[i]));
+            }
             return None;
         }
         index += 1;

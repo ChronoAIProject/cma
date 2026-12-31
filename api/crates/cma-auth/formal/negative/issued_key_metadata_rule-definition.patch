@@ -5,5 +5,5 @@
  ) -> bool {
 -    accepted <==> state_version >= 1 && scopes@ == "proxy read"@
 +    accepted ==> state_version >= 1 && scopes@ == "proxy read"@
-         && cma_types::text::has_non_whitespace(value@)
+         && cma_types::resource_access::has_non_whitespace(value@)
          && crate::rules::provider_key_id_rule(id.spec_bytes())

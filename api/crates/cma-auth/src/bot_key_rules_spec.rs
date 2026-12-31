@@ -73,7 +73,7 @@ pub open spec fn issued_key_metadata_rule(
     id: &str, value: &str, scopes: &str, state_version: i64, accepted: bool,
 ) -> bool {
     accepted <==> state_version >= 1 && scopes@ == "proxy read"@
-        && cma_types::text::has_non_whitespace(value@)
+        && cma_types::resource_access::has_non_whitespace(value@)
         && crate::rules::provider_key_id_rule(id.spec_bytes())
 }
 

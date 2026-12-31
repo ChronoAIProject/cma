@@ -1,4 +1,4 @@
-use cma_types::text::has_non_whitespace;
+use cma_types::resource_access::has_non_whitespace;
 
 verus! {
 

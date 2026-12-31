@@ -144,7 +144,7 @@ pub(crate) const KEY_SCOPES: &str = "proxy read";
 ))]
 pub fn issued_key_metadata(id: &str, value: &str, scopes: &str, state_version: i64) -> bool {
     crate::rules::valid_provider_key_id(id)
-        && cma_types::text::nonblank(value)
+        && cma_types::nonblank(value)
         && scopes == KEY_SCOPES
         && state_version > 0
 }

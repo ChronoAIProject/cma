@@ -24,7 +24,7 @@ pub fn select_callback_code<'a>(error: Option<&str>, code: Option<&'a str>) -> C
         return CallbackCode::Cancelled;
     }
     match code {
-        Some(original) if cma_types::text::nonblank(original) => CallbackCode::Exchange(original),
+        Some(original) if cma_types::nonblank(original) => CallbackCode::Exchange(original),
         _ => CallbackCode::Missing,
     }
 }
