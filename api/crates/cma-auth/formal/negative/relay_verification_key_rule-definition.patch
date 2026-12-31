@@ -1,8 +1,8 @@
 --- a/src/rules_spec.rs
 +++ b/src/rules_spec.rs
 @@ -216,4 +216,3 @@
-     let principal = requested@ == captured.subject@ && requested@ == current.subject@;
--    let credential = current.incarnation@ == captured.incarnation@
--        && current.generation == captured.generation && current.access@ == captured.access@
-+    let credential = current.generation == captured.generation && current.access@ == captured.access@
+     let principal = requested@ =~= captured.subject@ && requested@ =~= current.subject@;
+-    let credential = current.incarnation@ =~= captured.incarnation@
+-        && current.generation == captured.generation && current.access@ =~= captured.access@
++    let credential = current.generation == captured.generation && current.access@ =~= captured.access@
          && current.expires == captured.expires;

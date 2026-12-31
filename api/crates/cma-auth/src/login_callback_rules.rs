@@ -258,7 +258,17 @@ pub fn callback_release<T, E>(
     explicit_start: Option<T>,
 ) -> Option<(&str, Option<T>)> {
     match completion {
-        Ok(()) => Some((callback_target(target), explicit_start)),
+        Ok(()) => {
+            let destination = callback_target(target);
+            #[cfg(verus_keep_ghost)]
+            proof! {
+                assert(login_callback_target_rule(target, destination));
+                assert(login_callback_release_rule(
+                    completion, target, explicit_start, Some((destination, explicit_start)),
+                ));
+            }
+            Some((destination, explicit_start))
+        }
         Err(_) => None,
     }
 }

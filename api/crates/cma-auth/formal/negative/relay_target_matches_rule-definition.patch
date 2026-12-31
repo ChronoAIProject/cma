@@ -2,6 +2,6 @@
 +++ b/src/rules_spec.rs
 @@ -177,3 +177,3 @@
      accepted <==> (expected matches Some((bound_method, bound_digest))
--        && bound_method@ == method@ && bound_digest@ == digest@)
-+        && bound_method@ == method@)
+-        && bound_method@ =~= method@ && bound_digest@ =~= digest@)
++        && bound_method@ =~= method@)
  }

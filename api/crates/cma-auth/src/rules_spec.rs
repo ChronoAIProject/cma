@@ -175,7 +175,7 @@ pub open spec fn relay_target_matches_rule(
     expected: Option<(&str, &[u8; 32])>, method: &str, digest: &[u8; 32], accepted: bool,
 ) -> bool {
     accepted <==> (expected matches Some((bound_method, bound_digest))
-        && bound_method@ == method@ && bound_digest@ == digest@)
+        && bound_method@ =~= method@ && bound_digest@ =~= digest@)
 }
 
 pub open spec fn relay_ingress_age_rule(elapsed: u128, limit: u128, recent: bool) -> bool {
@@ -213,9 +213,9 @@ pub open spec fn relay_peer_claim_horizon_rule(
 pub open spec fn relay_verification_key_rule(
     requested: &str, current: &RelayVerificationKey, captured: &RelayVerificationKey, accepted: bool,
 ) -> bool {
-    let principal = requested@ == captured.subject@ && requested@ == current.subject@;
-    let credential = current.incarnation@ == captured.incarnation@
-        && current.generation == captured.generation && current.access@ == captured.access@
+    let principal = requested@ =~= captured.subject@ && requested@ =~= current.subject@;
+    let credential = current.incarnation@ =~= captured.incarnation@
+        && current.generation == captured.generation && current.access@ =~= captured.access@
         && current.expires == captured.expires;
     accepted <==> principal && credential
 }

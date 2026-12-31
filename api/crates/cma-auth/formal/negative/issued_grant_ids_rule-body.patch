@@ -1,9 +1,7 @@
 --- a/src/bot_key_rules.rs
 +++ b/src/bot_key_rules.rs
-@@ -170,5 +170,5 @@
-     ))]
-     while index < expected.len() {
--        if expected[index] != returned[index] {
-+        if expected[index] == returned[index] {
-             return false;
-         }
+@@ -197,3 +197,3 @@
+     }
+-    true
++    false
+ }

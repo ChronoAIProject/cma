@@ -101,10 +101,24 @@ pub fn bot_service_selection<'a>(
             }
         }
     }
-    let row = &rows[selected?];
+    let index = selected?;
+    let row = &rows[index];
     if row.active && crate::rules::valid_provider_key_id(row.id) {
+        #[cfg(verus_keep_ghost)]
+        proof! {
+            assert(eligible_bot_row(owner, requested, rows@, index as int));
+        }
         Some(row.id)
     } else {
+        #[cfg(verus_keep_ghost)]
+        proof! {
+            assert forall|i: int| !eligible_bot_row(owner, requested, rows@, i) by {
+                if eligible_bot_row(owner, requested, rows@, i) {
+                    assert(bot_row_matches(owner, requested, &rows@[i]));
+                    assert(selected == Some(i as usize));
+                }
+            }
+        }
         None
     }
 }
@@ -171,6 +185,12 @@ pub fn issued_grant_ids_match(expected: Option<&[&str]>, returned: Option<&[&str
     ))]
     while index < expected.len() {
         if expected[index] != returned[index] {
+            #[cfg(verus_keep_ghost)]
+            proof! {
+                assert(expected@[index as int]@ != returned@[index as int]@);
+                assert(!(forall|i: int| 0 <= i < expected@.len()
+                    ==> #[trigger] expected@[i]@ == returned@[i]@));
+            }
             return false;
         }
         index += 1;
@@ -248,11 +268,21 @@ pub fn approval_service_grant<'a>(
     while index < rows.len() {
         let row = &rows[index];
         if row.id == id {
-            return Some(ApprovalGrant {
+            let nodes = match row.route_nodes {
+                Some(nodes) => nodes,
+                None => &[],
+            };
+            let grant = ApprovalGrant {
                 owned: row.owner_id == owner_id && row.owner_kind == owner_kind,
                 automatic: row.automatic,
-                nodes: row.route_nodes.unwrap_or(&[]),
-            });
+                nodes,
+            };
+            #[cfg(verus_keep_ghost)]
+            proof! {
+                assert(approval_first_service(rows@, id, index as int));
+                assert(approval_service_grant_rule(id, owner_id, owner_kind, rows@, Some(grant)));
+            }
+            return Some(grant);
         }
         index += 1;
     }
