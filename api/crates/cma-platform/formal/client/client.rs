@@ -2674,4 +2674,14 @@ pub fn check_activity_pending_write_values(id: &str) {
     assert(literal.id@ == "act_copy"@);
 }
 
+pub fn check_activity_duration_millis(seconds: u64, nanos: u32) {
+    let millis = activity_duration_millis(seconds, nanos);
+    assert(millis as int >= seconds as int * 1_000); // checks activity_duration_millis_rule with check_activity_duration_millis in activity_duration_keeps_full_millisecond_precision
+    let before_tick = activity_duration_millis(7, 999_999);
+    let next_tick = activity_duration_millis(7, 1_000_000);
+    let maximum = activity_duration_millis(u64::MAX, 999_999_999);
+    assert(before_tick == 7_000 && next_tick == 7_001);
+    assert(maximum as int == u64::MAX as int * 1_000 + 999);
+}
+
 }

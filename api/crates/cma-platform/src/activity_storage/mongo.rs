@@ -161,6 +161,7 @@ impl ActivityStore for MongoActivityStore {
         Ok(records)
     }
 
+    // formal: core — Preserve the original pending attempt and require the actual actor after encoding the metadata. | rules::activity_pending_write_values
     async fn identify_attempt(&self, record: &ActivityRecord) -> Result<(), StoreError> {
         let mut filter = open_attempt(&record.id);
         filter.insert("record.actor", Bson::Null);
@@ -168,10 +169,9 @@ impl ActivityStore for MongoActivityStore {
             .map_err(|error| StoreError::Malformed(error.to_string()))?;
         let target = mongodb::bson::serialize_to_bson(&record.target)
             .map_err(|error| StoreError::Malformed(error.to_string()))?;
-        let actor = record
-            .actor
-            .as_ref()
-            .ok_or_else(|| StoreError::Malformed("missing audit actor".into()))?;
+        let actor =
+            crate::rules::require_bound_profile(record.actor.as_ref(), "missing audit actor")
+                .map_err(|error| StoreError::Malformed(error.into()))?;
         self.update_attempt(
             filter,
             doc! {
@@ -250,6 +250,7 @@ pub fn open_attempt(id: &ActivityId) -> Document {
     }
 }
 
+// formal: core — Encode the original outcome and exact duration in the retained BSON fields. | rules::activity_duration_millis
 fn disposition(
     outcome: &ActivityOutcome,
     status: u16,
@@ -264,7 +265,8 @@ fn disposition(
     if let Some(duration) = duration {
         update.insert(
             "record.detail.duration_ms",
-            duration.as_millis().to_string(),
+            crate::rules::activity_duration_millis(duration.as_secs(), duration.subsec_nanos())
+                .to_string(),
         );
     }
     Ok(update)

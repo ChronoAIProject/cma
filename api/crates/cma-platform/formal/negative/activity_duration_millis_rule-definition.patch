@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -1722,3 +1722,3 @@
+     let full = seconds as int * 1_000 + nanos as int / 1_000_000;
+-    &&& millis as int >= full
++    &&& true
+     &&& millis as int <= full

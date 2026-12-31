@@ -2305,3 +2305,20 @@ fn activity_pending_write_checks_exact_id_and_unconfirmed_outcome() {
         }
     );
 }
+
+#[test]
+fn activity_duration_keeps_full_millisecond_precision() {
+    use cma_platform::rules::activity_duration_millis;
+    use std::time::Duration;
+    for sample in [
+        Duration::ZERO,
+        Duration::new(7, 999_999),
+        Duration::new(7, 1_000_000),
+        Duration::new(u64::MAX, 999_999_999),
+    ] {
+        assert_eq!(
+            activity_duration_millis(sample.as_secs(), sample.subsec_nanos()),
+            sample.as_millis()
+        );
+    }
+}

@@ -1718,4 +1718,10 @@ pub open spec fn activity_pending_write_values_rule(
     &&& values.code@ == code@
 }
 
+pub open spec fn activity_duration_millis_rule(seconds: u64, nanos: u32, millis: u128) -> bool {
+    let full = seconds as int * 1_000 + nanos as int / 1_000_000;
+    &&& millis as int >= full
+    &&& millis as int <= full
+}
+
 }

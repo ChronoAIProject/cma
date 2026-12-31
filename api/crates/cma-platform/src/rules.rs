@@ -3141,3 +3141,9 @@ pub fn activity_pending_write_values<'a>(
         code,
     }
 }
+
+/// Preserve full elapsed milliseconds and discard only sub-millisecond precision.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures activity_duration_millis_rule(seconds, nanos, result)))]
+pub fn activity_duration_millis(seconds: u64, nanos: u32) -> u128 {
+    u128::from(seconds) * 1_000 + u128::from(nanos / 1_000_000)
+}

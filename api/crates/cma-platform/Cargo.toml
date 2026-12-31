@@ -1768,6 +1768,7 @@ items = [
     "rules::activity_reusable_batch",
     "rules::activity_stored_readback",
     "rules::activity_pending_write_values",
+    "rules::activity_duration_millis",
     "rules::ActivityPendingWriteValues",
     "rules::ActivityPendingWriteValues::id",
     "rules::ActivityPendingWriteValues::schema",

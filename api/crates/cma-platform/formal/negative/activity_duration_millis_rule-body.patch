@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -3147,3 +3147,3 @@
+ pub fn activity_duration_millis(seconds: u64, nanos: u32) -> u128 {
+-    u128::from(seconds) * 1_000 + u128::from(nanos / 1_000_000)
++    u128::from(seconds) * 1_000 + u128::from(nanos / 100_000)
+ }
