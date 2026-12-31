@@ -15,7 +15,8 @@ use mongodb::options::ClientOptions;
 use mongodb::{Client, ClientSession};
 
 use super::isolated_pool_rules::{
-    handoff_retired_client, retired_queue_plan, retirement_access, rotation_plan, RetirementAccess,
+    checkout_plan, handoff_retired_client, retired_queue_plan, retirement_access, rotation_plan,
+    RetirementAccess,
 };
 
 /// Bounds `Client::shutdown().immediate(true)` per retired client so an
@@ -212,6 +213,44 @@ mod reaper_tests {
         assert_eq!(state.queue[0].sessions.len(), 1);
         assert_eq!(state.queue[0].sessions[0].id(), &expected);
     }
+
+    #[tokio::test]
+    async fn checkout_retries_the_same_epoch_after_a_factory_failure() {
+        let options = ClientOptions::parse("mongodb://127.0.0.1:1").await.unwrap();
+        let calls = Arc::new(AtomicUsize::new(0));
+        let factory_calls = Arc::clone(&calls);
+        let source = ClientSource::Isolated(Arc::new(move || {
+            if factory_calls.fetch_add(1, Ordering::SeqCst) == 0 {
+                Err(mongodb::error::Error::custom("first factory call fails"))
+            } else {
+                Client::with_options(options.clone())
+            }
+        }));
+        let pool = IsolatedClientPool {
+            source,
+            state: Mutex::new(PoolState {
+                current: None,
+                next_epoch: 41,
+            }),
+            reaper: Arc::new(RetiredClientReaper::default()),
+            rotations: AtomicUsize::new(0),
+        };
+
+        let failed = pool.checkout().err().expect("the first factory call fails");
+        assert_eq!(
+            failed.get_custom::<&str>(),
+            Some(&"first factory call fails")
+        );
+        assert_eq!(pool.current_epoch(), None);
+        let first = pool.checkout().unwrap();
+        assert_eq!(first.epoch(), 41);
+        let reused = pool.checkout().unwrap();
+        assert!(Arc::ptr_eq(&first, &reused));
+        assert_eq!(calls.load(Ordering::SeqCst), 2);
+        assert!(pool.retire_epoch(&first));
+        assert_eq!(pool.current_epoch(), Some(42));
+        assert_eq!(calls.load(Ordering::SeqCst), 3);
+    }
 }
 
 /// One isolated driver client epoch and its own `ServerSessionPool`.
@@ -371,18 +410,21 @@ impl IsolatedClientPool {
         }
     }
 
+    // formal: core — Reuse the original current epoch or build and publish the exact next epoch. | MongoDB client and mutex | Keep the current reference on a cache hit and write the planned successor only after the original factory succeeds. | transaction_terminal::isolated_pool_rules::checkout_plan
     pub fn checkout(&self) -> mongodb::error::Result<Arc<IsolatedClientEpoch>> {
         let mut state = self
             .state
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if let Some(current) = state.current.as_ref() {
-            return Ok(Arc::clone(current));
+        match checkout_plan(state.current.as_ref(), state.next_epoch) {
+            Ok(current) => Ok(Arc::clone(current)),
+            Err(plan) => {
+                let epoch = self.build_epoch(plan.replacement)?;
+                state.next_epoch = plan.next;
+                state.current = Some(Arc::clone(&epoch));
+                Ok(epoch)
+            }
         }
-        let epoch = self.build_epoch(state.next_epoch)?;
-        state.next_epoch = state.next_epoch.saturating_add(1);
-        state.current = Some(Arc::clone(&epoch));
-        Ok(epoch)
     }
 
     /// Atomically detach `failed` from `current` and replace it with a fresh

@@ -1,5 +1,18 @@
 verus! {
 
+pub open spec fn isolated_checkout_rule<T>(
+    current: Option<T>, next: u64, plan: Result<T, EpochRotation>,
+) -> bool {
+    match plan {
+        Ok(epoch) => current == Some(epoch),
+        Err(rotation) => {
+            &&& current is None
+            &&& rotation.replacement == next
+            &&& rotation.next as int == if next == u64::MAX { next as int } else { next as int + 1 }
+        },
+    }
+}
+
 pub open spec fn retired_client_handoff_rule(
     owned_retired: Option<bool>, has_reaper: bool, send: bool,
 ) -> bool {

@@ -1,5 +1,5 @@
 use cma_core_store::transaction_terminal::isolated_pool_rules::{
-    handoff_retired_client, retired_queue_plan, retirement_access, rotation_plan,
+    checkout_plan, handoff_retired_client, retired_queue_plan, retirement_access, rotation_plan,
 };
 use vstd::prelude::*;
 
@@ -9,6 +9,13 @@ pub fn fallback_never_marks_an_epoch() {
     let unowned = retirement_access(false);
     let owned = retirement_access(true);
     assert(unowned is LeaveFallback && owned is MarkOwned); // checks epoch_ownership_rule with fallback_never_marks_an_epoch in isolated_epoch_rotation_requires_live_owned_epoch
+}
+
+pub fn checkout_keeps_the_current_epoch_or_builds_at_the_exact_counter(next: u64) {
+    let live = checkout_plan(Some(17u64), next);
+    let missing = checkout_plan(None::<u64>, next);
+    let max = checkout_plan(None::<u64>, u64::MAX);
+    assert((live matches Ok(epoch) && epoch == 17) && (missing matches Err(plan) && plan.replacement == next && plan.next as int == if next == u64::MAX { next as int } else { next as int + 1 }) && (max matches Err(plan) && plan.replacement == u64::MAX && plan.next == u64::MAX)); // checks isolated_checkout_rule with checkout_keeps_the_current_epoch_or_builds_at_the_exact_counter in isolated_checkout_uses_the_current_epoch_or_exact_successor
 }
 
 pub fn a_reaper_may_receive_only_an_owned_retired_client() {
