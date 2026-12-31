@@ -1,1 +1,2 @@
 crate	boundary-test	proved	models
+cma-runtime-policy	cargo nextest run -p cma-runtime-policy --test boundary --locked	66	-
