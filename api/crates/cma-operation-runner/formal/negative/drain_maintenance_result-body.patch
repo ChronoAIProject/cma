@@ -1,0 +1,7 @@
+--- a/src/agent_ownership/coordinator_lifecycle.rs
++++ b/src/agent_ownership/coordinator_lifecycle.rs
+@@ -212,3 +212,3 @@
+ pub fn drain_uses_maintenance_lock(policy: MaintenancePolicy) -> bool {
+-    matches!(policy, MaintenancePolicy::Legacy)
++    matches!(policy, MaintenancePolicy::ContainFailures)
+ }

@@ -1,0 +1,5 @@
+--- a/src/agent_ownership/store_renewal_rules.rs
++++ b/src/agent_ownership/store_renewal_rules.rs
+@@ -75,1 +75,1 @@
+-        LifecycleResource::Outbox => TerminalStatuses::Delivery,
++        LifecycleResource::Outbox => TerminalStatuses::Workload,

@@ -1,4 +1,5 @@
 use super::*;
+use crate::agent_manager::shard_router::DispatchFixture;
 
 impl FencedNativeFixture {
     pub(in crate::sandbox::worker_tests) fn worker_with_default_home_policy(

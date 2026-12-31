@@ -1,0 +1,5 @@
+--- a/src/agent_ownership/local_custody_rules.rs
++++ b/src/agent_ownership/local_custody_rules.rs
+@@ -174,1 +174,1 @@
+-        OwnershipError::Unavailable(_) => receiver_failed,
++        OwnershipError::Unavailable(_) => true,

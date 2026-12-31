@@ -1,0 +1,9 @@
+--- a/src/ownership_spec.rs
++++ b/src/ownership_spec.rs
+@@ -164,3 +164,5 @@
+     let can_sample_heartbeats = can_sample_dependency && facts.dependency_held == Some(false);
+-    match result {
++    (result == AcquisitionPublication::SampleFailure
++        && can_sample_draining && facts.draining is None)
++        || match result {
+         AcquisitionPublication::SampleOwner(until) =>

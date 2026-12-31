@@ -1,0 +1,7 @@
+--- a/src/agent_ownership/incarnation_spec.rs
++++ b/src/agent_ownership/incarnation_spec.rs
+@@ -9,3 +9,3 @@
+ pub open spec fn token_byte_result(byte: u8, result: bool) -> bool {
+-    result == allowed_token_byte(byte)
++    byte != 95 ==> result == allowed_token_byte(byte)
+ }

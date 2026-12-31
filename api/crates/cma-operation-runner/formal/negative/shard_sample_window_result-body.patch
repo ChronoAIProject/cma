@@ -1,0 +1,7 @@
+--- a/src/shard_lifecycle.rs
++++ b/src/shard_lifecycle.rs
+@@ -27,3 +27,3 @@
+ pub fn shard_sample_window(start_span_ns: i128, expiry_span_ns: i128) -> bool {
+-    start_span_ns <= 0 && expiry_span_ns > 0
++    start_span_ns < 0 && expiry_span_ns > 0
+ }

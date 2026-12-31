@@ -1,0 +1,7 @@
+--- a/src/agent_ownership/cleanup_pacing.rs
++++ b/src/agent_ownership/cleanup_pacing.rs
+@@ -110,3 +110,3 @@
+             Some(remaining) if lease_span_exceeds_minimum(remaining, 0) => CleanupDeferral::Deferred,
+-            Some(_) => CleanupDeferral::Due,
++            Some(_) => CleanupDeferral::Deferred,
+         },

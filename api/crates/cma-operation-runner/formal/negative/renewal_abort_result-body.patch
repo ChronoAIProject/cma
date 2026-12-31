@@ -1,0 +1,7 @@
+--- a/src/agent_ownership/renewal_settlement.rs
++++ b/src/agent_ownership/renewal_settlement.rs
+@@ -71,3 +71,3 @@
+                 error,
+-                OwnershipError::Unavailable(_) | OwnershipError::Stale
++                OwnershipError::Unavailable(_)
+             ) {

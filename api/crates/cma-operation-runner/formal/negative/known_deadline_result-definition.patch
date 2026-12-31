@@ -1,0 +1,5 @@
+--- a/src/agent_ownership/readiness_rules_spec.rs
++++ b/src/agent_ownership/readiness_rules_spec.rs
+@@ -73,1 +73,1 @@
+-    ahead <==> (until_ns matches Some(remaining_ns) && remaining_ns > 0)
++    ahead ==> (until_ns matches Some(remaining_ns) && remaining_ns > 0)

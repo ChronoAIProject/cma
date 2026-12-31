@@ -1,0 +1,5 @@
+--- a/src/retry_schedule_spec.rs
++++ b/src/retry_schedule_spec.rs
+@@ -7,1 +7,1 @@
+-    &&& (result as int == part || result == 1_000_000_000)
++    &&& (result as int == part || result == 1_000_000_000 || base_ns == 19)

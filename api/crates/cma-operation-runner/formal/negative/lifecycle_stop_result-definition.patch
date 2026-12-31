@@ -1,0 +1,6 @@
+--- a/src/agent_ownership/coordinator_lifecycle_spec.rs
++++ b/src/agent_ownership/coordinator_lifecycle_spec.rs
+@@ -4,1 +4,2 @@
+-    &&& (next is Some <==> phase is Serving)
++    &&& (phase is Serving ==> next is Some)
++    &&& (phase is Draining ==> next is None)

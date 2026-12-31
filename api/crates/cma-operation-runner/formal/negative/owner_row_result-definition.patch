@@ -1,0 +1,5 @@
+--- a/src/agent_ownership/member_view_rules_spec.rs
++++ b/src/agent_ownership/member_view_rules_spec.rs
+@@ -16,1 +16,1 @@
+-    counts <==> requested && !repeated
++    counts ==> requested && !repeated

@@ -1,0 +1,7 @@
+--- a/src/agent_ownership/coordinator_lifecycle_spec.rs
++++ b/src/agent_ownership/coordinator_lifecycle_spec.rs
+@@ -4,3 +4,3 @@
+     &&& (result is Some <==> contains_failures)
+-    &&& (result matches Some(reason) ==> reason@ == "manager_drain"@)
++    &&& (result matches Some(reason) ==> reason@ == "manager_drain"@ || reason@ == "manager_failure"@)
+ }

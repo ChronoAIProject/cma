@@ -1,0 +1,5 @@
+--- a/src/agent_ownership/lease_operation_spec.rs
++++ b/src/agent_ownership/lease_operation_spec.rs
+@@ -19,1 +19,1 @@
+-    loss is TerminatedWithoutReceipt <==> !abort_requested
++    loss is TerminatedWithoutReceipt ==> !abort_requested

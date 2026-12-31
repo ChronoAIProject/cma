@@ -434,7 +434,7 @@ pub(in crate::sandbox::reconciliation::sweep) async fn resumes_slow_fleet_invent
 
 pub(in crate::sandbox::reconciliation::sweep) async fn malformed_global_claims_hold_orphans() {
     use super::fixtures::mongo::*;
-    use crate::agent_manager::shard_router::DispatchRouting;
+    use crate::agent_manager::shard_router::{DispatchFixture, DispatchRouting};
     use layer2_core::sandbox::store::SandboxReconciliationStore;
     use mongodb::bson::{doc, Bson, DateTime, Document};
     use std::sync::Arc;

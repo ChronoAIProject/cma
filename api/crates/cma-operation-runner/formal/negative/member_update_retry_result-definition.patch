@@ -1,0 +1,5 @@
+--- a/src/agent_ownership/member_session_rules_spec.rs
++++ b/src/agent_ownership/member_session_rules_spec.rs
+@@ -11,1 +11,1 @@
+-    retries <==> code == Some(112i32)
++    retries ==> code == Some(112i32)

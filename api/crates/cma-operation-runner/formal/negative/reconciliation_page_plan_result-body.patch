@@ -1,0 +1,7 @@
+--- a/src/agent_ownership/coordinator_reconciliation.rs
++++ b/src/agent_ownership/coordinator_reconciliation.rs
+@@ -82,3 +82,3 @@
+         None => ReconciliationPage::CollectCandidates,
+-        Some(true) => ReconciliationPage::Skip,
++        Some(true) => ReconciliationPage::ReadOwners,
+         Some(false) => match supplied {

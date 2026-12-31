@@ -1,0 +1,7 @@
+--- a/src/agent_ownership/renewal_settlement_spec.rs
++++ b/src/agent_ownership/renewal_settlement_spec.rs
+@@ -7,3 +7,3 @@
+     &&& (result is Validate <==> outcome is Renewed)
+-    &&& (result matches RenewalReply::Validate(lease) ==> outcome == LeaseWriteOutcome::Renewed(lease))
++    &&& (result matches RenewalReply::Validate(lease) ==> outcome is Renewed)
+     &&& (result is WrongOperation <==> outcome is Acquired || outcome is ReconciledAcquisition)

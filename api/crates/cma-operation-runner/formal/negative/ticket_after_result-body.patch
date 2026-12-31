@@ -1,0 +1,5 @@
+--- a/src/agent_ownership/member_turns.rs
++++ b/src/agent_ownership/member_turns.rs
+@@ -80,1 +80,1 @@
+-        None => 0,
++        None => ticket,

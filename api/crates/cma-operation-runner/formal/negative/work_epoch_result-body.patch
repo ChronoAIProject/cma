@@ -1,0 +1,7 @@
+--- a/src/agent_ownership/effect_owner_rules.rs
++++ b/src/agent_ownership/effect_owner_rules.rs
+@@ -76,3 +76,3 @@
+     match stored {
+-        Some(stored) => stored >= 0 && stored as u64 == epoch,
++        Some(stored) => stored as u64 == epoch,
+         None => false,

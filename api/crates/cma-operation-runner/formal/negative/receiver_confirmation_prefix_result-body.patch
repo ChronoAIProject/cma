@@ -1,0 +1,5 @@
+--- a/src/agent_ownership/receiver_binding.rs
++++ b/src/agent_ownership/receiver_binding.rs
+@@ -49,1 +49,1 @@
+-    confirmed_count == registered_count
++    confirmed_count <= registered_count

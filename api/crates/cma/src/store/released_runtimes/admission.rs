@@ -40,7 +40,7 @@ impl MongoReleasedRuntimes {
         let refs: Vec<&str> = members.iter().map(String::as_str).collect();
         admit_session_members(
             self.database.client(),
-            ownership,
+            ownership.and_then(MongoAgentOwnership::member_admission),
             &refs,
             deadline,
             "runtime_release",

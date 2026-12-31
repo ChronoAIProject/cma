@@ -227,7 +227,7 @@ name = "cma-operation-runner"
 manifest = "api/crates/cma-operation-runner/Cargo.toml"
 service = "agent-manager"
 layer = "operation-runner"
-allow = ["cma-operation", "cma-runtime-wire", "cma-sandbox-contract", "cma-sandbox-domain", "cma-types"]
+allow = ["cma-kit-mongo", "cma-operation", "cma-runtime-wire", "cma-sandbox-contract", "cma-sandbox-domain", "cma-types", "layer3-adapter"]
 
 [[packages]]
 id = "cma-qualification"

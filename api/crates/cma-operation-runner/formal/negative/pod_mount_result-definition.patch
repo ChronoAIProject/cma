@@ -1,0 +1,10 @@
+--- a/src/agent_ownership/incarnation_spec.rs
++++ b/src/agent_ownership/incarnation_spec.rs
+@@ -92,5 +92,5 @@
+             && safe_incarnation_result(root.subrange(i + container.len(), root.len() as int), true);
+-    &&& (result is Volume <==> volume_match)
++    &&& (result is Volume ==> volume_match)
+     &&& (result is Container <==> container_match)
+-    &&& (result is Other <==> !volume_match && !container_match)
++    &&& (result is Other <==> !(result is Volume) && !container_match)
+     &&& (result matches PodMountEvidence::Container(start) ==> exists|i: int|

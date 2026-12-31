@@ -1,0 +1,11 @@
+--- a/src/agent_ownership/lease_operation_spec.rs
++++ b/src/agent_ownership/lease_operation_spec.rs
+@@ -4,1 +4,1 @@
+-    accepts <==> (
++    let exact = (
+@@ -9,1 +9,4 @@
+-    )
++    );
++    &&& (exact ==> accepts)
++    &&& (accepts ==> exact || (evidence matches LeasePlacementEvidence::Found { requested, observed }
++        && observed@.len() > requested@.len()))

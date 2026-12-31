@@ -23,7 +23,7 @@ use super::{
     SandboxWorkerStore, MAX_AGENT_LOG_BATCH_SIZE,
 };
 
-pub const MAX_SANDBOX_LIFECYCLE_AGENTS: usize = 256;
+pub use cma_operation_runner::agent_ownership::MAX_SANDBOX_LIFECYCLE_AGENTS;
 pub const MAX_SANDBOX_LIFECYCLE_EVENTS: usize = MAX_SANDBOX_LIFECYCLE_AGENTS + 1;
 
 /// Permanent exclusions verified by the store against the current restore

@@ -1,0 +1,5 @@
+--- a/src/agent_ownership/coordinator_rules.rs
++++ b/src/agent_ownership/coordinator_rules.rs
+@@ -53,1 +53,1 @@
+-    request_length > 0 && same_agent && enabled
++    request_length > 0 && enabled

@@ -1,0 +1,6 @@
+--- a/src/ownership_spec.rs
++++ b/src/ownership_spec.rs
+@@ -15,2 +15,1 @@
+-        None => forall |i: int| 0 <= i < sample.members@.len() ==>
+-            !serving_member(#[trigger] sample.members@[i], id, sample.now_ms),
++        None => true,

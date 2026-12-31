@@ -1,0 +1,5 @@
+--- a/src/agent_ownership/record_rules.rs
++++ b/src/agent_ownership/record_rules.rs
+@@ -78,1 +78,1 @@
+-    relay.address_bytes <= 2_048
++    relay.address_bytes < 2_048

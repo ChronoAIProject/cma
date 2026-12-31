@@ -1,0 +1,5 @@
+--- a/src/retry_schedule.rs
++++ b/src/retry_schedule.rs
+@@ -28,1 +28,1 @@
+-    let total = base_ns.saturating_add(extra);
++    let total = base_ns.saturating_add(extra / 2);

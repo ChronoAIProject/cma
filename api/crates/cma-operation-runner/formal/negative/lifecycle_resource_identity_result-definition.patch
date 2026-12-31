@@ -1,0 +1,5 @@
+--- a/src/agent_ownership/membership_lifecycle_spec.rs
++++ b/src/agent_ownership/membership_lifecycle_spec.rs
+@@ -16,1 +16,1 @@
+-    result <==> resource_id@.len() > 0 && member@ == cma_sandbox_domain::lease::lease_facts(lease).4
++    resource_id@.len() > 0 && member@ == cma_sandbox_domain::lease::lease_facts(lease).4 ==> result

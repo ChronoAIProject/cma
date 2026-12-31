@@ -1,7 +1,7 @@
 //! Routed fixture entry points and their test diagnostics.
 
 use super::*;
-use crate::agent_manager::shard_router::DispatchRouting;
+use crate::agent_manager::shard_router::{DispatchFixture, DispatchRouting};
 use crate::sandbox::lifecycle_failure::{LifecycleAttempt, LifecycleTaskFailure, Origin, Phase};
 use std::cell::Cell;
 

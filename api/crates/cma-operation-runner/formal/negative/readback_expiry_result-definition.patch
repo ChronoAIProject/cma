@@ -1,0 +1,5 @@
+--- a/src/agent_ownership/member_store_rules_spec.rs
++++ b/src/agent_ownership/member_store_rules_spec.rs
+@@ -24,1 +24,1 @@
+-    expiry == if unconfirmed { expires_at_ms } else { None }
++    expiry is Some ==> expiry == expires_at_ms

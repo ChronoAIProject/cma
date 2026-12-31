@@ -1,0 +1,5 @@
+--- a/src/agent_ownership/member_turns_spec.rs
++++ b/src/agent_ownership/member_turns_spec.rs
+@@ -47,1 +47,1 @@
+-    wakes <==> !held && (remaining_ns <= 0 || next == Some(ticket))
++    wakes ==> !held && (remaining_ns <= 0 || next == Some(ticket))

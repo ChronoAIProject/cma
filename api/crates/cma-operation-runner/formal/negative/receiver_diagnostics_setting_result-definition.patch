@@ -1,0 +1,9 @@
+--- a/src/agent_ownership/record_rules_spec.rs
++++ b/src/agent_ownership/record_rules_spec.rs
+@@ -30,4 +30,4 @@
+     &&& (result is Enabled <==> true_text)
+-    &&& (result is Disabled <==> (setting is Absent || false_text))
+-    &&& (result is Invalid <==> !(true_text || false_text || setting is Absent))
++    &&& (!(setting is Absent) ==> (result is Disabled <==> false_text))
++    &&& (!(setting is Absent) ==> (result is Invalid <==> !(true_text || false_text)))
+ }

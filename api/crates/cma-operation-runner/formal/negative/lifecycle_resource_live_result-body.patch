@@ -1,0 +1,5 @@
+--- a/src/agent_ownership/membership_lifecycle.rs
++++ b/src/agent_ownership/membership_lifecycle.rs
+@@ -45,1 +45,1 @@
+-            || wall_budget_open(now_ms, observed.deadline_ms))
++            || now_ms <= observed.deadline_ms)

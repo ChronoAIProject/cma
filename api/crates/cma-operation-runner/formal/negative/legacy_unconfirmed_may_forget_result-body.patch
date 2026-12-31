@@ -1,0 +1,7 @@
+--- a/src/ownership.rs
++++ b/src/ownership.rs
+@@ -406,3 +406,3 @@
+     match observed {
+-        Some(owner) => !same_owner(retained, owner),
++        Some(owner) => same_owner(retained, owner),
+         None => true,

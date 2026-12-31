@@ -1,0 +1,5 @@
+--- a/src/agent_ownership/owner_observation_spec.rs
++++ b/src/agent_ownership/owner_observation_spec.rs
+@@ -4,1 +4,1 @@
+-    &&& (kept is Some <==> remaining_ms is Some && remaining_ms->Some_0 >= 0)
++    &&& (kept is Some ==> remaining_ms is Some && remaining_ms->Some_0 >= 0)

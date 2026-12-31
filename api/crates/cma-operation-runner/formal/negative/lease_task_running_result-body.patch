@@ -1,0 +1,5 @@
+--- a/src/agent_ownership/lease_operation.rs
++++ b/src/agent_ownership/lease_operation.rs
+@@ -119,1 +119,1 @@
+-    !result_present && task_finished != Some(true)
++    !result_present && task_finished != Some(false)

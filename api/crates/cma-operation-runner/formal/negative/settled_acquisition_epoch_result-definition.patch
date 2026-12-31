@@ -1,0 +1,7 @@
+--- a/src/agent_ownership/lease_operation_spec.rs
++++ b/src/agent_ownership/lease_operation_spec.rs
+@@ -95,3 +95,3 @@
+     &&& (result is Some <==> receiver matches Some(Settlement::Superseded { .. }))
+-    &&& (result matches Some(epoch) ==> receiver == Some(Settlement::Superseded { newer_epoch: epoch }))
++    &&& (result matches Some(epoch) ==> receiver is Some)
+ }

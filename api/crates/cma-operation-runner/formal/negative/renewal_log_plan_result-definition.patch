@@ -1,0 +1,5 @@
+--- a/src/agent_ownership/renewal_diagnostics_spec.rs
++++ b/src/agent_ownership/renewal_diagnostics_spec.rs
+@@ -7,1 +7,1 @@
+-    &&& (result.warning is None <==>
++    &&& (result.warning is None ==>

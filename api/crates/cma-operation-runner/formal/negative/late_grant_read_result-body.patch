@@ -1,0 +1,5 @@
+--- a/src/agent_ownership/coordinator_lifecycle.rs
++++ b/src/agent_ownership/coordinator_lifecycle.rs
+@@ -126,1 +126,1 @@
+-    polling && authority.is_none()
++    polling || authority.is_none()

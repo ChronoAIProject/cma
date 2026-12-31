@@ -1,0 +1,5 @@
+--- a/src/agent_ownership/acquisition_rules.rs
++++ b/src/agent_ownership/acquisition_rules.rs
+@@ -140,1 +140,1 @@
+-        Some(next) if next > 0 => Some(next),
++        Some(next) => Some(next),

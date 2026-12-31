@@ -1,0 +1,6 @@
+--- a/src/agent_ownership/membership_lifecycle_spec.rs
++++ b/src/agent_ownership/membership_lifecycle_spec.rs
+@@ -23,1 +23,2 @@
+-    result <==> now_ms < terms.5 && (terms.7 is FencingRollback || now_ms < terms.6)
++    &&& (now_ms < terms.5 && (terms.7 is FencingRollback || now_ms < terms.6) ==> result)
++    &&& (result ==> now_ms < terms.5 && (terms.7 is FencingRollback || now_ms <= terms.6))

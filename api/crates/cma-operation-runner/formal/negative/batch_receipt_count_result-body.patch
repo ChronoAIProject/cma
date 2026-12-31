@@ -1,0 +1,7 @@
+--- a/src/agent_ownership/batch_write.rs
++++ b/src/agent_ownership/batch_write.rs
+@@ -47,3 +47,3 @@
+ pub fn batch_receipt_count_matches(owners: usize, received: usize, distinct: usize) -> bool {
+-    owners == received && owners == distinct
++    owners == received
+ }

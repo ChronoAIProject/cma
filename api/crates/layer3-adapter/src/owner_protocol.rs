@@ -96,7 +96,6 @@ pub trait ReceiverPauseLookup: Send + Sync {
     }
 }
 
-#[cfg(feature = "qualification-hooks")]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum RevokeQualificationFault {
     Stale,
@@ -105,7 +104,6 @@ pub enum RevokeQualificationFault {
 
 #[async_trait::async_trait]
 pub trait TransportAuthority: Send + Sync {
-    #[cfg(feature = "qualification-hooks")]
     fn qualification_revoke_fault(&self, _receiver: &str) -> Option<RevokeQualificationFault> {
         None
     }

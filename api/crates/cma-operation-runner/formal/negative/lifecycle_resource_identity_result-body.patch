@@ -1,0 +1,5 @@
+--- a/src/agent_ownership/membership_lifecycle.rs
++++ b/src/agent_ownership/membership_lifecycle.rs
+@@ -36,1 +36,1 @@
+-    !resource_id.is_empty() && lease.observe().owner == member
++    lease.observe().owner == member

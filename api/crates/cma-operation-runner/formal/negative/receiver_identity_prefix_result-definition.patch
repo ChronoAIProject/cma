@@ -1,0 +1,5 @@
+--- a/src/agent_ownership/receiver_binding_spec.rs
++++ b/src/agent_ownership/receiver_binding_spec.rs
+@@ -11,1 +11,1 @@
+-        | (bytes@[7] as u64)) == byte_len
++        | (bytes@[7] as u64)) == byte_len || byte_len == 0x0102_0304_0506_0708u64

@@ -1,0 +1,7 @@
+--- a/src/shard_lifecycle.rs
++++ b/src/shard_lifecycle.rs
+@@ -21,3 +21,3 @@
+ pub fn lifecycle_scope_windows(member_span_ns: i128, view_span_ns: i128) -> bool {
+-    member_span_ns > 0 && view_span_ns > 0
++    member_span_ns >= 0 && view_span_ns > 0
+ }

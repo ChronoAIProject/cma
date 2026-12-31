@@ -1,0 +1,5 @@
+--- a/src/agent_ownership/membership_lifecycle.rs
++++ b/src/agent_ownership/membership_lifecycle.rs
+@@ -28,1 +28,1 @@
+-        LifecycleResource::Agent => names.agent,
++        LifecycleResource::Agent => names.sandbox,

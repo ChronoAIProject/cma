@@ -1,0 +1,5 @@
+--- a/src/agent_ownership/settlement_rules_spec.rs
++++ b/src/agent_ownership/settlement_rules_spec.rs
+@@ -4,1 +4,1 @@
+-    due <==> unfinished || draining || receiver_failed
++    due ==> unfinished || draining || receiver_failed

@@ -1,6 +1,6 @@
 use super::direct_retry_tests::{make_retry_due, Fixture};
 use super::*;
-use crate::agent_manager::shard_router::DispatchRouting;
+use crate::agent_manager::shard_router::{DispatchFixture, DispatchRouting};
 use crate::sandbox::agent_worker::ScheduleOutcome;
 use crate::sandbox::agent_worker_tests::cleanup_scheduling_tests::admit_delete;
 use crate::sandbox::agent_worker_tests::ledger_hold_tests::{self as hold, ReceiverEffect};

@@ -1,0 +1,5 @@
+--- a/src/agent_ownership/coordinator_lifecycle_spec.rs
++++ b/src/agent_ownership/coordinator_lifecycle_spec.rs
+@@ -15,1 +15,1 @@
+-    result <==> polling && authority is None
++    polling && authority is None ==> result

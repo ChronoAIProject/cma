@@ -1,0 +1,5 @@
+--- a/src/agent_ownership/coordinator_reconciliation.rs
++++ b/src/agent_ownership/coordinator_reconciliation.rs
+@@ -58,1 +58,1 @@
+-    skipped == 0
++    skipped <= 1

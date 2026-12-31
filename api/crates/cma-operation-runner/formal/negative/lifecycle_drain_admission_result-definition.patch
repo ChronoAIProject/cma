@@ -1,0 +1,5 @@
+--- a/src/agent_ownership/coordinator_lifecycle_spec.rs
++++ b/src/agent_ownership/coordinator_lifecycle_spec.rs
+@@ -11,1 +11,1 @@
+-    action is FailBeforeDrain <==> outcome is Err
++    action is FailBeforeDrain ==> outcome is Err

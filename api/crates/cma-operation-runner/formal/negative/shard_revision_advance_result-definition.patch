@@ -1,0 +1,7 @@
+--- a/src/shard_lifecycle_spec.rs
++++ b/src/shard_lifecycle_spec.rs
+@@ -26,3 +26,3 @@
+     &&& (result is None <==> ordinal > u64::MAX as int)
+-    &&& (result matches Some(current) ==> current as int == ordinal)
++    &&& (result matches Some(current) ==> !revised || current as int == ordinal)
+ }

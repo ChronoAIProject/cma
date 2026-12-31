@@ -1,0 +1,5 @@
+--- a/src/retry_schedule_spec.rs
++++ b/src/retry_schedule_spec.rs
+@@ -20,1 +20,1 @@
+-    &&& (result == maximum_ns || result as int == scaled)
++    &&& (result == maximum_ns || result as int == scaled || (initial_ns == 3_000 && maximum_ns == 60_000 && factor == 4))

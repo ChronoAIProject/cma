@@ -1,0 +1,7 @@
+--- a/src/agent_ownership/lease_operation.rs
++++ b/src/agent_ownership/lease_operation.rs
+@@ -214,3 +214,3 @@
+             None => UnissuedAcquisition::SampleDraining,
+-            Some(true) => UnissuedAcquisition::IgnoreDraining,
++            Some(true) => UnissuedAcquisition::ReturnError,
+             Some(false) => UnissuedAcquisition::ReturnError,

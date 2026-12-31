@@ -1,0 +1,5 @@
+--- a/src/agent_ownership/coordinator_lifecycle_spec.rs
++++ b/src/agent_ownership/coordinator_lifecycle_spec.rs
+@@ -22,1 +22,1 @@
+-    &&& (replace ==> result == next)
++    &&& (current is None ==> result == next)

@@ -1,0 +1,5 @@
+--- a/src/agent_ownership/settlement_rules.rs
++++ b/src/agent_ownership/settlement_rules.rs
+@@ -137,1 +137,1 @@
+-                ChallengePath::Owned
++                ChallengePath::Direct

@@ -1,0 +1,5 @@
+--- a/src/agent_ownership/effect_owner_rules.rs
++++ b/src/agent_ownership/effect_owner_rules.rs
+@@ -85,1 +85,1 @@
+-        Some(expires_at_ms) => expires_at_ms > now_ms,
++        Some(expires_at_ms) => expires_at_ms >= now_ms,

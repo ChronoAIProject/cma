@@ -34,7 +34,7 @@ use layer3_adapter::RuntimeHandle;
 use mongodb::bson::{doc, Document};
 use tracing::Instrument as _;
 
-use crate::agent_manager::shard_router::DispatchRouting;
+use crate::agent_manager::shard_router::{DispatchFixture, DispatchRouting};
 use crate::agent_manager::takeover::{ConfirmedSandboxReceiver, SandboxOperationAuthority};
 use crate::dependency_test_support::worker_stack::{
     on_workers, record_environment, setup_runtime, Capture, Site, Workers, TWO_MIB,

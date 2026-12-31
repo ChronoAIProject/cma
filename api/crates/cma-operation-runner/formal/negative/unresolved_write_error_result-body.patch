@@ -1,0 +1,7 @@
+--- a/src/agent_ownership/lease_operation.rs
++++ b/src/agent_ownership/lease_operation.rs
+@@ -437,3 +437,3 @@
+     ::vstd::prelude::proof! { reveal_strlit("admitted lease write remains unresolved"); }
+-    OwnershipError::Unavailable("admitted lease write remains unresolved".to_owned())
++    OwnershipError::Invalid("admitted lease write remains unresolved".to_owned())
+ }

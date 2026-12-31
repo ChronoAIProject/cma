@@ -1,0 +1,5 @@
+--- a/src/retry_schedule_spec.rs
++++ b/src/retry_schedule_spec.rs
+@@ -6,1 +6,1 @@
+-    &&& (result as int == previous as int + 1 || result == u32::MAX)
++    &&& (result as int == previous as int + 1 || result == u32::MAX || previous == 0)

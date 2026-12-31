@@ -1,0 +1,5 @@
+--- a/src/agent_ownership/cleanup_pacing.rs
++++ b/src/agent_ownership/cleanup_pacing.rs
+@@ -36,1 +36,1 @@
+-        OwnershipError::Unavailable(detail) if !acknowledged => {
++        OwnershipError::Unavailable(detail) if acknowledged => {

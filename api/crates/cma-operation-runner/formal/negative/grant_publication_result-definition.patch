@@ -1,0 +1,5 @@
+--- a/src/agent_ownership/acquire_rules_spec.rs
++++ b/src/agent_ownership/acquire_rules_spec.rs
+@@ -61,1 +61,1 @@
+-    &&& (publication is ReadBack <==> !first && named is None && !receiver_held)
++    &&& true

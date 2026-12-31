@@ -1,0 +1,5 @@
+--- a/src/retry_schedule_spec.rs
++++ b/src/retry_schedule_spec.rs
+@@ -24,1 +24,1 @@
+-    &&& (result == maximum_ns || result as int == full)
++    &&& (result == maximum_ns || result as int == full || (base_ns == 1_000 && maximum_ns == 1_070 && draw_ns == 60))

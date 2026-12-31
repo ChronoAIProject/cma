@@ -1,0 +1,5 @@
+--- a/src/agent_ownership/coordinator_lifecycle.rs
++++ b/src/agent_ownership/coordinator_lifecycle.rs
+@@ -32,1 +32,1 @@
+-        Lifecycle::Draining | Lifecycle::Failed => None,
++        Lifecycle::Draining | Lifecycle::Failed => Some(Lifecycle::Draining),

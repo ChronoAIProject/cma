@@ -1,0 +1,7 @@
+--- a/src/discovery.rs
++++ b/src/discovery.rs
+@@ -34,3 +34,3 @@
+ ) -> ConnectionPageRead<'_> {
+-    if limit == 0 || limit > maximum {
++    if limit > maximum {
+         return ConnectionPageRead::Invalid;

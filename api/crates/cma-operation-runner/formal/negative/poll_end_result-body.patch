@@ -1,0 +1,5 @@
+--- a/src/agent_ownership/local_custody_rules.rs
++++ b/src/agent_ownership/local_custody_rules.rs
+@@ -196,1 +196,1 @@
+-        Err(OwnershipError::Unavailable(_)) => Ok(()),
++        Err(OwnershipError::Unavailable(cause)) => Err(OwnershipError::Unavailable(cause)),

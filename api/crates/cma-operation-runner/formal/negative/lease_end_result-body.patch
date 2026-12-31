@@ -1,0 +1,5 @@
+--- a/src/agent_ownership/store_renewal_rules.rs
++++ b/src/agent_ownership/store_renewal_rules.rs
+@@ -235,1 +235,1 @@
+-    now_ms.checked_add(lease_ms as i64)
++    now_ms.checked_sub(lease_ms as i64)

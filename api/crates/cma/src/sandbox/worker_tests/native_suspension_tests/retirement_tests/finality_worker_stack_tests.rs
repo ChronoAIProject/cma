@@ -11,7 +11,7 @@
 //! records the thread that polled it.
 use super::super::super::retirement_retry_tests::mongo_with_options;
 use super::*;
-use crate::agent_manager::shard_router::DispatchRouting;
+use crate::agent_manager::shard_router::{DispatchFixture, DispatchRouting};
 use crate::dependency_test_support::worker_stack::{
     on, on_workers, record_environment, setup_runtime, site, Capture, Site, Workers, TWO_MIB,
 };

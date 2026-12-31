@@ -1,0 +1,5 @@
+--- a/src/agent_ownership/member_store_rules.rs
++++ b/src/agent_ownership/member_store_rules.rs
+@@ -166,1 +166,1 @@
+-    !draining && expires_at_ms > now_ms
++    expires_at_ms > now_ms

@@ -1,0 +1,5 @@
+--- a/src/agent_ownership/validity_spec.rs
++++ b/src/agent_ownership/validity_spec.rs
+@@ -67,1 +67,1 @@
+-    result <==> state is ReceiverCancelled
++    result ==> state is ReceiverCancelled

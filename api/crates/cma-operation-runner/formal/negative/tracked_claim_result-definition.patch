@@ -1,0 +1,5 @@
+--- a/src/agent_ownership/readiness_rules_spec.rs
++++ b/src/agent_ownership/readiness_rules_spec.rs
+@@ -77,1 +77,1 @@
+-    may <==> owner@ == member@ && serving
++    may ==> owner@ == member@ && serving

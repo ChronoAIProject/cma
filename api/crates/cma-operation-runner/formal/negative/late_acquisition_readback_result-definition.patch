@@ -1,0 +1,7 @@
+--- a/src/ownership_spec.rs
++++ b/src/ownership_spec.rs
+@@ -63,3 +63,3 @@
+ ) -> bool {
+-    result <==> (readback matches Some((owner, expires_at_ms))
++    result ==> (readback matches Some((owner, expires_at_ms))
+         && owner_identity_result(granted.0, owner, true) && granted.1 <= expires_at_ms)

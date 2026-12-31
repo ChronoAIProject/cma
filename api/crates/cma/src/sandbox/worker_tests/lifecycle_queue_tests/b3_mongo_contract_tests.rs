@@ -1122,7 +1122,7 @@ async fn mixed_version_pause_rollback() {
 #[tokio::test]
 #[ignore = "subprocess of mixed_version_pause_rollback"]
 async fn resume_mixed_version_pause_rollback() {
-    use crate::agent_manager::shard_router::DispatchRouting;
+    use crate::agent_manager::shard_router::{DispatchFixture, DispatchRouting};
     use crate::sandbox::scoped_sandbox_effects::SandboxReceiver;
     use crate::sandbox::worker::SandboxReceiverCustody;
     use mongodb::bson;

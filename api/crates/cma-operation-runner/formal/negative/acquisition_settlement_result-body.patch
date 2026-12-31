@@ -1,0 +1,7 @@
+--- a/src/agent_ownership/lease_operation.rs
++++ b/src/agent_ownership/lease_operation.rs
+@@ -180,3 +180,3 @@
+         | LeaseWriteOutcome::ReconciledAcquisition(None) => AcquisitionSettlement::NoOwner {
+-            remove_slot: !retained || receiver.is_some(),
++            remove_slot: !retained,
+         },

@@ -1,0 +1,7 @@
+--- a/src/agent_ownership/member_write_diagnostics_spec.rs
++++ b/src/agent_ownership/member_write_diagnostics_spec.rs
+@@ -11,3 +11,3 @@
+ pub open spec fn unfinished_member_command_result(finished: bool, result: bool) -> bool {
+-    result <==> !finished
++    result ==> !finished
+ }

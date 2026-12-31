@@ -1,0 +1,7 @@
+--- a/src/agent_ownership/coordinator_lifecycle_spec.rs
++++ b/src/agent_ownership/coordinator_lifecycle_spec.rs
+@@ -35,3 +35,3 @@
+     &&& (result is Failed <==> error is Some)
+-    &&& (result matches AcquisitionFinish::Failed(reason) ==> error == Some(reason))
++    &&& (result matches AcquisitionFinish::Failed(_) ==> error is Some)
+     &&& (result is Unresolved <==> error is None && mode is Drain && remaining)

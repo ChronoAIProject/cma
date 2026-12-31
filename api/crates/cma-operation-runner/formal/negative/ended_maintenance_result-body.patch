@@ -1,0 +1,5 @@
+--- a/src/agent_ownership/readiness_rules.rs
++++ b/src/agent_ownership/readiness_rules.rs
+@@ -72,1 +72,1 @@
+-        Lifecycle::Draining | Lifecycle::Failed => true,
++        Lifecycle::Draining | Lifecycle::Failed => false,

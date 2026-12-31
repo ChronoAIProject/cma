@@ -1,0 +1,7 @@
+--- a/src/shard_lifecycle.rs
++++ b/src/shard_lifecycle.rs
+@@ -36,3 +36,3 @@
+     } else {
+-        Some(after)
++        Some(before)
+     }

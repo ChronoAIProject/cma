@@ -1,0 +1,7 @@
+--- a/src/agent_ownership/incarnation_spec.rs
++++ b/src/agent_ownership/incarnation_spec.rs
+@@ -46,3 +46,3 @@
+ ) -> bool {
+-    result == (prior.pod_uid@ == current.pod_uid@
++    prior.instance_id@ != current.instance_id@ ==> result == (prior.pod_uid@ == current.pod_uid@
+         && safe_incarnation_result(prior.container_incarnation.spec_bytes(), true)

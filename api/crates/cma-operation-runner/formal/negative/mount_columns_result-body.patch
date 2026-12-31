@@ -1,0 +1,7 @@
+--- a/src/agent_ownership/incarnation.rs
++++ b/src/agent_ownership/incarnation.rs
+@@ -187,3 +187,3 @@
+ pub fn mount_columns<'a>(fields: &[&'a str]) -> Option<MountObservation<'a>> {
+-    if fields.len() < 5 {
++    if fields.len() <= 5 {
+         return None;

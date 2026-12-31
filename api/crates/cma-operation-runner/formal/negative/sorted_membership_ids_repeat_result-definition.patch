@@ -1,0 +1,7 @@
+--- a/src/ownership_spec.rs
++++ b/src/ownership_spec.rs
+@@ -532,3 +532,3 @@
+ pub open spec fn sorted_membership_ids_repeat_result(ids: Seq<&str>, result: bool) -> bool {
+-    result <==> (exists |i: int| 1 <= i < ids.len() && #[trigger] ids[i]@ == ids[i - 1]@)
++    result ==> (exists |i: int| 1 <= i < ids.len() && #[trigger] ids[i]@ == ids[i - 1]@)
+ }

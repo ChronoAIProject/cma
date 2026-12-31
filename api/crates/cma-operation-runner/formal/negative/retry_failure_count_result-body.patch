@@ -1,0 +1,5 @@
+--- a/src/retry_schedule.rs
++++ b/src/retry_schedule.rs
+@@ -15,1 +15,1 @@
+-    previous.saturating_add(1)
++    previous

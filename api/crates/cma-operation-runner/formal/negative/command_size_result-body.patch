@@ -1,0 +1,5 @@
+--- a/src/agent_ownership/store_renewal_rules.rs
++++ b/src/agent_ownership/store_renewal_rules.rs
+@@ -85,1 +85,1 @@
+-    bytes <= longest
++    bytes < longest

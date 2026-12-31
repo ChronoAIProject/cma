@@ -1,0 +1,5 @@
+--- a/src/agent_ownership/acquire_rules_spec.rs
++++ b/src/agent_ownership/acquire_rules_spec.rs
+@@ -19,1 +19,1 @@
+-    &&& (owner is Replace <==> !current && retiring == Some(true))
++    &&& true

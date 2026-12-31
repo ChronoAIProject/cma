@@ -116,7 +116,7 @@ impl MongoSandboxStore {
             let (mut session, admission) = self
                 .open_admitted_session(member, store_deadline(), "lost_revive")
                 .await
-                .map_err(AdmittedOpenError::into_conflict)?;
+                .map_err(AdmittedOpenError::into_conflict::<SandboxStoreError>)?;
             let outcome = with_member_permit(admission, async {
                 let scope = TransactionScope::start(&mut session)
                     .await

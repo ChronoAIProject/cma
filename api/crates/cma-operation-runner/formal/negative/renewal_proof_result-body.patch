@@ -1,0 +1,5 @@
+--- a/src/agent_ownership/member_store_rules.rs
++++ b/src/agent_ownership/member_store_rules.rs
+@@ -132,1 +132,1 @@
+-            if expires_at_ms == written_ms
++            if expires_at_ms >= written_ms

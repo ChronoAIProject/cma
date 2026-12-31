@@ -1,0 +1,5 @@
+--- a/src/agent_ownership/membership_lifecycle.rs
++++ b/src/agent_ownership/membership_lifecycle.rs
+@@ -51,1 +51,1 @@
+-    saturate_timestamp(i128::from(now_ms) - 1)
++    saturate_timestamp(i128::from(now_ms) - 2)

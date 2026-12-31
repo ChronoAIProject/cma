@@ -1,0 +1,5 @@
+--- a/src/agent_ownership/maintenance_rules_spec.rs
++++ b/src/agent_ownership/maintenance_rules_spec.rs
+@@ -57,1 +57,1 @@
+-    serves <==> remaining_ns > 0 && !draining && !failed
++    serves ==> remaining_ns > 0 && !draining && !failed

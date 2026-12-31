@@ -1,0 +1,7 @@
+--- a/src/shard_router/assignment_spec.rs
++++ b/src/shard_router/assignment_spec.rs
+@@ -48,3 +48,3 @@
+ pub open spec fn shard_slot_result(bucket: u16, member_count: usize, slot: Option<usize>) -> bool {
+-    &&& (slot is Some <==> 0 < member_count <= u32::MAX)
++    &&& (slot is Some <==> 1 < member_count <= u32::MAX)
+     &&& (slot matches Some(slot) ==> slot < member_count

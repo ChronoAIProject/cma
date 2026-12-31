@@ -1,0 +1,5 @@
+--- a/src/ownership.rs
++++ b/src/ownership.rs
+@@ -118,1 +118,1 @@
+-            return Some(member.expires_at_ms);
++            return None;

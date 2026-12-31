@@ -1,0 +1,5 @@
+--- a/src/agent_ownership/membership_lifecycle_spec.rs
++++ b/src/agent_ownership/membership_lifecycle_spec.rs
+@@ -28,1 +28,1 @@
+-    &&& (now_ms > i64::MIN ==> result as int + 1 == now_ms as int)
++    &&& (now_ms > i64::MIN + 1 ==> result as int + 1 == now_ms as int)

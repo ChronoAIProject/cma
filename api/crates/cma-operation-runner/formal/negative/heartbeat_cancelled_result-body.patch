@@ -1,0 +1,5 @@
+--- a/src/agent_ownership/heartbeat_diagnostics.rs
++++ b/src/agent_ownership/heartbeat_diagnostics.rs
+@@ -109,1 +109,1 @@
+-    if finished {
++    if !finished {
