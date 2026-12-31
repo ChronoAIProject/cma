@@ -20,6 +20,16 @@ pub open spec fn stored_key(text: &String, borrowed: &str) -> bool {
     text@ == borrowed@
 }
 
+pub closed spec fn tree_identity(tree: &DeterministicKeyTree) -> (Seq<char>, Seq<char>, u64) {
+    (tree.resource_id@, tree.op_id@, tree.op_fence)
+}
+
+pub open spec fn deterministic_key_tree_identity(
+    resource: String, operation: String, fence: u64, result: &DeterministicKeyTree,
+) -> bool {
+    tree_identity(result) == (resource@, operation@, fence)
+}
+
 pub closed spec fn key_value(key: &DerivedOpKey) -> &String {
     &key.0
 }
