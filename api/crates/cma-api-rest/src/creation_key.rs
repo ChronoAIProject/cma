@@ -401,3 +401,25 @@ pub fn creation_submission_receipt<F>(
 pub fn lower_hex(value: &str, length: usize) -> bool {
     lower_hex_bytes(value.as_bytes(), length)
 }
+
+/// Ordered wire fields that bind a creation lookup to its original request identity.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures creation_identity_fields_rule(owner, deployment, path, key, algorithm, wire_digest, result@)))]
+pub fn creation_identity_fields<'a>(
+    owner: &'a str,
+    deployment: &'a str,
+    path: &'a str,
+    key: &'a str,
+    algorithm: &'a str,
+    wire_digest: &'a str,
+) -> [&'a str; 8] {
+    [
+        "cma-creation-identity-v1",
+        owner,
+        deployment,
+        "POST",
+        path,
+        key,
+        algorithm,
+        wire_digest,
+    ]
+}

@@ -1,0 +1,6 @@
+--- a/src/creation_key_spec.rs
++++ b/src/creation_key_spec.rs
+@@ -240,3 +240,2 @@
+     &&& fields[0]@ == "cma-creation-identity-v1"@
+-    &&& fields[1] == owner
+     &&& fields[2] == deployment

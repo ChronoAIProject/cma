@@ -225,4 +225,19 @@ pub open spec fn creation_lower_hex_rule(value: &str, length: usize, result: boo
         ==> result)
 }
 
+pub open spec fn creation_identity_fields_rule(
+    owner: &str, deployment: &str, path: &str, key: &str, algorithm: &str,
+    wire_digest: &str, fields: Seq<&str>,
+) -> bool {
+    &&& fields.len() == 8
+    &&& fields[0]@ == "cma-creation-identity-v1"@
+    &&& fields[1] == owner
+    &&& fields[2] == deployment
+    &&& fields[3]@ == "POST"@
+    &&& fields[4] == path
+    &&& fields[5] == key
+    &&& fields[6] == algorithm
+    &&& fields[7] == wire_digest
+}
+
 }

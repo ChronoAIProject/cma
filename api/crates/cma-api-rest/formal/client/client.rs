@@ -1434,6 +1434,15 @@ pub fn check_creation_lower_hex(value: &str, length: usize) {
     assert(empty);
 }
 
+pub fn check_creation_identity_fields(owner: &str, deployment: &str, route: &str, key: &str, label: &str, digest: &str) {
+    use cma_api_rest::creation_key::creation_identity_fields;
+    let fields = creation_identity_fields(owner, deployment, route, key, label, digest);
+    let exact = creation_identity_fields("owner", "deploy", "/api/v1/sandboxes", "key", "sha256-wire-v1", "wire");
+    assert(fields@[1] == owner && fields@[2] == deployment && exact@[1] == "owner" && exact@[2] == "deploy"); // checks creation_identity_fields_rule with check_creation_identity_fields in creation_identity_fields_keep_wire_order
+    assert(fields@[0]@ == "cma-creation-identity-v1"@ && fields@[3]@ == "POST"@);
+    assert(fields@[4] == route && fields@[5] == key && fields@[6] == label && fields@[7] == digest);
+}
+
 }
 
 mod trigger_button_client;

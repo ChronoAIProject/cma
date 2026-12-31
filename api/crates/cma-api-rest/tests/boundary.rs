@@ -5456,3 +5456,29 @@ fn creation_lower_hex_uses_the_original_byte_length() {
     assert!(lower_hex("", 0));
     assert!(!lower_hex("", 1));
 }
+
+#[test]
+fn creation_identity_fields_keep_wire_order() {
+    use cma_api_rest::creation_key::creation_identity_fields;
+
+    assert_eq!(
+        creation_identity_fields(
+            "owner-甲",
+            "deploy",
+            "/api/v1/sandboxes",
+            "creation-23",
+            "sha256-wire-v1",
+            "validated-wire-digest",
+        ),
+        [
+            "cma-creation-identity-v1",
+            "owner-甲",
+            "deploy",
+            "POST",
+            "/api/v1/sandboxes",
+            "creation-23",
+            "sha256-wire-v1",
+            "validated-wire-digest",
+        ],
+    );
+}

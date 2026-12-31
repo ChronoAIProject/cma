@@ -149,17 +149,16 @@ impl Identity<'_> {
         )
     }
 
+    // formal: core — Hash the proved ordered identity fields through Sha256. | creation_key::creation_identity_fields
     pub fn digest(&self) -> String {
-        hash_fields(&[
-            "cma-creation-identity-v1",
+        hash_fields(&crate::creation_key::creation_identity_fields(
             self.owner.as_str(),
             self.deployment,
-            "POST",
             self.operation.path(),
             self.key,
             self.algorithm.tag(),
             self.wire_digest,
-        ])
+        ))
     }
 }
 
