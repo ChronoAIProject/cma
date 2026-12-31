@@ -708,7 +708,7 @@ fn notification_indexes_bind_exact_collections_and_order() {
         ("notifications", "notification_commands")
     );
 
-    let expected_items: [&[(&str, i32)]; 3] = [
+    let expected_items: &[&[(&str, i32)]] = &[
         &[("expires_at", 1)],
         &[
             ("audience.kind", 1),
@@ -716,22 +716,24 @@ fn notification_indexes_bind_exact_collections_and_order() {
             ("position", -1),
         ],
         &[("sender", 1)],
+        &[("recipient", 1), ("personal_number", 1)],
+        &[("commit_order", -1), ("inbox_id", -1)],
     ];
-    let expected_commands: [&[(&str, i32)]; 3] =
-        [&[("expires_at", 1)], &[("actor", 1)], &[("recipient", 1)]];
+    let expected_commands: &[&[(&str, i32)]] =
+        &[&[("expires_at", 1)], &[("actor", 1)], &[("recipient", 1)]];
 
     for (indexes, expected) in [
         (item_indexes, expected_items),
         (command_indexes, expected_commands),
     ] {
-        assert_eq!(indexes.len(), 3);
+        assert_eq!(indexes.len(), expected.len());
         for (position, (index, fields)) in indexes.iter().zip(expected).enumerate() {
             let actual: Vec<_> = index
                 .keys
                 .iter()
                 .map(|(field, direction)| (field.as_str(), direction.as_i32().unwrap()))
                 .collect();
-            assert_eq!(actual, fields);
+            assert_eq!(actual.as_slice(), *fields);
             let ttl = index
                 .options
                 .as_ref()
@@ -746,13 +748,14 @@ fn notification_indexes_separate_receipts_by_channel_and_credential_class() {
     let [.., (state, state_indexes), (receipts, receipt_indexes)] = notification_indexes();
     assert_eq!(state, "notification_user_state");
     assert_eq!(receipts, "notification_receipts");
-    let [marks, marks_expiry] = state_indexes.as_slice() else {
+    let [marks, personal, marks_expiry] = state_indexes.as_slice() else {
         panic!("expected sparse read lookup and TTL indexes");
     };
     assert_eq!(
         marks.keys,
         mongodb::bson::doc! {"subject": 1, "position": 1}
     );
+    assert_eq!(personal.keys, mongodb::bson::doc! {"subject": 1, "personal_number": 1});
     assert_eq!(marks_expiry.keys, mongodb::bson::doc! {"expires_at": 1});
     assert_eq!(
         marks_expiry.options.as_ref().unwrap().expire_after,

@@ -63,7 +63,17 @@ struct NotificationItem {
     id: String,
     text: String,
     read: bool,
-    link: Option<super::LinkBody>,
+    link: Option<InboxLink>,
+}
+
+#[derive(Deserialize, ToSchema)]
+#[serde(tag = "kind", content = "id", rename_all = "snake_case")]
+#[allow(dead_code)]
+enum InboxLink {
+    Sandbox(String),
+    Agent(String),
+    PlatformSettings,
+    Usage,
 }
 
 /// A page, with a whole-inbox unread count and the observed read-all boundary.
@@ -414,7 +424,7 @@ fn missing() -> Response {
 #[derive(OpenApi)]
 #[openapi(
     paths(list, open, mark_read, mark_all_read, present),
-    components(schemas(NotificationPage, NotificationItem, ReadAllRequest, super::LinkBody))
+    components(schemas(NotificationPage, NotificationItem, ReadAllRequest, InboxLink))
 )]
 struct InboxApi;
 

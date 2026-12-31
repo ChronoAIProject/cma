@@ -1290,6 +1290,7 @@ async fn write_approval_notice(
     store: &AutomaticNotifications,
     session: &mut ClientSession,
     owner: &str,
+    request: &str,
 ) -> mongodb::error::Result<()> {
     use cma_notifications::triggers::{
         AutomaticAction, AutomaticCause, AutomaticTrigger, AvailableAction,
@@ -1301,13 +1302,13 @@ async fn write_approval_notice(
             owner,
             AutomaticTrigger::AgentApproval {
                 agent: "agent-1",
-                request: "approval-1",
+                request,
             },
             Some(AvailableAction {
                 subject: owner,
                 cause: AutomaticCause::Approval {
                     agent: "agent-1",
-                    request: "approval-1",
+                    request,
                 },
                 action: AutomaticAction::ReviewApproval,
             }),
@@ -1346,7 +1347,7 @@ async fn automatic_notice_retries_with_its_aborted_cause() {
         .session(&mut session)
         .await
         .unwrap();
-    let failed = write_approval_notice(&store, &mut session, "recipient").await;
+    let failed = write_approval_notice(&store, &mut session, "recipient", "approval-1").await;
     controls
         .run_command(doc! { "configureFailPoint": "failCommand", "mode": "off" })
         .await
@@ -1364,7 +1365,7 @@ async fn automatic_notice_retries_with_its_aborted_cause() {
         .session(&mut session)
         .await
         .unwrap();
-    write_approval_notice(&store, &mut session, "recipient")
+    write_approval_notice(&store, &mut session, "recipient", "approval-1")
         .await
         .unwrap();
     session.commit_transaction().await.unwrap();
@@ -1375,6 +1376,7 @@ async fn automatic_notice_retries_with_its_aborted_cause() {
         Some(doc! {
             "_id": { "kind": "agent_approval_needed", "object": "agent-1", "cause": "approval-1" },
             "recipient": "recipient",
+            "personal_number": 1_i64,
         })
     );
     database.drop().await.unwrap();
@@ -1399,7 +1401,7 @@ async fn existing_automatic_notice_leaves_the_cause_committable() {
         .session(&mut session)
         .await
         .unwrap();
-    write_approval_notice(&store, &mut session, "second")
+    write_approval_notice(&store, &mut session, "second", "approval-1")
         .await
         .unwrap();
     session.commit_transaction().await.unwrap();
@@ -1418,6 +1420,23 @@ impl cma_notifications::store::InboxAuthority for Authority {
     ) -> mongodb::error::Result<RecipientStanding> {
         self.fence(subject, session).await
     }
+
+    async fn automatic_copy(
+        &self,
+        _: &SubjectId,
+        kind: &str,
+        object: &str,
+        _: &mongodb::bson::Bson,
+        _: &mut ClientSession,
+    ) -> mongodb::error::Result<Option<(String, Option<NotificationLink>)>> {
+        assert_eq!(kind, "agent_approval_needed");
+        Ok(Some((
+            format!("Agent {object} needs your approval."),
+            Some(NotificationLink::Agent(cma_types::AgentId(
+                object.to_owned(),
+            ))),
+        )))
+    }
 }
 
 #[tokio::test]
@@ -1432,6 +1451,8 @@ async fn inbox_scope_counts_read_and_withdrawal_in_the_recipient_snapshot() {
         uuid::Uuid::new_v4().simple()
     ));
     prepare_collection_indexes(&db).await;
+    let order = cma_notifications::store::NotificationCommitOrder::new(&db);
+    order.prepare().await.unwrap();
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap()
@@ -1449,7 +1470,7 @@ async fn inbox_scope_counts_read_and_withdrawal_in_the_recipient_snapshot() {
         Authorization::new([Capability::ConfigurePlatform]),
     );
     let commands = MongoNotifications::new(&db, authority.clone());
-    let inbox = MongoInbox::new(&db, authority.clone());
+    let inbox = MongoInbox::new(&db, authority.clone(), &[3; 32]);
     let owner =
         plan_inbox_subject("recipient", "recipient", CredentialClass::PersonBrowser).unwrap();
     let other = plan_inbox_subject("second", "second", CredentialClass::Key).unwrap();
@@ -1472,6 +1493,7 @@ async fn inbox_scope_counts_read_and_withdrawal_in_the_recipient_snapshot() {
         .send_admin(&admin, "request-1", &first.id, &direct, now)
         .await
         .unwrap();
+    order.index_batch().await.unwrap();
     let initial = inbox.list(owner, None, now * 1000).await.unwrap();
     assert_eq!(initial.unread_count, 1);
     assert_eq!(initial.items[0].id, first);
@@ -1511,6 +1533,7 @@ async fn inbox_scope_counts_read_and_withdrawal_in_the_recipient_snapshot() {
             .unwrap(),
         Some(())
     );
+    order.index_batch().await.unwrap();
     let page = inbox.list(owner, None, now * 1000).await.unwrap();
     assert_eq!(page.unread_count, 1);
     assert_eq!(
@@ -1590,6 +1613,7 @@ async fn inbox_scope_counts_read_and_withdrawal_in_the_recipient_snapshot() {
                 .unwrap(),
         );
     }
+    order.index_batch().await.unwrap();
     let page = inbox.list(owner, None, now * 1000).await.unwrap();
     assert_eq!(page.unread_count, 26);
     assert_eq!(
@@ -1618,4 +1642,369 @@ async fn inbox_scope_counts_read_and_withdrawal_in_the_recipient_snapshot() {
         Err(SendError::Forbidden)
     ));
     db.drop().await.unwrap();
+}
+
+// Case (4): a new committed cause consumes one number, and a replay consumes none.
+#[tokio::test]
+#[ignore = "requires a disposable MongoDB replica set"]
+async fn automatic_cause_keeps_its_number_even_after_inbox_pruning() {
+    let (client, database, store) = automatic_notice_fixture().await;
+    let notices = database.collection::<Document>("notifications");
+    let counters = database.collection::<Document>("notification_user_state");
+    let counter_key = doc! { "_id": { "kind": "personal_allocator", "subject": "recipient" } };
+    let first_key = doc! {
+        "_id": { "kind": "agent_approval_needed", "object": "agent-1", "cause": "first" },
+    };
+    let second_key = doc! {
+        "_id": { "kind": "agent_approval_needed", "object": "agent-1", "cause": "second" },
+    };
+    let mut session = client.start_session().await.unwrap();
+    for request in ["first", "first"] {
+        session.start_transaction().await.unwrap();
+        write_approval_notice(&store, &mut session, "recipient", request)
+            .await
+            .unwrap();
+        session.commit_transaction().await.unwrap();
+    }
+    assert_eq!(
+        notices
+            .find_one(first_key.clone())
+            .await
+            .unwrap()
+            .unwrap()
+            .get_i64("personal_number")
+            .unwrap(),
+        1
+    );
+    assert_eq!(
+        counters
+            .find_one(counter_key.clone())
+            .await
+            .unwrap()
+            .unwrap()
+            .get_i64("personal_number")
+            .unwrap(),
+        1
+    );
+
+    notices.delete_one(first_key.clone()).await.unwrap();
+    session.start_transaction().await.unwrap();
+    write_approval_notice(&store, &mut session, "recipient", "first")
+        .await
+        .unwrap();
+    write_approval_notice(&store, &mut session, "recipient", "second")
+        .await
+        .unwrap();
+    write_approval_notice(&store, &mut session, "second", "other")
+        .await
+        .unwrap();
+    session.commit_transaction().await.unwrap();
+
+    assert!(notices.find_one(first_key).await.unwrap().is_none());
+    assert_eq!(
+        notices
+            .find_one(second_key)
+            .await
+            .unwrap()
+            .unwrap()
+            .get_i64("personal_number")
+            .unwrap(),
+        2
+    );
+    assert_eq!(
+        counters
+            .find_one(counter_key)
+            .await
+            .unwrap()
+            .unwrap()
+            .get_i64("personal_number")
+            .unwrap(),
+        2
+    );
+    assert_eq!(
+        counters
+            .find_one(doc! { "_id": { "kind": "personal_allocator", "subject": "second" } })
+            .await
+            .unwrap()
+            .unwrap()
+            .get_i64("personal_number")
+            .unwrap(),
+        1
+    );
+    database.drop().await.unwrap();
+}
+
+async fn automatic_read_fixture() -> (
+    Client,
+    Database,
+    AutomaticNotifications,
+    cma_notifications::store::MongoInbox,
+) {
+    let (client, database, automatic) = automatic_notice_fixture().await;
+    let authority = Arc::new(Authority {
+        recipients: AtomicU64::new(2),
+        last_broadcast_cutoff: AtomicI64::new(0),
+        recipient_erasing: AtomicBool::new(false),
+        recipient_fence_unavailable: AtomicBool::new(false),
+        directory_unavailable: AtomicBool::new(false),
+        sender_fences: AtomicU64::new(0),
+    });
+    let inbox = cma_notifications::store::MongoInbox::new(&database, authority, &[3; 32]);
+    (client, database, automatic, inbox)
+}
+
+// Case (3): advancing administrator 10 must never discard the sparse personal 4 mark.
+#[tokio::test]
+#[ignore = "requires a disposable MongoDB replica set"]
+async fn read_all_prunes_sparse_marks_only_in_their_respective_streams() {
+    use cma_notifications::inbox::plan_inbox_subject;
+
+    let (client, database, automatic, inbox) = automatic_read_fixture().await;
+    let notices = database.collection::<Document>("notifications");
+    let order = cma_notifications::store::NotificationCommitOrder::new(&database);
+    order.prepare().await.unwrap();
+    notices
+        .insert_one(doc! { "_id": "inbox_sequence", "position": 10_i64 })
+        .await
+        .unwrap();
+    let mut session = client.start_session().await.unwrap();
+    session.start_transaction().await.unwrap();
+    for request in ["first", "second", "third"] {
+        write_approval_notice(&automatic, &mut session, "recipient", request)
+            .await
+            .unwrap();
+    }
+    session.commit_transaction().await.unwrap();
+    let owner =
+        plan_inbox_subject("recipient", "recipient", CredentialClass::PersonBrowser).unwrap();
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_millis() as i64;
+    order.index_batch().await.unwrap();
+    let page = inbox.list(owner, None, now).await.unwrap();
+
+    session.start_transaction().await.unwrap();
+    write_approval_notice(&automatic, &mut session, "recipient", "fourth")
+        .await
+        .unwrap();
+    session.commit_transaction().await.unwrap();
+    let state = database.collection::<Document>("notification_user_state");
+    let mark = |id: &str| doc! { "_id": { "subject": "recipient", "item": id }, "subject": "recipient", "item": id };
+    let mut admin = mark("admin-10");
+    admin.insert("position", 10_i64);
+    let mut personal_before = mark("personal-3");
+    personal_before.insert("personal_number", 3_i64);
+    let mut personal_after = mark("personal-4");
+    personal_after.insert("personal_number", 4_i64);
+    let mut other = doc! { "_id": { "subject": "second", "item": "other" }, "subject": "second", "item": "other" };
+    other.insert("personal_number", 3_i64);
+    state
+        .insert_many([
+            admin,
+            personal_before,
+            personal_after.clone(),
+            other.clone(),
+        ])
+        .await
+        .unwrap();
+
+    assert_eq!(
+        inbox
+            .mark_all_read(owner, page.watermark.as_deref().unwrap())
+            .await
+            .unwrap(),
+        Some(())
+    );
+    assert_eq!(
+        state
+            .find_one(doc! { "_id": { "subject": "recipient" } })
+            .await
+            .unwrap(),
+        Some(
+            doc! { "_id": { "subject": "recipient" }, "subject": "recipient", "read_through": 10_i64, "personal_read_through": 3_i64 }
+        )
+    );
+    assert!(state.find_one(mark("admin-10")).await.unwrap().is_none());
+    assert!(state.find_one(mark("personal-3")).await.unwrap().is_none());
+    assert_eq!(
+        state.find_one(mark("personal-4")).await.unwrap(),
+        Some(personal_after)
+    );
+    assert_eq!(state.find_one(other.clone()).await.unwrap(), Some(other));
+    database.drop().await.unwrap();
+}
+
+// Case (1): even a later continuation carries the original pair.
+#[tokio::test]
+#[ignore = "requires a disposable MongoDB replica set"]
+async fn automatic_arrival_after_page_remains_unread() {
+    use cma_notifications::inbox::plan_inbox_subject;
+
+    let (client, database, automatic, inbox) = automatic_read_fixture().await;
+    let notices = database.collection::<Document>("notifications");
+    let state = database.collection::<Document>("notification_user_state");
+    let order = cma_notifications::store::NotificationCommitOrder::new(&database);
+    order.prepare().await.unwrap();
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_millis() as i64;
+    let mut rows = vec![doc! { "_id": "inbox_sequence", "position": 26_i64 }];
+    for position in 1_i64..=26 {
+        rows.push(doc! { "_id": format!("admin-{position}"), "position": position, "sender": "admin",
+            "audience": { "kind": "direct", "value": "recipient" }, "text": "Test notice",
+            "created_at": DateTime::from_millis(now), "expires_at": DateTime::from_millis(now + 60_000),
+            "withdrawn": false });
+    }
+    notices.insert_many(rows).await.unwrap();
+    let mut session = client.start_session().await.unwrap();
+    session.start_transaction().await.unwrap();
+    for request in ["first", "second", "third"] {
+        write_approval_notice(&automatic, &mut session, "recipient", request)
+            .await
+            .unwrap();
+    }
+    session.commit_transaction().await.unwrap();
+
+    let owner = plan_inbox_subject("recipient", "recipient", CredentialClass::Key).unwrap();
+    order.index_batch().await.unwrap();
+    let first = inbox.list(owner, None, now).await.unwrap();
+    let cursor = first.next.as_deref().unwrap();
+    let watermark = first.watermark.as_deref().unwrap();
+    let mut tampered = cursor.as_bytes().to_vec();
+    tampered[0] = if tampered[0] == b'A' { b'B' } else { b'A' };
+    assert!(matches!(
+        inbox
+            .list(owner, Some(std::str::from_utf8(&tampered).unwrap()), now)
+            .await,
+        Err(SendError::Invalid)
+    ));
+
+    session.start_transaction().await.unwrap();
+    write_approval_notice(&automatic, &mut session, "recipient", "fourth")
+        .await
+        .unwrap();
+    session.commit_transaction().await.unwrap();
+    order.index_batch().await.unwrap();
+    let second = inbox.list(owner, Some(cursor), now).await.unwrap();
+    assert_eq!(second.watermark.as_deref(), Some(watermark));
+    assert_eq!(
+        inbox
+            .mark_all_read(owner, second.watermark.as_deref().unwrap())
+            .await
+            .unwrap(),
+        Some(())
+    );
+    let retained = state
+        .find_one(doc! { "_id": { "subject": "recipient" } })
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(retained.get_i64("read_through").unwrap(), 26);
+    assert_eq!(retained.get_i64("personal_read_through").unwrap(), 3);
+    assert_eq!(second.unread_count, 29);
+    assert_eq!(inbox.list(owner, None, now).await.unwrap().unread_count, 1);
+    let current = inbox.list(owner, None, now).await.unwrap();
+    assert!(!current.items[0].read);
+    assert_eq!(current.items[0].text, "Agent agent-1 needs your approval.");
+    let later_id = current.items[0].id.clone();
+    assert!(
+        !inbox
+            .open(owner, &later_id, now)
+            .await
+            .unwrap()
+            .unwrap()
+            .read
+    );
+    assert_eq!(
+        inbox.mark_read(owner, &later_id, now).await.unwrap(),
+        Some(())
+    );
+    assert!(
+        inbox
+            .open(owner, &later_id, now)
+            .await
+            .unwrap()
+            .unwrap()
+            .read
+    );
+    assert_eq!(inbox.list(owner, None, now).await.unwrap().unread_count, 0);
+    let later = notices
+        .find_one(doc! { "_id": {
+            "kind": "agent_approval_needed", "object": "agent-1", "cause": "fourth"
+        }})
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(later.get_i64("personal_number").unwrap(), 4);
+
+    let latest = inbox.list(owner, None, now).await.unwrap();
+    assert_eq!(
+        inbox
+            .mark_all_read(owner, latest.watermark.as_deref().unwrap())
+            .await
+            .unwrap(),
+        Some(())
+    );
+    assert_eq!(
+        inbox.mark_all_read(owner, watermark).await.unwrap(),
+        Some(())
+    );
+    let retained = state
+        .find_one(doc! { "_id": { "subject": "recipient" } })
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(retained.get_i64("personal_read_through").unwrap(), 4);
+    database.drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires a disposable MongoDB replica set"]
+async fn notification_order_uses_mongo_commit_time_across_transactions() {
+    use cma_notifications::store::NotificationCommitOrder;
+    use mongodb::bson::Timestamp;
+
+    let (client, database, _) = automatic_notice_fixture().await;
+    let notices = database.collection::<Document>("notifications");
+    let order = NotificationCommitOrder::new(&database);
+    order.prepare().await.unwrap();
+    let mut starts_first = client.start_session().await.unwrap();
+    let mut starts_later = client.start_session().await.unwrap();
+    starts_first.start_transaction().await.unwrap();
+    notices
+        .insert_one(
+            doc! { "_id": "commit-later", "audience": { "kind": "broadcast" },
+            "created_at": DateTime::from_millis(1_000) },
+        )
+        .session(&mut starts_first)
+        .await
+        .unwrap();
+    starts_later.start_transaction().await.unwrap();
+    notices
+        .insert_one(
+            doc! { "_id": "commit-first", "audience": { "kind": "broadcast" },
+            "created_at": DateTime::from_millis(2_000) },
+        )
+        .session(&mut starts_later)
+        .await
+        .unwrap();
+    starts_later.commit_transaction().await.unwrap();
+    starts_first.commit_transaction().await.unwrap();
+    order.index_batch().await.unwrap();
+    let stamp = |row: Document| -> Timestamp { row.get_timestamp("commit_order").unwrap() };
+    let later = notice_by_id(&notices, "commit-later").await;
+    let first = notice_by_id(&notices, "commit-first").await;
+    assert_eq!(later.get_str("inbox_id").unwrap(), "commit-later");
+    assert!(stamp(later) > stamp(first));
+    database.drop().await.unwrap();
+}
+
+async fn notice_by_id(collection: &mongodb::Collection<Document>, id: &str) -> Document {
+    collection
+        .find_one(doc! { "_id": id })
+        .await
+        .unwrap()
+        .unwrap()
 }

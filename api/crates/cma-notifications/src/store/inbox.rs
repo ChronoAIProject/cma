@@ -1,29 +1,38 @@
 use std::sync::Arc;
 
+use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
+
 use cma_kit_mongo::{
     session::start_snapshot_transaction,
     transactions::{commit_with, CommitResolution},
 };
 use cma_types::SubjectId;
 use mongodb::{
-    bson::{doc, DateTime, Document},
+    bson::{self, doc, Bson, DateTime, Document, Timestamp},
     ClientSession, Database,
 };
 use serde::Serialize;
 
-use super::{AdminItem, Commit, InboxAuthority, MongoInbox, MongoNotifications, StoreFailure};
+use super::{
+    commit_order::{ORDER_FIELD, ORDER_ID},
+    inbox_token::{PageBoundary, PageToken, PageTokens},
+    AdminItem, Commit, InboxAuthority, MongoInbox, MongoNotifications, StoreFailure,
+};
 use crate::{
     inbox::{
-        inbox_unread, plan_inbox_item, plan_inbox_read_through, plan_inbox_selection, InboxItem,
-        InboxSelection, InboxSubject,
+        inbox_unread, plan_inbox_item, plan_inbox_page_snapshot, plan_inbox_read_all,
+        plan_inbox_selection, InboxItem, InboxPositions, InboxSelection, InboxSubject,
     },
-    rules::{retained_item_audience, InboxWatermark, Registration, Visibility},
+    rules::{
+        plan_admin_presentation_write, retained_item_audience, Audience, Registration, Visibility,
+    },
     service::{
         notification_write_admission, plan_notification_position, NotificationLink, SendError,
     },
 };
 
 const PAGE_SIZE: usize = 25;
+const AUTOMATIC_PREFIX: &str = "automatic.";
 
 #[derive(Serialize)]
 pub struct InboxEntry {
@@ -43,10 +52,11 @@ pub struct InboxPage {
 
 impl MongoInbox {
     // formal: core — Bind the same directory and account authority to the owned notification handles. | super::MongoNotifications::new
-    pub fn new(database: &Database, authority: Arc<dyn InboxAuthority>) -> Self {
+    pub fn new(database: &Database, authority: Arc<dyn InboxAuthority>, key: &[u8; 32]) -> Self {
         Self {
             store: MongoNotifications::new(database, authority.clone()),
             authority,
+            page_tokens: PageTokens::new(key),
         }
     }
 
@@ -58,11 +68,13 @@ impl MongoInbox {
         now: i64,
     ) -> impl std::future::Future<Output = Result<InboxPage, SendError>> + Send + 'a {
         async move {
-            let cursor = cursor.map(cursor_position).transpose()?;
+            let cursor = cursor
+                .map(|wire| self.page_tokens.decode(wire))
+                .transpose()?;
             let subject = SubjectId::new(owner.subject());
             let mut session = self.transaction().await?;
             let result = self
-                .list_in_session(owner, &subject, cursor, now, &mut session)
+                .list_in_session(owner, &subject, cursor.as_ref(), now, &mut session)
                 .await;
             let _ = session.abort_transaction().await;
             result.map_err(super::service::send_error)
@@ -74,62 +86,110 @@ impl MongoInbox {
         &'a self,
         owner: InboxSubject<'a>,
         subject: &'a SubjectId,
-        cursor: Option<(&'a str, i64)>,
+        cursor: Option<&'a PageToken>,
         now: i64,
         session: &'a mut ClientSession,
     ) -> impl std::future::Future<Output = Result<InboxPage, StoreFailure>> + Send + 'a {
         async move {
             notification_write_admission(self.authority.standing(subject, session).await)?;
             let registration = self.authority.registration(subject, session).await?;
-            let selection =
-                plan_inbox_selection(owner, observed_registration(&registration), now, cursor)
+            let committed = self.committed_positions(subject, session).await?;
+            let boundary =
+                plan_inbox_page_snapshot(owner, committed, cursor.map(PageToken::snapshot))
                     .ok_or(SendError::Invalid)?;
-            let base = selection_filter(selection);
+            let before = cursor
+                .map(|token| token.before.as_ref().ok_or(SendError::Invalid))
+                .transpose()?;
+            let selection =
+                plan_inbox_selection(owner, observed_registration(&registration), now, None)
+                    .ok_or(SendError::Invalid)?;
+            let mut administrator = selection_filter(selection);
+            administrator.insert(
+                "position",
+                doc! { "$gt": 0_i64, "$lte": boundary.administrator as i64 },
+            );
+            let personal = doc! {
+                "recipient": selection.subject,
+                "personal_number": { "$gt": 0_i64, "$lte": boundary.personal as i64 },
+                "$or": [
+                    { "expires_at": { "$gt": DateTime::from_millis(now) } },
+                    { ORDER_FIELD: { "$exists": false } },
+                ],
+            };
+            let scoped = doc! { "$or": [&administrator, &personal] };
+            let items = self.store.items.clone_with_type::<Document>();
+            if items
+                .find_one(
+                    doc! { "$and": [scoped.clone(), doc! { ORDER_FIELD: { "$exists": false } }] },
+                )
+                .projection(doc! { "_id": 1 })
+                .session(&mut *session)
+                .await?
+                .is_some()
+            {
+                return Err(SendError::Unavailable.into());
+            }
             let prior = self.read_through(subject, session).await?;
             let marked = self.marked_after(subject, prior, session).await?;
-            let mut unread = base.clone();
-            unread.insert("position", doc! { "$gt": prior as i64 });
-            if !marked.is_empty() {
-                unread.insert("_id", doc! { "$nin": &marked });
-            }
-            let unread_count = self
-                .store
-                .items
-                .count_documents(unread)
+            let mut rows = items
+                .find(scoped)
+                .sort(doc! { ORDER_FIELD: -1, ORDER_ID: -1 })
                 .session(&mut *session)
                 .await?;
-            let mut page = base;
-            if let Some(before) = selection.before {
-                page.insert("position", doc! { "$gt": 0_i64, "$lt": before });
-            }
-            let mut rows = self
-                .store
-                .items
-                .find(page)
-                .sort(doc! { "position": -1 })
-                .limit((PAGE_SIZE + 1) as i64)
-                .session(&mut *session)
-                .await?;
-            let mut items = Vec::with_capacity(PAGE_SIZE);
-            let mut last = 0;
-            while items.len() < PAGE_SIZE {
-                let Some(row) = rows.next(session).await.transpose()? else {
-                    break;
+            let mut page = Vec::with_capacity(PAGE_SIZE);
+            let mut last = None;
+            let mut has_next = false;
+            let mut unread_count = 0_u64;
+            while let Some(row) = rows.next(session).await.transpose()? {
+                let id = row.get("_id").cloned().ok_or(SendError::Corrupt)?;
+                let stamp = row
+                    .get_timestamp(ORDER_FIELD)
+                    .map_err(|_| SendError::Corrupt)?;
+                let order_id = row
+                    .get_str(ORDER_ID)
+                    .map_err(|_| SendError::Corrupt)?
+                    .to_owned();
+                let Some(entry) = self
+                    .project_row(owner, &id, row, prior, &marked, now, session)
+                    .await?
+                else {
+                    continue;
                 };
-                last = row.position;
-                items.push(entry(row, prior, &marked));
+                if !entry.read {
+                    unread_count = unread_count.checked_add(1).ok_or(SendError::Corrupt)?;
+                }
+                if before.is_some_and(|before| !falls_after(&order_id, stamp, before)) {
+                    continue;
+                }
+                if page.len() < PAGE_SIZE {
+                    page.push(entry);
+                    last = Some(PageBoundary {
+                        seconds: stamp.time,
+                        increment: stamp.increment,
+                        id: order_id,
+                    });
+                } else {
+                    has_next = true;
+                }
             }
-            let next = rows
-                .next(session)
-                .await
-                .transpose()?
-                .map(|_| format!("{}:{last}", owner.subject()));
-            let committed = self.committed_position(session).await?;
+            let mut token = PageToken {
+                subject: owner.subject().to_owned(),
+                administrator: boundary.administrator,
+                personal: boundary.personal,
+                before: None,
+            };
+            let watermark = self.page_tokens.encode(&token)?;
+            let next = if has_next {
+                token.before = last;
+                Some(self.page_tokens.encode(&token)?)
+            } else {
+                None
+            };
             Ok(InboxPage {
-                items,
+                items: page,
                 unread_count,
                 next,
-                watermark: Some(format!("{}:{committed}", owner.subject())),
+                watermark: Some(watermark),
             })
         }
     }
@@ -148,6 +208,24 @@ impl MongoInbox {
                 notification_write_admission(
                     self.authority.standing(&subject, &mut session).await,
                 )?;
+                if let Some(key) = decode_automatic_id(id)? {
+                    let Some(row) = self.automatic_row(owner, &key, &mut session).await? else {
+                        return Ok(None);
+                    };
+                    let prior = self.read_through(&subject, &mut session).await?;
+                    let marks = self.marked_after(&subject, prior, &mut session).await?;
+                    return self
+                        .project_row(
+                            owner,
+                            &Bson::Document(key),
+                            row,
+                            prior,
+                            &marks,
+                            now,
+                            &mut session,
+                        )
+                        .await;
+                }
                 let Some(row) = self
                     .visible_row(owner, &subject, id, now, &mut session)
                     .await?
@@ -156,7 +234,7 @@ impl MongoInbox {
                 };
                 let prior = self.read_through(&subject, &mut session).await?;
                 let marked = self.marked_after(&subject, prior, &mut session).await?;
-                Ok(Some(entry(row, prior, &marked)))
+                Ok(Some(entry(row, prior.administrator, &marked)))
             }
             .await;
             let _ = session.abort_transaction().await;
@@ -176,6 +254,26 @@ impl MongoInbox {
             let mut session = self.transaction().await?;
             let result: Result<_, StoreFailure> = async {
                 notification_write_admission(self.authority.fence(&subject, &mut session).await)?;
+                if let Some(key) = decode_automatic_id(id)? {
+                    let Some(row) = self.automatic_row(owner, &key, &mut session).await? else {
+                        return Ok(None);
+                    };
+                    let Some(observed) = automatic_item(owner, &key, &row, now)? else {
+                        return Ok(None);
+                    };
+                    if self.authority.automatic_copy(
+                        &subject, observed.kind, observed.object, observed.cause, &mut session,
+                    ).await?.is_none() {
+                        return Ok(None);
+                    }
+                    let expires_at = row.get_datetime("expires_at").map_err(|_| SendError::Corrupt)?;
+                    self.store.read_state.update_one(
+                        doc! { "_id": { "subject": owner.subject(), "item": &key } },
+                        doc! { "$setOnInsert": { "subject": owner.subject(), "item": &key,
+                            "personal_number": observed.number as i64, "expires_at": *expires_at } },
+                    ).upsert(true).session(&mut session).await?;
+                    return Ok(Some(()));
+                }
                 let Some(row) = self
                     .visible_row(owner, &subject, id, now, &mut session)
                     .await?
@@ -213,26 +311,40 @@ impl MongoInbox {
         watermark: &'a str,
     ) -> impl std::future::Future<Output = Result<Option<()>, SendError>> + Send + 'a {
         async move {
-            let (watermark_owner, position) = cursor_position(watermark)?;
+            let watermark = self.page_tokens.decode(watermark)?;
             let subject = SubjectId::new(owner.subject());
             let mut session = self.transaction().await?;
             let result: Result<_, StoreFailure> = async {
                 notification_write_admission(self.authority.fence(&subject, &mut session).await)?;
                 let prior = self.read_through(&subject, &mut session).await?;
-                let committed = self.committed_position(&mut session).await?;
-                let boundary = plan_inbox_read_through(
-                    owner, prior, InboxWatermark { subject: watermark_owner, position: position as u64 }, committed,
-                ).ok_or(SendError::Invalid)?;
-                self.store.read_state.update_one(
-                    doc! { "_id": { "subject": owner.subject() } },
-                    doc! { "$max": { "read_through": boundary as i64 },
+                let committed = self.committed_positions(&subject, &mut session).await?;
+                let boundary = plan_inbox_read_all(owner, prior, watermark.snapshot(), committed)
+                    .ok_or(SendError::Invalid)?;
+                self.store
+                    .read_state
+                    .update_one(
+                        doc! { "_id": { "subject": owner.subject() } },
+                        doc! { "$max": { "read_through": boundary.administrator as i64,
+                        "personal_read_through": boundary.personal as i64 },
                         "$setOnInsert": { "subject": owner.subject() } },
-                ).upsert(true).session(&mut session).await?;
-                self.store.read_state.delete_many(doc! {
-                    "subject": owner.subject(), "position": { "$lte": boundary as i64 }, "item": { "$exists": true },
-                }).session(&mut session).await?;
+                    )
+                    .upsert(true)
+                    .session(&mut session)
+                    .await?;
+                self.store
+                    .read_state
+                    .delete_many(doc! {
+                        "subject": owner.subject(), "item": { "$exists": true },
+                        "$or": [
+                            { "position": { "$lte": boundary.administrator as i64 } },
+                            { "personal_number": { "$lte": boundary.personal as i64 } },
+                        ],
+                    })
+                    .session(&mut session)
+                    .await?;
                 Ok(Some(()))
-            }.await;
+            }
+            .await;
             finish(session, result).await
         }
     }
@@ -245,10 +357,83 @@ impl MongoInbox {
         now: i64,
     ) -> impl std::future::Future<Output = Result<Option<i64>, SendError>> + Send + 'a {
         async move {
+            if let Some(key) = decode_automatic_id(id)? {
+                return self.present_automatic(owner, id, &key, now).await;
+            }
             self.store
                 .present_admin_item(&SubjectId::new(owner.subject()), owner.class(), id, now)
                 .await
         }
+    }
+
+    // formal: core — Record the first presentation of the live automatic cause for the verified class. | crate::rules::plan_admin_presentation_write
+    async fn present_automatic(
+        &self,
+        owner: InboxSubject<'_>,
+        id: &str,
+        key: &Document,
+        now: i64,
+    ) -> Result<Option<i64>, SendError> {
+        let subject = SubjectId::new(owner.subject());
+        let mut session = self.transaction().await?;
+        let result: Result<_, StoreFailure> = async {
+            notification_write_admission(self.authority.fence(&subject, &mut session).await)?;
+            let Some(row) = self.automatic_row(owner, key, &mut session).await? else {
+                return Ok(None);
+            };
+            let Some(observed) = automatic_item(owner, key, &row, now)? else {
+                return Ok(None);
+            };
+            if self
+                .authority
+                .automatic_copy(
+                    &subject,
+                    observed.kind,
+                    observed.object,
+                    observed.cause,
+                    &mut session,
+                )
+                .await?
+                .is_none()
+            {
+                return Ok(None);
+            }
+            let Some(write) = plan_admin_presentation_write(
+                observed.visibility,
+                id,
+                id,
+                owner.subject(),
+                None,
+                now,
+                owner.class(),
+            ) else {
+                return Ok(None);
+            };
+            let receipt = self
+                .store
+                .receipts
+                .find_one_and_update(
+                    doc! { "recipient": write.recipient, "cause": write.cause,
+                    "channel": write.channel, "credential_class": write.credential_class },
+                    doc! { "$setOnInsert": {
+                        "first_presented_at": DateTime::from_millis(write.first_at_millis),
+                        "expires_at": DateTime::from_millis(write.expires_at_millis),
+                    }},
+                )
+                .upsert(write.receipt_upsert)
+                .return_document(mongodb::options::ReturnDocument::After)
+                .session(&mut session)
+                .await?;
+            Ok(super::service::retained_presentation_time(
+                receipt.and_then(|row| {
+                    row.get_datetime("first_presented_at")
+                        .ok()
+                        .map(|at| at.timestamp_millis())
+                }),
+            )?)
+        }
+        .await;
+        finish(session, result).await
     }
 
     // formal: core — Open the standard snapshot session for inbox operations. | cma_kit_mongo::session::start_snapshot_transaction
@@ -318,73 +503,146 @@ impl MongoInbox {
         }
     }
 
-    // formal: core — Read the same allocation record used to issue a new position. | super::service::plan_notification_position
-    async fn committed_position(&self, session: &mut ClientSession) -> Result<u64, StoreFailure> {
+    // formal: core — Observe both committed allocator values in the same inbox snapshot. | crate::inbox::plan_inbox_page_snapshot
+    async fn committed_positions(
+        &self,
+        subject: &SubjectId,
+        session: &mut ClientSession,
+    ) -> Result<InboxPositions, StoreFailure> {
         let plan = plan_notification_position();
-        let row = self
+        let administrator = self
             .store
             .allocator
             .find_one(doc! { "_id": plan.row_id })
-            .session(session)
+            .session(&mut *session)
             .await?;
-        let value = row
-            .as_ref()
-            .map(|row| row.get_i64(plan.position_field))
-            .transpose()
-            .map_err(|_| SendError::Corrupt)?;
-        Ok(u64::try_from(value.unwrap_or(0)).map_err(|_| SendError::Corrupt)?)
+        let personal = self
+            .store
+            .read_state
+            .find_one(doc! { "_id": { "kind": "personal_allocator", "subject": subject.as_str() } })
+            .session(&mut *session)
+            .await?;
+        Ok(InboxPositions {
+            administrator: read_position(administrator.as_ref(), plan.position_field)?,
+            personal: read_position(personal.as_ref(), "personal_number")?,
+        })
     }
 
-    // formal: core — Read only the authenticated owner's retained read-through row. | crate::inbox::plan_inbox_read_through
+    // formal: core — Read both retained marks from the same authenticated owner row. | crate::inbox::plan_inbox_read_all
     async fn read_through(
         &self,
         subject: &SubjectId,
         session: &mut ClientSession,
-    ) -> Result<u64, StoreFailure> {
+    ) -> Result<InboxPositions, StoreFailure> {
         let row = self
             .store
             .read_state
             .find_one(doc! { "_id": { "subject": subject.as_str() } })
             .session(session)
             .await?;
-        let value = row
-            .as_ref()
-            .map(|row| row.get_i64("read_through"))
-            .transpose()
-            .map_err(|_| SendError::Corrupt)?;
-        Ok(u64::try_from(value.unwrap_or(0)).map_err(|_| SendError::Corrupt)?)
+        Ok(InboxPositions {
+            administrator: read_position(row.as_ref(), "read_through")?,
+            personal: read_position(
+                row.as_ref()
+                    .filter(|row| row.contains_key("personal_read_through")),
+                "personal_read_through",
+            )?,
+        })
     }
 
-    // formal: core — Observe the exact owner's still-uncovered sparse read marks. | crate::inbox::inbox_unread
+    // formal: core — Select the exact composite ID within the current owner's personal stream. | crate::inbox::plan_inbox_item
+    async fn automatic_row(
+        &self,
+        owner: InboxSubject<'_>,
+        key: &Document,
+        session: &mut ClientSession,
+    ) -> Result<Option<Document>, StoreFailure> {
+        Ok(self
+            .store
+            .items
+            .clone_with_type::<Document>()
+            .find_one(doc! {
+                "_id": key, "recipient": owner.subject(), ORDER_FIELD: { "$exists": true },
+            })
+            .session(session)
+            .await?)
+    }
+
+    // formal: core — Read the original owner's sparse marks in the two position ranges. | crate::inbox::plan_inbox_read_all
     async fn marked_after(
         &self,
         subject: &SubjectId,
-        prior: u64,
+        prior: InboxPositions,
         session: &mut ClientSession,
-    ) -> Result<Vec<String>, StoreFailure> {
-        let mut rows = self.store.read_state.find(doc! {
-            "subject": subject.as_str(), "position": { "$gt": prior as i64 }, "item": { "$exists": true },
-        }).projection(doc! { "item": 1 }).session(&mut *session).await?;
+    ) -> Result<Vec<Bson>, StoreFailure> {
+        let mut rows = self
+            .store
+            .read_state
+            .find(doc! {
+                "subject": subject.as_str(), "item": { "$exists": true },
+                "$or": [
+                    { "position": { "$gt": prior.administrator as i64 } },
+                    { "personal_number": { "$gt": prior.personal as i64 } },
+                ],
+            })
+            .projection(doc! { "item": 1 })
+            .session(&mut *session)
+            .await?;
         let mut marks = Vec::new();
         while let Some(row) = rows.next(session).await.transpose()? {
-            marks.push(
-                row.get_str("item")
-                    .map_err(|_| SendError::Corrupt)?
-                    .to_owned(),
-            );
+            marks.push(row.get("item").cloned().ok_or(SendError::Corrupt)?);
         }
         Ok(marks)
     }
+
+    // formal: core — Project a retained item using the read boundary for its actual stream. | crate::inbox::inbox_unread
+    async fn project_row(
+        &self,
+        owner: InboxSubject<'_>,
+        id: &Bson,
+        row: Document,
+        prior: InboxPositions,
+        marked: &[Bson],
+        now: i64,
+        session: &mut ClientSession,
+    ) -> Result<Option<InboxEntry>, StoreFailure> {
+        if let Bson::Document(key) = id {
+            let Some(observed) = automatic_item(owner, key, &row, now)? else {
+                return Ok(None);
+            };
+            let Some((text, link)) = self
+                .authority
+                .automatic_copy(
+                    &SubjectId::new(owner.subject()),
+                    observed.kind,
+                    observed.object,
+                    observed.cause,
+                    session,
+                )
+                .await?
+            else {
+                return Ok(None);
+            };
+            return Ok(Some(InboxEntry {
+                id: automatic_id(key)?,
+                text,
+                link,
+                read: !inbox_unread(prior.personal, observed.number, marked.contains(id)),
+            }));
+        }
+        let row: AdminItem =
+            bson::deserialize_from_document(row).map_err(|_| SendError::Corrupt)?;
+        Ok(Some(entry(row, prior.administrator, marked)))
+    }
 }
 
-// formal: core — Decode the scoped cursor before the selection or read-through rule checks its owner and position. | crate::inbox::plan_inbox_selection
-fn cursor_position(value: &str) -> Result<(&str, i64), SendError> {
-    let (owner, position) = value.rsplit_once(':').ok_or(SendError::Invalid)?;
-    let position = position.parse::<u64>().map_err(|_| SendError::Invalid)?;
-    Ok((
-        owner,
-        i64::try_from(position).map_err(|_| SendError::Invalid)?,
-    ))
+// formal: core — Decode a retained nonnegative sequence or the initial empty value. | crate::inbox::plan_inbox_read_all
+fn read_position(row: Option<&Document>, field: &str) -> Result<u64, SendError> {
+    let value = row
+        .map(|row| row.get_i64(field))
+        .transpose()
+        .map_err(|_| SendError::Corrupt)?;
+    u64::try_from(value.unwrap_or(0)).map_err(|_| SendError::Corrupt)
 }
 
 // formal: no decision — Borrow the retained directory observation.
@@ -408,8 +666,12 @@ fn selection_filter(selection: InboxSelection<'_>) -> Document {
 }
 
 // formal: core — Derive read state from the retained position and its exact sparse mark. | crate::inbox::inbox_unread
-fn entry(row: AdminItem, read_through: u64, marked: &[String]) -> InboxEntry {
-    let read = !inbox_unread(read_through, row.position as u64, marked.contains(&row.id));
+fn entry(row: AdminItem, read_through: u64, marked: &[Bson]) -> InboxEntry {
+    let read = !inbox_unread(
+        read_through,
+        row.position as u64,
+        marked.contains(&Bson::String(row.id.clone())),
+    );
     InboxEntry {
         id: row.id,
         text: row.text,
@@ -419,13 +681,13 @@ fn entry(row: AdminItem, read_through: u64, marked: &[String]) -> InboxEntry {
 }
 
 // formal: core — Commit only an observed write result and preserve the driver's confirmed outcome. | super::service::plan_presentation_completion
-async fn finish(
+async fn finish<T>(
     mut session: ClientSession,
-    result: Result<Option<()>, StoreFailure>,
-) -> Result<Option<()>, SendError> {
+    result: Result<Option<T>, StoreFailure>,
+) -> Result<Option<T>, SendError> {
     match result {
-        Ok(Some(())) => match commit_with(&mut Commit(&mut session)).await {
-            CommitResolution::Committed => Ok(Some(())),
+        Ok(Some(value)) => match commit_with(&mut Commit(&mut session)).await {
+            CommitResolution::Committed => Ok(Some(value)),
             _ => Err(SendError::Unavailable),
         },
         other => {
@@ -433,4 +695,88 @@ async fn finish(
             other.map_err(super::service::send_error)
         }
     }
+}
+
+// formal: core — Apply MongoDB descending timestamp and mixed ID order to the signed continuation. | crate::inbox::plan_commit_order
+fn falls_after(id: &str, stamp: Timestamp, before: &PageBoundary) -> bool {
+    (stamp.time, stamp.increment, id) < (before.seconds, before.increment, before.id.as_str())
+}
+
+struct AutomaticItem<'a> {
+    kind: &'a str,
+    object: &'a str,
+    cause: &'a Bson,
+    number: u64,
+    visibility: Visibility<'a>,
+}
+
+// formal: core — Require the same stored recipient and positive personal number. | crate::inbox::plan_inbox_item
+fn automatic_item<'a>(
+    owner: InboxSubject<'_>,
+    key: &'a Document,
+    row: &'a Document,
+    now: i64,
+) -> Result<Option<AutomaticItem<'a>>, SendError> {
+    let recipient = row.get_str("recipient").map_err(|_| SendError::Corrupt)?;
+    let number = row
+        .get_i64("personal_number")
+        .map_err(|_| SendError::Corrupt)?;
+    let expiry = row
+        .get_datetime("expires_at")
+        .map_err(|_| SendError::Corrupt)?;
+    let visibility = Visibility {
+        audience: Audience::Direct(recipient),
+        withdrawn: false,
+        expires_at: expiry.timestamp_millis(),
+    };
+    let number = u64::try_from(number).map_err(|_| SendError::Corrupt)?;
+    if plan_inbox_item(
+        owner,
+        InboxItem {
+            id: recipient,
+            position: number,
+            visibility,
+        },
+        recipient,
+        None,
+        now,
+    )
+    .is_none()
+    {
+        return Ok(None);
+    }
+    Ok(Some(AutomaticItem {
+        kind: key.get_str("kind").map_err(|_| SendError::Corrupt)?,
+        object: key.get_str("object").map_err(|_| SendError::Corrupt)?,
+        cause: key.get("cause").ok_or(SendError::Corrupt)?,
+        number,
+        visibility,
+    }))
+}
+
+// formal: core — Encode the exact composite item key with a distinct public namespace. | crate::inbox::plan_inbox_item
+pub(super) fn automatic_id(key: &Document) -> Result<String, SendError> {
+    let bytes = bson::serialize_to_vec(key).map_err(|_| SendError::Corrupt)?;
+    Ok(format!(
+        "{AUTOMATIC_PREFIX}{}",
+        URL_SAFE_NO_PAD.encode(bytes)
+    ))
+}
+
+// formal: core — Scope a canonical automatic selection to its typed composite MongoDB key. | crate::inbox::plan_inbox_item
+fn decode_automatic_id(id: &str) -> Result<Option<Document>, SendError> {
+    let Some(encoded) = id.strip_prefix(AUTOMATIC_PREFIX) else {
+        return Ok(None);
+    };
+    if encoded.len() > 2048 {
+        return Err(SendError::Invalid);
+    }
+    let value = URL_SAFE_NO_PAD
+        .decode(encoded)
+        .map_err(|_| SendError::Invalid)?;
+    let key: Document = bson::deserialize_from_slice(&value).map_err(|_| SendError::Invalid)?;
+    if automatic_id(&key)? != id {
+        return Err(SendError::Invalid);
+    }
+    Ok(Some(key))
 }

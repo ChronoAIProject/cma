@@ -77,4 +77,79 @@ pub open spec fn inbox_unread_result(prior: u64, position: u64, marked: bool, re
     result == (position > prior && !marked)
 }
 
+pub open spec fn inbox_snapshot_allowed(
+    subject: InboxSubject<'_>, snapshot: InboxSnapshot<'_>, committed: InboxPositions,
+) -> bool {
+    &&& snapshot.subject@ == inbox_subject_value(subject)@
+    &&& snapshot.positions.administrator <= committed.administrator
+    &&& snapshot.positions.personal <= committed.personal
+}
+
+pub open spec fn inbox_read_all_result(
+    subject: InboxSubject<'_>, prior: InboxPositions, snapshot: InboxSnapshot<'_>,
+    committed: InboxPositions, result: Option<InboxPositions>,
+) -> bool {
+    if inbox_snapshot_allowed(subject, snapshot, committed) {
+        result is Some
+            && result->Some_0.administrator == if prior.administrator >= snapshot.positions.administrator {
+                prior.administrator
+            } else { snapshot.positions.administrator }
+            && result->Some_0.personal == if prior.personal >= snapshot.positions.personal {
+                prior.personal
+            } else { snapshot.positions.personal }
+    } else {
+        result is None
+    }
+}
+
+pub open spec fn inbox_page_snapshot_result(
+    subject: InboxSubject<'_>, committed: InboxPositions, requested: Option<InboxSnapshot<'_>>,
+    result: Option<InboxPositions>,
+) -> bool {
+    match requested {
+        None => result == Some(committed),
+        Some(snapshot) if inbox_snapshot_allowed(subject, snapshot, committed) =>
+            result == Some(snapshot.positions),
+        _ => result is None,
+    }
+}
+
+pub open spec fn personal_allocation_result(
+    subject: &str, inserted: bool, result: Option<PersonalAllocation<'_>>,
+) -> bool {
+    if inserted {
+        result is Some
+            && result->Some_0.subject == subject
+            && result->Some_0.key@ == "personal_allocator"@
+            && result->Some_0.field@ == "personal_number"@
+            && result->Some_0.increment == 1
+    } else {
+        result is None
+    }
+}
+
+pub open spec fn assigned_personal_number_result(
+    subject: &str, observed: Option<(&str, i64)>, result: Option<i64>,
+) -> bool {
+    match observed {
+        None => result == Some(1),
+        Some((owner, prior)) if owner@ == subject@ && 0 < prior < i64::MAX =>
+            result is Some && result->Some_0 as int == prior as int + 1,
+        _ => result is None,
+    }
+}
+
+pub open spec fn notice_commit_order_result<Id>(
+    insert: bool, id: Option<Id>, cluster_time: Option<(u32, u32)>,
+    result: Option<NoticeCommitOrder<Id>>,
+) -> bool {
+    if insert && id is Some && cluster_time is Some {
+        result is Some && result->Some_0.id == id->Some_0
+            && result->Some_0.seconds == cluster_time->Some_0.0
+            && result->Some_0.increment == cluster_time->Some_0.1
+    } else {
+        result is None
+    }
+}
+
 }

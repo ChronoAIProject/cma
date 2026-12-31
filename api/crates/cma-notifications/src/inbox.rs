@@ -118,3 +118,121 @@ pub fn plan_inbox_read_through(
 pub fn inbox_unread(prior: u64, position: u64, marked: bool) -> bool {
     is_unread(position, prior, marked)
 }
+
+/// Independent committed positions for administrator and automatic notices.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct InboxPositions {
+    /// The existing administrator sequence includes direct sends and broadcasts.
+    pub administrator: u64,
+    /// The automatic-notice sequence belongs to one recipient.
+    pub personal: u64,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct InboxSnapshot<'a> {
+    pub subject: &'a str,
+    pub positions: InboxPositions,
+}
+
+/// Advance both retained read marks only through a valid snapshot for this owner.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures inbox_read_all_result(subject, prior, snapshot, committed, result)))]
+pub fn plan_inbox_read_all(
+    subject: InboxSubject<'_>,
+    prior: InboxPositions,
+    snapshot: InboxSnapshot<'_>,
+    committed: InboxPositions,
+) -> Option<InboxPositions> {
+    if snapshot.subject != subject.0
+        || snapshot.positions.administrator > committed.administrator
+        || snapshot.positions.personal > committed.personal
+    {
+        return None;
+    }
+    Some(InboxPositions {
+        administrator: prior.administrator.max(snapshot.positions.administrator),
+        personal: prior.personal.max(snapshot.positions.personal),
+    })
+}
+
+/// Keep the original snapshot when a recipient continues paging.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures inbox_page_snapshot_result(subject, committed, requested, result)))]
+pub fn plan_inbox_page_snapshot(
+    subject: InboxSubject<'_>,
+    committed: InboxPositions,
+    requested: Option<InboxSnapshot<'_>>,
+) -> Option<InboxPositions> {
+    match requested {
+        None => Some(committed),
+        Some(snapshot)
+            if snapshot.subject == subject.0
+                && snapshot.positions.administrator <= committed.administrator
+                && snapshot.positions.personal <= committed.personal =>
+        {
+            Some(snapshot.positions)
+        }
+        _ => None,
+    }
+}
+
+/// The recipient key and MongoDB fields used for one automatic notice counter.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PersonalAllocation<'a> {
+    pub subject: &'a str,
+    pub key: &'static str,
+    pub field: &'static str,
+    pub increment: i64,
+}
+
+/// Allocate only for a new cause. An existing notice keeps its original number.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures personal_allocation_result(subject, inserted, result)))]
+pub fn plan_personal_allocation(subject: &str, inserted: bool) -> Option<PersonalAllocation<'_>> {
+    if inserted {
+        Some(PersonalAllocation {
+            subject,
+            key: "personal_allocator",
+            field: "personal_number",
+            increment: 1,
+        })
+    } else {
+        None
+    }
+}
+
+/// The increment's pre-image determines the number written to the new notice.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures assigned_personal_number_result(subject, observed, result)))]
+pub fn assigned_personal_number(subject: &str, observed: Option<(&str, i64)>) -> Option<i64> {
+    match observed {
+        None => Some(1),
+        Some((owner, prior)) if owner == subject && prior > 0 && prior < i64::MAX => {
+            Some(prior + 1)
+        }
+        _ => None,
+    }
+}
+
+/// The position in MongoDB's commit order associated with the inserted row.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct NoticeCommitOrder<Id> {
+    pub id: Id,
+    pub seconds: u32,
+    pub increment: u32,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures notice_commit_order_result(insert, id, cluster_time, result)))]
+pub fn plan_commit_order<Id>(
+    insert: bool,
+    id: Option<Id>,
+    cluster_time: Option<(u32, u32)>,
+) -> Option<NoticeCommitOrder<Id>> {
+    match (insert, id, cluster_time) {
+        (true, Some(id), Some((seconds, increment))) => Some(NoticeCommitOrder {
+            id,
+            seconds,
+            increment,
+        }),
+        _ => None,
+    }
+}
