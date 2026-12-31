@@ -1,0 +1,7 @@
+--- a/src/home_backups/capture_rules.rs
++++ b/src/home_backups/capture_rules.rs
+@@ -36,3 +36,3 @@
+     };
+-    if until <= now {
++    if until < now {
+         return Err(HomeBackupError::Conflict);

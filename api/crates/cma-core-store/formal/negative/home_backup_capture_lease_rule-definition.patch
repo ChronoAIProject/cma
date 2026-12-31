@@ -1,0 +1,7 @@
+--- a/src/home_backups/capture_rules_spec.rs
++++ b/src/home_backups/capture_rules_spec.rs
+@@ -134,3 +134,3 @@
+     lease == if finished {
+-        if schedule.in_flight is None && (backup.state is Ready ==> points_here) {
++        if backup.state is Ready ==> points_here {
+             HomeBackupCaptureLease::Release

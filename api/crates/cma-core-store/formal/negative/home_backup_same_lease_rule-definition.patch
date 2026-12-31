@@ -1,0 +1,7 @@
+--- a/src/home_backups/capture_rules_spec.rs
++++ b/src/home_backups/capture_rules_spec.rs
+@@ -70,3 +70,3 @@
+ ) -> bool {
+-    same == (capture_lease_fields(*left) == capture_lease_fields(*right))
++    same ==> (capture_lease_fields(*left) == capture_lease_fields(*right))
+ }

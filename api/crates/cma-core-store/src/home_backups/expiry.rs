@@ -46,7 +46,7 @@ fn date(value: &str) -> Document {
 }
 
 // formal: blocked — Encode one proved time comparison. | MongoDB aggregation | An absent clock is the clock of the database. | home_backup_expiry::the_filters_keep_their_exact_documents
-fn compare(test: HomeBackupTimeTest<'_>) -> Document {
+pub(super) fn compare(test: HomeBackupTimeTest<'_>) -> Document {
     let clock = test
         .clock
         .map_or(Bson::from("$$NOW"), |now| Bson::from(date(now)));

@@ -1,6 +1,7 @@
 //! Majority-backed authority for independent home backup capture.
-use super::sandbox_mongo::start_transaction;
-use cma_core_store::home_backups::{codec, expiry};
+use super::sandbox_mongo::{commit_transaction, start_transaction, CommitOutcome};
+use super::transaction_terminal::GuardedTerminal as _;
+use cma_core_store::home_backups::{capture, codec, expiry};
 use codec::{backup_document, read_backup, read_schedule, schedule_document};
 use futures_util::TryStreamExt;
 use layer2_core::sandbox::home_backup::*;
@@ -8,7 +9,6 @@ use mongodb::{
     bson::{doc, Document},
     Client, ClientSession, Collection,
 };
-mod capture;
 mod discovery;
 pub(crate) mod evidence_export;
 pub(in crate::store) mod schema_v1;
@@ -100,7 +100,15 @@ impl HomeBackupStore for MongoHomeBackupStore {
         holder: &str,
         until: &str,
     ) -> Result<Option<HomeBackupClaim>, HomeBackupError> {
-        capture::claim(self, now, holder, until).await
+        let Some(planned) = capture::plan_claim(&self.schedules, now, holder, until).await? else {
+            return Ok(None);
+        };
+        let mut session = self.client.start_session().await.map_err(failed)?;
+        start_transaction(&mut session).await.map_err(failed)?;
+        let outcome = planned
+            .publish(&self.schedules, &self.backups, &mut session)
+            .await;
+        finish(&mut session, outcome).await.map(Some)
     }
     async fn plan_capture(
         &self,
@@ -108,7 +116,13 @@ impl HomeBackupStore for MongoHomeBackupStore {
         backup: &HomeBackup,
         now: &str,
     ) -> Result<HomeBackupClaim, HomeBackupError> {
-        capture::plan(self, claim, backup, now).await
+        let planned = capture::plan_capture(claim, backup)?;
+        let mut session = self.client.start_session().await.map_err(failed)?;
+        start_transaction(&mut session).await.map_err(failed)?;
+        let outcome = planned
+            .publish(&self.schedules, &self.backups, now, &mut session)
+            .await;
+        finish(&mut session, outcome).await
     }
     async fn save_capture(
         &self,
@@ -117,7 +131,13 @@ impl HomeBackupStore for MongoHomeBackupStore {
         backup: &HomeBackup,
         now: &str,
     ) -> Result<HomeBackupClaim, HomeBackupError> {
-        capture::save(self, claim, schedule, backup, now).await
+        let planned = capture::plan_step(claim, schedule, backup)?;
+        let mut session = self.client.start_session().await.map_err(failed)?;
+        start_transaction(&mut session).await.map_err(failed)?;
+        let outcome = planned
+            .publish(&self.schedules, &self.backups, now, &mut session)
+            .await;
+        finish(&mut session, outcome).await
     }
 }
 
@@ -180,20 +200,25 @@ impl HomeBackupDeletionStore for MongoHomeBackupStore {
     }
 }
 
-/// Commit an accepted deletion step, or abort its transaction and keep the refusal.
-async fn finish(
+/// Commit an accepted step, or abort its transaction and keep the refusal.
+async fn finish<T>(
     session: &mut ClientSession,
-    outcome: Result<HomeBackup, HomeBackupError>,
-) -> Result<HomeBackup, HomeBackupError> {
-    match outcome {
-        Ok(next) => {
-            capture::commit(session).await?;
-            Ok(next)
-        }
+    outcome: Result<T, HomeBackupError>,
+) -> Result<T, HomeBackupError> {
+    let accepted = match outcome {
+        Ok(accepted) => accepted,
         Err(error) => {
-            capture::abort(session).await;
-            Err(error)
+            // Dropping a session also aborts. Await explicit cleanup when possible;
+            // never turn a failed transaction into successful publication.
+            let _ = session.abort_guarded().await;
+            return Err(error);
         }
+    };
+    match commit_transaction(session).await {
+        CommitOutcome::Committed => Ok(accepted),
+        CommitOutcome::Retry(_) => Err(HomeBackupError::Conflict),
+        CommitOutcome::Unknown(_) => Err(HomeBackupError::CommitUnknown),
+        CommitOutcome::Failed(_) => Err(HomeBackupError::Unavailable),
     }
 }
 

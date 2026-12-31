@@ -1,0 +1,7 @@
+--- a/src/home_backups/capture_rules.rs
++++ b/src/home_backups/capture_rules.rs
+@@ -75,3 +75,3 @@
+             time: "$lease.expires_at",
+-            clock: Some(now),
++            clock: None,
+         },

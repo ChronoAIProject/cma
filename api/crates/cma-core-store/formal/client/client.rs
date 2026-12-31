@@ -882,6 +882,7 @@ mod home_backup_retirement_client;
 
 mod home_backup_retention_client;
 
+mod home_backup_capture_client;
 mod home_backup_expiry_client;
 
 mod retained_provider_readback_client;

@@ -1,0 +1,7 @@
+--- a/src/home_backups/capture_rules.rs
++++ b/src/home_backups/capture_rules.rs
+@@ -187,3 +187,3 @@
+         if !same_key {
+-            return false;
++            return true;
+         }

@@ -1,0 +1,7 @@
+--- a/src/home_backups/capture_rules_spec.rs
++++ b/src/home_backups/capture_rules_spec.rs
+@@ -23,3 +23,3 @@
+         Err(HomeBackupError::Invalid("noncanonical timestamp"))
+-    } else if until->Some_0 <= now->Some_0 {
++    } else if until->Some_0 < now->Some_0 {
+         Err(HomeBackupError::Conflict)

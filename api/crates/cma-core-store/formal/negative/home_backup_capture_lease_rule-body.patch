@@ -1,0 +1,7 @@
+--- a/src/home_backups/capture_rules.rs
++++ b/src/home_backups/capture_rules.rs
+@@ -282,3 +282,3 @@
+         };
+-        if schedule.in_flight.is_some()
++        if false
+             || matches!(backup.state, HomeBackupState::Ready)
