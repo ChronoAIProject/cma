@@ -21,6 +21,9 @@ use mongodb::{
     Client, ClientSession, Database,
 };
 
+// MongoDB 8.0 src/mongo/base/error_codes.yml names code 64 WriteConcernFailed.
+const WRITE_CONCERN_FAILED: i32 = 64;
+
 struct Authority {
     recipients: AtomicU64,
     last_broadcast_cutoff: AtomicI64,
@@ -544,9 +547,8 @@ async fn admin_send_requires_a_live_preview_and_replays_the_original() {
 #[tokio::test]
 #[ignore = "requires a disposable MongoDB replica set with test failpoints"]
 async fn admin_send_retries_only_confirmed_abort_within_five_attempts() {
-    // MongoDB 8.0 src/mongo/base/error_codes.yml names codes 2, 64 and 112.
+    // MongoDB 8.0 src/mongo/base/error_codes.yml names codes 2 and 112.
     const BAD_VALUE: i32 = 2;
-    const WRITE_CONCERN_FAILED: i32 = 64;
     const WRITE_CONFLICT: i32 = 112;
 
     let uri = std::env::var("CHRONO_TEST_MONGODB_URI").expect("disposable MongoDB fixture URI");
@@ -1007,14 +1009,17 @@ async fn admin_presentation_keeps_first_time_for_each_verified_class() {
 }
 
 #[tokio::test]
-#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+#[ignore = "requires a disposable MongoDB replica set with test failpoints"]
 async fn admin_withdrawal_fences_presentation_and_replays_after_pruning() {
     let uri = std::env::var("CHRONO_TEST_MONGODB_URI").expect("disposable MongoDB fixture URI");
-    let client = Client::with_uri_str(uri).await.unwrap();
-    let database = client.database(&format!(
-        "notification_withdrawal_{}",
-        uuid::Uuid::new_v4().simple()
-    ));
+    let database_name = format!("notification_withdrawal_{}", uuid::Uuid::new_v4().simple());
+    let mut options = ClientOptions::parse(&uri).await.unwrap();
+    let controls = Client::with_options(options.clone())
+        .unwrap()
+        .database("admin");
+    options.app_name = Some(database_name.clone());
+    let client = Client::with_options(options).unwrap();
+    let database = client.database(&database_name);
     prepare_collection_indexes(&database).await;
     let now = i64::try_from(
         SystemTime::now()
@@ -1203,6 +1208,67 @@ async fn admin_withdrawal_fences_presentation_and_replays_after_pruning() {
             .send_admin(&admin, "shared", &preview.id, &message, now + 1)
             .await,
         Ok(first)
+    );
+
+    let third = store
+        .send_admin(&admin, "third", &preview.id, &message, now + 1)
+        .await
+        .unwrap();
+    controls
+        .run_command(doc! {
+            "configureFailPoint": "failCommand",
+            "mode": "alwaysOn",
+            "data": {
+                "appName": &database_name,
+                "failCommands": ["commitTransaction"],
+                "writeConcernError": {
+                    "code": WRITE_CONCERN_FAILED,
+                    "errmsg": "fixture did not acknowledge the withdrawal commit",
+                },
+                "errorLabels": [UNKNOWN_TRANSACTION_COMMIT_RESULT],
+            },
+        })
+        .await
+        .unwrap();
+    let uncertain = store
+        .withdraw_admin(&admin, "uncertain", &third, clock + 1_001)
+        .await;
+    controls
+        .run_command(doc! { "configureFailPoint": "failCommand", "mode": "off" })
+        .await
+        .unwrap();
+    assert_eq!(uncertain, Err(SendError::Unavailable));
+    let third_item = doc! { "_id": &third };
+    let uncertain_audit =
+        doc! { "_id": { "kind": "withdraw", "actor": "admin", "key": "uncertain" } };
+    let retained_item = items.find_one(third_item.clone()).await.unwrap().unwrap();
+    assert!(retained_item.get_bool("withdrawn").unwrap());
+    let retained_audit = commands
+        .find_one(uncertain_audit.clone())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(retained_audit.get_str("item_id").unwrap(), third);
+    assert_eq!(
+        retained_audit
+            .get_datetime("recorded_at")
+            .unwrap()
+            .timestamp_millis(),
+        clock + 1_001
+    );
+    assert_eq!(
+        store
+            .withdraw_admin(&admin, "uncertain", &third, clock + 1_002)
+            .await,
+        Ok(Some(third))
+    );
+    assert_eq!(
+        items.find_one(third_item).await.unwrap(),
+        Some(retained_item)
+    );
+    assert_eq!(
+        commands.find_one(uncertain_audit).await.unwrap(),
+        Some(retained_audit)
     );
     database.drop().await.unwrap();
 }
