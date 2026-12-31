@@ -1,0 +1,7 @@
+--- a/src/sandbox/agent_io/interaction_command_spec.rs
++++ b/src/sandbox/agent_io/interaction_command_spec.rs
+@@ -21,3 +21,3 @@
+         AgentCommand::Message { input, .. } => match result {
+-            None => input.task_acceptance is None,
++            None => true,
+             Some(task) => input.task_acceptance == Some(*task),

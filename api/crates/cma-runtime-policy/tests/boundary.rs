@@ -128,10 +128,15 @@ fn expiry_and_outbound_cutoff_use_the_exact_thirty_second_boundary() {
     assert_eq!(cold.freshness(), Freshness::ColdFallback);
     assert_eq!(cold.source_age(), None);
     assert!(!cold.allows_new_outbound());
+    assert_eq!(serde_json::to_string(&cold.source()).unwrap(), "\"platform\"");
     let environment =
         SnapshotCell::environment(CONSUMER_SCOPE, RegistryV1::defaults(CONSUMER_SCOPE)).unwrap();
     let configured = environment.for_operation(at_limit);
     assert_eq!(configured.source(), SourceMode::Environment);
+    assert_eq!(
+        serde_json::to_string(&configured.source()).unwrap(),
+        "\"environment\""
+    );
     assert_eq!(configured.source_age(), None);
     assert!(configured.allows_new_outbound());
 }

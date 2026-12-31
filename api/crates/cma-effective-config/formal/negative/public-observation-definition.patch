@@ -1,0 +1,7 @@
+--- a/src/observation_rules_spec.rs
++++ b/src/observation_rules_spec.rs
+@@ -227,3 +227,3 @@
+             (plan.1 is None || plan.1 == Some(Code::ProjectionRefused))
+-                && registered.ensures((descriptor,), plan.1 is Some)
++                && registered.requires((descriptor,))
+         }

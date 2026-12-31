@@ -1,0 +1,7 @@
+--- a/src/bridge_open_rules.rs
++++ b/src/bridge_open_rules.rs
+@@ -173,3 +173,3 @@
+ ) -> CloseOpenPlan {
+-    let remember_closed_id = closed_count < capacity;
++    let remember_closed_id = closed_count.saturating_sub(1) < capacity;
+     CloseOpenPlan {

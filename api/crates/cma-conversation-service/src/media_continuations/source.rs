@@ -14,6 +14,7 @@ use super::upload_policy::{
 };
 use super::MediaError as Error;
 use super::{source_window_is_current, MediaContinuations, MediaUploadRecord};
+use layer2_core::sandbox::agent_io::ExternalEventContinuationPolicy as _;
 use layer2_core::sandbox::agent_io::{
     AdmissionReceipt, AgentCommand, AgentCommandEnvelope, AgentContent, CommandAuthorizationError,
     CommandSourceGuard,

@@ -1,0 +1,7 @@
+--- a/src/capture_rules.rs
++++ b/src/capture_rules.rs
+@@ -81,3 +81,3 @@
+ pub fn capture_release_acknowledged(modified: u64) -> bool {
+-    modified == 1
++    modified > 0
+ }

@@ -1,0 +1,7 @@
+--- a/src/file_read_diagnostics_spec.rs
++++ b/src/file_read_diagnostics_spec.rs
+@@ -42,3 +42,3 @@
+     &&& (observed <= u64::MAX ==> micros as int == observed)
+-    &&& (u64::MAX < observed ==> micros == u64::MAX)
++    &&& (u64::MAX < observed ==> micros == u64::MAX - 1)
+ }

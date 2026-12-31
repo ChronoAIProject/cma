@@ -1,0 +1,7 @@
+--- a/src/session_rules_spec.rs
++++ b/src/session_rules_spec.rs
+@@ -77,3 +77,3 @@
+         Some(index) => 0 <= index < names.len() && names[index as int]@ == requested@
+-            && forall |prior: int| 0 <= prior < index ==> (#[trigger] names[prior])@ != requested@,
++            ,
+         None => forall |index: int| 0 <= index < names.len() ==> (#[trigger] names[index])@ != requested@,

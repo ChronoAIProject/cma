@@ -1,5 +1,6 @@
 //! Folded and direct single-transaction command admission fast paths.
 
+use layer2_core::sandbox::agent_io::AgentCommandPolicy as _;
 use axum::response::{IntoResponse, Response};
 use layer2_core::account_deletion::AccountDeletionError;
 use layer2_core::resource_access::{AuthorizedResource, CallerContext};

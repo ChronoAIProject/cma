@@ -58,7 +58,7 @@ impl AgentOperationService {
         else {
             return Err(AgentOperationError::Forbidden);
         };
-        let text = input.clone().into_text()?;
+        let text = super::super::input::into_text(input.clone())?;
         self.validate_message(&text)?;
         current
             .capabilities

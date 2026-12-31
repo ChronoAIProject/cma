@@ -1,0 +1,7 @@
+--- a/src/capture_rules.rs
++++ b/src/capture_rules.rs
+@@ -101,3 +101,3 @@
+ pub fn nonnegative_timestamp(millis: Option<i64>) -> bool {
+-    matches!(millis, Some(value) if value >= 0)
++    matches!(millis, Some(value) if value > 0)
+ }

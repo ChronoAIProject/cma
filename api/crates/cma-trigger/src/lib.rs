@@ -8,8 +8,11 @@ pub mod authority;
 pub mod discovery;
 mod domain;
 pub mod guild_shares;
+pub mod launch_store_due;
+pub mod launch_store_indexes;
 mod policy;
 pub mod rules;
+pub mod trigger_definition_indexes;
 mod worker;
 
 pub use domain::{

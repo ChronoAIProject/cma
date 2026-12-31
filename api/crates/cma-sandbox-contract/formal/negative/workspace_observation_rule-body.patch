@@ -1,0 +1,7 @@
+--- a/src/workspace_prepare_observation.rs
++++ b/src/workspace_prepare_observation.rs
+@@ -97,3 +97,3 @@
+         ObservationEvent::Inspection => (Stage::RuntimeInspection, Code::Local),
+-        ObservationEvent::InvalidReceipt => (Stage::ReceiptValidation, Code::InvalidReceipt),
++        ObservationEvent::InvalidReceipt => (Stage::PrepareRpc, Code::InvalidReceipt),
+     };

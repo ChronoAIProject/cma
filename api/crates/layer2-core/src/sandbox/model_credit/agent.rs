@@ -3,7 +3,7 @@ use super::funding_phase::{
 };
 use super::*;
 use crate::sandbox::{
-    agent_io::{AdmittedAgentCommand, AgentCommand, CommandReservation},
+    agent_io::{AdmittedAgentCommand, AgentCommand, AgentCommandPolicy, CommandReservation},
     Agent, AgentRuntimeTarget, Sandbox,
 };
 use sha2::{Digest, Sha256};

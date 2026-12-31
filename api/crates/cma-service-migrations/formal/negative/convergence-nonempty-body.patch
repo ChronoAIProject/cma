@@ -1,0 +1,7 @@
+--- a/src/convergence_rules.rs
++++ b/src/convergence_rules.rs
+@@ -86,3 +86,3 @@
+     match value {
+-        Some(text) if !text.is_empty() => Some(text),
++        Some(text) if text.is_empty() => Some(text),
+         _ => None,

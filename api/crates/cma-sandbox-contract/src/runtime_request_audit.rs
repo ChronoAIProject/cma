@@ -1,4 +1,7 @@
+mod dispatch;
 mod identifiers;
+
+pub use dispatch::{record_mutation_attempt, workspace_removal_audit, WorkspaceRemovalAudit};
 
 #[cfg(verus_keep_ghost)]
 include!("runtime_request_audit_spec.rs");

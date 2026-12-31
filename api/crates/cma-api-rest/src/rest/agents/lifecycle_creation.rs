@@ -298,11 +298,15 @@ impl IntoResponse for AgentLifecycleProvisioningError {
                 "image_selection_unsupported",
                 self.to_string(),
             ),
-            Self::Invalid(_) => (
+            Self::Invalid(detail) => (
                 StatusCode::UNPROCESSABLE_ENTITY,
                 "agent-manager-invalid-request",
                 "invalid_request",
-                self.to_string(),
+                if detail == layer2_core::INVALID_AGENT_NAME {
+                    detail.clone()
+                } else {
+                    self.to_string()
+                },
             ),
             Self::ConnectionRequired { .. } => (
                 StatusCode::UNPROCESSABLE_ENTITY,

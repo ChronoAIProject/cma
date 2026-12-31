@@ -1,0 +1,7 @@
+--- a/src/released_runtime.rs
++++ b/src/released_runtime.rs
+@@ -143,3 +143,3 @@
+         uri,
+-        labels: [(keys[0], version), (keys[1], "1"), (keys[2], "2")],
++        labels: [(keys[0], version), (keys[1], "1"), (keys[2], "1")],
+     }

@@ -1,0 +1,7 @@
+--- a/src/capture_rules.rs
++++ b/src/capture_rules.rs
+@@ -24,3 +24,3 @@
+ pub fn valid_release_revision(outer: i64, inner: Option<i64>) -> bool {
+-    outer > 0 && matches!(inner, Some(value) if value == outer)
++    outer >= 0 && matches!(inner, Some(value) if value == outer)
+ }

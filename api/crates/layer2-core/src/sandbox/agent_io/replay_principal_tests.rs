@@ -1,6 +1,7 @@
 use super::*;
 use crate::sandbox::control::{SandboxControlEnvelope, SandboxControlError};
 use crate::sandbox::AgentOperationKind;
+use crate::AgentId;
 
 const LEGACY_AUTHORITY: &str =
     r#"{"authority_id":"authority-a","policy_revision":1,"grant_revision":null}"#;
@@ -132,7 +133,7 @@ fn principal_scopes_are_separate_and_independent_of_execution_authority() {
 
 #[test]
 fn the_prior_strict_reader_cannot_read_the_new_authority_format() {
-    #[derive(Deserialize, serde::Serialize)]
+    #[derive(serde::Deserialize, serde::Serialize)]
     #[serde(deny_unknown_fields)]
     struct LegacyAuthority {
         authority_id: String,

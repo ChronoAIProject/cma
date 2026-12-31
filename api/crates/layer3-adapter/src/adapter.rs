@@ -35,7 +35,7 @@ pub struct RetainedAgentSettings {
 }
 
 impl std::fmt::Debug for RetainedAgentSettings {
-    // formal: blocked — Format only non-content settings and whether instructions exist.
+    // formal: blocked — Format only non-content settings and whether instructions exist. | std::fmt | The Debug formatter carries the public settings and the presence flag. | retained_settings_debug_reports_instruction_presence_without_content
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter
             .debug_struct("RetainedAgentSettings")

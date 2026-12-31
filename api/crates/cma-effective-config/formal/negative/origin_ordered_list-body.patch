@@ -1,0 +1,7 @@
+--- a/src/projection_rules.rs
++++ b/src/projection_rules.rs
+@@ -192,3 +192,3 @@
+     }
+-    Some(accepted)
++    None
+ }

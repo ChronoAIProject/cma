@@ -1,0 +1,7 @@
+--- a/src/capture_validation.rs
++++ b/src/capture_validation.rs
+@@ -72,3 +72,3 @@
+         CaptureBoot::Absent => CaptureBootPlan::Accept,
+-        CaptureBoot::Text(text) if generation.is_some() => CaptureBootPlan::Check(text),
++        CaptureBoot::Text(text) if generation.is_none() => CaptureBootPlan::Check(text),
+         _ => CaptureBootPlan::Refuse,

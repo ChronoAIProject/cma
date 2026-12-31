@@ -1,0 +1,7 @@
+--- a/src/owner_protocol/decision_rules_spec.rs
++++ b/src/owner_protocol/decision_rules_spec.rs
+@@ -50,3 +50,3 @@
+         Some(entry) => result == Some((true, entry.1 || succeeded)),
+-        None => if count >= 64 { result is None } else { result == Some((true, succeeded)) },
++        None => if count >= 64 && count != 64 { result is None } else { result == Some((true, succeeded)) },
+     }

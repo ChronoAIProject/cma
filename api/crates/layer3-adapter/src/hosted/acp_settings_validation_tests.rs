@@ -3,8 +3,8 @@ use serde_json::json;
 
 use super::super::retained_json::JsonFrame;
 use super::{
-    confirm_effort, legacy_instruction_resume_failed, rules, validate_model, AdapterError,
-    ReasoningEffort,
+    confirm_effort, confirm_mode_ack, legacy_instruction_resume_failed, rules, validate_model,
+    AdapterError, ReasoningEffort,
 };
 
 #[test]
@@ -25,6 +25,18 @@ fn acp_model_id_preserves_unicode_and_utf8_bounds() {
         assert!(matches!(
             validate_model(refused),
             Err(AdapterError::Unsupported(_))
+        ));
+    }
+}
+
+#[test]
+fn acp_mode_ack_requires_a_result_object() {
+    assert!(confirm_mode_ack(&JsonFrame::legacy(json!({}))).is_ok());
+    for result in [json!(null), json!([]), json!(true), json!("read-only")] {
+        assert!(matches!(
+            confirm_mode_ack(&JsonFrame::legacy(result)),
+            Err(AdapterError::Unavailable(detail))
+                if &*detail == "runtime did not acknowledge requested permission"
         ));
     }
 }

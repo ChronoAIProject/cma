@@ -1,0 +1,7 @@
+--- a/src/bridge_open_rules.rs
++++ b/src/bridge_open_rules.rs
+@@ -145,3 +145,3 @@
+         complete: returned.is_some()
+-            && matches!(expected_cwd, Some(expected) if matches!(returned_cwd, Some(actual) if expected == actual)),
++            && matches!(expected_cwd, Some(expected) if matches!(returned_cwd, Some(actual) if expected == actual || actual == "/other")),
+     }

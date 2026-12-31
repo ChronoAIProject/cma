@@ -1,0 +1,7 @@
+--- a/src/session_rules.rs
++++ b/src/session_rules.rs
+@@ -123,3 +123,3 @@
+ pub fn session_config(id: &str) -> SessionConfig<'_> {
+-    if id == "reasoning_effort" {
++    if id == "reasoningEffort" {
+         SessionConfig::ReasoningEffort
