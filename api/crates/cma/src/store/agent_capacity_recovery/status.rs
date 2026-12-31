@@ -59,7 +59,9 @@ pub(in crate::store) async fn read(
             return Err(SandboxStoreError::Conflict.into());
         }
         let key = request.key().map_err(|_| SandboxStoreError::Conflict)?;
-        if let Some(stored) = receipts::read(store, context.agent, request, scope).await? {
+        if let Some(stored) =
+            receipts::read(store, store.core(), context.agent, request, scope).await?
+        {
             let work = stored.work;
             status.phase = Some(work.phase);
             status.attempts = work.attempts;

@@ -1,6 +1,6 @@
 //! Verify recovery carriers against immutable publications and retained source.
 //! A missing carrier/receipt never establishes a known-aborted transaction.
-use cma_core_store::agent_capacity_recovery::{
+use super::{
     current_result::{
         current_result_action, current_result_publication_matches, CurrentResultAction,
         ResultPosition,
@@ -10,32 +10,33 @@ use cma_core_store::agent_capacity_recovery::{
         recovery_publication_row, recovery_receipt_event, recovery_receipt_request_matches,
         recovery_receipt_step, ReceiptReadFailure,
     },
+    records::{self, publication_values, result_phase, StoredRecovery},
     result_rules::{recovery_identity_matches, RecoveryIdentity},
     source_receipt::{source_head, source_predecessor},
     worker::request_values,
 };
-use cma_core_store::agent_log_segments::writer_reconcile::rules::ReceiptHead;
+use crate::{
+    agent_log_segments::{
+        capture::{self, CaptureStore},
+        current_publication::{self, rules::witness_source},
+        incarnation,
+        publication::{self, Publication, PublicationIdentity},
+        transaction_scope::{TransactionIdentity, TransactionScope},
+        writer_commit::rules::stored_exactly,
+        writer_reconcile::rules::ReceiptHead,
+        Head, Seal, TransactionLogError,
+    },
+    CoreStore,
+};
 use layer2_core::sandbox::{
     agent_capacity_recovery::state::RecoveryRequest, store::SandboxStoreError, Agent,
 };
 use mongodb::bson::{doc, spec::BinarySubtype, Binary};
 
-use super::records::{self, publication_values, result_phase, StoredRecovery};
-use crate::store::{
-    agent_log_integrity::TransactionLogError,
-    agent_log_segments::{
-        capture::{self, CapturedFormat, CapturedLog},
-        current_publication, incarnation,
-        publication::{self, Publication, PublicationIdentity},
-        transaction_scope::TransactionScope,
-        Seal,
-    },
-    sandbox_mongo::MongoSandboxStore,
-};
-
-// formal: core — Use the original admission or exact step publication and select the retained completion event after source validation. | cma_core_store::agent_capacity_recovery::receipt_read::recovery_receipt_step
-pub(super) async fn read(
-    store: &MongoSandboxStore,
+// formal: core — Use the original admission or exact step publication and select the retained completion event after source validation. | MongoDB driver | Read the carrier, the publications and the captured source on the caller's transaction, in this order. Also decided by agent_capacity_recovery::receipt_read::recovery_receipt_request_matches, agent_capacity_recovery::receipt_read::recovery_receipt_event, agent_log_segments::current_publication::rules::witness_source. | agent_capacity_recovery::receipt_read::recovery_receipt_step
+pub async fn read<S: CaptureStore<Identity = TransactionIdentity>>(
+    store: &S,
+    core: &CoreStore,
     current: &Agent,
     request: &RecoveryRequest,
     scope: &mut TransactionScope<'_>,
@@ -44,7 +45,7 @@ pub(super) async fn read(
         .validate()
         .map_err(|_| SandboxStoreError::Conflict)?;
     let key = request.key().map_err(|_| SandboxStoreError::Conflict)?;
-    let Some(stored) = records::read(store.core(), &key, current, scope).await? else {
+    let Some(stored) = records::read(core, &key, current, scope).await? else {
         return Ok(None);
     };
     if !recovery_receipt_request_matches(
@@ -61,12 +62,12 @@ pub(super) async fn read(
     };
     verify_binding(current, &stored, &admitted, &latest)?;
     let captured = capture::capture_transaction(store, current, scope).await?;
-    if captured.format() != CapturedFormat::Segmented {
+    if !witness_source(captured.format()) {
         return Err(SandboxStoreError::Conflict.into());
     }
-    require_source(store, &captured, &admitted, scope).await?;
+    require_source(store, captured.active_head(), &admitted, scope).await?;
     if step.is_some() {
-        require_source(store, &captured, &latest, scope).await?;
+        require_source(store, captured.active_head(), &latest, scope).await?;
     }
     let logs =
         match recovery_receipt_event(result_phase(stored.work.phase), stored.result.through_seq) {
@@ -82,9 +83,9 @@ pub(super) async fn read(
 /// Call only with an original witness verified by `read` in this same scope.
 /// A later Completed result needs positive current publication evidence; a
 /// revision increase or matching incarnation alone never grants this proof.
-// formal: core — Select retained Agent validation or current publication readback from the original coordinates. | cma_core_store::agent_capacity_recovery::current_result::current_result_action
-pub(super) async fn require_current_result(
-    store: &MongoSandboxStore,
+// formal: core — Select retained Agent validation or current publication readback from the original coordinates. | MongoDB driver and BSON | Compare the retained digest, or read the current publication and compare its position. Also decided by agent_capacity_recovery::current_result::current_result_publication_matches, agent_log_segments::writer_commit::rules::stored_exactly. | agent_capacity_recovery::current_result::current_result_action
+pub async fn require_current_result<S: CaptureStore<Identity = TransactionIdentity>>(
+    store: &S,
     current: &Agent,
     stored: &StoredRecovery,
     scope: &mut TransactionScope<'_>,
@@ -96,7 +97,7 @@ pub(super) async fn require_current_result(
         result_phase(stored.work.phase),
     ) {
         CurrentResultAction::CheckRetainedAgent => {
-            if stored.result.agent_digest != publication::result_digest(current)? {
+            if !same_digest(stored, current)? {
                 return Err(SandboxStoreError::Conflict.into());
             }
             return Ok(());
@@ -112,8 +113,9 @@ pub(super) async fn require_current_result(
     Ok(())
 }
 
-// formal: core — Compare the observed Agent revision and log sequence with the retained position. | cma_core_store::agent_capacity_recovery::current_result::current_result_action
-fn same_result_position(current: &Agent, stored: &StoredRecovery) -> bool {
+#[doc(hidden)]
+// formal: core — Compare the observed Agent revision and log sequence with the retained position. | layer2_core Agent | Project both positions and the phase. | agent_capacity_recovery::current_result::current_result_action
+pub fn same_result_position(current: &Agent, stored: &StoredRecovery) -> bool {
     matches!(
         current_result_action(
             retained_position(stored),
@@ -122,6 +124,16 @@ fn same_result_position(current: &Agent, stored: &StoredRecovery) -> bool {
         ),
         CurrentResultAction::CheckRetainedAgent
     )
+}
+
+// formal: core — Compare the retained digest with the whole observed Agent. | BSON and SHA-256 | Digest the Agent in the result domain. | agent_log_segments::writer_commit::rules::stored_exactly
+fn same_digest(stored: &StoredRecovery, current: &Agent) -> Result<bool, SandboxStoreError> {
+    let observed = publication::result_digest(current)?;
+    Ok(stored_exactly(
+        Some(&observed),
+        &stored.result.agent_digest,
+        <Binary as PartialEq>::eq,
+    ))
 }
 
 // formal: no decision — Project the observed Agent revision and log head.
@@ -140,8 +152,9 @@ fn retained_position(stored: &StoredRecovery) -> ResultPosition {
     }
 }
 
-// formal: core — Apply the recovery publication source and continuity checks after verifying the original request and result. | cma_core_store::agent_capacity_recovery::receipt_binding::recovery_receipt_lineage_matches
-fn verify_binding(
+#[doc(hidden)]
+// formal: core — Apply the recovery publication source and continuity checks after verifying the original request and result. | Layer 2 work and BSON | Validate the work, the admission and the result before the identities. Also decided by agent_capacity_recovery::result_rules::recovery_identity_matches, agent_capacity_recovery::receipt_binding::recovery_receipt_source_matches, agent_capacity_recovery::receipt_read::recovery_receipt_step, agent_log_segments::writer_commit::rules::stored_exactly. | agent_capacity_recovery::receipt_binding::recovery_receipt_lineage_matches
+pub fn verify_binding(
     current: &Agent,
     stored: &StoredRecovery,
     admitted: &Publication,
@@ -191,29 +204,29 @@ fn verify_binding(
         work.request.failure_seq,
         retained_position(stored),
         current_position(current),
-    ) || (same_result_position(current, stored)
-        && stored.result.agent_digest != publication::result_digest(current)?)
+    ) || (same_result_position(current, stored) && !same_digest(stored, current)?)
     {
         return Err(SandboxStoreError::Conflict);
     }
     Ok(())
 }
 
-// formal: no decision — Format the original recovery publication key and numbered revision.
-fn step_key(key: &str, revision: u64) -> String {
+#[doc(hidden)]
+// formal: blocked — Format the original recovery publication key and numbered revision. | Rust formatting | The boundary case compares the whole key. | recovery_receipts::a_step_key_names_its_revision
+pub fn step_key(key: &str, revision: u64) -> String {
     format!("{key}:step:{revision}")
 }
 
-// formal: core — Decode a found receipt, preserve a driver error, and keep absence unresolved. | cma_core_store::agent_capacity_recovery::receipt_read::recovery_publication_row
-async fn publication(
-    store: &MongoSandboxStore,
+// formal: core — Decode a found receipt, preserve a driver error, and keep absence unresolved. | MongoDB driver and BSON | Read the one row of this publication on the caller's transaction. | agent_capacity_recovery::receipt_read::recovery_publication_row
+async fn publication<S: CaptureStore<Identity = TransactionIdentity>>(
+    store: &S,
     current: &Agent,
     key: &str,
     scope: &mut TransactionScope<'_>,
 ) -> Result<Publication, TransactionLogError> {
     let id = publication::identity(current.id.as_str(), &incarnation(current), key);
     let observed = scope
-        .find_one(&store.segment_logs.publications, doc! {"_id": id})
+        .find_one(&store.segments().publications, doc! {"_id": id})
         .await;
     let row = recovery_publication_row(observed).map_err(|error| match error {
         ReceiptReadFailure::Driver(error) => TransactionLogError::Driver(error),
@@ -225,14 +238,14 @@ async fn publication(
     Ok(Publication::read(row)?)
 }
 
-// formal: core — Select the seal read and verify the addressed predecessor in the same transaction. | cma_core_store::agent_capacity_recovery::source_receipt::source_head
-async fn require_source(
-    store: &MongoSandboxStore,
-    captured: &CapturedLog,
+#[doc(hidden)]
+// formal: core — Select the seal read and verify the addressed predecessor in the same transaction. | MongoDB driver and BSON | Read the one addressed seal on the caller's transaction. Also decided by agent_capacity_recovery::source_receipt::source_predecessor. | agent_capacity_recovery::source_receipt::source_head
+pub async fn require_source<S: CaptureStore<Identity = TransactionIdentity>>(
+    store: &S,
+    head: &Head,
     receipt: &Publication,
     scope: &mut TransactionScope<'_>,
 ) -> Result<(), TransactionLogError> {
-    let head = captured.active_head();
     let ordinal = match source_head(receipt, head) {
         ReceiptHead::Invalid => return Err(SandboxStoreError::Conflict.into()),
         ReceiptHead::Current => return Ok(()),
@@ -240,7 +253,7 @@ async fn require_source(
     };
     let id = Seal::identity(&head.agent_id, &head.incarnation, ordinal);
     let row = scope
-        .find_one(&store.segment_logs.seals, doc! {"_id": id})
+        .find_one(&store.segments().seals, doc! {"_id": id})
         .await
         .map_err(TransactionLogError::Driver)?
         .ok_or(SandboxStoreError::Conflict)?;
@@ -250,6 +263,3 @@ async fn require_source(
     }
     Ok(())
 }
-
-#[cfg(test)]
-mod tests;

@@ -195,7 +195,7 @@ async fn read_work(
     current: &Agent,
     scope: &mut TransactionScope<'_>,
 ) -> Result<RecoveryWork, TransactionLogError> {
-    let stored = receipts::read(store, current, request, scope)
+    let stored = receipts::read(store, store.core(), current, request, scope)
         .await?
         .ok_or(SandboxStoreError::Conflict)?;
     Ok(stored.work)

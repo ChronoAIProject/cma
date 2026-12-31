@@ -5,7 +5,6 @@ mod accepted_service;
 pub(super) mod admission;
 mod authority;
 mod preparation;
-mod receipts;
 mod restart;
 pub(crate) use restart::RestartDecision;
 mod service;
@@ -15,7 +14,7 @@ pub(super) mod status;
 pub(super) mod transactions;
 mod worker_store;
 
-use cma_core_store::agent_capacity_recovery::discovery;
+use cma_core_store::agent_capacity_recovery::{discovery, receipts};
 pub(super) use cma_core_store::agent_capacity_recovery::{lineage, observations};
 /// The recovery carrier of Core Store under its former name.
 pub(super) mod records {

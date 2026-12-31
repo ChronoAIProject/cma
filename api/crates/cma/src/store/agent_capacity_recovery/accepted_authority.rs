@@ -110,7 +110,7 @@ pub(super) async fn authorize(
         let current =
             authority::capture_snapshot(store, &snapshot, &request.agent_id, &mut scope).await?;
         let agent = current.context()?.agent;
-        let stored = receipts::read(store, agent, request, &mut scope)
+        let stored = receipts::read(store, store.core(), agent, request, &mut scope)
             .await?
             .ok_or(SandboxStoreError::Conflict)?;
         receipts::require_current_result(store, agent, &stored, &mut scope).await?;

@@ -77,10 +77,15 @@ impl RecoveryService {
             )
             .await?;
             let context = current.context()?;
-            let stored =
-                super::receipts::read(&self.store, context.agent, &completed.request, &mut scope)
-                    .await?
-                    .ok_or(layer2_core::sandbox::store::SandboxStoreError::Conflict)?;
+            let stored = super::receipts::read(
+                &self.store,
+                self.store.core(),
+                context.agent,
+                &completed.request,
+                &mut scope,
+            )
+            .await?
+            .ok_or(layer2_core::sandbox::store::SandboxStoreError::Conflict)?;
             if stored.work != *completed {
                 return Err(layer2_core::sandbox::store::SandboxStoreError::Conflict.into());
             }

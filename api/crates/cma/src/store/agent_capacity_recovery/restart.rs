@@ -109,9 +109,10 @@ impl RecoveryService {
             // snapshot while preserving InvalidEvidence vs Unavailable.
             let requests = discovery::for_agent(self.store.core(), id).await?;
             for request in requests {
-                let Some(stored) = receipts::read(&self.store, &agent, &request, &mut scope)
-                    .await
-                    .map_err(transactions::error)?
+                let Some(stored) =
+                    receipts::read(&self.store, self.store.core(), &agent, &request, &mut scope)
+                        .await
+                        .map_err(transactions::error)?
                 else {
                     return Ok(RestartDecision::Deferred);
                 };
