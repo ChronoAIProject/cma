@@ -31,6 +31,7 @@ pub mod conversation_terminal_text;
 pub mod control_publication_error;
 mod core_store;
 pub mod create_rollback;
+pub mod initial_worktree_claim;
 pub mod creation_evidence;
 pub mod delete_publication;
 pub mod legacy_finalization;

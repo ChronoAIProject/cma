@@ -5,16 +5,15 @@ use layer2_core::sandbox::store::SandboxStoreError;
 use layer2_core::sandbox::{Agent, AgentStatus};
 use mongodb::bson::{Bson, Document};
 
-use super::agents::agent_replacement_fields;
-use super::sandbox_mongo::signed;
+use cma_kit_mongo::bson_values::signed;
 
 const FIELD: &str = "initial_add_worktree_claim_revision";
 
-pub(super) fn fields(
+pub fn fields(
     claimed: &Agent,
     previous: Option<&Document>,
+    mut fields: Document,
 ) -> Result<Document, SandboxStoreError> {
-    let mut fields = agent_replacement_fields(claimed)?;
     if unused_initial_claim(claimed)
         && previous.is_some_and(|row| {
             row.get_i64("work_next_fence").ok() == Some(1)
