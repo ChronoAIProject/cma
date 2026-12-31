@@ -12,6 +12,7 @@ use layer2_core::{
     AgentId,
 };
 
+// formal: core — Expose only the selected window, cursor and approval policy within the original byte budget. | replay_rules::approval_next
 pub(super) async fn page(
     state: &AgentV2State,
     auth: &AuthenticatedResourceCaller,
@@ -53,7 +54,11 @@ pub(super) async fn page(
     approval_preference.project(&mut items)?;
     // A successful forward window is empty only at its frozen upper bound;
     // oversized first entries and incomplete intervals fail in core.
-    let delivered = items.last().map_or(window.through, |item| item.sequence);
+    let next = crate::replay_rules::approval_next(
+        None,
+        window.through,
+        items.last().map(|item| item.sequence),
+    );
     let page = EventPage {
         object: "cma.agent.event_page",
         schema_version: 1,
@@ -61,15 +66,18 @@ pub(super) async fn page(
         incarnation: identity.clone(),
         through_cursor: cursor::event(&identity, window.through),
         items,
-        next_page_cursor: (delivered < window.through)
-            .then(|| cursor::page(&identity, window.through, delivered)),
+        next_page_cursor: next.map(|position| cursor::page(&identity, window.through, position)),
     };
-    if serde_json::to_vec(&page).map_err(|_| Error::History)?.len() > projection::MAX_BYTES {
+    if !crate::replay_rules::stream_payload_fits(
+        serde_json::to_vec(&page).map_err(|_| Error::History)?.len(),
+        projection::MAX_BYTES,
+    ) {
         return Err(Error::History);
     }
     Ok((page, approval_preference))
 }
 
+// formal: core — Read the authorized buffered head and pass its original active turn into the projection. | replay_rules::approval_active_turn
 pub(super) async fn head(
     state: &AgentV2State,
     auth: &AuthenticatedResourceCaller,
@@ -85,15 +93,20 @@ pub(super) async fn head(
         })
         .await?;
     let identity = cursor::incarnation(&window.header);
-    let active_turn = if window.header.active_turn.is_some() {
-        Some(
+    use crate::replay_rules::{approval_active_turn, ApprovalReader, ApprovalTurnRead};
+    let active_turn = match approval_active_turn(
+        window.header.active_turn,
+        window.header.head,
+        ApprovalReader::SingleFence,
+    ) {
+        ApprovalTurnRead::Empty => None,
+        ApprovalTurnRead::Invalid => return Err(Error::History),
+        ApprovalTurnRead::Read(_) => Some(
             projection::items(&window, &identity, false, false, false)?
                 .into_iter()
                 .next()
                 .ok_or(Error::History)?,
-        )
-    } else {
-        None
+        ),
     };
     let head = EventHead {
         object: "cma.agent.event_head",

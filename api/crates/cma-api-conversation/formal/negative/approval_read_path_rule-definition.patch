@@ -1,0 +1,7 @@
+--- a/src/replay_rules_spec.rs
++++ b/src/replay_rules_spec.rs
+@@ -1328,3 +1328,3 @@
+             ApprovalReader::SingleFence => buffered,
+-            ApprovalReader::Window => !buffered,
++            ApprovalReader::Window => true,
+         }

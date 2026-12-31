@@ -8,6 +8,7 @@ use axum::{
 };
 use layer2_core::{sandbox::AgentEventStreamAuthorization, AgentId};
 
+// formal: no decision — Ask the read service for the supplied Agent and original credential.
 pub(super) async fn authorize(
     state: &AgentV2State,
     auth: &AuthenticatedResourceCaller,
@@ -30,6 +31,7 @@ pub(super) async fn authorize(
     responses((status = 200, body = EventPage), (status = 400, body = crate::rest::ProblemDocument),
     (status = 404, body = crate::rest::ProblemDocument), (status = 409, body = crate::rest::ProblemDocument),
     (status = 503, body = crate::rest::ProblemDocument)))]
+// formal: core — Carry the selected page and negotiated viewer policy into the response. | replay_rules::approval_header
 pub(super) async fn read(
     State(state): State<AgentV2State>,
     auth: AuthenticatedResourceCaller,
@@ -58,6 +60,7 @@ pub(super) async fn read(
     }
 }
 
+// formal: core — Expose only the selected window, cursor and approval policy within the original byte budget. | replay_rules::approval_next
 async fn page(
     state: &AgentV2State,
     auth: &AuthenticatedResourceCaller,
@@ -65,7 +68,10 @@ async fn page(
     raw: Option<String>,
     preferences: projection::Preferences,
 ) -> Result<(EventPage, super::external_approval::Preference), Error> {
-    if state.single_fence_pages {
+    if matches!(
+        crate::replay_rules::approval_read_path(state.single_fence_pages),
+        crate::replay_rules::ApprovalReader::SingleFence
+    ) {
         return super::buffered::page(state, auth, id, raw, preferences).await;
     }
     let (limit, page_cursor) = parse::snapshot(raw)?;
@@ -98,7 +104,11 @@ async fn page(
         preferences.tool_exit_codes,
     )?;
     approval_preference.project(&mut items)?;
-    let delivered = items.last().map_or(after, |item| item.sequence);
+    let next = crate::replay_rules::approval_next(
+        Some(after),
+        through,
+        items.last().map(|item| item.sequence),
+    );
     let page = EventPage {
         object: "cma.agent.event_page",
         schema_version: 1,
@@ -106,10 +116,12 @@ async fn page(
         incarnation: identity.clone(),
         through_cursor: cursor::event(&identity, through),
         items,
-        next_page_cursor: (delivered < through)
-            .then(|| cursor::page(&identity, through, delivered)),
+        next_page_cursor: next.map(|position| cursor::page(&identity, through, position)),
     };
-    if serde_json::to_vec(&page).map_err(|_| Error::History)?.len() > projection::MAX_BYTES {
+    if !crate::replay_rules::stream_payload_fits(
+        serde_json::to_vec(&page).map_err(|_| Error::History)?.len(),
+        projection::MAX_BYTES,
+    ) {
         return Err(Error::History);
     }
     state.reads.validate_event_stream(&authorization).await?;

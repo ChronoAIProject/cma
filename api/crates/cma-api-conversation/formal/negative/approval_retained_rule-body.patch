@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -2708,3 +2708,3 @@
+ pub fn approval_retained<T>(requested: bool, value: Option<T>) -> Option<T> {
+-    if requested { value } else { None }
++    if requested { None } else { value }
+ }

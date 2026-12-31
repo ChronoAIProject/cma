@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -2657,3 +2657,3 @@
+ pub fn approval_next(after: Option<u64>, through: u64, last: Option<u64>) -> Option<u64> {
+-    let delivered = last.unwrap_or(after.unwrap_or(through));
++    let delivered = last.unwrap_or(after.unwrap_or(0));
+     if delivered < through { Some(delivered) } else { None }

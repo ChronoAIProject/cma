@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -2645,3 +2645,3 @@
+ pub fn approval_payload(used: usize, item: usize, rows: usize, maximum: usize) -> ApprovalPayload {
+-    if used < maximum && item < maximum - used {
++    if used < maximum && item < maximum - used - 1 {
+         ApprovalPayload::Report

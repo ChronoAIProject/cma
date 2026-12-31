@@ -1,0 +1,7 @@
+--- a/src/replay_rules_spec.rs
++++ b/src/replay_rules_spec.rs
+@@ -1301,3 +1301,3 @@
+     pub open spec fn approval_payload_rule(used: usize, item: usize, rows: usize, maximum: usize, result: ApprovalPayload) -> bool {
+-        let fits = used + item + 1 <= maximum;
++        let fits = used + item + 1 < maximum;
+         match result {

@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -2683,3 +2683,3 @@
+ pub fn approval_read_path(buffered: bool) -> ApprovalReader {
+-    if buffered { ApprovalReader::SingleFence } else { ApprovalReader::Window }
++    if !buffered { ApprovalReader::SingleFence } else { ApprovalReader::Window }
+ }

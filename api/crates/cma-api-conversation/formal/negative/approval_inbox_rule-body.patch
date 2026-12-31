@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -2610,3 +2610,3 @@
+ ) -> ApprovalProjection {
+-    let review = authorized && origin.is_some();
++    let review = authorized || origin.is_some();
+     external_approval_projection(requested, review, event)

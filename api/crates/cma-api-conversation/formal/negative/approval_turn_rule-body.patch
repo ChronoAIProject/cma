@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -2670,3 +2670,3 @@
+ pub fn approval_turn(turn: u64, rows: usize, sequence: u64, started: Option<u64>) -> bool {
+-    rows == 1 && sequence == turn && started == Some(turn)
++    rows == 1 && sequence == turn && started != Some(turn)
+ }

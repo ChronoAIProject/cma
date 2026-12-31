@@ -1,0 +1,7 @@
+--- a/src/replay_rules_spec.rs
++++ b/src/replay_rules_spec.rs
+@@ -1312,3 +1312,3 @@
+             Some(position) if position < through => Some(position),
+-            None if after is Some && after->Some_0 < through => after,
++            None if after is None => Some(0),
+             _ => None,

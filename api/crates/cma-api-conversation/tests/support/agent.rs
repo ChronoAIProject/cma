@@ -164,6 +164,7 @@ pub(crate) async fn router_with_history(
         None,
         history,
         None,
+        None,
     )
     .await
 }
@@ -189,6 +190,7 @@ pub(crate) async fn live_router(source: Arc<dyn layer2_core::sandbox::AgentLiveS
             },
         ],
         Some(source),
+        None,
     )
     .await
 }
@@ -248,9 +250,21 @@ pub(crate) async fn binding_router() -> (Router, BindingPrincipal) {
         .unwrap()
         .unwrap();
     (
-        router_with_store(store, false, Some(bindings), vec![], None).await,
+        router_with_store(store, false, Some(bindings), vec![], None, None).await,
         principal,
     )
+}
+
+pub(crate) async fn review_router(origin: &str, buffered: bool) -> Router {
+    router_with_store(
+        Arc::new(InMemorySandboxStore::default()),
+        false,
+        None,
+        vec![],
+        None,
+        Some((origin, buffered)),
+    )
+    .await
 }
 
 async fn router_with_store(
@@ -259,6 +273,7 @@ async fn router_with_store(
     bindings: Option<Arc<BindingAccessService>>,
     history: Vec<layer2_core::sandbox::AgentLogKind>,
     source: Option<Arc<dyn layer2_core::sandbox::AgentLiveSource>>,
+    review: Option<(&str, bool)>,
 ) -> Router {
     let profiles = Arc::new(InMemoryProfileStore::default());
     let sandbox = records::sandbox("sbx_route", records::OWNER);
@@ -286,6 +301,11 @@ async fn router_with_store(
         AgentReadService::new(store.clone(), ports.clone()).with_resource_access(access.clone());
     let commands = AgentCommandService::new(store.clone(), access, ports.clone());
     let mut events = agent_v2::AgentV2State::new(reads.clone(), commands.clone());
+    if let Some((origin, buffered)) = review {
+        events = events
+            .with_single_fence_pages(buffered)
+            .with_external_approval_review_origin(origin);
+    }
     if let Some(source) = source {
         let updates = layer2_core::sandbox::DurableAgentUpdateRecorder::new(store.clone());
         updates.install_live_source(source);

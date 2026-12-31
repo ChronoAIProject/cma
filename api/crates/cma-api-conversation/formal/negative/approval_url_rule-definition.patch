@@ -1,0 +1,7 @@
+--- a/src/replay_rules_spec.rs
++++ b/src/replay_rules_spec.rs
+@@ -1258,3 +1258,3 @@
+     pub open spec fn approval_url_rule(url: ApprovalOrigin) -> bool {
+-        (url.scheme@, url.path@, url.username@.len()) == ("https"@, "/"@, 0)
++        (url.scheme@, url.path@, url.username@.len()) == ("http"@, "/"@, 0)
+             && url.host is Some && url.password is None && url.query is None && url.fragment is None

@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -2625,3 +2625,3 @@
+ pub fn approval_binding(rows: usize, requested: bool) -> ApprovalBinding {
+-    if rows == 0 {
++    if rows != 0 {
+         ApprovalBinding::Empty

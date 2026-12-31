@@ -1,0 +1,7 @@
+--- a/src/replay_rules_spec.rs
++++ b/src/replay_rules_spec.rs
+@@ -1276,3 +1276,3 @@
+             ApprovalHeader::Absent => !requested,
+-            ApprovalHeader::Observe => requested && (!authorized || origin is None),
++            ApprovalHeader::Observe => requested,
+             ApprovalHeader::Review => requested && authorized && origin is Some,

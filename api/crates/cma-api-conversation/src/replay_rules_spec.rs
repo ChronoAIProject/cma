@@ -1254,4 +1254,105 @@ verus! {
     pub open spec fn companion_paused_rule(status: CompanionSandboxStatus) -> bool {
         status is Pausing || status is Paused
     }
+
+    pub open spec fn approval_url_rule(url: ApprovalOrigin) -> bool {
+        (url.scheme@, url.path@, url.username@.len()) == ("https"@, "/"@, 0)
+            && url.host is Some && url.password is None && url.query is None && url.fragment is None
+    }
+
+    pub open spec fn approval_character_rule(value: char) -> bool {
+        let code = value as u32;
+        &&& 0x21 <= code
+        &&& (code < 0x7f || 0xa0 < code)
+        &&& (code < 0x2000 || 0x200a < code)
+        &&& code != 0x5c && code != 0x1680 && code != 0x2028 && code != 0x2029
+        &&& code != 0x202f && code != 0x205f && code != 0x3000
+    }
+
+    pub open spec fn approval_header_rule(
+        requested: bool, authorized: bool, origin: Option<&str>, result: ApprovalHeader,
+    ) -> bool {
+        match result {
+            ApprovalHeader::Absent => !requested,
+            ApprovalHeader::Observe => requested && (!authorized || origin is None),
+            ApprovalHeader::Review => requested && authorized && origin is Some,
+        }
+    }
+
+    pub open spec fn approval_inbox_rule(
+        requested: bool, authorized: bool, origin: Option<&str>, event: ApprovalEvent, result: ApprovalProjection,
+    ) -> bool {
+        match result {
+            ApprovalProjection::Keep => event is Other || (requested && event is Resolved),
+            ApprovalProjection::Refuse => !requested && !(event is Other),
+            ApprovalProjection::ShowInbox => requested && event is Requested && authorized && origin is Some,
+            ApprovalProjection::ClearInbox => requested && event is Requested && (!authorized || origin is None),
+        }
+    }
+
+    pub open spec fn approval_binding_rule(rows: usize, requested: bool, result: ApprovalBinding) -> bool {
+        match result {
+            ApprovalBinding::Empty => rows == 0,
+            ApprovalBinding::Command => rows > 0 && !requested,
+            ApprovalBinding::Message => rows > 0 && requested,
+        }
+    }
+
+    pub open spec fn approval_payload_rule(used: usize, item: usize, rows: usize, maximum: usize, result: ApprovalPayload) -> bool {
+        let fits = used + item + 1 <= maximum;
+        match result {
+            ApprovalPayload::Report => fits,
+            ApprovalPayload::Reject => !fits && rows == 0,
+            ApprovalPayload::Stop => !fits && rows > 0,
+        }
+    }
+
+    pub open spec fn approval_next_rule(after: Option<u64>, through: u64, last: Option<u64>) -> Option<u64> {
+        match last {
+            Some(position) if position < through => Some(position),
+            None if after is Some && after->Some_0 < through => after,
+            _ => None,
+        }
+    }
+
+    pub open spec fn approval_identity_rule(agent: &str, captured: &str, observed_agent: &str, observed: &str) -> bool {
+        (agent@, captured@) == (observed_agent@, observed@)
+    }
+
+    pub open spec fn approval_turn_rule(turn: u64, rows: usize, sequence: u64, started: Option<u64>) -> bool {
+        rows == 1 && started == Some(sequence) && turn == sequence
+    }
+
+    pub open spec fn approval_read_path_rule(buffered: bool, result: ApprovalReader) -> bool {
+        match result {
+            ApprovalReader::SingleFence => buffered,
+            ApprovalReader::Window => !buffered,
+        }
+    }
+
+    pub open spec fn approval_active_turn_rule(
+        active: Option<u64>, head: u64, reader: ApprovalReader, result: ApprovalTurnRead,
+    ) -> bool {
+        let readable = active is Some && (reader is SingleFence || 0 < active->Some_0 <= head);
+        match result {
+            ApprovalTurnRead::Empty => active is None,
+            ApprovalTurnRead::Read(turn) => readable && active == Some(turn),
+            ApprovalTurnRead::Invalid => active is Some && !readable,
+        }
+    }
+
+    pub open spec fn approval_retained_rule<T>(requested: bool, value: Option<T>) -> Option<T> {
+        if !requested || value is None { None } else { Some(value->Some_0) }
+    }
+
+    pub open spec fn approval_visibility_rule(
+        kind: ApprovalOutput, exit_codes: bool, output: bool, result: ApprovalVisibility,
+    ) -> bool {
+        match result {
+            ApprovalVisibility::Hide => (kind is ExitCode && !exit_codes) || (kind is ToolOutput && !output),
+            ApprovalVisibility::OmitToolContent => kind is ToolUpdate && !output,
+            ApprovalVisibility::Keep => kind is Other || (kind is ExitCode && exit_codes)
+                || ((kind is ToolOutput || kind is ToolUpdate) && output),
+        }
+    }
 }

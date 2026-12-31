@@ -2553,3 +2553,186 @@ pub enum CompanionSandboxStatus {
 pub fn companion_paused(status: CompanionSandboxStatus) -> bool {
     matches!(status, CompanionSandboxStatus::Pausing | CompanionSandboxStatus::Paused)
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub struct ApprovalOrigin<'a> {
+    pub scheme: &'a str,
+    pub host: Option<&'a str>,
+    pub username: &'a str,
+    pub password: Option<&'a str>,
+    pub query: Option<&'a str>,
+    pub fragment: Option<&'a str>,
+    pub path: &'a str,
+}
+
+// Rule — Admit only an HTTPS origin without any credentials, extra path, query or fragment.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == approval_url_rule(url)))]
+pub fn approval_url(url: ApprovalOrigin<'_>) -> bool {
+    url.scheme == "https" && url.host.is_some() && url.username.is_empty()
+        && url.password.is_none() && url.query.is_none() && url.fragment.is_none()
+        && url.path == "/"
+}
+
+// Rule — A raw review origin may not contain a backslash, a control or a Unicode whitespace scalar.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == approval_character_rule(value)))]
+pub fn approval_character(value: char) -> bool {
+    let code = value as u32;
+    !(code <= 0x20 || (0x7f..=0xa0).contains(&code)
+        || (0x2000..=0x200a).contains(&code)
+        || matches!(code, 0x5c | 0x1680 | 0x2028 | 0x2029 | 0x202f | 0x205f | 0x3000))
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum ApprovalHeader {
+    Absent,
+    Observe,
+    Review,
+}
+
+// Rule — A caller may advertise review only with a configured origin and current review authority.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures approval_header_rule(requested, authorized, origin, result)))]
+pub fn approval_header(requested: bool, authorized: bool, origin: Option<&str>) -> ApprovalHeader {
+    if !requested {
+        ApprovalHeader::Absent
+    } else if authorized && origin.is_some() {
+        ApprovalHeader::Review
+    } else {
+        ApprovalHeader::Observe
+    }
+}
+
+// Rule — Only a negotiated request can display a configured and authorized inbox.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures approval_inbox_rule(requested, authorized, origin, event, result)))]
+pub fn approval_inbox(
+    requested: bool, authorized: bool, origin: Option<&str>, event: ApprovalEvent,
+) -> ApprovalProjection {
+    let review = authorized && origin.is_some();
+    external_approval_projection(requested, review, event)
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum ApprovalBinding {
+    Empty,
+    Command,
+    Message,
+}
+
+// Rule — A nonempty window binds command evidence before any optional message evidence.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures approval_binding_rule(rows, requested, result)))]
+pub fn approval_binding(rows: usize, requested: bool) -> ApprovalBinding {
+    if rows == 0 {
+        ApprovalBinding::Empty
+    } else if requested {
+        ApprovalBinding::Message
+    } else {
+        ApprovalBinding::Command
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum ApprovalPayload {
+    Report,
+    Stop,
+    Reject,
+}
+
+// Rule — A projected item costs its serialized bytes and one separator within the four MiB page.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures approval_payload_rule(used, item, rows, maximum, result)))]
+pub fn approval_payload(used: usize, item: usize, rows: usize, maximum: usize) -> ApprovalPayload {
+    if used < maximum && item < maximum - used {
+        ApprovalPayload::Report
+    } else if rows == 0 {
+        ApprovalPayload::Reject
+    } else {
+        ApprovalPayload::Stop
+    }
+}
+
+// Rule — A forward snapshot page continues exactly when the last returned row is below its frozen head.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == approval_next_rule(after, through, last)))]
+pub fn approval_next(after: Option<u64>, through: u64, last: Option<u64>) -> Option<u64> {
+    let delivered = last.unwrap_or(after.unwrap_or(through));
+    if delivered < through { Some(delivered) } else { None }
+}
+
+// Rule — Preserve the requested Agent identity and exact captured incarnation across the head window.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == approval_identity_rule(agent, captured, observed_agent, observed)))]
+pub fn approval_identity(agent: &str, captured: &str, observed_agent: &str, observed: &str) -> bool {
+    agent == observed_agent && captured == observed
+}
+
+// Rule — The active turn must be the only start row at the requested position.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == approval_turn_rule(turn, rows, sequence, started)))]
+pub fn approval_turn(turn: u64, rows: usize, sequence: u64, started: Option<u64>) -> bool {
+    rows == 1 && sequence == turn && started == Some(turn)
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum ApprovalReader {
+    SingleFence,
+    Window,
+}
+
+// Rule — The single-fence setting selects the buffered read before a window is opened.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures approval_read_path_rule(buffered, result)))]
+pub fn approval_read_path(buffered: bool) -> ApprovalReader {
+    if buffered { ApprovalReader::SingleFence } else { ApprovalReader::Window }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum ApprovalTurnRead {
+    Empty,
+    Read(u64),
+    Invalid,
+}
+
+// Rule — A single-fence window supplies its own checked turn. An ordinary header must bound the turn.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures approval_active_turn_rule(active, head, reader, result)))]
+pub fn approval_active_turn(active: Option<u64>, head: u64, reader: ApprovalReader) -> ApprovalTurnRead {
+    match active {
+        None => ApprovalTurnRead::Empty,
+        Some(turn) if matches!(reader, ApprovalReader::SingleFence) => ApprovalTurnRead::Read(turn),
+        Some(turn) if turn != 0 && turn <= head => ApprovalTurnRead::Read(turn),
+        Some(_) => ApprovalTurnRead::Invalid,
+    }
+}
+
+// Rule — An omitted retained-output preference withholds the original availability record.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == approval_retained_rule(requested, value)))]
+pub fn approval_retained<T>(requested: bool, value: Option<T>) -> Option<T> {
+    if requested { value } else { None }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum ApprovalOutput {
+    ExitCode,
+    ToolOutput,
+    ToolUpdate,
+    Other,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum ApprovalVisibility {
+    Keep,
+    Hide,
+    OmitToolContent,
+}
+
+// Rule — Each visibility preference governs only its own event kind.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures approval_visibility_rule(kind, exit_codes, output, result)))]
+pub fn approval_visibility(kind: ApprovalOutput, exit_codes: bool, output: bool) -> ApprovalVisibility {
+    match kind {
+        ApprovalOutput::ExitCode if !exit_codes => ApprovalVisibility::Hide,
+        ApprovalOutput::ToolOutput if !output => ApprovalVisibility::Hide,
+        ApprovalOutput::ToolUpdate if !output => ApprovalVisibility::OmitToolContent,
+        _ => ApprovalVisibility::Keep,
+    }
+}

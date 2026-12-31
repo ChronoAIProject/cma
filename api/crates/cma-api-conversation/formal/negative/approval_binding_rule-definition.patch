@@ -1,0 +1,7 @@
+--- a/src/replay_rules_spec.rs
++++ b/src/replay_rules_spec.rs
+@@ -1296,3 +1296,3 @@
+             ApprovalBinding::Command => rows > 0 && !requested,
+-            ApprovalBinding::Message => rows > 0 && requested,
++            ApprovalBinding::Message => requested,
+         }

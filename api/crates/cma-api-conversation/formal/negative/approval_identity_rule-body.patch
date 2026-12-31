@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -2664,3 +2664,3 @@
+ pub fn approval_identity(agent: &str, captured: &str, observed_agent: &str, observed: &str) -> bool {
+-    agent == observed_agent && captured == observed
++    agent != observed_agent && captured == observed
+ }

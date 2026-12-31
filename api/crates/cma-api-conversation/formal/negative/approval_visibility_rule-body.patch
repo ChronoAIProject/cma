@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -2734,3 +2734,3 @@
+         ApprovalOutput::ToolOutput if !output => ApprovalVisibility::Hide,
+-        ApprovalOutput::ToolUpdate if !output => ApprovalVisibility::OmitToolContent,
++        ApprovalOutput::ToolUpdate if output => ApprovalVisibility::OmitToolContent,
+         _ => ApprovalVisibility::Keep,

@@ -1,0 +1,7 @@
+--- a/src/replay_rules_spec.rs
++++ b/src/replay_rules_spec.rs
+@@ -1354,3 +1354,3 @@
+             ApprovalVisibility::Keep => kind is Other || (kind is ExitCode && exit_codes)
+-                || ((kind is ToolOutput || kind is ToolUpdate) && output),
++                || (kind is ToolUpdate || (kind is ToolOutput && output)),
+         }

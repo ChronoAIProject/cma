@@ -1,3 +1,9 @@
+use cma_api_conversation::{
+    approval_active_turn, approval_binding, approval_character, approval_header, approval_identity,
+    approval_inbox, approval_next, approval_payload, approval_read_path, approval_retained,
+    approval_turn, approval_url, approval_visibility, ApprovalBinding, ApprovalHeader, ApprovalOrigin,
+    ApprovalOutput, ApprovalPayload, ApprovalReader, ApprovalTurnRead, ApprovalVisibility,
+};
 use cma_api_conversation::{companion_paused, CompanionSandboxStatus, launch_head, launch_header, launch_options, launch_poll, launch_problem, launch_standing, LaunchPoll, LaunchProblem, LaunchStanding};
 use cma_api_conversation::{AguiEnd, AguiInitialRead, AguiRefresh, AguiRelease, AguiResume, AguiValidation, agui_cache, agui_incarnation, agui_initial_read, agui_missing, agui_page_scope, agui_refresh, agui_release, agui_resume_turn, agui_submit, agui_terminal, agui_turn_start, agui_validation, agui_waiting};
 use cma_api_conversation::{DiscoveryStep, discovery_step, current_run, ReplayQueueStep, replay_queue_step, AguiFragment, agui_fragment, AguiRow, agui_row, TextStep, text_step, AguiOpening, agui_opening, agui_header, AguiFailure, AguiRefusal, agui_refusal, agui_source, agui_close, agui_budget, agui_drain, agui_interrupt, agui_live, AguiTextRole, agui_text_role, AguiPath, agui_path, AguiGrant, agui_grant, agui_follow, agui_turn};
@@ -2075,5 +2081,137 @@ verus! {
         assert(!active);
         let reviving = companion_paused(CompanionSandboxStatus::Reviving);
         assert(!reviving);
+    }
+
+    pub fn check_approval_url() {
+        proof! { reveal_strlit("https"); reveal_strlit("/"); reveal_strlit("user"); reveal_strlit(""); }
+        let origin = ApprovalOrigin { scheme: "https", host: Some("example.org"), username: "",
+            password: None, query: None, fragment: None, path: "/" };
+        let valid = approval_url(origin);
+        assert(valid); // checks approval_url_rule with check_approval_url in agent_v2_approval_uses_only_a_configured_review_origin
+        let credentials = approval_url(ApprovalOrigin { scheme: "https", host: Some("example.org"),
+            username: "user", password: None, query: None, fragment: None, path: "/" });
+        assert(!credentials);
+    }
+
+    pub fn check_approval_character() {
+        let separator = approval_character('\\');
+        assert(!separator); // checks approval_character_rule with check_approval_character in agent_v2_approval_uses_only_a_configured_review_origin
+        let whitespace = approval_character('\u{2007}');
+        assert(!whitespace);
+        let control = approval_character('\u{007f}');
+        assert(!control);
+        let plain = approval_character('a');
+        assert(plain);
+    }
+
+    pub fn check_approval_header() {
+        let reviewer = approval_header(true, true, Some("https://example.org"));
+        assert(reviewer == ApprovalHeader::Review); // checks approval_header_rule with check_approval_header in agent_v2_approval_uses_only_a_configured_review_origin
+        let absent = approval_header(false, true, Some("https://example.org"));
+        assert(absent == ApprovalHeader::Absent);
+        let missing = approval_header(true, true, None);
+        assert(missing == ApprovalHeader::Observe);
+        let viewer = approval_header(true, false, Some("https://example.org"));
+        assert(viewer == ApprovalHeader::Observe);
+    }
+
+    pub fn check_approval_inbox() {
+        let inbox = approval_inbox(true, true, Some("https://example.org"), ApprovalEvent::Requested);
+        assert(inbox == ApprovalProjection::ShowInbox); // checks approval_inbox_rule with check_approval_inbox in agent_v2_approval_uses_only_a_configured_review_origin
+        let hidden = approval_inbox(true, false, Some("https://example.org"), ApprovalEvent::Requested);
+        assert(hidden == ApprovalProjection::ClearInbox);
+        let missing = approval_inbox(true, true, None, ApprovalEvent::Requested);
+        assert(missing == ApprovalProjection::ClearInbox);
+        let refused = approval_inbox(false, true, Some("https://example.org"), ApprovalEvent::Resolved);
+        assert(refused == ApprovalProjection::Refuse);
+    }
+
+    pub fn check_approval_binding() {
+        let empty = approval_binding(0, true);
+        assert(empty == ApprovalBinding::Empty); // checks approval_binding_rule with check_approval_binding in agent_v2_approval_uses_only_a_configured_review_origin
+        let commands = approval_binding(1, false);
+        assert(commands == ApprovalBinding::Command);
+        let messages = approval_binding(1, true);
+        assert(messages == ApprovalBinding::Message);
+    }
+
+    pub fn check_approval_payload() {
+        let exact = approval_payload(2048, 4192255, 0, 4194304);
+        assert(exact == ApprovalPayload::Report); // checks approval_payload_rule with check_approval_payload in agent_v2_approval_uses_only_a_configured_review_origin
+        let over = approval_payload(2048, 4192256, 0, 4194304);
+        assert(over == ApprovalPayload::Reject);
+        let partial = approval_payload(2048, 4192256, 1, 4194304);
+        assert(partial == ApprovalPayload::Stop);
+    }
+
+    pub fn check_approval_next() {
+        let frozen = approval_next(None, 5, None);
+        assert(frozen.is_none()); // checks approval_next_rule with check_approval_next in agent_v2_approval_uses_only_a_configured_review_origin
+        let retained = approval_next(Some(2), 5, None);
+        assert(retained == Some(2));
+        let partial = approval_next(None, 5, Some(4));
+        assert(partial == Some(4));
+        let complete = approval_next(Some(2), 5, Some(5));
+        assert(complete.is_none());
+    }
+
+    pub fn check_approval_identity() {
+        proof! { reveal_strlit("a"); reveal_strlit("b"); reveal_strlit("i"); reveal_strlit("j"); }
+        let foreign = approval_identity("a", "i", "b", "i");
+        assert(!foreign); // checks approval_identity_rule with check_approval_identity in agent_v2_approval_uses_only_a_configured_review_origin
+        let replaced = approval_identity("a", "i", "a", "j");
+        assert(!replaced);
+        let current = approval_identity("a", "i", "a", "i");
+        assert(current);
+    }
+
+    pub fn check_approval_turn() {
+        let other = approval_turn(3, 1, 3, Some(4));
+        assert(!other); // checks approval_turn_rule with check_approval_turn in agent_v2_approval_uses_only_a_configured_review_origin
+        let duplicate = approval_turn(3, 2, 3, Some(3));
+        assert(!duplicate);
+        let current = approval_turn(3, 1, 3, Some(3));
+        assert(current);
+    }
+
+    pub fn check_approval_read_path() {
+        let single = approval_read_path(true);
+        assert(single == ApprovalReader::SingleFence); // checks approval_read_path_rule with check_approval_read_path in agent_v2_approval_uses_only_a_configured_review_origin
+        let ordinary = approval_read_path(false);
+        assert(ordinary == ApprovalReader::Window);
+    }
+
+    pub fn check_approval_active_turn() {
+        let head = approval_active_turn(Some(3), 3, ApprovalReader::Window);
+        assert(head == ApprovalTurnRead::Read(3)); // checks approval_active_turn_rule with check_approval_active_turn in agent_v2_approval_uses_only_a_configured_review_origin
+        let invalid = approval_active_turn(Some(0), 3, ApprovalReader::Window);
+        assert(invalid == ApprovalTurnRead::Invalid);
+        let future = approval_active_turn(Some(4), 3, ApprovalReader::Window);
+        assert(future == ApprovalTurnRead::Invalid);
+        let checked = approval_active_turn(Some(4), 3, ApprovalReader::SingleFence);
+        assert(checked == ApprovalTurnRead::Read(4));
+        let empty = approval_active_turn(None, 3, ApprovalReader::SingleFence);
+        assert(empty == ApprovalTurnRead::Empty);
+    }
+
+    pub fn check_approval_retained() {
+        let omitted = approval_retained(false, Some(true));
+        assert(omitted.is_none()); // checks approval_retained_rule with check_approval_retained in agent_v2_approval_uses_only_a_configured_review_origin
+        let opted_in = approval_retained(true, Some(false));
+        assert(opted_in == Some(false));
+        let missing = approval_retained::<bool>(true, None);
+        assert(missing.is_none());
+    }
+
+    pub fn check_approval_visibility() {
+        let redacted = approval_visibility(ApprovalOutput::ToolUpdate, true, false);
+        assert(redacted == ApprovalVisibility::OmitToolContent); // checks approval_visibility_rule with check_approval_visibility in agent_v2_approval_uses_only_a_configured_review_origin
+        let exit = approval_visibility(ApprovalOutput::ExitCode, true, false);
+        assert(exit == ApprovalVisibility::Keep);
+        let hidden = approval_visibility(ApprovalOutput::ToolOutput, true, false);
+        assert(hidden == ApprovalVisibility::Hide);
+        let report = approval_visibility(ApprovalOutput::ToolOutput, false, true);
+        assert(report == ApprovalVisibility::Keep);
     }
 }

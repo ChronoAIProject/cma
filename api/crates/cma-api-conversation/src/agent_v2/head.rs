@@ -17,6 +17,7 @@ use layer2_core::{
     responses((status = 200, body = EventHead), (status = 400, body = crate::rest::ProblemDocument),
     (status = 404, body = crate::rest::ProblemDocument), (status = 409, body = crate::rest::ProblemDocument),
     (status = 503, body = crate::rest::ProblemDocument)))]
+// formal: core — Render the authorized head with the original approval negotiation. | replay_rules::approval_header
 pub(super) async fn read(
     State(state): State<AgentV2State>,
     auth: AuthenticatedResourceCaller,
@@ -42,13 +43,17 @@ pub(super) async fn read(
     }
 }
 
+// formal: core — Select the current single-fence or ordinary authorized header read. | replay_rules::approval_read_path
 async fn capture(
     state: &AgentV2State,
     auth: &AuthenticatedResourceCaller,
     id: AgentId,
     raw: Option<String>,
 ) -> Result<(EventHead, AgentEventStreamAuthorization), Error> {
-    if state.single_fence_pages {
+    if matches!(
+        crate::replay_rules::approval_read_path(state.single_fence_pages),
+        crate::replay_rules::ApprovalReader::SingleFence
+    ) {
         return super::buffered::head(state, auth, id, raw).await;
     }
     parse::head(raw)?;
@@ -58,38 +63,47 @@ async fn capture(
     Ok((head, authorization))
 }
 
+// formal: core — Verify the captured identity and active turn before publishing the head. | replay_rules::approval_identity
 pub(super) async fn project(
     state: &AgentV2State,
     authorization: &AgentEventStreamAuthorization,
     header: AgentEventStreamHeader,
 ) -> Result<EventHead, Error> {
     let identity = cursor::incarnation(&header);
-    let active_turn = match header.active_turn {
-        None => None,
-        Some(turn) => {
-            if turn == 0 || turn > header.head {
-                return Err(Error::History);
+    use crate::replay_rules::{approval_active_turn, ApprovalReader, ApprovalTurnRead};
+    let active_turn =
+        match approval_active_turn(header.active_turn, header.head, ApprovalReader::Window) {
+            ApprovalTurnRead::Empty => None,
+            ApprovalTurnRead::Invalid => return Err(Error::History),
+            ApprovalTurnRead::Read(turn) => {
+                // Read only the captured turn start, even if completion/new work
+                // has committed since capture. Those later events belong to the tail.
+                let window =
+                    projection::window(state, authorization, turn - 1, Some(turn), 1, false)
+                        .await?;
+                if !crate::replay_rules::approval_identity(
+                    header.id.as_str(),
+                    &identity,
+                    window.header.id.as_str(),
+                    &cursor::incarnation(&window.header),
+                ) {
+                    return Err(Error::Incarnation);
+                }
+                let mut items = projection::items(&window, &identity, false, false, false)?;
+                let count = items.len();
+                let Some(item) = items.pop() else {
+                    return Err(Error::History);
+                };
+                let started = match item.kind {
+                    Some(AgentEventKind::TurnStarted { turn_sequence }) => Some(turn_sequence),
+                    _ => None,
+                };
+                if !crate::replay_rules::approval_turn(turn, count, item.sequence, started) {
+                    return Err(Error::History);
+                }
+                Some(item)
             }
-            // Read only the captured turn start, even if completion/new work
-            // has committed since capture. Those later events belong to the tail.
-            let window =
-                projection::window(state, authorization, turn - 1, Some(turn), 1, false).await?;
-            if window.header.id != header.id || cursor::incarnation(&window.header) != identity {
-                return Err(Error::Incarnation);
-            }
-            let mut items = projection::items(&window, &identity, false, false, false)?;
-            if items.len() != 1 {
-                return Err(Error::History);
-            }
-            let item = items.remove(0);
-            if item.sequence != turn
-                || !matches!(item.kind, Some(AgentEventKind::TurnStarted { turn_sequence }) if turn_sequence == turn)
-            {
-                return Err(Error::History);
-            }
-            Some(item)
-        }
-    };
+        };
     let result = EventHead {
         object: "cma.agent.event_head",
         schema_version: 1,

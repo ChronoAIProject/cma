@@ -1,0 +1,7 @@
+--- a/src/replay_rules_spec.rs
++++ b/src/replay_rules_spec.rs
+@@ -1322,3 +1322,3 @@
+     pub open spec fn approval_turn_rule(turn: u64, rows: usize, sequence: u64, started: Option<u64>) -> bool {
+-        rows == 1 && started == Some(sequence) && turn == sequence
++        rows == 1 && started != Some(sequence) && turn == sequence
+     }

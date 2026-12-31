@@ -1633,3 +1633,103 @@ async fn agui_sandbox_reports_the_current_lineage() {
     assert_eq!(body["workspace"]["id"], "wks_route");
     assert_eq!(body["worktree"]["id"], "wkt_agt_fixture");
 }
+
+#[tokio::test]
+async fn agent_v2_approval_uses_only_a_configured_review_origin() {
+    const PREF: &str = "cma-external-approval-v1";
+    for buffered in [false, true] {
+        for (origin, accepted) in [
+            ("https://identity.example.test/", true),
+            ("http://identity.example.test", false),
+            ("https://actor@identity.example.test", false),
+            ("https://identity.example.test/path", false),
+            ("https://identity.example.test/?secret=1", false),
+            ("https://identity.example.test/#fragment", false),
+            ("https:\\identity.example.test", false),
+            ("\u{2007}https://identity.example.test", false),
+        ] {
+            let router = agent::review_router(origin, buffered).await;
+            for suffix in ["/head", "/snapshot"] {
+                let path = format!("{}{suffix}", agent::EVENTS);
+                let mut request = agent::request(&path, None);
+                request
+                    .headers_mut()
+                    .insert("prefer", PREF.parse().unwrap());
+                let response = router.clone().oneshot(request).await.unwrap();
+                assert_eq!(response.status(), 200, "{origin} {suffix}");
+                assert_eq!(response.headers()["preference-applied"], PREF);
+                assert_eq!(response.headers()["cache-control"], "private, no-store");
+                let advertised = response
+                    .headers()
+                    .get("cma-approval-review-origin")
+                    .and_then(|value| value.to_str().ok());
+                assert_eq!(
+                    advertised,
+                    accepted.then_some("https://identity.example.test")
+                );
+                let action = if accepted { "review" } else { "none" };
+                assert_eq!(response.headers()["cma-external-approval-action"], action);
+                let ordinary = router
+                    .clone()
+                    .oneshot(agent::request(&path, None))
+                    .await
+                    .unwrap();
+                assert!(!ordinary
+                    .headers()
+                    .contains_key("cma-approval-review-origin"));
+                assert!(!ordinary
+                    .headers()
+                    .contains_key("cma-external-approval-action"));
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn agent_v2_approval_keeps_the_frozen_page_cursor() {
+    use layer2_core::sandbox::AgentLogKind;
+    let router = agent::router_with_history(
+        false,
+        vec![
+            AgentLogKind::TurnStarted {
+                turn_sequence: 3,
+                model: None,
+                origin_key: None,
+            },
+            AgentLogKind::OwnerMessage {
+                content: "read only".into(),
+            },
+            AgentLogKind::AgentMessage {
+                content: "done".into(),
+            },
+        ],
+    )
+    .await;
+    let path = format!("{}/snapshot?limit=1", agent::EVENTS);
+    let mut request = agent::request(&path, None);
+    request
+        .headers_mut()
+        .insert("prefer", "cma-external-approval-v1".parse().unwrap());
+    let response = router.clone().oneshot(request).await.unwrap();
+    assert_eq!(response.status(), 200);
+    assert_eq!(response.headers()["cma-external-approval-action"], "none");
+    let page: Value =
+        serde_json::from_slice(&to_bytes(response.into_body(), 65536).await.unwrap()).unwrap();
+    assert_eq!(page["items"].as_array().unwrap().len(), 1);
+    let next = page["next_page_cursor"].as_str().unwrap();
+    let following = format!("{path}&page_cursor={next}");
+    let response = router
+        .oneshot(agent::request(&following, None))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 200);
+    let second: Value =
+        serde_json::from_slice(&to_bytes(response.into_body(), 65536).await.unwrap()).unwrap();
+    assert_eq!(second["items"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        second["items"][0]["sequence"],
+        page["items"][0]["sequence"].as_u64().unwrap() + 1
+    );
+    assert_eq!(second["through_cursor"], page["through_cursor"]);
+    assert!(second["items"][0].get("retained_output").is_none());
+}

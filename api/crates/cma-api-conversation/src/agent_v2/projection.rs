@@ -12,6 +12,7 @@ pub(super) struct Preferences {
 }
 
 impl Preferences {
+    // formal: no decision — Read the negotiated preferences once and forward each distinct value.
     pub fn from_headers(headers: &axum::http::HeaderMap) -> Self {
         Self {
             message_bindings: message_bindings(headers),
@@ -23,6 +24,7 @@ impl Preferences {
     }
 }
 
+// formal: core — Apply the selected evidence reads only to a nonempty authorized window. | replay_rules::approval_binding
 pub(super) async fn window(
     state: &AgentV2State,
     authorization: &AgentEventStreamAuthorization,
@@ -38,14 +40,15 @@ pub(super) async fn window(
     // The core read already fenced current authority after checking the tail.
     // With no entries there is no command correlation IO to authorize again.
     // Live and durable frames retain their separate release-time checks.
-    if window.entries.is_empty() {
+    let plan = crate::replay_rules::approval_binding(window.entries.len(), message_bindings);
+    if plan == crate::replay_rules::ApprovalBinding::Empty {
         return Ok(window);
     }
     let window = state
         .commands
         .bind_replay_window(&state.reads, authorization, window)
         .await?;
-    Ok(if message_bindings {
+    Ok(if plan == crate::replay_rules::ApprovalBinding::Message {
         state
             .commands
             .bind_message_window(&state.reads, authorization, window)
@@ -57,6 +60,7 @@ pub(super) async fn window(
 
 /// Reserve envelope overhead and stop before a row that does not fit. That
 /// row retains its own cursor and is the first row fetched by the next page.
+// formal: core — Withhold unrequested tool output and stop before the first item beyond the page budget. | replay_rules::approval_payload
 pub(super) fn items(
     window: &AgentReplayWindow,
     identity: &str,
@@ -68,34 +72,29 @@ pub(super) fn items(
     let mut result = Vec::new();
     for entry in &window.entries {
         let mut kind = entry.kind.clone();
-        if !tool_exit_codes
-            && matches!(
-                kind,
-                Some(layer2_core::sandbox::agent_io::AgentEventKind::ToolExitCodeReported { .. })
-            )
-        {
-            kind = None;
-        }
-        if !tool_output {
-            if matches!(
-                kind,
-                Some(layer2_core::sandbox::agent_io::AgentEventKind::ToolOutputReported { .. })
-            ) {
-                kind = None;
-            }
-            if let Some(layer2_core::sandbox::agent_io::AgentEventKind::ToolUpdated {
-                output,
-                ..
-            }) = &mut kind
-            {
-                *output = None;
+        use crate::replay_rules::{approval_visibility, ApprovalOutput, ApprovalVisibility};
+        use layer2_core::sandbox::agent_io::AgentEventKind;
+        let tag = match &kind {
+            Some(AgentEventKind::ToolExitCodeReported { .. }) => ApprovalOutput::ExitCode,
+            Some(AgentEventKind::ToolOutputReported { .. }) => ApprovalOutput::ToolOutput,
+            Some(AgentEventKind::ToolUpdated { .. }) => ApprovalOutput::ToolUpdate,
+            _ => ApprovalOutput::Other,
+        };
+        match approval_visibility(tag, tool_exit_codes, tool_output) {
+            ApprovalVisibility::Keep => {}
+            ApprovalVisibility::Hide => kind = None,
+            ApprovalVisibility::OmitToolContent => {
+                if let Some(AgentEventKind::ToolUpdated { output, .. }) = &mut kind {
+                    *output = None;
+                }
             }
         }
         let item = EventItem {
-            retained_output: entry
-                .retained_output
-                .filter(|_| retained_output)
-                .map(Into::into),
+            retained_output: crate::replay_rules::approval_retained(
+                retained_output,
+                entry.retained_output,
+            )
+            .map(Into::into),
             cursor: cursor::event(identity, entry.sequence),
             sequence: entry.sequence,
             appended_at: entry.appended_at.clone(),
@@ -103,14 +102,12 @@ pub(super) fn items(
             response_binding: entry.response_binding.clone().map(Into::into),
             message_command_id: entry.message_command_id.as_ref().map(ToString::to_string),
         };
-        let size = serde_json::to_vec(&item).map_err(|_| Error::History)?.len() + 1;
-        if bytes + size > MAX_BYTES {
-            if result.is_empty() {
-                return Err(Error::History);
-            }
-            break;
+        let size = serde_json::to_vec(&item).map_err(|_| Error::History)?.len();
+        match crate::replay_rules::approval_payload(bytes, size, result.len(), MAX_BYTES) {
+            crate::replay_rules::ApprovalPayload::Reject => return Err(Error::History),
+            crate::replay_rules::ApprovalPayload::Stop => break,
+            crate::replay_rules::ApprovalPayload::Report => bytes += size + 1,
         }
-        bytes += size;
         result.push(item);
     }
     Ok(result)

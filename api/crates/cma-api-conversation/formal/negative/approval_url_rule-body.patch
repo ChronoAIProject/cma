@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -2571,3 +2571,3 @@
+ pub fn approval_url(url: ApprovalOrigin<'_>) -> bool {
+-    url.scheme == "https" && url.host.is_some() && url.username.is_empty()
++    url.scheme == "http" && url.host.is_some() && url.username.is_empty()
+         && url.password.is_none() && url.query.is_none() && url.fragment.is_none()

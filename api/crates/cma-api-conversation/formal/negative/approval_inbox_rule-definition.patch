@@ -1,0 +1,7 @@
+--- a/src/replay_rules_spec.rs
++++ b/src/replay_rules_spec.rs
+@@ -1288,3 +1288,3 @@
+             ApprovalProjection::ShowInbox => requested && event is Requested && authorized && origin is Some,
+-            ApprovalProjection::ClearInbox => requested && event is Requested && (!authorized || origin is None),
++            ApprovalProjection::ClearInbox => requested && event is Requested,
+         }

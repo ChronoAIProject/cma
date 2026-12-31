@@ -1,0 +1,7 @@
+--- a/src/replay_rules_spec.rs
++++ b/src/replay_rules_spec.rs
+@@ -1335,3 +1335,3 @@
+     ) -> bool {
+-        let readable = active is Some && (reader is SingleFence || 0 < active->Some_0 <= head);
++        let readable = active is Some && (reader is SingleFence || 0 < active->Some_0 < head);
+         match result {

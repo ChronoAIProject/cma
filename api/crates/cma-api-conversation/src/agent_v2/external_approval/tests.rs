@@ -388,7 +388,7 @@ fn restricted_or_invalid_policy_removes_provider_supplied_actions() {
         let preference = Preference {
             requested: true,
             origin,
-            review: false,
+            authorized: false,
         };
         preference.project(std::slice::from_mut(&mut row)).unwrap();
         assert!(serde_json::to_value(&row).unwrap()["kind"]["approve_url"].is_null());

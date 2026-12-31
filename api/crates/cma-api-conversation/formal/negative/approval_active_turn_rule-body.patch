@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -2700,3 +2700,3 @@
+         Some(turn) if matches!(reader, ApprovalReader::SingleFence) => ApprovalTurnRead::Read(turn),
+-        Some(turn) if turn != 0 && turn <= head => ApprovalTurnRead::Read(turn),
++        Some(turn) if turn != 0 && turn < head => ApprovalTurnRead::Read(turn),
+         Some(_) => ApprovalTurnRead::Invalid,
