@@ -9,13 +9,8 @@ import { Button } from '../../ui/Button';
 import { Input } from '../../ui/Input';
 import { Picker } from '../../ui/Picker';
 import { ReportSelector } from './ReportSelector';
-import {
-  defaultSelection,
-  metricQuery,
-  type MetricsClient,
-  type Range,
-  type Selection,
-} from './model';
+import { defaultSelection, metricQuery, type Range, type Selection } from '../../data/usage/model';
+import type { MetricsClient } from '../../api/usage';
 import { OpsMetricFilters } from './OpsMetricFilters';
 import styles from './MetricFilters.module.css';
 

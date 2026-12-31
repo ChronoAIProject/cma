@@ -12,12 +12,12 @@ import { Form } from '../ui/Form';
 import { useFocusRecovery } from '../ui/focus/useFocusRecovery';
 import { Button } from '../ui/Button';
 import { IconCheckOutline16, IconRefreshOutline16 } from '../ui/icons';
-import type { OperatorClient } from './client';
-import { operatorFailure, type OperatorFailure } from './failure';
+import type { OperatorClient } from '../api/operator';
+import { operatorFailure, type OperatorFailure } from '../data/operator/failure';
 import { QueryIdentity } from '../data/queryIdentity';
-import { useOperatorReadActions, usePlatformSettings } from '../data/operator';
+import { useOperatorReadActions, usePlatformSettings } from '../data/operator/reads';
 import { FailureNotice } from './records';
-import { usageSettingsChanged } from '../data/usage';
+import { usageSettingsChanged } from '../data/usage/reads';
 import {
   SETTING_FIELD_PATHS,
   revertSettingDraft,

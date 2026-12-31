@@ -1,5 +1,5 @@
 import type { AppRoute } from '../routing/routes';
-import { agentDisplayTitle } from '../agent/presentation';
+import { agentDisplayTitle } from '../api/agentTitle';
 import { sandboxChildStatus, sandboxLifecycleLabel } from '../sandbox/lifecycle';
 import { statusLabel } from '../vocabulary/status';
 import { APPEARANCE_ORDER, appearanceLabel, type Appearance } from '../theme/appearance';

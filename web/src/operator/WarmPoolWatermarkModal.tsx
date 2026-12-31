@@ -2,7 +2,7 @@ import { useId, useState } from 'react';
 import type { WarmPoolView } from '@cma/client';
 import { Button } from '../ui/Button';
 import { Modal } from '../ui/Modal';
-import type { OperatorFailure } from './failure';
+import type { OperatorFailure } from '../data/operator/failure';
 import { FailureNotice } from './records';
 import styles from './WarmPools.module.css';
 

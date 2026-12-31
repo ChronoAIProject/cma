@@ -1,13 +1,5 @@
-import { retainAgentDraftOwner } from '../agent/draftIdentity';
-import { clearAgentTransport } from '../agent/transport/journal';
-import { clearFatherDraftLink } from '../bots/fatherDraft';
-import { clearConnectionPreparations } from '../connections/preparation';
-import { retainTaskViewer } from '../create/taskIdentity';
-import { clearUsageReports } from '../data/reportCache';
+import { clearUsageReports } from '../data/usage/reportCache';
 import { releaseNavigationGuard } from '../routing/navigationGuard';
-import { clearNewChannelDraft } from '../services/channelForm/newChannelDraft';
-import { clearAgentFeedbackRecovery } from '../state/agentRecovery';
-import { clearDocumentDrafts } from '../state/documents';
 import { clearDeletionNoticeRecovery } from '../state/deletionNotice';
 import {
   clearPersistedOnOwnerChange,
@@ -20,9 +12,24 @@ import { retainPreparationDraftOwner } from '../state/preparationDraftIdentity';
 import { tabRecoveryScope } from '../state/recoveryScope';
 import { resetVerifiedHandoffOwner, retainVerifiedHandoffOwner } from '../state/verifiedHandoff';
 
+/**
+ * Cleanup owned by features, supplied by the entry module. Every function is required: a feature
+ * that has never been opened can still have records in this tab.
+ */
+export interface TabCleanup {
+  readonly retainAgentDraftOwner: (owner?: string) => void;
+  readonly retainTaskViewer: (owner?: string) => void;
+  readonly clearAgentFeedbackRecovery: () => void;
+  readonly clearAgentTransport: (storage: Storage) => void;
+  readonly clearConnectionPreparations: () => void;
+  readonly clearDocumentDrafts: () => void;
+  readonly clearFatherDraftLink: () => void;
+  readonly clearNewChannelDraft: () => void;
+}
+
 let verifiedOwner: string | undefined;
 
-export function retainVerifiedTabOwner(owner: string) {
+export function retainVerifiedTabOwner(owner: string, cleanup: TabCleanup) {
   const memoryReplaced = verifiedOwner !== undefined && verifiedOwner !== owner;
   let replaced = memoryReplaced;
   let signedOutElsewhere = false;
@@ -46,16 +53,16 @@ export function retainVerifiedTabOwner(owner: string) {
     resetVerifiedHandoffOwner();
   }
   if (signedOutElsewhere || replaced) {
-    clearMemoryRecovery();
-    clearTransportRecovery();
+    clearMemoryRecovery(cleanup);
+    clearTransportRecovery(cleanup);
     clearPersistedOnOwnerChange(noticeVerified && !signedOutElsewhere);
-    if (replaced && !signedOutElsewhere) clearFatherDraftLink();
+    if (replaced && !signedOutElsewhere) cleanup.clearFatherDraftLink();
   }
-  retainAgentDraftOwner(owner);
+  cleanup.retainAgentDraftOwner(owner);
   retainPersistedOwner(owner);
-  if (retainVerifiedHandoffOwner(owner)) clearFatherDraftLink();
+  if (retainVerifiedHandoffOwner(owner)) cleanup.clearFatherDraftLink();
   retainPreparationDraftOwner(owner);
-  retainTaskViewer(owner);
+  cleanup.retainTaskViewer(owner);
   verifiedOwner = owner;
   try {
     const scope = tabRecoveryScope();
@@ -65,31 +72,31 @@ export function retainVerifiedTabOwner(owner: string) {
   }
 }
 
-export function clearSignedOutTab() {
+export function clearSignedOutTab(cleanup: TabCleanup) {
   verifiedOwner = undefined;
   releaseNavigationGuard();
   resetVerifiedHandoffOwner();
-  clearFatherDraftLink();
-  clearMemoryRecovery();
-  clearTransportRecovery();
+  cleanup.clearFatherDraftLink();
+  clearMemoryRecovery(cleanup);
+  clearTransportRecovery(cleanup);
   clearPersistedOnSignOut();
-  retainTaskViewer();
-  retainAgentDraftOwner();
+  cleanup.retainTaskViewer();
+  cleanup.retainAgentDraftOwner();
   retainPreparationDraftOwner();
-  clearNewChannelDraft();
+  cleanup.clearNewChannelDraft();
 }
 
-function clearMemoryRecovery() {
+function clearMemoryRecovery(cleanup: TabCleanup) {
   clearDeletionNoticeRecovery();
-  clearDocumentDrafts();
-  clearAgentFeedbackRecovery();
+  cleanup.clearDocumentDrafts();
+  cleanup.clearAgentFeedbackRecovery();
   clearUsageReports();
-  clearConnectionPreparations();
+  cleanup.clearConnectionPreparations();
 }
 
-function clearTransportRecovery() {
+function clearTransportRecovery(cleanup: TabCleanup) {
   try {
-    clearAgentTransport(tabStorage());
+    cleanup.clearAgentTransport(tabStorage());
   } catch {
     // A storage failure must not keep the protected view mounted.
   }

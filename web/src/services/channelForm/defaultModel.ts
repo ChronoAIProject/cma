@@ -1,6 +1,6 @@
 import { useEffectEvent, useLayoutEffect, useMemo, useState } from 'react';
 import { useCreationClient } from '../../api/context';
-import { useAuthenticatedSubject, useSessionReadSignal } from '../../auth/context';
+import { useAuthenticatedSubject, useSessionReadSignal } from '../../auth/identity';
 import type { CreationClient } from '../../create/client';
 import { object, validChannelModel } from './model';
 import type { useStudioForm } from '../studio/session';

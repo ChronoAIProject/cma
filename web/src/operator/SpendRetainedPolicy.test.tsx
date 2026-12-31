@@ -5,7 +5,7 @@ import userEvent from '@testing-library/user-event';
 import { expect, it } from 'vitest';
 import { createClient, type StoredPlatformSettings } from '@cma/client';
 import { PlatformSettings } from './PlatformSettings';
-import { createOperatorClient } from './client';
+import { createOperatorClient } from '../api/operator';
 import { stored } from './testFixtures';
 import { testBudget } from '../test/spendTestFixtures';
 

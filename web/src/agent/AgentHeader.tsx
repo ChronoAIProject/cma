@@ -3,7 +3,10 @@ import type { AgentStatus } from '../api/types';
 import { AgentMascot } from '../brand/AgentMascot';
 import { agentVisual } from '../brand/agentVisual';
 import styles from './AgentSurfaceStates.module.css';
-import { sandboxStatusPresentation, type SandboxStatusObservation } from '../sandbox/presentation';
+import {
+  sandboxStatusPresentation,
+  type SandboxStatusObservation,
+} from '../vocabulary/sandboxStatus';
 import { AccessConversation } from './AgentAccessRequests';
 import type { ActivityStatus } from './activityStatus';
 import { Button } from '../ui/Button';

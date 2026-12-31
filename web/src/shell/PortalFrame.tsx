@@ -2,7 +2,7 @@ import { useId, type ReactNode } from 'react';
 import { useAuth } from '../auth/context';
 import { useAccessGate } from '../auth/useAccessGate';
 import { consoleLinks } from '../ConsoleLinks';
-import { canOpenOperations } from '../operator/capabilities';
+import { canOpenOperations } from '../operator';
 import { ProfileMenu } from '../profile/ProfileMenu';
 import { RouteBoundary } from '../routing/RouteBoundary';
 import { isBotRoute, routePath, type AppRoute } from '../routing/routes';

@@ -27,3 +27,7 @@ export const blockedStates = {
   sandbox_paused_reviving: 'In progress',
   recovery_required: 'Needs you',
 } satisfies Record<LaunchBlockedReason['type'], string>;
+
+export function stateWord(value: string): string {
+  return value.replaceAll('_', ' ');
+}

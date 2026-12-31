@@ -12,7 +12,7 @@ import { useDocumentTitle } from '../ui/useDocumentTitle';
 import type { MessageUser } from './MessageIdentity';
 import { OwnerMessageStream } from './OwnerMessageStream';
 import { OriginalRequestReuse } from './OriginalRequestReuse';
-import { agentDisplayTitle } from './presentation';
+import { agentDisplayTitle } from '../api/agentTitle';
 import type { RetainedAgentRead } from './retainedHistory';
 import type { RetiredAgentPresentation } from './retiredPresentation';
 import { useHistoryExport } from './useHistoryExport';

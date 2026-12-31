@@ -4,6 +4,7 @@ import { beforeEach, expect, it, vi } from 'vitest';
 import { createClient, type AgentShareLink, type CreateAgentShareLinkRequest } from '@cma/client';
 import { useState } from 'react';
 import { AuthContextProvider } from '../auth/context';
+import { tabCleanup } from '../tabCleanup';
 import type { AuthState } from '../auth/types';
 import { QueryIdentityProvider, ReadRuntimeProvider } from '../data/QueryIdentityProvider';
 import { bindAuthRuntime, createReadRuntime } from '../data/readRuntime';
@@ -209,7 +210,7 @@ it.each(['keep open', 'close'])(
     }
     render(
       <ReadRuntimeProvider runtime={runtime}>
-        <AuthContextProvider provider={provider}>
+        <AuthContextProvider tabCleanup={tabCleanup} provider={provider}>
           <QueryIdentityProvider epoch={1}>
             <Sharing />
           </QueryIdentityProvider>

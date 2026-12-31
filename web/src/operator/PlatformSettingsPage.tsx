@@ -1,9 +1,9 @@
 import { Picker } from '../ui/Picker';
 import { SectionNavigation } from '../ui/SectionNavigation';
-import type { OperatorClient } from './client';
+import type { OperatorClient } from '../api/operator';
 import { RuntimeSwitches } from './RuntimeSwitches';
 import { EffectiveConfig } from './EffectiveConfig';
-import { usePlatformSettings } from '../data/operator';
+import { usePlatformSettings } from '../data/operator/reads';
 import { supportsSetting } from './scalarSettings';
 import { PlatformSettingsView } from './PlatformSettings';
 import {

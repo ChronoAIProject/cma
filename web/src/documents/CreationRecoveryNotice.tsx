@@ -4,7 +4,7 @@ import { CreationRequestHelp } from './CreationRequestHelp';
 import type { CreationRecovery } from './creationRecovery';
 import { DocumentLimitNotice } from './DocumentLimitNotice';
 import { documentWriteRefused } from './documentLimits';
-import { downloadDocumentFile } from './documentDownload';
+import { downloadFile } from '../ui/downloadFile';
 
 export function CreationRecoveryNotice({
   recovery,
@@ -29,7 +29,7 @@ export function CreationRecoveryNotice({
           limit={recovery.limit}
           reasons={recovery.limitReasons}
           onDownload={() =>
-            downloadDocumentFile({
+            downloadFile({
               blob: new Blob([intent.title], { type: 'text/plain;charset=utf-8' }),
               filename: 'document-title.txt',
             })

@@ -4,6 +4,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { App } from './App';
 import { CmaClientProvider } from './api/context';
 import { AuthContextProvider } from './auth/context';
+import { tabCleanup } from './tabCleanup';
 import { signInPath } from './auth/nyxid';
 import type { AuthProvider } from './auth/types';
 import { taskDraftStorageKey } from './create/taskDraft';
@@ -44,7 +45,7 @@ function open(target: string) {
 function renderApp(provider: AuthProvider, client = agentClient()) {
   return render(
     <StrictMode>
-      <AuthContextProvider provider={provider}>
+      <AuthContextProvider tabCleanup={tabCleanup} provider={provider}>
         <CmaClientProvider client={client} creation={creationClient()}>
           <App />
         </CmaClientProvider>

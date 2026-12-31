@@ -1,11 +1,11 @@
 import { useEffect, useId, useState } from 'react';
 import { ApiError, type BindingHold, type BindingHoldOverview } from '@cma/client';
-import { useBindingObservations } from '../data/operator';
+import { useBindingObservations } from '../data/operator/reads';
 import { ActionButton } from '../ui/actions/ActionButton';
 import { AsyncStatus } from '../ui/AsyncStatus';
 import { useAsyncAction } from '../ui/actions/useAsyncAction';
 import type { ActionOutcome } from '../ui/actions/types';
-import type { OperatorClient } from './client';
+import type { OperatorClient } from '../api/operator';
 import { IconRefreshOutline16 } from '../ui/icons';
 import styles from './BindingHolds.module.css';
 

@@ -2,7 +2,7 @@ import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { startTransition, useState } from 'react';
 import { expect, it, vi } from 'vitest';
-import { Operations } from '../ConsolePages';
+import { Operations } from '../operator';
 import { ShellCommandMenu } from './ShellCommandMenu';
 
 vi.mock('react', { spy: true });

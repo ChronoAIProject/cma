@@ -4,10 +4,10 @@ import { Button } from '../ui/Button';
 import { AsyncStatus } from '../ui/AsyncStatus';
 import { Picker } from '../ui/Picker';
 import { IconRefreshOutline16 } from '../ui/icons';
-import type { OperatorClient } from './client';
+import type { OperatorClient } from '../api/operator';
 import { WebBuildEvidence } from './WebBuildEvidence';
 import { EffectiveConfigSnapshotView } from './EffectiveConfigSnapshotView';
-import { useEffectiveConfig } from '../data/operator';
+import { useEffectiveConfig } from '../data/operator/reads';
 import './EffectiveConfig.css';
 import styles from './EffectiveConfig.module.css';
 

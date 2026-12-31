@@ -11,10 +11,10 @@ import {
   defaultSelection,
   metricQuery,
   statusOptions,
-  type MetricsClient,
   type Range,
   type Selection,
-} from './model';
+} from '../../data/usage/model';
+import type { MetricsClient } from '../../api/usage';
 
 export function OpsMetricFilters({
   api,

@@ -9,7 +9,7 @@ import { operatorClient } from '../../operator/testFixtures';
 import { localDateTimeInput, utcDateTimeValue } from './CustomRangeFields';
 import { MetricFilters } from './MetricFilters';
 import { OpsMetricFilters } from './OpsMetricFilters';
-import { defaultSelection, type Selection } from './model';
+import { defaultSelection, type Selection } from '../../data/usage/model';
 import { metricsClient, reportFixture } from './testFixtures';
 
 vi.mock('./MetricChart', () => ({ MetricChart: () => <p>Measured chart</p> }));

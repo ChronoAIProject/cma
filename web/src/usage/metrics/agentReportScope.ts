@@ -1,5 +1,5 @@
 import type { UsageMetricReport } from '@cma/client';
-import type { Selection } from './model';
+import type { Selection } from '../../data/usage/model';
 
 /** Agent discovery uses the filters of the committed personal report. */
 export function matchesAgentReport(report: UsageMetricReport, selection: Selection) {

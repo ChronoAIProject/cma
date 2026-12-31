@@ -1,5 +1,5 @@
 import { type ReactNode } from 'react';
-import { SelectedResourceScope } from '../../data/selectedUsageLabel';
+import { SelectedResourceScope } from '../../data/usage/selectedLabel';
 
 export function SelectedResourceLabels({
   scope,
@@ -15,4 +15,4 @@ export function resourceLabelKey(kind: 'sandbox' | 'agent', id: string, sandbox 
   return JSON.stringify([kind, sandbox, id]);
 }
 
-export { useSelectedResourceLabel } from '../../data/selectedUsageLabel';
+export { useSelectedResourceLabel } from '../../data/usage/selectedLabel';

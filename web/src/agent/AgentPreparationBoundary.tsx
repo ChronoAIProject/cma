@@ -17,7 +17,7 @@ import { Button } from '../ui/Button';
 import { Alert } from '../ui/Alert';
 import { ActiveAgentSurface } from './ActiveAgentSurface';
 import type { AgentSurfaceProps } from './AgentSurfaceProps';
-import { agentDisplayTitle } from './presentation';
+import { agentDisplayTitle } from '../api/agentTitle';
 import { setupEnvironmentRoute } from './setupEnvironment';
 import { AgentCommandNotices } from './AgentSurfaceStates';
 import { ProvisioningProgress } from '../sandbox/ProvisioningProgress';

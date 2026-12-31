@@ -2,10 +2,10 @@ import { act } from '@testing-library/react';
 import { renderHookWithQueryClient as renderHook } from '../../test/query';
 import { afterEach, expect, it, vi } from 'vitest';
 import { ApiError } from '@cma/client';
-import { defaultSelection } from './model';
+import { defaultSelection } from '../../data/usage/model';
 import { metricsClient, reportFixture } from './testFixtures';
-import { useUsageReport } from '../../data/usageReport';
-import { useUsageRead } from '../../data/usage';
+import { useUsageReport } from '../../data/usage/report';
+import { useUsageRead } from '../../data/usage/reads';
 
 const flush = () => act(async () => {});
 function clock() {

@@ -11,7 +11,7 @@ import {
   useState,
   type ReactNode,
 } from 'react';
-import { SandboxFundingNotice } from '../usage/SandboxFundingNotice';
+import { SandboxFundingNotice } from '../funding';
 import { useSandboxFunding } from '../data/sandboxStanding';
 import type { CmaWebClient } from '../api/client';
 import { detailReadSource } from '../api/detailReads';
@@ -43,7 +43,7 @@ import {
 import { environmentActivityLabel } from '../vocabulary/sandboxProgress';
 import { Badge } from '../ui/Badge';
 import { SandboxRuntimeUpdate } from './SandboxRuntimeUpdate';
-import { sandboxHasParkedRuntimeUpdate } from './parkedRuntimeUpdate';
+import { sandboxHasParkedRuntimeUpdate } from '../vocabulary/parkedRuntimeUpdate';
 import { SandboxRetainedRecovery } from './SandboxRetainedRecovery';
 import { SandboxAlerts } from './SandboxAlerts';
 import { SandboxSections } from './SandboxSections';

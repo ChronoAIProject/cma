@@ -13,7 +13,7 @@ import {
 } from './environmentDisplay';
 import { Section } from '../ui/Section';
 import { environmentActivityLabel, sandboxProgressCopy } from '../vocabulary/sandboxProgress';
-import { sandboxCurrentOperationResult } from './parkedRuntimeUpdate';
+import { sandboxCurrentOperationResult } from '../vocabulary/parkedRuntimeUpdate';
 import type { SandboxContents } from '../resources/retainedOwnerViews';
 import { sandboxCheckpointCaptureHeld } from './lifecycle';
 

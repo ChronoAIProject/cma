@@ -7,7 +7,7 @@ import type { UsageFilterOptionsQuery, UsageMetricQuery } from '@cma/client';
 import { OpsMetricFilters } from './OpsMetricFilters';
 import { utcDateTimeValue } from './CustomRangeFields';
 import { MetricsDashboard } from './MetricsDashboard';
-import { defaultSelection } from './model';
+import { defaultSelection } from '../../data/usage/model';
 import { metricsClient, reportFixture } from './testFixtures';
 
 it('offers only dropdown filters, preserves Custom validation and clears to defaults', async () => {

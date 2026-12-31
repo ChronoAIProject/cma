@@ -5,7 +5,7 @@ import { AsyncStatus } from '../ui/AsyncStatus';
 import { Button } from '../ui/Button';
 import { useFocusRecovery } from '../ui/focus/useFocusRecovery';
 import { Table, TableCell } from '../ui/Table';
-import type { OperatorClient } from './client';
+import type { OperatorClient } from '../api/operator';
 
 const freshness = {
   environment: 'Environment',

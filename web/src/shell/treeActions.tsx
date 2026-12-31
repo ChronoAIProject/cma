@@ -1,7 +1,7 @@
 import type { AgentStatus, SandboxSummary, WorkspaceDetail } from '../api/types';
 import { sandboxChildrenAvailable, sandboxLifecycleAction } from '../sandbox/lifecycle';
 import { sandboxDeletionReason, workspaceDeletionReason } from '../sandbox/deletionEligibility';
-import { sandboxHasParkedRuntimeUpdate } from '../sandbox/parkedRuntimeUpdate';
+import { sandboxHasParkedRuntimeUpdate } from '../vocabulary/parkedRuntimeUpdate';
 import {
   IconPauseOutline16,
   IconPlayOutline16,

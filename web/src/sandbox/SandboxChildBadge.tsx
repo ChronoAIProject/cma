@@ -3,8 +3,8 @@ import { Badge, StatusBadge } from '../ui/Badge';
 import { statusTone } from '../vocabulary/status';
 import { taskPresentation } from '../shell/taskPresentation';
 import { sandboxChildStatus } from './lifecycle';
-import { sandboxHasParkedRuntimeUpdate } from './parkedRuntimeUpdate';
-import { sandboxStatusPresentation } from './presentation';
+import { sandboxHasParkedRuntimeUpdate } from '../vocabulary/parkedRuntimeUpdate';
+import { sandboxStatusPresentation } from '../vocabulary/sandboxStatus';
 
 export function SandboxChildBadge({
   sandbox,

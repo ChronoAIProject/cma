@@ -1,0 +1,66 @@
+import type { SandboxLifecycle, SandboxStatus } from '../api/types';
+import { environmentParkedWord, environmentStatusWord, statusTone } from './status';
+import {
+  sandboxHasParkedRuntimeUpdate,
+  type SandboxRuntimeObservation,
+} from './parkedRuntimeUpdate';
+
+type OperationKind = NonNullable<SandboxLifecycle['operation']>['opKind'];
+
+export type SandboxStatusObservation = SandboxRuntimeObservation;
+
+const operationStatus = {
+  claim_prepared_sandbox: 'provisioning',
+  provision_sandbox: 'provisioning',
+  pause_sandbox: 'pausing',
+  revive_sandbox: 'reviving',
+  update_sandbox_image: 'rotating',
+  retire_sandbox: 'retiring',
+} as const satisfies Record<OperationKind, SandboxStatus>;
+
+const groups = {
+  active: 'live',
+  paused: 'paused',
+  failed: 'needs_attention',
+  provisioning: 'changing',
+  pausing: 'changing',
+  reviving: 'changing',
+  rotating: 'changing',
+  retiring: 'deleting',
+  retired: 'hidden',
+} as const satisfies Record<SandboxStatus, string>;
+
+function effectiveStatus(
+  observation: SandboxStatusObservation,
+  deletionRequested: boolean,
+): SandboxStatus {
+  const { status, lifecycle } = observation;
+  if (status === 'retired') return status;
+  if (status === 'retiring' || deletionRequested) return 'retiring';
+  if (status === 'failed') return status;
+  // The current operation can precede its raw status transition. A previous
+  // outcome or a queued runtime update does not describe an operation in flight.
+  const kind = lifecycle?.operation?.opKind;
+  return kind === undefined ? status : operationStatus[kind];
+}
+
+/** Apply the same status word, tone and inventory group to the facts a caller can see. */
+export function sandboxStatusPresentation(
+  observation: SandboxStatusObservation,
+  deletionRequested = false,
+) {
+  const status = effectiveStatus(observation, deletionRequested);
+  if (!deletionRequested && sandboxHasParkedRuntimeUpdate(observation))
+    return {
+      status,
+      group: 'needs_attention' as const,
+      label: environmentParkedWord,
+      tone: 'error' as const,
+    };
+  return {
+    status,
+    group: groups[status],
+    label: environmentStatusWord(status),
+    tone: statusTone(status),
+  };
+}

@@ -9,8 +9,8 @@ import {
   sandboxChildStatus,
   sandboxCheckpointCaptureHeld,
 } from '../sandbox/lifecycle';
-import { sandboxStatusPresentation } from '../sandbox/presentation';
-import { sandboxHasParkedRuntimeUpdate } from '../sandbox/parkedRuntimeUpdate';
+import { sandboxStatusPresentation } from '../vocabulary/sandboxStatus';
+import { sandboxHasParkedRuntimeUpdate } from '../vocabulary/parkedRuntimeUpdate';
 import { taskPresentation } from './taskPresentation';
 import { toneDot } from '../ui/Badge';
 import {
@@ -39,7 +39,7 @@ export { activityLabel } from './treePresentation';
 import { useChannelFacts } from '../resources/useChannelFacts';
 import { ChannelBadge, treeAgentIds } from './treeChannel';
 import { useTreeCreation, CreationBadge } from './treeCreation';
-import { agentDisplayTitle } from '../agent/presentation';
+import { agentDisplayTitle } from '../api/agentTitle';
 import {
   environmentGroupExpanded,
   environmentGroupKey,

@@ -4,10 +4,10 @@ import type { UsageFilterOptionsQuery } from '@cma/client';
 import { Button } from '../../ui/Button';
 import { Menu } from '../../ui/Menu';
 import { IconChevronDownOutline14 } from '../../ui/icons';
-import { useUsageFilterOptions } from '../../data/usageMembers';
+import { useUsageFilterOptions } from '../../data/usage/members';
 import { userOption } from './FilterOptionPickerUser';
 import { MetricsNotice } from './MetricsNotice';
-import type { MetricsClient } from './model';
+import type { MetricsClient } from '../../api/usage';
 
 /** One bounded page at a time, independent of every report/polling lifecycle. */
 export function FilterOptionPicker({

@@ -1,5 +1,8 @@
 import type { AgentTaskStatus } from '@cma/client';
-import { sandboxStatusPresentation, type SandboxStatusObservation } from '../sandbox/presentation';
+import {
+  sandboxStatusPresentation,
+  type SandboxStatusObservation,
+} from '../vocabulary/sandboxStatus';
 import { statusLabel } from '../vocabulary/status';
 import { isLifecycleActionStatus, taskWords } from './taskStatus';
 

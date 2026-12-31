@@ -1,4 +1,4 @@
-import { sandboxHasParkedRuntimeUpdate } from '../sandbox/parkedRuntimeUpdate';
+import { sandboxHasParkedRuntimeUpdate } from '../vocabulary/parkedRuntimeUpdate';
 import type { NavigationState } from './navigation';
 
 export interface RuntimeAttentionSandbox {

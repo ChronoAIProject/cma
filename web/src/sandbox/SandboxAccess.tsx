@@ -11,7 +11,7 @@ import {
 } from 'react';
 import type { AgentDetail, SandboxDetail } from '../api/types';
 import { SkillsSettings, type ObserveSkillSummary } from '../agent/SkillsSettings';
-import { agentDisplayTitle } from '../agent/presentation';
+import { agentDisplayTitle } from '../api/agentTitle';
 import { REQUIRED_AGENT_SCOPES } from '../agent/requiredScopes';
 import { GitHubConnectionCard } from '../connections/GithubConnectionCard';
 import type { ConnectionTarget } from '../connections/client';

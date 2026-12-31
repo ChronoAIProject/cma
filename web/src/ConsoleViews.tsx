@@ -14,6 +14,7 @@ import { useDraftAccess } from './agent/useDraftAccess';
 import { historyExportFailed, historyExportTimedOut } from './agent/useHistoryExport';
 import type { AgentResourceState } from './agent/controller';
 import { RouteNavigationContext } from './routing/RouteNavigation';
+import { UnavailableView } from './ui/UnavailableView';
 import { useDocumentTitle } from './ui/useDocumentTitle';
 import { invalidateToasts, publishToast, setToastScope } from './state/toasts';
 
@@ -105,23 +106,6 @@ export function ConsoleDownloadInterruption({
     >
       Download was interrupted. Try downloading the file again.
     </Alert>
-  );
-}
-
-export function UnavailableView({
-  title,
-  reason,
-}: {
-  readonly title: string;
-  /** Why this caller cannot open the view, in words they can act on. */
-  readonly reason: string;
-}) {
-  return (
-    <section className="console__empty">
-      <h1>{title}</h1>
-      <p>{reason}</p>
-      <a href="/">Return to Agent Manager</a>
-    </section>
   );
 }
 

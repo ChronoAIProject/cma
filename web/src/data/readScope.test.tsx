@@ -6,7 +6,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { renderHookWithQueryClient as renderHook } from '../test/query';
 import { QueryIdentity, type QueryAuthority } from './queryIdentity';
 import { useDomainQuery, useReadVisible } from './readScope';
-import { useUsageRead } from './usage';
+import { useUsageRead } from './usage/reads';
 
 afterEach(() => focusManager.setFocused(undefined));
 

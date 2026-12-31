@@ -13,7 +13,7 @@ import {
 import type { Cma, UsageMetricReport, UsageMetricRow } from '@cma/client';
 import { focusLostToDocument, focusTarget } from '../../ui/focus';
 import { UsageReportProgress } from './UsageReportProgress';
-import { useWarmUsageRanges } from '../../data/warmUsageRanges';
+import { useWarmUsageRanges } from '../../data/usage/warmRanges';
 import { formatUsageDateTime, UsageOverviewHeader } from './UsageOverviewHeader';
 import { Picker } from '../../ui/Picker';
 import { MetricCharts } from './MetricCharts';
@@ -26,18 +26,19 @@ import { UsageAllocationOverview } from './UsageAllocationOverview';
 import { MetricTable } from './MetricTable';
 import { MetricsNotice } from './MetricsNotice';
 import { QueryIdentity } from '../../data/queryIdentity';
-import { useAuthenticatedSubject } from '../../auth/context';
+import { useAuthenticatedSubject } from '../../auth/identity';
 import { resourceScopeId } from '../../data/sourceIdentity';
-import { useUsageReport, useUsageVisible } from '../../data/usageReport';
-import { clearReportOwner, reportKey } from '../../data/reportCache';
+import { useUsageReport, useUsageVisible } from '../../data/usage/report';
+import { clearReportOwner, reportKey } from '../../data/usage/reportCache';
 import {
   UsageReportOwnerContext,
   anonymousReportOwner,
   type UsageReportOwner,
-} from './reportOwner';
-import { invalidatesUsageReport, type MetricsFailure } from './failure';
-import type { Group, Metric, MetricsClient, Selection } from './model';
-import { allocationSelection } from '../../state/usageSelection';
+} from '../../data/usage/reportOwner';
+import { invalidatesUsageReport, type MetricsFailure } from '../../data/usage/failure';
+import type { Group, Metric, Selection } from '../../data/usage/model';
+import type { MetricsClient } from '../../api/usage';
+import { allocationSelection } from '../useUsageSelection';
 import { SelectedResourceLabels } from './selectedResourceLabel';
 import './Metrics.css';
 export function MetricsDashboard(props: Parameters<typeof MetricsDashboardContent>[0]) {

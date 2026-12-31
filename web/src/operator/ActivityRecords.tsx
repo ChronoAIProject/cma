@@ -11,10 +11,10 @@ import { useAsyncAction } from '../ui/actions/useAsyncAction';
 import { ActivityCoverageNote } from './ActivityCoverageNote';
 import { singaporeTime, type ActivityFilters } from './activityFilters';
 import { ActivityResultCell } from './activityResult';
-import type { OperatorClient } from './client';
-import { operatorFailure } from './failure';
+import type { OperatorClient } from '../api/operator';
+import { operatorFailure } from '../data/operator/failure';
 import { FailureNotice, RecordControls, Timestamp } from './records';
-import { useOperatorRecords } from '../data/operatorRecords';
+import { useOperatorRecords } from '../data/operator/records';
 import styles from './ActivityRecords.module.css';
 
 const COLUMNS = [

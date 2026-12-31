@@ -2,7 +2,7 @@ import { expect, it } from 'vitest';
 import { parkedRuntimeResultFixture, sandboxFixture } from '../test/hierarchy';
 import { environmentActivityLabel } from './sandboxProgress';
 import { environmentStatusWord } from './status';
-import { sandboxStatusPresentation } from '../sandbox/presentation';
+import { sandboxStatusPresentation } from './sandboxStatus';
 
 it.each([
   ['claim_prepared_sandbox', 'Starting environment'],

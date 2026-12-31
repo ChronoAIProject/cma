@@ -2,7 +2,7 @@ import type { SandboxStanding } from '@cma/client';
 import { PersonalSandboxHandoff } from './shell/personalSandboxHandoff';
 import { focusTarget } from './ui/focus';
 import { Console } from './Console';
-import { Operations } from './ConsolePages';
+import { Operations } from './operator';
 import { ConnectionReturnPage } from './connections/ConnectionReturnPage';
 import { useAuth } from './auth/context';
 import { useAccessGate } from './auth/useAccessGate';
@@ -17,7 +17,7 @@ import { RouteBoundary, RouteLoading } from './routing/RouteBoundary';
 import { RouteNavigation } from './routing/RouteNavigation';
 import { routeLoadingLabel } from './routing/routePresentation';
 import { AsyncStatus } from './ui/AsyncStatus';
-import usageLoading from './usage/UsageLoading.module.css';
+import usageLoading from './UsageLoading.module.css';
 import { isBotRoute, routePath, useAppRouter } from './routing/routes';
 import type { AppRouter, AppRoute } from './routing/routes';
 import {
@@ -54,7 +54,7 @@ const PublicJourney = lazyRoute(() =>
 import { ServiceBody } from './services/ServiceBody';
 import { GatewayPortalRoute } from './services/GatewayPortalRoute';
 import { SandboxFundingContext, useSandboxStanding } from './data/sandboxStanding';
-import { useReportOwner } from './usage/metrics/reportOwner';
+import { useReportOwner } from './data/usage/reportOwner';
 import { AccountDeletionPage } from './profile/AccountDeletionPage';
 import { QueryIdentityProvider } from './data/QueryIdentityProvider';
 import { FileSaveProvider } from './data/agentFiles/save';

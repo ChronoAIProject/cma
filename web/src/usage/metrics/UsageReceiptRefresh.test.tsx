@@ -5,7 +5,7 @@ import { renderWithQueryClient as render } from '../../test/query';
 import { MetricsDashboard } from './MetricsDashboard';
 import { UsageReceiptPanel } from './UsageReceiptPanel';
 import { localDateTimeInput } from './CustomRangeFields';
-import { defaultSelection } from './model';
+import { defaultSelection } from '../../data/usage/model';
 import { metricsClient, reportFixture } from './testFixtures';
 
 it.each(['unopened', 'open', 'collapsed', 'submitted'])(

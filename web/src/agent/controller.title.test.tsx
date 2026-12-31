@@ -4,7 +4,7 @@ import type { AgentSummary } from '../api/types';
 import { AGENT_DETAIL, AGENT_USAGE, agentClient } from '../test/agent';
 import { workspaceFixture } from '../test/hierarchy';
 import { useAgentController } from './controller';
-import { agentDisplayTitle } from './presentation';
+import { agentDisplayTitle } from '../api/agentTitle';
 
 afterEach(() => vi.useRealTimers());
 

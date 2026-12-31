@@ -12,7 +12,7 @@ import { sandboxCheckpointCaptureHeld } from './lifecycle';
 import {
   sandboxCurrentOperationResult,
   sandboxHasParkedRuntimeUpdate,
-} from './parkedRuntimeUpdate';
+} from '../vocabulary/parkedRuntimeUpdate';
 import {
   environmentActivityLabel,
   lifecycleStageCopy,

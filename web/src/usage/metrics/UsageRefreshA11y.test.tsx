@@ -3,7 +3,7 @@ import { renderWithQueryClient as render } from '../../test/query';
 import { afterEach, expect, it, vi } from 'vitest';
 import { ApiError, ProtocolError, TransportError, type UsageMetricReport } from '@cma/client';
 import { MetricsDashboard } from './MetricsDashboard';
-import { defaultSelection } from './model';
+import { defaultSelection } from '../../data/usage/model';
 import { metricsClient, reportFixture } from './testFixtures';
 import { formatUsageDateTime } from './UsageOverviewHeader';
 

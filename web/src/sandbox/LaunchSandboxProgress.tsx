@@ -4,7 +4,7 @@ import { useCmaClient } from '../api/context';
 import type { SandboxDetail } from '../api/types';
 import { sandboxProgressCopy as copy } from '../vocabulary/sandboxProgress';
 import { LifecycleProgress } from './LifecycleProgress';
-import { sandboxHasParkedRuntimeUpdate } from './parkedRuntimeUpdate';
+import { sandboxHasParkedRuntimeUpdate } from '../vocabulary/parkedRuntimeUpdate';
 
 export function LaunchSandboxProgress({ sandboxId }: { readonly sandboxId: string }) {
   const client = useCmaClient();

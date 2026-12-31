@@ -8,7 +8,7 @@ import { MetricFilters } from './MetricFilters';
 import { OpsMetricFilters } from './OpsMetricFilters';
 import { MetricsNotice } from './MetricsNotice';
 import { localDateTimeInput } from './CustomRangeFields';
-import { defaultSelection, type Selection } from './model';
+import { defaultSelection, type Selection } from '../../data/usage/model';
 import { metricsClient } from './testFixtures';
 
 const rangeError =

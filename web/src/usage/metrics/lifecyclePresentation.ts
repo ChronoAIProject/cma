@@ -1,5 +1,5 @@
 import type { UsageMetricLifecycle, UsageMetricRow, UsageMetricStatus } from '@cma/client';
-import { sandboxStatusPresentation } from '../../sandbox/presentation';
+import { sandboxStatusPresentation } from '../../vocabulary/sandboxStatus';
 import { environmentOperationWord, sandboxProgressCopy } from '../../vocabulary/sandboxProgress';
 import type { StatusTone } from '../../vocabulary/status';
 

@@ -1,11 +1,11 @@
-import { useOperatorReadActions } from '../data/operator';
+import { useOperatorReadActions } from '../data/operator/reads';
 import { useLayoutEffect, useRef, useState } from 'react';
 import type { AutoPausePreview, PauseIdleNow } from '@cma/client';
 import { Button } from '../ui/Button';
 import { focusLostToDocument } from '../ui/focus';
 import { describeAutoPauseRefusal } from './autoPauseRefusals';
-import type { OperatorClient } from './client';
-import { operatorFailure, type OperatorFailure } from './failure';
+import type { OperatorClient } from '../api/operator';
+import { operatorFailure, type OperatorFailure } from '../data/operator/failure';
 import { FailureNotice } from './records';
 
 function previewAnnouncement(preview: AutoPausePreview): string {

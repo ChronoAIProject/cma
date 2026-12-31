@@ -1,7 +1,7 @@
 import { Presence } from '../ui/Presence';
 import { useContext, useRef, useState } from 'react';
 import { checkCreateAccount } from '../auth/createAccount';
-import { useAuthenticatedSubject, useIdentityUncertain } from '../auth/context';
+import { useAuthenticatedSubject, useIdentityUncertain } from '../auth/identity';
 import { SandboxCredentialSetup } from '../auth/SandboxCredentialSetup';
 import {
   checkCredentialRecoveryOwner,
@@ -18,7 +18,7 @@ import {
   settleSandboxCreate,
 } from '../state/sandboxCreateRecovery';
 import { SandboxFundingContext } from '../data/sandboxStanding';
-import { SandboxFundingNotice } from '../usage/SandboxFundingNotice';
+import { SandboxFundingNotice } from '../funding';
 import { Button } from '../ui/Button';
 import { Input } from '../ui/Input';
 import { Modal } from '../ui/Modal';

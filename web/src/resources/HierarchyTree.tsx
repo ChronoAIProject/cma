@@ -16,7 +16,10 @@ import { ResourceAccessSummary } from './ResourceAccessSummary';
 import { useSandboxHierarchy, useWorkspaceHierarchy } from '../data/resourceAccess';
 import { useChannelFacts } from './useChannelFacts';
 import { channelLabel } from './channelLabels';
-import { sandboxStatusPresentation, type SandboxStatusObservation } from '../sandbox/presentation';
+import {
+  sandboxStatusPresentation,
+  type SandboxStatusObservation,
+} from '../vocabulary/sandboxStatus';
 import { sandboxChildStatus } from '../sandbox/lifecycle';
 import { groupEnvironmentDirectories } from '../shell/navigationStatuses';
 import type { SandboxLifecycle } from '../api/types';

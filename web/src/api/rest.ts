@@ -1,4 +1,4 @@
-import { createUsageClient } from '../usage/client';
+import { createUsageClient } from './usage';
 import {
   ProtocolError,
   ApiError,

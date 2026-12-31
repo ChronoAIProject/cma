@@ -2,14 +2,10 @@ import { act, waitFor } from '@testing-library/react';
 import { renderHookWithQueryClient as renderHook } from '../../test/query';
 import { ApiError } from '@cma/client';
 import { afterEach, expect, it, vi } from 'vitest';
-import {
-  defaultSelection,
-  type MetricsClient,
-  type Selection,
-  type UsageInitialView,
-} from './model';
+import { defaultSelection, type Selection, type UsageInitialView } from '../../data/usage/model';
+import type { MetricsClient } from '../../api/usage';
 import { metricRow, metricsClient, reportFixture } from './testFixtures';
-import { useUsageReport } from '../../data/usageReport';
+import { useUsageReport } from '../../data/usage/report';
 
 function initialPage(reportId: string) {
   return {

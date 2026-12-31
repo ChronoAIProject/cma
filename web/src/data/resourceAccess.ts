@@ -8,7 +8,7 @@ import { detailReadSource } from '../api/detailReads';
 import { useCmaClient } from '../api/context';
 import { ReadRevisionBehind } from './readFailure';
 import { sandboxRefreshDelay } from '../sandbox/lifecycle';
-import { sandboxHasParkedRuntimeUpdate } from '../sandbox/parkedRuntimeUpdate';
+import { sandboxHasParkedRuntimeUpdate } from '../vocabulary/parkedRuntimeUpdate';
 import type { ReadDescriptor } from './readScheduler';
 import { resourceScopeId, useResourceAuthority, useResourceQuery } from './resourceQuery';
 import { beginReadLifetime, retainedRead } from './authorizedObservation';

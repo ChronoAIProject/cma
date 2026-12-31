@@ -4,7 +4,7 @@ import { AgentSurface, Documents, SharedAgent } from './ConsolePages';
 import { BotManagement } from './BotManagement';
 import { useContext, useMemo, useState } from 'react';
 import { useCmaClient, useOperatorClient, usePublisherClient } from './api/context';
-import { canOpenOperations } from './operator/capabilities';
+import { canOpenOperations, OperationsRoute } from './operator';
 import { AgentViewPositions } from './agent/viewPosition';
 import { useAgentDraft } from './agent/draft';
 import { AgentSidePanel } from './agent/AgentSidePanel';
@@ -51,8 +51,7 @@ import { WorkspaceAccessPage } from './resources/WorkspaceAccessPage';
 import { useNavigationScope } from './resources/NavigationScope';
 import { useConsoleScope } from './resources/useConsoleScope';
 import { DocsPage } from './services/DocsPage';
-import { useReportOwner } from './usage/metrics/reportOwner';
-import { OperationsRoute } from './operator/OperationsRoute';
+import { useReportOwner } from './data/usage/reportOwner';
 
 export function ConsoleContent({
   settlements,

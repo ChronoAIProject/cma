@@ -1,4 +1,4 @@
-import { useOperatorReadActions } from '../data/operator';
+import { useOperatorReadActions } from '../data/operator/reads';
 import { Fragment, useId, useRef, useState } from 'react';
 import type { WarmPoolView } from '@cma/client';
 import { Badge } from '../ui/Badge';
@@ -6,8 +6,8 @@ import { Button } from '../ui/Button';
 import { Modal } from '../ui/Modal';
 import { TableActions, TableCell, TableNote } from '../ui/Table';
 import type { StatusTone } from '../vocabulary/status';
-import type { OperatorClient } from './client';
-import { operatorFailure, type OperatorFailure } from './failure';
+import type { OperatorClient } from '../api/operator';
+import { operatorFailure, type OperatorFailure } from '../data/operator/failure';
 import { FailureNotice } from './records';
 import { ValidatedNumberInput } from './ValidatedNumberInput';
 import { isDrainedHistoricalPool, WarmPoolDiagnostics } from './WarmPoolDiagnostics';

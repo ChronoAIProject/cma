@@ -2,7 +2,7 @@ import { AsyncStatus } from '../ui/AsyncStatus';
 import { useId, useRef, useState, type RefCallback } from 'react';
 import { useFocusRecovery } from '../ui/focus/useFocusRecovery';
 import type { AccountQuota } from '@cma/client';
-import { useAccountQuota, type QuotaReader } from '../data/usage';
+import { useAccountQuota, type QuotaReader } from '../data/usage/reads';
 import { Button } from '../ui/Button';
 import './AccountLimits.css';
 

@@ -3,7 +3,7 @@ import type { ReactNode } from 'react';
 import { unavailableClient, type CmaWebClient } from './client';
 import type { ProfileViewsClient } from '../profiles/client';
 import type { CreationClient } from '../create/client';
-import type { OperatorClient } from '../operator/client';
+import type { OperatorClient } from './operator';
 import type { TriggerPublisherClient } from '../trigger-publisher/client';
 import type { PublicClient } from '../public/client';
 

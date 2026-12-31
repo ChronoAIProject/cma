@@ -1,7 +1,5 @@
 import { DocumentError, type DocumentsClient, type DocumentView } from '../api/documents';
 
-export { downloadDocumentFile as downloadSavedDocument } from './documentDownload';
-
 export interface SavedDocumentDownload {
   readonly blob: Blob;
   readonly filename: string;
