@@ -49,6 +49,7 @@ fn conflict() -> ApplyError {
     ApplyError::Domain(SandboxStoreError::Conflict)
 }
 
+/// Refuse the retirement while a Create of this Sandbox still has an effect to settle.
 // formal: blocked — Observe the Create dispatches and its guard, then require that nothing is left to settle. | MongoDB driver, BSON and Sandbox aggregates | Decided by sandbox_transactions::operator_retirement_rules::creates_sandbox, sandbox_transactions::operator_retirement_rules::adopted_create_rollback, sandbox_transactions::operator_retirement_rules::create_dispatch_clear and sandbox_transactions::operator_retirement_rules::create_guard_clear. | operator_retirement::an_unsettled_create_keeps_its_sandbox
 pub async fn require_clear_create_effects(
     records: &impl OperatorRetirementRecords,

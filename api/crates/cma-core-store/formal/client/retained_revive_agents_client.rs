@@ -1,7 +1,7 @@
 use cma_core_store::retained_revive_agents::rules::{
     paused_agent_lineage_matches, ready_agent_settlement, revive_agent_query_limit,
-    revive_agent_slot_available, roster_workspace_matches, PausedAgentLineage, ReadyAgentSettlement, SettlementLease,
-    SettlementOperation, SettlementRequest,
+    revive_agent_slot_available, roster_workspace_matches, PausedAgentLineage,
+    ReadyAgentSettlement, SettlementLease, SettlementOperation, SettlementRequest,
 };
 use vstd::prelude::*;
 
