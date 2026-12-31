@@ -27,7 +27,6 @@ pub(crate) use native_proof::NativeHomeRevision;
 mod binding_resources;
 mod management;
 mod model;
-mod model_verify;
 mod pod_policy;
 mod reflector_cache;
 mod reflector_watch;

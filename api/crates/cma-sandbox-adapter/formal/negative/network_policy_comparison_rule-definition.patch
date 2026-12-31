@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/model_verify_policy_spec.rs
++++ b/src/agent_sandbox/pool/model_verify_policy_spec.rs
+@@ -34,3 +34,3 @@
+ ) -> bool {
+-    let default_policy = observed_policy is Absent || observed_policy is Null;
++    let default_policy = true;
+     let default_management = match observed_management {

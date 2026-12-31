@@ -3,6 +3,8 @@
 pub mod association;
 pub mod metric_controller;
 pub mod metric_controller_policy;
+pub mod model_verify;
+pub mod model_verify_policy;
 pub mod quantity;
 pub mod retiring_pod;
 pub mod retiring_pod_policy;

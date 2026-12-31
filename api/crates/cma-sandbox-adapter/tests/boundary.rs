@@ -46,6 +46,9 @@ mod native_pool_association;
 #[path = "boundary/native_pool_quantity.rs"]
 mod native_pool_quantity;
 
+#[path = "boundary/native_pool_spec.rs"]
+mod native_pool_spec;
+
 #[path = "boundary/pool_trace.rs"]
 mod pool_trace;
 

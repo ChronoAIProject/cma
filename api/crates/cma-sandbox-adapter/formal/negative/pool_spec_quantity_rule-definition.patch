@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/model_verify_policy_spec.rs
++++ b/src/agent_sandbox/pool/model_verify_policy_spec.rs
+@@ -80,3 +80,3 @@
+     let quantity = super::quantity::quantity_field_rule(field, true);
+-    let init = path.init && path.limits;
++    let init = path.init;
+     match result {

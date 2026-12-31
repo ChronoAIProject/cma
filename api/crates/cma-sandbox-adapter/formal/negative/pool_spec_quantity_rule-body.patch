@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/model_verify_policy.rs
++++ b/src/agent_sandbox/pool/model_verify_policy.rs
+@@ -176,3 +176,3 @@
+     }
+-    let init = path.init && path.limits;
++    let init = path.init;
+     let legacy_init_limit = if init && optional_pool_text_matches(field, Some("cpu")) {

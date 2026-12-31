@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/model_verify_policy_spec.rs
++++ b/src/agent_sandbox/pool/model_verify_policy_spec.rs
+@@ -26,3 +26,3 @@
+ pub open spec fn pool_metadata_value_rule(observed: Option<&str>, desired: &str, result: bool) -> bool {
+-    optional_pool_text_rule(observed, Some(desired), result)
++    result <==> observed.is_some()
+ }

@@ -1,153 +1,176 @@
 //! Structural identity and spec verification for native warm-pool resources.
+
 use kube::{api::DynamicObject, ResourceExt};
+use serde_json::Value;
 
-use super::{rejected, Result};
-use cma_sandbox_adapter::pool_quantity::{omitted_false_defaults, quantity_equal, quantity_field};
+use super::model_verify_policy::{
+    child_spec_path, network_policy_comparison, omitted_spec_field, pool_array_length,
+    pool_metadata_value, pool_number_comparison, pool_resource_identity, pool_spec_quantity,
+    pool_spec_verdict, DefaultNetworkManagement, DesiredPoolIdentity, MissingNetworkPolicy,
+    NetworkPolicyComparison, ObservedPoolIdentity, PoolSpecVerdict, QuantityComparison, SpecPath,
+};
+use super::quantity::quantity_equal;
 
-pub(super) fn verify(actual: &DynamicObject, desired: &DynamicObject) -> Result<()> {
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum PoolVerificationError {
+    Identity,
+    ConfigurationDrift,
+    Conflict,
+}
+
+// formal: no decision — Run identity verification before spec verification and propagate the first error.
+pub fn verify(
+    actual: &DynamicObject,
+    desired: &DynamicObject,
+) -> Result<(), PoolVerificationError> {
     verify_identity(actual, desired)?;
     verify_spec(actual, desired)
 }
 
-pub(super) fn verify_identity(actual: &DynamicObject, desired: &DynamicObject) -> Result<()> {
-    if actual.name_any() != desired.name_any()
-        || actual.namespace() != desired.namespace()
-        || actual.types != desired.types
-        || actual.metadata.deletion_timestamp.is_some()
-        || actual.uid().as_deref().is_none_or(str::is_empty)
-        || actual
-            .resource_version()
-            .as_deref()
-            .is_none_or(str::is_empty)
-        || actual
+// formal: blocked — Match the complete native pool identity and all requested metadata. | kube DynamicObject and metadata maps | Read Kubernetes projections and use agent_sandbox::pool::model_verify_policy::pool_resource_identity and agent_sandbox::pool::model_verify_policy::pool_metadata_value. | native_pool_spec::pool_verification_requires_exact_owned_identity
+pub fn verify_identity(
+    actual: &DynamicObject,
+    desired: &DynamicObject,
+) -> Result<(), PoolVerificationError> {
+    let observed = ObservedPoolIdentity {
+        name: &actual.name_any(),
+        namespace: actual.metadata.namespace.as_deref(),
+        group_version: actual
+            .types
+            .as_ref()
+            .map(|types| types.api_version.as_str()),
+        kind: actual.types.as_ref().map(|types| types.kind.as_str()),
+        uid: actual.metadata.uid.as_deref(),
+        resource_version: actual.metadata.resource_version.as_deref(),
+        deleting: actual.metadata.deletion_timestamp.is_some(),
+        owner_count: actual
             .metadata
             .owner_references
             .as_ref()
-            .is_some_and(|owners| !owners.is_empty())
-        || desired
-            .labels()
-            .iter()
-            .any(|(k, v)| actual.labels().get(k) != Some(v))
-        || desired
-            .annotations()
-            .iter()
-            .any(|(k, v)| actual.annotations().get(k) != Some(v))
+            .map_or(0, Vec::len),
+    };
+    let wanted = DesiredPoolIdentity {
+        name: &desired.name_any(),
+        namespace: desired.metadata.namespace.as_deref(),
+        group_version: desired
+            .types
+            .as_ref()
+            .map(|types| types.api_version.as_str()),
+        kind: desired.types.as_ref().map(|types| types.kind.as_str()),
+    };
+    if !pool_resource_identity(observed, wanted)
+        || desired.labels().iter().any(|(key, value)| {
+            !pool_metadata_value(actual.labels().get(key).map(String::as_str), value)
+        })
+        || desired.annotations().iter().any(|(key, value)| {
+            !pool_metadata_value(actual.annotations().get(key).map(String::as_str), value)
+        })
     {
-        return Err(rejected("native pool resource identity does not match"));
+        return Err(PoolVerificationError::Identity);
     }
     Ok(())
 }
 
-pub(super) fn verify_spec(actual: &DynamicObject, desired: &DynamicObject) -> Result<()> {
-    if network_policy_matches(&actual.data["spec"], &desired.data["spec"])
-        && contains(&actual.data["spec"], &desired.data["spec"])
-    {
-        return Ok(());
+// formal: blocked — Classify native pool spec comparison and retain the typed mismatch. | kube DynamicObject and Serde JSON | Compare the original spec values and use agent_sandbox::pool::model_verify_policy::pool_spec_verdict. | native_pool_spec::pool_verification_keeps_network_defaults_and_exact_management
+pub fn verify_spec(
+    actual: &DynamicObject,
+    desired: &DynamicObject,
+) -> Result<(), PoolVerificationError> {
+    let observed_spec = &actual.data["spec"];
+    let desired_spec = &desired.data["spec"];
+    match pool_spec_verdict(
+        desired.types.as_ref().map(|types| types.kind.as_str()),
+        network_policy_matches(observed_spec, desired_spec)
+            && contains(observed_spec, desired_spec),
+    ) {
+        PoolSpecVerdict::Matches => Ok(()),
+        PoolSpecVerdict::ConfigurationDrift => Err(PoolVerificationError::ConfigurationDrift),
+        PoolSpecVerdict::Conflict => Err(PoolVerificationError::Conflict),
     }
-    if desired
-        .types
-        .as_ref()
-        .is_some_and(|types| matches!(types.kind.as_str(), "SandboxTemplate" | "SandboxWarmPool"))
-    {
-        return Err(crate::AdapterError::NativePoolConfigurationDrift);
-    }
-    Err(rejected(
-        "native pool resource conflicts with its recorded configuration",
-    ))
 }
 
-fn network_policy_matches(actual: &serde_json::Value, desired: &serde_json::Value) -> bool {
-    match desired.get("networkPolicy") {
-        Some(policy) => {
-            actual.get("networkPolicy") == Some(policy)
-                && actual.get("networkPolicyManagement") == desired.get("networkPolicyManagement")
+// formal: blocked — Compare the original opaque policy and management JSON values using the selected route. | Serde JSON object lookup and equality | Pass field presence, the observed policy kind and the management string to agent_sandbox::pool::model_verify_policy::network_policy_comparison. | native_pool_spec::pool_verification_keeps_network_defaults_and_exact_management
+fn network_policy_matches(actual: &Value, desired: &Value) -> bool {
+    let observed_policy = actual.get("networkPolicy");
+    let wanted_policy = desired.get("networkPolicy");
+    let observed_management = actual.get("networkPolicyManagement");
+    let wanted_management = desired.get("networkPolicyManagement");
+    let policy_kind = match observed_policy {
+        None => MissingNetworkPolicy::Absent,
+        Some(Value::Null) => MissingNetworkPolicy::Null,
+        Some(_) => MissingNetworkPolicy::Other,
+    };
+    let management_kind = match observed_management {
+        None => DefaultNetworkManagement::Absent,
+        Some(Value::String(mode)) => DefaultNetworkManagement::Name(mode),
+        Some(_) => DefaultNetworkManagement::Other,
+    };
+    match network_policy_comparison(
+        wanted_policy,
+        policy_kind,
+        wanted_management,
+        management_kind,
+    ) {
+        NetworkPolicyComparison::ExactPolicyAndManagement => {
+            observed_policy == wanted_policy && observed_management == wanted_management
         }
-        None => {
-            if !actual
-                .get("networkPolicy")
-                .is_none_or(serde_json::Value::is_null)
-            {
-                return false;
-            }
-            match desired.get("networkPolicyManagement") {
-                // Static-NetPol (WPv2) templates require exact raw JSON match and must never drift.
-                Some(expected) => actual.get("networkPolicyManagement") == Some(expected),
-                // Legacy cold templates omit networkPolicyManagement; K8s SandboxTemplate CRD defaults it to Managed.
-                // Reject any non-string or unexpected value (e.g. false, null, "Unmanaged").
-                None => match actual.get("networkPolicyManagement") {
-                    None => true,
-                    Some(serde_json::Value::String(mode)) => mode == "Managed",
-                    Some(_) => false,
-                },
-            }
-        }
+        NetworkPolicyComparison::ExactManagement => observed_management == wanted_management,
+        NetworkPolicyComparison::AcceptDefaults => true,
+        NetworkPolicyComparison::Refuse => false,
     }
 }
 
-// API defaults may add ordinary fields; all submitted values and array cardinality stay exact.
-pub(crate) fn contains(actual: &serde_json::Value, desired: &serde_json::Value) -> bool {
-    contains_field(actual, desired, None, false, false, false)
+/// Allow ordinary API defaults while comparing every submitted value.
+// formal: no decision — Start structural comparison at the root with all three path flags clear.
+pub fn contains(actual: &Value, desired: &Value) -> bool {
+    contains_field(
+        actual,
+        desired,
+        None,
+        SpecPath {
+            init: false,
+            limits: false,
+            readiness: false,
+        },
+    )
 }
 
-fn contains_field(
-    actual: &serde_json::Value,
-    desired: &serde_json::Value,
-    field: Option<&str>,
-    in_init_containers: bool,
-    in_limits: bool,
-    in_readiness_probe: bool,
-) -> bool {
+// formal: blocked — Traverse each submitted JSON field and ordered array element using the checked comparison rules. | Serde JSON map and array traversal | Use agent_sandbox::pool::model_verify_policy::child_spec_path, omitted_spec_field, pool_array_length, pool_number_comparison and pool_spec_quantity with the exact parent path and observed values. | native_pool_spec::pool_spec_projection_keeps_cardinality_and_context
+fn contains_field(actual: &Value, desired: &Value, field: Option<&str>, parent: SpecPath) -> bool {
     match desired {
-        serde_json::Value::Object(fields) => actual.as_object().is_some_and(|a| {
-            fields.iter().all(|(k, v)| {
-                let next_init = in_init_containers || k == "initContainers";
-                let next_limits = (in_limits || k == "limits") && k != "requests";
-                let next_probe = in_readiness_probe || k == "readinessProbe";
-                a.get(k).map_or_else(
-                    || {
-                        v.as_array().is_some_and(Vec::is_empty)
-                            || v.as_bool() == Some(false) && omitted_false_defaults(k)
-                            || (in_readiness_probe
-                                && k == "timeoutSeconds"
-                                && v.as_u64() == Some(5))
-                    },
-                    |x| contains_field(x, v, Some(k), next_init, next_limits, next_probe),
-                )
+        Value::Object(fields) => actual.as_object().is_some_and(|observed| {
+            fields.iter().all(|(name, value)| match observed.get(name) {
+                None => omitted_spec_field(
+                    parent,
+                    name,
+                    value.as_array().is_some_and(Vec::is_empty),
+                    value.as_bool(),
+                    value.as_u64(),
+                ),
+                Some(found) => {
+                    contains_field(found, value, Some(name), child_spec_path(parent, name))
+                }
             })
         }),
-        serde_json::Value::Array(values) => actual.as_array().is_some_and(|a| {
-            a.len() == values.len()
-                && a.iter().zip(values).all(|(x, v)| {
-                    contains_field(
-                        x,
-                        v,
-                        field,
-                        in_init_containers,
-                        in_limits,
-                        in_readiness_probe,
-                    )
+        Value::Array(values) => actual.as_array().is_some_and(|observed| {
+            pool_array_length(observed.len(), values.len())
+                && observed
+                    .iter()
+                    .zip(values)
+                    .all(|(found, value)| contains_field(found, value, field, parent))
+        }),
+        Value::String(expected) => match pool_spec_quantity(parent, field) {
+            QuantityComparison::ExactValue => actual == desired,
+            QuantityComparison::Canonical { legacy_init_limit } => {
+                actual.as_str().is_some_and(|found| {
+                    quantity_equal(found, expected)
+                        || legacy_init_limit.is_some_and(|fallback| quantity_equal(found, fallback))
                 })
-        }),
-        serde_json::Value::String(expected) if quantity_field(field) => {
-            actual.as_str().is_some_and(|found| {
-                quantity_equal(found, expected)
-                    || (in_init_containers
-                        && in_limits
-                        && ((field == Some("cpu") && quantity_equal(found, "100m"))
-                            || (field == Some("memory") && quantity_equal(found, "64Mi"))))
-            })
-        }
-        serde_json::Value::Number(expected)
-            if field == Some("periodSeconds") && expected.as_u64() == Some(1) =>
-        {
-            matches!(actual.as_u64(), Some(1 | 2))
-        }
-        serde_json::Value::Number(expected)
-            if in_readiness_probe
-                && field == Some("timeoutSeconds")
-                && expected.as_u64() == Some(5) =>
-        {
-            matches!(actual.as_u64(), Some(1 | 5))
+            }
+        },
+        Value::Number(expected) => {
+            pool_number_comparison(parent, field, actual.as_u64(), expected.as_u64())
+                .unwrap_or_else(|| actual == desired)
         }
         _ => actual == desired,
     }

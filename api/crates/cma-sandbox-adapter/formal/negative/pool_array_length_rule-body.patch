@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/model_verify_policy.rs
++++ b/src/agent_sandbox/pool/model_verify_policy.rs
+@@ -141,3 +141,3 @@
+ pub fn pool_array_length(observed: usize, desired: usize) -> bool {
+-    observed == desired
++    observed <= desired
+ }

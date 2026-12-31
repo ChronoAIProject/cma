@@ -1,0 +1,6 @@
+--- a/src/agent_sandbox/pool/model_verify_policy.rs
++++ b/src/agent_sandbox/pool/model_verify_policy.rs
+@@ -41,3 +41,2 @@
+         && matches!(observed.uid, Some(uid) if !uid.is_empty())
+-        && matches!(observed.resource_version, Some(version) if !version.is_empty())
+         && !observed.deleting

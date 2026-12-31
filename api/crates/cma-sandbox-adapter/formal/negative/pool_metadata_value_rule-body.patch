@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/model_verify_policy.rs
++++ b/src/agent_sandbox/pool/model_verify_policy.rs
+@@ -57,3 +57,3 @@
+ pub fn pool_metadata_value(observed: Option<&str>, desired: &str) -> bool {
+-    optional_pool_text_matches(observed, Some(desired))
++    observed.is_some()
+ }

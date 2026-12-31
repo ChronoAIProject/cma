@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/model_verify_policy_spec.rs
++++ b/src/agent_sandbox/pool/model_verify_policy_spec.rs
+@@ -64,3 +64,3 @@
+ pub open spec fn pool_array_length_rule(observed: usize, desired: usize, result: bool) -> bool {
+-    result <==> observed == desired
++    result <==> observed <= desired
+ }

@@ -39,7 +39,10 @@ mod scheduling;
 
 pub use agent_sandbox::{capacity, capacity_config_rules, capacity_model};
 pub use agent_sandbox::{create_outcome, native_connection_retry, pods, readiness_observation};
-pub use agent_sandbox::pool::{quantity as pool_quantity, retiring_pod, retiring_pod_policy};
+pub use agent_sandbox::pool::{
+    model_verify as pool_model_verify, model_verify_policy as pool_model_verify_policy,
+    quantity as pool_quantity, retiring_pod, retiring_pod_policy,
+};
 pub use agent_sandbox::{termination, termination_policy};
 pub use agent_sandbox::pool::{
     association as pool_association, metric_controller, metric_controller_policy, v2_trace,

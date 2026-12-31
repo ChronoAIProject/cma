@@ -1,0 +1,10 @@
+--- a/src/agent_sandbox/pool/model_verify_policy.rs
++++ b/src/agent_sandbox/pool/model_verify_policy.rs
+@@ -91,7 +91,2 @@
+         NetworkPolicyComparison::ExactPolicyAndManagement
+-    } else if !matches!(
+-        observed_policy,
+-        MissingNetworkPolicy::Absent | MissingNetworkPolicy::Null
+-    ) {
+-        NetworkPolicyComparison::Refuse
+     } else if desired_management.is_some() {

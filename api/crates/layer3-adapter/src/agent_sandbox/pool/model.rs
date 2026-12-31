@@ -3,11 +3,35 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 pub(super) use super::home_origin::{digest, recorded_digest};
-pub(crate) use super::model_verify::contains;
-pub(super) use super::model_verify::{verify, verify_identity, verify_spec};
 pub use super::pod_policy::NativePoolPodPolicy;
 use super::{rejected, AgentSandboxConfig, Result, API_VERSION, DIGEST_ANNOTATION, OWNER_LABEL};
 use crate::{HomeVolumePolicy, HomeVolumeRequest, RuntimeImage};
+pub(crate) use cma_sandbox_adapter::pool_model_verify::contains;
+use cma_sandbox_adapter::pool_model_verify::{self, PoolVerificationError};
+
+pub(super) fn verify(actual: &DynamicObject, desired: &DynamicObject) -> Result<()> {
+    pool_model_verify::verify(actual, desired).map_err(pool_verification_error)
+}
+
+pub(super) fn verify_identity(actual: &DynamicObject, desired: &DynamicObject) -> Result<()> {
+    pool_model_verify::verify_identity(actual, desired).map_err(pool_verification_error)
+}
+
+pub(super) fn verify_spec(actual: &DynamicObject, desired: &DynamicObject) -> Result<()> {
+    pool_model_verify::verify_spec(actual, desired).map_err(pool_verification_error)
+}
+
+fn pool_verification_error(error: PoolVerificationError) -> crate::AdapterError {
+    match error {
+        PoolVerificationError::Identity => rejected("native pool resource identity does not match"),
+        PoolVerificationError::ConfigurationDrift => {
+            crate::AdapterError::NativePoolConfigurationDrift
+        }
+        PoolVerificationError::Conflict => {
+            rejected("native pool resource conflicts with its recorded configuration")
+        }
+    }
+}
 
 pub(super) const POOL_OP_FENCE_ANNOTATION: &str = "cma/pool-op-fence";
 pub(super) const CLAIM_OP_ID_ANNOTATION: &str = "cma/op-id";

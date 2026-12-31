@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/model_verify_policy.rs
++++ b/src/agent_sandbox/pool/model_verify_policy.rs
+@@ -121,3 +121,3 @@
+         init: parent.init || name == "initContainers",
+-        limits: (parent.limits || name == "limits") && name != "requests",
++        limits: parent.limits || name == "limits",
+         readiness: parent.readiness || name == "readinessProbe",

@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/model_verify_policy_spec.rs
++++ b/src/agent_sandbox/pool/model_verify_policy_spec.rs
+@@ -60,3 +60,3 @@
+     result <==> (empty_array || boolean == Some(false) && super::quantity::omitted_false_rule(name, true)
+-        || parent.readiness && name@ == "timeoutSeconds"@ && unsigned == Some(5u64))
++        || name@ == "timeoutSeconds"@ && unsigned == Some(5u64))
+ }

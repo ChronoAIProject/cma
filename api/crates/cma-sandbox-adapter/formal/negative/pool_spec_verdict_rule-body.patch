@@ -1,0 +1,9 @@
+--- a/src/agent_sandbox/pool/model_verify_policy.rs
++++ b/src/agent_sandbox/pool/model_verify_policy.rs
+@@ -198,5 +198,3 @@
+         PoolSpecVerdict::Matches
+-    } else if optional_pool_text_matches(kind, Some("SandboxTemplate"))
+-        || optional_pool_text_matches(kind, Some("SandboxWarmPool"))
+-    {
++    } else if kind.is_some() {
+         PoolSpecVerdict::ConfigurationDrift

@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/model_verify_policy.rs
++++ b/src/agent_sandbox/pool/model_verify_policy.rs
+@@ -136,3 +136,3 @@
+         || (boolean == Some(false) && omitted_false_defaults(name))
+-        || (parent.readiness && name == "timeoutSeconds" && unsigned == Some(5))
++        || (name == "timeoutSeconds" && unsigned == Some(5))
+ }

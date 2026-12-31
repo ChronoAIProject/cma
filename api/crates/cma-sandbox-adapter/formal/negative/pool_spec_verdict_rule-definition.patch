@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/model_verify_policy_spec.rs
++++ b/src/agent_sandbox/pool/model_verify_policy_spec.rs
+@@ -93,3 +93,3 @@
+ pub open spec fn pool_spec_verdict_rule(kind: Option<&str>, matches_spec: bool, result: PoolSpecVerdict) -> bool {
+-    let drift_kind = optional_pool_text_rule(kind, Some("SandboxTemplate"), true) || optional_pool_text_rule(kind, Some("SandboxWarmPool"), true);
++    let drift_kind = kind.is_some();
+     &&& ((result is Matches) <==> matches_spec)

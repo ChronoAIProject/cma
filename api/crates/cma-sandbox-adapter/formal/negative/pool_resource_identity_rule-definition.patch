@@ -1,0 +1,6 @@
+--- a/src/agent_sandbox/pool/model_verify_policy_spec.rs
++++ b/src/agent_sandbox/pool/model_verify_policy_spec.rs
+@@ -11,3 +11,2 @@
+         &&& observed.uid.is_some() && observed.uid.unwrap()@.len() > 0
+-        &&& observed.resource_version.is_some() && observed.resource_version.unwrap()@.len() > 0
+         &&& !observed.deleting

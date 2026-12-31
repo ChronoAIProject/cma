@@ -481,6 +481,40 @@ items = [
     "pool_quantity::quantity_scale",
 ]
 
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Check native warm-pool resource identity, compare its submitted spec and preserve the drift category."
+items = [
+    "pool_model_verify",
+    "pool_model_verify::verify",
+    "pool_model_verify::verify_identity",
+    "pool_model_verify::verify_spec",
+    "pool_model_verify::contains",
+    "pool_model_verify::PoolVerificationError",
+    "pool_model_verify::PoolVerificationError::Identity",
+    "pool_model_verify::PoolVerificationError::ConfigurationDrift",
+    "pool_model_verify::PoolVerificationError::Conflict",
+    "pool_model_verify_policy",
+    "pool_model_verify_policy::ObservedPoolIdentity",
+    "pool_model_verify_policy::DesiredPoolIdentity",
+    "pool_model_verify_policy::pool_resource_identity",
+    "pool_model_verify_policy::optional_pool_text_matches",
+    "pool_model_verify_policy::pool_metadata_value",
+    "pool_model_verify_policy::MissingNetworkPolicy",
+    "pool_model_verify_policy::DefaultNetworkManagement",
+    "pool_model_verify_policy::NetworkPolicyComparison",
+    "pool_model_verify_policy::network_policy_comparison",
+    "pool_model_verify_policy::SpecPath",
+    "pool_model_verify_policy::child_spec_path",
+    "pool_model_verify_policy::omitted_spec_field",
+    "pool_model_verify_policy::pool_array_length",
+    "pool_model_verify_policy::pool_number_comparison",
+    "pool_model_verify_policy::QuantityComparison",
+    "pool_model_verify_policy::pool_spec_quantity",
+    "pool_model_verify_policy::PoolSpecVerdict",
+    "pool_model_verify_policy::pool_spec_verdict",
+]
+
 [[package.metadata.cma.does_not]]
 check = "person"
 text = "Keep neutral adapter contracts, provider transport, request extensions, retry middleware and runtime execution with their owners. Return fixed labels so diagnostics carry no raw scheduler text."
