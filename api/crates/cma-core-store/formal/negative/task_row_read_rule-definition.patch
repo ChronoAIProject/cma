@@ -1,0 +1,7 @@
+--- a/src/agent_task_status/rules_spec.rs
++++ b/src/agent_task_status/rules_spec.rs
+@@ -26,3 +26,3 @@
+     if !(latest is Absent || latest is Fits) { task_column_rule(latest, read) }
+-    else if !(gap is Absent || gap is Fits) { task_column_rule(gap, read) }
++    else if !(gap is Absent || gap is Fits) { task_column_rule(gap, read) || task_column_rule(pending, read) }
+     else { task_column_rule(pending, read) }

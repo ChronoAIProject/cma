@@ -1,4 +1,5 @@
 use crate::store::transaction_terminal::GuardedTerminal as _;
+use cma_core_store::agent_task_status;
 use std::time::Duration;
 
 use layer2_core::resource_access::{ResourceAccessStoreError, ResourceOwner};
@@ -195,7 +196,7 @@ async fn read_statuses(
                 .ok_or(ResourceAccessStoreError::Corrupt)
         })
         .collect::<Result<Vec<_>, _>>()?;
-    let statuses = super::agent_task_status::read_many(store, agents, session)
+    let statuses = agent_task_status::batch::read_many(store.core(), agents, session)
         .await
         .map_err(|_| ResourceAccessStoreError::Unavailable)?;
     for row in rows {

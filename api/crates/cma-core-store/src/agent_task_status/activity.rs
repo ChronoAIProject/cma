@@ -6,11 +6,12 @@ use crate::{
 use layer2_core::sandbox::{
     store::SandboxStoreError,
     task_activity::{TaskActivityEvidence, TASK_ACTIVITY_TYPES},
-    Agent, AgentLogKind,
+    Agent,
 };
 use mongodb::bson::{doc, Bson, Document};
 
 pub mod rules;
+use super::started_turn;
 use rules::{
     active_start_matches, activity_evidence, activity_row_current, evidence_row, EvidenceRow,
 };
@@ -77,12 +78,12 @@ fn active_start(agent: &Agent, row: &Document) -> Option<String> {
         return None;
     };
     let entry = read_entry(start.get_document("full_start").ok()?).ok()?;
-    let started = match &entry.kind {
-        AgentLogKind::TurnStarted { turn_sequence, .. } => Some(*turn_sequence),
-        _ => None,
-    };
     active_start_matches(
-        (entry.agent_id.as_str(), entry.seq, started),
+        (
+            entry.agent_id.as_str(),
+            entry.seq,
+            started_turn(&entry.kind),
+        ),
         (agent.id.as_str(), agent.conversation.last_seq, turn),
     )
     .then_some(entry.appended_at)

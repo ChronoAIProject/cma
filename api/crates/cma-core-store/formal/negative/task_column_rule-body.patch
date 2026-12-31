@@ -1,0 +1,7 @@
+--- a/src/agent_task_status/rules.rs
++++ b/src/agent_task_status/rules.rs
+@@ -78,3 +78,3 @@
+         EvidenceSize::Absent | EvidenceSize::Fits => RowRead::Decode,
+-        EvidenceSize::Large => RowRead::Sequential,
++        EvidenceSize::Large => RowRead::Decode,
+         EvidenceSize::Unreadable => RowRead::Refuse,
