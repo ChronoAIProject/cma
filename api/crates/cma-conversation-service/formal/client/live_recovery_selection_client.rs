@@ -1,7 +1,8 @@
 use cma_conversation_service::live_recovery_selection::{
     live_recovery_attachment, live_recovery_watermark, lost_recording, publication_lost,
     reconnect_source, reconnect_target_matches,
-    registry_authority_admitted, registry_watermark_order, AttachmentIdentity, AttachmentSlot,
+    registry_authority_admitted, registry_remove_fenced, registry_replacement,
+    registry_watermark_order, AttachmentIdentity, AttachmentSlot,
     ConnectionEnd, RegistryWatermarkOrder,
 };
 
@@ -115,6 +116,31 @@ pub fn check_publication_lost(
     assert(!still_current);
     let result = publication_lost(published, staged, authority, watermark);
     assert(result ==> !published && watermark == Some((authority.0, authority.1, true)));
+}
+
+pub fn check_registry_replacement(candidate: (&str, u64, u64), retained: (&str, u64, u64)) {
+    proof { reveal_strlit("old"); reveal_strlit("new"); }
+    let stale = registry_replacement(("new", 3, 4), ("old", 3, 5));
+    assert(stale is Stale); // checks registry_replacement_rule with check_registry_replacement in live_recovery_selection::registry_replacement_and_removal_preserve_fence_order
+    let mismatch = registry_replacement(("new", 3, 5), ("old", 3, 5));
+    assert(mismatch is ConversationMismatch);
+    let allowed = registry_replacement(("new", 4, 1), ("old", 3, 5));
+    assert(allowed is Allowed);
+    let result = registry_replacement(candidate, retained);
+    assert(result is ConversationMismatch ==> candidate.1 == retained.1 && candidate.0@ != retained.0@);
+}
+
+pub fn check_registry_remove_fenced(retained: (u64, u64), generation: Option<u64>, fence: u64) {
+    let other = registry_remove_fenced((3, 4), Some(2), 4);
+    assert(!other); // checks registry_remove_fenced_rule with check_registry_remove_fenced in live_recovery_selection::registry_replacement_and_removal_preserve_fence_order
+    let exact = registry_remove_fenced((3, 4), Some(3), 4);
+    assert(exact);
+    let wildcard = registry_remove_fenced((3, 4), None, 5);
+    assert(wildcard);
+    let newer = registry_remove_fenced((3, 5), None, 4);
+    assert(!newer);
+    let result = registry_remove_fenced(retained, generation, fence);
+    assert(result ==> retained.1 <= fence);
 }
 
 }

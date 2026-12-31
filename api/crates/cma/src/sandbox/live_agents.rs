@@ -427,18 +427,16 @@ fn validate_replacement(
     runtime_generation: u64,
     authority_fence: u64,
 ) -> Result<(), LiveAgentRegistryError> {
-    if existing.runtime_generation > runtime_generation
-        || (existing.runtime_generation == runtime_generation
-            && existing.authority_fence > authority_fence)
-    {
-        return Err(LiveAgentRegistryError::StaleGeneration);
+    use cma_conversation_service::live_recovery_selection::{registry_replacement, RegistryReplacement};
+
+    match registry_replacement(
+        (conversation_id, runtime_generation, authority_fence),
+        (&existing.conversation_id, existing.runtime_generation, existing.authority_fence),
+    ) {
+        RegistryReplacement::Stale => Err(LiveAgentRegistryError::StaleGeneration),
+        RegistryReplacement::ConversationMismatch => Err(LiveAgentRegistryError::ConversationMismatch),
+        RegistryReplacement::Allowed => Ok(()),
     }
-    if existing.runtime_generation == runtime_generation
-        && existing.conversation_id != conversation_id
-    {
-        return Err(LiveAgentRegistryError::ConversationMismatch);
-    }
-    Ok(())
 }
 
 fn exact_authority(entry: &RegistryEntry, runtime_generation: u64, authority_fence: u64) -> bool {
@@ -491,8 +489,11 @@ fn remove_fenced_entry(
     authority_fence: u64,
 ) {
     let should_remove = entries.get(agent_id).is_some_and(|entry| {
-        runtime_generation.is_none_or(|generation| entry.runtime_generation == generation)
-            && entry.authority_fence <= authority_fence
+        cma_conversation_service::live_recovery_selection::registry_remove_fenced(
+            (entry.runtime_generation, entry.authority_fence),
+            runtime_generation,
+            authority_fence,
+        )
     });
     if should_remove {
         if let Some(entry) = entries.remove(agent_id) {

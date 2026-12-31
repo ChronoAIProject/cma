@@ -151,3 +151,43 @@ pub fn publication_lost(
         && matches!(watermark, Some((generation, fence, true))
             if generation == authority.0 && fence == authority.1)
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RegistryReplacement {
+    Stale,
+    ConversationMismatch,
+    Allowed,
+}
+
+// Rule — An older authority is stale. Within the same generation the conversation must match.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures registry_replacement_rule(candidate, retained, result),
+))]
+pub fn registry_replacement(
+    candidate: (&str, u64, u64),
+    retained: (&str, u64, u64),
+) -> RegistryReplacement {
+    if matches!(
+        registry_watermark_order((candidate.1, candidate.2), (retained.1, retained.2)),
+        RegistryWatermarkOrder::Older
+    ) {
+        RegistryReplacement::Stale
+    } else if candidate.1 == retained.1 && candidate.0 != retained.0 {
+        RegistryReplacement::ConversationMismatch
+    } else {
+        RegistryReplacement::Allowed
+    }
+}
+
+// Rule — Remove a retained entry at or below the fence when the optional generation matches.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures registry_remove_fenced_rule(retained, generation, fence, result),
+))]
+pub fn registry_remove_fenced(retained: (u64, u64), generation: Option<u64>, fence: u64) -> bool {
+    let matches_generation = match generation {
+        Some(expected) => retained.0 == expected,
+        None => true,
+    };
+    matches_generation && retained.1 <= fence
+}

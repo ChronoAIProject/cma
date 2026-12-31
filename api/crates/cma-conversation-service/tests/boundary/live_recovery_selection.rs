@@ -95,3 +95,21 @@ fn publication_recovery_requires_the_original_fence() {
     assert!(!publication_lost(false, false, authority, Some((3, 4, false))));
     assert!(!publication_lost(false, false, authority, None));
 }
+
+#[test]
+fn registry_replacement_and_removal_preserve_fence_order() {
+    use cma_conversation_service::live_recovery_selection::{
+        registry_remove_fenced, registry_replacement, RegistryReplacement,
+    };
+
+    let retained = ("old", 3, 5);
+    assert_eq!(registry_replacement(("new", 3, 4), retained), RegistryReplacement::Stale);
+    assert_eq!(registry_replacement(("new", 3, 5), retained), RegistryReplacement::ConversationMismatch);
+    assert_eq!(registry_replacement(("old", 3, 5), retained), RegistryReplacement::Allowed);
+    assert_eq!(registry_replacement(("new", 4, 1), retained), RegistryReplacement::Allowed);
+
+    assert!(!registry_remove_fenced((3, 4), Some(2), 4));
+    assert!(registry_remove_fenced((3, 4), Some(3), 4));
+    assert!(registry_remove_fenced((3, 4), None, 5));
+    assert!(!registry_remove_fenced((3, 5), None, 4));
+}

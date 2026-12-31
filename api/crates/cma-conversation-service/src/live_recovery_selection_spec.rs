@@ -79,4 +79,22 @@ pub open spec fn publication_lost_rule(
     result <==> !published && !staged && watermark == Some((authority.0, authority.1, true))
 }
 
+pub open spec fn registry_replacement_rule(
+    candidate: (&str, u64, u64), retained: (&str, u64, u64), result: RegistryReplacement,
+) -> bool {
+    let stale = registry_before((candidate.1, candidate.2), (retained.1, retained.2));
+    let different = candidate.1 == retained.1 && candidate.0@ != retained.0@;
+    match result {
+        RegistryReplacement::Stale => stale,
+        RegistryReplacement::ConversationMismatch => !stale && different,
+        RegistryReplacement::Allowed => !stale && !different,
+    }
+}
+
+pub open spec fn registry_remove_fenced_rule(
+    retained: (u64, u64), generation: Option<u64>, fence: u64, result: bool,
+) -> bool {
+    result <==> (generation is None || generation == Some(retained.0)) && retained.1 <= fence
+}
+
 }
