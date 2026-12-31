@@ -1,4 +1,3 @@
-diff --git a/src/shard_lifecycle.rs b/src/shard_lifecycle.rs
 --- a/src/shard_lifecycle.rs
 +++ b/src/shard_lifecycle.rs
 @@ -68,3 +68,3 @@
