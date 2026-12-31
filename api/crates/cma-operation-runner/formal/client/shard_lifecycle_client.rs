@@ -61,7 +61,7 @@ pub fn check_standalone_membership(local: &str, member: &Member) {
 
 pub fn check_shard_member_offset(sample_ms: i64, expiry_ms: i64) {
     let offset = shard_member_offset(sample_ms, expiry_ms);
-    let delta = expiry_ms as int - sample_ms as int;
+    let ghost delta = expiry_ms as int - sample_ms as int;
     assert(0 <= delta <= i64::MAX as int ==> offset as int == delta);
     let capped = shard_member_offset(i64::MIN, i64::MAX);
     assert(capped == i64::MAX as u64); // checks shard_member_offset_result with check_shard_member_offset in shard_lifecycle::member_offset_preserves_signed_saturation
