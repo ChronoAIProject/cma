@@ -2,7 +2,8 @@ use cma_runtime::ledger_publication::{
     conversion_intent_paths, conversion_manifest, conversion_recovery, observed_publication_entry,
     publication_barrier, publication_consumption, publication_descriptor_matches,
     publication_digest, publication_entry, publication_layout, ConversionManifestStep,
-    ConversionRecovery, PublicationBarrier, PublicationDescriptor, PublicationStep,
+    ConversionRecovery, PublicationBarrier, PublicationDescriptor, PublicationEntry,
+    PublicationStep,
 };
 
 #[test]
