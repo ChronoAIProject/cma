@@ -15,6 +15,7 @@ pub const MAX_ATTEMPTS: usize = 128;
 pub use crate::agent_skill_status::AgentSkillInstallStatus;
 
 pub mod material;
+pub use material::skill_operation_id;
 
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
@@ -129,9 +130,18 @@ impl AgentSkillInstallation {
 fn zero_retries(value: &u32) -> bool {
     *value == 0
 }
-// formal: open — Prove the exact one-based installation operation ID.
-pub fn skill_operation_id(index: usize) -> String {
-    format!("install-skill:{}", index + 1)
+
+/// Construct the pending installation from this Agent's retained work.
+// formal: core — Pass the actual work history, profile resolution and next fence. | agent_skill_records::material::pending_skill_installation
+pub fn admitted_intent(agent: &crate::agent::Agent, reference: SkillRef) -> AgentSkillInstallation {
+    let work = &agent.work;
+    material::pending_skill_installation(
+        &work.live_skills,
+        work.resolved_skills.as_deref(),
+        reference,
+        work.next_fence,
+    )
+    .expect("installation history fits a one-based index")
 }
 // formal: open — Prove exact retained and reserved skill ID and version rules.
 pub fn valid_reference(reference: &SkillRef) -> bool {

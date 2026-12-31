@@ -1,0 +1,7 @@
+--- a/src/agent_skill_records/material.rs
++++ b/src/agent_skill_records/material.rs
+@@ -128,3 +128,3 @@
+             operation_id: skill_operation_id(installations.len()),
+-            originating_fence: fence,
++            originating_fence: 0,
+         }),

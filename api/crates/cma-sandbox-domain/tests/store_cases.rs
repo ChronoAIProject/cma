@@ -1876,3 +1876,51 @@ fn workspace_ordinary_work_uses_retained_status_and_custody() {
     assert!(!workspace.is_initial_preparation());
     assert!(!workspace.is_unclaimed_initial_prepare());
 }
+
+#[test]
+fn skill_admission_carries_the_previous_material_and_next_fence() {
+    use cma_sandbox_domain::agent_skill_records::{
+        admitted_intent, skill_operation_id, AgentSkillInstallStatus, AgentSkillInstallation,
+    };
+    use cma_sandbox_domain::agent_work::ResolvedAgentSkill;
+    use cma_sandbox_domain::profiles::{SkillRef, SkillSource};
+    use cma_types::{SkillId, SubjectId};
+
+    let mut agent = sample_agent(&SubjectId("owner".into()), "2026-01-02T03:04:05Z");
+    let reference = SkillRef {
+        source: SkillSource::Ornn,
+        id: SkillId("locale".into()),
+        version: Some("v2".into()),
+    };
+    let previous = ResolvedAgentSkill {
+        source: SkillSource::Ornn,
+        id: reference.id.clone(),
+        name: Some("retained label".into()),
+        version: "v1".into(),
+        archive_sha256: "c".repeat(64),
+    };
+    agent.work.next_fence = 11;
+    agent.work.resolved_skills = Some(vec![previous.clone()]);
+    let first = admitted_intent(&agent, reference.clone());
+    assert_eq!(first.reference, reference);
+    assert_eq!(first.previous, Some(previous));
+    assert_eq!(first.preparation_retries, 0);
+    assert_eq!(first.status, AgentSkillInstallStatus::Pending);
+    assert_eq!(first.material, None);
+    assert_eq!(first.error, None);
+    let origin = first.origin.unwrap();
+    assert_eq!(origin.originating_fence, 11);
+    assert_eq!(origin.operation_id, "install-skill:1");
+    assert_eq!(skill_operation_id(127), "install-skill:128");
+
+    let unrelated = SkillRef {
+        id: SkillId("other".into()),
+        ..reference.clone()
+    };
+    agent.work.live_skills.push(AgentSkillInstallation::new(unrelated.clone()));
+    let second = admitted_intent(&agent, unrelated);
+    assert_eq!(second.previous, None);
+    let origin = second.origin.unwrap();
+    assert_eq!(origin.originating_fence, 11);
+    assert_eq!(origin.operation_id, "install-skill:2");
+}
