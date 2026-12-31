@@ -1,0 +1,7 @@
+--- a/src/configuration.rs
++++ b/src/configuration.rs
+@@ -79,3 +79,3 @@
+     match observed {
+-        ManagerFailureObservation::Ready(false) => ManagerFailureAction::ReadDraining,
++        ManagerFailureObservation::Ready(false) => ManagerFailureAction::Fail,
+         ManagerFailureObservation::Ready(true) | ManagerFailureObservation::Draining(true) => {

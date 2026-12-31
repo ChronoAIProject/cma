@@ -29,7 +29,10 @@ use crate::{
     store::MongoSandboxStore,
 };
 use cma_operation_runner::agent_ownership::receiver_containment::ContainedHandoffs;
-use cma_operation_runner::configuration::manager_registration_plan;
+use cma_operation_runner::configuration::{
+    manager_confirmation_is_current, manager_registration_plan, observe_manager_failure,
+    observe_manager_ready,
+};
 use cma_operation_runner::containment::IntentTimes;
 use cma_operation_runner::drain_episode::{DrainEpisode, DRAIN_EPISODE_CAP_NS};
 use cma_operation_runner::legacy_drain::{drain_legacy, lifecycle_drain_budget_ns};
@@ -102,7 +105,9 @@ impl AgentManager {
                     .ok_or("Agent Manager lifecycle drain is missing")?;
                 let remaining = until.saturating_duration_since(Instant::now());
                 lifecycle
-                    .drain(Duration::from_nanos(lifecycle_drain_budget_ns(remaining.as_nanos())))
+                    .drain(Duration::from_nanos(lifecycle_drain_budget_ns(
+                        remaining.as_nanos(),
+                    )))
                     .await
                     .map_err(|error| error.to_string())
             },
@@ -305,26 +310,37 @@ impl AgentManager {
         Ok(())
     }
 
+    // formal: core — Read the coordinator only while the local admission gate serves. | configuration::observe_manager_ready
     pub fn is_ready(&self) -> bool {
-        self.serving.load(Ordering::Acquire) && self.coordinator.is_ready()
+        observe_manager_ready(self.serving.load(Ordering::Acquire), || {
+            self.coordinator.is_ready()
+        })
     }
 
     fn confirm_ownership(&self, started: Instant) {
         *self.confirmed_ownership.lock().unwrap() = started;
     }
 
+    // formal: core — When ready, compare the loss sample with the admission confirmation under the existing lock. | configuration::manager_confirmation_is_current
     pub(crate) fn confirmed_since(&self, loss: Instant) -> bool {
-        self.is_ready() && *self.confirmed_ownership.lock().unwrap() >= loss
+        self.is_ready()
+            && manager_confirmation_is_current(
+                loss.saturating_duration_since(*self.confirmed_ownership.lock().unwrap())
+                    .as_nanos(),
+            )
     }
 
     pub(crate) fn failed_by_expiry(&self) -> bool {
         self.failed_by_expiry.load(Ordering::Acquire)
     }
 
+    // formal: core — Poll failure with drain status read only after the coordinator is unready. | configuration::observe_manager_failure
     pub async fn failed(&self) {
         let mut failure = self.coordinator.failure_signal();
         loop {
-            if !self.coordinator.is_ready() && !self.coordinator.is_draining() {
+            if observe_manager_failure(self.coordinator.is_ready(), || {
+                self.coordinator.is_draining()
+            }) {
                 self.coordinator.fail().await;
                 return;
             }

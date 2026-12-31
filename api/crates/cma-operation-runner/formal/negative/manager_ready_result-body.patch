@@ -1,0 +1,7 @@
+--- a/src/configuration.rs
++++ b/src/configuration.rs
+@@ -46,3 +46,3 @@
+     match observed {
+-        ManagerReadyObservation::Serving(true) => ManagerReadyAction::ReadCoordinator,
++        ManagerReadyObservation::Serving(true) => ManagerReadyAction::NotReady,
+         ManagerReadyObservation::Coordinator(true) => ManagerReadyAction::Ready,

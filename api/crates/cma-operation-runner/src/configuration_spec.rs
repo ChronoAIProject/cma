@@ -9,4 +9,22 @@ pub open spec fn manager_registration_plan_result(
     &&& (plan.enable_legacy_receiver_containment <==> !contains_failures && receiver_only)
 }
 
+pub open spec fn manager_ready_result(observed: ManagerReadyObservation, result: ManagerReadyAction) -> bool {
+    &&& (result is ReadCoordinator <==> observed matches ManagerReadyObservation::Serving(true))
+    &&& (result is Ready <==> observed matches ManagerReadyObservation::Coordinator(true))
+    &&& (result is NotReady <==> (observed matches ManagerReadyObservation::Serving(false)
+        || observed matches ManagerReadyObservation::Coordinator(false)))
+}
+
+pub open spec fn manager_confirmation_result(after_confirmation_ns: u128, result: bool) -> bool {
+    result <==> !(after_confirmation_ns > 0)
+}
+
+pub open spec fn manager_failure_result(observed: ManagerFailureObservation, result: ManagerFailureAction) -> bool {
+    &&& (result is ReadDraining <==> observed matches ManagerFailureObservation::Ready(false))
+    &&& (result is Fail <==> observed matches ManagerFailureObservation::Draining(false))
+    &&& (result is Wait <==> (observed matches ManagerFailureObservation::Ready(true)
+        || observed matches ManagerFailureObservation::Draining(true)))
+}
+
 }

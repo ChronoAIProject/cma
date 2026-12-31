@@ -1,4 +1,7 @@
-use cma_operation_runner::configuration::manager_registration_plan;
+use cma_operation_runner::configuration::{
+    manager_confirmation_is_current, manager_failure_action, manager_ready_action,
+    manager_registration_plan, ManagerFailureObservation, ManagerReadyObservation,
+};
 
 verus! {
 
@@ -9,6 +12,33 @@ pub fn check_manager_registration_plan(contains_failures: bool, receiver_only: b
     let ghost exact = plan.contains_failures == contains_failures
         && (plan.enable_legacy_receiver_containment <==> !contains_failures && receiver_only);
     assert(exact && both_flags.contains_failures && !both_flags.enable_legacy_receiver_containment && legacy_only.enable_legacy_receiver_containment); // checks manager_registration_plan_result with check_manager_registration_plan in configuration::manager_registration_preserves_both_containment_flags
+}
+
+pub fn check_manager_ready(observed: ManagerReadyObservation) {
+    let stopped = manager_ready_action(ManagerReadyObservation::Serving(false));
+    assert(stopped is NotReady); // checks manager_ready_result with check_manager_ready in configuration::manager_ready_and_failure_keep_the_observation_order
+    let serving = manager_ready_action(ManagerReadyObservation::Serving(true));
+    assert(serving is ReadCoordinator);
+    let result = manager_ready_action(observed);
+    assert(result is Ready <==> observed matches ManagerReadyObservation::Coordinator(true));
+}
+
+pub fn check_manager_confirmation(duration: u128) {
+    let equal = manager_confirmation_is_current(0);
+    assert(equal);
+    let stale = manager_confirmation_is_current(1);
+    assert(!stale); // checks manager_confirmation_result with check_manager_confirmation in configuration::manager_ready_and_failure_keep_the_observation_order
+    let result = manager_confirmation_is_current(duration);
+    assert(duration > 1 ==> !result);
+}
+
+pub fn check_manager_failure(observed: ManagerFailureObservation) {
+    let draining = manager_failure_action(ManagerFailureObservation::Draining(true));
+    assert(draining is Wait); // checks manager_failure_result with check_manager_failure in configuration::manager_ready_and_failure_keep_the_observation_order
+    let unavailable = manager_failure_action(ManagerFailureObservation::Ready(false));
+    assert(unavailable is ReadDraining);
+    let result = manager_failure_action(observed);
+    assert(observed matches ManagerFailureObservation::Draining(false) ==> result is Fail);
 }
 
 }
