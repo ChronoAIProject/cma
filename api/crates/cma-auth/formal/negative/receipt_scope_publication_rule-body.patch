@@ -1,10 +1,10 @@
 --- a/src/credential_claims.rs
 +++ b/src/credential_claims.rs
-@@ -427,4 +427,4 @@
-         None => Some((output, receipts)),
--        Some(_) => None,
+@@ -438,4 +438,4 @@
+         receipts,
+-        publish: first_failure.is_none(),
 -    }
 -}
-+        Some(_) => Some((output, receipts)),
++        publish: true,
 +    }
 +}

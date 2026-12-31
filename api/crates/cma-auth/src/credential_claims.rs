@@ -414,6 +414,15 @@ pub fn command_receipt_candidate(selected: &[u8; 32], observed: Option<&[u8; 32]
     }
 }
 
+/// Evidence remains owned by the request while it returns the selected outcome.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub struct ScopedReceiptResult<T, R> {
+    pub value: T,
+    pub receipts: Vec<R>,
+    pub publish: bool,
+}
+
 // Rule — Publish the original operation output and receipts only when no retained receipt failed rechecking.
 #[cfg_attr(verus_keep_ghost, verus_spec(publication =>
     ensures receipt_scope_publication_rule(output, receipts@, first_failure, publication),
@@ -422,9 +431,10 @@ pub fn scope_receipt_publication<T, R>(
     output: T,
     receipts: Vec<R>,
     first_failure: Option<usize>,
-) -> Option<(T, Vec<R>)> {
-    match first_failure {
-        None => Some((output, receipts)),
-        Some(_) => None,
+) -> ScopedReceiptResult<T, R> {
+    ScopedReceiptResult {
+        value: output,
+        receipts,
+        publish: first_failure.is_none(),
     }
 }

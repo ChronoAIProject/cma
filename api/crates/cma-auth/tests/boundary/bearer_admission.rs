@@ -187,16 +187,13 @@ fn command_scope_releases_only_current_receipts() {
     assert!(command_receipt_candidate(&selected, Some(&selected)));
     assert!(!command_receipt_candidate(&selected, None));
     assert!(!command_receipt_candidate(&selected, Some(&[1; 32])));
-    assert_eq!(
-        scope_receipt_publication(42, vec!["first", "second"], None),
-        Some((42, vec!["first", "second"]))
-    );
-    assert_eq!(
-        scope_receipt_publication(42, vec!["first", "second"], Some(1)),
-        None
-    );
-    assert_eq!(
-        scope_receipt_publication(42, Vec::<String>::new(), None),
-        Some((42, Vec::new()))
-    );
+    let admitted = scope_receipt_publication(42, vec!["first", "second"], None);
+    assert!(admitted.publish);
+    assert_eq!(admitted.value, 42);
+    assert_eq!(admitted.receipts, vec!["first", "second"]);
+    let stale = scope_receipt_publication(42, vec!["first", "second"], Some(1));
+    assert!(!stale.publish);
+    assert_eq!(stale.value, 42);
+    assert_eq!(stale.receipts, vec!["first", "second"]);
+    assert!(scope_receipt_publication(42, Vec::<String>::new(), None).publish);
 }

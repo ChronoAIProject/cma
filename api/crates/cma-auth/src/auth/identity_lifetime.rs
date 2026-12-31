@@ -191,17 +191,17 @@ pub(super) async fn scope_with_receipts<T, E>(
             };
             let receipts = CURRENT.with(|receipts| receipts.borrow().clone());
             let first_failure = receipts.iter().position(|receipt| !current(auth, receipt));
-            match crate::credential_claims::scope_receipt_publication(
+            let release = crate::credential_claims::scope_receipt_publication(
                 result,
                 receipts,
                 first_failure,
-            ) {
-                Some(publication) => Ok(Some(publication)),
-                None => {
-                    tracing::debug!(parent: None, event = "identity_evidence_changed",
-                    "Live identity evidence changed or expired during authorization");
-                    Err(expired())
-                }
+            );
+            if release.publish {
+                Ok(Some((release.value, release.receipts)))
+            } else {
+                tracing::debug!(parent: None, event = "identity_evidence_changed",
+                "Live identity evidence changed or expired during authorization");
+                Err(expired())
             }
         })
         .await

@@ -168,12 +168,11 @@ pub open spec fn command_receipt_candidate_rule(
 }
 
 pub open spec fn receipt_scope_publication_rule<T, R>(
-    output: T, receipts: Seq<R>, failed: Option<usize>, publication: Option<(T, Vec<R>)>,
+    output: T, receipts: Seq<R>, failed: Option<usize>, publication: ScopedReceiptResult<T, R>,
 ) -> bool {
-    match publication {
-        Some((released, retained)) => failed is None && released == output && retained@ =~= receipts,
-        None => failed is Some,
-    }
+    &&& publication.publish <==> failed is None
+    &&& publication.value == output
+    &&& publication.receipts@ =~= receipts
 }
 
 }

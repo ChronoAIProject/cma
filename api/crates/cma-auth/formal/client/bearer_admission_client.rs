@@ -168,10 +168,9 @@ pub fn check_receipt_scope(evidence: Vec<u64>, output: u64, failure: Option<usiz
     let released = scope_receipt_publication(output, evidence, failure);
     let clean = scope_receipt_publication(7u64, vec![13u64, 17u64], None);
     let stale = scope_receipt_publication(7u64, vec![13u64, 17u64], Some(0));
-    assert((released matches Some((value, receipts)) ==>
-        failure is None && value == output && receipts@ =~= original)
-        && (clean matches Some((value, receipts)) && value == 7 && receipts@ =~= seq![13u64, 17u64])
-        && stale is None); // checks receipt_scope_publication_rule with check_receipt_scope in bearer_admission::command_scope_releases_only_current_receipts
+    assert((released.publish <==> failure is None) && released.value == output && released.receipts@ =~= original
+        && clean.publish && clean.value == 7 && clean.receipts@ =~= seq![13u64, 17u64]
+        && !stale.publish && stale.value == 7 && stale.receipts@ =~= seq![13u64, 17u64]); // checks receipt_scope_publication_rule with check_receipt_scope in bearer_admission::command_scope_releases_only_current_receipts
 }
 
 }
