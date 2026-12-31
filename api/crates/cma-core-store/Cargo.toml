@@ -1530,3 +1530,21 @@ items = [
     "sandbox_transactions::image_update_admission::rules::image_admission_conflict",
     "sandbox_transactions::image_update_admission::rules::image_admission_filter_fields",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Select the retained Agent log collection or open the named majority fallback."
+items = [
+    "agent_log_segments::collection_lookup",
+    "agent_log_segments::collection_lookup::collection",
+    "agent_log_segments::collection_lookup::route",
+    "agent_log_segments::collection_lookup::route::CollectionRoute",
+    "agent_log_segments::collection_lookup::route::CollectionRoute::Heads",
+    "agent_log_segments::collection_lookup::route::CollectionRoute::Seals",
+    "agent_log_segments::collection_lookup::route::CollectionRoute::Publications",
+    "agent_log_segments::collection_lookup::route::CollectionRoute::Projections",
+    "agent_log_segments::collection_lookup::route::CollectionRoute::Evidence",
+    "agent_log_segments::collection_lookup::route::CollectionRoute::Audits",
+    "agent_log_segments::collection_lookup::route::CollectionRoute::AgentDatabase",
+    "agent_log_segments::collection_lookup::route::select",
+]
