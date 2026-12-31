@@ -1,5 +1,6 @@
 use super::{
     agent_log_legacy_proof::UnansweredStore,
+    agent_startup_claim::admitted,
     scripted_server::{accepted, found, server},
     startup_open_codec::{claim, historical_skill, payload},
 };
@@ -107,7 +108,7 @@ fn a_number_beyond_bson_is_refused_in_its_own_words() {
         corrupt("Agent log sequence")
     );
     assert_eq!(
-        refusal(|claim| claim.lease.admitted_fence = Some(LARGEST + 1)),
+        refusal(|claim| admitted(&mut claim.lease, Some(LARGEST + 1))),
         corrupt("Agent originating fence")
     );
 
@@ -149,7 +150,7 @@ fn a_number_beyond_bson_is_refused_in_its_own_words() {
         corrupt("Agent revision")
     );
     assert_eq!(
-        readback(|claim| claim.lease.admitted_fence = Some(LARGEST + 1), 7),
+        readback(|claim| admitted(&mut claim.lease, Some(LARGEST + 1)), 7),
         corrupt("Agent originating fence")
     );
     assert_eq!(
@@ -283,7 +284,7 @@ fn sign_in(code: &str) -> AgentLogKind {
 async fn recorded(row: AgentLogEntry, expected: &str) -> (bool, Vec<Document>) {
     let stored = log_document(&row).unwrap();
     let (client, commands) = server(move |name, command| match name {
-        "find" if command.get_str("find") == Ok("agents") => found([doc! {"last": 4_i64}]),
+        "find" if matches!(command.get_str("find"), Ok("agents")) => found([doc! {"last": 4_i64}]),
         "find" => found([stored.clone()]),
         _ => accepted(),
     })
@@ -368,7 +369,7 @@ async fn a_readback_continues_only_at_its_own_notice() {
     })
     .unwrap();
     let (client, _) = server(move |name, command| match name {
-        "find" if command.get_str("find") == Ok("agents") => found([doc! {"last": 4_i64}]),
+        "find" if matches!(command.get_str("find"), Ok("agents")) => found([doc! {"last": 4_i64}]),
         "find" => found([stored.clone()]),
         _ => accepted(),
     })

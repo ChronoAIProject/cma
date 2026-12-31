@@ -249,7 +249,7 @@ impl StartupStore for StartedStore {
         failure: &'a CommandFailure,
     ) -> Result<bool, CommandApplyError> {
         let (receipt, failed) = self.command.as_ref().expect("a claimed command");
-        assert_eq!(startup.get_str("op_id"), Ok("start-test"));
+        assert_eq!(startup.get_str("op_id").unwrap(), "start-test");
         assert_eq!((fence, command, hold), (1, receipt, None));
         assert_eq!(failure.at, AT);
         self.base.effect("command");
@@ -439,10 +439,10 @@ async fn a_starting_change_is_written_with_its_log() {
         );
         let fields = update.get_document("u").unwrap();
         let fields = fields.get_document("$set").unwrap();
-        assert_eq!(fields.get_str("status"), Ok("failed"));
-        assert_eq!(fields.get_i64("last_seq"), Ok(2));
+        assert_eq!(fields.get_str("status").unwrap(), "failed");
+        assert_eq!(fields.get_i64("last_seq").unwrap(), 2);
         let integrity = fields.get_document(INTEGRITY_FIELD).unwrap();
-        assert_eq!(integrity.get_i64("head_seq"), Ok(2));
+        assert_eq!(integrity.get_i64("head_seq").unwrap(), 2);
         if !refused {
             let written = sent(&commands, "insert", "documents");
             assert_eq!(written, log_document(&end.log).unwrap());

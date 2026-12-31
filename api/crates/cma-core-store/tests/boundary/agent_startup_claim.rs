@@ -44,6 +44,13 @@ fn lease(kind: MajorOpKind, admitted_at_ms: i64) -> ActiveOpLease {
     ActiveOpLease::successor(None, "start".into(), kind, "member".into(), admitted_at_ms).unwrap()
 }
 
+/// Give a lease the fence that admitted its operation. Only a takeover or its stored form sets it.
+pub(super) fn admitted(lease: &mut ActiveOpLease, fence: Option<u64>) {
+    let mut stored = serde_json::to_value(&*lease).unwrap();
+    stored["admitted_fence"] = fence.into();
+    *lease = serde_json::from_value(stored).unwrap();
+}
+
 /// One claim with its operation. Each case changes one fact of it.
 struct Case {
     leases: (ActiveOpLease, ActiveOpLease),
@@ -291,7 +298,7 @@ fn a_claim_filter_waits_for_the_clock_of_its_phase() {
             custody.live_filter().unwrap(),
         )
     };
-    context.lease.admitted_fence = None;
+    admitted(&mut context.lease, None);
     let absent = Bson::Document(doc! {"$exists": false});
     let (lease, mut filter) = filters(&context);
     let expected_lease = expected("fencing_rollback", absent.clone(), vec![live.clone()]);
@@ -304,7 +311,7 @@ fn a_claim_filter_waits_for_the_clock_of_its_phase() {
     let revision = revision[0].as_document().unwrap();
     assert_eq!(revision.get_array("$or").unwrap().len(), 2);
 
-    context.lease.admitted_fence = Some(1);
+    admitted(&mut context.lease, Some(1));
     context.lease.phase = OpExecPhase::Executing;
     assert_eq!(
         filters(&context).0,

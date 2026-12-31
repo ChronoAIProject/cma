@@ -237,8 +237,8 @@ fn a_failed_startup_shows_what_ended_it() {
     assert_eq!(first.failed_at.as_deref(), Some(AT));
     let proof = failure.purge_proof().unwrap();
     let proof = proof.as_document().unwrap();
-    assert_eq!(proof.get_str("kind"), Ok("agent_slot"));
-    assert_eq!(proof.get_i64("authority_fence"), Ok(2));
+    assert_eq!(proof.get_str("kind").unwrap(), "agent_slot");
+    assert_eq!(proof.get_i64("authority_fence").unwrap(), 2);
 
     let checkout = refused(&context, false);
     let failure = failed(&claim, &context, &checkout, RollbackCause::EffectRefused);
