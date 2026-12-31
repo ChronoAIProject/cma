@@ -1,91 +1,88 @@
-//! Removal admission after the Workspace and parent locks have been acquired.
+//! Build the removal admission for the already locked Workspace and children.
 
-use super::*;
-use mongodb::bson::Document;
+use layer2_core::sandbox::{
+    lifecycle::{ActiveOpLease, MajorOpKind},
+    store::SandboxStoreError,
+    Workspace, WorkspaceStatus,
+};
+use layer2_core::WorkspaceId;
+use mongodb::bson::{doc, Document};
 
-/// Install the removal operation while the caller holds the Workspace and parent locks.
-pub(in crate::store) async fn stage_workspace_removal(
-    store: &MongoSandboxStore,
-    session: &mut mongodb::ClientSession,
+use crate::sandbox_storage::signed;
+
+pub struct WorkspaceRemovalUpdate {
+    pub id: WorkspaceId,
+    pub lease: ActiveOpLease,
+    pub installation: RemovalInstallation,
+}
+
+pub enum RemovalInstallation {
+    Discarded {
+        expected_status: &'static str,
+        predicate: Document,
+        update: Document,
+    },
+    Preempt {
+        lease_document: Document,
+        update: Document,
+    },
+}
+
+pub fn prepare_workspace_removal(
     workspace: &mut Workspace,
-    predecessor: &Document,
     previous: Option<&ActiveOpLease>,
-    children: &RemovalChildren,
+    discarded: Option<&ActiveOpLease>,
     now: &str,
-) -> Result<ActiveOpLease, ApplyError> {
-    use crate::store::work_publication::workspace::guard_error;
-    use crate::store::workspace_prepare_recovery::{
-        discarded_initialization_lease, DISCARDED_INITIALIZATION_LEASE,
-    };
-    use cma_am_mongo_primitives::guarded::{
-        lifecycle_admission_filter, preempt_with_fence, PreemptionOutcome,
-    };
+    discarded_field: &str,
+    workspace_replacement_fields: fn(&Workspace) -> Result<Document, SandboxStoreError>,
+    children: impl FnOnce() -> Document,
+) -> Result<WorkspaceRemovalUpdate, SandboxStoreError> {
     let expected_status = workspace.status.name();
     let expected_revision = workspace.revision;
-    let discarded = discarded_initialization_lease(predecessor).map_err(ApplyError::Domain)?;
     let id = workspace.id.clone();
     workspace
         .transition(WorkspaceStatus::Removing, now.to_string(), None)
-        .map_err(|error| ApplyError::Domain(SandboxStoreError::Corrupt(error.to_string())))?;
+        .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
     workspace.work.reset_schedule(now.to_string());
     let admitted_at = mongodb::bson::DateTime::parse_rfc3339_str(now)
         .map_err(|_| {
-            ApplyError::Domain(SandboxStoreError::InvalidTransaction(
-                "invalid Workspace removal admission time",
-            ))
+            SandboxStoreError::InvalidTransaction("invalid Workspace removal admission time")
         })?
         .timestamp_millis();
     let mut lease = ActiveOpLease::successor(
-        previous.or(discarded.as_ref()),
+        previous.or(discarded),
         format!("workspace:{id}:remove:{}", workspace.revision),
         MajorOpKind::RemoveWorkspace,
         "workspace-admission".into(),
         admitted_at,
     )
-    .ok_or(ApplyError::Domain(SandboxStoreError::Conflict))?;
+    .ok_or(SandboxStoreError::Conflict)?;
     lease.lease_until_ms = admitted_at;
-    let mut fields = workspace_replacement_fields(workspace).map_err(ApplyError::Domain)?;
-    fields.insert("workspace_removal_victims", children.identities());
+    let mut fields = workspace_replacement_fields(workspace)?;
+    fields.insert("workspace_removal_victims", children());
     let lease_document = mongodb::bson::serialize_to_document(&lease)
-        .map_err(|error| ApplyError::Domain(SandboxStoreError::Corrupt(error.to_string())))?;
-    let cleanup = doc! {"workspace_effect_target": "", "workspace_operation_claim": "", DISCARDED_INITIALIZATION_LEASE: ""};
-    let outcome = if discarded.is_some() && previous.is_none() {
-        let filter = lifecycle_admission_filter(
-            id.as_str(),
-            None,
-            expected_status,
-            doc! {
-                "revision": signed(expected_revision, "Workspace removal predecessor revision")
-                    .map_err(|error| ApplyError::Domain(SandboxStoreError::Corrupt(error)))?,
-            },
-        )
-        .map_err(guard_error)?;
+        .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
+    let cleanup = doc! {"workspace_effect_target": "", "workspace_operation_claim": "", (discarded_field): ""};
+    let installation = if discarded.is_some() && previous.is_none() {
+        let predicate = doc! {
+            "revision": signed(expected_revision, "Workspace removal predecessor revision")
+                .map_err(SandboxStoreError::Corrupt)?,
+        };
         fields.insert("op_lease", lease_document);
-        let updated = store
-            .workspaces
-            .update_one(filter, doc! {"$set": fields, "$unset": cleanup})
-            .session(&mut *session)
-            .await
-            .map_err(ApplyError::Driver)?;
-        if updated.matched_count != 1 {
-            return Err(ApplyError::Domain(SandboxStoreError::Conflict));
-        }
-        PreemptionOutcome::Applied {
-            fence: lease.op_fence,
+        RemovalInstallation::Discarded {
+            expected_status,
+            predicate,
+            update: doc! {"$set": fields, "$unset": cleanup},
         }
     } else {
-        preempt_with_fence(
-            &store.workspaces,
-            session,
-            id.as_str(),
+        RemovalInstallation::Preempt {
             lease_document,
-            doc! {"$set": fields, "$unset": cleanup},
-        )
-        .await
-        .map_err(guard_error)?
+            update: doc! {"$set": fields, "$unset": cleanup},
+        }
     };
-    match outcome {
-        PreemptionOutcome::Applied { fence } if fence == lease.op_fence => Ok(lease),
-        _ => Err(ApplyError::Domain(SandboxStoreError::Conflict)),
-    }
+    Ok(WorkspaceRemovalUpdate {
+        id,
+        lease,
+        installation,
+    })
 }
