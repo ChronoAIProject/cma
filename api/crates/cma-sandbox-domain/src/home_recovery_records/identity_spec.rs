@@ -1,4 +1,7 @@
-use crate::runtime_update_records::retained_runtime_version_rule;
+use cma_types::resource_access::has_non_whitespace;
+use vstd::utf8::encode_utf8;
+
+use crate::runtime_update_records::has_control;
 
 verus! {
 
@@ -17,7 +20,8 @@ pub open spec fn home_recovery_position_valid(
 ) -> bool {
     let has_valid_notice = match recovery.resume_pause {
         Some(pause) => match &pause.notice {
-            Some(notice) => retained_runtime_version_rule(notice.as_str(), true),
+            Some(notice) => encode_utf8(notice@).len() <= 512
+                && has_non_whitespace(notice@) && !has_control(notice@),
             None => true,
         },
         None => true,
