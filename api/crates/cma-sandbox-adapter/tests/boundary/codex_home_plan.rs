@@ -48,13 +48,16 @@ fn codex_home_plan_boundaries() {
     assert!(codex_skill_claim(&[b'f'; 64], "archive"));
     assert!(!codex_skill_claim(&[b'f'; 63], "archive"));
     assert!(!codex_skill_claim(&[b'f'; 64], ""));
-    assert!(codex_skill_name(b"skill", 5));
-    assert!(codex_skill_name(&[b'a'; 256], 256));
-    assert!(!codex_skill_name(&[b'a'; 257], 257));
-    assert!(!codex_skill_name(b" skill", 5));
-    assert!(!codex_skill_name(b"a\x1f", 2));
-    assert!(!codex_skill_name("a\u{009f}".as_bytes(), 3));
-    assert!(codex_skill_name("ß".as_bytes(), 2));
+    assert!(!codex_skill_claim(&[b'f'; 64], " \t\u{2003}"));
+    assert!(codex_skill_claim(&[b'f'; 64], " \tarchive\u{2003}"));
+    assert!(codex_skill_name("skill"));
+    assert!(codex_skill_name(&"a".repeat(256)));
+    assert!(!codex_skill_name(&"a".repeat(257)));
+    assert!(!codex_skill_name(" skill"));
+    assert!(!codex_skill_name("skill\u{2003}"));
+    assert!(!codex_skill_name("a\x1f"));
+    assert!(!codex_skill_name("a\u{009f}"));
+    assert!(codex_skill_name("ß"));
 
     assert!(codex_fallback_link(false, false));
     assert!(!codex_fallback_link(true, false));

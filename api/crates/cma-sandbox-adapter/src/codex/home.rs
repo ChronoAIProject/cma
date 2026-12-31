@@ -74,9 +74,9 @@ pub fn render_agent_home(
     for skill in &request.skills {
         if !codex_home_component(skill.id.as_bytes())
             || !ids.insert(&skill.id)
-            || !codex_skill_claim(skill.archive_sha256.as_bytes(), skill.source_url.trim())
+            || !codex_skill_claim(skill.archive_sha256.as_bytes(), &skill.source_url)
             || skill.name.as_deref().is_some_and(|name| {
-                !codex_skill_name(name.as_bytes(), name.trim().len()) || !names.insert(name)
+                !codex_skill_name(name) || !names.insert(name)
             })
         {
             return Err(WireValueError::Rejected(format!(

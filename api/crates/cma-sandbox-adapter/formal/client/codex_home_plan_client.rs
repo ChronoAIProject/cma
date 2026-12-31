@@ -1,46 +1,62 @@
 use cma_sandbox_adapter::{codex_home_identity::codex_digest_byte, codex_home_plan::*};
 use vstd::prelude::*;
+use vstd::string::StringSliceAdditionalSpecFns;
+use vstd::utf8::{is_ascii_chars, is_ascii_chars_encode_utf8};
 
 verus! {
 
-pub fn check_skill_claim() {
+pub fn check_skill_claim(digest: &[u8], source: &str) {
+    let actual = codex_skill_claim(digest, source);
+    let ghost malformed = digest@.len() != 64
+        || (exists |i: int| 0 <= i < digest@.len()
+            && !(48 <= #[trigger] digest@[i] <= 57 || 65 <= digest@[i] <= 70 || 97 <= digest@[i] <= 102))
+        || (forall |i: int| 0 <= i < source@.len() ==> (#[trigger] source@[i]).is_whitespace());
+    assert(!actual == malformed); // checks codex_skill_claim_rule with codex_home_plan::check_skill_claim in codex_home_plan_boundaries
+
     let good = [b'f'; 64];
-    let short = [b'0'; 63];
-    let valid = codex_skill_claim(&good, "archive");
-    let bad_digest = codex_skill_claim(&short, "archive");
-    let missing = codex_skill_claim(&good, "");
+    let valid = codex_skill_claim(&good, "a");
+    let blank = codex_skill_claim(&good, " ");
     proof {
-        reveal_strlit("archive");
-        reveal_strlit("");
-        assert("archive"@.len() != 0 && ""@.len() == 0);
+        reveal_strlit("a");
+        reveal_strlit(" ");
+        assert("a"@ =~= seq!['a'] && " "@ =~= seq![' ']);
+        assert(!'a'.is_whitespace() && ' '.is_whitespace()) by (compute);
+        assert(exists |i: int| 0 <= i < "a"@.len() && !(#[trigger] "a"@[i]).is_whitespace()) by {
+            assert("a"@[0] == 'a');
+        };
+        assert forall |i: int| 0 <= i < " "@.len() implies (#[trigger] " "@[i]).is_whitespace() by {
+            assert(i == 0);
+        };
         assert(good@ =~= Seq::new(64, |_i: int| b'f'));
         assert(forall |i: int| 0 <= i < good@.len() ==> codex_digest_byte(#[trigger] good@[i]));
-        assert(short@.len() == 63);
     }
-    assert(valid && !bad_digest && !missing); // checks codex_skill_claim_rule with codex_home_plan::check_skill_claim in codex_home_plan_boundaries
+    assert(valid && !blank);
 }
 
-pub fn check_skill_name() {
-    let printable_bytes = [0xc3, 0x9f];
-    let control_bytes = [b'a', 0xc2, 0x9f];
-    let boundary = [b'a'; 256];
-    let excessive = [b'a'; 257];
-    let printable = codex_skill_name(&printable_bytes, 2);
-    let control = codex_skill_name(&control_bytes, 3);
-    let exact = codex_skill_name(&boundary, boundary.len());
-    let large = codex_skill_name(&excessive, excessive.len());
-    let trimmed = codex_skill_name(&printable_bytes, 1);
+pub fn check_skill_name(name: &str) {
+    let actual = codex_skill_name(name);
+    let ghost malformed = name.spec_bytes().len() == 0 || name.spec_bytes().len() > 256
+        || (name@.len() > 0 && (name@[0].is_whitespace() || name@[name@.len() - 1].is_whitespace()))
+        || (exists |i: int| 0 <= i < name@.len() && {
+            let scalar = (#[trigger] name@[i]) as u32;
+            scalar < 32 || 127 <= scalar < 160
+        });
+    assert(!actual == malformed); // checks codex_skill_name_rule with codex_home_plan::check_skill_name in codex_home_plan_boundaries
+
+    let normal = codex_skill_name("a");
+    let padded = codex_skill_name("a ");
     proof {
-        assert(boundary@ =~= Seq::new(256, |_i: int| b'a'));
-        assert(excessive@.len() == 257);
-        assert(forall |i: int| 0 <= i < boundary@.len() ==> !#[trigger] codex_control_at(boundary@, i));
-        assert forall |i: int| 0 <= i < printable_bytes@.len() implies !#[trigger] codex_control_at(printable_bytes@, i) by {
-            if i == 0 { assert(printable_bytes@[i] == 0xc3); }
-            else { assert(i == 1 && printable_bytes@[i] == 0x9f); }
-        };
-        assert(codex_control_at(control_bytes@, 1));
+        reveal_strlit("a");
+        reveal_strlit("a ");
+        assert("a"@ =~= seq!['a']);
+        assert("a "@ =~= seq!['a', ' ']);
+        assert(is_ascii_chars("a"@) && is_ascii_chars("a "@));
+        is_ascii_chars_encode_utf8("a"@);
+        is_ascii_chars_encode_utf8("a "@);
+        assert("a".spec_bytes() =~= seq![97u8] && "a ".spec_bytes() =~= seq![97u8, 32u8]);
+        assert(!'a'.is_whitespace() && ' '.is_whitespace()) by (compute);
     }
-    assert(printable && !control && exact && !large && !trimmed); // checks codex_skill_name_rule with codex_home_plan::check_skill_name in codex_home_plan_boundaries
+    assert(normal && !padded);
 }
 
 pub fn check_fallback(id_present: bool, name_present: bool) {

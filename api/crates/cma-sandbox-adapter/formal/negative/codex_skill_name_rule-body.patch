@@ -1,7 +1,7 @@
 --- a/src/codex/home_plan.rs
 +++ b/src/codex/home_plan.rs
-@@ -50,3 +50,3 @@
-     }
--    true
-+    false
+@@ -36,3 +36,3 @@
+ pub fn codex_skill_name(name: &str) -> bool {
+-    name.len() <= 256 && identifier(name)
++    name.len() < 256 && identifier(name)
  }

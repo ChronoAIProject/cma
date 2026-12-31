@@ -6,49 +6,46 @@ use vstd::prelude::*;
 include!("home_plan_spec.rs");
 
 use super::home_identity::codex_skill_digest;
+use cma_runtime_wire::provider_finality::identifier;
 
+// Rule — Recognize an archive digest and a source containing at least one non-whitespace scalar.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures codex_skill_claim_rule(digest, source, result)))]
 pub fn codex_skill_claim(digest: &[u8], source: &str) -> bool {
-    codex_skill_digest(digest) && !source.is_empty()
-}
-
-// Rust's `char::is_control` uses Unicode General Category Cc, the C0 and C1 controls.
-// https://doc.rust-lang.org/std/primitive.char.html#method.is_control
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures codex_skill_name_rule(bytes@, trimmed_length, result)))]
-pub fn codex_skill_name(bytes: &[u8], trimmed_length: usize) -> bool {
-    if bytes.is_empty() || bytes.len() > 256 || bytes.len() != trimmed_length {
+    if !codex_skill_digest(digest) {
         return false;
     }
+    let mut scalars = source.chars();
     #[cfg_attr(verus_keep_ghost, verus_spec(
-        invariant forall |i: int| 0 <= i < index ==> !#[trigger] codex_control_at(bytes@, i),
+        invariant
+            super::home_identity::codex_skill_digest_rule(digest, true),
+            codex_skill_source_prefix(
+                source@, vstd::std_specs::iter::IteratorSpec::remaining(&scalars),
+            ),
+        decreases vstd::std_specs::iter::IteratorSpec::remaining(&scalars).len()
     ))]
-    for index in 0..bytes.len() {
-        let byte = bytes[index];
-        if byte < 0x20 || byte == 0x7f {
+    loop {
+        let Some(scalar) = scalars.next() else {
+            return false;
+        };
+        if !scalar.is_whitespace() {
             #[cfg(verus_keep_ghost)]
             ::vstd::prelude::proof! {
-                assert(exists |i: int| 0 <= i < bytes@.len() && #[trigger] codex_control_at(bytes@, i)) by {
-                    assert(0 <= (index as int) < bytes@.len());
-                    assert(codex_control_at(bytes@, index as int));
-                };
+                let remaining = vstd::std_specs::iter::IteratorSpec::remaining(&scalars);
+                let index = source@.len() - remaining.len() - 1;
+                assert(0 <= index < source@.len());
+                assert(source@[index] == scalar);
+                assert(exists |i: int| 0 <= i < source@.len()
+                    && !(#[trigger] source@[i]).is_whitespace());
             }
-            return false;
-        }
-        if byte == 0xc2 && index + 1 < bytes.len() {
-            let next = bytes[index + 1];
-            if 0x80 <= next && next <= 0x9f {
-                #[cfg(verus_keep_ghost)]
-                ::vstd::prelude::proof! {
-                    assert(exists |i: int| 0 <= i < bytes@.len() && #[trigger] codex_control_at(bytes@, i)) by {
-                        assert(0 <= (index as int) < bytes@.len());
-                        assert(codex_control_at(bytes@, index as int));
-                    };
-                }
-                return false;
-            }
+            return true;
         }
     }
-    true
+}
+
+// Rule — Use the original UTF-8 string, trimming policy and 256-byte name limit.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures codex_skill_name_rule(name, result)))]
+pub fn codex_skill_name(name: &str) -> bool {
+    name.len() <= 256 && identifier(name)
 }
 
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures codex_fallback_link_rule(id_present, name_present, result)))]
