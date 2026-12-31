@@ -19,7 +19,7 @@ use super::{durability::majority_collection, sandbox_mongo as transaction, schem
 use crate::{config::CreationOutcomesConfig, store::transaction_terminal::GuardedTerminal};
 
 mod coverage_adapter;
-mod legacy;
+mod legacy_adapter;
 pub(super) mod publication;
 mod reads;
 mod validation;

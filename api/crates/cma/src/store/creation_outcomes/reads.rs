@@ -167,8 +167,6 @@ pub(super) fn unknown(reason: UnknownReason) -> Outcome {
     Outcome::Unknown { reason }
 }
 
-pub(super) use cma_core_store::creation_evidence::valid_sandbox_id;
-
 pub(super) fn outcome_name(result: &Result<Outcome, StatusCode>) -> &'static str {
     match result {
         Ok(Outcome::Created { .. }) => "created",
@@ -182,7 +180,7 @@ pub(super) fn outcome_name(result: &Result<Outcome, StatusCode>) -> &'static str
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use cma_core_store::creation_evidence::valid_sandbox_id;
 
     #[test]
     fn sandbox_id_is_an_exact_ascii_namespace_with_an_inclusive_suffix_limit() {

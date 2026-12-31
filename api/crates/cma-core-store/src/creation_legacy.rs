@@ -1,125 +1,188 @@
-use super::*;
-use cma_core_store::creation_evidence::{
-    has_no_existing_target, legacy_bootstrap_lookup, legacy_claim_lookup, legacy_claim_visible,
-    legacy_creation_sandbox, legacy_origin_absence, legacy_origin_lookup, legacy_receipt_bytes,
-    legacy_wire_evidence, requested_identifier_matches, LegacyWireEnvelope, LegacyWireEvidence,
-    RetainedCreationOrigin, RetainedReceipt, MAX_LEGACY_RECEIPT_BYTES,
-};
-use contract::{Algorithm, UnknownReason};
+//! What the rows from before the creation certificate still prove about one creation request.
+
+use std::time::Duration;
+
 use futures_util::TryStreamExt;
-use mongodb::bson::Bson;
+use mongodb::{
+    bson::{doc, spec::BinarySubtype, Bson, Document},
+    ClientSession, Database,
+};
 use serde::Deserialize;
 
-use reads::{unknown, valid_sandbox_id};
+use crate::creation_evidence::{
+    has_no_existing_target, legacy_bootstrap_lookup, legacy_claim_lookup, legacy_claim_visible,
+    legacy_creation_sandbox, legacy_origin_absence, legacy_origin_lookup, legacy_receipt_bytes,
+    legacy_wire_evidence, LegacyWireEnvelope, LegacyWireEvidence, RetainedCreationOrigin,
+    RetainedReceipt, MAX_LEGACY_RECEIPT_BYTES,
+};
+use crate::DOCUMENT_SCHEMA_VERSION as VERSION;
 
-impl CreationOutcomes {
-    pub(super) async fn legacy(
+pub mod rules;
+use rules::{
+    claim_answer, created_sandbox_exact, current_row, legacy_source, lifecycle_identity,
+    receipt_created, ClaimAnswer, ClaimFacts, IdentityAnswer, LegacySource, StoredClaim,
+};
+pub use rules::{LegacyGap, LegacyOperation, WireAlgorithm};
+
+/// One creation request as its caller describes it.
+#[derive(Clone, Copy)]
+pub struct LegacyRequest<'a> {
+    pub operation: LegacyOperation,
+    pub algorithm: WireAlgorithm,
+    pub owner: &'a str,
+    pub key: &'a str,
+    pub deployment: &'a str,
+    pub wire_digest: &'a str,
+    pub claim_id: Option<&'a str>,
+    pub operation_id: Option<&'a str>,
+}
+
+/// What the old rows prove.
+#[derive(Debug, PartialEq, Eq)]
+pub enum LegacyOutcome {
+    Gap(LegacyGap),
+    Created {
+        reference: String,
+        sandbox_id: String,
+        operation_id: Option<String>,
+    },
+    InProgress {
+        operation_id: Option<String>,
+    },
+}
+
+/// The old rows cannot be read, or they belong to another request.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LegacyRefusal {
+    Unavailable,
+    Conflict,
+}
+
+/// The collections with creation rows from before the certificate.
+#[derive(Clone, Copy)]
+pub struct LegacyCreation {
+    pub claims: &'static str,
+    pub operations: &'static str,
+    pub custody: bool,
+    pub io_budget: Duration,
+    pub work_version: fn(&Document) -> Result<(), String>,
+}
+
+// formal: no decision — Report every failed read as unavailable evidence.
+fn unavailable<E>(_: E) -> LegacyRefusal {
+    LegacyRefusal::Unavailable
+}
+
+// formal: core — Accept only a row of the current schema version. | creation_legacy::rules::current_row
+fn require_current(row: &Document) -> Result<(), LegacyRefusal> {
+    if current_row(row.get_i64("document_schema_version").ok(), VERSION) {
+        Ok(())
+    } else {
+        Err(LegacyRefusal::Unavailable)
+    }
+}
+
+impl LegacyCreation {
+    // formal: core — Read the claim of a Sandbox creation or the operation of an Agent bootstrap. | creation_legacy::rules::legacy_source
+    pub async fn resolve(
         &self,
         snapshot: &Database,
-        identity: &Identity<'_>,
-        query: &LookupRequest,
+        request: LegacyRequest<'_>,
         session: &mut ClientSession,
-    ) -> Result<Outcome, StatusCode> {
-        match identity.operation {
-            Operation::Sandbox if self.config.legacy_custody => {
-                Self::legacy_claim(snapshot, identity, query, session).await
-            }
-            Operation::Sandbox => Ok(unknown(UnknownReason::CoverageUnavailable)),
-            Operation::AgentBootstrap => {
-                Self::legacy_lifecycle(snapshot, identity, query, session).await
-            }
+    ) -> Result<LegacyOutcome, LegacyRefusal> {
+        match legacy_source(request.operation, self.custody) {
+            LegacySource::Claim => self.claim(snapshot, request, session).await,
+            LegacySource::NotCovered => Ok(LegacyOutcome::Gap(LegacyGap::CoverageUnavailable)),
+            LegacySource::Lifecycle => self.lifecycle(snapshot, request, session).await,
         }
     }
 
-    async fn legacy_claim(
-        snapshot: &Database,
-        identity: &Identity<'_>,
-        query: &LookupRequest,
-        session: &mut ClientSession,
-    ) -> Result<Outcome, StatusCode> {
-        let Some(row) = Self::read_claim(snapshot, identity, session).await? else {
-            return Ok(unknown(UnknownReason::NoDurableEvidence));
-        };
-        if identity.algorithm != Algorithm::Sha256Wire {
-            return Ok(unknown(UnknownReason::LegacyFingerprintUnavailable));
-        }
-        if query.claim_id.is_none() {
-            return Ok(unknown(UnknownReason::GenerationAmbiguous));
-        }
-        let Some(claim) = exact_claim(&row, query.claim_id.as_deref())? else {
-            return Ok(unknown(UnknownReason::GenerationAmbiguous));
-        };
-        check_fingerprint(&row, identity.wire_digest)?;
-        if row.get_bool("oversize").map_err(unavailable)? {
-            return Ok(unknown(UnknownReason::RecoveryRequired));
-        }
-        if let Some(bytes) = receipt(&row)? {
-            #[derive(Deserialize)]
-            struct Envelope {
-                status: u16,
-                body: Vec<u8>,
-            }
-            #[derive(Deserialize)]
-            struct Created {
-                id: String,
-                owner: String,
-            }
-            let outcome: Envelope = serde_json::from_slice(bytes).map_err(unavailable)?;
-            if outcome.status != 201 {
-                return Ok(unknown(UnknownReason::NoDurableEvidence));
-            }
-            let created: Created = serde_json::from_slice(&outcome.body).map_err(unavailable)?;
-            if !valid_sandbox_id(&created.id) || created.owner != identity.owner.as_str() {
-                return Err(StatusCode::SERVICE_UNAVAILABLE);
-            }
-            return Ok(Outcome::created(
-                &identity.digest(),
-                claim,
-                created.id,
-                None,
-            ));
-        }
-        if row.get_bool("live").map_err(unavailable)? {
-            Ok(Outcome::InProgress { operation_id: None })
-        } else {
-            Ok(unknown(UnknownReason::RecoveryRequired))
-        }
-    }
-
-    pub(super) async fn recover_cached(
+    // formal: core — Answer a Sandbox creation from its exact retained claim and receipt. | serde_json | Decode the stored response and its created Sandbox. | creation_legacy::rules::claim_answer
+    async fn claim(
         &self,
-        identity: &Identity<'_>,
-        begin: Begin,
-    ) -> Result<Begin, StatusCode> {
-        if identity.operation != Operation::Sandbox || !matches!(begin, Begin::Existing { .. }) {
-            return Ok(begin);
-        }
-        let mut session = self
-            .database
-            .client()
-            .start_session()
-            .await
-            .map_err(unavailable)?;
-        let Some(row) = Self::read_claim(&self.database, identity, &mut session).await? else {
-            return Ok(begin);
+        snapshot: &Database,
+        request: LegacyRequest<'_>,
+        session: &mut ClientSession,
+    ) -> Result<LegacyOutcome, LegacyRefusal> {
+        let Some(row) = self
+            .read_claim(snapshot, request.owner, request.key, session)
+            .await?
+        else {
+            return Ok(LegacyOutcome::Gap(LegacyGap::NoDurableEvidence));
         };
-        // This namespace is permanently single-generation and the exact identity
-        // was already accepted by the proof store.
-        let cached_response = receipt(&row)?.map(<[u8]>::to_vec);
-        Ok(Begin::Existing {
+        let facts = ClaimFacts {
+            claim: stored_claim(&row),
+            fingerprint: generic_bytes(row.get("fingerprint")),
+            oversize: row.get_bool("oversize").ok(),
+            receipt: receipt(&row),
+            live: row.get_bool("live").ok(),
+        };
+        let (claim, bytes) = match claim_answer(
+            request.algorithm,
+            request.claim_id,
+            request.wire_digest,
+            facts,
+        ) {
+            ClaimAnswer::Gap(gap) => return Ok(LegacyOutcome::Gap(gap)),
+            ClaimAnswer::Unreadable => return Err(LegacyRefusal::Unavailable),
+            ClaimAnswer::Conflict => return Err(LegacyRefusal::Conflict),
+            ClaimAnswer::InProgress => return Ok(LegacyOutcome::InProgress { operation_id: None }),
+            ClaimAnswer::Receipt(claim, bytes) => (claim, bytes),
+        };
+        #[derive(Deserialize)]
+        struct Envelope {
+            status: u16,
+            body: Vec<u8>,
+        }
+        #[derive(Deserialize)]
+        struct Created {
+            id: String,
+            owner: String,
+        }
+        let outcome: Envelope = serde_json::from_slice(bytes).map_err(unavailable)?;
+        if !receipt_created(outcome.status) {
+            return Ok(LegacyOutcome::Gap(LegacyGap::NoDurableEvidence));
+        }
+        let created: Created = serde_json::from_slice(&outcome.body).map_err(unavailable)?;
+        if !created_sandbox_exact(&created.id, &created.owner, request.owner) {
+            return Err(LegacyRefusal::Unavailable);
+        }
+        Ok(LegacyOutcome::Created {
+            reference: claim.to_owned(),
+            sandbox_id: created.id,
             operation_id: None,
-            cached_response,
         })
     }
 
-    async fn read_claim(
+    /// The stored response of an accepted Sandbox creation. The outer value is empty without a claim.
+    // formal: core — Return the retained response bytes only within the decode limit. | creation_evidence::legacy_receipt_bytes
+    pub async fn cached_response(
+        &self,
         database: &Database,
-        identity: &Identity<'_>,
+        owner: &str,
+        key: &str,
         session: &mut ClientSession,
-    ) -> Result<Option<Document>, StatusCode> {
+    ) -> Result<Option<Option<Vec<u8>>>, LegacyRefusal> {
+        let Some(row) = self.read_claim(database, owner, key, session).await? else {
+            return Ok(None);
+        };
+        // This namespace is permanently single-generation and the exact identity
+        // was already accepted by the proof store.
+        let bytes = legacy_receipt_bytes(receipt(&row)).ok_or(LegacyRefusal::Unavailable)?;
+        Ok(Some(bytes.map(<[u8]>::to_vec)))
+    }
+
+    // formal: core — Read the claim of exactly this owner and key, and leave out an expired one. | MongoDB | The server compares the stored times with its own clock. | creation_evidence::legacy_claim_visible
+    async fn read_claim(
+        &self,
+        database: &Database,
+        owner: &str,
+        key: &str,
+        session: &mut ClientSession,
+    ) -> Result<Option<Document>, LegacyRefusal> {
         let size =
             doc! {"$cond":[{"$eq":[{"$type":"$outcome"},"binData"]},{"$binarySize":"$outcome"},0]};
-        let lookup = legacy_claim_lookup(identity.owner.as_str(), identity.key);
+        let lookup = legacy_claim_lookup(owner, key);
         let (subject_field, subject) = lookup.subject;
         let (operation_field, operation) = lookup.operation;
         let (key_field, key) = lookup.key;
@@ -136,9 +199,9 @@ impl CreationOutcomes {
             }},
         ];
         let mut cursor = database
-            .collection::<Document>(super::super::operation::OPERATIONS)
+            .collection::<Document>(self.claims)
             .aggregate(pipeline)
-            .max_time(IO_BUDGET)
+            .max_time(self.io_budget)
             .session(&mut *session)
             .await
             .map_err(unavailable)?;
@@ -148,47 +211,39 @@ impl CreationOutcomes {
             .await
             .map_err(unavailable)?;
         let Some(row) = row else { return Ok(None) };
-        schema::require_current(
-            row.get_i64("document_schema_version")
-                .map_err(unavailable)?,
-        )
-        .map_err(unavailable)?;
+        require_current(&row)?;
         let visible = legacy_claim_visible(
             row.get_bool("expired").ok(),
             row.get_str("outcome_type").ok(),
             row.get_bool("retained").ok(),
         )
-        .ok_or(StatusCode::SERVICE_UNAVAILABLE)?;
+        .ok_or(LegacyRefusal::Unavailable)?;
         Ok(visible.then_some(row))
     }
 
-    async fn legacy_lifecycle(
+    // formal: core — Answer an Agent bootstrap from its exact operation and the Sandbox that it created. | creation_legacy::rules::lifecycle_identity
+    async fn lifecycle(
+        &self,
         snapshot: &Database,
-        identity: &Identity<'_>,
-        query: &LookupRequest,
+        request: LegacyRequest<'_>,
         session: &mut ClientSession,
-    ) -> Result<Outcome, StatusCode> {
-        let lookup = legacy_bootstrap_lookup(identity.owner.as_str(), identity.key);
+    ) -> Result<LegacyOutcome, LegacyRefusal> {
+        let lookup = legacy_bootstrap_lookup(request.owner, request.key);
         let (owner_field, owner) = lookup.owner;
         let (key_field, key) = lookup.key;
-        let row = snapshot.collection::<Document>(super::super::agent_lifecycle_operations::COLLECTION)
+        let row = snapshot.collection::<Document>(self.operations)
             .find_one(doc! { owner_field: owner, key_field: key })
             .projection(doc! {"status":1,"creation_wire":1,"sandbox_id":1,"document_schema_version":1,"input.request.sandbox_id":1,"input.request.workspace_id":1})
-            .max_time(IO_BUDGET).session(&mut *session).await.map_err(unavailable)?;
+            .max_time(self.io_budget).session(&mut *session).await.map_err(unavailable)?;
         let Some(row) = row else {
-            return Ok(unknown(UnknownReason::NoDurableEvidence));
+            return Ok(LegacyOutcome::Gap(LegacyGap::NoDurableEvidence));
         };
-        schema::require_current(
-            row.get_i64("document_schema_version")
-                .map_err(unavailable)?,
-        )
-        .map_err(unavailable)?;
+        require_current(&row)?;
         let operation_id = row.get_str("_id").map_err(unavailable)?;
-        if !contract::lower_hex(operation_id, 32) {
-            return Err(StatusCode::SERVICE_UNAVAILABLE);
-        }
-        if !requested_identifier_matches(query.operation_id.as_deref(), Some(operation_id)) {
-            return Err(StatusCode::CONFLICT);
+        match lifecycle_identity(operation_id, request.operation_id) {
+            IdentityAnswer::Exact => {}
+            IdentityAnswer::Unreadable => return Err(LegacyRefusal::Unavailable),
+            IdentityAnswer::Conflict => return Err(LegacyRefusal::Conflict),
         }
         let envelope = match row.get("creation_wire") {
             None => LegacyWireEnvelope::Missing,
@@ -197,29 +252,29 @@ impl CreationOutcomes {
         };
         match legacy_wire_evidence(
             envelope,
-            matches!(identity.algorithm, Algorithm::NyxidWire),
-            identity.deployment,
-            identity.wire_digest,
+            matches!(request.algorithm, WireAlgorithm::Nyxid),
+            request.deployment,
+            request.wire_digest,
             |wire| (wire.get_str("deployment").ok(), wire.get_str("digest").ok()),
         ) {
             LegacyWireEvidence::Exact => {}
             LegacyWireEvidence::Unavailable => {
-                return Ok(unknown(UnknownReason::LegacyFingerprintUnavailable))
+                return Ok(LegacyOutcome::Gap(LegacyGap::FingerprintUnavailable))
             }
-            LegacyWireEvidence::Malformed => return Err(StatusCode::SERVICE_UNAVAILABLE),
-            LegacyWireEvidence::Conflict => return Err(StatusCode::CONFLICT),
+            LegacyWireEvidence::Malformed => return Err(LegacyRefusal::Unavailable),
+            LegacyWireEvidence::Conflict => return Err(LegacyRefusal::Conflict),
         }
-        let request = row
+        let input = row
             .get_document("input")
             .and_then(|value| value.get_document("request"))
             .map_err(unavailable)?;
         if !has_no_existing_target(
-            !matches!(request.get("sandbox_id"), None | Some(Bson::Null)),
-            !matches!(request.get("workspace_id"), None | Some(Bson::Null)),
+            !matches!(input.get("sandbox_id"), None | Some(Bson::Null)),
+            !matches!(input.get("workspace_id"), None | Some(Bson::Null)),
         ) {
-            return Ok(unknown(UnknownReason::NoDurableEvidence));
+            return Ok(LegacyOutcome::Gap(LegacyGap::NoDurableEvidence));
         }
-        let lookup = legacy_origin_lookup(identity.owner.as_str(), operation_id);
+        let lookup = legacy_origin_lookup(request.owner, operation_id);
         let (owner_field, owner) = lookup.owner;
         let (kind_field, kind) = lookup.kind;
         let (operation_field, operation) = lookup.operation;
@@ -228,14 +283,14 @@ impl CreationOutcomes {
         let origin = snapshot.collection::<Document>("sandboxes")
             .find_one(doc! { owner_field: owner, kind_field: kind, operation_field: operation })
             .projection(doc! { id: include, schema: include, record_owner: include, record_origin: include })
-            .max_time(IO_BUDGET).session(session).await.map_err(unavailable)?;
+            .max_time(self.io_budget).session(session).await.map_err(unavailable)?;
         if let Some(origin) = origin {
-            super::super::work_schema::require(&origin).map_err(unavailable)?;
+            (self.work_version)(&origin).map_err(unavailable)?;
             let id = origin.get_str("_id").map_err(unavailable)?;
             let sandbox = origin.get_document("record").map_err(unavailable)?;
             let lineage = sandbox.get_document("origin").map_err(unavailable)?;
             let sandbox_id = legacy_creation_sandbox(
-                identity.owner.as_str(),
+                request.owner,
                 operation_id,
                 RetainedCreationOrigin {
                     sandbox_id: id,
@@ -245,75 +300,51 @@ impl CreationOutcomes {
                 },
                 row.get_str("sandbox_id").ok(),
             )
-            .ok_or(StatusCode::SERVICE_UNAVAILABLE)?;
-            return Ok(Outcome::created(
-                &identity.digest(),
-                operation_id,
-                sandbox_id.to_owned(),
-                Some(operation_id.to_owned()),
-            ));
+            .ok_or(LegacyRefusal::Unavailable)?;
+            return Ok(LegacyOutcome::Created {
+                reference: operation_id.to_owned(),
+                sandbox_id: sandbox_id.to_owned(),
+                operation_id: Some(operation_id.to_owned()),
+            });
         }
         let live = legacy_origin_absence(row.get_str("sandbox_id").ok(), || {
             row.get_str("status").ok()
         })
-        .ok_or(StatusCode::SERVICE_UNAVAILABLE)?;
-        if live {
-            Ok(Outcome::InProgress {
+        .ok_or(LegacyRefusal::Unavailable)?;
+        Ok(if live {
+            LegacyOutcome::InProgress {
                 operation_id: Some(operation_id.to_owned()),
-            })
-        } else {
-            Ok(unknown(UnknownReason::RecoveryRequired))
-        }
-    }
-}
-
-fn receipt(row: &Document) -> Result<Option<&[u8]>, StatusCode> {
-    let observed = match row.get("outcome") {
-        None | Some(Bson::Null) => RetainedReceipt::Absent,
-        Some(Bson::Binary(binary))
-            if binary.subtype == mongodb::bson::spec::BinarySubtype::Generic =>
-        {
-            RetainedReceipt::Generic(&binary.bytes)
-        }
-        _ => RetainedReceipt::Invalid,
-    };
-    legacy_receipt_bytes(observed).ok_or(StatusCode::SERVICE_UNAVAILABLE)
-}
-
-fn exact_claim<'a>(
-    row: &'a Document,
-    expected: Option<&str>,
-) -> Result<Option<&'a str>, StatusCode> {
-    match row.get("claim_id") {
-        None | Some(Bson::Null) => Ok(None),
-        Some(Bson::String(id)) if contract::lower_hex(id, 32) => {
-            if !requested_identifier_matches(expected, Some(id)) {
-                Err(StatusCode::CONFLICT)
-            } else {
-                Ok(Some(id))
             }
-        }
-        _ => Err(StatusCode::SERVICE_UNAVAILABLE),
+        } else {
+            LegacyOutcome::Gap(LegacyGap::RecoveryRequired)
+        })
     }
 }
 
-fn check_fingerprint(row: &Document, expected: &str) -> Result<(), StatusCode> {
-    let Some(Bson::Binary(fingerprint)) = row.get("fingerprint") else {
-        return Err(StatusCode::SERVICE_UNAVAILABLE);
-    };
-    if fingerprint.bytes.len() != 32
-        || fingerprint.subtype != mongodb::bson::spec::BinarySubtype::Generic
-    {
-        return Err(StatusCode::SERVICE_UNAVAILABLE);
+// formal: no decision — Borrow the bytes of a generic binary value.
+fn generic_bytes(value: Option<&Bson>) -> Option<&[u8]> {
+    match value {
+        Some(Bson::Binary(binary)) if binary.subtype == BinarySubtype::Generic => {
+            Some(&binary.bytes)
+        }
+        _ => None,
     }
-    if fingerprint
-        .bytes
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect::<String>()
-        != expected
-    {
-        return Err(StatusCode::CONFLICT);
+}
+
+// formal: no decision — Tell a missing response from generic bytes and from any other value.
+fn receipt(row: &Document) -> RetainedReceipt<'_> {
+    match (row.get("outcome"), generic_bytes(row.get("outcome"))) {
+        (None | Some(Bson::Null), _) => RetainedReceipt::Absent,
+        (_, Some(bytes)) => RetainedReceipt::Generic(bytes),
+        (_, None) => RetainedReceipt::Invalid,
     }
-    Ok(())
+}
+
+// formal: no decision — Tell a missing claim ID from text and from any other value.
+fn stored_claim(row: &Document) -> StoredClaim<'_> {
+    match row.get("claim_id") {
+        None | Some(Bson::Null) => StoredClaim::Absent,
+        Some(Bson::String(id)) => StoredClaim::Text(id),
+        Some(_) => StoredClaim::Other,
+    }
 }
