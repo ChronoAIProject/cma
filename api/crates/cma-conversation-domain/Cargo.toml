@@ -222,6 +222,13 @@ check = "exports"
 text = "Decide whether replacement output may be recorded for a reopened conversation, from the Agent, its restart and the Sandbox lease that the caller observed."
 items = [
     "reopen_guard",
+    "reopen_guard::ReopenDelivery",
+    "reopen_guard::ReopenDelivery::DispatchFenced",
+    "reopen_guard::ReopenDelivery::WriteConfirmed",
+    "reopen_guard::ReopenDelivery::ExecutionObserved",
+    "reopen_guard::ReopenDelivery::PreWriteFailed",
+    "reopen_guard::ReopenDelivery::RecoveryRequired",
+    "reopen_guard::ReopenDelivery::RuntimeLost",
     "reopen_guard::ReopenAgent",
     "reopen_guard::ReopenAgent::id",
     "reopen_guard::ReopenAgent::sandbox",
@@ -231,7 +238,7 @@ items = [
     "reopen_guard::ReopenAgent::operation_fence",
     "reopen_guard::ReopenAgent::stop_requested",
     "reopen_guard::ReopenAgent::active_turn",
-    "reopen_guard::ReopenAgent::dispatch_blocked",
+    "reopen_guard::ReopenAgent::delivery",
     "reopen_guard::ReopenAgent::conversation",
     "reopen_guard::ReopenAgent::generation",
     "reopen_guard::ReopenRestart",

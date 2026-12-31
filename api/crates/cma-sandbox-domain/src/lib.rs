@@ -19,6 +19,7 @@ mod execution_phase;
 pub mod first_message_shape;
 pub mod home_backup;
 pub mod lease;
+pub mod mutation_guard;
 pub mod ownership;
 pub mod pause;
 pub mod placement;

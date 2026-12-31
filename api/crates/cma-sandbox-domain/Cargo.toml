@@ -785,6 +785,25 @@ items = [
     "connection_scope::connection_matches_scope",
 ]
 
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Decide whether a stored Sandbox still has the authority that an effect was started with."
+items = [
+    "mutation_guard",
+    "mutation_guard::SandboxCustody",
+    "mutation_guard::SandboxCustody::id",
+    "mutation_guard::SandboxCustody::owner",
+    "mutation_guard::SandboxCustody::revision",
+    "mutation_guard::SandboxCustody::status",
+    "mutation_guard::SandboxCustody::lease",
+    "mutation_guard::SandboxCustody::runtime",
+    "mutation_guard::SandboxCustody::background_checkpoint",
+    "mutation_guard::SandboxCustody::checkpoint_high_water",
+    "mutation_guard::same_record",
+    "mutation_guard::lease_unchanged",
+    "mutation_guard::custody_unchanged",
+]
+
 [[package.metadata.cma.does_not]]
 check = "person"
 text = "Use only supplied domain values. Membership selection, clock sampling, store access, runtime calls, orchestration, timers, random identifiers, and public protocol projection belong to callers."

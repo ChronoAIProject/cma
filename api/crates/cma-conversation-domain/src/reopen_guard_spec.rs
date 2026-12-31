@@ -27,7 +27,8 @@ pub open spec fn reopen_work_rule(agent: ReopenAgent, authority: ReopenAuthority
 }
 
 pub open spec fn reopen_agent_rule(agent: ReopenAgent, authority: ReopenAuthority, allowed: bool) -> bool {
-    let idle = !agent.stop_requested && !agent.dispatch_blocked && agent.active_turn is None;
+    let unresolved = agent.delivery is Some && (agent.delivery->0 is DispatchFenced || agent.delivery->0 is RecoveryRequired);
+    let idle = !agent.stop_requested && !unresolved && agent.active_turn is None;
     allowed == {
         &&& idle && reopen_work_rule(agent, authority, true)
         &&& agent.sandbox@ == authority.sandbox@ && agent.owner@ == authority.owner@
