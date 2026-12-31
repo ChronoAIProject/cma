@@ -5,6 +5,8 @@ use layer2_core::sandbox::Sandbox;
 use mongodb::ClientSession;
 
 use super::*;
+#[cfg(test)]
+use crate::store::sandbox_mongo::start_transaction;
 use crate::store::{agent_commands, resource_access};
 
 const MARKER: &str = "last_command_revival";
