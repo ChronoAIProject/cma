@@ -1275,3 +1275,14 @@ items = [
     "memory_preparation", "memory_preparation::prepared_agent_without_credential",
     "memory_preparation::prepared_workspace_without_credential",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Require ownership and select the recorded runtime provider for admitted operations."
+items = [
+    "runtime_routing_backend_ingress", "runtime_routing_backend_ingress::admitted_runtime_route",
+    "runtime_routing_backend_ingress::AdmittedRuntimeRoute",
+    "runtime_routing_backend_ingress::AdmittedRuntimeRoute::ForeignOwnership",
+    "runtime_routing_backend_ingress::AdmittedRuntimeRoute::AgentSandbox",
+    "runtime_routing_backend_ingress::AdmittedRuntimeRoute::OpenSandbox",
+]

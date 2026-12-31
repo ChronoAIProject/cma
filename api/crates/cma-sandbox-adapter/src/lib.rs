@@ -116,3 +116,5 @@ pub use hosted::{guarded_close_telemetry, guarded_mutation_policy};
 pub use hosted::{credential_rotation, credential_rotation_policy};
 
 pub use hosted::memory_preparation;
+
+pub use hosted::runtime_routing_backend_ingress;

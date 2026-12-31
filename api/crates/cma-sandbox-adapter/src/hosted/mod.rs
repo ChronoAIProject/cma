@@ -23,3 +23,5 @@ pub mod credential_rotation;
 pub mod credential_rotation_policy;
 
 pub mod memory_preparation;
+
+pub mod runtime_routing_backend_ingress;

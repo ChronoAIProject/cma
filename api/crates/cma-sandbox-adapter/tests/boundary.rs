@@ -892,3 +892,6 @@ mod credential_rotation;
 
 #[path = "boundary/memory_preparation.rs"]
 mod memory_preparation;
+
+#[path = "boundary/ingress_routing.rs"]
+mod ingress_routing;
