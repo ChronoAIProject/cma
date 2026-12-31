@@ -1,0 +1,12 @@
+name: "Build the legacy Pause peer archive"
+
+on:
+  push:
+    branches: ['archive/r001-pause-7062-legacy']
+
+permissions:
+  contents: read
+
+jobs:
+  archive:
+    uses: ./.github/workflows/ci-rust-archive.yml
