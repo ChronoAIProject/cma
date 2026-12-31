@@ -1,0 +1,11 @@
+--- a/src/agent_log_segments/startup_failure/notice/publication/rules.rs
++++ b/src/agent_log_segments/startup_failure/notice/publication/rules.rs
+@@ -240,6 +240,5 @@
+         None
+-    } else if current() {
++    } else {
++        let _ = current();
+         Some(confirmed)
+-    } else {
+-        Some(Confirmed::Superseded)
+     }

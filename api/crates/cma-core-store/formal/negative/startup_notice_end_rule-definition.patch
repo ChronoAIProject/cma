@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/startup_failure/notice/publication/rules_spec.rs
++++ b/src/agent_log_segments/startup_failure/notice/publication/rules_spec.rs
+@@ -80,3 +80,3 @@
+         Ok(confirmed) => if confirmed is Applied || confirmed is Replayed {
+-            end == NoticeEnd::<E>::Commit(confirmed)
++            end is Commit
+         } else {

@@ -1,6 +1,6 @@
 --- a/src/agent_log_segments/startup_failure/attempt/rules.rs
 +++ b/src/agent_log_segments/startup_failure/attempt/rules.rs
-@@ -245,4 +245,4 @@
+@@ -257,4 +257,4 @@
          Seen::Stored(stored) => Some(if current() { Some(stored) } else { None }),
 -        Seen::Known(_) => Some(None),
 -        Seen::Absent | Seen::Expired | Seen::Unconfirmed(_) => None,

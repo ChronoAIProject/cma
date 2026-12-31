@@ -36,6 +36,16 @@ pub fn next_fence(stored: StoredFence) -> Option<i64> {
     }
 }
 
+/// A legacy log is activated first. A segmented one is admitted only for a rollover.
+#[cfg_attr(verus_keep_ghost, verus_spec(kind => ensures keyed_admission_kind_rule(rollover, kind)))]
+pub fn admission_kind(rollover: Option<bool>) -> Option<AdmissionKind> {
+    match rollover {
+        None => Some(AdmissionKind::Activation),
+        Some(true) => Some(AdmissionKind::Rollover),
+        Some(false) => None,
+    }
+}
+
 /// Only the first publication of a legacy log needs its source-key index checked now.
 #[cfg_attr(verus_keep_ghost, verus_spec(checks => ensures keyed_index_check_rule(kind, checks)))]
 pub fn checks_index(kind: AdmissionKind) -> bool {

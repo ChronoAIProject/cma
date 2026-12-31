@@ -1,5 +1,6 @@
 use super::{
     agent_log_legacy_proof::UnansweredStore,
+    agent_startup_projection::StartedStore,
     scripted_server::{accepted, server},
     startup_open_codec::claim as stored_claim,
 };
@@ -15,7 +16,7 @@ use cma_core_store::{
     },
     agent_log_storage::summary::LogSummary,
     guarded::GuardedWriteError,
-    sandbox_storage::event_append::EventAppendError,
+    sandbox_storage::{event_append::EventAppendError, sandbox_records::SandboxRowSchema},
 };
 use cma_operation_runner::{
     fenced_timeout::{OperationContext, OperationResource, QuiescenceTarget},
@@ -31,7 +32,7 @@ use layer2_core::{
     sandbox::{
         agent_io::{AdmissionReceipt, CommandFailure, TriggerFirstMessageBinding},
         store::{AgentStartupClaim, SandboxStoreError},
-        Agent, AgentLogEntry, ResolvedAgentSkill, SandboxEvent, SandboxEventKind,
+        Agent, AgentLogEntry, ResolvedAgentSkill, Sandbox, SandboxEvent, SandboxEventKind,
     },
     AgentId, SandboxId,
 };
@@ -377,9 +378,28 @@ pub(super) static FAILED: Mutex<Option<(u64, AdmissionReceipt, Option<String>)>>
 
 impl StartupStore for UnansweredStore {
     const SETTLED_OPERATION: &'static str = "settled";
+    const SANDBOX_ROWS: SandboxRowSchema = StartedStore::SANDBOX_ROWS;
 
     fn check_skill_selection(_: &[SkillRef], _: &[ResolvedAgentSkill]) -> Result<(), String> {
         Ok(())
+    }
+    fn sandboxes(&self) -> &Collection<Document> {
+        unreachable!("no projection is written here")
+    }
+    async fn record_saved<'a>(
+        &'a self,
+        _: &'a mut ClientSession,
+        _: &'a Sandbox,
+        _: u64,
+    ) -> Result<(), EventAppendError> {
+        unreachable!("no projection is written here")
+    }
+    async fn found_hierarchy<'a>(
+        &'a self,
+        _: &'a Agent,
+        _: &'a mut ClientSession,
+    ) -> Result<Option<StartupHierarchy>, GuardedWriteError> {
+        unreachable!("no refused startup is read here")
     }
     fn worktrees(&self) -> &Collection<Document> {
         unreachable!("no projection is written here")

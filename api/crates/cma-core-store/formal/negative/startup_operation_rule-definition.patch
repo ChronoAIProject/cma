@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/startup_failure/lineage/rules_spec.rs
++++ b/src/agent_log_segments/startup_failure/lineage/rules_spec.rs
+@@ -7,3 +7,3 @@
+ pub open spec fn startup_operation_rule(stored: &LeaseObservation<'_>, claimed: &LeaseObservation<'_>, same: bool) -> bool {
+-    same <==> {
++    same ==> {
+         &&& (stored.id@, stored.owner@) == (claimed.id@, claimed.owner@)

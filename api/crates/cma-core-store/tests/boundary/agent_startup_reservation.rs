@@ -136,8 +136,10 @@ fn a_reservation_names_its_receiver_and_the_next_fence() {
         "Agent rollback requires its original home"
     );
     let mut runtime = context.clone();
-    runtime.quiescence_target = QuiescenceTarget::Runtime {
+    runtime.quiescence_target = QuiescenceTarget::RetainedRuntime {
         runtime_id: "runtime-abc".into(),
+        boot_id: "0123456789abcdef0123456789abcdef".into(),
+        home_identity: "home_test".into(),
     };
     for refused in [
         corrupt(custody(&claim, &runtime).purge_plan()),

@@ -47,6 +47,15 @@ pub open spec fn startup_commit_end_rule<T, D>(
     }
 }
 
+pub open spec fn startup_final_commit_rule<D>(commit: CommitResolution<D>, end: Result<bool, D>) -> bool {
+    match commit {
+        CommitResolution::Committed => end == Ok::<bool, D>(true),
+        CommitResolution::Retry(_) => end == Ok::<bool, D>(false),
+        CommitResolution::Unknown(error) => end == Err::<bool, D>(error),
+        CommitResolution::Failed(error) => end == Err::<bool, D>(error),
+    }
+}
+
 pub open spec fn startup_read_end_rule<T, D, E>(read: Result<Option<Confirmed<T>>, E>, end: ReadEnd<T, D, E>) -> bool {
     match read {
         Ok(Some(Confirmed::Replayed(stored))) => end == ReadEnd::<T, D, E>::Commit(stored),

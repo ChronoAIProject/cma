@@ -143,6 +143,11 @@ fn every_refusal_keeps_its_kind_and_error() {
         ApplyError::Command(CommandLedgerError::QueueFull)
     ));
     assert_eq!(ApplyError::Domain(conflict.clone()).into_store(), conflict);
+    let guarded = ApplyError::Driver(driver()).into_guarded();
+    assert!(is_driver(guarded.into()));
+    let guarded = ApplyError::Domain(conflict.clone()).into_guarded();
+    let text = conflict.to_string();
+    assert!(matches!(guarded, GuardedWriteError::Invalid(seen) if seen == text));
     let text = driver().to_string();
     assert_eq!(
         ApplyError::Driver(driver()).into_store(),

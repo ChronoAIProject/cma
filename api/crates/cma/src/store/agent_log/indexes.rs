@@ -1,6 +1,8 @@
-use super::*;
-use mongodb::options::IndexOptions;
-use mongodb::{Collection, IndexModel};
+use mongodb::{
+    bson::{doc, Document},
+    options::IndexOptions,
+    Collection, IndexModel,
+};
 
 pub(in crate::store) fn agent_log_indexes() -> Vec<IndexModel> {
     vec![

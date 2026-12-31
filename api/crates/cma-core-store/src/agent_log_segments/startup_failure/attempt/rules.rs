@@ -90,6 +90,18 @@ pub fn commit_end<T, D>(
     }
 }
 
+/// Without a read-back a commit needs an answer. Only an aborted one may start again.
+#[cfg_attr(verus_keep_ghost, verus_spec(end =>
+    ensures startup_final_commit_rule(commit, end),
+))]
+pub fn final_commit<D>(commit: CommitResolution<D>) -> Result<bool, D> {
+    match commit {
+        CommitResolution::Committed => Ok(true),
+        CommitResolution::Retry(_) => Ok(false),
+        CommitResolution::Unknown(error) | CommitResolution::Failed(error) => Err(error),
+    }
+}
+
 /// What a read-back found.
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Debug, Eq, PartialEq)]

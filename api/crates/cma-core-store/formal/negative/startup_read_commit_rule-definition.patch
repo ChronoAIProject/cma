@@ -1,6 +1,6 @@
 --- a/src/agent_log_segments/startup_failure/attempt/rules_spec.rs
 +++ b/src/agent_log_segments/startup_failure/attempt/rules_spec.rs
-@@ -62,3 +62,3 @@
+@@ -71,3 +71,3 @@
          Some(CommitResolution::Retry(error)) => seen == Seen::<T, D>::Unconfirmed(Some(error)),
 -        Some(CommitResolution::Unknown(error)) => seen == Seen::<T, D>::Unconfirmed(Some(error)),
 +        Some(CommitResolution::Unknown(error)) => seen is Unconfirmed,

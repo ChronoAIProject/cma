@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/keyed/rules.rs
++++ b/src/agent_log_segments/keyed/rules.rs
+@@ -44,3 +44,3 @@
+         Some(true) => Some(AdmissionKind::Rollover),
+-        Some(false) => None,
++        Some(false) => Some(AdmissionKind::Activation),
+     }

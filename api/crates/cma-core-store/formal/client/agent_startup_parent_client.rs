@@ -1,0 +1,64 @@
+use cma_core_store::agent_log_segments::startup_failure::parent::rules::*;
+use cma_sandbox_domain::{
+    lease::{LeaseObservation, MajorOpKind},
+    status::{AgentStatus, SandboxStatus, WorktreeStatus},
+    OpExecPhase,
+};
+use vstd::prelude::*;
+
+verus! {
+
+pub fn a_create_ends_only_its_own_unopened_agent<'a>(place: Place<'a>, elsewhere: Place<'a>, create: &'a str, other: &'a str)
+    requires place.sandbox@ != elsewhere.sandbox@, place.owner@ == elsewhere.owner@, create@ != other@,
+{
+    let own = Created { place, operation: Some(create) };
+    let row = AgentRow {
+        status: AgentStatus::Starting, never_opened: true, attached: false, stop_requested: false,
+        work_leased: false, operating: true, message_open: true,
+    };
+    let starting = bootstrap_step(own, own, row);
+    let idle = bootstrap_step(own, own, AgentRow { operating: false, ..row });
+    let foreign = bootstrap_step(own, Created { place, operation: Some(other) }, row);
+    let unnamed = bootstrap_step(Created { place, operation: None }, Created { place, operation: None }, row);
+    let moved = bootstrap_step(own, Created { place: elsewhere, operation: Some(create) }, row);
+    let opened = bootstrap_step(own, own, AgentRow { never_opened: false, ..row });
+    let attached = bootstrap_step(own, own, AgentRow { attached: true, ..row });
+    let ready = bootstrap_step(own, own, AgentRow { status: AgentStatus::Ready, ..row });
+    let waiting = bootstrap_step(own, own, AgentRow { status: AgentStatus::Failed, operating: false, ..row });
+    let ended = bootstrap_step(own, own, AgentRow { status: AgentStatus::Failed, operating: false, message_open: false, ..row });
+    assert(starting is Fail && idle is Refuse && foreign is Refuse && unnamed is Refuse && moved is Refuse && opened is Refuse && attached is Refuse && ready is Refuse && waiting is Refuse && ended is Settled); // checks bootstrap_step_rule with agent_startup_parent_client::a_create_ends_only_its_own_unopened_agent in agent_startup_parent::a_create_ends_only_its_own_unopened_agent
+}
+
+pub fn a_failed_create_ends_its_unclaimed_agent<'a>(place: Place<'a>, create: &'a str, id: &'a str, tree: &'a str, member: &'a str)
+    requires member@ != "unclaimed"@,
+{
+    let created = Created { place, operation: Some(create) };
+    let parent = FailedParent { created, status: SandboxStatus::Failed };
+    let agent = WaitingAgent {
+        id, worktree: tree, created, status: AgentStatus::Starting,
+        stop_requested: false, work_leased: false, runtime_unused: true,
+    };
+    let row = EmptyTree { id: tree, agent: Some(id), place, status: WorktreeStatus::Creating, empty: true };
+    let lease = LeaseObservation {
+        id: create, kind: MajorOpKind::StartAgent, fence: 1, owner: "unclaimed",
+        until_ms: 0, deadline_ms: 0, phase: OpExecPhase::Executing, origin: 1,
+    };
+    let claimed = LeaseObservation { owner: member, ..lease };
+    let own = ends_with_parent(parent, agent, Some(&lease), row);
+    let taken = ends_with_parent(parent, agent, Some(&claimed), row);
+    let released = ends_with_parent(parent, agent, None, row);
+    let active = ends_with_parent(FailedParent { status: SandboxStatus::Active, ..parent }, agent, Some(&lease), row);
+    let written = ends_with_parent(parent, agent, Some(&lease), EmptyTree { empty: false, ..row });
+    assert(own && !taken && !released && !active && !written); // checks bootstrap_end_rule with agent_startup_parent_client::a_failed_create_ends_its_unclaimed_agent in agent_startup_parent::a_failed_create_ends_its_unclaimed_agent
+}
+
+pub fn an_open_message_needs_its_waiting_command() {
+    let none = command_fits(false, false, false);
+    let own = command_fits(true, true, true);
+    let lost = command_fits(false, false, true);
+    let settled = command_fits(true, false, true);
+    let foreign = command_fits(true, true, false);
+    assert(none && own && !lost && !settled && !foreign); // checks bootstrap_command_rule with agent_startup_parent_client::an_open_message_needs_its_waiting_command in agent_startup_parent::an_open_message_needs_its_waiting_command
+}
+
+}

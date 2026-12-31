@@ -1,4 +1,7 @@
-use cma_core_store::{agent_admission_errors::ApplyError, agent_log_segments::TransactionLogError};
+use cma_core_store::{
+    agent_admission_errors::ApplyError, agent_log_segments::TransactionLogError,
+    sandbox_storage::event_append::EventAppendError,
+};
 use layer2_core::sandbox::store::SandboxStoreError;
 
 #[test]
@@ -53,6 +56,20 @@ fn each_log_error_keeps_its_category() {
         };
         assert_eq!(answer, (category, payload.to_string()));
     }
+}
+
+#[test]
+fn each_event_error_keeps_its_category() {
+    let domain = EventAppendError::Domain(SandboxStoreError::SequenceConflict);
+    assert!(matches!(
+        ApplyError::from(domain),
+        ApplyError::Domain(SandboxStoreError::SequenceConflict)
+    ));
+    let driver = EventAppendError::Driver(mongodb::error::Error::custom("event driver"));
+    let ApplyError::Driver(driver) = ApplyError::from(driver) else {
+        panic!("the original driver error was reclassified");
+    };
+    assert_eq!(driver.get_custom::<&str>().copied(), Some("event driver"));
 }
 
 #[test]

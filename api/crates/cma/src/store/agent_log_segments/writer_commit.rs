@@ -19,13 +19,15 @@ use mongodb::{
     ClientSession, Namespace,
 };
 
+#[cfg(test)]
+pub(in crate::store) use shared::persist;
 pub(in crate::store) use shared::{
-    persist, plan_persist_writes, prepare, publish_captured, publish_existing, publish_prepared,
+    plan_persist_writes, prepare, publish_captured, publish_existing, publish_prepared,
     AggregateUpdate, PublicationInput, Recorded,
 };
 pub(in crate::store) type PreparedPublication = shared::PreparedPublication<TransactionIdentity>;
 
-pub(in crate::store) struct GuardedTransactions;
+pub struct GuardedTransactions;
 
 impl writer_transactions::WriterTransactions for GuardedTransactions {
     // formal: no decision — Start the application's guarded transaction.

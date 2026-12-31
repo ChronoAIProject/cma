@@ -1,22 +1,17 @@
 //! Publish a failed Agent startup from exact receiver evidence.
 use std::sync::Arc;
 
-use cma_core_store::guarded::{
-    check_fence, transition_with_fence_where, FenceCheck, TransitionOutcome,
-};
 use layer2_core::profiles::SkillRef;
 use layer2_core::sandbox::agent_io::{
     AdmissionReceipt, CommandFailure, TriggerFirstMessageBinding,
 };
-use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
 use layer2_core::sandbox::store::{AgentStartupClaim, SandboxStoreError};
 use layer2_core::sandbox::{
-    Agent, AgentLogEntry, AgentStatus, ResolvedAgentSkill, SandboxEvent, SandboxEventKind,
+    Agent, AgentLogEntry, ResolvedAgentSkill, SandboxEvent, SandboxEventKind,
 };
-use mongodb::bson::{doc, Bson, Document};
+use mongodb::bson::Document;
 use mongodb::Collection;
 
-use super::transaction_scope::TransactionScope;
 use crate::sandbox::worker::fenced_timeout::{Confirmed, OperationContext, RollbackCause};
 use crate::store::agent_commands::ApplyError as CommandApplyError;
 use crate::store::agent_failure_pacing::ownership::SETTLED_OPERATION;
@@ -25,46 +20,38 @@ use crate::store::agent_log_integrity::{
 };
 use crate::store::agent_log_telemetry::ScanCaller;
 use crate::store::agent_ownership::admission::{store_deadline, AdmittedOpenError};
+use crate::store::agent_worker_transaction::prepared_open_ready::read_startup_hierarchy;
 use crate::store::agent_worker_transaction::{
     fence_startup_receiver, pin_startup_hierarchy, startup_hierarchy,
 };
-use crate::store::agents::read_agent;
 use crate::store::sandbox_events::{append_in_transaction, TransactionEventError};
-use crate::store::sandbox_mongo::{
-    commit_transaction, is_transient, record_bson, signed, CommitOutcome, TRANSACTION_ATTEMPTS,
-};
 use crate::store::startup_open::StartupRollbackProof;
-use crate::store::transaction_terminal::{
-    with_member_permit, AdmittedTransaction, GuardedSession, GuardedTerminal as _,
-    QuarantineCapacity,
-};
+use crate::store::transaction_terminal::{AdmittedTransaction, GuardedSession, QuarantineCapacity};
 use crate::store::MongoSandboxStore;
 use cma_core_store::agent_log_segments::startup_failure::attempt::StartupSessions;
 use cma_core_store::agent_log_segments::startup_failure::claim::{
     StartupCommandWitness, StartupCustody, StartupHierarchy, StartupStore,
 };
+use cma_core_store::agent_log_segments::startup_failure::notice::evidence;
 use cma_core_store::agent_log_segments::startup_failure::reservation::ReservedPurge;
 use cma_core_store::agent_log_segments::startup_failure::worktree_refusal::FailedStartup;
 use cma_core_store::guarded::GuardedWriteError;
+use cma_core_store::sandbox_storage::sandbox_records::SandboxRowSchema;
+use layer3_adapter::wire::v4::OpenAgentSignInNotice;
 use tokio::time::Instant;
 
-mod lineage;
-mod notice;
-mod parent;
-pub(in crate::store) use lineage::reject_lineage;
-pub(crate) use notice::startup_revision_filter;
-pub(in crate::store) use notice::{matches_startup_record, record_startup_sign_in_complete};
+pub(crate) use cma_core_store::agent_log_segments::startup_failure::notice::evidence::startup_revision_filter;
+pub(in crate::store) use cma_core_store::agent_log_segments::startup_failure::notice::publication::record_sign_in_complete;
 #[cfg(test)]
-pub(crate) use parent::bootstrap_failure;
-pub(in crate::store) use parent::fail_bootstrap;
-pub(in crate::store) use worktree_refusal::hydrate_purged_first_message;
+pub(crate) use cma_core_store::agent_log_segments::startup_failure::parent::bootstrap_failure;
+pub(in crate::store) use cma_core_store::agent_log_segments::startup_failure::parent::fail_bootstrap;
+pub(in crate::store) use cma_core_store::agent_log_segments::startup_failure::purged_message::hydrate_purged_first_message;
+#[cfg(test)]
 mod projection;
 #[cfg(test)]
 pub(crate) mod tests;
-mod worktree_refusal;
 #[cfg(test)]
-use cma_core_store::agent_log_segments::startup_failure::projection::binding;
-use projection::{invalid, unavailable, ApplyError, FailedProjection, WITNESS};
+use cma_core_store::agent_log_segments::startup_failure::projection::{binding, WITNESS};
 
 pub(crate) struct MongoAgentStartupCustody {
     store: Arc<MongoSandboxStore>,
@@ -96,20 +83,23 @@ impl MongoAgentStartupCustody {
     }
 }
 
-/// The custody of one startup with the steps that have not moved to Core Store yet.
-#[derive(Clone, Copy)]
-struct Rollback<'a>(StartupCustody<'a>);
-
-impl<'a> std::ops::Deref for Rollback<'a> {
-    type Target = StartupCustody<'a>;
-
-    fn deref(&self) -> &Self::Target {
-        &self.0
-    }
+/// Compare the stored Agent with the claimed one under the application's skill policy.
+pub(in crate::store) fn matches_startup_record(
+    row: &Document,
+    current: &Agent,
+    claim: &AgentStartupClaim,
+) -> Result<bool, SandboxStoreError> {
+    evidence::matches_startup_record(
+        row,
+        current,
+        claim,
+        crate::sandbox::validate_skill_selection,
+    )
 }
 
 impl StartupStore for MongoSandboxStore {
     const SETTLED_OPERATION: &'static str = SETTLED_OPERATION;
+    const SANDBOX_ROWS: SandboxRowSchema = crate::store::sandboxes::SCHEMA;
 
     fn check_skill_selection(
         selected: &[SkillRef],
@@ -117,6 +107,10 @@ impl StartupStore for MongoSandboxStore {
     ) -> Result<(), String> {
         crate::sandbox::validate_skill_selection(selected, resolved)
             .map_err(|error| error.to_string())
+    }
+
+    fn sandboxes(&self) -> &Collection<Document> {
+        &self.sandboxes
     }
 
     fn worktrees(&self) -> &Collection<Document> {
@@ -159,6 +153,16 @@ impl StartupStore for MongoSandboxStore {
         append_in_transaction(self, session, sandbox, at, kind).await
     }
 
+    async fn record_saved<'a>(
+        &'a self,
+        session: &'a mut mongodb::ClientSession,
+        sandbox: &'a layer2_core::sandbox::Sandbox,
+        expected_revision: u64,
+    ) -> Result<(), TransactionEventError> {
+        crate::store::sandbox_usage::save::record_saved(self, session, sandbox, expected_revision)
+            .await
+    }
+
     async fn first_message_binding<'a>(
         &'a self,
         agent: &'a Agent,
@@ -186,6 +190,14 @@ impl StartupStore for MongoSandboxStore {
         session: &'a mut mongodb::ClientSession,
     ) -> Result<Option<StartupHierarchy>, GuardedWriteError> {
         startup_hierarchy(self, agent, session).await
+    }
+
+    async fn found_hierarchy<'a>(
+        &'a self,
+        agent: &'a Agent,
+        session: &'a mut mongodb::ClientSession,
+    ) -> Result<Option<StartupHierarchy>, GuardedWriteError> {
+        read_startup_hierarchy(self, agent, session).await
     }
 
     async fn fence_startup_receiver<'a>(
@@ -267,6 +279,23 @@ impl MongoAgentStartupCustody {
             scope_is_current,
         };
         rollback.reserve_purge(&*self.store, self.deadline()).await
+    }
+
+    pub(crate) async fn publish_open_notice(
+        &self,
+        claim: &AgentStartupClaim,
+        context: &OperationContext,
+        notice: OpenAgentSignInNotice,
+        scope_is_current: &(dyn Fn() -> bool + Sync),
+    ) -> Result<Confirmed<()>, SandboxStoreError> {
+        let custody = StartupCustody {
+            claim,
+            context,
+            scope_is_current,
+        };
+        custody
+            .publish_notice(&*self.store, &notice, store_deadline())
+            .await
     }
 
     pub(crate) async fn publish_failed_startup(

@@ -204,7 +204,7 @@ async fn apply_startup(
             _ => StartupOutcome::Superseded,
         });
     }
-    crate::store::agent_log_segments::startup_failure::record_startup_sign_in_complete(
+    crate::store::agent_log_segments::startup_failure::record_sign_in_complete(
         store,
         scope,
         &hierarchy.sandbox,

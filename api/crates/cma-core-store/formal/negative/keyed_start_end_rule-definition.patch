@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/keyed/append/rules_spec.rs
++++ b/src/agent_log_segments/keyed/append/rules_spec.rs
+@@ -4,3 +4,3 @@
+     match end {
+-        StartEnd::Again => !fault.unknown && fault.transient,
++        StartEnd::Again => fault.transient,
+         StartEnd::Refuse(refused) => !fault.unknown && !fault.transient && refusal == Some(refused),

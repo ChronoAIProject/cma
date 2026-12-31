@@ -72,7 +72,7 @@ fn notice_claim(claim: &AgentStartupClaim) -> NoticeClaim<'_> {
 }
 
 // formal: blocked — Name the field of a number that BSON cannot store. | Mongo kit integer conversion | The number itself is refused by notice_numbers or notice_use. | agent_startup_notice::a_number_beyond_bson_is_refused_in_its_own_words
-fn too_large(number: NoticeNumber, position: &str) -> String {
+pub(super) fn too_large(number: NoticeNumber, position: &str) -> String {
     let (value, field) = match number {
         NoticeNumber::Prior(value) => (value, "Agent revision"),
         NoticeNumber::Origin(value) => (value, "Agent originating fence"),
@@ -83,7 +83,7 @@ fn too_large(number: NoticeNumber, position: &str) -> String {
 }
 
 // formal: no decision — Read each field of a notice in its own BSON type. A missing field or another type is absent.
-fn stored_notice(witness: &Document) -> StoredNotice<'_> {
+pub(super) fn stored_notice(witness: &Document) -> StoredNotice<'_> {
     StoredNotice {
         operation: witness.get_str("operation_id").ok(),
         payload: witness.get_str("open_payload_sha256").ok(),
@@ -117,7 +117,7 @@ pub fn matches_startup_record<E>(
 }
 
 // formal: no decision — Encode the complete Agent record.
-fn encoded(agent: &Agent) -> Result<Bson, SandboxStoreError> {
+pub(super) fn encoded(agent: &Agent) -> Result<Bson, SandboxStoreError> {
     record_bson(agent).map_err(SandboxStoreError::Corrupt)
 }
 

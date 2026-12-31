@@ -1282,6 +1282,10 @@ mod recovery_agent_fence;
 #[path = "boundary/receiver_incarnation_readback.rs"]
 mod receiver_incarnation_readback;
 
+#[path = "boundary/agent_log_append.rs"]
+mod agent_log_append;
+#[path = "boundary/agent_log_appended_event.rs"]
+mod agent_log_appended_event;
 #[path = "boundary/agent_log_audit_command.rs"]
 mod agent_log_audit_command;
 #[path = "boundary/agent_log_audit_unit.rs"]
@@ -1294,6 +1298,8 @@ mod agent_log_command_evidence;
 mod agent_log_gate_command;
 #[path = "boundary/agent_log_keyed_append.rs"]
 mod agent_log_keyed_append;
+#[path = "boundary/agent_log_keyed_publication.rs"]
+mod agent_log_keyed_publication;
 #[path = "boundary/agent_log_legacy_append.rs"]
 mod agent_log_legacy_append;
 #[path = "boundary/agent_log_legacy_audit.rs"]
@@ -1312,6 +1318,8 @@ mod agent_log_segment_readback;
 mod agent_log_segment_reads;
 #[path = "boundary/agent_log_segment_schema.rs"]
 mod agent_log_segment_schema;
+#[path = "boundary/agent_log_store.rs"]
+mod agent_log_store;
 #[path = "boundary/agent_log_window.rs"]
 mod agent_log_window;
 #[path = "boundary/agent_log_writer_commit.rs"]
@@ -1624,20 +1632,28 @@ mod work_discovery_documents;
 #[path = "boundary/workspace_control.rs"]
 mod workspace_control;
 
+#[path = "boundary/agent_purged_message.rs"]
+mod agent_purged_message;
 #[path = "boundary/agent_startup_attempt.rs"]
 mod agent_startup_attempt;
 #[path = "boundary/agent_startup_claim.rs"]
 mod agent_startup_claim;
 #[path = "boundary/agent_startup_failure_class.rs"]
 mod agent_startup_failure_class;
+#[path = "boundary/agent_startup_lineage.rs"]
+mod agent_startup_lineage;
 #[path = "boundary/agent_startup_notice.rs"]
 mod agent_startup_notice;
+#[path = "boundary/agent_startup_parent.rs"]
+mod agent_startup_parent;
 #[path = "boundary/agent_startup_projection.rs"]
 mod agent_startup_projection;
 #[path = "boundary/agent_startup_refusal.rs"]
 mod agent_startup_refusal;
 #[path = "boundary/agent_startup_reservation.rs"]
 mod agent_startup_reservation;
+#[path = "boundary/agent_startup_sign_in.rs"]
+mod agent_startup_sign_in;
 #[path = "boundary/bson_values.rs"]
 #[path = "boundary/checkpoint_receipt.rs"]
 mod checkpoint_receipt;

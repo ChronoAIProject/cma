@@ -1,6 +1,6 @@
 --- a/src/agent_log_segments/startup_failure/attempt/rules_spec.rs
 +++ b/src/agent_log_segments/startup_failure/attempt/rules_spec.rs
-@@ -136,3 +136,3 @@
+@@ -145,3 +145,3 @@
          Seen::Known(known) => answer == Ok::<_, D>(Some(known)),
 -        Seen::Unconfirmed(Some(error)) => answer == Err::<Option<Confirmed<()>>, D>(error),
 +        Seen::Unconfirmed(Some(error)) => answer is Err || answer == Ok::<Option<Confirmed<()>>, D>(None),

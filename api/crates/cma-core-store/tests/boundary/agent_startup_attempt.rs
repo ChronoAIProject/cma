@@ -5,14 +5,11 @@ use super::{
     scripted_server::{accepted, failure, found, matched, names, server, Commands, UNANSWERED},
 };
 use cma_core_store::{
-    agent_log_segments::{
-        log_store::SegmentLogStore,
-        startup_failure::{
-            attempt::rules::*,
-            claim::StartupCustody,
-            reservation::{ReservedPurge, STARTUP_HOLD},
-            settlement::reconcile_hold,
-        },
+    agent_log_segments::startup_failure::{
+        attempt::rules::*,
+        claim::StartupCustody,
+        reservation::{ReservedPurge, STARTUP_HOLD},
+        settlement::reconcile_hold,
     },
     transaction_terminal::{join_cleanup, QuarantineCapacity},
 };
@@ -275,6 +272,15 @@ async fn a_commit_without_an_answer_stays_unknown() {
     let (held, commands, _) = hold(answers(failure(251, true)), soon()).await;
     assert!(matches!(held, Err(SandboxStoreError::Conflict)));
     assert!(commands.iter().filter(|name| *name == "update").count() == 5);
+}
+
+#[test]
+fn a_commit_without_a_read_back_needs_an_answer() {
+    let end = |commit| -> Result<bool, u8> { final_commit(commit) };
+    assert_eq!(end(CommitResolution::Committed), Ok(true));
+    assert_eq!(end(CommitResolution::Retry(3)), Ok(false));
+    assert_eq!(end(CommitResolution::Unknown(4)), Err(4));
+    assert_eq!(end(CommitResolution::Failed(5)), Err(5));
 }
 
 #[tokio::test]

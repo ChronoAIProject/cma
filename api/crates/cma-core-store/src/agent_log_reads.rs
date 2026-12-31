@@ -9,9 +9,9 @@ use crate::{
         activation_telemetry::{record, Event},
         legacy_proof::LegacyProofStore,
     },
+    agent_log_store::verify_command_at,
 };
 use cma_kit_mongo::signed;
-use futures_util::future::BoxFuture;
 use layer2_core::{
     ids::AgentId,
     sandbox::{
@@ -38,18 +38,10 @@ use rules::{
     window_bounds, window_complete, window_source, WindowSource,
 };
 
-/// The application's scan accounting and command evidence for a public window.
+/// The application's scan accounting for a public window.
 pub trait LogWindowStore: LegacyProofStore {
     /// The caller of a complete scan for a public window.
     const PUBLIC_WINDOW: Self::Caller;
-
-    /// Verify the command's fence and turn at the captured head.
-    fn verify_command<'a>(
-        &'a self,
-        binding: &'a CommandOutputBinding,
-        head: &'a ReadHead,
-        session: &'a mut ClientSession,
-    ) -> BoxFuture<'a, Result<(), SandboxStoreError>>;
 }
 
 // formal: core — Read a window with the shared prepared proof. | agent_log_reads::rules::permits_window
@@ -77,7 +69,7 @@ pub async fn read_prefix_with_tail<S: LogWindowStore>(
     .await
 }
 
-// formal: core — Refuse a foreign or later command before the snapshot is opened. | MongoDB driver and the application's command evidence | Verify the command at the captured head before the prefix is read. | agent_log_reads::rules::command_in_prefix
+// formal: core — Refuse a foreign or later command before the snapshot is opened. | MongoDB driver and the command evidence of this log | Verify the command at the captured head before the prefix is read. | agent_log_reads::rules::command_in_prefix
 pub async fn read_bound_prefix<S: LogWindowStore>(
     store: &S,
     agent: &Agent,
@@ -97,7 +89,7 @@ pub async fn read_bound_prefix<S: LogWindowStore>(
         .read_head(store, &agent.id, &mut session)
         .await?
         .ok_or(SandboxStoreError::NotFound)?;
-    store.verify_command(binding, &head, &mut session).await?;
+    verify_command_at(store, binding, &head, &mut session).await?;
     read_captured_window(
         store,
         &agent.id,
@@ -319,7 +311,7 @@ pub async fn snapshot_session(
 }
 
 // formal: no decision — Report a driver error as unavailable.
-fn unavailable(error: mongodb::error::Error) -> SandboxStoreError {
+pub(crate) fn unavailable(error: mongodb::error::Error) -> SandboxStoreError {
     SandboxStoreError::Unavailable(error.to_string())
 }
 

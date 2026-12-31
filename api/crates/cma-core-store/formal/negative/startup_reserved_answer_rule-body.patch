@@ -1,6 +1,6 @@
 --- a/src/agent_log_segments/startup_failure/attempt/rules.rs
 +++ b/src/agent_log_segments/startup_failure/attempt/rules.rs
-@@ -226,7 +226,3 @@
+@@ -238,7 +238,3 @@
          Settled::Committed(stored) => {
 -            if current() {
 -                Reserved::Send(stored)

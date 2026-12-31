@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/startup_failure/notice/publication/rules_spec.rs
++++ b/src/agent_log_segments/startup_failure/notice/publication/rules_spec.rs
+@@ -24,3 +24,3 @@
+                     (Some(revision), Some(prior)) => {
+-                        &&& replay is Replay <==> notice_of_open(notice, origin, payload, revision, prior, reached)
++                        &&& replay is Replay ==> notice_of_open(notice, origin, payload, revision, prior, reached)
+                         &&& replay is Replay || replay is Conflict

@@ -171,9 +171,17 @@ pub(in crate::store) async fn publication_summary(
         .await
 }
 
-struct Audit<'a> {
+/// The audit of a complete log with the accounting of this caller.
+pub(in crate::store) struct Audit<'a> {
     store: &'a MongoSandboxStore,
     caller: ScanCaller,
+}
+
+impl<'a> Audit<'a> {
+    // formal: no decision — Name the store and the caller of one audit.
+    pub(in crate::store) fn new(store: &'a MongoSandboxStore, caller: ScanCaller) -> Self {
+        Self { store, caller }
+    }
 }
 
 impl SemanticAuditTerminal for Audit<'_> {

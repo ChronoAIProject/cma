@@ -1,6 +1,6 @@
 --- a/src/agent_log_segments/startup_failure/attempt/rules_spec.rs
 +++ b/src/agent_log_segments/startup_failure/attempt/rules_spec.rs
-@@ -126,3 +126,3 @@
+@@ -135,3 +135,3 @@
          Settled::Lapsed => answer == Ok::<_, (T, Option<D>)>(Confirmed::Superseded),
 -        Settled::Known(known) => answer == Ok::<_, (T, Option<D>)>(known),
 +        Settled::Known(known) => answer is Ok,

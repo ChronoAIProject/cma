@@ -40,6 +40,7 @@ use cma_core_store::{
         agent_records::{agent_document, agent_replacement_fields, read_agent, AgentRowRepairs},
         event_append::EventAppendError,
         event_records::event_document,
+        sandbox_records::SandboxRowSchema,
     },
     startup_open::{RESOLVED_SKILLS, SKILL_FAILURE, WORKTREE_REFUSAL},
     transaction_terminal::{AdmittedTransaction, GuardedSession, QuarantineCapacity},
@@ -51,10 +52,12 @@ use futures_util::future::BoxFuture;
 use layer2_core::{
     profiles::SkillRef,
     sandbox::{
-        agent_io::{AdmissionReceipt, CommandFailure, TriggerFirstMessageBinding},
+        agent_io::{
+            AdmissionReceipt, CommandFailure, CommandFailureCode, TriggerFirstMessageBinding,
+        },
         store::{AgentStartupClaim, SandboxStoreError},
         Agent, AgentLogEntry, AgentLogKind, AgentStatus, FirstMessageRecord, ResolvedAgentSkill,
-        SandboxEvent, SandboxEventKind,
+        Sandbox, SandboxEvent, SandboxEventKind,
     },
     AgentId, SandboxId,
 };
@@ -69,8 +72,8 @@ use std::{
 };
 use tokio::time::Instant;
 
-const AT: &str = "2026-09-05T00:00:09Z";
-const SETTLED: &str = "settled_by";
+pub(super) const AT: &str = "2026-09-05T00:00:09Z";
+pub(super) const SETTLED: &str = "settled_by";
 
 /// Decode the real Agent row. The repairs of its application are left out.
 pub(super) struct AgentRows;
@@ -105,6 +108,7 @@ impl ReadPort for AgentRows {
 /// The store of an application whose server answers with the rows of one test.
 pub(super) struct StartedStore {
     pub(super) base: UnansweredStore,
+    sandboxes: Collection<Document>,
     worktrees: Collection<Document>,
     events: Collection<Document>,
     /// The log that a complete scan reads.
@@ -114,9 +118,13 @@ pub(super) struct StartedStore {
     pub(super) cleanup: Arc<QuarantineCapacity>,
     /// The admission of a write session waits for this long.
     pub(super) admission: Duration,
-    binding: Option<TriggerFirstMessageBinding>,
+    pub(super) binding: Option<TriggerFirstMessageBinding>,
     /// The durable first command, and whether it holds the failure of this startup.
-    command: Option<(AdmissionReceipt, bool)>,
+    pub(super) command: Option<(AdmissionReceipt, bool)>,
+    /// The first command still waits for its Agent.
+    pub(super) pending: bool,
+    /// The receiver and the parents are still those that the startup claimed.
+    pub(super) held: (bool, bool),
 }
 
 impl StartedStore {
@@ -124,6 +132,7 @@ impl StartedStore {
     pub(super) fn on(client: Client) -> Self {
         let database = client.database("cma");
         Self {
+            sandboxes: database.collection("sandboxes"),
             worktrees: database.collection("worktrees"),
             events: database.collection("sandbox_events"),
             cleanup: Arc::new(QuarantineCapacity::with_fallback_client(client.clone())),
@@ -133,6 +142,8 @@ impl StartedStore {
             admission: Duration::ZERO,
             binding: None,
             command: None,
+            pending: false,
+            held: (true, true),
         }
     }
 }
@@ -223,9 +234,23 @@ impl PublicationStore for StartedStore {
 
 impl StartupStore for StartedStore {
     const SETTLED_OPERATION: &'static str = SETTLED;
+    /// A Sandbox is only written here, so its row is never decoded.
+    const SANDBOX_ROWS: SandboxRowSchema = SandboxRowSchema {
+        version: |_| 1,
+        read: |_| Err("unread".into()),
+        take: |_| Err("unread".into()),
+        hydrate: |_, _| Ok(()),
+        add_generation: |_, _| Ok(()),
+        generation_matches: |_, _| Ok(true),
+        quarantined: |_| false,
+        detached_home: |_, _| Ok(()),
+    };
 
     fn check_skill_selection(_: &[SkillRef], _: &[ResolvedAgentSkill]) -> Result<(), String> {
         Ok(())
+    }
+    fn sandboxes(&self) -> &Collection<Document> {
+        &self.sandboxes
     }
     fn worktrees(&self) -> &Collection<Document> {
         &self.worktrees
@@ -262,6 +287,16 @@ impl StartupStore for StartedStore {
             kind,
         })
     }
+    async fn record_saved<'a>(
+        &'a self,
+        _: &'a mut ClientSession,
+        sandbox: &'a Sandbox,
+        expected_revision: u64,
+    ) -> Result<(), EventAppendError> {
+        assert_eq!(sandbox.revision, expected_revision + 1);
+        self.base.effect("usage");
+        Ok(())
+    }
     async fn first_message_binding<'a>(
         &'a self,
         _: &'a Agent,
@@ -294,6 +329,14 @@ impl StartupStore for StartedStore {
         self.base.effect("parents");
         Ok(self.parents.lock().unwrap().pop())
     }
+    async fn found_hierarchy<'a>(
+        &'a self,
+        _: &'a Agent,
+        _: &'a mut ClientSession,
+    ) -> Result<Option<StartupHierarchy>, GuardedWriteError> {
+        self.base.effect("found parents");
+        Ok(self.parents.lock().unwrap().pop())
+    }
     async fn fence_startup_receiver<'a>(
         &'a self,
         _: &'a AgentId,
@@ -302,7 +345,7 @@ impl StartupStore for StartedStore {
         _: &'a mut ClientSession,
     ) -> Result<bool, GuardedWriteError> {
         self.base.effect("fence");
-        Ok(true)
+        Ok(self.held.0)
     }
     async fn pin_startup_hierarchy<'a>(
         &'a self,
@@ -310,7 +353,7 @@ impl StartupStore for StartedStore {
         _: &'a mut ClientSession,
     ) -> Result<bool, GuardedWriteError> {
         self.base.effect("pin");
-        Ok(true)
+        Ok(self.held.1)
     }
     async fn startup_command<'a>(
         &'a self,
@@ -321,18 +364,23 @@ impl StartupStore for StartedStore {
         Ok(StartupCommandWitness {
             receipt: self.command.as_ref().map(|(receipt, _)| receipt.clone()),
             hold: None,
-            pending: false,
+            pending: self.pending,
         })
     }
     async fn settle_startup_failure<'a>(
         &'a self,
         _: &'a mut ClientSession,
-        _: u64,
-        _: &'a AdmissionReceipt,
-        _: Option<&'a str>,
-        _: &'a CommandFailure,
+        fence: u64,
+        command: &'a AdmissionReceipt,
+        hold: Option<&'a str>,
+        failure: &'a CommandFailure,
     ) -> Result<(), CommandApplyError> {
-        unreachable!("only the end itself settles its command")
+        let (receipt, _) = self.command.as_ref().expect("a claimed command");
+        assert_eq!((fence, command, hold), (1, receipt, None));
+        assert_eq!(failure.code, CommandFailureCode::AgentUnavailable);
+        assert_eq!(failure.at, AT);
+        self.base.effect("settle");
+        Ok(())
     }
 }
 
@@ -344,6 +392,7 @@ impl StartupSessions for StartedStore {
         let database = client.database("cma");
         Self {
             base: self.base.with_client(client),
+            sandboxes: database.collection("sandboxes"),
             worktrees: database.collection("worktrees"),
             events: database.collection("sandbox_events"),
             entries: self.entries.clone(),
@@ -352,6 +401,8 @@ impl StartupSessions for StartedStore {
             admission: self.admission,
             binding: self.binding.clone(),
             command: self.command.clone(),
+            pending: self.pending,
+            held: self.held,
         }
     }
     async fn admitted_session<'a>(
@@ -360,7 +411,7 @@ impl StartupSessions for StartedStore {
         _: Instant,
         operation: &'static str,
     ) -> Result<(GuardedSession, Option<AdmittedTransaction>), SandboxStoreError> {
-        assert_eq!(member, "member-a");
+        assert_eq!(member, "holder");
         self.base.effect(operation);
         tokio::time::sleep(self.admission).await;
         let session = self.client().start_session().await.unwrap();
@@ -923,7 +974,7 @@ async fn a_receipt_needs_its_settled_operation() {
 }
 
 /// A Trigger binding of the first message with this queue time.
-fn trigger_binding(queued_at: &str) -> TriggerFirstMessageBinding {
+pub(super) fn trigger_binding(queued_at: &str) -> TriggerFirstMessageBinding {
     deserialize_from_document(doc! {
         "schema_version": 1_i32, "creation_key": "create-fixture",
         "creation_fingerprint": "c".repeat(64), "agent_created_at": AT,

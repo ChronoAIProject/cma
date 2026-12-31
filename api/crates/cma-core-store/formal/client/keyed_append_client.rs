@@ -25,6 +25,13 @@ pub fn a_fence_only_grows() {
     assert(first == Some(1i64) && next == Some(8i64) && zero is None && last is None && other is None); // checks keyed_attempt_fence_rule with keyed_append_client::a_fence_only_grows in agent_log_keyed_append::an_attempt_takes_the_next_fence
 }
 
+pub fn a_segmented_log_is_admitted_only_for_a_rollover() {
+    let legacy = admission_kind(None);
+    let full = admission_kind(Some(true));
+    let open = admission_kind(Some(false));
+    assert(legacy == Some(AdmissionKind::Activation) && full == Some(AdmissionKind::Rollover) && open is None); // checks keyed_admission_kind_rule with keyed_append_client::a_segmented_log_is_admitted_only_for_a_rollover in agent_log_keyed_append::a_source_names_the_admission_that_it_needs
+}
+
 pub fn only_an_activation_checks_the_index() {
     let activation = checks_index(AdmissionKind::Activation);
     let rollover = checks_index(AdmissionKind::Rollover);

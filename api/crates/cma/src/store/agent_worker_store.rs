@@ -1,5 +1,6 @@
 //! Mongo work discovery and fenced lease claims for agents.
 
+use cma_core_store::agent_log_segments::startup_failure::lineage::reject_lineage;
 use cma_core_store::agent_restart_receipt::{load_restart_connection, RestartConnectionStore};
 use layer2_core::agent_ownership::{DuePage, ScopedCandidate, ScopedCursor, WorkScope};
 use layer2_core::ids::AgentId;
@@ -78,8 +79,9 @@ impl AgentWorkerStore for MongoSandboxStore {
         claim: &AgentStartupClaim,
         scope_is_current: &(dyn Fn() -> bool + Sync),
     ) -> Result<bool, SandboxStoreError> {
-        super::agent_log_segments::startup_failure::reject_lineage(self, claim, scope_is_current)
-            .await
+        let at = layer2_core::now_rfc3339();
+        let deadline = super::agent_ownership::admission::store_deadline();
+        reject_lineage(self, claim, scope_is_current, &at, deadline).await
     }
 
     async fn startup_recovery_custody(

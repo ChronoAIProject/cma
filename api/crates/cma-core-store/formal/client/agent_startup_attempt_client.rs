@@ -31,6 +31,14 @@ pub fn a_commit_without_an_answer_stays_unknown() {
     assert(stored == Ok::<_, u8>(Some(Settled::<u8, u8>::Committed(7))) && again == Ok::<Option<Settled<u8, u8>>, u8>(None) && unknown == Ok::<_, u8>(Some(Settled::Unknown(7u8, Some(3u8)))) && silent == Ok::<_, u8>(Some(Settled::<u8, u8>::Unknown(7, None))) && failed == Err::<Option<Settled<u8, u8>>, u8>(3)); // checks startup_commit_end_rule with agent_startup_attempt_client::a_commit_without_an_answer_stays_unknown in agent_startup_attempt::a_commit_without_an_answer_stays_unknown
 }
 
+pub fn a_commit_without_a_read_back_needs_an_answer() {
+    let stored: Result<bool, u8> = final_commit(CommitResolution::Committed);
+    let again: Result<bool, u8> = final_commit(CommitResolution::Retry(3));
+    let unknown: Result<bool, u8> = final_commit(CommitResolution::Unknown(4));
+    let failed: Result<bool, u8> = final_commit(CommitResolution::Failed(5));
+    assert(stored == Ok::<bool, u8>(true) && again == Ok::<bool, u8>(false) && unknown == Err::<bool, u8>(4) && failed == Err::<bool, u8>(5)); // checks startup_final_commit_rule with agent_startup_attempt_client::a_commit_without_a_read_back_needs_an_answer in agent_startup_attempt::a_commit_without_a_read_back_needs_an_answer
+}
+
 pub fn only_a_stored_write_ends_a_read_with_a_commit() {
     let stored: ReadEnd<u8, u8, u8> = read_end(Ok(Some(Confirmed::Replayed(7))));
     let stale: ReadEnd<u8, u8, u8> = read_end(Ok(Some(Confirmed::StaleFence)));

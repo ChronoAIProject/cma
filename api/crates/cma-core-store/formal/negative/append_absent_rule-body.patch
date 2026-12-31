@@ -1,0 +1,7 @@
+--- a/src/agent_log_storage/append/rules.rs
++++ b/src/agent_log_storage/append/rules.rs
+@@ -21,3 +21,3 @@
+ pub fn absent_refusal<R>(stored: bool, answers: AbsentAgent<R>) -> R {
+-    if stored {
++    if !stored {
+         answers.other_version

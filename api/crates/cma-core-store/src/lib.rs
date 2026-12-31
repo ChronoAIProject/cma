@@ -28,6 +28,7 @@ pub mod agent_log_reads;
 pub mod agent_log_segment_reads;
 pub mod agent_log_segments;
 pub mod agent_log_storage;
+pub mod agent_log_store;
 pub mod agent_log_transcript;
 pub mod agent_observation_lease;
 pub mod agent_observation_refresh_round;

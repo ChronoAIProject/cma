@@ -1,0 +1,7 @@
+--- a/src/agent_log_storage/appended_event/rules_spec.rs
++++ b/src/agent_log_storage/appended_event/rules_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn appended_checkpoint_rule(event: AppendedEvent, carries: bool) -> bool {
+-    carries == !(event is AgentMessage || event is AgentMessageDelta)
++    carries ==> !(event is AgentMessage || event is AgentMessageDelta)
+ }
