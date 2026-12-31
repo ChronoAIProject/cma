@@ -1,7 +1,0 @@
---- a/src/workspace_directory_tombstones/rules.rs
-+++ b/src/workspace_directory_tombstones/rules.rs
-@@ -39,3 +39,3 @@
- pub fn tombstone_component_allowed(component: &str) -> bool {
--    !component.is_empty() && component != "." && component != ".."
-+    !component.is_empty() && component != "."
- }

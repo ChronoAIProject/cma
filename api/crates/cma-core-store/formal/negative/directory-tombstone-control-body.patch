@@ -1,7 +1,0 @@
---- a/src/workspace_directory_tombstones/rules.rs
-+++ b/src/workspace_directory_tombstones/rules.rs
-@@ -34,3 +34,3 @@
- pub fn tombstone_is_control(scalar: u32) -> bool {
--    matches!(scalar, 0..=31 | 127..=159)
-+    matches!(scalar, 0..=31 | 127..=158)
- }

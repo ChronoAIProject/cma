@@ -13,8 +13,7 @@ pub const PENDING_DIR_TOMBSTONES: &str = "pending_dir_tombstones";
 
 pub mod rules;
 use rules::{
-    tombstone_component_allowed, tombstone_home_matches, tombstone_is_control,
-    tombstone_parent_matches, TombstoneParentFacts,
+    tombstone_home_matches, tombstone_parent_matches, tombstone_path_allowed, TombstoneParentFacts,
 };
 
 /// The parent and current operation fence observed in the caller's transaction.
@@ -55,7 +54,7 @@ pub fn removal_tombstones<'a>(
         .collect())
 }
 
-// formal: core — Append sorted unique paths from the already fenced home. | BSON Document | Keep the original ordered validation and literal add-to-set encoding. Also decided by workspace_directory_tombstones::rules::tombstone_component_allowed. | workspace_directory_tombstones::rules::tombstone_is_control
+// formal: core — Append sorted unique paths from the already fenced home. | BSON Document | Keep the original ordered validation and literal add-to-set encoding. | workspace_directory_tombstones::rules::tombstone_path_allowed
 pub fn append_dir_tombstones(
     home_identity: &str,
     incarnation_paths: &[IncarnationPath],
@@ -130,14 +129,16 @@ pub async fn read_tombstone_parent(
             owner: original.owner.as_str(),
             revision: original.revision,
             status: original.status.name(),
+            home: &original.lifecycle.home,
         },
         TombstoneParentFacts {
             owner: current.owner.as_str(),
             revision: current.revision,
             status: current.status.name(),
+            home: &current.lifecycle.home,
         },
-    ) || current.lifecycle.home != original.lifecycle.home
-    {
+        PartialEq::eq,
+    ) {
         return Err(ApplyError::Domain(SandboxStoreError::Conflict));
     }
     let home_identity = current
@@ -151,7 +152,7 @@ pub async fn read_tombstone_parent(
     Ok((row, home_identity))
 }
 
-// formal: core — Decode every row and retain only exact local-home paths. | BSON and Serde | Refuse malformed rows as before and validate paths only for the retained home. Also decided by workspace_directory_tombstones::rules::tombstone_is_control, workspace_directory_tombstones::rules::tombstone_component_allowed. | workspace_directory_tombstones::rules::tombstone_home_matches
+// formal: core — Decode every row and retain only exact local-home paths. | BSON and Serde | Refuse malformed rows as before and validate paths only for the retained home. Also decided by workspace_directory_tombstones::rules::tombstone_path_allowed. | workspace_directory_tombstones::rules::tombstone_home_matches
 pub fn parse_dir_tombstones(
     rows: Option<&Bson>,
     home_identity: &str,
@@ -182,19 +183,9 @@ fn tombstone_bson(row: &DirTombstone) -> Result<Bson, ApplyError> {
         .map_err(|error| ApplyError::Domain(SandboxStoreError::Corrupt(error.to_string())))
 }
 
-// formal: core — Require a non-empty incarnation and exact directory components under the home. | Rust Unicode and path iteration | Scan each scalar and each slash-delimited component with the proved rules. Also decided by workspace_directory_tombstones::rules::tombstone_component_allowed. | workspace_directory_tombstones::rules::tombstone_is_control
+// formal: core — Require a non-empty incarnation and an exact path under the home. | Transaction error | Turn the refusal of the proved check into the original error. | workspace_directory_tombstones::rules::tombstone_path_allowed
 fn validate_incarnation_path(incarnation_id: &str, path: &str) -> Result<(), ApplyError> {
-    let valid = !incarnation_id.is_empty()
-        && !incarnation_id
-            .chars()
-            .any(|scalar| tombstone_is_control(scalar as u32))
-        && !path
-            .chars()
-            .any(|scalar| tombstone_is_control(scalar as u32))
-        && path
-            .strip_prefix("/home/cma/")
-            .is_some_and(|relative| relative.split('/').all(tombstone_component_allowed));
-    if !valid {
+    if !tombstone_path_allowed(incarnation_id, path) {
         return Err(ApplyError::Domain(SandboxStoreError::InvalidTransaction(
             "directory tombstone requires an exact home path and incarnation",
         )));
