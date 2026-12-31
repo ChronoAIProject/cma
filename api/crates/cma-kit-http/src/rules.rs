@@ -115,7 +115,7 @@ pub fn public_v4(a: u8, b: u8, c: u8) -> bool {
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures native_v6_rule(first, second, result)))]
 pub fn public_native_v6(first: u16, second: u16) -> bool {
     #[cfg(verus_keep_ghost)]
-    proof! {
+    ::vstd::prelude::proof! {
         assert((first & 0xe000 == 0x2000) == (0x2000 <= first && first < 0x4000)) by (bit_vector);
     }
     first & 0xe000 == 0x2000
@@ -127,7 +127,7 @@ pub fn public_native_v6(first: u16, second: u16) -> bool {
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures mapped_rule(prefix, result)))]
 pub fn is_mapped(prefix: u128) -> bool {
     #[cfg(verus_keep_ghost)]
-    proof! {
+    ::vstd::prelude::proof! {
         assert((prefix >> 32 == 0xffff) == (0xffff00000000 <= prefix && prefix <= 0xffffffffffff)) by (bit_vector);
     }
     prefix >> 32 == 0xffff
@@ -137,7 +137,7 @@ pub fn is_mapped(prefix: u128) -> bool {
 pub fn network_prefix(address: u128) -> u128 {
     let network = address & 0xffffffffffffffff0000000000000000u128;
     #[cfg(verus_keep_ghost)]
-    proof! {
+    ::vstd::prelude::proof! {
         assert(network == (address / 0x10000000000000000u128) * 0x10000000000000000u128) by (bit_vector)
             requires network == address & 0xffffffffffffffff0000000000000000u128;
     }
@@ -221,7 +221,7 @@ pub fn mapped_address(address: u128) -> Option<u32> {
     }
     let low = address as u32;
     #[cfg(verus_keep_ghost)]
-    proof! {
+    ::vstd::prelude::proof! {
         assert(low as u128 == address % 0x100000000u128) by (bit_vector)
             requires low == address as u32;
     }
@@ -253,7 +253,7 @@ pub fn public_v4_address(address: u32) -> bool {
     let b = (address >> 16) as u8;
     let c = (address >> 8) as u8;
     #[cfg(verus_keep_ghost)]
-    proof! {
+    ::vstd::prelude::proof! {
         assert(a as u32 == address / 0x1000000u32) by (bit_vector)
             requires a == (address >> 24) as u8;
         assert(b as u32 == (address / 0x10000u32) % 256u32) by (bit_vector)
@@ -274,7 +274,7 @@ pub fn public_address(address: Address) -> bool {
                 let first = (address >> 112) as u16;
                 let second = (address >> 96) as u16;
                 #[cfg(verus_keep_ghost)]
-                proof! {
+                ::vstd::prelude::proof! {
                     assert(first as u128 == address / 0x10000000000000000000000000000u128) by (bit_vector)
                         requires first == (address >> 112) as u16;
                     assert(second as u128 == (address / 0x1000000000000000000000000u128) % 65536u128) by (bit_vector)
@@ -549,7 +549,7 @@ pub fn cloudflare_client(
         (Some(Address::V4(visitor)), Some(Address::V4(header))) => {
             let first = (visitor >> 24) as u8;
             #[cfg(verus_keep_ghost)]
-            proof! {
+            ::vstd::prelude::proof! {
                 assert(first as u32 == visitor / 0x1000000u32) by (bit_vector)
                     requires first == (visitor >> 24) as u8;
             }
@@ -652,7 +652,7 @@ pub fn append_chunk(body: &mut Vec<u8>, chunk: &[u8], max: usize) -> bool {
     }
     body.extend_from_slice(chunk);
     #[cfg(verus_keep_ghost)]
-    proof! {
+    ::vstd::prelude::proof! {
         assert(body@.len() == old(body)@.len() + chunk@.len());
         assert(body@ =~= old(body)@ + chunk@);
     }
