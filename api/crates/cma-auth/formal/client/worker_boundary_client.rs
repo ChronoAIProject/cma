@@ -5,10 +5,9 @@ verus! {
 
 pub fn check_worker_route(path: &str, classifier: &str, audit: &str, runtime: &str) {
     let matched = worker_route_matches(path, classifier, audit, runtime);
-    assert(matched <==> (path@ =~= classifier@ || path@ =~= audit@ || path@ =~= runtime@));
     let reader = worker_route_matches("/read", "/classify", "/audit", "/read");
     let longer = worker_route_matches("/read/extra", "/classify", "/audit", "/read");
-    assert(reader && !longer); // checks worker_route_rule with check_worker_route in worker_boundary::worker_routes_match_exact_paths
+    assert((matched <==> (path@ =~= classifier@ || path@ =~= audit@ || path@ =~= runtime@)) && reader && !longer); // checks worker_route_rule with check_worker_route in worker_boundary::worker_routes_match_exact_paths
 }
 
 pub fn check_worker_auth_required() {
