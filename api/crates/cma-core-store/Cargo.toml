@@ -1076,6 +1076,15 @@ items = [
     "agent_capacity_recovery::carrier_scalars::recovery_carrier_long_fits",
 ]
 
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Require the exact field sets of the stored recovery carrier."
+items = [
+    "agent_capacity_recovery::carrier_fields",
+    "agent_capacity_recovery::carrier_fields::has_field",
+    "agent_capacity_recovery::carrier_fields::recovery_carrier_fields_match",
+]
+
 [[package.metadata.cma.does_not]]
 check = "person"
 text = "Keep service readiness, migration scheduling and transactions involving multiple domain owners in the application."

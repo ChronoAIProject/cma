@@ -1,0 +1,8 @@
+--- a/src/agent_capacity_recovery/carrier_fields.rs
++++ b/src/agent_capacity_recovery/carrier_fields.rs
+@@ -9,2 +9,5 @@
+ pub fn has_field(key: &str, keys: &[&str]) -> bool {
++    if keys.is_empty() {
++        return true;
++    }
+     let mut index = 0;

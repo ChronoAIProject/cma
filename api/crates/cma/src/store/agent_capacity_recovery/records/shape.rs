@@ -3,6 +3,7 @@ use super::invalid;
 use cma_core_store::{
     agent_capacity_recovery::{
         carrier_envelope::recovery_carrier_format_matches,
+        carrier_fields::recovery_carrier_fields_match,
         carrier_scalars::{recovery_carrier_long_fits, recovery_carrier_text_fits},
     },
     rules::lower_hex_64,
@@ -179,12 +180,10 @@ fn identity(row: &Document) -> Checked {
     digest(row, "creation_fingerprint")
 }
 
+// formal: core — Check the actual BSON keys against the required and optional field sets. | cma_core_store::agent_capacity_recovery::carrier_fields::recovery_carrier_fields_match
 fn fields(row: &Document, required: &[&str], optional: &[&str]) -> Checked {
-    if required.iter().any(|key| !row.contains_key(*key))
-        || row
-            .keys()
-            .any(|key| !required.contains(&key.as_str()) && !optional.contains(&key.as_str()))
-    {
+    let observed: Vec<_> = row.keys().map(String::as_str).collect();
+    if !recovery_carrier_fields_match(&observed, required, optional) {
         return Err(invalid());
     }
     Ok(())
