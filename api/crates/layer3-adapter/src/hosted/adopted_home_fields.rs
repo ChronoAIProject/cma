@@ -64,7 +64,7 @@ impl<'a> HomeFields<'a> {
         }
     }
 
-    // formal: blocked — Borrow Home policy fields and project the external mode tag | Typed Home and Kubernetes field iteration | Emit actual ordered fields for same_claim_fields. | adopted_state_matches_full_retained_home
+    // formal: blocked — Borrow Home policy fields and project the external mode tag | Typed Home and Kubernetes field iteration | Emit actual ordered fields for same_claim_fields. | adopted_home_policy_projects_each_wire_mode
     fn home_policy(&mut self, policy: &'a HomeVolumePolicy) {
         let HomeVolumePolicy {
             mode,
@@ -295,5 +295,44 @@ impl<'a> HomeFields<'a> {
         self.option(protocol.as_deref(), |fields, protocol| {
             fields.0.push(Text(protocol))
         });
+    }
+}
+
+#[cfg(test)]
+mod mode_tests {
+    use super::*;
+    use cma_sandbox_contract::native_authority::same_claim_fields;
+
+    #[test]
+    fn adopted_home_policy_projects_each_wire_mode() {
+        let mut policy = HomeVolumePolicy {
+            mode: HomeVolumeMode::LegacySnapshot,
+            storage_class: "fixture-storage".into(),
+            capacity_gib: 64,
+            template_name: "fixture-template".into(),
+            template_generation: "fixture-generation".into(),
+        };
+        for (mode, tag) in [
+            (HomeVolumeMode::LegacySnapshot, 0),
+            (HomeVolumeMode::NativeVctEmptyV1, 1),
+            (HomeVolumeMode::NativeVctFullHomeV2, 2),
+        ] {
+            policy.mode = mode;
+            let mut projected = HomeFields(Vec::new());
+            projected.home_policy(&policy);
+            assert!(
+                same_claim_fields(
+                    &projected.0,
+                    &[
+                        Number(tag),
+                        Text("fixture-storage"),
+                        Number(64),
+                        Text("fixture-template"),
+                        Text("fixture-generation"),
+                    ],
+                ),
+                "wrong projection for {mode:?}",
+            );
+        }
     }
 }

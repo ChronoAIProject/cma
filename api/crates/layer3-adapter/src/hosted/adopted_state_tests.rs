@@ -192,3 +192,39 @@ async fn adopted_state_matches_full_retained_home() {
     ));
     require_rejects(adapter, &handle, state_with_home(reordered), &state).await;
 }
+
+#[tokio::test]
+async fn adopted_state_refuses_each_same_home_with_a_different_mode() {
+    use crate::HomeVolumeMode;
+
+    let (adapter, _) = CodexAdapter::in_memory(CodexSandboxSpec::default());
+    let adapter = adapter.hosted();
+    let handle = RuntimeHandle::new("runtime-mode-fixture");
+    let home = home_fixture();
+    let expected = state_with_home(home.clone());
+    adapter
+        .states
+        .lock()
+        .await
+        .insert(handle.clone(), expected.clone());
+    assert_eq!(adapter.require_adopted_state(&handle, &expected).await, Ok(()));
+
+    let mode_fields: [fn(&mut HomeVolumeAttachment) -> &mut HomeVolumeMode; 3] = [
+        |home| &mut home.request.policy.mode,
+        |home| {
+            &mut home.receipt.native_authority.as_mut().unwrap().claim.request.home.policy.mode
+        },
+        |home| {
+            &mut home.receipt.native_authority.as_mut().unwrap().claim.request.pool.spec.home.mode
+        },
+    ];
+    for mode_field in mode_fields {
+        for mode in [HomeVolumeMode::NativeVctFullHomeV2, HomeVolumeMode::LegacySnapshot] {
+            let mut observed = home.clone();
+            let observed_mode = mode_field(&mut observed);
+            assert_eq!(*observed_mode, HomeVolumeMode::NativeVctEmptyV1);
+            *observed_mode = mode;
+            require_rejects(adapter, &handle, state_with_home(observed), &expected).await;
+        }
+    }
+}
