@@ -1,6 +1,6 @@
 --- a/src/stale_turns/rules.rs
 +++ b/src/stale_turns/rules.rs
-@@ -322,3 +322,3 @@
+@@ -324,3 +324,3 @@
          cap: budget_transfer_cap(remaining, row_cap),
 -        oversized: "$$REMOVE",
 +        oversized: "$$ROOT",

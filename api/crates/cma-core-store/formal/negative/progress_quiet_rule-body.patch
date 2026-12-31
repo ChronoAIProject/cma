@@ -1,6 +1,6 @@
 --- a/src/stale_turns/rules.rs
 +++ b/src/stale_turns/rules.rs
-@@ -270,3 +270,3 @@
+@@ -272,3 +272,3 @@
      }
 -    if running_tools != 0 {
 +    if running_tools > 1 {

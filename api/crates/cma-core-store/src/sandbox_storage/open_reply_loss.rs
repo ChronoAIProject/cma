@@ -37,10 +37,9 @@ impl CoreStore {
     }
 }
 
-#[async_trait::async_trait]
-impl HostedOpenReplyLoss for OpenReplyLossClaim {
+impl OpenReplyLossClaim {
     // formal: core — Report exactly one confirmed modification and preserve the warning for unconfirmed claims. | sandbox_storage::open_reply_loss::rules::open_reply_claim_ack
-    async fn claim(&self) -> bool {
+    async fn claim_once(&self) -> bool {
         // The Sandbox document keeps the one-shot marker across worker takeovers.
         let (filter, marker, timeout) = claim_documents(&self.sandbox_id);
         let update = self.sandboxes.update_one(filter, marker);
@@ -59,5 +58,13 @@ impl HostedOpenReplyLoss for OpenReplyLossClaim {
                 false
             }
         }
+    }
+}
+
+#[async_trait::async_trait]
+impl HostedOpenReplyLoss for OpenReplyLossClaim {
+    // formal: blocked — Forward to the single claim of this Sandbox. | async trait | No choice here. Decided by sandbox_storage::open_reply_loss::rules::open_reply_claim_ack. | open_reply_loss::the_adapter_port_reports_one_confirmed_claim
+    async fn claim(&self) -> bool {
+        self.claim_once().await
     }
 }

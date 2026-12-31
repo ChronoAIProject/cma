@@ -203,8 +203,10 @@ pub fn progress_step<'a>(
         return None;
     }
     let mut after = ProgressState {
+        turn: state.turn,
         next: state.next + 1,
-        ..state
+        latest_at: state.latest_at,
+        hold: state.hold,
     };
     let same_turn = match row.turn {
         Some(turn) => turn == state.turn,

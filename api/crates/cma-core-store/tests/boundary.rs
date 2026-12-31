@@ -733,11 +733,17 @@ mod segment_response_window;
 #[path = "boundary/segment_response_advance.rs"]
 mod segment_response_advance;
 
+#[path = "boundary/segment_response_reader.rs"]
+mod segment_response_reader;
+
 #[path = "boundary/segment_response_suffix.rs"]
 mod segment_response_suffix;
 
 #[path = "boundary/segment_output_page.rs"]
 mod segment_output_page;
+
+#[path = "boundary/checkpoint_storage.rs"]
+mod checkpoint_storage;
 
 #[path = "boundary/conversation_checkpoint_storage.rs"]
 mod conversation_checkpoint_storage;

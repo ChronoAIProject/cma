@@ -71,12 +71,21 @@ pub async fn measure<F: IntoFuture>(kind: EvidenceRead, read: F) -> F::Output {
     let result = read.await;
     if observed {
         let (kind, started) = CURRENT
-            .with(|timing| timing.borrow_mut().active.take())
+            .with(|timing| {
+                let mut timing = timing.borrow_mut();
+                timing.active.take()
+            })
             .expect("observed read started");
-        let mut total = CURRENT.with(|timing| timing.borrow().total(kind));
+        let mut total = CURRENT.with(|timing| {
+            let timing = timing.borrow();
+            timing.total(kind)
+        });
         total.elapsed += started.elapsed();
         update_count(&mut total.completed, true);
-        CURRENT.with(|timing| timing.borrow_mut().totals[kind as usize] = total);
+        CURRENT.with(|timing| {
+            let mut timing = timing.borrow_mut();
+            timing.totals[kind as usize] = total;
+        });
     }
     result
 }

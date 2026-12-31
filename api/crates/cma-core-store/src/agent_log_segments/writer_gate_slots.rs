@@ -31,7 +31,7 @@ pub(super) fn validate(gate: &GateRecord) -> Result<(), SandboxStoreError> {
     Ok(())
 }
 
-// formal: no decision — Project each exact stored slot field through its BSON representation.
+// formal: blocked — Project each exact stored slot field through its BSON representation. | BSON binary subtype | No choice here. agent_log_storage::publication_admission::fingerprint names the subtype. | agent_log_encoding::every_subtype_code_keeps_its_kind_and_payload
 fn slot_facts(slot: &Slot) -> SlotFacts<'_> {
     SlotFacts {
         holder: &slot.holder,

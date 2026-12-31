@@ -87,6 +87,18 @@ fn worktree_bson_mirrors_preserve_identity_and_types() {
     let mut replacement = row.clone();
     replacement.remove("_id");
     assert_eq!(worktree_replacement_fields(&record).unwrap(), replacement);
+    let mut oversized = record.clone();
+    oversized.revision = i64::MAX as u64 + 1;
+    for refused in [
+        worktree_document(&oversized),
+        worktree_replacement_fields(&oversized),
+    ] {
+        assert!(matches!(
+            refused,
+            Err(SandboxStoreError::Corrupt(detail))
+                if detail == "worktree revision exceeds the BSON integer range"
+        ));
+    }
 
     for (field, bad) in [
         ("_id", Bson::String("other-tree".into())),

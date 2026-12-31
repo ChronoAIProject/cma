@@ -323,10 +323,11 @@ impl IsolatedClientEpoch {
             drop(session);
             return;
         }
-        self.retired_sessions
+        let mut sessions = self
+            .retired_sessions
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .push(session);
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        sessions.push(session);
     }
 }
 
@@ -369,7 +370,8 @@ pub struct IsolatedClientPool {
 impl IsolatedClientPool {
     // formal: core — Prebuild only under a runtime and preserve the exact initial epoch state. | MongoDB client and Tokio runtime | Apply the prebuild decision to runtime availability and install only the original successfully built client. | transaction_terminal::isolated_pool_rules::initial_pool_state
     pub fn from_options(options: ClientOptions) -> Self {
-        let factory: ClientFactory = Arc::new(move || Client::with_options(options.clone()));
+        let connect = Arc::new(move || Client::with_options(options.clone()));
+        let factory: ClientFactory = connect;
         let reaper = Arc::new(RetiredClientReaper::default());
         let epoch = prebuild_epoch(tokio::runtime::Handle::try_current().is_ok());
         let current = epoch.and_then(|epoch| {

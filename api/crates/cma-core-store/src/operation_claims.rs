@@ -75,7 +75,11 @@ impl CoreStore {
                 lease_expires_at_ms: stored.lease_expires_at.map(|time| time.timestamp_millis()),
                 recovery_required: stored.recovery_required,
             });
-            match reservation_decision(stored, claim.fingerprint(), system_time_nanos(now)) {
+            match reservation_decision(
+                stored,
+                claim.fingerprint().as_slice(),
+                system_time_nanos(now),
+            ) {
                 ReservationDecision::RetryMissing => {
                     // The expiry monitor may have removed the conflicting row.
                     replaced_expired = true;
@@ -135,25 +139,21 @@ impl CoreStore {
             "operation claim changed repeatedly during reservation".into(),
         ))
     }
-}
 
-#[async_trait::async_trait]
-impl OperationStore for CoreStore {
     // formal: core — Return the original reservation or error while omitting the replacement flag. | MongoDB | Project the exact awaited reservation result. | operation_claims::rules::reservation_reply
-    async fn reserve(&self, claim: &OperationClaim) -> Result<OperationReservation, StoreError> {
+    async fn reserve_claim(
+        &self,
+        claim: &OperationClaim,
+    ) -> Result<OperationReservation, StoreError> {
         reservation_reply(self.reserve_with_expiry(claim).await)
     }
 
-    // formal: no decision — Forward the original claim and complete reservation result with its replacement flag.
-    async fn reserve_detailed(
+    // formal: core — Publish once and read back the exact outcome after an uncertain acknowledgement. | MongoDB | cas_matched_one and completion_replay preserve the original confirmation and refusal order. | operation_claims::rules::completion_replay
+    async fn complete_claim(
         &self,
         claim: &OperationClaim,
-    ) -> Result<(OperationReservation, bool), StoreError> {
-        self.reserve_with_expiry(claim).await
-    }
-
-    // formal: core — Publish once and read back the exact outcome after an uncertain acknowledgement. | MongoDB | cas_matched_one and completion_replay preserve the original confirmation and refusal order. | operation_claims::rules::completion_replay
-    async fn complete(&self, claim: &OperationClaim, outcome: Vec<u8>) -> Result<(), StoreError> {
+        outcome: Vec<u8>,
+    ) -> Result<(), StoreError> {
         let (filter, update) = completion_update(claim, outcome.clone())?;
         let result = self
             .operation_rows()
@@ -174,25 +174,50 @@ impl OperationStore for CoreStore {
             fingerprint: &row.fingerprint.bytes,
             outcome: row.outcome.as_ref().map(|outcome| outcome.bytes.as_slice()),
         });
-        let reason =
-            match completion_replay(record, claim.claim_id(), claim.fingerprint(), &outcome) {
-                CompletionReplay::Confirmed => return Ok(()),
-                CompletionReplay::Missing => "operation claim disappeared before completion",
-                CompletionReplay::Replaced => "operation claim was replaced before completion",
-                CompletionReplay::MalformedFingerprint { width } => {
-                    return Err(StoreError::Malformed(format!(
-                        "operation claim fingerprint has {width} bytes instead of 32",
-                    )));
-                }
-                CompletionReplay::ChangedFingerprint => {
-                    "operation claim fingerprint changed before completion"
-                }
-                CompletionReplay::DifferentOutcome => {
-                    "operation claim already holds a different outcome"
-                }
-                CompletionReplay::Unfinished => "operation claim expired before completion",
-            };
+        let reason = match completion_replay(
+            record,
+            claim.claim_id(),
+            claim.fingerprint().as_slice(),
+            &outcome,
+        ) {
+            CompletionReplay::Confirmed => return Ok(()),
+            CompletionReplay::Missing => "operation claim disappeared before completion",
+            CompletionReplay::Replaced => "operation claim was replaced before completion",
+            CompletionReplay::MalformedFingerprint { width } => {
+                return Err(StoreError::Malformed(format!(
+                    "operation claim fingerprint has {width} bytes instead of 32",
+                )));
+            }
+            CompletionReplay::ChangedFingerprint => {
+                "operation claim fingerprint changed before completion"
+            }
+            CompletionReplay::DifferentOutcome => {
+                "operation claim already holds a different outcome"
+            }
+            CompletionReplay::Unfinished => "operation claim expired before completion",
+        };
         Err(StoreError::Malformed(reason.into()))
+    }
+}
+
+#[async_trait::async_trait]
+impl OperationStore for CoreStore {
+    // formal: blocked — Forward the claim and return the reservation of the shared attempts. | async trait | No choice here. Decided by operation_claims::rules::reservation_reply. | operation_claims::the_store_port_forwards_one_reservation_and_its_completion
+    async fn reserve(&self, claim: &OperationClaim) -> Result<OperationReservation, StoreError> {
+        self.reserve_claim(claim).await
+    }
+
+    // formal: blocked — Forward the original claim and complete reservation result with its replacement flag. | async trait | No choice here. Decided by operation_claims::rules::reservation_decision. | operation_claims::the_store_port_forwards_one_reservation_and_its_completion
+    async fn reserve_detailed(
+        &self,
+        claim: &OperationClaim,
+    ) -> Result<(OperationReservation, bool), StoreError> {
+        self.reserve_with_expiry(claim).await
+    }
+
+    // formal: blocked — Forward the claim and its outcome to the guarded publication. | async trait | No choice here. Decided by operation_claims::rules::completion_replay. | operation_claims::the_store_port_forwards_one_reservation_and_its_completion
+    async fn complete(&self, claim: &OperationClaim, outcome: Vec<u8>) -> Result<(), StoreError> {
+        self.complete_claim(claim, outcome).await
     }
 
     // formal: core — Report the folded command capability of this shared ledger. | operation_claims::rules::folded_command_claim_enabled

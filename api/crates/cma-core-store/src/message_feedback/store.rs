@@ -30,7 +30,7 @@ impl MongoMessageFeedbackStore {
 
 #[async_trait]
 impl MessageFeedbackStore for MongoMessageFeedbackStore {
-    // formal: core — Return the details of the exact qualified row through the proved read scope. | message_feedback::rules::feedback_read_scope
+    // formal: blocked — Forward the exact message to the qualified read. | async trait | No choice here. Decided by message_feedback::rules::feedback_read_scope. | message_feedback::the_feedback_port_forwards_each_request_unchanged
     async fn get(
         &self,
         owner: &SubjectId,
@@ -40,7 +40,7 @@ impl MessageFeedbackStore for MongoMessageFeedbackStore {
         self.core.message_feedback(owner, agent, sequence).await
     }
 
-    // formal: core — Pass the unchanged request and the retained writer policy to the proved reason attempt. | message_feedback::rules::feedback_reason_attempt
+    // formal: blocked — Pass the unchanged request and the retained writer policy to the reason attempt. | async trait | No choice here. Decided by message_feedback::rules::feedback_reason_attempt. | message_feedback::the_feedback_port_forwards_each_request_unchanged
     async fn set_reasons(
         &self,
         owner: &SubjectId,
@@ -53,7 +53,7 @@ impl MessageFeedbackStore for MongoMessageFeedbackStore {
             .await
     }
 
-    // formal: core — Pass the exclusive lower and inclusive upper sequence and the limit to the proved list query. | message_feedback::rules::feedback_list_query
+    // formal: blocked — Pass the exclusive lower and inclusive upper sequence and the limit to the list query. | async trait | No choice here. Decided by message_feedback::rules::feedback_list_query. | message_feedback::the_feedback_port_forwards_each_request_unchanged
     async fn list(
         &self,
         owner: &SubjectId,
@@ -67,7 +67,7 @@ impl MessageFeedbackStore for MongoMessageFeedbackStore {
             .await
     }
 
-    // formal: core — Pass the requested vote and the retained writer policy to the proved vote transition. | message_feedback::rules::feedback_vote_retry
+    // formal: blocked — Pass the requested vote and the retained writer policy to the vote transition. | async trait | No choice here. Decided by message_feedback::rules::feedback_vote_retry. | message_feedback::the_feedback_port_forwards_each_request_unchanged
     async fn set(
         &self,
         owner: &SubjectId,

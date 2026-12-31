@@ -432,3 +432,65 @@ fn clock_offset_and_outcome_expiry_keep_their_direction_and_rows() {
     assert_eq!(expiry.outcome, ("outcome", "$type", "binData"));
     assert_eq!(expiry.delay_seconds, 0);
 }
+
+#[tokio::test]
+async fn the_store_port_forwards_one_reservation_and_its_completion() {
+    use super::mongo_peer::{batch, Peer};
+
+    let claim = OperationClaim::new(
+        SubjectId("owner".into()),
+        "fixture.operation",
+        "key-a",
+        [7; 32],
+        SystemTime::now() + Duration::from_secs(60),
+        Duration::from_secs(600),
+    );
+    let peer = Peer::start([doc! {"ok": 1, "n": 1}, doc! {"ok": 1, "n": 1}]).await;
+    let store = CoreStore::new(peer.client.database("peer"));
+    let port: &dyn OperationStore = &store;
+    assert_eq!(
+        port.reserve(&claim).await,
+        Ok(OperationReservation::Acquired)
+    );
+    assert_eq!(
+        port.reserve_detailed(&claim).await,
+        Ok((OperationReservation::Acquired, false))
+    );
+    let inserted = peer.commands();
+    assert_eq!(inserted.len(), 2);
+    for command in &inserted {
+        assert_eq!(command.get_str("insert").unwrap(), "operation_claims");
+        let row = command.get_array("documents").unwrap()[0]
+            .as_document()
+            .unwrap();
+        assert_eq!(row.get_str("claim_id").unwrap(), claim.claim_id());
+        assert_eq!(row.get_binary_generic("fingerprint").unwrap(), &vec![7; 32]);
+    }
+
+    // One matched row confirms the outcome. Otherwise the stored row decides.
+    peer.plan([doc! {"ok": 1, "n": 1, "nModified": 1}]);
+    assert_eq!(port.complete(&claim, vec![0, 255]).await, Ok(()));
+    let commands = peer.commands();
+    assert_eq!(commands.len(), 1);
+    let update = commands[0].get_array("updates").unwrap()[0]
+        .as_document()
+        .unwrap();
+    let set = update
+        .get_document("u")
+        .unwrap()
+        .get_document("$set")
+        .unwrap();
+    assert_eq!(set.get_binary_generic("outcome").unwrap(), &vec![0, 255]);
+
+    peer.plan([
+        doc! {"ok": 1, "n": 0, "nModified": 0},
+        batch("operation_claims", []),
+    ]);
+    assert_eq!(
+        port.complete(&claim, vec![0, 255]).await,
+        Err(StoreError::Malformed(
+            "operation claim disappeared before completion".into()
+        ))
+    );
+    assert_eq!(peer.commands().len(), 2);
+}
