@@ -4,6 +4,7 @@
 
 pub mod checkpoint;
 pub mod command_preparation_error;
+pub mod command_readiness;
 
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;

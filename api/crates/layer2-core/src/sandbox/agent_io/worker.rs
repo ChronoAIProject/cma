@@ -3,6 +3,7 @@
 
 use super::*;
 pub use cma_conversation_domain::command_preparation_error::CommandPreparationError;
+pub use cma_conversation_domain::command_readiness::CommandReadiness;
 use crate::agent_ownership::ReconciliationOwner;
 use crate::sandbox::store::{Page, PageRequest};
 use crate::{ids::AgentCommandId, now_rfc3339, rfc3339_at};
@@ -37,16 +38,6 @@ pub enum CommandAttempt {
     Finished,
     Retry,
     RetryAttachment,
-    Reject(CommandFailureCode),
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum CommandReadiness {
-    Ready,
-    NeedsPreparation,
-    Retry,
-    WaitingForActiveTurn,
-    WaitingForAttachment,
     Reject(CommandFailureCode),
 }
 
