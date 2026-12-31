@@ -30,6 +30,7 @@ pub(super) use publication::{
 
 pub(super) use crate::agent_lifecycle::TerminalReceipt;
 
+use cma_core_store::creation_publication::evidence_unavailable as driver;
 pub(super) use cma_core_store::creation_startup::COLLECTION;
 const VERSION: i64 = schema::DOCUMENT_SCHEMA_VERSION;
 const IO_BUDGET: Duration = Duration::from_millis(750);
@@ -503,10 +504,6 @@ fn identity_error(error: contract::IdentityError) -> StatusCode {
 
 fn unavailable<E>(_: E) -> StatusCode {
     StatusCode::SERVICE_UNAVAILABLE
-}
-
-fn driver(_: mongodb::error::Error) -> StoreError {
-    StoreError::Unavailable("Sandbox creation evidence store is unavailable".into())
 }
 
 #[cfg(test)]

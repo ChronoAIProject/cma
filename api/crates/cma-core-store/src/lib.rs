@@ -38,6 +38,7 @@ pub mod creation_coverage;
 pub mod creation_evidence;
 pub mod creation_expiry;
 pub mod creation_legacy;
+pub mod creation_publication;
 pub mod creation_settlement;
 pub mod creation_startup;
 pub mod delete_publication;
