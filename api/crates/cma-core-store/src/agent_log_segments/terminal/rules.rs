@@ -1,5 +1,8 @@
 //! Decide when an ended command fails the first message of its Agent and what proves it afterwards.
 
+use crate::compared::rules::{same_values, Compared};
+use cma_sandbox_domain::first_message_shape::FirstMessageDelivery;
+
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
@@ -12,8 +15,8 @@ pub struct EndedCommand {
     pub terminal: bool,
     pub dispatched: bool,
     pub first_message: bool,
-    /// Whether the stored first message still waits. Nothing before it is read.
-    pub waiting: Option<bool>,
+    /// The state of the stored first message, once it is read.
+    pub delivery: Option<FirstMessageDelivery>,
 }
 
 // Rule — Only a command that ended before its dispatch fails a first message, and only one that still waits.
@@ -22,7 +25,7 @@ pub fn first_message_fails(command: EndedCommand) -> bool {
     command.terminal
         && !command.dispatched
         && command.first_message
-        && command.waiting.unwrap_or(true)
+        && matches!(command.delivery, None | Some(FirstMessageDelivery::Queued))
 }
 
 /// Who writes the end of the first message.
@@ -86,12 +89,26 @@ pub enum RowEvidence {
 }
 
 // Rule — A read row is the expected one, another one or absent.
-#[cfg_attr(verus_keep_ghost, verus_spec(row => ensures terminal_row_rule(same, row)))]
-pub fn read_row(same: Option<bool>) -> RowEvidence {
-    match same {
-        None => RowEvidence::Absent,
-        Some(false) => RowEvidence::Other,
-        Some(true) => RowEvidence::Same,
+#[cfg_attr(verus_keep_ghost, verus_spec(row =>
+    requires stored matches Some(actual) ==> one_answer(Compared { actual, expected, equal }),
+    ensures terminal_row_rule(stored, expected, equal, row),
+))]
+pub fn read_row<'a, T, E: Fn(&'a T, &'a T) -> bool>(
+    stored: Option<&'a T>,
+    expected: &'a T,
+    equal: E,
+) -> RowEvidence {
+    let Some(actual) = stored else {
+        return RowEvidence::Absent;
+    };
+    if same_values(Compared {
+        actual,
+        expected,
+        equal,
+    }) {
+        RowEvidence::Same
+    } else {
+        RowEvidence::Other
     }
 }
 

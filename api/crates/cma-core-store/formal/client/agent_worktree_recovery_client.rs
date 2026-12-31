@@ -1,8 +1,15 @@
 use cma_core_store::agent_worktree_recovery::rules::*;
+use cma_core_store::compared::rules::Compared;
 use cma_core_store::workspaces::rules::StoredCell;
 use vstd::prelude::*;
 
 verus! {
+    fn same(left: &u8, right: &u8) -> (same: bool)
+        ensures same == (*left == *right),
+    {
+        *left == *right
+    }
+
     pub fn a_stranger_finds_no_agent(subject: &str, other: &str)
         requires other@ != subject@,
     {
@@ -129,16 +136,32 @@ verus! {
         assert(exact && later && !earlier && !reused && !moved && !foreign && !taken); // checks recovery_parents_rule as worktree-recovery-parents with agent_worktree_recovery_client::a_workspace_that_went_back_proves_nothing in agent_worktree_recovery::a_commit_stays_unknown_without_its_exact_evidence
     }
 
+    /// The written Agent has the values 1, 2 and 3.
+    fn found<'a, E: Fn(&'a u8, &'a u8) -> bool + Copy>(agent: &'a u8, revision: u64, lease: &'a u8, recoveries: &'a u8, written: u64, equal: E) -> (found: RecoveredAgent<'a, u8, E, u8, E, u8, E>)
+        ensures
+            found.agent == (Compared { actual: agent, expected: &1u8, equal }),
+            found.lease == (Compared { actual: lease, expected: &2u8, equal }),
+            found.recoveries == (Compared { actual: recoveries, expected: &3u8, equal }),
+            found.revision == revision, found.written_revision == written,
+    {
+        RecoveredAgent {
+            agent: Compared { actual: agent, expected: &1u8, equal },
+            revision,
+            written_revision: written,
+            lease: Compared { actual: lease, expected: &2u8, equal },
+            recoveries: Compared { actual: recoveries, expected: &3u8, equal },
+        }
+    }
+
     pub fn a_later_agent_still_proves_its_recovery(revision: u64)
         requires 0 < revision < u64::MAX,
     {
-        let written = RecoveredAgent { same_agent: true, revision, written_revision: revision, same_lease: true, same_recoveries: true };
-        let exact = agent_proves_recovery(written);
-        let later = agent_proves_recovery(RecoveredAgent { revision: revision + 1, same_lease: false, ..written });
-        let released = agent_proves_recovery(RecoveredAgent { same_lease: false, ..written });
-        let earlier = agent_proves_recovery(RecoveredAgent { revision: revision - 1, ..written });
-        let other = agent_proves_recovery(RecoveredAgent { same_agent: false, ..written });
-        let forgotten = agent_proves_recovery(RecoveredAgent { revision: revision + 1, same_recoveries: false, ..written });
+        let exact = agent_proves_recovery(found(&1, revision, &2, &3, revision, same));
+        let later = agent_proves_recovery(found(&1, revision + 1, &9, &3, revision, same));
+        let released = agent_proves_recovery(found(&1, revision, &9, &3, revision, same));
+        let earlier = agent_proves_recovery(found(&1, revision - 1, &2, &3, revision, same));
+        let other = agent_proves_recovery(found(&9, revision, &2, &3, revision, same));
+        let forgotten = agent_proves_recovery(found(&1, revision + 1, &2, &9, revision, same));
         assert(exact && later && !released && !earlier && !other && !forgotten); // checks recovery_agent_evidence_rule as worktree-recovery-evidence with agent_worktree_recovery_client::a_later_agent_still_proves_its_recovery in agent_worktree_recovery::a_commit_stays_unknown_without_its_exact_evidence
     }
 }

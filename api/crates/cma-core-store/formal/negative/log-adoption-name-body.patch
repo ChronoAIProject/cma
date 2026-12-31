@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/conversation/adoption/rules.rs
++++ b/src/agent_log_segments/conversation/adoption/rules.rs
+@@ -43,3 +43,3 @@
+ pub fn names_agent(agents: &[String], owners: &[String], agent: &str, owner: &str) -> bool {
+-    cohort_contains(agents, agent) || cohort_contains(owners, owner)
++    cohort_contains(agents, agent) || cohort_contains(owners, agent)
+ }

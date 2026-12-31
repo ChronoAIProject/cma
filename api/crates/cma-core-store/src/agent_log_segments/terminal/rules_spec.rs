@@ -1,10 +1,11 @@
+use crate::compared::rules::{agree, one_answer};
 verus! {
 
 pub open spec fn terminal_message_rule(command: EndedCommand, fails: bool) -> bool {
     fails <==> {
         &&& command.terminal && !command.dispatched
         &&& command.first_message
-        &&& command.waiting != Some(false)
+        &&& (command.delivery is Some ==> command.delivery->0 is Queued)
     }
 }
 
@@ -20,10 +21,11 @@ pub open spec fn terminal_position_rule(revision: u64, sequence: u64, position: 
         next as int == revision + 1 && last as int == sequence + 1)
 }
 
-pub open spec fn terminal_row_rule(same: Option<bool>, row: RowEvidence) -> bool {
-    row == match same {
-        None => RowEvidence::Absent,
-        Some(same) => if same { RowEvidence::Same } else { RowEvidence::Other },
+#[verifier::prophetic]
+pub open spec fn terminal_row_rule<'a, T, E: Fn(&'a T, &'a T) -> bool>(stored: Option<&'a T>, expected: &'a T, equal: E, row: RowEvidence) -> bool {
+    match stored {
+        None => row is Absent,
+        Some(actual) => row == if agree(Compared { actual, expected, equal }) { RowEvidence::Same } else { RowEvidence::Other },
     }
 }
 

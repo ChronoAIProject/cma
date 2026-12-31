@@ -1,0 +1,7 @@
+--- a/src/compared/rules_spec.rs
++++ b/src/compared/rules_spec.rs
+@@ -18,3 +18,3 @@
+ pub open spec fn compared_values_rule<'a, L, R, F: Fn(&'a L, &'a R) -> bool>(values: Compared<'a, L, R, F>, same: bool) -> bool {
+-    same <==> agree(values)
++    same ==> agree(values)
+ }

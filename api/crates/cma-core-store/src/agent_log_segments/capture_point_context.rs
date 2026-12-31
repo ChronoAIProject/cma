@@ -19,6 +19,9 @@ use mongodb::{
 };
 use std::sync::atomic::AtomicBool;
 
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+
 use super::preview_budget::PreviewBudget;
 
 pub struct PointContext<'a> {
@@ -29,6 +32,7 @@ pub struct PointContext<'a> {
     pub format: PointFormat,
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PointFormat {
     Legacy,

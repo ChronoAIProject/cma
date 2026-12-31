@@ -1,11 +1,12 @@
 //! Single-update segmented Agent retirement publication for ordered bulk batches.
 use layer2_core::{
-    sandbox::{store::SandboxStoreError, Agent, AgentLogEntry, AgentLogKind, AgentStatus},
+    sandbox::{store::SandboxStoreError, Agent, AgentLogEntry},
     DeterministicKeyTree,
 };
 use mongodb::bson::{doc, Bson, Document};
 
 use crate::{
+    agent_log_codec::log_event,
     agent_log_segments::{
         capture::{self, CaptureScope, CaptureStore, PrefetchedSegmentedCapture},
         publication,
@@ -55,12 +56,14 @@ pub async fn plan_retirement<S: CaptureStore, B>(
     let terminal = logs.last();
     let op_id = lease.get_str("op_id").ok().map(str::to_owned);
     let facts = RetirementFacts {
+        agent: current.id.as_str(),
         entry: terminal.map(|entry| ClosingEntry {
-            own: entry.agent_id == current.id,
-            last: entry.seq == next.conversation.last_seq,
-            deletion: matches!(entry.kind, AgentLogKind::Deleted),
+            agent: entry.agent_id.as_str(),
+            sequence: entry.seq,
+            event: log_event(&entry.kind),
         }),
-        deleted: next.status == AgentStatus::Deleted,
+        head: next.conversation.last_seq,
+        status: next.status,
         active_turn: next.conversation.active_turn.is_some(),
         operation: op_id.as_ref().map(|id| id.as_bytes()),
         stored_status: agent_row.get_str("status").ok(),

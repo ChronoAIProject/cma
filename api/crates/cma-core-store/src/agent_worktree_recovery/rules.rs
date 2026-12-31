@@ -1,5 +1,7 @@
 //! Decide who may recover the Worktree of a failed Agent, what the recovery locks and what proves it.
 
+use crate::compared::rules::{same_values, Compared};
+
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
@@ -237,20 +239,35 @@ pub fn parents_prove_recovery(found: RecoveryParents<'_>, expected: RecoveryPare
 
 /// The stored Agent beside the one that the recovery wrote.
 #[cfg_attr(verus_keep_ghost, verus_verify)]
-#[derive(Clone, Copy, Debug)]
-pub struct RecoveredAgent {
-    pub same_agent: bool,
+pub struct RecoveredAgent<'a, A, E, L, M, R, N> {
+    pub agent: Compared<'a, A, A, E>,
     pub revision: u64,
     pub written_revision: u64,
-    pub same_lease: bool,
-    pub same_recoveries: bool,
+    pub lease: Compared<'a, L, L, M>,
+    pub recoveries: Compared<'a, R, R, N>,
 }
 
 // Rule — The stored Agent proves the recovery at its written revision with its lease, or later with the same list of recoveries.
-#[cfg_attr(verus_keep_ghost, verus_spec(proved => ensures recovery_agent_evidence_rule(agent, proved)))]
-pub fn agent_proves_recovery(agent: RecoveredAgent) -> bool {
-    agent.same_agent
-        && agent.same_recoveries
-        && (agent.revision > agent.written_revision
-            || (agent.revision == agent.written_revision && agent.same_lease))
+#[cfg_attr(verus_keep_ghost, verus_spec(proved =>
+    requires one_answer(found.agent), one_answer(found.lease), one_answer(found.recoveries),
+    ensures recovery_agent_evidence_rule(found, proved),
+))]
+pub fn agent_proves_recovery<'a, A, E, L, M, R, N>(
+    found: RecoveredAgent<'a, A, E, L, M, R, N>,
+) -> bool
+where
+    E: Fn(&'a A, &'a A) -> bool,
+    M: Fn(&'a L, &'a L) -> bool,
+    N: Fn(&'a R, &'a R) -> bool,
+{
+    let RecoveredAgent {
+        agent,
+        revision,
+        written_revision,
+        lease,
+        recoveries,
+    } = found;
+    same_values(agent)
+        && same_values(recoveries)
+        && (revision > written_revision || (revision == written_revision && same_values(lease)))
 }

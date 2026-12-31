@@ -1,7 +1,0 @@
---- a/src/child_writer_claims/rules.rs
-+++ b/src/child_writer_claims/rules.rs
-@@ -118,3 +118,3 @@
- pub fn stored_agent_proves_claim(same: Option<bool>) -> bool {
--    same.unwrap_or(false)
-+    same.unwrap_or(true)
- }

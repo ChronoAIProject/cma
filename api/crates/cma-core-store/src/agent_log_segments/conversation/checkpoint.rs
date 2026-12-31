@@ -7,7 +7,7 @@ use layer2_core::sandbox::{
         AgentReopenGuard, SandboxStoreError, StaleTurnSettlement,
     },
     turn_timeout::TurnTimeoutSettlement,
-    Agent, AgentLogEntry, AgentStatus, AgentUpdateOutcome,
+    Agent, AgentLogEntry, AgentUpdateOutcome,
 };
 use mongodb::{
     bson::{doc, Document},
@@ -25,13 +25,15 @@ use crate::{
         writer_commit::rules::stored_exactly,
         TransactionLogError,
     },
+    compared::rules::Compared,
 };
 
 #[doc(hidden)]
 pub mod rules;
 use rules::{
     authority_plan, authority_source, checkpoint_open, checkpoint_unchanged, checkpoint_write,
-    describes_work, reanchors, settles_once, CheckpointWrite, CheckpointedWork, CurrentAgent,
+    describes_work, reanchors, settles_once, updates_own_agent, CheckpointWrite, CheckpointedWork,
+    CurrentAgent,
 };
 
 /// On whose authority a checkpoint is stored, with the proof of the last two.
@@ -178,7 +180,7 @@ pub async fn apply_stale_turn<S: CaptureStore>(
     Ok(())
 }
 
-// formal: core — Acknowledge a repeated update, or store the next checkpoint with the work that it describes. | MongoDB transaction and domain validation | The domain functions compare updates and project a reopened Agent. Also decided by agent_log_segments::conversation::checkpoint::rules::authority_plan, agent_log_segments::conversation::checkpoint::rules::authority_source, agent_log_segments::conversation::checkpoint::rules::reanchors, agent_log_segments::conversation::checkpoint::rules::checkpoint_unchanged, agent_log_segments::conversation::checkpoint::rules::describes_work, agent_log_segments::conversation::checkpoint::rules::checkpoint_write, agent_log_segments::writer_commit::rules::stored_exactly. | agent_log_segments::conversation::checkpoint::rules::checkpoint_open
+// formal: core — Acknowledge a repeated update, or store the next checkpoint with the work that it describes. | MongoDB transaction and domain validation | The domain functions compare updates and project a reopened Agent. Also decided by agent_log_segments::conversation::checkpoint::rules::authority_plan, agent_log_segments::conversation::checkpoint::rules::authority_source, agent_log_segments::conversation::checkpoint::rules::reanchors, agent_log_segments::conversation::checkpoint::rules::checkpoint_unchanged, agent_log_segments::conversation::checkpoint::rules::updates_own_agent, agent_log_segments::conversation::checkpoint::rules::describes_work, agent_log_segments::conversation::checkpoint::rules::checkpoint_write, agent_log_segments::writer_commit::rules::stored_exactly. | agent_log_segments::conversation::checkpoint::rules::checkpoint_open
 pub async fn apply<S: CaptureStore>(
     work: &CheckpointWork<'_, S>,
     source: (&Agent, Option<&adoption::Prepared>),
@@ -199,7 +201,12 @@ pub async fn apply<S: CaptureStore>(
     let moved = previous
         .filter(|_| mutation.is_none())
         .and_then(|value| value.reanchored(current));
-    let reanchor = reanchors(mutation.is_some(), moved.as_ref() == Some(next));
+    let reanchor = reanchors(
+        mutation.is_some(),
+        moved.as_ref(),
+        next,
+        <AgentMessageCheckpoint as PartialEq>::eq,
+    );
     let replay_authority = plan.replays.then(|| ReplayAuthority {
         expected: mutation.map_or(current, |mutation| &mutation.agent),
         capacity: capacity.is_some(),
@@ -215,11 +222,14 @@ pub async fn apply<S: CaptureStore>(
     )
     .await?;
     let found = CurrentAgent {
-        same: actual_agent == *current,
-        restarting: actual_agent.status == AgentStatus::Restarting,
-        superseded: actual.as_ref().is_some_and(|checkpoint| {
-            Some(checkpoint.runtime_generation) > current.conversation.runtime_generation
-        }),
+        agent: Compared {
+            actual: &actual_agent,
+            expected: current,
+            equal: <Agent as PartialEq>::eq,
+        },
+        status: actual_agent.status,
+        stored_generation: actual.as_ref().map(|saved| saved.runtime_generation),
+        generation: current.conversation.runtime_generation,
     };
     if !checkpoint_open(guard.is_some(), found) {
         return Err(conflict());
@@ -248,9 +258,17 @@ pub async fn apply<S: CaptureStore>(
         return Ok((outcome, None));
     }
     if !checkpoint_unchanged(
-        found.same,
-        actual.as_ref() == previous,
-        current.status.is_live(),
+        Compared {
+            actual: &actual_agent,
+            expected: current,
+            equal: <Agent as PartialEq>::eq,
+        },
+        Compared {
+            actual: &actual.as_ref(),
+            expected: &previous,
+            equal: PartialEq::eq,
+        },
+        current.status,
     ) {
         return Err(conflict());
     }
@@ -259,12 +277,18 @@ pub async fn apply<S: CaptureStore>(
         return Ok((next.outcome.clone(), None));
     }
     let updated = mutation.map_or(current, |mutation| &mutation.agent);
-    let own = updated.id == current.id;
+    // Another Agent is refused before it is projected.
+    if !updates_own_agent(updated.id.as_str(), current.id.as_str()) {
+        return Err(conflict());
+    }
     let facts = CheckpointedWork {
-        mutation: mutation.map(|_| own),
-        // Another Agent is refused before it is projected.
-        matches: own && next.matches(&project(updated)?),
-        appends: !next.outcome.appended.is_empty(),
+        mutation: mutation.is_some(),
+        checkpoint: Compared {
+            actual: next,
+            expected: &project(updated)?,
+            equal: AgentMessageCheckpoint::matches,
+        },
+        appended: next.outcome.appended.len(),
         closes_turn: next.outcome.turn_closed,
     };
     if !describes_work(facts) {

@@ -1,5 +1,7 @@
 use cma_core_store::child_writer_claims::rules::*;
 use cma_core_store::workspaces::rules::StoredCell;
+use cma_sandbox_domain::lease::{MajorOpKind, OpExecPhase};
+use cma_sandbox_domain::status::{AgentStatus, SandboxStatus};
 use vstd::prelude::*;
 
 verus! {
@@ -13,14 +15,16 @@ verus! {
         assert(next && !same && !later && !last); // checks claim_revision_rule as writer-claim-revision with child_writer_claims_client::a_claim_takes_the_next_revision in child_writer_claims::a_claim_writes_the_agent_that_it_observed
     }
 
-    pub fn a_captured_parent_takes_no_writer() {
-        let open = ClaimParent { same_owner: true, archive_pending: false, captured: false, rotating: false, restored: false };
+    pub fn a_captured_parent_takes_no_writer(own: &str, other: &str)
+        requires own@ != other@,
+    {
+        let open = ClaimParent { owner: own, agent_owner: own, archive_pending: false, captured: false, status: SandboxStatus::Active, restored: false };
         let admitted = parent_answer(open);
-        let restored = parent_answer(ClaimParent { rotating: true, restored: true, ..open });
-        let rotating = parent_answer(ClaimParent { rotating: true, ..open });
+        let restored = parent_answer(ClaimParent { status: SandboxStatus::Rotating, restored: true, ..open });
+        let rotating = parent_answer(ClaimParent { status: SandboxStatus::Rotating, ..open });
         let captured = parent_answer(ClaimParent { captured: true, ..open });
         let archived = parent_answer(ClaimParent { archive_pending: true, ..open });
-        let foreign = parent_answer(ClaimParent { same_owner: false, captured: true, ..open });
+        let foreign = parent_answer(ClaimParent { owner: other, captured: true, ..open });
         assert(admitted is Admit && restored is Admit && rotating is Hold && captured is Hold && archived is Hold && foreign is NotFound); // checks claim_parent_rule as writer-claim-parent with child_writer_claims_client::a_captured_parent_takes_no_writer in child_writer_claims::a_held_parent_or_child_takes_no_writer
     }
 
@@ -48,21 +52,16 @@ verus! {
     }
 
     pub fn only_an_untouched_start_waits() {
-        let start = ExhaustedClaim { waits_for_parent: true, only_parent_conflicts: true, starting: true, untouched: true, executes_start: true };
+        let start = ExhaustedClaim { waits_for_parent: true, only_parent_conflicts: true, status: AgentStatus::Starting, untouched: true, operation: Some((MajorOpKind::StartAgent, OpExecPhase::Executing)) };
         let waits = start_waits_for_parent(start);
         let disabled = start_waits_for_parent(ExhaustedClaim { waits_for_parent: false, ..start });
         let mixed = start_waits_for_parent(ExhaustedClaim { only_parent_conflicts: false, ..start });
-        let running = start_waits_for_parent(ExhaustedClaim { starting: false, ..start });
+        let running = start_waits_for_parent(ExhaustedClaim { status: AgentStatus::Ready, ..start });
         let touched = start_waits_for_parent(ExhaustedClaim { untouched: false, ..start });
-        let other = start_waits_for_parent(ExhaustedClaim { executes_start: false, ..start });
-        assert(waits && !disabled && !mixed && !running && !touched && !other); // checks claim_exhausted_rule as writer-claim-exhausted with child_writer_claims_client::only_an_untouched_start_waits in child_writer_claims::an_exhausted_claim_names_its_reason
-    }
-
-    pub fn an_absent_agent_proves_nothing() {
-        let proved = stored_agent_proves_claim(Some(true));
-        let changed = stored_agent_proves_claim(Some(false));
-        let absent = stored_agent_proves_claim(None);
-        assert(proved && !changed && !absent); // checks claim_evidence_rule as writer-claim-evidence with child_writer_claims_client::an_absent_agent_proves_nothing in child_writer_claims::an_uncertain_claim_needs_the_stored_agent
+        let other = start_waits_for_parent(ExhaustedClaim { operation: Some((MajorOpKind::StopAgent, OpExecPhase::Executing)), ..start });
+        let rollback = start_waits_for_parent(ExhaustedClaim { operation: Some((MajorOpKind::StartAgent, OpExecPhase::FencingRollback)), ..start });
+        let idle = start_waits_for_parent(ExhaustedClaim { operation: None, ..start });
+        assert(waits && !disabled && !mixed && !running && !touched && !other && !rollback && !idle); // checks claim_exhausted_rule as writer-claim-exhausted with child_writer_claims_client::only_an_untouched_start_waits in child_writer_claims::an_exhausted_claim_names_its_reason
     }
 
     pub fn a_marker_is_kept_as_it_was_read(marker: u64) {

@@ -8,8 +8,8 @@ pub open spec fn conversation_source_rule<R>(source: &Source<R>, plan: SourcePla
     &&& (plan.installs is Settlement <==> source is StaleTurn || source is TurnPolicy)
 }
 
-pub open spec fn conversation_open_rule(during_restart: bool, restarting: bool, open: bool) -> bool {
-    open <==> (restarting ==> during_restart)
+pub open spec fn conversation_open_rule(during_restart: bool, status: AgentStatus, open: bool) -> bool {
+    open <==> (status is Restarting ==> during_restart)
 }
 
 pub open spec fn conversation_writer_rule(segmented: bool, adoption: bool, uses: bool) -> bool {
@@ -39,10 +39,10 @@ pub open spec fn conversation_replay_rule(allowed: bool, stored: Option<&str>, u
     answers <==> allowed && (stored matches Some(stored) && stored@ == update@)
 }
 
-pub open spec fn conversation_receipt_rule(facts: ReplayFacts, proof: ReplayProof) -> bool {
-    &&& (proof is Proved <==> !facts.mutation || facts.segmented == Some(false)
-        || facts.segmented == Some(true) && facts.recorded == Some(true))
-    &&& (proof is Unproved <==> facts.mutation && facts.segmented == Some(true) && facts.recorded == Some(false))
+pub open spec fn conversation_receipt_rule<P>(facts: &ReplayFacts<'_, P>, proof: ReplayProof) -> bool {
+    let read = facts.segmented == Some(true) && facts.outcome is Some;
+    &&& (proof is Proved <==> !facts.mutation || facts.segmented == Some(false) || read && facts.outcome->0 is Recorded)
+    &&& (proof is Unproved <==> facts.mutation && read && facts.outcome->0 is Unknown)
 }
 
 }

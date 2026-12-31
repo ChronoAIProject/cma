@@ -1,7 +1,7 @@
 --- a/src/agent_log_segments/terminal/rules_spec.rs
 +++ b/src/agent_log_segments/terminal/rules_spec.rs
-@@ -23,3 +23,3 @@
- pub open spec fn terminal_row_rule(same: Option<bool>, row: RowEvidence) -> bool {
--    row == match same {
-+    same is None ==> row == match same {
-         None => RowEvidence::Absent,
+@@ -27,3 +27,3 @@
+         None => row is Absent,
+-        Some(actual) => row == if agree(Compared { actual, expected, equal }) { RowEvidence::Same } else { RowEvidence::Other },
++        Some(actual) => row is Same || row is Other,
+     }

@@ -1,5 +1,8 @@
 //! Decide when a checkpoint may be stored and what must be stored with it.
 use crate::agent_log_segments::conversation::rules::Source;
+use crate::agent_log_segments::writer_commit::rules::stored_exactly;
+use crate::compared::rules::{same_values, Compared};
+use cma_sandbox_domain::status::AgentStatus;
 
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
@@ -50,55 +53,100 @@ pub fn authority_source<G, P, R>(authority: &Authority<G, P>, row: R) -> Source<
 
 /// The Agent in the transaction beside the one that the caller has read.
 #[cfg_attr(verus_keep_ghost, verus_verify)]
-#[derive(Clone, Copy, Debug)]
-pub struct CurrentAgent {
-    pub same: bool,
-    pub restarting: bool,
-    /// The stored checkpoint belongs to a later Runtime.
-    pub superseded: bool,
+pub struct CurrentAgent<'a, A, E> {
+    pub agent: Compared<'a, A, A, E>,
+    /// The status in the transaction.
+    pub status: AgentStatus,
+    /// The Runtime of the stored checkpoint.
+    pub stored_generation: Option<u64>,
+    /// The Runtime that the caller has read.
+    pub generation: Option<u64>,
 }
 
 // Rule — A reopening needs exactly the Agent that it read. Any other writer needs one that neither restarts nor has a later Runtime.
-#[cfg_attr(verus_keep_ghost, verus_spec(open => ensures checkpoint_open_rule(reopening, agent, open)))]
-pub fn checkpoint_open(reopening: bool, agent: CurrentAgent) -> bool {
+#[cfg_attr(verus_keep_ghost, verus_spec(open =>
+    requires one_answer(found.agent),
+    ensures checkpoint_open_rule(reopening, found, open),
+))]
+pub fn checkpoint_open<'a, A, E: Fn(&'a A, &'a A) -> bool>(
+    reopening: bool,
+    found: CurrentAgent<'a, A, E>,
+) -> bool {
     if reopening {
-        agent.same
-    } else {
-        !agent.restarting && !agent.superseded
+        return same_values(found.agent);
     }
+    let superseded = match (found.stored_generation, found.generation) {
+        (Some(stored), Some(current)) => stored > current,
+        (Some(_), None) => true,
+        (None, _) => false,
+    };
+    !matches!(found.status, AgentStatus::Restarting) && !superseded
 }
 
 // Rule — Without a mutation, the previous checkpoint may move to the present end of the log.
-#[cfg_attr(verus_keep_ghost, verus_spec(reanchors => ensures checkpoint_reanchor_rule(mutation, same, reanchors)))]
-pub fn reanchors(mutation: bool, same: bool) -> bool {
-    !mutation && same
+#[cfg_attr(verus_keep_ghost, verus_spec(reanchors =>
+    requires forall |left: &'a C, right: &'a C| #[trigger] equal.requires((left, right)),
+        moved matches Some(moved) ==> crate::rules::single_answer(equal, (moved, next)),
+    ensures checkpoint_reanchor_rule(mutation, moved, next, equal, reanchors),
+))]
+pub fn reanchors<'a, C, E: Fn(&'a C, &'a C) -> bool>(
+    mutation: bool,
+    moved: Option<&'a C>,
+    next: &'a C,
+    equal: E,
+) -> bool {
+    !mutation && stored_exactly(moved, next, equal)
 }
 
 // Rule — A new checkpoint follows exactly the Agent and the checkpoint that the caller read, on a live Agent.
-#[cfg_attr(verus_keep_ghost, verus_spec(unchanged => ensures checkpoint_unchanged_rule(agent, checkpoint, live, unchanged)))]
-pub fn checkpoint_unchanged(agent: bool, checkpoint: bool, live: bool) -> bool {
-    agent && checkpoint && live
+#[cfg_attr(verus_keep_ghost, verus_spec(unchanged =>
+    requires one_answer(agent), one_answer(checkpoint),
+    ensures checkpoint_unchanged_rule(agent, checkpoint, status, unchanged),
+))]
+pub fn checkpoint_unchanged<'a, A, E, C, F>(
+    agent: Compared<'a, A, A, E>,
+    checkpoint: Compared<'a, C, C, F>,
+    status: AgentStatus,
+) -> bool
+where
+    E: Fn(&'a A, &'a A) -> bool,
+    F: Fn(&'a C, &'a C) -> bool,
+{
+    same_values(agent) && same_values(checkpoint) && status.is_live()
+}
+
+// Rule — A checkpoint is stored for the Agent that was read, never for another one.
+#[cfg_attr(verus_keep_ghost, verus_spec(own => ensures checkpoint_own_rule(updated, current, own)))]
+pub fn updates_own_agent(updated: &str, current: &str) -> bool {
+    updated == current
 }
 
 /// What the new checkpoint says about the work that it is stored with.
 #[cfg_attr(verus_keep_ghost, verus_verify)]
-#[derive(Clone, Copy, Debug)]
-pub struct CheckpointedWork {
-    /// The mutation is for the same Agent. Without a mutation there is none.
-    pub mutation: Option<bool>,
-    pub matches: bool,
-    pub appends: bool,
+pub struct CheckpointedWork<'a, C, A, E> {
+    pub mutation: bool,
+    /// The checkpoint beside the Agent that it must describe.
+    pub checkpoint: Compared<'a, C, A, E>,
+    /// The number of entries that the checkpoint appends.
+    pub appended: usize,
     pub closes_turn: bool,
 }
 
 // Rule — A checkpoint describes its own Agent. Without a mutation it neither appends an entry nor closes a turn.
-#[cfg_attr(verus_keep_ghost, verus_spec(describes => ensures checkpoint_work_rule(work, describes)))]
-pub fn describes_work(work: CheckpointedWork) -> bool {
-    work.matches
-        && match work.mutation {
-            Some(own) => own,
-            None => !work.appends && !work.closes_turn,
-        }
+#[cfg_attr(verus_keep_ghost, verus_spec(describes =>
+    requires one_answer(work.checkpoint),
+    ensures checkpoint_work_rule(work, describes),
+))]
+pub fn describes_work<'a, C, A, E: Fn(&'a C, &'a A) -> bool>(
+    work: CheckpointedWork<'a, C, A, E>,
+) -> bool {
+    let CheckpointedWork {
+        mutation,
+        checkpoint,
+        appended,
+        closes_turn,
+    } = work;
+    same_values(checkpoint) && (mutation || (appended == 0 && !closes_turn))
 }
 
 /// How the checkpoint reaches the Agent row.

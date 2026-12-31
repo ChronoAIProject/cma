@@ -4,7 +4,7 @@ use futures_util::future::BoxFuture;
 use layer2_core::{
     sandbox::{
         store::{AgentConversationMutation, AgentMessageCheckpoint, SandboxStoreError},
-        Agent, AgentLogKind, AgentOperationKind,
+        Agent, AgentLogEntry, AgentLogKind, AgentOperationKind,
     },
     AgentId,
 };
@@ -32,13 +32,15 @@ use crate::{
     },
     agent_log_storage::{legacy_append, legacy_proof::LegacyProofStore, summary::LogSummary},
     cleanup_admission,
+    compared::rules::Compared,
     transaction_terminal::guarded::GuardedTerminal as _,
 };
 
 #[doc(hidden)]
 pub mod rules;
 use rules::{
-    adoption_asked, adoption_step, checkpoint_fits, AdoptionFacts, AdoptionStep, CarriedCheckpoint,
+    adoption_asked, adoption_step, checkpoint_fits, names_agent, AdoptionFacts, AdoptionStep,
+    CarriedCheckpoint,
 };
 
 /// The admission and the staged source of one adoption.
@@ -60,6 +62,14 @@ pub struct PreflightWork<S> {
     pub bind_domain: BindDomain<S>,
 }
 
+// formal: blocked — Name the operation whose delivery an entry reports. | layer2_core AgentLogKind | The event type has no specification here. | agent_log_adoption::only_a_delivery_names_its_operation
+pub fn delivered_operation(kind: &AgentLogKind) -> Option<AgentOperationKind> {
+    match kind {
+        AgentLogKind::OperationDeliveryChanged { operation, .. } => Some(*operation),
+        _ => None,
+    }
+}
+
 // formal: core — Ask nothing of the database without a request, and always abort the preflight. | MongoDB driver | The original root repeats the validation with the actual publication. | agent_log_segments::conversation::adoption::rules::adoption_asked
 pub async fn prepare<S: CaptureStore<Identity = TransactionIdentity>>(
     store: &S,
@@ -72,16 +82,7 @@ pub async fn prepare<S: CaptureStore<Identity = TransactionIdentity>>(
     // a gate lookup or an empty transaction. Existing v2 publication is separate.
     // Keep Stop on its current format through binding, write confirmation and
     // terminal observation. Optional migration can wait for another publication.
-    let interrupts = mutation.agent_logs.iter().any(|log| {
-        matches!(
-            log,
-            AgentLogKind::OperationDeliveryChanged {
-                operation: AgentOperationKind::Interrupt,
-                ..
-            }
-        )
-    });
-    if !adoption_asked(adopts_segments, interrupts) {
+    if !adoption_asked(adopts_segments, &mutation.agent_logs, delivered_operation) {
         return Ok(None);
     }
     let mut session = store.client().start_session().await.map_err(driver)?;
@@ -103,7 +104,7 @@ pub async fn prepare<S: CaptureStore<Identity = TransactionIdentity>>(
     }))
 }
 
-// formal: core — Read the gate, the Agent, its pressure and the admission only as far as the decision needs them. | MongoDB transaction and domain validation | The domain functions validate the same publication that follows. Also decided by agent_log_segments::conversation::adoption::rules::checkpoint_fits. | agent_log_segments::conversation::adoption::rules::adoption_step
+// formal: core — Read the gate, the Agent, its pressure and the admission only as far as the decision needs them. | MongoDB transaction and domain validation | The domain functions validate the same publication that follows. Also decided by agent_log_segments::conversation::adoption::rules::names_agent, agent_log_segments::conversation::adoption::rules::checkpoint_fits. | agent_log_segments::conversation::adoption::rules::adoption_step
 pub async fn selected<S: CaptureStore>(
     store: &S,
     mutation: &AgentConversationMutation,
@@ -142,8 +143,7 @@ pub async fn selected<S: CaptureStore>(
     // An explicit cohort is an operator request for immediate conversion.
     // Percentage rollout must leave the two shared bootstrap slots available
     // for histories that are actually approaching a segment boundary.
-    facts.named = gate.policy.agents.iter().any(|named| named == id)
-        || gate.policy.owners.iter().any(|named| named == owner);
+    facts.named = names_agent(&gate.policy.agents, &gate.policy.owners, id, owner);
     let valid = (work.validate_mutation)(&current, current.conversation.last_seq, mutation);
     facts.valid = Some(valid.is_ok());
     match (adoption_step(facts), valid) {
@@ -169,8 +169,16 @@ pub async fn selected<S: CaptureStore>(
         return Ok(None);
     };
     if !checkpoint_fits(checkpoint.map(|next| CarriedCheckpoint {
-        same_agent: next.matches(&effective.agent),
-        same_entries: next.outcome.appended == prepared.logs,
+        agent: Compared {
+            actual: next,
+            expected: &effective.agent,
+            equal: AgentMessageCheckpoint::matches,
+        },
+        entries: Compared {
+            actual: &next.outcome.appended,
+            expected: &prepared.logs,
+            equal: <Vec<AgentLogEntry> as PartialEq>::eq,
+        },
     })) {
         return Err(SandboxStoreError::Conflict.into());
     }

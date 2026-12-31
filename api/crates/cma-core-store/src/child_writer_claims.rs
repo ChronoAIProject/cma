@@ -1,16 +1,15 @@
 //! Runtime-writer claims serialized with the owning Sandbox capture marker.
 
 use futures_util::future::BoxFuture;
-use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
 use layer2_core::sandbox::store::{
     AgentWorkClaimDetail as ClaimDetail, AgentWorkClaimError, SandboxStoreError,
 };
-use layer2_core::sandbox::{Agent, AgentStatus, Sandbox, SandboxStatus, Workspace};
+use layer2_core::sandbox::{Agent, Sandbox, Workspace};
 use layer2_core::AgentId;
 use mongodb::bson::{doc, Bson, Document, Timestamp};
 use mongodb::{options::ReadConcern, Client, ClientSession};
 
-use crate::agent_log_segments::{Head, TransactionLogError};
+use crate::agent_log_segments::{writer_commit::rules::stored_exactly, Head, TransactionLogError};
 use crate::agent_log_storage::legacy_append::carry_integrity_for_revision;
 use crate::agent_title_state::record_title_value;
 use crate::child_writer_claim_diagnostics::ClaimDiagnostics;
@@ -35,9 +34,8 @@ use cma_kit_mongo::{retry::contention_backoff, transactions::is_transient};
 pub mod rules;
 use rules::{
     adoption_condition, child_claim_terms, child_is_current, claim_is_next, claim_term_path,
-    inspection_is_held, parent_answer, start_waits_for_parent, stored_agent_proves_claim,
-    AdoptionCondition, ClaimParent, ClaimTerm, ClaimedHead, ExhaustedClaim, InspectionMarker,
-    ParentAnswer,
+    inspection_is_held, parent_answer, start_waits_for_parent, AdoptionCondition, ClaimParent,
+    ClaimTerm, ClaimedHead, ExhaustedClaim, InspectionMarker, ParentAnswer,
 };
 
 /// Why one attempt of a claim ended before its commit.
@@ -285,11 +283,11 @@ pub async fn persist_observed<C: Sync>(
     let exhausted = ExhaustedClaim {
         waits_for_parent: claim.holds.waits_for_parent,
         only_parent_conflicts: diagnostics.exhausted_on_parent_write_conflicts(),
-        starting: agent.status == AgentStatus::Starting,
+        status: agent.status,
         untouched: agent.has_no_runtime_effects(),
-        executes_start: agent.operation_lease().is_some_and(|lease| {
-            lease.op_kind == MajorOpKind::StartAgent && lease.phase == OpExecPhase::Executing
-        }),
+        operation: agent
+            .operation_lease()
+            .map(|lease| (lease.op_kind, lease.phase)),
     };
     let detail = if start_waits_for_parent(exhausted) {
         ClaimDetail::WorkspaceWaitParentFenceExhausted {
@@ -347,10 +345,11 @@ async fn apply<C: Sync>(
         .map_err(ClaimError::domain)?
         .ok_or(ClaimError::domain(SandboxStoreError::NotFound))?;
     let observed = ClaimParent {
-        same_owner: parent.owner == agent.owner,
+        owner: parent.owner.as_str(),
+        agent_owner: agent.owner.as_str(),
         archive_pending: parent.retirement_archive_pending(),
         captured: parent.lifecycle.checkpoint_capture.is_some(),
-        rotating: parent.status == SandboxStatus::Rotating,
+        status: parent.status,
         restored: parent.restored_connection_is_ready(agent),
     };
     match parent_answer(observed) {
@@ -522,7 +521,7 @@ pub fn has_numbered_inspection_hold(row: &Document, field: &str) -> bool {
     })
 }
 
-// formal: core — Read the Agent at the time of the commit and compare it with the claim. | MongoDB snapshot session and domain equality | A corrupt row stays an error. | child_writer_claims::rules::stored_agent_proves_claim
+// formal: core — Read the Agent at the time of the commit and compare it with the claim. | MongoDB snapshot session and domain equality | A corrupt row stays an error. | agent_log_segments::writer_commit::rules::stored_exactly
 async fn reconcile(
     client: &Client,
     store: &CoreStore,
@@ -544,7 +543,9 @@ async fn reconcile(
         .await
         .map_err(|error| unavailable(error, ClaimDetail::Read))?;
     let stored = document.as_ref().map(read_agent).transpose()?;
-    Ok(stored_agent_proves_claim(
-        stored.map(|stored| stored == *agent),
+    Ok(stored_exactly(
+        stored.as_ref(),
+        agent,
+        <Agent as PartialEq>::eq,
     ))
 }

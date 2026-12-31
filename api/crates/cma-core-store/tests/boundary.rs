@@ -31,6 +31,10 @@ mod turn_timeout_purge;
 mod command_control_resources;
 #[path = "boundary/command_review_bounds.rs"]
 mod command_review_bounds;
+#[path = "boundary/compared.rs"]
+mod compared;
+#[path = "boundary/store_errors.rs"]
+mod store_errors;
 
 #[path = "boundary/executing_home_recovery.rs"]
 mod executing_home_recovery;

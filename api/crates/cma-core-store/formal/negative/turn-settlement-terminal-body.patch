@@ -1,7 +1,7 @@
 --- a/src/stale_turns/settlement/rules.rs
 +++ b/src/stale_turns/settlement/rules.rs
-@@ -149,3 +149,3 @@
-         TurnEnd::Failed(ended) => !interrupted && ended == turn,
--        TurnEnd::Interrupted(ended) => interrupted && ended == turn,
-+        TurnEnd::Interrupted(ended) => ended == turn,
-         TurnEnd::Open => false,
+@@ -164,3 +164,3 @@
+     match event {
+-        LogEvent::TurnFailed(ended) => !interrupted && ended == turn,
++        LogEvent::TurnFailed(ended) => ended == turn,
+         LogEvent::TurnInterrupted(ended) => interrupted && ended == turn,

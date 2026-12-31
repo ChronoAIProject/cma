@@ -1,7 +1,7 @@
 --- a/src/agent_log_segments/conversation/checkpoint/rules.rs
 +++ b/src/agent_log_segments/conversation/checkpoint/rules.rs
-@@ -73,3 +73,3 @@
- pub fn reanchors(mutation: bool, same: bool) -> bool {
--    !mutation && same
-+    same
+@@ -97,3 +97,3 @@
+ ) -> bool {
+-    !mutation && stored_exactly(moved, next, equal)
++    stored_exactly(moved, next, equal)
  }

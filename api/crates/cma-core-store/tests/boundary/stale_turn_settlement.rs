@@ -1,8 +1,9 @@
 use super::played_server::{self, aborted, page, refused, sent, take, uncertain, Server};
 use super::{command_row_authority, retained_decisions};
 use cma_core_store::agent_commands::records;
-use cma_core_store::agent_log_codec::log_document;
+use cma_core_store::agent_log_codec::{log_document, log_event, turn::LogEvent};
 use cma_core_store::agent_log_segments::{TransactionLogError, FORMAT};
+use cma_core_store::compared::rules::Compared;
 use cma_core_store::conversation_checkpoint_storage::FIELD;
 use cma_core_store::stale_turns::proof_budget::ProofBudget;
 use cma_core_store::stale_turns::settlement::{rules::*, *};
@@ -410,33 +411,52 @@ fn unavailable(result: Result<(), SandboxStoreError>, detail: &str) {
 
 #[tokio::test]
 async fn only_the_current_owner_settles() {
-    let current = SettlementOwner {
+    let settles = |coordinated, held: Option<(bool, u64)>, instance| {
+        let current = |live: &bool| *live;
+        settlement_owner_is_current(SettlementOwner {
+            coordinated,
+            held: held.as_ref().map(|(live, epoch)| {
+                let tokens = Compared {
+                    actual: epoch,
+                    expected: &2,
+                    equal: u64::eq,
+                };
+                (live, tokens)
+            }),
+            is_current: current,
+            instance,
+            token_instance: "one",
+        })
+    };
+    assert!(settles(true, Some((true, 2)), Some("one")));
+    for (coordinated, held, instance) in [
+        (false, Some((true, 2)), Some("one")),
+        (true, None, Some("one")),
+        // The held authority has ended, or it has another token.
+        (true, Some((false, 2)), Some("one")),
+        (true, Some((true, 3)), Some("one")),
+        (true, Some((true, 2)), None),
+        (true, Some((true, 2)), Some("two")),
+    ] {
+        let found = settles(coordinated, held, instance);
+        assert!(!found, "{coordinated} {held:?} {instance:?}");
+    }
+    // Another token is refused before its authority is asked.
+    let other = SettlementOwner {
         coordinated: true,
-        holds_token: true,
+        held: Some((
+            &(),
+            Compared {
+                actual: &3,
+                expected: &2,
+                equal: u64::eq,
+            },
+        )),
+        is_current: |_: &()| unreachable!("the token is another one"),
         instance: Some("one"),
         token_instance: "one",
     };
-    assert!(settlement_owner_is_current(current));
-    for other in [
-        SettlementOwner {
-            coordinated: false,
-            ..current
-        },
-        SettlementOwner {
-            holds_token: false,
-            ..current
-        },
-        SettlementOwner {
-            instance: None,
-            ..current
-        },
-        SettlementOwner {
-            instance: Some("two"),
-            ..current
-        },
-    ] {
-        assert!(!settlement_owner_is_current(other), "{other:?}");
-    }
+    assert!(!settlement_owner_is_current(other));
 
     let proof = proof(false);
     let mut fixture = Fixture::new().await;
@@ -462,11 +482,15 @@ async fn the_receipt_stands_on_the_settled_command() {
     assert_eq!(settled_revision(u64::MAX, false), Some(u64::MAX));
     assert_eq!(settled_revision(u64::MAX, true), None);
     for (event, failed, stopped) in [
-        (TurnEnd::Failed(11), true, false),
-        (TurnEnd::Interrupted(11), false, true),
-        (TurnEnd::Failed(12), false, false),
-        (TurnEnd::Interrupted(12), false, false),
-        (TurnEnd::Open, false, false),
+        (LogEvent::TurnFailed(11), true, false),
+        (LogEvent::TurnInterrupted(11), false, true),
+        (LogEvent::TurnFailed(12), false, false),
+        (LogEvent::TurnInterrupted(12), false, false),
+        (LogEvent::TurnStarted(11), false, false),
+        (LogEvent::TurnCompleted(11), false, false),
+        (LogEvent::Stopped, false, false),
+        (LogEvent::Deleted, false, false),
+        (LogEvent::Other, false, false),
     ] {
         assert_eq!(event_ends_turn(event, 11, false), failed, "{event:?}");
         assert_eq!(event_ends_turn(event, 11, true), stopped, "{event:?}");
@@ -541,9 +565,10 @@ fn only_two_events_end_a_stale_turn() {
         turn_sequence,
         failure,
     };
-    assert_eq!(turn_end(&failed), TurnEnd::Failed(11));
+    let ends = |event: &AgentLogKind, stop| event_ends_turn(log_event(event), 11, stop);
+    assert!(ends(&failed, false) && !ends(&failed, true));
     let interrupted = AgentLogKind::TurnInterrupted { turn_sequence };
-    assert_eq!(turn_end(&interrupted), TurnEnd::Interrupted(11));
+    assert!(ends(&interrupted, true) && !ends(&interrupted, false));
 
     // Every other event that names a turn, and two that name none.
     for open in [
@@ -584,7 +609,7 @@ fn only_two_events_end_a_stale_turn() {
         AgentLogKind::ConversationGap { frames: 1 },
         AgentLogKind::Deleted,
     ] {
-        assert_eq!(turn_end(&open), TurnEnd::Open, "{open:?}");
+        assert!(!ends(&open, false) && !ends(&open, true), "{open:?}");
     }
 }
 
@@ -619,27 +644,25 @@ async fn a_segmented_log_is_sized_before_it_is_written() {
 
 #[tokio::test]
 async fn a_changed_record_ends_the_settlement() {
-    let open = SourceCommand {
-        same: true,
-        has_receipt: false,
-        is_sealed: false,
+    let open = |stored: u8, has_receipt, is_sealed| {
+        source_is_unsettled(SourceCommand {
+            command: Compared {
+                actual: &stored,
+                expected: &1,
+                equal: u8::eq,
+            },
+            has_receipt,
+            is_sealed,
+        })
     };
-    assert!(source_is_unsettled(open));
-    for closed in [
-        SourceCommand {
-            same: false,
-            ..open
-        },
-        SourceCommand {
-            has_receipt: true,
-            ..open
-        },
-        SourceCommand {
-            is_sealed: true,
-            ..open
-        },
+    assert!(open(1, false, false));
+    for (stored, has_receipt, is_sealed) in [
+        (2, false, false),
+        (1, true, false),
+        (1, false, true),
+        (2, true, true),
     ] {
-        assert!(!source_is_unsettled(closed), "{closed:?}");
+        assert!(!open(stored, has_receipt, is_sealed), "{stored}");
     }
 
     let stopped = proof(true);
@@ -749,8 +772,10 @@ async fn an_open_approval_or_a_broken_history_holds_the_turn() {
         ),
         ("agent_message", ApprovalStep::Refuse, ApprovalStep::Keep),
     ] {
-        assert_eq!(approval_step(kind, true), first, "{kind}");
-        assert_eq!(approval_step(kind, false), later, "{kind}");
+        assert_eq!(approval_step(kind, 0), first, "{kind}");
+        for offset in [1, 2, usize::MAX] {
+            assert_eq!(approval_step(kind, offset), later, "{kind}");
+        }
     }
 
     let with = |place: usize, row: Document| {
@@ -790,14 +815,16 @@ async fn an_open_approval_or_a_broken_history_holds_the_turn() {
 #[tokio::test]
 async fn each_failure_keeps_its_answer() {
     let driver = |transient| ApplyFailure::Driver { transient };
-    assert_eq!(
-        apply_answer(ApplyFailure::Refused, false),
-        ApplyAnswer::Refusal
-    );
-    assert_eq!(apply_answer(driver(true), false), ApplyAnswer::Conflict);
-    assert_eq!(apply_answer(driver(false), false), ApplyAnswer::Unavailable);
-    for failure in [ApplyFailure::Refused, driver(true), driver(false)] {
-        assert_eq!(apply_answer(failure, true), ApplyAnswer::SpentBudget);
+    for (failure, answer) in [
+        (ApplyFailure::Refused, ApplyAnswer::Refusal),
+        (driver(true), ApplyAnswer::Conflict),
+        (driver(false), ApplyAnswer::Unavailable),
+    ] {
+        // Without a budget, or with a rest of it, the failure keeps its own answer.
+        for remaining in [None, Some(1), Some(-1), Some(i64::MAX)] {
+            assert_eq!(apply_answer(failure, remaining), answer, "{remaining:?}");
+        }
+        assert_eq!(apply_answer(failure, Some(0)), ApplyAnswer::SpentBudget);
     }
 
     let conflict = Err(SandboxStoreError::Conflict);
@@ -873,34 +900,35 @@ async fn a_receipt_counts_only_with_its_evidence() {
     ] {
         assert!(!same(other), "{other:?}");
     }
-    let stored = StoredEvent {
-        agent: "agent",
-        sequence: 15,
-        same_kind: true,
-        at: NOW,
+    let failed = |detail: &str| AgentLogKind::TurnFailed {
+        turn_sequence: 11,
+        failure: TypedFailure {
+            class: "agent_turn_no_progress".into(),
+            detail: detail.into(),
+        },
     };
-    let confirms = |event| event_confirms_receipt(event, "agent", 15, NOW);
-    assert!(confirms(stored));
-    for other in [
-        StoredEvent {
-            agent: "other",
-            ..stored
-        },
-        StoredEvent {
-            sequence: 14,
-            ..stored
-        },
-        StoredEvent {
-            same_kind: false,
-            ..stored
-        },
-        StoredEvent {
-            at: "later",
-            ..stored
-        },
-    ] {
-        assert!(!confirms(other), "{other:?}");
-    }
+    let expected = failed("no progress");
+    let confirms = |agent, sequence, stored: &AgentLogKind, at| {
+        let event = StoredEvent {
+            agent,
+            sequence,
+            kind: Compared {
+                actual: stored,
+                expected: &expected,
+                equal: <AgentLogKind as PartialEq>::eq,
+            },
+            at,
+        };
+        event_confirms_receipt(event, "agent", 15, NOW)
+    };
+    assert!(confirms("agent", 15, &expected, NOW));
+    assert!(!confirms("other", 15, &expected, NOW));
+    assert!(!confirms("agent", 14, &expected, NOW));
+    assert!(!confirms("agent", 15, &expected, "later"));
+    // The same kind of event with another failure is another event.
+    assert!(!confirms("agent", 15, &failed("lost"), NOW));
+    let stopped = AgentLogKind::TurnInterrupted { turn_sequence: 11 };
+    assert!(!confirms("agent", 15, &stopped, NOW));
     assert_eq!(
         budget_evidence(None::<u8>, None::<u8>),
         BudgetEvidence::Unused

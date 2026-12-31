@@ -1,5 +1,7 @@
 //! Decide what one conversation publication may do with the Agent that it read.
 use crate::agent_log_segments::writer_plan::capacity::AppendCapacity;
+use crate::agent_log_segments::writer_reconcile::rules::Outcome;
+use cma_sandbox_domain::status::AgentStatus;
 
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
@@ -54,9 +56,9 @@ pub fn source_plan<R>(source: &Source<R>) -> SourcePlan {
 }
 
 // Rule — A restarting Agent takes only a publication that may run during a restart.
-#[cfg_attr(verus_keep_ghost, verus_spec(open => ensures conversation_open_rule(during_restart, restarting, open)))]
-pub fn publication_open(during_restart: bool, restarting: bool) -> bool {
-    during_restart || !restarting
+#[cfg_attr(verus_keep_ghost, verus_spec(open => ensures conversation_open_rule(during_restart, status, open)))]
+pub fn publication_open(during_restart: bool, status: AgentStatus) -> bool {
+    during_restart || !matches!(status, AgentStatus::Restarting)
 }
 
 // Rule — The segmented writer takes a segmented log and a legacy log with a prepared adoption.
@@ -141,11 +143,11 @@ pub fn answers_replay(allowed: bool, stored: Option<&str>, update: &str) -> bool
 
 /// What is known about the publication that a replayed checkpoint names.
 #[cfg_attr(verus_keep_ghost, verus_verify)]
-#[derive(Clone, Copy, Debug)]
-pub struct ReplayFacts {
+pub struct ReplayFacts<'a, P> {
     pub mutation: bool,
     pub segmented: Option<bool>,
-    pub recorded: Option<bool>,
+    /// What the exact readback found.
+    pub outcome: Option<&'a Outcome<P>>,
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
@@ -159,13 +161,13 @@ pub enum ReplayProof {
 
 // Rule — A replayed publication on a segmented log needs its exact receipt.
 #[cfg_attr(verus_keep_ghost, verus_spec(proof => ensures conversation_receipt_rule(facts, proof)))]
-pub fn replay_proof(facts: ReplayFacts) -> ReplayProof {
+pub fn replay_proof<P>(facts: &ReplayFacts<'_, P>) -> ReplayProof {
     if !facts.mutation {
         return ReplayProof::Proved;
     }
-    match (facts.segmented, facts.recorded) {
+    match (facts.segmented, facts.outcome) {
         (None, _) | (Some(true), None) => ReplayProof::Open,
-        (Some(false), _) | (Some(true), Some(true)) => ReplayProof::Proved,
-        (Some(true), Some(false)) => ReplayProof::Unproved,
+        (Some(false), _) | (Some(true), Some(Outcome::Recorded(_))) => ReplayProof::Proved,
+        (Some(true), Some(Outcome::Unknown)) => ReplayProof::Unproved,
     }
 }

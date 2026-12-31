@@ -12,10 +12,39 @@ use cma_core_store::agent_log_segments::conversation::{
     conversation_logs,
     rules::Source,
 };
-use layer2_core::sandbox::store::{
-    AgentConversationMutation, AgentMessageCheckpoint, AgentReopenGuard, SandboxMutationGuard,
+use cma_core_store::compared::rules::Compared;
+use layer2_core::sandbox::{
+    store::{
+        AgentConversationMutation, AgentMessageCheckpoint, AgentReopenGuard, SandboxMutationGuard,
+    },
+    AgentStatus,
 };
 use mongodb::bson::{deserialize_from_document, doc, Document};
+
+/// The value that was read before, in every comparison of this file.
+const READ: u8 = 7;
+
+fn same_as(actual: &u8) -> Compared<'_, u8, u8, fn(&u8, &u8) -> bool> {
+    Compared {
+        actual,
+        expected: &READ,
+        equal: u8::eq,
+    }
+}
+
+const STATUSES: [AgentStatus; 11] = [
+    AgentStatus::Starting,
+    AgentStatus::Ready,
+    AgentStatus::Working,
+    AgentStatus::WaitingApproval,
+    AgentStatus::Paused,
+    AgentStatus::Stopping,
+    AgentStatus::Stopped,
+    AgentStatus::Restarting,
+    AgentStatus::Deleting,
+    AgentStatus::Failed,
+    AgentStatus::Deleted,
+];
 
 const EARLIER: &str = "93111111-1111-4111-8111-111111111111";
 
@@ -64,52 +93,91 @@ fn only_the_live_recorder_lends_its_row() {
 
 #[test]
 fn a_checkpoint_needs_the_present_runtime() {
-    let agent = |same, restarting, superseded| CurrentAgent {
-        same,
-        restarting,
-        superseded,
+    let open = |reopening, stored: u8, status, generations: (Option<u64>, Option<u64>)| {
+        checkpoint_open(
+            reopening,
+            CurrentAgent {
+                agent: same_as(&stored),
+                status,
+                stored_generation: generations.0,
+                generation: generations.1,
+            },
+        )
     };
-    assert!(checkpoint_open(true, agent(true, true, true)));
-    assert!(!checkpoint_open(true, agent(false, false, false)));
-    assert!(checkpoint_open(false, agent(false, false, false)));
-    assert!(!checkpoint_open(false, agent(true, true, false)));
-    assert!(!checkpoint_open(false, agent(true, false, true)));
+    // A reopening asks only for the exact Agent.
+    for status in STATUSES {
+        assert!(open(true, READ, status, (Some(9), None)), "{status:?}");
+        assert!(!open(true, 0, status, (None, None)), "{status:?}");
+        let current = status != AgentStatus::Restarting;
+        assert_eq!(open(false, 0, status, (Some(3), Some(3))), current);
+    }
+    for (generations, current) in [
+        ((None, None), true),
+        ((None, Some(3)), true),
+        ((Some(3), Some(3)), true),
+        ((Some(2), Some(3)), true),
+        ((Some(4), Some(3)), false),
+        // A stored generation is later than none at all.
+        ((Some(0), None), false),
+    ] {
+        let found = open(false, READ, AgentStatus::Ready, generations);
+        assert_eq!(found, current, "{generations:?}");
+    }
 }
 
 #[test]
 fn only_a_quiet_checkpoint_moves_its_anchor() {
-    assert!(reanchors(false, true));
-    assert!(!reanchors(false, false));
-    assert!(!reanchors(true, true));
-    assert!(!reanchors(true, false));
+    let moves = |mutation, moved: Option<&u8>| reanchors(mutation, moved, &READ, u8::eq);
+    assert!(moves(false, Some(&READ)));
+    for (mutation, moved) in [
+        (false, Some(&0)),
+        (false, None),
+        (true, Some(&READ)),
+        (true, Some(&0)),
+        (true, None),
+    ] {
+        assert!(!moves(mutation, moved), "{mutation} {moved:?}");
+    }
 }
 
 #[test]
 fn a_checkpoint_follows_what_was_read() {
-    assert!(checkpoint_unchanged(true, true, true));
-    assert!(!checkpoint_unchanged(false, true, true));
-    assert!(!checkpoint_unchanged(true, false, true));
-    assert!(!checkpoint_unchanged(true, true, false));
+    let unchanged = |agent: u8, checkpoint: u8, status| {
+        checkpoint_unchanged(same_as(&agent), same_as(&checkpoint), status)
+    };
+    for status in STATUSES {
+        assert_eq!(unchanged(READ, READ, status), status.is_live());
+        assert!(!unchanged(0, READ, status), "{status:?}");
+        assert!(!unchanged(READ, 0, status), "{status:?}");
+    }
+}
+
+#[test]
+fn a_checkpoint_of_another_agent_is_refused() {
+    assert!(updates_own_agent("agt_1", "agt_1"));
+    for other in ["agt_2", "agt_", "agt_11", "AGT_1", ""] {
+        assert!(!updates_own_agent(other, "agt_1"), "{other}");
+    }
 }
 
 #[test]
 fn a_quiet_checkpoint_changes_no_log() {
-    let work = |mutation, matches, appends, closes_turn| {
+    let work = |mutation, projected: u8, appended, closes_turn| {
         describes_work(CheckpointedWork {
             mutation,
-            matches,
-            appends,
+            checkpoint: same_as(&projected),
+            appended,
             closes_turn,
         })
     };
-    assert!(work(None, true, false, false));
-    assert!(!work(None, true, true, false));
-    assert!(!work(None, true, false, true));
-    assert!(work(Some(true), true, true, true));
-    assert!(work(Some(true), true, false, false));
-    assert!(!work(Some(false), true, true, false));
-    assert!(!work(Some(true), false, true, false));
-    assert!(!work(None, false, false, false));
+    assert!(work(false, READ, 0, false));
+    assert!(!work(false, READ, 1, false));
+    assert!(!work(false, READ, usize::MAX, false));
+    assert!(!work(false, READ, 0, true));
+    assert!(work(true, READ, 1, true));
+    assert!(work(true, READ, 0, false));
+    assert!(!work(true, 0, 1, false));
+    assert!(!work(false, 0, 0, false));
 }
 
 #[test]

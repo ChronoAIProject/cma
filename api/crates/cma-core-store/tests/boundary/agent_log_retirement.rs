@@ -1,7 +1,9 @@
 use super::{
     agent_log_capture::Scope,
     agent_log_legacy_proof::{agent_at, UnansweredStore},
+    bson_values::every_value,
 };
+use cma_core_store::agent_log_codec::turn::LogEvent;
 use cma_core_store::agent_log_segments::{
     conversation::retirement::{
         plan_retirement, refused_fence, rules::*, stored_lease, RetirementPublication,
@@ -15,9 +17,9 @@ use layer2_core::sandbox::{
 use mongodb::bson::{doc, Bson, Document};
 
 const OPEN: ClosingEntry = ClosingEntry {
-    own: true,
-    last: true,
-    deletion: true,
+    agent: "agt_1",
+    sequence: 9,
+    event: LogEvent::Deleted,
 };
 
 #[test]
@@ -33,8 +35,10 @@ fn a_retired_status_is_one_of_three() {
 #[test]
 fn an_agent_is_closed_once_by_its_own_deletion() {
     let facts = RetirementFacts {
+        agent: "agt_1",
         entry: Some(OPEN),
-        deleted: true,
+        head: 9,
+        status: AgentStatus::Deleted,
         active_turn: false,
         operation: Some(b"operation"),
         stored_status: Some("ready"),
@@ -49,19 +53,18 @@ fn an_agent_is_closed_once_by_its_own_deletion() {
     assert!(retirement_closes(unread));
     for refused in [
         entry(None),
-        entry(Some(ClosingEntry { own: false, ..OPEN })),
         entry(Some(ClosingEntry {
-            last: false,
+            agent: "agt_11",
             ..OPEN
         })),
         entry(Some(ClosingEntry {
-            deletion: false,
+            sequence: 8,
             ..OPEN
         })),
-        RetirementFacts {
-            deleted: false,
-            ..facts
-        },
+        entry(Some(ClosingEntry {
+            sequence: 10,
+            ..OPEN
+        })),
         RetirementFacts {
             active_turn: true,
             ..facts
@@ -80,6 +83,32 @@ fn an_agent_is_closed_once_by_its_own_deletion() {
         },
     ] {
         assert!(!retirement_closes(refused), "{refused:?}");
+    }
+    for event in [
+        LogEvent::TurnStarted(9),
+        LogEvent::TurnCompleted(9),
+        LogEvent::TurnFailed(9),
+        LogEvent::TurnInterrupted(9),
+        LogEvent::Stopped,
+        LogEvent::Other,
+    ] {
+        let other = entry(Some(ClosingEntry { event, ..OPEN }));
+        assert!(!retirement_closes(other), "{event:?}");
+    }
+    for status in [
+        AgentStatus::Starting,
+        AgentStatus::Ready,
+        AgentStatus::Working,
+        AgentStatus::WaitingApproval,
+        AgentStatus::Paused,
+        AgentStatus::Stopping,
+        AgentStatus::Stopped,
+        AgentStatus::Restarting,
+        AgentStatus::Deleting,
+        AgentStatus::Failed,
+    ] {
+        let living = RetirementFacts { status, ..facts };
+        assert!(!retirement_closes(living), "{status:?}");
     }
 }
 
@@ -128,18 +157,31 @@ fn a_settlement_records_the_retired_revision() {
 #[test]
 fn a_stored_lease_keeps_its_fence() {
     let read = |lease: Bson| stored_lease(&doc! { "op_lease": lease });
-    assert_eq!(stored_lease(&doc! {}), StoredLease::Absent);
-    assert_eq!(read(Bson::Null), StoredLease::Absent);
     let fence = |fence: Bson| read(doc! { "op_id": "one", "op_fence": fence }.into());
-    assert_eq!(fence(Bson::Int32(7)), StoredLease::Fence(7));
-    assert_eq!(fence(Bson::Int64(-7)), StoredLease::Fence(-7));
-    assert_eq!(fence(Bson::Int64(i64::MAX)), StoredLease::Fence(i64::MAX));
-    for other in [Bson::Null, Bson::Double(7.0), "7".into()] {
-        assert_eq!(fence(other), StoredLease::Unfenced);
-    }
+    assert_eq!(stored_lease(&doc! {}), StoredLease::Absent);
     assert_eq!(read(doc! {}.into()), StoredLease::Unfenced);
-    for other in [Bson::Int64(7), "lease".into(), Bson::Array(vec![])] {
-        assert_eq!(read(other), StoredLease::Other);
+    // Each stored type as the lease itself, and as the fence inside it.
+    for (name, value) in every_value() {
+        let lease = match name {
+            "Null" => StoredLease::Absent,
+            "Document" => StoredLease::Unfenced,
+            _ => StoredLease::Other,
+        };
+        assert_eq!(read(value.clone()), lease, "{name}");
+        let inner = match name {
+            "Int32" => StoredLease::Fence(2),
+            "Int64" => StoredLease::Fence(3),
+            _ => StoredLease::Unfenced,
+        };
+        assert_eq!(fence(value), inner, "{name}");
+    }
+    for (stored, value) in [
+        (Bson::Int32(i32::MIN), i64::from(i32::MIN)),
+        (Bson::Int32(i32::MAX), i64::from(i32::MAX)),
+        (Bson::Int64(-7), -7),
+        (Bson::Int64(i64::MAX), i64::MAX),
+    ] {
+        assert_eq!(fence(stored), StoredLease::Fence(value));
     }
 }
 

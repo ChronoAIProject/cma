@@ -1,4 +1,5 @@
 //! Terminal Trigger first-message evidence in the original command transaction.
+use cma_sandbox_domain::first_message_shape::FirstMessageDelivery as DeliveryState;
 use futures_util::future::BoxFuture;
 use layer2_core::sandbox::{
     agent_io::{AdmittedAgentCommand, CommandLedgerError, TriggerFirstMessageBinding},
@@ -82,6 +83,19 @@ pub struct TerminalProof<S> {
     pub settle: SettleTerminal,
 }
 
+// formal: blocked — Pass the state of a first message as the state of the same name. | layer2_core FirstMessageDelivery | The stored type has no specification here. Each of its seven states has exactly one name in the rule. | agent_log_terminal::each_delivery_state_keeps_its_name
+pub fn delivery_state(state: FirstMessageDelivery) -> DeliveryState {
+    match state {
+        FirstMessageDelivery::Queued => DeliveryState::Queued,
+        FirstMessageDelivery::DispatchFenced => DeliveryState::DispatchFenced,
+        FirstMessageDelivery::WriteConfirmed => DeliveryState::WriteConfirmed,
+        FirstMessageDelivery::ExecutionObserved => DeliveryState::ExecutionObserved,
+        FirstMessageDelivery::Completed => DeliveryState::Completed,
+        FirstMessageDelivery::Failed => DeliveryState::Failed,
+        FirstMessageDelivery::RecoveryRequired => DeliveryState::RecoveryRequired,
+    }
+}
+
 /// The publication of a failed first message, with what proves it after an uncertain commit.
 #[derive(Clone)]
 pub struct Receipt {
@@ -104,7 +118,7 @@ pub async fn project<S: CaptureStore>(
         terminal: command.status.is_terminal(),
         dispatched: command.work.dispatch.is_some(),
         first_message: command.receipt.envelope.is_first_message(),
-        waiting: None,
+        delivery: None,
     };
     if !first_message_fails(ended) {
         return Ok(None);
@@ -138,7 +152,7 @@ pub async fn project<S: CaptureStore>(
         .first_message
         .as_ref()
         .ok_or(SandboxStoreError::Conflict)?;
-    ended.waiting = Some(first.state == FirstMessageDelivery::Queued);
+    ended.delivery = Some(delivery_state(first.state));
     if !first_message_fails(ended) {
         return Ok(None);
     }
@@ -272,7 +286,7 @@ async fn reconcile_at<S: CaptureStore>(
             .get_str("_id")
             .map_err(|_| CommandLedgerError::Corrupt)?;
         let actual = read_row_of(commands, id, &mut session).await?;
-        facts.related = read_row(actual.map(|actual| actual == *expected));
+        facts.related = read_row(actual.as_ref(), expected, <Document as PartialEq>::eq);
         let TerminalEvidence::Open = terminal_evidence(facts) else {
             return Ok(false);
         };
@@ -282,7 +296,11 @@ async fn reconcile_at<S: CaptureStore>(
         Some(row) => Some(read_command(&row)?),
         None => None,
     };
-    facts.command = read_row(actual.map(|actual| actual == receipt.command));
+    facts.command = read_row(
+        actual.as_ref(),
+        &receipt.command,
+        <AdmittedAgentCommand as PartialEq>::eq,
+    );
     match terminal_evidence(facts) {
         TerminalEvidence::Exact => {}
         TerminalEvidence::Corrupt => return Err(CommandLedgerError::Corrupt),

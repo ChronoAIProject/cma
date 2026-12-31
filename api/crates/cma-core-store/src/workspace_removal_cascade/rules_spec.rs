@@ -17,6 +17,10 @@ pub open spec fn cascade_phase_rule(phase: OpExecPhase, proof: PhaseProof) -> bo
     }
 }
 
+pub open spec fn cascade_rollback_rule(phase: OpExecPhase, waits: bool) -> bool {
+    waits <==> phase is FencingRollback
+}
+
 /// The stored Workspace as an equality query sees it. A text field stands for the texts that match it:
 /// the text itself, every text of a list, and none for any other value.
 pub struct StoredCustody {

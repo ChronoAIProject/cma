@@ -1,4 +1,6 @@
 use cma_core_store::agent_log_segments::conversation::rules::*;
+use cma_core_store::agent_log_segments::writer_reconcile::rules::Outcome;
+use cma_sandbox_domain::status::AgentStatus;
 use vstd::prelude::*;
 
 verus! {
@@ -13,9 +15,9 @@ pub fn each_source_has_its_own_plan() {
 }
 
 pub fn a_restarting_agent_takes_only_a_checkpoint() {
-    let checkpoint = publication_open(true, true);
-    let running = publication_open(false, false);
-    let restarting = publication_open(false, true);
+    let checkpoint = publication_open(true, AgentStatus::Restarting);
+    let running = publication_open(false, AgentStatus::Working);
+    let restarting = publication_open(false, AgentStatus::Restarting);
     assert(checkpoint && running && !restarting); // checks conversation_open_rule as log-conversation-open with log_conversation_client::a_restarting_agent_takes_only_a_checkpoint in agent_log_conversation::a_restarting_agent_takes_only_a_checkpoint
 }
 
@@ -67,12 +69,12 @@ pub fn only_the_same_update_answers_a_replay(update: &str, other: &str)
 }
 
 pub fn a_segmented_replay_needs_its_receipt() {
-    let quiet = replay_proof(ReplayFacts { mutation: false, segmented: None, recorded: None });
-    let unread = replay_proof(ReplayFacts { mutation: true, segmented: None, recorded: None });
-    let legacy = replay_proof(ReplayFacts { mutation: true, segmented: Some(false), recorded: None });
-    let segmented = replay_proof(ReplayFacts { mutation: true, segmented: Some(true), recorded: None });
-    let recorded = replay_proof(ReplayFacts { mutation: true, segmented: Some(true), recorded: Some(true) });
-    let missing = replay_proof(ReplayFacts { mutation: true, segmented: Some(true), recorded: Some(false) });
+    let quiet = replay_proof(&ReplayFacts::<u8> { mutation: false, segmented: None, outcome: None });
+    let unread = replay_proof(&ReplayFacts::<u8> { mutation: true, segmented: None, outcome: None });
+    let legacy = replay_proof(&ReplayFacts::<u8> { mutation: true, segmented: Some(false), outcome: None });
+    let segmented = replay_proof(&ReplayFacts::<u8> { mutation: true, segmented: Some(true), outcome: None });
+    let recorded = replay_proof(&ReplayFacts { mutation: true, segmented: Some(true), outcome: Some(&Outcome::Recorded(1u8)) });
+    let missing = replay_proof(&ReplayFacts { mutation: true, segmented: Some(true), outcome: Some(&Outcome::<u8>::Unknown) });
     assert(quiet is Proved && unread is Open && legacy is Proved && segmented is Open && recorded is Proved && missing is Unproved); // checks conversation_receipt_rule as log-conversation-receipt with log_conversation_client::a_segmented_replay_needs_its_receipt in agent_log_conversation::a_segmented_replay_needs_its_receipt
 }
 

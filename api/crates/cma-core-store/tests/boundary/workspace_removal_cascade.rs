@@ -490,6 +490,8 @@ async fn every_child_gets_its_next_control() {
     let expected = [&READS[..], &["abortTransaction"]].concat();
     assert_eq!(fixture.sent(), expected);
 
+    assert!(!rollback_is_fencing(OpExecPhase::Executing));
+    assert!(rollback_is_fencing(OpExecPhase::FencingRollback));
     // A rollback waits for its children and changes nothing.
     let mut rollback = lease();
     rollback.phase = OpExecPhase::FencingRollback;

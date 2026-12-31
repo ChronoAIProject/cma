@@ -1,5 +1,8 @@
 //! Decide when a runtime writer may take an Agent, what its claim locks and what proves it.
 
+use cma_sandbox_domain::lease::{MajorOpKind, OpExecPhase};
+use cma_sandbox_domain::status::{AgentStatus, SandboxStatus};
+
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
@@ -14,13 +17,14 @@ pub fn claim_is_next(observed: u64, claimed: u64) -> bool {
 /// The Sandbox of the claimed Agent as the transaction reads it.
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy, Debug)]
-pub struct ClaimParent {
-    pub same_owner: bool,
+pub struct ClaimParent<'a> {
+    pub owner: &'a str,
+    pub agent_owner: &'a str,
     /// Its retirement archive is not verified yet.
     pub archive_pending: bool,
     /// A checkpoint of it is being captured.
     pub captured: bool,
-    pub rotating: bool,
+    pub status: SandboxStatus,
     /// The connection of this Agent has been restored after a new runtime.
     pub restored: bool,
 }
@@ -37,10 +41,11 @@ pub enum ParentAnswer {
 
 // Rule — A writer needs the Sandbox of its own owner, outside its archive, its capture and its rotation.
 #[cfg_attr(verus_keep_ghost, verus_spec(answer => ensures claim_parent_rule(parent, answer)))]
-pub fn parent_answer(parent: ClaimParent) -> ParentAnswer {
-    if !parent.same_owner {
+pub fn parent_answer(parent: ClaimParent<'_>) -> ParentAnswer {
+    let rotating = matches!(parent.status, SandboxStatus::Rotating);
+    if parent.owner != parent.agent_owner {
         ParentAnswer::NotFound
-    } else if parent.archive_pending || parent.captured || (parent.rotating && !parent.restored) {
+    } else if parent.archive_pending || parent.captured || (rotating && !parent.restored) {
         ParentAnswer::Hold
     } else {
         ParentAnswer::Admit
@@ -96,11 +101,11 @@ pub struct ExhaustedClaim {
     pub waits_for_parent: bool,
     /// Every attempt failed on the fence of the parent.
     pub only_parent_conflicts: bool,
-    pub starting: bool,
+    pub status: AgentStatus,
     /// The Agent has no effect in any runtime.
     pub untouched: bool,
-    /// Its current operation is an executing start.
-    pub executes_start: bool,
+    /// Its current operation.
+    pub operation: Option<(MajorOpKind, OpExecPhase)>,
 }
 
 // Rule — Only the untouched start of an Agent waits for its parent, and only after conflicts on the parent alone.
@@ -108,15 +113,12 @@ pub struct ExhaustedClaim {
 pub fn start_waits_for_parent(claim: ExhaustedClaim) -> bool {
     claim.waits_for_parent
         && claim.only_parent_conflicts
-        && claim.starting
+        && matches!(claim.status, AgentStatus::Starting)
         && claim.untouched
-        && claim.executes_start
-}
-
-// Rule — After an uncertain commit only the stored Agent itself proves the claim. An absent one proves nothing.
-#[cfg_attr(verus_keep_ghost, verus_spec(proved => ensures claim_evidence_rule(same, proved)))]
-pub fn stored_agent_proves_claim(same: Option<bool>) -> bool {
-    same.unwrap_or(false)
+        && matches!(
+            claim.operation,
+            Some((MajorOpKind::StartAgent, OpExecPhase::Executing))
+        )
 }
 
 /// What the claim requires of the marker of a pending log adoption.

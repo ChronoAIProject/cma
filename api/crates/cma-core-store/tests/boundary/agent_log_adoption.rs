@@ -1,14 +1,18 @@
 use super::{
     agent_log_capture::Scope,
     agent_log_conversation::{answer, conversing, mutation, turn_completed},
+    agent_log_events::{assert_names, every_event},
     agent_log_legacy_proof::{agent_at, integrity, row, UnansweredStore},
 };
 use cma_core_store::agent_log_segments::{
     capture::CaptureScope as _,
-    conversation::adoption::{preflight_error, rules::*, selected, settled_summary, PreflightWork},
+    conversation::adoption::{
+        delivered_operation, preflight_error, rules::*, selected, settled_summary, PreflightWork,
+    },
     TransactionLogError,
 };
-use layer2_core::sandbox::store::SandboxStoreError;
+use cma_core_store::compared::rules::Compared;
+use layer2_core::sandbox::{store::SandboxStoreError, AgentLogKind, AgentOperationKind};
 
 /// A selected legacy log whose publication is valid.
 const SELECTED: AdoptionFacts = AdoptionFacts {
@@ -23,10 +27,89 @@ const SELECTED: AdoptionFacts = AdoptionFacts {
 
 #[test]
 fn a_stop_never_waits_for_an_adoption() {
-    assert!(adoption_asked(true, false));
-    assert!(!adoption_asked(true, true));
-    assert!(!adoption_asked(false, false));
-    assert!(!adoption_asked(false, true));
+    use AgentOperationKind::{
+        AnswerApproval, Interrupt, RefreshContext, SendMessage, Steer, UpdateSettings,
+    };
+    let asked = |enabled, delivered: &[Option<AgentOperationKind>]| {
+        adoption_asked(enabled, delivered, |delivered| *delivered)
+    };
+    for operation in [
+        SendMessage,
+        Steer,
+        Interrupt,
+        AnswerApproval,
+        UpdateSettings,
+        RefreshContext,
+    ] {
+        let stops = operation == Interrupt;
+        // A stop counts at every place of the publication.
+        for delivered in [
+            vec![Some(operation)],
+            vec![None, Some(operation)],
+            vec![Some(operation), None],
+            vec![None, Some(operation), Some(SendMessage)],
+        ] {
+            assert_eq!(asked(true, &delivered), !stops, "{delivered:?}");
+            assert!(!asked(false, &delivered), "{delivered:?}");
+        }
+    }
+    assert!(asked(true, &[]));
+    assert!(asked(true, &[None, None]));
+    assert!(!asked(false, &[]));
+}
+
+#[test]
+fn only_a_delivery_names_its_operation() {
+    assert_names(
+        |event| format!("{:?}", delivered_operation(event)),
+        &[("OperationDeliveryChanged", "Some(SendMessage)")],
+        "None",
+    );
+    for operation in [
+        AgentOperationKind::SendMessage,
+        AgentOperationKind::Steer,
+        AgentOperationKind::Interrupt,
+        AgentOperationKind::AnswerApproval,
+        AgentOperationKind::UpdateSettings,
+        AgentOperationKind::RefreshContext,
+    ] {
+        let (_, mut event) = every_event()
+            .into_iter()
+            .find(|(name, _)| *name == "OperationDeliveryChanged")
+            .unwrap();
+        let AgentLogKind::OperationDeliveryChanged {
+            operation: stored, ..
+        } = &mut event
+        else {
+            unreachable!("the event was found by its name");
+        };
+        *stored = operation;
+        assert_eq!(delivered_operation(&event), Some(operation));
+    }
+}
+
+#[test]
+fn an_operator_names_an_agent_or_its_owner() {
+    let list = |names: &[&str]| {
+        names
+            .iter()
+            .map(|name| (*name).to_owned())
+            .collect::<Vec<_>>()
+    };
+    let named = |agents: &[&str], owners: &[&str]| {
+        names_agent(&list(agents), &list(owners), "agt_1", "alice")
+    };
+    assert!(named(&["agt_0", "agt_1"], &[]));
+    assert!(named(&[], &["bob", "alice"]));
+    assert!(named(&["agt_1"], &["alice"]));
+    for (agents, owners) in [
+        (vec![], vec![]),
+        (vec!["agt_11", "AGT_1"], vec!["ali", "Alice"]),
+        // The name of an owner in the list of the Agents selects nothing, and the reverse.
+        (vec!["alice"], vec!["agt_1"]),
+    ] {
+        assert!(!named(&agents, &owners), "{agents:?} {owners:?}");
+    }
 }
 
 #[test]
@@ -133,17 +216,38 @@ fn a_log_is_adopted_only_for_a_reason() {
 
 #[test]
 fn a_carried_checkpoint_describes_the_publication() {
-    let fits = |same_agent, same_entries| {
+    let fits = |agent: u8, entries: &[u8]| {
         checkpoint_fits(Some(CarriedCheckpoint {
-            same_agent,
-            same_entries,
+            agent: Compared {
+                actual: &agent,
+                expected: &7,
+                equal: u8::eq,
+            },
+            entries: Compared {
+                actual: &entries.to_vec(),
+                expected: &vec![1, 2],
+                equal: <Vec<u8> as PartialEq>::eq,
+            },
         }))
     };
-    assert!(checkpoint_fits(None));
-    assert!(fits(true, true));
-    assert!(!fits(false, true));
-    assert!(!fits(true, false));
-    assert!(!fits(false, false));
+    assert!(checkpoint_fits(
+        None::<
+            CarriedCheckpoint<
+                '_,
+                u8,
+                u8,
+                Vec<u8>,
+                fn(&u8, &u8) -> bool,
+                fn(&Vec<u8>, &Vec<u8>) -> bool,
+            >,
+        >
+    ));
+    assert!(fits(7, &[1, 2]));
+    assert!(!fits(6, &[1, 2]));
+    for entries in [&[][..], &[1], &[2, 1], &[1, 2, 3]] {
+        assert!(!fits(7, entries), "{entries:?}");
+    }
+    assert!(!fits(6, &[1]));
 }
 
 #[test]

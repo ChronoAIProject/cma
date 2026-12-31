@@ -1,22 +1,37 @@
+use crate::compared::rules::{agree, one_answer};
 use crate::workspaces::rules::{cell_matches, StoredCell};
 verus! {
 
-pub open spec fn settlement_owner_rule(owner: SettlementOwner<'_>, current: bool) -> bool {
+/// The authority says once whether it is current.
+#[verifier::prophetic]
+pub open spec fn one_currentness<'a, A, C: Fn(&'a A) -> bool>(is_current: C, authority: &'a A) -> bool {
+    &&& is_current.requires((authority,))
+    &&& forall |one: bool, other: bool| #[trigger] is_current.ensures((authority,), one)
+        && #[trigger] is_current.ensures((authority,), other) ==> one == other
+}
+
+#[verifier::prophetic]
+pub open spec fn settlement_owner_rule<'a, A, K, E, C>(owner: SettlementOwner<'a, A, K, E, C>, current: bool) -> bool
+    where E: Fn(&'a K, &'a K) -> bool, C: Fn(&'a A) -> bool
+{
     current <==> {
         &&& owner.coordinated
-        &&& owner.holds_token
+        &&& owner.held is Some
+        &&& agree((owner.held->0).1)
+        &&& owner.is_current.ensures(((owner.held->0).0,), true)
         &&& owner.instance is Some
         &&& owner.instance->0@ == owner.token_instance@
     }
 }
 
-pub open spec fn settlement_source_rule(command: SourceCommand, open: bool) -> bool {
-    open <==> command.same && !(command.has_receipt || command.is_sealed)
+#[verifier::prophetic]
+pub open spec fn settlement_source_rule<'a, D, E: Fn(&'a D, &'a D) -> bool>(source: SourceCommand<'a, D, E>, open: bool) -> bool {
+    open <==> agree(source.command) && !(source.has_receipt || source.is_sealed)
 }
 
-pub open spec fn settlement_failure_rule(failure: ApplyFailure, spent: bool, answer: ApplyAnswer) -> bool {
-    &&& (answer is SpentBudget <==> spent)
-    &&& (!spent ==> match failure {
+pub open spec fn settlement_failure_rule(failure: ApplyFailure, remaining: Option<i64>, answer: ApplyAnswer) -> bool {
+    &&& (answer is SpentBudget <==> remaining == Some(0i64))
+    &&& (remaining != Some(0i64) ==> match failure {
         ApplyFailure::Refused => answer is Refusal,
         ApplyFailure::Driver { transient } => if transient { answer is Conflict } else { answer is Unavailable },
     })
@@ -43,8 +58,8 @@ pub open spec fn is_turn_border(kind: Seq<char>) -> bool {
     ||| kind == "conversation_gap"@
 }
 
-pub open spec fn settlement_event_rule(kind: &str, first: bool, step: ApprovalStep) -> bool {
-    if first {
+pub open spec fn settlement_event_rule(kind: &str, offset: usize, step: ApprovalStep) -> bool {
+    if offset == 0 {
         (step is Keep <==> kind@ == "turn_started"@) && (step is Refuse <==> kind@ != "turn_started"@)
     } else {
         &&& (kind@ == "approval_requested"@ ==> step is Open)
@@ -54,8 +69,8 @@ pub open spec fn settlement_event_rule(kind: &str, first: bool, step: ApprovalSt
     }
 }
 
-pub open spec fn settlement_terminal_rule(event: TurnEnd, turn: u64, interrupted: bool, ends: bool) -> bool {
-    ends <==> event == if interrupted { TurnEnd::Interrupted(turn) } else { TurnEnd::Failed(turn) }
+pub open spec fn settlement_terminal_rule(event: LogEvent, turn: u64, interrupted: bool, ends: bool) -> bool {
+    ends <==> event == if interrupted { LogEvent::TurnInterrupted(turn) } else { LogEvent::TurnFailed(turn) }
 }
 
 pub open spec fn settlement_receipt_rule(receipt: StoredReceipt<'_>, proof: &str, terminal: u64, key: &str, same: bool) -> bool {
@@ -67,11 +82,12 @@ pub open spec fn settlement_receipt_rule(receipt: StoredReceipt<'_>, proof: &str
     }
 }
 
-pub open spec fn settlement_stored_event_rule(event: StoredEvent<'_>, agent: &str, terminal: u64, at: &str, confirms: bool) -> bool {
+#[verifier::prophetic]
+pub open spec fn settlement_stored_event_rule<'a, K, E: Fn(&'a K, &'a K) -> bool>(event: StoredEvent<'a, K, E>, agent: &str, terminal: u64, at: &str, confirms: bool) -> bool {
     confirms <==> {
         &&& event.agent@ == agent@
         &&& event.sequence == terminal
-        &&& event.same_kind
+        &&& agree(event.kind)
         &&& event.at@ == at@
     }
 }

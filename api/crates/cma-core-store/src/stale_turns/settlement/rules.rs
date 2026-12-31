@@ -1,5 +1,8 @@
 //! Decide who may settle a stale turn, what its transaction locks and what confirms its receipt.
 
+use crate::agent_log_codec::turn::LogEvent;
+use crate::compared::rules::{same_values, Compared};
+
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
@@ -7,39 +10,62 @@ include!("rules_spec.rs");
 
 /// The Agent ownership of this process beside the owner that observed the turn.
 #[cfg_attr(verus_keep_ghost, verus_verify)]
-#[derive(Clone, Copy, Debug)]
-pub struct SettlementOwner<'a> {
+pub struct SettlementOwner<'a, A, K, E, C> {
     pub coordinated: bool,
-    /// The running work holds the same token, and it is still current.
-    pub holds_token: bool,
+    /// The authority of the running work, and its token beside the one of the proof.
+    pub held: Option<(&'a A, Compared<'a, K, K, E>)>,
+    pub is_current: C,
     pub instance: Option<&'a str>,
     pub token_instance: &'a str,
 }
 
-// Rule — Only the instance that still owns the Agent settles its turn.
-#[cfg_attr(verus_keep_ghost, verus_spec(current => ensures settlement_owner_rule(owner, current)))]
-pub fn settlement_owner_is_current(owner: SettlementOwner<'_>) -> bool {
-    match owner.instance {
-        Some(instance) => {
-            owner.coordinated && owner.holds_token && instance == owner.token_instance
+// Rule — Only the instance that still owns the Agent settles its turn. An authority is asked for its currentness only under the same token.
+#[cfg_attr(verus_keep_ghost, verus_spec(current =>
+    requires owner.held matches Some((authority, token)) ==> one_answer(token) && (agree(token) ==> one_currentness(owner.is_current, authority)),
+    ensures settlement_owner_rule(owner, current),
+))]
+pub fn settlement_owner_is_current<'a, A, K, E, C>(owner: SettlementOwner<'a, A, K, E, C>) -> bool
+where
+    E: Fn(&'a K, &'a K) -> bool,
+    C: Fn(&'a A) -> bool,
+{
+    let SettlementOwner {
+        coordinated,
+        held,
+        is_current,
+        instance,
+        token_instance,
+    } = owner;
+    match (held, instance) {
+        (Some((authority, token)), Some(instance)) => {
+            coordinated && instance == token_instance && same_values(token) && is_current(authority)
         }
-        None => false,
+        _ => false,
     }
 }
 
 /// The stored response command of the turn.
 #[cfg_attr(verus_keep_ghost, verus_verify)]
-#[derive(Clone, Copy, Debug)]
-pub struct SourceCommand {
-    pub same: bool,
+pub struct SourceCommand<'a, D, E> {
+    pub command: Compared<'a, D, D, E>,
     pub has_receipt: bool,
     pub is_sealed: bool,
 }
 
 // Rule — A turn is settled once, on the command that was observed, and never below a history seal.
-#[cfg_attr(verus_keep_ghost, verus_spec(open => ensures settlement_source_rule(command, open)))]
-pub fn source_is_unsettled(command: SourceCommand) -> bool {
-    command.same && !command.has_receipt && !command.is_sealed
+#[cfg_attr(verus_keep_ghost, verus_spec(open =>
+    requires one_answer(source.command),
+    ensures settlement_source_rule(source, open),
+))]
+pub fn source_is_unsettled<'a, D, E: Fn(&'a D, &'a D) -> bool>(
+    source: SourceCommand<'a, D, E>,
+) -> bool {
+    let SourceCommand {
+        command,
+        has_receipt,
+        is_sealed,
+    } = source;
+    same_values(command) && !has_receipt && !is_sealed
 }
 
 /// Why the transaction ended before its commit.
@@ -61,10 +87,10 @@ pub enum ApplyAnswer {
     SpentBudget,
 }
 
-// Rule — A spent read budget explains every failure. Otherwise a transient driver error is a conflict.
-#[cfg_attr(verus_keep_ghost, verus_spec(answer => ensures settlement_failure_rule(failure, spent, answer)))]
-pub fn apply_answer(failure: ApplyFailure, spent: bool) -> ApplyAnswer {
-    if spent {
+// Rule — A read budget with nothing left explains every failure. Otherwise a transient driver error is a conflict. Without a budget the failure stands alone.
+#[cfg_attr(verus_keep_ghost, verus_spec(answer => ensures settlement_failure_rule(failure, remaining, answer)))]
+pub fn apply_answer(failure: ApplyFailure, remaining: Option<i64>) -> ApplyAnswer {
+    if matches!(remaining, Some(0)) {
         return ApplyAnswer::SpentBudget;
     }
     match failure {
@@ -108,9 +134,9 @@ pub enum ApprovalStep {
 }
 
 // Rule — A turn starts exactly once, at its first event, and has no end or gap yet.
-#[cfg_attr(verus_keep_ghost, verus_spec(step => ensures settlement_event_rule(kind, first, step)))]
-pub fn approval_step(kind: &str, first: bool) -> ApprovalStep {
-    if first {
+#[cfg_attr(verus_keep_ghost, verus_spec(step => ensures settlement_event_rule(kind, offset, step)))]
+pub fn approval_step(kind: &str, offset: usize) -> ApprovalStep {
+    if offset == 0 {
         if kind == "turn_started" {
             ApprovalStep::Keep
         } else {
@@ -132,23 +158,13 @@ pub fn approval_step(kind: &str, first: bool) -> ApprovalStep {
     }
 }
 
-/// The turn that an event ends.
-#[cfg_attr(verus_keep_ghost, verus_verify)]
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum TurnEnd {
-    Failed(u64),
-    Interrupted(u64),
-    /// The event ends no turn.
-    Open,
-}
-
-// Rule — An interrupted turn ends as interrupted, every other stale turn as failed.
+// Rule — An interrupted turn ends as interrupted, every other stale turn as failed. No other event ends it.
 #[cfg_attr(verus_keep_ghost, verus_spec(ends => ensures settlement_terminal_rule(event, turn, interrupted, ends)))]
-pub fn event_ends_turn(event: TurnEnd, turn: u64, interrupted: bool) -> bool {
+pub fn event_ends_turn(event: LogEvent, turn: u64, interrupted: bool) -> bool {
     match event {
-        TurnEnd::Failed(ended) => !interrupted && ended == turn,
-        TurnEnd::Interrupted(ended) => interrupted && ended == turn,
-        TurnEnd::Open => false,
+        LogEvent::TurnFailed(ended) => !interrupted && ended == turn,
+        LogEvent::TurnInterrupted(ended) => interrupted && ended == turn,
+        _ => false,
     }
 }
 
@@ -183,23 +199,26 @@ pub fn receipt_is_of_this_proof(
 
 /// The stored event at the sequence of the receipt.
 #[cfg_attr(verus_keep_ghost, verus_verify)]
-#[derive(Clone, Copy, Debug)]
-pub struct StoredEvent<'a> {
+pub struct StoredEvent<'a, K, E> {
     pub agent: &'a str,
     pub sequence: u64,
-    pub same_kind: bool,
+    /// The whole kind with its payload, beside the one of the proof.
+    pub kind: Compared<'a, K, K, E>,
     pub at: &'a str,
 }
 
 // Rule — A receipt counts only beside its own terminal event, at the time that the receipt names.
-#[cfg_attr(verus_keep_ghost, verus_spec(confirms => ensures settlement_stored_event_rule(event, agent, terminal, at, confirms)))]
-pub fn event_confirms_receipt(
-    event: StoredEvent<'_>,
+#[cfg_attr(verus_keep_ghost, verus_spec(confirms =>
+    requires one_answer(event.kind),
+    ensures settlement_stored_event_rule(event, agent, terminal, at, confirms),
+))]
+pub fn event_confirms_receipt<'a, K, E: Fn(&'a K, &'a K) -> bool>(
+    event: StoredEvent<'a, K, E>,
     agent: &str,
     terminal: u64,
     at: &str,
 ) -> bool {
-    event.agent == agent && event.sequence == terminal && event.same_kind && event.at == at
+    event.agent == agent && event.sequence == terminal && event.at == at && same_values(event.kind)
 }
 
 /// What the receipt and the budget row say about the money of the turn.

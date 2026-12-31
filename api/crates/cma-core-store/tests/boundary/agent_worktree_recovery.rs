@@ -1,6 +1,7 @@
 use super::agent_log_conversation::{checkpoint, holding};
 use super::agent_log_legacy_proof::checkpoint as audited;
 use super::played_server::{self, aborted, page, refused, sent, take, uncertain, Server};
+use super::store_errors::every_store_error;
 use super::{retained_decisions, workspace_removal_children::workspace as sample_workspace};
 use cma_core_store::agent_log_segments::FORMAT;
 use cma_core_store::agent_log_storage::{
@@ -638,6 +639,21 @@ async fn a_commit_stays_unknown_without_its_exact_evidence() {
     fixture.server.lock().unwrap().find("agents", broken);
     let result = fixture.reconcile().await;
     assert!(matches!(result, Err(Domain::Corrupt(_))), "{result:?}");
+
+    // Only corrupt evidence keeps its own detail.
+    let corrupt = Domain::Corrupt("the stored lease has no holder".into());
+    assert_eq!(unproved(ApplyError::Domain(corrupt.clone())), corrupt);
+    let status = AgentStatus::Ready;
+    for other in [
+        ApplyError::Domain(Domain::NotFound),
+        ApplyError::Domain(Domain::Conflict),
+        ApplyError::Domain(Domain::StatusConflict { status }),
+        ApplyError::Domain(Domain::WorktreeRecoveryConflict),
+        ApplyError::Domain(Domain::Unavailable("another reason".into())),
+        ApplyError::Driver(mongodb::error::Error::custom("driver")),
+    ] {
+        assert_eq!(Err(unproved(other)), unknown());
+    }
 }
 
 #[test]
@@ -646,22 +662,21 @@ fn each_store_failure_keeps_its_answer() {
         ApplyError::Domain(error) => error,
         ApplyError::Driver(error) => panic!("{error}"),
     };
-    assert_eq!(answer(SandboxStoreError::NotFound), Domain::NotFound);
-    assert_eq!(answer(SandboxStoreError::Conflict), Domain::Conflict);
-    let detail = String::from("detail");
-    let corrupt = answer(SandboxStoreError::Corrupt(detail.clone()));
-    assert_eq!(corrupt, Domain::Corrupt(detail.clone()));
-    for other in [
-        SandboxStoreError::Unavailable(detail.clone()),
-        SandboxStoreError::Duplicate,
-        SandboxStoreError::AdmissionPaused,
-        SandboxStoreError::AuthorityEnded,
-        SandboxStoreError::SequenceConflict,
-        SandboxStoreError::AccountDeletionInProgress,
-    ] {
-        let text = other.to_string();
-        assert_eq!(answer(other), Domain::Unavailable(text));
+    for (name, error) in every_store_error() {
+        let text = error.to_string();
+        let expected = match name {
+            "NotFound" => Domain::NotFound,
+            "Conflict" => Domain::Conflict,
+            "Corrupt" => Domain::Corrupt("detail".into()),
+            _ => Domain::Unavailable(text),
+        };
+        assert_eq!(answer(error), expected, "{name}");
     }
+    // One of the texts in full. A client reads it as the reason.
+    assert_eq!(
+        answer(SandboxStoreError::SessionCapacityUnavailable),
+        Domain::Unavailable("active session capacity is unavailable".into())
+    );
 
     let domain = TransactionLogError::Domain(SandboxStoreError::Conflict);
     assert!(matches!(

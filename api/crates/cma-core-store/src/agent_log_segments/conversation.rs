@@ -10,7 +10,7 @@ use layer2_core::{
             AgentConversationCapacitySettlement, AgentConversationMutation, AgentMessageCheckpoint,
             SandboxStoreError,
         },
-        turn_timeout, Agent, AgentLogEntry, AgentLogKind, AgentStatus,
+        turn_timeout, Agent, AgentLogEntry, AgentLogKind,
     },
     AgentId,
 };
@@ -26,9 +26,7 @@ use super::{
     read_observation::ReadPort as _,
     writer_commit::{self, AggregateUpdate, PublicationInput, Recorded},
     writer_plan::needs_normal_rollover,
-    writer_readback,
-    writer_reconcile::Outcome,
-    TransactionLogError,
+    writer_readback, TransactionLogError,
 };
 use crate::{
     cleanup_admission,
@@ -275,10 +273,7 @@ pub async fn apply<S: CaptureStore>(
         None
     };
     let mutation = sequenced.as_deref().unwrap_or(mutation);
-    if !publication_open(
-        plan.during_restart,
-        current.status == AgentStatus::Restarting,
-    ) {
+    if !publication_open(plan.during_restart, current.status) {
         return Err(SandboxStoreError::Conflict.into());
     }
     if plan.ordinary {
@@ -533,14 +528,14 @@ pub(super) async fn require_replay<S: CaptureStore>(
     let mut facts = ReplayFacts {
         mutation: mutation.is_some(),
         segmented: None,
-        recorded: None,
+        outcome: None,
     };
-    let (ReplayProof::Open, Some(mutation)) = (replay_proof(facts), mutation) else {
+    let (ReplayProof::Open, Some(mutation)) = (replay_proof(&facts), mutation) else {
         return Ok(());
     };
     let row = read_agent_row(store, &mutation.agent.id, scope).await?;
     facts.segmented = Some(read_format(&row)?.is_some());
-    let ReplayProof::Open = replay_proof(facts) else {
+    let ReplayProof::Open = replay_proof(&facts) else {
         return Ok(());
     };
     let operation = identity(mutation, capacity, Some(checkpoint))?;
@@ -555,8 +550,8 @@ pub(super) async fn require_replay<S: CaptureStore>(
         scope.session(),
     )
     .await?;
-    facts.recorded = Some(matches!(outcome, Outcome::Recorded(_)));
-    let ReplayProof::Proved = replay_proof(facts) else {
+    facts.outcome = Some(&outcome);
+    let ReplayProof::Proved = replay_proof(&facts) else {
         let missing = "checkpoint has no exact original segmented publication receipt";
         return Err(SandboxStoreError::Unavailable(missing.into()).into());
     };

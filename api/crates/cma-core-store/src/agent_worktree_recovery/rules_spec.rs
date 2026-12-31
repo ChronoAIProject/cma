@@ -1,3 +1,4 @@
+use crate::compared::rules::{agree, one_answer};
 use crate::workspaces::rules::{cell_matches, StoredCell};
 verus! {
 
@@ -140,12 +141,15 @@ pub open spec fn recovery_parents_rule(found: RecoveryParents<'_>, expected: Rec
     }
 }
 
-pub open spec fn recovery_agent_evidence_rule(agent: RecoveredAgent, proved: bool) -> bool {
+#[verifier::prophetic]
+pub open spec fn recovery_agent_evidence_rule<'a, A, E, L, M, R, N>(found: RecoveredAgent<'a, A, E, L, M, R, N>, proved: bool) -> bool
+    where E: Fn(&'a A, &'a A) -> bool, M: Fn(&'a L, &'a L) -> bool, N: Fn(&'a R, &'a R) -> bool
+{
     proved <==> {
-        &&& agent.same_agent
-        &&& agent.same_recoveries
-        &&& agent.written_revision <= agent.revision
-        &&& (agent.revision == agent.written_revision ==> agent.same_lease)
+        &&& agree(found.agent)
+        &&& agree(found.recoveries)
+        &&& found.written_revision <= found.revision
+        &&& (found.revision == found.written_revision ==> agree(found.lease))
     }
 }
 }

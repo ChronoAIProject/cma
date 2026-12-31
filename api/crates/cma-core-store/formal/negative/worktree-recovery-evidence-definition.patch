@@ -1,7 +1,7 @@
 --- a/src/agent_worktree_recovery/rules_spec.rs
 +++ b/src/agent_worktree_recovery/rules_spec.rs
-@@ -143,3 +143,3 @@
- pub open spec fn recovery_agent_evidence_rule(agent: RecoveredAgent, proved: bool) -> bool {
+@@ -147,3 +147,3 @@
+ {
 -    proved <==> {
 +    proved ==> {
-         &&& agent.same_agent
+         &&& agree(found.agent)

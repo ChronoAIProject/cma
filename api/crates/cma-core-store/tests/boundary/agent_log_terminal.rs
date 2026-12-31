@@ -3,16 +3,21 @@ use super::{
 };
 use cma_core_store::{
     agent_log_segments::{
-        terminal::{project, reconcile, rules::*, FirstMessageWork, Receipt, TerminalProof},
+        terminal::{
+            delivery_state, project, reconcile, rules::*, FirstMessageWork, Receipt, TerminalProof,
+        },
         TransactionLogError,
     },
     agent_log_storage::legacy_proof::LegacyProofStore as _,
 };
+use cma_sandbox_domain::first_message_shape::FirstMessageDelivery as DeliveryState;
 use layer2_core::sandbox::{
     agent_io::{AdmittedAgentCommand, AgentResponseStatus, AgentSourceKind},
     store::SandboxStoreError,
+    FirstMessageDelivery,
 };
 use mongodb::bson::{doc, Document, Timestamp};
+use std::iter;
 
 /// Every lent work only names itself.
 const WORK: FirstMessageWork<UnansweredStore> = FirstMessageWork {
@@ -39,11 +44,52 @@ fn proof(store: &UnansweredStore) -> TerminalProof<UnansweredStore> {
     }
 }
 
+/// Every state of a stored first message with its name in the rule.
+const DELIVERIES: [(FirstMessageDelivery, DeliveryState); 7] = [
+    (FirstMessageDelivery::Queued, DeliveryState::Queued),
+    (
+        FirstMessageDelivery::DispatchFenced,
+        DeliveryState::DispatchFenced,
+    ),
+    (
+        FirstMessageDelivery::WriteConfirmed,
+        DeliveryState::WriteConfirmed,
+    ),
+    (
+        FirstMessageDelivery::ExecutionObserved,
+        DeliveryState::ExecutionObserved,
+    ),
+    (FirstMessageDelivery::Completed, DeliveryState::Completed),
+    (FirstMessageDelivery::Failed, DeliveryState::Failed),
+    (
+        FirstMessageDelivery::RecoveryRequired,
+        DeliveryState::RecoveryRequired,
+    ),
+];
+
+#[test]
+fn each_delivery_state_keeps_its_name() {
+    for (stored, named) in DELIVERIES {
+        assert_eq!(delivery_state(stored), named);
+        // The match fails to compile when a state is added.
+        let place = match stored {
+            FirstMessageDelivery::Queued => 0,
+            FirstMessageDelivery::DispatchFenced => 1,
+            FirstMessageDelivery::WriteConfirmed => 2,
+            FirstMessageDelivery::ExecutionObserved => 3,
+            FirstMessageDelivery::Completed => 4,
+            FirstMessageDelivery::Failed => 5,
+            FirstMessageDelivery::RecoveryRequired => 6,
+        };
+        assert_eq!(DELIVERIES[place].1, named);
+    }
+}
+
 const ENDED: EndedCommand = EndedCommand {
     terminal: true,
     dispatched: false,
     first_message: true,
-    waiting: None,
+    delivery: None,
 };
 
 #[test]
@@ -51,16 +97,16 @@ fn only_an_undispatched_ended_command_fails_its_message() {
     for terminal in [false, true] {
         for dispatched in [false, true] {
             for first_message in [false, true] {
-                for waiting in [None, Some(false), Some(true)] {
+                for delivery in iter::once(None).chain(DELIVERIES.map(|(_, state)| Some(state))) {
                     let command = EndedCommand {
                         terminal,
                         dispatched,
                         first_message,
-                        waiting,
+                        delivery,
                     };
                     let expected = matches!(
-                        (terminal, dispatched, first_message, waiting),
-                        (true, false, true, None | Some(true))
+                        (terminal, dispatched, first_message, delivery),
+                        (true, false, true, None | Some(DeliveryState::Queued))
                     );
                     assert_eq!(first_message_fails(command), expected, "{command:?}");
                 }
@@ -93,9 +139,17 @@ fn a_failed_message_advances_by_one() {
 
 #[test]
 fn a_read_row_is_the_expected_one_or_not() {
-    assert_eq!(read_row(None), RowEvidence::Absent);
-    assert_eq!(read_row(Some(false)), RowEvidence::Other);
-    assert_eq!(read_row(Some(true)), RowEvidence::Same);
+    let expected = doc! { "_id": "command", "revision": 2_i64 };
+    let read = |stored: Option<&Document>| read_row(stored, &expected, Document::eq);
+    assert_eq!(read(None), RowEvidence::Absent);
+    assert_eq!(read(Some(&expected)), RowEvidence::Same);
+    for other in [
+        doc! {},
+        doc! { "_id": "command", "revision": 3_i64 },
+        doc! { "_id": "command", "revision": 2_i64, "later": true },
+    ] {
+        assert_eq!(read(Some(&other)), RowEvidence::Other, "{other}");
+    }
 }
 
 #[test]

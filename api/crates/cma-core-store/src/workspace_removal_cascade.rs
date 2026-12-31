@@ -2,7 +2,7 @@
 
 use cma_operation_runner::removal::{removal_cascade, RemovalCascade};
 use futures_util::future::BoxFuture;
-use layer2_core::sandbox::lifecycle::{ActiveOpLease, OpExecPhase};
+use layer2_core::sandbox::lifecycle::ActiveOpLease;
 use layer2_core::sandbox::store::{
     AgentControlResult, AgentControlTarget, AgentDeleteRequest, AgentStopRequest,
     SandboxStoreError, MAX_PAGE_SIZE,
@@ -30,8 +30,8 @@ use cma_kit_mongo::{retry::contention_backoff, transactions::is_transient};
 pub mod rules;
 use rules::{
     another_page_follows, attempt_is_repeated, cascade_custody_terms, cascade_parent_terms,
-    child_control, origin_is_unchanged, phase_proof, removal_may_cascade, AttemptFailure,
-    CascadeParent, ChildControl, CustodyTerm, ParentTerm, PhaseGuard,
+    child_control, origin_is_unchanged, phase_proof, removal_may_cascade, rollback_is_fencing,
+    AttemptFailure, CascadeParent, ChildControl, CustodyTerm, ParentTerm, PhaseGuard,
 };
 
 /// Stage one control of a child in the transaction of the removal. `C` is the store of the application.
@@ -164,7 +164,7 @@ pub async fn advance<C: Sync>(
     Err(SandboxStoreError::Conflict)
 }
 
-// formal: core — Prove the custody and the victims of one removal in the caller's transaction, lock both parents and stage the child controls. | MongoDB transaction, BSON and domain aggregates | Sandbox equality decides whether the parent is the one that was read. Also decided by cma_operation_runner::removal::removal_cascade, worktrees::rules::cas_matched_one. | workspace_removal_cascade::rules::origin_is_unchanged
+// formal: core — Prove the custody and the victims of one removal in the caller's transaction, lock both parents and stage the child controls. | MongoDB transaction, BSON and domain aggregates | Sandbox equality decides whether the parent is the one that was read. Also decided by cma_operation_runner::removal::removal_cascade, workspace_removal_cascade::rules::rollback_is_fencing, worktrees::rules::cas_matched_one. | workspace_removal_cascade::rules::origin_is_unchanged
 async fn advance_in_scope<C: Sync>(
     store: &CoreStore,
     scope: &mut TransactionScope<'_>,
@@ -209,7 +209,7 @@ async fn advance_in_scope<C: Sync>(
     match removal_cascade(
         children.matches_admitted(row.get_document("workspace_removal_victims").ok()),
         children.is_terminal(),
-        lease.phase == OpExecPhase::FencingRollback,
+        rollback_is_fencing(lease.phase),
     ) {
         RemovalCascade::Refuse => return Err(ApplyError::Domain(SandboxStoreError::Conflict)),
         RemovalCascade::Terminal => return Ok(CascadeProgress::Terminal(children.agents)),

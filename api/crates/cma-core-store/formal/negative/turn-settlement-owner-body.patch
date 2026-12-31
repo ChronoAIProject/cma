@@ -1,7 +1,7 @@
 --- a/src/stale_turns/settlement/rules.rs
 +++ b/src/stale_turns/settlement/rules.rs
-@@ -23,3 +23,3 @@
-         Some(instance) => {
--            owner.coordinated && owner.holds_token && instance == owner.token_instance
-+            owner.coordinated && instance == owner.token_instance
+@@ -40,3 +40,3 @@
+         (Some((authority, token)), Some(instance)) => {
+-            coordinated && instance == token_instance && same_values(token) && is_current(authority)
++            coordinated && instance == token_instance && same_values(token)
          }

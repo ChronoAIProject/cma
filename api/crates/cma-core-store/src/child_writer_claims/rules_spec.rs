@@ -5,10 +5,11 @@ pub open spec fn claim_revision_rule(observed: u64, claimed: u64, next: bool) ->
     next <==> claimed as int == observed + 1
 }
 
-pub open spec fn claim_parent_rule(parent: ClaimParent, answer: ParentAnswer) -> bool {
-    let held = parent.archive_pending || parent.captured || (parent.rotating && !parent.restored);
-    &&& (answer is NotFound <==> !parent.same_owner)
-    &&& (answer is Hold <==> parent.same_owner && held)
+pub open spec fn claim_parent_rule(parent: ClaimParent<'_>, answer: ParentAnswer) -> bool {
+    let held = parent.archive_pending || parent.captured || (parent.status is Rotating && !parent.restored);
+    let same_owner = parent.owner@ == parent.agent_owner@;
+    &&& (answer is NotFound <==> !same_owner)
+    &&& (answer is Hold <==> same_owner && held)
 }
 
 pub open spec fn claim_child_rule(head: ClaimedHead, current: bool) -> bool {
@@ -28,13 +29,10 @@ pub open spec fn claim_exhausted_rule(claim: ExhaustedClaim, waits: bool) -> boo
     waits <==> {
         &&& claim.waits_for_parent
         &&& claim.only_parent_conflicts
-        &&& claim.starting && claim.executes_start
+        &&& claim.status is Starting
+        &&& claim.operation == Some((MajorOpKind::StartAgent, OpExecPhase::Executing))
         &&& claim.untouched
     }
-}
-
-pub open spec fn claim_evidence_rule(same: Option<bool>, proved: bool) -> bool {
-    proved <==> same == Some(true)
 }
 
 pub open spec fn claim_adoption_rule<T>(pending: bool, marker: Option<T>, condition: AdoptionCondition<T>) -> bool {

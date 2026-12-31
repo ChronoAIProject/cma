@@ -4,7 +4,7 @@ use std::{collections::BTreeSet, time::Duration};
 
 use futures_util::future::BoxFuture;
 use layer2_core::{
-    agent_ownership::execution_authority,
+    agent_ownership::{execution_authority, Authority, OwnershipToken},
     ids::AgentCommandId,
     sandbox::{
         agent_io::AdmittedAgentCommand,
@@ -26,10 +26,11 @@ use super::{
     ScanError,
 };
 use crate::agent_commands::records;
-use crate::agent_log_codec::{log_id, read_entry};
+use crate::agent_log_codec::{log_event, log_id, read_entry};
 use crate::agent_log_segments::{
     read_format, transaction_scope::TransactionScope, TransactionLogError,
 };
+use crate::compared::rules::Compared;
 use crate::conversation_checkpoint_storage;
 use crate::transaction_terminal::publication::{commit_transaction, CommitOutcome};
 use crate::transaction_terminal::GuardedTerminal as _;
@@ -43,7 +44,7 @@ use rules::{
     event_ends_turn, parent_fence_terms, receipt_is_of_this_proof, settled_revision,
     settlement_owner_is_current, source_is_unsettled, term_path, turn_length, ApplyAnswer,
     ApplyFailure, ApprovalStep, BudgetEvidence, SettlementOwner, SettlementTerm, SourceCommand,
-    StoredEvent, StoredReceipt, TurnEnd,
+    StoredEvent, StoredReceipt,
 };
 
 const RECEIPT: &str = "stale_turn_publication";
@@ -139,16 +140,25 @@ impl<C: Sync> SettlementStore<'_, C> {
         budget: &mut ProofBudget,
     ) -> Result<(), SandboxStoreError> {
         let token = proof.ownership();
+        let authority = execution_authority();
         let owner = SettlementOwner {
             coordinated: self.coordinated,
-            holds_token: execution_authority()
-                .is_some_and(|owner| owner.token == *token && owner.is_current()),
+            held: authority.as_deref().map(|held| {
+                let tokens = Compared {
+                    actual: &held.token,
+                    expected: token,
+                    equal: <OwnershipToken as PartialEq>::eq,
+                };
+                (held, tokens)
+            }),
+            is_current: Authority::is_current,
             instance: self.instance,
             token_instance: &token.instance_id,
         };
         if !settlement_owner_is_current(owner) {
             return Err(SandboxStoreError::Conflict);
         }
+        drop(authority);
         let (_, event) = terminal_event(proof).map_err(store_error)?;
         if self.confirm(proof, None, budget).await? {
             log_confirmation(proof, event.seq, "existing_receipt");
@@ -166,7 +176,7 @@ impl<C: Sync> SettlementStore<'_, C> {
             if let Err(error) = session.abort_guarded().await {
                 tracing::warn!(target: "cma::store::stale_turns::settlement", %error, "stale-turn transaction abort unconfirmed");
             }
-            return Err(failed(error, budget.remaining() == 0));
+            return Err(failed(error, Some(budget.remaining())));
         }
         match commit_transaction(session).await {
             CommitOutcome::Committed => {
@@ -211,8 +221,13 @@ impl<C: Sync> SettlementStore<'_, C> {
         let row = read_scoped(scope, self.agent_commands, id.as_str(), budget)
             .await?
             .ok_or(CONFLICT)?;
+        let stored = records::read(&row).map_err(|_| CONFLICT)?;
         let source = SourceCommand {
-            same: records::read(&row).map_err(|_| CONFLICT)? == *command,
+            command: Compared {
+                actual: &stored,
+                expected: command,
+                equal: <AdmittedAgentCommand as PartialEq>::eq,
+            },
             has_receipt: row.contains_key(RECEIPT),
             is_sealed: row.contains_key("channel_history_seal"),
         };
@@ -380,7 +395,7 @@ impl<C: Sync> SettlementStore<'_, C> {
             if positive(row, "seq") != Some(turn + offset as u64) {
                 return Err(CONFLICT);
             }
-            match approval_step(kind, offset == 0) {
+            match approval_step(kind, offset) {
                 ApprovalStep::Open => {
                     approvals.insert(row.get_str("approval").map_err(|_| CONFLICT)?);
                 }
@@ -462,7 +477,11 @@ impl<C: Sync> SettlementStore<'_, C> {
                 let stored = StoredEvent {
                     agent: entry.agent_id.as_str(),
                     sequence: entry.seq,
-                    same_kind: entry.kind == event.kind,
+                    kind: Compared {
+                        actual: &entry.kind,
+                        expected: &event.kind,
+                        equal: <AgentLogKind as PartialEq>::eq,
+                    },
                     at: &entry.appended_at,
                 };
                 event_confirms_receipt(stored, agent.id.as_str(), event.seq, &receipt.terminal_at)
@@ -564,7 +583,7 @@ fn proof_read_error(error: ScanError) -> TransactionLogError {
     TransactionLogError::Domain(unavailable(error))
 }
 
-// formal: core — Find the event of the proof that ends its turn. | Domain event | stale_turns::settlement::turn_end reads the turn of each event, and the first match is taken. | stale_turns::settlement::rules::event_ends_turn
+// formal: core — Find the event of the proof that ends its turn. | Domain event | The shared translation of the log codec names each event with its turn, and the first match is taken. | stale_turns::settlement::rules::event_ends_turn
 fn terminal_event(
     proof: &StaleTurnSettlement,
 ) -> Result<(u64, &AgentLogEntry), TransactionLogError> {
@@ -575,36 +594,27 @@ fn terminal_event(
         .active_turn
         .ok_or(CONFLICT)?;
     for event in &proof.checkpoint().outcome.appended {
-        if event_ends_turn(turn_end(&event.kind), turn, proof.interrupt().is_some()) {
+        if event_ends_turn(log_event(&event.kind), turn, proof.interrupt().is_some()) {
             return Ok((turn, event));
         }
     }
     Err(CONFLICT)
 }
 
-// formal: blocked — Name the turn that a failed or an interrupted event ends. No other event ends a stale turn. | Domain event | The event type belongs to another crate. | stale_turn_settlement::only_two_events_end_a_stale_turn
-pub fn turn_end(kind: &AgentLogKind) -> TurnEnd {
-    match kind {
-        AgentLogKind::TurnFailed { turn_sequence, .. } => TurnEnd::Failed(*turn_sequence),
-        AgentLogKind::TurnInterrupted { turn_sequence } => TurnEnd::Interrupted(*turn_sequence),
-        _ => TurnEnd::Open,
-    }
-}
-
 // formal: no decision — Answer a failure for which the read budget is no reason.
 fn store_error(error: TransactionLogError) -> SandboxStoreError {
-    failed(error, false)
+    failed(error, None)
 }
 
 // formal: core — Keep a refusal, and report a driver error as a conflict or as unavailable. | MongoDB driver error | The Kit reads the label of the driver error. | stale_turns::settlement::rules::apply_answer
-fn failed(error: TransactionLogError, spent: bool) -> SandboxStoreError {
+fn failed(error: TransactionLogError, remaining: Option<i64>) -> SandboxStoreError {
     let failure = match &error {
         TransactionLogError::Domain(_) => ApplyFailure::Refused,
         TransactionLogError::Driver(error) => ApplyFailure::Driver {
             transient: is_transient(error),
         },
     };
-    match (apply_answer(failure, spent), error) {
+    match (apply_answer(failure, remaining), error) {
         (ApplyAnswer::SpentBudget, _) => unavailable(ScanError::ProofBudget),
         (ApplyAnswer::Conflict, _) => SandboxStoreError::Conflict,
         (_, TransactionLogError::Domain(error)) => error,

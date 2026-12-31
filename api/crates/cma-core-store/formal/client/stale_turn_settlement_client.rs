@@ -1,34 +1,48 @@
+use cma_core_store::agent_log_codec::turn::LogEvent;
+use cma_core_store::compared::rules::Compared;
 use cma_core_store::stale_turns::settlement::rules::*;
 use cma_core_store::workspaces::rules::StoredCell;
 use vstd::prelude::*;
 
 verus! {
+    fn same(left: &u8, right: &u8) -> (same: bool)
+        ensures same == (*left == *right),
+    {
+        *left == *right
+    }
+
+    fn live(authority: &u8) -> (live: bool)
+        ensures live == (*authority == 1),
+    {
+        *authority == 1
+    }
+
     pub fn another_instance_never_settles(own: &str, other: &str)
         requires other@ != own@,
     {
-        let owner = SettlementOwner { coordinated: true, holds_token: true, instance: Some(own), token_instance: own };
-        let current = settlement_owner_is_current(owner);
-        let moved = settlement_owner_is_current(SettlementOwner { instance: Some(other), ..owner });
-        let unnamed = settlement_owner_is_current(SettlementOwner { instance: None, ..owner });
-        let expired = settlement_owner_is_current(SettlementOwner { holds_token: false, ..owner });
-        let alone = settlement_owner_is_current(SettlementOwner { coordinated: false, ..owner });
-        assert(current && !moved && !unnamed && !expired && !alone); // checks settlement_owner_rule as turn-settlement-owner with stale_turn_settlement_client::another_instance_never_settles in stale_turn_settlement::only_the_current_owner_settles
+        let current = settlement_owner_is_current(SettlementOwner { coordinated: true, held: Some((&1u8, Compared { actual: &5u8, expected: &5u8, equal: same })), is_current: live, instance: Some(own), token_instance: own });
+        let expired = settlement_owner_is_current(SettlementOwner { coordinated: true, held: Some((&2u8, Compared { actual: &5u8, expected: &5u8, equal: same })), is_current: live, instance: Some(own), token_instance: own });
+        let later = settlement_owner_is_current(SettlementOwner { coordinated: true, held: Some((&1u8, Compared { actual: &6u8, expected: &5u8, equal: same })), is_current: live, instance: Some(own), token_instance: own });
+        let moved = settlement_owner_is_current(SettlementOwner { coordinated: true, held: Some((&1u8, Compared { actual: &5u8, expected: &5u8, equal: same })), is_current: live, instance: Some(other), token_instance: own });
+        let unnamed = settlement_owner_is_current(SettlementOwner { coordinated: true, held: Some((&1u8, Compared { actual: &5u8, expected: &5u8, equal: same })), is_current: live, instance: None, token_instance: own });
+        let alone = settlement_owner_is_current(SettlementOwner { coordinated: false, held: Some((&1u8, Compared { actual: &5u8, expected: &5u8, equal: same })), is_current: live, instance: Some(own), token_instance: own });
+        assert(current && !moved && !unnamed && !expired && !later && !alone); // checks settlement_owner_rule as turn-settlement-owner with stale_turn_settlement_client::another_instance_never_settles in stale_turn_settlement::only_the_current_owner_settles
     }
 
     pub fn a_turn_is_settled_once() {
-        let open = source_is_unsettled(SourceCommand { same: true, has_receipt: false, is_sealed: false });
-        let changed = source_is_unsettled(SourceCommand { same: false, has_receipt: false, is_sealed: false });
-        let settled = source_is_unsettled(SourceCommand { same: true, has_receipt: true, is_sealed: false });
-        let sealed = source_is_unsettled(SourceCommand { same: true, has_receipt: false, is_sealed: true });
+        let open = source_is_unsettled(SourceCommand { command: Compared { actual: &1u8, expected: &1u8, equal: same }, has_receipt: false, is_sealed: false });
+        let changed = source_is_unsettled(SourceCommand { command: Compared { actual: &2u8, expected: &1u8, equal: same }, has_receipt: false, is_sealed: false });
+        let settled = source_is_unsettled(SourceCommand { command: Compared { actual: &1u8, expected: &1u8, equal: same }, has_receipt: true, is_sealed: false });
+        let sealed = source_is_unsettled(SourceCommand { command: Compared { actual: &1u8, expected: &1u8, equal: same }, has_receipt: false, is_sealed: true });
         assert(open && !changed && !settled && !sealed); // checks settlement_source_rule as turn-settlement-source with stale_turn_settlement_client::a_turn_is_settled_once in stale_turn_settlement::a_changed_record_ends_the_settlement
     }
 
     pub fn a_spent_budget_is_named_first() {
-        let refused = apply_answer(ApplyFailure::Refused, false);
-        let aborted = apply_answer(ApplyFailure::Driver { transient: true }, false);
-        let broken = apply_answer(ApplyFailure::Driver { transient: false }, false);
-        let spent = apply_answer(ApplyFailure::Refused, true);
-        let late = apply_answer(ApplyFailure::Driver { transient: true }, true);
+        let refused = apply_answer(ApplyFailure::Refused, Some(1));
+        let aborted = apply_answer(ApplyFailure::Driver { transient: true }, None);
+        let broken = apply_answer(ApplyFailure::Driver { transient: false }, Some(1));
+        let spent = apply_answer(ApplyFailure::Refused, Some(0));
+        let late = apply_answer(ApplyFailure::Driver { transient: true }, Some(0));
         assert(refused is Refusal && aborted is Conflict && broken is Unavailable && spent is SpentBudget && late is SpentBudget); // checks settlement_failure_rule as turn-settlement-failure with stale_turn_settlement_client::a_spent_budget_is_named_first in stale_turn_settlement::each_failure_keeps_its_answer
     }
 
@@ -59,25 +73,26 @@ verus! {
             reveal_strlit("turn_completed"); reveal_strlit("conversation_gap"); reveal_strlit("agent_message");
             reveal_strlit("turn_failed"); reveal_strlit("turn_interrupted");
         }
-        let started = approval_step("turn_started", true);
-        let absent = approval_step("agent_message", true);
-        let again = approval_step("turn_started", false);
-        let asked = approval_step("approval_requested", false);
-        let answered = approval_step("approval_resolved", false);
-        let ended = approval_step(kind, false);
+        let started = approval_step("turn_started", 0);
+        let absent = approval_step("agent_message", 0);
+        let again = approval_step("turn_started", 1);
+        let asked = approval_step("approval_requested", 1);
+        let answered = approval_step("approval_resolved", 2);
+        let ended = approval_step(kind, 3);
         assert(started is Keep && absent is Refuse && again is Refuse && asked is Open && answered is Close && ended is Refuse); // checks settlement_event_rule as turn-settlement-event with stale_turn_settlement_client::an_ended_turn_is_never_settled in stale_turn_settlement::an_open_approval_or_a_broken_history_holds_the_turn
     }
 
     pub fn a_stopped_turn_ends_as_interrupted(turn: u64, other: u64)
         requires turn != other,
     {
-        let failed = event_ends_turn(TurnEnd::Failed(turn), turn, false);
-        let stopped = event_ends_turn(TurnEnd::Interrupted(turn), turn, true);
-        let mixed = event_ends_turn(TurnEnd::Failed(turn), turn, true);
-        let swapped = event_ends_turn(TurnEnd::Interrupted(turn), turn, false);
-        let foreign = event_ends_turn(TurnEnd::Failed(other), turn, false);
-        let open = event_ends_turn(TurnEnd::Open, turn, false);
-        assert(failed && stopped && !mixed && !swapped && !foreign && !open); // checks settlement_terminal_rule as turn-settlement-terminal with stale_turn_settlement_client::a_stopped_turn_ends_as_interrupted in stale_turn_settlement::the_receipt_stands_on_the_settled_command
+        let failed = event_ends_turn(LogEvent::TurnFailed(turn), turn, false);
+        let stopped = event_ends_turn(LogEvent::TurnInterrupted(turn), turn, true);
+        let mixed = event_ends_turn(LogEvent::TurnFailed(turn), turn, true);
+        let swapped = event_ends_turn(LogEvent::TurnInterrupted(turn), turn, false);
+        let foreign = event_ends_turn(LogEvent::TurnFailed(other), turn, false);
+        let completed = event_ends_turn(LogEvent::TurnCompleted(turn), turn, false);
+        let deleted = event_ends_turn(LogEvent::Deleted, turn, true);
+        assert(failed && stopped && !mixed && !swapped && !foreign && !completed && !deleted); // checks settlement_terminal_rule as turn-settlement-terminal with stale_turn_settlement_client::a_stopped_turn_ends_as_interrupted in stale_turn_settlement::the_receipt_stands_on_the_settled_command
     }
 
     pub fn a_receipt_of_another_proof_confirms_nothing(proof: &str, other: &str, key: &str, terminal: u64)
@@ -97,12 +112,11 @@ verus! {
     pub fn a_receipt_needs_its_event(agent: &str, other: &str, at: &str, terminal: u64)
         requires agent@ != other@, at@ != other@, terminal > 0,
     {
-        let event = StoredEvent { agent, sequence: terminal, same_kind: true, at };
-        let exact = event_confirms_receipt(event, agent, terminal, at);
-        let foreign = event_confirms_receipt(StoredEvent { agent: other, ..event }, agent, terminal, at);
-        let earlier = event_confirms_receipt(StoredEvent { sequence: terminal - 1, ..event }, agent, terminal, at);
-        let changed = event_confirms_receipt(StoredEvent { same_kind: false, ..event }, agent, terminal, at);
-        let moved = event_confirms_receipt(StoredEvent { at: other, ..event }, agent, terminal, at);
+        let exact = event_confirms_receipt(StoredEvent { agent, sequence: terminal, kind: Compared { actual: &1u8, expected: &1u8, equal: same }, at }, agent, terminal, at);
+        let foreign = event_confirms_receipt(StoredEvent { agent: other, sequence: terminal, kind: Compared { actual: &1u8, expected: &1u8, equal: same }, at }, agent, terminal, at);
+        let earlier = event_confirms_receipt(StoredEvent { agent, sequence: terminal - 1, kind: Compared { actual: &1u8, expected: &1u8, equal: same }, at }, agent, terminal, at);
+        let changed = event_confirms_receipt(StoredEvent { agent, sequence: terminal, kind: Compared { actual: &2u8, expected: &1u8, equal: same }, at }, agent, terminal, at);
+        let moved = event_confirms_receipt(StoredEvent { agent, sequence: terminal, kind: Compared { actual: &1u8, expected: &1u8, equal: same }, at: other }, agent, terminal, at);
         assert(exact && !foreign && !earlier && !changed && !moved); // checks settlement_stored_event_rule as turn-settlement-stored-event with stale_turn_settlement_client::a_receipt_needs_its_event in stale_turn_settlement::a_receipt_counts_only_with_its_evidence
     }
 

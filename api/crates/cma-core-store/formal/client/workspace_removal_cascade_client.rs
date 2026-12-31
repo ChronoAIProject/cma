@@ -26,6 +26,12 @@ verus! {
         assert(executing.stored@ == "executing"@ && executing.guard is DeadlineIsAhead && rollback.stored@ == "fencing_rollback"@ && rollback.guard is TargetIsPinned); // checks cascade_phase_rule as removal-cascade-phase with workspace_removal_cascade_client::a_rollback_needs_its_pinned_effect in workspace_removal_cascade::the_workspace_is_selected_by_its_claimed_removal
     }
 
+    pub fn only_a_rollback_waits_for_its_effect() {
+        let executing = rollback_is_fencing(OpExecPhase::Executing);
+        let rollback = rollback_is_fencing(OpExecPhase::FencingRollback);
+        assert(!executing && rollback); // checks cascade_rollback_rule as removal-cascade-rollback with workspace_removal_cascade_client::only_a_rollback_waits_for_its_effect in workspace_removal_cascade::a_rollback_waits_and_admits_no_child
+    }
+
     pub fn another_operation_of_the_workspace_is_not_advanced(claimed: Ghost<spec_fn(CustodyTerm) -> int>, other: Ghost<int>)
         requires
             other@ != claimed@(CustodyTerm::Revision), other@ != claimed@(CustodyTerm::Operation), other@ != claimed@(CustodyTerm::Fence),

@@ -6,8 +6,8 @@ pub open spec fn retired_status_rule(status: &str, retired: bool) -> bool {
 
 pub open spec fn retirement_closes_rule(facts: RetirementFacts<'_>, closes: bool) -> bool {
     closes <==> {
-        &&& facts.entry matches Some(entry) && entry.own && entry.last && entry.deletion
-        &&& facts.deleted && !facts.active_turn
+        &&& facts.entry matches Some(entry) && entry.agent@ == facts.agent@ && entry.sequence == facts.head && entry.event is Deleted
+        &&& facts.status is Deleted && !facts.active_turn
         &&& facts.operation matches Some(operation) && operation@.len() > 0
         &&& (facts.stored_status matches Some(status) ==> retired_status_rule(status, false))
     }

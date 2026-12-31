@@ -1,25 +1,32 @@
 //! Decide when a segmented Agent may be retired, under which fence and against which row.
 
+use crate::agent_log_codec::turn::LogEvent;
+use cma_sandbox_domain::status::AgentStatus;
+
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 include!("rules_spec.rs");
 
-/// The last log entry of the retirement beside the Agent that it closes.
+/// The last log entry of the retirement.
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy, Debug)]
-pub struct ClosingEntry {
-    pub own: bool,
-    pub last: bool,
-    pub deletion: bool,
+pub struct ClosingEntry<'a> {
+    pub agent: &'a str,
+    pub sequence: u64,
+    pub event: LogEvent,
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy, Debug)]
 pub struct RetirementFacts<'a> {
-    pub entry: Option<ClosingEntry>,
-    /// The next Agent is deleted.
-    pub deleted: bool,
+    /// The Agent that is closed.
+    pub agent: &'a str,
+    pub entry: Option<ClosingEntry<'a>>,
+    /// The last log sequence of the next Agent.
+    pub head: u64,
+    /// The status of the next Agent.
+    pub status: AgentStatus,
     /// The next Agent still has a turn.
     pub active_turn: bool,
     /// The operation of the lease that retires it.
@@ -38,7 +45,11 @@ pub fn retired_status(status: &str) -> bool {
 #[cfg_attr(verus_keep_ghost, verus_spec(closes => ensures retirement_closes_rule(facts, closes)))]
 pub fn retirement_closes(facts: RetirementFacts<'_>) -> bool {
     let ends = match facts.entry {
-        Some(entry) => entry.own && entry.last && entry.deletion,
+        Some(entry) => {
+            entry.agent == facts.agent
+                && entry.sequence == facts.head
+                && matches!(entry.event, LogEvent::Deleted)
+        }
         None => false,
     };
     let named = match facts.operation {
@@ -49,7 +60,7 @@ pub fn retirement_closes(facts: RetirementFacts<'_>) -> bool {
         Some(status) => !retired_status(status),
         None => true,
     };
-    ends && facts.deleted && !facts.active_turn && named && open
+    ends && matches!(facts.status, AgentStatus::Deleted) && !facts.active_turn && named && open
 }
 
 /// The operation lease as the Agent row has it.

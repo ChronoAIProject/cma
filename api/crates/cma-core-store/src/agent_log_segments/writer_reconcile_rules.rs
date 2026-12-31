@@ -8,6 +8,13 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 include!("writer_reconcile_rules_spec.rs");
 
+/// What a readback found of an attempted publication.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum Outcome<P> {
+    Recorded(P),
+    Unknown,
+}
+
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub struct ReceiptLookup<'a> {
     pub id_field: &'static str,

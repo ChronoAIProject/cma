@@ -9,7 +9,7 @@ use cma_core_store::child_writer_claims::{rules::*, *};
 use cma_core_store::transaction_terminal::guarded::GuardedSession;
 use cma_core_store::work_publication::FenceError;
 use cma_core_store::CoreStore;
-use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
+use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
 use layer2_core::sandbox::store::{AgentWorkClaimDetail as Detail, SandboxStoreError};
 use layer2_core::sandbox::{Agent, AgentOrigin, AgentStatus, Sandbox, SandboxStatus};
 use layer2_core::SubjectId;
@@ -302,14 +302,39 @@ async fn a_claim_writes_the_agent_that_it_observed() {
 #[tokio::test]
 async fn a_held_parent_or_child_takes_no_writer() {
     let open = ClaimParent {
-        same_owner: true,
+        owner: "alice",
+        agent_owner: "alice",
         archive_pending: false,
         captured: false,
-        rotating: false,
+        status: SandboxStatus::Active,
         restored: false,
     };
+    // Only a rotating parent waits for its restored connection. The rule reads no other status.
+    for status in [
+        SandboxStatus::Provisioning,
+        SandboxStatus::Active,
+        SandboxStatus::Pausing,
+        SandboxStatus::Paused,
+        SandboxStatus::Reviving,
+        SandboxStatus::Rotating,
+        SandboxStatus::Retiring,
+        SandboxStatus::Failed,
+        SandboxStatus::Retired,
+    ] {
+        let parent = ClaimParent { status, ..open };
+        let answer = if status == SandboxStatus::Rotating {
+            ParentAnswer::Hold
+        } else {
+            ParentAnswer::Admit
+        };
+        assert_eq!(parent_answer(parent), answer, "{status:?}");
+        let restored = ClaimParent {
+            restored: true,
+            ..parent
+        };
+        assert_eq!(parent_answer(restored), ParentAnswer::Admit, "{status:?}");
+    }
     for (parent, answer) in [
-        (open, ParentAnswer::Admit),
         (
             ClaimParent {
                 archive_pending: true,
@@ -326,29 +351,14 @@ async fn a_held_parent_or_child_takes_no_writer() {
         ),
         (
             ClaimParent {
-                rotating: true,
-                ..open
-            },
-            ParentAnswer::Hold,
-        ),
-        (
-            ClaimParent {
-                rotating: true,
-                restored: true,
-                ..open
-            },
-            ParentAnswer::Admit,
-        ),
-        (
-            ClaimParent {
-                same_owner: false,
+                owner: "alicia",
                 ..open
             },
             ParentAnswer::NotFound,
         ),
         (
             ClaimParent {
-                same_owner: false,
+                owner: "alicia",
                 captured: true,
                 ..open
             },
@@ -483,14 +493,16 @@ async fn a_parked_inspection_holds_its_own_operation() {
 
 #[tokio::test]
 async fn an_exhausted_claim_names_its_reason() {
+    let executing = Some((MajorOpKind::StartAgent, OpExecPhase::Executing));
     let start = ExhaustedClaim {
         waits_for_parent: true,
         only_parent_conflicts: true,
-        starting: true,
+        status: AgentStatus::Starting,
         untouched: true,
-        executes_start: true,
+        operation: executing,
     };
     assert!(start_waits_for_parent(start));
+    let operation = |operation| ExhaustedClaim { operation, ..start };
     for other in [
         ExhaustedClaim {
             waits_for_parent: false,
@@ -501,19 +513,32 @@ async fn an_exhausted_claim_names_its_reason() {
             ..start
         },
         ExhaustedClaim {
-            starting: false,
-            ..start
-        },
-        ExhaustedClaim {
             untouched: false,
             ..start
         },
-        ExhaustedClaim {
-            executes_start: false,
-            ..start
-        },
+        operation(None),
+        operation(Some((
+            MajorOpKind::StartAgent,
+            OpExecPhase::FencingRollback,
+        ))),
+        operation(Some((MajorOpKind::StopAgent, OpExecPhase::Executing))),
     ] {
         assert!(!start_waits_for_parent(other), "{other:?}");
+    }
+    for status in [
+        AgentStatus::Ready,
+        AgentStatus::Working,
+        AgentStatus::WaitingApproval,
+        AgentStatus::Paused,
+        AgentStatus::Stopping,
+        AgentStatus::Stopped,
+        AgentStatus::Restarting,
+        AgentStatus::Deleting,
+        AgentStatus::Failed,
+        AgentStatus::Deleted,
+    ] {
+        let other = ExhaustedClaim { status, ..start };
+        assert!(!start_waits_for_parent(other), "{status:?}");
     }
 
     // The start of an Agent that has no effect in any runtime yet.
@@ -567,10 +592,6 @@ async fn an_exhausted_claim_names_its_reason() {
 
 #[tokio::test]
 async fn an_uncertain_claim_needs_the_stored_agent() {
-    assert!(stored_agent_proves_claim(Some(true)));
-    assert!(!stored_agent_proves_claim(Some(false)));
-    assert!(!stored_agent_proves_claim(None));
-
     let unknown = "writer claim commit remained unknown";
     for (time, stored, text) in [
         (Some(AT), Some(claimed()), None),

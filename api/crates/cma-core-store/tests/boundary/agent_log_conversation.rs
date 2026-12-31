@@ -1,12 +1,14 @@
 use super::{
     agent_log_capture::Scope,
     agent_log_legacy_proof::{agent_at, UnansweredStore},
+    store_errors::every_store_error,
 };
 use cma_core_store::{
     agent_log_segments::{
         conversation::{rules::*, *},
         incarnation,
         writer_plan::AppendCapacity,
+        writer_reconcile::rules::Outcome,
         TransactionLogError, FORMAT,
     },
     conversation_checkpoint_storage::{Publication, FIELD},
@@ -17,7 +19,7 @@ use layer2_core::{
     ids::AgentId,
     sandbox::{
         store::{AgentConversationMutation, AgentMessageCheckpoint, SandboxStoreError},
-        Agent, AgentLogKind, AgentUpdateOutcome, ExternalApprovalResolution,
+        Agent, AgentLogKind, AgentStatus, AgentUpdateOutcome, ExternalApprovalResolution,
     },
 };
 use mongodb::bson::{doc, serialize_to_bson, Document};
@@ -199,13 +201,21 @@ fn each_source_has_its_own_plan() {
 
 #[test]
 fn a_restarting_agent_takes_only_a_checkpoint() {
-    for (during_restart, restarting, open) in [
-        (true, true, true),
-        (true, false, true),
-        (false, false, true),
-        (false, true, false),
+    for (status, open) in [
+        (AgentStatus::Starting, true),
+        (AgentStatus::Ready, true),
+        (AgentStatus::Working, true),
+        (AgentStatus::WaitingApproval, true),
+        (AgentStatus::Paused, true),
+        (AgentStatus::Stopping, true),
+        (AgentStatus::Stopped, true),
+        (AgentStatus::Restarting, false),
+        (AgentStatus::Deleting, true),
+        (AgentStatus::Failed, true),
+        (AgentStatus::Deleted, true),
     ] {
-        assert_eq!(publication_open(during_restart, restarting), open);
+        assert!(publication_open(true, status), "{status:?}");
+        assert_eq!(publication_open(false, status), open, "{status:?}");
     }
 }
 
@@ -230,16 +240,12 @@ fn only_a_full_segment_is_a_capacity_answer() {
     // Both answers of a planner that could place the entries mean that they fit.
     assert_eq!(capacity_probe(&Ok(false)), CapacityProbe::Fits);
     assert_eq!(capacity_probe(&Ok(true)), CapacityProbe::Fits);
-    let full = Err(SandboxStoreError::AgentLogCapacityExceeded);
-    assert_eq!(capacity_probe(&full), CapacityProbe::Exceeded);
-    for other in [
-        SandboxStoreError::Conflict,
-        SandboxStoreError::SequenceConflict,
-        SandboxStoreError::NotFound,
-        SandboxStoreError::Corrupt("head".into()),
-        SandboxStoreError::Unavailable("gate".into()),
-    ] {
-        assert_eq!(capacity_probe(&Err(other)), CapacityProbe::Failed);
+    for (name, error) in every_store_error() {
+        let expected = match name {
+            "AgentLogCapacityExceeded" => CapacityProbe::Exceeded,
+            _ => CapacityProbe::Failed,
+        };
+        assert_eq!(capacity_probe(&Err(error)), expected, "{name}");
     }
 }
 
@@ -281,19 +287,19 @@ fn only_the_same_update_answers_a_replay() {
 #[test]
 fn a_segmented_replay_needs_its_receipt() {
     use ReplayProof::{Open, Proved, Unproved};
-    let proof = |mutation, segmented, recorded| {
-        replay_proof(ReplayFacts {
+    let proof = |mutation, segmented, outcome: Option<Outcome<u8>>| {
+        replay_proof(&ReplayFacts {
             mutation,
             segmented,
-            recorded,
+            outcome: outcome.as_ref(),
         })
     };
     assert_eq!(proof(false, None, None), Proved);
     assert_eq!(proof(true, None, None), Open);
     assert_eq!(proof(true, Some(false), None), Proved);
     assert_eq!(proof(true, Some(true), None), Open);
-    assert_eq!(proof(true, Some(true), Some(true)), Proved);
-    assert_eq!(proof(true, Some(true), Some(false)), Unproved);
+    assert_eq!(proof(true, Some(true), Some(Outcome::Recorded(1))), Proved);
+    assert_eq!(proof(true, Some(true), Some(Outcome::Unknown)), Unproved);
 }
 
 #[test]

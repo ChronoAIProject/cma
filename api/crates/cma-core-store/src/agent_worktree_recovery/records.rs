@@ -23,6 +23,7 @@ use crate::agent_log_segments::{
 use crate::agent_log_storage::{
     legacy_append::carry_integrity_for_revision, publication_admission::PublicationIdentity,
 };
+use crate::compared::rules::Compared;
 use crate::conversation_checkpoint_storage::carry_fields as carry_checkpoint_fields;
 use crate::sandbox_storage::{agent_records::agent_replacement_fields, record_bson, signed};
 use crate::work_lease_update::{replacement, OWN_RUNTIME_VERSIONS};
@@ -50,7 +51,7 @@ impl From<mongodb::error::Error> for ApplyError {
     }
 }
 impl From<SandboxStoreError> for ApplyError {
-    // formal: blocked — Keep an absent, a changed and a corrupt record apart, and report every other store failure as unavailable. | Rust strings | The refusals carry owned text. | agent_worktree_recovery::each_store_failure_keeps_its_answer
+    // formal: blocked — Keep an absent, a changed and a corrupt record apart, and report every other store failure as unavailable with its text. | layer2_core SandboxStoreError and AgentControlStoreError | Neither error type has a specification here. | agent_worktree_recovery::each_store_failure_keeps_its_answer
     fn from(error: SandboxStoreError) -> Self {
         Self::Domain(match error {
             SandboxStoreError::NotFound => Domain::NotFound,
@@ -400,15 +401,26 @@ pub async fn reconcile(
         if !parents_prove_recovery(found, written) {
             return Err(Domain::WorktreeRecoveryConflict.into());
         }
-        let evidence = RecoveredAgent {
-            same_agent: (readers.same_agent)(&current, &expected.agent),
+        let found = RecoveredAgent {
+            agent: Compared {
+                actual: &current,
+                expected: &expected.agent,
+                equal: readers.same_agent,
+            },
             revision: current.revision,
             written_revision: expected.agent.revision,
-            same_lease: current.operation_lease() == expected.agent.operation_lease(),
-            same_recoveries: current.work.worktree_recoveries
-                == expected.agent.work.worktree_recoveries,
+            lease: Compared {
+                actual: &current.operation_lease(),
+                expected: &expected.agent.operation_lease(),
+                equal: PartialEq::eq,
+            },
+            recoveries: Compared {
+                actual: &current.work.worktree_recoveries,
+                expected: &expected.agent.work.worktree_recoveries,
+                equal: PartialEq::eq,
+            },
         };
-        if !agent_proves_recovery(evidence)
+        if !agent_proves_recovery(found)
             || read_worktree(&retained)? != expected.retained_worktree
             || read_worktree(&successor)? != expected.successor_worktree
         {
@@ -420,8 +432,9 @@ pub async fn reconcile(
     result.map_err(unproved)
 }
 
-// formal: blocked — Report corrupt evidence, and leave the commit unknown after every other failure. | Rust strings | The refusal carries owned text. | agent_worktree_recovery::a_commit_stays_unknown_without_its_exact_evidence
-fn unproved(error: ApplyError) -> Domain {
+/// The answer of a commit that its evidence did not prove.
+// formal: blocked — Report corrupt evidence, and leave the commit unknown after every other failure. | layer2_core AgentControlStoreError and MongoDB driver errors | Neither error type has a specification here. | agent_worktree_recovery::a_commit_stays_unknown_without_its_exact_evidence
+pub fn unproved(error: ApplyError) -> Domain {
     match error {
         ApplyError::Domain(Domain::Corrupt(detail)) => Domain::Corrupt(detail),
         _ => Domain::Unavailable("agent worktree recovery commit remains unknown".into()),

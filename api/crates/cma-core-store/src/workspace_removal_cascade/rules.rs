@@ -62,6 +62,15 @@ pub fn phase_proof(phase: OpExecPhase) -> PhaseProof {
     }
 }
 
+// Rule — Only a rollback that still fences its effect keeps the children waiting.
+#[cfg_attr(verus_keep_ghost, verus_spec(waits => ensures cascade_rollback_rule(phase, waits)))]
+pub fn rollback_is_fencing(phase: OpExecPhase) -> bool {
+    match phase {
+        OpExecPhase::Executing => false,
+        OpExecPhase::FencingRollback => true,
+    }
+}
+
 /// One condition on the stored Workspace whose removal advances.
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
