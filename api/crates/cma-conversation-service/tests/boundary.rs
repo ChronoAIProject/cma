@@ -2922,3 +2922,21 @@ fn command_refusal_keeps_all_exact_failure_codes() {
         assert_eq!(project_command_refusal(refusal), expected);
     }
 }
+
+#[test]
+fn media_attestation_uses_the_exact_provider_binding_suffix() {
+    use cma_conversation_service::media_continuations::media_binding_suffix;
+
+    for (authority, expected) in [
+        ("binding:account-east", Some("account-east")),
+        ("binding:", Some("")),
+        ("binding:電源-🍵", Some("電源-🍵")),
+        ("binding: binding:id ", Some(" binding:id ")),
+        ("Binding:account-east", None),
+        ("binding", None),
+        (" binding:account-east", None),
+        ("", None),
+    ] {
+        assert_eq!(media_binding_suffix(authority), expected);
+    }
+}

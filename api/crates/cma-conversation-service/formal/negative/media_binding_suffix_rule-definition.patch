@@ -1,0 +1,8 @@
+--- a/src/media_continuations/media_source_policy_spec.rs
++++ b/src/media_continuations/media_source_policy_spec.rs
+@@ -28,4 +28,3 @@
+     match result {
+-        Some(suffix) => prefix.is_prefix_of(bytes)
+-            && suffix.spec_bytes() == bytes.subrange(prefix.len() as int, bytes.len() as int),
++        Some(_) => prefix.is_prefix_of(bytes),
+         None => !prefix.is_prefix_of(bytes),

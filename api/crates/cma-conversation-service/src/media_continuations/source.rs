@@ -15,7 +15,7 @@ use super::upload_policy::{
     UploadAuthorityFailure, UploadAuthorityRoute, UploadParentBinding,
 };
 use super::MediaError as Error;
-use super::{source_window_is_current, MediaContinuations, MediaUploadRecord};
+use super::{media_binding_suffix, source_window_is_current, MediaContinuations, MediaUploadRecord};
 use layer2_core::sandbox::agent_io::{
     AdmissionReceipt, AgentCommand, AgentCommandEnvelope, AgentContent, CommandAuthorizationError,
     CommandSourceGuard, ResourceCommandAuthorizationError,
@@ -39,6 +39,7 @@ fn require_attestation_action(observation: AttestationObservation) -> Result<(),
 }
 
 impl MediaContinuations {
+    // formal: core — Attest the retained activity for the exact provider binding suffix. | media_continuations::media_source_policy::media_binding_suffix
     pub(super) async fn attest(
         &self,
         parent: &AgentCommandEnvelope,
@@ -95,8 +96,10 @@ impl MediaContinuations {
         if !activity_attestation_matches(expected, observed) {
             return Err(Error::Forbidden);
         }
+        let provider_binding_id =
+            media_binding_suffix(&parent.authorization.authority_id).ok_or(Error::Forbidden)?;
         let body = serde_json::json!({"event_ref":event.reference,
-            "provider_binding_id":parent.authorization.authority_id.strip_prefix("binding:").ok_or(Error::Forbidden)?,
+            "provider_binding_id":provider_binding_id,
             "channel_id":event.source_id,"conversation_id":event.conversation_id,"event_id":event.event_id,
             "activity_sha256":super::protocol::activity_digest(activity.clone()),
             "binding_generation":generation,"event_expires_at":expiry,"artifact":artifact});
