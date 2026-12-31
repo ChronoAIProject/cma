@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/create_prepared_rules.rs
++++ b/src/fenced_timeout/create_prepared_rules.rs
+@@ -30,3 +30,3 @@
+     match lineage {
+-        Some(lineage) => Ok(lineage),
++        Some(_) => Err(MissingPreparedLineage),
+         None => Err(MissingPreparedLineage),

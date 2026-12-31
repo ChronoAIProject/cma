@@ -4,6 +4,12 @@ pub open spec fn prepared_create_executes_result(kind: MajorOpKind, phase: OpExe
     result <==> (kind is ClaimPreparedSandbox && phase is Executing)
 }
 
+pub open spec fn prepared_lineage_result<T>(lineage: Option<T>, result: Result<T, MissingPreparedLineage>) -> bool {
+    &&& (result is Ok <==> lineage is Some)
+    &&& (result matches Ok(retained) ==> lineage == Some(retained))
+    &&& (lineage is None ==> result == Err(MissingPreparedLineage))
+}
+
 pub open spec fn prepared_binding_coordinates(runtime: Option<PreparedBinding>) ->
     Option<(Seq<char>, Seq<char>, Option<Seq<char>>, Option<u64>)>
 {

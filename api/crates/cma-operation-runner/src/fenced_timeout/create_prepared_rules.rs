@@ -19,6 +19,20 @@ pub fn prepared_create_executes(kind: MajorOpKind, phase: OpExecPhase) -> bool {
     matches!(kind, MajorOpKind::ClaimPreparedSandbox) && matches!(phase, OpExecPhase::Executing)
 }
 
+/// The initial ownership read found no prepared lineage.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub struct MissingPreparedLineage;
+
+/// Rule — Only the exact lineage from the first ownership read permits preparation.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures prepared_lineage_result(lineage, result)))]
+pub fn require_prepared_lineage<T>(lineage: Option<T>) -> Result<T, MissingPreparedLineage> {
+    match lineage {
+        Some(lineage) => Ok(lineage),
+        None => Err(MissingPreparedLineage),
+    }
+}
+
 /// The fields compared by the durable parent runtime binding.
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy)]

@@ -3,7 +3,9 @@
 use std::future::Future;
 
 use super::{
-    create_prepared_rules::{prepared_parent_runtime_matches, PreparedParentRuntime},
+    create_prepared_rules::{
+        prepared_parent_runtime_matches, require_prepared_lineage, PreparedParentRuntime,
+    },
     Confirmed, Outcome,
 };
 
@@ -58,13 +60,11 @@ pub trait PreparedCreatePort: Sync {
     fn resources_confirmed(&mut self);
 }
 
-// formal: blocked — Tokio joins the runtime and issuer effects and then the two store reads. prepared_parent_runtime_matches derives the retry decision before the held read is interpreted. | fenced_timeout::prepared_create::joins_observations_before_dispatch
+// formal: core — Require the initial lineage before starting provider or issuer work. After both store rereads, apply prepared_parent_runtime_matches before interpreting the held read. | fenced_timeout::create_prepared_rules::require_prepared_lineage
 pub async fn execute_prepared<P: PreparedCreatePort>(port: &mut P) -> Result<P::Receipt, P::Error> {
     let parent = port.parent().await?;
-    let lineage = port
-        .owned(&parent)
-        .await?
-        .ok_or_else(|| port.missing_preparation())?;
+    let lineage = require_prepared_lineage(port.owned(&parent).await?)
+        .map_err(|_| port.missing_preparation())?;
     let inspection = port.prepare_inspection(&parent)?;
     let (observed, material) = tokio::join!(port.inspect(&parent, &inspection), port.mint(&parent));
     let material = port.settle(observed, material).await?;

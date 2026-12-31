@@ -19,8 +19,17 @@ const INITIAL_RUNTIME: PreparedBinding<'static> = PreparedBinding {
 enum Refusal {
     Retry,
     Fatal,
+    InitialRead,
     HeldRead,
     CustodyLost,
+}
+
+#[derive(Default)]
+enum InitialLineage {
+    #[default]
+    Present,
+    Absent,
+    ReadFailed,
 }
 
 #[derive(Default)]
@@ -33,6 +42,7 @@ struct RecordingPort {
     changed_runtime: bool,
     held_read_fails: bool,
     parent_absent: bool,
+    initial_lineage: InitialLineage,
     lineage_absent: bool,
 }
 
@@ -105,6 +115,11 @@ impl PreparedCreatePort for RecordingPort {
             }
         } else {
             self.record("read-own");
+            return match self.initial_lineage {
+                InitialLineage::Present => Ok(Some("lineage")),
+                InitialLineage::Absent => Ok(None),
+                InitialLineage::ReadFailed => Err(Refusal::InitialRead),
+            };
         }
         Ok(Some("lineage"))
     }
@@ -198,6 +213,24 @@ impl PreparedCreatePort for RecordingPort {
 
     fn resources_confirmed(&mut self) {
         self.record("resources-confirmed");
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn requires_initial_lineage_before_provider_or_issuer_work() {
+    for (initial_lineage, refusal) in [
+        (InitialLineage::Absent, Refusal::Fatal),
+        (InitialLineage::ReadFailed, Refusal::InitialRead),
+    ] {
+        let mut port = RecordingPort {
+            initial_lineage,
+            ..RecordingPort::default()
+        };
+        assert_eq!(execute_prepared(&mut port).await, Err(refusal));
+        assert_eq!(
+            port.calls.into_inner().unwrap(),
+            ["read-parent", "read-own"]
+        );
     }
 }
 

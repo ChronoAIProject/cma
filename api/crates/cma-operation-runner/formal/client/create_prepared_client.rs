@@ -1,7 +1,7 @@
 use cma_operation_runner::fenced_timeout::create_prepared_rules::{
     prepared_adoption_matches, prepared_create_executes, prepared_issuance_can_rule, prepared_issuance_disposition, prepared_member_index, prepared_parent_runtime_matches, prepared_resources_match, prepared_rollback_matches, prepared_runtime_matches,
     PreparedAdoption, PreparedBinding, PreparedParentRuntime, PreparedResources, PreparedRollbackBinding, PreparedRollbackTarget, PreparedWorkspace,
-    prepared_member_at, prepared_only_child, prepared_rollback_pin,
+    prepared_member_at, prepared_only_child, prepared_rollback_pin, require_prepared_lineage, MissingPreparedLineage,
 };
 use cma_operation_runner::fenced_timeout::{OperationResource, PhaseBError, ProviderObjectVersion, QuiescenceTarget};
 use cma_sandbox_domain::{lease::{MajorOpKind, OpExecPhase}, status::SandboxStatus};
@@ -15,6 +15,13 @@ pub fn check_prepared_create_phase(kind: MajorOpKind, phase: OpExecPhase) {
     let rollback = prepared_create_executes(MajorOpKind::ClaimPreparedSandbox, OpExecPhase::FencingRollback);
     let cold = prepared_create_executes(MajorOpKind::ProvisionSandbox, OpExecPhase::Executing);
     assert((admitted ==> kind is ClaimPreparedSandbox && phase is Executing) && (accepted && !rollback && !cold)); // checks prepared_create_executes_result with create_prepared_client::check_prepared_create_phase in fenced_timeout::prepared_create::starts_only_for_executing_prepared_create
+}
+
+pub fn check_initial_prepared_lineage(lineage: Option<u64>) {
+    let selected = require_prepared_lineage(lineage);
+    let exact = require_prepared_lineage(Some(41u64));
+    let absent = require_prepared_lineage(None::<u64>);
+    assert((lineage matches Some(retained) ==> selected == Ok(retained)) && (lineage is None ==> selected == Err(MissingPreparedLineage)) && exact == Ok(41u64) && absent == Err(MissingPreparedLineage)); // checks prepared_lineage_result with create_prepared_client::check_initial_prepared_lineage in fenced_timeout::prepared_create::requires_initial_lineage_before_provider_or_issuer_work
 }
 
 pub fn check_prepared_parent(expected: PreparedParentRuntime, observed: PreparedParentRuntime) {
