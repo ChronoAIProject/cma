@@ -2268,7 +2268,7 @@ pub fn check_budget_reset_plan(gap: bool, earlier: i64) {
     let action = budget_reset_plan(gap, earlier);
     assert(gap ==> action == BudgetResetAction::ReadTransition(earlier)); // checks budget_reset_plan_rule with check_budget_reset_plan in accounting_calendar_respects_local_midnight_and_epoch
     assert(!gap ==> action == BudgetResetAction::At(earlier));
-    let exact = budget_reset_plan(false, -1);
+    let exact = budget_reset_plan(false, -1i64);
     let missing = budget_reset_plan(true, 123i64);
     assert(exact == BudgetResetAction::At(-1i64) && missing == BudgetResetAction::ReadTransition(123i64));
 }
