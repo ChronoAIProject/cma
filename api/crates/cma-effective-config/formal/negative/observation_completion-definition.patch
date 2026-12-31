@@ -1,0 +1,7 @@
+--- a/src/observation_rules_spec.rs
++++ b/src/observation_rules_spec.rs
+@@ -90,3 +90,3 @@
+     ) -> bool {
+-        complete == (unresolved_count == 0 && error_count == 0)
++        error_count > 0 || complete == (unresolved_count == 0)
+     }

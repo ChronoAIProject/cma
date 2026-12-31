@@ -19,6 +19,7 @@ use super::ports::{
     PoolTargetRecord, PoolTransition, PoolWake, WarmPoolV2Error,
 };
 
+mod claim_diagnostics;
 mod dispatch;
 mod legacy;
 mod prepare;
@@ -110,9 +111,11 @@ pub(crate) struct PoolTargetReconciler {
     store: Arc<dyn PoolStore>,
     control: Arc<dyn PoolControl>,
     wake: Arc<dyn PoolWake>,
+    claim_diagnostics: claim_diagnostics::DrainClaimDiagnostics,
 }
 
 impl PoolTargetReconciler {
+    // formal: no decision — Assemble the controller ports and local diagnostic cache.
     pub(crate) fn new(
         store: Arc<dyn PoolStore>,
         control: Arc<dyn PoolControl>,
@@ -122,9 +125,11 @@ impl PoolTargetReconciler {
             store,
             control,
             wake,
+            claim_diagnostics: claim_diagnostics::DrainClaimDiagnostics::default(),
         }
     }
 
+    // formal: open — Provider observations and I/O drive the existing lifecycle.
     pub(crate) async fn reconcile(
         &self,
         record: &PoolTargetRecord,
@@ -163,6 +168,9 @@ impl PoolTargetReconciler {
             WarmPoolStatus::Removing => self.remove(record, member, now_ms).await,
             WarmPoolStatus::Retired => Ok(PoolStep::Steady),
         }?;
+        if matches!(step, PoolStep::WaitingForClaims) {
+            self.claim_diagnostics.report(&*self.store, &record.target, now_ms).await;
+        }
         if !matches!(step, PoolStep::Steady) {
             metrics::controller_step("pool_target", step.label());
         }

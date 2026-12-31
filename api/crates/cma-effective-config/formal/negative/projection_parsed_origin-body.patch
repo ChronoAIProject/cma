@@ -1,0 +1,7 @@
+--- a/src/projection_rules.rs
++++ b/src/projection_rules.rs
+@@ -129,3 +129,3 @@
+         && root_path
+-        && length <= MAX_ORIGIN
++        && length < MAX_ORIGIN
+ }

@@ -1,0 +1,8 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -120,3 +120,4 @@
+ ) -> bool {
+-    result == (active_complete && retained == has_retry)
++    (result == (active_complete && retained == has_retry))
++        || (retained && !has_retry)
+ }

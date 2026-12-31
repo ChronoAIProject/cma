@@ -1,0 +1,7 @@
+--- a/src/observation.rs
++++ b/src/observation.rs
+@@ -421,3 +421,3 @@
+             source: origin.source,
+-            redacted,
++            redacted: !redacted,
+             reason,

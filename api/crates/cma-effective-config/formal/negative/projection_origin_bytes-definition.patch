@@ -1,0 +1,7 @@
+--- a/src/projection_rules_spec.rs
++++ b/src/projection_rules_spec.rs
+@@ -53,3 +53,3 @@
+     pub open spec fn origin_bytes_rule(bytes: Seq<u8>, accepted: bool) -> bool {
+-        accepted == (bytes.len() <= 255
++        bytes.len() == 255 || accepted == (bytes.len() <= 255
+             && forall|index: int| 0 <= index < bytes.len() ==> origin_byte(#[trigger] bytes[index]))

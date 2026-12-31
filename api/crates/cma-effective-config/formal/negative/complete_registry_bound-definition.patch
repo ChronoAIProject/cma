@@ -1,0 +1,7 @@
+--- a/src/snapshot_rules_spec.rs
++++ b/src/snapshot_rules_spec.rs
+@@ -102,3 +102,3 @@
+         let total = 1024 + row_size_sum(rows, rows.len() as int);
+-        bound == if total <= 196608 { Some(total as usize) } else { None }
++        bound.is_some() == (total <= 196608)
+     }

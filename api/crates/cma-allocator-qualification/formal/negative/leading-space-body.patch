@@ -1,0 +1,7 @@
+--- a/src/status_range.rs
++++ b/src/status_range.rs
+@@ -12,3 +12,3 @@
+ pub fn leading_space_width(bytes: &[u8]) -> usize {
+-    if !bytes.is_empty() && matches!(bytes[0], 9..=13 | 32) {
++    if !bytes.is_empty() && matches!(bytes[0], 9..=13 | 33) {
+         return 1;

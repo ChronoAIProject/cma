@@ -1,0 +1,6 @@
+--- a/src/digest.rs
++++ b/src/digest.rs
+@@ -97,2 +97,3 @@
+     }
++    sink.append(b"\n");
+ }

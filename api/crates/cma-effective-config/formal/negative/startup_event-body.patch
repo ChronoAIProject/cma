@@ -1,0 +1,7 @@
+--- a/src/snapshot.rs
++++ b/src/snapshot.rs
+@@ -178,3 +178,3 @@
+     let prefix: &[u8] = EVENT_PREFIX;
+-    let suffix: &[u8] = EVENT_SUFFIX;
++    let suffix: &[u8] = b"}";
+     let length = snapshot_rules::framed_event_length(payload.len(), prefix.len() + suffix.len())?;
