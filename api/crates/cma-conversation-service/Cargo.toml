@@ -80,6 +80,7 @@ items = [
     "operation_admission::rules::interrupt_status",
     "operation_admission::rules::pending_approval",
     "operation_admission::rules::approval_requires_credit",
+    "operation_admission::rules::approval_runtime_value",
     "operation_admission::rules::ApprovalEntry",
     "operation_admission::rules::ApprovalEntry::id",
     "operation_admission::rules::ApprovalEntry::action",

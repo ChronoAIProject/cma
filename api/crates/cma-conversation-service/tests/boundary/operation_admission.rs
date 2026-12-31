@@ -1,7 +1,19 @@
 use cma_conversation_service::operation_admission::rules::*;
 use cma_conversation_types::sandbox::agent_io::AgentInputOrder;
+use cma_conversation_types::sandbox::AgentApprovalDecision;
 use cma_sandbox_domain::agent_operation_delivery::AgentOperationDelivery;
 use cma_sandbox_domain::first_message_shape::FirstMessageDelivery;
+
+#[test]
+fn runtime_approval_preserves_all_three_choices() {
+    for (decision, expected) in [
+        (AgentApprovalDecision::Allow, "allow"),
+        (AgentApprovalDecision::Deny, "deny"),
+        (AgentApprovalDecision::Abort, "abort"),
+    ] {
+        assert_eq!(approval_runtime_value(decision, "allow", "deny", "abort"), expected);
+    }
+}
 
 #[test]
 fn operation_agent_read_preserves_the_stored_value_or_absence() {

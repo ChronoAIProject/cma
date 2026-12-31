@@ -2,6 +2,18 @@ use vstd::string::StringSliceAdditionalSpecFns;
 
 verus! {
 
+pub open spec fn approval_runtime_value_rule<D>(
+    decision: AgentApprovalDecision,
+    allow: D,
+    deny: D,
+    abort: D,
+    result: D,
+) -> bool {
+    &&& decision is Allow ==> result == allow
+    &&& decision is Deny ==> result == deny
+    &&& decision is Abort ==> result == abort
+}
+
 pub open spec fn operation_agent_read_rule<A>(observed: Option<A>, result: Result<A, ()>) -> bool {
     match result {
         Ok(agent) => observed == Some(agent),

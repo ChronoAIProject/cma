@@ -10,7 +10,7 @@ use layer2_core::sandbox::agent_io::InterruptTiming;
 
 use layer2_core::{now_rfc3339, RuntimeCapability};
 use crate::operation_admission::rules::{
-    agent_message_valid, approval_requires_credit, claimed_message_effect, interrupt_status,
+    agent_message_valid, approval_requires_credit, approval_runtime_value, claimed_message_effect, interrupt_status,
     no_recorded_turn, pending_approval,
     positive_active_turn, queue_admission, recover_runtime_attachment, runtime_coordinates,
     ApprovalEntry, AttachmentRefusal, MissingRuntime, QueueAdmission,
@@ -482,10 +482,12 @@ pub(super) fn next_sequence(current: u64) -> Result<u64, AgentOperationError> {
         .ok_or_else(|| AgentOperationError::Corrupt("agent sequence overflow".into()))
 }
 
+// formal: core — Project the original approval to its exact runtime value. | operation_admission::rules::approval_runtime_value
 fn runtime_decision(decision: super::AgentApprovalDecision) -> PermissionDecision {
-    match decision {
-        super::AgentApprovalDecision::Allow => PermissionDecision::Allow,
-        super::AgentApprovalDecision::Deny => PermissionDecision::Deny,
-        super::AgentApprovalDecision::Abort => PermissionDecision::Abort,
-    }
+    approval_runtime_value(
+        decision,
+        PermissionDecision::Allow,
+        PermissionDecision::Deny,
+        PermissionDecision::Abort,
+    )
 }

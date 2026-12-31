@@ -412,6 +412,21 @@ pub fn approval_requires_credit(decision: AgentApprovalDecision) -> bool {
     !matches!(decision, AgentApprovalDecision::Abort)
 }
 
+// Rule — An approval command carries the matching runtime decision without substituting a different response.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures approval_runtime_value_rule(decision, allow, deny, abort, result)))]
+pub fn approval_runtime_value<D>(
+    decision: AgentApprovalDecision,
+    allow: D,
+    deny: D,
+    abort: D,
+) -> D {
+    match decision {
+        AgentApprovalDecision::Allow => allow,
+        AgentApprovalDecision::Deny => deny,
+        AgentApprovalDecision::Abort => abort,
+    }
+}
+
 // Rule — A task or Trigger effect carries the exact captured claim.
 // With no effect there is nothing to bind, and a missing claim refuses an effect.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures claimed_message_effect_rule(effect, claim, result)))]

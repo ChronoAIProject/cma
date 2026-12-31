@@ -1,11 +1,23 @@
 use cma_conversation_service::operation_admission::rules::*;
 use cma_conversation_types::sandbox::agent_io::AgentInputOrder;
+use cma_conversation_types::sandbox::AgentApprovalDecision;
 use cma_sandbox_domain::agent_operation_delivery::AgentOperationDelivery;
 use cma_sandbox_domain::first_message_shape::FirstMessageDelivery;
 use vstd::prelude::*;
 use vstd::string::{is_ascii_spec_bytes, StringSliceAdditionalSpecFns};
 
 verus! {
+
+pub fn runtime_approval_keeps_its_exact_decision(decision: AgentApprovalDecision) {
+    let declined = approval_runtime_value(AgentApprovalDecision::Deny, 19u32, 23u32, 37u32);
+    assert(declined == 23); // checks approval_runtime_value_rule with operation_admission_client::runtime_approval_keeps_its_exact_decision in operation_admission::runtime_approval_preserves_all_three_choices
+    let allowed = approval_runtime_value(AgentApprovalDecision::Allow, 19u32, 23u32, 37u32);
+    assert(allowed == 19);
+    let aborted = approval_runtime_value(AgentApprovalDecision::Abort, 19u32, 23u32, 37u32);
+    assert(aborted == 37);
+    let actual = approval_runtime_value(decision, 19u32, 23u32, 37u32);
+    assert(decision is Deny ==> actual == 23);
+}
 
 pub fn check_operation_agent_read<A>(observed: Option<A>) {
     let found = operation_agent_read(Some(43u64));
