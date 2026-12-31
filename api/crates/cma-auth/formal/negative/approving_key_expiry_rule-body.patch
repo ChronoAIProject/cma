@@ -1,0 +1,7 @@
+--- a/src/bot_key_rules.rs
++++ b/src/bot_key_rules.rs
+@@ -405,3 +405,3 @@
+         None => true,
+-        Some(Some(nanos)) => nanos > 0,
++        Some(Some(_)) => true,
+         Some(None) => false,

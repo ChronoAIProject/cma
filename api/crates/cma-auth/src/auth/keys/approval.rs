@@ -1,6 +1,9 @@
 //! Check the approving key against the owner’s connections at decision time.
 use super::*;
-use crate::bot_key_rules::{approval_key_covers, ApprovalKeyLimits};
+use crate::bot_key_rules::{
+    approval_key_covers, approving_key_expiry, approving_key_identity, exact_scope_id_count,
+    ApprovalKeyLimits, ApprovingKeyView,
+};
 use layer2_core::{resource_access::ResourceOwner, SubjectId};
 use std::collections::BTreeSet;
 
@@ -21,19 +24,37 @@ pub(super) struct ApprovalKey {
 }
 
 impl ApprovalKey {
+    // formal: core — Observe the provider record, configured clock and grant sizes before admitting current approval authority. | bot_key_rules::approving_key_identity | bot_key_rules::approving_key_expiry | bot_key_rules::exact_scope_id_count
     pub(super) fn current(&self, key: &str) -> bool {
-        let unique = |ids: &[String]| ids.iter().collect::<BTreeSet<_>>().len() == ids.len();
-        self.id == key
-            && self.credential_source == serde_json::json!({"type":"personal"})
-            && self.purpose == "general"
-            && self.is_active
-            && self.state_version > 0
-            && self.scopes.split_whitespace().any(|scope| scope == "proxy")
-            && self.expires_at.as_ref().is_none_or(|expiry| {
-                bson::DateTime::parse_rfc3339_str(expiry)
-                    .is_ok_and(|t| t.to_system_time() > SystemTime::now())
-            })
-            && unique(&self.allowed_service_ids)
+        let source = self.credential_source.as_object().map(|object| {
+            (
+                object.len(),
+                object.get("type").and_then(serde_json::Value::as_str),
+            )
+        });
+        let scopes: Vec<_> = self.scopes.split_whitespace().collect();
+        let unique = |ids: &[String]| {
+            exact_scope_id_count(ids.len(), ids.iter().collect::<BTreeSet<_>>().len())
+        };
+        approving_key_identity(
+            &ApprovingKeyView {
+                id: &self.id,
+                source,
+                purpose: &self.purpose,
+                active: self.is_active,
+                revision: self.state_version,
+                scopes: &scopes,
+            },
+            key,
+        ) && approving_key_expiry(self.expires_at.as_ref().map(|expiry| {
+            let expires = bson::DateTime::parse_rfc3339_str(expiry)
+                .ok()?
+                .to_system_time();
+            expires
+                .duration_since(SystemTime::now())
+                .ok()
+                .map(|left| left.as_nanos())
+        })) && unique(&self.allowed_service_ids)
             && unique(&self.allowed_node_ids)
     }
 

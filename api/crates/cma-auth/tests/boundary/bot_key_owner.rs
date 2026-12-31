@@ -288,3 +288,31 @@ fn retirement_binds_operation_owner_request_and_terminal_state() {
     receipt.key = None;
     assert!(!accepted(&receipt));
 }
+
+#[test]
+fn approval_readback_requires_a_current_exact_personal_key() {
+    use cma_auth::bot_key_rules::{approving_key_expiry, approving_key_identity, ApprovingKeyView};
+
+    let mut key = ApprovingKeyView {
+        id: "key-1",
+        source: Some((1, Some("personal"))),
+        purpose: "general",
+        active: true,
+        revision: 1,
+        scopes: &["read", "proxy"],
+    };
+    assert!(approving_key_identity(&key, "key-1"));
+    assert!(!approving_key_identity(&key, "key-2"));
+    key.source = Some((2, Some("personal")));
+    assert!(!approving_key_identity(&key, "key-1"));
+    key.source = Some((1, Some("organization")));
+    assert!(!approving_key_identity(&key, "key-1"));
+    key.source = Some((1, Some("personal")));
+    key.scopes = &["proxy:write"];
+    assert!(!approving_key_identity(&key, "key-1"));
+
+    assert!(approving_key_expiry(None));
+    assert!(!approving_key_expiry(Some(None)));
+    assert!(!approving_key_expiry(Some(Some(0))));
+    assert!(approving_key_expiry(Some(Some(1))));
+}

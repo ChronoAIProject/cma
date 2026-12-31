@@ -1,0 +1,7 @@
+--- a/src/bot_key_rules_spec.rs
++++ b/src/bot_key_rules_spec.rs
+@@ -192,3 +192,3 @@
+ pub open spec fn approving_key_expiry_rule(remaining: Option<Option<u128>>, live: bool) -> bool {
+-    live <==> remaining is None || (remaining matches Some(Some(nanos)) && nanos >= 1)
++    live ==> remaining is None || (remaining matches Some(Some(nanos)) && nanos >= 1)
+ }

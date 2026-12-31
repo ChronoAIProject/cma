@@ -369,3 +369,41 @@ pub fn retirement_receipt_matches(
             _ => false,
         }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct ApprovingKeyView<'a> {
+    pub id: &'a str,
+    pub source: Option<(usize, Option<&'a str>)>,
+    pub purpose: &'a str,
+    pub active: bool,
+    pub revision: u64,
+    pub scopes: &'a [&'a str],
+}
+
+// Rule — An approving key must address the request, remain active and carry exact personal proxy authority.
+#[cfg_attr(verus_keep_ghost, verus_spec(accepted =>
+    ensures approving_key_identity_rule(key, requested, accepted),
+))]
+pub fn approving_key_identity(key: &ApprovingKeyView<'_>, requested: &str) -> bool {
+    key.id == requested
+        && key.source == Some((1, Some("personal")))
+        && key.purpose == "general"
+        && key.active
+        && key.revision > 0
+        && key.scopes.iter().any(
+            #[cfg_attr(verus_keep_ghost, verus_spec(found: bool => ensures found == (scope@ == "proxy"@)))]
+            |scope: &&str| -> bool { *scope == "proxy" },
+        )
+}
+
+// Rule — A declared approval expiry must parse and lie strictly after the observed current time.
+#[cfg_attr(verus_keep_ghost, verus_spec(live =>
+    ensures approving_key_expiry_rule(remaining, live),
+))]
+pub fn approving_key_expiry(remaining: Option<Option<u128>>) -> bool {
+    match remaining {
+        None => true,
+        Some(Some(nanos)) => nanos > 0,
+        Some(None) => false,
+    }
+}

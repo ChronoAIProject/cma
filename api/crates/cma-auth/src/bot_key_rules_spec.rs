@@ -178,4 +178,19 @@ pub open spec fn retirement_receipt_rule(
         && receipt.operation@ == operation@ && receipt.owner@ == owner@ && receipt.digest@ == digest@
 }
 
+
+pub open spec fn approving_key_identity_rule(
+    key: &ApprovingKeyView, requested: &str, accepted: bool,
+) -> bool {
+    let personal = key.source matches Some((fields, Some(tag)))
+        && fields == 1 && tag@ == "personal"@;
+    let proxy = exists|i: int| 0 <= i < key.scopes@.len() && #[trigger] key.scopes@[i]@ == "proxy"@;
+    accepted <==> personal && proxy && key.revision >= 1
+        && key.active && key.purpose@ == "general"@ && key.id@ == requested@
+}
+
+pub open spec fn approving_key_expiry_rule(remaining: Option<Option<u128>>, live: bool) -> bool {
+    live <==> remaining is None || (remaining matches Some(Some(nanos)) && nanos >= 1)
+}
+
 }

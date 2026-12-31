@@ -1,0 +1,7 @@
+--- a/src/bot_key_rules.rs
++++ b/src/bot_key_rules.rs
+@@ -388,3 +388,3 @@
+     key.id == requested
+-        && key.source == Some((1, Some("personal")))
++        && key.source != None
+         && key.purpose == "general"

@@ -1,0 +1,7 @@
+--- a/src/bot_key_rules_spec.rs
++++ b/src/bot_key_rules_spec.rs
+@@ -187,3 +187,3 @@
+     let proxy = exists|i: int| 0 <= i < key.scopes@.len() && #[trigger] key.scopes@[i]@ == "proxy"@;
+-    accepted <==> personal && proxy && key.revision >= 1
++    accepted ==> personal && proxy && key.revision >= 1
+         && key.active && key.purpose@ == "general"@ && key.id@ == requested@

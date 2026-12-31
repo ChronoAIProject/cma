@@ -207,4 +207,31 @@ pub fn check_retirement_receipt(operation: &str, owner: &str, digest: &str) {
     assert(accepted && (operation@ != "other"@ ==> !mismatch)); // checks retirement_receipt_rule with bot_key_owner_client::check_retirement_receipt in bot_key_owner::retirement_binds_operation_owner_request_and_terminal_state
 }
 
+
+pub fn check_approving_key_identity(id: &str) {
+    let key = ApprovingKeyView {
+        id, source: Some((1, Some("personal"))), purpose: "general",
+        active: true, revision: 1, scopes: &["read", "proxy"],
+    };
+    let valid = approving_key_identity(&key, id);
+    let extra = ApprovingKeyView { source: Some((2, Some("personal"))), ..key };
+    let extra_allowed = approving_key_identity(&extra, id);
+    proof {
+        reveal_strlit("personal");
+        reveal_strlit("general");
+        reveal_strlit("proxy");
+        reveal_strlit("read");
+    }
+    assert(valid && !extra_allowed); // checks approving_key_identity_rule with bot_key_owner_client::check_approving_key_identity in bot_key_owner::approval_readback_requires_a_current_exact_personal_key
+}
+
+pub fn check_approving_key_expiry(remaining: Option<Option<u128>>) {
+    let live = approving_key_expiry(remaining);
+    let absent = approving_key_expiry(None);
+    let invalid = approving_key_expiry(Some(None));
+    let exactly_now = approving_key_expiry(Some(Some(0)));
+    let future = approving_key_expiry(Some(Some(1)));
+    assert((live ==> remaining != Some(Some(0))) && absent && !invalid && !exactly_now && future); // checks approving_key_expiry_rule with bot_key_owner_client::check_approving_key_expiry in bot_key_owner::approval_readback_requires_a_current_exact_personal_key
+}
+
 }
