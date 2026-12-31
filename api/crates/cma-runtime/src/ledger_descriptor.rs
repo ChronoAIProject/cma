@@ -243,6 +243,7 @@ pub fn barrier_contents<'a>(
     let mut index = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant index <= paths.len(),
+            historical == Some((paths, bytes)),
             forall |j: int| 0 <= j < index ==> !descriptor_path_rule(path@, #[trigger] paths@[j]@),
         decreases paths.len() - index,
     ))]
@@ -254,6 +255,7 @@ pub fn barrier_contents<'a>(
                     && descriptor_path_rule(path@, #[trigger] paths@[j]@)) by {
                     assert(descriptor_path_rule(path@, paths@[index as int]@));
                 }
+                assert(barrier_contents_rule(path@, historical, current) == bytes);
             }
             return bytes;
         }

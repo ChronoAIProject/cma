@@ -204,7 +204,7 @@ pub fn check_fresh_descriptor(store: String, home: Option<&str>, path: (u8, u8, 
         (Some(bound), Some(descriptor)) => {
             &&& descriptor.store == original_store && descriptor.sandbox == "sandbox" && descriptor.home == bound
             &&& descriptor.state_root == path.0 && descriptor.home_root == path.1 && descriptor.transfer_root == path.2
-            &&& descriptor.version == 4 && descriptor.born == generation && descriptor.admission == "fresh"
+            &&& descriptor.version == 4 && descriptor.born == generation && descriptor.admission@ == "fresh"@
             &&& descriptor.pages == 262_144 && descriptor.predecessor.is_none()
         },
         _ => false,

@@ -109,9 +109,14 @@ pub open spec fn barrier_contents_rule<'a>(
     path: Seq<PathPart<'_>>, historical: Option<(&[&[PathPart<'_>]], &'a [u8])>, current: &'a [u8],
 ) -> &'a [u8] {
     match historical {
-        Some((paths, bytes)) if exists |j: int| 0 <= j < paths.len()
-            && descriptor_path_rule(path, #[trigger] paths@[j]@) => bytes,
-        _ => current,
+        Some((paths, bytes)) => {
+            if exists |j: int| 0 <= j < paths.len() && descriptor_path_rule(path, #[trigger] paths@[j]@) {
+                bytes
+            } else {
+                current
+            }
+        },
+        None => current,
     }
 }
 
