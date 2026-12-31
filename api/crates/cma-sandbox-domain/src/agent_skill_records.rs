@@ -13,6 +13,7 @@ pub const MAX_ATTEMPTS: usize = 128;
 
 pub use crate::agent_skill_status::AgentSkillInstallStatus;
 
+pub mod capacity;
 pub mod material;
 pub mod reference;
 pub use material::skill_operation_id;
@@ -215,14 +216,9 @@ fn effective_before<'a>(
 ) -> Option<&'a ResolvedAgentSkill> {
     material::effective_skill_material(&work.live_skills[..end], work.resolved_skills.as_deref(), id)
 }
-// formal: open — Prove exact distinct union cardinality across profile and retained attempts.
+// formal: core — Count the original profile and retained attempt catalogue IDs. | agent_skill_records::capacity::catalogue_skill_count
 pub fn skill_count(work: &AgentWorkState, profile: &[SkillRef]) -> usize {
-    profile
-        .iter()
-        .map(|r| &r.id)
-        .chain(work.live_skills.iter().map(|r| &r.reference.id))
-        .collect::<std::collections::BTreeSet<_>>()
-        .len()
+    capacity::catalogue_skill_count(profile, &work.live_skills)
 }
 
 /// Check retained Agent work before admitting a live skill.
