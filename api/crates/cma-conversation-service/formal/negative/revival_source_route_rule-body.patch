@@ -1,0 +1,7 @@
+--- a/src/failure_policy.rs
++++ b/src/failure_policy.rs
+@@ -141,3 +141,3 @@
+         (true, Some(source)) => RevivalSourceRoute::Check(source),
+-        (true, None) => RevivalSourceRoute::MissingGuard,
++        (true, None) => RevivalSourceRoute::Ordinary,
+     }

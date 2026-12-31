@@ -230,6 +230,7 @@ impl AgentCommandExecution for ResourceCommandExecution {
         }
     }
 
+    // formal: core — Delegate to the checked continuation source route for the original revival. | failure_policy::revival_source_route
     async fn prepare_authorized_revival(
         &self,
         proof: Arc<CommandRevivalAuthorization>,
@@ -237,6 +238,7 @@ impl AgentCommandExecution for ResourceCommandExecution {
         self.prepare_revival(proof).await
     }
 
+    // formal: core — Observe the original queued preparation through its checked admission. | failure_policy::preparation_gate
     async fn prepare_queued(
         &self,
         command: &AdmittedAgentCommand,

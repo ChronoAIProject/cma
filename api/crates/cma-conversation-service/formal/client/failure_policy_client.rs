@@ -34,6 +34,19 @@ pub fn revival_guard_preserves_missing_revoked_and_transient() {
     assert(missing is AuthorityRevoked && revoked is AgentUnavailable && unavailable is AuthorityUnavailable && current is Continue); // checks revival_guard_rule with revival_guard_preserves_missing_revoked_and_transient in failure_policies_preserve_refusals_and_retries
 }
 
+pub fn revival_source_preserves_guard_and_ordinary_admission(continuation: bool, guard: Option<u32>) {
+    let missing = revival_source_route::<u32>(true, None);
+    assert(missing is MissingGuard); // checks revival_source_route_rule with revival_source_preserves_guard_and_ordinary_admission in revival_source_uses_only_the_original_continuation_guard
+    let ordinary = revival_source_route(false, Some(37u32));
+    assert(ordinary is Ordinary);
+    let existing = revival_source_route(true, Some(41u32));
+    assert(existing == RevivalSourceRoute::Check(41));
+    let selected = revival_source_route(continuation, guard);
+    if let RevivalSourceRoute::Check(source) = selected {
+        assert(continuation && guard == Some(source));
+    }
+}
+
 pub fn invalid_command_precedes_a_changed_claim(valid: bool, awaiting: bool, expired: bool) {
     let arbitrary = preparation_gate(valid, awaiting, expired);
     let invalid = preparation_gate(false, false, true);

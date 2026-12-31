@@ -8,12 +8,13 @@ use super::execution::{
 };
 use crate::failure_policy::{
     context_failure, preparation_gate, preparation_readiness_failure, revival_guard_plan,
-    ContextFailure, PreparationFailure, PreparationGate, PreparationReadiness, RevivalGuardPlan,
+    revival_source_route, ContextFailure, PreparationFailure, PreparationGate, PreparationReadiness,
+    RevivalGuardPlan, RevivalSourceRoute,
 };
 use crate::readiness::{preparation_route, PreparationRoute};
 
 impl ResourceCommandExecution {
-    // Project the command for the domain preparation rule and execute the selected authority check.
+    // formal: core — Use the original claim and deadline observations before authorizing revival. | failure_policy::preparation_gate
     pub(super) async fn prepare(
         &self,
         command: &AdmittedAgentCommand,
@@ -67,26 +68,33 @@ impl ResourceCommandExecution {
         self.prepare_revival(authority).await
     }
 
+    // formal: core — Check the exact continuation source before preparing the original revival. | failure_policy::revival_source_route
     pub(super) async fn prepare_revival(
         &self,
         authority: std::sync::Arc<CommandRevivalAuthorization>,
     ) -> Result<(), CommandPreparationError> {
         use CommandPreparationError as Error;
         let command = authority.command();
-        if command.receipt.envelope.continuation.is_some() {
-            let (present, observed) = match self.source_guard.as_ref() {
-                Some(source) => (true, source.check(&command.receipt.envelope).await.err()),
-                None => (false, None),
-            };
-            match revival_guard_plan(present, observed.as_ref().map(project_custody_failure)) {
-                RevivalGuardPlan::Continue => {}
-                RevivalGuardPlan::AuthorityRevoked => {
-                    return Err(Error::Rejected(CommandFailureCode::AuthorityRevoked))
+        let envelope = &command.receipt.envelope;
+        match revival_source_route(envelope.continuation.is_some(), self.source_guard.as_ref()) {
+            RevivalSourceRoute::Ordinary => {}
+            RevivalSourceRoute::MissingGuard => {
+                return Err(Error::Rejected(CommandFailureCode::AuthorityRevoked));
+            }
+            RevivalSourceRoute::Check(source) => {
+                let observed = source.check(envelope).await.err();
+                match revival_guard_plan(true, observed.as_ref().map(project_custody_failure)) {
+                    RevivalGuardPlan::Continue => {}
+                    RevivalGuardPlan::AuthorityRevoked => {
+                        return Err(Error::Rejected(CommandFailureCode::AuthorityRevoked));
+                    }
+                    RevivalGuardPlan::AgentUnavailable => {
+                        return Err(Error::Rejected(CommandFailureCode::AgentUnavailable));
+                    }
+                    RevivalGuardPlan::AuthorityUnavailable => {
+                        return Err(Error::AuthorityUnavailable);
+                    }
                 }
-                RevivalGuardPlan::AgentUnavailable => {
-                    return Err(Error::Rejected(CommandFailureCode::AgentUnavailable))
-                }
-                RevivalGuardPlan::AuthorityUnavailable => return Err(Error::AuthorityUnavailable),
             }
         }
         self.context

@@ -23,10 +23,10 @@ pub use agent_operation_service::{
 };
 
 use layer2_core::sandbox::{
-    Agent, AgentApprovalDecision, AgentLogEntry, AgentLogKind, AgentOperationDelivery,
-    AgentOperationError, AgentOperationFailure, AgentOperationIntent, AgentOperationRecord,
+    Agent, AgentApprovalDecision, AgentLogEntry, AgentLogKind, AgentOperationError,
+    AgentOperationFailure, AgentOperationIntent, AgentOperationRecord,
     AgentRuntimeError, AgentRuntimeInputSender, AgentRuntimeTarget, AgentSettings, AgentStatus,
-    FirstMessageDelivery, FirstMessageFailure, FirstMessagePurpose, FirstMessageRecord,
+    FirstMessageFailure, FirstMessagePurpose, FirstMessageRecord,
     QueuedAgentMessage, Sandbox, TypedFailure, MAX_AGENT_MESSAGE_BYTES, MAX_QUEUED_AGENT_MESSAGES,
 };
 

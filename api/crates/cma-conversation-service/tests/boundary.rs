@@ -587,6 +587,16 @@ fn trigger_claim_readiness_keeps_the_original_refusal() {
 }
 
 #[test]
+fn revival_source_uses_only_the_original_continuation_guard() {
+    use cma_conversation_service::failure_policy::{revival_source_route, RevivalSourceRoute};
+
+    assert_eq!(revival_source_route(false, Some(37u32)), RevivalSourceRoute::Ordinary);
+    assert_eq!(revival_source_route::<u32>(false, None), RevivalSourceRoute::Ordinary);
+    assert_eq!(revival_source_route(true, Some(41u32)), RevivalSourceRoute::Check(41));
+    assert_eq!(revival_source_route::<u32>(true, None), RevivalSourceRoute::MissingGuard);
+}
+
+#[test]
 fn failure_policies_preserve_refusals_and_retries() {
     use cma_conversation_service::failure_policy::*;
 

@@ -42,6 +42,18 @@ pub open spec fn revival_guard_rule(present: bool, observed: Option<CustodyFailu
     &&& result is AuthorityUnavailable ==> present && observed is Some && !revoked
 }
 
+pub open spec fn revival_source_route_rule<G>(
+    continuation: bool,
+    guard: Option<G>,
+    result: RevivalSourceRoute<G>,
+) -> bool {
+    match result {
+        RevivalSourceRoute::Ordinary => !continuation,
+        RevivalSourceRoute::Check(source) => continuation && guard == Some(source),
+        RevivalSourceRoute::MissingGuard => continuation && guard is None,
+    }
+}
+
 pub open spec fn preparation_gate_rule(valid: bool, awaiting_claim: bool, expired: bool, result: PreparationGate) -> bool {
     &&& result is InvalidCommand ==> !valid
     &&& result is ClaimChanged ==> valid && (!awaiting_claim || expired)

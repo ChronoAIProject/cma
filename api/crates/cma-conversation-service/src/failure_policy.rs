@@ -125,6 +125,24 @@ pub enum RevivalGuardPlan {
     AuthorityUnavailable,
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RevivalSourceRoute<G> {
+    Ordinary,
+    Check(G),
+    MissingGuard,
+}
+
+// Rule — Only a continuation needs a guard, and it must check the original guard.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures revival_source_route_rule(continuation, guard, result)))]
+pub fn revival_source_route<G>(continuation: bool, guard: Option<G>) -> RevivalSourceRoute<G> {
+    match (continuation, guard) {
+        (false, _) => RevivalSourceRoute::Ordinary,
+        (true, Some(source)) => RevivalSourceRoute::Check(source),
+        (true, None) => RevivalSourceRoute::MissingGuard,
+    }
+}
+
 // Rule — Missing and revoked revival guards have different refusals, and an uncertain check defers.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures revival_guard_rule(present, observed, result)))]
 pub fn revival_guard_plan(present: bool, observed: Option<CustodyFailure>) -> RevivalGuardPlan {
