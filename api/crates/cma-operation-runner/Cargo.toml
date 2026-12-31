@@ -1875,6 +1875,7 @@ items = [
     "agent_ownership::cleanup_pacing::cleanup_attempt_slot",
     "agent_ownership::cleanup_pacing::cleanup_intervention_required",
     "agent_ownership::cleanup_pacing::confirmed_cleanup_binding",
+    "agent_ownership::cleanup_pacing::cleanup_history_agent",
     "agent_ownership::coordinator_lifecycle",
     "agent_ownership::coordinator_lifecycle::DrainAdmission",
     "agent_ownership::coordinator_lifecycle::DrainAdmission::FailBeforeDrain",

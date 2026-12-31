@@ -69,6 +69,12 @@ pub fn handoff_retry_evidence(error: BackgroundHandoffError) -> (HandoffFailure,
     }
 }
 
+/// The acknowledged Agent is eligible for advisory history cleanup only while pacing is enabled.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures cleanup_history_agent_result(enabled, agent, result)))]
+pub fn cleanup_history_agent<Agent>(enabled: bool, agent: &Agent) -> Option<&Agent> {
+    if enabled { Some(agent) } else { None }
+}
+
 // Rule — Admit a background cleanup attempt exactly when the Agent has no active cleanup and the process has a spare cleanup slot.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures cleanup_attempt_slot_result(agent_active, active_count, capacity, result)))]
 pub fn cleanup_attempt_slot(agent_active: bool, active_count: usize, capacity: usize) -> bool {
@@ -237,11 +243,11 @@ impl CleanupPacing {
         ids
     }
 
-    // formal: no decision — Apply the caller's confirmed cleanup to the matching advisory history when pacing is enabled.
+    // formal: core — Clear the exact acknowledged Agent history under the pacing lock. | agent_ownership::cleanup_pacing::cleanup_history_agent
     pub fn receiver_cleanup_completed(&self, id: &AgentId) {
-        if self.enabled {
+        if let Some(agent) = cleanup_history_agent(self.enabled, id) {
             let mut state = self.state.lock().unwrap();
-            state.clear_history(id);
+            state.clear_history(agent);
         }
     }
 

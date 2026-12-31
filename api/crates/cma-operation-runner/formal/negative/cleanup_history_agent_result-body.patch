@@ -1,0 +1,7 @@
+--- a/src/agent_ownership/cleanup_pacing.rs
++++ b/src/agent_ownership/cleanup_pacing.rs
+@@ -75,3 +75,3 @@
+ pub fn cleanup_history_agent<Agent>(enabled: bool, agent: &Agent) -> Option<&Agent> {
+-    if enabled { Some(agent) } else { None }
++    if !enabled { Some(agent) } else { None }
+ }

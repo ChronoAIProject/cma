@@ -1,5 +1,6 @@
 use cma_operation_runner::agent_ownership::cleanup_pacing::{
-    background_handoff_error, cleanup_attempt_slot, cleanup_intervention_required,
+    background_handoff_error, cleanup_attempt_slot, cleanup_history_agent,
+    cleanup_intervention_required,
     confirmed_cleanup_binding, BackgroundHandoffError,
 };
 use cma_sandbox_domain::ownership::OwnershipError;
@@ -51,4 +52,12 @@ fn handoff_unavailability_uses_the_receiver_acknowledgement() {
             assert_eq!(result.into_ownership_error(), error);
         }
     }
+}
+
+#[test]
+fn cleanup_acknowledgement_preserves_the_agent_when_enabled() {
+    let agent = String::from("agent-original");
+    let acknowledged = cleanup_history_agent(true, &agent).unwrap();
+    assert!(std::ptr::eq(acknowledged, &agent));
+    assert!(cleanup_history_agent(false, &agent).is_none());
 }

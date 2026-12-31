@@ -39,6 +39,11 @@ pub open spec fn cleanup_intervention_result(failures: u32, intervention: bool) 
     !intervention <==> failures < 10
 }
 
+pub open spec fn cleanup_history_agent_result<Agent>(enabled: bool, agent: &Agent, result: Option<&Agent>) -> bool {
+    &&& (result is Some <==> enabled)
+    &&& (result matches Some(acknowledged) ==> acknowledged == agent)
+}
+
 pub open spec fn confirmed_cleanup_binding_result<Binding>(
     observation: Option<(Binding, bool)>, result: Option<Binding>,
 ) -> bool {
