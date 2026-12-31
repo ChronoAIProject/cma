@@ -1,6 +1,7 @@
 use crate::rules::{
-    failure_disposition, frozen_launch_inputs, retry_delay_seconds, valid_resource_observation,
+    failure_disposition, frozen_launch_inputs, retry_delay_seconds, worker_effect_result_id,
     worker_fence, worker_origin_text_allowed, FailureDisposition, FrozenProfileObservation,
+    WorkerEffectKind,
 };
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
@@ -363,31 +364,25 @@ impl LaunchWorker {
     }
 }
 
+// formal: core — Check the original Sandbox result ID before wrapping it as a Sandbox ID. | rules::worker_effect_result_id
 pub(super) fn validate_sandbox_id(value: &str) -> Result<SandboxId, LaunchResourceError> {
-    valid_resource_id(value, "sbx_")
+    worker_effect_result_id(WorkerEffectKind::CreateSandbox, value)
         .then(|| SandboxId(value.into()))
         .ok_or_else(invalid_effect_result)
 }
 
+// formal: core — Check the original Workspace result ID before wrapping it as a Workspace ID. | rules::worker_effect_result_id
 pub(super) fn validate_workspace_id(value: &str) -> Result<WorkspaceId, LaunchResourceError> {
-    valid_resource_id(value, "wks_")
+    worker_effect_result_id(WorkerEffectKind::CreateWorkspace, value)
         .then(|| WorkspaceId(value.into()))
         .ok_or_else(invalid_effect_result)
 }
 
+// formal: core — Check the original Agent result ID before wrapping it as an Agent ID. | rules::worker_effect_result_id
 pub(super) fn validate_agent_id(value: &str) -> Result<AgentId, LaunchResourceError> {
-    valid_resource_id(value, "agt_")
+    worker_effect_result_id(WorkerEffectKind::CreateAgent, value)
         .then(|| AgentId(value.into()))
         .ok_or_else(invalid_effect_result)
-}
-
-pub(super) fn valid_resource_id(value: &str, prefix: &str) -> bool {
-    valid_resource_observation(
-        value.starts_with(prefix),
-        value.len(),
-        prefix.len(),
-        value.chars().any(char::is_control),
-    )
 }
 
 // formal: core — Forward the exact retained string to rules::worker_origin_text_allowed.
