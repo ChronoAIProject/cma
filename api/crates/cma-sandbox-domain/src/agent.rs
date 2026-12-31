@@ -360,20 +360,13 @@ impl Agent {
         self.transition(AgentStatus::Deleting, at, None)
     }
 
+    // formal: core — Refuse invalid startup failure evidence before writing status, failure and time, then use the checked successor revision. | agent_transition::admit_agent_failure
     pub fn fail(&mut self, failure: TypedFailure, at: String) -> Result<(), SandboxModelError> {
-        if self.status != AgentStatus::Starting
-            || failure.class.trim().is_empty()
-            || failure.detail.trim().is_empty()
-        {
-            return Err(SandboxModelError::invalid_value("agent.failure"));
-        }
-        self.status = self.status.transition(AgentStatus::Failed)?;
+        self.status =
+            crate::agent_transition::admit_agent_failure(self.status, &failure.class, &failure.detail)?;
         self.failure = Some(failure);
         self.updated_at = at;
-        self.revision = self
-            .revision
-            .checked_add(1)
-            .ok_or_else(|| SandboxModelError::invalid_value("agent.revision"))?;
+        self.revision = crate::agent_transition::next_agent_revision(self.revision)?;
         Ok(())
     }
 

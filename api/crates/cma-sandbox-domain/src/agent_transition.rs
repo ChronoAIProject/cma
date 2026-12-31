@@ -1,6 +1,7 @@
 use crate::provenance_records::AgentOrigin;
 use crate::status::AgentStatus;
 use crate::store::AgentStopReason;
+use cma_types::nonblank;
 use crate::SandboxModelError;
 
 #[cfg(verus_keep_ghost)]
@@ -100,4 +101,30 @@ pub fn no_agent_runtime_effects(origin: &AgentOrigin, effects: AgentRuntimeEffec
         && !effects.operation
         && !effects.queued_messages
         && !effects.ready_at
+}
+
+/// Rule — Only a starting Agent with a stated class and detail can fail.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures agent_failure_rule(status, class, detail, result)))]
+pub fn admit_agent_failure(
+    status: AgentStatus,
+    class: &str,
+    detail: &str,
+) -> Result<AgentStatus, SandboxModelError> {
+    if !matches!(status, AgentStatus::Starting) || !nonblank(class) || !nonblank(detail) {
+        return Err(SandboxModelError::InvalidValue {
+            field: "agent.failure",
+        });
+    }
+    status.transition(AgentStatus::Failed)
+}
+
+/// Rule — A changed Agent gets the next revision. The last possible revision is refused.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures agent_revision_rule(revision, result)))]
+pub fn next_agent_revision(revision: u64) -> Result<u64, SandboxModelError> {
+    match revision.checked_add(1) {
+        Some(next) => Ok(next),
+        None => Err(SandboxModelError::InvalidValue {
+            field: "agent.revision",
+        }),
+    }
 }
