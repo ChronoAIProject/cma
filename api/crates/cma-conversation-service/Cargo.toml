@@ -700,6 +700,7 @@ items = [
     "public_streams::bounded_limit",
     "public_streams::charge_stream",
     "public_streams::continue_frames",
+    "public_streams::retained_frame",
     "public_streams::enforce",
     "public_streams::retain",
     "ownership",

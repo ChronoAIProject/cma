@@ -1639,6 +1639,15 @@ fn public_streams_boundaries() {
     assert_eq!(continue_frames(false, 7), None);
 }
 
+#[test]
+fn public_stream_frame_keeps_original_item_and_permit() {
+    use cma_conversation_service::public_streams::retained_frame;
+
+    assert_eq!(retained_frame(Some(Ok::<_, &str>("data")), 21), Some((Ok("data"), Some(21))));
+    assert_eq!(retained_frame(Some(Err::<&str, _>("failed")), 21), Some((Err("failed"), None)));
+    assert_eq!(retained_frame(None::<Result<&str, &str>>, 21), None);
+}
+
 #[tokio::test]
 async fn public_stream_permit_is_released_when_a_frame_fails() {
     use axum::{body::{Body, Bytes}, http::StatusCode, response::IntoResponse};

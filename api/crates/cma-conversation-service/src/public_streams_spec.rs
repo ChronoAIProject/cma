@@ -18,4 +18,17 @@ pub open spec fn charge_stream_rule(method: &str, template: Option<&str>, result
 pub open spec fn continue_frames_rule<T>(success: bool, state: T, result: Option<T>) -> bool {
     result == if success { Some(state) } else { None }
 }
+pub open spec fn retained_frame_rule<F, E, S>(
+    frame: Option<Result<F, E>>,
+    state: S,
+    result: Option<(Result<F, E>, Option<S>)>,
+) -> bool {
+    match result {
+        None => frame is None,
+        Some((item, next)) => frame == Some(item)
+            && (item is Ok ==> next == Some(state))
+            && (item is Err ==> next is None),
+    }
+}
+
 }

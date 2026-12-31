@@ -1,0 +1,7 @@
+--- a/src/public_streams.rs
++++ b/src/public_streams.rs
+@@ -52,3 +52,3 @@
+     let frame = frame?;
+-    let state = continue_frames(frame.is_ok(), state);
++    let state = Some(state);
+     Some((frame, state))

@@ -42,6 +42,18 @@ pub fn continue_frames<T>(success: bool, state: T) -> Option<T> {
     }
 }
 
+// Rule — Preserve a data or trailer frame and its stream state. Return an
+// original frame error without that state, and end when no frame was received.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures retained_frame_rule(frame, state, result)))]
+pub fn retained_frame<F, E, S>(
+    frame: Option<Result<F, E>>,
+    state: S,
+) -> Option<(Result<F, E>, Option<S>)> {
+    let frame = frame?;
+    let state = continue_frames(frame.is_ok(), state);
+    Some((frame, state))
+}
+
 use std::sync::Arc;
 
 use axum::{
@@ -135,7 +147,7 @@ pub fn retain(body: Body, permit: ObservedPermit) -> Body {
 
 type RetainedState<S> = Option<(S, ObservedPermit)>;
 
-// formal: core — Retain the original stream and permit only after a successful frame. | public_streams::continue_frames
+// formal: core — Retain the original stream and permit only after a successful frame. | public_streams::retained_frame
 async fn next_retained_frame<S, F, E>(
     state: RetainedState<S>,
 ) -> Option<(Result<F, E>, RetainedState<S>)>
@@ -143,7 +155,6 @@ where
     S: Stream<Item = Result<F, E>> + Unpin,
 {
     let (mut body, permit) = state?;
-    let frame = body.next().await?;
-    let state = continue_frames(frame.is_ok(), (body, permit));
-    Some((frame, state))
+    let frame = body.next().await;
+    retained_frame(frame, (body, permit))
 }

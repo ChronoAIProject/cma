@@ -31,4 +31,22 @@ pub fn check_continue_frames(success: bool, state: u64) {
     let failed = continue_frames(false, 9u64);
     assert(data == Some(9u64) && failed is None && (actual is Some <==> success) && (success ==> actual == Some(state))); // checks continue_frames_rule with check_continue_frames in public_streams_boundaries
 }
+
+pub fn check_retained_frame(frame: Option<Result<u64, u8>>, state: u64) {
+    use cma_conversation_service::public_streams::retained_frame;
+
+    let refused = retained_frame(Some(Err::<u64, u8>(3)), 9u64);
+    assert(refused == Some((Err(3u8), None))); // checks retained_frame_rule with check_retained_frame in public_stream_frame_keeps_original_item_and_permit
+    let forwarded = retained_frame(Some(Ok::<u64, u8>(4)), 9u64);
+    assert(forwarded == Some((Ok(4u64), Some(9u64))));
+    let end = retained_frame(None::<Result<u64, u8>>, 9u64);
+    assert(end is None);
+    let checked = retained_frame(frame, state);
+    assert(checked is None <==> frame is None);
+    if let Some((item, remaining)) = checked {
+        assert(frame == Some(item) && (remaining is Some <==> item is Ok));
+        assert(item is Ok ==> remaining == Some(state));
+    }
+}
+
 }

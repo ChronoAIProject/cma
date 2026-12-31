@@ -1,0 +1,8 @@
+--- a/src/public_streams_spec.rs
++++ b/src/public_streams_spec.rs
+@@ -28,4 +28,3 @@
+         Some((item, next)) => frame == Some(item)
+-            && (item is Ok ==> next == Some(state))
+-            && (item is Err ==> next is None),
++            && (item is Ok ==> next == Some(state)),
+     }
