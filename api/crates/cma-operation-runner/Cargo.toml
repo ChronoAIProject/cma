@@ -1776,6 +1776,21 @@ items = [
 
 [[package.metadata.cma.does]]
 check = "exports"
+text = "Supply the deterministic ownership store shared by coordinator tests."
+items = [
+    "agent_ownership::test_support",
+    "agent_ownership::test_support::MemoryOwnershipStore",
+    "agent_ownership::test_support::MemoryOwnershipStore::at_fixed_time",
+    "agent_ownership::test_support::MemoryOwnershipStore::client",
+    "agent_ownership::test_support::MemoryOwnershipStore::enable_receiver_diagnostics",
+    "agent_ownership::test_support::MemoryOwnershipStore::partition",
+    "agent_ownership::test_support::MemoryOwnershipStore::reconciliation_reads",
+    "agent_ownership::test_support::MemoryOwnershipStore::recorded_failure",
+    "agent_ownership::test_support::MemoryOwnershipStore::set_parent",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
 text = "Serialize acquisition locally, track local authority validity and retry evidence, pace heartbeat retries, and record exact transport observations under a task scope."
 items = [
     "agent_ownership",
