@@ -17,7 +17,7 @@ pub fn check_local_key_identifier(value: &str) {
         is_ascii_chars_encode_utf8("a"@);
         assert("a".spec_bytes() =~= seq![97u8]);
     }
-    assert((valid ==> 1 <= value.spec_bytes().len() <= 128) && !empty && one); // checks local_key_identifier_rule with check_local_key_identifier in local_key_name::local_id_uses_its_original_length_and_alphabet
+    assert((valid ==> 1 <= value.spec_bytes().len() <= 128) && !empty && one); // checks local_key_identifier_rule with local_key_name_client::check_local_key_identifier in local_key_name::local_id_uses_its_original_length_and_alphabet
 }
 
 pub fn check_local_key_fields(deployment: &str, id: &str) {
@@ -39,7 +39,7 @@ pub fn check_local_key_fields(deployment: &str, id: &str) {
         assert("b".spec_bytes() =~= seq![98u8]);
     }
     assert((fields matches Some((original, credential)) ==> original@ == deployment@
-        && credential@ == id@) && invalid is None && valid is Some); // checks local_key_name_fields_rule with check_local_key_fields in local_key_name::local_name_carries_the_exact_valid_fields
+        && credential@ == id@) && invalid is None && valid is Some); // checks local_key_name_fields_rule with local_key_name_client::check_local_key_fields in local_key_name::local_name_carries_the_exact_valid_fields
 }
 
 pub fn check_local_key_prefix(name: &[u8], deployment: &[u8]) {
@@ -47,7 +47,7 @@ pub fn check_local_key_prefix(name: &[u8], deployment: &[u8]) {
     let exact = local_key_name_offset(&[99,109,97,58,100,58,120], &[100]);
     let other = local_key_name_offset(&[99,109,97,58,122,58,120], &[100]);
     assert((offset matches Some(index) ==> index == 5 + deployment@.len() && index <= name@.len())
-        && exact == Some(6usize) && other is None); // checks local_key_name_prefix_rule with check_local_key_prefix in local_key_name::lookup_requires_the_original_deployment_prefix
+        && exact == Some(6usize) && other is None); // checks local_key_name_prefix_rule with local_key_name_client::check_local_key_prefix in local_key_name::lookup_requires_the_original_deployment_prefix
 }
 
 }

@@ -14,7 +14,7 @@ pub fn check_browser_login_identity(stored: &[u8; 32], supplied: &[u8; 32], owne
         reveal_strlit("owner");
         reveal_strlit("other");
     }
-    assert(exact && !other_subject); // checks browser_login_identity_rule with check_browser_login_identity in sign_in_boundary::browser_login_requires_both_exact_identities
+    assert(exact && !other_subject); // checks browser_login_identity_rule with sign_in_boundary_client::check_browser_login_identity in sign_in_boundary::browser_login_requires_both_exact_identities
 }
 
 pub fn check_browser_refresh_custody() {
@@ -26,7 +26,7 @@ pub fn check_browser_refresh_custody() {
         reveal_strlit("original");
         reveal_strlit("replacement");
     }
-    assert(retained && !too_late && !unrelated && no_tokens); // checks browser_refresh_custody_rule with check_browser_refresh_custody in sign_in_boundary::refresh_keeps_the_prior_incarnation_and_token_custody
+    assert(retained && !too_late && !unrelated && no_tokens); // checks browser_refresh_custody_rule with sign_in_boundary_client::check_browser_refresh_custody in sign_in_boundary::refresh_keeps_the_prior_incarnation_and_token_custody
 }
 
 pub fn check_login_callback_scope() {
@@ -34,7 +34,7 @@ pub fn check_login_callback_scope() {
     let account_link = login_callback_accepts_attempt(false, true);
     let account_login = login_callback_accepts_attempt(false, false);
     let resource_login = login_callback_accepts_attempt(true, false);
-    assert(resource_link && !account_link && account_login && resource_login); // checks login_callback_scope_rule with check_login_callback_scope in sign_in_boundary::account_callback_refuses_consumed_actor_link_attempts
+    assert(resource_link && !account_link && account_login && resource_login); // checks login_callback_scope_rule with sign_in_boundary_client::check_login_callback_scope in sign_in_boundary::account_callback_refuses_consumed_actor_link_attempts
 }
 
 }

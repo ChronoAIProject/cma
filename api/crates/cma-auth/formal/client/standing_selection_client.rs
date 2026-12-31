@@ -6,21 +6,21 @@ pub fn check_opening_standing_check() {
     let command = opening_standing_check(true, false, "POST", Some("/api/v1/agents/{id}/input"));
     let head = opening_standing_check(false, false, "HEAD", Some("/api/v1/sandboxes"));
     let absent = opening_standing_check(false, false, "GET", None);
-    assert(deferred is CachedDenial && inventory is OpeningRead && command is OpeningRead && head is AccountGate && absent is AccountGate); // checks opening_standing_check_rule with check_opening_standing_check in standing_selection::opening_checks_preserve_precedence_and_exact_routes
+    assert(deferred is CachedDenial && inventory is OpeningRead && command is OpeningRead && head is AccountGate && absent is AccountGate); // checks opening_standing_check_rule with standing_selection_client::check_opening_standing_check in standing_selection::opening_checks_preserve_precedence_and_exact_routes
 }
 
 pub fn check_account_standing_verdict() {
     let active = account_standing_verdict(Some(false));
     let erasing = account_standing_verdict(Some(true));
     let unknown = account_standing_verdict(None);
-    assert(active is Allow && erasing is Erasing && unknown is Unavailable); // checks account_standing_verdict_rule with check_account_standing_verdict in standing_selection::unchecked_standing_is_unavailable
+    assert(active is Allow && erasing is Erasing && unknown is Unavailable); // checks account_standing_verdict_rule with standing_selection_client::check_account_standing_verdict in standing_selection::unchecked_standing_is_unavailable
 }
 
 pub fn check_opening_standing_verdict() {
     let active = opening_standing_verdict(&Ok::<Option<u64>, u64>(Some(7)));
     let erasing = opening_standing_verdict(&Ok::<Option<u64>, u64>(None));
     let unknown = opening_standing_verdict(&Err::<Option<u64>, u64>(5));
-    assert(active is Allow && erasing is Erasing && unknown is Unavailable); // checks opening_standing_verdict_rule with check_opening_standing_verdict in standing_selection::opening_evidence_preserves_each_read_result
+    assert(active is Allow && erasing is Erasing && unknown is Unavailable); // checks opening_standing_verdict_rule with standing_selection_client::check_opening_standing_verdict in standing_selection::opening_evidence_preserves_each_read_result
 }
 
 pub fn check_sole_post_auth_key() {
@@ -42,7 +42,7 @@ pub fn check_sole_post_auth_key() {
     let duplicate = sole_post_auth_key(Some(good), true);
     let invalid = sole_post_auth_key(Some(bad), false);
     let missing = sole_post_auth_key(None, false);
-    assert(exact is Some && exact->Some_0@ == seq![b'a', b'!'] && duplicate is None && invalid is None && missing is None); // checks sole_post_auth_key_rule with check_sole_post_auth_key in standing_selection::sole_post_auth_key_preserves_the_exact_bytes
+    assert(exact is Some && exact->Some_0@ == seq![b'a', b'!'] && duplicate is None && invalid is None && missing is None); // checks sole_post_auth_key_rule with standing_selection_client::check_sole_post_auth_key in standing_selection::sole_post_auth_key_preserves_the_exact_bytes
 }
 
 }

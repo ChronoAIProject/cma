@@ -20,7 +20,7 @@ pub fn check_bearer_header(value: &[u8], duplicate: bool) {
     assert((accepted ==> !duplicate && value@.len() >= 8
         && value@[6] == b' '
         && forall|i: int| 7 <= i < value@.len() ==> 33 <= #[trigger] value@[i] <= 126)
-        && exact && !repeated && !empty && !double_space && !bad_scheme && !obs_text); // checks bearer_header_rule with check_bearer_header in bearer_admission::header_requires_exact_bearer_scheme_and_visible_credential
+        && exact && !repeated && !empty && !double_space && !bad_scheme && !obs_text); // checks bearer_header_rule with bearer_admission_client::check_bearer_header in bearer_admission::header_requires_exact_bearer_scheme_and_visible_credential
 }
 
 pub fn check_request_proof_type(value: Option<&str>) {
@@ -33,7 +33,7 @@ pub fn check_request_proof_type(value: Option<&str>) {
         reveal_strlit("nyxid-resource-request");
     }
     assert((result ==> (value matches Some(label) && label@ == "nyxid-resource-request+jwt"@))
-        && exact && !near && !absent); // checks request_proof_type_rule with check_request_proof_type in bearer_admission::request_proof_requires_the_full_provider_label
+        && exact && !near && !absent); // checks request_proof_type_rule with bearer_admission_client::check_request_proof_type in bearer_admission::request_proof_requires_the_full_provider_label
 }
 
 pub fn check_credential_parts(bytes: &[u8]) {
@@ -45,7 +45,7 @@ pub fn check_credential_parts(bytes: &[u8]) {
     let missing = credential_parts(&[]);
     assert((result matches Some((first, second)) ==> first < second < bytes@.len()
         && bytes@[first as int] == b'.' && bytes@[second as int] == b'.')
-        && exact == Some((0usize, 1usize)) && missing is None); // checks credential_parts_rule with check_credential_parts in bearer_admission::compact_token_requires_two_exact_dot_positions
+        && exact == Some((0usize, 1usize)) && missing is None); // checks credential_parts_rule with bearer_admission_client::check_credential_parts in bearer_admission::compact_token_requires_two_exact_dot_positions
 }
 
 
@@ -71,7 +71,7 @@ pub fn check_bearer_plan(token: &str) {
         assert("opaque".spec_bytes() =~= seq![111u8, 112, 97, 113, 117, 101]);
     }
     assert((observed is Refuse <==> token.spec_bytes().len() > 65536)
-        && key is AgentKey && legacy is AgentKey && personal_key is Inspect && opaque is Inspect); // checks bearer_decode_plan_rule with check_bearer_plan in bearer_admission::bearer_preparse_routes_only_bounded_agent_keys
+        && key is AgentKey && legacy is AgentKey && personal_key is Inspect && opaque is Inspect); // checks bearer_decode_plan_rule with bearer_admission_client::check_bearer_plan in bearer_admission::bearer_preparse_routes_only_bounded_agent_keys
 }
 
 pub fn check_metadata_policy() {
@@ -91,7 +91,7 @@ pub fn check_metadata_policy() {
     let command = bearer_metadata_allowed(BearerPurpose::IndependentCommand, &session);
     assert(ambient_opaque && personal_opaque && !command_opaque
         && ambient_unreadable && !personal_unreadable && !ambient_proof
-        && ambient_service && !personal_service && command); // checks bearer_metadata_rule with check_metadata_policy in bearer_admission::metadata_policy_keeps_each_authority_distinct
+        && ambient_service && !personal_service && command); // checks bearer_metadata_rule with bearer_admission_client::check_metadata_policy in bearer_admission::metadata_policy_keeps_each_authority_distinct
 }
 
 
@@ -105,7 +105,7 @@ pub fn check_flight_domain(usage: BearerUse) {
     }
     assert((usage is Profile <==> domain@ == "independent-bearer-profile-verification"@)
         && profile@ == "independent-bearer-profile-verification"@
-        && request@ == "independent-bearer-verification"@); // checks bearer_flight_domain_rule with check_flight_domain in bearer_admission::verification_uses_the_same_domain_and_budget
+        && request@ == "independent-bearer-verification"@); // checks bearer_flight_domain_rule with bearer_admission_client::check_flight_domain in bearer_admission::verification_uses_the_same_domain_and_budget
 }
 
 pub fn check_flight_plan(usage: BearerUse, need_profile: bool, budget: u128, full: u128) {
@@ -117,14 +117,14 @@ pub fn check_flight_plan(usage: BearerUse, need_profile: bool, budget: u128, ful
         && !request.paced && request.reuse_caller_start && !request.two_checks
         && short.two_checks && !short.reuse_caller_start
         && submission.paced && submission.signal_submission && submission.two_checks
-        && !submission.reuse_caller_start); // checks bearer_flight_plan_rule with check_flight_plan in bearer_admission::verification_uses_the_same_domain_and_budget
+        && !submission.reuse_caller_start); // checks bearer_flight_plan_rule with bearer_admission_client::check_flight_plan in bearer_admission::verification_uses_the_same_domain_and_budget
 }
 
 pub fn check_poll_reuse(usage: BearerUse) {
     let selected = bearer_may_poll_locally(usage);
     let poll = bearer_may_poll_locally(BearerUse::Poll);
     let request = bearer_may_poll_locally(BearerUse::Request);
-    assert((selected <==> usage is Poll) && poll && !request); // checks bearer_poll_reuse_rule with check_poll_reuse in bearer_admission::poll_receipts_require_the_live_leader_and_actual_key
+    assert((selected <==> usage is Poll) && poll && !request); // checks bearer_poll_reuse_rule with bearer_admission_client::check_poll_reuse in bearer_admission::poll_receipts_require_the_live_leader_and_actual_key
 }
 
 pub fn check_poll_receipt(metadata: bool, role: &str, usage: BearerUse) {
@@ -139,7 +139,7 @@ pub fn check_poll_receipt(metadata: bool, role: &str, usage: BearerUse) {
     }
     assert((selected is PublishWithReadKey <==> !metadata && role@ == "led"@ && usage is Profile)
         && leader is PublishWithCurrentKey && profile is PublishWithReadKey
-        && waiter is Leave && with_metadata is Leave); // checks bearer_poll_receipt_rule with check_poll_receipt in bearer_admission::poll_receipts_require_the_live_leader_and_actual_key
+        && waiter is Leave && with_metadata is Leave); // checks bearer_poll_receipt_rule with bearer_admission_client::check_poll_receipt in bearer_admission::poll_receipts_require_the_live_leader_and_actual_key
 }
 
 pub fn check_receipt_key(a: &[u8; 32], b: &[u8; 32]) {
@@ -150,7 +150,7 @@ pub fn check_receipt_key(a: &[u8; 32], b: &[u8; 32]) {
     let refused = bearer_receipt_key_matches(&zeros, &bytes);
     assert(zeros@[0] == 0);
     assert(bytes@[0] == 1);
-    assert((same <==> a@ =~= b@) && accepted && !refused); // checks bearer_receipt_key_rule with check_receipt_key in bearer_admission::poll_receipts_require_the_live_leader_and_actual_key
+    assert((same <==> a@ =~= b@) && accepted && !refused); // checks bearer_receipt_key_rule with bearer_admission_client::check_receipt_key in bearer_admission::poll_receipts_require_the_live_leader_and_actual_key
 }
 
 
@@ -164,7 +164,7 @@ pub fn check_command_receipt(selected: &[u8; 32], observed: Option<&[u8; 32]>) {
     assert(expected@[0] == 7);
     assert(other@[0] == 1);
     assert((matched <==> (observed matches Some(key) && selected@ =~= key@))
-        && exact && !absent && !mismatch); // checks command_receipt_candidate_rule with check_command_receipt in bearer_admission::command_scope_releases_only_current_receipts
+        && exact && !absent && !mismatch); // checks command_receipt_candidate_rule with bearer_admission_client::check_command_receipt in bearer_admission::command_scope_releases_only_current_receipts
 }
 
 pub fn check_receipt_scope(evidence: Vec<u64>, output: u64, failure: Option<usize>) {
@@ -174,7 +174,7 @@ pub fn check_receipt_scope(evidence: Vec<u64>, output: u64, failure: Option<usiz
     let stale = scope_receipt_publication(7u64, vec![13u64, 17u64], Some(0));
     assert((released.publish <==> failure is None) && released.value == output && released.receipts@ =~= original
         && clean.publish && clean.value == 7 && clean.receipts@ =~= seq![13u64, 17u64]
-        && !stale.publish && stale.value == 7 && stale.receipts@ =~= seq![13u64, 17u64]); // checks receipt_scope_publication_rule with check_receipt_scope in bearer_admission::command_scope_releases_only_current_receipts
+        && !stale.publish && stale.value == 7 && stale.receipts@ =~= seq![13u64, 17u64]); // checks receipt_scope_publication_rule with bearer_admission_client::check_receipt_scope in bearer_admission::command_scope_releases_only_current_receipts
 }
 
 }
