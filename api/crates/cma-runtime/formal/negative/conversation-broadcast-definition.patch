@@ -1,0 +1,5 @@
+--- a/src/link/conversation_admission_spec.rs
++++ b/src/link/conversation_admission_spec.rs
+@@ -108,1 +108,1 @@
+-        ==> (observed matches ConversationBroadcast::Lagged(skipped) && conversation_gap_count_rule(skipped, frames))
++        ==> (observed is Lagged)

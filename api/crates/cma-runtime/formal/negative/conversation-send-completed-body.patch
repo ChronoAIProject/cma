@@ -1,0 +1,5 @@
+--- a/src/link/conversation_admission.rs
++++ b/src/link/conversation_admission.rs
+@@ -270,1 +270,1 @@
+-    matches!(result, Ok(Ok(())))
++    matches!(result, Ok(_))

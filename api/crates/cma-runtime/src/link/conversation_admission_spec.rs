@@ -79,3 +79,43 @@ pub open spec fn conversation_send_mode_rule(has_owner: bool, mode: Conversation
 }
 
 }
+
+verus! {
+
+pub open spec fn conversation_reattachment_rule<T, E>(
+    observed: Result<(T, u64), E>, stream: bool, reattachment: ConversationReattachment<T, E>,
+) -> bool {
+    &&& (reattachment is Refuse) <==> (observed is Err)
+    &&& (reattachment is StreamRequired) <==> (observed matches Ok((_, cursor)) && cursor > 0 && !stream)
+    &&& reattachment matches ConversationReattachment::Attach(selected)
+        ==> (observed matches Ok((original, _)) && selected == original)
+    &&& reattachment matches ConversationReattachment::Refuse(reason)
+        ==> (observed matches Err(original) && reason == original)
+}
+
+pub open spec fn conversation_snapshot_rule<T>(observed: Result<T, usize>, plan: ConversationSnapshot<T>) -> bool {
+    &&& plan matches ConversationSnapshot::Replay(data) ==> (observed matches Ok(original) && data == original)
+    &&& plan matches ConversationSnapshot::SendGapAndClose(frames) ==> (observed matches Err(skipped) && frames == skipped)
+}
+
+pub open spec fn conversation_broadcast_rule<T>(
+    observed: ConversationBroadcast<T>, plan: ConversationBroadcastStep<T>,
+) -> bool {
+    &&& (plan is Close) <==> (observed is Closed)
+    &&& plan matches ConversationBroadcastStep::Send(value)
+        ==> (observed matches ConversationBroadcast::Received(original) && value == original)
+    &&& plan matches ConversationBroadcastStep::SendGap(frames)
+        ==> (observed matches ConversationBroadcast::Lagged(skipped) && conversation_gap_count_rule(skipped, frames))
+}
+
+pub open spec fn conversation_send_deadline_rule(
+    remaining: Option<Option<u128>>, maximum: u128, deadline: ConversationDeadline,
+) -> bool {
+    (deadline is SendLimit) <==> (remaining is None || (remaining matches Some(Some(nanos)) && nanos >= maximum))
+}
+
+pub open spec fn conversation_send_completed_rule(result: Result<Result<(), ()>, ()>, sent: bool) -> bool {
+    sent <==> (result matches Ok(outcome) && outcome is Ok)
+}
+
+}

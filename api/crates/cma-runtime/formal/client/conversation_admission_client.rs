@@ -102,4 +102,51 @@ pub fn check_conversation_send(has_owner: bool) {
     assert(mode is Direct ==> !has_owner);
 }
 
+
+pub fn check_reattachment(observed: Result<(u64, u64), u64>, stream: bool) {
+    let fresh = conversation_reattachment::<u64, u64>(Ok((7, 0)), false);
+    let resumed = conversation_reattachment::<u64, u64>(Ok((9, 1)), true);
+    let ambiguous = conversation_reattachment::<u64, u64>(Ok((9, 1)), false);
+    let corrupt = conversation_reattachment::<u64, u64>(Err(12), true);
+    assert((fresh matches ConversationReattachment::Attach(value) && value == 7) && (resumed matches ConversationReattachment::Attach(value) && value == 9) && ambiguous is StreamRequired && (corrupt matches ConversationReattachment::Refuse(reason) && reason == 12)); // checks conversation_reattachment_rule as conversation-reattachment with conversation_admission_client::check_reattachment in conversation_admission::conversation_reattachment_contract
+    let step = conversation_reattachment(observed, stream);
+    assert(step is StreamRequired ==> !stream);
+}
+
+pub fn check_snapshot(observed: Result<u64, usize>) {
+    let frame = conversation_snapshot::<u64>(Ok(7));
+    let gap = conversation_snapshot::<u64>(Err(17));
+    assert((frame matches ConversationSnapshot::Replay(snapshot) && snapshot == 7) && (gap matches ConversationSnapshot::SendGapAndClose(frames) && frames == 17)); // checks conversation_snapshot_rule as conversation-snapshot with conversation_admission_client::check_snapshot in conversation_admission::conversation_snapshot_contract
+    let plan = conversation_snapshot(observed);
+    assert(plan matches ConversationSnapshot::SendGapAndClose(frames) ==> observed matches Err(missed) && missed == frames);
+}
+
+pub fn check_broadcast(observed: ConversationBroadcast<u64>) {
+    let frame = conversation_broadcast(ConversationBroadcast::Received(7u64));
+    let gap = conversation_broadcast::<u64>(ConversationBroadcast::Lagged(17));
+    let closed = conversation_broadcast::<u64>(ConversationBroadcast::Closed);
+    assert((frame matches ConversationBroadcastStep::Send(value) && value == 7) && (gap matches ConversationBroadcastStep::SendGap(frames) && frames == 17) && closed is Close); // checks conversation_broadcast_rule as conversation-broadcast with conversation_admission_client::check_broadcast in conversation_admission::conversation_broadcast_contract
+    let plan = conversation_broadcast(observed);
+    assert(plan is Close ==> observed is Closed);
+}
+
+pub fn check_send_deadline(remaining: Option<Option<u128>>, maximum: u128) {
+    let legacy = conversation_send_deadline(None, 20);
+    let expired = conversation_send_deadline(Some(None), 20);
+    let earlier = conversation_send_deadline(Some(Some(19)), 20);
+    let equal = conversation_send_deadline(Some(Some(20)), 20);
+    let later = conversation_send_deadline(Some(Some(21)), 20);
+    assert(legacy is SendLimit && expired is Owner && earlier is Owner && equal is SendLimit && later is SendLimit); // checks conversation_send_deadline_rule as conversation-send-deadline with conversation_admission_client::check_send_deadline in conversation_admission::conversation_send_deadline_contract
+    let selected = conversation_send_deadline(remaining, maximum);
+    assert(selected is Owner ==> remaining is Some);
+}
+
+pub fn check_send_completed(result: Result<Result<(), ()>, ()>) {
+    let sent = conversation_send_completed(Ok(Ok(())));
+    let refused = conversation_send_completed(Ok(Err(())));
+    let timed_out = conversation_send_completed(Err(()));
+    assert(sent && !refused && !timed_out); // checks conversation_send_completed_rule as conversation-send-completed with conversation_admission_client::check_send_completed in conversation_admission::conversation_send_completed_contract
+    let sent = conversation_send_completed(result);
+    assert(sent ==> (result matches Ok(sink) && sink is Ok));
+}
 }

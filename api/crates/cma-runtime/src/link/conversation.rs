@@ -7,11 +7,13 @@ use axum::extract::{
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use cma_runtime::conversation_admission::{
-    conversation_entry, conversation_gap_count, conversation_initial_cursor,
-    conversation_input_lane, conversation_output_mode, conversation_owner_header,
-    conversation_requests_ack, conversation_send_mode, conversation_stream_anchor,
-    dormant_conversation_matches, ConversationAttachment, ConversationEntry, ConversationInput,
-    ConversationOutputMode, ConversationSendMode, DormantConversation,
+    conversation_broadcast, conversation_entry, conversation_initial_cursor, conversation_input_lane,
+    conversation_output_mode, conversation_owner_header, conversation_reattachment,
+    conversation_requests_ack, conversation_send_completed, conversation_send_deadline,
+    conversation_send_mode, conversation_snapshot, dormant_conversation_matches,
+    ConversationAttachment, ConversationBroadcast, ConversationBroadcastStep, ConversationDeadline,
+    ConversationEntry, ConversationInput, ConversationOutputMode, ConversationReattachment,
+    ConversationSendMode, ConversationSnapshot, DormantConversation,
 };
 use cma_runtime_wire::agent::AgentSlot;
 use cma_runtime_wire::agent_capacity_recovery::RetainedOutputBoundary;
@@ -121,7 +123,7 @@ pub(super) async fn conversation(
             else {
                 return reattachment_failure("operation has no confirmed attachment for this slot");
             };
-            match bridge
+            let observed = bridge
                 .reattach_output(
                     &launch_operation,
                     &slot,
@@ -130,24 +132,23 @@ pub(super) async fn conversation(
                     &authority,
                 )
                 .await
-            {
-                Ok(evidence)
-                    if !conversation_stream_anchor(
-                        query.stream_id.is_some(),
-                        evidence.boundary.acknowledged_through,
-                    ) =>
-                {
-                    return reattachment_failure(
-                        "reattachment after an acknowledgement requires the retained stream ID",
-                    );
-                }
-                Ok(evidence) => Some(ReattachedOutput {
+                .map(|evidence| {
+                    let cursor = evidence.boundary.acknowledged_through;
+                    (evidence, cursor)
+                });
+            match conversation_reattachment(observed, query.stream_id.is_some()) {
+                ConversationReattachment::Attach(evidence) => Some(ReattachedOutput {
                     boundary: evidence.boundary,
                     acknowledged_payload_sha256: evidence
                         .acknowledged_payload_sha256
                         .map(|digest| crate::command::hex(&digest)),
                 }),
-                Err(error) => return reattachment_failure(error.to_string()),
+                ConversationReattachment::StreamRequired => {
+                    return reattachment_failure(
+                        "reattachment after an acknowledgement requires the retained stream ID",
+                    );
+                }
+                ConversationReattachment::Refuse(error) => return reattachment_failure(error.to_string()),
             }
         }
         // Capacity recovery has its own single-use proof bound to the live bridge.
@@ -208,7 +209,7 @@ fn agent_not_found() -> Response {
     )
 }
 
-// formal: blocked — Project the parsed query and actual owner coordinates into dormant_conversation_matches. | UUID and ACP types | The rule binds the exact owned Agent, boot, operation and conversation. | conversation_admission::dormant_conversation_contract
+// formal: core — Project query and owner coordinates and apply the checked dormant attachment match. | conversation_admission::dormant_conversation_matches
 fn matches_dormant_attachment(
     query: &ConversationQuery,
     boot_id: &str,
@@ -384,9 +385,10 @@ async fn pump_reliable_output(
     mut sent_cursor: u64,
 ) {
     loop {
-        let snapshot = match bridge.retained_output.snapshot(sent_cursor).await {
-            Ok(snapshot) => snapshot,
-            Err(frames) => {
+        let observed = bridge.retained_output.snapshot(sent_cursor).await;
+        let snapshot = match conversation_snapshot(observed) {
+            ConversationSnapshot::Replay(snapshot) => snapshot,
+            ConversationSnapshot::SendGapAndClose(frames) => {
                 tracing::error!(%agent_id, frames, "conversation output retention exhausted");
                 let _ = send_owned(&mut sink, gap(frames), &authority).await;
                 break;
@@ -412,7 +414,6 @@ async fn pump_reliable_output(
     let _ = send_owned(&mut sink, Message::Close(None), &authority).await;
 }
 
-// formal: blocked — Apply the retained broadcast and WebSocket outcomes, using conversation_gap_count for the wire count. | tokio broadcast and WebSocket sink | Preserve the original close and error order. | conversation_admission::conversation_gap_contract
 async fn pump_output(
     mut sink: futures_util::stream::SplitSink<WebSocket, Message>,
     live: &mut tokio::sync::broadcast::Receiver<Outbound>,
@@ -425,13 +426,18 @@ async fn pump_output(
             _ = bridge.ended() => break,
             said = live.recv() => said,
         };
-        let message = match said {
-            Ok(said) => outbound(said),
+        let observed = match said {
+            Ok(said) => ConversationBroadcast::Received(said),
             Err(tokio::sync::broadcast::error::RecvError::Lagged(skipped)) => {
                 tracing::error!(%agent_id, skipped, "conversation consumer lagged");
-                gap(conversation_gap_count(skipped))
+                ConversationBroadcast::Lagged(skipped)
             }
-            Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
+            Err(tokio::sync::broadcast::error::RecvError::Closed) => ConversationBroadcast::Closed,
+        };
+        let message = match conversation_broadcast(observed) {
+            ConversationBroadcastStep::Send(said) => outbound(said),
+            ConversationBroadcastStep::SendGap(frames) => gap(frames),
+            ConversationBroadcastStep::Close => break,
         };
         if !send_owned(&mut sink, message, &authority).await {
             return;
@@ -440,7 +446,7 @@ async fn pump_output(
     let _ = send_owned(&mut sink, Message::Close(None), &authority).await;
 }
 
-// formal: blocked — Await the original authority permit, select conversation_send_mode, and limit an owned frame to its deadline and two seconds. | tokio time and async sink | Clock and send effects remain outside the mode rule. | conversation_admission::conversation_send_contract
+// formal: core — Apply the checked send mode, deadline and nested write outcome after observing the permit. | conversation_admission::conversation_send_deadline
 async fn send_owned<S>(sink: &mut S, message: Message, authority: &OwnerSession) -> bool
 where
     S: futures_util::Sink<Message> + Unpin,
@@ -454,16 +460,23 @@ where
     ) {
         return sink.send(message).await.is_ok();
     }
-    let bounded = tokio::time::Instant::now() + std::time::Duration::from_secs(2);
-    let until = permit
-        .deadline()
-        .map_or(bounded, |deadline| deadline.min(bounded));
-    tokio::time::timeout_at(until, sink.send(message))
+    let now = tokio::time::Instant::now();
+    let cap = std::time::Duration::from_secs(2);
+    let bounded = now + cap;
+    let deadline = permit.deadline();
+    let remaining = deadline.map(|deadline| deadline.checked_duration_since(now).map(|time| time.as_nanos()));
+    let until = match conversation_send_deadline(remaining, cap.as_nanos()) {
+        ConversationDeadline::Owner => deadline.unwrap_or(bounded),
+        ConversationDeadline::SendLimit => bounded,
+    };
+    let observed = tokio::time::timeout_at(until, sink.send(message))
         .await
-        .is_ok_and(|result| result.is_ok())
+        .map(|result| result.map_err(|_| ()))
+        .map_err(|_| ());
+    conversation_send_completed(observed)
 }
 
-// formal: blocked — Read at most the first two original HeaderMap occurrences and decode the single selected value. | HeaderMap and TransportOwner decoder | The conversation_owner_header rule refuses duplicates before decoding. | conversation_admission::conversation_owner_header_contract
+// formal: core — Select the sole owner header before decoding it and render the existing refusal. | conversation_admission::conversation_owner_header
 pub(super) fn ownership_header(
     headers: &HeaderMap,
 ) -> crate::failure::Result<Option<cma_runtime_wire::owner_protocol::TransportOwner>> {

@@ -1,0 +1,5 @@
+--- a/src/link/conversation_admission_spec.rs
++++ b/src/link/conversation_admission_spec.rs
+@@ -118,1 +118,1 @@
+-    sent <==> (result matches Ok(outcome) && outcome is Ok)
++    sent ==> (result matches Ok(outcome) && outcome is Ok)

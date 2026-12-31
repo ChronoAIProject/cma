@@ -185,3 +185,51 @@ fn conversation_send_contract() {
     assert_eq!(conversation_send_mode(true), ConversationSendMode::Bounded);
     assert_eq!(conversation_send_mode(false), ConversationSendMode::Direct);
 }
+
+#[test]
+fn conversation_reattachment_contract() {
+    use ConversationReattachment::*;
+    assert_eq!(conversation_reattachment::<_, u64>(Ok(("first", 0)), false), Attach("first"));
+    assert_eq!(conversation_reattachment::<_, u64>(Ok(("later", 1)), true), Attach("later"));
+    assert_eq!(conversation_reattachment::<_, u64>(Ok(("later", 1)), false), StreamRequired);
+    assert_eq!(conversation_reattachment::<u64, _>(Err("refused"), true), Refuse("refused"));
+}
+
+#[test]
+fn conversation_snapshot_contract() {
+    assert_eq!(conversation_snapshot::<u64>(Ok(7)), ConversationSnapshot::Replay(7));
+    assert_eq!(conversation_snapshot::<u64>(Err(19)), ConversationSnapshot::SendGapAndClose(19));
+}
+
+#[test]
+fn conversation_broadcast_contract() {
+    assert_eq!(
+        conversation_broadcast(ConversationBroadcast::Received("frame")),
+        ConversationBroadcastStep::Send("frame"),
+    );
+    assert_eq!(
+        conversation_broadcast::<u64>(ConversationBroadcast::Lagged(19)),
+        ConversationBroadcastStep::SendGap(19),
+    );
+    assert_eq!(
+        conversation_broadcast::<u64>(ConversationBroadcast::Closed),
+        ConversationBroadcastStep::Close,
+    );
+}
+
+#[test]
+fn conversation_send_deadline_contract() {
+    use ConversationDeadline::*;
+    assert_eq!(conversation_send_deadline(None, 20), SendLimit);
+    assert_eq!(conversation_send_deadline(Some(None), 20), Owner);
+    assert_eq!(conversation_send_deadline(Some(Some(19)), 20), Owner);
+    assert_eq!(conversation_send_deadline(Some(Some(20)), 20), SendLimit);
+    assert_eq!(conversation_send_deadline(Some(Some(21)), 20), SendLimit);
+}
+
+#[test]
+fn conversation_send_completed_contract() {
+    assert!(conversation_send_completed(Ok(Ok(()))));
+    assert!(!conversation_send_completed(Ok(Err(()))));
+    assert!(!conversation_send_completed(Err(())));
+}

@@ -180,3 +180,92 @@ pub fn conversation_send_mode(has_owner: bool) -> ConversationSendMode {
         ConversationSendMode::Direct
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum ConversationReattachment<T, E> {
+    Attach(T),
+    StreamRequired,
+    Refuse(E),
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(reattachment => ensures conversation_reattachment_rule(observed, stream, reattachment)))]
+pub fn conversation_reattachment<T, E>(
+    observed: Result<(T, u64), E>,
+    stream: bool,
+) -> ConversationReattachment<T, E> {
+    match observed {
+        Ok((evidence, cursor)) if conversation_stream_anchor(stream, cursor) => {
+            ConversationReattachment::Attach(evidence)
+        }
+        Ok(_) => ConversationReattachment::StreamRequired,
+        Err(error) => ConversationReattachment::Refuse(error),
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum ConversationSnapshot<T> {
+    Replay(T),
+    SendGapAndClose(usize),
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(plan => ensures conversation_snapshot_rule(observed, plan)))]
+pub fn conversation_snapshot<T>(observed: Result<T, usize>) -> ConversationSnapshot<T> {
+    match observed {
+        Ok(snapshot) => ConversationSnapshot::Replay(snapshot),
+        Err(frames) => ConversationSnapshot::SendGapAndClose(frames),
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum ConversationBroadcast<T> {
+    Received(T),
+    Lagged(u64),
+    Closed,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum ConversationBroadcastStep<T> {
+    Send(T),
+    SendGap(usize),
+    Close,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(plan => ensures conversation_broadcast_rule(observed, plan)))]
+pub fn conversation_broadcast<T>(
+    observed: ConversationBroadcast<T>,
+) -> ConversationBroadcastStep<T> {
+    match observed {
+        ConversationBroadcast::Received(value) => ConversationBroadcastStep::Send(value),
+        ConversationBroadcast::Lagged(skipped) => {
+            ConversationBroadcastStep::SendGap(conversation_gap_count(skipped))
+        }
+        ConversationBroadcast::Closed => ConversationBroadcastStep::Close,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum ConversationDeadline {
+    Owner,
+    SendLimit,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(deadline => ensures conversation_send_deadline_rule(remaining, maximum, deadline)))]
+pub fn conversation_send_deadline(
+    remaining: Option<Option<u128>>,
+    maximum: u128,
+) -> ConversationDeadline {
+    match remaining {
+        Some(None) => ConversationDeadline::Owner,
+        Some(Some(nanos)) if nanos < maximum => ConversationDeadline::Owner,
+        _ => ConversationDeadline::SendLimit,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(sent => ensures conversation_send_completed_rule(result, sent)))]
+pub fn conversation_send_completed(result: Result<Result<(), ()>, ()>) -> bool {
+    matches!(result, Ok(Ok(())))
+}
