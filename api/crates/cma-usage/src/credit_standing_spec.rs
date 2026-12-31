@@ -31,10 +31,13 @@ pub open spec fn valid_answer(incoming: StandingEvidence, now: u64) -> bool {
     incoming.revision > 0 && incoming.observed_at_ms <= now < incoming.valid_until_ms
         && incoming.valid_until_ms as int - incoming.observed_at_ms as int <= 300_000
         && (incoming.state is NotBilled ==> !incoming.low)
+        && episode::valid_restricted_episode_rule(incoming, true)
 }
 
 pub open spec fn answer_decision_conflict(previous: StandingEvidence, incoming: StandingEvidence) -> bool {
-    previous.revision == incoming.revision && (previous.state as u8 != incoming.state as u8 || previous.low != incoming.low)
+    !episode::episode_follows_rule(previous, incoming, true)
+        || (previous.revision == incoming.revision
+            && (previous.state as u8 != incoming.state as u8 || previous.low != incoming.low))
 }
 
 pub open spec fn standing_update_rule(before: CreditStanding, incoming: StandingEvidence, now: u64, result: StandingUpdate) -> bool {
@@ -88,6 +91,7 @@ pub open spec fn must_pause_rule(enabled: bool, read: StandingRead, now: u64, re
     result <==> (enabled && read is Refreshed && effective_answer(standing, now)
         && standing.last.unwrap().revision == standing.highest_revision
         && standing.last.unwrap().state is Restricted
+        && episode::valid_restricted_episode_rule(standing.last.unwrap(), true)
         && now as int - standing.last.unwrap().observed_at_ms as int <= 10_000)
 }
 

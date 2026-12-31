@@ -1,8 +1,8 @@
 //! Durable payer standing and stop-only writes on the caller's transaction.
 
 use super::{
-    low_checkpoint, must_pause, observe_answer, observe_hint, refresh_pending, CreditStanding,
-    CreditState, StandingEvidence, StandingRead, StandingUpdate,
+    exhaustion_notice, low_checkpoint, observe_answer, observe_hint, pause_episode,
+    refresh_pending, CreditStanding, CreditState, StandingEvidence, StandingRead, StandingUpdate,
 };
 use futures_util::TryStreamExt;
 use mongodb::{
@@ -48,6 +48,18 @@ pub struct PendingStandingPage {
     pub next_after: Option<String>,
 }
 
+pub struct StagedExhaustionNotice {
+    pub payer: String,
+    pub issuer: String,
+    pub service: String,
+    pub restricted_since_revision: u64,
+}
+
+#[derive(Deserialize)]
+struct PersonNoticeClock {
+    last_credit_notice_ms: u64,
+}
+
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 struct PayerKey {
@@ -65,6 +77,8 @@ struct StandingRow {
     stop_write: i64,
     pending_refresh: bool,
     standing: StandingWire,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    last_exhaustion_episode: Option<u64>,
 }
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -78,6 +92,8 @@ struct StandingWire {
 #[serde(deny_unknown_fields)]
 struct EvidenceWire {
     revision: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    restricted_since_revision: Option<u64>,
     observed_at_ms: u64,
     valid_until_ms: u64,
     state: StateWire,
@@ -202,7 +218,7 @@ impl CreditStandingStore {
             let next = observe_hint(previous, revision);
             if next == previous
                 || self
-                    .replace(&key, row, next, session.as_deref_mut())
+                    .replace(&key, row, next, None, session.as_deref_mut())
                     .await?
             {
                 return Ok(next);
@@ -221,7 +237,9 @@ impl CreditStandingStore {
         evidence: StandingEvidence,
         now_ms: u64,
     ) -> Result<StandingUpdate, CreditStandingStoreError> {
-        self.record_answer_with(payer, evidence, now_ms, None).await
+        self.record_answer_with(payer, evidence, now_ms, None, false)
+            .await
+            .map(|(answer, _)| answer)
     }
 
     // formal: blocked — MongoDB ClientSession applies observe_answer after the caller's subject guard.
@@ -232,7 +250,22 @@ impl CreditStandingStore {
         evidence: StandingEvidence,
         now_ms: u64,
     ) -> Result<StandingUpdate, CreditStandingStoreError> {
-        self.record_answer_with(payer, evidence, now_ms, Some(session))
+        self.record_answer_with(payer, evidence, now_ms, Some(session), false)
+            .await
+            .map(|(answer, _)| answer)
+    }
+
+    /// Stage the notice clock and episode latch on the same transaction as the answer.
+    /// A caller that receives a notice must write it in this session before committing.
+    // formal: blocked — MongoDB ClientSession stages the result of exhaustion_notice with the accepted standing.
+    pub async fn record_answer_for_notice_in_session(
+        &self,
+        session: &mut ClientSession,
+        payer: &str,
+        evidence: StandingEvidence,
+        now_ms: u64,
+    ) -> Result<(StandingUpdate, Option<StagedExhaustionNotice>), CreditStandingStoreError> {
+        self.record_answer_with(payer, evidence, now_ms, Some(session), true)
             .await
     }
 
@@ -243,26 +276,96 @@ impl CreditStandingStore {
         evidence: StandingEvidence,
         now_ms: u64,
         mut session: Option<&mut ClientSession>,
-    ) -> Result<StandingUpdate, CreditStandingStoreError> {
+        stage_notice: bool,
+    ) -> Result<(StandingUpdate, Option<StagedExhaustionNotice>), CreditStandingStoreError> {
         let key = self.key(payer);
         for _ in 0..WRITE_ATTEMPTS {
             let (row, previous) = self.current(&key, session.as_deref_mut()).await?;
             let outcome = observe_answer(previous, evidence, now_ms);
             let StandingUpdate::Stored(next) = outcome else {
-                return Ok(outcome);
+                return Ok((outcome, None));
             };
-            if next == previous
+            let episode = if stage_notice {
+                self.stage_exhaustion_notice(
+                    session
+                        .as_deref_mut()
+                        .ok_or(CreditStandingStoreError::Invalid)?,
+                    payer,
+                    outcome,
+                    row.as_ref().and_then(|row| row.last_exhaustion_episode),
+                    now_ms,
+                )
+                .await?
+            } else {
+                None
+            };
+            if (next == previous && episode.is_none())
                 || self
-                    .replace(&key, row, next, session.as_deref_mut())
+                    .replace(&key, row, next, episode, session.as_deref_mut())
                     .await?
             {
-                return Ok(outcome);
+                return Ok((
+                    outcome,
+                    episode.map(|restricted_since_revision| StagedExhaustionNotice {
+                        payer: payer.to_owned(),
+                        issuer: self.issuer.clone(),
+                        service: self.service.clone(),
+                        restricted_since_revision,
+                    }),
+                ));
             }
             if session.is_some() {
                 break;
             }
         }
         Err(CreditStandingStoreError::Conflict)
+    }
+
+    // formal: blocked — MongoDB supplies and conditionally replaces the person's clock for exhaustion_notice.
+    async fn stage_exhaustion_notice(
+        &self,
+        session: &mut ClientSession,
+        payer: &str,
+        outcome: StandingUpdate,
+        last_episode: Option<u64>,
+        now_ms: u64,
+    ) -> Result<Option<u64>, CreditStandingStoreError> {
+        if exhaustion_notice(outcome, last_episode, None, now_ms).is_none() {
+            return Ok(None);
+        }
+        let key = doc! {"issuer": &self.issuer, "payer": payer, "credit_notice_clock": true};
+        let clocks = self.rows.clone_with_type::<PersonNoticeClock>();
+        let last = clocks
+            .find_one(doc! {"_id": &key})
+            .session(&mut *session)
+            .await
+            .map_err(CreditStandingStoreError::Driver)?
+            .map(|row| row.last_credit_notice_ms);
+        let Some(episode) = exhaustion_notice(outcome, last_episode, last, now_ms) else {
+            return Ok(None);
+        };
+        let mut filter = doc! {"_id": &key};
+        filter.insert(
+            "last_credit_notice_ms",
+            match last {
+                Some(previous) => mongodb::bson::Bson::Int64(mongo_number(previous)?),
+                None => mongodb::bson::Bson::Document(doc! {"$exists": false}),
+            },
+        );
+        let write = clocks
+            .update_one(
+                filter,
+                doc! {"$set": {"last_credit_notice_ms": mongo_number(now_ms)?}},
+            )
+            .upsert(last.is_none())
+            .session(session)
+            .await
+            .map_err(CreditStandingStoreError::Driver)?;
+        if write.matched_count == 1 || write.upserted_id.is_some() {
+            Ok(Some(episode))
+        } else {
+            Err(CreditStandingStoreError::Conflict)
+        }
     }
 
     // formal: blocked — MongoDB ClientSession applies the must_pause authority against the same payer row.
@@ -273,9 +376,9 @@ impl CreditStandingStore {
         standing: StandingRead,
         now_ms: u64,
     ) -> Result<bool, CreditStandingStoreError> {
-        if !must_pause(true, standing, now_ms) {
+        let Some(episode) = pause_episode(true, standing, now_ms) else {
             return Ok(false);
-        }
+        };
         let StandingRead::Refreshed(CreditStanding {
             last: Some(answer), ..
         }) = standing
@@ -291,6 +394,7 @@ impl CreditStandingStore {
                     "standing.highest_revision": mongo_number(answer.revision)?,
                     "standing.last.revision": mongo_number(answer.revision)?,
                     "standing.last.state": "restricted",
+                    "standing.last.restricted_since_revision": mongo_number(episode)?,
                     "standing.last.observed_at_ms": mongo_number(answer.observed_at_ms)?,
                     "standing.last.valid_until_ms": mongo_number(answer.valid_until_ms)?,
                 "stop_write": {"$gte": 0_i64, "$lt": i64::MAX},
@@ -405,6 +509,7 @@ impl CreditStandingStore {
         key: &Document,
         previous: Option<StandingRow>,
         next: CreditStanding,
+        notice_episode: Option<u64>,
         session: Option<&mut ClientSession>,
     ) -> Result<bool, CreditStandingStoreError> {
         let (guard, version, stop_write) = match &previous {
@@ -419,12 +524,18 @@ impl CreditStandingStore {
         };
         let key = mongodb::bson::deserialize_from_document(key.clone())
             .map_err(|_| CreditStandingStoreError::Invalid)?;
+        let last_exhaustion_episode = notice_episode.or_else(|| {
+            previous
+                .as_ref()
+                .and_then(|row| row.last_exhaustion_episode)
+        });
         let row = StandingRow {
             key,
             version,
             stop_write,
             pending_refresh: refresh_pending(next),
             standing: next.into(),
+            last_exhaustion_episode,
         };
         let write = self.rows.replace_one(guard, row).upsert(previous.is_none());
         let result = match session {
@@ -458,6 +569,7 @@ impl From<&EvidenceWire> for StandingEvidence {
     fn from(evidence: &EvidenceWire) -> Self {
         Self {
             revision: evidence.revision,
+            restricted_since_revision: evidence.restricted_since_revision,
             observed_at_ms: evidence.observed_at_ms,
             valid_until_ms: evidence.valid_until_ms,
             state: match evidence.state {
@@ -476,6 +588,7 @@ impl From<CreditStanding> for StandingWire {
             highest_revision: standing.highest_revision,
             last: standing.last.map(|evidence| EvidenceWire {
                 revision: evidence.revision,
+                restricted_since_revision: evidence.restricted_since_revision,
                 observed_at_ms: evidence.observed_at_ms,
                 valid_until_ms: evidence.valid_until_ms,
                 state: match evidence.state {

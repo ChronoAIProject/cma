@@ -4,6 +4,12 @@
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 include!("credit_standing_spec.rs");
+mod episode;
+pub use episode::{episode_follows, exhaustion_notice, pause_episode, valid_restricted_episode};
+#[cfg(verus_keep_ghost)]
+pub use episode::{
+    episode_follows_rule, exhaustion_notice_rule, pause_episode_rule, valid_restricted_episode_rule,
+};
 
 #[cfg(feature = "nyxid-standing")]
 mod nyxid;
@@ -15,7 +21,7 @@ mod store;
 #[cfg(feature = "reporting")]
 pub use store::{
     CreditStandingStore, CreditStandingStoreError, LowStandingOwner, LowStandingPage,
-    PendingStandingPage, CREDIT_STANDING_COLLECTION,
+    PendingStandingPage, StagedExhaustionNotice, CREDIT_STANDING_COLLECTION,
 };
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
@@ -30,6 +36,7 @@ pub enum CreditState {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct StandingEvidence {
     pub revision: u64,
+    pub restricted_since_revision: Option<u64>,
     pub observed_at_ms: u64,
     pub valid_until_ms: u64,
     pub state: CreditState,
@@ -126,6 +133,7 @@ pub fn observe_answer(
         || incoming.valid_until_ms - incoming.observed_at_ms > 300_000
         || incoming.valid_until_ms <= now_ms
         || (matches!(incoming.state, CreditState::NotBilled) && incoming.low)
+        || !valid_restricted_episode(incoming)
     {
         return StandingUpdate::Invalid;
     }
@@ -135,6 +143,9 @@ pub fn observe_answer(
     if let Some(previous) = before.last {
         if incoming.revision < previous.revision {
             return StandingUpdate::Stale;
+        }
+        if !episode::episode_follows(previous, incoming) {
+            return StandingUpdate::Conflicting;
         }
         if incoming.revision == previous.revision {
             if (incoming.state as u8) != (previous.state as u8) || incoming.low != previous.low {
@@ -236,6 +247,7 @@ pub fn must_pause(enabled: bool, read: StandingRead, now_ms: u64) -> bool {
         && last.observed_at_ms <= now_ms
         && now_ms < last.valid_until_ms
         && now_ms - last.observed_at_ms <= 10_000
+        && valid_restricted_episode(last)
 }
 
 /// An effective billed low marker moves the owner onto the paced minute lane.

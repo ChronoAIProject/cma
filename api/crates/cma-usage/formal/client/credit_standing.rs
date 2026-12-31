@@ -1,5 +1,6 @@
 use cma_usage::credit_standing::{
-    bind_standing_response, low_checkpoint, may_start, must_pause, observe_answer, observe_hint, refresh_pending,
+    bind_standing_response, episode_follows, exhaustion_notice, low_checkpoint, may_start, must_pause,
+    observe_answer, observe_hint, pause_episode, refresh_pending, valid_restricted_episode,
     CreditStanding, CreditState, StandingEvidence, StandingRead, StandingResponseIdentity, StandingUpdate,
 };
 use vstd::prelude::*;
@@ -9,8 +10,10 @@ verus! {
 exec fn sample(state: CreditState, revision: u64, low: bool) -> (evidence: StandingEvidence)
     ensures evidence.state == state, evidence.revision == revision, evidence.low == low,
         evidence.observed_at_ms == 1_000, evidence.valid_until_ms == 31_000,
+        evidence.restricted_since_revision == if state is Restricted { Some(revision) } else { None },
 {
-    StandingEvidence { revision, observed_at_ms: 1_000, valid_until_ms: 31_000, state, low }
+    let restricted_since_revision = if matches!(state, CreditState::Restricted) { Some(revision) } else { None };
+    StandingEvidence { revision, restricted_since_revision, observed_at_ms: 1_000, valid_until_ms: 31_000, state, low }
 }
 
 pub fn check_pending_refresh() {
@@ -105,6 +108,51 @@ pub fn check_low() {
     let outside = CreditStanding { highest_revision: 7, last: Some(sample(CreditState::NotBilled, 7, true)) };
     let outside = low_checkpoint(outside, 2_000);
     assert(!outside);
+}
+
+pub fn check_restricted_episode_shape() {
+    let valid = sample(CreditState::Restricted, 7, true);
+    let orphan = StandingEvidence { restricted_since_revision: None, ..valid };
+    let future = StandingEvidence { restricted_since_revision: Some(8), ..valid };
+    let recovered = StandingEvidence { state: CreditState::Normal, ..valid };
+    let accept = valid_restricted_episode(valid);
+    let no_orphan = valid_restricted_episode(orphan);
+    let no_future = valid_restricted_episode(future);
+    let no_recovered = valid_restricted_episode(recovered);
+    assert(accept && !no_orphan && !no_future && !no_recovered); // checks valid_restricted_episode_rule as credit_episode_shape with check_restricted_episode_shape in credit_standing::tests::credit_episode_identity_and_cooldown
+}
+
+pub fn check_episode_order() {
+    let previous = sample(CreditState::Restricted, 7, true);
+    let same = StandingEvidence { revision: 9, ..previous };
+    let stale = StandingEvidence { revision: 9, restricted_since_revision: Some(6), ..previous };
+    let new = StandingEvidence { revision: 9, restricted_since_revision: Some(8), ..previous };
+    let stable = episode_follows(previous, same);
+    let refused = episode_follows(previous, stale);
+    let started = episode_follows(previous, new);
+    assert(stable && !refused && started); // checks episode_follows_rule as credit_episode_order with check_episode_order in credit_standing::tests::credit_episode_identity_and_cooldown
+}
+
+pub fn check_pause_episode_entry() {
+    let answer = StandingEvidence { restricted_since_revision: Some(5),
+        ..sample(CreditState::Restricted, 7, true) };
+    let standing = CreditStanding { highest_revision: 7, last: Some(answer) };
+    let fresh = pause_episode(true, StandingRead::Refreshed(standing), 11_000);
+    let stale = pause_episode(true, StandingRead::Refreshed(standing), 11_001);
+    let unknown = pause_episode(true, StandingRead::Unknown(standing), 2_000);
+    assert(fresh == Some(5) && stale.is_none() && unknown.is_none()); // checks pause_episode_rule as credit_episode_pause with check_pause_episode_entry in credit_standing::tests::credit_episode_identity_and_cooldown
+}
+
+pub fn check_exhaustion_cooldown() {
+    let base = sample(CreditState::Restricted, 7, true);
+    let answer = StandingEvidence { observed_at_ms: 86_401_000, valid_until_ms: 86_431_000,
+        restricted_since_revision: Some(5), ..base };
+    let standing = StandingUpdate::Stored(CreditStanding { highest_revision: 7, last: Some(answer) });
+    let early = exhaustion_notice(standing, None, Some(2_001), 86_402_000);
+    let open = exhaustion_notice(standing, None, Some(2_000), 86_402_000);
+    let repeat = exhaustion_notice(standing, Some(5), Some(2_000), 86_402_000);
+    let rejected = exhaustion_notice(StandingUpdate::Stale, None, None, 86_402_000);
+    assert(early.is_none() && open == Some(5) && repeat.is_none() && rejected.is_none()); // checks exhaustion_notice_rule as credit_episode_notice with check_exhaustion_cooldown in credit_standing::tests::credit_episode_identity_and_cooldown
 }
 
 }

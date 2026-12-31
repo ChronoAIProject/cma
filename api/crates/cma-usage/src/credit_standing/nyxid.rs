@@ -1,6 +1,8 @@
 //! Producer-scoped read of NyxID's standing for an exact payer.
 
-use super::{bind_standing_response, StandingEvidence, StandingResponseIdentity};
+use super::{
+    bind_standing_response, valid_restricted_episode, StandingEvidence, StandingResponseIdentity,
+};
 use crate::completeness_contract::Number;
 use reqwest::{Client, StatusCode, Url};
 use serde::Deserialize;
@@ -41,6 +43,7 @@ struct StandingResponse {
     funding_state: String,
     reason_code: String,
     standing_revision: Number,
+    restricted_since_revision: Option<Number>,
     observed_at_ms: Number,
     valid_until_ms: Number,
     low: bool,
@@ -129,6 +132,17 @@ impl NyxIdStandingClient {
             row.low,
         )
         .ok_or(NyxIdStandingError::Invalid)?;
+        let evidence = StandingEvidence {
+            revision: row.standing_revision.0,
+            restricted_since_revision: row.restricted_since_revision.map(|entry| entry.0),
+            observed_at_ms: row.observed_at_ms.0,
+            valid_until_ms: row.valid_until_ms.0,
+            state,
+            low: row.low,
+        };
+        if !valid_restricted_episode(evidence) {
+            return Err(NyxIdStandingError::Invalid);
+        }
         let top_up_url = row
             .top_up_url
             .and_then(|value| Url::parse(&value).ok())
@@ -139,13 +153,7 @@ impl NyxIdStandingClient {
                     && url.password().is_none()
             });
         Ok(NyxIdStandingAnswer {
-            evidence: StandingEvidence {
-                revision: row.standing_revision.0,
-                observed_at_ms: row.observed_at_ms.0,
-                valid_until_ms: row.valid_until_ms.0,
-                state,
-                low: row.low,
-            },
+            evidence,
             top_up_url,
         })
     }
@@ -173,6 +181,7 @@ mod tests {
             "funding_state": "restricted",
             "reason_code": "used_up",
             "standing_revision": "42",
+            "restricted_since_revision": "39",
             "observed_at_ms": "1000",
             "valid_until_ms": "31000",
             "low": true,
@@ -188,6 +197,7 @@ mod tests {
             answer.evidence,
             StandingEvidence {
                 revision: 42,
+                restricted_since_revision: Some(39),
                 observed_at_ms: 1_000,
                 valid_until_ms: 31_000,
                 state: CreditState::Restricted,
@@ -218,6 +228,33 @@ mod tests {
             Err(NyxIdStandingError::Invalid)
         ));
         wire["standing_revision"] = json!("42");
+        for invalid_episode in [
+            json!(null),
+            json!("039"),
+            json!("0"),
+            json!("43"),
+            json!(39),
+        ] {
+            wire["restricted_since_revision"] = invalid_episode;
+            assert!(matches!(
+                read(wire.clone()),
+                Err(NyxIdStandingError::Invalid)
+            ));
+        }
+        wire["restricted_since_revision"] = json!("39");
+        wire["funding_state"] = json!("normal");
+        assert!(matches!(
+            read(wire.clone()),
+            Err(NyxIdStandingError::Invalid)
+        ));
+        wire["restricted_since_revision"] = json!(null);
+        assert_eq!(
+            read(wire.clone())
+                .unwrap()
+                .evidence
+                .restricted_since_revision,
+            None
+        );
         wire.as_object_mut().unwrap().remove("low");
         assert!(matches!(read(wire), Err(NyxIdStandingError::Invalid)));
     }

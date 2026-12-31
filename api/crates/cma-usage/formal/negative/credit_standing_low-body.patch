@@ -1,5 +1,5 @@
 --- a/src/credit_standing.rs
 +++ b/src/credit_standing.rs
-@@ -249 +249 @@
+@@ -261,1 +261,1 @@
 -        && now_ms < last.valid_until_ms
 +        && now_ms <= last.valid_until_ms

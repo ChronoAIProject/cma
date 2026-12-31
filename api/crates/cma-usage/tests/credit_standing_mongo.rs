@@ -13,6 +13,7 @@ const SERVICE: &str = "fixture-service";
 fn evidence(revision: u64, state: CreditState, low: bool) -> StandingEvidence {
     StandingEvidence {
         revision,
+        restricted_since_revision: (state == CreditState::Restricted).then_some(revision),
         observed_at_ms: 1_000,
         valid_until_ms: 31_000,
         state,
@@ -169,4 +170,125 @@ async fn durable_hint_and_newer_answer_fence_a_credit_stop_on_an_independent_cli
     assert_eq!(latest.highest_revision, 9);
     assert_eq!(latest.last.unwrap().state, CreditState::Restricted);
     database_a.drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn exhaustion_notice_latch_is_atomic_and_global_to_payer() {
+    let uri = std::env::var("CHRONO_TEST_MONGODB_URI").unwrap();
+    let client = Client::with_uri_str(&uri).await.unwrap();
+    let replica = Client::with_uri_str(&uri).await.unwrap();
+    let name = format!("credit_episode_{}", uuid::Uuid::new_v4().simple());
+    let database = client.database(&name);
+    let independent = replica.database(&name);
+    let store = CreditStandingStore::new(&database, ISSUER.into(), SERVICE.into());
+    let other = CreditStandingStore::new(&independent, ISSUER.into(), "other-service".into());
+    let collection = database.collection::<Document>(CREDIT_STANDING_COLLECTION);
+    collection
+        .create_index(CreditStandingStore::low_owner_index())
+        .await
+        .unwrap();
+    collection
+        .create_index(CreditStandingStore::pending_owner_index())
+        .await
+        .unwrap();
+    let notices = database.collection::<Document>("synthetic_credit_notices");
+    let first = evidence(7, CreditState::Restricted, true);
+    let mut session = client.start_session().await.unwrap();
+    session
+        .start_transaction()
+        .read_concern(ReadConcern::snapshot())
+        .await
+        .unwrap();
+    let (_, staged) = store
+        .record_answer_for_notice_in_session(&mut session, PAYER, first, 2_000)
+        .await
+        .unwrap();
+    assert_eq!(staged.unwrap().restricted_since_revision, 7);
+    session.abort_transaction().await.unwrap();
+    assert!(store.read(PAYER).await.unwrap().last.is_none());
+
+    session
+        .start_transaction()
+        .read_concern(ReadConcern::snapshot())
+        .await
+        .unwrap();
+    let (accepted, staged) = store
+        .record_answer_for_notice_in_session(&mut session, PAYER, first, 2_000)
+        .await
+        .unwrap();
+    let notice = staged.unwrap();
+    assert!(matches!(accepted, StandingUpdate::Stored(_)));
+    assert_eq!(notice.restricted_since_revision, 7);
+    assert_eq!(notice.payer, PAYER);
+    assert_eq!(notice.issuer, ISSUER);
+    assert_eq!(notice.service, SERVICE);
+    notices
+        .insert_one(mongodb::bson::doc! {"_id": "first", "entry": 7_i64})
+        .session(&mut session)
+        .await
+        .unwrap();
+    session.commit_transaction().await.unwrap();
+    assert_eq!(
+        notices
+            .count_documents(mongodb::bson::doc! {})
+            .await
+            .unwrap(),
+        1
+    );
+
+    let mut second = replica.start_session().await.unwrap();
+    second
+        .start_transaction()
+        .read_concern(ReadConcern::snapshot())
+        .await
+        .unwrap();
+    let (_, suppressed) = other
+        .record_answer_for_notice_in_session(&mut second, PAYER, first, 2_000)
+        .await
+        .unwrap();
+    assert!(suppressed.is_none());
+    second.commit_transaction().await.unwrap();
+
+    let after_cooldown = 86_402_000;
+    let refreshed = StandingEvidence {
+        revision: 8,
+        observed_at_ms: after_cooldown - 1,
+        valid_until_ms: after_cooldown + 30_000,
+        ..first
+    };
+    session
+        .start_transaction()
+        .read_concern(ReadConcern::snapshot())
+        .await
+        .unwrap();
+    let (_, duplicate) = store
+        .record_answer_for_notice_in_session(&mut session, PAYER, refreshed, after_cooldown)
+        .await
+        .unwrap();
+    assert!(duplicate.is_none());
+    session.commit_transaction().await.unwrap();
+
+    second
+        .start_transaction()
+        .read_concern(ReadConcern::snapshot())
+        .await
+        .unwrap();
+    let (_, allowed) = other
+        .record_answer_for_notice_in_session(&mut second, PAYER, refreshed, after_cooldown)
+        .await
+        .unwrap();
+    assert_eq!(allowed.unwrap().restricted_since_revision, 7);
+    second.abort_transaction().await.unwrap();
+
+    assert_eq!(
+        store
+            .low_owner_page("", after_cooldown)
+            .await
+            .unwrap()
+            .owners
+            .len(),
+        1
+    );
+    database.drop().await.unwrap();
 }

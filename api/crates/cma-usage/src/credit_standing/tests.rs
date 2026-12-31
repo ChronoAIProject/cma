@@ -42,6 +42,7 @@ fn response_binds_the_exact_payer_and_rollout_state() {
 fn standing_keeps_latest_hint_and_unknown_never_pauses() {
     let zero = StandingEvidence {
         revision: 7,
+        restricted_since_revision: Some(5),
         observed_at_ms: 1_000,
         valid_until_ms: 31_000,
         state: CreditState::Restricted,
@@ -59,6 +60,7 @@ fn standing_keeps_latest_hint_and_unknown_never_pauses() {
     assert_eq!(observe_answer(hinted, zero, 2_000), StandingUpdate::Stale);
     let yes = StandingEvidence {
         revision: 8,
+        restricted_since_revision: None,
         state: CreditState::Normal,
         ..zero
     };
@@ -109,4 +111,98 @@ fn standing_keeps_latest_hint_and_unknown_never_pauses() {
     assert!(!refresh_pending(refreshed));
     assert!(low_checkpoint(refreshed, 30_999));
     assert!(!low_checkpoint(refreshed, 31_000));
+}
+
+#[test]
+fn credit_episode_identity_and_cooldown() {
+    let restricted = StandingEvidence {
+        revision: 7,
+        restricted_since_revision: Some(5),
+        observed_at_ms: 86_400_500,
+        valid_until_ms: 86_430_500,
+        state: CreditState::Restricted,
+        low: true,
+    };
+    let now = 86_401_000;
+    let stored = observe_answer(CreditStanding::default(), restricted, now);
+    let StandingUpdate::Stored(standing) = stored else {
+        panic!("accept identity-bound restriction");
+    };
+    assert!(valid_restricted_episode(restricted));
+    assert!(!valid_restricted_episode(StandingEvidence {
+        restricted_since_revision: None,
+        ..restricted
+    }));
+    assert!(!valid_restricted_episode(StandingEvidence {
+        restricted_since_revision: Some(8),
+        ..restricted
+    }));
+    assert_eq!(
+        pause_episode(true, StandingRead::Refreshed(standing), now),
+        Some(5)
+    );
+    assert_eq!(
+        pause_episode(true, StandingRead::Cached(standing), now),
+        None
+    );
+    assert_eq!(
+        pause_episode(true, StandingRead::Unknown(standing), now),
+        None
+    );
+    assert_eq!(exhaustion_notice(stored, None, Some(1_000), now), Some(5));
+    assert_eq!(exhaustion_notice(stored, None, Some(1_001), now), None);
+    assert_eq!(exhaustion_notice(stored, None, Some(now + 1), now), None);
+    assert_eq!(exhaustion_notice(stored, Some(5), Some(1_000), now), None);
+    assert_eq!(
+        exhaustion_notice(stored, None, None, restricted.valid_until_ms),
+        None
+    );
+    assert_eq!(
+        exhaustion_notice(StandingUpdate::Stale, None, None, now),
+        None
+    );
+
+    let refresh = StandingEvidence {
+        revision: 9,
+        ..restricted
+    };
+    let wrong_episode = StandingEvidence {
+        restricted_since_revision: Some(6),
+        ..refresh
+    };
+    assert!(episode_follows(restricted, refresh));
+    assert!(!episode_follows(restricted, wrong_episode));
+    assert_eq!(
+        observe_answer(standing, wrong_episode, now),
+        StandingUpdate::Conflicting
+    );
+    let recovered = StandingEvidence {
+        revision: 8,
+        state: CreditState::Normal,
+        restricted_since_revision: None,
+        ..restricted
+    };
+    let StandingUpdate::Stored(normal) = observe_answer(standing, recovered, now) else {
+        panic!("accept the newer recovery");
+    };
+    assert_eq!(
+        exhaustion_notice(StandingUpdate::Stored(normal), None, None, now),
+        None
+    );
+    let restricted_again = StandingEvidence {
+        restricted_since_revision: Some(9),
+        ..refresh
+    };
+    assert!(episode_follows(recovered, restricted_again));
+    let stale = observe_answer(normal, restricted, now);
+    assert_eq!(stale, StandingUpdate::Stale);
+    assert_eq!(
+        exhaustion_notice(
+            observe_answer(normal, restricted_again, now),
+            Some(5),
+            Some(1_000),
+            now
+        ),
+        Some(9)
+    );
 }
