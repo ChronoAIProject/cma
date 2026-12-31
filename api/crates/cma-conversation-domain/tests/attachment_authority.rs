@@ -85,3 +85,6 @@ mod checkpoint_turn;
 
 #[path = "boundary/checkpoint_transition.rs"]
 mod checkpoint_transition;
+
+#[path = "boundary/sequence.rs"]
+mod sequence;

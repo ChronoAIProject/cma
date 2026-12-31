@@ -72,6 +72,18 @@ items = [
     "AgentLogPublicationIdentity::key",
 ]
 
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Reserve the next durable log sequence and retain newer process-local reservations."
+items = [
+    "next_log_sequence",
+    "observe_log_sequence",
+    "Sequences",
+    "Sequences::forget",
+    "Sequences::next",
+    "Sequences::observe",
+]
+
 [[package.metadata.cma.does_not]]
 check = "clippy"
 text = "Keep ambient observations and operations outside the conversation decisions."
