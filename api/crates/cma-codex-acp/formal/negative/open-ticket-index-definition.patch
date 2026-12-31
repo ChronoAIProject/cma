@@ -1,7 +1,6 @@
 --- a/src/open_admission_spec.rs
 +++ b/src/open_admission_spec.rs
-@@ -57,3 +57,3 @@
- pub open spec fn queued_ticket_index_rule(targets: Seq<QueuedTarget>, ticket: u64, result: Option<usize>) -> bool {
--    &&& result is None <==> forall |j: int| 0 <= j < targets.len() ==> (#[trigger] targets[j]).ticket_id != ticket
-+    &&& result is None ==> forall |j: int| 0 <= j < targets.len() ==> (#[trigger] targets[j]).ticket_id != ticket
+@@ -59,3 +59,2 @@
      &&& result matches Some(index) ==> index < targets.len() && targets[index as int].ticket_id == ticket
+-        && forall |j: int| 0 <= j < index ==> (#[trigger] targets[j]).ticket_id != ticket
+ }
