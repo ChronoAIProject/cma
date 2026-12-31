@@ -241,13 +241,7 @@ async fn check_creation<P: ReadPort>(
 // formal: core — Bind the decoded creation event to its original Agent, Workspace and Worktree. | BSON and layer2_core AgentLogEntry | Compare the exact position, Agent, Workspace and Worktree. | agent_log_segments::reads::metadata::creation::creation_matches
 fn validate_creation_row(agent: &layer2_core::sandbox::Agent, row: &Document) -> Result<()> {
     let entry = read_entry(row)?;
-    let location = match &entry.kind {
-        AgentLogKind::Created {
-            workspace_id,
-            worktree_id,
-        } => Some((workspace_id.as_str(), worktree_id.as_str())),
-        _ => None,
-    };
+    let location = super::creation_location(&entry.kind);
     if !creation::creation_matches(
         creation::CreationIdentity {
             agent: agent.id.as_str(),

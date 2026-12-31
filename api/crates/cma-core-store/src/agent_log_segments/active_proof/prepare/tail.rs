@@ -3,12 +3,14 @@ use crate::{
     agent_log_codec::read_entry,
     agent_log_reader_rules::active_tail_complete,
     agent_log_segments::{
-        corrupt, digest, reads::scan::charge_row, Head, TransactionLogError, MAX_BYTES,
+        corrupt, digest,
+        reads::{creation_location, scan::charge_row},
+        Head, TransactionLogError, MAX_BYTES,
     },
     agent_log_storage::segment_source_rows,
 };
 use cma_kit_mongo::majority_collection;
-use layer2_core::sandbox::{store::SandboxStoreError, Agent, AgentLogEntry, AgentLogKind};
+use layer2_core::sandbox::{store::SandboxStoreError, Agent, AgentLogEntry};
 use mongodb::{
     bson::{Binary, Document, RawDocumentBuf},
     ClientSession, Database, SessionCursor,
@@ -67,13 +69,7 @@ pub(in crate::agent_log_segments) fn check_tail_row(
     next: i64,
     entry: &AgentLogEntry,
 ) -> Result<(), SandboxStoreError> {
-    let creation = match &entry.kind {
-        AgentLogKind::Created {
-            workspace_id,
-            worktree_id,
-        } => Some((workspace_id.as_str(), worktree_id.as_str())),
-        _ => None,
-    };
+    let creation = creation_location(&entry.kind);
     if !prepared_tail_row(
         TailOwner {
             agent: agent.id.as_str(),

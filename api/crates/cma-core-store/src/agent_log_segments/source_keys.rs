@@ -102,6 +102,12 @@ async fn qualify_index<'a, P: ReadPort>(
     Ok(plan)
 }
 
+// formal: blocked — Tell a command error from every other driver error. | MongoDB driver error | Decided by source_index_refresh from this view. | agent_log_segment_source::only_a_command_error_asks_for_the_index_again
+#[doc(hidden)]
+pub fn is_command_error(error: &mongodb::error::Error) -> bool {
+    matches!(error.kind.as_ref(), ErrorKind::Command(_))
+}
+
 // formal: core — Qualify the index again after a command error under a trusted cache. | Async catalog driver and atomic flag | Withdraw the cached confirmation before the new inspection. | agent_log_segments::source_keys::rules::source_index_refresh
 async fn requalify_index<P: ReadPort>(
     database: &Database,
@@ -109,8 +115,7 @@ async fn requalify_index<P: ReadPort>(
     error: &mongodb::error::Error,
     budget: Option<&mut PreviewBudget<P>>,
 ) -> Result<(), TransactionLogError> {
-    let command = matches!(error.kind.as_ref(), ErrorKind::Command(_));
-    if let Some(cache) = source_index_refresh(plan, command) {
+    if let Some(cache) = source_index_refresh(plan, is_command_error(error)) {
         cache.store(false, Ordering::Release);
         require_index(database, budget).await?;
     }

@@ -178,9 +178,10 @@ fn charge_source(bytes: i64, raw: &RawDocumentBuf) -> Result<i64, SandboxStoreEr
     charge_segment_row(bytes, length, MAX_BYTES).ok_or(SandboxStoreError::AgentLogCapacityExceeded)
 }
 
-// formal: core — Keep the highest opened and retired runtime generation. | Layer 2 log events | Read the generation of an opened or retired event and pass every other event as Other. | agent_log_segments::capture_legacy::rules::observe_generation
-fn observe_generations((opened, retired): (u64, u64), entry: &AgentLogEntry) -> (u64, u64) {
-    let generation = match &entry.kind {
+// formal: blocked — Name one stored event for the generation rule. | Layer 2 event type | Decided by rules::observe_generation from this view. | agent_log_capture_legacy::a_capture_sees_only_the_opened_and_the_new_generation
+#[doc(hidden)]
+pub fn generation_event(kind: &AgentLogKind) -> rules::Generation {
+    match kind {
         AgentLogKind::ConversationOpened {
             runtime_generation, ..
         } => rules::Generation::Opened(*runtime_generation),
@@ -188,8 +189,12 @@ fn observe_generations((opened, retired): (u64, u64), entry: &AgentLogEntry) -> 
             runtime_generation, ..
         } => rules::Generation::Retired(*runtime_generation),
         _ => rules::Generation::Other,
-    };
-    rules::observe_generation(opened, retired, generation)
+    }
+}
+
+// formal: core — Keep the highest opened and retired runtime generation. | Layer 2 log events | Name the event with generation_event. | agent_log_segments::capture_legacy::rules::observe_generation
+fn observe_generations((opened, retired): (u64, u64), entry: &AgentLogEntry) -> (u64, u64) {
+    rules::observe_generation(opened, retired, generation_event(&entry.kind))
 }
 
 struct MongoLegacy<'a, P: ReadPort, S> {
@@ -297,7 +302,7 @@ pub async fn preview_with_reader<R: LegacyPreviewRows>(
         let changes = fold
             .observe(agent, &entry)
             .map_err(SandboxStoreError::Corrupt)?;
-        if let AgentLogKind::AgentMessage { content } = &entry.kind {
+        if let Some(content) = reply_text(&entry.kind) {
             let turn_sequence = reply_turn(changes, entry.seq)?;
             if let Some((text, truncated)) = normalize_reply_preview(content) {
                 reply = Some(AssistantReplyPreview {
@@ -331,25 +336,37 @@ fn check_end(offset: u64, through: u64) -> Result<(), SandboxStoreError> {
     Ok(())
 }
 
-// formal: core — Take the Turn of a reply from the evidence of its own row. | Layer 2 fold | Keep the Agent messages of this fold step and report missing evidence as corrupt. | agent_log_segments::capture_legacy::preview_rules::reply_turn
+// formal: blocked — Read the text of an Agent message and of no other event. | Layer 2 event type | The stored text is returned unchanged. | agent_log_capture_legacy::only_an_agent_message_has_reply_text
+#[doc(hidden)]
+pub fn reply_text(kind: &AgentLogKind) -> Option<&str> {
+    match kind {
+        AgentLogKind::AgentMessage { content } => Some(content),
+        _ => None,
+    }
+}
+
+// formal: blocked — Name the evidence of an Agent message and of no other change. | Layer 2 evidence type | Decided by preview_rules::reply_turn from this view. | agent_log_capture_legacy::only_an_agent_message_is_reply_evidence
+#[doc(hidden)]
+pub fn reply_evidence(change: AgentLogEvidenceChange) -> Option<preview_rules::ReplyEvidence> {
+    match change {
+        AgentLogEvidenceChange::Message {
+            sequence,
+            turn_sequence,
+            role: AgentTranscriptRole::Agent,
+        } => Some(preview_rules::ReplyEvidence {
+            sequence,
+            turn: turn_sequence,
+        }),
+        _ => None,
+    }
+}
+
+// formal: core — Take the Turn of a reply from the evidence of its own row. | Layer 2 fold | Keep the reply_evidence of this fold step and report missing evidence as corrupt. | agent_log_segments::capture_legacy::preview_rules::reply_turn
 fn reply_turn(
     changes: impl IntoIterator<Item = AgentLogEvidenceChange>,
     sequence: u64,
 ) -> Result<u64, SandboxStoreError> {
-    let replies: Vec<_> = changes
-        .into_iter()
-        .filter_map(|change| match change {
-            AgentLogEvidenceChange::Message {
-                sequence,
-                turn_sequence,
-                role: AgentTranscriptRole::Agent,
-            } => Some(preview_rules::ReplyEvidence {
-                sequence,
-                turn: turn_sequence,
-            }),
-            _ => None,
-        })
-        .collect();
+    let replies: Vec<_> = changes.into_iter().filter_map(reply_evidence).collect();
     let (_, turn) = preview_rules::reply_turn(&replies, sequence).ok_or_else(corrupt)?;
     Ok(turn)
 }
