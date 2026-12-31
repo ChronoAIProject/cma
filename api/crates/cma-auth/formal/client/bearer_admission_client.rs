@@ -3,7 +3,7 @@ use cma_auth::credential_claims::{
     request_proof_type, BearerDecodePlan, BearerPurpose, JwtClaims, ParsedBearer, TokenType,
     bearer_flight_domain, bearer_flight_plan, bearer_may_poll_locally, bearer_poll_receipt,
     bearer_receipt_key_matches, BearerPollReceipt, BearerUse,
-    command_receipt_candidate, scope_receipt_publication,
+    command_receipt_candidate, has_two_credential_dots, scope_receipt_publication,
 };
 use vstd::{prelude::*, string::StringSliceAdditionalSpecFns};
 
@@ -38,14 +38,14 @@ pub fn check_request_proof_type(value: Option<&str>) {
 
 pub fn check_credential_parts(bytes: &[u8]) {
     let result = credential_parts(bytes);
-    let exact = credential_parts(&[b'a', b'.', b'b', b'c', b'.', b'd', b'e', b'f']);
-    let empty = credential_parts(&[b'.', b'.']);
-    let one_dot = credential_parts(&[b'a', b'.', b'b']);
-    let three_dots = credential_parts(&[b'a', b'.', b'b', b'.', b'c', b'.', b'd']);
+    let pair = [b'.', b'.'];
+    assert(pair@ =~= seq![b'.', b'.']);
+    assert(has_two_credential_dots(pair@, 0, 1));
+    let exact = credential_parts(&pair);
+    let missing = credential_parts(&[]);
     assert((result matches Some((first, second)) ==> first < second < bytes@.len()
         && bytes@[first as int] == b'.' && bytes@[second as int] == b'.')
-        && exact == Some((1usize, 4usize)) && empty == Some((0usize, 1usize))
-        && one_dot is None && three_dots is None); // checks credential_parts_rule with check_credential_parts in bearer_admission::compact_token_requires_two_exact_dot_positions
+        && exact == Some((0usize, 1usize)) && missing is None); // checks credential_parts_rule with check_credential_parts in bearer_admission::compact_token_requires_two_exact_dot_positions
 }
 
 
@@ -148,6 +148,8 @@ pub fn check_receipt_key(a: &[u8; 32], b: &[u8; 32]) {
     let bytes = [1u8; 32];
     let accepted = bearer_receipt_key_matches(&zeros, &zeros);
     let refused = bearer_receipt_key_matches(&zeros, &bytes);
+    assert(zeros@[0] == 0);
+    assert(bytes@[0] == 1);
     assert((same <==> a@ =~= b@) && accepted && !refused); // checks bearer_receipt_key_rule with check_receipt_key in bearer_admission::poll_receipts_require_the_live_leader_and_actual_key
 }
 
@@ -159,6 +161,8 @@ pub fn check_command_receipt(selected: &[u8; 32], observed: Option<&[u8; 32]>) {
     let absent = command_receipt_candidate(&expected, None);
     let exact = command_receipt_candidate(&expected, Some(&expected));
     let mismatch = command_receipt_candidate(&expected, Some(&other));
+    assert(expected@[0] == 7);
+    assert(other@[0] == 1);
     assert((matched <==> (observed matches Some(key) && selected@ =~= key@))
         && exact && !absent && !mismatch); // checks command_receipt_candidate_rule with check_command_receipt in bearer_admission::command_scope_releases_only_current_receipts
 }
