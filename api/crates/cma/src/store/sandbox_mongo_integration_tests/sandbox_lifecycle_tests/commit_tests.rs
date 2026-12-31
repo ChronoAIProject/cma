@@ -443,8 +443,10 @@ async fn pause_takeover_preserves_suspend_authority_and_publishes_one_terminal_e
 async fn pause_takeover_case(permit_already_saved: bool) {
     use super::failed_result_tests::terminal_event_tests::expire_fixture_custody;
     use crate::store::agent_receiver_pause::pause_receipt_sha256;
+    use layer2_core::sandbox_usage::{UsageEventKind, UsageTotals};
     use layer2_core::sandbox_usage_service::SandboxUsageStore;
     use layer3_adapter::{RuntimeHandle, RuntimeTransitionAction, RuntimeTransitionPermit};
+    use std::time::{Duration, UNIX_EPOCH};
 
     let uri = std::env::var("CHRONO_TEST_MONGODB_FAILPOINT_URI").unwrap();
     let suffix = uuid::Uuid::new_v4().simple().to_string();
@@ -502,6 +504,12 @@ async fn pause_takeover_case(permit_already_saved: bool) {
     let events_before = observer.sandbox_events(id, 0, 20).await.unwrap();
     let usage_page = PageRequest::new(20, None).unwrap();
     let usage_before = observer.usage_events(id, &usage_page).await.unwrap().items;
+    let metered_before = observer.usage(id).await.unwrap().unwrap();
+    assert_eq!(metered_before.status, "pausing");
+    assert_eq!(metered_before.source_revision, pausing.revision);
+    assert_eq!(metered_before.source_seq, events_before.last().unwrap().seq);
+    let finished_at = metered_before.last_observed_at + 7;
+    let observed_at = layer2_core::rfc3339_at(UNIX_EPOCH + Duration::from_secs(finished_at));
     let mut agents_before = Vec::new();
     for agent in other_agents {
         let stored = observer.get_agent(&agent.id).await.unwrap().unwrap();
@@ -595,9 +603,11 @@ async fn pause_takeover_case(permit_already_saved: bool) {
     );
 
     let before_failure = lose_commit_acknowledgement(&admin, &app_name).await;
-    let result = publish_pause(&writer, &current, &taken, &proof).await;
+    let result = publish_pause_at(&writer, &current, &taken, &proof, &observed_at).await;
     assert!(disable_commit_failpoint(&admin).await > before_failure);
     assert_eq!(result.unwrap(), Confirmed::Replayed(()));
+    let usage_after_first = observer.usage_events(id, &usage_page).await.unwrap().items;
+    let state_after_first = observer.usage(id).await.unwrap().unwrap();
     assert_eq!(
         publish_pause(&observer, &current, &taken, &proof)
             .await
@@ -644,10 +654,46 @@ async fn pause_takeover_case(permit_already_saved: bool) {
         }
     ));
     let usage = observer.usage_events(id, &usage_page).await.unwrap().items;
+    assert_eq!(usage, usage_after_first);
+    assert_eq!(
+        observer.usage(id).await.unwrap(),
+        Some(state_after_first.clone())
+    );
     let [paused_usage] = usage.strip_prefix(usage_before.as_slice()).unwrap() else {
         panic!("expected exactly one metering event after takeover");
     };
     assert_eq!(paused_usage.status, "paused");
+    assert_eq!(paused_usage.kind, UsageEventKind::Paused);
+    assert_eq!(paused_usage.source_seq, terminal.seq);
+    assert_eq!(paused_usage.revision, metered_before.revision + 1);
+    assert_eq!(paused_usage.started_at, metered_before.last_observed_at);
+    assert_eq!(paused_usage.ended_at, finished_at);
+    assert_eq!(paused_usage.allocation, metered_before.allocation);
+    assert!(!paused_usage.next_allocation.running);
+    assert_eq!(paused_usage.next_allocation.disk_gib, 64);
+    assert_eq!(
+        paused_usage.quantity,
+        UsageTotals {
+            uptime_seconds: 7,
+            cpu_millis_seconds: 7_000,
+            memory_mib_seconds: 14_336,
+            disk_gib_seconds: 448,
+        }
+    );
+    assert_eq!(state_after_first.source_seq, terminal.seq);
+    assert_eq!(state_after_first.source_revision, after.revision);
+    assert_eq!(state_after_first.revision, paused_usage.revision);
+    assert_eq!(
+        state_after_first.complete_lifecycle,
+        metered_before.complete_lifecycle
+    );
+    assert_eq!(
+        state_after_first.totals,
+        metered_before
+            .totals
+            .checked_add(&paused_usage.quantity)
+            .unwrap()
+    );
     for (agent, logs) in agents_before {
         assert_eq!(
             observer.get_agent(&agent.id).await.unwrap().as_ref(),
@@ -719,6 +765,23 @@ pub(in crate::store) async fn publish_pause(
     expected: &Sandbox,
     receipt: &str,
 ) -> Result<Confirmed<()>, SandboxStoreError> {
+    publish_pause_at(
+        store,
+        ctx,
+        expected,
+        receipt,
+        std::cmp::max(MINUTE, expected.updated_at.as_str()),
+    )
+    .await
+}
+
+async fn publish_pause_at(
+    store: &MongoSandboxStore,
+    ctx: &OperationContext,
+    expected: &Sandbox,
+    receipt: &str,
+    observed_at: &str,
+) -> Result<Confirmed<()>, SandboxStoreError> {
     store
         .publish_retained_pause(ctx, receipt, |current| {
             assert_eq!(current.runtime, expected.runtime);
@@ -728,12 +791,8 @@ pub(in crate::store) async fn publish_pause(
             );
             let mut next = current.clone();
             next.lifecycle.suspended_runtime = next.runtime.take().map(Box::new);
-            next.transition(
-                SandboxStatus::Paused,
-                std::cmp::max(MINUTE, expected.updated_at.as_str()).into(),
-                None,
-            )
-            .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
+            next.transition(SandboxStatus::Paused, observed_at.into(), None)
+                .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
             Ok(next)
         })
         .await

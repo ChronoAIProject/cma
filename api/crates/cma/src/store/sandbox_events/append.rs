@@ -19,6 +19,28 @@ pub(in crate::store) async fn append_in_transaction(
     append_with_receipt(store, session, sandbox_id, appended_at, kind, None).await
 }
 
+/// Append and meter a lifecycle event against the revision replaced in this transaction.
+// formal: core — Meter the new event sequence against the supplied predecessor revision on the caller session. | cma_usage::sandbox_usage::observe
+pub(in crate::store) async fn append_after_revision_in_transaction(
+    store: &MongoSandboxStore,
+    session: &mut ClientSession,
+    sandbox_id: &SandboxId,
+    appended_at: String,
+    kind: SandboxEventKind,
+    previous_revision: u64,
+) -> Result<SandboxEvent, TransactionEventError> {
+    append_metered(
+        store,
+        session,
+        sandbox_id,
+        appended_at,
+        kind,
+        None,
+        Some(previous_revision),
+    )
+    .await
+}
+
 fn is_sequence_duplicate_key(error: &mongodb::error::Error) -> bool {
     use mongodb::error::ErrorKind;
     if is_duplicate_key(error) {
@@ -135,10 +157,27 @@ pub(in crate::store) async fn append_with_receipt(
     kind: SandboxEventKind,
     receipt: Option<Document>,
 ) -> Result<SandboxEvent, TransactionEventError> {
+    append_metered(store, session, sandbox_id, appended_at, kind, receipt, None).await
+}
+
+// formal: core — Meter the exact event written on the caller session using its expected Usage revision. | cma_usage::sandbox_usage::observe
+async fn append_metered(
+    store: &MongoSandboxStore,
+    session: &mut ClientSession,
+    sandbox_id: &SandboxId,
+    appended_at: String,
+    kind: SandboxEventKind,
+    receipt: Option<Document>,
+    previous_revision: Option<u64>,
+) -> Result<SandboxEvent, TransactionEventError> {
     let (event, document) =
         append_event(store, session, sandbox_id, appended_at, kind, receipt).await?;
     crate::store::sandbox_usage::lifecycle_event_for_document(
-        store, session, &document, &event, None,
+        store,
+        session,
+        &document,
+        &event,
+        previous_revision,
     )
     .await?;
     Ok(event)
