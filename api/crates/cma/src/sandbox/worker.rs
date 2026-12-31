@@ -37,7 +37,6 @@ mod home;
 mod initial_runtime;
 #[cfg(test)]
 mod install_failure;
-mod installing_publication;
 pub(super) mod lifecycle;
 pub(crate) use lifecycle::reopen_owned::belongs_to_sandbox_reopen;
 #[path = "native_create.rs"]

@@ -1,6 +1,37 @@
 use cma_sandbox_ops::worker::bootstrap_rules::*;
 
 #[test]
+fn cold_workspace_keeps_provisioning_as_the_only_parent_status() {
+    use cma_sandbox_domain::status::SandboxStatus::*;
+    use cma_sandbox_ops::worker::cold_workspace_rules::cold_workspace_parent_accepts;
+
+    assert!(cold_workspace_parent_accepts(Provisioning));
+    for status in [
+        Active, Pausing, Paused, Reviving, Rotating, Retiring, Failed, Retired,
+    ] {
+        assert!(!cold_workspace_parent_accepts(status));
+    }
+}
+
+#[test]
+fn cold_workspace_requires_exact_available_receipt_text() {
+    use cma_sandbox_ops::worker::cold_workspace_rules::cold_workspace_receipt_field;
+
+    assert!(cold_workspace_receipt_field(Some("workspace"), "workspace"));
+    assert!(cold_workspace_receipt_field(Some(""), ""));
+    assert!(!cold_workspace_receipt_field(
+        Some("Workspace"),
+        "workspace"
+    ));
+    assert!(!cold_workspace_receipt_field(
+        Some("workspace "),
+        "workspace"
+    ));
+    assert!(!cold_workspace_receipt_field(None, ""));
+    assert!(!cold_workspace_receipt_field(None, "workspace"));
+}
+
+#[test]
 fn bootstrap_authority_rule() {
     assert!(bootstrap_authority(
         true,

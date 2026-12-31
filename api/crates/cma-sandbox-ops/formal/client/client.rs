@@ -997,6 +997,7 @@ include!("retry_worker.rs");
 include!("home_worker.rs");
 
 include!("bootstrap.rs");
+include!("cold_workspace.rs");
 
 include!("reopen_publication.rs");
 

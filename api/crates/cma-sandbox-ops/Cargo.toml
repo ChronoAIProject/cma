@@ -2202,6 +2202,17 @@ items = [
 
 [[package.metadata.cma.does]]
 check = "exports"
+text = "Publish the cold Workspace from its exact admitted profile and provider receipt."
+items = [
+    "worker::cold_workspace_publication",
+    "worker::cold_workspace_publication::ready_workspace",
+    "worker::cold_workspace_rules",
+    "worker::cold_workspace_rules::cold_workspace_parent_accepts",
+    "worker::cold_workspace_rules::cold_workspace_receipt_field",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
 text = "Deliver qualified credential material only with the exact admitted authority."
 items = [
     "credential_material_rules::delivery_material_matches",

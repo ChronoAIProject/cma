@@ -1,0 +1,5 @@
+--- a/src/worker/cold_workspace_rules.rs
++++ b/src/worker/cold_workspace_rules.rs
+@@ -18,1 +18,1 @@
+-    computed == Some(original)
++    computed.is_some()

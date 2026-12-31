@@ -182,6 +182,8 @@ pub mod worker {
     pub mod bootstrap_rules;
     #[cfg(test)]
     mod claim_guard_tests;
+    pub mod cold_workspace_publication;
+    pub mod cold_workspace_rules;
     pub mod credential_delivery_policy;
     pub mod credential_policy;
     pub mod credential_rotation;

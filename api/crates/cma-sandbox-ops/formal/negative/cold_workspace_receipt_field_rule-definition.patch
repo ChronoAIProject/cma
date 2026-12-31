@@ -1,0 +1,5 @@
+--- a/src/worker/cold_workspace_rules_spec.rs
++++ b/src/worker/cold_workspace_rules_spec.rs
+@@ -7,1 +7,1 @@
+-    accepted <==> (computed is Some && computed.unwrap()@ == original@)
++    accepted ==> (computed is Some && computed.unwrap()@ == original@)

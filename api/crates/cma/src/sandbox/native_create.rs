@@ -44,6 +44,44 @@ pub(crate) struct ColdCreateReceipt {
     pub(crate) pinned_agents: Option<PinnedAgents>,
 }
 
+impl ColdCreateReceipt {
+    // formal: core — Borrow the original parent, admitted profile and exact provider publication. | cma_sandbox_ops::worker::cold_workspace_publication::ready_workspace
+    pub(crate) fn ready_workspace(
+        &self,
+        at: &str,
+    ) -> Result<layer2_core::sandbox::Workspace, layer2_core::sandbox::store::SandboxStoreError> {
+        cma_sandbox_ops::worker::cold_workspace_publication::ready_workspace(
+            &self.parent,
+            &self.workspace.id,
+            &self.workspace.profile,
+            &self.bootstrap.receipt.default_workspace,
+            at,
+        )
+    }
+}
+
+#[cfg(test)]
+impl ColdCreateReceipt {
+    pub(crate) fn for_publication_fixture(
+        parent: layer2_core::sandbox::Sandbox,
+        credential: layer2_core::sandbox::SandboxCredentialAuthority,
+        bootstrap: layer3_adapter::wire::v4::BootstrapRuntimeResponse,
+        workspace_id: layer2_core::WorkspaceId,
+        profile: layer2_core::profiles::WorkspaceProfileSnapshot,
+    ) -> Self {
+        Self {
+            parent,
+            credential,
+            bootstrap,
+            workspace: ColdWorkspaceSeed {
+                id: workspace_id,
+                profile,
+            },
+            pinned_agents: None,
+        }
+    }
+}
+
 /// The exact Agent Profile revisions the cold Workspace pins, resolved in
 /// Phase B so Phase C admits its roster with the parent publication.
 pub(crate) struct PinnedAgents {
