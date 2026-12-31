@@ -1102,6 +1102,8 @@ items = [
     "sandbox::ReconnectOnDrop",
     "sandbox::ReconnectOnDrop::new",
     "sandbox::ReconnectOnDrop::retain_writer",
+    "sandbox::ReconnectOnDrop::await_settings_admission",
+    "sandbox::ReconnectOnDrop::settings_admitted",
     "sandbox::ReconnectOnDrop::set_armed",
     "sandbox::confirmed_settings",
     "sandbox::new_operation",

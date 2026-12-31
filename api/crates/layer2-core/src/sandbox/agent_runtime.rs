@@ -82,14 +82,14 @@ pub struct ReconnectOnDrop {
     runtimes: std::sync::Arc<dyn AgentRuntimeRegistry>,
     target: AgentRuntimeTarget,
     owner: Option<std::sync::Arc<crate::agent_ownership::Authority>>,
-    pub(super) writer: Option<AgentRuntimeInputSender>,
-    pub(super) awaiting_admission: Option<Box<SettingsAdmission>>,
-    pub(super) armed: bool,
+    writer: Option<AgentRuntimeInputSender>,
+    awaiting_admission: Option<Box<SettingsAdmission>>,
+    armed: bool,
 }
 
-pub(super) struct SettingsAdmission {
-    pub(super) store: std::sync::Arc<dyn super::store::AgentStore>,
-    pub(super) operation: super::AgentOperationRecord,
+struct SettingsAdmission {
+    store: std::sync::Arc<dyn super::store::AgentStore>,
+    operation: super::AgentOperationRecord,
 }
 
 impl ReconnectOnDrop {
@@ -111,6 +111,22 @@ impl ReconnectOnDrop {
     // formal: no decision — Retain the exact writer that handles the operation.
     pub fn retain_writer(&mut self, writer: AgentRuntimeInputSender) {
         self.writer = Some(writer);
+    }
+
+    // formal: no decision — Retain the exact writer and operation until the settings admission returns.
+    pub fn await_settings_admission(
+        &mut self,
+        writer: AgentRuntimeInputSender,
+        store: std::sync::Arc<dyn super::store::AgentStore>,
+        operation: super::AgentOperationRecord,
+    ) {
+        self.retain_writer(writer);
+        self.awaiting_admission = Some(Box::new(SettingsAdmission { store, operation }));
+    }
+
+    // formal: no decision — Clear the pending operation after the caller observes admission.
+    pub fn settings_admitted(&mut self) {
+        self.awaiting_admission = None;
     }
 
     // formal: no decision — Store the caller's checked recovery outcome.

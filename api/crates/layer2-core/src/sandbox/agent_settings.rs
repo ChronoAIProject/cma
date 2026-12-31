@@ -221,17 +221,17 @@ impl AgentOperationService {
             let logs = vec![operation_log(&next, sequence)?];
             let mut recovery =
                 super::agent_runtime::ReconnectOnDrop::new(self.runtimes.clone(), target.clone());
-            recovery.writer = Some(connection.input);
-            recovery.awaiting_admission = Some(Box::new(super::agent_runtime::SettingsAdmission {
-                store: self.store.clone(),
+            recovery.await_settings_admission(
+                connection.input,
+                self.store.clone(),
                 operation,
-            }));
+            );
             match self
                 .commit_admission(&current, next, logs, at, parent)
                 .await
             {
                 Ok(_) => {
-                    recovery.awaiting_admission = None;
+                    recovery.settings_admitted();
                     let result = self
                         .dispatch_with_recovery(
                             PreparedAgentOperation {
@@ -247,19 +247,19 @@ impl AgentOperationService {
                             Some(&mut recovery),
                         )
                         .await;
-                    recovery.armed = matches!(
+                    recovery.set_armed(matches!(
                         result,
                         Err(AgentOperationError::DeliveryAmbiguous { .. }
                             | AgentOperationError::OutcomeUnavailable(_))
-                    );
+                    ));
                     return result.map(|receipt| receipt.agent);
                 }
                 Err(AgentOperationError::Conflict) => {
-                    recovery.armed = false;
+                    recovery.set_armed(false);
                     continue;
                 }
                 Err(error) => {
-                    recovery.armed = matches!(error, AgentOperationError::Unavailable(_));
+                    recovery.set_armed(matches!(error, AgentOperationError::Unavailable(_)));
                     return Err(error);
                 }
             }
