@@ -3,7 +3,32 @@
 mod accepted_authority;
 mod accepted_service;
 pub(super) mod admission;
-mod authority;
+mod authority {
+    //! Name the recovery authority of Core Store and give it this store's records.
+    use crate::store::{
+        agents::read_agent,
+        resource_access::{read_inventory_policy, records::read_share},
+        sandboxes::read_sandbox,
+        MongoSandboxStore,
+    };
+    pub(super) use cma_core_store::agent_capacity_recovery::authority::*;
+
+    // formal: no decision — Supply the application's collections and row readers.
+    pub(super) fn records(store: &MongoSandboxStore) -> RecoveryLineageStore<'_> {
+        RecoveryLineageStore {
+            agents: &store.agents,
+            sandboxes: &store.sandboxes,
+            workspaces: &store.workspaces,
+            worktrees: &store.worktrees,
+            policies: &store.resource_policies,
+            shares: &store.resource_shares,
+            read_agent,
+            read_sandbox,
+            read_policy: read_inventory_policy,
+            read_share,
+        }
+    }
+}
 mod preparation;
 mod restart;
 pub(crate) use restart::RestartDecision;

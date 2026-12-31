@@ -65,7 +65,13 @@ pub(in crate::store) async fn lookup_accepted(
         .await
         .map_err(|_| RecoveryError::Unavailable)?;
     let result = async {
-        let current = authority::capture(store, authorized, &request.agent_id, &mut scope).await?;
+        let current = authority::capture(
+            &authority::records(store),
+            authorized,
+            &request.agent_id,
+            &mut scope,
+        )
+        .await?;
         let stored = receipts::read(
             store,
             store.core(),

@@ -70,7 +70,7 @@ impl RecoveryService {
             .map_err(|_| RecoveryError::Unavailable)?;
         let checked = async {
             let current = super::authority::capture(
-                &self.store,
+                &super::authority::records(&self.store),
                 authorized,
                 &completed.request.agent_id,
                 &mut scope,

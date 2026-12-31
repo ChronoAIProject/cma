@@ -107,8 +107,13 @@ pub(super) async fn authorize(
         .await
         .map_err(|_| RecoveryError::Unavailable)?;
     let result = async {
-        let current =
-            authority::capture_snapshot(store, &snapshot, &request.agent_id, &mut scope).await?;
+        let current = authority::capture_snapshot(
+            &authority::records(store),
+            &snapshot,
+            &request.agent_id,
+            &mut scope,
+        )
+        .await?;
         let agent = current.context()?.agent;
         let stored = receipts::read(store, store.core(), agent, request, &mut scope)
             .await?

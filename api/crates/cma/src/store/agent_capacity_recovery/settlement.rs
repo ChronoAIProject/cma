@@ -52,8 +52,13 @@ pub(in crate::store) async fn claim(
     scope: &mut TransactionScope<'_>,
 ) -> Result<ClaimOutcome, TransactionLogError> {
     input.authorized.require_request(input.request)?;
-    let current =
-        authority::capture(store, input.authorized, &input.request.agent_id, scope).await?;
+    let current = authority::capture(
+        &authority::records(store),
+        input.authorized,
+        &input.request.agent_id,
+        scope,
+    )
+    .await?;
     let work = read_work(store, input.request, current.context()?.agent, scope).await?;
     if recovery_claim_is_terminal(records::result_phase(work.phase)) {
         return Ok(ClaimOutcome::Terminal(Box::new(work)));
@@ -117,8 +122,13 @@ pub(in crate::store) async fn complete(
     scope: &mut TransactionScope<'_>,
 ) -> Result<RecoveryWork, TransactionLogError> {
     authorized.require_request(&claim.work.request)?;
-    let current =
-        authority::capture(store, authorized, &claim.work.request.agent_id, scope).await?;
+    let current = authority::capture(
+        &authority::records(store),
+        authorized,
+        &claim.work.request.agent_id,
+        scope,
+    )
+    .await?;
     let work = read_work(store, &claim.work.request, current.context()?.agent, scope).await?;
     let (next_work, next, kind) = work
         .complete(&current.context()?, claim, confirmation, now)
@@ -155,8 +165,13 @@ pub(in crate::store) async fn retry(
     scope: &mut TransactionScope<'_>,
 ) -> Result<RecoveryWork, TransactionLogError> {
     authorized.require_request(&claim.work.request)?;
-    let current =
-        authority::capture(store, authorized, &claim.work.request.agent_id, scope).await?;
+    let current = authority::capture(
+        &authority::records(store),
+        authorized,
+        &claim.work.request.agent_id,
+        scope,
+    )
+    .await?;
     let work = read_work(store, &claim.work.request, current.context()?.agent, scope).await?;
     if work != claim.work {
         return Err(SandboxStoreError::Conflict.into());
@@ -234,7 +249,7 @@ async fn persist(
         now,
     } = step;
     let context = current.context()?;
-    authority::fence_parents(store, current, scope).await?;
+    authority::fence_parents(&authority::records(store), current, scope).await?;
     if recovery_needs_live_slot(context.agent.status, next.status) {
         // A snapshot predating another admission must lose the parent write
         // before counting. Acceptance of recovery did not reserve a live slot.

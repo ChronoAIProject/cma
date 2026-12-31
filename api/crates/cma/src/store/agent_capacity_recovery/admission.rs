@@ -52,8 +52,13 @@ pub(in crate::store) async fn persist_admission(
     input: AdmissionRequest<'_>,
     scope: &mut TransactionScope<'_>,
 ) -> Result<AdmittedRecovery, TransactionLogError> {
-    let current =
-        authority::capture(store, input.authorized, &input.request.agent_id, scope).await?;
+    let current = authority::capture(
+        &authority::records(store),
+        input.authorized,
+        &input.request.agent_id,
+        scope,
+    )
+    .await?;
     let context = current.context()?;
     let captured = capture::capture_transaction(store, context.agent, scope).await?;
     if !recovery_admission_source_ready(
@@ -119,7 +124,7 @@ pub(in crate::store) async fn persist_admission(
     // No user input or synthetic event is materialized. A carrier/parent/CAS
     // failure aborts the same transaction as the seal, successor and Publication.
     records::insert(store.core(), &stored, scope).await?;
-    authority::fence_parents(store, &current, scope)
+    authority::fence_parents(&authority::records(store), &current, scope)
         .await
         .inspect_err(|_error| {
             #[cfg(test)]

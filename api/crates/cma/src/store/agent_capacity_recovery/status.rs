@@ -34,7 +34,7 @@ pub(in crate::store) async fn read(
     observe_cohort: bool,
     scope: &mut TransactionScope<'_>,
 ) -> Result<RecoveryStatus, TransactionLogError> {
-    let current = authority::capture(store, authorized, id, scope).await?;
+    let current = authority::capture(&authority::records(store), authorized, id, scope).await?;
     let context = current.context()?;
     let mut status = RecoveryStatus {
         agent_id: id.clone(),

@@ -3,6 +3,7 @@
 pub mod accepted_owner;
 pub mod admission_source;
 pub mod agent_fence;
+pub mod authority;
 pub mod carrier_discriminators;
 pub mod carrier_envelope;
 pub mod carrier_fields;
