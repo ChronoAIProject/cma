@@ -47,7 +47,7 @@ SPEC_IMPL_PATHS = (
     ["vstd", "::", "std_specs", "::", "convert", "::", "FromSpecImpl"],
     ["vstd", "::", "std_specs", "::", "convert", "::", "TryFromSpecImpl"],
 )
-MODULE_FILE = re.compile(r'"[A-Za-z_][A-Za-z_0-9]*\.rs"')
+MODULE_FILE = re.compile(r'"(?:[A-Za-z_][A-Za-z_0-9]*/)*[A-Za-z_][A-Za-z_0-9]*\.rs"')
 EXPRESSION_MACROS = {"assert", "assert_eq", "assert_ne", "debug_assert", "matches"}
 
 
@@ -86,8 +86,8 @@ def module_path_values(spelling):
                 yield offset + 3
 
 
-def sibling_module_values(tree, path, files):
-    """Locate the literal of each top-level module with a scanned sibling."""
+def scanned_module_values(tree, path, files):
+    """Locate top-level module literals that resolve inside the scanned source files."""
     if path.name.endswith("_spec.rs"):
         return
     for item in tree.get("children", []):
@@ -100,7 +100,7 @@ def sibling_module_values(tree, path, files):
                 continue
             literal = parts[4]
             if parts[5]["text"] == "]" and MODULE_FILE.fullmatch(literal["text"]):
-                target = path.with_name(literal["text"][1:-1])
+                target = path.parent / literal["text"][1:-1]
                 if target in files and target != path and not target.is_symlink():
                     yield literal["start"][0]
 
@@ -388,11 +388,11 @@ def check_tokens(path, source, files, is_client, *, refusals=None):
         with collect(refusals):
             require(False, "INV-UNCHECKED", f"unchecked item in {where} near {text}")
     values = string_values(path, significant, macro_flags)
-    siblings = set(sibling_module_values(tree, path, files))
+    module_paths = set(scanned_module_values(tree, path, files))
     for index in module_path_values(spelling):
         with collect(refusals):
             check_path_text(path, values.get(index))
-            require(index < len(significant) and significant[index]["start"][0] in siblings,
+            require(index < len(significant) and significant[index]["start"][0] in module_paths,
                     "INV-CFG", f"module source path escapes the proof scan in {path}")
     check_macro_imports(path, significant, spelling, refusals=refusals)
     valid_spec_includes = set()
