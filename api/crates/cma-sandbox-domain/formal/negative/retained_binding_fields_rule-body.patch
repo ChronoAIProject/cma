@@ -3,5 +3,4 @@
 @@ -323,3 +323,2 @@
          && !binding.sandbox_id.as_str().is_empty()
 -        && !binding.workspace_id.as_str().is_empty()
--}
-+}
+ }
