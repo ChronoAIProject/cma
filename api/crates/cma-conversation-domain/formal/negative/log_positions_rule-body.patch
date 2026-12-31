@@ -1,0 +1,5 @@
+--- a/src/checkpoint_log.rs
++++ b/src/checkpoint_log.rs
+@@ -143,1 +143,1 @@
+-    let mut index = 0;
++    if positions.len() == 1 { return true; } let mut index = 0;

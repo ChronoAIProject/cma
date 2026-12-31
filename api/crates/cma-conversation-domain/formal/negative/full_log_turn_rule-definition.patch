@@ -1,0 +1,5 @@
+--- a/src/capacity_settlement_spec.rs
++++ b/src/capacity_settlement_spec.rs
+@@ -4,1 +4,1 @@
+-    settles <==> refused != 0 && turn == (FullLogTurn {
++    settles ==> refused != 0 && turn == (FullLogTurn {

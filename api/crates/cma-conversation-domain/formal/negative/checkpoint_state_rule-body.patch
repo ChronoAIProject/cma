@@ -1,0 +1,5 @@
+--- a/src/checkpoint_log.rs
++++ b/src/checkpoint_log.rs
+@@ -178,1 +178,1 @@
+-        return state.active == state.latest_turn && state.answer.is_none();
++        return state.answer.is_none();

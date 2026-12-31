@@ -1,0 +1,5 @@
+--- a/src/capacity_settlement.rs
++++ b/src/capacity_settlement.rs
+@@ -59,1 +59,1 @@
+-        CapacitySettlement::Native if rows > limit || !closed || terminals != 1 => {
++        CapacitySettlement::Native if rows > limit || terminals != 1 => {

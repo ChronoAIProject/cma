@@ -1,0 +1,5 @@
+--- a/src/checkpoint_log_spec.rs
++++ b/src/checkpoint_log_spec.rs
+@@ -27,1 +27,1 @@
+-        CheckpointOwnerStep::Unexpected => active && !steering && !first,
++        CheckpointOwnerStep::Unexpected => true,

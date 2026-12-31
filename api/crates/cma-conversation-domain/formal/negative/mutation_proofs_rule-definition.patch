@@ -1,0 +1,5 @@
+--- a/src/mutation_admission_spec.rs
++++ b/src/mutation_admission_spec.rs
+@@ -6,1 +6,1 @@
+-    valid <==> count == 0 || (count == 1 && admission && proofs.guard && (proofs.settings <==> !proofs.claim))
++    valid ==> count == 0 || (count == 1 && admission && proofs.guard && (proofs.settings <==> !proofs.claim))

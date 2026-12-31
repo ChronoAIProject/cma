@@ -1,0 +1,5 @@
+--- a/src/checkpoint_log.rs
++++ b/src/checkpoint_log.rs
+@@ -117,1 +117,1 @@
+-    active && owner && !fenced
++    active && owner

@@ -1,0 +1,5 @@
+--- a/src/checkpoint_log_spec.rs
++++ b/src/checkpoint_log_spec.rs
+@@ -75,1 +75,1 @@
+-    matched <==> held == agent && same_conversation && (expected matches Some(next) ==> held.through < next)
++    matched ==> held == agent && same_conversation && (expected matches Some(next) ==> held.through < next)

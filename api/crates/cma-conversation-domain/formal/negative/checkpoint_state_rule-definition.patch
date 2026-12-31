@@ -1,0 +1,5 @@
+--- a/src/checkpoint_log_spec.rs
++++ b/src/checkpoint_log_spec.rs
+@@ -61,1 +61,1 @@
+-    valid <==> state.created && paired && state.fence_dated != Some(false)
++    valid ==> state.created && paired && state.fence_dated != Some(false)

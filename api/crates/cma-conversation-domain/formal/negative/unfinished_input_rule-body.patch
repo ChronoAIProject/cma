@@ -1,0 +1,5 @@
+--- a/src/checkpoint_log.rs
++++ b/src/checkpoint_log.rs
+@@ -261,1 +261,1 @@
+-    fenced || (active && !owner)
++    active && !owner

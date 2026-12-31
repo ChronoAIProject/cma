@@ -1,0 +1,5 @@
+--- a/src/checkpoint_log_spec.rs
++++ b/src/checkpoint_log_spec.rs
+@@ -79,1 +79,1 @@
+-    !unfinished <==> !fenced && (active ==> owner)
++    !unfinished ==> !fenced && (active ==> owner)

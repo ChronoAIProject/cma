@@ -1,0 +1,5 @@
+--- a/src/capacity_settlement.rs
++++ b/src/capacity_settlement.rs
+@@ -73,1 +73,1 @@
+-        CapacitySettlement::Failure if output => Some(CapacitySettlement::Private),
++        CapacitySettlement::Failure => Some(CapacitySettlement::Private),

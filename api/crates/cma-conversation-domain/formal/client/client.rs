@@ -110,3 +110,5 @@ include!("output_reads_client.rs");
 include!("session_bounds_client.rs");
 
 include!("command_evidence_client.rs");
+
+include!("admission_client.rs");

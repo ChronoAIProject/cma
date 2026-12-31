@@ -1,0 +1,5 @@
+--- a/src/checkpoint_log.rs
++++ b/src/checkpoint_log.rs
+@@ -81,1 +81,1 @@
+-        Some(expected) if expected != sequence => Err(CheckpointRowRefusal::FenceWithoutMessage),
++        Some(expected) if expected > sequence => Err(CheckpointRowRefusal::FenceWithoutMessage),

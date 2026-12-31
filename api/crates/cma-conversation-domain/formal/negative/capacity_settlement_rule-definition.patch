@@ -1,0 +1,5 @@
+--- a/src/capacity_settlement_spec.rs
++++ b/src/capacity_settlement_spec.rs
+@@ -16,1 +16,1 @@
+-        CapacitySettlement::Failure => requested is Failure || (requested is Native && !whole),
++        CapacitySettlement::Failure => true,

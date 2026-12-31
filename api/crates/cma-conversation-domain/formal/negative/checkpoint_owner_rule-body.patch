@@ -1,0 +1,5 @@
+--- a/src/checkpoint_log.rs
++++ b/src/checkpoint_log.rs
+@@ -105,1 +105,1 @@
+-    } else if owner || answered {
++    } else if owner {
