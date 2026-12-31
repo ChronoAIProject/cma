@@ -21,7 +21,7 @@ mod counter_accounting;
 #[cfg(test)]
 mod counter_tests;
 mod counters;
-mod daily_read;
+mod daily_read_sources;
 pub(crate) mod inventory;
 mod parent_view;
 mod period;

@@ -83,6 +83,7 @@ mod store {
     pub mod measured_export_keys;
     pub mod measured_export_records;
     pub mod mongo;
+    pub(super) mod daily_budget_read;
     pub(super) mod measured_receipt;
     pub mod transaction_scope;
     pub(super) mod usage_reports;
@@ -148,3 +149,6 @@ pub use store::usage_reports::ViewFinishRequest;
 
 #[cfg(feature = "reporting")]
 pub use store::measured_receipt::{measured_receipt_at, MeasuredReceiptHistory};
+
+#[cfg(feature = "reporting")]
+pub use store::daily_budget_read::read_owner_daily_budget;

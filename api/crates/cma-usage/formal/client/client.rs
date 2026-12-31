@@ -914,3 +914,4 @@ mod report_admission;
 mod owner_page_access;
 mod receipt_window;
 mod receipt_query_plan;
+mod daily_budget;

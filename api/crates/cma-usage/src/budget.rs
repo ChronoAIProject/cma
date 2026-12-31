@@ -10,6 +10,9 @@ pub use cma_platform::budget::{
     owner_day_timezones, BudgetError, BudgetPolicy, BudgetSettings, OwnerBudgetPolicy,
 };
 
+pub(crate) mod daily_budget;
+pub use daily_budget::{owner_daily_budget_view, OwnerDailyBudget};
+
 mod ledger;
 #[cfg(verus_keep_ghost)]
 include!("budget/ledger_exports_spec.rs");
