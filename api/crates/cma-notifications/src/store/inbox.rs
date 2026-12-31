@@ -4,7 +4,7 @@ use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
 
 use cma_kit_mongo::{
     session::start_snapshot_transaction,
-    transactions::{commit_with, is_confirmed_body_retry, CommitResolution},
+    transactions::{commit_with, is_confirmed_body_retry},
 };
 use cma_types::SubjectId;
 use mongodb::{
@@ -65,305 +65,338 @@ impl MongoInbox {
     }
 
     // formal: core — Read the authorized snapshot, execute the inbox selection and project exact read state. | service::send_error
-    pub fn list<'a>(
+    pub async fn list<'a>(
         &'a self,
         owner: InboxSubject<'a>,
         cursor: Option<&'a str>,
         now: i64,
-    ) -> impl std::future::Future<Output = Result<InboxPage, SendError>> + Send + 'a {
-        async move {
-            let cursor = cursor
-                .map(|wire| self.page_tokens.decode(wire))
-                .transpose()?;
-            let subject = SubjectId::new(owner.subject());
-            let mut session = self.transaction().await?;
-            let result = self
-                .list_in_session(owner, &subject, cursor.as_ref(), now, &mut session)
-                .await;
-            let _ = session.abort_transaction().await;
-            result.map_err(super::service::send_error)
+    ) -> Result<InboxPage, SendError> {
+        let cursor = cursor
+            .map(|wire| self.page_tokens.decode(wire))
+            .transpose()?;
+        let subject = SubjectId::new(owner.subject());
+        let mut session = self.transaction().await?;
+        let result = self
+            .list_in_session(owner, &subject, cursor.as_ref(), now, &mut session)
+            .await;
+        let _ = session.abort_transaction().await;
+        match result {
+            Ok(page) => Ok(page),
+            Err(error) => Err(super::service::send_error(error)),
         }
     }
 
     // formal: core — Apply one retained subject, registration and read boundary to all three Mongo queries. | MongoDB snapshot | Apply the exact retained subject, both caps and the strict cursor to the original snapshot rows. | inbox::falls_after
-    fn list_in_session<'a>(
+    async fn list_in_session<'a>(
         &'a self,
         owner: InboxSubject<'a>,
         subject: &'a SubjectId,
         cursor: Option<&'a PageToken>,
         now: i64,
         session: &'a mut ClientSession,
-    ) -> impl std::future::Future<Output = Result<InboxPage, StoreFailure>> + Send + 'a {
-        async move {
-            notification_write_admission(self.authority.standing(subject, session).await)?;
-            let registration = self.authority.registration(subject, session).await?;
-            let committed = self.committed_positions(subject, session).await?;
-            let boundary =
-                plan_inbox_page_snapshot(owner, committed, cursor.map(PageToken::snapshot))
-                    .ok_or(SendError::Invalid)?;
-            let before = cursor
-                .map(|token| token.before.as_ref().ok_or(SendError::Invalid))
-                .transpose()?;
-            let selection =
-                plan_inbox_selection(owner, observed_registration(&registration), now, None)
-                    .ok_or(SendError::Invalid)?;
-            let mut audiences =
-                vec![doc! { "audience.kind": "direct", "audience.value": selection.subject }];
-            if let Some(first_seen) = selection.broadcast_since {
-                audiences.push(
-                    doc! { "audience.kind": "broadcast", "audience.value": { "$gte": first_seen } },
-                );
-            }
-            let administrator = doc! {
-                "$or": audiences,
-                "withdrawn": false,
-                "expires_at": { "$gt": DateTime::from_millis(selection.now) },
-                "position": { "$gt": 0_i64, "$lte": boundary.administrator as i64 },
-            };
-            let personal = doc! {
-                "recipient": selection.subject,
-                "personal_number": { "$gt": 0_i64, "$lte": boundary.personal as i64 },
-                "$or": [
-                    { "expires_at": { "$gt": DateTime::from_millis(now) } },
-                    { ORDER_FIELD: { "$exists": false } },
-                ],
-            };
-            let scoped = doc! { "$or": [&administrator, &personal] };
-            let items = self.store.items.clone_with_type::<Document>();
-            if items
-                .find_one(
-                    doc! { "$and": [scoped.clone(), doc! { ORDER_FIELD: { "$exists": false } }] },
-                )
-                .projection(doc! { "_id": 1 })
-                .session(&mut *session)
+    ) -> Result<InboxPage, StoreFailure> {
+        notification_write_admission(self.authority.standing(subject, session).await)?;
+        let registration = self.authority.registration(subject, session).await?;
+        let committed = self.committed_positions(subject, session).await?;
+        let boundary = plan_inbox_page_snapshot(owner, committed, cursor.map(PageToken::snapshot))
+            .ok_or(SendError::Invalid)?;
+        let before = cursor
+            .map(|token| token.before.as_ref().ok_or(SendError::Invalid))
+            .transpose()?;
+        let selection =
+            plan_inbox_selection(owner, observed_registration(&registration), now, None)
+                .ok_or(SendError::Invalid)?;
+        let mut audiences =
+            vec![doc! { "audience.kind": "direct", "audience.value": selection.subject }];
+        if let Some(first_seen) = selection.broadcast_since {
+            audiences.push(
+                doc! { "audience.kind": "broadcast", "audience.value": { "$gte": first_seen } },
+            );
+        }
+        let administrator = doc! {
+            "$or": audiences,
+            "withdrawn": false,
+            "expires_at": { "$gt": DateTime::from_millis(selection.now) },
+            "position": { "$gt": 0_i64, "$lte": boundary.administrator as i64 },
+        };
+        let personal = doc! {
+            "recipient": selection.subject,
+            "personal_number": { "$gt": 0_i64, "$lte": boundary.personal as i64 },
+            "$or": [
+                { "expires_at": { "$gt": DateTime::from_millis(now) } },
+                { ORDER_FIELD: { "$exists": false } },
+            ],
+        };
+        let scoped = doc! { "$or": [&administrator, &personal] };
+        let items = self.store.items.clone_with_type::<Document>();
+        if items
+            .find_one(doc! { "$and": [scoped.clone(), doc! { ORDER_FIELD: { "$exists": false } }] })
+            .projection(doc! { "_id": 1 })
+            .session(&mut *session)
+            .await?
+            .is_some()
+        {
+            return Err(SendError::Unavailable.into());
+        }
+        let prior = self.read_through(subject, session).await?;
+        let marked = self.marked_after(&owner, prior, session).await?;
+        let mut rows = items
+            .find(scoped)
+            .sort(doc! { ORDER_FIELD: -1, ORDER_ID: -1 })
+            .collation(Collation::builder().locale("simple").build())
+            .session(&mut *session)
+            .await?;
+        let mut page = Vec::with_capacity(PAGE_SIZE);
+        let mut last = None;
+        let mut has_next = false;
+        let mut unread_count = 0_u64;
+        while let Some(row) = rows.next(session).await.transpose()? {
+            let id = row.get("_id").cloned().ok_or(SendError::Corrupt)?;
+            let stamp = row
+                .get_timestamp(ORDER_FIELD)
+                .map_err(|_| SendError::Corrupt)?;
+            let order_id = row
+                .get_str(ORDER_ID)
+                .map_err(|_| SendError::Corrupt)?
+                .to_owned();
+            let Some(entry) = self
+                .project_row(owner, &id, row, prior, &marked, now, session)
                 .await?
-                .is_some()
-            {
-                return Err(SendError::Unavailable.into());
+            else {
+                continue;
+            };
+            if !entry.read {
+                unread_count = unread_count.checked_add(1).ok_or(SendError::Corrupt)?;
             }
-            let prior = self.read_through(subject, session).await?;
-            let marked = self.marked_after(&owner, prior, session).await?;
-            let mut rows = items
-                .find(scoped)
-                .sort(doc! { ORDER_FIELD: -1, ORDER_ID: -1 })
-                .collation(Collation::builder().locale("simple").build())
-                .session(&mut *session)
-                .await?;
-            let mut page = Vec::with_capacity(PAGE_SIZE);
-            let mut last = None;
-            let mut has_next = false;
-            let mut unread_count = 0_u64;
-            while let Some(row) = rows.next(session).await.transpose()? {
-                let id = row.get("_id").cloned().ok_or(SendError::Corrupt)?;
-                let stamp = row
-                    .get_timestamp(ORDER_FIELD)
-                    .map_err(|_| SendError::Corrupt)?;
-                let order_id = row
-                    .get_str(ORDER_ID)
-                    .map_err(|_| SendError::Corrupt)?
-                    .to_owned();
-                let Some(entry) = self
-                    .project_row(owner, &id, row, prior, &marked, now, session)
-                    .await?
-                else {
-                    continue;
-                };
-                if !entry.read {
-                    unread_count = unread_count.checked_add(1).ok_or(SendError::Corrupt)?;
-                }
-                if before.is_some_and(|before| {
-                    !falls_after(
-                        &NoticeCommitOrder {
-                            seconds: stamp.time,
-                            increment: stamp.increment,
-                            id: order_id.as_bytes(),
-                        },
-                        &NoticeCommitOrder {
-                            seconds: before.seconds,
-                            increment: before.increment,
-                            id: before.id.as_bytes(),
-                        },
-                    )
-                }) {
-                    continue;
-                }
-                if page.len() < PAGE_SIZE {
-                    page.push(entry);
-                    last = Some(PageBoundary {
+            let eligible = match before {
+                Some(before) => falls_after(
+                    &NoticeCommitOrder {
                         seconds: stamp.time,
                         increment: stamp.increment,
-                        id: order_id,
-                    });
-                } else {
-                    has_next = true;
-                }
+                        id: order_id.as_bytes(),
+                    },
+                    &NoticeCommitOrder {
+                        seconds: before.seconds,
+                        increment: before.increment,
+                        id: before.id.as_bytes(),
+                    },
+                ),
+                None => true,
+            };
+            if !eligible {
+                continue;
             }
-            let mut token = PageToken {
-                subject: owner.subject().to_owned(),
-                administrator: boundary.administrator,
-                personal: boundary.personal,
-                before: None,
-            };
-            let watermark = self.page_tokens.encode(&token)?;
-            let next = if has_next {
-                token.before = last;
-                Some(self.page_tokens.encode(&token)?)
+            if page.len() < PAGE_SIZE {
+                page.push(entry);
+                last = Some(PageBoundary {
+                    seconds: stamp.time,
+                    increment: stamp.increment,
+                    id: order_id,
+                });
             } else {
-                None
-            };
-            Ok(InboxPage {
-                items: page,
-                unread_count,
-                next,
-                watermark: Some(watermark),
-            })
+                has_next = true;
+            }
         }
+        let mut token = PageToken {
+            subject: owner.subject().to_owned(),
+            administrator: boundary.administrator,
+            personal: boundary.personal,
+            before: None,
+        };
+        let watermark = self.page_tokens.encode(&token)?;
+        let next = if has_next {
+            token.before = last;
+            Some(self.page_tokens.encode(&token)?)
+        } else {
+            None
+        };
+        Ok(InboxPage {
+            items: page,
+            unread_count,
+            next,
+            watermark: Some(watermark),
+        })
     }
 
     // formal: core — Resolve the exact visible item in the current owner's snapshot. | service::notification_write_admission
-    pub fn open<'a>(
+    pub async fn open<'a>(
         &'a self,
         owner: InboxSubject<'a>,
         id: &'a str,
         now: i64,
-    ) -> impl std::future::Future<Output = Result<Option<InboxEntry>, SendError>> + Send + 'a {
-        async move {
-            let subject = SubjectId::new(owner.subject());
-            let mut session = self.transaction().await?;
-            let result: Result<_, StoreFailure> = async {
-                notification_write_admission(
-                    self.authority.standing(&subject, &mut session).await,
-                )?;
-                if let Some(key) = decode_automatic_id(id)? {
-                    let Some(row) = self.automatic_row(owner, &key, &mut session).await? else {
-                        return Ok(None);
-                    };
-                    let prior = self.read_through(&subject, &mut session).await?;
-                    let marks = self.marked_after(&owner, prior, &mut session).await?;
-                    return self
-                        .project_row(
-                            owner,
-                            &Bson::Document(key),
-                            row,
-                            prior,
-                            &marks,
-                            now,
-                            &mut session,
-                        )
-                        .await;
-                }
-                let Some(row) = self
-                    .visible_row(owner, &subject, id, now, &mut session)
-                    .await?
-                else {
-                    return Ok(None);
-                };
-                let prior = self.read_through(&subject, &mut session).await?;
-                let marked = self.marked_after(&owner, prior, &mut session).await?;
-                Ok(Some(entry(row, prior.administrator, &marked)))
-            }
+    ) -> Result<Option<InboxEntry>, SendError> {
+        let subject = SubjectId::new(owner.subject());
+        let mut session = self.transaction().await?;
+        let result = self
+            .open_in_session(owner, &subject, id, now, &mut session)
             .await;
-            let _ = session.abort_transaction().await;
-            result.map_err(super::service::send_error)
+        let _ = session.abort_transaction().await;
+        result.map_err(super::service::send_error)
+    }
+
+    // formal: core — Resolve the exact visible item in the current owner's snapshot. | service::notification_write_admission
+    async fn open_in_session(
+        &self,
+        owner: InboxSubject<'_>,
+        subject: &SubjectId,
+        id: &str,
+        now: i64,
+        session: &mut ClientSession,
+    ) -> Result<Option<InboxEntry>, StoreFailure> {
+        notification_write_admission(self.authority.standing(subject, &mut *session).await)?;
+        if let Some(key) = decode_automatic_id(id)? {
+            let Some(row) = self.automatic_row(owner, &key, &mut *session).await? else {
+                return Ok(None);
+            };
+            let prior = self.read_through(subject, &mut *session).await?;
+            let marks = self.marked_after(&owner, prior, &mut *session).await?;
+            return self
+                .project_row(
+                    owner,
+                    &Bson::Document(key),
+                    row,
+                    prior,
+                    &marks,
+                    now,
+                    &mut *session,
+                )
+                .await;
         }
+        let Some(row) = self
+            .visible_row(owner, subject, id, now, &mut *session)
+            .await?
+        else {
+            return Ok(None);
+        };
+        let prior = self.read_through(subject, &mut *session).await?;
+        let marked = self.marked_after(&owner, prior, &mut *session).await?;
+        Ok(Some(entry(row, prior.administrator, &marked)))
     }
 
     // formal: core — Use the selected row and authenticated owner, sharing the withdrawal and deletion fences. | service::presentation_claim
-    pub fn mark_read<'a>(
+    pub async fn mark_read<'a>(
         &'a self,
         owner: InboxSubject<'a>,
         id: &'a str,
         now: i64,
-    ) -> impl std::future::Future<Output = Result<Option<()>, SendError>> + Send + 'a {
-        async move {
-            let subject = SubjectId::new(owner.subject());
-            let mut session = self.transaction().await?;
-            let result: Result<_, StoreFailure> = async {
-                notification_write_admission(self.authority.fence(&subject, &mut session).await)?;
-                if let Some(key) = decode_automatic_id(id)? {
-                    let Some(row) = self.automatic_row(owner, &key, &mut session).await? else {
-                        return Ok(None);
-                    };
-                    let Some(observed) = automatic_item(owner, &key, &row, now)? else {
-                        return Ok(None);
-                    };
-                    if self.authority.automatic_copy(
-                        &subject, observed.kind, observed.object, observed.cause, &mut session,
-                    ).await?.is_none() {
-                        return Ok(None);
-                    }
-                    let expires_at = row.get_datetime("expires_at").map_err(|_| SendError::Corrupt)?;
-                    self.store.read_state.update_one(
-                        doc! { "_id": { "subject": owner.subject(), "item": &key } },
-                        doc! { "$setOnInsert": { "subject": owner.subject(), "item": &key,
-                            "personal_number": observed.number as i64, "expires_at": *expires_at } },
-                    ).upsert(true).session(&mut session).await?;
-                    return Ok(Some(()));
-                }
-                let Some(row) = self
-                    .visible_row(owner, &subject, id, now, &mut session)
-                    .await?
-                else {
-                    return Ok(None);
-                };
-                let claimed = self.store.items.update_one(
-                    doc! { "_id": &row.id, "withdrawn": false },
-                    doc! { "$set": { "presentation_fence": mongodb::bson::oid::ObjectId::new() } },
-                ).session(&mut session).await?;
-                if !super::service::presentation_claim(claimed.matched_count)? {
-                    return Ok(None);
-                }
-                self.store
-                    .read_state
-                    .update_one(
-                        doc! { "_id": { "subject": owner.subject(), "item": &row.id } },
-                        doc! { "$setOnInsert": { "subject": owner.subject(), "position": row.position,
-                        "item": &row.id, "expires_at": row.expires_at } },
-                    )
-                    .upsert(true)
-                    .session(&mut session)
-                    .await?;
-                Ok(Some(()))
-            }
+    ) -> Result<Option<()>, SendError> {
+        let subject = SubjectId::new(owner.subject());
+        let mut session = self.transaction().await?;
+        let result = self
+            .mark_read_in_session(owner, &subject, id, now, &mut session)
             .await;
-            finish(session, result).await
+        finish(session, result).await
+    }
+
+    // formal: core — Use the selected row and authenticated owner, sharing the withdrawal and deletion fences. | service::presentation_claim
+    async fn mark_read_in_session(
+        &self,
+        owner: InboxSubject<'_>,
+        subject: &SubjectId,
+        id: &str,
+        now: i64,
+        session: &mut ClientSession,
+    ) -> Result<Option<()>, StoreFailure> {
+        notification_write_admission(self.authority.fence(subject, &mut *session).await)?;
+        if let Some(key) = decode_automatic_id(id)? {
+            let Some(row) = self.automatic_row(owner, &key, &mut *session).await? else {
+                return Ok(None);
+            };
+            let Some(observed) = automatic_item(owner, &key, &row, now)? else {
+                return Ok(None);
+            };
+            if self
+                .authority
+                .automatic_copy(
+                    subject,
+                    observed.kind,
+                    observed.object,
+                    observed.cause,
+                    &mut *session,
+                )
+                .await?
+                .is_none()
+            {
+                return Ok(None);
+            }
+            let expires_at = row
+                .get_datetime("expires_at")
+                .map_err(|_| SendError::Corrupt)?;
+            self.store
+                .read_state
+                .update_one(
+                    doc! { "_id": { "subject": owner.subject(), "item": &key } },
+                    doc! { "$setOnInsert": { "subject": owner.subject(), "item": &key,
+                    "personal_number": observed.number as i64, "expires_at": *expires_at } },
+                )
+                .upsert(true)
+                .session(&mut *session)
+                .await?;
+            return Ok(Some(()));
         }
+        let Some(row) = self
+            .visible_row(owner, subject, id, now, &mut *session)
+            .await?
+        else {
+            return Ok(None);
+        };
+        let claimed = self
+            .store
+            .items
+            .update_one(
+                doc! { "_id": &row.id, "withdrawn": false },
+                doc! { "$set": { "presentation_fence": mongodb::bson::oid::ObjectId::new() } },
+            )
+            .session(&mut *session)
+            .await?;
+        if !super::service::presentation_claim(claimed.matched_count)? {
+            return Ok(None);
+        }
+        self.store
+            .read_state
+            .update_one(
+                doc! { "_id": { "subject": owner.subject(), "item": &row.id } },
+                doc! { "$setOnInsert": { "subject": owner.subject(), "position": row.position,
+                "item": &row.id, "expires_at": row.expires_at } },
+            )
+            .upsert(true)
+            .session(&mut *session)
+            .await?;
+        Ok(Some(()))
     }
 
     // formal: core — Retry only a confirmed abort with the same authenticated owner and exact original token. | service::send_continuation
-    pub fn mark_all_read<'a>(
+    pub async fn mark_all_read<'a>(
         &'a self,
         owner: InboxSubject<'a>,
         watermark: &'a str,
-    ) -> impl std::future::Future<Output = Result<Option<()>, SendError>> + Send + 'a {
-        async move {
-            let watermark = self.page_tokens.decode(watermark)?;
-            let snapshot = watermark.snapshot();
-            let subject = SubjectId::new(owner.subject());
-            let mut attempt = 0;
-            loop {
-                let mut session = self.transaction().await?;
-                let observed = match self
-                    .mark_all_in_session(owner, &subject, snapshot, &mut session)
-                    .await
-                {
-                    Ok(()) => observe_send_commit((), commit_with(&mut Commit(&mut session)).await),
-                    Err(error) => {
-                        let _ = session.abort_transaction().await;
-                        match error {
-                            StoreFailure::Domain(error) => SendObservation::DomainRefusal(error),
-                            StoreFailure::Driver(error) if is_confirmed_body_retry(&error) => {
-                                SendObservation::ConfirmedRetry
-                            }
-                            StoreFailure::Driver(_) => SendObservation::FailedBody,
+    ) -> Result<Option<()>, SendError> {
+        let watermark = self.page_tokens.decode(watermark)?;
+        let snapshot = watermark.snapshot();
+        let subject = SubjectId::new(owner.subject());
+        let mut attempt = 0;
+        loop {
+            let mut session = self.transaction().await?;
+            let observed = match self
+                .mark_all_in_session(owner, &subject, snapshot, &mut session)
+                .await
+            {
+                Ok(()) => observe_send_commit((), commit_with(&mut Commit(&mut session)).await),
+                Err(error) => {
+                    let _ = session.abort_transaction().await;
+                    match error {
+                        StoreFailure::Domain(error) => SendObservation::DomainRefusal(error),
+                        StoreFailure::Driver(error) if is_confirmed_body_retry(&error) => {
+                            SendObservation::ConfirmedRetry
                         }
+                        StoreFailure::Driver(_) => SendObservation::FailedBody,
                     }
-                };
-                match send_continuation(attempt, observed) {
-                    SendContinuation::Complete(()) => return Ok(Some(())),
-                    SendContinuation::Retry(next) => attempt = next,
-                    SendContinuation::Refused(error) => return Err(error),
                 }
+            };
+            match send_continuation(attempt, observed) {
+                SendContinuation::Complete(()) => return Ok(Some(())),
+                SendContinuation::Retry(next) => attempt = next,
+                SendContinuation::Refused(error) => return Err(error),
             }
         }
     }
@@ -407,20 +440,18 @@ impl MongoInbox {
     }
 
     // formal: core — Route the exact authenticated class to its independent presentation slot. | inbox::InboxSubject::class
-    pub fn present<'a>(
+    pub async fn present<'a>(
         &'a self,
         owner: InboxSubject<'a>,
         id: &'a str,
         now: i64,
-    ) -> impl std::future::Future<Output = Result<Option<i64>, SendError>> + Send + 'a {
-        async move {
-            if let Some(key) = decode_automatic_id(id)? {
-                return self.present_automatic(owner, id, &key, now).await;
-            }
-            self.store
-                .present_admin_item(&SubjectId::new(owner.subject()), owner.class(), id, now)
-                .await
+    ) -> Result<Option<i64>, SendError> {
+        if let Some(key) = decode_automatic_id(id)? {
+            return self.present_automatic(owner, id, &key, now).await;
         }
+        self.store
+            .present_admin_item(&SubjectId::new(owner.subject()), owner.class(), id, now)
+            .await
     }
 
     // formal: core — Record the first presentation of the live automatic cause for the verified class. | rules::plan_admin_presentation_write
@@ -433,131 +464,136 @@ impl MongoInbox {
     ) -> Result<Option<i64>, SendError> {
         let subject = SubjectId::new(owner.subject());
         let mut session = self.transaction().await?;
-        let result: Result<_, StoreFailure> = async {
-            notification_write_admission(self.authority.fence(&subject, &mut session).await)?;
-            let Some(row) = self.automatic_row(owner, key, &mut session).await? else {
-                return Ok(None);
-            };
-            let Some(observed) = automatic_item(owner, key, &row, now)? else {
-                return Ok(None);
-            };
-            if self
-                .authority
-                .automatic_copy(
-                    &subject,
-                    observed.kind,
-                    observed.object,
-                    observed.cause,
-                    &mut session,
-                )
-                .await?
-                .is_none()
-            {
-                return Ok(None);
-            }
-            let Some(write) = plan_admin_presentation_write(
-                observed.visibility,
-                id,
-                id,
-                owner.subject(),
-                None,
-                now,
-                owner.class(),
-            ) else {
-                return Ok(None);
-            };
-            let receipt = self
-                .store
-                .receipts
-                .find_one_and_update(
-                    doc! { "recipient": write.recipient, "cause": write.cause,
-                    "channel": write.channel, "credential_class": write.credential_class },
-                    doc! { "$setOnInsert": {
-                        "first_presented_at": DateTime::from_millis(write.first_at_millis),
-                        "expires_at": DateTime::from_millis(write.expires_at_millis),
-                    }},
-                )
-                .upsert(write.receipt_upsert)
-                .return_document(mongodb::options::ReturnDocument::After)
-                .session(&mut session)
-                .await?;
-            Ok(super::service::retained_presentation_time(
-                receipt.and_then(|row| {
-                    row.get_datetime("first_presented_at")
-                        .ok()
-                        .map(|at| at.timestamp_millis())
-                }),
-            )?)
-        }
-        .await;
+        let result = self
+            .present_automatic_in_session(owner, &subject, id, key, now, &mut session)
+            .await;
         finish(session, result).await
     }
 
-    // formal: core — Open the standard snapshot session for inbox operations. | cma_kit_mongo::session::start_snapshot_transaction
-    async fn transaction(&self) -> Result<ClientSession, SendError> {
-        let mut session = self
+    // formal: core — Record the first presentation of the live automatic cause for the verified class. | rules::plan_admin_presentation_write
+    async fn present_automatic_in_session(
+        &self,
+        owner: InboxSubject<'_>,
+        subject: &SubjectId,
+        id: &str,
+        key: &Document,
+        now: i64,
+        session: &mut ClientSession,
+    ) -> Result<Option<i64>, StoreFailure> {
+        notification_write_admission(self.authority.fence(subject, &mut *session).await)?;
+        let Some(row) = self.automatic_row(owner, key, &mut *session).await? else {
+            return Ok(None);
+        };
+        let Some(observed) = automatic_item(owner, key, &row, now)? else {
+            return Ok(None);
+        };
+        if self
+            .authority
+            .automatic_copy(
+                subject,
+                observed.kind,
+                observed.object,
+                observed.cause,
+                &mut *session,
+            )
+            .await?
+            .is_none()
+        {
+            return Ok(None);
+        }
+        let Some(write) = plan_admin_presentation_write(
+            observed.visibility,
+            id,
+            id,
+            owner.subject(),
+            None,
+            now,
+            owner.class(),
+        ) else {
+            return Ok(None);
+        };
+        let receipt = self
             .store
-            .client
-            .start_session()
-            .await
-            .map_err(|_| SendError::Unavailable)?;
-        start_snapshot_transaction(&mut session)
-            .await
-            .map_err(|_| SendError::Unavailable)?;
-        Ok(session)
+            .receipts
+            .find_one_and_update(
+                doc! { "recipient": write.recipient, "cause": write.cause,
+                "channel": write.channel, "credential_class": write.credential_class },
+                doc! { "$setOnInsert": {
+                    "first_presented_at": DateTime::from_millis(write.first_at_millis),
+                    "expires_at": DateTime::from_millis(write.expires_at_millis),
+                }},
+            )
+            .upsert(write.receipt_upsert)
+            .return_document(mongodb::options::ReturnDocument::After)
+            .session(&mut *session)
+            .await?;
+        Ok(super::service::retained_presentation_time(
+            receipt.and_then(|row| {
+                row.get_datetime("first_presented_at")
+                    .ok()
+                    .map(|at| at.timestamp_millis())
+            }),
+        )?)
+    }
+
+    // formal: core — Open the snapshot session and map driver failures to the inbox error. | service::send_error
+    async fn transaction(&self) -> Result<ClientSession, SendError> {
+        let mut session = match self.store.client.start_session().await {
+            Ok(session) => session,
+            Err(error) => return Err(super::service::send_error(StoreFailure::Driver(error))),
+        };
+        match start_snapshot_transaction(&mut session).await {
+            Ok(()) => Ok(session),
+            Err(error) => Err(super::service::send_error(StoreFailure::Driver(error))),
+        }
     }
 
     // formal: core — Verify exact item identity and live audience against the observed directory record. | inbox::plan_inbox_item
-    fn visible_row<'a>(
+    async fn visible_row<'a>(
         &'a self,
         owner: InboxSubject<'a>,
         subject: &'a SubjectId,
         id: &'a str,
         now: i64,
         session: &'a mut ClientSession,
-    ) -> impl std::future::Future<Output = Result<Option<AdminItem>, StoreFailure>> + Send + 'a
-    {
-        async move {
-            let Some(id) = super::service::presentation_item_id(id) else {
-                return Ok(None);
-            };
-            let Some(row) = self
-                .store
-                .items
-                .find_one(doc! { "_id": id })
-                .session(&mut *session)
-                .await?
-            else {
-                return Ok(None);
-            };
-            let audience = retained_item_audience(
-                row.audience
-                    .get_str("kind")
-                    .map_err(|_| SendError::Corrupt)?,
-                row.audience.get_str("value").ok(),
-                row.audience.get_i64("value").ok(),
-            )
-            .ok_or(SendError::Corrupt)?;
-            let visibility = Visibility {
-                audience,
-                withdrawn: row.withdrawn,
-                expires_at: row.expires_at.timestamp_millis(),
-            };
-            let registration =
-                match crate::rules::presentation_registration(visibility, subject, now) {
-                    Some(subject) => self.authority.registration(subject, session).await?,
-                    None => None,
-                };
-            let item = InboxItem {
-                id: &row.id,
-                position: u64::try_from(row.position).map_err(|_| SendError::Corrupt)?,
-                visibility,
-            };
-            let visible =
-                plan_inbox_item(owner, item, id, observed_registration(&registration), now)
-                    .is_some();
-            Ok(visible.then_some(row))
-        }
+    ) -> Result<Option<AdminItem>, StoreFailure> {
+        let Some(id) = super::service::presentation_item_id(id) else {
+            return Ok(None);
+        };
+        let Some(row) = self
+            .store
+            .items
+            .find_one(doc! { "_id": id })
+            .session(&mut *session)
+            .await?
+        else {
+            return Ok(None);
+        };
+        let audience = retained_item_audience(
+            row.audience
+                .get_str("kind")
+                .map_err(|_| SendError::Corrupt)?,
+            row.audience.get_str("value").ok(),
+            row.audience.get_i64("value").ok(),
+        )
+        .ok_or(SendError::Corrupt)?;
+        let visibility = Visibility {
+            audience,
+            withdrawn: row.withdrawn,
+            expires_at: row.expires_at.timestamp_millis(),
+        };
+        let registration = match crate::rules::presentation_registration(visibility, subject, now) {
+            Some(subject) => self.authority.registration(subject, session).await?,
+            None => None,
+        };
+        let item = InboxItem {
+            id: &row.id,
+            position: u64::try_from(row.position).map_err(|_| SendError::Corrupt)?,
+            visibility,
+        };
+        let visible =
+            plan_inbox_item(owner, item, id, observed_registration(&registration), now).is_some();
+        Ok(visible.then_some(row))
     }
 
     // formal: core — Observe both committed allocator values in the same inbox snapshot. | service::plan_notification_position
@@ -726,16 +762,19 @@ fn entry(row: AdminItem, read_through: u64, marked: &[Bson]) -> InboxEntry {
     }
 }
 
-// formal: core — Commit only an observed write result and preserve the driver's confirmed outcome. | cma_kit_mongo::transactions::commit_with
+// formal: core — Commit only an observed write result and preserve the driver's confirmed outcome. | service::observe_send_commit
 async fn finish<T>(
     mut session: ClientSession,
     result: Result<Option<T>, StoreFailure>,
 ) -> Result<Option<T>, SendError> {
     match result {
-        Ok(Some(value)) => match commit_with(&mut Commit(&mut session)).await {
-            CommitResolution::Committed => Ok(Some(value)),
-            _ => Err(SendError::Unavailable),
-        },
+        Ok(Some(value)) => {
+            let verdict = commit_with(&mut Commit(&mut session)).await;
+            match observe_send_commit(value, verdict) {
+                SendObservation::Committed(value) => Ok(Some(value)),
+                _ => Err(SendError::Unavailable),
+            }
+        }
         other => {
             let _ = session.abort_transaction().await;
             other.map_err(super::service::send_error)

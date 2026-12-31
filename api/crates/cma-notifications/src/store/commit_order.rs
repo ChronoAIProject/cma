@@ -166,52 +166,9 @@ impl NotificationCommitOrder {
         let next = bson::serialize_to_bson(token)?;
         let mut session = self.client.start_session().await?;
         start_snapshot_transaction(&mut session).await?;
-        let result: mongodb::error::Result<bool> = async {
-            let claimed = self
-                .checkpoints
-                .update_one(
-                    doc! { "_id": CHECKPOINT, "token": previous.unwrap_or(Bson::Null) },
-                    doc! { "$set": { "token": next } },
-                )
-                .session(&mut session)
-                .await?;
-            if claimed.matched_count == 0 {
-                return Ok(false);
-            }
-            if let Some(order) = order {
-                let stamp = Timestamp {
-                    time: order.seconds,
-                    increment: order.increment,
-                };
-                let id = match &order.id {
-                    Bson::String(id) => id.clone(),
-                    Bson::Document(key) => super::inbox::automatic_id(key)
-                        .map_err(|_| mongodb::error::Error::custom("invalid automatic inbox ID"))?,
-                    _ => {
-                        return Err(mongodb::error::Error::custom(
-                            "invalid notification insert ID",
-                        ))
-                    }
-                };
-                let mut update = doc! { ORDER_FIELD: stamp, ORDER_ID: id };
-                if matches!(&order.id, Bson::Document(_)) {
-                    let expiry = crate::rules::expiry_millis(i64::from(order.seconds), 30 * 86_400)
-                        .ok_or_else(|| {
-                            mongodb::error::Error::custom("invalid automatic notice retention")
-                        })?;
-                    update.insert("expires_at", bson::DateTime::from_millis(expiry));
-                }
-                self.items
-                    .update_one(
-                        doc! { "_id": &order.id, ORDER_FIELD: { "$exists": false } },
-                        doc! { "$set": update },
-                    )
-                    .session(&mut session)
-                    .await?;
-            }
-            Ok(true)
-        }
-        .await;
+        let result = self
+            .apply_in_session(previous, next, order, &mut session)
+            .await;
         match result {
             Ok(true) => {
                 session.commit_transaction().await?;
@@ -222,5 +179,58 @@ impl NotificationCommitOrder {
                 other
             }
         }
+    }
+
+    // formal: core — Save the exact BSON resume token and order stamp in the caller's session. | rules::expiry_millis
+    async fn apply_in_session(
+        &self,
+        previous: Option<Bson>,
+        next: Bson,
+        order: Option<&crate::inbox::NoticeCommitOrder<Bson>>,
+        session: &mut mongodb::ClientSession,
+    ) -> mongodb::error::Result<bool> {
+        let claimed = self
+            .checkpoints
+            .update_one(
+                doc! { "_id": CHECKPOINT, "token": previous.unwrap_or(Bson::Null) },
+                doc! { "$set": { "token": next } },
+            )
+            .session(&mut *session)
+            .await?;
+        if claimed.matched_count == 0 {
+            return Ok(false);
+        }
+        if let Some(order) = order {
+            let stamp = Timestamp {
+                time: order.seconds,
+                increment: order.increment,
+            };
+            let id = match &order.id {
+                Bson::String(id) => id.clone(),
+                Bson::Document(key) => super::inbox::automatic_id(key)
+                    .map_err(|_| mongodb::error::Error::custom("invalid automatic inbox ID"))?,
+                _ => {
+                    return Err(mongodb::error::Error::custom(
+                        "invalid notification insert ID",
+                    ))
+                }
+            };
+            let mut update = doc! { ORDER_FIELD: stamp, ORDER_ID: id };
+            if matches!(&order.id, Bson::Document(_)) {
+                let expiry = crate::rules::expiry_millis(i64::from(order.seconds), 30 * 86_400)
+                    .ok_or_else(|| {
+                        mongodb::error::Error::custom("invalid automatic notice retention")
+                    })?;
+                update.insert("expires_at", bson::DateTime::from_millis(expiry));
+            }
+            self.items
+                .update_one(
+                    doc! { "_id": &order.id, ORDER_FIELD: { "$exists": false } },
+                    doc! { "$set": update },
+                )
+                .session(session)
+                .await?;
+        }
+        Ok(true)
     }
 }
