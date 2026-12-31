@@ -16,14 +16,6 @@ mod agent_access_worker;
 mod agent_log_capture_rules;
 #[path = "boundary/agent_log_strand_c.rs"]
 mod agent_log_strand_c;
-#[path = "boundary/checkpoint_capture.rs"]
-mod checkpoint_capture;
-#[path = "boundary/child_writer_claim_diagnostics.rs"]
-mod child_writer_claim_diagnostics;
-#[path = "boundary/initial_worktree_claim.rs"]
-mod initial_worktree_claim;
-#[path = "boundary/legacy_work_step.rs"]
-mod legacy_work_step;
 #[path = "boundary/reconciliation_reason.rs"]
 mod reconciliation_reason;
 #[path = "boundary/restart_acceptance_receipt.rs"]
