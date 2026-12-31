@@ -550,11 +550,44 @@ pub fn next_wait(operations: &[ApprovalOperation], from: i64) -> Option<(i64, i6
     }
     #[cfg(verus_keep_ghost)]
     ::vstd::prelude::proof! {
+        proof fn waited_none(operations: Seq<ApprovalOperation>, left: int, right: int)
+            requires
+                i64::MIN <= left <= right,
+                forall |time: int| left <= time < right ==> !#[trigger] waited_at(operations, time),
+            ensures waited_before(operations, right) == waited_before(operations, left),
+            decreases right - left,
+        {
+            if left < right { waited_none(operations, left, right - 1); }
+        }
+        proof fn waited_all(operations: Seq<ApprovalOperation>, left: int, right: int)
+            requires
+                i64::MIN <= left <= right,
+                forall |time: int| left <= time < right ==> #[trigger] waited_at(operations, time),
+            ensures waited_before(operations, right) == waited_before(operations, left) + (right - left),
+            decreases right - left,
+        {
+            if left < right { waited_all(operations, left, right - 1); }
+        }
         if let Some((start, end)) = next {
             let k = choose |k: int| 0 <= k < operations.len() && waits(#[trigger] operations@[k], start as int)
                 && wait_end(operations@[k]) == end;
             assert forall |time: int| start <= time < end implies #[trigger] waited_at(operations@, time) by {
                 assert(waits(operations@[k], time));
+            }
+            assert forall |time: int| from <= time <= start
+                implies #[trigger] waited_before(operations@, time) == waited_before(operations@, from as int) by {
+                waited_none(operations@, from as int, time);
+            }
+            assert forall |time: int| start <= time <= end
+                implies #[trigger] waited_before(operations@, time)
+                    == waited_before(operations@, from as int) + (time - start) by {
+                waited_none(operations@, from as int, start as int);
+                waited_all(operations@, start as int, time);
+            }
+        } else {
+            assert forall |time: int| from <= time
+                implies #[trigger] waited_before(operations@, time) == waited_before(operations@, from as int) by {
+                waited_none(operations@, from as int, time);
             }
         }
     }
@@ -572,7 +605,7 @@ pub fn consumed_wait_ms(operations: &[ApprovalOperation], observed_at_ms: i64, n
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
             cursor <= until,
-            waited == waited_ms(operations@, i64::MIN as int, cursor as int),
+            waited == waited_before(operations@, cursor as int),
             0 <= waited <= cursor - i64::MIN,
         decreases until - cursor,
     ))]
@@ -583,8 +616,7 @@ pub fn consumed_wait_ms(operations: &[ApprovalOperation], observed_at_ms: i64, n
         };
         #[cfg(verus_keep_ghost)]
         ::vstd::prelude::proof! {
-            waited_none(operations@, i64::MIN as int, cursor as int, start as int);
-            waited_all(operations@, i64::MIN as int, start as int, end as int);
+            assert(waited_before(operations@, end as int) == waited + (end - start));
         }
         waited += end as i128 - start as i128;
         cursor = end;
@@ -605,7 +637,7 @@ pub fn budget_exhaustion_ms(operations: &[ApprovalOperation], total_ms: i64) -> 
     let mut waited: i128 = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
-            waited == waited_ms(operations@, i64::MIN as int, cursor as int),
+            waited == waited_before(operations@, cursor as int),
             0 <= waited <= cursor - i64::MIN,
             total_ms > 0 ==> waited < total_ms,
         decreases i64::MAX - cursor,
@@ -614,21 +646,17 @@ pub fn budget_exhaustion_ms(operations: &[ApprovalOperation], total_ms: i64) -> 
         let Some((start, end)) = next_wait(operations, cursor) else {
             #[cfg(verus_keep_ghost)]
             ::vstd::prelude::proof! {
-                waited_none(operations@, i64::MIN as int, cursor as int, i64::MAX as int);
+                assert(waited_before(operations@, i64::MAX as int) == waited);
             }
             return None;
         };
         let remaining = total_ms as i128 - waited;
-        #[cfg(verus_keep_ghost)]
-        ::vstd::prelude::proof! {
-            waited_none(operations@, i64::MIN as int, cursor as int, start as int);
-        }
         if end as i128 - start as i128 >= remaining {
             let exhausted = start as i128 + remaining;
             #[cfg(verus_keep_ghost)]
             ::vstd::prelude::proof! {
                 if total_ms > 0 {
-                    waited_all(operations@, i64::MIN as int, start as int, exhausted as int);
+                    assert(waited_before(operations@, exhausted as int) == total_ms);
                     assert(waited_at(operations@, exhausted as int - 1));
                 }
             }
@@ -640,7 +668,7 @@ pub fn budget_exhaustion_ms(operations: &[ApprovalOperation], total_ms: i64) -> 
         }
         #[cfg(verus_keep_ghost)]
         ::vstd::prelude::proof! {
-            waited_all(operations@, i64::MIN as int, start as int, end as int);
+            assert(waited_before(operations@, end as int) == waited + (end - start));
         }
         waited += end as i128 - start as i128;
         cursor = end;
