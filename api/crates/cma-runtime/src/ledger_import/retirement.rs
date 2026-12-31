@@ -1,5 +1,7 @@
 //! Nonmutating comparison with a service-owned retirement observation.
 
+use cma_runtime::enforcement::exact_bytes;
+use cma_runtime::ledger_retirement_preview_rules::{retirement_snapshot_lineage, SnapshotLineage};
 use cma_runtime_wire::runtime_ledger_retirement::{
     ledger_retired_agent_key, ledger_retired_worktree_key, RuntimeLedgerRetirementSnapshot,
     MAX_LEDGER_RETIREMENT_SNAPSHOT_BYTES,
@@ -61,6 +63,7 @@ pub(super) struct Analysis {
     pub(super) candidates: BTreeMap<String, Vec<usize>>,
 }
 
+// formal: core — Check the observed bytes against the supplied digest and the decoded snapshot against the requested Runtime lineage. | ledger_retirement_preview_rules::retirement_snapshot_lineage
 pub(super) fn observation(
     config: &RuntimeConfig,
     snapshot_path: &Path,
@@ -78,21 +81,32 @@ pub(super) fn observation(
         budget,
     )?;
     let snapshot_sha256 = format!("{:x}", Sha256::digest(&bytes));
-    if snapshot_sha256 != expected_snapshot_sha256 {
+    if !exact_bytes(
+        snapshot_sha256.as_bytes(),
+        expected_snapshot_sha256.as_bytes(),
+    ) {
         return Err(changed());
     }
     let snapshot: RuntimeLedgerRetirementSnapshot =
         serde_json::from_slice(&bytes).map_err(|_| invalid())?;
     if !snapshot.validate()
-        || snapshot.sandbox_id != config.sandbox_id
-        || Some(snapshot.home_identity.as_str()) != config.home_identity.as_deref()
-        || snapshot.generation != config.generation
+        || !retirement_snapshot_lineage(
+            SnapshotLineage {
+                sandbox: snapshot.sandbox_id.as_bytes(),
+                home: snapshot.home_identity.as_bytes(),
+                generation: snapshot.generation,
+            },
+            config.sandbox_id.as_bytes(),
+            config.home_identity.as_deref().map(str::as_bytes),
+            config.generation,
+        )
     {
         return Err(invalid());
     }
     Ok((snapshot, bytes))
 }
 
+// formal: core — Return the analyzed preview only with an unchanged source-inventory digest. | enforcement::exact_bytes
 pub(super) fn preview(
     config: &RuntimeConfig,
     snapshot_path: &Path,
@@ -108,7 +122,8 @@ pub(super) fn preview(
         &inventory,
         &mut budget,
     )?;
-    if inventory::scan(config, budget.remaining_limits()?)?.digest != inventory.digest {
+    let current = inventory::scan(config, budget.remaining_limits()?)?;
+    if !exact_bytes(current.digest.as_bytes(), inventory.digest.as_bytes()) {
         return Err(changed());
     }
     Ok(analysis.summary)

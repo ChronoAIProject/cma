@@ -2076,3 +2076,15 @@ items = [
     "ledger_archive_rules::archive_withdrawal",
     "ledger_archive_rules::archive_rename_succeeded",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Check Runtime lineage and source custody for nonmutating ledger retirement previews."
+items = [
+    "ledger_retirement_preview_rules",
+    "ledger_retirement_preview_rules::SnapshotLineage",
+    "ledger_retirement_preview_rules::SnapshotLineage::sandbox",
+    "ledger_retirement_preview_rules::SnapshotLineage::home",
+    "ledger_retirement_preview_rules::SnapshotLineage::generation",
+    "ledger_retirement_preview_rules::retirement_snapshot_lineage",
+]

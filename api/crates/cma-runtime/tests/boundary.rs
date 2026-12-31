@@ -1967,3 +1967,6 @@ mod retirement_stage_rules;
 
 #[path = "boundary/ledger_archive_rules.rs"]
 mod ledger_archive_rules;
+
+#[path = "boundary/ledger_retirement_preview_rules.rs"]
+mod ledger_retirement_preview_rules;

@@ -1,0 +1,14 @@
+--- a/src/ledger_retirement_preview_rules_spec.rs
++++ b/src/ledger_retirement_preview_rules_spec.rs
+@@ -9,7 +9,8 @@
+         allowed: bool,
+     ) -> bool {
+-        allowed <==> same_bytes(snapshot.sandbox@, sandbox)
+-            && home is Some && same_bytes(snapshot.home@, home.unwrap()@)
+-            && snapshot.generation == generation
++        (snapshot.generation == generation ==> !allowed || same_bytes(snapshot.sandbox@, sandbox))
++            && (allowed ==> home is Some && same_bytes(snapshot.home@, home.unwrap()@))
++            && (snapshot.generation == generation && same_bytes(snapshot.sandbox@, sandbox)
++                && home is Some && same_bytes(snapshot.home@, home.unwrap()@) ==> allowed)
+     }
+ }
