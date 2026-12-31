@@ -129,7 +129,7 @@ fn startup_custody_only_rejects_missing_execution_lineage() {
             startup_custody_disposition(phase, Some(&lease)),
             StartupCustodyDisposition::Track(&lease),
         );
-        assert_eq!(startup_custody_disposition(phase, None), missing);
+        assert_eq!(startup_custody_disposition(phase, None::<&String>), missing);
     }
     assert_eq!(startup_lineage_rejection_outcome(false), Outcome::StaleFence);
     assert_eq!(startup_lineage_rejection_outcome(true), Outcome::Published);
