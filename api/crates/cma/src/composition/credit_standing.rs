@@ -155,6 +155,7 @@ impl CreditHintSink for CreditStanding {
 
 #[async_trait]
 impl OwnerCreditStanding for CreditStanding {
+    // formal: no decision — Borrow the configured Sandbox billing service identity.
     fn credit_stop_service(&self) -> Option<&str> {
         Some(&self.service_id)
     }

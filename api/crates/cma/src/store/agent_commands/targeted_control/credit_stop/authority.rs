@@ -132,6 +132,7 @@ impl MongoSandboxStore {
     }
 }
 
+// formal: blocked — Read the original command and resource custody on the supplied session. | MongoDB driver | Reuse the validated targeted binding and the exact Agent and Sandbox coordinate rules. | credit_interrupt_authority_uses_the_committed_target_after_top_up
 async fn read_in_session(
     store: &MongoSandboxStore,
     candidate: &AdmittedAgentCommand,

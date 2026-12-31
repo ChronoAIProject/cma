@@ -67,6 +67,7 @@ pub enum CreditStopAction {
 #[async_trait]
 pub trait OwnerCreditStanding: Send + Sync {
     /// The configured Sandbox billing service for credit-stop actions.
+    // formal: no decision — The default supplies no configured stop service.
     fn credit_stop_service(&self) -> Option<&str> {
         None
     }
