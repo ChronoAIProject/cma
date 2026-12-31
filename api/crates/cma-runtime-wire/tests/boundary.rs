@@ -1,3 +1,6 @@
+#[path = "boundary/native_claim.rs"]
+mod native_claim;
+
 #[path = "boundary/labels.rs"]
 mod labels;
 
