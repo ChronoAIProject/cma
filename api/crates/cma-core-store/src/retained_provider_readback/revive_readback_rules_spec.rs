@@ -1,3 +1,5 @@
+use cma_sandbox_domain::lease::lease_renews_rule;
+
 verus! {
 
 pub open spec fn retained_read_guard_rule(
