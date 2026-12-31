@@ -1,77 +1,63 @@
 //! Lend the Trigger binding, the owner fence and the commands to the shared terminal evidence.
+use super::conversation::applied;
 use crate::store::{
     agent_log_integrity::TransactionLogError,
-    agent_ownership::FenceError,
     sandbox_mongo::{wait_for_reconciliation, MongoSandboxStore},
     trigger_first_messages,
 };
-use cma_core_store::agent_log_segments::terminal::TerminalStore;
-use futures_util::future::BoxFuture;
-use layer2_core::sandbox::{
-    agent_io::{AdmittedAgentCommand, CommandLedgerError, TriggerFirstMessageBinding},
-    store::SandboxStoreError,
-    Agent,
+use cma_core_store::agent_log_segments::{
+    terminal::{self as shared, FirstMessageWork, TerminalProof},
+    transaction_scope::TransactionScope,
 };
-use layer2_core::AgentId;
-use mongodb::{bson::Document, ClientSession, Collection};
+use layer2_core::sandbox::agent_io::{AdmittedAgentCommand, CommandLedgerError};
+use mongodb::bson::Timestamp;
 
-pub(in crate::store) use cma_core_store::agent_log_segments::terminal::{
-    project, reconcile, Receipt,
-};
+pub(in crate::store) use shared::Receipt;
 
-impl TerminalStore for MongoSandboxStore {
-    fn agent_commands(&self) -> &Collection<Document> {
-        &self.agent_commands
-    }
+// formal: no decision — Bind the Trigger binding and the owner fence to the end of a first message.
+pub(in crate::store) async fn project(
+    store: &MongoSandboxStore,
+    command: &AdmittedAgentCommand,
+    at: &str,
+    scope: &mut TransactionScope<'_>,
+) -> Result<Option<Receipt>, TransactionLogError> {
+    let work = FirstMessageWork {
+        unsegmented: |store, command, session| {
+            Box::pin(trigger_first_messages::project_terminal(
+                store, command, session,
+            ))
+        },
+        binding: |store, agent, session| {
+            Box::pin(trigger_first_messages::require_receipt(
+                store, agent, session,
+            ))
+        },
+        fence_owner: |store, agent, session| {
+            Box::pin(async move {
+                store
+                    .fence_agent_effect_transaction(agent, session)
+                    .await
+                    .map_err(applied)
+            })
+        },
+    };
+    shared::project(store, command, at, scope, &work).await
+}
 
-    fn project_unsegmented<'a>(
-        &'a self,
-        command: &'a AdmittedAgentCommand,
-        session: &'a mut ClientSession,
-    ) -> BoxFuture<'a, Result<(), TransactionLogError>> {
-        Box::pin(trigger_first_messages::project_terminal(
-            self, command, session,
-        ))
-    }
-
-    fn require_receipt<'a>(
-        &'a self,
-        agent: &'a Agent,
-        session: &'a mut ClientSession,
-    ) -> BoxFuture<'a, Result<Option<TriggerFirstMessageBinding>, SandboxStoreError>> {
-        Box::pin(trigger_first_messages::require_receipt(
-            self, agent, session,
-        ))
-    }
-
-    fn require_command_receipt<'a>(
-        &'a self,
-        agent: &'a Agent,
-        session: &'a mut ClientSession,
-    ) -> BoxFuture<'a, Result<(), SandboxStoreError>> {
-        Box::pin(trigger_first_messages::require_command_receipt_snapshot(
-            self, agent, session,
-        ))
-    }
-
-    fn fence_effect<'a>(
-        &'a self,
-        agent: &'a AgentId,
-        session: &'a mut ClientSession,
-    ) -> BoxFuture<'a, Result<(), TransactionLogError>> {
-        Box::pin(async move {
-            self.fence_agent_effect_transaction(agent, session)
-                .await
-                .map_err(|error| match error {
-                    FenceError::Domain(error) => TransactionLogError::Domain(error),
-                    FenceError::Driver(error) => TransactionLogError::Driver(error),
-                })
-        })
-    }
-
-    fn settle(
-        proof: BoxFuture<'static, Result<bool, CommandLedgerError>>,
-    ) -> BoxFuture<'static, Result<Result<bool, CommandLedgerError>, String>> {
-        Box::pin(wait_for_reconciliation("segmented Trigger terminal", proof))
-    }
+// formal: no decision — Bind the commands and the Trigger binding to the proof of an uncertain commit.
+pub(in crate::store) async fn reconcile(
+    store: &MongoSandboxStore,
+    receipt: Option<&Receipt>,
+    at: Option<Timestamp>,
+) -> Result<bool, CommandLedgerError> {
+    let proof = TerminalProof {
+        commands: store.agent_commands.clone(),
+        binding: |store, agent, session| {
+            Box::pin(trigger_first_messages::require_command_receipt_snapshot(
+                store, agent, session,
+            ))
+        },
+        settle: |proof| Box::pin(wait_for_reconciliation("segmented Trigger terminal", proof)),
+    };
+    shared::reconcile(store, receipt, at, proof).await
 }
