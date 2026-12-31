@@ -273,58 +273,77 @@ fn first_dispatch_rule() {
 
 #[test]
 fn recovery_identity_rule() {
-    let result = recovery_identity(
+    use cma_sandbox_domain::profiles::{PermissionLevel, ThinkingEffort};
+
+    let witness = || RecoveryIdentity {
+        agent: "a",
+        owner: "o",
+        created_at: "t",
+        revision: 7,
+        last_seq: 8,
+        conversation: Some("c"),
+        runtime_generation: Some(1),
+        active_turn: Some(2),
+        operation_fence: 4,
+        settings: None,
+    };
+    let settings = || RecoverySettings {
+        model: "model",
+        reasoning_effort: ThinkingEffort::High,
+        permission_mode: PermissionLevel::Guarded,
+        system_prompt: None,
+    };
+    let with_settings = |settings| RecoveryIdentity {
+        settings: Some(settings),
+        ..witness()
+    };
+
+    assert!(!recovery_identity(
+        witness(),
         RecoveryIdentity {
-            agent: "a",
-            owner: "o",
-            created_at: "t",
-            revision: 7,
-            last_seq: 8,
-            conversation: Some("c"),
-            runtime_generation: Some(1),
-            active_turn: Some(2),
-            operation_fence: 4,
-        },
-        RecoveryIdentity {
-            agent: "a",
-            owner: "o",
-            created_at: "t",
             revision: 8,
             last_seq: 9,
-            conversation: Some("c"),
-            runtime_generation: Some(1),
-            active_turn: Some(2),
             operation_fence: 5,
-        },
-        true,
-    );
-    assert!(!result);
-    let result = recovery_identity(
+            ..witness()
+        }
+    ));
+    assert!(recovery_identity(
+        witness(),
         RecoveryIdentity {
-            agent: "a",
-            owner: "o",
-            created_at: "t",
-            revision: 7,
-            last_seq: 8,
-            conversation: Some("c"),
-            runtime_generation: Some(1),
-            active_turn: Some(2),
-            operation_fence: 4,
-        },
-        RecoveryIdentity {
-            agent: "a",
-            owner: "o",
-            created_at: "t",
             revision: 8,
             last_seq: 9,
-            conversation: Some("c"),
-            runtime_generation: Some(1),
-            active_turn: Some(2),
-            operation_fence: 4,
+            ..witness()
+        }
+    ));
+    assert!(recovery_identity(
+        with_settings(settings()),
+        with_settings(settings())
+    ));
+    assert!(!recovery_identity(witness(), with_settings(settings())));
+    assert!(!recovery_identity(with_settings(settings()), witness()));
+    for changed in [
+        RecoverySettings {
+            model: "other",
+            ..settings()
         },
-        true,
-    );
-    assert!(result);
+        RecoverySettings {
+            reasoning_effort: ThinkingEffort::Low,
+            ..settings()
+        },
+        RecoverySettings {
+            permission_mode: PermissionLevel::Autonomous,
+            ..settings()
+        },
+        RecoverySettings {
+            system_prompt: Some(""),
+            ..settings()
+        },
+    ] {
+        assert!(!recovery_identity(
+            with_settings(settings()),
+            with_settings(changed)
+        ));
+    }
 }
 
 #[test]

@@ -105,13 +105,31 @@ pub open spec fn first_dispatch_rule(observed: DispatchObservation<'_>, current:
     }
 }
 
-pub open spec fn recovery_identity_rule(observed: RecoveryIdentity, current: RecoveryIdentity, same_settings: bool, result: bool) -> bool {
+pub open spec fn recovery_identity_rule(observed: RecoveryIdentity<'_>, current: RecoveryIdentity<'_>, result: bool) -> bool {
     let conversation_matches = (observed.conversation.is_none() && current.conversation.is_none())
         || (observed.conversation.is_some() && current.conversation.is_some() && observed.conversation.unwrap()@ == current.conversation.unwrap()@);
-    result == (same_settings && current.agent@ == observed.agent@ && current.owner@ == observed.owner@
+    let settings_match = match (observed.settings, current.settings) {
+        (None, None) => true,
+        (Some(before), Some(after)) => {
+            let same_prompt = match (before.system_prompt, after.system_prompt) {
+                (None, None) => true,
+                (Some(before), Some(after)) => before@ == after@,
+                _ => false,
+            };
+            before.model@ == after.model@ && before.reasoning_effort == after.reasoning_effort && same_prompt
+        }
+        _ => false,
+    };
+    let permission_matches = match (observed.settings, current.settings) {
+        (Some(before), Some(after)) => before.permission_mode == after.permission_mode,
+        _ => true,
+    };
+    let same_identity = settings_match && current.agent@ == observed.agent@ && current.owner@ == observed.owner@
         && current.created_at@ == observed.created_at@ && current.revision >= observed.revision
         && current.last_seq >= observed.last_seq && conversation_matches && current.runtime_generation == observed.runtime_generation
-        && current.active_turn == observed.active_turn && current.operation_fence == observed.operation_fence)
+        && current.active_turn == observed.active_turn && current.operation_fence == observed.operation_fence;
+    &&& (result ==> same_identity && permission_matches)
+    &&& (same_identity && permission_matches ==> result)
 }
 }
 

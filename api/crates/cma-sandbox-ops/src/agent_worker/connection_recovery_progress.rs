@@ -5,7 +5,8 @@ use layer2_core::sandbox::{
 };
 
 use crate::operation_rules::{
-    first_dispatch, DispatchIdentity, DispatchObservation, FirstDispatch,
+    first_dispatch, DispatchIdentity, DispatchObservation, FirstDispatch, RecoveryIdentity,
+    RecoverySettings,
 };
 
 use super::settings_recovery::{same_settings_replay, SettingsDelivery, SettingsReplay};
@@ -17,7 +18,6 @@ pub fn same_recovery_observation(observed: &Agent, current: &Agent) -> bool {
     crate::operation_rules::recovery_identity(
         recovery_identity(observed),
         recovery_identity(current),
-        latest.settings == original.settings,
     ) && same_settings_replay(
         original.operation.as_ref().and_then(settings_replay),
         latest.operation.as_ref().and_then(settings_replay),
@@ -111,9 +111,9 @@ fn settings_replay(record: &AgentOperationRecord) -> Option<SettingsReplay<'_>> 
     })
 }
 
-// formal: blocked — Project the precise legacy Agent birth, owner, revision and conversation fields | funding_reconciliation::worker_and_reconciliation_rules_preserve_refusal_precedence
-fn recovery_identity(agent: &Agent) -> crate::operation_rules::RecoveryIdentity<'_> {
-    crate::operation_rules::RecoveryIdentity {
+// formal: no decision — Borrow the stored Agent identity, conversation coordinates and optional settings.
+fn recovery_identity(agent: &Agent) -> RecoveryIdentity<'_> {
+    RecoveryIdentity {
         agent: agent.id.as_str(),
         owner: agent.owner.as_str(),
         created_at: &agent.created_at,
@@ -123,6 +123,16 @@ fn recovery_identity(agent: &Agent) -> crate::operation_rules::RecoveryIdentity<
         runtime_generation: agent.conversation.runtime_generation,
         active_turn: agent.conversation.active_turn,
         operation_fence: agent.operation_fence(),
+        settings: agent
+            .conversation
+            .settings
+            .as_ref()
+            .map(|settings| RecoverySettings {
+                model: &settings.model,
+                reasoning_effort: settings.reasoning_effort,
+                permission_mode: settings.permission_mode,
+                system_prompt: settings.system_prompt.as_deref(),
+            }),
     }
 }
 

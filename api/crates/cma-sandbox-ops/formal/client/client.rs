@@ -826,19 +826,20 @@ pub fn check_first_dispatch_rule(observed: DispatchObservation<'_>, current: Dis
     assert(!observed_absent && current_absent ==> disposition is Refuse);
 }
 
-pub fn check_recovery_identity_rule() {
-    let result = recovery_identity(
-        RecoveryIdentity { agent: "a", owner: "o", created_at: "t", revision: 7, last_seq: 8, conversation: Some("c"), runtime_generation: Some(1), active_turn: Some(2), operation_fence: 4 },
-        RecoveryIdentity { agent: "a", owner: "o", created_at: "t", revision: 8, last_seq: 9, conversation: Some("c"), runtime_generation: Some(1), active_turn: Some(2), operation_fence: 5 },
-        true,
+pub fn check_recovery_identity_rule(observed: RecoveryIdentity<'_>, current: RecoveryIdentity<'_>) {
+    let ghost same_settings_presence = observed.settings.is_some() == current.settings.is_some();
+    let ghost same_permission = !(observed.settings.is_some() && current.settings.is_some())
+        || observed.settings.unwrap().permission_mode == current.settings.unwrap().permission_mode;
+    let ghost fence_matches = observed.operation_fence == current.operation_fence;
+    let retained = recovery_identity(observed, current);
+    assert(retained ==> same_permission); // checks recovery_identity_rule with check_recovery_identity_rule in operation_contracts::recovery_identity_rule
+    assert(retained ==> same_settings_presence && fence_matches);
+
+    let retained = recovery_identity(
+        RecoveryIdentity { agent: "a", owner: "o", created_at: "t", revision: 7, last_seq: 8, conversation: Some("c"), runtime_generation: Some(1), active_turn: Some(2), operation_fence: 4, settings: None },
+        RecoveryIdentity { agent: "a", owner: "o", created_at: "t", revision: 8, last_seq: 9, conversation: Some("c"), runtime_generation: Some(1), active_turn: Some(2), operation_fence: 4, settings: None },
     );
-    assert(!result); // checks recovery_identity_rule with check_recovery_identity_rule in operation_contracts::recovery_identity_rule
-    let result = recovery_identity(
-        RecoveryIdentity { agent: "a", owner: "o", created_at: "t", revision: 7, last_seq: 8, conversation: Some("c"), runtime_generation: Some(1), active_turn: Some(2), operation_fence: 4 },
-        RecoveryIdentity { agent: "a", owner: "o", created_at: "t", revision: 8, last_seq: 9, conversation: Some("c"), runtime_generation: Some(1), active_turn: Some(2), operation_fence: 4 },
-        true,
-    );
-    assert(result);
+    assert(retained);
 }
 
 pub fn check_runtime_protection_rule(sandbox: bool, handle: bool) {

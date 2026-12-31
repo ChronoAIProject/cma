@@ -1,7 +1,10 @@
 //! Decisions made from Agent and reconciliation operation facts.
 
 use cma_sandbox_domain::{
-    first_message_shape::FirstMessageDelivery, lease::ActiveOpLease, status::AgentStatus,
+    first_message_shape::FirstMessageDelivery,
+    lease::ActiveOpLease,
+    profiles::{PermissionLevel, ThinkingEffort},
+    status::AgentStatus,
 };
 
 #[cfg(verus_keep_ghost)]
@@ -273,6 +276,14 @@ pub fn first_dispatch(
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct RecoverySettings<'a> {
+    pub model: &'a str,
+    pub reasoning_effort: ThinkingEffort,
+    pub permission_mode: PermissionLevel,
+    pub system_prompt: Option<&'a str>,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 pub struct RecoveryIdentity<'a> {
     pub agent: &'a str,
     pub owner: &'a str,
@@ -283,15 +294,12 @@ pub struct RecoveryIdentity<'a> {
     pub runtime_generation: Option<u64>,
     pub active_turn: Option<u64>,
     pub operation_fence: u64,
+    pub settings: Option<RecoverySettings<'a>>,
 }
 
-// Rule — A recovery publication requires the same Agent, owner, birth identity, prompt/receiver generation, active turn and work fence, with no regression of durable revisions or sequence.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures recovery_identity_rule(observed, current, same_settings, result)))]
-pub fn recovery_identity(
-    observed: RecoveryIdentity<'_>,
-    current: RecoveryIdentity<'_>,
-    same_settings: bool,
-) -> bool {
+// Rule — A recovery publication requires the same Agent, owner, birth identity, prompt/receiver generation, active turn, work fence and recorded settings, with no regression of durable revisions or sequence.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures recovery_identity_rule(observed, current, result)))]
+pub fn recovery_identity(observed: RecoveryIdentity<'_>, current: RecoveryIdentity<'_>) -> bool {
     let conversation_matches = match (observed.conversation, current.conversation) {
         (None, None) => true,
         (Some(observed), Some(current)) => observed == current,
@@ -306,7 +314,21 @@ pub fn recovery_identity(
         && current.runtime_generation == observed.runtime_generation
         && current.active_turn == observed.active_turn
         && current.operation_fence == observed.operation_fence
-        && same_settings
+        && match (observed.settings, current.settings) {
+            (None, None) => true,
+            (Some(before), Some(after)) => {
+                let system_prompt_matches = match (before.system_prompt, after.system_prompt) {
+                    (None, None) => true,
+                    (Some(before), Some(after)) => before == after,
+                    _ => false,
+                };
+                before.model == after.model
+                    && before.reasoning_effort as u8 == after.reasoning_effort as u8
+                    && before.permission_mode as u8 == after.permission_mode as u8
+                    && system_prompt_matches
+            }
+            _ => false,
+        }
 }
 
 // Rule — A protected Sandbox identity or runtime handle is sufficient to keep a runtime out of orphan cleanup.
