@@ -251,4 +251,13 @@ pub fn check_browser_retry_path(cause: BrowserRetryCause, custody: Option<Result
     assert((cause is Consumption && (custody matches Some(Ok(()))) ==> actual is RefuseUnchangedConsumption) && unchanged is RefuseUnchangedConsumption && changed is Successor && missing is Successor && (published matches BrowserRetryPath::Publication { unchanged: true }) && (replaced matches BrowserRetryPath::Publication { unchanged: false })); // checks browser_retry_path_rule with check_browser_retry_path in standing_selection::browser_retry_refuses_unchanged_consumption_and_keeps_publication_evidence
 }
 
+pub fn check_browser_retry_completion(observed: Result<Option<u64>, u64>, remaining: Option<u128>) {
+    let actual = browser_retry_completion(observed, remaining);
+    let recovered = browser_retry_completion(Ok::<_, u64>(Some(8)), Some(1));
+    let deadline = browser_retry_completion(Ok::<_, u64>(Some(8)), Some(0));
+    let missing = browser_retry_completion(Ok::<Option<u64>, u64>(None), Some(1));
+    let failure = browser_retry_completion(Err::<Option<u64>, _>(7), None);
+    assert((actual matches BrowserRetryCompletion::Recovered(value) ==> observed == Ok(Some(value)) && remaining.is_some() && remaining != Some(0)) && (recovered matches BrowserRetryCompletion::Recovered(value) && value == 8) && deadline is RequireSignIn && missing is RequireSignIn && (failure matches BrowserRetryCompletion::StoreError(error) && error == 7)); // checks browser_retry_completion_rule with check_browser_retry_completion in standing_selection::browser_retry_retains_live_result_or_original_store_error
+}
+
 }

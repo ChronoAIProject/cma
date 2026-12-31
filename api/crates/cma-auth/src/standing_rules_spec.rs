@@ -278,4 +278,16 @@ pub open spec fn browser_retry_path_rule<Error>(
     }
 }
 
+pub open spec fn browser_retry_completion_rule<Output, Error>(
+    observed: Result<Option<Output>, Error>, remaining: Option<u128>,
+    completion: BrowserRetryCompletion<Output, Error>,
+) -> bool {
+    let live = remaining matches Some(nanos) && nanos > 0;
+    match completion {
+        BrowserRetryCompletion::Recovered(output) => live && observed == Ok(Some(output)),
+        BrowserRetryCompletion::StoreError(error) => observed == Err(error),
+        BrowserRetryCompletion::RequireSignIn => observed == Ok(None) || (observed is Ok && !live),
+    }
+}
+
 }

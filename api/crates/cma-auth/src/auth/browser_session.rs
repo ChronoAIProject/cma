@@ -71,7 +71,7 @@ impl AuthState {
                 approval_origin: layer2_core::sandbox::agent_io::ApprovalOrigin::Person,
             }));
         };
-        if state.subject != login.subject {
+        if !crate::account_access_rules::matches_lookup_subject(&login.subject, &state.subject) {
             return Err(StoreError::Malformed(
                 "browser authority crossed its identity boundary".into(),
             ));
@@ -115,13 +115,24 @@ impl AuthState {
                     self.retry_browser_authority(&id, &state, deadline, error, counter),
                 )
                 .await;
-                match retried {
-                    Ok(Ok(Some(result))) if Instant::now() < deadline => {
+                use crate::standing_rules::{browser_retry_completion, BrowserRetryCompletion};
+                let (observed, remaining) = match retried {
+                    Ok(Ok(Some(result))) => (
+                        Ok(Some(result)),
+                        deadline
+                            .checked_duration_since(Instant::now())
+                            .map(|left| left.as_nanos()),
+                    ),
+                    Ok(Err(CustodyError::Store(error))) => (Err(error), None),
+                    _ => (Ok(None), None),
+                };
+                match browser_retry_completion(observed, remaining) {
+                    BrowserRetryCompletion::Recovered(result) => {
                         metrics::counter!(counter, "outcome" => "recovered").increment(1);
                         Some(result)
                     }
-                    Ok(Err(CustodyError::Store(error))) => return Err(error),
-                    _ => {
+                    BrowserRetryCompletion::StoreError(error) => return Err(error),
+                    BrowserRetryCompletion::RequireSignIn => {
                         metrics::counter!(counter, "outcome" => "sign_in_required").increment(1);
                         None
                     }

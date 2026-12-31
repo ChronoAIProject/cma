@@ -1,0 +1,7 @@
+--- a/src/standing_rules_spec.rs
++++ b/src/standing_rules_spec.rs
+@@ -286,3 +286,3 @@
+     match completion {
+-        BrowserRetryCompletion::Recovered(output) => live && observed == Ok(Some(output)),
++        BrowserRetryCompletion::Recovered(output) => observed == Ok(Some(output)),
+         BrowserRetryCompletion::StoreError(error) => observed == Err(error),

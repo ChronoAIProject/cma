@@ -422,3 +422,26 @@ fn browser_retry_refuses_unchanged_consumption_and_keeps_publication_evidence() 
         );
     }
 }
+
+#[test]
+fn browser_retry_retains_live_result_or_original_store_error() {
+    use cma_auth::standing_rules::{browser_retry_completion, BrowserRetryCompletion};
+    assert!(matches!(
+        browser_retry_completion(Ok::<_, u64>(Some(8)), Some(1)),
+        BrowserRetryCompletion::Recovered(8)
+    ));
+    for remaining in [None, Some(0)] {
+        assert!(matches!(
+            browser_retry_completion(Ok::<_, u64>(Some(8)), remaining),
+            BrowserRetryCompletion::RequireSignIn
+        ));
+    }
+    assert!(matches!(
+        browser_retry_completion(Ok::<Option<u64>, u64>(None), Some(1)),
+        BrowserRetryCompletion::RequireSignIn
+    ));
+    assert!(matches!(
+        browser_retry_completion(Err::<Option<u64>, _>(7), None),
+        BrowserRetryCompletion::StoreError(7)
+    ));
+}

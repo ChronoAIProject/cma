@@ -1,0 +1,7 @@
+--- a/src/standing_rules.rs
++++ b/src/standing_rules.rs
+@@ -577,3 +577,3 @@
+     match result {
+-        Ok(Some(output)) if matches!(remaining, Some(nanos) if nanos > 0) => {
++        Ok(Some(output)) if matches!(remaining, Some(_)) => {
+             BrowserRetryCompletion::Recovered(output)

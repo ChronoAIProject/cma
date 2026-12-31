@@ -558,3 +558,27 @@ pub fn browser_retry_path<Error>(
         BrowserRetryCause::Consumption | BrowserRetryCause::Rotation => BrowserRetryPath::Successor,
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum BrowserRetryCompletion<Output, Error> {
+    Recovered(Output),
+    StoreError(Error),
+    RequireSignIn,
+}
+
+// Rule — Recover only a completed retry inside the original deadline, and retain store errors.
+#[cfg_attr(verus_keep_ghost, verus_spec(completion =>
+    ensures browser_retry_completion_rule(result, remaining, completion),
+))]
+pub fn browser_retry_completion<Output, Error>(
+    result: Result<Option<Output>, Error>,
+    remaining: Option<u128>,
+) -> BrowserRetryCompletion<Output, Error> {
+    match result {
+        Ok(Some(output)) if matches!(remaining, Some(nanos) if nanos > 0) => {
+            BrowserRetryCompletion::Recovered(output)
+        }
+        Err(error) => BrowserRetryCompletion::StoreError(error),
+        Ok(_) => BrowserRetryCompletion::RequireSignIn,
+    }
+}
