@@ -63,3 +63,51 @@ fn stored_version(document: &Document) -> StoredRecordVersion<&Bson> {
         None => StoredRecordVersion::Missing,
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bson::doc;
+
+    #[test]
+    fn a_stored_version_keeps_its_own_type_and_value() {
+        let row = |version: Bson| doc! {"document_schema_version": version};
+        for number in [i32::MIN, -1, 0, 3, i32::MAX] {
+            let narrow = row(Bson::Int32(number));
+            assert!(
+                matches!(stored_version(&narrow), StoredRecordVersion::Int32(found) if found == number)
+            );
+            // The same number in the wide type stays wide.
+            let number = i64::from(number);
+            let wide = row(Bson::Int64(number));
+            assert!(
+                matches!(stored_version(&wide), StoredRecordVersion::Int64(found) if found == number)
+            );
+        }
+        for number in [i64::MIN, i64::MAX] {
+            let wide = row(Bson::Int64(number));
+            assert!(
+                matches!(stored_version(&wide), StoredRecordVersion::Int64(found) if found == number)
+            );
+        }
+        for value in [
+            Bson::Double(3.0),
+            Bson::String("3".into()),
+            Bson::Decimal128("3".parse().unwrap()),
+            Bson::DateTime(bson::DateTime::from_millis(3)),
+            Bson::Boolean(true),
+            Bson::Null,
+        ] {
+            let other = row(value.clone());
+            assert!(
+                matches!(stored_version(&other), StoredRecordVersion::Other(found) if *found == value)
+            );
+        }
+        for absent in [doc! {}, doc! {"schema_version": 3}] {
+            assert!(matches!(
+                stored_version(&absent),
+                StoredRecordVersion::Missing
+            ));
+        }
+    }
+}
