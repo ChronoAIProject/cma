@@ -54,6 +54,6 @@ pub fn storage_reserve_is_full(remaining: u64) -> bool {
 #[cfg_attr(verus_keep_ghost, verus_spec(plan =>
     ensures storage_reserve_write_rule(plan),
 ))]
-pub fn storage_reserve_writes() -> ([u8; 64 * 1024], u64) {
+pub fn storage_reserve_writes() -> ([u8; 65_536], u64) {
     ([0xa5; 64 * 1024], RESERVE_BYTES / (64 * 1024))
 }

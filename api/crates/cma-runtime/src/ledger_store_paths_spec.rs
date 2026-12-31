@@ -18,7 +18,7 @@ pub open spec fn storage_reserve_full_rule(remaining: u64) -> bool {
     remaining == 16_777_216
 }
 
-pub open spec fn storage_reserve_write_rule(plan: ([u8; 64 * 1024], u64)) -> bool {
+pub open spec fn storage_reserve_write_rule(plan: ([u8; 65_536], u64)) -> bool {
     &&& plan.0@.len() == 65_536
     &&& plan.1 as int * plan.0@.len() == 16_777_216
     &&& forall |index: int| 0 <= index < plan.0@.len() ==> #[trigger] plan.0@[index] == 0xa5
