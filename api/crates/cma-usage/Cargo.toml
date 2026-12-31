@@ -48,6 +48,20 @@ draft = false
 
 [[package.metadata.cma.does]]
 check = "exports"
+text = "Retain the original measured binding bridge in the caller transaction under exact parent and resource authority."
+items = [
+    "measured_bridge_storage::retain_binding_bridge",
+    "measured_bridge_storage::BridgeResource", "measured_bridge_storage::BridgeResource::runtime_id",
+    "measured_bridge_storage::BridgeResource::runtime_generation", "measured_bridge_storage::BridgeResource::home_id",
+    "measured_bridge_storage::BridgeResource::home_generation", "measured_bridge_storage::BridgeResourceRecord",
+    "measured_bridge_storage::BridgeResourceRecord::bridge_fields", "measured_bridge_storage::BridgeSource",
+    "measured_bridge_storage::BridgeSource::sandbox", "measured_bridge_storage::BridgeSource::owner",
+    "measured_bridge_storage::BridgeSource::resource", "measured_bridge_storage::BridgeError",
+    "measured_bridge_storage::BridgeError::Driver", "measured_bridge_storage::BridgeError::Unavailable",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
 text = "Claim and fence measured inventory leases using exact holder, generation and server-time conditions."
 items = [
     "measured_lease_storage::server_now", "measured_lease_storage::active_filter",

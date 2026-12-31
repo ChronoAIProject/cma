@@ -52,3 +52,5 @@ pub use crate::measured_delivery_plan::*;
 pub use crate::measured_discovery_plan::*;
 
 pub use crate::measured_lease_rules::*;
+
+pub use crate::measured_bridge_plan::*;

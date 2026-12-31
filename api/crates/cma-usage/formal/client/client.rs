@@ -921,3 +921,4 @@ mod billing_format;
 mod measured_delivery;
 mod measured_discovery;
 mod measured_lease;
+mod measured_bridge;

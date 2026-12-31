@@ -1,3 +1,4 @@
+#[path = "bridge_sources.rs"]
 mod bridge;
 mod cli;
 mod completeness;
