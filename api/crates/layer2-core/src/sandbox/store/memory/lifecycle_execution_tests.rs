@@ -245,7 +245,7 @@ async fn all_live_agent_transition_and_logs_commit_atomically() {
     let (store, claimed, agents) = pause_fixture().await;
     let mutation = pause_agents_mutation(&claimed, &agents);
 
-    store.commit_sandbox_lifecycle(mutation).await.unwrap();
+    store.commit_numbered_sandbox_lifecycle(mutation).unwrap();
 
     let stored = store.get_sandbox(&claimed.id).await.unwrap().unwrap();
     assert_eq!(stored.status, SandboxStatus::Pausing);
@@ -314,7 +314,7 @@ async fn pause_publication_checks_the_store_clock_under_current_custody() {
             .begin_pause(NOW.into(), None, lease.clone())
             .unwrap();
         store
-            .commit_sandbox_lifecycle(SandboxLifecycleMutation {
+            .commit_numbered_sandbox_lifecycle(SandboxLifecycleMutation {
                 guard: SandboxMutationGuard::capture(&parent),
                 sandbox: pausing.clone(),
                 agents: Vec::new(),
@@ -325,7 +325,6 @@ async fn pause_publication_checks_the_store_clock_under_current_custody() {
                     to: SandboxStatus::Pausing,
                 }],
             })
-            .await
             .unwrap();
         if !deadline_open {
             lease = lease.take_over("replacement".into(), now_ms).unwrap();
@@ -352,7 +351,7 @@ async fn pause_publication_checks_the_store_clock_under_current_custody() {
             appended_at: NOW.into(),
             events: vec![event.clone()],
         };
-        let outcome = store.commit_sandbox_lifecycle(publication).await;
+        let outcome = store.commit_numbered_sandbox_lifecycle(publication.clone());
         let after = store.get_sandbox(&parent.id).await.unwrap().unwrap();
         let events = store.sandbox_events(&parent.id, 0, 20).await.unwrap();
         if lease_open && deadline_open {
@@ -364,8 +363,17 @@ async fn pause_publication_checks_the_store_clock_under_current_custody() {
             assert_eq!(terminal.kind, event);
         } else {
             assert_eq!(outcome, Err(SandboxStoreError::Conflict));
-            assert_eq!(after, pausing);
+            assert_eq!(after, pausing.clone());
             assert_eq!(events, before);
+            assert_eq!(
+                store.commit_sandbox_lifecycle(publication).await,
+                Err(SandboxStoreError::Conflict),
+            );
+            assert_eq!(store.get_sandbox(&parent.id).await.unwrap(), Some(pausing));
+            assert_eq!(
+                store.sandbox_events(&parent.id, 0, 20).await.unwrap(),
+                before
+            );
         }
     }
 }
