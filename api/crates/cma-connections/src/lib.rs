@@ -13,7 +13,7 @@ mod rules;
 include!("lib_spec.rs");
 
 pub use connections::{
-    router, subscription_store, BrowserConnections, CodexSubscriptions,
+    resolve_repository_scope, router, subscription_store, BrowserConnections, CodexSubscriptions,
     ConnectionAccessRequestLookup, ConnectionAgentFacts, ConnectionBaselineLookup,
     ConnectionBindingSelection, ConnectionError, ConnectionLaunchFacts, ConnectionLaunchLookup,
     ConnectionPrerequisite, ConnectionProfileFacts, ConnectionProfileLookup,
@@ -32,7 +32,3 @@ pub use rules::{
 };
 
 pub mod github;
-
-#[cfg(feature = "test-support")]
-#[doc(hidden)]
-pub use connections::test_support;

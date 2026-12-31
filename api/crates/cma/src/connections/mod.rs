@@ -93,4 +93,6 @@ pub(crate) fn stored_targets(
 #[cfg(test)]
 mod browser_repository_access_tests;
 #[cfg(test)]
+pub(crate) mod browser_test_support;
+#[cfg(test)]
 mod targets_scope_tests;

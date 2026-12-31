@@ -6,7 +6,10 @@ use axum::{
 use tower::ServiceExt as _;
 
 pub(super) fn app(f: &Fixture) -> Router {
-    app_with(f, cma_connections::test_support::authorization_fixture())
+    app_with(
+        f,
+        crate::connections::browser_test_support::authorization_fixture(),
+    )
 }
 
 pub(super) fn app_with(

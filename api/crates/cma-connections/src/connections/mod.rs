@@ -41,8 +41,8 @@ pub use target_resources::{
     ConnectionWorkspaceFacts,
 };
 pub use targets::{
-    ConnectionLaunchFacts, ConnectionLaunchLookup, ConnectionTarget, ConnectionTargets,
-    RepositoryTarget, StoredConnectionTargets,
+    resolve_repository_scope, ConnectionLaunchFacts, ConnectionLaunchLookup, ConnectionTarget,
+    ConnectionTargets, RepositoryTarget, StoredConnectionTargets,
 };
 
 // formal: blocked — Map proved totals to the adapter's typed allocation plan. | admitted_record_copy_preserves_every_optional_field_and_authority
@@ -54,14 +54,4 @@ fn ingress_plan(
         phase,
         &[requested.ok_or(AdmissionRefusal::InvalidPlan { phase })?],
     )
-}
-
-#[cfg(feature = "test-support")]
-pub mod test_support {
-    pub use super::browser::repository_access::{report, RepositoryAccessRequest};
-    pub use super::browser::tests::{
-        authorization_fixture, changing_authorization_fixture, repository_fixture,
-        repository_target,
-    };
-    pub use super::targets::scope::resolve;
 }

@@ -117,7 +117,7 @@ impl ConnectionTargets for StoredConnectionTargets {
         };
         match rules::repository_target_route(scope) {
             RepositoryTargetRoute::ResolveScope((id, services)) => {
-                scope::resolve(
+                resolve_repository_scope(
                     self.provenance.as_ref(),
                     self.baseline.as_ref(),
                     caller,
@@ -150,7 +150,7 @@ impl ConnectionTargets for StoredConnectionTargets {
         };
         require_capability(caller, rules::connection_target_capability(kind))?;
         match target {
-            ConnectionTarget::AgentServiceAccess { id, services } => scope::resolve(
+            ConnectionTarget::AgentServiceAccess { id, services } => resolve_repository_scope(
                 self.provenance.as_ref(),
                 self.baseline.as_ref(),
                 caller,
@@ -238,6 +238,9 @@ fn require_capability(
 
 #[path = "targets_scope.rs"]
 pub(super) mod scope;
+
+#[doc = "Read the owner-bound requirements for an explicit Agent service scope."]
+pub use scope::resolve as resolve_repository_scope;
 
 #[cfg(test)]
 #[path = "targets_access_tests.rs"]

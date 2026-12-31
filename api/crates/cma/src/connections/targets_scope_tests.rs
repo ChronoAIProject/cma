@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use super::target_baseline::SandboxBaselines;
 use cma_connections::{
-    test_support::resolve, ConnectionBaselineLookup, ConnectionError, ConnectionProvenanceLookup,
+    resolve_repository_scope, ConnectionBaselineLookup, ConnectionError, ConnectionProvenanceLookup,
 };
 use layer2_core::sandbox::SandboxPolicy;
 use layer2_core::{sandbox::store::SandboxStore, AgentId, Caller, Capability, ServiceId};
@@ -15,7 +15,7 @@ async fn services(
     id: &AgentId,
     requested: &[String],
 ) -> Result<Vec<ServiceId>, ConnectionError> {
-    resolve(store, baseline, caller, id, requested)
+    resolve_repository_scope(store, baseline, caller, id, requested)
         .await
         .map(|target| target.services)
 }

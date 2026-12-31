@@ -151,18 +151,6 @@ impl BrowserConnections {
         })
     }
 
-    #[cfg(feature = "test-support")]
-    #[doc(hidden)]
-    // formal: no decision — Set the supplied repository broker and scope flag for test fixtures.
-    pub fn configure_repository_for_test(
-        &mut self,
-        repository_access: Arc<dyn RepositoryAccess>,
-        scope_check: bool,
-    ) {
-        self.repository_access = Some(repository_access);
-        self.repository_scope_check = scope_check;
-    }
-
     // formal: blocked — Tokio join! and the async target and broker traits supply observations. use_requirements_first, select_connection_metadata, active_subscription_intent, connection_row_labels and project_requirement_state govern the request plan and row projection. | ready_agent_and_active_handoff_have_distinct_provider_reads
     async fn check(
         &self,
@@ -464,7 +452,9 @@ where
     let started = state.start(&caller, request).await?;
     let mut response = no_store(&started);
     use crate::rules::BrowserSubscriptionDecision;
-    if let Some(decision) = crate::rules::browser_subscription_decision(started.service_id.as_str(), force) {
+    if let Some(decision) =
+        crate::rules::browser_subscription_decision(started.service_id.as_str(), force)
+    {
         response.extensions_mut().insert(match decision {
             BrowserSubscriptionDecision::Start => SubscriptionDecision::Start,
             BrowserSubscriptionDecision::Reconnect => SubscriptionDecision::Reconnect,
@@ -525,6 +515,6 @@ fn check_timing(phase: &'static str, started: std::time::Instant, success: bool)
     );
 }
 
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(test)]
 #[path = "browser_tests.rs"]
 pub(super) mod tests;

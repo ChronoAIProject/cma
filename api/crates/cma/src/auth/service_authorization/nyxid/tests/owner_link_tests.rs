@@ -196,7 +196,7 @@ async fn owner_link_stays_a_review_page_and_every_confirmation_is_its_own_attemp
 async fn owner_link_never_redirects_for_a_target_that_changed_during_the_provider_read() {
     let f = Fixture::new().await;
     // The key and the page read the services twice each, and so does the confirmation.
-    let connections = cma_connections::test_support::changing_authorization_fixture(5);
+    let connections = crate::connections::browser_test_support::changing_authorization_fixture(5);
     let app = relogin::app_with(&f, connections);
     let key = format!("nyxid_ag_{}", random_token());
     let owner = SubjectId::new("owner");
