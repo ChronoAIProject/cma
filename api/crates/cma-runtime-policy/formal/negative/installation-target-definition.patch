@@ -3,5 +3,5 @@
 @@ -28,3 +28,3 @@
  pub open spec fn installation_target_rule<V, L>(state: &PolicyState<V, L>, result: bool) -> bool {
 -    result <==> state is Platform
-+    result <==> (state is Platform || state is Environment)
++    state is Platform ==> result
  }

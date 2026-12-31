@@ -3,5 +3,5 @@
 @@ -107,3 +107,3 @@
  pub open spec fn equal_policy_keys_rule(left: Seq<RuntimeSwitchKey>, right: Seq<RuntimeSwitchKey>, result: bool) -> bool {
 -    result <==> left == right
-+    result <==> left.len() == right.len()
++    left == right ==> result
  }

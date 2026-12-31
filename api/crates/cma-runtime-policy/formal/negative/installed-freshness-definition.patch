@@ -3,5 +3,5 @@
 @@ -75,3 +75,3 @@
  pub open spec fn installed_freshness_rule(stale: bool, age: u128, result: Freshness) -> bool {
 -    result == if stale || age > 30_000_000_000 { Freshness::Stale } else { Freshness::Fresh }
-+    result == if stale || age >= 30_000_000_000 { Freshness::Stale } else { Freshness::Fresh }
++    result == Freshness::Stale ==> stale || age > 30_000_000_000
  }
