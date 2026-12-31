@@ -148,10 +148,8 @@ impl AgentOperationService {
         if self
             .settings_authority
             .as_ref()
-            .and_then(|authority| authority.preferences())
-            .is_some_and(|update| {
-                update.expected_revision() != current.conversation.preferences.revision
-            })
+            .and_then(super::AgentSettingsAuthorization::expected_preferences_revision)
+            .is_some_and(|revision| revision != current.conversation.preferences.revision)
         {
             return Err(AgentOperationError::PreferencesRevisionMismatch);
         }
