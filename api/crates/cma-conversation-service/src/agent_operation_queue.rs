@@ -14,7 +14,7 @@ use super::agent_operation_dispatch::{
     new_operation, next_sequence, operation_log, runtime_target, PreWriteRollback,
     PreparedAgentOperation,
 };
-use super::queued_message::queued_message_origin;
+use layer2_core::sandbox::queued_message_origin;
 use super::store::SandboxMutationGuard;
 use super::{
     Agent, AgentLogKind, AgentOperationError, AgentOperationIntent, AgentOperationReceipt,

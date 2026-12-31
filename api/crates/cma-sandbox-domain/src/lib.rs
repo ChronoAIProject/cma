@@ -19,6 +19,7 @@ pub mod home_backup;
 pub mod lease;
 pub mod pause;
 pub mod placement;
+pub mod queued_message;
 pub mod readiness;
 pub mod status;
 

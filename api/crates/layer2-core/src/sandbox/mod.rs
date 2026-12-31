@@ -404,6 +404,8 @@ pub use queued_message::{
     QueuedAgentMessage, QueuedMessageState, MAX_AGENT_MESSAGE_BYTES, MAX_QUEUED_AGENT_MESSAGES,
     QUEUED_MESSAGE_DISPATCH_GRACE_SECONDS,
 };
+#[doc(hidden)]
+pub use queued_message::queued_message_origin;
 pub use revive::{SandboxReviveCause, SandboxReviveFailureClass};
 pub use rotate::{
     image_rotation_required, SandboxRotationAccounting, SandboxRotationAccountingOutcome,

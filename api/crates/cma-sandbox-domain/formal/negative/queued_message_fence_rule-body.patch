@@ -1,0 +1,7 @@
+--- a/src/queued_message.rs
++++ b/src/queued_message.rs
+@@ -82,3 +82,3 @@
+ pub fn queued_message_fence_valid(state: QueuedMessageState, has_fence: bool) -> bool {
+-    matches!(state, QueuedMessageState::Queued) != has_fence
++    matches!(state, QueuedMessageState::Queued) == has_fence
+ }

@@ -1882,6 +1882,7 @@ items = [
     "sandbox::ProvisioningExecution::validate_successor",
     "sandbox::QUEUED_MESSAGE_DISPATCH_GRACE_SECONDS",
     "sandbox::QueuedAgentMessage",
+    "sandbox::queued_message_origin",
     "sandbox::QueuedAgentMessage::admitted_at",
     "sandbox::QueuedAgentMessage::content",
     "sandbox::QueuedAgentMessage::dispatch_fenced_at",

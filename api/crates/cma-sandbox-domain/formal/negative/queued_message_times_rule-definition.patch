@@ -1,0 +1,7 @@
+--- a/src/queued_message_spec.rs
++++ b/src/queued_message_spec.rs
+@@ -69,3 +69,3 @@
+         None => state is Queued,
+-        Some(None) => false,
++        Some(None) => valid,
+     }

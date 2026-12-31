@@ -9,6 +9,7 @@ publish.workspace = true
 async-trait.workspace = true
 cma-types.workspace = true
 serde.workspace = true
+sha2.workspace = true
 thiserror.workspace = true
 uuid.workspace = true
 
@@ -714,6 +715,54 @@ items = [
     "agent_operation_delivery::RetiredPromptEvidence::failure",
     "agent_operation_delivery::RetiredPromptEvidence::recovered_at",
     "agent_operation_delivery::RetiredPromptEvidence::failed_at",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Define retained queue records and ordered dispatch transitions."
+items = [
+    "queued_message",
+    "queued_message::MAX_AGENT_MESSAGE_BYTES",
+    "queued_message::MAX_QUEUED_AGENT_MESSAGES",
+    "queued_message::QUEUED_MESSAGE_DISPATCH_GRACE_SECONDS",
+    "queued_message::QueuedAgentMessage",
+    "queued_message::same_queued_agent_message",
+    "queued_message::QueuedAgentMessage::admitted_at",
+    "queued_message::QueuedAgentMessage::content",
+    "queued_message::QueuedAgentMessage::dispatch_fenced_at",
+    "queued_message::QueuedAgentMessage::fence_dispatch",
+    "queued_message::QueuedAgentMessage::mark_delivered",
+    "queued_message::QueuedAgentMessage::mark_execution_observed",
+    "queued_message::QueuedAgentMessage::new",
+    "queued_message::QueuedAgentMessage::payload_sha256",
+    "queued_message::QueuedAgentMessage::require_recovery",
+    "queued_message::QueuedAgentMessage::retry_after_pre_write_failure",
+    "queued_message::QueuedAgentMessage::sequence",
+    "queued_message::QueuedAgentMessage::state",
+    "queued_message::QueuedAgentMessage::validate",
+    "queued_message::QueuedMessageAction",
+    "queued_message::QueuedMessageAction::Deliver",
+    "queued_message::QueuedMessageAction::FenceDispatch",
+    "queued_message::QueuedMessageAction::FenceDispatch::0",
+    "queued_message::QueuedMessageAction::RequireRecovery",
+    "queued_message::QueuedMessageAction::RetryPreWrite",
+    "queued_message::QueuedMessageFence",
+    "queued_message::QueuedMessageFence::Keep",
+    "queued_message::QueuedMessageFence::Replace",
+    "queued_message::QueuedMessageFence::Replace::0",
+    "queued_message::QueuedMessageState",
+    "queued_message::QueuedMessageState::Delivered",
+    "queued_message::QueuedMessageState::DispatchFenced",
+    "queued_message::QueuedMessageState::Queued",
+    "queued_message::QueuedMessageState::RecoveryRequired",
+    "queued_message::QueuedMessageTransition",
+    "queued_message::QueuedMessageTransition::fence",
+    "queued_message::QueuedMessageTransition::state",
+    "queued_message::queued_message_content_valid",
+    "queued_message::queued_message_digest_matches",
+    "queued_message::queued_message_fence_valid",
+    "queued_message::queued_message_times_valid",
+    "queued_message::queued_message_transition",
 ]
 
 [[package.metadata.cma.does_not]]
