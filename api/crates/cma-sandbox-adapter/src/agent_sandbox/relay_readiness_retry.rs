@@ -69,7 +69,7 @@ pub fn clear_marker() {
     let _ = MARKER.try_with(|marker| marker.set(None));
 }
 
-// formal: blocked — Run the initial and at most two original delayed opens. | Tokio time and original provider and deadline callbacks | Retain the first unreadable Unavailable result and the exact minimum deadline; only return a retry result after rechecking the work deadline. | relay_readiness_retry::relay_retry_preserves_original_error_and_deadlines
+// formal: blocked — Run the initial and at most two original delayed opens. | Tokio time and original provider and deadline callbacks | Retain the first unreadable Unavailable result and the exact minimum deadline; Recheck work and actual time immediately before opening, and work again before returning a retry result. | relay_readiness_retry::relay_retry_preserves_original_error_and_deadlines
 pub async fn retry_status<T, E, F>(
     trace: RelayTraceIdentity<'_>,
     work_deadline: impl Fn() -> Result<Option<Instant>, E>,
@@ -87,9 +87,9 @@ where
             Ok(retry) => retry,
             Err(result) => return result,
         };
-    let deadline = deadline.min(at + RETRY_BUDGET);
+    let mut deadline = deadline.min(at + RETRY_BUDGET);
     for (retry, delay) in RETRY_DELAYS.into_iter().enumerate() {
-        let deadline = work_deadline()?.map_or(deadline, |work| deadline.min(work));
+        deadline = work_deadline()?.map_or(deadline, |work| deadline.min(work));
         let now = Instant::now();
         let next_open = now + delay;
         if !relay_retry_before_deadline(
@@ -101,11 +101,18 @@ where
             trace.record(retry + 1, started.elapsed(), "open", "deadline", None);
             return Err(first);
         }
-        let result = tokio::time::timeout_at(deadline, async {
-            tokio::time::sleep_until(next_open).await;
-            attempt(open(true)).await
-        })
-        .await;
+        tokio::time::sleep_until(next_open).await;
+        deadline = work_deadline()?.map_or(deadline, |work| deadline.min(work));
+        if !relay_retry_before_deadline(
+            0,
+            deadline
+                .checked_duration_since(Instant::now())
+                .map(|remaining| remaining.as_nanos()),
+        ) {
+            trace.record(retry + 1, started.elapsed(), "open", "deadline", None);
+            return Err(first);
+        }
+        let result = tokio::time::timeout_at(deadline, attempt(open(true))).await;
         match result {
             Ok((result, marker)) => {
                 if let Err(result) =

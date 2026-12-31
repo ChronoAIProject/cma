@@ -163,7 +163,31 @@ fn relay_error_kind(error: &AdapterError) -> RelayErrorKind {
         AdapterError::Unavailable(_) => RelayErrorKind::Unavailable,
         AdapterError::Rejected(_) => RelayErrorKind::Rejected,
         AdapterError::RuntimeCapacity(_) => RelayErrorKind::Capacity,
-        _ => RelayErrorKind::Other,
+        AdapterError::PromptNotWritten(_)
+        | AdapterError::InputAuthorityUnavailable(_)
+        | AdapterError::DesktopStarting
+        | AdapterError::DesktopFailed
+        | AdapterError::NativeClaimNotReady(_)
+        | AdapterError::InitializeWorkspaceDiscarded(_)
+        | AdapterError::AdmittedSandboxSpecDrift
+        | AdapterError::NativePoolConfigurationDrift
+        | AdapterError::NativePoolBindingUidMismatch
+        | AdapterError::NativePoolTargetWatermarkDrift
+        | AdapterError::NativePoolTargetSuperseded
+        | AdapterError::NativePoolDrainUnrecordedClaim
+        | AdapterError::NativePoolDrainAttachedMember
+        | AdapterError::NativePoolDefinitionAbsent { .. }
+        | AdapterError::AccessRevoked
+        | AdapterError::StaleFence { .. }
+        | AdapterError::SkillUpgradeRefused(_)
+        | AdapterError::OperationIdentityConflict(_)
+        | AdapterError::RuntimeLedgerHold(_)
+        | AdapterError::RuntimeStartupHold(_)
+        | AdapterError::AtCapacity(_)
+        | AdapterError::TransactionCleanupCapacityExhausted
+        | AdapterError::Unsupported(_)
+        | AdapterError::RuntimeContractMismatch(_)
+        | AdapterError::RuntimeTargetStartupExited(_) => RelayErrorKind::Other,
     }
 }
 
@@ -190,12 +214,70 @@ fn relay_readiness_error_kind_preserves_existing_variants() {
         })),
         RelayErrorKind::Capacity
     ));
-    assert!(matches!(
-        relay_error_kind(&AdapterError::AtCapacity("unrelated capacity".into())),
-        RelayErrorKind::Other
-    ));
-    assert!(matches!(
-        relay_error_kind(&AdapterError::StaleFence { current_fence: 7 }),
-        RelayErrorKind::Other
-    ));
+    use crate::{
+        agent_sandbox::NativeClaimGuardReason,
+        error::{RuntimeContractMismatch, RuntimeTargetStartupExit},
+        RuntimeStartupFailure, RuntimeStartupFailureClass,
+    };
+    use cma_sandbox_contract::error::{
+        AgentSkillUpgradeRefusal, InitializeWorkspaceFailureEvidence,
+    };
+
+    let other = [
+        AdapterError::PromptNotWritten("prompt".into()),
+        AdapterError::InputAuthorityUnavailable("authority".into()),
+        AdapterError::DesktopStarting,
+        AdapterError::DesktopFailed,
+        AdapterError::NativeClaimNotReady(NativeClaimGuardReason::Pending),
+        AdapterError::InitializeWorkspaceDiscarded(InitializeWorkspaceFailureEvidence {
+            rt_op_id: "a".repeat(64),
+            workspace_id: "workspace-1".into(),
+            name: "workspace".into(),
+            authority_fence: 7,
+            reason: "discarded".into(),
+        }),
+        AdapterError::AdmittedSandboxSpecDrift,
+        AdapterError::NativePoolConfigurationDrift,
+        AdapterError::NativePoolBindingUidMismatch,
+        AdapterError::NativePoolTargetWatermarkDrift,
+        AdapterError::NativePoolTargetSuperseded,
+        AdapterError::NativePoolDrainUnrecordedClaim,
+        AdapterError::NativePoolDrainAttachedMember,
+        AdapterError::NativePoolDefinitionAbsent {
+            pool: false,
+            template: true,
+        },
+        AdapterError::AccessRevoked,
+        AdapterError::StaleFence { current_fence: 7 },
+        AdapterError::SkillUpgradeRefused(AgentSkillUpgradeRefusal::Modified),
+        AdapterError::OperationIdentityConflict("operation".into()),
+        AdapterError::RuntimeLedgerHold("ledger".into()),
+        AdapterError::RuntimeStartupHold(RuntimeStartupFailure::new(
+            RuntimeStartupFailureClass::OutOfMemory,
+            3,
+        )),
+        AdapterError::AtCapacity("unrelated capacity".into()),
+        AdapterError::TransactionCleanupCapacityExhausted,
+        AdapterError::Unsupported("unsupported".into()),
+        AdapterError::RuntimeContractMismatch(RuntimeContractMismatch {
+            image: "fixture".into(),
+            expected: "3".into(),
+            found: Some("2".into()),
+        }),
+        AdapterError::RuntimeTargetStartupExited(RuntimeTargetStartupExit {
+            sandbox_uid: "sandbox".into(),
+            pod_uid: "pod".into(),
+            generation: 1,
+            target_image: "fixture".into(),
+            container_id: "container".into(),
+            exit_code: 2,
+            reason: None,
+        }),
+    ];
+    for error in other {
+        assert!(
+            matches!(relay_error_kind(&error), RelayErrorKind::Other),
+            "{error:?}"
+        );
+    }
 }
