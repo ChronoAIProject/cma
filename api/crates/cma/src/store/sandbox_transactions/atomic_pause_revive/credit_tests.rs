@@ -1,17 +1,18 @@
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use cma_core_store::credit_standing::{
     CreditAdmission, CreditObservation, CreditPreflight, CreditStart, CreditStopAction,
     CreditStopTarget, OwnerCreditStanding,
 };
 use cma_usage::credit_standing::{
-    CreditStandingStore, CreditState, StandingEvidence, StandingRead, StandingUpdate,
-    CREDIT_STANDING_COLLECTION,
+    CreditStandingStore, CreditStandingStoreError, CreditState, StandingEvidence, StandingRead,
+    StandingUpdate, CREDIT_STANDING_COLLECTION,
 };
 use layer2_core::sandbox::store::{SandboxEventStore, SandboxStore};
 use layer2_core::{SandboxId, SubjectId};
 use mongodb::{bson::doc, error::Result, Client, ClientSession};
+use tokio::sync::oneshot;
 
 use crate::store::credit_stop::{CreditInterruptReceipt, CreditPauseProgress};
 use crate::store::sandbox_mongo::MongoSandboxStore;
@@ -27,6 +28,12 @@ struct Standing {
     database: mongodb::Database,
     allow_fence: AtomicBool,
     fenced: AtomicUsize,
+    hold_fence: Mutex<Option<HeldFence>>,
+}
+
+struct HeldFence {
+    read: oneshot::Sender<()>,
+    proceed: oneshot::Receiver<()>,
 }
 
 fn standing_store(database: &mongodb::Database) -> CreditStandingStore {
@@ -126,6 +133,11 @@ impl OwnerCreditStanding for Standing {
             .read_in_session(session, payer.as_str())
             .await
             .unwrap();
+        let hold_fence = self.hold_fence.lock().unwrap().take();
+        if let Some(hold) = hold_fence {
+            hold.read.send(()).unwrap();
+            hold.proceed.await.unwrap();
+        }
         if current.highest_revision != observation.revision {
             return Ok(false);
         }
@@ -137,7 +149,10 @@ impl OwnerCreditStanding for Standing {
                 now_ms,
             )
             .await
-            .map_err(mongodb::error::Error::custom)
+            .map_err(|error| match error {
+                CreditStandingStoreError::Driver(error) => error,
+                error => mongodb::error::Error::custom(error),
+            })
     }
 }
 
@@ -172,6 +187,7 @@ async fn credit_pause_requires_current_standing_and_replays_exact_target() {
         database: database.clone(),
         allow_fence: AtomicBool::new(false),
         fenced: AtomicUsize::new(0),
+        hold_fence: Mutex::new(None),
     });
     store.install_credit_standing(standing.clone()).unwrap();
     let target = CreditStopTarget {
@@ -219,7 +235,21 @@ async fn credit_pause_requires_current_standing_and_replays_exact_target() {
 
     standing.allow_fence.store(true, Ordering::SeqCst);
     let peer = Client::with_uri_str(uri).await.unwrap().database(&name);
-    save_answer(&peer, &active.owner, 10, CreditState::Normal, None).await;
+    let (read, reached_fence) = oneshot::channel();
+    let (resume, proceed) = oneshot::channel();
+    *standing.hold_fence.lock().unwrap() = Some(HeldFence { read, proceed });
+    let (pause, ()) = tokio::join!(
+        store.admit_owner_credit_pause(&target, authority, &[]),
+        async {
+            tokio::time::timeout(std::time::Duration::from_secs(15), reached_fence)
+                .await
+                .expect("Pause reached its original-session standing read")
+                .unwrap();
+            save_answer(&peer, &active.owner, 10, CreditState::Normal, None).await;
+            resume.send(()).unwrap();
+        }
+    );
+    assert_eq!(pause.unwrap(), PendingDrain);
     assert_eq!(
         store
             .admit_owner_credit_pause(&target, authority, &[])
@@ -269,7 +299,7 @@ async fn credit_pause_requires_current_standing_and_replays_exact_target() {
             .unwrap(),
         Admitted
     );
-    assert_eq!(standing.fenced.load(Ordering::SeqCst), 3);
+    assert_eq!(standing.fenced.load(Ordering::SeqCst), 4);
     assert_eq!(fences.count_documents(doc! {}).await.unwrap(), 1);
     assert_eq!(
         store.sandbox_events(&active.id, 0, 20).await.unwrap(),
@@ -309,6 +339,7 @@ async fn credit_pause_verifies_exact_settled_interrupt() {
         database,
         allow_fence: AtomicBool::new(true),
         fenced: AtomicUsize::new(0),
+        hold_fence: Mutex::new(None),
     });
     store.install_credit_standing(standing.clone()).unwrap();
     let authority = store
@@ -463,6 +494,7 @@ async fn credit_interrupt_authority_uses_the_committed_target_after_top_up() {
         database: database.clone(),
         allow_fence: AtomicBool::new(true),
         fenced: AtomicUsize::new(0),
+        hold_fence: Mutex::new(None),
     });
     save_answer(
         &database,
@@ -489,6 +521,23 @@ async fn credit_interrupt_authority_uses_the_committed_target_after_top_up() {
         .await
         .unwrap()
         .unwrap();
+    let mut wrong_generation = target.clone();
+    let CreditStopAction::Interrupt {
+        agent_runtime_generation,
+        ..
+    } = &mut wrong_generation.action
+    else {
+        unreachable!();
+    };
+    *agent_runtime_generation += 1;
+    assert!(matches!(
+        store
+            .reserve_credit_interrupt(&wrong_generation, observed)
+            .await
+            .unwrap(),
+        crate::store::credit_stop::CreditInterruptProgress::TargetChanged
+    ));
+    assert_eq!(standing.fenced.load(Ordering::SeqCst), 0);
     assert!(matches!(
         store
             .reserve_credit_interrupt(&target, observed)
