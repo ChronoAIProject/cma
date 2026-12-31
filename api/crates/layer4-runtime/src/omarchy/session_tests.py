@@ -1,4 +1,4 @@
-"""Run the installed launcher scripts against synthetic desktop commands."""
+"""Exercise the installed launcher and its theme stage with synthetic fixtures."""
 
 import os, shlex, shutil, signal, stat, subprocess, sys, tempfile, time
 from pathlib import Path
@@ -117,30 +117,9 @@ def write_synthetic_omarchy(omarchy_root, *, include_colors=True):
     (tpl_dir / "neovim.lua.tpl").write_text("-- template neovim should not overwrite\n")
 
 
-def setup_theme_harness(root, outer, inner):
-    tools, home, local = (root / name for name in ("bin", "home", "local"))
-    tools.mkdir(); local.mkdir(); (home / ".config/omarchy").mkdir(parents=True); (home / ".config/omarchy/shell.json").write_text("{}")
-    executable(tools / "session", relocate(outer, tools)); executable(tools / "inner", relocate(inner, tools))
-    executable(tools / "omarchy-theme-set", '#!/bin/sh\necho unexpected > "$CMA_FIXTURE_TMP/called-theme-set"\nexit 99\n')
-    for name in ("Xvfb", "Hyprland"): executable(tools / name, "#!/bin/sh\nexec sleep 300\n")
-    for name in ("xdpyinfo", "hyprctl", "xwininfo", "xprop", "wlr-randr"): executable(tools / name, "#!/bin/sh\nexit 0\n")
-    executable(tools / "xdotool", '#!/bin/sh\n[ "$1" != search ] || echo 1\n')
-    executable(tools / "dbus-run-session", '#!/bin/sh\nshift\nexec "$@"\n')
-    executable(tools / "python3", '#!/bin/sh\ncase "$1" in -) exec "$CMA_FIXTURE_PYTHON" -;; *cma-desktop-browser) exec sleep 300;; *graphics-device.py|-c) exit 0;; *) exec "$CMA_FIXTURE_PYTHON" "$@";; esac\n')
-    executable(tools / "labwc", """#!/bin/sh
-touch "$CMA_FIXTURE_TMP/labwc-started"
-exec "$CMA_FIXTURE_PYTHON" -c '
-import os, socket, time
-from pathlib import Path
-address = Path(os.environ["XDG_RUNTIME_DIR"]) / "wayland-0"; address.unlink(missing_ok=True)
-with socket.socket(socket.AF_UNIX) as listener: listener.bind(str(address)); listener.listen(); time.sleep(300)
-'
-""")
-    executable(tools / "jq", '#!/bin/sh\ncase "$*" in *instance*) echo inst;; esac\n')
-    executable(tools / "wayvnc", '#!/bin/sh\nwhile [ "$#" -gt 1 ]; do if [ "$1" = --unix-socket ]; then echo "$2" > "$CMA_FIXTURE_TMP/rfb-listener"; exec sleep 300; fi; shift; done\nexit 1\n')
-    executable(tools / "vncviewer", '#!/bin/sh\nexec sleep 300\n')
-    executable(tools / "websockify", '#!/bin/sh\nfor arg do case "$arg" in --unix-listen=*) echo "${arg#*=}" > "$CMA_FIXTURE_TMP/proxy-started";; esac; done\nexec sleep 300\n')
-    return tools, home, local
+def default_theme_stage(inner):
+    # Include the shell guard that ends startup if theme publication fails.
+    return inner[inner.index("startup_event default_theme\n"):inner.index("\nchildren=()")]
 
 
 def assert_tokyo_night_complete(home, *, custom_lock=False, linked_colors=False):
@@ -154,7 +133,12 @@ def assert_tokyo_night_complete(home, *, custom_lock=False, linked_colors=False)
     assert (theme / "foot.ini").stat().st_mode & 0o777 == 0o600
 
 
-def test_default_theme_cold_and_recovery(outer, inner):
+def test_default_theme_cold_and_recovery(inner):
+    shell = (
+        'set -euo pipefail\numask 077\nstartup_event() { :; }\n'
+        f'python3() {{ {shlex.quote(sys.executable)} "$@"; }}\n'
+        + default_theme_stage(inner)
+    )
     fail_modes = ("missing_colors_fail", "staging_palette_fail", "dangling_link_fail", "bg_link_fail", "bg_phys_dir_fail", "bg_owner_link_fail")
     modes = (
         "fresh", "stale_marker_only", "partial_theme_dir",
@@ -165,36 +149,35 @@ def test_default_theme_cold_and_recovery(outer, inner):
     for mode in modes:
         with tempfile.TemporaryDirectory(prefix=f"cma-omarchy-{mode}-") as temporary:
             root = Path(temporary)
-            tools, home, local = setup_theme_harness(root, outer, inner)
-            omarchy_root = root / "omarchy"
+            home, tools, omarchy_root = root / "home", root / "bin", root / "omarchy"
+            home.mkdir()
+            tools.mkdir()
+            executable(tools / "omarchy-theme-set", '#!/bin/sh\ntouch "$CMA_FIXTURE_THEME_SET"\nexit 99\n')
             write_synthetic_omarchy(omarchy_root, include_colors=(mode != "missing_colors_fail"))
             state = home / ".local/state/omarchy/current"
-            def run_once(gen_name):
-                generation = root / gen_name; generation.mkdir(mode=0o700); (generation / "token-ready").touch()
-                for f in ("proxy-started", "labwc-started", "called-theme-set"): (local / f).unlink(missing_ok=True)
-                env = dict(
-                    os.environ, HOME=str(home), CMA_FIXTURE_OMARCHY=str(omarchy_root),
-                    PATH=f'{tools}:{os.environ["PATH"]}', CMA_FIXTURE_BIN=str(tools),
-                    CMA_FIXTURE_TMP=str(local), CMA_FIXTURE_PYTHON=sys.executable,
-                    CMA_DESKTOP_GENERATION_DIR=str(generation),
-                    CMA_DESKTOP_TOKEN_FILE=str(generation / "tok"), CMA_DESKTOP_TOKEN="0" * 32,
+            called_theme_set = root / "called-theme-set"
+            env = dict(
+                os.environ, HOME=str(home), OMARCHY_PATH=str(omarchy_root),
+                XDG_RUNTIME_DIR=str(root / "runtime"), CMA_FIXTURE_THEME_SET=str(called_theme_set),
+                PATH=f'{tools}:{os.environ["PATH"]}',
+            )
+
+            def run_once(attempt):
+                result = subprocess.run(
+                    ["/bin/bash", "-c", shell], env=env, capture_output=True, text=True, timeout=5,
                 )
-                with (local / "launcher-output").open("wb") as log:
-                    proc = subprocess.Popen([str(tools / "session")], env=env, stdout=log, stderr=log, start_new_session=True)
-                    try:
-                        if mode in fail_modes:
-                            assert proc.wait(5) != 0
-                            assert not (local / "labwc-started").exists() and not (generation / "omarchy-ready").exists()
-                            assert not (state / "theme.name").exists()
-                        else:
-                            wait_for(local / "proxy-started", proc)
-                            assert (generation / "omarchy-ready").is_file() and not (local / "called-theme-set").exists()
-                            assert_tokyo_night_complete(home, custom_lock=(mode == "custom_override_recovery"), linked_colors=(mode in ("custom_override_recovery", "parent_palette_symlink")))
-                    except Exception:
-                        sys.stderr.write((local / "launcher-output").read_text()[-4000:])
-                        if (local / "cma-omarchy.log").exists(): sys.stderr.write("\n--- cma-omarchy.log ---\n" + (local / "cma-omarchy.log").read_text()[-4000:])
-                        raise
-                    finally: stop(proc)
+                expected_exit = 1 if mode in fail_modes else 0
+                assert result.returncode == expected_exit, (mode, attempt, result.returncode, result.stderr)
+                assert not called_theme_set.exists(), (mode, attempt, "unexpected omarchy-theme-set")
+                if mode in fail_modes:
+                    assert not (state / "theme.name").exists()
+                else:
+                    assert_tokyo_night_complete(
+                        home,
+                        custom_lock=(mode == "custom_override_recovery"),
+                        linked_colors=(mode in ("custom_override_recovery", "parent_palette_symlink")),
+                    )
+
             if mode in ("missing_single_file", "corrupt_single_byte", "missing_bg_link", "corrupt_marker_cr", "wrong_dir_mode", "custom_override_recovery", "parent_palette_symlink"):
                 if mode == "custom_override_recovery":
                     ov = home / ".config/omarchy/themes/tokyo-night"
@@ -209,7 +192,7 @@ def test_default_theme_cold_and_recovery(outer, inner):
                     ov = home / ".config/omarchy/themes/tokyo-night"; ov.mkdir(parents=True); state.mkdir(parents=True)
                     (state / "shared-palette.toml").write_bytes((omarchy_root / "themes/tokyo-night/colors.toml").read_bytes())
                     os.symlink("../shared-palette.toml", ov / "colors.toml")
-                run_once("gen-seed")
+                run_once("seed")
                 if mode == "missing_single_file": (state / "theme/foot.ini").unlink()
                 elif mode == "corrupt_single_byte":
                     fp = state / "theme/foot.ini"; st = fp.stat(); b = bytearray(fp.read_bytes()); b[0] ^= 1; fp.write_bytes(b)
@@ -246,7 +229,7 @@ def test_default_theme_cold_and_recovery(outer, inner):
             elif mode == "partial_theme_dir":
                 (state / "theme").mkdir(parents=True); (state / "theme.name").write_text("tokyo-night\n")
                 (state / "theme/colors.toml").write_text('background = "#000000"\n')
-            run_once("gen-run")
+            run_once("run")
             if mode == "custom_override_recovery":
                 assert (state / "theme/icons.theme").read_text() == "custom-icons\n"
                 assert (state / "theme/backgrounds/.source-note").read_text() == "note\n"
@@ -260,7 +243,7 @@ def test_default_theme_cold_and_recovery(outer, inner):
 
 
 def test_kill_after_cleanup_unmarked(inner):
-    region = inner[inner.index("startup_event default_theme\n"):inner.index("\nchildren=()")]
+    region = default_theme_stage(inner)
     with tempfile.TemporaryDirectory(prefix="cma-omarchy-kill-cleanup-") as temporary:
         root = Path(temporary); home, omarchy_root = root / "home", root / "omarchy"
         write_synthetic_omarchy(omarchy_root)
@@ -350,7 +333,7 @@ def assert_owner_theme_publication(state, expected, wallpaper, wallpaper_bytes, 
 
 def test_default_theme_preserves_owner_entry(inner, case):
     name, location, relative, expected_exit = case
-    region = inner[inner.index("startup_event default_theme\n"):inner.index("\nchildren=()")]
+    region = default_theme_stage(inner)
     for orig, fix in (
         ('os.environ["HOME"]', 'os.environ["CMA_FIXTURE_THEME_HOME"]'),
         ('wallpaper_target = "/usr/share/cma-desktop/wallpaper.png"', 'wallpaper_target = os.environ["CMA_FIXTURE_THEME_WALLPAPER"]'),

@@ -80,12 +80,14 @@ export const publicCopy = {
   cancelled: 'This request was cancelled.',
 } as const;
 
+export const githubName = 'GitHub';
+
 export function signupSentence(options: SignupOptions): string {
   if (!options.registerAvailable) return publicCopy.signupClosed;
   if (options.inviteCodeRequired)
     return "New here? Create a NyxID account with an invitation code. You'll come straight back.";
   const names: Readonly<Record<string, string>> = {
-    github: 'GitHub',
+    github: githubName,
     google: 'Google',
     apple: 'Apple',
   };

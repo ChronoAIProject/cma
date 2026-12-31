@@ -13,7 +13,7 @@ import { Button } from '../ui/Button';
 import { IconCloseOutline16 } from '../ui/icons';
 import { Modal } from '../ui/Modal';
 import { recoverFocus } from '../ui/plate';
-import { ServicePicker } from '../profiles/pickers/ServicePicker';
+import { ServicePickerFields } from '../profiles/pickers/ServicePicker';
 import type { AccessServiceScope } from './accessPresentation';
 import type { useScopeConnections } from './scopeConnections';
 import styles from './AccessRequestDialog.module.css';
@@ -54,19 +54,18 @@ export function LegacyConnectionStatus({
 }
 
 export function AdditionalAccessServices({
-  agentId,
   value,
   excluded,
   ...picker
-}: Pick<ComponentProps<typeof ServicePicker>, 'catalog' | 'value' | 'onChange' | 'disabled'> & {
-  readonly agentId: string;
+}: Pick<
+  ComponentProps<typeof ServicePickerFields>,
+  'catalog' | 'services' | 'value' | 'onChange' | 'disabled'
+> & {
   readonly excluded: readonly string[];
 }) {
   return (
-    <ServicePicker
+    <ServicePickerFields
       {...picker}
-      catalogView="requestable"
-      catalogScope={agentId}
       excluded={excluded}
       value={value.filter((id) => !excluded.includes(id))}
       help="Choose additional services for this task."
@@ -76,7 +75,8 @@ export function AdditionalAccessServices({
 
 export type AccessReview =
   | { readonly kind: 'approve'; readonly allowed: boolean }
-  | { readonly kind: 'connect' | 'checking' | 'unlisted' | 'unavailable' | 'storage' }
+  | { readonly kind: 'unlisted'; readonly message?: string }
+  | { readonly kind: 'connect' | 'checking' | 'unavailable' | 'storage' }
   | { readonly kind: 'saving' | 'uncertain'; readonly choice: Decision };
 
 export function AccessOutcome({ status }: { readonly status: 'succeeded' | 'denied' }) {
@@ -157,7 +157,7 @@ export function AccessRequestPresentation({
   readonly onDecide: (choice: Decision) => void;
   readonly children?: ReactNode;
 }) {
-  const title = 'Allow service access?';
+  const title = scope.missingServices?.title ?? 'Allow service access?';
   const limited =
     review.kind === 'unlisted' || review.kind === 'unavailable' || review.kind === 'storage';
   const summary = limited ? undefined : scope.additions.map(({ label }) => label).join(', ');
@@ -199,7 +199,7 @@ export function AccessRequestPresentation({
             <p className={styles.meta}>These services are shared by all Agents in this Sandbox.</p>
           </>
         ) : null}
-        {limited ? <ReviewStatus review={review} service={summary} /> : null}
+        {limited ? <ReviewStatus review={review} /> : null}
         <AccessScopeReview scope={scope} />
         {!limited ? <ReviewStatus review={review} service={summary} /> : null}
         {children}
@@ -288,7 +288,10 @@ function reviewMessage(review: AccessReview, service: string | undefined) {
     case 'checking':
       return 'Checking service connection…';
     case 'unlisted':
-      return 'This service isn’t listed for this account. No new access can be granted.';
+      return (
+        review.message ??
+        'This service isn’t listed for this account. No new access can be granted.'
+      );
     case 'unavailable':
       return 'Couldn’t verify service access.';
     case 'storage':
