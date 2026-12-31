@@ -469,6 +469,44 @@ async fn binding_key_barriers_require_exact_evidence() {
     assert_eq!(reads.classify("fixture-hash").await, Err(refusal));
     assert_eq!(require_unique_index(true), Ok(()));
 
+    use mongodb::bson::doc;
+    let (peer_client, mut commands, peer) = mongo_peer::start([
+        mongo_peer::find_reply("bindings", Some(doc! {"_id": "present"})),
+        mongo_peer::find_reply("bindings", None),
+        mongo_peer::find_reply("bindings", Some(doc! {"_id": "current"})),
+    ])
+    .await;
+    let records = peer_client.database("retry_fixture").collection("bindings");
+    let reads = BindingKeyReader::new(&peer_client, &records, true);
+    assert_eq!(reads.contains("exact-key").await, Ok(true));
+    assert_eq!(reads.find_live("exact-key").await, Ok(None));
+    assert_eq!(reads.classify("exact-key").await, Ok(true));
+    let present = commands.recv().await.unwrap();
+    let live = commands.recv().await.unwrap();
+    let current = commands.recv().await.unwrap();
+    assert_eq!(
+        present.get_document("filter").unwrap(),
+        &doc! {"$or": [{"record.key_sha256": "exact-key"}, {"key_history": "exact-key"}]}
+    );
+    assert_eq!(
+        live.get_document("filter").unwrap(),
+        &doc! {"record.key_sha256": "exact-key", "record.state.status": {"$ne": "retired"}}
+    );
+    assert_eq!(
+        current.get_document("filter").unwrap(),
+        &doc! {"record.key_sha256": "exact-key"}
+    );
+    assert_eq!(
+        current.get_document("projection").unwrap(),
+        &doc! {"_id": 1}
+    );
+    assert_eq!(current.get_i32("maxTimeMS").unwrap(), 750);
+    let concern = current.get_document("readConcern").unwrap();
+    assert_eq!(concern.get_str("level").unwrap(), "linearizable");
+    assert!(!concern.contains_key("afterClusterTime"));
+    assert!(commands.try_recv().is_err());
+    peer.abort();
+
     let mut session = client
         .start_session()
         .causal_consistency(true)
