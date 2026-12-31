@@ -68,7 +68,8 @@ async fn bound_message_revive_requires_fresh_payer_standing_and_replay_skips_it(
             && outcome.sandbox.status == SandboxStatus::Reviving)
     );
     let committed = fixture.documents().await;
-    let calls = vec![("preflight", payer.clone()), ("session", payer)].repeat(3);
+    let calls = ["preflight", "session", "preflight", "session", "preflight", "session"]
+        .map(|phase| (phase, payer.clone()));
     assert_eq!(standing.calls(), calls);
 
     standing.set(CreditAdmission::Restricted);

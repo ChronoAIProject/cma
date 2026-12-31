@@ -68,11 +68,7 @@ async fn retained_grant_checks_fresh_standing_before_start_and_replays_its_recei
         Some(&receipt)
     );
     let committed = rows(&store, &sandbox).await;
-    let calls = vec![
-        ("preflight", request.owner.clone()),
-        ("session", request.owner.clone()),
-    ]
-    .repeat(2);
+    let calls = ["preflight", "session", "preflight", "session"].map(|phase| (phase, request.owner.clone()));
     assert_eq!(standing.calls(), calls);
 
     standing.set(CreditAdmission::Restricted);

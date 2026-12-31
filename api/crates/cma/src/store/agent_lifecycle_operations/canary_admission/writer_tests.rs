@@ -482,7 +482,7 @@ async fn canary_redemption_checks_payer_before_consuming_the_grant_and_replays_o
     let created = store.redeem_canary(&database, request()).await.unwrap();
     assert!(matches!(&created, CreateResult::Created(_)));
     let id = operation_id(created);
-    let calls = vec![("preflight", owner.clone()), ("session", owner.clone())].repeat(2);
+    let calls = ["preflight", "session", "preflight", "session"].map(|phase| (phase, owner.clone()));
     assert_eq!(standing.calls(), calls);
 
     standing.set(CreditAdmission::Restricted);

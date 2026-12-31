@@ -4,6 +4,8 @@ use async_trait::async_trait;
 use layer2_core::{AgentId, SandboxId, SubjectId};
 use mongodb::{error::Result, ClientSession};
 
+pub use cma_sandbox_domain::owner_pause;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CreditStart {
     Ordinary,

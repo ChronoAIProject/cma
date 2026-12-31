@@ -436,11 +436,7 @@ async fn consented_revival_requires_fresh_standing_and_replays_exact_operation()
             .in_flight_operation()
             .map(|operation| operation.op_id.as_str())
     );
-    let calls = vec![
-        ("preflight", original.owner.clone()),
-        ("session", original.owner.clone()),
-    ]
-    .repeat(2);
+    let calls = ["preflight", "session", "preflight", "session"].map(|phase| (phase, original.owner.clone()));
     assert_eq!(standing.calls(), calls);
 
     standing.set(CreditAdmission::Restricted);

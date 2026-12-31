@@ -46,11 +46,7 @@ async fn launch_grant_repair_checks_fresh_credit_and_replays_without_rechecking(
     );
     let committed_events = store.sandbox_events(&failed.id, 0, 20).await.unwrap();
     assert_eq!(committed_events.len(), original_events.len() + 1);
-    let calls = vec![
-        ("preflight", failed.owner.clone()),
-        ("session", failed.owner.clone()),
-    ]
-    .repeat(2);
+    let calls = ["preflight", "session", "preflight", "session"].map(|phase| (phase, failed.owner.clone()));
     assert_eq!(standing.calls(), calls);
 
     standing.set(CreditAdmission::Restricted);

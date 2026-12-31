@@ -381,7 +381,8 @@ async fn retained_message_skips_credit_refresh_and_still_rejects_a_conflicting_r
         store.reserve_command(fresh.clone()).await,
         Err(CommandLedgerError::CreditRestricted)
     );
-    assert_eq!(standing.calls(), original_calls.repeat(2));
+    let repeated = original_calls.iter().chain(&original_calls).cloned().collect::<Vec<_>>();
+    assert_eq!(standing.calls(), repeated);
     assert!(store
         .get_admitted_command(&fresh.scope(), &fresh.key_sha256)
         .await

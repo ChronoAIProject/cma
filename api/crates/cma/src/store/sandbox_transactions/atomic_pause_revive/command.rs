@@ -13,8 +13,7 @@ use crate::store::{
     transaction_terminal::{with_member_permit, GuardedTerminal as _},
 };
 use cma_am_mongo_primitives::guarded::lifecycle_admission_filter;
-use cma_core_store::credit_standing::CreditPreflight;
-use cma_sandbox_domain::owner_pause::revive_may_write;
+use cma_core_store::credit_standing::{owner_pause::revive_may_write, CreditPreflight};
 use layer2_core::agent_ownership::WorkScope;
 use layer2_core::sandbox::control::SandboxControlRecord;
 use layer2_core::sandbox::lifecycle::{AdmissionRequest, MajorOpKind};

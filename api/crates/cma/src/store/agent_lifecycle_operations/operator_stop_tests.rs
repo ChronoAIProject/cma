@@ -327,7 +327,7 @@ async fn lifecycle_admission_refuses_credit_without_a_ticket_and_replays_an_exis
     else {
         panic!("new durable operation expected");
     };
-    let calls = vec![("preflight", owner.clone()), ("session", owner.clone())].repeat(2);
+    let calls = ["preflight", "session", "preflight", "session"].map(|phase| (phase, owner.clone()));
     assert_eq!(standing.calls(), calls);
     standing.set(CreditAdmission::Restricted);
     let CreateResult::Existing(row) = store

@@ -317,11 +317,7 @@ async fn durable_revive_reservation_checks_fresh_credit_after_exact_replay() {
         .await
         .unwrap();
     assert!(queued.queued());
-    let calls = vec![
-        ("preflight", paused.owner.clone()),
-        ("session", paused.owner.clone()),
-    ]
-    .repeat(2);
+    let calls = ["preflight", "session", "preflight", "session"].map(|phase| (phase, paused.owner.clone()));
     assert_eq!(standing.calls(), calls);
 
     standing.set(CreditAdmission::Restricted);

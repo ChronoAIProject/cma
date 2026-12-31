@@ -205,10 +205,10 @@ async fn apply(
     {
         return Err(conflict());
     }
-    let parent_id = workspace.sandbox_id.as_str();
+    let parent_id = workspace.sandbox_id.clone();
     let parent = store
         .sandboxes
-        .find_one(doc! {"_id": parent_id, "ledger_maintenance": {"$exists": false}})
+        .find_one(doc! {"_id": parent_id.as_str(), "ledger_maintenance": {"$exists": false}})
         .session(&mut *session)
         .await
         .map_err(ApplyError::Driver)?
@@ -235,7 +235,7 @@ async fn apply(
         .await
         .map_err(ApplyError::Driver)?
         .map_err(ApplyError::Domain)?;
-    lock_sandbox(store, parent_id, session)
+    lock_sandbox(store, parent_id.as_str(), session)
         .await
         .map_err(|error| {
             if matches!(

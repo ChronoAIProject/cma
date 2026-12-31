@@ -53,11 +53,7 @@ async fn queued_image_rotation_checks_fresh_standing_and_replays_its_revive() {
         store.sandbox_events(&paused.id, 0, 10).await.unwrap().len(),
         1
     );
-    let calls = vec![
-        ("preflight", paused.owner.clone()),
-        ("session", paused.owner.clone()),
-    ]
-    .repeat(2);
+    let calls = ["preflight", "session", "preflight", "session"].map(|phase| (phase, paused.owner.clone()));
     assert_eq!(standing.calls(), calls);
 
     standing.set(CreditAdmission::Restricted);
@@ -107,11 +103,7 @@ async fn custom_migration_checks_fresh_standing_and_preserves_exact_replay() {
         &request.migration.target_image,
     )
     .await;
-    let calls = vec![
-        ("preflight", original.owner.clone()),
-        ("session", original.owner.clone()),
-    ]
-    .repeat(2);
+    let calls = ["preflight", "session", "preflight", "session"].map(|phase| (phase, original.owner.clone()));
     assert_eq!(standing.calls(), calls);
 
     standing.set(CreditAdmission::Restricted);
