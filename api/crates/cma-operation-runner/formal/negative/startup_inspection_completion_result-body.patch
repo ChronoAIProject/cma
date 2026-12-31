@@ -1,0 +1,9 @@
+--- a/src/receiver.rs
++++ b/src/receiver.rs
+@@ -200,5 +200,5 @@
+ ) -> StartupInspectionCompletion {
+     let record_startup = matches!(lease.phase, OpExecPhase::Executing);
+-    let confirm_handoff = reply.is_ok() && startup_inspection_needs_confirmation(lease);
++    let confirm_handoff = startup_inspection_needs_confirmation(lease);
+     StartupInspectionCompletion {
+         record_startup,

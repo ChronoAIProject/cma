@@ -184,6 +184,28 @@ pub fn startup_inspection_needs_confirmation(lease: LeaseObservation<'_>) -> boo
     matches!(lease.phase, OpExecPhase::Executing) && startup_lease_is_successor(&lease)
 }
 
+/// Observations and confirmation to apply after inspecting the claimed runtime.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub struct StartupInspectionCompletion {
+    pub record_startup: bool,
+    pub confirm_handoff: bool,
+}
+
+/// Rule — Record every executing inspection result. Confirm only a successful executing inspection at a fence newer than admission.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures startup_inspection_completion_result(lease, reply, result)))]
+pub fn startup_inspection_completion<Runtime, Error>(
+    lease: LeaseObservation<'_>,
+    reply: &Result<Runtime, Error>,
+) -> StartupInspectionCompletion {
+    let record_startup = matches!(lease.phase, OpExecPhase::Executing);
+    let confirm_handoff = reply.is_ok() && startup_inspection_needs_confirmation(lease);
+    StartupInspectionCompletion {
+        record_startup,
+        confirm_handoff,
+    }
+}
+
 /// Rule — A startup lease is a successor exactly when its current fence exceeds the original.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures startup_lease_successor_result(lease, result)))]
 pub fn startup_lease_is_successor(lease: &LeaseObservation<'_>) -> bool {

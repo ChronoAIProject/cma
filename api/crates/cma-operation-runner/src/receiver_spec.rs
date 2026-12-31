@@ -172,6 +172,14 @@ pub open spec fn startup_inspection_confirmation_result(lease: LeaseObservation<
     &&& (result ==> lease.phase is Executing && lease.origin < lease.fence)
 }
 
+pub open spec fn startup_inspection_completion_result<Runtime, Error>(
+    lease: LeaseObservation<'_>, reply: &Result<Runtime, Error>,
+    result: StartupInspectionCompletion,
+) -> bool {
+    &&& (result.record_startup <==> lease.phase is Executing)
+    &&& (result.confirm_handoff <==> lease.phase is Executing && lease.origin < lease.fence && reply is Ok)
+}
+
 pub open spec fn startup_lease_successor_result(lease: &LeaseObservation<'_>, result: bool) -> bool {
     &&& (lease.origin < lease.fence ==> result)
     &&& (result ==> lease.origin < lease.fence)

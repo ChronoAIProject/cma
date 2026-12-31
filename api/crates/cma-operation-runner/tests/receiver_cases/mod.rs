@@ -369,6 +369,61 @@ fn startup_inspection_confirms_only_a_new_executing_fence() {
 }
 
 #[test]
+fn startup_inspection_records_failures_and_confirms_successful_takeovers() {
+    use cma_operation_runner::receiver::{startup_inspection_completion, StartupInspectionCompletion};
+
+    let mut original = ActiveOpLease::successor(
+        None,
+        "op".into(),
+        MajorOpKind::StartAgent,
+        "member".into(),
+        100,
+    )
+    .unwrap();
+    let success = Ok::<u8, u8>(3);
+    let refusal = Err::<u8, u8>(4);
+    for (phase, record_startup, confirm_successor) in [
+        (OpExecPhase::Executing, true, true),
+        (OpExecPhase::FencingRollback, false, false),
+    ] {
+        original.phase = phase;
+        let successor = original.take_over("successor".into(), 200).unwrap();
+        for reply in [&success, &refusal] {
+            assert_eq!(
+                startup_inspection_completion(original.observe(), reply),
+                StartupInspectionCompletion {
+                    record_startup,
+                    confirm_handoff: false,
+                },
+            );
+            let mut older = successor.observe();
+            older.fence = older.origin - 1;
+            assert_eq!(
+                startup_inspection_completion(older, reply),
+                StartupInspectionCompletion {
+                    record_startup,
+                    confirm_handoff: false,
+                },
+            );
+        }
+        assert_eq!(
+            startup_inspection_completion(successor.observe(), &success),
+            StartupInspectionCompletion {
+                record_startup,
+                confirm_handoff: confirm_successor,
+            },
+        );
+        assert_eq!(
+            startup_inspection_completion(successor.observe(), &refusal),
+            StartupInspectionCompletion {
+                record_startup,
+                confirm_handoff: false,
+            },
+        );
+    }
+}
+
+#[test]
 fn startup_successor_fence_comes_from_the_retained_lease() {
     let mut original = ActiveOpLease::successor(
         None,

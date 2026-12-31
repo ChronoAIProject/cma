@@ -1,5 +1,5 @@
 use cma_operation_runner::receiver::{agent_stop_workspace, agent_worker_route, native_claim_home_policy, AgentWorkerRoute};
-use cma_operation_runner::receiver::startup_direct_confirmation;
+use cma_operation_runner::receiver::{startup_direct_confirmation, startup_inspection_completion};
 use cma_sandbox_domain::status::WorkspaceStatus;
 use cma_runtime_wire::home_volume::{HomeVolumeMode, HomeVolumePolicy};
 use cma_operation_runner::fenced_timeout::{OperationResource, ProviderObjectVersion, QuiescenceTarget};
@@ -396,6 +396,23 @@ pub fn check_startup_inspection_confirmation(lease: LeaseObservation<'_>) {
     let confirmed = startup_inspection_needs_confirmation(lease);
     assert(confirmed ==> phase is Executing);
     assert(fence != origin ==> (confirmed <==> phase is Executing && fence > origin));
+}
+
+pub fn check_startup_inspection_completion(lease: LeaseObservation<'_>, reply: &Result<u8, u8>) {
+    let fresh = LeaseObservation { phase: OpExecPhase::Executing, fence: 7, origin: 7, ..lease };
+    let successor = LeaseObservation { fence: 8, ..fresh };
+    let rolling_back = LeaseObservation { phase: OpExecPhase::FencingRollback, ..successor };
+    let failed = startup_inspection_completion(LeaseObservation { ..successor }, &Err::<u8, u8>(4));
+    let continued = startup_inspection_completion(successor, &Ok::<u8, u8>(3));
+    let admitted = startup_inspection_completion(fresh, &Ok::<u8, u8>(3));
+    let rollback = startup_inspection_completion(rolling_back, &Ok::<u8, u8>(3));
+    let ghost supplied = lease;
+    let observed = startup_inspection_completion(lease, reply);
+    let ghost records_exactly_executing = observed.record_startup <==> supplied.phase is Executing;
+    assert(failed.record_startup && records_exactly_executing); // checks startup_inspection_completion_result with check_startup_inspection_completion in receiver_cases::startup_inspection_records_failures_and_confirms_successful_takeovers
+    assert(!failed.confirm_handoff && continued.confirm_handoff);
+    assert(!admitted.confirm_handoff && !rollback.confirm_handoff);
+    assert(observed.confirm_handoff <==> supplied.phase is Executing && supplied.origin < supplied.fence && reply is Ok);
 }
 
 pub fn check_startup_lease_successor(lease: &LeaseObservation<'_>) {

@@ -1,0 +1,9 @@
+--- a/src/receiver_spec.rs
++++ b/src/receiver_spec.rs
+@@ -177,5 +177,5 @@
+     result: StartupInspectionCompletion,
+ ) -> bool {
+-    &&& (result.record_startup <==> lease.phase is Executing)
++    &&& (result.record_startup ==> lease.phase is Executing)
+     &&& (result.confirm_handoff <==> lease.phase is Executing && lease.origin < lease.fence && reply is Ok)
+ }

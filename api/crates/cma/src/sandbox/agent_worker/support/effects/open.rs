@@ -11,7 +11,7 @@ use cma_operation_runner::fenced_timeout::{
     StartupOpenPinRefusal, StartupOpenRoute,
 };
 use cma_operation_runner::receiver::{
-    startup_conversation_generation, startup_inspection_needs_confirmation,
+    startup_conversation_generation, startup_inspection_completion,
     startup_open_request_matches, startup_provenance_matches, StartupOpenIdentity, StartupProvenance,
 };
 use layer3_adapter::codex::{render_open_agent_plan, CodexConfig};
@@ -23,8 +23,8 @@ use layer3_adapter::wire::v4::{
 use layer3_adapter::{AdapterError, AgentHomeRequest, RuntimeHandle};
 
 use super::{
-    ActiveOpLease, AgentOpenError, AgentOperationClaim, AgentWorker,
-    OpExecPhase, PhaseBError, SandboxStoreError, VerifiedAgentOpen,
+    ActiveOpLease, AgentOpenError, AgentOperationClaim, AgentWorker, PhaseBError,
+    SandboxStoreError, VerifiedAgentOpen,
 };
 use crate::sandbox::agent_worker::support::lifecycle_failure::StartupAttemptPersistence;
 use crate::sandbox::agent_worker::{
@@ -386,7 +386,7 @@ impl AgentOperationClaim {
         worker.retain_startup_timing(&startup.agent.id, timing.finish());
         Ok(verified)
     }
-    // formal: blocked — Await runtime inspection before applying startup_inspection_needs_confirmation to the observed lease and awaiting Store confirmation.
+    // formal: blocked — Await runtime inspection, then apply receiver::startup_inspection_completion to the original result and observed lease before telemetry and the optional Store confirmation.
     pub(in crate::sandbox::agent_worker::support) async fn inspect_claimed_runtime(
         &self,
         worker: &AgentWorker,
@@ -407,13 +407,14 @@ impl AgentOperationClaim {
             ),
         )
         .await;
-        if lease.phase == OpExecPhase::Executing {
+        let completion = startup_inspection_completion(lease.observe(), &inspected);
+        if completion.record_startup {
             worker.observe_runtime_startup(&startup.sandbox, started, &inspected);
         }
         let (runtime, _) = inspected?;
         // A fresh StartAgent claim (op_fence == originating_fence) cannot have
         // consumed an inspection park; only a retry claim can carry one.
-        if startup_inspection_needs_confirmation(lease.observe()) {
+        if completion.confirm_handoff {
             worker
                 .confirm_inspection(&startup.agent, &startup.sandbox, lease)
                 .await
