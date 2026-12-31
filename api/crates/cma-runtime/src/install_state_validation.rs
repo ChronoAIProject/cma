@@ -118,12 +118,12 @@ fn invalid(detail: impl Into<String>) -> RuntimeError {
     RuntimeError::rejected("install_state_invalid", detail)
 }
 
-// formal: core — Decode the journal bytes read through the checked bounds. | read_state_bytes
+// formal: core — Decode the journal bytes read through the checked bounds. | install_state_rules::install_file_bound
 pub(crate) fn read_record(path: &Path) -> Result<InstallRecord> {
     serde_json::from_slice(&read_state_file(path)?).map_err(|error| invalid(error.to_string()))
 }
 
-// formal: core — Open the filesystem entry without following symlinks and read it through the checked bounds. | read_state_bytes
+// formal: core — Open the filesystem entry without following symlinks and read it through the checked bounds. | install_state_rules::install_file_bound
 pub(crate) fn read_state_file(path: &Path) -> Result<Vec<u8>> {
     let mut options = OpenOptions::new();
     options.read(true);
@@ -138,7 +138,7 @@ pub(crate) fn read_state_file(path: &Path) -> Result<Vec<u8>> {
     read_state_bytes(&mut file)
 }
 
-// formal: core — Apply the checked metadata and byte bounds around the filesystem read. | install_file_bound
+// formal: core — Apply the checked metadata and byte bounds around the filesystem read. | install_state_rules::install_file_bound
 fn read_state_bytes(file: &mut File) -> Result<Vec<u8>> {
     let metadata = file
         .metadata()

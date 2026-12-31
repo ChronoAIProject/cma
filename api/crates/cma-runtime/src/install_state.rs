@@ -196,7 +196,7 @@ pub(crate) fn validate_request(request: &InstallIntent) -> Result<()> {
     validate_commands(&request.commands)
 }
 
-// formal: core — Apply the checked recovery plan to the observed installation record. | install_recovery
+// formal: core — Apply the checked recovery plan to the observed installation record. | install_state_rules::install_recovery
 pub(crate) fn recover(config: &RuntimeConfig) -> Result<RecoveryState> {
     let record = load(config)?.map(|record| match record {
         InstallRecord::Started { request, .. } => InstallRecoveryInput::Started(request),
@@ -435,7 +435,7 @@ fn ensure_state_directory(config: &RuntimeConfig) -> Result<PathBuf> {
     Ok(directory)
 }
 
-// formal: core — Convert the filename bytes and map the checked classification to the existing error. | install_filename
+// formal: core — Convert the filename bytes and map the checked classification to the existing error. | install_state_rules::install_filename
 fn classify(name: &str) -> Result<InstallFile> {
     install_filename(name.as_bytes())
         .ok_or_else(|| invalid("installation state directory contains an unknown file"))
@@ -476,7 +476,7 @@ pub(crate) fn state_io(operation: &'static str, error: std::io::Error) -> Runtim
     RuntimeError::unavailable("install_state_unavailable", format!("{operation}: {error}"))
 }
 
-// formal: core — Project the checked filename classification for inspection callers. | install_filename
+// formal: core — Project the checked filename classification for inspection callers. | install_state_rules::install_filename
 pub(crate) fn inspection_temporary_name(name: &str) -> Result<bool> {
     classify(name).map(|kind| kind == InstallFile::Temporary)
 }
@@ -540,7 +540,7 @@ fn record_view<'a>(
     }
 }
 
-// formal: core — Compare both decoded records and their ordered command projections. | install_record_matches
+// formal: core — Compare both decoded records and their ordered command projections. | install_state_rules::install_record_matches
 fn records_match(left: &InstallRecord, right: &InstallRecord) -> bool {
     install_record_matches(
         record_view(left, &record_commands(left)),
