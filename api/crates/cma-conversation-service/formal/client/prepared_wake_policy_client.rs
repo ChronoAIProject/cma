@@ -1,4 +1,4 @@
-use cma_conversation_service::prepared_wake_policy::{prepared_bucket_owned, prepared_handoff_available, prepared_wake_route, WakePlan, WakeRoute};
+use cma_conversation_service::prepared_wake_policy::{prepared_bucket_owned, prepared_handoff_available, prepared_reply, prepared_wake_route, WakePlan, WakeRoute};
 use vstd::prelude::*;
 
 verus! {
@@ -34,6 +34,17 @@ pub fn check_prepared_wake_route(peer: u64) {
     let view = prepared_wake_route::<u64>(WakeRoute::NoCurrentView);
     let unrouted = prepared_wake_route::<u64>(WakeRoute::Unrouted);
     assert(local == WakePlan::Hold { notify: true, log_missing_owner: false } && view == WakePlan::Hold { notify: false, log_missing_owner: true } && unrouted == WakePlan::Hold { notify: false, log_missing_owner: false });
+}
+
+pub fn check_prepared_reply(status: u16) {
+    let accepted = prepared_reply(204);
+    let unsupported = prepared_reply(404);
+    let backpressure = prepared_reply(429);
+    assert(accepted is Accepted && unsupported is Unsupported && backpressure is Backpressure); // checks prepared_reply_rule with check_prepared_reply in prepared_wake_policy::prepared_receipt_replies_keep_distinct_retained_outcomes
+    let refused = prepared_reply(200);
+    assert(refused is Refused);
+    let actual = prepared_reply(status);
+    assert((actual is Accepted) <==> status == 204);
 }
 
 }

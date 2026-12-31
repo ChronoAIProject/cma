@@ -1,0 +1,5 @@
+--- a/src/prepared_wake_policy_spec.rs
++++ b/src/prepared_wake_policy_spec.rs
+@@ -29,1 +29,1 @@
+-        PreparedReply::Refused => status != 204 && status != 404 && status != 429,
++        PreparedReply::Refused => status != 404 && status != 429,

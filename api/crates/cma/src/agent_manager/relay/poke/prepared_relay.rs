@@ -16,6 +16,7 @@ use axum::{
     extract::{Request, State},
     http::{HeaderMap, Method, StatusCode, Uri},
 };
+use cma_conversation_service::prepared_wake_policy::{prepared_reply, PreparedReply};
 use layer2_core::warm_pool::WarmPoolLane;
 use tokio::time::Instant;
 
@@ -231,20 +232,17 @@ impl Peer {
             .send()
             .await;
         match &result {
-            // Acceptance is the only delivery: the owner's hand-off holds it.
-            Ok(response) if response.status() == StatusCode::NO_CONTENT => {
-                if let Some(wake) = forward.wake.take() {
-                    log_forwarded(&wake, "delivery", &owner.instance_id, "delivered");
+            Ok(response) => match prepared_reply(response.status().as_u16()) {
+                PreparedReply::Accepted => {
+                    if let Some(wake) = forward.wake.take() {
+                        log_forwarded(&wake, "delivery", &owner.instance_id, "delivered");
+                    }
+                    "delivered"
                 }
-                "delivered"
-            }
-            // Any other answer leaves the exact receipt here for a later pass.
-            Ok(response) if response.status() == StatusCode::TOO_MANY_REQUESTS => {
-                "peer_backpressure"
-            }
-            // An older owner has no receipt route; a bucket Poke carries no receipt.
-            Ok(response) if response.status() == StatusCode::NOT_FOUND => "owner_unsupported",
-            Ok(_) => "refused",
+                PreparedReply::Backpressure => "peer_backpressure",
+                PreparedReply::Unsupported => "owner_unsupported",
+                PreparedReply::Refused => "refused",
+            },
             Err(error) if error.is_timeout() => "network_timeout",
             Err(_) => "network_error",
         }

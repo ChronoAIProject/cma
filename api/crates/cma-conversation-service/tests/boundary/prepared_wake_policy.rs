@@ -58,3 +58,14 @@ fn prepared_route_keeps_exact_peer_and_local_disposition() {
         }
     );
 }
+
+#[test]
+fn prepared_receipt_replies_keep_distinct_retained_outcomes() {
+    use cma_conversation_service::prepared_wake_policy::{prepared_reply, PreparedReply};
+    assert_eq!(prepared_reply(204), PreparedReply::Accepted);
+    assert_eq!(prepared_reply(404), PreparedReply::Unsupported);
+    assert_eq!(prepared_reply(429), PreparedReply::Backpressure);
+    for status in [200, 400, 403, 405, 408, 503] {
+        assert_eq!(prepared_reply(status), PreparedReply::Refused);
+    }
+}

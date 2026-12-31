@@ -73,3 +73,31 @@ pub fn prepared_wake_route<P>(observed: WakeRoute<P>) -> WakePlan<P> {
         },
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PreparedReply {
+    Accepted,
+    Backpressure,
+    Unsupported,
+    Refused,
+}
+
+// RFC 9110 sections 15.3.5 and 15.5.5, and RFC 6585 section 4.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+const HTTP_NO_CONTENT: u16 = 204;
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+const HTTP_NOT_FOUND: u16 = 404;
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+const HTTP_TOO_MANY_REQUESTS: u16 = 429;
+
+// Rule — Only HTTP 204 delivers the receipt. HTTP 404 and 429 have distinct retained outcomes.
+#[cfg_attr(verus_keep_ghost, verus_spec(reply => ensures prepared_reply_rule(status, reply)))]
+pub fn prepared_reply(status: u16) -> PreparedReply {
+    match status {
+        HTTP_NO_CONTENT => PreparedReply::Accepted,
+        HTTP_NOT_FOUND => PreparedReply::Unsupported,
+        HTTP_TOO_MANY_REQUESTS => PreparedReply::Backpressure,
+        _ => PreparedReply::Refused,
+    }
+}

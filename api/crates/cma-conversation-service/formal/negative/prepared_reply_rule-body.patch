@@ -1,0 +1,5 @@
+--- a/src/prepared_wake_policy.rs
++++ b/src/prepared_wake_policy.rs
+@@ -98,1 +98,1 @@
+-        HTTP_NO_CONTENT => PreparedReply::Accepted,
++        HTTP_NO_CONTENT => PreparedReply::Refused,

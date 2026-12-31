@@ -143,6 +143,12 @@ items = [
     "prepared_wake_policy::WakePlan::Hold::notify",
     "prepared_wake_policy::WakePlan::Hold::log_missing_owner",
     "prepared_wake_policy::prepared_wake_route",
+    "prepared_wake_policy::PreparedReply",
+    "prepared_wake_policy::PreparedReply::Accepted",
+    "prepared_wake_policy::PreparedReply::Backpressure",
+    "prepared_wake_policy::PreparedReply::Unsupported",
+    "prepared_wake_policy::PreparedReply::Refused",
+    "prepared_wake_policy::prepared_reply",
 ]
 
 [[package.metadata.cma.does]]

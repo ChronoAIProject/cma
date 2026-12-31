@@ -21,4 +21,13 @@ pub open spec fn prepared_wake_route_rule<P>(
     }
 }
 
+pub open spec fn prepared_reply_rule(status: u16, reply: PreparedReply) -> bool {
+    match reply {
+        PreparedReply::Accepted => status == 204,
+        PreparedReply::Unsupported => status == 404,
+        PreparedReply::Backpressure => status == 429,
+        PreparedReply::Refused => status != 204 && status != 404 && status != 429,
+    }
+}
+
 }
