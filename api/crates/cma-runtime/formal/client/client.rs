@@ -1198,3 +1198,5 @@ mod desktop_process_identity_client;
 mod desktop_admission_plan_client;
 
 mod desktop_custody_client;
+
+mod writer_map_rules_client;

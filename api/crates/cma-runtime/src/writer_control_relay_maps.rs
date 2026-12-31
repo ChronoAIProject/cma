@@ -1,6 +1,15 @@
 //! Strict `/proc/*/maps` and auxiliary-vector parsing and executable-inventory
 //! validation for `writer_control_relay`.
 use super::Host;
+pub(super) use cma_runtime::writer_map_rules::writer_root_read_only as root_owned_read_only;
+pub(super) use cma_runtime::writer_map_rules::TranslatorMode;
+use cma_runtime::writer_map_rules::{
+    writer_argv_mode, writer_cache_mapping, writer_clean_path as clean_path, writer_image_matches,
+    writer_kernel_mapping, writer_loader_address, writer_mapping_anonymous,
+    writer_mapping_executable, writer_mapping_file, writer_mapping_writable,
+    writer_read_only_mapping, writer_split_paths, writer_translator_base, MapIdentity,
+    WriterArgvMode,
+};
 use std::os::unix::fs::MetadataExt;
 
 /// Parse every line of `/proc/<pid>/maps` strictly and verify every executable
@@ -71,7 +80,7 @@ fn classify_translator(
     let loader = loader_base.and_then(|base| {
         parsed
             .iter()
-            .find(|image| image.start == base && image.is_file())
+            .find(|image| writer_loader_address(image.identity.coordinates(), image.start, base))
             .map(|image| image.identity)
     });
     let first = parsed.iter().find(|image| image.executable())?;
@@ -84,14 +93,18 @@ fn classify_translator(
             path: &path,
             identity,
         };
-        let mode = if supervisor_argv0 == Some(candidate.path) {
-            TranslatorMode::Prefixed
-        } else if supervisor_argv0 == Some(own.path) && own.is(first) && candidate.path != own.path
-        {
-            ocf_translator(parsed, first, candidate, loader)?;
-            TranslatorMode::PreservesArgv0
-        } else {
-            return None;
+        let mode = match writer_argv_mode(
+            supervisor_argv0,
+            (own.path, own.identity.coordinates()),
+            (&first.path, first.identity.coordinates()),
+            candidate.path,
+        ) {
+            WriterArgvMode::Prefixed => TranslatorMode::Prefixed,
+            WriterArgvMode::InspectOcf => {
+                ocf_translator(parsed, first, candidate, loader)?;
+                TranslatorMode::PreservesArgv0
+            }
+            WriterArgvMode::Refuse => return None,
         };
         (path, identity, mode)
     } else {
@@ -106,12 +119,20 @@ fn classify_translator(
         .filter(|image| image.path == path && image.identity == identity)
         .map(|image| image.start)
         .min()?;
-    if mode == TranslatorMode::PreservesArgv0 && base <= first.start {
+    if !writer_translator_base(mode, first.start, base) {
         return None;
     }
     let code_caches = parsed
         .iter()
-        .filter(|image| image.executable() && image.anonymous() && image.start >= base)
+        .filter(|image| {
+            writer_cache_mapping(
+                image.identity.coordinates(),
+                image.perms,
+                &image.path,
+                image.start,
+                base,
+            )
+        })
         .map(|image| (image.start, image.end))
         .collect();
     Some(Translator {
@@ -132,7 +153,7 @@ pub(super) fn split_executable_image<'a>(
     loader: Option<FileIdentity>,
     supervisor_argv0: Option<&[u8]>,
 ) -> Option<Image<'a>> {
-    if own.path != first.path || supervisor_argv0 != Some(first.path.as_slice()) {
+    if !writer_split_paths(own.path, &first.path, supervisor_argv0) {
         return None;
     }
     let mut matches = parsed
@@ -209,10 +230,6 @@ fn ocf_translator(
     saw_own.then(|| (own.path.to_vec(), own.identity))
 }
 
-fn clean_path(path: &[u8]) -> bool {
-    path.starts_with(b"/") && !path.ends_with(b" (deleted)") && !path.starts_with(b"/memfd:")
-}
-
 /// The `AT_BASE` entry of an auxiliary vector: the dynamic loader's address.
 pub(super) fn loader_base(auxv: &[u8]) -> Result<Option<u64>, String> {
     const AT_NULL: usize = 0;
@@ -255,20 +272,10 @@ pub(super) fn library_path(path: &[u8]) -> bool {
         && (name.ends_with(b".so") || contains(name, b".so."))
 }
 
-pub(super) fn root_owned_read_only(uid: u32, mode: u32) -> bool {
-    uid == 0 && mode & 0o022 == 0
-}
-
 fn contains(haystack: &[u8], needle: &[u8]) -> bool {
     haystack
         .windows(needle.len())
         .any(|window| window == needle)
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum TranslatorMode {
-    Prefixed,
-    PreservesArgv0,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -287,6 +294,11 @@ pub(super) struct FileIdentity {
 }
 
 impl FileIdentity {
+    // formal: no decision — Project the observed device and inode unchanged.
+    fn coordinates(self) -> MapIdentity {
+        (self.device.0, self.device.1, self.inode)
+    }
+
     pub(super) fn of(file: &std::fs::Metadata) -> Self {
         Self {
             device: device_numbers(file.dev()),
@@ -302,8 +314,14 @@ pub(super) struct Image<'a> {
 }
 
 impl Image<'_> {
+    // formal: core — Compare the observed path and file coordinates. | writer_map_rules::writer_image_matches
     pub(super) fn is(&self, mapped: &MappedImage) -> bool {
-        mapped.path == self.path && mapped.identity == self.identity
+        writer_image_matches(
+            self.path,
+            self.identity.coordinates(),
+            &mapped.path,
+            mapped.identity.coordinates(),
+        )
     }
 }
 
@@ -334,32 +352,34 @@ pub(super) struct MappedImage {
 }
 
 impl MappedImage {
+    // formal: core — Read the observed write permission. | writer_map_rules::writer_mapping_writable
     pub(super) fn writable(&self) -> bool {
-        self.perms[1] == b'w'
+        writer_mapping_writable(self.perms)
     }
 
+    // formal: core — Read the observed execution permission. | writer_map_rules::writer_mapping_executable
     pub(super) fn executable(&self) -> bool {
-        self.perms[2] == b'x'
+        writer_mapping_executable(self.perms)
     }
 
+    // formal: core — Check the observed file backing. | writer_map_rules::writer_mapping_file
     pub(super) fn is_file(&self) -> bool {
-        self.identity.inode != 0
+        writer_mapping_file(self.identity.coordinates())
     }
 
+    // formal: core — Apply the checked file, permission and path rules. | writer_map_rules::writer_read_only_mapping
     pub(super) fn is_read_only_file(&self) -> bool {
-        self.is_file() && !self.writable() && clean_path(&self.path)
+        writer_read_only_mapping(self.identity.coordinates(), self.perms, &self.path)
     }
 
-    pub(super) fn unbacked(&self) -> bool {
-        self.identity.device == (0, 0) && self.identity.inode == 0
-    }
-
+    // formal: core — Check whether the observed mapping is unnamed and unbacked. | writer_map_rules::writer_mapping_anonymous
     pub(super) fn anonymous(&self) -> bool {
-        self.unbacked() && self.path.is_empty()
+        writer_mapping_anonymous(self.identity.coordinates(), &self.path)
     }
 
+    // formal: core — Check the observed named kernel mapping. | writer_map_rules::writer_kernel_mapping
     pub(super) fn kernel_page(&self) -> bool {
-        self.unbacked() && (self.path == b"[vdso]" || self.path == b"[vsyscall]")
+        writer_kernel_mapping(self.identity.coordinates(), &self.path)
     }
 
     pub(super) fn parse(line: &[u8]) -> Option<Self> {

@@ -1940,3 +1940,6 @@ mod desktop_admission_plan;
 
 #[path = "boundary/desktop_custody.rs"]
 mod desktop_custody;
+
+#[path = "boundary/writer_map_rules.rs"]
+mod writer_map_rules;

@@ -52,3 +52,6 @@ pub mod desktop_admission_plan;
 
 #[path = "desktop_ownership/custody.rs"]
 pub mod desktop_custody;
+
+#[path = "writer_control_relay_maps/rules.rs"]
+pub mod writer_map_rules;

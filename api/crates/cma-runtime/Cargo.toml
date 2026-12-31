@@ -1730,3 +1730,33 @@ items = [
     "desktop_custody::desktop_retire_floor",
     "desktop_custody::desktop_observe_custody",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Qualify Linux executable mappings and the writer exemption identities."
+items = [
+    "writer_map_rules",
+    "writer_map_rules::MapIdentity",
+    "writer_map_rules::writer_mapping_writable",
+    "writer_map_rules::writer_mapping_executable",
+    "writer_map_rules::writer_mapping_file",
+    "writer_map_rules::writer_mapping_unbacked",
+    "writer_map_rules::writer_clean_path",
+    "writer_map_rules::writer_read_only_mapping",
+    "writer_map_rules::writer_mapping_anonymous",
+    "writer_map_rules::writer_kernel_mapping",
+    "writer_map_rules::writer_image_matches",
+    "writer_map_rules::writer_root_read_only",
+    "writer_map_rules::writer_translator_base",
+    "writer_map_rules::TranslatorMode",
+    "writer_map_rules::TranslatorMode::Prefixed",
+    "writer_map_rules::TranslatorMode::PreservesArgv0",
+    "writer_map_rules::writer_cache_mapping",
+    "writer_map_rules::writer_loader_address",
+    "writer_map_rules::WriterArgvMode",
+    "writer_map_rules::WriterArgvMode::Prefixed",
+    "writer_map_rules::WriterArgvMode::InspectOcf",
+    "writer_map_rules::WriterArgvMode::Refuse",
+    "writer_map_rules::writer_argv_mode",
+    "writer_map_rules::writer_split_paths",
+]

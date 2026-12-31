@@ -1,0 +1,5 @@
+--- a/src/writer_control_relay_maps/rules.rs
++++ b/src/writer_control_relay_maps/rules.rs
+@@ -20,1 +20,1 @@
+-    perms[2] == b'x'
++    perms[1] == b'x'

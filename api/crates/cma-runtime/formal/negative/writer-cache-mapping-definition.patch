@@ -1,0 +1,5 @@
+--- a/src/writer_control_relay_maps/rules_spec.rs
++++ b/src/writer_control_relay_maps/rules_spec.rs
+@@ -57,1 +57,1 @@
+-    cache <==> perms@[2] == b'x' && identity == (0u64, 0u64, 0u64) && path@.len() == 0 && base <= start
++    cache ==> perms@[2] == b'x' && identity == (0u64, 0u64, 0u64) && path@.len() == 0 && base <= start

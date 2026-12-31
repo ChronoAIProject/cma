@@ -1,0 +1,5 @@
+--- a/src/writer_control_relay_maps/rules.rs
++++ b/src/writer_control_relay_maps/rules.rs
+@@ -74,1 +74,1 @@
+-    let allowed = uid == 0 && mode & 0o022 == 0;
++    let allowed = uid == 0 && mode & 0o020 == 0;

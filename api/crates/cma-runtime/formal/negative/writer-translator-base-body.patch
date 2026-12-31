@@ -1,0 +1,5 @@
+--- a/src/writer_control_relay_maps/rules.rs
++++ b/src/writer_control_relay_maps/rules.rs
+@@ -93,1 +93,1 @@
+-        TranslatorMode::PreservesArgv0 => base > first,
++        TranslatorMode::PreservesArgv0 => base >= first,

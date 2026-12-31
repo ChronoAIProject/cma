@@ -1,0 +1,5 @@
+--- a/src/writer_control_relay_maps/rules.rs
++++ b/src/writer_control_relay_maps/rules.rs
+@@ -105,1 +105,1 @@
+-    writer_mapping_executable(perms) && writer_mapping_anonymous(identity, path) && start >= base
++    writer_mapping_executable(perms) && writer_mapping_anonymous(identity, path) && start > base

@@ -1,0 +1,5 @@
+--- a/src/writer_control_relay_maps/rules_spec.rs
++++ b/src/writer_control_relay_maps/rules_spec.rs
+@@ -76,1 +76,1 @@
+-    matched <==> (argv0 matches Some(program) && exact_bytes_rule(own@, first@, true)
++    matched ==> (argv0 matches Some(program) && exact_bytes_rule(own@, first@, true)

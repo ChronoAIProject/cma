@@ -1,0 +1,5 @@
+--- a/src/writer_control_relay_maps/rules.rs
++++ b/src/writer_control_relay_maps/rules.rs
+@@ -147,1 +147,1 @@
+-            Some(executable) => exact_bytes(executable, first),
++            Some(executable) => exact_bytes(executable, b""),
