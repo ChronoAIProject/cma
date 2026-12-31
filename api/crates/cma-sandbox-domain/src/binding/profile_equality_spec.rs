@@ -146,4 +146,12 @@ pub open spec fn first_retained_skill_update_rule(
     }
 }
 
+pub open spec fn appended_binding_refusal_rule(
+    before: Seq<BindingFieldRefusal>, after: Seq<BindingFieldRefusal>, field: Seq<char>, reason: Seq<char>,
+) -> bool {
+    after.len() == before.len() + 1
+        && after.take(before.len() as int) =~= before
+        && refusal_identity(&after[before.len() as int]) == (field, reason)
+}
+
 }

@@ -165,3 +165,20 @@ fn first_changed_skill_requires_the_entire_original_list() {
     changed.agent.system_prompt = "new settings".into();
     assert_eq!(first_retained_skill_update(&original, &changed), None);
 }
+
+#[test]
+fn negotiation_refusal_preserves_original_rows_and_exact_text() {
+    let mut original = profile();
+    let before = original.refused.clone();
+    original.refuse("field with spaces", "requested reason");
+    original.refuse("field with spaces", "another reason".to_owned());
+    assert_eq!(&original.refused[..before.len()], &before);
+    assert_eq!(original.refused.len(), before.len() + 2);
+    assert_eq!(original.refused[before.len()].field, "field with spaces");
+    assert_eq!(original.refused[before.len()].reason, "requested reason");
+    assert_eq!(
+        original.refused[before.len() + 1].field,
+        "field with spaces"
+    );
+    assert_eq!(original.refused[before.len() + 1].reason, "another reason");
+}

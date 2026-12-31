@@ -117,12 +117,9 @@ impl BindingProfilePlan {
         effective_binding_queue_lifetime(self.queue_lifetime_seconds)
     }
 
-    // formal: open — Prove the refusal appends its exact field and reason.
+    // formal: core — Convert the caller's reason once and append the exact refusal. | binding::profile::append_binding_refusal
     pub fn refuse(&mut self, field: &str, reason: impl Into<String>) {
-        self.refused.push(BindingFieldRefusal {
-            field: field.into(),
-            reason: reason.into(),
-        });
+        append_binding_refusal(&mut self.refused, field, reason.into());
     }
 }
 
@@ -338,4 +335,13 @@ pub fn first_retained_skill_update(
         index += 1;
     }
     None
+}
+
+/// Keep the existing ordered negotiation evidence and add the supplied refusal.
+#[cfg_attr(verus_keep_ghost, verus_spec(ensures appended_binding_refusal_rule(old(refused)@, final(refused)@, field@, reason@)))]
+pub fn append_binding_refusal(refused: &mut Vec<BindingFieldRefusal>, field: &str, reason: String) {
+    refused.push(BindingFieldRefusal {
+        field: field.to_owned(),
+        reason,
+    });
 }

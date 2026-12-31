@@ -1,3 +1,4 @@
+use cma_sandbox_domain::binding::profile::append_binding_refusal;
 use cma_sandbox_domain::binding::profile::{first_retained_skill_update, same_retained_runtime_configuration};
 use cma_sandbox_contract::provider_selection::AgentProvider;
 use cma_sandbox_domain::binding::profile::{
@@ -108,6 +109,15 @@ pub fn check_first_retained_skill_update(original: &BindingProfilePlan, requeste
         assert(retained_id); // checks first_retained_skill_update_rule with binding_profile_equality_client::check_first_retained_skill_update in binding_profile_equality::first_changed_skill_requires_the_entire_original_list
         assert(original.agent.skills@.len() == requested.agent.skills@.len());
     }
+}
+
+pub fn check_appended_binding_refusal(mut rows: Vec<BindingFieldRefusal>, field: &str, reason: String) {
+    let ghost before = rows@;
+    let ghost expected_reason = reason@;
+    append_binding_refusal(&mut rows, field, reason);
+    assert(rows@.last().reason@ == expected_reason); // checks appended_binding_refusal_rule with binding_profile_equality_client::check_appended_binding_refusal in binding_profile_equality::negotiation_refusal_preserves_original_rows_and_exact_text
+    assert(rows@.len() == before.len() + 1 && rows@.take(before.len() as int) == before);
+    assert(rows@.last().field@ == field@);
 }
 
 }

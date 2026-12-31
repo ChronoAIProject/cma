@@ -4687,6 +4687,7 @@ items = [
     "binding::profile::same_binding_profile",
     "binding::profile::same_retained_runtime_configuration",
     "binding::profile::first_retained_skill_update",
+    "binding::profile::append_binding_refusal",
     "binding::profile::BindingProfilePlan::queue_lifetime_seconds",
     "binding::profile::BindingProfilePlan::session_affinity",
     "binding::profile::BindingProfilePlan::organization_owned",
