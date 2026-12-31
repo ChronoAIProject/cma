@@ -1,0 +1,9 @@
+--- a/src/sandbox_storage/retirement_prefetch/rules_spec.rs
++++ b/src/sandbox_storage/retirement_prefetch/rules_spec.rs
+@@ -26,5 +26,5 @@
+         match result {
+             Ok(found) => agents == Some(found),
+-            Err(missing) => agents is None && missing == MissingEvidence::Agents,
++            Err(missing) => agents is None,
+         }
+     }

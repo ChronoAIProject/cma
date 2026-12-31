@@ -4,6 +4,7 @@
 use super::{
     runs::{GuildRun, GuildRunHold, GuildTokens},
     task::GuildTask,
+    waits::{GuildResumeAnswer, GuildWait},
 };
 use async_trait::async_trait;
 use std::{fmt, time::Duration};
@@ -93,6 +94,12 @@ pub enum GuildEnding {
     WaitingForAnswer {
         ask_id: String,
     },
+    /// Nothing can happen until the Agent's owner has answered `requests`.
+    /// Whoever takes the work next for this Agent is given them back.
+    WaitingForAccess {
+        why: &'static str,
+        requests: Vec<String>,
+    },
 }
 
 impl GuildEnding {
@@ -105,6 +112,7 @@ impl GuildEnding {
             Self::Waiting { .. } => "waiting",
             Self::WaitingForWork => "waiting_for_work",
             Self::WaitingForAnswer { .. } => "waiting_for_answer",
+            Self::WaitingForAccess { .. } => "waiting_for_access",
         }
     }
 }
@@ -184,6 +192,9 @@ pub trait GuildWorkDesk: Send + Sync {
         ending: &GuildEnding,
         tokens: Option<GuildTokens>,
     ) -> GuildEndAnswer;
+    /// Says that work goes on that was told to wait for access. `word` is
+    /// the reason's name, and `note` is what the workspace's people read.
+    async fn resume(&self, wait: &GuildWait, word: &str, note: &'static str) -> GuildResumeAnswer;
     /// Whether the workspace is stopped by those who run its service.
     /// `None` when that is not known.
     async fn stopped(&self, guild_workspace_id: &str) -> Option<bool>;

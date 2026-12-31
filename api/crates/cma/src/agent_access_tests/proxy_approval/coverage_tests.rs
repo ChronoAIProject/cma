@@ -44,7 +44,9 @@ async fn direct_key_covers_cma_and_the_stored_proposal_and_rechecks_coverage_on_
         assert_eq!(f.approve_scope(RESULT).await, StatusCode::FORBIDDEN);
     }
     f.grants(json!({"allowed_node_ids":["cma-node","route-node"]}));
-    assert_eq!(f.approve_scope(&["calendar"]).await, StatusCode::FORBIDDEN);
+    for incomplete in [&RESULT[..1], &RESULT[1..]] {
+        assert_eq!(f.approve_scope(incomplete).await, StatusCode::BAD_REQUEST);
+    }
     assert_eq!(read().await.unwrap().unwrap(), f.pending);
     assert_eq!(f.approve_scope(RESULT).await, StatusCode::OK);
     let saved = read().await.unwrap().unwrap();

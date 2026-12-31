@@ -1,0 +1,9 @@
+--- a/src/operation_claims/rules.rs
++++ b/src/operation_claims/rules.rs
+@@ -396,5 +396,5 @@
+         claim_id,
+         outcome_path: "outcome",
+-        outcome_type: "binData",
++        outcome_type: "null",
+     }
+ }

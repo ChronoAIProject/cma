@@ -1,0 +1,11 @@
+--- a/src/retained_revive_agents/rules.rs
++++ b/src/retained_revive_agents/rules.rs
+@@ -80,7 +80,7 @@
+         Some(prior) => operation.kind == prior.kind && operation.id == prior.id,
+         None => false,
+     };
+-    if current_status != "paused" || lease.fence == 0 || !(requested || predecessor) {
++    if current_status != "paused" || !(requested || predecessor) {
+         return ReadyAgentSettlement::Conflict;
+     }
+     ReadyAgentSettlement::Record {

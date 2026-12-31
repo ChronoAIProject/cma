@@ -3,12 +3,13 @@
 use crate::sandbox::worker::fenced_timeout::OperationContext;
 use crate::store::sandbox_transactions::ApplyError;
 use cma_am_mongo_primitives::guarded::GuardedWriteError;
+pub(crate) use cma_core_store::retained_provider_readback::ReviveBatchDispatch;
+use cma_core_store::retained_provider_readback::ReviveCredentialRenewal;
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase, SandboxStatus};
 use layer2_core::sandbox::store::SandboxStoreError;
 use layer2_core::sandbox::{Agent, Sandbox, SandboxReviveCause, Worktree};
 use layer3_adapter::wire::v4::RetainedDirectoryTombstone;
 use mongodb::bson::{self, doc, Bson, Document};
-use serde::{Deserialize, Serialize};
 
 #[path = "atomic_pause_revive/admission.rs"]
 mod admission;
@@ -28,8 +29,6 @@ mod readback;
 mod revive;
 #[path = "atomic_pause_revive/rollback.rs"]
 mod rollback;
-#[path = "atomic_pause_revive/roster.rs"]
-mod roster;
 
 pub(in crate::store) use command::retained_command_epoch;
 pub(in crate::store) use revive::retained_revive_fields;
@@ -75,74 +74,26 @@ pub(in crate::store) enum RetainedPauseCause<'a> {
     SpendStop,
 }
 
-/// The boot and payload that are authorized to receive one retained reopen.
-/// A renewed lease can repeat this dispatch. A replacement boot cannot.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct ReviveBatchDispatch {
-    pub runtime_id: String,
-    pub boot_id: String,
-    pub home_identity: String,
-    pub payload_sha256: String,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub tombstones: Vec<RetainedDirectoryTombstone>,
-}
-
-#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct ReviveCredentialRenewal {
-    generation: u64,
-    scope_sha256: String,
-}
-
-impl ReviveCredentialRenewal {
-    fn admitted(row: &Document, sandbox: &Sandbox) -> Result<Option<u64>, ApplyError> {
-        let Some(value) = row
-            .get("op_revive_credential_renewal")
-            .filter(|value| *value != &Bson::Null)
-        else {
-            return Ok(None);
-        };
-        let renewal: Self = bson::deserialize_from_bson(value.clone())
-            .map_err(|error| corrupt(error.to_string()))?;
-        if sandbox.credential.next_generation() != Some(renewal.generation)
-            || renewal.scope_sha256 != Self::scope_fingerprint(sandbox)?
-        {
-            return Err(conflict());
-        }
-        Ok(Some(renewal.generation))
+fn capture_revive_credential_renewal(
+    sandbox: &Sandbox,
+    deadline_at_ms: i64,
+) -> Result<Option<ReviveCredentialRenewal>, ApplyError> {
+    let credential = &sandbox.credential;
+    if !credential.source.is_managed() {
+        return Ok(None);
     }
-
-    fn capture(sandbox: &Sandbox, deadline_at_ms: i64) -> Result<Option<Self>, ApplyError> {
-        let credential = &sandbox.credential;
-        if !credential.source.is_managed() {
-            return Ok(None);
-        }
-        let deadline = u64::try_from(deadline_at_ms.div_euclid(1_000)).map_err(|_| conflict())?;
-        let current_is_usable = credential
-            .current
-            .as_ref()
-            .and_then(|current| layer2_core::seconds_from_rfc3339(&current.expires_at))
-            .is_some_and(|expires_at| expires_at > deadline);
-        if current_is_usable && !sandbox.needs_service_access_credential() {
-            return Ok(None);
-        }
-        Ok(Some(Self {
-            generation: credential.next_generation().ok_or_else(conflict)?,
-            scope_sha256: Self::scope_fingerprint(sandbox)?,
-        }))
+    let deadline = u64::try_from(deadline_at_ms.div_euclid(1_000)).map_err(|_| conflict())?;
+    let current_is_usable = credential
+        .current
+        .as_ref()
+        .and_then(|current| layer2_core::seconds_from_rfc3339(&current.expires_at))
+        .is_some_and(|expires_at| expires_at > deadline);
+    if current_is_usable && !sandbox.needs_service_access_credential() {
+        return Ok(None);
     }
-
-    fn scope_fingerprint(sandbox: &Sandbox) -> Result<String, ApplyError> {
-        let credential = &sandbox.credential;
-        layer2_core::profiles::content_digest(&(
-            &credential.source,
-            credential.effective_reaches(),
-            credential.selected_connection(),
-            credential.service_access_generation_floor(),
-        ))
-        .map_err(|error| corrupt(error.to_string()))
-    }
+    ReviveCredentialRenewal::for_next_generation(sandbox)
+        .map(Some)
+        .map_err(ApplyError::Domain)
 }
 
 pub(crate) struct RetainedReviveInputs {
@@ -167,37 +118,7 @@ enum RetainedPermit {
     ReviveRollback,
 }
 
-#[derive(Clone, Copy)]
-pub(in crate::store) enum RetainedAgentPublication<'a> {
-    PauseAdmission,
-    PauseCancellation,
-    UpdateAdmission,
-    Revive(Option<&'a Document>, &'a str, Option<&'a ActiveOpLease>),
-    UpdateTarget(Option<&'a Document>, &'a str),
-    UpdateRollback(Option<&'a Document>, &'a str),
-}
-
-impl<'a> RetainedAgentPublication<'a> {
-    fn effect(self) -> &'static str {
-        match self {
-            Self::PauseAdmission => "pause.park_agent",
-            Self::PauseCancellation => "pause.restore_agent",
-            Self::UpdateAdmission => "update.park_agent",
-            Self::Revive(..) => "revive.publish_agent",
-            Self::UpdateTarget(..) => "update.publish_target_agent",
-            Self::UpdateRollback(..) => "update.publish_rollback_agent",
-        }
-    }
-
-    fn attachment(self) -> Option<Option<&'a Document>> {
-        match self {
-            Self::PauseAdmission | Self::PauseCancellation | Self::UpdateAdmission => None,
-            Self::Revive(attachment, ..)
-            | Self::UpdateTarget(attachment, _)
-            | Self::UpdateRollback(attachment, _) => Some(attachment),
-        }
-    }
-}
+pub(in crate::store) use cma_core_store::retained_revive_agents::RetainedAgentPublication;
 
 // The previous Paused parent identifies the operation that parked its child.
 // Capture this before replacing the parent's lease with Op 7. When retrying

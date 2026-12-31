@@ -48,6 +48,11 @@ struct Reservation {
 
 impl MemoryAuthStore {
     #[cfg(any(test, feature = "test-support"))]
+    pub async fn login_attempt_count(&self) -> usize {
+        self.attempts.lock().await.len()
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
     pub fn with_refresh_completion_gate(
         mut self,
         generation: u64,

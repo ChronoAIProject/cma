@@ -1,0 +1,565 @@
+use cma_core_store::retained_provider_readback::{provider_filter, provider_row_matches};
+use mongodb::bson::{doc, Bson};
+
+#[test]
+fn retained_provider_readback_keeps_original_counter_shape() {
+    let current = doc! { "op_attempt": 2_i32, "runtime_generation": 7_i64 };
+    assert!(provider_row_matches(&current, 2, 7));
+    assert!(!provider_row_matches(&current, 3, 7));
+    assert!(!provider_row_matches(&current, 2, 8));
+    assert!(provider_row_matches(
+        &doc! { "runtime_generation": 7_i32 },
+        0,
+        7,
+    ));
+    assert!(!provider_row_matches(&doc! {}, 0, 0));
+    for invalid in [
+        Bson::Null,
+        Bson::Int64(-1),
+        Bson::Double(0.0),
+        Bson::String("0".into()),
+    ] {
+        assert!(!provider_row_matches(
+            &doc! { "op_attempt": invalid.clone(), "runtime_generation": 7_i64 },
+            0,
+            7,
+        ));
+        assert!(!provider_row_matches(
+            &doc! { "runtime_generation": invalid },
+            0,
+            0,
+        ));
+    }
+    assert!(provider_row_matches(
+        &doc! { "op_attempt": i64::from(u32::MAX), "runtime_generation": i64::MAX },
+        u32::MAX,
+        i64::MAX as u64,
+    ));
+
+    assert_eq!(
+        provider_filter(doc! {"phase": "executing"}, doc! {"receipt": true}, doc! {}),
+        doc! {"$and": [{"phase": "executing"}, {"receipt": true}, {}]},
+    );
+}
+
+#[test]
+fn retained_forward_permit_binds_provider_authority() {
+    use cma_core_store::retained_provider_readback::{
+        permit_action, read_forward_provider_permit, ExpectedProviderPermit,
+    };
+    use layer2_core::sandbox::store::SandboxStoreError;
+    use layer3_adapter::{RuntimeHandle, RuntimeTransitionAction, RuntimeTransitionPermit};
+    use mongodb::bson;
+
+    let expected = ExpectedProviderPermit {
+        operation_id: "original-op",
+        action: permit_action(RuntimeTransitionAction::Resume),
+        runtime_id: "retained-runtime",
+        generation: Some(9),
+        controller_uid: "original-controller",
+    };
+    let original = RuntimeTransitionPermit {
+        runtime: RuntimeHandle("retained-runtime".into()),
+        generation: 9,
+        controller_uid: "original-controller".into(),
+        resource_version: "v07".into(),
+        operation_id: "original-op".into(),
+        action: RuntimeTransitionAction::Resume,
+    };
+    let wire = bson::serialize_to_document(&original).unwrap();
+    let row = doc! {"op_runtime_transition_permit": &wire};
+    assert_eq!(
+        read_forward_provider_permit(&row, &expected).unwrap(),
+        original
+    );
+    assert_eq!(
+        read_forward_provider_permit(&doc! {}, &expected),
+        Err(SandboxStoreError::Conflict),
+    );
+    assert!(matches!(
+        read_forward_provider_permit(
+            &doc! {"op_runtime_transition_permit": {"generation": "malformed"}},
+            &expected,
+        ),
+        Err(SandboxStoreError::Corrupt(_)),
+    ));
+    let changes: [fn(&mut RuntimeTransitionPermit); 6] = [
+        |permit| permit.operation_id = "other-op".into(),
+        |permit| permit.action = RuntimeTransitionAction::Suspend,
+        |permit| permit.runtime = RuntimeHandle("other-runtime".into()),
+        |permit| permit.generation = 10,
+        |permit| permit.controller_uid = "other-controller".into(),
+        |permit| permit.resource_version.clear(),
+    ];
+    for change in changes {
+        let mut wrong = original.clone();
+        change(&mut wrong);
+        let row =
+            doc! {"op_runtime_transition_permit": bson::serialize_to_document(&wrong).unwrap()};
+        assert_eq!(
+            read_forward_provider_permit(&row, &expected),
+            Err(SandboxStoreError::Conflict),
+        );
+    }
+    assert_eq!(
+        read_forward_provider_permit(
+            &row,
+            &ExpectedProviderPermit {
+                generation: None,
+                ..expected
+            }
+        ),
+        Err(SandboxStoreError::Conflict),
+    );
+}
+
+#[test]
+fn retained_runtime_image_is_an_exact_bson_string() {
+    use cma_core_store::retained_provider_readback::provider_image_matches;
+
+    assert!(provider_image_matches(
+        &doc! {"runtime_image": "image-v1"},
+        "image-v1",
+    ));
+    for row in [
+        doc! {},
+        doc! {"runtime_image": Bson::Null},
+        doc! {"runtime_image": ["image-v1"]},
+        doc! {"runtime_image": "IMAGE-V1"},
+        doc! {"runtime_image": "image-v1 "},
+    ] {
+        assert!(!provider_image_matches(&row, "image-v1"));
+    }
+    assert!(provider_image_matches(&doc! {"runtime_image": ""}, ""));
+}
+
+#[test]
+fn retained_revive_dispatch_preserves_the_bson_record() {
+    use cma_core_store::retained_provider_readback::{
+        decode_revive_dispatch, encode_revive_dispatch, ReviveBatchDispatch,
+    };
+    use layer3_adapter::wire::v4::RetainedDirectoryTombstone;
+
+    let bare = doc! {
+        "runtime_id": "runtime",
+        "boot_id": "replacement",
+        "home_identity": "home",
+        "payload_sha256": "fingerprint",
+    };
+    let retained = ReviveBatchDispatch {
+        runtime_id: "runtime".into(),
+        boot_id: "replacement".into(),
+        home_identity: "home".into(),
+        payload_sha256: "fingerprint".into(),
+        tombstones: Vec::new(),
+    };
+    assert_eq!(
+        encode_revive_dispatch(&retained).unwrap(),
+        Bson::Document(bare.clone()),
+    );
+    assert_eq!(
+        decode_revive_dispatch(&Bson::Document(bare.clone())).unwrap(),
+        retained,
+    );
+
+    let mut with_tombstone = bare.clone();
+    with_tombstone.insert(
+        "tombstones",
+        vec![doc! {"home_identity": "home", "incarnation_id": "retired", "path": "agent-dir"}],
+    );
+    let mut with_entry = retained.clone();
+    with_entry.tombstones.push(RetainedDirectoryTombstone {
+        home_identity: "home".into(),
+        incarnation_id: "retired".into(),
+        path: "agent-dir".into(),
+    });
+    assert_eq!(
+        encode_revive_dispatch(&with_entry).unwrap(),
+        Bson::Document(with_tombstone.clone()),
+    );
+    assert_eq!(
+        decode_revive_dispatch(&Bson::Document(with_tombstone)).unwrap(),
+        with_entry,
+    );
+
+    let mut empty = bare.clone();
+    empty.insert("tombstones", Vec::<Bson>::new());
+    assert_eq!(
+        decode_revive_dispatch(&Bson::Document(empty)).unwrap(),
+        retained,
+    );
+    let mut null = bare.clone();
+    null.insert("tombstones", Bson::Null);
+    let mut unknown = bare.clone();
+    unknown.insert("replacement_generation", 7);
+    let mut missing = bare;
+    missing.remove("boot_id");
+    for invalid in [Bson::Null, null.into(), unknown.into(), missing.into()] {
+        assert!(decode_revive_dispatch(&invalid).is_err());
+    }
+}
+
+#[test]
+fn revive_publication_requires_the_exact_retained_dispatch() {
+    use cma_core_store::retained_provider_readback::rules::{
+        revive_publication_matches, ExpectedRevivePublication, RevivePublication,
+    };
+
+    let observed = RevivePublication {
+        payload: "dispatch",
+        runtime: "retained-runtime",
+        boot: "new-boot",
+        generation: 12,
+        image: Some("retained-image"),
+        home: "retained-home",
+    };
+    let expected = ExpectedRevivePublication {
+        payload: "dispatch",
+        runtime: "retained-runtime",
+        previous_boot: Some("old-boot"),
+        generation: 12,
+        image: "retained-image",
+        home: Some("retained-home"),
+    };
+    assert!(revive_publication_matches(&observed, &expected));
+    assert!(revive_publication_matches(
+        &observed,
+        &ExpectedRevivePublication {
+            previous_boot: None,
+            ..expected
+        },
+    ));
+
+    for wrong in [
+        RevivePublication {
+            payload: "different-dispatch",
+            ..observed
+        },
+        RevivePublication {
+            runtime: "different-runtime",
+            ..observed
+        },
+        RevivePublication {
+            boot: "old-boot",
+            ..observed
+        },
+        RevivePublication {
+            generation: 11,
+            ..observed
+        },
+        RevivePublication {
+            image: Some("changed-image"),
+            ..observed
+        },
+        RevivePublication {
+            image: None,
+            ..observed
+        },
+        RevivePublication {
+            home: "different-home",
+            ..observed
+        },
+    ] {
+        assert!(!revive_publication_matches(&wrong, &expected));
+    }
+    assert!(!revive_publication_matches(
+        &observed,
+        &ExpectedRevivePublication {
+            home: None,
+            ..expected
+        },
+    ));
+}
+
+#[test]
+fn settled_loss_rollback_preserves_evidence_paths() {
+    use cma_core_store::retained_provider_readback::rules::{
+        dispatched_loss_rollback_matches, loss_rollback_path, unlaunched_loss_rollback_matches,
+        DispatchedLossRollback, LossRollbackPath, PermitAction, UnlaunchedLossRollback,
+    };
+
+    let phase = Some("fencing_rollback");
+    for (dispatch, permit, suspend) in [
+        (true, false, false),
+        (false, true, false),
+        (false, false, true),
+    ] {
+        assert!(matches!(
+            loss_rollback_path(phase, Some(""), dispatch, permit, suspend),
+            LossRollbackPath::Dispatched,
+        ));
+    }
+    assert!(matches!(
+        loss_rollback_path(phase, Some(""), false, false, false),
+        LossRollbackPath::Unlaunched,
+    ));
+    assert!(matches!(
+        loss_rollback_path(phase, None, true, true, true),
+        LossRollbackPath::Refused,
+    ));
+    assert!(matches!(
+        loss_rollback_path(Some("executing"), Some("receipt"), false, false, false),
+        LossRollbackPath::Refused,
+    ));
+
+    let unlaunched = UnlaunchedLossRollback {
+        cause: Some("deadline"),
+        stored_image: Some("image"),
+        source_image: "image",
+        source_generation: Some(4),
+        home_generation: 4,
+        high_water: 5,
+    };
+    assert!(unlaunched_loss_rollback_matches(&unlaunched));
+    for wrong in [
+        UnlaunchedLossRollback {
+            cause: Some("effect_refused"),
+            ..unlaunched
+        },
+        UnlaunchedLossRollback {
+            stored_image: None,
+            ..unlaunched
+        },
+        UnlaunchedLossRollback {
+            stored_image: Some("foreign"),
+            ..unlaunched
+        },
+        UnlaunchedLossRollback {
+            source_generation: None,
+            ..unlaunched
+        },
+        UnlaunchedLossRollback {
+            source_generation: Some(3),
+            ..unlaunched
+        },
+        UnlaunchedLossRollback {
+            high_water: 4,
+            ..unlaunched
+        },
+    ] {
+        assert!(!unlaunched_loss_rollback_matches(&wrong));
+    }
+
+    let dispatched = || DispatchedLossRollback {
+        high_water: 5,
+        stopped_generation: Some(5),
+        stopped_boot: None,
+        stopped_runtime: "runtime",
+        home_generation: 5,
+        home_identity: "home",
+        dispatch_home: "home",
+        dispatch_boot: "replacement",
+        dispatch_runtime: "runtime",
+        permit_runtime: "runtime",
+        permit_action: PermitAction::Resume,
+        permit_generation: 4,
+    };
+    assert!(dispatched_loss_rollback_matches(&dispatched()));
+    for wrong in [
+        DispatchedLossRollback {
+            stopped_generation: None,
+            ..dispatched()
+        },
+        DispatchedLossRollback {
+            stopped_boot: Some("replacement"),
+            ..dispatched()
+        },
+        DispatchedLossRollback {
+            home_generation: 4,
+            ..dispatched()
+        },
+        DispatchedLossRollback {
+            dispatch_home: "foreign",
+            ..dispatched()
+        },
+        DispatchedLossRollback {
+            dispatch_boot: "",
+            ..dispatched()
+        },
+        DispatchedLossRollback {
+            stopped_runtime: "foreign",
+            ..dispatched()
+        },
+        DispatchedLossRollback {
+            permit_runtime: "foreign",
+            ..dispatched()
+        },
+        DispatchedLossRollback {
+            permit_action: PermitAction::Suspend,
+            ..dispatched()
+        },
+        DispatchedLossRollback {
+            permit_generation: 5,
+            ..dispatched()
+        },
+    ] {
+        assert!(!dispatched_loss_rollback_matches(&wrong));
+    }
+}
+
+#[test]
+fn revive_credential_generation_requires_the_exact_successor() {
+    use cma_core_store::retained_provider_readback::rules::revive_credential_generation_matches;
+
+    assert!(revive_credential_generation_matches(7, 8));
+    assert!(!revive_credential_generation_matches(7, 7));
+    assert!(!revive_credential_generation_matches(7, 9));
+    assert!(revive_credential_generation_matches(u64::MAX - 1, u64::MAX));
+    assert!(!revive_credential_generation_matches(u64::MAX, 0));
+    assert!(!revive_credential_generation_matches(u64::MAX, u64::MAX));
+}
+
+#[test]
+fn revive_source_requires_exact_retained_provider_authority() {
+    use cma_core_store::retained_provider_readback::rules::{
+        revive_source_authority_matches, ProviderClaimVersion, RetainedReviveSource,
+        ReviveAllocation,
+    };
+
+    let claim = ProviderClaimVersion {
+        uid: "claim",
+        resource_version: "006",
+    };
+    let retained = RetainedReviveSource {
+        allocation_id: "allocation",
+        runtime_present: false,
+        generation_high_water: 9,
+        binding_generation: Some(8),
+        home_source_generation: 8,
+        claim,
+        controller_uid: "controller",
+    };
+    let requested = ReviveAllocation {
+        allocation_id: "allocation",
+        generation: 9,
+        claim: Some(claim),
+        controller_uid: None,
+    };
+    assert!(revive_source_authority_matches(&retained, &requested));
+    assert!(revive_source_authority_matches(
+        &retained,
+        &ReviveAllocation {
+            controller_uid: Some("controller"),
+            ..requested
+        },
+    ));
+    for wrong in [
+        ReviveAllocation {
+            allocation_id: "foreign",
+            ..requested
+        },
+        ReviveAllocation {
+            generation: 8,
+            ..requested
+        },
+        ReviveAllocation {
+            claim: None,
+            ..requested
+        },
+        ReviveAllocation {
+            claim: Some(ProviderClaimVersion {
+                uid: "foreign",
+                ..claim
+            }),
+            ..requested
+        },
+        ReviveAllocation {
+            claim: Some(ProviderClaimVersion {
+                resource_version: "6",
+                ..claim
+            }),
+            ..requested
+        },
+        ReviveAllocation {
+            controller_uid: Some("foreign"),
+            ..requested
+        },
+    ] {
+        assert!(!revive_source_authority_matches(&retained, &wrong));
+    }
+    for wrong in [
+        RetainedReviveSource {
+            runtime_present: true,
+            ..retained
+        },
+        RetainedReviveSource {
+            binding_generation: None,
+            ..retained
+        },
+        RetainedReviveSource {
+            binding_generation: Some(9),
+            home_source_generation: 9,
+            ..retained
+        },
+    ] {
+        assert!(!revive_source_authority_matches(&wrong, &requested));
+    }
+}
+
+#[test]
+fn pause_source_requires_exact_retained_provider_authority() {
+    use cma_core_store::retained_provider_readback::rules::{
+        pause_source_authority_matches, PauseReplayTarget, RetainedPauseSource,
+    };
+
+    let retained = RetainedPauseSource {
+        runtime_id: "runtime",
+        boot_id: Some("boot"),
+        home_identity: "home",
+        binding_generation: Some(7),
+        generation_high_water: 7,
+        runtime_image: "image",
+        stored_image: Some("image"),
+    };
+    let target = PauseReplayTarget {
+        runtime_id: "runtime",
+        boot_id: "boot",
+        home_identity: "home",
+        generation: 7,
+    };
+    assert!(pause_source_authority_matches(&retained, &target));
+    for wrong in [
+        PauseReplayTarget {
+            runtime_id: "foreign",
+            ..target
+        },
+        PauseReplayTarget {
+            boot_id: "replacement",
+            ..target
+        },
+        PauseReplayTarget {
+            home_identity: "foreign",
+            ..target
+        },
+        PauseReplayTarget {
+            generation: 8,
+            ..target
+        },
+    ] {
+        assert!(!pause_source_authority_matches(&retained, &wrong));
+    }
+    for wrong in [
+        RetainedPauseSource {
+            boot_id: None,
+            ..retained
+        },
+        RetainedPauseSource {
+            binding_generation: None,
+            ..retained
+        },
+        RetainedPauseSource {
+            generation_high_water: 8,
+            ..retained
+        },
+        RetainedPauseSource {
+            stored_image: None,
+            ..retained
+        },
+        RetainedPauseSource {
+            stored_image: Some("changed"),
+            ..retained
+        },
+    ] {
+        assert!(!pause_source_authority_matches(&wrong, &target));
+    }
+}

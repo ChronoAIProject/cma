@@ -868,3 +868,11 @@ mod active_receiver_renewal_client;
 mod workspace_numbered_renewal_client;
 
 mod image_update_ingress_client;
+
+mod retained_provider_readback_client;
+
+mod retained_revive_agents_client;
+
+mod retirement_prefetch_client;
+
+mod folded_claim_client;
