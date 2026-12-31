@@ -1,7 +1,7 @@
 --- a/src/receiver_renewal.rs
 +++ b/src/receiver_renewal.rs
-@@ -34,3 +34,3 @@
-     let candidate_ns = start_ns + LEASE_NS;
--    if now_ns >= candidate_ns || receipt_ns + LEASE_NS >= grant_ns {
-+    if now_ns >= candidate_ns || start_ns + LEASE_NS >= grant_ns {
+@@ -35,3 +35,3 @@
+     let candidate_ns = start_ns + lease_ns;
+-    if now_ns >= candidate_ns || receipt_ns + lease_ns >= grant_ns {
++    if now_ns >= candidate_ns || start_ns + lease_ns >= grant_ns {
          return None;

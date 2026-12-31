@@ -39,7 +39,7 @@ async fn v4_hosted_reconnect_requires_the_recorded_worktree() {
                 &handle,
                 2,
                 &wrong_cwd,
-                wrong_cwd.options.permission,
+                (&wrong_cwd.options).into(),
                 conversation_id,
                 updates.clone()
             )
@@ -66,7 +66,7 @@ async fn v4_hosted_reconnect_requires_the_recorded_worktree() {
                 &handle,
                 1,
                 &request,
-                request.options.permission,
+                (&request.options).into(),
                 conversation_id,
                 updates.clone()
             )
@@ -113,7 +113,7 @@ async fn v4_hosted_reconnect_requires_the_recorded_worktree() {
                 &handle,
                 3,
                 &request,
-                request.options.permission,
+                (&request.options).into(),
                 conversation_id,
                 updates.clone(),
             ),
@@ -131,7 +131,7 @@ async fn v4_hosted_reconnect_requires_the_recorded_worktree() {
             &handle,
             3,
             &request,
-            request.options.permission,
+            (&request.options).into(),
             conversation_id,
             updates.clone(),
         ),
@@ -152,7 +152,7 @@ async fn v4_hosted_reconnect_requires_the_recorded_worktree() {
             &handle,
             4,
             &request,
-            request.options.permission,
+            (&request.options).into(),
             conversation_id,
             replacement.clone()
         ),
@@ -173,7 +173,7 @@ async fn v4_hosted_reconnect_requires_the_recorded_worktree() {
             &handle,
             4,
             &request,
-            request.options.permission,
+            (&request.options).into(),
             conversation_id,
             replacement.clone(),
         ),

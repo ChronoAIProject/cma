@@ -95,6 +95,7 @@ impl ManagedSandboxCredentials {
                 holder: &original.holder,
                 fence: original.fence,
             },
+            None,
         )
         .await
     }
@@ -138,6 +139,7 @@ impl ManagedSandboxCredentials {
                 custody,
                 fence: CredentialIssuanceFence::Revive(operation),
             },
+            None,
         )
         .await
     }
@@ -148,6 +150,7 @@ impl ManagedSandboxCredentials {
         sandbox: &Sandbox,
         authority: &CredentialMaintenanceGrant,
         now: SystemTime,
+        prepare_by: tokio::time::Instant,
     ) -> Result<CredentialMaterial, CredentialError> {
         let generation = sandbox
             .credential
@@ -170,6 +173,7 @@ impl ManagedSandboxCredentials {
                 custody,
                 fence: CredentialIssuanceFence::Active(authority),
             },
+            Some(prepare_by),
         )
         .await
     }
@@ -180,6 +184,7 @@ impl ManagedSandboxCredentials {
         generation: u64,
         now: SystemTime,
         grant: IssuanceGrant<'_>,
+        prepare_by: Option<tokio::time::Instant>,
     ) -> Result<CredentialMaterial, CredentialError> {
         let (keys, holder, fence, custody) = match &grant {
             #[cfg(test)]
@@ -284,119 +289,171 @@ impl ManagedSandboxCredentials {
                 "provided credential is absent from custody".into(),
             ));
         }
-        let token = self.owner_token(sandbox).await?;
-        // All safe preparation failures occur before any durable intent. A
-        // successor may repeat preparation, but cannot repeat a possible POST.
-        let services = sandbox.credential.effective_reaches();
-        let admitted_fingerprint = match grant {
-            IssuanceGrant::Admitted { .. } => Some(fingerprint::admitted(&services)?),
-            #[cfg(test)]
-            IssuanceGrant::Legacy { .. } => None,
-        };
-        let selection = sandbox.credential.selected_connection();
-        let initial = sandbox.credential.selected_repository_connection();
-        let requirement = initial.map(|connection| connection.requirement);
-        let (prepared, github_route) = if let Some(selection) = selection {
-            if selection.service.as_str() != crate::trigger::GITHUB_SERVICE {
-                return Err(CredentialError::Security(
-                    "unsupported service connection selection".into(),
-                ));
+        let active_maintenance = matches!(
+            &grant,
+            IssuanceGrant::Admitted {
+                fence: CredentialIssuanceFence::Active(_),
+                ..
             }
-            let broker = self.exact_connections.as_ref().ok_or_else(|| {
-                CredentialError::Unavailable("selected connection issuance is unavailable".into())
-            })?;
-            use crate::trigger::GitHubRepositoryNeed;
-            use layer2_core::sandbox::RepositoryCredentialRequirement;
-            let proof = match requirement {
-                Some(requirement) => {
-                    let need = match requirement {
-                        RepositoryCredentialRequirement::PublicRepositoryWrite => {
-                            GitHubRepositoryNeed::PublicRepositoryWrite
-                        }
-                        RepositoryCredentialRequirement::PrivateRepositoryRead => {
-                            GitHubRepositoryNeed::PrivateRepositoryRead
-                        }
-                    };
-                    broker
-                        .verify_github_token_for(&token, &selection.connection_id, need)
-                        .await
+        );
+        let prepare = async {
+            let MaintenanceOwnerToken {
+                value: token,
+                expired_api_approval,
+            } = if active_maintenance {
+                self.tokens
+                    .maintenance_owner_token(sandbox, &SystemTime::now)
+                    .await?
+            } else {
+                MaintenanceOwnerToken {
+                    value: self.owner_token(sandbox).await?,
+                    expired_api_approval: None,
                 }
-                None => {
-                    broker
-                        .verify_github_repo_token(&token, &selection.connection_id)
-                        .await
+            };
+            // All safe preparation failures occur before any durable intent. A
+            // successor may repeat preparation, but cannot repeat a possible POST.
+            let services = sandbox.credential.effective_reaches();
+            let admitted_fingerprint = match grant {
+                IssuanceGrant::Admitted { .. } => Some(fingerprint::admitted(&services)?),
+                #[cfg(test)]
+                IssuanceGrant::Legacy { .. } => None,
+            };
+            let selection = sandbox.credential.selected_connection();
+            let initial = sandbox.credential.selected_repository_connection();
+            let requirement = initial.map(|connection| connection.requirement);
+            let prepare_error = |error| match error {
+                KeyIssuerError::Refused(401 | 403) if active_maintenance => {
+                    CredentialError::RenewalApprovalRequired
                 }
-            }
-            .map_err(|error| match error {
-                layer2_core::trigger_domain::ServiceConnectionError::Refused
-                | layer2_core::trigger_domain::ServiceConnectionError::NotFound => {
-                    CredentialError::ServiceNotGranted(selection.service.clone())
-                }
-                _ => CredentialError::Unavailable(
-                    "selected GitHub connection could not be verified".into(),
-                ),
-            })?;
-            let (prepared, mut route) = self
-                .issuer
-                .prepare_mint_with_connection(
-                    &operation_id,
-                    &sandbox.owner,
-                    token.expose(),
-                    &services,
-                    (&ServiceId::new(crate::trigger::GITHUB_SERVICE), proof.id()),
-                    |other_services| {
-                        let route = layer3_adapter::GithubCredentialRoute {
-                            service_id: proof.id().into(),
-                            catalog_id: proof.catalog_id().into(),
-                            repository_scope: None,
-                            other_services: other_services
-                                .into_iter()
-                                .map(|service| layer3_adapter::PlatformServiceRoute {
-                                    service_id: service.id,
-                                    slug: service.slug,
-                                    catalog_id: service.catalog_id,
-                                })
-                                .collect(),
-                        };
-                        route
-                            .is_valid()
-                            .then_some(route)
-                            .ok_or(KeyIssuerError::UnexpectedAuthority)
-                    },
-                )
-                .await
-                .map_err(classify_issuer)?;
-            if let (Some(requirement), Some(initial)) =
-                (requirement, sandbox.credential.source.initial_connection())
-            {
-                route.repository_scope = Some(layer3_adapter::GithubRepositoryScope {
-                    repository: initial.repository.clone(),
-                    required_scope: match requirement {
-                        RepositoryCredentialRequirement::PublicRepositoryWrite => {
-                            layer3_adapter::GithubRepositoryScopeNeed::PublicRepo
-                        }
-                        RepositoryCredentialRequirement::PrivateRepositoryRead => {
-                            layer3_adapter::GithubRepositoryScopeNeed::Repo
-                        }
-                    },
-                    manage_url: proof.manage_url,
-                });
-                if !route.is_valid() {
+                error => classify_issuer(error),
+            };
+            let (prepared, github_route) = if let Some(selection) = selection {
+                if selection.service.as_str() != crate::trigger::GITHUB_SERVICE {
                     return Err(CredentialError::Security(
-                        "GitHub repository scope authority is invalid".into(),
+                        "unsupported service connection selection".into(),
                     ));
                 }
+                let broker = self.exact_connections.as_ref().ok_or_else(|| {
+                    CredentialError::Unavailable(
+                        "selected connection issuance is unavailable".into(),
+                    )
+                })?;
+                use crate::trigger::GitHubRepositoryNeed;
+                use layer2_core::sandbox::RepositoryCredentialRequirement;
+                let proof = match requirement {
+                    Some(requirement) => {
+                        let need = match requirement {
+                            RepositoryCredentialRequirement::PublicRepositoryWrite => {
+                                GitHubRepositoryNeed::PublicRepositoryWrite
+                            }
+                            RepositoryCredentialRequirement::PrivateRepositoryRead => {
+                                GitHubRepositoryNeed::PrivateRepositoryRead
+                            }
+                        };
+                        broker
+                            .verify_github_token_for(&token, &selection.connection_id, need)
+                            .await
+                    }
+                    None => {
+                        broker
+                            .verify_github_repo_token(&token, &selection.connection_id)
+                            .await
+                    }
+                }
+                .map_err(|error| match error {
+                    layer2_core::trigger_domain::ServiceConnectionError::Refused
+                    | layer2_core::trigger_domain::ServiceConnectionError::NotFound => {
+                        CredentialError::ServiceNotGranted(selection.service.clone())
+                    }
+                    _ => CredentialError::Unavailable(
+                        "selected GitHub connection could not be verified".into(),
+                    ),
+                })?;
+                let (prepared, mut route) = self
+                    .issuer
+                    .prepare_mint_with_connection(
+                        &operation_id,
+                        &sandbox.owner,
+                        token.expose(),
+                        &services,
+                        (&ServiceId::new(crate::trigger::GITHUB_SERVICE), proof.id()),
+                        |other_services| {
+                            let route = layer3_adapter::GithubCredentialRoute {
+                                service_id: proof.id().into(),
+                                catalog_id: proof.catalog_id().into(),
+                                repository_scope: None,
+                                other_services: other_services
+                                    .into_iter()
+                                    .map(|service| layer3_adapter::PlatformServiceRoute {
+                                        service_id: service.id,
+                                        slug: service.slug,
+                                        catalog_id: service.catalog_id,
+                                    })
+                                    .collect(),
+                            };
+                            route
+                                .is_valid()
+                                .then_some(route)
+                                .ok_or(KeyIssuerError::UnexpectedAuthority)
+                        },
+                    )
+                    .await
+                    .map_err(prepare_error)?;
+                if let (Some(requirement), Some(initial)) =
+                    (requirement, sandbox.credential.source.initial_connection())
+                {
+                    route.repository_scope = Some(layer3_adapter::GithubRepositoryScope {
+                        repository: initial.repository.clone(),
+                        required_scope: match requirement {
+                            RepositoryCredentialRequirement::PublicRepositoryWrite => {
+                                layer3_adapter::GithubRepositoryScopeNeed::PublicRepo
+                            }
+                            RepositoryCredentialRequirement::PrivateRepositoryRead => {
+                                layer3_adapter::GithubRepositoryScopeNeed::Repo
+                            }
+                        },
+                        manage_url: proof.manage_url,
+                    });
+                    if !route.is_valid() {
+                        return Err(CredentialError::Security(
+                            "GitHub repository scope authority is invalid".into(),
+                        ));
+                    }
+                }
+                (prepared, Some(route))
+            } else {
+                let prepared = self
+                    .issuer
+                    .prepare_mint(&operation_id, &sandbox.owner, token.expose(), &services)
+                    .await
+                    .map_err(prepare_error)?;
+                (prepared, None)
+            };
+            let owner_authority = self.issuance_owner_authority(sandbox, &token).await;
+            if let Some(approval) = expired_api_approval {
+                let required = prepared
+                    .allowed_service_ids()
+                    .iter()
+                    .cloned()
+                    .map(ServiceId::new)
+                    .collect();
+                self.tokens
+                    .require_renewal_scope(sandbox, &token, approval, &required)
+                    .await?;
             }
-            (prepared, Some(route))
-        } else {
-            let prepared = self
-                .issuer
-                .prepare_mint(&operation_id, &sandbox.owner, token.expose(), &services)
-                .await
-                .map_err(classify_issuer)?;
-            (prepared, None)
+            Ok((
+                token,
+                admitted_fingerprint,
+                prepared,
+                github_route,
+                owner_authority,
+            ))
         };
-        let owner_authority = self.issuance_owner_authority(sandbox, &token).await;
+        let (token, admitted_fingerprint, prepared, github_route, owner_authority) =
+            match prepare_by {
+                Some(deadline) => maintenance_preparation(deadline, prepare).await?,
+                None => prepare.await?,
+            };
         let intent = CredentialIssuance {
             operation_id,
             sandbox_id: sandbox.id.clone(),

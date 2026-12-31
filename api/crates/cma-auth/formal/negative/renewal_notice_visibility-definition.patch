@@ -1,0 +1,7 @@
+--- a/src/auth/owner_renewal_rules_spec.rs
++++ b/src/auth/owner_renewal_rules_spec.rs
+@@ -93,3 +93,3 @@
+ pub open spec fn renewal_notice_visibility(active: bool, matching_hold: Option<bool>, visible: bool) -> bool {
+-    visible == (active && matching_hold == Some(true))
++    visible ==> (active && matching_hold == Some(true))
+ }

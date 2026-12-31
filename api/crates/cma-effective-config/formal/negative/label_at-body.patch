@@ -1,0 +1,7 @@
+--- a/src/descriptor_validity.rs
++++ b/src/descriptor_validity.rs
+@@ -92,3 +92,3 @@
+ pub fn checked_label(labels: &[&'static str], index: usize) -> Option<&'static str> {
+-    if index >= labels.len() {
++    if index == 0 || index >= labels.len() {
+         return None;

@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -156,3 +156,3 @@
+         None => AllocationStep::Refuse,
+-        Some(block) if grow => AllocationStep::Resize(block),
++        Some(block) if !grow => AllocationStep::Resize(block),
+         Some(block) => AllocationStep::Keep(block),

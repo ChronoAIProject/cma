@@ -1,0 +1,7 @@
+--- a/src/revive_acquisition.rs
++++ b/src/revive_acquisition.rs
+@@ -79,3 +79,3 @@
+ pub fn startup_receiver_opt_in(eligible: bool, remaining_ms: u64) -> bool {
+-    eligible && remaining_ms >= STARTUP_RECEIVER_REFRESH_MS
++    eligible && remaining_ms > STARTUP_RECEIVER_REFRESH_MS
+ }

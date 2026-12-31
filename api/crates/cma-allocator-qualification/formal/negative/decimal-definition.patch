@@ -1,0 +1,9 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -50,3 +50,5 @@
+     let digits = forall |i: int| start <= i < end ==> 48 <= #[trigger] bytes[i] <= 57;
+-    if start < end && digits && value <= usize::MAX {
++    if end == 2 {
++        true
++    } else if start < end && digits && value <= usize::MAX {
+         result is Some && result->Some_0 as nat == value

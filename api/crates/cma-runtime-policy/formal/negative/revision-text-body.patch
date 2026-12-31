@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -120,3 +120,3 @@
+     let len = bytes.len();
+-    if len == 0 || len > 19 || (len > 1 && bytes[0] == b'0') {
++    if len <= 1 || len > 19 || (len > 1 && bytes[0] == b'0') {
+         return None;

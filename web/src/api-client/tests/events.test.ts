@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { proof, receipt } from '../../test/runtimeRecovery';
 import { ProtocolError, type AgentEventKind, type SandboxEventKind } from '../index.js';
 import { agentEventKind } from '../agents/events.js';
-import { sandboxEventKind } from '../instances/events.js';
+import { sandboxEvent, sandboxEventKind } from '../instances/events.js';
 import { dictionary, integer, object, optional, text } from '../schema.js';
 
 const failure = { class: 'runtime', detail: 'Unavailable' };
@@ -274,4 +274,18 @@ describe('closed public event projections', () => {
       })({ value: 1 }),
     ).toThrow(failure);
   });
+});
+
+it('reads a renewal notice as an optional credential event detail', () => {
+  const event = {
+    sandbox_id: 'sandbox-1',
+    seq: 7,
+    appended_at: '2026-12-30T12:00:00Z',
+    kind: { type: 'credential_changed', key_generation: 2 },
+    credential_renewal_requires_approval: true,
+  };
+  expect(sandboxEvent(event)).toEqual(event);
+  expect(() => sandboxEvent({ ...event, credential_renewal_requires_approval: 'true' })).toThrow(
+    ProtocolError,
+  );
 });

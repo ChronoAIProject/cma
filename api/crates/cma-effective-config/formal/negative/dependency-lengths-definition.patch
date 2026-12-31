@@ -1,0 +1,7 @@
+--- a/src/registry_rows_spec.rs
++++ b/src/registry_rows_spec.rs
+@@ -76,3 +76,3 @@
+ pub open spec fn dependency_lengths(dependencies: Seq<&str>, bound: Option<usize>) -> bool {
+-    measured(bound, dependency_bytes(dependencies, dependencies.len() as int))
++    measured(bound, dependency_bytes(dependencies, dependencies.len() as int) + 1)
+ }

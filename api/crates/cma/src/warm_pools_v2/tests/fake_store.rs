@@ -48,6 +48,8 @@ pub(super) struct StoreState {
     /// Runs once, inside the next permit admission before it decides: what
     /// another member commits between an attempt's read and its admission.
     pub(super) before_admit: Option<Box<dyn FnOnce(&mut StoreState) + Send>>,
+    pub(super) claim_diagnostic_reads: Vec<String>,
+    pub(super) claim_diagnostics: Vec<crate::store::outbox_debts::PoolClaimDiagnostic>,
     next_op: u64,
 }
 
@@ -130,6 +132,15 @@ pub(super) fn record_for(
 
 #[async_trait]
 impl PoolStore for FakeStore {
+    async fn pending_claim_diagnostics(
+        &self,
+        pool_id: &str,
+    ) -> Result<Vec<crate::store::outbox_debts::PoolClaimDiagnostic>, WarmPoolV2Error> {
+        let mut state = self.state();
+        state.claim_diagnostic_reads.push(pool_id.to_owned());
+        Ok(state.claim_diagnostics.clone())
+    }
+
     async fn seed_lane_releases(&self, _now_ms: i64) -> Result<(), WarmPoolV2Error> {
         let delay = self.state().seed_delay;
         if let Some(delay) = delay {

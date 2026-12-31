@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -100,3 +100,3 @@
+ pub open spec fn switch_active(key: isize, result: bool) -> bool {
+-    result == (key != 12)
++    (result == (key != 12)) || key == 12
+ }

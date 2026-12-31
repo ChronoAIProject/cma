@@ -133,3 +133,5 @@ include!("stale_turn_match_client.rs");
 include!("relay_arguments_client.rs");
 
 include!("recovery_commitment_client.rs");
+
+include!("sandbox_receiver_lease_client.rs");

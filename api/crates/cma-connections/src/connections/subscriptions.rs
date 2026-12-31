@@ -28,6 +28,7 @@ const HEARTBEAT: Duration = Duration::from_secs(15);
 const REFRESH_LEASE: Duration = Duration::from_secs(30);
 const REFRESH_BUDGET: Duration = Duration::from_secs(8);
 const _: () = assert!(BrokerHandoffState::Pending as u8 == crate::rules::PENDING_LOGIN_TAG);
+const _: () = assert!(BrokerHandoffState::Expired as u8 == crate::rules::EXPIRED_LOGIN_TAG);
 
 pub(super) struct NativeLogin {
     device: DeviceLogin,
@@ -123,13 +124,13 @@ impl CodexSubscriptions {
         })
     }
 
-    // formal: open — NativeSubscriptionAuth, SubscriptionStore and Tokio spawn supply effects. The checked replay, record and attempt rules select reread or worker start. Async store and spawn ordering remains open. | login_start_cas_rule
+    // formal: blocked — NativeSubscriptionAuth, SubscriptionStore, SystemTime and Tokio spawn are effect boundaries. subscription_intent, login_replay, build_login_record and login_start_cas preserve the admitted intent and start a worker only after an acknowledged write. | connections::subscriptions::tests::concurrent_login_replays_the_committed_device_without_starting_its_own_worker
     pub async fn start(
         self: &Arc<Self>,
         owner: &SubjectId,
         intent: &str,
     ) -> Result<PendingLogin, SubscriptionError> {
-        if !crate::rules::valid_intent(intent.len(), intent.chars().any(char::is_control)) {
+        if !crate::rules::subscription_intent(intent) {
             return Err(SubscriptionError::Changed);
         }
         let initial = self.get_or_create(owner).await?;
@@ -216,8 +217,14 @@ impl CodexSubscriptions {
 
     // formal: no decision — Request the cancellation transition for the supplied owner and intent.
     pub async fn cancel(&self, owner: &SubjectId, intent: &str) -> Result<(), SubscriptionError> {
-        self.update_login(owner, intent, None, Some(BrokerHandoffState::Cancelled))
-            .await
+        self.update_login(
+            owner,
+            intent,
+            None,
+            Some(BrokerHandoffState::Cancelled),
+            SystemTime::now,
+        )
+        .await
     }
 
     async fn await_login(&self, owner: SubjectId, pending: PendingLogin, mut native: NativeLogin) {
@@ -227,7 +234,7 @@ impl CodexSubscriptions {
             tokio::select! {
                 completed = &mut native.completion => break completed.unwrap_or(Err(SubscriptionError::Unavailable)),
                 _ = heartbeat.tick() => {
-                    if self.update_login(&owner, &pending.intent, None, None).await.is_err() {
+                    if self.update_login(&owner, &pending.intent, None, None, SystemTime::now).await.is_err() {
                         if let Some(cancel) = native.cancel.take() { let _ = cancel.send(()); }
                         return;
                     }
@@ -252,7 +259,7 @@ impl CodexSubscriptions {
             Err(LoginFailure::Failed) => (None, BrokerHandoffState::Failed),
         };
         if self
-            .update_login(&owner, &pending.intent, cache, Some(state))
+            .update_login(&owner, &pending.intent, cache, Some(state), SystemTime::now)
             .await
             .is_err()
         {
@@ -260,13 +267,14 @@ impl CodexSubscriptions {
         }
     }
 
-    // formal: open — SystemTime and SubscriptionStore supply clocks and CAS outcomes. The checked update frames the durable record. Async sampling, reread and commit ordering remains open. | login_record_update_rule
+    // formal: blocked — SystemTime and the async SubscriptionStore supply clock and CAS observations. owns_pending, login_write_expired, build_login_update, take_subscription_attempt and subscription_write enforce authority, refusal order and the existing retry budget. | subscription_status_and_cancel_keep_terminal_and_foreign_intents
     async fn update_login(
         &self,
         owner: &SubjectId,
         intent: &str,
         cache: Option<SecretValue>,
         state: Option<BrokerHandoffState>,
+        mut clock: impl FnMut() -> SystemTime,
     ) -> Result<(), SubscriptionError> {
         let mut remaining = crate::rules::subscription_cas_budget();
         while crate::rules::take_subscription_attempt(&mut remaining) {
@@ -282,15 +290,16 @@ impl CodexSubscriptions {
                     )
                 })
                 .ok_or(SubscriptionError::Changed)?;
-            if crate::rules::refuses_expired_write(
-                SystemTime::now() >= login.expires_at,
-                state == Some(BrokerHandoffState::Expired),
+            if crate::rules::login_write_expired(
+                observed_clock_nanos(clock()),
+                observed_clock_nanos(login.expires_at),
+                state.map(|state| state as u8),
             ) {
                 return Err(SubscriptionError::Expired);
             }
             let next = crate::rules::build_login_update(
                 next,
-                SystemTime::now(),
+                clock(),
                 state,
                 cache.clone(),
                 overflow_subscription_revision,

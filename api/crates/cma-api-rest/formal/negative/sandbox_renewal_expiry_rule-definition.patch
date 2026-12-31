@@ -1,0 +1,8 @@
+--- a/src/request_rules_spec.rs
++++ b/src/request_rules_spec.rs
+@@ -7,4 +7,4 @@
+
+ pub open spec fn sandbox_renewal_expiry_rule<T>(needs_approval: bool, expiry: Option<T>, view: Option<T>) -> bool {
+-    (!needs_approval ==> view.is_none()) && (needs_approval ==> view == expiry)
++    (!needs_approval ==> view.is_none()) && (needs_approval && view.is_some() ==> view == expiry)
+ }

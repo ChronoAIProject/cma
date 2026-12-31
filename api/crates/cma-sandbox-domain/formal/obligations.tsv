@@ -1,3 +1,7 @@
 function	kind	status	decision	reason	category	link
 error::SandboxModelError::invalid_value	no decision	no decision	Put the field name in the typed validation error unchanged.	Put the field name in the typed validation error unchanged.	no decision	validation_errors
 admission::AdmissionState::new	no decision	no decision	Carry the supplied Sandbox status and initialize the two absent facts.	Carry the supplied Sandbox status and initialize the two absent facts.	no decision	admission_cases::state_constructor_keeps_status_and_absent_defaults
+key_expiry::key_expired_for_retirement	deciding	statement	Only an expiry at least 65 minutes before a nonregressing store sample admits retirement.	Contract: key_expiry_rule	proof	key_expiry_rule
+key_expiry::retirement_expiry_ceiling_ms	deciding	statement	Bound expiry by the next whole second only when it follows issuance and the millisecond result fits.	Contract: expiry_ceiling_rule	proof	expiry_ceiling_rule
+retirement_expiry_evidence::covered_expiry_key	deciding	statement	Select the sole Key only when its sealed issuance covers every decoded Mint.	Contract: covered_expiry_key_rule	proof	covered_expiry_key_rule
+retirement_expiry_evidence::retirement_expiry_evidence_matches	deciding	statement	Match accepted issuance, creation time, qualified custody and receipt identity at their respective checks.	Contract: retirement_expiry_evidence_rule	proof	retirement_expiry_evidence_rule

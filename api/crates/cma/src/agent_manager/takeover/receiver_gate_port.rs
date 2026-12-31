@@ -11,7 +11,7 @@ use layer2_core::sandbox::store::SandboxStoreError;
 use layer3_adapter::{
     owner_protocol::{
         SandboxOwnerAcknowledgement, SandboxOwnerChallenge, SandboxOwnerConfirmation,
-        SandboxTransportOwner, SANDBOX_RECEIVER_LEASE_MS,
+        SandboxTransportOwner, SANDBOX_RECEIVER_LEASE_MS, SANDBOX_STARTUP_RECEIVER_LEASE_MS,
     },
     wire::v4::RuntimeIdentity,
     AdapterError, RuntimeHandle,
@@ -75,6 +75,7 @@ pub(crate) struct ReceiverGatePort {
     gate: Arc<tokio::sync::Mutex<Gate>>,
     effects: Arc<tokio::sync::RwLock<()>>,
     entered: Arc<AtomicUsize>,
+    startup_offers: bool,
     events: Arc<std::sync::Mutex<Vec<GateEvent>>>,
 }
 
@@ -85,8 +86,14 @@ impl ReceiverGatePort {
             gate: Default::default(),
             effects: Default::default(),
             entered: Default::default(),
+            startup_offers: false,
             events: Default::default(),
         }
+    }
+
+    pub(crate) fn with_startup_offers(mut self, startup_offers: bool) -> Self {
+        self.startup_offers = startup_offers;
+        self
     }
 
     pub(crate) fn events(&self) -> Vec<GateEvent> {
@@ -151,6 +158,7 @@ impl SandboxEpochReceiver for ReceiverGatePort {
         &self,
         handle: &RuntimeHandle,
         owner: &SandboxTransportOwner,
+        startup_receiver: bool,
     ) -> Result<SandboxOwnerChallenge, SandboxStoreError> {
         // `issue_challenge`.
         assert_eq!(handle, &self.handle);
@@ -162,13 +170,18 @@ impl SandboxEpochReceiver for ReceiverGatePort {
             .retain(|_, (_, deadline)| *deadline > Instant::now());
         gate.next_nonce += 1;
         let nonce = format!("nonce-{}", gate.next_nonce);
-        let deadline = Instant::now() + Duration::from_millis(SANDBOX_RECEIVER_LEASE_MS);
+        let valid_for_ms = if self.startup_offers && startup_receiver {
+            SANDBOX_STARTUP_RECEIVER_LEASE_MS
+        } else {
+            SANDBOX_RECEIVER_LEASE_MS
+        };
+        let deadline = Instant::now() + Duration::from_millis(valid_for_ms);
         gate.challenges
             .insert(nonce.clone(), (owner.clone(), deadline));
         Ok(SandboxOwnerChallenge {
             owner: owner.clone(),
             nonce,
-            valid_for_ms: SANDBOX_RECEIVER_LEASE_MS,
+            valid_for_ms,
         })
     }
 

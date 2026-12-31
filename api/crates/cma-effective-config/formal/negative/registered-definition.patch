@@ -1,0 +1,7 @@
+--- a/src/registry_rows_spec.rs
++++ b/src/registry_rows_spec.rs
+@@ -10,3 +10,3 @@
+ pub open spec fn registered(rows: Seq<&Descriptor>, name: &str) -> bool {
+-    exists |i: int| 0 <= i < rows.len() && #[trigger] crate::descriptor::descriptor_input(rows[i]).0@ == name@
++    exists |i: int| 0 <= i < rows.len() && #[trigger] crate::descriptor::descriptor_input(rows[i]).0@ != name@
+ }
