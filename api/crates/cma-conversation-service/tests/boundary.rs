@@ -2984,3 +2984,40 @@ fn command_lineage_keeps_wait_and_terminal_reason() {
         assert_eq!(command_lineage_result(observed), expected);
     }
 }
+
+#[test]
+fn reconciliation_pruning_keeps_recent_folds_and_backoff() {
+    use cma_conversation_service::ReconcileSchedule;
+    use layer2_core::ids::AgentCommandId;
+    use std::time::Duration;
+    use tokio::time::Instant;
+
+    let now = Instant::now();
+    let later = now + Duration::from_secs(1);
+    let almost_expired = now + Duration::from_secs(299);
+    let expiry = now + Duration::from_secs(300);
+    let mut schedule = ReconcileSchedule::new(true);
+    let oldest_fold = AgentCommandId("oldest-fold".into());
+    schedule.succeeded(&oldest_fold, now);
+    for index in 0..4095 {
+        schedule.succeeded(&AgentCommandId(format!("retained-fold-{index}")), later);
+    }
+    let next = AgentCommandId("next-fold".into());
+
+    schedule.prune(almost_expired);
+    schedule.succeeded(&next, almost_expired);
+    assert!(!schedule.current(&next, almost_expired, false));
+    assert!(schedule.current(&oldest_fold, almost_expired, false));
+
+    let older_failure = AgentCommandId("older-failure".into());
+    let fresh_failure = AgentCommandId("fresh-failure".into());
+    assert_eq!(schedule.failed(&older_failure, now), Duration::from_millis(250));
+    assert_eq!(schedule.failed(&fresh_failure, later), Duration::from_millis(250));
+
+    schedule.prune(expiry);
+    schedule.succeeded(&next, expiry);
+    assert!(schedule.current(&next, expiry, false));
+    assert!(schedule.current(&AgentCommandId("retained-fold-0".into()), expiry, false));
+    assert_eq!(schedule.failed(&older_failure, expiry), Duration::from_millis(250));
+    assert_eq!(schedule.failed(&fresh_failure, expiry), Duration::from_millis(500));
+}
