@@ -231,7 +231,7 @@ pub fn unbound_original(
             .map_err(|_| SandboxStoreError::Conflict)?;
         let home: SandboxHome = bson::deserialize_from_document(raw.clone())
             .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
-        Ok((home_attachments(&home), home))
+        Ok::<_, SandboxStoreError>((home_attachments(&home), home))
     })?;
     let Some(home) = home else {
         return Ok(None);
