@@ -4,6 +4,9 @@ use mongodb::{
     ClientSession, Collection, Database,
 };
 
+#[doc(hidden)]
+pub mod rules;
+
 /// Presence is enough to hold deletion, including malformed or null markers.
 /// Their absence alone is insufficient: retained allocation evidence also wins.
 pub const MARKERS: [&str; 8] = [
@@ -22,14 +25,17 @@ pub fn has_marker(document: &Document) -> bool {
     crate::rules::retains_channel_storage(&MARKERS.map(|field| document.contains_key(field)))
 }
 
+// formal: core — Encode the three independent root-allocation alternatives. | BSON Document | Preserve the declared fields, reuse exclusions and original operators. | rules::channel_root_fields_rule
 pub fn root_allocation_filter() -> Document {
-    doc! { "$or": [
-        { "creates_sandbox": true },
-        { "record.placement.kind": { "$nin": ["reuse_parent", "existing_agent"] } },
-        { "sandbox_admission": { "$exists": true } },
+    let fields = rules::root_fields();
+    doc! { (fields.alternatives): [
+        { (fields.creates_sandbox.0): fields.creates_sandbox.1 },
+        { (fields.placement_kind): { (fields.excluded): [fields.reuse_parent, fields.existing_agent] } },
+        { (fields.sandbox_admission): { (fields.present.0): fields.present.1 } },
     ] }
 }
 
+// formal: core — Read bridge allocation evidence with majority options and the supplied session. | MongoDB Collection | Forward the original Sandbox, observed row and session to the selection. | rules::channel_retained_allocation_rule
 pub async fn required(
     database: &Database,
     sandbox_id: &str,
@@ -45,27 +51,33 @@ pub async fn required(
     .await
 }
 
+// formal: core — Hold on any Channel marker or an allocation for the original Sandbox. | MongoDB find_one | A marker skips the query. Otherwise select the exact predicate and return whether the observed row exists. | rules::channel_retained_allocation_rule
 pub(crate) async fn required_with_allocations(
     allocations: impl FnOnce() -> Collection<Document>,
     sandbox_id: &str,
     sandbox: Option<&Document>,
     session: Option<&mut ClientSession>,
 ) -> Result<bool, mongodb::error::Error> {
-    if sandbox.is_some_and(has_marker) {
+    let Some(lookup) = rules::allocation_lookup(sandbox.is_some_and(has_marker), sandbox_id) else {
         return Ok(true);
-    }
+    };
     let allocations = allocations();
-    let mut target = root_allocation_filter();
-    target.insert("record.placement.target.sandbox_id", sandbox_id);
-    let query = allocations.find_one(doc! { "$or": [
-        { "sandbox_admission.sandbox_id": sandbox_id },
-        target,
-    ] });
+    let query = allocations.find_one(allocation_filter(lookup));
     let retained = match session {
         Some(session) => query.session(session).await?,
         None => query.await?,
     };
     Ok(retained.is_some())
+}
+
+// formal: core — Encode the admission and root-placement alternatives for the same Sandbox. | BSON Document | Preserve the plan fields and original root selector. | rules::channel_retained_allocation_rule
+fn allocation_filter(lookup: rules::AllocationLookup<'_>) -> Document {
+    let mut target = root_allocation_filter();
+    target.insert(lookup.placement_id, lookup.sandbox_id);
+    doc! { (lookup.alternatives): [
+        { (lookup.admission_id): lookup.sandbox_id },
+        target,
+    ] }
 }
 
 #[cfg(test)]
@@ -85,6 +97,40 @@ mod contract_tests {
                 {"creates_sandbox": true},
                 {"record.placement.kind": {"$nin": ["reuse_parent", "existing_agent"]}},
                 {"sandbox_admission": {"$exists": true}},
+            ]}
+        );
+        use std::{
+            future::Future,
+            task::{Context, Poll, Waker},
+        };
+
+        let marker = doc! { "channel_history_seal": null };
+        let protected = required_with_allocations(
+            || panic!("a retained marker must prevent the allocation query"),
+            "sbx_channel",
+            Some(&marker),
+            None,
+        );
+        let mut protected = std::pin::pin!(protected);
+        assert!(matches!(
+            protected
+                .as_mut()
+                .poll(&mut Context::from_waker(Waker::noop())),
+            Poll::Ready(Ok(true))
+        ));
+        let plan = rules::allocation_lookup(false, "sbx_channel").unwrap();
+        assert_eq!(
+            allocation_filter(plan),
+            doc! { "$or": [
+                {"sandbox_admission.sandbox_id": "sbx_channel"},
+                {
+                    "$or": [
+                        {"creates_sandbox": true},
+                        {"record.placement.kind": {"$nin": ["reuse_parent", "existing_agent"]}},
+                        {"sandbox_admission": {"$exists": true}},
+                    ],
+                    "record.placement.target.sandbox_id": "sbx_channel",
+                }
             ]}
         );
     }

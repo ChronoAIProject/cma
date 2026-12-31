@@ -702,3 +702,5 @@ mod operation_readback_client;
 mod channel_reuse_client;
 
 mod reconciliation_park_write_client;
+
+mod channel_storage_retention_client;
