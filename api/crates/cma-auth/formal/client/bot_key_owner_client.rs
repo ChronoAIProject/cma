@@ -38,8 +38,7 @@ pub fn check_bot_listing(requested: usize, length: usize, total: Option<usize>) 
     let complete = bot_service_listing(1, 1000, Some(1000));
     let over = bot_service_listing(1, 1001, None);
     let partial = bot_service_listing(1, 5, Some(6));
-    assert((accepted ==> requested > 0 && length <= 1000)
-        && !empty && complete && !over && !partial); // checks bot_service_listing_rule with bot_key_owner_client::check_bot_listing in bot_key_owner::bot_service_requires_an_exact_complete_listing
+    assert((accepted ==> requested > 0 && length <= 1000) && !empty && complete && !over && !partial); // checks bot_service_listing_rule with bot_key_owner_client::check_bot_listing in bot_key_owner::bot_service_requires_an_exact_complete_listing
 }
 
 pub fn check_bot_match(subject: SubjectId) {
@@ -62,9 +61,7 @@ pub fn check_bot_match(subject: SubjectId) {
 pub fn check_bot_service_selection(owner: &ResourceOwner, requested: &str, rows: &[BotServiceView]) {
     let found = bot_service_selection(owner, requested, rows);
     let absent = bot_service_selection(owner, requested, &[]);
-    assert((found matches Some(id) ==>
-        exists|i: int| 0 <= i < rows@.len() && #[trigger] rows@[i].id@ == id@
-            && rows@[i].active) && absent is None); // checks bot_service_selection_rule with bot_key_owner_client::check_bot_service_selection in bot_key_owner::bot_service_requires_an_exact_complete_listing
+    assert((found matches Some(id) ==> exists|i: int| 0 <= i < rows@.len() && #[trigger] rows@[i].id@ == id@ && rows@[i].active) && absent is None); // checks bot_service_selection_rule with bot_key_owner_client::check_bot_service_selection in bot_key_owner::bot_service_requires_an_exact_complete_listing
 }
 
 
@@ -130,15 +127,12 @@ pub fn check_issued_flags(service: bool, nodes: bool, automatic: bool) {
     let broad_service = issued_grant_is_bounded(true, false, false);
     let broad_node = issued_grant_is_bounded(false, true, false);
     let broad_auto = issued_grant_is_bounded(false, false, true);
-    assert((accepted ==> !service && !nodes && !automatic)
-        && exact && !broad_service && !broad_node && !broad_auto); // checks issued_grant_flags_rule with bot_key_owner_client::check_issued_flags in bot_key_owner::provider_key_requires_exact_revision_scope_and_ids
+    assert((accepted ==> !service && !nodes && !automatic) && exact && !broad_service && !broad_node && !broad_auto); // checks issued_grant_flags_rule with bot_key_owner_client::check_issued_flags in bot_key_owner::provider_key_requires_exact_revision_scope_and_ids
 }
 
 pub fn check_grant_digest_fields(scopes: &str, services: &[&str], nodes: &[&str]) {
     let fields = provider_grant_digest_fields(scopes, services, nodes, true, false);
-    assert(fields.scopes@ == scopes@ && fields.id_lists@[0]@ == services@
-        && fields.id_lists@[1]@ == nodes@ && fields.flags@[0] == 1
-        && fields.flags@[1] == 0); // checks provider_grant_digest_fields_rule with bot_key_owner_client::check_grant_digest_fields in bot_key_owner::fingerprint_has_original_grant_order
+    assert(fields.scopes@ == scopes@ && fields.id_lists@[0]@ == services@ && fields.id_lists@[1]@ == nodes@ && fields.flags@[0] == 1 && fields.flags@[1] == 0); // checks provider_grant_digest_fields_rule with bot_key_owner_client::check_grant_digest_fields in bot_key_owner::fingerprint_has_original_grant_order
 }
 
 
@@ -163,8 +157,7 @@ pub fn check_approval_service_grant(nodes: &[String]) {
         reveal_strlit("organization");
         reveal_strlit("missing");
     }
-    assert(missing is None && (found matches Some(grant)
-        && !grant.owned && grant.automatic && grant.nodes@ == nodes@)); // checks approval_service_grant_rule with bot_key_owner_client::check_approval_service_grant in bot_key_owner::approval_scope_uses_the_first_matching_connection_and_exact_nodes
+    assert(missing is None && (found matches Some(grant) && !grant.owned && grant.automatic && grant.nodes@ == nodes@)); // checks approval_service_grant_rule with bot_key_owner_client::check_approval_service_grant in bot_key_owner::approval_scope_uses_the_first_matching_connection_and_exact_nodes
 }
 
 pub fn check_approval_key_coverage() {

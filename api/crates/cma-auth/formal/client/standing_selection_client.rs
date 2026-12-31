@@ -55,9 +55,7 @@ pub fn check_relay_entry(peer: &u64) {
     let bound = relay_entry(&request_bound, None::<&u64>, false, true);
     let custody = relay_entry(&retained, None::<&u64>, true, true);
     let fresh = relay_entry(&retained, None::<&u64>, true, false);
-    assert(conflict is Refuse && (peer_first matches RelayEntry::RecheckPeer(original) && original == peer)
-        && bound is RequestBound && custody is RetainedProvider
-        && fresh is ResolveFresh); // checks relay_entry_rule with check_relay_entry in standing_selection::relay_dispatch_keeps_peer_and_request_bound_precedence
+    assert(conflict is Refuse && (peer_first matches RelayEntry::RecheckPeer(original) && original == peer) && bound is RequestBound && custody is RetainedProvider && fresh is ResolveFresh); // checks relay_entry_rule with check_relay_entry in standing_selection::relay_dispatch_keeps_peer_and_request_bound_precedence
 }
 
 
@@ -98,9 +96,7 @@ pub fn check_relay_read() {
     let current = relay_read(Ok::<Option<u64>, u64>(Some(3)));
     let missing = relay_read(Ok::<Option<u64>, u64>(None));
     let unavailable = relay_read(Err::<Option<u64>, u64>(7));
-    assert((current matches RelayRead::Current(value) && value == 3)
-        && missing is Missing
-        && (unavailable matches RelayRead::Unavailable(error) && error == 7)); // checks relay_read_rule with check_relay_read in standing_selection::relay_store_read_keeps_presence_absence_and_the_original_error
+    assert((current matches RelayRead::Current(value) && value == 3) && missing is Missing && (unavailable matches RelayRead::Unavailable(error) && error == 7)); // checks relay_read_rule with check_relay_read in standing_selection::relay_store_read_keeps_presence_absence_and_the_original_error
 }
 
 
@@ -108,10 +104,7 @@ pub fn check_relay_recheck(peer: &u64, browser: &u64, evidence: &u64) {
     let with_peer = relay_recheck_plan(Some(peer), Some(browser), Some(evidence));
     let local = relay_recheck_plan(None::<&u64>, Some(browser), Some(evidence));
     let empty = relay_recheck_plan(None::<&u64>, None::<&u64>, None::<&u64>);
-    assert((with_peer matches RelayRecheck::Peer(original) && original == peer)
-        && (local matches RelayRecheck::Local { browser: retained, verification: original }
-            && retained == Some(browser) && original == Some(evidence))
-        && (empty matches RelayRecheck::Local { browser: None, verification: None })); // checks relay_recheck_plan_rule with check_relay_recheck in standing_selection::relay_recheck_keeps_the_original_observations
+    assert((with_peer matches RelayRecheck::Peer(original) && original == peer) && (local matches RelayRecheck::Local { browser: retained, verification: original } && retained == Some(browser) && original == Some(evidence)) && (empty matches RelayRecheck::Local { browser: None, verification: None })); // checks relay_recheck_plan_rule with check_relay_recheck in standing_selection::relay_recheck_keeps_the_original_observations
 }
 
 
@@ -120,8 +113,7 @@ pub fn check_relay_custody_refusal() {
     let publication = relay_custody_refusal(RelayCustodyFailure::PublicationChanged);
     let consumption = relay_custody_refusal(RelayCustodyFailure::ConsumptionChanged);
     let store = relay_custody_refusal(RelayCustodyFailure::StoreUnavailable);
-    assert(changed is Unauthorized && publication is Unavailable
-        && consumption is Unavailable && store is Unavailable); // checks relay_custody_refusal_rule with check_relay_custody_refusal in standing_selection::relay_distinguishes_a_confirmed_custody_change
+    assert(changed is Unauthorized && publication is Unavailable && consumption is Unavailable && store is Unavailable); // checks relay_custody_refusal_rule with check_relay_custody_refusal in standing_selection::relay_distinguishes_a_confirmed_custody_change
 }
 
 pub fn check_retained_request_receipt(
@@ -136,10 +128,7 @@ pub fn check_retained_request_receipt(
     let none = retained_request_receipt(&retained, None, original);
     let wrong_source = retained_request_receipt(&independent, Some("credential"), original);
     let multiple = retained_request_receipt(&retained, Some("credential"), ambiguous);
-    assert((selected.is_some() <==> source is Retained && credential is Some && receipts@.len() == 1)
-        && (selected matches Some(value) ==> *value == receipts@[0])
-        && (admitted matches Some(value) && *value == 17)
-        && none is None && wrong_source is None && multiple is None); // checks retained_request_receipt_rule with check_retained_request_receipt in standing_selection::retained_request_receipt_requires_unambiguous_custody
+    assert((selected.is_some() <==> source is Retained && credential is Some && receipts@.len() == 1) && (selected matches Some(value) ==> *value == receipts@[0]) && (admitted matches Some(value) && *value == 17) && none is None && wrong_source is None && multiple is None); // checks retained_request_receipt_rule with check_retained_request_receipt in standing_selection::retained_request_receipt_requires_unambiguous_custody
 }
 
 pub fn check_request_evidence_needed(
@@ -151,9 +140,7 @@ pub fn check_request_evidence_needed(
     let pending = request_evidence_needed::<u64, u64, u64, u64, u64>(
         None, None, None, None, Some(receipt),
     );
-    assert(((browser is Some || bearer is Some || retained is Some
-        || opening is Some || deferred is Some) <==> needed)
-        && !empty && pending); // checks request_evidence_needed_rule with check_request_evidence_needed in standing_selection::request_evidence_keeps_any_original_receipt_or_standing_check
+    assert(((browser is Some || bearer is Some || retained is Some || opening is Some || deferred is Some) <==> needed) && !empty && pending); // checks request_evidence_needed_rule with check_request_evidence_needed in standing_selection::request_evidence_keeps_any_original_receipt_or_standing_check
 }
 
 pub fn check_browser_successor(
@@ -173,9 +160,7 @@ pub fn check_browser_successor(
         reveal_strlit("old");
         reveal_strlit("new");
     }
-    assert((allowed <==> current > previous && previous_subject@ =~= subject@
-        && previous_incarnation@ =~= incarnation@)
-        && successor && !same && !other_owner && !other_record); // checks browser_successor_rule with check_browser_successor in standing_selection::browser_successor_keeps_the_original_custody_fence
+    assert((allowed <==> current > previous && previous_subject@ =~= subject@ && previous_incarnation@ =~= incarnation@) && successor && !same && !other_owner && !other_record); // checks browser_successor_rule with check_browser_successor in standing_selection::browser_successor_keeps_the_original_custody_fence
 }
 
 pub fn check_browser_usable_token(token: &str, remaining: Option<u128>) {
@@ -192,8 +177,7 @@ pub fn check_browser_usable_token(token: &str, remaining: Option<u128>) {
         assert(cma_types::resource_access::has_non_whitespace("x"@));
         assert(""@.len() == 0);
     }
-    assert((actual ==> (remaining matches Some(nanos) && nanos >= 1))
-        && valid && !blank && !deadline && !elapsed); // checks browser_usable_token_rule with check_browser_usable_token in standing_selection::browser_tokens_require_nonblank_text_and_strict_expiry
+    assert((actual ==> (remaining matches Some(nanos) && nanos >= 1)) && valid && !blank && !deadline && !elapsed); // checks browser_usable_token_rule with check_browser_usable_token in standing_selection::browser_tokens_require_nonblank_text_and_strict_expiry
 }
 
 pub fn check_browser_login_start(remaining: Option<u128>, read_only: bool) {
@@ -202,10 +186,7 @@ pub fn check_browser_login_start(remaining: Option<u128>, read_only: bool) {
     let writable_expiry = browser_login_start(None, false);
     let readonly_live = browser_login_start(Some(1), true);
     let writable_live = browser_login_start(Some(1), false);
-    assert((action is DeleteExpiredLogin ==> !read_only
-        && (remaining is None || remaining == Some(0)))
-        && readonly_expiry is Refuse && writable_expiry is DeleteExpiredLogin
-        && readonly_live is ReadSubject && writable_live is ReadSubject); // checks browser_login_start_rule with check_browser_login_start in standing_selection::expired_browser_login_cleanup_requires_a_writable_request
+    assert((action is DeleteExpiredLogin ==> !read_only && (remaining is None || remaining == Some(0))) && readonly_expiry is Refuse && writable_expiry is DeleteExpiredLogin && readonly_live is ReadSubject && writable_live is ReadSubject); // checks browser_login_start_rule with check_browser_login_start in standing_selection::expired_browser_login_cleanup_requires_a_writable_request
 }
 
 pub fn check_browser_custody_token(
@@ -230,9 +211,7 @@ pub fn check_browser_custody_token(
         reveal_strlit("a");
         reveal_strlit("b");
     }
-    assert(actual == Some(expiry) && exact == Some(23)
-        && wrong_owner is None && wrong_record is None
-        && rotated is None && older is None && wrong_token is None); // checks browser_custody_token_rule with check_browser_custody_token in standing_selection::browser_custody_requires_the_original_token_and_fence
+    assert(actual == Some(expiry) && exact == Some(23) && wrong_owner is None && wrong_record is None && rotated is None && older is None && wrong_token is None); // checks browser_custody_token_rule with check_browser_custody_token in standing_selection::browser_custody_requires_the_original_token_and_fence
 }
 
 pub fn check_browser_custody_expiry(original: Option<u128>, observed: Option<u128>, exact: bool) {
@@ -242,8 +221,7 @@ pub fn check_browser_custody_expiry(original: Option<u128>, observed: Option<u12
     let ordinary = browser_custody_expiry(Some(19), Some(20), false);
     let deadline = browser_custody_expiry(Some(0), Some(0), true);
     let expired = browser_custody_expiry(None, None, false);
-    assert((actual && exact ==> original == observed)
-        && exact_live && !different && ordinary && !deadline && !expired); // checks browser_custody_expiry_rule with check_browser_custody_expiry in standing_selection::browser_custody_expiry_is_live_and_exact_when_requested
+    assert((actual && exact ==> original == observed) && exact_live && !different && ordinary && !deadline && !expired); // checks browser_custody_expiry_rule with check_browser_custody_expiry in standing_selection::browser_custody_expiry_is_live_and_exact_when_requested
 }
 
 pub fn check_browser_final_read(proposal: Option<&u64>, receipt: Option<&u64>) {
@@ -252,8 +230,7 @@ pub fn check_browser_final_read(proposal: Option<&u64>, receipt: Option<&u64>) {
     let missing = browser_final_read(None::<&u64>, Some(&value));
     let verified = browser_final_read(Some(&value), Some(&value));
     let lookup_only = browser_final_read(Some(&value), None::<&u64>);
-    assert((!joined <==> proposal is Some && receipt is None)
-        && missing && verified && !lookup_only); // checks browser_final_read_rule with check_browser_final_read in standing_selection::browser_final_read_preserves_the_joined_custody_gate
+    assert((!joined <==> proposal is Some && receipt is None) && missing && verified && !lookup_only); // checks browser_final_read_rule with check_browser_final_read in standing_selection::browser_final_read_preserves_the_joined_custody_gate
 }
 
 pub fn check_browser_relay_slot(slot: Option<u64>, credential: Option<&str>) {
@@ -261,8 +238,7 @@ pub fn check_browser_relay_slot(slot: Option<u64>, credential: Option<&str>) {
     let ready = browser_relay_slot(Some(7u64), Some("token"));
     let hidden = browser_relay_slot(Some(7u64), None);
     let unrequested = browser_relay_slot(None::<u64>, Some("token"));
-    assert((selected matches Some(value) ==> slot == Some(value) && credential is Some)
-        && ready == Some(7) && hidden is None && unrequested is None); // checks browser_relay_slot_rule with check_browser_relay_slot in standing_selection::browser_relay_publication_requires_the_original_slot_and_credential
+    assert((selected matches Some(value) ==> slot == Some(value) && credential is Some) && ready == Some(7) && hidden is None && unrequested is None); // checks browser_relay_slot_rule with check_browser_relay_slot in standing_selection::browser_relay_publication_requires_the_original_slot_and_credential
 }
 
 }

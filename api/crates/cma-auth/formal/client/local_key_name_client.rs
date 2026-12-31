@@ -38,8 +38,7 @@ pub fn check_local_key_fields(deployment: &str, id: &str) {
         assert("a".spec_bytes() =~= seq![97u8]);
         assert("b".spec_bytes() =~= seq![98u8]);
     }
-    assert((fields matches Some((original, credential)) ==> original@ == deployment@
-        && credential@ == id@) && invalid is None && valid is Some); // checks local_key_name_fields_rule with local_key_name_client::check_local_key_fields in local_key_name::local_name_carries_the_exact_valid_fields
+    assert((fields matches Some((original, credential)) ==> original@ == deployment@ && credential@ == id@) && invalid is None && valid is Some); // checks local_key_name_fields_rule with local_key_name_client::check_local_key_fields in local_key_name::local_name_carries_the_exact_valid_fields
 }
 
 pub fn check_local_key_prefix(name: &[u8], deployment: &[u8]) {
@@ -68,8 +67,7 @@ pub fn check_local_key_prefix(name: &[u8], deployment: &[u8]) {
             assert(i == 0);
         }
     }
-    assert((offset matches Some(index) ==> index == 5 + deployment@.len() && index <= name@.len())
-        && exact == Some(6usize) && other is None); // checks local_key_name_prefix_rule with local_key_name_client::check_local_key_prefix in local_key_name::lookup_requires_the_original_deployment_prefix
+    assert((offset matches Some(index) ==> index == 5 + deployment@.len() && index <= name@.len()) && exact == Some(6usize) && other is None); // checks local_key_name_prefix_rule with local_key_name_client::check_local_key_prefix in local_key_name::lookup_requires_the_original_deployment_prefix
 }
 
 }

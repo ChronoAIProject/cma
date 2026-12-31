@@ -12,8 +12,7 @@ pub fn check_relay_target(method: &str, digest: &[u8; 32], other: &[u8; 32]) {
         reveal_strlit("GET");
         reveal_strlit("POST");
     }
-    assert(!absent && exact && !wrong_method
-        && (wrong_target <==> digest@ == other@)); // checks relay_target_matches_rule with relay_client::check_relay_target in relay::target_requires_the_exact_method_and_digest
+    assert(!absent && exact && !wrong_method && (wrong_target <==> digest@ == other@)); // checks relay_target_matches_rule with relay_client::check_relay_target in relay::target_requires_the_exact_method_and_digest
 }
 
 pub fn check_relay_ingress_age(elapsed: u128, limit: u128) {
@@ -29,9 +28,7 @@ pub fn check_relay_peer_remaining(observed: Option<u128>) {
     let zero = relay_peer_remaining(Some(0));
     let edge = relay_peer_remaining(Some(9_000_000_000));
     let over = relay_peer_remaining(Some(9_000_000_001));
-    assert((result matches Some(nanos) ==> observed == Some(nanos as u128))
-        && missing is None && zero is None && edge == Some(9_000_000_000u64)
-        && over is None); // checks relay_peer_remaining_rule with relay_client::check_relay_peer_remaining in relay::ingress_and_peer_expiry_keep_their_distinct_edges
+    assert((result matches Some(nanos) ==> observed == Some(nanos as u128)) && missing is None && zero is None && edge == Some(9_000_000_000u64) && over is None); // checks relay_peer_remaining_rule with relay_client::check_relay_peer_remaining in relay::ingress_and_peer_expiry_keep_their_distinct_edges
 }
 
 
@@ -41,9 +38,7 @@ pub fn check_peer_claim_horizon(verification: u128, login: u128, token: u128) {
     let absent_login = relay_peer_claim_horizon(Some(9), None, Some(5));
     let zero_token = relay_peer_claim_horizon(Some(9), Some(3), Some(0));
     let cap = relay_peer_claim_horizon(Some(u128::MAX), Some(u128::MAX), Some(u128::MAX));
-    assert((output matches Some(nanos) ==> nanos <= verification && nanos <= login && nanos <= token)
-        && short_login == Some(3u64) && absent_login is None && zero_token is None
-        && cap == Some(9_000_000_000u64)); // checks relay_peer_claim_horizon_rule with relay_client::check_peer_claim_horizon in relay::peer_claim_uses_the_shortest_live_horizon
+    assert((output matches Some(nanos) ==> nanos <= verification && nanos <= login && nanos <= token) && short_login == Some(3u64) && absent_login is None && zero_token is None && cap == Some(9_000_000_000u64)); // checks relay_peer_claim_horizon_rule with relay_client::check_peer_claim_horizon in relay::peer_claim_uses_the_shortest_live_horizon
 }
 
 

@@ -26,10 +26,7 @@ pub fn check_callback_entry(provider: bool, state: Option<&str>) {
     let disabled = select_callback_entry(false, Some("state"));
     let missing = select_callback_entry(true, None);
     let bound = select_callback_entry(true, Some("state"));
-    assert((actual matches CallbackEntry::ReadBinding(value) ==>
-        provider && (state matches Some(expected) && expected@ == value@))
-        && disabled is Redirect && missing is MissingState
-        && (bound matches CallbackEntry::ReadBinding(value) && value@ == "state"@)); // checks login_callback_entry_rule with login_callback_code_client::check_callback_entry in sign_in_boundary::callback_entry_and_custody_keep_the_original_attempt
+    assert((actual matches CallbackEntry::ReadBinding(value) ==> provider && (state matches Some(expected) && expected@ == value@)) && disabled is Redirect && missing is MissingState && (bound matches CallbackEntry::ReadBinding(value) && value@ == "state"@)); // checks login_callback_entry_rule with login_callback_code_client::check_callback_entry in sign_in_boundary::callback_entry_and_custody_keep_the_original_attempt
 }
 
 pub fn check_callback_custody(remaining: Option<u128>, reserved: bool) {
@@ -38,8 +35,7 @@ pub fn check_callback_custody(remaining: Option<u128>, reserved: bool) {
     let current = select_callback_custody(Some(1), true);
     let expired = select_callback_custody(Some(0), false);
     let elapsed = select_callback_custody(None, true);
-    assert((actual is Reserve <==> !reserved && remaining is Some && remaining->Some_0 > 0)
-        && legacy is Reserve && current is Continue && expired is Expired && elapsed is Expired); // checks login_callback_custody_rule with login_callback_code_client::check_callback_custody in sign_in_boundary::callback_entry_and_custody_keep_the_original_attempt
+    assert((actual is Reserve <==> !reserved && remaining is Some && remaining->Some_0 > 0) && legacy is Reserve && current is Continue && expired is Expired && elapsed is Expired); // checks login_callback_custody_rule with login_callback_code_client::check_callback_custody in sign_in_boundary::callback_entry_and_custody_keep_the_original_attempt
 }
 
 pub fn check_callback_write(write: Result<bool, u64>) {
@@ -47,9 +43,7 @@ pub fn check_callback_write(write: Result<bool, u64>) {
     let committed = select_callback_write::<u64>(Ok(true));
     let superseded = select_callback_write::<u64>(Ok(false));
     let failure = select_callback_write(Err(13u64));
-    assert((actual is Committed <==> write == Ok(true))
-        && committed is Committed && superseded is Superseded
-        && (failure matches CallbackWrite::Failed(error) && error == 13)); // checks login_callback_write_rule with login_callback_code_client::check_callback_write in sign_in_boundary::callback_publication_requires_an_acknowledged_write
+    assert((actual is Committed <==> write == Ok(true)) && committed is Committed && superseded is Superseded && (failure matches CallbackWrite::Failed(error) && error == 13)); // checks login_callback_write_rule with login_callback_code_client::check_callback_write in sign_in_boundary::callback_publication_requires_an_acknowledged_write
 }
 
 pub fn check_callback_cleanup(set_cookie: bool, silent: bool, redirect: bool) {
@@ -57,11 +51,7 @@ pub fn check_callback_cleanup(set_cookie: bool, silent: bool, redirect: bool) {
     let failure = plan_callback_cleanup(false, true, false);
     let ordinary = plan_callback_cleanup(false, false, false);
     let success = plan_callback_cleanup(true, true, true);
-    assert((plan.revoke_binding == !set_cookie)
-        && (plan.replace_with_return_redirect == (silent && !redirect))
-        && failure.revoke_binding && failure.replace_with_return_redirect
-        && ordinary.revoke_binding && !ordinary.replace_with_return_redirect
-        && !success.revoke_binding && !success.replace_with_return_redirect); // checks login_callback_cleanup_rule with login_callback_code_client::check_callback_cleanup in sign_in_boundary::callback_cleanup_uses_cookie_and_silent_response_separately
+    assert((plan.revoke_binding == !set_cookie) && (plan.replace_with_return_redirect == (silent && !redirect)) && failure.revoke_binding && failure.replace_with_return_redirect && ordinary.revoke_binding && !ordinary.replace_with_return_redirect && !success.revoke_binding && !success.replace_with_return_redirect); // checks login_callback_cleanup_rule with login_callback_code_client::check_callback_cleanup in sign_in_boundary::callback_cleanup_uses_cookie_and_silent_response_separately
 }
 
 pub fn check_callback_lifetime(seconds: Option<u64>) {
@@ -70,8 +60,7 @@ pub fn check_callback_lifetime(seconds: Option<u64>) {
     let zero = callback_lifetime_seconds(Some(0));
     let edge = callback_lifetime_seconds(Some(86400));
     let limited = callback_lifetime_seconds(Some(86401));
-    assert(actual <= 86400 && defaulted == 900 && zero == 0
-        && edge == 86400 && limited == 86400); // checks login_callback_lifetime_rule with login_callback_code_client::check_callback_lifetime in sign_in_boundary::callback_lifetime_and_explicit_time_keep_their_bounds
+    assert(actual <= 86400 && defaulted == 900 && zero == 0 && edge == 86400 && limited == 86400); // checks login_callback_lifetime_rule with login_callback_code_client::check_callback_lifetime in sign_in_boundary::callback_lifetime_and_explicit_time_keep_their_bounds
 }
 
 pub fn check_callback_explicit_start(silent: bool, time: Option<u64>) {
@@ -79,9 +68,7 @@ pub fn check_callback_explicit_start(silent: bool, time: Option<u64>) {
     let absent = callback_explicit_start::<u64>(false, None);
     let present = callback_explicit_start(false, Some(17u64));
     let silent_with_time = callback_explicit_start(true, Some(17u64));
-    assert((actual is Stored ==> !silent && (actual matches ExplicitStart::Stored(t) && time == Some(t)))
-        && absent is FromExpiry && silent_with_time is Silent
-        && (present matches ExplicitStart::Stored(time) && time == 17)); // checks login_callback_explicit_start_rule with login_callback_code_client::check_callback_explicit_start in sign_in_boundary::callback_lifetime_and_explicit_time_keep_their_bounds
+    assert((actual is Stored ==> !silent && (actual matches ExplicitStart::Stored(t) && time == Some(t))) && absent is FromExpiry && silent_with_time is Silent && (present matches ExplicitStart::Stored(time) && time == 17)); // checks login_callback_explicit_start_rule with login_callback_code_client::check_callback_explicit_start in sign_in_boundary::callback_lifetime_and_explicit_time_keep_their_bounds
 }
 
 
@@ -94,9 +81,7 @@ pub fn check_silent_callback(error: Option<&str>, signed_out: bool, consented: b
     proof {
         reveal_strlit("consent_required");
     }
-    assert((actual is Continue <==> error is None && !signed_out)
-        && may_consent is Consent && repeated is Return
-        && while_signed_out is Return && clear is Continue); // checks login_callback_silent_rule with login_callback_code_client::check_silent_callback in sign_in_boundary::silent_callback_only_retries_consent_once
+    assert((actual is Continue <==> error is None && !signed_out) && may_consent is Consent && repeated is Return && while_signed_out is Return && clear is Continue); // checks login_callback_silent_rule with login_callback_code_client::check_silent_callback in sign_in_boundary::silent_callback_only_retries_consent_once
 }
 
 pub fn check_silent_state(state: &[u8]) {
@@ -104,16 +89,14 @@ pub fn check_silent_state(state: &[u8]) {
     let silent = callback_has_silent_state(&[b's', b'.', b'x']);
     let explicit = callback_has_silent_state(&[b's']);
     let embedded = callback_has_silent_state(&[b'x', b's', b'.']);
-    assert((actual ==> state@.len() >= 2 && state@[0] == b's' && state@[1] == b'.')
-        && silent && !explicit && !embedded); // checks login_callback_silent_state_rule with login_callback_code_client::check_silent_state in sign_in_boundary::silent_callback_only_retries_consent_once
+    assert((actual ==> state@.len() >= 2 && state@[0] == b's' && state@[1] == b'.') && silent && !explicit && !embedded); // checks login_callback_silent_state_rule with login_callback_code_client::check_silent_state in sign_in_boundary::silent_callback_only_retries_consent_once
 }
 
 pub fn check_callback_target(destination: Option<&str>) {
     let actual = callback_target(destination);
     let fallback = callback_target(None);
     let returned = callback_target(Some("/usage"));
-    assert((destination matches Some(expected) ==> actual@ == expected@)
-        && fallback@ == "/"@ && returned@ == "/usage"@); // checks login_callback_target_rule with login_callback_code_client::check_callback_target in sign_in_boundary::silent_callback_only_retries_consent_once
+    assert((destination matches Some(expected) ==> actual@ == expected@) && fallback@ == "/"@ && returned@ == "/usage"@); // checks login_callback_target_rule with login_callback_code_client::check_callback_target in sign_in_boundary::silent_callback_only_retries_consent_once
 }
 
 
@@ -124,13 +107,7 @@ pub fn check_consumed_attempt(input: Result<Option<(u64, bool)>, u64>, actor_rou
     let wrong_route = accept_consumed_attempt::<u64, u64>(Ok(Some((41, true))), false);
     let missing = accept_consumed_attempt::<u64, u64>(Ok(None), true);
     let failed = accept_consumed_attempt::<u64, u64>(Err(9), true);
-    assert((result matches ConsumedAttempt::Use(attempt) ==>
-            input == Ok(Some((attempt, false))) || (actor_route && input == Ok(Some((attempt, true)))))
-        && (account matches ConsumedAttempt::Use(attempt) && attempt == 17)
-        && (actor matches ConsumedAttempt::Use(attempt) && attempt == 41)
-        && (wrong_route matches ConsumedAttempt::RefuseScope(attempt) && attempt == 41)
-        && missing is Missing
-        && (failed matches ConsumedAttempt::StoreError(error) && error == 9)); // checks login_callback_consumed_rule with login_callback_code_client::check_consumed_attempt in sign_in_boundary::callback_checks_route_after_consumption
+    assert((result matches ConsumedAttempt::Use(attempt) ==> input == Ok(Some((attempt, false))) || (actor_route && input == Ok(Some((attempt, true))))) && (account matches ConsumedAttempt::Use(attempt) && attempt == 17) && (actor matches ConsumedAttempt::Use(attempt) && attempt == 41) && (wrong_route matches ConsumedAttempt::RefuseScope(attempt) && attempt == 41) && missing is Missing && (failed matches ConsumedAttempt::StoreError(error) && error == 9)); // checks login_callback_consumed_rule with login_callback_code_client::check_consumed_attempt in sign_in_boundary::callback_checks_route_after_consumption
 }
 
 
@@ -140,11 +117,7 @@ pub fn check_callback_registration(admission: Result<RegistrationDecision, u64>)
     let retained = select_callback_registration::<u64>(Ok(RegistrationDecision::Existing));
     let closed = select_callback_registration::<u64>(Ok(RegistrationDecision::Closed));
     let failed = select_callback_registration(Err(19u64));
-    assert((actual is Proceed <==>
-        admission == Ok(RegistrationDecision::Admitted)
-        || admission == Ok(RegistrationDecision::Existing))
-        && admitted is Proceed && retained is Proceed && closed is Closed
-        && (failed matches CallbackRegistration::Failed(error) && error == 19)); // checks login_callback_registration_rule with login_callback_code_client::check_callback_registration in sign_in_boundary::callback_credit_admission_keeps_existing_owners
+    assert((actual is Proceed <==> admission == Ok(RegistrationDecision::Admitted) || admission == Ok(RegistrationDecision::Existing)) && admitted is Proceed && retained is Proceed && closed is Closed && (failed matches CallbackRegistration::Failed(error) && error == 19)); // checks login_callback_registration_rule with login_callback_code_client::check_callback_registration in sign_in_boundary::callback_credit_admission_keeps_existing_owners
 }
 
 
@@ -157,12 +130,7 @@ pub fn check_callback_release(completion: Result<(), u64>, target: Option<&str>,
         assert("/usage"@.len() == 6) by { reveal_strlit("/usage"); }
         assert("/"@.len() == 1) by { reveal_strlit("/"); }
     }
-    assert((released.is_some() <==> completion == Ok(()))
-        && (released.is_some() ==> released.unwrap().1 == time
-            && (target.is_some() ==> released.unwrap().0@ == target.unwrap()@))
-        && success.is_some() && success.unwrap().0@ == "/usage"@ && success.unwrap().1 == Some(17u64)
-        && failed is None
-        && silent.is_some() && silent.unwrap().0@ == "/"@ && silent.unwrap().1 is None); // checks login_callback_release_rule with login_callback_code_client::check_callback_release in sign_in_boundary::callback_releases_only_the_successful_attempt
+    assert((released.is_some() <==> completion == Ok(())) && (released.is_some() ==> released.unwrap().1 == time && (target.is_some() ==> released.unwrap().0@ == target.unwrap()@)) && success.is_some() && success.unwrap().0@ == "/usage"@ && success.unwrap().1 == Some(17u64) && failed is None && silent.is_some() && silent.unwrap().0@ == "/"@ && silent.unwrap().1 is None); // checks login_callback_release_rule with login_callback_code_client::check_callback_release in sign_in_boundary::callback_releases_only_the_successful_attempt
 }
 
 }
