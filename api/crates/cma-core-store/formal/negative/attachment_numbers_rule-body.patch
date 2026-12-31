@@ -1,0 +1,7 @@
+--- a/src/agent_runtime_attachment/rules.rs
++++ b/src/agent_runtime_attachment/rules.rs
+@@ -136,3 +136,3 @@
+ pub fn numbers_accepted(numbers: &AttachmentNumbers) -> bool {
+-    matches!(numbers.version, Some(1))
++    matches!(numbers.version, Some(_))
+         && matches!(numbers.provision_generation, Some(number) if number > 0)

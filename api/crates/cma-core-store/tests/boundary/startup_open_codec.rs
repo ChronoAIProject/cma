@@ -86,7 +86,7 @@ fn retained_worktree_refusal_matches_only_the_startup_fencing_effect() {
     );
 }
 
-fn claim() -> AgentStartupClaim {
+pub(super) fn claim() -> AgentStartupClaim {
     let mut agent = super::retained_decisions::agent();
     agent.profile.content.skills = serde_json::from_value(json!([
         {"source":"ornn", "id":"skill-a", "version":"v1"}

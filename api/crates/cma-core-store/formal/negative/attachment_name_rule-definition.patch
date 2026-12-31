@@ -1,0 +1,7 @@
+--- a/src/agent_runtime_attachment/rules_spec.rs
++++ b/src/agent_runtime_attachment/rules_spec.rs
+@@ -16,3 +16,3 @@
+ pub open spec fn attachment_name_rule(bytes: usize, trimmed: bool, control: bool, result: bool) -> bool {
+-    result == (1 <= bytes <= 512 && trimmed && !control)
++    result == (1 <= bytes < 512 && trimmed && !control)
+ }
