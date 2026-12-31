@@ -5,6 +5,7 @@ mod agent;
 pub mod authoring;
 mod availability;
 mod common;
+mod connections;
 mod digest;
 mod marketplace;
 mod public_values;
@@ -40,8 +41,7 @@ pub use public_values::PublicValueTestScanner;
 pub use public_values::{PublicValueScanError, PublicValueScanner};
 pub use sandbox::{
     AgentProvider, EnvironmentVariable, ModelAccess, ProfileCapacityBounds, SandboxProfile,
-    SandboxProfileContent, SandboxProfilePublicValues, SandboxProfileRevision,
-    SandboxProfileSnapshot,
+    SandboxProfileContent, SandboxProfileRevision, SandboxProfileSnapshot,
 };
 pub use store::{
     AgentProfileStore, InMemoryProfileStore, ProfilePage, ProfilePageRequest, ProfileStoreError,
