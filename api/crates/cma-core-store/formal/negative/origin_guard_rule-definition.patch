@@ -1,0 +1,7 @@
+--- a/src/agent_control_transaction/rules_spec.rs
++++ b/src/agent_control_transaction/rules_spec.rs
+@@ -97,3 +97,3 @@
+         Some(fence) => guard == OriginGuard::Equal(fence),
+-        None => guard == OriginGuard::<T>::Absent,
++        None => true,
+     }

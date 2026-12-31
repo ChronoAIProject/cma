@@ -518,7 +518,7 @@ async fn a_startup_proves_its_agent_and_its_worktree() {
     }
 }
 
-fn checkpoint(stream: Option<&str>) -> AgentMessageCheckpoint {
+pub(super) fn checkpoint(stream: Option<&str>) -> AgentMessageCheckpoint {
     AgentMessageCheckpoint {
         version: 1,
         update_id: LATER.into(),

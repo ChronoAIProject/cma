@@ -14,9 +14,6 @@ use crate::store::{
     sandbox_mongo::{is_duplicate_key, record_bson},
     work_publication::FenceError,
 };
-use cma_core_store::guarded::{
-    lifecycle_admission_filter, transition_with_fence_where, GuardedWriteError, TransitionOutcome,
-};
 use cma_core_store::agent_restart_dispatch::{decode_field, relay_predecessor};
 use cma_core_store::agent_restart_predecessor::predecessor_fields;
 pub(in crate::store) use cma_core_store::agent_restart_predecessor::{
@@ -26,6 +23,9 @@ use cma_core_store::agent_restart_receipt as receipts;
 use cma_core_store::agent_restart_work::{encode_acceptance, receipt_key, restart_operation_id};
 use cma_core_store::agent_stop_evidence::OWNER_STOP_ACKNOWLEDGEMENT;
 pub(in crate::store) use cma_core_store::agent_stop_evidence::ROLLBACK_STOP_FINALITY;
+use cma_core_store::guarded::{
+    lifecycle_admission_filter, transition_with_fence_where, TransitionOutcome,
+};
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
 use layer2_core::sandbox::{
     store::{AgentRestartAcceptance, AgentRestartRequest, AgentRestartSource},
@@ -269,7 +269,7 @@ async fn apply(
         ACTIVE_RESTART_FIELD: {"$exists": false},
         "channel_reuse_cleanup_execution": {"$exists": false},
         "channel_history_seal": {"$exists": false},
-    }).map_err(guard_error)?;
+    }).map_err(ApplyError::from)?;
     let mut fields = agent_replacement_fields(&next)
         .map_err(store_error)
         .map_err(ApplyError::Domain)?;
@@ -386,7 +386,7 @@ async fn apply(
         doc! {"$unset": {
             STOP_RECEIPT_FIELD: "", OWNER_STOP_ACKNOWLEDGEMENT: "", ROLLBACK_STOP_FINALITY: "",
         }},
-    ).await.map_err(guard_error)?;
+    ).await.map_err(ApplyError::from)?;
     if removed != TransitionOutcome::Applied {
         return Err(ApplyError::Domain(AgentControlStoreError::Conflict));
     }
@@ -499,15 +499,6 @@ fn log_error(error: TransactionLogError) -> ApplyError {
     match error {
         TransactionLogError::Driver(error) => ApplyError::Driver(error),
         TransactionLogError::Domain(error) => ApplyError::Domain(store_error(error)),
-    }
-}
-
-fn guard_error(error: GuardedWriteError) -> ApplyError {
-    match error {
-        GuardedWriteError::Mongo(error) => ApplyError::Driver(error),
-        GuardedWriteError::Invalid(detail) => {
-            ApplyError::Domain(AgentControlStoreError::Corrupt(detail))
-        }
     }
 }
 

@@ -40,13 +40,13 @@ fn read<T: serde::de::DeserializeOwned>(row: &Document) -> Result<T, SandboxStor
         .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))
 }
 
-const READERS: LineageReaders = LineageReaders {
+pub(super) const READERS: LineageReaders = LineageReaders {
     agent: read::<Agent>,
     sandbox: read::<Sandbox>,
 };
 
 /// The rows of one lineage in the order of their reads.
-fn rows(agent: &Agent, sandbox: &Sandbox) -> [Option<Document>; 4] {
+pub(super) fn rows(agent: &Agent, sandbox: &Sandbox) -> [Option<Document>; 4] {
     let (worktree, workspace) = parents();
     [
         Some(doc! {"_id": agent.id.as_str(), "record": record_bson(agent).unwrap()}),

@@ -1522,6 +1522,12 @@ mod control_preparation;
 mod control_records;
 #[path = "boundary/control_retry.rs"]
 mod control_retry;
+#[path = "boundary/control_retry_record.rs"]
+mod control_retry_record;
+#[path = "boundary/control_publication.rs"]
+mod control_publication;
+#[path = "boundary/control_transaction.rs"]
+mod control_transaction;
 #[path = "boundary/creation_admission.rs"]
 mod creation_admission;
 #[path = "boundary/creation_coverage.rs"]

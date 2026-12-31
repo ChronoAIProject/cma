@@ -88,7 +88,7 @@ mod agent_log_integrity {
     #[cfg(test)]
     pub(super) use layer2_core::sandbox::store::NORMAL_AGENT_LOG_ENTRIES;
     pub(super) use layer2_core::sandbox::AgentLogCheckpoint as SemanticCheckpoint;
-    pub(super) use proof::{trusted_summary, trusted_summary_and_tail_at_head};
+    pub(super) use proof::trusted_summary;
     pub(super) use scan::{
         publication_summary, scan_collection, scan_complete_log_with_policy,
         scan_complete_log_with_session, scan_complete_log_with_snapshot_policy,

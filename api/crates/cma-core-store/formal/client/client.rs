@@ -704,6 +704,8 @@ mod admission_commit_client;
 mod admission_errors_client;
 mod cancel_output_revisions_client;
 mod control_retry_client;
+mod control_transaction_client;
+mod control_publication_client;
 mod runtime_attachment_client;
 mod restart_dispatch_client;
 mod restart_predecessor_client;

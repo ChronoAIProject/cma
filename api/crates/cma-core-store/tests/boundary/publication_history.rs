@@ -108,7 +108,7 @@ fn failed_close() -> AgentLogKind {
 }
 
 /// A stopping Agent with its log: the creation, and one failed close.
-fn stopping() -> (Agent, Vec<AgentLogEntry>) {
+pub(super) fn stopping() -> (Agent, Vec<AgentLogEntry>) {
     let mut agent = super::retained_decisions::agent();
     agent.status = AgentStatus::Stopping;
     agent.revision = 5;
@@ -125,7 +125,7 @@ fn stopping() -> (Agent, Vec<AgentLogEntry>) {
 }
 
 /// The Agent row, with a stored proof of this log.
-fn stored(agent: &Agent, log: &[AgentLogEntry]) -> Document {
+pub(super) fn stored(agent: &Agent, log: &[AgentLogEntry]) -> Document {
     let raw: Vec<_> = log
         .iter()
         .map(|entry| RawDocumentBuf::try_from(&log_document(entry).unwrap()).unwrap())

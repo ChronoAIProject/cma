@@ -31,14 +31,14 @@ const REFUSED: &str =
     "The cleanup receiver refused the numbered operation. Cleanup remains pending.";
 
 /// The third fence of a Stop or Delete that this member holds.
-fn lease(kind: MajorOpKind) -> ActiveOpLease {
+pub(super) fn lease(kind: MajorOpKind) -> ActiveOpLease {
     let mut lease =
         ActiveOpLease::successor(None, "1".into(), kind, "member".into(), 1_000).unwrap();
     lease.op_fence = 3;
     lease
 }
 
-fn stopping() -> Agent {
+pub(super) fn stopping() -> Agent {
     let mut agent = super::retained_decisions::agent();
     agent.status = AgentStatus::Stopping;
     agent.revision = 5;
@@ -63,7 +63,7 @@ fn failure(class: &str) -> TypedFailure {
     }
 }
 
-fn entry(agent: &Agent, kind: AgentLogKind) -> AgentLogEntry {
+pub(super) fn entry(agent: &Agent, kind: AgentLogKind) -> AgentLogEntry {
     AgentLogEntry {
         agent_id: agent.id.clone(),
         seq: agent.conversation.last_seq,
@@ -72,7 +72,7 @@ fn entry(agent: &Agent, kind: AgentLogKind) -> AgentLogEntry {
     }
 }
 
-fn refused(agent: &Agent, lease: &ActiveOpLease, class: &str) -> AgentLogEntry {
+pub(super) fn refused(agent: &Agent, lease: &ActiveOpLease, class: &str) -> AgentLogEntry {
     let kind = AgentLogKind::ControlOperationFailed {
         op_kind: lease.op_kind,
         op_id: lease.op_id.clone(),

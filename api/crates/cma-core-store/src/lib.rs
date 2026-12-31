@@ -18,6 +18,7 @@ pub mod agent_control_errors;
 pub mod agent_control_lineage;
 pub mod agent_control_receipt;
 pub mod agent_control_retry;
+pub mod agent_control_transaction;
 pub mod agent_failure_pacing;
 pub mod agent_inspection_park;
 pub mod agent_lifecycle_operations;

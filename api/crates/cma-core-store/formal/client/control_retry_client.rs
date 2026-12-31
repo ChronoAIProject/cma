@@ -211,4 +211,12 @@ fn a_history_is_proved_by_both_digests(one: &[u8], two: &[u8])
     assert(same && !tail && !head && !old); // checks retry_history_proved_rule with control_retry_client::a_history_is_proved_by_both_digests in control_retry::a_digest_is_kept_with_its_subtype
 }
 
+fn a_retry_names_the_end_of_its_log() {
+    let written = published_end(Some(5u64), Some(3u64));
+    let kept = published_end(None, Some(3u64));
+    let first = published_end(Some(5u64), None);
+    let empty = published_end::<u64>(None, None);
+    assert(written == Some(5u64) && kept == Some(3u64) && first == Some(5u64) && empty is None); // checks published_end_rule with control_retry_client::a_retry_names_the_end_of_its_log in control_retry_record::a_retry_names_the_end_of_its_log
+}
+
 } // verus!

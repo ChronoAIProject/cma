@@ -1,0 +1,6 @@
+--- a/src/agent_control_transaction/rules_spec.rs
++++ b/src/agent_control_transaction/rules_spec.rs
+@@ -71,3 +71,2 @@
+     if same {
+-        &&& same_creation(current, expected)
+         &&& same_profile.ensures((current.profile, expected.profile), true)

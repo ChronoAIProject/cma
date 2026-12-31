@@ -134,4 +134,8 @@ pub open spec fn retry_history_proved_rule(
     }
 }
 
+pub open spec fn published_end_rule<T>(written: Option<T>, observed: Option<T>, end: Option<T>) -> bool {
+    end == if written is Some { written } else { observed }
+}
+
 } // verus!

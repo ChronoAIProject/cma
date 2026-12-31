@@ -18,7 +18,7 @@ use super::sandbox_mongo::{record_bson, signed, MongoSandboxStore};
 use super::sandboxes::read_sandbox;
 
 /// The decoders of the rows that this store still owns.
-const READERS: LineageReaders = LineageReaders {
+pub(super) const READERS: LineageReaders = LineageReaders {
     agent: read_agent,
     sandbox: read_sandbox,
 };
