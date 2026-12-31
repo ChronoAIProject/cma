@@ -1,6 +1,9 @@
 //! Serialize a rebuilt publication against its freshly verified parent revisions.
 use super::startup_transaction::{self, Outcome};
 use super::*;
+use cma_core_store::agent_worker_transaction::startup_parents::{
+    self, rules::NamedReceiver, FenceOwner,
+};
 use cma_core_store::guarded::{check_fence, FenceCheck, GuardedWriteError, TransitionOutcome};
 use cma_core_store::guarded_update;
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, OpExecPhase};
@@ -180,32 +183,32 @@ pub(in crate::store) async fn fence_startup_receiver(
     epoch: Option<u64>,
     session: &mut mongodb::ClientSession,
 ) -> Result<bool, GuardedWriteError> {
-    use layer2_core::agent_ownership::{execution_authority, PROTOCOL_VERSION};
-    let Some(ownership) = &store.agent_ownership else {
-        return Ok(epoch.is_none());
+    let fence: FenceOwner<MongoSandboxStore> =
+        |store, token, session| Box::pin(fence_owner(store, token, session));
+    let asked = NamedReceiver {
+        agent: agent.as_str(),
+        member,
+        epoch,
     };
-    let Some(authority) = execution_authority().filter(|authority| {
-        let token = &authority.token;
-        authority.is_current()
-            && &token.agent_id == agent
-            && token.instance_id == member
-            && Some(token.epoch) == epoch
-            && token.protocol == PROTOCOL_VERSION
-    }) else {
+    let owned = store.agent_ownership.is_some();
+    startup_parents::fence_startup_receiver(store, owned.then_some(fence), asked, session).await
+}
+
+/// Write the owner row of this token, and answer whether it still names the token.
+async fn fence_owner(
+    store: &MongoSandboxStore,
+    token: &layer2_core::agent_ownership::OwnershipToken,
+    session: &mut mongodb::ClientSession,
+) -> Result<bool, GuardedWriteError> {
+    use crate::store::agent_ownership::FenceError;
+    let Some(ownership) = &store.agent_ownership else {
         return Ok(false);
     };
-    match ownership
-        .fence_transaction_typed(&authority.token, session)
-        .await
-    {
-        Ok(()) => Ok(authority.is_current()),
-        Err(crate::store::agent_ownership::FenceError::Domain(SandboxStoreError::Conflict)) => {
-            Ok(false)
-        }
-        Err(crate::store::agent_ownership::FenceError::Domain(error)) => {
-            Err(invalid_startup_custody(error))
-        }
-        Err(crate::store::agent_ownership::FenceError::Driver(error)) => Err(error.into()),
+    match ownership.fence_transaction_typed(token, session).await {
+        Ok(()) => Ok(true),
+        Err(FenceError::Domain(SandboxStoreError::Conflict)) => Ok(false),
+        Err(FenceError::Domain(error)) => Err(invalid_startup_custody(error)),
+        Err(FenceError::Driver(error)) => Err(error.into()),
     }
 }
 
