@@ -119,7 +119,9 @@ async fn waiting_owners_share_the_next_confirmed_charge() {
 
     resume.send(()).unwrap();
     assert_eq!(leader.await, Err(Refusal::Unavailable));
-    assert_eq!(waiters.await, vec![Ok(()); 16]);
+    let admitted = waiters.await;
+    assert_eq!(admitted.len(), 16);
+    assert!(admitted.iter().all(Result::is_ok));
     assert_eq!(*charges.calls.lock().unwrap(), [3, 16]);
     table.check(&charges, "caller", 320).await.unwrap();
     assert_eq!(*charges.calls.lock().unwrap(), [3, 16, 3]);
