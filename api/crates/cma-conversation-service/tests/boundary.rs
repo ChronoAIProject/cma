@@ -3199,3 +3199,6 @@ mod relay_diagnostic_policy;
 
 #[path = "boundary/relay_diagnostics.rs"]
 mod relay_diagnostics;
+
+#[path = "boundary/relay_public_access_policy.rs"]
+mod relay_public_access_policy;

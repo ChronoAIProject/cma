@@ -169,3 +169,6 @@ pub mod relay_diagnostic_policy;
 
 /// Opaque relay diagnostics and refusal labels.
 pub mod relay_diagnostics;
+
+/// Admission and exact refusal codes for public relay access.
+pub mod relay_public_access_policy;

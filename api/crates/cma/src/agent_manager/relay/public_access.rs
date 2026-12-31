@@ -396,16 +396,9 @@ pub(super) fn refusal(error: PublicRefusal) -> axum::response::Response {
             return response;
         }
     };
-    let code = match status {
-        StatusCode::UNAUTHORIZED => "authentication_required",
-        StatusCode::FORBIDDEN => "resource_forbidden",
-        StatusCode::NOT_FOUND => "resource_not_found",
-        StatusCode::METHOD_NOT_ALLOWED => "method_not_allowed",
-        StatusCode::CONFLICT => "resource_access_changed",
-        StatusCode::BAD_REQUEST => "invalid_resource_operation",
-        StatusCode::TOO_MANY_REQUESTS => "share_capacity",
-        _ => "resource_access_unavailable",
-    };
+    let code = cma_conversation_service::relay_public_access_policy::relay_public_refusal_code(
+        status.as_u16(),
+    );
     (status, [(axum::http::header::CACHE_CONTROL, "private, no-store"),
         (axum::http::header::CONTENT_TYPE, "application/problem+json")],
         axum::Json(serde_json::json!({"type":"about:blank", "title":"Agent access unavailable",

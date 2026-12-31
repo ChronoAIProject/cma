@@ -1,0 +1,7 @@
+--- a/src/relay_public_access_policy.rs
++++ b/src/relay_public_access_policy.rs
+@@ -29,3 +29,3 @@
+     match status {
+-        HTTP_UNAUTHORIZED => "authentication_required",
++        HTTP_UNAUTHORIZED => "resource_forbidden",
+         HTTP_FORBIDDEN => "resource_forbidden",

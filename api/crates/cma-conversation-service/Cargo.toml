@@ -48,6 +48,14 @@ draft = false
 
 [[package.metadata.cma.does]]
 check = "exports"
+text = "Keep the public Agent relay's exact authorization refusal code for its observed status."
+items = [
+    "relay_public_access_policy",
+    "relay_public_access_policy::relay_public_refusal_code",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
 text = "Record relay failures with typed status and opaque request correlation."
 items = [
     "relay_diagnostics",
