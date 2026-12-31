@@ -81,6 +81,7 @@ pub enum CanaryRefusal {
     Invalid,
     Closed,
     Conflict,
+    CreditRestricted,
     Unavailable,
 }
 
@@ -91,6 +92,7 @@ impl IntoResponse for CanaryRefusal {
             Self::Invalid => (StatusCode::UNPROCESSABLE_ENTITY, "runtime-canary-invalid", "The runtime canary request is invalid.", "runtime_canary_invalid"),
             Self::Closed => (StatusCode::CONFLICT, "runtime-canary-closed", "Fresh runtime canary admission is closed.", "runtime_canary_closed"),
             Self::Conflict => (StatusCode::CONFLICT, "runtime-canary-conflict", "The request differs from the current runtime canary authority.", "runtime_canary_conflict"),
+            Self::CreditRestricted => return super::instances_problem::HierarchyProblem::CreditRestricted.into_response(),
             Self::Unavailable => (StatusCode::SERVICE_UNAVAILABLE, "runtime-canary-unavailable", "Runtime canary persistence is unresolved. Retry this request with its original key.", "runtime_canary_unavailable"),
         };
         problem_response(status, problem_document(status, slug, detail, code))
@@ -259,4 +261,21 @@ pub(super) fn document() -> utoipa::openapi::OpenApi {
     struct RuntimeCanaryApi;
 
     RuntimeCanaryApi::openapi()
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn retained_runtime_credit_refusal_uses_the_shared_payment_problem() {
+    let response = CanaryRefusal::CreditRestricted.into_response();
+    assert_eq!(response.status(), StatusCode::PAYMENT_REQUIRED);
+    assert!(!response.headers().contains_key("retry-after"));
+    let bytes = axum::body::to_bytes(response.into_body(), 4096)
+        .await
+        .unwrap();
+    let problem: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(problem["code"], "insufficient_credits");
+    assert_eq!(
+        problem["detail"],
+        layer2_core::sandbox::INSUFFICIENT_CREDIT_DETAIL
+    );
 }

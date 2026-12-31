@@ -204,6 +204,7 @@ pub(super) fn store_error(error: LaunchStoreError) -> LaunchServiceError {
         LaunchStoreError::Unavailable(detail) => LaunchServiceError::Unavailable(detail),
         LaunchStoreError::Corrupt(detail) => LaunchServiceError::Corrupt(detail),
         LaunchStoreError::Budget(reason) => LaunchServiceError::Budget(reason),
+        LaunchStoreError::CreditRestricted => LaunchServiceError::CreditRestricted,
         LaunchStoreError::AdmissionPaused => LaunchServiceError::AdmissionPaused,
         LaunchStoreError::GlobalCapacityReached => LaunchServiceError::GlobalCapacityReached,
         other => LaunchServiceError::Corrupt(other.to_string()),

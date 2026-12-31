@@ -1,0 +1,7 @@
+--- a/src/credit_hint_rules.rs
++++ b/src/credit_hint_rules.rs
+@@ -44,3 +44,3 @@
+ ) -> Option<u64> {
+-    if episode > 0 && episode <= revision && received == canonical {
++    if episode > 0 && episode < revision && received == canonical {
+         Some(episode)

@@ -1,0 +1,7 @@
+--- a/src/service_spec.rs
++++ b/src/service_spec.rs
+@@ -478,3 +478,3 @@
+ ) -> bool {
+-    result == match verdict {
++    result == SendObservation::UnknownCommit || result == match verdict {
+         CommitResolution::Committed => SendObservation::Committed(item),

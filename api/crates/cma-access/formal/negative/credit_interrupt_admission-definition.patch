@@ -1,0 +1,7 @@
+--- a/src/credit_interrupt_spec.rs
++++ b/src/credit_interrupt_spec.rs
+@@ -14,3 +14,3 @@
+         &&& crate::rules::personal_custody(reservation.payer, policy.owner, true)
+-        &&& policy.revision == reservation.policy_revision
++        &&& policy.revision >= reservation.policy_revision
+     }

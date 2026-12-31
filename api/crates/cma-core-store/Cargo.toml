@@ -1509,6 +1509,11 @@ items = [
     "sandbox_transactions::image_update_permit::PermitRoute::enforced_deadline",
 ]
 
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Define the owner standing port for read-only admission and target-specific stops."
+items = ["credit_standing", "credit_standing::CreditAdmission", "credit_standing::CreditObservation", "credit_standing::CreditPreflight", "credit_standing::CreditRead", "credit_standing::CreditStart", "credit_standing::CreditStopAction", "credit_standing::CreditStopTarget", "credit_standing::OwnerCreditStanding"]
+
 [[package.metadata.cma.does_not]]
 check = "person"
 text = "Keep service readiness, migration scheduling and transactions involving multiple domain owners in the application."

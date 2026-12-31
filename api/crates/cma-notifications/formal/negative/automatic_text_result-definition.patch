@@ -1,0 +1,7 @@
+--- a/src/triggers_spec.rs
++++ b/src/triggers_spec.rs
+@@ -157,3 +157,3 @@
+         AutomaticCopy::SandboxPaused => seq![TextPart::Text("Sandbox "), TextPart::Text(name), TextPart::Text(" is paused."), TextPart::Text(""), TextPart::Text("")],
+-        AutomaticCopy::FirstReminder => seq![TextPart::Text(name), TextPart::Text(" has been paused for 30 days. Resume it if you still need it."), TextPart::Text(""), TextPart::Text(""), TextPart::Text("")],
++        AutomaticCopy::FirstReminder => seq![TextPart::Text(name), result@[1], TextPart::Text(""), TextPart::Text(""), TextPart::Text("")],
+         AutomaticCopy::FirstReminderWithDeletion => seq![TextPart::Text(name), TextPart::Text(" has been paused for 30 days. Resume it to keep it. Paused Sandboxes can be deleted after 90 days."), TextPart::Text(""), TextPart::Text(""), TextPart::Text("")],

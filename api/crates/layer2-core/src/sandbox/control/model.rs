@@ -257,6 +257,8 @@ pub enum SandboxControlError {
     AdmissionPaused,
     #[error("model budget refused a new Sandbox commitment: {0}")]
     Budget(crate::budget::BudgetError),
+    #[error("{}", crate::sandbox::INSUFFICIENT_CREDIT_DETAIL)]
+    CreditRestricted,
     #[error("invalid Sandbox control request")]
     Invalid,
     #[error("Sandbox command is not available")]

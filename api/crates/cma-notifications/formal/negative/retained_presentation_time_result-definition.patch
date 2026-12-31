@@ -1,0 +1,7 @@
+--- a/src/service_spec.rs
++++ b/src/service_spec.rs
+@@ -149,3 +149,3 @@
+         Ok(Some(first)) => observed == Some(first),
+-        Ok(None) => false,
++        Ok(None) => observed is None,
+         Err(error) => observed is None && error == SendError::Corrupt,

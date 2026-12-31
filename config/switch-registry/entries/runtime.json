@@ -147,7 +147,7 @@
       "exposure": "safe",
       "read_contract": {"origin": "rust", "default_sources": [], "boundary": "downstream"},
       "status": "active",
-      "default_test": {"path": "api/crates/cma-runtime/src/config_tests.rs", "symbol": "authenticated_standard_runtime_defaults_to_stale_turn_seals"}
+      "default_test": {"path": "api/crates/cma-runtime/src/config_tests.rs", "symbol": "authenticated_runtimes_default_to_stale_turn_seals"}
     },
     {
       "id": "runtime:CMA_JOURNEY_BUILD_SHA",

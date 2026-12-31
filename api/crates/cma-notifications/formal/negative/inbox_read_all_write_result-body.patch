@@ -1,0 +1,7 @@
+--- a/src/inbox.rs
++++ b/src/inbox.rs
+@@ -193,3 +193,3 @@
+                 through_field: "personal_read_through",
+-                sparse_field: "personal_number",
++                sparse_field: "position",
+                 through: through.personal as i64,

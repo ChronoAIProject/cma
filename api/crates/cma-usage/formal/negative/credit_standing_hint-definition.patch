@@ -1,0 +1,5 @@
+--- a/src/credit_standing_spec.rs
++++ b/src/credit_standing_spec.rs
+@@ -4,1 +4,1 @@
+-    after.last == before.last && after.highest_revision >= revision && after.highest_revision >= before.highest_revision
++    after.last == before.last && after.highest_revision >= before.highest_revision

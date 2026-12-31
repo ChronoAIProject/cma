@@ -6,6 +6,8 @@ use layer2_core::sandbox::SandboxWorkState;
 use layer3_adapter::RetainedStartupPolicyPredecessor;
 use mongodb::bson::Bson;
 
+#[path = "retained_transition_tests/credit_standing.rs"]
+mod credit_standing;
 #[path = "retained_transition_tests/lease.rs"]
 mod lease;
 

@@ -65,6 +65,7 @@ export interface AgentController {
   readonly pending?: AgentCommand;
   readonly initialSendPending?: boolean;
   readonly actionError?: string;
+  readonly creditRecoveryPage?: string;
   readonly streamError?: string;
   readonly reload: () => void;
   readonly refreshDetail: () => void;

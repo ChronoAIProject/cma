@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -305,3 +305,3 @@
+ pub fn send_key_fields<'a>(actor: &'a str, key: &'a str) -> (&'static str, &'a str, &'a str) {
+-    ("send", actor, key)
++    ("send", actor, actor)
+ }

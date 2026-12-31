@@ -22,6 +22,11 @@ fn deliverable_errors_distinguish_repair_from_transient_retry() {
         (Delivery::File(File::Conflict), "resource_changed", false),
         (Delivery::File(File::NotReady), "runtime_not_ready", true),
         (
+            Delivery::File(File::CreditRestricted),
+            "insufficient_credits",
+            false,
+        ),
+        (
             Delivery::File(File::Unavailable),
             "runtime_unavailable",
             true,

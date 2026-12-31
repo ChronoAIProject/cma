@@ -305,7 +305,7 @@ async fn consented_revival_snapshot_loses_to_worker_takeover_and_manual_lifecycl
                 .unwrap()
                 .unwrap();
         }
-        let attempted = apply(&store, lease, Action::Revive, &mut session).await;
+        let attempted = apply(&store, lease, Action::Revive, None, &mut session).await;
         assert!(matches!(attempted, Err(error) if error.transient()));
         let _ = session.abort_transaction().await;
         assert_eq!(
@@ -390,4 +390,73 @@ async fn consented_revival_retries_transient_writes_and_reconciles_ambiguous_com
         );
         client.database(&name).drop().await.unwrap();
     }
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn consented_revival_requires_fresh_standing_and_replays_exact_operation() {
+    use crate::store::sandbox_mongo::runtime_credit_fixture::FreshRuntimeStanding;
+    use cma_core_store::credit_standing::CreditAdmission;
+
+    let (client, name, store, record) = granted_fixture().await;
+    let lease = record.lease.as_ref().unwrap();
+    let original = parent(&store, &record).await;
+    let events = store.sandbox_events(&original.id, 0, 100).await.unwrap();
+    let standing = Arc::new(FreshRuntimeStanding::new(CreditAdmission::Restricted));
+    store.install_credit_standing(standing.clone()).unwrap();
+    let mut stale = lease.clone();
+    stale.token = "stale-token".into();
+    assert_eq!(
+        store.schedule_access_request_revival(&stale).await,
+        Err(AgentAccessError::Conflict)
+    );
+    assert!(standing.calls().is_empty());
+
+    assert_eq!(
+        store.schedule_access_request_revival(lease).await,
+        Err(AgentAccessError::Unavailable)
+    );
+    assert_eq!(parent(&store, &record).await, original);
+    assert_eq!(
+        store.read_access_request(&record.id).await.unwrap(),
+        Some(record.clone())
+    );
+    assert_eq!(
+        store.sandbox_events(&original.id, 0, 100).await.unwrap(),
+        events
+    );
+
+    standing.set(CreditAdmission::Allowed);
+    assert_eq!(
+        store.schedule_access_request_revival(lease).await.unwrap(),
+        SandboxMaintenanceOutcome::Scheduled
+    );
+    let revived = parent(&store, &record).await;
+    let recorded = store
+        .read_access_request(&record.id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(revived.status, SandboxStatus::Reviving);
+    assert_eq!(
+        recorded.progress.revive_operation_id.as_deref(),
+        revived
+            .in_flight_operation()
+            .map(|operation| operation.op_id.as_str())
+    );
+    let calls = ["preflight", "session", "preflight", "session"].map(|phase| (phase, original.owner.clone()));
+    assert_eq!(standing.calls(), calls);
+
+    standing.set(CreditAdmission::Restricted);
+    assert_eq!(
+        store.schedule_access_request_revival(lease).await.unwrap(),
+        SandboxMaintenanceOutcome::AlreadyScheduled
+    );
+    assert_eq!(parent(&store, &record).await, revived);
+    assert_eq!(
+        store.read_access_request(&record.id).await.unwrap(),
+        Some(recorded)
+    );
+    assert_eq!(standing.calls(), calls);
+    client.database(&name).drop().await.unwrap();
 }

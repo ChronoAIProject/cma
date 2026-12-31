@@ -11,6 +11,7 @@ use layer3_adapter::{CheckpointReceipt, WriterState};
 
 use super::*;
 
+mod credit_standing;
 mod historical;
 
 const BOUND_AT: &str = "2026-09-05T00:00:30Z";

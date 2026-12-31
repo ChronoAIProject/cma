@@ -1,0 +1,7 @@
+--- a/src/owner_pause_spec.rs
++++ b/src/owner_pause_spec.rs
+@@ -92,3 +92,3 @@
+ pub open spec fn credit_dispatch_write_rule(matched: u64, accepted: bool) -> bool {
+-    accepted <==> matched == 1
++    accepted ==> matched == 1
+ }

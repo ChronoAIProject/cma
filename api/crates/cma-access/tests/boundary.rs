@@ -14,6 +14,8 @@ mod execution_erasure;
 mod execution_records;
 #[path = "boundary_cases/guild_launch.rs"]
 mod guild_launch;
+#[path = "boundary_cases/credit_interrupt.rs"]
+mod credit_interrupt;
 #[path = "boundary_cases/membership_reads.rs"]
 mod membership_reads;
 #[path = "boundary_cases/preflight.rs"]

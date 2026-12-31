@@ -1,0 +1,5 @@
+--- a/src/credit_standing/episode_spec.rs
++++ b/src/credit_standing/episode_spec.rs
+@@ -5,1 +5,1 @@
+-        Some(entered) => evidence.state is Restricted && 0 < entered <= evidence.revision
++        Some(entered) => evidence.state is Restricted && 0 < entered

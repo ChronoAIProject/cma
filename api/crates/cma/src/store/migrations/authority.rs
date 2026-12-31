@@ -44,6 +44,7 @@ pub(super) fn role_for(database: &str, apply: bool, step: Step) -> Document {
                 | Step::GuildLaunch
                 | Step::GuildLaunchMarks
                 | Step::AccountNotices
+                | Step::CreditStanding
                 | Step::GuildEvents
                 | Step::GuildRegistrations
                 | Step::GuildRuns
@@ -71,6 +72,7 @@ pub(super) fn role_for(database: &str, apply: bool, step: Step) -> Document {
             | Step::GuildLaunch
             | Step::GuildLaunchMarks
             | Step::AccountNotices
+            | Step::CreditStanding
             | Step::GuildEvents
             | Step::GuildRegistrations
             | Step::GuildRuns

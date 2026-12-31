@@ -26,6 +26,7 @@ import { resourceDispatch } from './public-contract/resources.js';
 import { deliverableDispatch, deliveryExchange } from './public-contract/deliverables.js';
 import { eventWorkerDispatch } from './public-contract/event-workers.js';
 import { botDispatch } from './public-contract/bots.js';
+import { notificationDispatch } from './public-contract/notifications.js';
 import { operatorDispatch } from './public-contract/operator.js';
 import { triggerDispatch } from './public-contract/triggers.js';
 import { experienceDispatch } from './public-contract/experience.js';
@@ -82,6 +83,7 @@ const dispatch: Record<string, Dispatch> = {
   ...eventWorkerDispatch,
   ...resourceDispatch,
   ...revocationDispatch,
+  ...notificationDispatch,
   ...operatorDispatch,
   ...triggerDispatch,
   ...experienceDispatch,

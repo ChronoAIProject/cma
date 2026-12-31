@@ -1,0 +1,11 @@
+--- a/src/owner_pause.rs
++++ b/src/owner_pause.rs
+@@ -138,7 +138,7 @@
+         && observed.payer == target.payer
+         && observed.sandbox == target.sandbox
+         && observed.agent == target.agent
+-        && observed.created_at == target.created_at
++        && observed.created_at != target.created_at
+         && observed.generation == Some(target.generation)
+         && observed.active_turn == Some(target.turn)
+ }

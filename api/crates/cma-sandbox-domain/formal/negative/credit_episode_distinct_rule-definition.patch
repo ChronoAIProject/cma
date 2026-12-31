@@ -1,0 +1,7 @@
+--- a/src/owner_pause/episode_receipts_spec.rs
++++ b/src/owner_pause/episode_receipts_spec.rs
+@@ -34,3 +34,3 @@
+ ) -> bool {
+-    distinct <==> submitted == indexed
++    distinct ==> submitted == indexed
+ }

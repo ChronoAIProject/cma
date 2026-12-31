@@ -1,0 +1,7 @@
+--- a/src/owner_pause/stop_commit.rs
++++ b/src/owner_pause/stop_commit.rs
+@@ -87,3 +87,3 @@
+         (CreditStopWrite::Interrupt, CreditStopCommit::Unknown(_)) => {
+-            CreditStopCommitEffect::Pending
++            CreditStopCommitEffect::Notify
+         }

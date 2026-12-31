@@ -240,6 +240,8 @@ impl RetainedRecoveryAssessment {
 
 #[derive(Debug, thiserror::Error)]
 pub enum RetainedRecoveryError {
+    #[error("the Sandbox owner's billing account has insufficient credits")]
+    CreditRestricted,
     #[error("forbidden")]
     Forbidden,
     #[error("sandbox not found")]
@@ -367,6 +369,7 @@ impl RetainedRecoveryService {
             }
             Err(RetainedRecoveryError::Forbidden) => "forbidden",
             Err(RetainedRecoveryError::NotFound) => "not_found",
+            Err(RetainedRecoveryError::CreditRestricted) => "insufficient_credits",
             Err(RetainedRecoveryError::Unavailable) => "evidence_unavailable",
         };
         assessment
@@ -376,6 +379,7 @@ impl RetainedRecoveryService {
 pub(super) fn store_error(error: SandboxStoreError) -> RetainedRecoveryError {
     match error {
         SandboxStoreError::NotFound => RetainedRecoveryError::NotFound,
+        SandboxStoreError::CreditRestricted => RetainedRecoveryError::CreditRestricted,
         _ => RetainedRecoveryError::Unavailable,
     }
 }

@@ -247,7 +247,7 @@ pub(in crate::store) fn fixture_command_execution(
     (execution, sends)
 }
 
-pub(super) fn fixture_interruptible_command_execution(
+pub(in crate::store) fn fixture_interruptible_command_execution(
     store: &Arc<MongoSandboxStore>,
     agent: &Agent,
     input: ConversationInputSender,

@@ -90,6 +90,28 @@ impl ResourceAccessService {
         }
     }
 
+    // formal: no decision — Forward the exact command to the configured internal reservation reader.
+    pub(crate) async fn read_credit_interrupt_reservation(
+        &self,
+        command: &crate::sandbox::agent_io::AdmittedAgentCommand,
+    ) -> Result<Option<crate::sandbox::agent_io::CreditInterruptReservation>, ResourceAccessError>
+    {
+        self.store
+            .credit_interrupt_reservation(command)
+            .await
+            .map_err(Into::into)
+    }
+
+    // formal: no decision — Run the existing account-deletion check for the original payer, then read the target.
+    pub(crate) async fn read_credit_interrupt_snapshot(
+        &self,
+        payer: &SubjectId,
+        target: &ResourceTarget,
+    ) -> Result<ResourceAccessSnapshot, ResourceAccessError> {
+        self.require_account_available(payer, false).await?;
+        self.read_snapshot(target).await.map_err(Into::into)
+    }
+
     pub async fn manual_startup_command_is_current(
         &self,
         envelope: &crate::sandbox::agent_io::AgentCommandEnvelope,

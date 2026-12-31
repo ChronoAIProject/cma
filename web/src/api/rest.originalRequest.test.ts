@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { describe, expect, it } from 'vitest';
-import { ProtocolError } from '@cma/client';
+import { creditStopRecoveryPage, ProtocolError } from '@cma/client';
 import { createRestWebClient } from './rest';
 import { transport } from '../api-client/tests/resource-fixtures.js';
 import { restTransport } from '../test/rest';
@@ -186,5 +186,25 @@ describe('Agent admission transport', () => {
       expect(init?.body).toBe(JSON.stringify(body));
       expect(new Headers(init?.headers).get('Idempotency-Key')).toBe(options.idempotencyKey);
     }
+  });
+
+  it('preserves the typed credit recovery action through the Agent admission adapter', async () => {
+    const test = restTransport();
+    const client = createRestWebClient(test.sdk);
+    const billing = 'https://identity.example/billing';
+    test.reply(
+      {
+        code: 'insufficient_credits',
+        detail: 'Add credits before starting new work.',
+        recovery_actions: ['top_up'],
+        top_up_url: billing,
+      },
+      402,
+    );
+
+    const recovery = client.createAgentLifecycle!({ name: 'Research' }, options).catch(
+      creditStopRecoveryPage,
+    );
+    await expect(recovery).resolves.toBe(billing);
   });
 });

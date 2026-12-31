@@ -9,6 +9,7 @@ impl AgentFileService {
             access: self.access.clone(),
             adapter: self.adapter.clone(),
             runtime_hydrator: self.runtime_hydrator.clone(),
+            runtime_credit: self.runtime_credit.clone(),
             task_experience: self.task_experience.clone(),
             read_timings: enabled,
             runtime_policy: self.runtime_policy.clone(),

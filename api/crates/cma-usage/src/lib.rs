@@ -29,6 +29,8 @@ pub mod completeness_delivery;
 pub mod completeness_prefix;
 #[path = "completeness/completeness_outcome_plan.rs"]
 pub mod completeness_outcomes;
+pub mod credit_standing;
+pub mod credit_active_sweep;
 pub mod deployment_capacity;
 #[path = "store/model_budget/inventory_budget.rs"]
 pub mod inventory_budget;

@@ -1,0 +1,7 @@
+--- a/src/rest/notifications.rs
++++ b/src/rest/notifications.rs
+@@ -392,3 +392,3 @@
+     match observed {
+-        Some(value) if value <= i64::MAX as u128 => Ok(value as i64),
++        Some(value) if value < i64::MAX as u128 => Ok(value as i64),
+         _ => Err(SendError::Unavailable),

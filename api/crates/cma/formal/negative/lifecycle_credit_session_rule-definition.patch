@@ -1,0 +1,9 @@
+--- a/src/store/credit_admission_rules_spec.rs
++++ b/src/store/credit_admission_rules_spec.rs
+@@ -20,5 +20,5 @@
+ ) -> bool {
+     match port {
+-        None => read is None,
++        None => true,
+         Some(port) => read matches Some((selected, payer))
+             && selected == port && lifecycle_credit_payer_rule(parent, owner, payer),

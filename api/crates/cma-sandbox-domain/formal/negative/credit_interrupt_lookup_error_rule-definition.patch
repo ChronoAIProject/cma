@@ -1,0 +1,7 @@
+--- a/src/owner_pause/interrupt_authority_spec.rs
++++ b/src/owner_pause/interrupt_authority_spec.rs
+@@ -51,4 +51,2 @@
+     &&& ((error is NotFound) <==> (failure is NotFound))
+-    &&& ((error is Corrupt) <==> (failure is Corrupt))
+-    &&& ((error is Unavailable) <==> (failure is Other))
+ }

@@ -134,7 +134,14 @@ pub(in crate::store) async fn apply(
         }
         _ => None,
     };
-    if read_format(&row).map_err(ApplyError::Domain)?.is_none() && adoption.is_none() {
+    let before = store.notice_publication.as_ref().map(|_| {
+        cma_core_store::notice_publication::AgentNoticeBefore {
+            id: current.id.clone(),
+            owner: current.owner.clone(),
+            status: current.status,
+        }
+    });
+    let receipt = if read_format(&row).map_err(ApplyError::Domain)?.is_none() && adoption.is_none() {
         let caller = match source {
             PublicationSource::Conversation => ScanCaller::ConversationPublication,
             PublicationSource::Checkpoint
@@ -142,7 +149,7 @@ pub(in crate::store) async fn apply(
             | PublicationSource::StaleTurn
             | PublicationSource::TurnPolicy => ScanCaller::Checkpoint,
         };
-        return Box::pin(domain::publication::apply_mutation_with_capacity(
+        Box::pin(domain::publication::apply_mutation_with_capacity(
             caller,
             store,
             (current, row),
@@ -152,18 +159,32 @@ pub(in crate::store) async fn apply(
             exact_checkpoint,
             checkpoint.is_none(),
         ))
-        .await;
+        .await?
+    } else {
+        Box::pin(apply_segmented(
+            store,
+            mutation,
+            capacity,
+            checkpoint,
+            adoption,
+            scope,
+            (row, current, exact_checkpoint),
+        ))
+        .await?
+    };
+    if let (Some(sink), Some(before)) = (&store.notice_publication, before) {
+        sink.stage(
+            scope.session(),
+            cma_core_store::notice_publication::NoticePublication::AgentLogs {
+                before,
+                after: &receipt.agent,
+                new_entries: &receipt.logs,
+            },
+        )
+        .await
+        .map_err(ApplyError::Driver)?;
     }
-    Box::pin(apply_segmented(
-        store,
-        mutation,
-        capacity,
-        checkpoint,
-        adoption,
-        scope,
-        (row, current, exact_checkpoint),
-    ))
-    .await
+    Ok(receipt)
 }
 
 // Keep the two format implementations in separate futures. A legacy call must

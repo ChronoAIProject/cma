@@ -350,6 +350,9 @@ fn problem(error: DesktopError) -> Response {
         DesktopError::RuntimeCapacity(capacity) => {
             return super::problems::runtime_capacity(capacity)
         }
+        DesktopError::CreditRestricted => {
+            return super::instances_problem::HierarchyProblem::CreditRestricted.into_response()
+        }
         DesktopError::Unavailable => (StatusCode::NOT_FOUND, "desktop_unavailable"),
         DesktopError::Busy => (StatusCode::CONFLICT, "desktop_busy"),
         DesktopError::Starting => (StatusCode::SERVICE_UNAVAILABLE, "desktop_starting"),

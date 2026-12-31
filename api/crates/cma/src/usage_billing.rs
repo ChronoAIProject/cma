@@ -1,4 +1,5 @@
 //! Retryable export to NyxID's existing billing provider, outside lifecycle writes.
+use crate::store::sandbox_usage::checkpoint::{LowCheckpointOwners, LowCheckpointSchedule};
 use crate::{
     config::UsageBillingConfig,
     store::{sandbox_usage::billing::Delivery, MongoSandboxStore},
@@ -14,6 +15,7 @@ pub(crate) struct UsageWorkers {
     store: Arc<MongoSandboxStore>,
     exporter: Option<Exporter>,
     usage_exporter: Option<crate::sandbox_usage_export::UsageExporter>,
+    low_checkpoint_owners: Option<Arc<dyn LowCheckpointOwners>>,
 }
 impl UsageWorkers {
     pub(crate) fn new(
@@ -34,15 +36,54 @@ impl UsageWorkers {
             store,
             exporter,
             usage_exporter,
+            low_checkpoint_owners: None,
         })
     }
+
+    pub(crate) fn with_low_checkpoint_owners(
+        mut self,
+        source: Arc<dyn LowCheckpointOwners>,
+    ) -> Self {
+        self.low_checkpoint_owners = Some(source);
+        self
+    }
+
+    pub(crate) fn with_credit_receipts(
+        mut self,
+        issuer: String,
+        sender: tokio::sync::mpsc::Sender<layer2_core::SubjectId>,
+    ) -> Self {
+        self.usage_exporter = self
+            .usage_exporter
+            .map(|exporter| exporter.with_credit_receipts(issuer, sender));
+        self
+    }
+
     pub(crate) fn spawn(self, shutdown: &mut crate::shutdown::ShutdownCoordinator) {
         if let Some(projection) = self.store.spawn_usage_projection(shutdown.subscribe()) {
             shutdown.push("usage_projection", projection);
         }
+        let (schedule_tx, schedule_rx) =
+            tokio::sync::watch::channel(LowCheckpointSchedule::default());
+        if let Some(source) = self.low_checkpoint_owners {
+            shutdown.push(
+                "usage_meter_membership",
+                self.store.spawn_paced_checkpoint_membership(
+                    source,
+                    shutdown.subscribe(),
+                    schedule_tx,
+                ),
+            );
+            shutdown.push(
+                "usage_meter_paced",
+                self.store
+                    .spawn_paced_usage_meter(shutdown.subscribe(), schedule_rx.clone()),
+            );
+        }
         shutdown.push(
             "usage_meter",
-            self.store.spawn_usage_meter(shutdown.subscribe()),
+            self.store
+                .spawn_usage_meter(shutdown.subscribe(), schedule_rx),
         );
         if let Some(exporter) = self.usage_exporter {
             shutdown.push("usage_export", exporter.spawn(shutdown.subscribe()));

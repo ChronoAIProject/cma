@@ -1,7 +1,7 @@
 //! Identity events from NyxID: signed deliveries saying that an account,
 //! a session, a token or a key no longer holds. One kind is acted on here,
-//! the notice that a person was disabled or deleted. Every other kind is
-//! acknowledged and dropped without being stored.
+//! the notice that a person was disabled or deleted. CMA can also install
+//! a sink for billing-standing refresh hints.
 //!
 //! A receiver is sent the events of every NyxID user, so nothing is read
 //! from a delivery, and nothing touches storage, before its signature has
@@ -21,6 +21,10 @@ use std::{
 use tokio::sync::Notify;
 use zeroize::Zeroizing;
 
+use crate::credit_hint_rules::{
+    credit_hint_episode, credit_hint_revision, install_credit_hint_routes, MAX_SUBJECT_BYTES,
+};
+
 const DELIVERY_ID: &str = "x-nyxid-delivery-id";
 const TIMESTAMP: &str = "x-nyxid-timestamp";
 const SIGNATURE: &str = "x-nyxid-signature";
@@ -28,7 +32,7 @@ const SIGNATURE_PREFIX: &str = "sha256=";
 /// A delivery counts this long before and after the time it was signed.
 const TOLERANCE_SECONDS: u64 = 300;
 const DISABLED: &str = "user.disabled";
-const MAX_SUBJECT_BYTES: usize = 128;
+const STANDING_CHANGED: &str = "billing.standing_changed";
 
 #[derive(Deserialize)]
 struct Envelope {
@@ -39,6 +43,29 @@ struct Envelope {
     data: serde_json::Value,
 }
 
+/// An authenticated notification that prompts the standing owner to read again.
+#[derive(Debug, PartialEq, Eq)]
+pub struct CreditStandingHint {
+    pub id: String,
+    pub owner: SubjectId,
+    pub revision: u64,
+    pub restricted_since_revision: Option<u64>,
+}
+
+#[derive(Debug)]
+pub struct CreditHintUnavailable;
+
+#[async_trait]
+pub trait CreditHintSink: Send + Sync {
+    /// Return after durable recording, including idempotent delivery replay.
+    async fn record_hint(&self, hint: CreditStandingHint) -> Result<(), CreditHintUnavailable>;
+}
+
+struct CreditHintRoute {
+    service_id: String,
+    sink: Arc<dyn CreditHintSink>,
+}
+
 type Secret = dyn Fn() -> Option<String> + Send + Sync;
 type Clock = dyn Fn() -> SystemTime + Send + Sync;
 
@@ -46,7 +73,8 @@ type Clock = dyn Fn() -> SystemTime + Send + Sync;
 /// arrives and is never kept.
 pub struct IdentityEventIntake {
     secret: Box<Secret>,
-    notices: Arc<dyn AccountNoticeStore>,
+    notices: Option<Arc<dyn AccountNoticeStore>>,
+    credit_hints: Option<CreditHintRoute>,
     recorded: Arc<Notify>,
     clock: Box<Clock>,
 }
@@ -62,10 +90,31 @@ impl IdentityEventIntake {
     ) -> Self {
         Self {
             secret: Box::new(secret),
-            notices,
+            notices: Some(notices),
+            credit_hints: None,
             recorded,
             clock: Box::new(SystemTime::now),
         }
+    }
+
+    /// The credit route can be enabled without enabling Guild account notices.
+    // formal: core — Install the original credit sink and service and apply the Guild setting to the existing optional sink. | credit_hint_rules::install_credit_hint_routes
+    pub fn with_credit_hints(
+        mut self,
+        hints: Arc<dyn CreditHintSink>,
+        service_id: String,
+        guild_notices_enabled: bool,
+    ) -> Self {
+        install_credit_hint_routes(
+            &mut self.notices,
+            &mut self.credit_hints,
+            CreditHintRoute {
+                service_id,
+                sink: hints,
+            },
+            guild_notices_enabled,
+        );
+        self
     }
 
     #[cfg(test)]
@@ -113,9 +162,26 @@ impl IdentityEventIntake {
         if envelope.event_id != delivery_id || !canonical(&envelope.event_id) {
             return (Malformed, "malformed");
         }
-        if envelope.event_type != DISABLED {
-            return (Accepted, "ignored");
+        if envelope.event_type == STANDING_CHANGED {
+            let Some(route) = self.credit_hints.as_ref() else {
+                return (Accepted, "ignored");
+            };
+            let Some(hint) = credit_hint(envelope.event_id, &envelope.data, &route.service_id)
+            else {
+                return (Malformed, "malformed");
+            };
+            return match route.sink.record_hint(hint).await {
+                Ok(()) => (Accepted, "credit_hint_recorded"),
+                Err(_) => (Unavailable, "store_unavailable"),
+            };
         }
+        let Some(notices) = self
+            .notices
+            .as_ref()
+            .filter(|_| envelope.event_type == DISABLED)
+        else {
+            return (Accepted, "ignored");
+        };
         let subject = envelope.data.get("user_id").and_then(|id| id.as_str());
         let subject = subject.filter(|id| !id.is_empty() && id.len() <= MAX_SUBJECT_BYTES);
         let (Some(subject), Some(disabled_at)) = (subject, whole_seconds(&envelope.occurred_at))
@@ -127,7 +193,7 @@ impl IdentityEventIntake {
             subject: SubjectId::new(subject),
             disabled_at,
         };
-        match self.notices.record(&notice).await {
+        match notices.record(&notice).await {
             Ok(true) => {
                 self.recorded.notify_one();
                 (Accepted, "recorded")
@@ -136,6 +202,40 @@ impl IdentityEventIntake {
             Err(_) => (Unavailable, "store_unavailable"),
         }
     }
+}
+
+// formal: blocked — Decode the signed billing hint. | serde_json and standard decimal conversion | Pass the original strings and the decoded revision and episode to credit_hint_revision and credit_hint_episode. | signed_cma_credit_hint_has_a_separate_sink_when_guild_notices_are_off
+fn credit_hint(
+    id: String,
+    data: &serde_json::Value,
+    service_id: &str,
+) -> Option<CreditStandingHint> {
+    let service = data.get("service_id")?.as_str()?;
+    let owner = data.get("user_id")?.as_str()?;
+    let input = data.get("standing_revision")?;
+    let canonical;
+    let (revision, spelling) = if let Some(decimal) = input.as_str() {
+        let revision: i64 = decimal.parse().ok()?;
+        canonical = revision.to_string();
+        (revision, Some((decimal, canonical.as_str())))
+    } else {
+        (input.as_i64()?, None)
+    };
+    let revision = credit_hint_revision(service, service_id, owner.as_bytes(), revision, spelling)?;
+    // The episode is advisory on a delivery. The standing read authorizes any action.
+    let restricted_since_revision = data
+        .get("restricted_since_revision")
+        .and_then(serde_json::Value::as_str)
+        .and_then(|decimal| {
+            let episode: u64 = decimal.parse().ok()?;
+            credit_hint_episode(revision, episode, decimal, &episode.to_string())
+        });
+    Some(CreditStandingHint {
+        id,
+        owner: SubjectId::new(owner),
+        revision,
+        restricted_since_revision,
+    })
 }
 
 /// Whether `signature` is the HMAC-SHA256 of the timestamp, a period and

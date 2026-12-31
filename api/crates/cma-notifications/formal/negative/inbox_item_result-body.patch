@@ -1,0 +1,7 @@
+--- a/src/inbox.rs
++++ b/src/inbox.rs
+@@ -96,3 +96,3 @@
+     if item.position > 0
+-        && item.id == requested
++        && item.id == item.id
+         && visible(item.visibility, subject.0, registration, now)

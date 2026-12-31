@@ -1,0 +1,7 @@
+--- a/src/owner_pause/interrupt_authority_spec.rs
++++ b/src/owner_pause/interrupt_authority_spec.rs
+@@ -36,3 +36,3 @@
+ ) -> bool {
+-    accepted <==> (sandbox && agent && policy == expected_policy
++    accepted ==> (sandbox && agent && policy == expected_policy
+         && (personal.is_none() || personal == Some(true)))

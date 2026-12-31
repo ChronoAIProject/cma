@@ -19,27 +19,32 @@ pub(super) struct NyxIdUsageTransport {
     tokens: Arc<dyn ProducerTokenProvider>,
 }
 
+pub(crate) fn producer_tokens(
+    config: &UsageExportConfig,
+) -> Result<Arc<dyn ProducerTokenProvider>, String> {
+    let tokens: Arc<dyn ProducerTokenProvider> = match &config.client_credentials {
+        Some((id, secret)) => {
+            let read = |key| {
+                std::env::var(key)
+                    .ok()
+                    .filter(|v| !v.trim().is_empty())
+                    .ok_or_else(|| "usage producer credential reference unavailable".to_string())
+            };
+            ClientCredentialsProvider::new(
+                &config.base_url,
+                read(id)?,
+                read(secret)?,
+                ProducerScope::Usage,
+            )?
+        }
+        None => Arc::new(StaticTokenProvider(config.credential_ref.clone())),
+    };
+    Ok(tokens)
+}
+
 impl NyxIdUsageTransport {
     pub(super) fn new(config: &UsageExportConfig) -> Result<Self, String> {
-        let tokens: Arc<dyn ProducerTokenProvider> = match &config.client_credentials {
-            Some((id, secret)) => {
-                let read = |key| {
-                    std::env::var(key)
-                        .ok()
-                        .filter(|v| !v.trim().is_empty())
-                        .ok_or_else(|| {
-                            "usage producer credential reference unavailable".to_string()
-                        })
-                };
-                ClientCredentialsProvider::new(
-                    &config.base_url,
-                    read(id)?,
-                    read(secret)?,
-                    ProducerScope::Usage,
-                )?
-            }
-            None => Arc::new(StaticTokenProvider(config.credential_ref.clone())),
-        };
+        let tokens = producer_tokens(config)?;
         Self::with_tokens(config.base_url.clone(), tokens)
     }
 

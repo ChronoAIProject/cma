@@ -1,0 +1,7 @@
+--- a/src/inbox.rs
++++ b/src/inbox.rs
+@@ -348,3 +348,3 @@
+ ) -> bool {
+-    encoded_len <= 2048 && match canonical {
++    encoded_len < 2048 && match canonical {
+         Some(canonical) => supplied == canonical,

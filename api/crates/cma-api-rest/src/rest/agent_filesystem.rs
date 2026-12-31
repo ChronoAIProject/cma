@@ -504,6 +504,9 @@ impl IntoResponse for FileProblem {
             return super::resource_access_problem::ResourceProblem(error).into_response();
         }
         let (status, code, detail) = match self.0 {
+            AgentFileError::CreditRestricted => {
+                return super::instances_problem::HierarchyProblem::CreditRestricted.into_response()
+            }
             AgentFileError::RuntimeCapacity(capacity) => {
                 return super::problems::runtime_capacity(capacity)
             }

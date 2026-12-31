@@ -9,12 +9,31 @@ use crate::store::transaction_terminal::GuardedTerminal as _;
 use layer2_core::released_runtime::ReleasedLane;
 use layer3_adapter::ReleasedRuntime;
 
+use cma_core_store::credit_standing::CreditPreflight;
+
+pub(in crate::store) fn starts_runtime_update(current: &Sandbox, next: &Sandbox) -> bool {
+    let proposed = next.open_runtime_update_request();
+    proposed.is_some_and(|request| request.started_at.is_none())
+        && current.open_runtime_update_request() != proposed
+}
+
 pub(in crate::store) async fn save(
     store: &MongoSandboxStore,
     expected: u64,
     sandbox: &Sandbox,
     acquisition: Option<&Document>,
     release: Option<(&ReleasedRuntime, ReleasedLane)>,
+) -> Result<(), SandboxStoreError> {
+    save_with_credit(store, expected, sandbox, acquisition, release, None).await
+}
+
+pub(in crate::store) async fn save_with_credit(
+    store: &MongoSandboxStore,
+    expected: u64,
+    sandbox: &Sandbox,
+    acquisition: Option<&Document>,
+    release: Option<(&ReleasedRuntime, ReleasedLane)>,
+    credit: Option<&CreditPreflight>,
 ) -> Result<(), SandboxStoreError> {
     let at = sandbox.updated_at.clone();
     for _ in 0..TRANSACTION_ATTEMPTS {
@@ -37,6 +56,7 @@ pub(in crate::store) async fn save(
             &at,
             acquisition,
             release,
+            credit,
         )
         .await
         {
@@ -75,6 +95,7 @@ async fn apply(
     at: &str,
     acquisition: Option<&Document>,
     release: Option<(&ReleasedRuntime, ReleasedLane)>,
+    credit: Option<&CreditPreflight>,
 ) -> Result<(), TransactionEventError> {
     use TransactionEventError::{Domain, Driver};
     crate::store::work_publication::fence_transaction(store, session)
@@ -96,6 +117,13 @@ async fn apply(
         .map_err(Driver)?
         .ok_or(Domain(SandboxStoreError::NotFound))?;
     let parent = crate::store::sandboxes::read_sandbox(&current).map_err(Domain)?;
+    if starts_runtime_update(&parent, sandbox) {
+        store
+            .check_fresh_runtime_credit(session, &parent, credit)
+            .await
+            .map_err(Driver)?
+            .map_err(Domain)?;
+    }
     if parent.lifecycle.runtime_image_origin != sandbox.lifecycle.runtime_image_origin
         || parent.lifecycle.trigger_machine_image != sandbox.lifecycle.trigger_machine_image
     {

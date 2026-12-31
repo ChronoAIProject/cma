@@ -170,6 +170,8 @@ pub struct LaunchCommit {
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum LaunchStoreError {
+    #[error("the Launch owner's billing account has insufficient credits")]
+    CreditRestricted,
     #[error("account deletion is in progress")]
     AccountDeletionInProgress,
     #[error("daily visitor Launch allowance exhausted")]
@@ -211,6 +213,7 @@ impl LaunchStoreError {
     pub const fn code(&self) -> &'static str {
         match self {
             Self::AccountDeletionInProgress => "account_deletion_in_progress",
+            Self::CreditRestricted => "insufficient_credits",
             Self::VisitorQuota { .. } => "resource_quota",
             Self::NotFound => "launch_not_found",
             Self::Duplicate => "launch_already_exists",

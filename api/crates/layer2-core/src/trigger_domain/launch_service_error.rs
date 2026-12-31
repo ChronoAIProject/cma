@@ -2,6 +2,8 @@ use super::ExistingAgentChoice;
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum LaunchServiceError {
+    #[error("the Launch owner's billing account has insufficient credits")]
+    CreditRestricted,
     #[error("account deletion is in progress")]
     AccountDeletionInProgress,
     #[error("daily visitor Launch allowance exhausted")]
@@ -55,6 +57,7 @@ impl LaunchServiceError {
     pub const fn code(&self) -> &'static str {
         match self {
             Self::AccountDeletionInProgress => "account_deletion_in_progress",
+            Self::CreditRestricted => "insufficient_credits",
             Self::VisitorQuota { .. } => "resource_quota",
             Self::CredentialSetupRequired => "sandbox_credential_setup_required",
             Self::Forbidden => "forbidden",

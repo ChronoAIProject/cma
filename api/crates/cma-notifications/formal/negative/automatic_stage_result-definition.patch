@@ -1,0 +1,10 @@
+--- a/src/triggers_spec.rs
++++ b/src/triggers_spec.rs
+@@ -138,6 +138,5 @@
+     match result {
+         Err(_) => trigger is CreditUsedUp && automatic_upsert_result(owner, trigger, evidence, None),
+-        Ok(write) => (trigger is CreditUsedUp ==> write is Some)
+-            && automatic_upsert_result(owner, trigger, evidence, write),
++        Ok(write) => automatic_upsert_result(owner, trigger, evidence, write),
+     }
+ }

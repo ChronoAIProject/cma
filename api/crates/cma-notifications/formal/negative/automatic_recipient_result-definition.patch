@@ -1,0 +1,7 @@
+--- a/src/triggers_spec.rs
++++ b/src/triggers_spec.rs
+@@ -85,3 +85,3 @@
+                 && same_automatic_cause(notice.cause, observed.cause) && notice.action == observed.action;
+-            &&& (result is Some) == actionable
++            &&& (actionable ==> result is Some)
+             &&& (result is Some ==> result->Some_0.0@ == owner@ && result->Some_0.1 == notice)

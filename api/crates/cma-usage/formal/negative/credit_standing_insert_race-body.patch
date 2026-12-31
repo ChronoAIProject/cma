@@ -1,0 +1,5 @@
+--- a/src/credit_standing/storage_rules.rs
++++ b/src/credit_standing/storage_rules.rs
+@@ -118,1 +118,1 @@
+-    inserting && write_error_code == Some(duplicate_key_code)
++    write_error_code == Some(duplicate_key_code)
