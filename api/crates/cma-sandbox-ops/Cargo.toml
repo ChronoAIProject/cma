@@ -2481,7 +2481,7 @@ items = [
 
 [[package.metadata.cma.does]]
 check = "exports"
-text = "Qualify immutable skill identity, release selection, runtime locators and Agent parent lineage."
+text = "Qualify immutable skill identity, release selection, runtime locators, Agent parent lineage and defaults for an uncomposed warm skill port."
 items = [
     "skill_rules",
     "skill_rules::LineageFacts",
@@ -2513,6 +2513,7 @@ items = [
     "skill_rules::SkillRequest::Unpinned",
     "skill_rules::SkillRequest::UnsafeId",
     "skill_rules::SkillRequest::UnsupportedSource",
+    "skill_rules::default_warm_skill_call",
     "skill_rules::lineage_valid",
     "skill_rules::runtime_skill",
     "skill_rules::skill_count",

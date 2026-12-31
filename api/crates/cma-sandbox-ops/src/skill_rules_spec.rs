@@ -74,3 +74,10 @@ pub open spec fn lineage_rule(f: LineageFacts, result: bool) -> bool {
             || (f.base_commit@.len() == 0 && f.no_runtime_effects && f.same_lifecycle)))
 }
 }
+
+verus! {
+pub open spec fn default_warm_skill_call_rule(count: usize, result: Result<(), &str>) -> bool {
+    (result is Ok <==> count == 0)
+        && (result is Err ==> result->Err_0@ == "public warm skill source is not composed"@)
+}
+}

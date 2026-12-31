@@ -1,0 +1,7 @@
+--- a/src/skill_rules.rs
++++ b/src/skill_rules.rs
+@@ -279,3 +279,3 @@
+ pub fn default_warm_skill_call(count: usize) -> Result<(), &'static str> {
+-    if count == 0 {
++    if count <= 1 {
+         Ok(())

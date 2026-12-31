@@ -339,15 +339,15 @@ async fn receiver_bind_keeps_the_watermark_and_readback_order() {
 }
 
 pub(super) fn all_adapter_errors() -> [layer3_adapter::AdapterError; 28] {
-    use cma_runtime_wire::runtime_failure::capacity::{
-        RuntimeCapacityFailure, RuntimeCapacityKind, RuntimeCapacityReason, RuntimeWorkloadClass,
+    use layer3_adapter::agent_sandbox::{
+        RuntimeCapacityFailure, RuntimeCapacityReason, RuntimeWorkloadClass,
     };
-    use layer3_adapter::AdapterError;
     use layer3_adapter::{
         agent_sandbox::NativeClaimGuardReason, wire::v4::InitializeWorkspaceFailureEvidence,
         AgentSkillUpgradeRefusal, RuntimeContractMismatch, RuntimeStartupFailure,
         RuntimeStartupFailureClass, RuntimeTargetStartupExit,
     };
+    use layer3_adapter::{AdapterError, RuntimeCapacityKind};
 
     [
         AdapterError::Unavailable("fixture".into()),

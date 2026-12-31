@@ -27,30 +27,26 @@ pub enum AgentSkillResolutionError {
 /// Resolves profile references to immutable archives before home materialization.
 #[async_trait::async_trait]
 pub trait AgentSkillResolver: Send + Sync {
-    // formal: blocked — Async default port admits only empty legacy skill references | funding_reconciliation::skill_archive_and_locator_values_keep_the_existing_format
+    // formal: blocked — The async trait default calls skill_rules::default_warm_skill_call on the original length and constructs its selected typed result | skill::default_warm_skill_call_rule
     async fn resolve_warm(
         &self,
         _owner: &layer2_core::SubjectId,
         references: &[SkillRef],
     ) -> Result<Vec<ResolvedAgentSkill>, AgentSkillResolutionError> {
-        if references.is_empty() {
-            Ok(Vec::new())
-        } else {
-            Err(unavailable("public warm skill source is not composed"))
-        }
+        skill_rules::default_warm_skill_call(references.len())
+            .map(|()| Vec::new())
+            .map_err(unavailable)
     }
 
-    // formal: blocked — Async default port admits only empty legacy skill material | funding_reconciliation::skill_archive_and_locator_values_keep_the_existing_format
+    // formal: blocked — The async trait default calls skill_rules::default_warm_skill_call on the original length and constructs its selected typed result | skill::default_warm_skill_call_rule
     async fn warm_archives(
         &self,
         _owner: &layer2_core::SubjectId,
         material: &[ResolvedAgentSkill],
     ) -> Result<Vec<layer3_adapter::SkillArchive>, AgentSkillResolutionError> {
-        if material.is_empty() {
-            Ok(Vec::new())
-        } else {
-            Err(unavailable("public warm skill source is not composed"))
-        }
+        skill_rules::default_warm_skill_call(material.len())
+            .map(|()| Vec::new())
+            .map_err(unavailable)
     }
 
     async fn resolve(

@@ -1,0 +1,7 @@
+--- a/src/skill_rules_spec.rs
++++ b/src/skill_rules_spec.rs
+@@ -79,3 +79,3 @@
+ pub open spec fn default_warm_skill_call_rule(count: usize, result: Result<(), &str>) -> bool {
+-    (result is Ok <==> count == 0)
++    (count == 0 ==> result is Ok)
+         && (result is Err ==> result->Err_0@ == "public warm skill source is not composed"@)

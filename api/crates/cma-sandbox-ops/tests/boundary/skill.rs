@@ -105,6 +105,51 @@ fn material(id: &str) -> ResolvedAgentSkill {
     }
 }
 
+struct DefaultWarmSkillResolver;
+
+#[async_trait::async_trait]
+impl AgentSkillResolver for DefaultWarmSkillResolver {
+    async fn resolve(
+        &self,
+        _sandbox: &layer2_core::sandbox::Sandbox,
+        _references: &[SkillRef],
+    ) -> Result<Vec<ResolvedAgentSkill>, AgentSkillResolutionError> {
+        unreachable!("warm defaults should not delegate to the Sandbox resolver")
+    }
+
+    fn runtime_skills(
+        &self,
+        _material: &[ResolvedAgentSkill],
+    ) -> Result<Vec<AgentSkill>, AgentSkillResolutionError> {
+        unreachable!("warm defaults should not delegate to the Sandbox resolver")
+    }
+}
+
+#[tokio::test]
+async fn default_warm_skill_call_rule() {
+    let resolver: &dyn AgentSkillResolver = &DefaultWarmSkillResolver;
+    let owner = layer2_core::SubjectId("owner".into());
+    assert!(matches!(resolver.resolve_warm(&owner, &[]).await, Ok(items) if items.is_empty()));
+    assert!(matches!(resolver.warm_archives(&owner, &[]).await, Ok(items) if items.is_empty()));
+
+    let refusal =
+        AgentSkillResolutionError::Unavailable("public warm skill source is not composed".into());
+    assert_eq!(
+        resolver
+            .resolve_warm(&owner, &[reference(Some("1.2"))])
+            .await
+            .err(),
+        Some(refusal.clone())
+    );
+    assert_eq!(
+        resolver
+            .warm_archives(&owner, &[material("component")])
+            .await
+            .err(),
+        Some(refusal)
+    );
+}
+
 #[test]
 fn skill_limit_rule() {
     let mut items: Vec<_> = (0..32)

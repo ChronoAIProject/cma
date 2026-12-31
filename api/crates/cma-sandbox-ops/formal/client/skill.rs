@@ -146,4 +146,13 @@ pub fn check_lineage_rule(facts: LineageFacts<'_>) {
     });
     assert(!refused);
 }
+
+pub fn check_default_warm_skill_call_rule(count: usize) {
+    let observed = default_warm_skill_call(count);
+    let empty = default_warm_skill_call(0);
+    let singleton = default_warm_skill_call(1);
+    assert((observed is Ok <==> count == 0) && empty is Ok && singleton is Err); // checks default_warm_skill_call_rule with check_default_warm_skill_call_rule in skill::default_warm_skill_call_rule
+    assert(singleton->Err_0@ == "public warm skill source is not composed"@);
+    assert(observed is Err ==> observed->Err_0@ == "public warm skill source is not composed"@);
+}
 }

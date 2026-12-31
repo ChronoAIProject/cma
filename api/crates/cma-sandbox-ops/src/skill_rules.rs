@@ -273,3 +273,13 @@ pub fn lineage_valid(facts: LineageFacts<'_>) -> bool {
         && (facts.resolved_commit == Some(facts.base_commit)
             || (facts.base_commit.is_empty() && facts.no_runtime_effects && facts.same_lifecycle))
 }
+
+// Rule — Without a composed warm skill source, an empty request succeeds and any nonempty request returns the unavailable detail.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures default_warm_skill_call_rule(count, result)))]
+pub fn default_warm_skill_call(count: usize) -> Result<(), &'static str> {
+    if count == 0 {
+        Ok(())
+    } else {
+        Err("public warm skill source is not composed")
+    }
+}
