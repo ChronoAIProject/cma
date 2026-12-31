@@ -42,7 +42,7 @@ pub fn retirement_closes(facts: RetirementFacts<'_>) -> bool {
         None => false,
     };
     let named = match facts.operation {
-        Some(operation) => operation.len() > 0,
+        Some(operation) => !operation.is_empty(),
         None => false,
     };
     let open = match facts.stored_status {

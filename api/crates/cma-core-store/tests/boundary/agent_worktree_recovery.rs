@@ -645,9 +645,7 @@ async fn a_commit_stays_unknown_without_its_exact_evidence() {
 
     // A missing record proves nothing, and a corrupt one is reported.
     for missing in ["agents", "worktrees", "workspaces", "sandboxes"] {
-        let mut server = fixture.server.lock().unwrap();
-        server.finds.clear();
-        drop(server);
+        fixture.server.lock().unwrap().finds.clear();
         fixture.evidence(&written, &sandbox());
         fixture.server.lock().unwrap().finds.remove(missing);
         assert_eq!(fixture.reconcile().await, unknown(), "{missing}");

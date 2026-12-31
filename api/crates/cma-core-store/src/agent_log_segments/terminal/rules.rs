@@ -19,11 +19,10 @@ pub struct EndedCommand {
 // Rule — Only a command that ended before its dispatch fails a first message, and only one that still waits.
 #[cfg_attr(verus_keep_ghost, verus_spec(fails => ensures terminal_message_rule(command, fails)))]
 pub fn first_message_fails(command: EndedCommand) -> bool {
-    let waits = match command.waiting {
-        Some(waiting) => waiting,
-        None => true,
-    };
-    command.terminal && !command.dispatched && command.first_message && waits
+    command.terminal
+        && !command.dispatched
+        && command.first_message
+        && command.waiting.unwrap_or(true)
 }
 
 /// Who writes the end of the first message.

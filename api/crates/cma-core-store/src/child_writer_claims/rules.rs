@@ -116,10 +116,7 @@ pub fn start_waits_for_parent(claim: ExhaustedClaim) -> bool {
 // Rule — After an uncertain commit only the stored Agent itself proves the claim. An absent one proves nothing.
 #[cfg_attr(verus_keep_ghost, verus_spec(proved => ensures claim_evidence_rule(same, proved)))]
 pub fn stored_agent_proves_claim(same: Option<bool>) -> bool {
-    match same {
-        Some(same) => same,
-        None => false,
-    }
+    same.unwrap_or(false)
 }
 
 /// What the claim requires of the marker of a pending log adoption.
