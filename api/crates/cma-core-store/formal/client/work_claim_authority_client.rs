@@ -7,6 +7,7 @@ verus! {
         let over = held_work_fence("member", 9_223_372_036_854_775_808u64);
         let zero = held_work_fence("member", 0);
         let empty = held_work_fence("", 1);
+        proof { reveal_strlit("member"); reveal_strlit(""); }
         assert("member"@.len() == 6);
         assert(""@.len() == 0);
         assert(last == Some(9_223_372_036_854_775_807i64) && over is None && zero is None && empty is None); // checks held_work_fence_rule as work-claim-authority-held with work_claim_authority_client::live_work_fence_must_fit_signed_bson_and_have_a_holder in work_claim_authority::ordinary_claim_preserves_exact_bson_deadline_and_fence
