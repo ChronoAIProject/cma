@@ -2,9 +2,11 @@ use cma_core_store::agent_log_reader_rules::PreparedActiveProof;
 use cma_core_store::agent_log_segments::{
     active_proof::{
         prepare::{
+            current::{current_with_store, CurrentStore},
             publication::{publish_with_store, PublicationStore},
             read_database,
             rules::prepared_leaves,
+            tail::{collect_leaves, TailRows},
             transaction::{prepare_with_store, PreparationStore},
         },
         ActiveProof,
@@ -13,7 +15,7 @@ use cma_core_store::agent_log_segments::{
     read_observation::{ReadObservation, ReadPort},
     Head, TransactionLogError, MIGRATION, READER,
 };
-use layer2_core::sandbox::{store::SandboxStoreError, Agent};
+use layer2_core::sandbox::{store::SandboxStoreError, Agent, AgentLogEntry, AgentLogKind};
 use mongodb::{
     bson::{Binary, Document, RawDocumentBuf},
     Client, ClientSession, Database, SessionCursor,
@@ -372,4 +374,196 @@ async fn prepared_publication_requires_both_exact_fences_in_order() {
         Err(TransactionLogError::Domain(SandboxStoreError::Corrupt(_)))
     ));
     assert_eq!(store.calls, expected[..1]);
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum CurrentCall {
+    Agent(String),
+    Head,
+    Projection,
+    Preceding(i64),
+}
+
+struct RecordingCurrent {
+    calls: Vec<CurrentCall>,
+    fixture: RecordingPreparation,
+    refuse_projection: bool,
+}
+
+impl CurrentStore for RecordingCurrent {
+    async fn read_agent(
+        &mut self,
+        agent_id: &str,
+    ) -> Result<(Document, Agent), TransactionLogError> {
+        self.calls.push(CurrentCall::Agent(agent_id.into()));
+        Ok((
+            mongodb::bson::doc! { "_id": "agt_fixture", "revision": 9_i64 },
+            self.fixture.agent.clone(),
+        ))
+    }
+
+    async fn read_head(&mut self, aggregate: &Document) -> Result<Head, TransactionLogError> {
+        self.calls.push(CurrentCall::Head);
+        assert_eq!(
+            aggregate,
+            &mongodb::bson::doc! { "_id": "agt_fixture", "revision": 9_i64 }
+        );
+        Ok(self.fixture.head.clone())
+    }
+
+    async fn validate_projection(
+        &mut self,
+        agent_id: &str,
+        agent: &Agent,
+        head: &Head,
+    ) -> Result<(), TransactionLogError> {
+        self.calls.push(CurrentCall::Projection);
+        assert_eq!(agent_id, "agt_fixture");
+        assert_eq!(agent, &self.fixture.agent);
+        assert_eq!(head, &self.fixture.head);
+        if self.refuse_projection {
+            return Err(SandboxStoreError::Conflict.into());
+        }
+        Ok(())
+    }
+
+    async fn validate_preceding(
+        &mut self,
+        head: &Head,
+        ordinal: i64,
+    ) -> Result<(), TransactionLogError> {
+        self.calls.push(CurrentCall::Preceding(ordinal));
+        assert_eq!(head, &self.fixture.head);
+        Ok(())
+    }
+}
+
+#[tokio::test]
+async fn current_state_checks_projection_before_the_exact_preceding_seal() {
+    let mut store = RecordingCurrent {
+        calls: Vec::new(),
+        fixture: recording_fixture(),
+        refuse_projection: false,
+    };
+    let expected = [
+        CurrentCall::Agent("agt_fixture".into()),
+        CurrentCall::Head,
+        CurrentCall::Projection,
+        CurrentCall::Preceding(2),
+    ];
+
+    let (_, first) = current_with_store(&mut store, "agt_fixture").await.unwrap();
+    assert_eq!(first.active_ordinal, 0);
+    assert_eq!(store.calls, expected[..3]);
+
+    store.calls.clear();
+    store.fixture.head.active_ordinal = 3;
+    let (agent, head) = current_with_store(&mut store, "agt_fixture").await.unwrap();
+    assert_eq!(agent, store.fixture.agent);
+    assert_eq!(head, store.fixture.head);
+    assert_eq!(store.calls, expected);
+
+    store.calls.clear();
+    store.refuse_projection = true;
+    let result = current_with_store(&mut store, "agt_fixture").await;
+    assert!(matches!(
+        result,
+        Err(TransactionLogError::Domain(SandboxStoreError::Conflict))
+    ));
+    assert_eq!(store.calls, expected[..3]);
+}
+
+struct RecordingRows {
+    rows: std::collections::VecDeque<RawDocumentBuf>,
+    reads: usize,
+}
+
+impl TailRows for RecordingRows {
+    async fn next(&mut self) -> Result<Option<RawDocumentBuf>, TransactionLogError> {
+        self.reads += 1;
+        Ok(self.rows.pop_front())
+    }
+}
+
+fn original_tail_row(agent: &Agent, sequence: u64, kind: AgentLogKind) -> RawDocumentBuf {
+    let row = cma_core_store::agent_log_codec::log_document(&AgentLogEntry {
+        agent_id: agent.id.clone(),
+        seq: sequence,
+        appended_at: "2026-09-05T00:30:01Z".into(),
+        kind,
+    })
+    .unwrap();
+    RawDocumentBuf::try_from(row).unwrap()
+}
+
+#[tokio::test]
+async fn tail_scan_checks_every_original_bson_row_and_completion() {
+    let fixture = recording_fixture();
+    let agent = fixture.agent;
+    let mut head = fixture.head;
+    head.last_seq = 2;
+    let first = original_tail_row(
+        &agent,
+        1,
+        AgentLogKind::Created {
+            workspace_id: agent.workspace_id.clone(),
+            worktree_id: agent.creation_worktree_id().clone(),
+        },
+    );
+    let second = original_tail_row(&agent, 2, AgentLogKind::Deleted);
+    head.active_bytes = i64::try_from(first.as_bytes().len() + second.as_bytes().len()).unwrap();
+
+    let mut rows = RecordingRows {
+        rows: [first.clone(), second.clone()].into(),
+        reads: 0,
+    };
+    let leaves = collect_leaves(&mut rows, &agent, &head).await.unwrap();
+    let mut expected = digest::leaf("agt_fixture", &head.incarnation, 1, first.as_bytes()).bytes;
+    expected.extend_from_slice(
+        &digest::leaf("agt_fixture", &head.incarnation, 2, second.as_bytes()).bytes,
+    );
+    assert_eq!(leaves, digest::binary(expected));
+    assert_eq!(rows.reads, 3);
+
+    let mut wrong_byte_total = RecordingRows {
+        rows: [first.clone(), second.clone()].into(),
+        reads: 0,
+    };
+    let mut wrong_head = head.clone();
+    wrong_head.active_bytes -= 1;
+    assert!(matches!(
+        collect_leaves(&mut wrong_byte_total, &agent, &wrong_head).await,
+        Err(TransactionLogError::Domain(SandboxStoreError::Corrupt(_)))
+    ));
+    assert_eq!(wrong_byte_total.reads, 3);
+
+    let mut missing = RecordingRows {
+        rows: [first].into(),
+        reads: 0,
+    };
+    let result = collect_leaves(&mut missing, &agent, &head).await;
+    assert!(matches!(
+        result,
+        Err(TransactionLogError::Domain(SandboxStoreError::Corrupt(_)))
+    ));
+    assert_eq!(missing.reads, 2);
+
+    let foreign_creation = original_tail_row(
+        &agent,
+        1,
+        AgentLogKind::Created {
+            workspace_id: layer2_core::ids::WorkspaceId("wks_other".into()),
+            worktree_id: agent.creation_worktree_id().clone(),
+        },
+    );
+    let mut invalid = RecordingRows {
+        rows: [foreign_creation, second].into(),
+        reads: 0,
+    };
+    let result = collect_leaves(&mut invalid, &agent, &head).await;
+    assert!(matches!(
+        result,
+        Err(TransactionLogError::Domain(SandboxStoreError::Corrupt(_)))
+    ));
+    assert_eq!(invalid.reads, 1);
 }
