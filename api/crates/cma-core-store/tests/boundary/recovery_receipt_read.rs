@@ -1,7 +1,7 @@
 use cma_core_store::agent_capacity_recovery::{
     receipt_read::{
-        recovery_receipt_event, recovery_receipt_request_matches, recovery_receipt_step,
-        ReceiptRequest,
+        recovery_publication_row, recovery_receipt_event, recovery_receipt_request_matches,
+        recovery_receipt_step, ReceiptReadFailure, ReceiptRequest,
     },
     result_rules::{RecoveryIdentity, ResultPhase},
 };
@@ -72,4 +72,21 @@ fn readback_requires_the_entire_original_request() {
     ] {
         assert!(!recovery_receipt_request_matches(changed, request));
     }
+}
+
+#[test]
+fn publication_absence_remains_unresolved() {
+    let row = mongodb::bson::doc! {"_id": "original"};
+    assert!(matches!(
+        recovery_publication_row::<_, u64>(Ok(Some(row.clone()))),
+        Ok(value) if value == row
+    ));
+    assert!(matches!(
+        recovery_publication_row::<mongodb::bson::Document, u64>(Ok(None)),
+        Err(ReceiptReadFailure::Unresolved)
+    ));
+    assert!(matches!(
+        recovery_publication_row::<mongodb::bson::Document, u64>(Err(17)),
+        Err(ReceiptReadFailure::Driver(17))
+    ));
 }

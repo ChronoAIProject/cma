@@ -1,0 +1,7 @@
+--- a/src/agent_capacity_recovery/receipt_read_spec.rs
++++ b/src/agent_capacity_recovery/receipt_read_spec.rs
+@@ -28,3 +28,3 @@
+         Ok(row) => observed == Ok(Some(row)),
+-        Err(ReceiptReadFailure::Unresolved) => observed == Ok(None),
++        Err(ReceiptReadFailure::Unresolved) => observed.is_ok(),
+         Err(ReceiptReadFailure::Driver(error)) => observed == Err(error),

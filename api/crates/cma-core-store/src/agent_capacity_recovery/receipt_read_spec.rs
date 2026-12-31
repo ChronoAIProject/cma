@@ -21,4 +21,14 @@ pub open spec fn recovery_receipt_request_rule(stored: ReceiptRequest, request: 
     allowed == (recovery_identity_result(stored.identity, request.identity, true) && same_request)
 }
 
+pub open spec fn recovery_publication_observation_rule<T, E>(
+    observed: Result<Option<T>, E>, result: Result<T, ReceiptReadFailure<E>>,
+) -> bool {
+    match result {
+        Ok(row) => observed == Ok(Some(row)),
+        Err(ReceiptReadFailure::Unresolved) => observed == Ok(None),
+        Err(ReceiptReadFailure::Driver(error)) => observed == Err(error),
+    }
+}
+
 }

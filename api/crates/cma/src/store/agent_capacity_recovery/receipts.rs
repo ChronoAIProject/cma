@@ -7,8 +7,8 @@ use cma_core_store::agent_capacity_recovery::{
     },
     receipt_binding::{recovery_receipt_lineage_matches, recovery_receipt_source_matches},
     receipt_read::{
-        recovery_receipt_event, recovery_receipt_request_matches, recovery_receipt_step,
-        ReceiptRequest,
+        recovery_publication_row, recovery_receipt_event, recovery_receipt_request_matches,
+        recovery_receipt_step, ReceiptReadFailure, ReceiptRequest,
     },
     result_rules::{recovery_identity_matches, RecoveryIdentity},
     source_receipt::{source_head, source_predecessor},
@@ -216,6 +216,7 @@ fn step_key(key: &str, revision: u64) -> String {
     format!("{key}:step:{revision}")
 }
 
+// formal: core — Decode a found receipt, preserve a driver error, and keep absence unresolved. | cma_core_store::agent_capacity_recovery::receipt_read::recovery_publication_row
 async fn publication(
     store: &MongoSandboxStore,
     current: &Agent,
@@ -223,15 +224,16 @@ async fn publication(
     scope: &mut TransactionScope<'_>,
 ) -> Result<Publication, TransactionLogError> {
     let id = publication::identity(current.id.as_str(), &incarnation(current), key);
-    let row = scope
+    let observed = scope
         .find_one(&store.segment_logs.publications, doc! {"_id": id})
-        .await
-        .map_err(TransactionLogError::Driver)?
-        .ok_or_else(|| {
-            SandboxStoreError::Unavailable(
-                "capacity recovery publication outcome remains unresolved".into(),
-            )
-        })?;
+        .await;
+    let row = recovery_publication_row(observed).map_err(|error| match error {
+        ReceiptReadFailure::Driver(error) => TransactionLogError::Driver(error),
+        ReceiptReadFailure::Unresolved => SandboxStoreError::Unavailable(
+            "capacity recovery publication outcome remains unresolved".into(),
+        )
+        .into(),
+    })?;
     Ok(Publication::read(row)?)
 }
 
