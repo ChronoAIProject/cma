@@ -143,4 +143,15 @@ pub open spec fn agent_fenced_reply_rule<R, E>(
     }
 }
 
+pub open spec fn agent_outer_completion_rule<C, O, D, E>(
+    claim: &C, outcome: &O, digest: Result<D, E>, result: Option<(&C, &O, D)>,
+) -> bool {
+    &&& (result.is_some() <==> digest.is_ok())
+    &&& (if let Some((bound_claim, bound_outcome, key)) = result {
+        bound_claim == claim && bound_outcome == outcome && digest == Ok(key)
+    } else {
+        true
+    })
+}
+
 }

@@ -1,10 +1,10 @@
 use cma_api_rest::{
     agent_admission_rules::{
         agent_accepted_body, agent_body_intake, agent_command_step, agent_completion,
-        agent_direct_refusal, agent_direct_reply, agent_fenced_reply, agent_folded_read_reservation, agent_folded_reply,
-        agent_lookup_before_admit, agent_receipt_step, AgentBodyIntake, AgentCommandStep,
-        AgentCompletion, AgentReceiptStep, DirectAdmissionOutcome, DirectAdmissionReply,
-        FencedAdmissionReply, FoldedAdmission, FoldedRefusalKind,
+        agent_direct_refusal, agent_direct_reply, agent_fenced_reply, agent_folded_read_reservation,
+        agent_folded_reply, agent_lookup_before_admit, agent_outer_completion, agent_receipt_step,
+        AgentBodyIntake, AgentCommandStep, AgentCompletion, AgentReceiptStep, DirectAdmissionOutcome,
+        DirectAdmissionReply, FencedAdmissionReply, FoldedAdmission, FoldedRefusalKind,
     },
     idempotency_guard::IdempotencyGuard,
     IdempotencyProblem,
@@ -145,6 +145,13 @@ pub fn check_agent_fenced_reply(fence: IdempotencyProblem, receipt: u8, error: u
     let absent = agent_fenced_reply::<u8, u32>(fence, Ok(None));
     assert(found == FencedAdmissionReply::Acknowledge);
     assert(absent == FencedAdmissionReply::ReturnFence(original));
+}
+
+pub fn check_agent_outer_completion(claim: u16, outcome: u16, digest: u32) {
+    let ready = agent_outer_completion(&claim, &outcome, Ok::<_, u8>(digest));
+    assert(ready == Some((&claim, &outcome, digest))); // checks agent_outer_completion_rule with agent_admission_client::check_agent_outer_completion in legacy_agent_outer_completion_uses_the_original_claim_and_outcome
+    let refused = agent_outer_completion::<_, _, u32, _>(&claim, &outcome, Err(1u8));
+    assert(refused.is_none());
 }
 
 }

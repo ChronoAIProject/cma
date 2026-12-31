@@ -1,0 +1,7 @@
+--- a/src/agent_admission_rules.rs
++++ b/src/agent_admission_rules.rs
+@@ -249,3 +249,3 @@
+     match digest {
+-        Ok(digest) => Some((claim, outcome, digest)),
++        Ok(_) => None,
+         Err(_) => None,

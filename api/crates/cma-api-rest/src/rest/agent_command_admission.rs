@@ -28,8 +28,8 @@ use super::{
 use crate::{
     agent_admission_rules::{
         agent_accepted_body, agent_body_intake, agent_command_step, agent_completion,
-        agent_fenced_reply, agent_lookup_before_admit, agent_receipt_step, AgentBodyIntake,
-        AgentCommandStep, AgentCompletion, AgentReceiptStep, FencedAdmissionReply,
+        agent_fenced_reply, agent_lookup_before_admit, agent_outer_completion, agent_receipt_step,
+        AgentBodyIntake, AgentCommandStep, AgentCompletion, AgentReceiptStep, FencedAdmissionReply,
     },
     idempotency_guard::legacy_guard,
     identity_custody::{legacy_command_source, required_observation, LegacyCommandSource},
@@ -179,29 +179,27 @@ async fn execute(
             }
         }
     }
-    let mut authorized = match &submission {
-        Some(submission) => match Box::pin(service.authorize_intent_opening(
-            &resource.context,
-            credential.value(),
-            &submission.agent_id,
-            &submission.command,
-            opening,
-        ))
-        .await
-        {
-            Ok(authorized) => Some(authorized),
-            Err(error) => return admission_problem(error),
-        },
-        None => {
-            if let Err(error) = service
-                .require_opening_standing(&resource.context.caller.subject, opening)
-                .await
+    let mut authorized =
+        match required_observation(submission.as_ref(), &resource.context.caller.subject) {
+            Ok(submission) => match Box::pin(service.authorize_intent_opening(
+                &resource.context,
+                credential.value(),
+                &submission.agent_id,
+                &submission.command,
+                opening,
+            ))
+            .await
             {
-                return admission_problem(CommandAdmissionError::Access(error));
+                Ok(authorized) => Some(authorized),
+                Err(error) => return admission_problem(error),
+            },
+            Err(subject) => {
+                if let Err(error) = service.require_opening_standing(subject, opening).await {
+                    return admission_problem(CommandAdmissionError::Access(error));
+                }
+                None
             }
-            None
-        }
-    };
+        };
     if service.supports_folded_outer_claim()
         && state.operation_records.supports_folded_command_claim()
     {
@@ -282,9 +280,9 @@ async fn execute(
         }
     };
     let submission = submission.expect("valid command");
-    let authorized = match authorized {
-        Some(authorized) => authorized,
-        None => match Box::pin(service.authorize_intent_opening(
+    let authorized = match required_observation(authorized, &submission) {
+        Ok(authorized) => authorized,
+        Err(submission) => match Box::pin(service.authorize_intent_opening(
             &resource.context,
             credential.value(),
             &submission.agent_id,
@@ -322,16 +320,16 @@ async fn execute(
                 Ok(recorded) => recorded,
                 Err(error) => return super::RequestFailure::from(error).into_response(),
             };
+        let digest =
+            layer2_core::sandbox::agent_io::command_key_digest(&submission.idempotency_key);
         let completion =
-            layer2_core::sandbox::agent_io::command_key_digest(&submission.idempotency_key)
-                .ok()
-                .map(|key_sha256| {
-                    layer2_core::sandbox::agent_io::OuterOperationCompletion::new(
-                        claim.clone(),
-                        outcome.clone(),
-                        key_sha256,
-                    )
-                });
+            agent_outer_completion(claim, &outcome, digest).map(|(claim, outcome, key_sha256)| {
+                layer2_core::sandbox::agent_io::OuterOperationCompletion::new(
+                    claim.clone(),
+                    outcome.clone(),
+                    key_sha256,
+                )
+            });
         Some((response, outcome, completion))
     } else {
         None

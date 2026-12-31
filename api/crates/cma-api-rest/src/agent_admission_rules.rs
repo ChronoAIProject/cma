@@ -238,3 +238,16 @@ pub fn agent_fenced_reply<R, E>(
         Err(error) => FencedAdmissionReply::RefuseLookup(error),
     }
 }
+
+/// Bind a usable command digest to the original claim and encoded receipt.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures agent_outer_completion_rule(claim, outcome, digest, result)))]
+pub fn agent_outer_completion<'a, C, O, D, E>(
+    claim: &'a C,
+    outcome: &'a O,
+    digest: Result<D, E>,
+) -> Option<(&'a C, &'a O, D)> {
+    match digest {
+        Ok(digest) => Some((claim, outcome, digest)),
+        Err(_) => None,
+    }
+}

@@ -1917,9 +1917,9 @@ fn legacy_command_inputs_keep_refusal_priority() {
 
 use cma_api_rest::rest::{trigger_assets_router, TriggerAssetsState};
 
+mod trigger_assets;
 #[path = "../src/rest/trigger_assets_test_support.rs"]
 mod trigger_assets_test_support;
-mod trigger_assets;
 
 #[test]
 fn public_preview_cache_preserves_exact_statuses() {
@@ -2096,7 +2096,10 @@ fn guild_launch_refusals_keep_their_public_status() {
     use cma_api_rest::guild_permission_rules::{guild_launch_status, GuildLaunchRefusal::*};
 
     for (refusal, expected) in [
-        (Share("the original share error"), Err("the original share error")),
+        (
+            Share("the original share error"),
+            Err("the original share error"),
+        ),
         (Invalid, Ok(422)),
         (GrantNotFound, Ok(404)),
         (GrantActive, Ok(409)),
@@ -2186,7 +2189,10 @@ fn rest_request_body_keeps_the_exact_decoded_value() {
     use cma_api_rest::idempotency_guard::decoded_body;
 
     let original = b"decoded input".to_vec();
-    assert_eq!(decoded_body(&Ok::<_, &str>(original.clone())), Some(&original));
+    assert_eq!(
+        decoded_body(&Ok::<_, &str>(original.clone())),
+        Some(&original)
+    );
     assert_eq!(decoded_body(&Err::<Vec<u8>, _>("invalid input")), None);
 }
 
@@ -2198,7 +2204,11 @@ fn rest_wire_digest_is_limited_to_backed_creations() {
         assert!(capture_creation_digest(collection, true));
         assert!(!capture_creation_digest(collection, false));
     }
-    for other in ["/api/v1/agents/", "/api/v1/workspaces", "/api/v1/sandboxes/id"] {
+    for other in [
+        "/api/v1/agents/",
+        "/api/v1/workspaces",
+        "/api/v1/sandboxes/id",
+    ] {
         assert!(!capture_creation_digest(other, true));
     }
 }
@@ -2224,7 +2234,13 @@ fn rest_covered_creation_key_requires_the_original_creation_request() {
         assert!(!covered_key_request(true, "POST", collection, false, false));
         assert!(!covered_key_request(true, "GET", collection, false, true));
     }
-    assert!(!covered_key_request(true, "POST", "/api/v1/agents/", false, true));
+    assert!(!covered_key_request(
+        true,
+        "POST",
+        "/api/v1/agents/",
+        false,
+        true
+    ));
     assert!(covered_key_request(false, "GET", "/somewhere", true, false));
 }
 
@@ -2482,4 +2498,18 @@ fn legacy_agent_folded_reservation_is_read_only_for_eligible_refusals() {
         FoldedRefusalKind::Other,
         false
     ));
+}
+
+#[test]
+fn legacy_agent_outer_completion_uses_the_original_claim_and_outcome() {
+    use cma_api_rest::agent_admission_rules::agent_outer_completion;
+
+    let claim = [1u8, 2, 3];
+    let outcome = [4u8, 5, 6];
+    let (bound_claim, bound_outcome, key) =
+        agent_outer_completion(&claim, &outcome, Ok::<_, &str>("original digest")).unwrap();
+    assert!(std::ptr::eq(&claim, bound_claim));
+    assert!(std::ptr::eq(&outcome, bound_outcome));
+    assert_eq!(key, "original digest");
+    assert!(agent_outer_completion::<_, _, &str, _>(&claim, &outcome, Err("bad key")).is_none());
 }
