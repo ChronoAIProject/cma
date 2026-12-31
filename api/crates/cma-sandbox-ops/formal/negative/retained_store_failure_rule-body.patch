@@ -1,0 +1,7 @@
+--- a/src/worker/lifecycle/support_rules.rs
++++ b/src/worker/lifecycle/support_rules.rs
+@@ -62,3 +62,3 @@
+         }
+-        RetainedStoreFailure::Unavailable(message) => RetainedFailure::Unavailable(message),
++        RetainedStoreFailure::Unavailable(message) => RetainedFailure::Refused(message),
+         RetainedStoreFailure::Other(message) => RetainedFailure::Refused(message),

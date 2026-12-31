@@ -266,73 +266,7 @@ async fn receiver_bind_keeps_the_watermark_and_readback_order() {
         record: SandboxOwnerRecord::Absent,
     };
 
-    use cma_runtime_wire::runtime_failure::capacity::{
-        RuntimeCapacityFailure, RuntimeCapacityKind, RuntimeCapacityReason, RuntimeWorkloadClass,
-    };
-    use layer3_adapter::{
-        agent_sandbox::NativeClaimGuardReason, wire::v4::InitializeWorkspaceFailureEvidence,
-        AgentSkillUpgradeRefusal, RuntimeContractMismatch, RuntimeStartupFailure,
-        RuntimeStartupFailureClass, RuntimeTargetStartupExit,
-    };
-
-    let errors: [AdapterError; 28] = [
-        AdapterError::Unavailable("fixture".into()),
-        AdapterError::Rejected("fixture".into()),
-        AdapterError::RuntimeCapacity(RuntimeCapacityFailure {
-            kind: RuntimeCapacityKind::Request,
-            class: RuntimeWorkloadClass::Ordinary,
-            reason: RuntimeCapacityReason::Exhausted,
-        }),
-        AdapterError::PromptNotWritten("prompt".into()),
-        AdapterError::InputAuthorityUnavailable("authority".into()),
-        AdapterError::DesktopStarting,
-        AdapterError::DesktopFailed,
-        AdapterError::NativeClaimNotReady(NativeClaimGuardReason::Pending),
-        AdapterError::InitializeWorkspaceDiscarded(InitializeWorkspaceFailureEvidence {
-            rt_op_id: "a".repeat(64),
-            workspace_id: "workspace-1".into(),
-            name: "workspace".into(),
-            authority_fence: 7,
-            reason: "discarded".into(),
-        }),
-        AdapterError::AdmittedSandboxSpecDrift,
-        AdapterError::NativePoolConfigurationDrift,
-        AdapterError::NativePoolBindingUidMismatch,
-        AdapterError::NativePoolTargetWatermarkDrift,
-        AdapterError::NativePoolTargetSuperseded,
-        AdapterError::NativePoolDrainUnrecordedClaim,
-        AdapterError::NativePoolDrainAttachedMember,
-        AdapterError::NativePoolDefinitionAbsent {
-            pool: false,
-            template: true,
-        },
-        AdapterError::AccessRevoked,
-        AdapterError::StaleFence { current_fence: 7 },
-        AdapterError::SkillUpgradeRefused(AgentSkillUpgradeRefusal::Modified),
-        AdapterError::OperationIdentityConflict("operation".into()),
-        AdapterError::RuntimeLedgerHold("ledger".into()),
-        AdapterError::RuntimeStartupHold(RuntimeStartupFailure::new(
-            RuntimeStartupFailureClass::OutOfMemory,
-            3,
-        )),
-        AdapterError::AtCapacity("unrelated capacity".into()),
-        AdapterError::TransactionCleanupCapacityExhausted,
-        AdapterError::Unsupported("unsupported".into()),
-        AdapterError::RuntimeContractMismatch(RuntimeContractMismatch {
-            image: "fixture".into(),
-            expected: "3".into(),
-            found: Some("2".into()),
-        }),
-        AdapterError::RuntimeTargetStartupExited(RuntimeTargetStartupExit {
-            sandbox_uid: "sandbox".into(),
-            pod_uid: "pod".into(),
-            generation: 1,
-            target_image: "fixture".into(),
-            container_id: "container".into(),
-            exit_code: 2,
-            reason: None,
-        }),
-    ];
+    let errors = all_adapter_errors();
     let successes = [
         (true, true, Ok(watermark.clone()), &["bind", "readback"][..]),
         (
@@ -402,4 +336,75 @@ async fn receiver_bind_keeps_the_watermark_and_readback_order() {
         }
         assert_eq!(calls.lock().unwrap().as_slice(), expected);
     }
+}
+
+pub(super) fn all_adapter_errors() -> [layer3_adapter::AdapterError; 28] {
+    use cma_runtime_wire::runtime_failure::capacity::{
+        RuntimeCapacityFailure, RuntimeCapacityKind, RuntimeCapacityReason, RuntimeWorkloadClass,
+    };
+    use layer3_adapter::AdapterError;
+    use layer3_adapter::{
+        agent_sandbox::NativeClaimGuardReason, wire::v4::InitializeWorkspaceFailureEvidence,
+        AgentSkillUpgradeRefusal, RuntimeContractMismatch, RuntimeStartupFailure,
+        RuntimeStartupFailureClass, RuntimeTargetStartupExit,
+    };
+
+    [
+        AdapterError::Unavailable("fixture".into()),
+        AdapterError::Rejected("fixture".into()),
+        AdapterError::RuntimeCapacity(RuntimeCapacityFailure {
+            kind: RuntimeCapacityKind::Request,
+            class: RuntimeWorkloadClass::Ordinary,
+            reason: RuntimeCapacityReason::Exhausted,
+        }),
+        AdapterError::PromptNotWritten("prompt".into()),
+        AdapterError::InputAuthorityUnavailable("authority".into()),
+        AdapterError::DesktopStarting,
+        AdapterError::DesktopFailed,
+        AdapterError::NativeClaimNotReady(NativeClaimGuardReason::Pending),
+        AdapterError::InitializeWorkspaceDiscarded(InitializeWorkspaceFailureEvidence {
+            rt_op_id: "a".repeat(64),
+            workspace_id: "workspace-1".into(),
+            name: "workspace".into(),
+            authority_fence: 7,
+            reason: "discarded".into(),
+        }),
+        AdapterError::AdmittedSandboxSpecDrift,
+        AdapterError::NativePoolConfigurationDrift,
+        AdapterError::NativePoolBindingUidMismatch,
+        AdapterError::NativePoolTargetWatermarkDrift,
+        AdapterError::NativePoolTargetSuperseded,
+        AdapterError::NativePoolDrainUnrecordedClaim,
+        AdapterError::NativePoolDrainAttachedMember,
+        AdapterError::NativePoolDefinitionAbsent {
+            pool: false,
+            template: true,
+        },
+        AdapterError::AccessRevoked,
+        AdapterError::StaleFence { current_fence: 7 },
+        AdapterError::SkillUpgradeRefused(AgentSkillUpgradeRefusal::Modified),
+        AdapterError::OperationIdentityConflict("operation".into()),
+        AdapterError::RuntimeLedgerHold("ledger".into()),
+        AdapterError::RuntimeStartupHold(RuntimeStartupFailure::new(
+            RuntimeStartupFailureClass::OutOfMemory,
+            3,
+        )),
+        AdapterError::AtCapacity("unrelated capacity".into()),
+        AdapterError::TransactionCleanupCapacityExhausted,
+        AdapterError::Unsupported("unsupported".into()),
+        AdapterError::RuntimeContractMismatch(RuntimeContractMismatch {
+            image: "fixture".into(),
+            expected: "3".into(),
+            found: Some("2".into()),
+        }),
+        AdapterError::RuntimeTargetStartupExited(RuntimeTargetStartupExit {
+            sandbox_uid: "sandbox".into(),
+            pod_uid: "pod".into(),
+            generation: 1,
+            target_image: "fixture".into(),
+            container_id: "container".into(),
+            exit_code: 2,
+            reason: None,
+        }),
+    ]
 }

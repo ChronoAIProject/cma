@@ -1,0 +1,7 @@
+--- a/src/worker/lifecycle/support_rules.rs
++++ b/src/worker/lifecycle/support_rules.rs
+@@ -75,3 +75,3 @@
+         PhaseBError::RetryAfter(_) | PhaseBError::RetryNativeHomeAt { .. } => {
+-            RetainedFailure::Unavailable("provider scope temporarily unavailable")
++            RetainedFailure::Unavailable("provider scope refused")
+         }

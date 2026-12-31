@@ -2750,3 +2750,6 @@ mod receiver_incarnation;
 
 #[path = "boundary/unpublished_recovery_numbered.rs"]
 mod unpublished_recovery_numbered;
+
+#[path = "boundary/lifecycle_support.rs"]
+mod lifecycle_support;

@@ -1,0 +1,7 @@
+--- a/src/worker/lifecycle/support_rules.rs
++++ b/src/worker/lifecycle/support_rules.rs
+@@ -104,3 +104,3 @@
+         | RetainedProviderFailure::TransactionCleanupCapacityExhausted => {
+-            PhaseBError::RetryAfter(1)
++            PhaseBError::RetryAfter(2)
+         }

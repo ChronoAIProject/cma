@@ -1,0 +1,7 @@
+--- a/src/worker/lifecycle/support_rules_spec.rs
++++ b/src/worker/lifecycle/support_rules_spec.rs
+@@ -41,3 +41,3 @@
+     &&& (result is Fatal) <==> observed is Other
+-    &&& (result == PhaseBError::RetryAfter(1)) <==>
++    &&& (result is RetryAfter) <==>
+         !(observed is StaleFence || observed is Other)

@@ -1,0 +1,7 @@
+--- a/src/worker/lifecycle/support_rules.rs
++++ b/src/worker/lifecycle/support_rules.rs
+@@ -31,3 +31,3 @@
+             }
+-            return false;
++            return true;
+         }

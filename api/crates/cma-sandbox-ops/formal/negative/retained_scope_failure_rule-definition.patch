@@ -1,0 +1,7 @@
+--- a/src/worker/lifecycle/support_rules_spec.rs
++++ b/src/worker/lifecycle/support_rules_spec.rs
+@@ -29,3 +29,3 @@
+         RetainedFailure::Unavailable(text) => (observed is RetryAfter || observed is RetryNativeHomeAt)
+-            && text@ == "provider scope temporarily unavailable"@,
++            ,
+         RetainedFailure::Refused(text) => (observed is Fatal || observed is CreateCredentialExpiry)
