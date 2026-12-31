@@ -1,5 +1,7 @@
 use cma_trigger::rules::*;
 
+#[path = "agent_admission_protocol.rs"]
+mod agent_admission_protocol;
 #[path = "guild_shares.rs"]
 mod guild_share_cases;
 #[path = "launch_service_tests/main.rs"]

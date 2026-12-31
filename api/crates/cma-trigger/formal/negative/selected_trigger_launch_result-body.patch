@@ -1,0 +1,7 @@
+--- a/src/agent_admission_protocol_rules.rs
++++ b/src/agent_admission_protocol_rules.rs
+@@ -15,3 +15,3 @@
+ ) -> Result<Option<T>, E> {
+-    if launch.is_none() && (input || binding) {
++    if launch.is_none() && input {
+         Err(conflict)

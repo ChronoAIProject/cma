@@ -2402,6 +2402,21 @@ items = [
     "pending_home_readiness_rules::pending_home_index_comparison",
 ]
 
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Read Trigger Agent admission and its durable receipts within the caller's transaction."
+items = [
+    "agent_admission_protocol",
+    "agent_admission_protocol::ProtocolReadError",
+    "agent_admission_protocol::ProtocolReadError::Domain",
+    "agent_admission_protocol::ProtocolReadError::Domain::0",
+    "agent_admission_protocol::ProtocolReadError::Driver",
+    "agent_admission_protocol::ProtocolReadError::Driver::0",
+    "agent_admission_protocol::selected",
+    "agent_admission_protocol_rules",
+    "agent_admission_protocol_rules::selected_trigger_launch",
+]
+
 [[package.metadata.cma.does_not]]
 check = "person"
 text = "MongoDB collection operations, public route projection, runtime execution, and worker process scheduling belong to the corresponding store, API, runtime, and composition owners."

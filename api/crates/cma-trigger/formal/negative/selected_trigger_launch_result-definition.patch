@@ -1,0 +1,7 @@
+--- a/src/agent_admission_protocol_rules_spec.rs
++++ b/src/agent_admission_protocol_rules_spec.rs
+@@ -6,3 +6,3 @@
+     let orphaned = launch is None && (input || binding);
+-    &&& (result == Err(conflict)) == orphaned
++    &&& (launch is Some || input || !binding) ==> (result == Err(conflict)) == orphaned
+     &&& (result == Ok(launch)) == !orphaned

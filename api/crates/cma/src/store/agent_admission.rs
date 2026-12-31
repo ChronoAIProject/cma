@@ -27,7 +27,37 @@ pub(in crate::store) mod attribution;
 mod commit;
 pub(in crate::store) mod parent_fences;
 use cma_core_store::admission_retry as retry;
-pub(in crate::store) mod trigger_protocol;
+pub(in crate::store) mod trigger_protocol {
+    use super::{AgentAdmission, ApplyError, MongoSandboxStore};
+    use cma_trigger::agent_admission_protocol::{
+        selected as read_trigger_protocol, ProtocolReadError,
+    };
+    use layer2_core::trigger_domain::Launch;
+    use mongodb::ClientSession;
+
+    pub(in crate::store) async fn selected(
+        store: &MongoSandboxStore,
+        admission: &AgentAdmission,
+        session: &mut ClientSession,
+    ) -> Result<Option<Launch>, ApplyError> {
+        read_trigger_protocol(
+            || store.client.database(&store.agents.namespace().db),
+            || crate::store::trigger_first_messages::collection(store),
+            &admission.origin,
+            session,
+            crate::store::trigger_definitions::require_input_protocol_document,
+            |launch, binding| {
+                crate::store::trigger_first_messages::require_launch_binding(launch, binding)
+                    .map(|_| ())
+            },
+        )
+        .await
+        .map_err(|error| match error {
+            ProtocolReadError::Domain(error) => ApplyError::Domain(error),
+            ProtocolReadError::Driver(error) => ApplyError::Driver(error),
+        })
+    }
+}
 
 use super::agent_log_segments::{admission::apply_catalogue, transaction_scope::TransactionScope};
 

@@ -1,51 +1,67 @@
-//! Persisted selection is checked before any Agent selection or replay.
-use super::*;
-use layer2_core::sandbox::AgentOrigin;
-use layer2_core::trigger_domain::Launch;
-use mongodb::bson::Document;
+//! Check the persisted Trigger input before any Agent selection or replay.
 
-pub(in crate::store) async fn selected(
-    store: &MongoSandboxStore,
-    admission: &AgentAdmission,
-    session: &mut mongodb::ClientSession,
-) -> Result<Option<Launch>, ApplyError> {
-    let AgentOrigin::Trigger { launch_id, .. } = &admission.origin else {
+use cma_kit_mongo::majority_collection;
+use layer2_core::sandbox::{store::SandboxStoreError, AgentOrigin};
+use layer2_core::trigger_domain::{Launch, LaunchStoreError};
+use mongodb::bson::{doc, Document};
+use mongodb::{ClientSession, Collection, Database};
+
+use crate::agent_admission_protocol_rules::selected_trigger_launch;
+use crate::launch_store_documents::read_launch;
+
+#[derive(Debug)]
+pub enum ProtocolReadError {
+    Domain(SandboxStoreError),
+    Driver(mongodb::error::Error),
+}
+
+/// Read the aggregate, immutable input and first-message binding in the caller's transaction.
+// formal: blocked — MongoDB session reads and BSON receipt codecs | blocked | selected_trigger_launch | trigger_admission_protocol_requires_a_retained_aggregate_for_any_evidence
+pub async fn selected(
+    database: impl FnOnce() -> Database,
+    bindings: impl FnOnce() -> Collection<Document>,
+    origin: &AgentOrigin,
+    session: &mut ClientSession,
+    require_input: impl FnOnce(&Launch, Option<Document>) -> Result<(), LaunchStoreError>,
+    require_binding: impl FnOnce(&Launch, Option<&Document>) -> Result<(), SandboxStoreError>,
+) -> Result<Option<Launch>, ProtocolReadError> {
+    let AgentOrigin::Trigger { launch_id, .. } = origin else {
         return Ok(None);
     };
-    let database = store.client.database(&store.agents.namespace().db);
-    let launches =
-        crate::store::durability::majority_collection::<Document>(&database, "trigger_launches");
+    let database = database();
+    let launches = majority_collection::<Document>(&database, "trigger_launches");
     let document = launches
         .find_one(doc! {"_id":launch_id})
         .session(&mut *session)
         .await
-        .map_err(ApplyError::Driver)?;
-    let receipts = crate::store::durability::majority_collection::<Document>(
-        &database,
-        "trigger_launch_input_protocols",
-    );
+        .map_err(ProtocolReadError::Driver)?;
+    let receipts = majority_collection::<Document>(&database, "trigger_launch_input_protocols");
     let receipt = receipts
         .find_one(doc! {"_id":launch_id})
         .session(&mut *session)
         .await
-        .map_err(ApplyError::Driver)?;
-    let binding = crate::store::trigger_first_messages::collection(store)
+        .map_err(ProtocolReadError::Driver)?;
+    let binding = bindings()
         .find_one(doc! {"_id":launch_id})
         .session(&mut *session)
         .await
-        .map_err(ApplyError::Driver)?;
-    let Some(document) = document else {
-        return if receipt.is_none() && binding.is_none() {
-            Ok(None)
-        } else {
-            Err(ApplyError::Domain(SandboxStoreError::Conflict))
-        };
+        .map_err(ProtocolReadError::Driver)?;
+    let Some(document) = selected_trigger_launch(
+        document,
+        receipt.is_some(),
+        binding.is_some(),
+        SandboxStoreError::Conflict,
+    )
+    .map_err(ProtocolReadError::Domain)?
+    else {
+        return Ok(None);
     };
-    let launch = crate::store::trigger_definitions::decode_launch_aggregate(&document)
-        .map_err(|error| ApplyError::Domain(SandboxStoreError::Corrupt(error.to_string())))?;
-    crate::store::trigger_definitions::require_input_protocol_document(&launch, receipt)
-        .map_err(|error| ApplyError::Domain(SandboxStoreError::Corrupt(error.to_string())))?;
-    crate::store::trigger_first_messages::require_launch_binding(&launch, binding.as_ref())
-        .map_err(ApplyError::Domain)?;
+    let launch = read_launch(&document)
+        .map_err(|error| ProtocolReadError::Domain(SandboxStoreError::Corrupt(error.to_string())))?
+        .launch;
+    require_input(&launch, receipt).map_err(|error| {
+        ProtocolReadError::Domain(SandboxStoreError::Corrupt(error.to_string()))
+    })?;
+    require_binding(&launch, binding.as_ref()).map_err(ProtocolReadError::Domain)?;
     Ok(Some(launch))
 }
