@@ -1,4 +1,7 @@
-use cma_conversation_service::{ReconcileSchedule, MAX_DEFERRED};
+use crate::store::MongoSandboxStore;
+use cma_conversation_service::scheduler_pickup::PickupOwnerScope;
+use cma_conversation_service::{scheduler_pickup, ReconcileSchedule, MAX_DEFERRED};
+use layer2_core::agent_ownership::OwnershipCoordinator;
 use layer2_core::diagnostic_context::DiagnosticContext;
 use std::collections::{BTreeSet, HashMap, VecDeque};
 use std::sync::Arc;
@@ -14,14 +17,16 @@ use tokio::sync::{broadcast, watch, Notify};
 use tokio::task::{Id, JoinError, JoinHandle, JoinSet};
 use tokio::time::{Instant, MissedTickBehavior};
 
-#[path = "scheduler_pickup.rs"]
-mod pickup;
-use pickup::ControlPickup;
-
 const PAGE_SIZE: u16 = 50;
 // Each discovery lane has at most one outstanding read on the shared tick.
 const POLL_INTERVAL: Duration = Duration::from_millis(250);
 const CANCEL_WAKE_SPACING: Duration = Duration::from_millis(50);
+
+struct ControlPickup {
+    store: Arc<MongoSandboxStore>,
+    ownership: Option<Arc<OwnershipCoordinator>>,
+    cursor: Option<(String, String)>,
+}
 
 pub(crate) struct CommandScheduler {
     worker: Arc<dyn CommandScheduleWork>,
@@ -95,6 +100,19 @@ impl CommandScheduler {
 
     pub(crate) fn with_reconcile_pacing(mut self, enabled: bool) -> Self {
         self.reconcile_pacing = enabled;
+        self
+    }
+
+    pub(crate) fn with_control_pickup(
+        mut self,
+        store: Arc<MongoSandboxStore>,
+        ownership: Option<Arc<OwnershipCoordinator>>,
+    ) -> Self {
+        self.pickup = Some(ControlPickup {
+            store,
+            ownership,
+            cursor: None,
+        });
         self
     }
 
@@ -323,6 +341,54 @@ impl ScheduledWork {
         self.can_poll_controls()
     }
 
+    fn can_poll_controls(&self) -> bool {
+        scheduler_pickup::can_poll_controls(self.has_control_capacity(), &self.queued, || {
+            self.kinds
+                .values()
+                .any(|kind| matches!(kind, TaskKind::ControlPickup))
+        })
+    }
+
+    // A committed interrupt must still be discoverable while a stale ordinary page is pending
+    // or after its post-commit wake was lost. Both reads feed the same bounded execution queue.
+    async fn poll_controls(&mut self) -> bool {
+        let Some(pickup) = &self.pickup else {
+            return false;
+        };
+        if !self.can_poll_controls() {
+            return true;
+        }
+        let store = pickup.store.clone();
+        let owners = match scheduler_pickup::pickup_owners(pickup.ownership.as_deref()).await {
+            PickupOwnerScope::Unscoped => None,
+            PickupOwnerScope::Current(ids) => Some(ids),
+            PickupOwnerScope::Unavailable => return false,
+        };
+        let cursor = pickup.cursor.clone();
+        let task = self.tasks.spawn(async move {
+            let (items, next) = crate::worker_supervision::discover(
+                None,
+                store.pending_interrupts(owners, cursor, PAGE_SIZE),
+                CommandLedgerError::Unavailable,
+            )
+            .await?;
+            Ok(TaskOutput::Controls(items, next))
+        });
+        self.kinds.insert(task.id(), TaskKind::ControlPickup);
+        true
+    }
+
+    fn enqueue(&mut self, items: Vec<ScheduledAgentCommand>) {
+        scheduler_pickup::enqueue(
+            &mut self.queued,
+            items,
+            &self.in_flight,
+            &self.not_before,
+            &self.reconciliation,
+            || crate::telemetry::command_reconcile::Outcome::SkippedCurrent.record(),
+        );
+    }
+
     fn active_interrupts(&self) -> usize {
         self.kinds
             .values()
@@ -333,7 +399,13 @@ impl ScheduledWork {
     // A late burst must get the same share as controls discovered with an
     // ordinary page. Existing attempts cannot be cancelled to reclaim slots.
     fn has_control_capacity(&self) -> bool {
-        self.in_flight.len() < self.concurrency || self.active_interrupts() < self.concurrency / 2
+        let active = self.in_flight.len();
+        scheduler_pickup::control_capacity(active, self.concurrency, None)
+            || scheduler_pickup::control_capacity(
+                active,
+                self.concurrency,
+                Some(self.active_interrupts()),
+            )
     }
 
     async fn tick(&mut self, ordinary_due: bool) {

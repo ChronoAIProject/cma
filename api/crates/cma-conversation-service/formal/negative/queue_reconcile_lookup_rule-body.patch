@@ -1,0 +1,5 @@
+--- a/src/scheduler_pickup.rs
++++ b/src/scheduler_pickup.rs
+@@ -65,1 +65,1 @@
+-    dispatched && (reconcile_current || streaming_progress)
++    reconcile_current || streaming_progress

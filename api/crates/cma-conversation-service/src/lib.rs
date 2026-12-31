@@ -88,6 +88,8 @@ pub mod relay_capacity;
 pub mod readiness;
 mod reconcile_retry;
 mod reconcile_schedule;
+#[doc(hidden)]
+pub mod scheduler_pickup;
 pub mod suggestion_generation;
 pub mod title_service;
 

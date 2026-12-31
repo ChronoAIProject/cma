@@ -1,0 +1,5 @@
+--- a/src/scheduler_pickup_spec.rs
++++ b/src/scheduler_pickup_spec.rs
+@@ -22,1 +22,1 @@
+-        PickupOwnerScope::Current(ids) => observed matches Some(Ok(original)) && original@.len() > 0 && ids@ == original@,
++        PickupOwnerScope::Current(ids) => observed matches Some(Ok(original)) && original@.len() > 0 && ids@.len() == original@.len(),

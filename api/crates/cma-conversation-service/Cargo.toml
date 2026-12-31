@@ -47,6 +47,27 @@ draft = false
 
 [[package.metadata.cma.does]]
 check = "exports"
+text = "Select interrupt discovery and admit command pages to the existing scheduler queue."
+items = [
+    "scheduler_pickup",
+    "scheduler_pickup::control_capacity",
+    "scheduler_pickup::control_poll_allowed",
+    "scheduler_pickup::PickupOwnerScope",
+    "scheduler_pickup::PickupOwnerScope::Unscoped",
+    "scheduler_pickup::PickupOwnerScope::Current",
+    "scheduler_pickup::PickupOwnerScope::Current::0",
+    "scheduler_pickup::PickupOwnerScope::Unavailable",
+    "scheduler_pickup::pickup_owner_scope",
+    "scheduler_pickup::queue_id_available",
+    "scheduler_pickup::queue_backoff_pending",
+    "scheduler_pickup::queue_reconcile_lookup",
+    "scheduler_pickup::can_poll_controls",
+    "scheduler_pickup::pickup_owners",
+    "scheduler_pickup::enqueue",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
 text = "Publish an exact live Agent attachment through the caller's locked registry operations."
 items = [
     "live_publication",
