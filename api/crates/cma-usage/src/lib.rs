@@ -14,6 +14,7 @@ mod projection_batch_rules;
 mod range;
 #[allow(dead_code, reason = "used by the reporting storage feature")]
 mod report_progress_rules;
+pub mod report_submission_rules;
 mod report_validation;
 mod rules;
 mod usage_amount;
@@ -97,3 +98,6 @@ pub use store::usage_reports::benchmark_ranked_projections;
 
 #[cfg(feature = "reporting")]
 pub use store::completeness_outcome as completeness_outcome_storage;
+
+#[cfg(feature = "reporting")]
+pub use store::usage_reports::ReportNotifications;

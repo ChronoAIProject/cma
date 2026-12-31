@@ -16,6 +16,8 @@ mod projection_reads;
 mod ranked_buckets;
 mod reports;
 mod rows;
+mod submission;
+pub use submission::ReportNotifications;
 mod total_projection;
 
 pub use chart_projections::{

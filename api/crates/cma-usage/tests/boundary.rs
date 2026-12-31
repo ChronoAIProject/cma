@@ -16,6 +16,8 @@ mod measured_payload;
 #[cfg(feature = "reporting")]
 mod measured_records;
 mod report_query_validation;
+#[cfg(feature = "reporting")]
+mod report_submission;
 mod usage_compatibility;
 
 fn daily_policy() -> PlatformBudgetPolicy {

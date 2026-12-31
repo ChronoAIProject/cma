@@ -1,0 +1,7 @@
+--- a/src/report_submission_rules.rs
++++ b/src/report_submission_rules.rs
+@@ -12,3 +12,3 @@
+     match (outcome, attempt) {
+-        (Some(MetricsError::Unavailable), 0) => Some(25),
++        (Some(MetricsError::Unavailable), 0) => Some(50),
+         (Some(MetricsError::Unavailable), 1) => Some(50),

@@ -94,8 +94,20 @@ impl MetricsStore for ReportingStore {
         }
         Ok(())
     }
+    // formal: core — The async store supplies admission and the circuit-checked durable read to the proved completion rule. | cma_usage::report_submission_rules::completion_action
     async fn submit(&self, scope: Scope, query: ReportQuery, at: u64) -> Result<Report> {
-        self.submit_with_completion(scope, query, at).await
+        self.notifications
+            .submit_with_completion(
+                scope,
+                query,
+                at,
+                |scope, query, at| self.admit(scope, query, at),
+                |scope, id| async move {
+                    self.check_circuit(now())?;
+                    self.report(&scope, &id, now()).await
+                },
+            )
+            .await
     }
     async fn report(&self, scope: &Scope, id: &str, at: u64) -> Result<Report> {
         self.persistence.read_report(scope, id, at).await

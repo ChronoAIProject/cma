@@ -10,6 +10,26 @@ pub(crate) struct ReportLease {
     pub view: Option<ViewLease>,
 }
 impl ReportingStore {
+    // formal: no decision — Subscribe to the Usage channel and wake the Tokio test waiter.
+    pub(crate) fn report_work(&self) -> tokio::sync::watch::Receiver<()> {
+        let worker = self.notifications.report_work();
+        #[cfg(test)]
+        self.report_worker_subscription.notify_one();
+        worker
+    }
+
+    #[cfg(test)]
+    pub(super) async fn wait_for_report_worker(&self) {
+        while !self.report_worker_subscribed() {
+            self.report_worker_subscription.notified().await;
+        }
+    }
+
+    #[cfg(test)]
+    pub(super) fn report_worker_subscribed(&self) -> bool {
+        self.notifications.worker_count() > 0
+    }
+
     pub(crate) async fn claim_report(
         &self,
         slot: &str,

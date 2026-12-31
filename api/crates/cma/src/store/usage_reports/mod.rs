@@ -19,7 +19,6 @@ mod reads;
 mod receipt;
 mod retirement;
 mod schema;
-mod submission;
 mod view_admission;
 mod view_authority;
 mod view_finish;
@@ -52,7 +51,9 @@ pub(crate) struct ReportingStore {
     pub(crate) budgets: crate::config::sandbox_metrics::MetricsBudgets,
     persistence: cma_usage::ReportingStore,
     pub(super) circuit: Arc<std::sync::atomic::AtomicU64>,
-    notifications: Arc<submission::ReportNotifications>,
+    notifications: Arc<cma_usage::ReportNotifications>,
+    #[cfg(test)]
+    report_worker_subscription: Arc<tokio::sync::Notify>,
     pub(crate) view_policy: Arc<crate::config::report_views::ViewPolicy>,
 }
 impl std::ops::Deref for ReportingStore {
@@ -180,6 +181,8 @@ impl ReportingStore {
             persistence: cma_usage::ReportingStore::new(client, db, key, tx::REPORTING_POLICY),
             circuit,
             notifications: Arc::default(),
+            #[cfg(test)]
+            report_worker_subscription: Arc::default(),
             view_policy: Arc::default(),
         }))
     }
