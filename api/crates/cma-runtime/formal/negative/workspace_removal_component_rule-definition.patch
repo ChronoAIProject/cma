@@ -1,0 +1,7 @@
+--- a/src/filesystem_rules_spec.rs
++++ b/src/filesystem_rules_spec.rs
+@@ -626,3 +626,3 @@
+ pub open spec fn workspace_removal_component_rule(part: PathPart<'_>, allowed: bool) -> bool {
+-    allowed <==> part is Normal
++    (part is Parent) || (allowed <==> part is Normal)
+ }

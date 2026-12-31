@@ -568,3 +568,94 @@ fn repository_archive_shadows_precede_directory_links() {
     assert_eq!(repository_archive_placement(&[None, Some(true)], 0o040755, true), Accepted);
     assert_eq!(repository_archive_placement(&[], 0o120777, false), Accepted);
 }
+
+#[test]
+fn workspace_removal_distinguishes_original_and_successor() {
+    use WorkspaceLocation::*;
+    assert_eq!(workspace_removal_location(None, b"expected", 0), Absent);
+    assert_eq!(workspace_removal_location(Some(b"expected"), b"expected", 2), Original);
+    assert_eq!(workspace_removal_location(Some(b"other"), b"expected", 0), Successor);
+    assert_eq!(workspace_removal_location(Some(b"other"), b"expected", 1), Unexpected);
+    assert_eq!(workspace_removal_location(Some(b"other"), b"expected", 2), Unexpected);
+    assert!(!workspace_removal_ambiguous(None::<i32>));
+    assert!(workspace_removal_ambiguous(Some(0)));
+}
+
+#[test]
+fn workspace_removal_binds_directory_marker_and_mount() {
+    assert!(workspace_removal_parent(HomeParent::<i32>::Directory));
+    assert!(!workspace_removal_parent(HomeParent::<i32>::Missing));
+    assert!(!workspace_removal_parent(HomeParent::<i32>::WrongType));
+    assert!(!workspace_removal_parent(HomeParent::Unavailable(5)));
+    assert!(workspace_removal_directory(AgentFileEntryKind::Directory));
+    assert!(!workspace_removal_directory(AgentFileEntryKind::Symlink));
+    assert!(!workspace_removal_directory(AgentFileEntryKind::Regular));
+    assert!(!workspace_removal_directory(AgentFileEntryKind::Other));
+    assert!(workspace_removal_identity(7, 7));
+    assert!(!workspace_removal_identity(7, 8));
+    assert!(workspace_removal_marker(AgentFileEntryKind::Regular, 64));
+    assert!(!workspace_removal_marker(AgentFileEntryKind::Regular, 65));
+    assert!(!workspace_removal_marker(AgentFileEntryKind::Symlink, 64));
+    assert!(workspace_removal_component(Normal(b"child")));
+    assert!(!workspace_removal_component(PathPart::Parent));
+    assert!(!workspace_removal_component(Root));
+}
+
+#[test]
+fn workspace_removal_trash_namespace_and_artifact() {
+    assert_eq!(workspace_removal_prefix(true, Some("name")), WorkspaceTrashPrefix::Held);
+    assert_eq!(workspace_removal_prefix(false, Some("name")), WorkspaceTrashPrefix::Workspace("name"));
+    assert_eq!(workspace_removal_prefix(false, None), WorkspaceTrashPrefix::Legacy);
+    assert_eq!(workspace_removal_artifact(AgentFileEntryKind::Directory), Some(true));
+    assert_eq!(workspace_removal_artifact(AgentFileEntryKind::Regular), Some(false));
+    assert_eq!(workspace_removal_artifact(AgentFileEntryKind::Symlink), None);
+    assert!(!workspace_removal_digest(63));
+    assert!(workspace_removal_digest(64));
+    assert!(!workspace_removal_digest(65));
+}
+
+#[test]
+fn workspace_removal_recorded_source_is_scope_bound() {
+    let live = [Normal(b"live")];
+    let preparing = [Normal(b".cma"), Normal(b"preparing"), Normal(b"original")];
+    let removing = [Normal(b".cma"), Normal(b"removing"), Normal(b"original")];
+    let successor = [Normal(b".cma"), Normal(b"removing"), Normal(b"successor")];
+    assert!(workspace_removal_source(false, &live, &live, &preparing, &removing));
+    assert!(!workspace_removal_source(false, &preparing, &live, &preparing, &removing));
+    assert!(workspace_removal_source(true, &preparing, &live, &preparing, &removing));
+    assert!(workspace_removal_source(true, &removing, &live, &preparing, &removing));
+    assert!(!workspace_removal_source(true, &successor, &live, &preparing, &removing));
+    assert_eq!(workspace_removal_record_source(false, None, "current"), Some("current"));
+    assert_eq!(workspace_removal_record_source(true, None, "current"), None);
+    assert_eq!(workspace_removal_record_source(true, Some("saved"), "current"), Some("saved"));
+    assert!(workspace_removal_inspection(true));
+    assert!(!workspace_removal_inspection(false));
+    assert_eq!(workspace_removal_live(Presence::Original, "current"), Some("current"));
+    assert_eq!(workspace_removal_live(Presence::Absent, "current"), None);
+    assert_eq!(workspace_removal_live(Presence::Successor, "current"), None);
+}
+
+#[test]
+fn workspace_removal_trash_name_offsets() {
+    use WorkspaceTrashName::*;
+    let digest = "a".repeat(64);
+    for operation in ["", "op-with-hyphens", "é"] {
+        let name = format!("workspace-{digest}-{operation}");
+        assert_eq!(workspace_removal_trash_name(name.as_bytes()), Workspace {
+            digest_start: 10, digest_end: 74, operation_start: 75,
+        });
+    }
+    for malformed in [
+        format!("workspace-{}-op", "a".repeat(63)),
+        format!("workspace-{}-op", "a".repeat(65)),
+        format!("workspace-{digest}"),
+        format!("workspace-a-{}-op", "a".repeat(62)),
+        format!("Workspace-{digest}-op"),
+    ] {
+        assert_eq!(workspace_removal_trash_name(malformed.as_bytes()), Legacy);
+    }
+    assert_eq!(workspace_removal_trash_name(b"~artifact-"), Artifact { operation_start: 10 });
+    assert_eq!(workspace_removal_trash_name(b"~artifact-op"), Artifact { operation_start: 10 });
+    assert_eq!(workspace_removal_trash_name(b"~artifact"), Legacy);
+    assert_eq!(workspace_removal_trash_name(b"legacy"), Legacy);
+}

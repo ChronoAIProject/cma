@@ -887,4 +887,172 @@ pub fn check_repository_archive_placement(ancestors: &[Option<bool>], mode: u32,
     assert(shadow is Shadowed && link is DirectoryLink && directory is Accepted);
 }
 
+pub fn check_workspace_removal_location(observed: Option<&[u8]>, expected: &[u8], position: usize) {
+    let location = workspace_removal_location(observed, expected, position);
+    assert(location is Successor ==> position == 0); // checks workspace_removal_location_rule with filesystem_rules_client::check_workspace_removal_location in filesystem_rules::workspace_removal_distinguishes_original_and_successor
+    assert(location is Original ==> (observed matches Some(identity) && identity@ == expected@));
+    let original = workspace_removal_location(Some(expected), expected, 1);
+    let missing = workspace_removal_location(None, expected, 0);
+    let one: &[u8] = &[1u8];
+    let two: &[u8] = &[2u8];
+    assert(one@ =~= seq![1u8] && two@ =~= seq![2u8]);
+    let successor = workspace_removal_location(Some(one), two, 0);
+    let conflict = workspace_removal_location(Some(one), two, 2);
+    assert(original is Original && missing is Absent && successor is Successor && conflict is Unexpected);
+}
+
+pub fn check_workspace_removal_ambiguous(existing: Option<i32>) {
+    let ambiguous = workspace_removal_ambiguous(existing);
+    assert(ambiguous == (existing is Some)); // checks workspace_removal_ambiguous_rule with filesystem_rules_client::check_workspace_removal_ambiguous in filesystem_rules::workspace_removal_distinguishes_original_and_successor
+    let first = workspace_removal_ambiguous(None::<i32>);
+    let second = workspace_removal_ambiguous(Some(3));
+    assert(!first && second);
+}
+
+pub fn check_workspace_removal_identity(expected: u64, observed: u64) {
+    let same = workspace_removal_identity(expected, observed);
+    assert(same == (expected == observed)); // checks workspace_removal_identity_rule with filesystem_rules_client::check_workspace_removal_identity in filesystem_rules::workspace_removal_binds_directory_marker_and_mount
+    let exact = workspace_removal_identity(2, 2);
+    let changed = workspace_removal_identity(2, 3);
+    assert(exact && !changed);
+}
+
+pub fn check_workspace_removal_marker(kind: AgentFileEntryKind, bytes: u64) {
+    let allowed = workspace_removal_marker(kind, bytes);
+    assert(allowed ==> bytes <= 64); // checks workspace_removal_marker_rule with filesystem_rules_client::check_workspace_removal_marker in filesystem_rules::workspace_removal_binds_directory_marker_and_mount
+    assert(allowed ==> kind is Regular);
+    let last = workspace_removal_marker(AgentFileEntryKind::Regular, 64);
+    let excess = workspace_removal_marker(AgentFileEntryKind::Regular, 65);
+    let foreign = workspace_removal_marker(AgentFileEntryKind::Symlink, 64);
+    assert(last && !excess && !foreign);
+}
+
+pub fn check_workspace_removal_component(part: PathPart<'_>) {
+    let allowed = workspace_removal_component(part);
+    assert(allowed == (part is Normal)); // checks workspace_removal_component_rule with filesystem_rules_client::check_workspace_removal_component in filesystem_rules::workspace_removal_binds_directory_marker_and_mount
+    let child = workspace_removal_component(PathPart::Normal(b"child"));
+    let parent = workspace_removal_component(PathPart::Parent);
+    assert(child && !parent);
+}
+
+pub fn check_workspace_removal_prefix(held: bool, workspace: Option<&str>) {
+    let prefix = workspace_removal_prefix(held, workspace);
+    assert(held ==> prefix is Held); // checks workspace_removal_prefix_rule with filesystem_rules_client::check_workspace_removal_prefix in filesystem_rules::workspace_removal_trash_namespace_and_artifact
+    assert(prefix matches WorkspaceTrashPrefix::Workspace(id) ==> workspace == Some(id));
+    let legacy = workspace_removal_prefix(false, None);
+    let qualified = workspace_removal_prefix(false, Some("name"));
+    assert(legacy is Legacy && qualified == WorkspaceTrashPrefix::Workspace("name"));
+}
+
+pub fn check_workspace_removal_record_source(historical: bool, saved: Option<i32>, name: i32) {
+    let source = workspace_removal_record_source(historical, saved, name);
+    assert(historical && saved is None ==> source is None); // checks workspace_removal_record_source_rule with filesystem_rules_client::check_workspace_removal_record_source in filesystem_rules::workspace_removal_recorded_source_is_scope_bound
+    assert(saved is Some ==> source == saved);
+    let ordinary = workspace_removal_record_source(false, None, 5);
+    let recorded = workspace_removal_record_source(true, Some(4), 5);
+    assert(ordinary == Some(5) && recorded == Some(4));
+}
+
+pub fn check_workspace_removal_source(
+    historical: bool, source: &[PathPart<'_>], published: &[PathPart<'_>],
+    preparing: &[PathPart<'_>], removing: &[PathPart<'_>],
+) {
+    let allowed = workspace_removal_source(historical, source, published, preparing, removing);
+    assert(!historical && allowed ==> source@.len() == published@.len()); // checks workspace_removal_source_rule with filesystem_rules_client::check_workspace_removal_source in filesystem_rules::workspace_removal_recorded_source_is_scope_bound
+    let empty: &[PathPart<'_>] = &[];
+    let root: &[PathPart<'_>] = &[PathPart::Root];
+    assert(empty@.len() == 0 && root@.len() == 1);
+    let exact = workspace_removal_source(false, empty, empty, root, root);
+    let refused = workspace_removal_source(false, root, empty, root, root);
+    assert(exact && !refused);
+}
+
+pub fn check_workspace_removal_artifact(kind: AgentFileEntryKind) {
+    let read = workspace_removal_artifact(kind);
+    assert((read == Some(true)) == (kind is Directory)); // checks workspace_removal_artifact_rule with filesystem_rules_client::check_workspace_removal_artifact in filesystem_rules::workspace_removal_trash_namespace_and_artifact
+    let link = workspace_removal_artifact(AgentFileEntryKind::Symlink);
+    let file = workspace_removal_artifact(AgentFileEntryKind::Regular);
+    assert(link is None && file == Some(false));
+}
+
+pub fn check_workspace_removal_digest(length: usize) {
+    let qualified = workspace_removal_digest(length);
+    assert(qualified == (length == 64)); // checks workspace_removal_digest_rule with filesystem_rules_client::check_workspace_removal_digest in filesystem_rules::workspace_removal_trash_namespace_and_artifact
+    let exact = workspace_removal_digest(64);
+    let short = workspace_removal_digest(63);
+    assert(exact && !short);
+}
+
+pub fn check_workspace_removal_live(presence: Presence, name: i32) {
+    let source = workspace_removal_live(presence, name);
+    assert(!(presence is Original) ==> source is None); // checks workspace_removal_live_rule with filesystem_rules_client::check_workspace_removal_live in filesystem_rules::workspace_removal_recorded_source_is_scope_bound
+    assert(presence is Original ==> source == Some(name));
+    let existing = workspace_removal_live(Presence::Original, 7);
+    let absent = workspace_removal_live(Presence::Absent, 7);
+    let successor = workspace_removal_live(Presence::Successor, 7);
+    assert(existing == Some(7) && absent is None && successor is None);
+}
+
+pub fn check_workspace_removal_inspection(historical: bool) {
+    let all = workspace_removal_inspection(historical);
+    assert(all == historical); // checks workspace_removal_inspection_rule with filesystem_rules_client::check_workspace_removal_inspection in filesystem_rules::workspace_removal_recorded_source_is_scope_bound
+    let current = workspace_removal_inspection(false);
+    let history = workspace_removal_inspection(true);
+    assert(!current && history);
+}
+
+pub fn check_workspace_removal_parent(parent: HomeParent<i32>) {
+    let allowed = workspace_removal_parent(parent);
+    assert(allowed == (parent is Directory)); // checks workspace_removal_parent_rule with filesystem_rules_client::check_workspace_removal_parent in filesystem_rules::workspace_removal_binds_directory_marker_and_mount
+    let admitted = workspace_removal_parent(HomeParent::<i32>::Directory);
+    let missing = workspace_removal_parent(HomeParent::<i32>::Missing);
+    let wrong = workspace_removal_parent(HomeParent::<i32>::WrongType);
+    let unavailable = workspace_removal_parent(HomeParent::Unavailable(5));
+    assert(admitted && !missing && !wrong && !unavailable);
+}
+
+pub fn check_workspace_removal_directory(kind: AgentFileEntryKind) {
+    let allowed = workspace_removal_directory(kind);
+    assert(allowed == (kind is Directory)); // checks workspace_removal_directory_rule with filesystem_rules_client::check_workspace_removal_directory in filesystem_rules::workspace_removal_binds_directory_marker_and_mount
+    let admitted = workspace_removal_directory(AgentFileEntryKind::Directory);
+    let link = workspace_removal_directory(AgentFileEntryKind::Symlink);
+    let file = workspace_removal_directory(AgentFileEntryKind::Regular);
+    let other = workspace_removal_directory(AgentFileEntryKind::Other);
+    assert(admitted && !link && !file && !other);
+}
+
+pub fn check_workspace_removal_trash_name(name: &[u8]) {
+    let route = workspace_removal_trash_name(name);
+    assert(route is Workspace ==> name@.len() >= 75 && name@[74] == b'-'); // checks workspace_removal_trash_name_rule with filesystem_rules_client::check_workspace_removal_trash_name in filesystem_rules::workspace_removal_trash_name_offsets
+    assert(route matches WorkspaceTrashName::Workspace { digest_start, digest_end, operation_start }
+        ==> digest_start == 10 && digest_end == 74 && operation_start == 75);
+    assert((route is Workspace) == (cma_runtime::enforcement::matches_at(name@, seq![b'w', b'o', b'r', b'k', b's', b'p', b'a', b'c', b'e', b'-'], 0)
+        && name@.len() >= 75 && name@[74] == b'-'
+        && forall|i: int| 10 <= i < 74 ==> (#[trigger] name@[i]) != b'-'));
+    assert(route is Workspace ==> forall|i: int| 10 <= i < 74 ==> (#[trigger] name@[i]) != b'-');
+    assert(route is Workspace ==> cma_runtime::enforcement::matches_at(name@, seq![b'w', b'o', b'r', b'k', b's', b'p', b'a', b'c', b'e', b'-'], 0));
+    assert((route is Artifact) == cma_runtime::enforcement::matches_at(name@, seq![b'~', b'a', b'r', b't', b'i', b'f', b'a', b'c', b't', b'-'], 0));
+    assert(route matches WorkspaceTrashName::Artifact { operation_start } ==> operation_start == 10);
+    let ordinary_name: &[u8] = b"legacy";
+    assert(ordinary_name@.len() == 6);
+    let ordinary = workspace_removal_trash_name(ordinary_name);
+    let artifact_name: &[u8] = &[b'~', b'a', b'r', b't', b'i', b'f', b'a', b'c', b't', b'-'];
+    assert(artifact_name@ =~= seq![b'~', b'a', b'r', b't', b'i', b'f', b'a', b'c', b't', b'-']);
+    let artifact = workspace_removal_trash_name(artifact_name);
+    let short_name: &[u8] = &[b'w', b'o', b'r', b'k', b's', b'p', b'a', b'c', b'e', b'-'];
+    assert(short_name@ =~= seq![b'w', b'o', b'r', b'k', b's', b'p', b'a', b'c', b'e', b'-']);
+    assert(!cma_runtime::enforcement::matches_at(short_name@, artifact_name@, 0)) by {
+        if cma_runtime::enforcement::matches_at(short_name@, artifact_name@, 0) {
+            assert(short_name@[0int + 0] == artifact_name@[0]);
+        }
+    };
+    let short = workspace_removal_trash_name(short_name);
+    assert(ordinary is Legacy && short is Legacy);
+    assert(artifact == WorkspaceTrashName::Artifact { operation_start: 10 });
+    assert(name@.len() == 75 && name@[74] == b'-'
+        && name@.subrange(0, 10) == seq![b'w', b'o', b'r', b'k', b's', b'p', b'a', b'c', b'e', b'-']
+        && (forall|i: int| 10 <= i < 74 ==> (#[trigger] name@[i]) == b'a')
+        ==> route == WorkspaceTrashName::Workspace { digest_start: 10, digest_end: 74, operation_start: 75 });
+}
+
 }

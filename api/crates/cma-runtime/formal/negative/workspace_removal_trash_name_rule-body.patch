@@ -1,0 +1,9 @@
+--- a/src/filesystem_rules.rs
++++ b/src/filesystem_rules.rs
+@@ -1338,5 +1338,5 @@
+                 };
+             }
+-            return WorkspaceTrashName::Workspace { digest_start: 10, digest_end: index, operation_start: index + 1 };
++            return WorkspaceTrashName::Legacy;
+         }
+     }

@@ -1184,3 +1184,200 @@ pub fn repository_archive_placement(
         RepositoryArchivePlacement::Accepted
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WorkspaceLocation {
+    Absent,
+    Original,
+    Successor,
+    Unexpected,
+}
+
+/// A differing identity belongs to a successor only at the published name.
+#[cfg_attr(verus_keep_ghost, verus_spec(location => ensures workspace_removal_location_rule(
+    observed, expected@, position, location
+)))]
+pub fn workspace_removal_location(
+    observed: Option<&[u8]>, expected: &[u8], position: usize,
+) -> WorkspaceLocation {
+    match observed {
+        None => WorkspaceLocation::Absent,
+        Some(identity) if descriptor_file_version_matches(identity, expected) => WorkspaceLocation::Original,
+        Some(_) if position == 0 => WorkspaceLocation::Successor,
+        Some(_) => WorkspaceLocation::Unexpected,
+    }
+}
+
+/// Stop before a second observed directory could replace the first one's evidence.
+#[cfg_attr(verus_keep_ghost, verus_spec(ambiguous => ensures workspace_removal_ambiguous_rule(
+    existing, ambiguous
+)))]
+pub fn workspace_removal_ambiguous<T>(existing: Option<T>) -> bool {
+    existing.is_some()
+}
+
+/// Require the observed device or mount identity before proceeding.
+#[cfg_attr(verus_keep_ghost, verus_spec(matched => ensures workspace_removal_identity_rule(
+    expected, actual, matched
+)))]
+pub fn workspace_removal_identity(expected: u64, actual: u64) -> bool {
+    actual == expected
+}
+
+/// Check the original Workspace marker type and its maximum byte count.
+#[cfg_attr(verus_keep_ghost, verus_spec(allowed => ensures workspace_removal_marker_rule(kind, bytes, allowed)))]
+pub fn workspace_removal_marker(kind: AgentFileEntryKind, bytes: u64) -> bool {
+    matches!(kind, AgentFileEntryKind::Regular) && bytes <= 64
+}
+
+/// The validated path may descend through normal relative components only.
+#[cfg_attr(verus_keep_ghost, verus_spec(allowed => ensures workspace_removal_component_rule(part, allowed)))]
+pub fn workspace_removal_component(part: PathPart<'_>) -> bool {
+    matches!(part, PathPart::Normal(_))
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum WorkspaceTrashPrefix<'a> {
+    Held,
+    Workspace(&'a str),
+    Legacy,
+}
+
+/// A held move takes precedence over a published name with a Workspace digest.
+#[cfg_attr(verus_keep_ghost, verus_spec(prefix => ensures workspace_removal_prefix_rule(held, workspace, prefix)))]
+pub fn workspace_removal_prefix(held: bool, workspace: Option<&str>) -> WorkspaceTrashPrefix<'_> {
+    if held {
+        return WorkspaceTrashPrefix::Held;
+    }
+    match workspace {
+        Some(id) => WorkspaceTrashPrefix::Workspace(id),
+        None => WorkspaceTrashPrefix::Legacy,
+    }
+}
+
+/// Only the current format may recover a legacy record without an explicit source.
+#[cfg_attr(verus_keep_ghost, verus_spec(source => ensures workspace_removal_record_source_rule(
+    historical, saved, live, source
+)))]
+pub fn workspace_removal_record_source<T>(historical: bool, saved: Option<T>, live: T) -> Option<T> {
+    match saved {
+        Some(source) => Some(source),
+        None if historical => None,
+        None => Some(live),
+    }
+}
+
+/// Historical removal also admits the exact preparing and removing locations.
+#[cfg_attr(verus_keep_ghost, verus_spec(allowed => ensures workspace_removal_source_rule(
+    historical, source@, published@, preparing@, removing@, allowed
+)))]
+pub fn workspace_removal_source(
+    historical: bool, source: &[PathPart<'_>], published: &[PathPart<'_>],
+    preparing: &[PathPart<'_>], removing: &[PathPart<'_>],
+) -> bool {
+    checkpoint_capture_path_equal(source, published)
+        || (historical && (checkpoint_capture_path_equal(source, preparing)
+            || checkpoint_capture_path_equal(source, removing)))
+}
+
+/// Retain the optional Workspace only for a real .git directory.
+#[cfg_attr(verus_keep_ghost, verus_spec(read => ensures workspace_removal_artifact_rule(kind, read)))]
+pub fn workspace_removal_artifact(kind: AgentFileEntryKind) -> Option<bool> {
+    match kind {
+        AgentFileEntryKind::Directory => Some(true),
+        AgentFileEntryKind::Regular => Some(false),
+        _ => None,
+    }
+}
+
+/// Determine whether a qualified trash name carries the exact digest width.
+#[cfg_attr(verus_keep_ghost, verus_spec(qualified => ensures workspace_removal_digest_rule(length, qualified)))]
+pub fn workspace_removal_digest(length: usize) -> bool {
+    length == 64
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Presence {
+    Absent,
+    Original,
+    Successor,
+}
+
+/// A live inspection retains only the original Workspace at its published name.
+#[cfg_attr(verus_keep_ghost, verus_spec(source => ensures workspace_removal_live_rule(presence, name, source)))]
+pub fn workspace_removal_live<T>(presence: Presence, name: T) -> Option<T> {
+    if matches!(presence, Presence::Original) {
+        Some(name)
+    } else {
+        None
+    }
+}
+
+/// Only a historical request may inspect the preparing and removing locations.
+#[cfg_attr(verus_keep_ghost, verus_spec(all_locations => ensures workspace_removal_inspection_rule(
+    historical, all_locations
+)))]
+pub fn workspace_removal_inspection(historical: bool) -> bool {
+    historical
+}
+
+/// Require an observed Home directory, rejecting absence, other types and failed reads.
+#[cfg_attr(verus_keep_ghost, verus_spec(allowed => ensures workspace_removal_parent_rule(parent, allowed)))]
+pub fn workspace_removal_parent<E>(parent: HomeParent<E>) -> bool {
+    matches!(parent, HomeParent::Directory)
+}
+
+/// Descend only through an actual directory in the no-follow metadata.
+#[cfg_attr(verus_keep_ghost, verus_spec(allowed => ensures workspace_removal_directory_rule(kind, allowed)))]
+pub fn workspace_removal_directory(kind: AgentFileEntryKind) -> bool {
+    matches!(kind, AgentFileEntryKind::Directory)
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum WorkspaceTrashName {
+    Workspace { digest_start: usize, digest_end: usize, operation_start: usize },
+    Artifact { operation_start: usize },
+    Legacy,
+}
+
+/// The first delimiter after the Workspace prefix must follow exactly 64 digest bytes.
+#[cfg_attr(verus_keep_ghost, verus_spec(route => ensures workspace_removal_trash_name_rule(name@, route)))]
+pub fn workspace_removal_trash_name(name: &[u8]) -> WorkspaceTrashName {
+    if bytes_at(name, &[b'w', b'o', b'r', b'k', b's', b'p', b'a', b'c', b'e', b'-'], 0) {
+        let mut index = 10;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                10 <= index <= name@.len(),
+                crate::enforcement::matches_at(name@, seq![b'w', b'o', b'r', b'k', b's', b'p', b'a', b'c', b'e', b'-'], 0),
+                forall|i: int| 10 <= i < index ==> (#[trigger] name@[i]) != b'-',
+            decreases name@.len() - index,
+        ))]
+        while index < name.len() && name[index] != b'-' {
+            index += 1;
+        }
+        if index < name.len() && workspace_removal_digest(index - 10) {
+            #[cfg(verus_keep_ghost)]
+            ::vstd::prelude::proof! {
+                assert(index == 74);
+                assert(name@[74] == b'-');
+                assert(name@[0int + 0] == seq![b'w', b'o', b'r', b'k', b's', b'p', b'a', b'c', b'e', b'-'][0]);
+                assert(name@[0] == b'w');
+                assert(!crate::enforcement::matches_at(name@, seq![b'~', b'a', b'r', b't', b'i', b'f', b'a', b'c', b't', b'-'], 0)) by {
+                    if crate::enforcement::matches_at(name@, seq![b'~', b'a', b'r', b't', b'i', b'f', b'a', b'c', b't', b'-'], 0) {
+                        assert(name@[0int + 0] == seq![b'~', b'a', b'r', b't', b'i', b'f', b'a', b'c', b't', b'-'][0]);
+                    }
+                };
+            }
+            return WorkspaceTrashName::Workspace { digest_start: 10, digest_end: index, operation_start: index + 1 };
+        }
+    }
+    if bytes_at(name, &[b'~', b'a', b'r', b't', b'i', b'f', b'a', b'c', b't', b'-'], 0) {
+        WorkspaceTrashName::Artifact { operation_start: 10 }
+    } else {
+        WorkspaceTrashName::Legacy
+    }
+}

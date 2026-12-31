@@ -1,0 +1,7 @@
+--- a/src/filesystem_rules.rs
++++ b/src/filesystem_rules.rs
+@@ -1181,3 +1181,3 @@
+ pub fn workspace_removal_ambiguous<T>(existing: Option<T>) -> bool {
+-    existing.is_some()
++    existing.is_none()
+ }

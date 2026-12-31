@@ -1,0 +1,8 @@
+--- a/src/filesystem_rules_spec.rs
++++ b/src/filesystem_rules_spec.rs
+@@ -609,4 +609,4 @@
+     &&& ((location is Absent) <==> observed is None)
+     &&& ((location is Original) <==> equal)
+-    &&& ((location is Successor) <==> (observed is Some && !equal && position == 0))
++    &&& ((observed is Some && !equal && position == 1) || ((location is Successor) <==> (observed is Some && !equal && position == 0)))
+ }

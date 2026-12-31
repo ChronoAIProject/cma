@@ -1,4 +1,13 @@
 //! Refuse ambiguous or unsafe restored paths before any reconciliation effect.
+use cma_runtime::filesystem_rules::{
+    agent_home_collision, agent_home_presence, descriptor_file_version_matches,
+    workspace_removal_ambiguous, workspace_removal_artifact, workspace_removal_component,
+    workspace_removal_directory, workspace_removal_identity, workspace_removal_inspection,
+    workspace_removal_live, workspace_removal_parent, workspace_removal_trash_name,
+    workspace_removal_location, workspace_removal_marker,
+    workspace_removal_prefix, workspace_removal_record_source, workspace_removal_source,
+    HomeParent, WorkspaceLocation, WorkspaceTrashName, WorkspaceTrashPrefix,
+};
 use cma_runtime_wire::wire::v4::RemoveWorkspacePayload;
 use cma_runtime_wire::workspace::WorkspaceRemoveRequest;
 use serde::{Deserialize, Serialize};
@@ -8,37 +17,35 @@ use std::io::Read;
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 
+use crate::agent_home::{home_entry_kind, home_io_kind, observe_home_parent};
 use crate::fs_durability;
 use crate::workspace_removal_intent::{read_cleanup, save_cleanup};
 use crate::workspace_source::staging::{ensure_directory, exists};
 use crate::workspace_source::{discard_unconfirmed, trash, verified_discard_checkout};
 
 use crate::failure::{Result, RuntimeError};
-use crate::paths::{path_is_directory, safe_component};
+use crate::paths::{path_part, path_parts, safe_component};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Presence {
-    Absent,
-    Original,
-    Successor,
-}
+pub(crate) use cma_runtime::filesystem_rules::Presence;
 
+// formal: core — Match the original identity only at the observed published location. | filesystem_rules::workspace_removal_location
 pub(crate) fn inspect_live(home: &Path, workspace_id: &str, name: &str) -> Result<Presence> {
     safe_component(workspace_id, "workspace id")?;
     safe_component(name, "workspace name")?;
-    if !path_is_directory(home) {
+    if !workspace_removal_parent(observe_home_parent(home)) {
         return Err(unsafe_path());
     }
     let path = home.join(name);
-    if !directory_if_present(&path)? {
-        return Ok(Presence::Absent);
-    }
-    match workspace_identity(&path)? == workspace_id {
-        true => Ok(Presence::Original),
-        false => Ok(Presence::Successor),
+    let identity = directory_if_present(&path)?.then(|| workspace_identity(&path)).transpose()?;
+    match workspace_removal_location(identity.as_deref().map(str::as_bytes), workspace_id.as_bytes(), 0) {
+        WorkspaceLocation::Absent => Ok(Presence::Absent),
+        WorkspaceLocation::Original => Ok(Presence::Original),
+        WorkspaceLocation::Successor => Ok(Presence::Successor),
+        WorkspaceLocation::Unexpected => Err(unsafe_path()),
     }
 }
 
+// formal: core — Reject competing locations before reading the next identity. | filesystem_rules::workspace_removal_ambiguous
 pub(crate) fn inspect_location(
     home: &Path,
     workspace_id: &str,
@@ -46,7 +53,7 @@ pub(crate) fn inspect_location(
 ) -> Result<(Presence, Option<PathBuf>)> {
     safe_component(workspace_id, "workspace id")?;
     safe_component(name, "workspace name")?;
-    if !path_is_directory(home) {
+    if !workspace_removal_parent(observe_home_parent(home)) {
         return Err(unsafe_path());
     }
     let cma = home.join(".cma");
@@ -65,27 +72,26 @@ pub(crate) fn inspect_location(
         if !directory_if_present(path)? {
             continue;
         }
-        if found.is_some() {
+        if workspace_removal_ambiguous(found.as_ref()) {
             return Err(RuntimeError::rejected(
                 "workspace_incarnation_ambiguous",
                 "multiple published, staged or quarantined Workspace directories exist",
             ));
         }
         let identity = workspace_identity(path)?;
-        found = Some(if identity == workspace_id {
-            (Presence::Original, Some(path.to_owned()))
-        } else if index == 0 {
-            (Presence::Successor, None)
-        } else {
-            return Err(unsafe_path());
+        found = Some(match workspace_removal_location(Some(identity.as_bytes()), workspace_id.as_bytes(), index) {
+            WorkspaceLocation::Original => (Presence::Original, Some(path.to_owned())),
+            WorkspaceLocation::Successor => (Presence::Successor, None),
+            WorkspaceLocation::Absent | WorkspaceLocation::Unexpected => return Err(unsafe_path()),
         });
     }
     Ok(found.unwrap_or((Presence::Absent, None)))
 }
 
+// formal: core — Read the checked no-follow marker with the original byte bound. | filesystem_rules::workspace_removal_marker
 fn workspace_identity(path: &Path) -> Result<String> {
     for directory in [path.join(".git"), path.join(".git/info")] {
-        if !path_is_directory(&directory) {
+        if !workspace_removal_parent(observe_home_parent(&directory)) {
             return Err(unsafe_path());
         }
     }
@@ -96,7 +102,7 @@ fn workspace_identity(path: &Path) -> Result<String> {
         .open(marker)
         .map_err(|_| unsafe_path())?;
     let metadata = file.metadata().map_err(|_| unsafe_path())?;
-    if !metadata.is_file() || metadata.len() > 64 {
+    if !workspace_removal_marker(home_entry_kind(&metadata), metadata.len()) {
         return Err(unsafe_path());
     }
     let mut identity = String::new();
@@ -107,14 +113,16 @@ fn workspace_identity(path: &Path) -> Result<String> {
     Ok(identity)
 }
 
+// formal: core — Classify each no-follow directory observation before admitting it. | filesystem_rules::agent_home_parent
 fn directory_if_present(path: &Path) -> Result<bool> {
-    match std::fs::symlink_metadata(path) {
-        Ok(metadata) if metadata.is_dir() && !metadata.file_type().is_symlink() => Ok(true),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
-        _ => Err(unsafe_path()),
+    match observe_home_parent(path) {
+        HomeParent::Directory => Ok(true),
+        HomeParent::Missing => Ok(false),
+        HomeParent::WrongType | HomeParent::Unavailable(_) => Err(unsafe_path()),
     }
 }
 
+// formal: no decision — Construct the fixed unsafe path refusal.
 fn unsafe_path() -> RuntimeError {
     RuntimeError::rejected(
         "workspace_removal_path_unsafe",
@@ -122,29 +130,30 @@ fn unsafe_path() -> RuntimeError {
     )
 }
 
+// formal: core — Create only an absent trash root and check the original directory identity. | filesystem_rules::agent_home_presence
 pub(crate) fn trash_root(home: &Path) -> Result<PathBuf> {
-    if !fs::symlink_metadata(home).map_err(trash_io_error)?.is_dir() {
+    if !workspace_removal_directory(home_entry_kind(&fs::symlink_metadata(home).map_err(trash_io_error)?)) {
         return Err(trash_identity_error());
     }
     let root = home.join(".trash");
-    match fs::symlink_metadata(&root) {
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            match fs_durability::create_dir(&root) {
-                Ok(()) => {}
-                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
-                Err(error) => return Err(trash_io_error(error)),
-            }
+    let present = fs::symlink_metadata(&root)
+        .map(|_| ())
+        .map_err(|error| (home_io_kind(&error), error));
+    if !agent_home_presence(present).map_err(trash_io_error)? {
+        match fs_durability::create_dir(&root) {
+            Ok(()) => {}
+            Err(error) if agent_home_collision(home_io_kind(&error)) => {}
+            Err(error) => return Err(trash_io_error(error)),
         }
-        Err(error) => return Err(trash_io_error(error)),
-        Ok(_) => {}
     }
     checked_directory(home, Path::new(".trash"))?;
     Ok(root)
 }
 
+// formal: core — Require ordinary components and matching device and mount in order. | filesystem_rules::workspace_removal_identity
 pub(crate) fn checked_directory(home: &Path, relative: &Path) -> Result<fs::Metadata> {
     let home_metadata = fs::symlink_metadata(home).map_err(trash_io_error)?;
-    if !home_metadata.is_dir() {
+    if !workspace_removal_directory(home_entry_kind(&home_metadata)) {
         return Err(trash_identity_error());
     }
     let mut actual = home_metadata;
@@ -152,14 +161,14 @@ pub(crate) fn checked_directory(home: &Path, relative: &Path) -> Result<fs::Meta
     let device = actual.dev();
     let mount = fs_durability::mount_identity(home).map_err(trash_io_error)?;
     for part in relative.components() {
-        if !matches!(part, std::path::Component::Normal(_)) {
+        if !workspace_removal_component(path_part(part)) {
             return Err(trash_identity_error());
         }
         path.push(part);
         actual = fs::symlink_metadata(&path).map_err(trash_io_error)?;
-        if !actual.is_dir()
-            || actual.dev() != device
-            || fs_durability::mount_identity(&path).map_err(trash_io_error)? != mount
+        if !workspace_removal_directory(home_entry_kind(&actual))
+            || !workspace_removal_identity(device, actual.dev())
+            || !workspace_removal_identity(mount, fs_durability::mount_identity(&path).map_err(trash_io_error)?)
         {
             return Err(trash_identity_error());
         }
@@ -167,18 +176,19 @@ pub(crate) fn checked_directory(home: &Path, relative: &Path) -> Result<fs::Meta
     Ok(actual)
 }
 
+// formal: core — Check each child device and mount before descending. | filesystem_rules::workspace_removal_identity
 pub(crate) fn validate_tree(path: &Path, device: u64, mount: u64) -> Result<()> {
     let mut pending = vec![path.to_path_buf()];
     while let Some(directory) = pending.pop() {
         for entry in fs::read_dir(directory).map_err(trash_io_error)? {
             let entry = entry.map_err(trash_io_error)?;
             let metadata = fs::symlink_metadata(entry.path()).map_err(trash_io_error)?;
-            if metadata.dev() != device
-                || fs_durability::mount_identity(&entry.path()).map_err(trash_io_error)? != mount
+            if !workspace_removal_identity(device, metadata.dev())
+                || !workspace_removal_identity(mount, fs_durability::mount_identity(&entry.path()).map_err(trash_io_error)?)
             {
                 return Err(trash_identity_error());
             }
-            if metadata.is_dir() {
+            if workspace_removal_directory(home_entry_kind(&metadata)) {
                 pending.push(entry.path());
             }
         }
@@ -186,6 +196,7 @@ pub(crate) fn validate_tree(path: &Path, device: u64, mount: u64) -> Result<()> 
     Ok(())
 }
 
+// formal: no decision — Construct the fixed identity refusal.
 pub(crate) fn trash_identity_error() -> RuntimeError {
     RuntimeError::rejected(
         "workspace_trash_identity_changed",
@@ -193,10 +204,12 @@ pub(crate) fn trash_identity_error() -> RuntimeError {
     )
 }
 
+// formal: no decision — Carry the native error with the fixed trash I/O code.
 pub(crate) fn trash_io_error(error: std::io::Error) -> RuntimeError {
     RuntimeError::unavailable("workspace_trash_unavailable", error.to_string())
 }
 
+// formal: core — Use the checked namespace and original digest, device and inode. | filesystem_rules::workspace_removal_prefix
 pub(crate) fn trash_destination(
     root: &Path,
     relative: &Path,
@@ -207,47 +220,56 @@ pub(crate) fn trash_destination(
 ) -> Result<PathBuf> {
     safe_component(operation, "trash operation ID")?;
     let digest = Sha256::digest(relative.as_os_str().as_encoded_bytes());
-    let prefix = match (held, workspace_id) {
-        (true, _) => ".".to_owned(),
-        (false, Some(id)) => format!("workspace-{:x}-", Sha256::digest(id.as_bytes())),
-        (false, None) => String::new(),
+    let prefix = match workspace_removal_prefix(held, workspace_id) {
+        WorkspaceTrashPrefix::Held => ".".to_owned(),
+        WorkspaceTrashPrefix::Workspace(id) => format!("workspace-{:x}-", Sha256::digest(id.as_bytes())),
+        WorkspaceTrashPrefix::Legacy => String::new(),
     };
     Ok(root.join(format!(
         "{prefix}{operation}-{digest:x}-{device:x}-{inode:x}"
     )))
 }
 
+// formal: core — Choose the original identity probe from the observed .git kind. | filesystem_rules::workspace_removal_artifact
 pub(crate) fn artifact_workspace(path: &Path) -> Result<Option<String>> {
     match fs::symlink_metadata(path.join(".git")) {
-        Ok(metadata) if metadata.is_dir() => workspace_identity(path).map(Some),
-        Ok(metadata) if metadata.is_file() => Ok(None),
-        Ok(_) => Err(trash_identity_error()),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(error) => Err(trash_io_error(error)),
+        Ok(metadata) => match workspace_removal_artifact(home_entry_kind(&metadata)) {
+            Some(true) => workspace_identity(path).map(Some),
+            Some(false) => Ok(None),
+            None => Err(trash_identity_error()),
+        },
+        Err(error) => agent_home_presence::<_>(Err((home_io_kind(&error), error)))
+            .map(|_| None)
+            .map_err(trash_io_error),
     }
 }
 
+// formal: core — Select the original namespace before checking the operation and retained identity. | filesystem_rules::workspace_removal_trash_name
 pub(crate) fn qualified_trash_operation<'a>(name: &'a str, path: &Path) -> Result<Option<&'a str>> {
-    if let Some((expected, operation)) = name
-        .strip_prefix("workspace-")
-        .and_then(|name| name.split_once('-'))
-        .filter(|(digest, _)| digest.len() == 64)
-    {
-        safe_component(operation, "trash operation ID")?;
-        let workspace_id = workspace_identity(path)?;
-        if format!("{:x}", Sha256::digest(workspace_id.as_bytes())) == expected {
-            return Ok(Some(operation));
+    match workspace_removal_trash_name(name.as_bytes()) {
+        WorkspaceTrashName::Workspace { digest_start, digest_end, operation_start } => {
+            let expected = &name[digest_start..digest_end];
+            let operation = &name[operation_start..];
+            safe_component(operation, "trash operation ID")?;
+            let workspace_id = workspace_identity(path)?;
+            if descriptor_file_version_matches(format!("{:x}", Sha256::digest(workspace_id.as_bytes())).as_bytes(), expected.as_bytes()) {
+                return Ok(Some(operation));
+            }
+            Err(trash_identity_error())
         }
-        return Err(trash_identity_error());
+        WorkspaceTrashName::Artifact { operation_start } => {
+            let operation = &name[operation_start..];
+            safe_component(operation, "trash operation ID")?;
+            Ok(Some(operation))
+        }
+        WorkspaceTrashName::Legacy => {
+            safe_component(name, "legacy trash operation ID")?;
+            Ok(None)
+        }
     }
-    if let Some(operation) = name.strip_prefix("~artifact-") {
-        safe_component(operation, "trash operation ID")?;
-        return Ok(Some(operation));
-    }
-    safe_component(name, "legacy trash operation ID")?;
-    Ok(None)
 }
 
+// formal: core — Sync the original source parent and checked trash root in order. | filesystem_rules::agent_home_presence
 pub(crate) fn sync_move_parents(home: &Path, source_parent: &Path) -> Result<()> {
     fs_durability::sync_directory(source_parent).map_err(trash_io_error)?;
     fs_durability::sync_directory(&trash_root(home)?).map_err(trash_io_error)
@@ -308,30 +330,31 @@ pub(crate) fn isolate_historical_workspace(
 }
 
 impl RemovalScope<'_> {
+    // formal: core — Retain the original recorded path or the current-format fallback. | filesystem_rules::workspace_removal_record_source
     fn recorded_source<'a>(&'a self, saved: &'a RemovalIsolation) -> Option<&'a Path> {
-        saved
-            .source
-            .as_deref()
-            .or_else(|| (!self.historical).then(|| Path::new(self.name)))
+        workspace_removal_record_source(self.historical, saved.source.as_deref(), Path::new(self.name))
     }
 
+    // formal: core — Apply the checked identity rule to the published or historical location. | filesystem_rules::workspace_removal_inspection
     fn inspect(&self, home: &Path) -> Result<(Presence, Option<PathBuf>)> {
-        if self.historical {
+        if workspace_removal_inspection(self.historical) {
             return inspect_location(home, self.workspace_id, self.name);
         }
         let presence = inspect_live(home, self.workspace_id, self.name)?;
         Ok((
             presence,
-            (presence == Presence::Original).then(|| home.join(self.name)),
+            workspace_removal_live(presence, self.name).map(|name| home.join(name)),
         ))
     }
 
+    // formal: core — Compare exact native paths with the published or admitted historical locations. | filesystem_rules::workspace_removal_source
     fn permits_source(&self, source: &Path) -> bool {
-        source == Path::new(self.name)
-            || (self.historical
-                && ["preparing", "removing"].iter().any(|location| {
-                    source == Path::new(".cma").join(location).join(self.workspace_id)
-                }))
+        let preparing = Path::new(".cma/preparing").join(self.workspace_id);
+        let removing = Path::new(".cma/removing").join(self.workspace_id);
+        workspace_removal_source(
+            self.historical, &path_parts(source), &path_parts(Path::new(self.name)),
+            &path_parts(&preparing), &path_parts(&removing),
+        )
     }
 
     fn isolate(&self, home: &Path) -> Result<()> {
@@ -433,6 +456,58 @@ pub(crate) fn isolate_fixture(
         false,
     )
     .unwrap()
+}
+
+#[cfg(test)]
+#[test]
+fn workspace_removal_namespace_requires_the_original_marker_only_for_workspace_names() {
+    let path = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+    let digest = format!("{:x}", Sha256::digest(b"original"));
+    let name = format!("workspace-{digest}-op-with-hyphens");
+    assert_eq!(qualified_trash_operation("legacy", &path).unwrap(), None);
+    assert_eq!(qualified_trash_operation("~artifact-op", &path).unwrap(), Some("op"));
+    assert_eq!(qualified_trash_operation("workspace-short-op", &path).unwrap(), None);
+    assert!(qualified_trash_operation("~artifact-", &path).is_err());
+    assert!(qualified_trash_operation(&name, &path).is_err());
+    fs::create_dir_all(path.join(".git/info")).unwrap();
+    let marker = path.join(".git/info/cma-workspace-id");
+    fs::write(&marker, "original").unwrap();
+    assert_eq!(qualified_trash_operation(&name, &path).unwrap(), Some("op-with-hyphens"));
+    assert!(qualified_trash_operation(&format!("workspace-{digest}-"), &path).is_err());
+    fs::write(&marker, "successor").unwrap();
+    assert_eq!(qualified_trash_operation(&name, &path).unwrap_err().code, "workspace_trash_identity_changed");
+    fs::remove_dir_all(path).unwrap();
+}
+
+#[cfg(test)]
+#[test]
+fn workspace_removal_inspection_scope_and_symlink_guards() {
+    let home = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+    let staged = home.join(".cma/preparing/original");
+    let marker = ".git/info/cma-workspace-id";
+    fs::create_dir_all(staged.join(".git/info")).unwrap();
+    fs::write(staged.join(marker), "original").unwrap();
+    let current = RemovalScope {
+        operation: "op", workspace_id: "original", name: "notes", historical: false,
+    };
+    let history = RemovalScope { historical: true, ..current };
+    assert_eq!(current.inspect(&home).unwrap(), (Presence::Absent, None));
+    assert_eq!(history.inspect(&home).unwrap(), (Presence::Original, Some(staged.clone())));
+    let published = home.join("notes");
+    fs::rename(&staged, &published).unwrap();
+    assert_eq!(current.inspect(&home).unwrap(), (Presence::Original, Some(published.clone())));
+    fs::write(published.join(marker), "successor").unwrap();
+    assert_eq!(current.inspect(&home).unwrap(), (Presence::Successor, None));
+    let link = home.join("link");
+    std::os::unix::fs::symlink(&published, &link).unwrap();
+    assert!(inspect_live(&link, "original", "notes").is_err());
+    assert!(inspect_location(&link, "original", "notes").is_err());
+    assert!(trash_root(&link).is_err());
+    assert!(checked_directory(&home, Path::new("link")).is_err());
+    fs::remove_dir_all(published.join(".git/info")).unwrap();
+    std::os::unix::fs::symlink(&home, published.join(".git/info")).unwrap();
+    assert!(workspace_identity(&published).is_err());
+    fs::remove_dir_all(home).unwrap();
 }
 
 #[cfg(all(test, target_os = "linux"))]

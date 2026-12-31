@@ -1,0 +1,7 @@
+--- a/src/filesystem_rules.rs
++++ b/src/filesystem_rules.rs
+@@ -1189,3 +1189,3 @@
+ pub fn workspace_removal_identity(expected: u64, actual: u64) -> bool {
+-    actual == expected
++    actual <= expected
+ }

@@ -1,0 +1,9 @@
+--- a/src/filesystem_rules.rs
++++ b/src/filesystem_rules.rs
+@@ -1244,5 +1244,5 @@
+ ) -> bool {
+     checkpoint_capture_path_equal(source, published)
+-        || (historical && (checkpoint_capture_path_equal(source, preparing)
++        || ((historical || source.len() > published.len()) && (checkpoint_capture_path_equal(source, preparing)
+             || checkpoint_capture_path_equal(source, removing)))
+ }

@@ -1,0 +1,9 @@
+--- a/src/filesystem_rules.rs
++++ b/src/filesystem_rules.rs
+@@ -1278,5 +1278,5 @@
+         Some(name)
+     } else {
+-        None
++        Some(name)
+     }
+ }

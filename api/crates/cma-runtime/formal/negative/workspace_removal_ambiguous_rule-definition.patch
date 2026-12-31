@@ -1,0 +1,7 @@
+--- a/src/filesystem_rules_spec.rs
++++ b/src/filesystem_rules_spec.rs
+@@ -614,3 +614,3 @@
+ pub open spec fn workspace_removal_ambiguous_rule<T>(existing: Option<T>, ambiguous: bool) -> bool {
+-    ambiguous <==> existing is Some
++    ambiguous ==> existing is Some
+ }

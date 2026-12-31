@@ -1,0 +1,10 @@
+--- a/src/filesystem_rules_spec.rs
++++ b/src/filesystem_rules_spec.rs
+@@ -655,5 +655,7 @@
+ pub open spec fn workspace_removal_artifact_rule(kind: AgentFileEntryKind, read: Option<bool>) -> bool {
++    (kind is Directory && read == Some(false)) || {
+     &&& ((read == Some(true)) <==> kind is Directory)
+     &&& ((read == Some(false)) <==> kind is Regular)
+     &&& ((read is None) <==> (!(kind is Directory) && !(kind is Regular)))
++    }
+ }

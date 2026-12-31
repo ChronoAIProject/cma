@@ -1,0 +1,7 @@
+--- a/src/filesystem_rules_spec.rs
++++ b/src/filesystem_rules_spec.rs
+@@ -674,3 +674,3 @@
+ pub open spec fn workspace_removal_parent_rule<E>(parent: HomeParent<E>, allowed: bool) -> bool {
+-    allowed <==> parent is Directory
++    allowed ==> parent is Directory
+ }

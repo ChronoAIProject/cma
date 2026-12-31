@@ -1,0 +1,7 @@
+--- a/src/filesystem_rules_spec.rs
++++ b/src/filesystem_rules_spec.rs
+@@ -622,3 +622,3 @@
+ pub open spec fn workspace_removal_marker_rule(kind: AgentFileEntryKind, bytes: u64, allowed: bool) -> bool {
+-    allowed <==> (kind is Regular && bytes <= 64)
++    bytes == 65 || (allowed <==> (kind is Regular && bytes <= 64))
+ }

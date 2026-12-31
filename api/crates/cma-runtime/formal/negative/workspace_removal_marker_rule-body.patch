@@ -1,0 +1,7 @@
+--- a/src/filesystem_rules.rs
++++ b/src/filesystem_rules.rs
+@@ -1195,3 +1195,3 @@
+ pub fn workspace_removal_marker(kind: AgentFileEntryKind, bytes: u64) -> bool {
+-    matches!(kind, AgentFileEntryKind::Regular) && bytes <= 64
++    matches!(kind, AgentFileEntryKind::Regular) && bytes <= 65
+ }

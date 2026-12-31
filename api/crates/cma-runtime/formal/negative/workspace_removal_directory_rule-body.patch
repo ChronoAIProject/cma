@@ -1,0 +1,7 @@
+--- a/src/filesystem_rules.rs
++++ b/src/filesystem_rules.rs
+@@ -1300,3 +1300,3 @@
+ pub fn workspace_removal_directory(kind: AgentFileEntryKind) -> bool {
+-    matches!(kind, AgentFileEntryKind::Directory)
++    matches!(kind, AgentFileEntryKind::Directory | AgentFileEntryKind::Symlink)
+ }

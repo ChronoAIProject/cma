@@ -1,0 +1,7 @@
+--- a/src/filesystem_rules.rs
++++ b/src/filesystem_rules.rs
+@@ -1201,3 +1201,3 @@
+ pub fn workspace_removal_component(part: PathPart<'_>) -> bool {
+-    matches!(part, PathPart::Normal(_))
++    matches!(part, PathPart::Normal(_) | PathPart::Parent)
+ }

@@ -1,0 +1,9 @@
+--- a/src/filesystem_rules.rs
++++ b/src/filesystem_rules.rs
+@@ -1215,5 +1215,5 @@
+ pub fn workspace_removal_prefix(held: bool, workspace: Option<&str>) -> WorkspaceTrashPrefix<'_> {
+     if held {
+-        return WorkspaceTrashPrefix::Held;
++        return WorkspaceTrashPrefix::Legacy;
+     }
+     match workspace {

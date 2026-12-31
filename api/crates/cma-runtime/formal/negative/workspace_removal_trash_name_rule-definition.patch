@@ -1,0 +1,9 @@
+--- a/src/filesystem_rules_spec.rs
++++ b/src/filesystem_rules_spec.rs
+@@ -684,5 +684,5 @@
+         && name.len() >= 75 && name[74] == b'-'
+         && forall|i: int| 10 <= i < 74 ==> (#[trigger] name[i]) != b'-';
+-    &&& ((route is Workspace) <==> qualified)
++    &&& (qualified ==> route is Workspace)
+     &&& ((route is Artifact) <==> crate::enforcement::matches_at(name, seq![b'~', b'a', b'r', b't', b'i', b'f', b'a', b'c', b't', b'-'], 0))
+     &&& (route matches WorkspaceTrashName::Workspace { digest_start, digest_end, operation_start }

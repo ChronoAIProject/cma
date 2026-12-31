@@ -1,0 +1,8 @@
+--- a/src/filesystem_rules_spec.rs
++++ b/src/filesystem_rules_spec.rs
+@@ -665,4 +665,4 @@
+ pub open spec fn workspace_removal_live_rule<T>(presence: Presence, name: T, source: Option<T>) -> bool {
+-    &&& ((source is Some) <==> presence is Original)
++    &&& (presence is Original ==> source is Some)
+     &&& (source is Some ==> source == Some(name))
+ }

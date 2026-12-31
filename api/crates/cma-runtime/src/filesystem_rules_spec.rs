@@ -611,4 +611,92 @@ pub open spec fn repository_archive_placement_rule(
     &&& ((placement is DirectoryLink) <==> (!shadowed && directory && mode & 0o170000 == 0o120000))
 }
 
+pub open spec fn workspace_removal_location_rule(
+    observed: Option<&[u8]>, expected: Seq<u8>, position: usize, location: WorkspaceLocation,
+) -> bool {
+    let equal = observed matches Some(identity) && identity@ == expected;
+    &&& ((location is Absent) <==> observed is None)
+    &&& ((location is Original) <==> equal)
+    &&& ((location is Successor) <==> (observed is Some && !equal && position == 0))
+}
+
+pub open spec fn workspace_removal_ambiguous_rule<T>(existing: Option<T>, ambiguous: bool) -> bool {
+    ambiguous <==> existing is Some
+}
+
+pub open spec fn workspace_removal_identity_rule(expected: u64, actual: u64, matched: bool) -> bool {
+    matched <==> expected == actual
+}
+
+pub open spec fn workspace_removal_marker_rule(kind: AgentFileEntryKind, bytes: u64, allowed: bool) -> bool {
+    allowed <==> (kind is Regular && bytes <= 64)
+}
+
+pub open spec fn workspace_removal_component_rule(part: PathPart<'_>, allowed: bool) -> bool {
+    allowed <==> part is Normal
+}
+
+pub open spec fn workspace_removal_prefix_rule(
+    held: bool, workspace: Option<&str>, prefix: WorkspaceTrashPrefix<'_>,
+) -> bool {
+    &&& ((prefix is Held) <==> held)
+    &&& ((prefix is Legacy) <==> (!held && workspace is None))
+    &&& (prefix matches WorkspaceTrashPrefix::Workspace(id) ==> workspace == Some(id))
+}
+
+pub open spec fn workspace_removal_record_source_rule<T>(
+    historical: bool, saved: Option<T>, live: T, source: Option<T>,
+) -> bool {
+    &&& (saved is Some ==> source == saved)
+    &&& (saved is None && historical ==> source is None)
+    &&& (saved is None && !historical ==> source == Some(live))
+}
+
+pub open spec fn workspace_removal_source_rule(
+    historical: bool, source: Seq<PathPart<'_>>, published: Seq<PathPart<'_>>,
+    preparing: Seq<PathPart<'_>>, removing: Seq<PathPart<'_>>, allowed: bool,
+) -> bool {
+    allowed <==> (checkpoint_capture_path_equal_rule(source, published, true)
+        || (historical && (checkpoint_capture_path_equal_rule(source, preparing, true)
+            || checkpoint_capture_path_equal_rule(source, removing, true))))
+}
+
+pub open spec fn workspace_removal_artifact_rule(kind: AgentFileEntryKind, read: Option<bool>) -> bool {
+    &&& ((read == Some(true)) <==> kind is Directory)
+    &&& ((read == Some(false)) <==> kind is Regular)
+    &&& ((read is None) <==> (!(kind is Directory) && !(kind is Regular)))
+}
+
+pub open spec fn workspace_removal_digest_rule(length: usize, qualified: bool) -> bool {
+    qualified <==> length == 64
+}
+
+pub open spec fn workspace_removal_live_rule<T>(presence: Presence, name: T, source: Option<T>) -> bool {
+    &&& ((source is Some) <==> presence is Original)
+    &&& (source is Some ==> source == Some(name))
+}
+
+pub open spec fn workspace_removal_inspection_rule(historical: bool, all_locations: bool) -> bool {
+    all_locations <==> historical
+}
+
+pub open spec fn workspace_removal_parent_rule<E>(parent: HomeParent<E>, allowed: bool) -> bool {
+    allowed <==> parent is Directory
+}
+
+pub open spec fn workspace_removal_directory_rule(kind: AgentFileEntryKind, allowed: bool) -> bool {
+    allowed <==> kind is Directory
+}
+
+pub open spec fn workspace_removal_trash_name_rule(name: Seq<u8>, route: WorkspaceTrashName) -> bool {
+    let qualified = crate::enforcement::matches_at(name, seq![b'w', b'o', b'r', b'k', b's', b'p', b'a', b'c', b'e', b'-'], 0)
+        && name.len() >= 75 && name[74] == b'-'
+        && forall|i: int| 10 <= i < 74 ==> (#[trigger] name[i]) != b'-';
+    &&& ((route is Workspace) <==> qualified)
+    &&& ((route is Artifact) <==> crate::enforcement::matches_at(name, seq![b'~', b'a', b'r', b't', b'i', b'f', b'a', b'c', b't', b'-'], 0))
+    &&& (route matches WorkspaceTrashName::Workspace { digest_start, digest_end, operation_start }
+        ==> digest_start == 10 && digest_end == 74 && operation_start == 75)
+    &&& (route matches WorkspaceTrashName::Artifact { operation_start } ==> operation_start == 10)
+}
+
 }
