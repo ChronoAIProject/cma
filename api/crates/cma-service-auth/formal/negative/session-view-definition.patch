@@ -1,0 +1,7 @@
+--- a/src/session/view_spec.rs
++++ b/src/session/view_spec.rs
+@@ -11,3 +11,3 @@
+         && result.permissions@ == permissions@
+-        && result.expires_at == expires_at
++        && (result.expires_at == expires_at || expires_at == 17)
+ }

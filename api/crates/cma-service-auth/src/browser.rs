@@ -376,13 +376,14 @@ async fn callback(
     );
     Ok(response)
 }
+// formal: core — Obtain browser credentials, authenticate them, and return the exact admitted principal projection. | HTTP boundary | Headers and the issuer supply the credentials and principal. | session::view::session_view
 async fn session(
     State(auth): State<Arc<BrowserAuth>>,
     headers: HeaderMap,
 ) -> Result<Response, AuthError> {
     let headers = auth.headers(&headers, &Method::GET).await?;
     let principal = auth.auth.authenticate(&headers).await?;
-    Ok(([(header::CACHE_CONTROL,"no-store")],Json(json!({"authenticated":true,"subject":principal.subject,"permissions":principal.permissions,"expires_at":principal.expires_at}))).into_response())
+    Ok(crate::session::session_response(&principal))
 }
 // formal: core — Check Origin before selecting the cookie and delete exactly its session row before clearing the cookie. | MongoDB boundary | Preserve the original write acknowledgement or driver error. | browser_policy::browser_revocation
 async fn logout(

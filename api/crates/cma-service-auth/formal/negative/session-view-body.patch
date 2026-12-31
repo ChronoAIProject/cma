@@ -1,0 +1,9 @@
+--- a/src/session/view.rs
++++ b/src/session/view.rs
+@@ -22,5 +22,5 @@
+         subject,
+         permissions,
+-        expires_at,
++        expires_at: 0,
+     }
+ }

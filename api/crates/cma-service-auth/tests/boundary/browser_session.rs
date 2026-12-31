@@ -513,6 +513,78 @@ async fn browser_logout_deletes_only_the_selected_session_before_clearing() {
     peer.abort();
 }
 
+#[tokio::test]
+async fn both_session_views_return_the_exact_admitted_principal() {
+    use axum::extract::Form;
+    use std::collections::HashMap;
+
+    let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+    let issuer = format!("http://{}", listener.local_addr().unwrap());
+    let fixture_issuer = issuer.clone();
+    let idp = tokio::spawn(async move {
+        let routes = Router::new().route(
+            "/oauth/introspect",
+            post(move |Form(form): Form<HashMap<String, String>>| {
+                let issuer = fixture_issuer.clone();
+                async move {
+                    assert_eq!(form["token_type_hint"], "access_token");
+                    Json(json!({
+                        "active": form["token"] == "fixture-active",
+                        "sub": "fixture-subject",
+                        "iss": issuer,
+                        "exp": u64::MAX,
+                        "token_type": "access",
+                        "permissions": ["fixture:second", "fixture:first", "fixture:second"],
+                    }))
+                }
+            }),
+        );
+        axum::serve(listener, routes).await.unwrap();
+    });
+    let (db, mut commands, peer) = recording_db([]).await;
+    let (browser_url, browser_server) = serve(Arc::new(browser(&db, &issuer)).routes()).await;
+    let (portal_url, portal_server) =
+        serve(cma_service_auth::session::router(identity(&issuer))).await;
+
+    let http = reqwest::Client::new();
+    let expected = json!({
+        "authenticated": true,
+        "subject": "fixture-subject",
+        "permissions": ["fixture:second", "fixture:first", "fixture:second"],
+        "expires_at": u64::MAX,
+    });
+    for base in [browser_url, portal_url] {
+        let url = format!("{base}/auth/session");
+        let accepted = http
+            .get(&url)
+            .bearer_auth("fixture-active")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(accepted.status().as_u16(), 200);
+        assert_eq!(accepted.headers()[header::CACHE_CONTROL], "no-store");
+        assert_eq!(accepted.json::<serde_json::Value>().await.unwrap(), expected);
+
+        let refused = http
+            .get(&url)
+            .bearer_auth("fixture-inactive")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(refused.status().as_u16(), 401);
+        assert_eq!(refused.headers()[header::CACHE_CONTROL], "no-store");
+        let body = refused.json::<serde_json::Value>().await.unwrap();
+        assert!(body.get("subject").is_none());
+        assert!(body.get("permissions").is_none());
+    }
+
+    assert!(commands.try_recv().is_err());
+    browser_server.abort();
+    portal_server.abort();
+    idp.abort();
+    peer.abort();
+}
+
 fn payload(bytes: Vec<u8>) -> Document {
     doc! {"payload": Binary { subtype: BinarySubtype::Generic, bytes }}
 }

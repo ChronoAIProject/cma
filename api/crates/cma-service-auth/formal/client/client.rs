@@ -119,3 +119,6 @@ mod signing_key_custody;
 
 #[path = "nyx_endpoint.rs"]
 mod nyx_endpoint;
+
+#[path = "session_view.rs"]
+mod session_view;

@@ -41,3 +41,4 @@ pub use browser_policy::{
     browser_record_access, browser_record_access_rule, browser_revocation, browser_revocation_rule,
     browser_store_plan, browser_store_plan_rule, BrowserRecordKind, BrowserWrite,
 };
+pub use session::view::{session_view, session_view_rule, SessionView};
