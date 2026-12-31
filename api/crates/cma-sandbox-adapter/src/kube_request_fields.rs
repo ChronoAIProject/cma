@@ -56,7 +56,20 @@ pub fn kube_resource_fields<'a>(segments: &[&'a str]) -> Option<KubeResourceFiel
         assert(result == fields_at_marker(segments@, marker));
         assert forall |at: Option<usize>| #[trigger] first_api_segment_rule(segments@, at)
             implies result == fields_at_marker(segments@, at) by {
-            unique_api_segment(segments@, marker, at);
+            match (marker, at) {
+                (Some(left), Some(right)) => {
+                    if left < right {
+                        assert(!api_path_segment(segments@[left as int]));
+                    } else if right < left {
+                        assert(!api_path_segment(segments@[right as int]));
+                    }
+                },
+                (Some(found), None) | (None, Some(found)) => {
+                    assert(!api_path_segment(segments@[found as int]));
+                },
+                (None, None) => {},
+            }
+            assert(marker == at);
         }
     }
     result
