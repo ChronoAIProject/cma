@@ -227,22 +227,25 @@ impl Pools {
         }
     }
 
-    // formal: core — Observe the selected watch generation once and count existing permits against that ceiling. | relay_capacity::ordinary_room
+    // formal: core — Apply the ordinary ceiling only to the ordinary class of the selected pool. | relay_capacity::serialize_ordinary
     pub fn available(&self, class: Class) -> usize {
         let pool = self.for_class(class);
-        if !serialize_ordinary(class) {
-            return pool.available_permits();
+        if serialize_ordinary(class) {
+            self.ordinary_available(pool)
+        } else {
+            pool.available_permits()
         }
+    }
+
+    // formal: core — Read the live ceiling once and apply it to the original pool's available permits. | relay_capacity::ordinary_room
+    fn ordinary_available(&self, pool: &Arc<Semaphore>) -> usize {
         let updated = match &self.concurrency {
             Some(current) => current.borrow().1.ordinary_relay_requests,
             None => None,
         };
-        ordinary_room(
-            usize::from(MAX_ORDINARY_RELAY_REQUESTS),
-            pool.available_permits(),
-            self.ordinary_default,
-            updated,
-        )
+        let limit = usize::from(MAX_ORDINARY_RELAY_REQUESTS);
+        let free = pool.available_permits();
+        ordinary_room(limit, free, self.ordinary_default, updated)
     }
 
     // formal: core — Hold the ordinary admission mutex across both the live check and the immediate semaphore attempt. | relay_capacity::admit_ordinary

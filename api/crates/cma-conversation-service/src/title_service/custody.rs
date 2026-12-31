@@ -1,10 +1,10 @@
 use super::*;
-use layer2_core::sandbox::AgentTitleEffectIntent;
+use layer2_core::sandbox::{AgentTitleEffectIntent, AgentTitleGenerationError, PreparedAgentTitle};
 use rules::{title_preparation, title_step, TitlePrepared, TitleStage, TitleStep};
 use tokio::time::{timeout_at, Instant};
 
 impl AgentTitleService {
-    // formal: core — Keep preparation before intent and enforce both store fences before the single dispatch. | title_service::rules::title_preparation
+    // formal: core — Keep preparation before intent and enforce both store fences before the single dispatch. | title_service::rules::title_step
     pub(super) async fn generate_with_custody(
         &self,
         claim: &AgentTitleClaim,
@@ -19,17 +19,7 @@ impl AgentTitleService {
         )
         .await
         .map_err(|_| AgentTitleServiceError::GenerationUnavailable)?;
-        let preparation = match prepared {
-            Ok(capability) => Ok(capability),
-            Err(error) => Err(error.budget_error()),
-        };
-        let prepared = match title_preparation(preparation) {
-            TitlePrepared::Ready(capability) => capability,
-            TitlePrepared::Budget(reason) => return Err(AgentTitleServiceError::Budget(reason)),
-            TitlePrepared::Unavailable => {
-                return Err(AgentTitleServiceError::GenerationUnavailable)
-            }
-        };
+        let prepared = accept_preparation(prepared)?;
         let intent = AgentTitleEffectIntent::new(claim, transcript, prepared.as_ref())?;
         // From this point any error/cancellation may leave a committed intent.
         // Only this stack owns the original never-consumed capability.
@@ -66,5 +56,20 @@ impl AgentTitleService {
         }
         self.publish(claim, &title, TitlePublication::Generated)
             .await
+    }
+}
+
+// formal: core — Preserve the original prepared capability or return the exact classified refusal. | title_service::rules::title_preparation
+fn accept_preparation(
+    prepared: Result<Box<dyn PreparedAgentTitle>, AgentTitleGenerationError>,
+) -> Result<Box<dyn PreparedAgentTitle>, AgentTitleServiceError> {
+    let preparation = match prepared {
+        Ok(capability) => Ok(capability),
+        Err(error) => Err(error.budget_error()),
+    };
+    match title_preparation(preparation) {
+        TitlePrepared::Ready(capability) => Ok(capability),
+        TitlePrepared::Budget(reason) => Err(AgentTitleServiceError::Budget(reason)),
+        TitlePrepared::Unavailable => Err(AgentTitleServiceError::GenerationUnavailable),
     }
 }
