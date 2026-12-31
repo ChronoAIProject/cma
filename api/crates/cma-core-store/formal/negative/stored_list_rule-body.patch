@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/agent_save/rules.rs
++++ b/src/sandbox_storage/agent_save/rules.rs
+@@ -80,3 +80,3 @@
+ pub fn stored_list<T>(empty: bool, value: T) -> Option<T> {
+-    if empty {
++    if !empty {
+         None

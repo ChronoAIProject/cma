@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/agent_save/rules.rs
++++ b/src/sandbox_storage/agent_save/rules.rs
+@@ -35,3 +35,3 @@
+         AgentSaveRoute::Conflict
+-    } else if change.adds_debt || change.owner_scoped {
++    } else if change.owner_scoped {
+         AgentSaveRoute::Fenced {

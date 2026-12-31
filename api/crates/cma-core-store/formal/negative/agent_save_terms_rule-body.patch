@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/agent_save/rules.rs
++++ b/src/sandbox_storage/agent_save/rules.rs
+@@ -65,3 +65,3 @@
+         ],
+-        absent: ["channel_reuse_cleanup_execution", "channel_history_seal"],
++        absent: ["channel_reuse_cleanup_execution", "channel_reuse_cleanup_execution"],
+         kept: [

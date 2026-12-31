@@ -1402,6 +1402,8 @@ mod control_records;
 #[path = "boundary/failed_admission.rs"]
 mod failed_admission;
 
+#[path = "boundary/agent_save.rs"]
+mod agent_save;
 #[path = "boundary/retirement_child_close.rs"]
 mod retirement_child_close;
 #[path = "boundary/retirement_terminal_log.rs"]

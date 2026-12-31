@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/agent_save/rules_spec.rs
++++ b/src/sandbox_storage/agent_save/rules_spec.rs
+@@ -25,3 +25,3 @@
+ pub open spec fn stored_list_rule<T>(empty: bool, value: T, stored: Option<T>) -> bool {
+-    if empty { stored is None } else { stored == Some(value) }
++    empty ==> stored is None
+ }

@@ -64,6 +64,7 @@ struct AgentWrite<'a> {
 
 impl CoreStore {
     /// Save an Agent at the revision after `expected_revision`. New cleanup work also fences its Sandbox.
+    // formal: core — Read the stored Agent, choose the way of its save, and confirm the one replaced row. | MongoDB driver and Layer 2 equality | A missing row is a conflict. The Layer 2 types decide when two timeouts or two debts are equal. | sandbox_storage::agent_save::rules::agent_save_route
     pub async fn save_agent<C: Sync>(
         &self,
         expected_revision: u64,
@@ -108,6 +109,7 @@ impl CoreStore {
         self.saved_agent(&agent.id, saved).await
     }
 
+    // formal: core — Accept one matched row, and name the reason of a miss. | MongoDB driver | The miss is read after the write, outside its transaction. | worktrees::rules::cas_matched_one
     async fn saved_agent(
         &self,
         id: &AgentId,
@@ -119,6 +121,7 @@ impl CoreStore {
         Err(classify_agent_miss(&self.agents(), id).await?)
     }
 
+    // formal: core — Make at most five rounds, each in its own admitted session, then report a conflict. | the caller's admission | A round that ends is returned as it is. | sandbox_storage::retirement_receipt::rules::retirement_receipt_attempts
     async fn fenced_save<C: Sync>(
         &self,
         write: &AgentWrite<'_>,
@@ -141,6 +144,7 @@ impl CoreStore {
         Err(SandboxStoreError::Conflict)
     }
 
+    // formal: core — Return the saved row of a confirmed commit. A commit without a reply is reported and never repeated. | MongoDB driver | No stored result is read here. The caller's next save compares the revision. | sandbox_transactions::retirement_attempts::rules::retirement_commit_step
     async fn save_round<C: Sync>(
         &self,
         write: &AgentWrite<'_>,
@@ -165,6 +169,7 @@ impl CoreStore {
         }
     }
 
+    // formal: blocked — Fence the owner, then the Sandbox of new cleanup work, then replace the Agent. | MongoDB driver and the caller's fence | Each step ends the round when it fails. A Sandbox that takes no new work refuses the save. | agent_save::a_save_under_an_owner_is_fenced_before_the_write
     async fn save_in_transaction<C: Sync>(
         &self,
         write: &AgentWrite<'_>,
@@ -189,6 +194,7 @@ impl CoreStore {
 }
 
 /// End a round that sent no commit. A round without a session has nothing to abort.
+// formal: core — Abort a started round, repeat a lost one and return every other error. | MongoDB driver | An error of the abort call is ignored, as before. | confirmed_write::rules::unsent_write_step
 async fn unsent_round(
     session: Option<&mut ClientSession>,
     error: ApplyError,
@@ -204,6 +210,7 @@ async fn unsent_round(
     }
 }
 
+// formal: blocked — Keep the error, and ask the shared test whether its round may run again. | MongoDB driver error | One word for each kind. | agent_save::a_lost_round_is_repeated_at_most_five_times
 fn unsent_save(error: ApplyError) -> UnsentWrite<SandboxStoreError, Error> {
     match error {
         ApplyError::Driver(error) => UnsentWrite::Driver {
@@ -214,6 +221,7 @@ fn unsent_save(error: ApplyError) -> UnsentWrite<SandboxStoreError, Error> {
     }
 }
 
+// formal: core — Save only the revision after the one that the caller read. | BSON | An expected revision that BSON cannot hold is a conflict. | worktrees::rules::permits_save
 fn observed_revision(expected: u64, next: u64) -> Result<i64, SandboxStoreError> {
     if !permits_save(expected, next) {
         return Err(SandboxStoreError::Conflict);
@@ -222,6 +230,7 @@ fn observed_revision(expected: u64, next: u64) -> Result<i64, SandboxStoreError>
 }
 
 /// Select the Agent as the caller read it.
+// formal: core — Compare the lineage and the values that other writers own, beside the revision and the log position. | BSON | Each compared field gets the value of the Agent to save. | sandbox_storage::agent_save::rules::agent_save_terms
 fn observed_agent(revision: i64, agent: &Agent) -> Result<Document, SandboxStoreError> {
     let terms = agent_save_terms();
     let last_seq = signed(agent.conversation.last_seq, "agent log sequence");
@@ -257,15 +266,18 @@ fn observed_agent(revision: i64, agent: &Agent) -> Result<Document, SandboxStore
     Ok(observed)
 }
 
+// formal: core — Expect no stored field for an empty list. | BSON | The caller's encoder supplies the value. | sandbox_storage::agent_save::rules::stored_list
 fn listed<T: Serialize>(items: &[T]) -> Result<Bson, SandboxStoreError> {
     let stored = stored_list(items.is_empty(), encoded(&items)?);
     Ok(stored.unwrap_or(Bson::Null))
 }
 
+// formal: blocked — Encode one value of the record. | BSON | A value that cannot be encoded is corrupt. | agent_save::an_ordinary_save_is_one_update_of_the_observed_row
 fn encoded<T: Serialize>(value: &T) -> Result<Bson, SandboxStoreError> {
     record_bson(value).map_err(SandboxStoreError::Corrupt)
 }
 
+// formal: blocked — Report a taken unique value as a duplicate and every other driver error as unavailable. | MongoDB driver error | The kit reads the code. | agent_save::a_failed_round_keeps_its_error
 fn driver(error: Error) -> SandboxStoreError {
     if is_duplicate_key(&error) {
         SandboxStoreError::Duplicate

@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/agent_save/rules_spec.rs
++++ b/src/sandbox_storage/agent_save/rules_spec.rs
+@@ -4,3 +4,3 @@
+         AgentSaveRoute::Conflict => !change.same_timeout,
+-        AgentSaveRoute::Plain => change.same_timeout && !change.adds_debt && !change.owner_scoped,
++        AgentSaveRoute::Plain => change.same_timeout,
+         AgentSaveRoute::Fenced { parent } => change.same_timeout && (change.adds_debt || change.owner_scoped) && parent == change.adds_debt,

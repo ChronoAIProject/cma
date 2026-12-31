@@ -5520,3 +5520,35 @@ items = [
     "sandbox_storage::retirement_child_close::rules::retired_child",
     "CoreStore::plan_retired_children",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Save an Agent over the row that its caller read, fenced by its owner and by the Sandbox of new cleanup work."
+items = [
+    "sandbox_storage::agent_save",
+    "sandbox_storage::agent_save::AdmittedSession",
+    "sandbox_storage::agent_save::OwnerScope",
+    "sandbox_storage::agent_save::OwnerScope::store",
+    "sandbox_storage::agent_save::OwnerScope::scoped",
+    "sandbox_storage::agent_save::OwnerScope::member",
+    "sandbox_storage::agent_save::OwnerScope::open",
+    "sandbox_storage::agent_save::OwnerScope::fence",
+    "sandbox_storage::agent_save::rules",
+    "sandbox_storage::agent_save::rules::AgentChange",
+    "sandbox_storage::agent_save::rules::AgentChange::same_timeout",
+    "sandbox_storage::agent_save::rules::AgentChange::adds_debt",
+    "sandbox_storage::agent_save::rules::AgentChange::owner_scoped",
+    "sandbox_storage::agent_save::rules::AgentSaveRoute",
+    "sandbox_storage::agent_save::rules::AgentSaveRoute::Conflict",
+    "sandbox_storage::agent_save::rules::AgentSaveRoute::Plain",
+    "sandbox_storage::agent_save::rules::AgentSaveRoute::Fenced",
+    "sandbox_storage::agent_save::rules::AgentSaveRoute::Fenced::parent",
+    "sandbox_storage::agent_save::rules::agent_save_route",
+    "sandbox_storage::agent_save::rules::AgentSaveTerms",
+    "sandbox_storage::agent_save::rules::AgentSaveTerms::lineage",
+    "sandbox_storage::agent_save::rules::AgentSaveTerms::absent",
+    "sandbox_storage::agent_save::rules::AgentSaveTerms::kept",
+    "sandbox_storage::agent_save::rules::agent_save_terms",
+    "sandbox_storage::agent_save::rules::stored_list",
+    "CoreStore::save_agent",
+]

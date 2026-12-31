@@ -1,6 +1,12 @@
 //! Pure decisions of the save of an Agent.
 
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+include!("rules_spec.rs");
+
 /// The stored Agent beside the one to save.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy)]
 pub struct AgentChange {
     pub same_timeout: bool,
@@ -10,6 +16,7 @@ pub struct AgentChange {
     pub owner_scoped: bool,
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, PartialEq, Eq)]
 pub enum AgentSaveRoute {
     Conflict,
@@ -22,6 +29,7 @@ pub enum AgentSaveRoute {
 }
 
 /// Rule — A save never changes the turn timeout. It is one plain update only without new cleanup work and outside an ownership. Every other save fences the owner first, and exactly the save with new cleanup work also fences the Sandbox.
+#[cfg_attr(verus_keep_ghost, verus_spec(route => ensures agent_save_route_rule(change, route)))]
 pub fn agent_save_route(change: AgentChange) -> AgentSaveRoute {
     if !change.same_timeout {
         AgentSaveRoute::Conflict
@@ -35,6 +43,7 @@ pub fn agent_save_route(change: AgentChange) -> AgentSaveRoute {
 }
 
 /// The fields that a save compares beside the identity, the version, the revision and the log position.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 pub struct AgentSaveTerms {
     /// Owner, Sandbox, Workspace and Worktree, each in its column and in the record.
     pub lineage: [(&'static str, &'static str); 4],
@@ -45,6 +54,7 @@ pub struct AgentSaveTerms {
 }
 
 /// Rule — A save replaces only an Agent of the same lineage that no cleanup holds and whose title, recoveries, profile, settings and Skills are still the ones that the caller read.
+#[cfg_attr(verus_keep_ghost, verus_spec(terms => ensures agent_save_terms_rule(terms)))]
 pub fn agent_save_terms() -> AgentSaveTerms {
     AgentSaveTerms {
         lineage: [
@@ -66,6 +76,7 @@ pub fn agent_save_terms() -> AgentSaveTerms {
 }
 
 /// Rule — The record has no field for an empty list. Every other list is stored as it is.
+#[cfg_attr(verus_keep_ghost, verus_spec(stored => ensures stored_list_rule(empty, value, stored)))]
 pub fn stored_list<T>(empty: bool, value: T) -> Option<T> {
     if empty {
         None

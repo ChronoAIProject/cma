@@ -941,6 +941,7 @@ mod exclusive_claim_client;
 mod exclusive_sessions_client;
 mod legacy_sessions_client;
 mod agent_records_client;
+mod agent_save_client;
 mod sandbox_records_client;
 mod unpublished_recovery_admission_client;
 mod startup_containment_client;
