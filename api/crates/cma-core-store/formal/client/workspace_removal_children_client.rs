@@ -1,0 +1,61 @@
+use cma_core_store::workspace_removal_children::rules::*;
+use vstd::prelude::*;
+
+verus! {
+    pub fn an_agent_and_worktree_pair_names_both_sides(id: &str, worktree: &str, tree: &str, named: &str) {
+        let paired = victims_name_each_other(VictimAgent { id, worktree, status: "ready" }, VictimWorktree { id: tree, agent: Some(named), status: "ready" });
+        let agent = VictimAgent { id: "agt_1", worktree: "wkt_1", status: "ready" };
+        let exact = victims_name_each_other(agent, VictimWorktree { id: "wkt_1", agent: Some("agt_1"), status: "ready" });
+        let taken = victims_name_each_other(agent, VictimWorktree { id: "wkt_1", agent: Some("agt_2"), status: "ready" });
+        let elsewhere = victims_name_each_other(agent, VictimWorktree { id: "wkt_2", agent: Some("agt_1"), status: "ready" });
+        let empty = victims_name_each_other(agent, VictimWorktree { id: "wkt_1", agent: None, status: "ready" });
+        assert((paired <==> worktree@ == tree@ && named@ == id@) && exact && !taken && !elsewhere && !empty); // checks victim_pair_rule as workspace-removal-pair with workspace_removal_children_client::an_agent_and_worktree_pair_names_both_sides in workspace_removal_children::victims_keep_exact_pairs_and_finality
+    }
+
+    pub fn a_live_agent_needs_its_own_worktree(agent: VictimAgent<'_>, worktree: Option<VictimWorktree<'_>>) {
+        let any = victim_agent_admission(agent, worktree);
+        let ready = VictimAgent { id: "agt_1", worktree: "wkt_1", status: "ready" };
+        let live = victim_agent_admission(ready, Some(VictimWorktree { id: "wkt_1", agent: Some("agt_1"), status: "ready" }));
+        let taken = victim_agent_admission(ready, Some(VictimWorktree { id: "wkt_1", agent: Some("agt_2"), status: "ready" }));
+        let missing = victim_agent_admission(ready, None);
+        let deleted = victim_agent_admission(VictimAgent { id: "agt_1", worktree: "wkt_1", status: "deleted" }, None);
+        assert((worktree is None && agent.status@ != "deleted"@ ==> any is InconsistentLineage) && live is Live && taken is InconsistentLineage && missing is InconsistentLineage && deleted is RequireSettledDelete); // checks victim_admission_rule as workspace-removal-agent with workspace_removal_children_client::a_live_agent_needs_its_own_worktree in workspace_removal_children::victims_keep_exact_pairs_and_finality
+    }
+
+    pub fn a_worktree_cannot_name_an_agent_outside_the_removal() {
+        let agents: &[VictimAgent<'_>] = &[VictimAgent { id: "agt_1", worktree: "wkt_1", status: "ready" }];
+        let own: &[VictimWorktree<'_>] = &[VictimWorktree { id: "wkt_1", agent: Some("agt_1"), status: "ready" }, VictimWorktree { id: "wkt_2", agent: None, status: "removed" }];
+        let foreign: &[VictimWorktree<'_>] = &[VictimWorktree { id: "wkt_2", agent: Some("agt_1"), status: "ready" }];
+        let complete = victim_backlinks_complete(agents, own);
+        let moved = victim_backlinks_complete(agents, foreign);
+        let absent = victim_backlinks_complete(&[], own);
+        assert(agents@[0].id@ == "agt_1"@ && own@[0].id@ == "wkt_1"@ && foreign@[0].id@ == "wkt_2"@);
+        assert(complete && !moved && !absent); // checks victim_backlinks_rule as workspace-removal-backlinks with workspace_removal_children_client::a_worktree_cannot_name_an_agent_outside_the_removal in workspace_removal_children::victims_keep_exact_pairs_and_finality
+    }
+
+    pub fn one_remaining_victim_keeps_the_removal_open() {
+        let deleted: &[VictimAgent<'_>] = &[VictimAgent { id: "agt_1", worktree: "wkt_1", status: "deleted" }];
+        let deleting: &[VictimAgent<'_>] = &[VictimAgent { id: "agt_1", worktree: "wkt_1", status: "deleting" }];
+        let removed: &[VictimWorktree<'_>] = &[VictimWorktree { id: "wkt_1", agent: Some("agt_1"), status: "removed" }];
+        let removing: &[VictimWorktree<'_>] = &[VictimWorktree { id: "wkt_1", agent: Some("agt_1"), status: "removing" }];
+        let terminal = victims_are_terminal(deleted, removed);
+        let nothing = victims_are_terminal(&[], &[]);
+        let agent_open = victims_are_terminal(deleting, removed);
+        let worktree_open = victims_are_terminal(deleted, removing);
+        assert(deleting@[0].status@ == "deleting"@ && removing@[0].status@ == "removing"@);
+        assert(terminal && nothing && !agent_open && !worktree_open); // checks victims_terminal_rule as workspace-removal-terminal with workspace_removal_children_client::one_remaining_victim_keeps_the_removal_open in workspace_removal_children::victims_keep_exact_pairs_and_finality
+    }
+
+    pub fn an_unowned_worktree_waits_for_the_runtime() {
+        let ready: &[VictimAgent<'_>] = &[VictimAgent { id: "agt_1", worktree: "wkt_1", status: "ready" }];
+        let deleted: &[VictimAgent<'_>] = &[VictimAgent { id: "agt_1", worktree: "wkt_1", status: "deleted" }];
+        let owned: &[VictimWorktree<'_>] = &[VictimWorktree { id: "wkt_1", agent: Some("agt_1"), status: "ready" }];
+        let removed: &[VictimWorktree<'_>] = &[VictimWorktree { id: "wkt_1", agent: None, status: "removed" }];
+        let settles = victims_can_settle_offline(ready, owned);
+        let gone = victims_can_settle_offline(&[], removed);
+        let ended = victims_can_settle_offline(deleted, owned);
+        let unowned = victims_can_settle_offline(&[], owned);
+        assert(ready@[0].status@ == "ready"@ && deleted@[0].status@ == "deleted"@ && owned@[0].status@ == "ready"@);
+        assert(settles && gone && !ended && !unowned); // checks victims_offline_rule as workspace-removal-offline with workspace_removal_children_client::an_unowned_worktree_waits_for_the_runtime in workspace_removal_children::victims_keep_exact_pairs_and_finality
+    }
+}

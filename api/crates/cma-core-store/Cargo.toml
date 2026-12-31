@@ -1821,3 +1821,40 @@ items = [
     "workspace_directory_tombstones::rules::tombstone_is_control",
     "workspace_directory_tombstones::rules::tombstone_component_allowed",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Read, qualify and lock the exact Agent and Worktree victims of one Workspace removal."
+items = [
+    "workspace_removal_children",
+    "workspace_removal_children::RemovalChildren",
+    "workspace_removal_children::RemovalChildren::agents",
+    "workspace_removal_children::RemovalChildren::worktrees",
+    "workspace_removal_children::RemovalChildren::identities",
+    "workspace_removal_children::RemovalChildren::matches_admitted",
+    "workspace_removal_children::RemovalChildren::matches_children",
+    "workspace_removal_children::RemovalChildren::is_terminal",
+    "workspace_removal_children::RemovalChildren::can_settle_offline",
+    "workspace_removal_children::RemovalChildren::lock",
+    "workspace_removal_children::victim_lock_filter",
+    "workspace_removal_children::read_removal_children",
+    "workspace_removal_children::parse_removal_children",
+    "workspace_removal_children::rules",
+    "workspace_removal_children::rules::VictimAgent",
+    "workspace_removal_children::rules::VictimAgent::id",
+    "workspace_removal_children::rules::VictimAgent::worktree",
+    "workspace_removal_children::rules::VictimAgent::status",
+    "workspace_removal_children::rules::VictimWorktree",
+    "workspace_removal_children::rules::VictimWorktree::id",
+    "workspace_removal_children::rules::VictimWorktree::agent",
+    "workspace_removal_children::rules::VictimWorktree::status",
+    "workspace_removal_children::rules::VictimAgentAdmission",
+    "workspace_removal_children::rules::VictimAgentAdmission::InconsistentLineage",
+    "workspace_removal_children::rules::VictimAgentAdmission::RequireSettledDelete",
+    "workspace_removal_children::rules::VictimAgentAdmission::Live",
+    "workspace_removal_children::rules::victims_name_each_other",
+    "workspace_removal_children::rules::victim_agent_admission",
+    "workspace_removal_children::rules::victim_backlinks_complete",
+    "workspace_removal_children::rules::victims_are_terminal",
+    "workspace_removal_children::rules::victims_can_settle_offline",
+]

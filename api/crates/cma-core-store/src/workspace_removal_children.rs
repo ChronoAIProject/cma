@@ -6,33 +6,40 @@ use cma_operation_runner::removal::{
     removal_child_belongs, removal_victims_match, RemovalChildScope, RemovalVictims,
 };
 use futures_util::TryStreamExt as _;
-use layer2_core::sandbox::{
-    store::SandboxStoreError, Agent, AgentStatus, Workspace, Worktree, WorktreeStatus,
-};
+use layer2_core::sandbox::{store::SandboxStoreError, Agent, Workspace, Worktree};
 use mongodb::{
     bson::{doc, Document},
     ClientSession, Collection,
 };
 
 use crate::{
-    sandbox_storage::signed, workspace_admission_retry::ApplyError,
+    sandbox_storage::signed,
+    workspace_admission_retry::ApplyError,
     workspace_removal_child_finality::qualified_child_delete,
-    workspace_worker_store::scoped_evidence::read_admitted_victims, worktrees::read_worktree,
+    workspace_worker_store::scoped_evidence::read_admitted_victims,
+    worktrees::{read_worktree, rules::cas_matched_one},
 };
 
+pub mod rules;
+use rules::{
+    victim_agent_admission, victim_backlinks_complete, victims_are_terminal,
+    victims_can_settle_offline, VictimAgent, VictimAgentAdmission, VictimWorktree,
+};
+
+/// The Agents and Worktrees that belong to one Workspace removal.
 pub struct RemovalChildren {
     pub agents: Vec<Agent>,
     pub worktrees: BTreeMap<layer2_core::WorktreeId, Worktree>,
 }
 
 impl RemovalChildren {
-    // formal: blocked — BSON construction preserves both exact sorted arrays. | offline_workspace_removal_rejects_changes_to_the_admitted_victim_set
+    // formal: no decision — Store both ordered ID lists as the retained two-field BSON document.
     pub fn identities(&self) -> Document {
         let (agents, worktrees) = self.victim_ids();
         doc! {"agents": agents, "worktrees": worktrees}
     }
 
-    // formal: core — Decode exactly the two admitted victim arrays and compare their ordered IDs. | BSON | Core Store decodes the exact evidence shape and Runner compares the observed victims. | scoped_evidence::read_admitted_victims, removal_victims_match
+    // formal: core — Decode exactly the two admitted victim arrays and compare their ordered IDs. | BSON | Core Store decodes the exact evidence shape and Runner compares the observed victims. | workspace_worker_store::scoped_evidence::rules::decoded_victims, cma_operation_runner::removal::removal_victims_match
     pub fn matches_admitted(&self, admitted: Option<&Document>) -> bool {
         let Some((agents, worktrees)) = read_admitted_victims(admitted) else {
             return false;
@@ -50,7 +57,7 @@ impl RemovalChildren {
         )
     }
 
-    // formal: blocked — The legacy Agent vector and Worktree map supply ordered ID projections. | offline_workspace_removal_rejects_changes_to_the_admitted_victim_set
+    // formal: core — Require the second read to hold the same ordered victims as the first. | Domain aggregates | Project both ordered ID lists and compare them in the Runner rule. | cma_operation_runner::removal::removal_victims_match
     pub fn matches_children(&self, admitted: &Self) -> bool {
         let (admitted_agents, admitted_worktrees) = admitted.victim_ids();
         let (observed_agents, observed_worktrees) = self.victim_ids();
@@ -66,7 +73,7 @@ impl RemovalChildren {
         )
     }
 
-    // formal: blocked — Rust sorting and the BTreeMap's key iterator provide the BSON array order. | offline_workspace_removal_rejects_changes_to_the_admitted_victim_set
+    // formal: no decision — List every child ID in ascending order. The Worktree map already has that order.
     fn victim_ids(&self) -> (Vec<&str>, Vec<&str>) {
         let mut agents: Vec<_> = self.agents.iter().map(|agent| agent.id.as_str()).collect();
         agents.sort_unstable();
@@ -78,27 +85,27 @@ impl RemovalChildren {
         (agents, worktrees)
     }
 
+    // formal: no decision — Project every Agent and Worktree of the removal in its present order.
+    fn victims(&self) -> (Vec<VictimAgent<'_>>, Vec<VictimWorktree<'_>>) {
+        (
+            self.agents.iter().map(victim_agent).collect(),
+            self.worktrees.values().map(victim_worktree).collect(),
+        )
+    }
+
+    // formal: core — Report final removal over every child. | Domain aggregates | Project the stored status of each Agent and Worktree. | rules::victims_are_terminal
     pub fn is_terminal(&self) -> bool {
-        self.agents
-            .iter()
-            .all(|agent| agent.status == AgentStatus::Deleted)
-            && self
-                .worktrees
-                .values()
-                .all(|worktree| worktree.status == WorktreeStatus::Removed)
+        let (agents, worktrees) = self.victims();
+        victims_are_terminal(&agents, &worktrees)
     }
 
+    // formal: core — Decide if a paused parent can finish the removal without a runtime. | Domain aggregates | Project the stored IDs, backlinks and statuses. | rules::victims_can_settle_offline
     pub fn can_settle_offline(&self) -> bool {
-        self.worktrees.values().all(|worktree| {
-            worktree.status == WorktreeStatus::Removed
-                || self.agents.iter().any(|agent| {
-                    agent.status != AgentStatus::Deleted
-                        && agent.worktree_id == worktree.id
-                        && worktree.agent_id.as_ref() == Some(&agent.id)
-                })
-        })
+        let (agents, worktrees) = self.victims();
+        victims_can_settle_offline(&agents, &worktrees)
     }
 
+    // formal: core — Lock every Agent, then every Worktree, at its observed revision. | MongoDB driver session | Stop at the first victim whose guarded update did not match exactly one row. | worktrees::rules::cas_matched_one, cma_kit_mongo::integer::signed_value
     pub async fn lock(
         &self,
         agent_rows: &Collection<Document>,
@@ -123,21 +130,13 @@ impl RemovalChildren {
             )
         });
         for (collection, id, revision, status) in agents.chain(worktrees) {
-            let filter = doc! {
-                "_id": id,
-                "owner": workspace.owner.as_str(),
-                "sandbox_id": workspace.sandbox_id.as_str(),
-                "workspace_id": workspace.id.as_str(),
-                "status": status,
-                "revision": signed(revision, "Workspace removal child revision")
-                    .map_err(|detail| ApplyError::Domain(SandboxStoreError::Corrupt(detail)))?,
-            };
+            let filter = victim_lock_filter(workspace, id, revision, status)?;
             let locked = collection
                 .update_one(filter, doc! {"$inc": {"removal_lock_fence": 1_i64}})
                 .session(&mut *session)
                 .await
                 .map_err(ApplyError::Driver)?;
-            if locked.matched_count != 1 {
+            if !cas_matched_one(locked.matched_count) {
                 return Err(ApplyError::Domain(SandboxStoreError::Conflict));
             }
         }
@@ -145,6 +144,43 @@ impl RemovalChildren {
     }
 }
 
+// formal: no decision — Copy the three compared Agent fields.
+fn victim_agent(agent: &Agent) -> VictimAgent<'_> {
+    VictimAgent {
+        id: agent.id.as_str(),
+        worktree: agent.worktree_id.as_str(),
+        status: agent.status.name(),
+    }
+}
+
+// formal: no decision — Copy the three compared Worktree fields.
+fn victim_worktree(worktree: &Worktree) -> VictimWorktree<'_> {
+    VictimWorktree {
+        id: worktree.id.as_str(),
+        agent: worktree.agent_id.as_ref().map(|id| id.as_str()),
+        status: worktree.status.name(),
+    }
+}
+
+// formal: core — Select one victim by its full lineage, observed status and revision. | BSON Document | Refuse a revision that BSON cannot store. | cma_kit_mongo::integer::signed_value
+pub fn victim_lock_filter(
+    workspace: &Workspace,
+    id: &str,
+    revision: u64,
+    status: &str,
+) -> Result<Document, ApplyError> {
+    Ok(doc! {
+        "_id": id,
+        "owner": workspace.owner.as_str(),
+        "sandbox_id": workspace.sandbox_id.as_str(),
+        "workspace_id": workspace.id.as_str(),
+        "status": status,
+        "revision": signed(revision, "Workspace removal child revision")
+            .map_err(|detail| ApplyError::Domain(SandboxStoreError::Corrupt(detail)))?,
+    })
+}
+
+// formal: no decision — Read all Worktrees, then all Agents, of this Workspace in the caller's session.
 pub async fn read_removal_children(
     worktree_rows: &Collection<Document>,
     agent_rows: &Collection<Document>,
@@ -183,6 +219,7 @@ pub async fn read_removal_children(
     )
 }
 
+// formal: core — Admit exactly the children of this Workspace. | BSON and domain aggregates | Refuse foreign scope, broken pairs, unsettled Deletes and missing Agents in the original order. | cma_operation_runner::removal::removal_child_belongs, rules::victim_agent_admission, rules::victim_backlinks_complete
 pub fn parse_removal_children(
     workspace: &Workspace,
     trees: Vec<Document>,
@@ -215,42 +252,29 @@ pub fn parse_removal_children(
     }
     for row in agents {
         let child = read_agent(&row).map_err(ApplyError::Domain)?;
-        let linked = children
-            .worktrees
-            .get(&child.worktree_id)
-            .is_some_and(|worktree| worktree.agent_id.as_ref() == Some(&child.id));
+        let worktree = children.worktrees.get(&child.worktree_id);
+        let admission = victim_agent_admission(victim_agent(&child), worktree.map(victim_worktree));
         let child_scope = RemovalChildScope {
             workspace_id: child.workspace_id.as_str(),
             sandbox_id: child.sandbox_id.as_str(),
             owner: child.owner.as_str(),
         };
         if !removal_child_belongs(workspace_scope, child_scope)
-            || (!linked && child.status != AgentStatus::Deleted)
+            || admission == VictimAgentAdmission::InconsistentLineage
         {
             return Err(ApplyError::Domain(SandboxStoreError::Corrupt(
                 "Workspace child Agent lineage is inconsistent".into(),
             )));
         }
-        if child.status == AgentStatus::Deleted
-            && !qualified_child_delete(
-                &row,
-                &child,
-                children.worktrees.get(&child.worktree_id),
-                has_settled_agent_delete,
-            )
+        if admission == VictimAgentAdmission::RequireSettledDelete
+            && !qualified_child_delete(&row, &child, worktree, has_settled_agent_delete)
         {
             return Err(ApplyError::Domain(SandboxStoreError::Conflict));
         }
         children.agents.push(child);
     }
-    if children.worktrees.values().any(|tree| {
-        tree.agent_id.as_ref().is_some_and(|id| {
-            !children
-                .agents
-                .iter()
-                .any(|agent| &agent.id == id && agent.worktree_id == tree.id)
-        })
-    }) {
+    let (agents, worktrees) = children.victims();
+    if !victim_backlinks_complete(&agents, &worktrees) {
         return Err(ApplyError::Domain(SandboxStoreError::Conflict));
     }
     Ok(children)
