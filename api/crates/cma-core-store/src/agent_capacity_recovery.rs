@@ -9,6 +9,7 @@ pub mod carrier_nullable;
 pub mod carrier_replace;
 pub mod carrier_scalars;
 pub mod current_result;
+pub mod lineage_bounds;
 pub mod original_open;
 pub mod parent_fence;
 pub mod policy_fence;
