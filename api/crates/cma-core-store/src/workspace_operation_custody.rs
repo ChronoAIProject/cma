@@ -6,7 +6,7 @@ use layer2_core::profiles::validate_workspace_name;
 use layer2_core::sandbox::{
     lifecycle::{ActiveOpLease, MajorOpKind},
     store::SandboxStoreError,
-    SandboxEventKind, SandboxStatus, Workspace, WorkspaceStatus,
+    SandboxEventKind, Workspace, WorkspaceStatus,
 };
 use layer2_core::{SandboxId, WorkspaceId};
 use mongodb::{
@@ -23,6 +23,14 @@ use crate::workspace_removal_children::RemovalChildren;
 use crate::workspaces::{read_workspace, workspace_replacement_fields};
 use crate::CoreStore;
 
+pub mod rules;
+use rules::{
+    directory_is_admitted, lease_is_the_acquired_one, offline_removal_can_settle,
+    operation_can_be_claimed, removal_can_settle, stored_lease_is_valid, NumberedLease,
+    OfflineRemoval,
+};
+
+// formal: core — Name the Workspace of an operation that a worker may claim. | MongoDB driver and BSON Document | The Workspace aggregate names the operation of its status and an untouched preparation. | workspace_operation_custody::rules::operation_can_be_claimed
 pub async fn admitted_candidate(
     store: &CoreStore,
     id: &WorkspaceId,
@@ -39,9 +47,8 @@ pub async fn admitted_candidate(
     let Some(kind) = workspace.operation_kind() else {
         return Ok(None);
     };
-    if workspace_operation_lease(row.get("op_lease"), kind)?.is_none()
-        && !workspace.is_unclaimed_initial_prepare()
-    {
+    let lease = workspace_operation_lease(row.get("op_lease"), kind)?;
+    if !operation_can_be_claimed(lease.map(|_| ()), workspace.is_unclaimed_initial_prepare()) {
         return Ok(None);
     }
     Ok(Some(ScopedCandidate {
@@ -52,7 +59,19 @@ pub async fn admitted_candidate(
     }))
 }
 
+// formal: no decision — Borrow the five compared fields. ActiveOpLease::originating_fence selects the first fence.
+fn numbered(lease: &ActiveOpLease) -> NumberedLease<'_> {
+    NumberedLease {
+        operation: &lease.op_id,
+        kind: lease.op_kind,
+        owner: &lease.owner_member,
+        fence: lease.op_fence,
+        origin: lease.originating_fence(),
+    }
+}
+
 /// Validate present numbered Workspace custody before routing or orphan deferral.
+// formal: core — Accept a stored lease only in its exact shape and for the expected operation. | BSON Document and Serde | A missing field is no lease. Every other broken shape is corrupt. | workspace_operation_custody::rules::stored_lease_is_valid
 pub fn workspace_operation_lease(
     raw: Option<&Bson>,
     expected_kind: MajorOpKind,
@@ -69,18 +88,13 @@ pub fn workspace_operation_lease(
     }
     let active: ActiveOpLease =
         mongodb::bson::deserialize_from_document(lease.clone()).map_err(|_| corrupt())?;
-    if active.op_kind != expected_kind
-        || active.op_id.is_empty()
-        || active.owner_member.is_empty()
-        || active.op_fence == 0
-        || active.originating_fence() == 0
-        || active.originating_fence() > active.op_fence
-    {
+    if !stored_lease_is_valid(numbered(&active), expected_kind) {
         return Err(corrupt());
     }
     Ok(Some(lease))
 }
 
+// formal: core — Read the live lease of the claimed Workspace and compare it with the acquired one. | MongoDB driver and BSON Document | The filter binds the claim, the revision and the live operation claim. Also decided by cma_kit_mongo::integer::signed_value. | workspace_operation_custody::rules::lease_is_the_acquired_one
 pub async fn workspace_operation(
     store: &CoreStore,
     workspace: &Workspace,
@@ -106,12 +120,7 @@ pub async fn workspace_operation(
     let active: ActiveOpLease = mongodb::bson::deserialize_from_document(lease.clone())
         .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
     let originating_fence = active.originating_fence();
-    if active.op_id != acquired.op_id
-        || active.op_kind != acquired.op_kind
-        || active.op_fence != acquired.op_fence
-        || active.owner_member != acquired.owner_member
-        || originating_fence != acquired.originating_fence()
-    {
+    if !lease_is_the_acquired_one(numbered(&active), numbered(acquired)) {
         return Err(SandboxStoreError::Conflict);
     }
     Ok((active, originating_fence))
@@ -143,6 +152,7 @@ pub trait SettlementPort: Sync {
     ) -> BoxFuture<'a, Result<(), ApplyError>>;
 }
 
+// formal: core — Remember the directories of a removal under a Paused Sandbox, then settle it. | MongoDB session | layer2_core::profiles::validate_workspace_name checks the name. Also decided by workspace_operation_custody::rules::removal_can_settle, workspace_operation_custody::rules::directory_is_admitted. | workspace_operation_custody::rules::offline_removal_can_settle
 pub async fn settle_paused_workspace_removal<P: SettlementPort>(
     tx: &mut ClientSession,
     port: &P,
@@ -152,18 +162,27 @@ pub async fn settle_paused_workspace_removal<P: SettlementPort>(
     children: &RemovalChildren,
     at: &str,
 ) -> Result<Workspace, ApplyError> {
-    if parent.sandbox.status != SandboxStatus::Paused
-        || parent.sandbox.runtime.is_some()
-        || workspace.sandbox_id != parent.sandbox.id
-        || workspace.owner != parent.sandbox.owner
-        || workspace.status != WorkspaceStatus::Removing
-        || lease.op_kind != MajorOpKind::RemoveWorkspace
+    let removal = OfflineRemoval {
+        parent: parent.sandbox.id.as_str(),
+        parent_owner: parent.sandbox.owner.as_str(),
+        parent_status: parent.sandbox.status,
+        parent_runtime: parent
+            .sandbox
+            .runtime
+            .as_ref()
+            .map(|runtime| runtime.runtime_id.as_str()),
+        sandbox: workspace.sandbox_id.as_str(),
+        owner: workspace.owner.as_str(),
+    };
+    if !offline_removal_can_settle(removal) || !removal_can_settle(workspace.status, lease.op_kind)
     {
         return Err(ApplyError::Domain(SandboxStoreError::Conflict));
     }
-    if validate_workspace_name(&workspace.name).is_err()
-        || workspace.path != format!("/home/cma/{}", workspace.name)
-    {
+    if !directory_is_admitted(
+        validate_workspace_name(&workspace.name).is_ok(),
+        &workspace.path,
+        &format!("/home/cma/{}", workspace.name),
+    ) {
         return Err(ApplyError::Domain(SandboxStoreError::Corrupt(
             "Workspace directory does not match its admitted name".into(),
         )));
@@ -173,6 +192,7 @@ pub async fn settle_paused_workspace_removal<P: SettlementPort>(
     settle_workspace_removal(tx, port, workspace, lease, at).await
 }
 
+// formal: core — Write the Removed Workspace under its lease and append its event. | MongoDB session and Workspace aggregate | The aggregate checks the transition, and the port refuses a row whose fence or status changed. | workspace_operation_custody::rules::removal_can_settle
 pub async fn settle_workspace_removal<P: SettlementPort>(
     tx: &mut ClientSession,
     port: &P,
@@ -180,9 +200,7 @@ pub async fn settle_workspace_removal<P: SettlementPort>(
     lease: &ActiveOpLease,
     at: &str,
 ) -> Result<Workspace, ApplyError> {
-    if workspace.status != WorkspaceStatus::Removing
-        || lease.op_kind != MajorOpKind::RemoveWorkspace
-    {
+    if !removal_can_settle(workspace.status, lease.op_kind) {
         return Err(ApplyError::Domain(SandboxStoreError::Conflict));
     }
     workspace.work.reset_schedule(at.to_owned());
@@ -204,6 +222,7 @@ pub async fn settle_workspace_removal<P: SettlementPort>(
     Ok(workspace)
 }
 
+// formal: no decision — Name the first operation and parse its admission time. ActiveOpLease::successor numbers the lease.
 pub fn initial_workspace_lease(
     workspace: &Workspace,
     at: &str,
@@ -229,6 +248,7 @@ pub fn initial_workspace_lease(
     Ok(lease)
 }
 
+// formal: no decision — Serialize the lease.
 pub fn lease_bson(lease: &ActiveOpLease) -> Result<Bson, SandboxStoreError> {
     mongodb::bson::serialize_to_bson(lease)
         .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))

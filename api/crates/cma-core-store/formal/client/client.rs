@@ -881,6 +881,7 @@ mod snapshot_hierarchy_client;
 mod workspace_prepare_recovery_client;
 mod workspace_removal_preparation_client;
 mod workspace_due_page_client;
+mod workspace_operation_custody_client;
 mod active_receiver_client;
 
 mod image_update_ingress_client;

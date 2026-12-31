@@ -2793,3 +2793,41 @@ items = [
     "workspace_worker_store::due_page::rules::row_fills_the_page",
     "workspace_worker_store::due_page::rules::search_starts_over",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Check the numbered lease of a Workspace operation and settle its removal."
+items = [
+    "workspace_operation_custody",
+    "workspace_operation_custody::SettlementPort",
+    "workspace_operation_custody::SettlementPort::append_event",
+    "workspace_operation_custody::SettlementPort::append_tombstones",
+    "workspace_operation_custody::SettlementPort::write_removed",
+    "workspace_operation_custody::admitted_candidate",
+    "workspace_operation_custody::initial_workspace_lease",
+    "workspace_operation_custody::lease_bson",
+    "workspace_operation_custody::rules",
+    "workspace_operation_custody::rules::NumberedLease",
+    "workspace_operation_custody::rules::NumberedLease::fence",
+    "workspace_operation_custody::rules::NumberedLease::kind",
+    "workspace_operation_custody::rules::NumberedLease::operation",
+    "workspace_operation_custody::rules::NumberedLease::origin",
+    "workspace_operation_custody::rules::NumberedLease::owner",
+    "workspace_operation_custody::rules::OfflineRemoval",
+    "workspace_operation_custody::rules::OfflineRemoval::owner",
+    "workspace_operation_custody::rules::OfflineRemoval::parent",
+    "workspace_operation_custody::rules::OfflineRemoval::parent_owner",
+    "workspace_operation_custody::rules::OfflineRemoval::parent_runtime",
+    "workspace_operation_custody::rules::OfflineRemoval::parent_status",
+    "workspace_operation_custody::rules::OfflineRemoval::sandbox",
+    "workspace_operation_custody::rules::directory_is_admitted",
+    "workspace_operation_custody::rules::lease_is_the_acquired_one",
+    "workspace_operation_custody::rules::offline_removal_can_settle",
+    "workspace_operation_custody::rules::operation_can_be_claimed",
+    "workspace_operation_custody::rules::removal_can_settle",
+    "workspace_operation_custody::rules::stored_lease_is_valid",
+    "workspace_operation_custody::settle_paused_workspace_removal",
+    "workspace_operation_custody::settle_workspace_removal",
+    "workspace_operation_custody::workspace_operation",
+    "workspace_operation_custody::workspace_operation_lease",
+]

@@ -1,0 +1,7 @@
+--- a/src/workspace_operation_custody/rules_spec.rs
++++ b/src/workspace_operation_custody/rules_spec.rs
+@@ -30,3 +30,3 @@
+ pub open spec fn offline_settlement_rule(removal: OfflineRemoval<'_>, settles: bool) -> bool {
+-    settles <==> {
++    settles ==> {
+         &&& removal.parent_status is Paused
