@@ -5,7 +5,7 @@ use cma_sandbox_domain::status::AgentStatus;
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
-include!("conversation_capture_spec.rs");
+include!("capture_replay_spec.rs");
 
 /// The output head of one captured Agent record.
 #[cfg_attr(verus_keep_ghost, verus_verify)]

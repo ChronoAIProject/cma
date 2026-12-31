@@ -14,9 +14,6 @@ thiserror = { workspace = true }
 [dev-dependencies]
 serde_json = { workspace = true }
 
-[dev-dependencies]
-serde_json.workspace = true
-
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(verus_keep_ghost)'] }
 
@@ -232,35 +229,35 @@ items = [
     "capture_window::permits_captured_turn",
     "capture_window::permits_captured_batch",
     "capture_window::captured_row_matches",
-    "conversation_capture",
-    "conversation_capture::CaptureHead",
-    "conversation_capture::CaptureHead::revision",
-    "conversation_capture::CaptureHead::last_seq",
-    "conversation_capture::CaptureHead::active_turn",
-    "conversation_capture::CaptureHead::status",
-    "conversation_capture::keeps_output_head",
-    "conversation_capture::accepts_captured_rows",
-    "conversation_capture::CaptureReplayState",
-    "conversation_capture::CaptureReplayState::status",
-    "conversation_capture::CaptureReplayState::active_turn",
-    "conversation_capture::CaptureReplayState::pending_stop",
-    "conversation_capture::CaptureReplayEvent",
-    "conversation_capture::CaptureReplayEvent::IncarnationBoundary",
-    "conversation_capture::CaptureReplayEvent::Start",
-    "conversation_capture::CaptureReplayEvent::Start::0",
-    "conversation_capture::CaptureReplayEvent::End",
-    "conversation_capture::CaptureReplayEvent::End::0",
-    "conversation_capture::CaptureReplayEvent::Text",
-    "conversation_capture::CaptureReplayEvent::Text::0",
-    "conversation_capture::CaptureReplayEvent::ActiveTurnOnly",
-    "conversation_capture::CaptureReplayEvent::Status",
-    "conversation_capture::CaptureReplayEvent::Status::0",
-    "conversation_capture::CaptureReplayEvent::Status::1",
-    "conversation_capture::CaptureReplayEvent::Stop",
-    "conversation_capture::CaptureReplayEvent::Unchanged",
-    "conversation_capture::replay_capture_event",
-    "conversation_capture::matches_captured_head",
-    "conversation_capture::same_capture_status",
+    "capture_replay",
+    "capture_replay::CaptureHead",
+    "capture_replay::CaptureHead::revision",
+    "capture_replay::CaptureHead::last_seq",
+    "capture_replay::CaptureHead::active_turn",
+    "capture_replay::CaptureHead::status",
+    "capture_replay::keeps_output_head",
+    "capture_replay::accepts_captured_rows",
+    "capture_replay::CaptureReplayState",
+    "capture_replay::CaptureReplayState::status",
+    "capture_replay::CaptureReplayState::active_turn",
+    "capture_replay::CaptureReplayState::pending_stop",
+    "capture_replay::CaptureReplayEvent",
+    "capture_replay::CaptureReplayEvent::IncarnationBoundary",
+    "capture_replay::CaptureReplayEvent::Start",
+    "capture_replay::CaptureReplayEvent::Start::0",
+    "capture_replay::CaptureReplayEvent::End",
+    "capture_replay::CaptureReplayEvent::End::0",
+    "capture_replay::CaptureReplayEvent::Text",
+    "capture_replay::CaptureReplayEvent::Text::0",
+    "capture_replay::CaptureReplayEvent::ActiveTurnOnly",
+    "capture_replay::CaptureReplayEvent::Status",
+    "capture_replay::CaptureReplayEvent::Status::0",
+    "capture_replay::CaptureReplayEvent::Status::1",
+    "capture_replay::CaptureReplayEvent::Stop",
+    "capture_replay::CaptureReplayEvent::Unchanged",
+    "capture_replay::replay_capture_event",
+    "capture_replay::matches_captured_head",
+    "capture_replay::same_capture_status",
 ]
 
 [[package.metadata.cma.does]]
@@ -330,6 +327,7 @@ items = [
     "agent_output_index::AgentOutputChange",
     "agent_output_index::AgentOutputChange::after",
     "agent_output_index::AgentOutputChange::before",
+    "agent_output_index::AgentOutputChange::is_valid",
     "agent_output_index::AgentOutputChange::item_ordinal",
     "agent_output_index::AgentOutputChange::message_ordinal",
     "agent_output_index::AgentOutputChange::ordinal",
@@ -526,3 +524,56 @@ instead = ["layer2-core"]
 check = "person"
 text = "Interpret log events, validate retained history and translate checkpoint refusals through layer2-core."
 instead = ["layer2-core"]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Check that one stored output change joins its counters, names one message or one tool step, and lies at its position."
+items = [
+    "output_change_rules",
+    "output_change_rules::recorded_tool_valid",
+    "output_change_rules::tool_change_valid",
+    "output_change_rules::output_change_valid",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Decide whether a later Agent record keeps the captured lineage, output head and turn, and which captured rows may be replayed."
+items = [
+    "capture_advance",
+    "capture_advance::CaptureLineage",
+    "capture_advance::CaptureLineage::agent",
+    "capture_advance::CaptureLineage::owner",
+    "capture_advance::CaptureLineage::sandbox",
+    "capture_advance::CaptureLineage::workspace",
+    "capture_advance::CaptureLineage::worktree",
+    "capture_advance::CaptureLineage::creation_key",
+    "capture_advance::CaptureLineage::creation_fingerprint",
+    "capture_advance::CaptureLineage::created_at",
+    "capture_advance::CaptureLineage::creation_worktree",
+    "capture_advance::CaptureLineage::origin",
+    "capture_advance::CaptureLineage::capabilities",
+    "capture_advance::CaptureLineage::profile",
+    "capture_advance::CaptureLineage::deletion",
+    "capture_advance::CaptureLineage::conversation",
+    "capture_advance::CaptureLineage::generation",
+    "capture_advance::CaptureBinding",
+    "capture_advance::CaptureBinding::conversation",
+    "capture_advance::CaptureBinding::generation",
+    "capture_advance::CapturedBatch",
+    "capture_advance::CapturedBatch::Refused",
+    "capture_advance::CapturedBatch::SameHead",
+    "capture_advance::CapturedBatch::Replay",
+    "capture_advance::keeps_capture_lineage",
+    "capture_advance::same_output_head",
+    "capture_advance::reads_transcript_prefix",
+    "capture_advance::may_advance_output",
+    "capture_advance::open_captured_batch",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Release assembled message text only after its publication."
+items = [
+    "published_text",
+    "published_text::published_text",
+]

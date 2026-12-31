@@ -1,5 +1,6 @@
 pub use cma_conversation_domain::agent_output_index::MAX_DURABLE_AGENT_MESSAGE_BYTES;
 use cma_conversation_domain::agent_output_index::{AgentOutputEvent, AgentOutputRecord};
+use cma_conversation_domain::published_text::published_text;
 use layer3_adapter::ConversationUpdate;
 
 use crate::ids::AgentId;
@@ -40,7 +41,7 @@ impl AgentMessageAssembly {
     }
 
     pub fn published_text(&self) -> Option<&str> {
-        self.text_published.then_some(&self.content)
+        published_text(self.text_published, &self.content)
     }
 }
 

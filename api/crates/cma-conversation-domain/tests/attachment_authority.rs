@@ -18,8 +18,32 @@ mod conversation_capture;
 #[path = "boundary/reopen_guard.rs"]
 mod reopen_guard;
 
+#[path = "boundary/agent_output_index.rs"]
+mod agent_output_index;
+
+#[path = "boundary/capture_advance.rs"]
+mod capture_advance;
+
+#[path = "boundary/output_change_rules.rs"]
+mod output_change_rules;
+
+#[path = "boundary/published_text.rs"]
+mod published_text;
+
 #[path = "boundary/turn_fact_rules.rs"]
 mod turn_fact_rules;
+
+#[path = "boundary/checkpoint_turn.rs"]
+mod checkpoint_turn;
+
+#[path = "boundary/checkpoint_transition.rs"]
+mod checkpoint_transition;
+
+#[path = "boundary/title_fold.rs"]
+mod title_fold;
+
+#[path = "boundary/title_transcript.rs"]
+mod title_transcript;
 
 #[test]
 fn exact_accepted_write_link() {
@@ -101,17 +125,3 @@ fn owner_or_accepted_write_link() {
     assert!(!allows_attachment_upload(false, &[good], &[]));
 }
 
-#[path = "boundary/checkpoint_turn.rs"]
-mod checkpoint_turn;
-
-#[path = "boundary/checkpoint_transition.rs"]
-mod checkpoint_transition;
-
-#[path = "boundary/agent_output_index.rs"]
-mod agent_output_index;
-
-#[path = "boundary/title_fold.rs"]
-mod title_fold;
-
-#[path = "boundary/title_transcript.rs"]
-mod title_transcript;

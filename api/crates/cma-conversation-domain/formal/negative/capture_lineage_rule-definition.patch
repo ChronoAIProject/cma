@@ -1,0 +1,7 @@
+--- a/src/capture_advance_spec.rs
++++ b/src/capture_advance_spec.rs
+@@ -14,3 +14,3 @@
+ pub open spec fn capture_lineage_rule(same: CaptureLineage, kept: bool) -> bool {
+-    kept == (same == unchanged_lineage())
++    kept ==> (same == unchanged_lineage())
+ }
