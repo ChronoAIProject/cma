@@ -6,7 +6,6 @@ use cma_core_store::create_rollback::home_dispatch::{
 };
 use cma_core_store::create_rollback::home_dispatch_rules::{
     home_answer_write, home_expiry_window, home_send_window, late_answer_plan, HomeAnswerWrite,
-    LateAnswerPlan,
 };
 use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
 use layer2_core::sandbox::{SandboxHome, SandboxStoreError};
@@ -234,15 +233,10 @@ async fn an_answer_needs_its_original_request() {
 #[test]
 fn a_late_answer_needs_the_fence_that_sent_it() {
     for origin in [0, 5, i64::MAX] {
-        assert_eq!(
-            late_answer_plan(origin),
-            LateAnswerPlan {
-                origin,
-                failed_terminal: "$eq",
-                failed: "$eq",
-                retiring: "$gt",
-            }
-        );
+        let plan = late_answer_plan(origin);
+        assert_eq!(plan.origin, origin);
+        assert_eq!((plan.failed_terminal, plan.failed), ("$eq", "$eq"));
+        assert_eq!(plan.retiring, "$gt");
     }
 }
 
