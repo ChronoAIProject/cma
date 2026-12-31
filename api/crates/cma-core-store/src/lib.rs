@@ -21,6 +21,7 @@ pub mod agent_runtime_attachment;
 pub mod agent_stop_evidence;
 pub mod agent_failure_pacing;
 pub mod agent_inspection_park;
+pub mod agent_lifecycle_startup;
 pub mod agent_log_codec;
 pub mod agent_log_reader_rules;
 pub mod agent_log_segments;

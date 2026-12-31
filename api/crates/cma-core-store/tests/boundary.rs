@@ -1451,6 +1451,8 @@ mod agent_task_activity;
 mod agent_task_status;
 #[path = "boundary/skill_result_fence.rs"]
 mod skill_result_fence;
+#[path = "boundary/agent_lifecycle_startup.rs"]
+mod agent_lifecycle_startup;
 #[path = "boundary/retained_provider_readback.rs"]
 mod retained_provider_readback;
 #[path = "boundary/retained_revive_agents.rs"]
