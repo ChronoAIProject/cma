@@ -862,6 +862,18 @@ pub open spec fn worker_pause_observation_result(ready: bool, read: bool) -> boo
     &&& !ready ==> read
 }
 
+pub open spec fn worker_control_failure_result<S, B>(
+    block: Option<RetainedControlBlock<S, B>>, action: ControlReadFailure<S, B>,
+) -> bool {
+    &&& (action is Settle) == (block is None)
+    &&& (action is RefreshAndReblock) == (block is Some && block->0 is Connection)
+    &&& match block {
+        Some(RetainedControlBlock::Connection(service)) => action == ControlReadFailure::RefreshAndReblock(service),
+        Some(RetainedControlBlock::Other(reason)) => action == ControlReadFailure::Reblock(reason),
+        None => true,
+    }
+}
+
 pub open spec fn worker_sandbox_recovery_result(expected: &str, observed: &str, matches: bool) -> bool {
     matches == (expected@ == observed@)
 }

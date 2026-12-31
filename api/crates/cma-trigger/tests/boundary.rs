@@ -3129,6 +3129,21 @@ fn only_nonready_launches_read_the_orchestration_pause_switch() {
 }
 
 #[test]
+fn control_read_failure_preserves_the_original_block() {
+    use ControlReadFailure::{Reblock, RefreshAndReblock, Settle};
+    use RetainedControlBlock::{Connection, Other};
+    assert_eq!(worker_control_failure::<&str, &str>(None), Settle);
+    assert_eq!(
+        worker_control_failure(Some(Connection::<_, &str>("source-control"))),
+        RefreshAndReblock("source-control")
+    );
+    assert_eq!(
+        worker_control_failure(Some(Other::<&str, _>("sandbox-reviving"))),
+        Reblock("sandbox-reviving")
+    );
+}
+
+#[test]
 fn launch_gates_and_replay_preserve_typed_refusals() {
     use cma_trigger::rules::*;
     use layer2_core::trigger_domain::LaunchServiceError as E;

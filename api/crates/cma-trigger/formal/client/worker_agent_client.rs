@@ -29,7 +29,7 @@ use cma_trigger::rules::{
     worker_catalogue_profile_recheck, worker_frozen_profile_source, FrozenProfileSource,
     worker_frozen_revision_observation, FrozenRevisionObservation,
     worker_poll_delay_floor,
-    worker_should_read_pause_state,
+    worker_should_read_pause_state, worker_control_failure, ControlReadFailure, RetainedControlBlock,
     worker_source_launch_identity_matches,
     worker_existing_agent_origin, ExistingAgentOrigin, ExistingAgentOriginAction,
     AgentCreationRoute, AgentFinishAction, AgentFinishState, AgentProfileContentView, AgentWaitAction, LaunchProfilePin,
@@ -208,6 +208,16 @@ pub fn check_worker_pause_observation(ready: bool) {
     assert(!monitoring && (current ==> !ready)); // checks worker_pause_observation_result with check_worker_pause_observation in only_nonready_launches_read_the_orchestration_pause_switch
     let progressing = worker_should_read_pause_state(false);
     assert(progressing);
+}
+
+pub fn check_worker_control_failure(block: Option<RetainedControlBlock<u32, u32>>) {
+    let connection = worker_control_failure(Some(RetainedControlBlock::Connection::<u32, u32>(17)));
+    let outcome = worker_control_failure(block);
+    assert(connection == ControlReadFailure::RefreshAndReblock(17) && match block { Some(RetainedControlBlock::Connection(service)) => outcome == ControlReadFailure::RefreshAndReblock(service), _ => true }); // checks worker_control_failure_result with check_worker_control_failure in control_read_failure_preserves_the_original_block
+    let other = worker_control_failure(Some(RetainedControlBlock::Other::<u32, u32>(23)));
+    assert(other == ControlReadFailure::Reblock(23));
+    let unblocked = worker_control_failure::<u32, u32>(None);
+    assert(unblocked is Settle);
 }
 
 pub fn check_worker_wait_sandbox_effect(recorded: Option<WorkerEffectKind>) {

@@ -2594,6 +2594,31 @@ pub fn worker_should_read_pause_state(ready: bool) -> bool {
     !ready
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RetainedControlBlock<S, B> {
+    Connection(S),
+    Other(B),
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ControlReadFailure<S, B> {
+    Settle,
+    RefreshAndReblock(S),
+    Reblock(B),
+}
+
+// Rule — Settle a failed control read for unblocked work. Otherwise keep its original block and refresh the exact recorded service if applicable.
+#[cfg_attr(verus_keep_ghost, verus_spec(action => ensures worker_control_failure_result(block, action)))]
+pub fn worker_control_failure<S, B>(block: Option<RetainedControlBlock<S, B>>) -> ControlReadFailure<S, B> {
+    match block {
+        None => ControlReadFailure::Settle,
+        Some(RetainedControlBlock::Connection(service)) => ControlReadFailure::RefreshAndReblock(service),
+        Some(RetainedControlBlock::Other(reason)) => ControlReadFailure::Reblock(reason),
+    }
+}
+
 // Rule — Sandbox recovery must return the exact requested Sandbox ID.
 #[cfg_attr(verus_keep_ghost, verus_spec(matches => ensures worker_sandbox_recovery_result(expected, observed, matches)))]
 pub fn worker_sandbox_recovery_matches(expected: &str, observed: &str) -> bool {

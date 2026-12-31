@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -870,3 +870,3 @@
+     &&& match block {
+-        Some(RetainedControlBlock::Connection(service)) => action == ControlReadFailure::RefreshAndReblock(service),
++        Some(RetainedControlBlock::Connection(_)) => action is RefreshAndReblock,
+         Some(RetainedControlBlock::Other(reason)) => action == ControlReadFailure::Reblock(reason),

@@ -1081,3 +1081,46 @@ async fn orchestration_pause_reblocks_and_resumes_at_the_same_boundary() {
     assert_eq!(resumed.state, LaunchState::SandboxPending);
     assert_eq!(harness.driver.calls().len(), 1);
 }
+
+#[tokio::test]
+async fn refused_pause_read_keeps_existing_block_and_settles_unblocked_work() {
+    for already_blocked in [false, true] {
+        let mut harness = Harness::pending();
+        let calls = harness.record_worker_calls();
+        if already_blocked {
+            harness.driver.set_paused(true);
+            harness.run(1).await;
+            harness.driver.set_paused(false);
+            assert_eq!(
+                harness.launch().blocked_reason,
+                Some(LaunchBlockedReason::OrchestrationPaused)
+            );
+        }
+        harness
+            .driver
+            .refuse_next_pause_read(LaunchResourceError::terminal(
+                "pause_read_unavailable",
+                "The orchestration pause state is unavailable",
+            ));
+
+        harness.run(2).await;
+
+        let launch = harness.launch();
+        if already_blocked {
+            assert_eq!(
+                launch.blocked_reason,
+                Some(LaunchBlockedReason::OrchestrationPaused)
+            );
+            assert!(launch.failure.is_none());
+            assert!(calls.lock().unwrap().is_empty());
+        } else {
+            assert_eq!(launch.state, LaunchState::FailedTerminal);
+            assert_eq!(launch.failure.unwrap().code, "pause_read_unavailable");
+            assert_eq!(
+                *calls.lock().unwrap(),
+                [WorkerCall::RecordFailure("pause_read_unavailable".into())]
+            );
+        }
+        assert!(harness.driver.calls().is_empty());
+    }
+}

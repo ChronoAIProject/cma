@@ -6,8 +6,9 @@ use layer2_core::trigger_domain::{
 };
 
 use crate::rules::{
-    boundary_action, worker_assigned_resource, worker_reviving_sandbox_can_resume,
-    worker_should_read_pause_state, BoundaryAction, LaunchBlock, WorkerServiceRepair,
+    boundary_action, worker_assigned_resource, worker_control_failure,
+    worker_reviving_sandbox_can_resume, worker_should_read_pause_state, BoundaryAction,
+    ControlReadFailure, LaunchBlock, RetainedControlBlock, WorkerServiceRepair,
 };
 
 use super::driver::LaunchResourceError;
@@ -164,22 +165,35 @@ impl LaunchWorker {
         }
     }
 
+    // formal: core — Keep existing blocks and refresh only their exact recorded service. | rules::worker_control_failure
     async fn handle_control_failure(
         &self,
         launch: Launch,
         failure: LaunchResourceError,
         now: SystemTime,
     ) -> Result<(), LaunchWorkerError> {
-        let Some(reason) = launch.blocked_reason.clone() else {
-            return self.settle_resource_failure(launch, failure, now).await;
-        };
-        let refresh = match &reason {
-            LaunchBlockedReason::ConnectionRequired { service } => Some(LaunchRequirementRefresh {
-                service: service.clone(),
-                state: ServiceRequirementState::Unknown,
-                checked_at: rfc3339_at(now),
-            }),
-            _ => None,
+        let block = launch.blocked_reason.clone().map(|reason| match reason {
+            LaunchBlockedReason::ConnectionRequired { service } => {
+                RetainedControlBlock::Connection(service)
+            }
+            other => RetainedControlBlock::Other(other),
+        });
+        let (reason, refresh) = match worker_control_failure(block) {
+            ControlReadFailure::Settle => {
+                return self.settle_resource_failure(launch, failure, now).await;
+            }
+            ControlReadFailure::RefreshAndReblock(service) => {
+                let refresh = LaunchRequirementRefresh {
+                    service: service.clone(),
+                    state: ServiceRequirementState::Unknown,
+                    checked_at: rfc3339_at(now),
+                };
+                (
+                    LaunchBlockedReason::ConnectionRequired { service },
+                    Some(refresh),
+                )
+            }
+            ControlReadFailure::Reblock(reason) => (reason, None),
         };
         tracing::warn!(launch_id = %launch.id, error = %failure, "Launch control refresh failed");
         self.block(launch, reason, refresh, now).await.map(|_| ())

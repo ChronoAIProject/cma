@@ -297,6 +297,7 @@ pub(super) struct FakeDriver {
     contexts: Mutex<Vec<ResolvedTriggerProfiles>>,
     paused: AtomicBool,
     pause_reads: AtomicUsize,
+    pause_failure_once: Mutex<Option<LaunchResourceError>>,
     requirements: Mutex<HashMap<ServiceId, ServiceRequirementState>>,
     sandboxes: Mutex<HashMap<SandboxId, Sandbox>>,
     workspaces: Mutex<HashMap<WorkspaceId, Workspace>>,
@@ -332,6 +333,7 @@ impl FakeDriver {
             contexts: Mutex::new(Vec::new()),
             paused: AtomicBool::new(false),
             pause_reads: AtomicUsize::new(0),
+            pause_failure_once: Mutex::new(None),
             requirements: Mutex::new(HashMap::new()),
             sandboxes: Mutex::new(HashMap::new()),
             workspaces: Mutex::new(HashMap::new()),
@@ -410,6 +412,10 @@ impl FakeDriver {
 
     pub(super) fn pause_reads(&self) -> usize {
         self.pause_reads.load(Ordering::SeqCst)
+    }
+
+    pub(super) fn refuse_next_pause_read(&self, failure: LaunchResourceError) {
+        *self.pause_failure_once.lock().unwrap() = Some(failure);
     }
 
     pub(super) fn set_requirement(&self, service: ServiceId, state: ServiceRequirementState) {
@@ -681,6 +687,9 @@ impl LaunchResourceDriver for FakeDriver {
 
     async fn orchestration_paused(&self) -> Result<bool, LaunchResourceError> {
         self.pause_reads.fetch_add(1, Ordering::SeqCst);
+        if let Some(failure) = self.pause_failure_once.lock().unwrap().take() {
+            return Err(failure);
+        }
         Ok(self.paused.load(Ordering::SeqCst))
     }
 

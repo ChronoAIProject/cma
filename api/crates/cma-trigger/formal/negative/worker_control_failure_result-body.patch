@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -2616,3 +2616,3 @@
+         None => ControlReadFailure::Settle,
+-        Some(RetainedControlBlock::Connection(service)) => ControlReadFailure::RefreshAndReblock(service),
++        Some(RetainedControlBlock::Connection(_)) => ControlReadFailure::Settle,
+         Some(RetainedControlBlock::Other(reason)) => ControlReadFailure::Reblock(reason),
