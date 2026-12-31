@@ -735,3 +735,5 @@ mod claim_query_client;
 mod active_certificate_prepare_client;
 
 mod isolated_pool_client;
+
+mod turn_timeout_discovery_client;
