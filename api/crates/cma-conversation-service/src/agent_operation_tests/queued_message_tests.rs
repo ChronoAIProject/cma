@@ -1,4 +1,4 @@
-use crate::{AgentOperationService, AgentMessageOutcome};
+use crate::{AgentMessageOutcome, AgentOperationService};
 use std::sync::Arc;
 
 use layer3_adapter::{ConversationInput, ConversationUpdate, PromptResponse, TurnStopReason};
@@ -9,8 +9,8 @@ use layer2_core::sandbox::agent_operation_test_support::image;
 use layer2_core::sandbox::agent_operation_test_support::native;
 use layer2_core::sandbox::store::{AgentLogStore, AgentStore, SandboxStore};
 use layer2_core::sandbox::{
-    Agent, AgentMessageAssembly, AgentMessageOutcome, AgentOperationDelivery, AgentOperationError,
-    AgentOperationService, AgentStatus, AgentTaskStatus, AgentUpdateRecorder,
+    Agent, AgentMessageAssembly, AgentOperationDelivery, AgentOperationError,
+    AgentStatus, AgentTaskStatus, AgentUpdateRecorder,
     DurableAgentUpdateRecorder, InMemorySandboxStore, QueuedMessageState, Sandbox,
     SandboxRotationIdentity, SandboxStatus,
 };
@@ -453,11 +453,11 @@ async fn publish_active(store: &InMemorySandboxStore, mut sandbox: Sandbox) -> S
     runtime.provision_generation = Some(generation);
     runtime.boot_id = Some("c".repeat(32));
     runtime.bound_at = LATER.into();
-    sandbox.validate_resumed_binding(&runtime).unwrap();
+    sandbox.validate_resumed_binding_for_test(&runtime).unwrap();
     sandbox.lifecycle.suspended_runtime = None;
     sandbox.lifecycle.runtime_generation_high_water = generation;
     sandbox.runtime = Some(runtime);
-    sandbox.lifecycle.cancel_operation();
+    sandbox.lifecycle.cancel_operation_for_test();
     sandbox
         .transition(SandboxStatus::Active, LATER.into(), None)
         .unwrap();

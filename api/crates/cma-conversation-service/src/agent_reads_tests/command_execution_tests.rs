@@ -453,7 +453,7 @@ async fn a_grant_reaches_only_its_owners_own_agent_and_only_to_send_stop_or_wake
         let (access, subject, target) = (access.clone(), subject.clone(), target.clone());
         async move {
             access
-                .authorize_guild_launch(&subject, &target, capability)
+                .authorize_guild_launch_for_test(&subject, &target, capability)
                 .await
         }
     };

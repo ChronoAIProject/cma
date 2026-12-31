@@ -34,6 +34,31 @@ use crate::ids::{AgentCommandId, AgentResponseId};
 mod response_observation;
 pub use response_observation::CountedAccess;
 
+impl ResourceAccessService {
+    pub async fn authorize_guild_launch_for_test(
+        &self,
+        owner: &SubjectId,
+        target: &ResourceTarget,
+        capability: ResourceCapability,
+    ) -> Result<AuthorizedResource, ResourceAccessError> {
+        self.authorize_guild_launch(owner, target, capability).await
+    }
+
+    pub async fn authorize_with_deferred_opening_for_test(
+        &self,
+        context: &CallerContext,
+        credential: Option<&str>,
+        target: &ResourceTarget,
+        capability: ResourceCapability,
+        purpose: AccessPurpose,
+    ) -> Result<AuthorizedResource, ResourceAccessError> {
+        self.authorize_for_purpose_with_opening_standing(
+            context, credential, target, capability, purpose, None,
+        )
+        .await
+    }
+}
+
 pub const NOW: &str = "2026-09-05T00:00:00Z";
 
 pub fn caller(subject: &str, allowed: bool) -> Caller {

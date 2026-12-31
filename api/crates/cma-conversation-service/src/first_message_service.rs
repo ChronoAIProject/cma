@@ -35,7 +35,7 @@ use super::first_message_dispatch::PreparedFirstMessage;
 use layer2_core::sandbox::store::AgentStore;
 use super::{
     Agent, AgentLogKind, AgentOperationError, AgentOperationService,
-    AgentStatus, FirstMessageDelivery, FirstMessageFailure, FirstMessageRecord,
+    AgentStatus, FirstMessageFailure, FirstMessageRecord,
 };
 
 #[path = "first_message_budget.rs"]

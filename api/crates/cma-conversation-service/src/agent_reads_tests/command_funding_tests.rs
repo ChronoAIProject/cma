@@ -304,7 +304,7 @@ async fn model_credit_releases_definitive_refusal_and_keeps_the_same_key_winner_
         .items
         .is_empty());
     assert!(funding
-        .pending_commands(&page)
+        .pending_commands_for_test(&page)
         .await
         .unwrap()
         .items
@@ -326,7 +326,7 @@ async fn model_credit_releases_definitive_refusal_and_keeps_the_same_key_winner_
     }
     let id = &replay.receipt.command_id;
     assert_eq!(
-        funding.pending_commands(&page).await.unwrap().items,
+        funding.pending_commands_for_test(&page).await.unwrap().items,
         vec![id.clone()]
     );
     assert_eq!(*ledger.lock().unwrap().available(&payer), 0);

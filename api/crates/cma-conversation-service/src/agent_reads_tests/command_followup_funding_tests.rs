@@ -40,7 +40,7 @@ async fn full_followup_queue_leaves_no_extra_funding_hold() {
     assert_eq!(*ledger.lock().unwrap().available(&payer), 5);
     let page = PageRequest::default();
     let waiting = store.command_work_page(&page).await.unwrap().items;
-    let holds = funding.pending_commands(&page).await.unwrap().items;
+    let holds = funding.pending_commands_for_test(&page).await.unwrap().items;
     assert_eq!(waiting.len(), 64);
     assert_eq!(
         holds,
@@ -165,7 +165,7 @@ async fn unused_followup_budget_is_returned_once() {
             assert!(worker.run_scheduled(id).await.unwrap().is_zero());
             assert_eq!(*ledger.lock().unwrap().available(&payer), 5);
             assert!(funding
-                .pending_commands(&PageRequest::default())
+                .pending_commands_for_test(&PageRequest::default())
                 .await
                 .unwrap()
                 .items

@@ -181,12 +181,12 @@ fn live_skill_persistence_rejects_changed_version_and_forged_admission_confirmat
         archive_sha256: "a".repeat(64),
     });
     assert!(
-        agent_live_skills::validate_installations(&next.work, &next.profile.content.skills)
+        validate_skill_installations(&next.work, &next.profile.content.skills)
             .is_err()
     );
     next.work.live_skills[0].material.as_mut().unwrap().version = "1.0".into();
     assert!(
-        agent_live_skills::validate_installations(&next.work, &next.profile.content.skills).is_ok()
+        validate_skill_installations(&next.work, &next.profile.content.skills).is_ok()
     );
     assert!(!agent_live_skills::is_install_admission(&ready, &next));
     next.work.live_skills[0].status = AgentSkillInstallStatus::Installed;

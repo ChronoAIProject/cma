@@ -40,6 +40,43 @@ impl turn_timeout::TurnTimeout {
     }
 }
 
+pub fn validate_skill_installations(
+    work: &AgentWorkState,
+    profile: &[crate::profiles::SkillRef],
+) -> Result<(), SandboxModelError> {
+    super::agent_live_skills::validate_installations(work, profile)
+}
+
+impl Sandbox {
+    pub fn validate_resumed_binding_for_test(
+        &self,
+        binding: &RuntimeBinding,
+    ) -> Result<(), SandboxModelError> {
+        self.validate_resumed_binding(binding)
+    }
+}
+
+impl SandboxLifecycleMetadata {
+    pub fn cancel_operation_for_test(&mut self) {
+        self.cancel_operation();
+    }
+
+    pub fn select_home_recovery_for_test(
+        &self,
+    ) -> Result<Option<Box<SandboxHomeRecovery>>, SandboxModelError> {
+        self.select_home_recovery()
+    }
+}
+
+impl super::model_credit::AgentTurnFunding {
+    pub async fn pending_commands_for_test(
+        &self,
+        page: &PageRequest,
+    ) -> Result<Page<crate::ids::AgentCommandId>, super::model_credit::FundingError> {
+        self.pending_commands(page).await
+    }
+}
+
 pub fn streaming_progress(
     command: &super::agent_io::AdmittedAgentCommand,
     head: &super::agent_io::CommandReconcileHead,

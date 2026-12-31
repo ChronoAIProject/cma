@@ -173,7 +173,7 @@ async fn model_credit_lost_admission_reply_retains_exact_committed_hold() {
     assert_eq!(command_store.reservation_attempts.load(Ordering::SeqCst), 1);
     let page = PageRequest::default();
     assert_eq!(
-        funding.pending_commands(&page).await.unwrap().items,
+        funding.pending_commands_for_test(&page).await.unwrap().items,
         vec![admitted.receipt.command_id.clone()]
     );
     assert_eq!(*ledger.lock().unwrap().available(&payer), 0);
@@ -191,7 +191,7 @@ async fn model_credit_lost_admission_reply_retains_exact_committed_hold() {
     assert_eq!(admitted.receipt.response_id, original.receipt.response_id);
     assert!(original.work.dispatch.is_none());
     assert_eq!(
-        funding.pending_commands(&page).await.unwrap().items,
+        funding.pending_commands_for_test(&page).await.unwrap().items,
         vec![admitted.receipt.command_id]
     );
     assert_eq!(*ledger.lock().unwrap().available(&payer), 0);
@@ -229,7 +229,7 @@ async fn model_credit_exact_retry_recovers_pending_identity_after_unavailable_ad
         ))
     ));
     let page = PageRequest::new(1, None).unwrap();
-    let pending = funding.pending_commands(&page).await.unwrap();
+    let pending = funding.pending_commands_for_test(&page).await.unwrap();
     let id = &pending.items[0];
     assert!(store.get_command(id).await.unwrap().is_none());
     let worker = AgentCommandWorker::new(
@@ -250,7 +250,7 @@ async fn model_credit_exact_retry_recovers_pending_identity_after_unavailable_ad
     ));
     assert_eq!(*ledger.lock().unwrap().available(&payer), 0);
     assert_eq!(
-        funding.pending_commands(&page).await.unwrap().items,
+        funding.pending_commands_for_test(&page).await.unwrap().items,
         pending.items
     );
 
@@ -324,7 +324,7 @@ async fn model_credit_delayed_admission_cannot_release_recovered_winners_hold() 
             .await
             .unwrap();
         let page = PageRequest::new(1, None).unwrap();
-        let pending = funding.pending_commands(&page).await.unwrap();
+        let pending = funding.pending_commands_for_test(&page).await.unwrap();
         assert!(store
             .get_command(&pending.items[0])
             .await
@@ -346,7 +346,7 @@ async fn model_credit_delayed_admission_cannot_release_recovered_winners_hold() 
         assert_eq!(work.items.len(), 1);
         assert!(work.next.is_none());
         assert_eq!(
-            funding.pending_commands(&page).await.unwrap().items,
+            funding.pending_commands_for_test(&page).await.unwrap().items,
             pending.items
         );
         assert_eq!(*ledger.lock().unwrap().available(&payer), 0);
@@ -406,7 +406,7 @@ async fn model_credit_two_definitive_refusals_return_the_balance_after_both_writ
     ));
     assert_eq!(*ledger.lock().unwrap().available(&payer), 0);
     let page = PageRequest::new(1, None).unwrap();
-    let pending = funding.pending_commands(&page).await.unwrap();
+    let pending = funding.pending_commands_for_test(&page).await.unwrap();
     assert_eq!(pending.items.len(), 1);
     proceed.notify_one();
     assert!(matches!(
@@ -421,7 +421,7 @@ async fn model_credit_two_definitive_refusals_return_the_balance_after_both_writ
         .items
         .is_empty());
     assert!(funding
-        .pending_commands(&page)
+        .pending_commands_for_test(&page)
         .await
         .unwrap()
         .items

@@ -37,7 +37,7 @@ async fn interrupt_measurements_accumulate_only_completed_stages_before_one_repo
         fence: 1,
     };
     let mut timing = InterruptTiming::new(Some(&claim));
-    timing.queue_deadline = Some("2000-01-01T00:00:00Z");
+    timing.set_queue_deadline(Some("2000-01-01T00:00:00Z"));
     for result in [Err("private-conflict"), Ok(())] {
         timing
             .lookup(tokio::time::advance(Duration::from_millis(7)))

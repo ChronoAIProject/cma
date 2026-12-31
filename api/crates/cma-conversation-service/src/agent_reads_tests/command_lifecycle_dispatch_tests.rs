@@ -13,7 +13,7 @@ async fn publishing_parent(store: &InMemorySandboxStore, agent: &Agent, rotation
     runtime.provision_generation = Some(generation);
     parent.lifecycle.home = Some(Box::new(retained_launch_home(&parent.id)));
     parent.lifecycle.runtime_generation_high_water = generation - 1;
-    parent.lifecycle.home_recovery = parent.lifecycle.select_home_recovery().unwrap();
+    parent.lifecycle.home_recovery = parent.lifecycle.select_home_recovery_for_test().unwrap();
     parent.lifecycle.runtime_generation_high_water = generation;
     let (status, kind) = if rotation {
         let target = "image-v2".to_owned();
@@ -100,7 +100,7 @@ async fn claimed_message_waits_for_published_active_before_fencing_or_starting_a
             update.request.as_mut().unwrap().completed_at = Some(published_at.clone());
             parent.lifecycle.rollback_image = None;
         }
-        parent.lifecycle.cancel_operation();
+        parent.lifecycle.cancel_operation_for_test();
         parent
             .transition(SandboxStatus::Active, published_at, None)
             .unwrap();

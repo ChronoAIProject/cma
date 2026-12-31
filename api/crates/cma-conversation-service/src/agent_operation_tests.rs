@@ -32,7 +32,6 @@ use layer2_core::sandbox::*;
 use layer2_core::{RuntimeCapabilities, RuntimeCapability};
 use layer3_adapter::{ConversationInput, PermissionDecision};
 
-use crate::agent_operation_service::MAX_OPERATION_COMMIT_RETRIES;
 use crate::{AgentMessageOutcome, AgentOperationService};
 
 use fixtures::*;

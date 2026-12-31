@@ -30,7 +30,7 @@ async fn idle_skill_cas_exhaustion_is_unavailable_and_retry_admits_once() {
     ));
     assert_eq!(
         store.commit_attempts.load(Ordering::SeqCst),
-        agent_operation_service::MAX_OPERATION_COMMIT_RETRIES
+        crate::agent_operation_service::MAX_OPERATION_COMMIT_RETRIES
     );
     assert_eq!(
         store.get_agent(&ready.id).await.unwrap(),

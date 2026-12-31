@@ -113,9 +113,9 @@ impl InMemorySandboxStore {
     }
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 impl InMemorySandboxStore {
-    pub(crate) fn with_agent_fixture(agent: Agent) -> Self {
+    pub fn with_agent_fixture(agent: Agent) -> Self {
         agent
             .work
             .validate_resolved_skills(&agent.profile.content.skills)

@@ -679,26 +679,24 @@ async fn deferred_denial_precedes_missing_binding_and_claim_is_one_use() {
         async {
             assert!(matches!(
                 service
-                    .authorize_for_purpose_with_opening_standing(
+                    .authorize_with_deferred_opening_for_test(
                         &context,
                         None,
                         &target,
                         ResourceCapability::ViewDetails,
                         AccessPurpose::Read,
-                        None,
                     )
                     .await,
                 Err(ResourceAccessError::AccountDeletionInProgress)
             ));
             assert!(matches!(
                 service
-                    .authorize_for_purpose_with_opening_standing(
+                    .authorize_with_deferred_opening_for_test(
                         &context,
                         None,
                         &target,
                         ResourceCapability::ViewDetails,
                         AccessPurpose::Read,
-                        None,
                     )
                     .await,
                 Err(ResourceAccessError::Store(

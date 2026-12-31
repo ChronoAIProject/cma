@@ -26,7 +26,7 @@ use layer2_core::sandbox::{
 };
 use layer2_core::sandbox::store::{AgentConversationMutation, AgentStore, SandboxMutationGuard};
 use super::{
-    Agent, AgentLogEntry, AgentLogKind, AgentOperationDelivery, AgentOperationError,
+    Agent, AgentLogEntry, AgentLogKind, AgentOperationError,
     AgentOperationFailure, AgentOperationReceipt, AgentOperationService, AgentStatus, TypedFailure,
 };
 
