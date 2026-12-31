@@ -2619,3 +2619,62 @@ fn agent_attachment_media_type_rejects_encoded_bodies() {
     assert_eq!(attachment_media_type(Some("text/plain"), true), None);
     assert_eq!(attachment_media_type(None, true), None);
 }
+
+#[test]
+fn agent_attachment_problem_keeps_exact_public_refusals() {
+    use cma_api_rest::attachment_upload_rules::{attachment_failure, AttachmentFailure, AttachmentReply};
+
+    assert!(matches!(
+        attachment_failure::<_, u16>(AttachmentFailure::Access("missing resource")),
+        AttachmentReply::Access("missing resource")
+    ));
+    assert!(matches!(
+        attachment_failure::<u8, _>(AttachmentFailure::Capacity("retry later")),
+        AttachmentReply::Capacity("retry later")
+    ));
+    for (failure, status, code, detail) in [
+        (
+            AttachmentFailure::<u8,
+            u16>::Invalid,
+            400,
+            "invalid_attachment", "Attachment metadata or body is invalid.",
+        ),
+        (
+            AttachmentFailure::<u8,
+            u16>::TooLarge,
+            413,
+            "attachment_too_large", "Each attachment may contain at most 20 MiB.",
+        ),
+        (
+            AttachmentFailure::<u8,
+            u16>::NotReady,
+            409,
+            "attachment_agent_not_ready", "The Agent environment must be active before uploading attachments.",
+        ),
+        (
+            AttachmentFailure::<u8,
+            u16>::Unsupported,
+            409,
+            "attachment_runtime_upgrade_required", "This retained runtime does not support persistent attachment uploads. Use an Agent created with a supported runtime.",
+        ),
+        (
+            AttachmentFailure::<u8,
+            u16>::Conflict,
+            409,
+            "attachment_conflict", "The upload key or Agent environment changed. Retry an uncertain upload using the original key and file.",
+        ),
+        (
+            AttachmentFailure::<u8,
+            u16>::Unavailable,
+            503,
+            "attachment_unavailable", "Upload is temporarily unavailable. Retry with the original key and file.",
+        ),
+    ] {
+        let AttachmentReply::Problem(actual_status, actual_code, actual_detail) =
+            attachment_failure(failure)
+        else {
+            panic!("expected an attachment problem");
+        };
+        assert_eq!((actual_status, actual_code, actual_detail), (status, code, detail));
+    }
+}

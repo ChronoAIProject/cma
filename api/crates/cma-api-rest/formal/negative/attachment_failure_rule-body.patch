@@ -1,0 +1,7 @@
+--- a/src/attachment_upload_rules.rs
++++ b/src/attachment_upload_rules.rs
+@@ -145,3 +145,3 @@
+     match failure {
+-        Access(error) => AttachmentReply::Access(error),
++        Access(_) => AttachmentReply::Problem(400, "invalid_attachment", "Attachment metadata or body is invalid."),
+         Capacity(error) => AttachmentReply::Capacity(error),

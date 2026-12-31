@@ -1,7 +1,9 @@
 use cma_api_rest::attachment_upload_rules::{
-    attachment_body_complete, attachment_chunk, attachment_declared_length, attachment_header,
+    attachment_body_complete, attachment_chunk, attachment_declared_length, attachment_failure,
+    attachment_header,
     attachment_media_type, attachment_request_metadata, attachment_upload_body,
-    AttachmentBodyRefusal, AttachmentLengthRefusal, AttachmentMetadataRefusal,
+    AttachmentBodyRefusal, AttachmentFailure, AttachmentLengthRefusal, AttachmentMetadataRefusal,
+    AttachmentReply,
 };
 use vstd::prelude::*;
 
@@ -67,6 +69,16 @@ pub fn check_attachment_media_type(media: &str) {
     let fallback = attachment_media_type(None, false);
     let encoded = attachment_media_type(Some(media), true);
     assert(fallback == Some("application/octet-stream") && encoded.is_none());
+}
+
+pub fn check_attachment_failure(access: u8, capacity: u16) {
+    let access_reply = attachment_failure::<_, u16>(AttachmentFailure::Access(access));
+    let capacity_reply = attachment_failure::<u8, _>(AttachmentFailure::Capacity(capacity));
+    assert(access_reply == AttachmentReply::Access(access)); // checks attachment_failure_rule with attachment_upload_client::check_attachment_failure in agent_attachment_problem_keeps_exact_public_refusals
+    assert(capacity_reply == AttachmentReply::Capacity(capacity));
+    let refused = attachment_failure::<u8, u16>(AttachmentFailure::TooLarge);
+    assert(refused == AttachmentReply::Problem(413, "attachment_too_large",
+        "Each attachment may contain at most 20 MiB."));
 }
 
 }

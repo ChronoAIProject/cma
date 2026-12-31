@@ -3,9 +3,10 @@ use super::idempotency::IdempotencyKey;
 use super::transfer_budget::TransferBudget;
 use crate::{
     attachment_upload_rules::{
-        attachment_body_complete, attachment_chunk, attachment_declared_length, attachment_header,
-        attachment_media_type, attachment_request_metadata, attachment_upload_body,
-        AttachmentBodyRefusal, AttachmentChunk, AttachmentLengthRefusal, AttachmentMetadataRefusal,
+        attachment_body_complete, attachment_chunk, attachment_declared_length, attachment_failure,
+        attachment_header, attachment_media_type, attachment_request_metadata, attachment_upload_body,
+        AttachmentBodyRefusal, AttachmentChunk, AttachmentFailure, AttachmentLengthRefusal,
+        AttachmentMetadataRefusal, AttachmentReply,
     },
     AuthenticatedCaller, AuthenticatedResourceCaller, DelegatedCredential,
 };
@@ -109,7 +110,9 @@ pub(crate) async fn upload(
         Ok(media) => media,
         Err(error) => return error.into_response(),
     };
-    let Some(media) = attachment_media_type(media, headers.contains_key(header::CONTENT_ENCODING)) else {
+    let Some(media) =
+        attachment_media_type(media, headers.contains_key(header::CONTENT_ENCODING))
+    else {
         return AttachmentProblem(AttachmentError::Invalid).into_response();
     };
     let expected = match single_header(&headers, header::CONTENT_LENGTH) {
@@ -223,18 +226,28 @@ async fn read_body(body: Body, expected: Option<usize>) -> Result<Vec<u8>, Attac
 #[derive(Debug)]
 struct AttachmentProblem(AttachmentError);
 impl IntoResponse for AttachmentProblem {
+    // formal: core — Preserve delegated errors or render the exact attachment problem. | attachment_upload_rules::attachment_failure
     fn into_response(self) -> Response {
-        let (status, code, detail) = match self.0 {
-            AttachmentError::RuntimeCapacity(capacity) => return super::problems::runtime_capacity(capacity),
-            AttachmentError::Access(e) => return super::resource_access_problem::ResourceProblem(e).into_response(),
-            AttachmentError::Invalid => (StatusCode::BAD_REQUEST, "invalid_attachment", "Attachment metadata or body is invalid."),
-            AttachmentError::TooLarge => (StatusCode::PAYLOAD_TOO_LARGE, "attachment_too_large", "Each attachment may contain at most 20 MiB."),
-            AttachmentError::NotReady => (StatusCode::CONFLICT, "attachment_agent_not_ready", "The Agent environment must be active before uploading attachments."),
-            AttachmentError::Unsupported => (StatusCode::CONFLICT, "attachment_runtime_upgrade_required", "This retained runtime does not support persistent attachment uploads. Use an Agent created with a supported runtime."),
-            AttachmentError::Conflict => (StatusCode::CONFLICT, "attachment_conflict", "The upload key or Agent environment changed. Retry an uncertain upload using the original key and file."),
-            AttachmentError::Unavailable => (StatusCode::SERVICE_UNAVAILABLE, "attachment_unavailable", "Upload is temporarily unavailable. Retry with the original key and file."),
+        let failure = match self.0 {
+            AttachmentError::Access(error) => AttachmentFailure::Access(error),
+            AttachmentError::RuntimeCapacity(error) => AttachmentFailure::Capacity(error),
+            AttachmentError::Invalid => AttachmentFailure::Invalid,
+            AttachmentError::TooLarge => AttachmentFailure::TooLarge,
+            AttachmentError::NotReady => AttachmentFailure::NotReady,
+            AttachmentError::Unsupported => AttachmentFailure::Unsupported,
+            AttachmentError::Conflict => AttachmentFailure::Conflict,
+            AttachmentError::Unavailable => AttachmentFailure::Unavailable,
         };
-        super::problem_response(status, super::problem_document(status, code, detail, code))
+        match attachment_failure(failure) {
+            AttachmentReply::Access(error) => {
+                super::resource_access_problem::ResourceProblem(error).into_response()
+            }
+            AttachmentReply::Capacity(error) => super::problems::runtime_capacity(error),
+            AttachmentReply::Problem(status, code, detail) => {
+                let status = StatusCode::from_u16(status).expect("valid HTTP attachment status");
+                super::problem_response(status, super::problem_document(status, code, detail, code))
+            }
+        }
     }
 }
 

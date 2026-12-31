@@ -68,4 +68,28 @@ pub open spec fn attachment_media_type_rule(media: Option<&str>, encoded: bool, 
     })
 }
 
+pub open spec fn attachment_failure_rule<A, C>(
+    failure: AttachmentFailure<A, C>, result: AttachmentReply<A, C>,
+) -> bool {
+    match result {
+        AttachmentReply::Access(error) => failure == AttachmentFailure::Access(error),
+        AttachmentReply::Capacity(error) => failure == AttachmentFailure::Capacity(error),
+        AttachmentReply::Problem(status, code, detail) => {
+            &&& ((status == 400 && code == "invalid_attachment"
+                && detail == "Attachment metadata or body is invalid.") <==> (failure is Invalid))
+            &&& ((status == 413 && code == "attachment_too_large"
+                && detail == "Each attachment may contain at most 20 MiB.") <==> (failure is TooLarge))
+            &&& ((status == 409 && code == "attachment_agent_not_ready"
+                && detail == "The Agent environment must be active before uploading attachments.") <==> (failure is NotReady))
+            &&& ((status == 409 && code == "attachment_runtime_upgrade_required"
+                && detail == "This retained runtime does not support persistent attachment uploads. Use an Agent created with a supported runtime.") <==> (failure is Unsupported))
+            &&& ((status == 409 && code == "attachment_conflict"
+                && detail == "The upload key or Agent environment changed. Retry an uncertain upload using the original key and file.") <==> (failure is Conflict))
+            &&& ((status == 503 && code == "attachment_unavailable"
+                && detail == "Upload is temporarily unavailable. Retry with the original key and file.") <==> (failure is Unavailable))
+            &&& !(failure is Access) && !(failure is Capacity)
+        }
+    }
+}
+
 }

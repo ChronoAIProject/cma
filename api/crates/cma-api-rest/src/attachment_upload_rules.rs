@@ -117,3 +117,63 @@ pub fn attachment_media_type(media: Option<&str>, encoded: bool) -> Option<&str>
     }
     Some(media.unwrap_or("application/octet-stream"))
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum AttachmentFailure<A, C> {
+    Access(A),
+    Capacity(C),
+    Invalid,
+    TooLarge,
+    NotReady,
+    Unsupported,
+    Conflict,
+    Unavailable,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum AttachmentReply<A, C> {
+    Access(A),
+    Capacity(C),
+    Problem(u16, &'static str, &'static str),
+}
+
+/// Keep the original delegated failure or select its exact public problem.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures attachment_failure_rule(failure, result)))]
+pub fn attachment_failure<A, C>(failure: AttachmentFailure<A, C>) -> AttachmentReply<A, C> {
+    // HTTP status codes are defined by RFC 9110 §15.
+    use AttachmentFailure::*;
+    match failure {
+        Access(error) => AttachmentReply::Access(error),
+        Capacity(error) => AttachmentReply::Capacity(error),
+        Invalid => AttachmentReply::Problem(
+            400,
+            "invalid_attachment",
+            "Attachment metadata or body is invalid.",
+        ),
+        TooLarge => AttachmentReply::Problem(
+            413,
+            "attachment_too_large",
+            "Each attachment may contain at most 20 MiB.",
+        ),
+        NotReady => AttachmentReply::Problem(
+            409,
+            "attachment_agent_not_ready",
+            "The Agent environment must be active before uploading attachments.",
+        ),
+        Unsupported => AttachmentReply::Problem(
+            409,
+            "attachment_runtime_upgrade_required",
+            "This retained runtime does not support persistent attachment uploads. Use an Agent created with a supported runtime.",
+        ),
+        Conflict => AttachmentReply::Problem(
+            409,
+            "attachment_conflict",
+            "The upload key or Agent environment changed. Retry an uncertain upload using the original key and file.",
+        ),
+        Unavailable => AttachmentReply::Problem(
+            503,
+            "attachment_unavailable",
+            "Upload is temporarily unavailable. Retry with the original key and file.",
+        ),
+    }
+}

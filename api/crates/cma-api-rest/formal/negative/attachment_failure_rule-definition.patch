@@ -1,0 +1,7 @@
+--- a/src/attachment_upload_rules_spec.rs
++++ b/src/attachment_upload_rules_spec.rs
+@@ -74,3 +74,3 @@
+     match result {
+-        AttachmentReply::Access(error) => failure == AttachmentFailure::Access(error),
++        AttachmentReply::Access(_) => failure is Access,
+         AttachmentReply::Capacity(error) => failure == AttachmentFailure::Capacity(error),
