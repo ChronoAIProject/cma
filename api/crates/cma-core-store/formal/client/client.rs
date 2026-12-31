@@ -876,6 +876,7 @@ mod workspaces_client;
 mod stale_turn_evidence_client;
 mod owner_hierarchy_client;
 mod work_publication_client;
+mod workspace_revival_client;
 mod active_receiver_client;
 
 mod image_update_ingress_client;

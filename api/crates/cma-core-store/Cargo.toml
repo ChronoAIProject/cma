@@ -2274,3 +2274,18 @@ items = [
     "work_publication::rules::domain_report",
     "work_publication::rules::renewal_is_covered",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Name the operation that revives the parent of a new Workspace and record its status event in the admission transaction."
+items = [
+    "workspace_revival",
+    "workspace_revival::WorkspaceRevival",
+    "workspace_revival::WorkspaceRevival::operation_id",
+    "workspace_revival::WorkspaceRevival::owner_epoch",
+    "workspace_revival::prepare_workspace_revival",
+    "workspace_revival::record_workspace_revival",
+    "workspace_revival::rules",
+    "workspace_revival::rules::revival_epoch",
+    "workspace_revival::rules::revival_sequence",
+]

@@ -1263,6 +1263,8 @@ mod stale_turn_evidence;
 mod owner_hierarchy;
 #[path = "boundary/work_publication.rs"]
 mod work_publication;
+#[path = "boundary/workspace_revival.rs"]
+mod workspace_revival;
 #[path = "boundary/active_receiver.rs"]
 mod active_receiver;
 
