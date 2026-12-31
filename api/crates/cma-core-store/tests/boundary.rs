@@ -1099,3 +1099,6 @@ mod recovery_carrier_scalars;
 
 #[path = "boundary/recovery_carrier_fields.rs"]
 mod recovery_carrier_fields;
+
+#[path = "boundary/agent_log_capture_tail.rs"]
+mod agent_log_capture_tail;
