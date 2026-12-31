@@ -75,8 +75,8 @@ jobs:
           CMA_OPEN_FIRST_TEXT_SEND: "${{ inputs.profile == 'opening' && '1' || '0' }}"
           PLAYWRIGHT_NO_COPY_PROMPT: "1"
         run: node scripts/ci-browser.mjs
-      - name: "Upload browser failure evidence"
-        if: "failure()"
+      - name: "Upload browser evidence"
+        if: "failure() || (success() && inputs.profile == 'opening')"
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: web-browser-${{ inputs.shard }}-${{ github.run_attempt }}
