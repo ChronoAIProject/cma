@@ -490,7 +490,7 @@ fn deadline(started: Instant, now_ms: i64, expires_ms: i64) -> Result<Instant, O
     let until = started
         .checked_add(Duration::from_millis(remaining))
         .ok_or(OwnershipError::Stale)?;
-    if until <= Instant::now() {
+    if !lease_span_is_live(remaining_ns(until, Instant::now())) {
         Err(OwnershipError::Stale)
     } else {
         Ok(until)

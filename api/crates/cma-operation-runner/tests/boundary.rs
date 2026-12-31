@@ -348,3 +348,6 @@ mod renewal_settlement;
 
 #[path = "ownership/batch_observation.rs"]
 mod batch_observation;
+
+#[path = "ownership/batch_write.rs"]
+mod batch_write;

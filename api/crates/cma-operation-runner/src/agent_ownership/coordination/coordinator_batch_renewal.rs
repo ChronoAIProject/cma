@@ -8,6 +8,9 @@ use super::*;
 use crate::agent_ownership::batch_observation::{
     batch_observation_plan, member_has_batch_capacity, BatchReadObservation, BatchReadPlan,
 };
+use crate::agent_ownership::batch_write::{
+    batch_receipt_count_matches, batch_write_plan, BatchWritePlan,
+};
 use crate::ownership::{
     batch_readback_action, lease_span_is_live, lifecycle_confirmation_valid, lifecycle_renewal_due,
     lifecycle_watch_action, same_lifecycle_claim, same_owner, BatchReadbackAction,
@@ -239,32 +242,31 @@ impl OwnershipCoordinator {
                 OwnershipError::Stale,
             ));
         }
-        match result {
-            Ok(Ok(RenewalBatch::Committed(leases))) => {
+        match batch_write_plan(result.ok()) {
+            BatchWritePlan::Apply(leases) => {
                 self.apply_batch(owners, &leases, heartbeat)?;
                 Ok(BatchOutcome::Settled)
             }
-            Ok(Ok(RenewalBatch::PartialMatchAborted)) if !self.is_ready() => {
+            BatchWritePlan::CheckPartialFallback if !self.is_ready() => {
                 Err(self.maintenance_error("member_batch_deadline", None, OwnershipError::Stale))
             }
-            Ok(Ok(RenewalBatch::PartialMatchAborted)) => Ok(BatchOutcome::PartialMatchAborted),
-            Ok(Err(error)) if !matches!(error, OwnershipError::Unavailable(_)) => {
+            BatchWritePlan::CheckPartialFallback => Ok(BatchOutcome::PartialMatchAborted),
+            BatchWritePlan::Reject(error) => {
                 Err(self.maintenance_error("owner_batch_store", None, error))
             }
-            Ok(Err(OwnershipError::Unavailable(_)))
+            BatchWritePlan::CheckUnconfirmedObservation
                 if self.contains_failures()
                     && self.store.supports_batch_observation()
                     && lease_span_is_live(remaining_ns(until, Instant::now())) =>
             {
                 Ok(BatchOutcome::Unconfirmed)
             }
-            failure => {
-                let reason = if failure.is_err() {
-                    "renewal_call_timeout"
-                } else {
-                    "renewal_store_unavailable"
-                };
-                self.cancel_unconfirmed(owners, reason)?;
+            BatchWritePlan::CheckUnconfirmedObservation => {
+                self.cancel_unconfirmed(owners, "renewal_store_unavailable")?;
+                Ok(BatchOutcome::Settled)
+            }
+            BatchWritePlan::ContainTimedOut => {
+                self.cancel_unconfirmed(owners, "renewal_call_timeout")?;
                 Ok(BatchOutcome::Settled)
             }
         }
@@ -281,6 +283,7 @@ impl OwnershipCoordinator {
         Ok(())
     }
 
+    // formal: core — Check the receipt counts and each exact token and deadline before applying any receipt in the original owner order. | agent_ownership::batch_write::batch_receipt_count_matches
     fn apply_batch(
         &self,
         owners: &[&Arc<Authority>],
@@ -298,7 +301,7 @@ impl OwnershipCoordinator {
                 OwnershipError::Invalid("batch renewal did not return the exact tokens".into()),
             )
         };
-        if by_agent.len() != owners.len() || leases.len() != owners.len() {
+        if !batch_receipt_count_matches(owners.len(), leases.len(), by_agent.len()) {
             return Err(invalid());
         }
         // Validate the whole response before extending any captured authority.

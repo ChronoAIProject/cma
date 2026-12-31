@@ -86,12 +86,7 @@ pub const DEFAULT_MAX_OWNED_AGENTS: u32 = 256;
 
 pub use crate::agent_ownership::coordinator_reconciliation::ReconciliationOwner;
 
-/// A partial match is usable for fallback only after a definite transaction abort.
-#[derive(Debug, PartialEq, Eq)]
-pub enum RenewalBatch {
-    Committed(Vec<OwnershipLease>),
-    PartialMatchAborted,
-}
+pub type RenewalBatch = super::batch_write::RenewalBatchReceipt<Vec<OwnershipLease>>;
 
 /// Failure of a serving heartbeat with a caller-supplied cutoff.
 #[cfg_attr(verus_keep_ghost, verus_verify)]
