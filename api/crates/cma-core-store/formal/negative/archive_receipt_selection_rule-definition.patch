@@ -1,0 +1,9 @@
+--- a/src/retirement_archive/evidence_rules_spec.rs
++++ b/src/retirement_archive/evidence_rules_spec.rs
+@@ -16,5 +16,5 @@
+             && markers@[2]@ == "retirement_archive_manifest_v1"@
+             && markers@[3]@ == "retirement_archive_restore_v1"@
+-            && markers@[4]@ == "retirement_archive_restore_evidence_v1"@,
++            ,
+         Some(None) => result is Hold,
+         Some(Some(retained)) => result matches ReceiptPlan::Verify { origin, request, receipt }

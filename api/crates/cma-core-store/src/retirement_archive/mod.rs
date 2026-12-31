@@ -5,6 +5,8 @@ mod census;
 #[doc(hidden)]
 pub mod census_rules;
 pub mod evidence;
+#[doc(hidden)]
+pub mod evidence_rules;
 pub mod legacy_census;
 mod model;
 pub mod pre_backup_account_census;
