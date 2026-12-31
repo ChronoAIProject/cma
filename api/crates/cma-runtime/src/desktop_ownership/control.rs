@@ -1,9 +1,13 @@
 use super::*;
-use cma_runtime::desktop_custody::{desktop_next_revision, desktop_retire_floor};
 use cma_runtime::desktop_admission::{
-    desktop_can_revoke, desktop_challenge_available, desktop_challenge_target, desktop_new_epoch,
+    desktop_can_revoke, desktop_challenge_available, desktop_challenge_target,
     desktop_renewal_window, desktop_revocation_retained,
 };
+use cma_runtime::desktop_admission_plan::{
+    desktop_challenge_request, desktop_confirmation_mode, desktop_takeover, desktop_takeover_write,
+    DesktopConfirmationMode, DesktopTakeover, DesktopTakeoverWrite,
+};
+use cma_runtime::desktop_custody::desktop_retire_floor;
 use cma_runtime_wire::desktop_ownership::wire::{
     DesktopAcknowledgement, DesktopConfirmation, DESKTOP_RECEIVER_LEASE_MS,
 };
@@ -15,10 +19,11 @@ impl DesktopReceiver {
         &self,
         request: DesktopChallengeRequest,
     ) -> Result<DesktopOwnershipChallenge> {
-        if request.sandbox_id != self.identity.sandbox
-            || request.runtime_id.trim().is_empty()
-            || request.runtime_id.len() > 512
-        {
+        if !desktop_challenge_request(
+            &request.sandbox_id,
+            &self.identity.sandbox,
+            &request.runtime_id,
+        ) {
             return Err(refused());
         }
         let mut state = self.state.lock().unwrap();
@@ -80,47 +85,58 @@ impl DesktopReceiver {
             {
                 return Err(refused());
             }
-            let renewal = challenge.request.previous.is_some();
-            if let Some(previous) = challenge.request.previous {
-                if !same_session(&previous, &owner)
-                    || !self.live(&state, &owner)
-                    || !desktop_renewal_window(
-                        state
-                            .record
-                            .as_ref()
-                            .map(|record| (record.owner.issued_at_ms, record.owner.expires_at_ms)),
-                        (owner.issued_at_ms, owner.expires_at_ms),
-                    )
-                {
-                    return Err(refused());
+            let renewal = match desktop_confirmation_mode(challenge.request.previous) {
+                DesktopConfirmationMode::Renewal(previous) => {
+                    if !same_session(&previous, &owner)
+                        || !self.live(&state, &owner)
+                        || !desktop_renewal_window(
+                            state.record.as_ref().map(|record| {
+                                (record.owner.issued_at_ms, record.owner.expires_at_ms)
+                            }),
+                            (owner.issued_at_ms, owner.expires_at_ms),
+                        )
+                    {
+                        return Err(refused());
+                    }
+                    true
                 }
-            } else {
-                if !desktop_new_epoch(
-                    state.record.as_ref().map(|record| record.owner.epoch),
-                    owner.epoch,
-                ) {
-                    return Err(refused());
+                DesktopConfirmationMode::Fresh => {
+                    // A pending drain needs a tombstone before its first await:
+                    // cancellation cannot reopen legacy or retry this epoch.
+                    match desktop_takeover(
+                        state.record.as_ref().map(|record| record.owner.epoch),
+                        desktop_session(&owner),
+                        state.revision,
+                    ) {
+                        DesktopTakeover::Stale => return Err(refused()),
+                        DesktopTakeover::ClearDeadlineAndRefuse => {
+                            state.deadline = None;
+                            return Err(refused());
+                        }
+                        DesktopTakeover::Advance(next) => {
+                            state.deadline = None;
+                            state.revision = next;
+                        }
+                    }
+                    state.challenges.clear();
+                    self.changed.send_replace(());
+                    if matches!(
+                        desktop_takeover_write(tasks.is_empty()),
+                        DesktopTakeoverWrite::TombstoneBeforeDrain
+                    ) {
+                        self.persist(
+                            &mut state,
+                            Record {
+                                version: 1,
+                                receiver: self.identity.clone(),
+                                owner: owner.clone(),
+                                retired: true,
+                            },
+                        )?;
+                    }
+                    false
                 }
-                // A pending drain needs a tombstone before its first await:
-                // cancellation cannot reopen legacy or retry this epoch. With
-                // no prior tasks, the final durable write can install directly
-                // while this same admission lock excludes new registrations.
-                state.deadline = None;
-                state.revision = desktop_next_revision(state.revision).ok_or_else(refused)?;
-                state.challenges.clear();
-                self.changed.send_replace(());
-                if !tasks.is_empty() {
-                    self.persist(
-                        &mut state,
-                        Record {
-                            version: 1,
-                            receiver: self.identity.clone(),
-                            owner: owner.clone(),
-                            retired: true,
-                        },
-                    )?;
-                }
-            }
+            };
             (challenge.deadline, renewal)
         };
         if !renewal {

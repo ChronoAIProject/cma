@@ -31,3 +31,5 @@ pub mod workspace_receipt_path;
 pub mod desktop_process_identity;
 #[path = "desktop_ownership/custody.rs"]
 pub mod desktop_custody;
+#[path = "desktop_ownership/admission_plan.rs"]
+pub mod desktop_admission_plan;

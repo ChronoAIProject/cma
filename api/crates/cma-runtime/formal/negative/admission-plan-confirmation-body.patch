@@ -1,0 +1,5 @@
+--- a/src/desktop_ownership/admission_plan.rs
++++ b/src/desktop_ownership/admission_plan.rs
+@@ -50,1 +50,1 @@
+-        Some(owner) => DesktopConfirmationMode::Renewal(owner),
++        Some(_owner) => DesktopConfirmationMode::Fresh,

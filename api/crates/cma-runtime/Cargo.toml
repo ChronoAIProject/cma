@@ -963,6 +963,29 @@ items = [
     "desktop_custody::DesktopSessionStep::CheckOwner::0",
 ]
 
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Decide desktop receiver challenge admission and ordered takeover effects."
+items = [
+    "desktop_admission_plan",
+    "desktop_admission_plan::desktop_challenge_request",
+    "desktop_admission_plan::DesktopConfirmationMode",
+    "desktop_admission_plan::DesktopConfirmationMode::Fresh",
+    "desktop_admission_plan::DesktopConfirmationMode::Renewal",
+    "desktop_admission_plan::DesktopConfirmationMode::Renewal::0",
+    "desktop_admission_plan::desktop_confirmation_mode",
+    "desktop_admission_plan::DesktopTakeover",
+    "desktop_admission_plan::DesktopTakeover::Stale",
+    "desktop_admission_plan::DesktopTakeover::ClearDeadlineAndRefuse",
+    "desktop_admission_plan::DesktopTakeover::Advance",
+    "desktop_admission_plan::DesktopTakeover::Advance::0",
+    "desktop_admission_plan::desktop_takeover",
+    "desktop_admission_plan::DesktopTakeoverWrite",
+    "desktop_admission_plan::DesktopTakeoverWrite::TombstoneBeforeDrain",
+    "desktop_admission_plan::DesktopTakeoverWrite::InstallDirectly",
+    "desktop_admission_plan::desktop_takeover_write",
+]
+
 [[package.metadata.cma.does_not]]
 check = "person"
 text = "Keep control-plane storage, Agent Manager public traffic, provider-specific transcript interpretation, and domain admission outside the supervisor."

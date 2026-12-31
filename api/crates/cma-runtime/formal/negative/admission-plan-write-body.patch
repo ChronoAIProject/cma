@@ -1,0 +1,5 @@
+--- a/src/desktop_ownership/admission_plan.rs
++++ b/src/desktop_ownership/admission_plan.rs
+@@ -86,1 +86,1 @@
+-    if tasks_empty {
++    if !tasks_empty {

@@ -1,3 +1,5 @@
+#[path = "boundary/desktop_admission_plan.rs"]
+mod desktop_admission_plan;
 #[path = "boundary/desktop_custody.rs"]
 mod desktop_custody;
 #[path = "boundary/desktop_process_identity.rs"]
