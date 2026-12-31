@@ -98,6 +98,114 @@ pub(super) fn confirms_choices(operation: ChoiceConfirmation, observed: bool) ->
         )
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub(super) struct RestartSettings<'a> {
+    pub(super) model: &'a str,
+    pub(super) effort: u8,
+    pub(super) permission: u8,
+    pub(super) system_prompt: Option<&'a str>,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub(super) struct RestartIdentity<'a> {
+    pub(super) agent: &'a str,
+    pub(super) created_at: &'a str,
+    pub(super) settings: Option<RestartSettings<'a>>,
+    pub(super) boot: &'a str,
+    pub(super) provision_generation: u64,
+    pub(super) operation: &'a str,
+    pub(super) conversation: &'a str,
+    pub(super) authority_fence: u64,
+}
+
+/// Accept only the exact Restart attachment at the next conversation generation.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures restart_receipt(actual, expected, before_generation, actual_generation, applied_revision, result)))]
+pub(super) fn restart_receipt_matches(
+    actual: RestartIdentity<'_>,
+    expected: RestartIdentity<'_>,
+    before_generation: Option<u64>,
+    actual_generation: u64,
+    applied_revision: Option<u64>,
+) -> bool {
+    let settings_match = match (actual.settings, expected.settings) {
+        (None, None) => true,
+        (Some(actual), Some(expected)) => {
+            actual.model == expected.model
+                && actual.effort == expected.effort
+                && actual.permission == expected.permission
+                && match (actual.system_prompt, expected.system_prompt) {
+                    (None, None) => true,
+                    (Some(actual), Some(expected)) => actual == expected,
+                    _ => false,
+                }
+        }
+        _ => false,
+    };
+    let generation_matches = match before_generation {
+        Some(previous) => previous < u64::MAX && actual_generation == previous + 1,
+        None => false,
+    };
+    actual.agent == expected.agent
+        && actual.created_at == expected.created_at
+        && settings_match
+        && applied_revision.is_none()
+        && actual.boot == expected.boot
+        && actual.provision_generation == expected.provision_generation
+        && actual.operation == expected.operation
+        && actual.conversation == expected.conversation
+        && generation_matches
+        && actual.authority_fence == expected.authority_fence
+}
+
+/// Read a nonnegative revision only from an applied receipt.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures applied_revision_receipt(tag, revision, result)))]
+pub(super) fn applied_revision_from_receipt(
+    tag: Option<&str>,
+    revision: Option<i64>,
+) -> Option<u64> {
+    match (tag, revision) {
+        (Some(tag), Some(revision)) if tag == "applied" && revision >= 0 => Some(revision as u64),
+        _ => None,
+    }
+}
+
+/// A batch confirms choices when any delivery observed settings or context execution.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures batch_confirmation(deliveries, result)))]
+pub(super) fn confirms_choice_batch(deliveries: &[(ChoiceConfirmation, bool)]) -> bool {
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            index <= deliveries.len(),
+            forall|i: int| 0 <= i < index ==> !observed_choice(#[trigger] deliveries@[i]),
+        decreases deliveries.len() - index,
+    ))]
+    while index < deliveries.len() {
+        let (operation, observed) = deliveries[index];
+        if confirms_choices(operation, observed) {
+            return true;
+        }
+        index += 1;
+    }
+    false
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub(super) enum ConfirmationUpdate<T> {
+    NoOp,
+    Write { receipt: T },
+    ClearNull,
+}
+
+/// A confirmed write replaces the receipt or explicitly clears it if unavailable.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures confirmation_update_rule(confirmed, receipt, result)))]
+pub(super) fn confirmation_update<T>(confirmed: bool, receipt: Option<T>) -> ConfirmationUpdate<T> {
+    match (confirmed, receipt) {
+        (true, Some(receipt)) => ConfirmationUpdate::Write { receipt },
+        (true, None) => ConfirmationUpdate::ClearNull,
+        (false, _) => ConfirmationUpdate::NoOp,
+    }
+}
+
 /// A fresh native reopen may apply the choices before publishing an idle writer.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures retained_reopen(reopened, applied, active, result)))]
 pub(crate) fn restore_choices_on_native_reopen(

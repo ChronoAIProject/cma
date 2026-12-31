@@ -33,7 +33,58 @@ pub(super) open spec fn observation_identity(
 }
 
 pub(super) open spec fn confirmation_effect(operation: ChoiceConfirmation, observed: bool, result: bool) -> bool {
-    result == (observed && !(operation is Other))
+    result == observed_choice((operation, observed))
+}
+
+pub(super) open spec fn observed_choice(delivery: (ChoiceConfirmation, bool)) -> bool {
+    delivery.1 && !(delivery.0 is Other)
+}
+
+pub(super) open spec fn restart_choices(settings: Option<RestartSettings>) -> Option<(Seq<char>, u8, u8, Option<Seq<char>>)> {
+    match settings {
+        None => None,
+        Some(settings) => Some((settings.model@, settings.effort, settings.permission,
+            match settings.system_prompt { None => None, Some(prompt) => Some(prompt@) })),
+    }
+}
+
+pub(super) open spec fn restart_receipt(
+    actual: RestartIdentity, expected: RestartIdentity, before_generation: Option<u64>,
+    actual_generation: u64, applied_revision: Option<u64>, result: bool,
+) -> bool {
+    let actual_identity = (actual.agent@, actual.created_at@, restart_choices(actual.settings),
+        actual.boot@, actual.provision_generation, actual.operation@, actual.conversation@,
+        actual.authority_fence);
+    let expected_identity = (expected.agent@, expected.created_at@, restart_choices(expected.settings),
+        expected.boot@, expected.provision_generation, expected.operation@, expected.conversation@,
+        expected.authority_fence);
+    result == (actual_identity == expected_identity && applied_revision is None
+        && before_generation is Some
+        && actual_generation as int == before_generation->Some_0 as int + 1)
+}
+
+pub(super) open spec fn applied_revision_receipt(tag: Option<&str>, revision: Option<i64>, result: Option<u64>) -> bool {
+    if tag is Some && tag->Some_0@ == "applied"@ && revision is Some && revision->Some_0 >= 0 {
+        result is Some && result->Some_0 as int == revision->Some_0 as int
+    } else {
+        result is None
+    }
+}
+
+pub(super) open spec fn batch_confirmation(deliveries: &[(ChoiceConfirmation, bool)], result: bool) -> bool {
+    result == exists|i: int| 0 <= i < deliveries@.len() && observed_choice(#[trigger] deliveries@[i])
+}
+
+pub(super) open spec fn confirmation_update_rule<T>(confirmed: bool, receipt: Option<T>, result: ConfirmationUpdate<T>) -> bool {
+    if !confirmed {
+        result is NoOp
+    } else {
+        match (receipt, result) {
+            (Some(value), ConfirmationUpdate::Write { receipt }) => receipt == value,
+            (None, ConfirmationUpdate::ClearNull) => true,
+            _ => false,
+        }
+    }
 }
 
 pub(super) open spec fn retained_reopen(reopened: bool, applied: bool, active: bool, result: bool) -> bool {
