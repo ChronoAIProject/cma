@@ -10,6 +10,7 @@ qualification-hooks = ["cma-sandbox-adapter/qualification-hooks"]
 
 [dependencies]
 async-trait.workspace = true
+cma-kit-mongo = { path = "../cma-kit-mongo" }
 cma-operation.workspace = true
 cma-runtime-wire = { path = "../cma-runtime-wire" }
 cma-sandbox-adapter = { path = "../cma-sandbox-adapter" }
@@ -1296,6 +1297,7 @@ items = [
     "fenced_timeout::rollback_finality_read",
     "fenced_timeout::rollback_fence_cause",
     "fenced_timeout::refreshed_timeout_custody",
+    "fenced_timeout::startup_readback_confirmation",
     "fenced_timeout::require_startup_open_material",
     "fenced_timeout::StartupOpenMaterialRefusal",
     "fenced_timeout::StartupOpenMaterialRefusal::StaleFence",

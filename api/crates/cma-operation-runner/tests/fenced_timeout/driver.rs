@@ -1,18 +1,33 @@
 use cma_operation_runner::fenced_timeout::{
     agent_reply_slot, quiescence_evidence_matches, require_startup_open_material,
     require_startup_open_pin, retry_wake_ms, startup_agent_slot, startup_notice_action,
-    startup_purge_action, startup_purge_custody, startup_purge_reservation, startup_receipt_to_attach,
-    startup_receipt_to_record,
+    startup_purge_action, startup_purge_custody, startup_purge_reservation, startup_readback_confirmation,
+    startup_receipt_to_attach, startup_receipt_to_record,
     startup_worktree_rollback_evidence, startup_worktree_rollback_scope, Confirmed, ExecError,
     FencedTimeoutGuard, OperationContext, OperationResource, Outcome, QuiescenceAuthority,
     QuiescenceEvidence, QuiescenceProof, QuiescenceTarget, RollbackCause, StartupNoticeAction,
     StartupAgentSlot, StartupOpenMaterialRefusal, StartupOpenPinRefusal, StartupPurgeAction,
     StartupPurgeCustody, StartupPurgeReservation, TimeoutError, TimeoutPersistence,
 };
+use cma_kit_mongo::transactions::CommitResolution;
 use cma_sandbox_domain::lease::{ActiveOpLease, MajorOpKind, OpExecPhase};
 use cma_types::SandboxId;
 use std::{collections::VecDeque, sync::Mutex};
 use tokio::time::Instant;
+
+#[test]
+fn startup_readback_requires_commit_and_current_scope() {
+    for (commit, scope_current, expected) in [
+        (CommitResolution::Committed, true, Some(Confirmed::Replayed(73))),
+        (CommitResolution::Committed, false, Some(Confirmed::Superseded)),
+        (CommitResolution::Retry("retry"), true, None),
+        (CommitResolution::Unknown("unknown"), true, None),
+        (CommitResolution::Failed("failed"), true, None),
+        (CommitResolution::Unknown("unknown"), false, None),
+    ] {
+        assert_eq!(startup_readback_confirmation(commit, scope_current, 73), expected);
+    }
+}
 
 #[test]
 fn startup_open_material_keeps_unavailable_distinct_from_stale_custody() {

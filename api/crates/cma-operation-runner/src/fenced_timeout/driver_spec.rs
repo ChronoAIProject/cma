@@ -139,6 +139,17 @@ pub open spec fn startup_open_material_result<M, E>(
     }
 }
 
+pub open spec fn startup_readback_confirmation_result<T, E>(
+    commit: CommitResolution<E>, scope_current: bool, receipt: T, result: Option<Confirmed<T>>,
+) -> bool {
+    match result {
+        Some(Confirmed::Replayed(observed)) => commit is Committed && scope_current && observed == receipt,
+        Some(Confirmed::Superseded) => commit is Committed && !scope_current,
+        None => !(commit is Committed),
+        Some(Confirmed::Applied(_)) | Some(Confirmed::StaleFence) => false,
+    }
+}
+
 pub open spec fn startup_open_pin_result<E>(
     written: Result<Confirmed<()>, E>, result: Result<(), StartupOpenPinRefusal<E>>,
 ) -> bool {

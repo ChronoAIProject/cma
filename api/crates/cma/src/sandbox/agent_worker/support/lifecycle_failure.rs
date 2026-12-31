@@ -1,7 +1,7 @@
 //! Prepare and publish the original outcome of one failed lifecycle step.
 use cma_operation_runner::fenced_timeout::{
-    startup_agent_slot, startup_purge_custody, startup_purge_reservation, StartupAgentSlot,
-    StartupPurgeCustody, StartupPurgeReservation,
+    startup_agent_slot, startup_purge_custody, startup_purge_reservation, startup_readback_confirmation,
+    StartupAgentSlot, StartupPurgeCustody, StartupPurgeReservation,
 };
 use super::effects::{AgentOperationClaim, AgentPurgePlan};
 use super::*;
@@ -328,20 +328,14 @@ fn unconfirmed_startup_write() -> SandboxStoreError {
     SandboxStoreError::Unavailable("Agent startup write outcome is unconfirmed".into())
 }
 
+// formal: core — Classify the exact snapshot commit and sampled scope before mapping an unconfirmed read to the Store error. | fenced_timeout::driver::startup_readback_confirmation
 pub(in crate::sandbox) fn confirm_startup_readback<T>(
     commit: CommitResolution<mongodb::error::Error>,
     scope_is_current: bool,
     value: T,
 ) -> Result<Confirmed<T>, SandboxStoreError> {
-    match commit {
-        CommitResolution::Committed if scope_is_current => Ok(Confirmed::Replayed(value)),
-        CommitResolution::Committed => Ok(Confirmed::Superseded),
-        // A failed readback cannot prove that the original write aborted,
-        // even when the readback itself is safe to retry.
-        CommitResolution::Retry(_) | CommitResolution::Unknown(_) | CommitResolution::Failed(_) => {
-            Err(unconfirmed_startup_write())
-        }
-    }
+    // An unsuccessful readback leaves the original write outcome uncertain.
+    startup_readback_confirmation(commit, scope_is_current, value).ok_or_else(unconfirmed_startup_write)
 }
 
 impl AgentOperationClaim {

@@ -12,6 +12,7 @@ use super::{
     RollbackAuthority, RollbackCauseKind, RollbackFinality, RollbackReceiver,
 };
 use super::{OperationContext, QuiescenceTarget};
+use cma_kit_mongo::transactions::CommitResolution;
 use cma_sandbox_domain::lease::{MajorOpKind, OpExecPhase};
 use serde::{Deserialize, Serialize};
 use tokio::time::Instant;
@@ -309,6 +310,20 @@ pub enum Confirmed<T> {
     Replayed(T),
     StaleFence,
     Superseded,
+}
+
+/// Rule — Only a committed readback under current scope can replay the observed receipt.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures startup_readback_confirmation_result(commit, scope_current, receipt, result)))]
+pub fn startup_readback_confirmation<T, E>(
+    commit: CommitResolution<E>,
+    scope_current: bool,
+    receipt: T,
+) -> Option<Confirmed<T>> {
+    match commit {
+        CommitResolution::Committed if scope_current => Some(Confirmed::Replayed(receipt)),
+        CommitResolution::Committed => Some(Confirmed::Superseded),
+        CommitResolution::Retry(_) | CommitResolution::Unknown(_) | CommitResolution::Failed(_) => None,
+    }
 }
 
 /// A refusal to send Open after attempting to pin its request.

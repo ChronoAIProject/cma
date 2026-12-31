@@ -2,17 +2,39 @@ use cma_operation_runner::fenced_timeout::{
     refreshed_timeout_custody, require_startup_open_material, require_startup_open_pin,
     rollback_fence_cause, rollback_finality_read,
     startup_agent_slot, startup_notice_action, startup_purge_action, startup_purge_custody,
-    startup_purge_reservation, startup_worktree_rollback_evidence, QuiescenceTarget as StartupSlotTarget,
+    startup_purge_reservation, startup_readback_confirmation, startup_worktree_rollback_evidence,
+    QuiescenceTarget as StartupSlotTarget,
     startup_worktree_rollback_scope,
     startup_receipt_to_attach, startup_receipt_to_record, Outcome as TimeoutOutcome,
-    RollbackCause, StartupNoticeAction, StartupOpenMaterialRefusal, StartupOpenPinRefusal,
-    StartupPurgeAction,
-    StartupPurgeCustody, StartupPurgeReservation,
+    Confirmed as StartupReadbackConfirmed, RollbackCause, StartupNoticeAction, StartupOpenMaterialRefusal,
+    StartupOpenPinRefusal, StartupPurgeAction, StartupPurgeCustody, StartupPurgeReservation,
 };
 
 use cma_sandbox_domain::lease::OpExecPhase as StartupRollbackPhase;
+use cma_kit_mongo::transactions::CommitResolution as StartupCommitResolution;
 
 verus! {
+
+pub fn check_startup_readback_confirmation<T, E>(
+    commit: StartupCommitResolution<E>, current: bool, receipt: T,
+) {
+    let ghost original = commit;
+    let result = startup_readback_confirmation(commit, current, receipt);
+    let replayed = startup_readback_confirmation(StartupCommitResolution::<u8>::Committed, true, 73u64);
+    let displaced = startup_readback_confirmation(StartupCommitResolution::<u8>::Committed, false, 73u64);
+    let retry = startup_readback_confirmation(StartupCommitResolution::Retry(3u8), true, 73u64);
+    let unknown = startup_readback_confirmation(StartupCommitResolution::Unknown(4u8), true, 73u64);
+    let failed = startup_readback_confirmation(StartupCommitResolution::Failed(5u8), true, 73u64);
+    let ghost orphaned = result matches Some(StartupReadbackConfirmed::Superseded);
+    let ghost same_receipt = result matches Some(StartupReadbackConfirmed::Replayed(saved)) && saved == receipt;
+    let ghost expected = (orphaned <==> original is Committed && !current)
+        && (same_receipt <==> original is Committed && current)
+        && (result is None <==> !(original is Committed))
+        && displaced == Some(StartupReadbackConfirmed::Superseded)
+        && replayed == Some(StartupReadbackConfirmed::Replayed(73u64))
+        && retry is None && unknown is None && failed is None;
+    assert(expected); // checks startup_readback_confirmation_result with check_startup_readback_confirmation in fenced_timeout::driver::startup_readback_requires_commit_and_current_scope
+}
 
 pub fn check_startup_agent_slot(target: &StartupSlotTarget) {
     let result = startup_agent_slot(target);

@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/driver.rs
++++ b/src/fenced_timeout/driver.rs
+@@ -323,3 +323,3 @@
+         CommitResolution::Committed if scope_current => Some(Confirmed::Replayed(receipt)),
+-        CommitResolution::Committed => Some(Confirmed::Superseded),
++        CommitResolution::Committed => Some(Confirmed::StaleFence),
+         CommitResolution::Retry(_) | CommitResolution::Unknown(_) | CommitResolution::Failed(_) => None,
