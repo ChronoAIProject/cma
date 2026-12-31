@@ -9,7 +9,6 @@ mod admin_view;
 pub(crate) mod bridge;
 pub(crate) mod cold;
 pub(crate) mod commit_events;
-pub(crate) mod custody;
 pub(crate) mod failpoints;
 pub(crate) mod metrics;
 pub(crate) mod ports;
@@ -28,6 +27,12 @@ mod tests;
 pub(crate) use tests::test_pool_configuration;
 
 use std::pin::Pin;
+
+type ProviderAuthority = cma_pools::provider_authority::Authority<
+    ports::PoolTargetRecord,
+    ports::WarmPoolV2Error,
+    crate::telemetry::evidence::Stamp,
+>;
 
 use tokio::sync::futures::Notified;
 use tokio::sync::Notify;

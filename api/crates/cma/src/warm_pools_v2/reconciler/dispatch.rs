@@ -26,16 +26,16 @@
 //! permit reports `waiting_mutation` with the permit's identity.
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use cma_pools::custody::{has_provider_margin, remaining_ms};
+use cma_pools::custody::{has_provider_margin, remaining_ms, Refusal, MIN_REMAINING_MS};
 use layer2_core::warm_pool::{PermitAdmission, PoolMutationPermit, PoolOpLease};
 use layer3_adapter::agent_sandbox::PoolReconcileTrace;
 use tokio::time::Instant;
 
 use super::super::commit_events::{LeasedAttempt, ProviderAttempt, RecordAttempt};
-use super::super::custody::{Authority, Refusal, MIN_REMAINING_MS};
 use super::super::ports::{
-    MutationRequest, PoolControlError, PoolReconcile, PoolTargetRecord, WarmPoolV2Error,
+    MutationRequest, PoolControlError, PoolReconcile, PoolStore, PoolTargetRecord, WarmPoolV2Error,
 };
+use super::super::ProviderAuthority;
 use super::{Converge, PoolTargetReconciler};
 use crate::telemetry::evidence::{process, Stamp};
 
@@ -57,6 +57,20 @@ impl PassClock {
     }
 }
 
+async fn read_provider_authority(
+    store: &dyn PoolStore,
+    pool_id: &str,
+    lease: &PoolOpLease,
+    now_ms: i64,
+    source: &'static str,
+) -> ProviderAuthority {
+    let read = store.pool_target(pool_id).await;
+    let read_at = Stamp::now();
+    ProviderAuthority::read(read, read_at, source, lease, now_ms, |record| {
+        (&record.target, record.last_op_fence)
+    })
+}
+
 impl PoolTargetReconciler {
     /// Admit, dispatch and record one leased reconcile.
     pub(super) async fn dispatch(
@@ -72,12 +86,12 @@ impl PoolTargetReconciler {
         let mut trace = PoolReconcileTrace::default();
         let unattempted = ProviderAttempt::NotAttempted;
         let unexecuted = RecordAttempt::Unexecuted;
-        let authority = Authority::read(
+        let authority = read_provider_authority(
             store,
             pool_id,
             lease,
             clock.now(),
-            Authority::BEFORE_PROVIDER,
+            ProviderAuthority::BEFORE_PROVIDER,
         )
         .await;
         if authority.refusal.is_some() {
@@ -107,8 +121,8 @@ impl PoolTargetReconciler {
             PermitAdmission::Refused => Some((Refusal::AdmissionRefused, None)),
         };
         if let Some((refusal, pending)) = refusal {
-            let source = Authority::AFTER_PERMIT_REFUSAL;
-            let reread = Authority::read(store, pool_id, lease, clock.now(), source).await;
+            let source = ProviderAuthority::AFTER_PERMIT_REFUSAL;
+            let reread = read_provider_authority(store, pool_id, lease, clock.now(), source).await;
             let refused = reread.refused(refusal);
             let label = if pending.is_some() {
                 "pending"

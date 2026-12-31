@@ -8,92 +8,115 @@
 //! names its lease with time to spare and retirement has not begun. The read
 //! only refuses early: the permit admission that follows is the write ordered
 //! with retirement (`reconciler::dispatch`).
-use cma_pools::custody::{current_fence, remaining_ms};
-use layer2_core::warm_pool::PoolOpLease;
-
-pub(crate) use cma_pools::custody::{Refusal, MIN_REMAINING_MS};
-
-use super::ports::{PoolStore, PoolTargetRecord, WarmPoolV2Error};
-use crate::telemetry::evidence::Stamp;
+use crate::custody::{current_fence, decide, remaining_ms, Refusal};
+use crate::warm_pool::{PoolOpLease, WarmPoolTarget};
 
 /// One read of the durable target before the provider, and what it allows.
-pub(crate) struct Authority {
+pub struct Authority<R, E, S> {
     /// The read this authority came from.
-    pub(crate) source: &'static str,
+    pub source: &'static str,
     /// `None` while the attempt may write.
-    pub(crate) refusal: Option<Refusal>,
-    pub(crate) record: Option<PoolTargetRecord>,
-    pub(crate) error: Option<WarmPoolV2Error>,
+    pub refusal: Option<Refusal>,
+    pub record: Option<R>,
+    pub error: Option<E>,
     /// The greatest fence the record names, in its history or its current lease.
-    pub(crate) current_fence: Option<u64>,
+    pub current_fence: Option<u64>,
     /// How long the record's lease still runs on the attempt's pass clock.
-    pub(crate) remaining_ms: Option<i64>,
+    pub remaining_ms: Option<i64>,
     /// When the read returned.
-    pub(crate) read_at: Stamp,
+    pub read_at: S,
 }
 
-impl Authority {
+impl<R, E, S> Authority<R, E, S> {
     /// The read after any hold and before permit admission.
-    pub(crate) const BEFORE_PROVIDER: &'static str = "store_read_before_provider";
+    pub const BEFORE_PROVIDER: &'static str = "store_read_before_provider";
     /// The read after the target refused a permit.
-    pub(crate) const AFTER_PERMIT_REFUSAL: &'static str = "store_read_after_permit_refusal";
+    pub const AFTER_PERMIT_REFUSAL: &'static str = "store_read_after_permit_refusal";
 
-    /// Read `pool_id`'s target and decide whether `lease` may still write.
-    /// `now_ms` is the attempt's pass clock at the read.
-    pub(crate) async fn read(
-        store: &dyn PoolStore,
-        pool_id: &str,
+    /// Interpret the completed read using the target and fence on that same row.
+    pub fn read(
+        read: Result<Option<R>, E>,
+        read_at: S,
+        source: &'static str,
         lease: &PoolOpLease,
         now_ms: i64,
-        source: &'static str,
+        target_and_fence: fn(&R) -> (&WarmPoolTarget, u64),
     ) -> Self {
-        let read = store.pool_target(pool_id).await;
-        let read_at = Stamp::now();
-        let (record, error) = match read {
-            Ok(record) => (record, None),
-            Err(error) => (None, Some(error)),
-        };
-        let refusal = match &error {
-            Some(_) => Some(Refusal::ReadFailed),
-            None => decide(record.as_ref(), lease, now_ms).err(),
-        };
+        let observation = read
+            .as_ref()
+            .map(|record| record.as_ref().map(target_and_fence));
+        let facts = observe_provider_authority(observation, lease, now_ms);
+        let (record, error) = split_authority_read(read);
         Self {
             source,
-            refusal,
-            current_fence: record
-                .as_ref()
-                .map(|record| current_fence(record.last_op_fence, record.target.op_lease.as_ref())),
-            remaining_ms: record
-                .as_ref()
-                .and_then(|record| record.target.op_lease.as_ref())
-                .map(|held| remaining_ms(held.lease_until_ms, now_ms)),
+            refusal: facts.refusal,
             record,
             error,
+            current_fence: facts.current_fence,
+            remaining_ms: facts.remaining_ms,
             read_at,
         }
     }
 
     /// This authority, refused for `refusal` unless the read already refused.
-    pub(crate) fn refused(mut self, refusal: Refusal) -> Self {
-        self.refusal = self.refusal.or(Some(refusal));
+    pub fn refused(mut self, refusal: Refusal) -> Self {
+        self.refusal = prefer_read_refusal(self.refusal, refusal);
         self
     }
 
     /// The verdict's label: `held`, or the refusal.
-    pub(crate) fn verdict(&self) -> &'static str {
-        self.refusal.map_or("held", Refusal::as_str)
+    pub fn verdict(&self) -> &'static str {
+        authority_verdict(self.refusal)
     }
 }
 
-/// Project the durable row to the facts used by the custody rule.
-pub(crate) fn decide(
-    record: Option<&PoolTargetRecord>,
+struct AuthorityFacts {
+    refusal: Option<Refusal>,
+    current_fence: Option<u64>,
+    remaining_ms: Option<i64>,
+}
+
+fn observe_provider_authority<E>(
+    observation: Result<Option<(&WarmPoolTarget, u64)>, &E>,
     lease: &PoolOpLease,
     now_ms: i64,
-) -> Result<(), Refusal> {
-    cma_pools::custody::decide(
-        record.map(|record| (&record.target, record.last_op_fence)),
-        lease,
-        now_ms,
-    )
+) -> AuthorityFacts {
+    match observation {
+        Err(_) => AuthorityFacts {
+            refusal: Some(Refusal::ReadFailed),
+            current_fence: None,
+            remaining_ms: None,
+        },
+        Ok(None) => AuthorityFacts {
+            refusal: Some(Refusal::TargetAbsent),
+            current_fence: None,
+            remaining_ms: None,
+        },
+        Ok(Some((target, last_fence))) => {
+            let held = target.op_lease.as_ref();
+            AuthorityFacts {
+                refusal: decide(Some((target, last_fence)), lease, now_ms).err(),
+                current_fence: Some(current_fence(last_fence, held)),
+                remaining_ms: held.map(|lease| remaining_ms(lease.lease_until_ms, now_ms)),
+            }
+        }
+    }
+}
+
+fn split_authority_read<R, E>(read: Result<Option<R>, E>) -> (Option<R>, Option<E>) {
+    match read {
+        Ok(record) => (record, None),
+        Err(error) => (None, Some(error)),
+    }
+}
+
+fn prefer_read_refusal(prior: Option<Refusal>, fallback: Refusal) -> Option<Refusal> {
+    prior.or(Some(fallback))
+}
+
+fn authority_verdict(refusal: Option<Refusal>) -> &'static str {
+    match refusal {
+        None => "held",
+        Some(refusal) => refusal.as_str(),
+    }
 }
