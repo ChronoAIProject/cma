@@ -1,6 +1,7 @@
 //! Retain streams, never resource authority. Checkout always precedes a fresh Pod proof.
 use super::*;
 use crate::agent_sandbox::PodBinding;
+use cma_sandbox_adapter::receiver_renewal::{RenewalPod, RenewalPodIp};
 use std::sync::Mutex as StdMutex;
 use tokio::sync::{watch, OwnedMutexGuard};
 
@@ -154,15 +155,7 @@ impl NativeHttpSlot {
     }
 
     pub(super) fn reusable_for(&self, lane: NativeHttpLane) -> bool {
-        let bound = self.identity.request_sha256.is_some() && self.identity.sandbox_id.is_some();
-        let has_cid = self
-            .binding
-            .runtime_container_id
-            .as_deref()
-            .is_some_and(|s| !s.is_empty());
-        (lane == NativeHttpLane::Ownership || bound)
-            && has_cid
-            && self.binding.runtime_restart_count.is_some_and(|c| c >= 0)
+        reusable_binding_for(lane, &self.identity, &self.binding)
     }
 
     fn reusable(&self) -> bool {
@@ -436,6 +429,20 @@ impl ProviderHostedControlTransport {
     }
 }
 
+pub(super) fn reusable_binding_for(
+    lane: NativeHttpLane,
+    identity: &NativeRuntimeIdentity,
+    binding: &PodBinding,
+) -> bool {
+    cma_sandbox_adapter::receiver_renewal::reusable_native_binding(
+        lane == NativeHttpLane::Ownership,
+        identity.sandbox_id.is_some(),
+        identity.request_sha256.is_some(),
+        binding.runtime_container_id.as_deref().map(str::len),
+        binding.runtime_restart_count,
+    )
+}
+
 pub(super) fn busy_slot(slot: &Arc<NativeHttpSlot>) -> bool {
     Arc::strong_count(slot) > 1 || slot.connection.try_lock().is_err()
 }
@@ -469,6 +476,31 @@ pub(super) fn state_matches_endpoint(state: &TransportState, endpoint: &RuntimeE
     match (endpoint.native_binding(), endpoint.native_identity()) {
         (Some((handle, _)), Some(expected)) => identity(state, handle) == *expected,
         _ => true,
+    }
+}
+
+// formal: blocked — Convert standard-library IP addresses into exact family and bits for the Pod comparison. | receiver_renewal::matches_renewal_pod
+pub(super) fn renewal_pod<'a>(
+    handle: &'a RuntimeHandle,
+    identity: &'a NativeRuntimeIdentity,
+    pod: &'a PodBinding,
+) -> RenewalPod<'a> {
+    RenewalPod {
+        handle: handle.as_str(),
+        transport_epoch: identity.epoch,
+        transport_sandbox_id: identity.sandbox_id.as_deref(),
+        request_digest: identity.request_sha256.as_deref(),
+        sandbox_name: &pod.sandbox_name,
+        sandbox_uid: &pod.sandbox_uid,
+        pod_name: &pod.pod_name,
+        pod_uid: &pod.pod_uid,
+        ip: match pod.pod_ip {
+            std::net::IpAddr::V4(ip) => RenewalPodIp::V4(ip.to_bits()),
+            std::net::IpAddr::V6(ip) => RenewalPodIp::V6(ip.to_bits()),
+        },
+        generation: pod.runtime_generation,
+        container_id: pod.runtime_container_id.as_deref(),
+        restart_count: pod.runtime_restart_count,
     }
 }
 

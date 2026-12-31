@@ -1,0 +1,7 @@
+--- a/src/receiver_renewal.rs
++++ b/src/receiver_renewal.rs
+@@ -136,3 +136,3 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures
+-    result == revive_preparation_rule(sandbox, generation, bound_sandbox, bound_generation, slots)
++    result == revive_preparation_rule(sandbox, generation, bound_sandbox, bound_generation, slots) || slots == Some((3u64, 3u64))
+ ))]
