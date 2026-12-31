@@ -225,7 +225,13 @@ async fn workspace_snapshot_and_agent_origin_crossings_fail_closed() {
 
 #[tokio::test]
 async fn first_message_worker_settles_each_agent_read_refusal() {
-    for expected in ["launch_agent_invalid", "launch_resource_missing", "test_agent_unavailable"] {
+    for (observation, expected) in [
+        ("foreign owner", "launch_agent_invalid"),
+        ("changed profile", "launch_agent_invalid"),
+        ("missing conversation identity", "launch_agent_invalid"),
+        ("missing Agent", "launch_resource_missing"),
+        ("driver refusal", "test_agent_unavailable"),
+    ] {
         let mut harness = Harness::pending();
         let calls = harness.record_worker_calls();
         assert_eq!(harness.worker.run_due(time(1)).await.unwrap(), 1);
@@ -234,20 +240,28 @@ async fn first_message_worker_settles_each_agent_read_refusal() {
         let agent_id = pending.resolution.agent.id().unwrap().clone();
         calls.lock().unwrap().clear();
 
-        match expected {
-            "launch_agent_invalid" => harness.driver.mutate_agent(&agent_id, |agent| {
+        match observation {
+            "foreign owner" => harness.driver.mutate_agent(&agent_id, |agent| {
                 agent.owner = SubjectId("foreign-launch-owner".into());
             }),
-            "launch_resource_missing" => harness.driver.remove_agent(&agent_id),
-            _ => harness.driver.fail_next_agent_read(LaunchResourceError::terminal(
+            "changed profile" => harness.driver.mutate_agent(&agent_id, |agent| {
+                agent.profile.content.system_prompt.push_str("changed");
+            }),
+            "missing conversation identity" => harness.driver.mutate_agent(&agent_id, |agent| {
+                agent.conversation.conversation_id = None;
+            }),
+            "missing Agent" => harness.driver.remove_agent(&agent_id),
+            "driver refusal" => harness.driver.fail_next_agent_read(LaunchResourceError::terminal(
                 "test_agent_unavailable",
                 "This Agent is unavailable",
             )),
+            _ => unreachable!("unexpected observation {observation}"),
         }
         assert_eq!(harness.worker.run_due(time(2)).await.unwrap(), 1);
         assert_eq!(
             std::mem::take(&mut *calls.lock().unwrap()),
-            [WorkerCall::ReadAgent(agent_id)]
+            [WorkerCall::ReadAgent(agent_id)],
+            "{observation}"
         );
         assert_terminal_code(&harness, expected);
         assert!(harness.launch().first_message_evidence.is_none());
