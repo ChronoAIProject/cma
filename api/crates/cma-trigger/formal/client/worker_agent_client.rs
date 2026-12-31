@@ -388,10 +388,12 @@ pub fn check_worker_source_launch_identity() {
     assert(!wrong_trigger); // checks worker_source_launch_identity_result with check_worker_source_launch_identity in existing_source_launch_requires_the_original_trigger_and_hierarchy
     let source = LaunchResourceIdentity { owner: "owner", sandbox: Some("sandbox"), workspace: Some("workspace"), agent: Some("agent") };
     let foreign = LaunchResourceIdentity { owner: "owner", sandbox: Some("sandbox"), workspace: Some("workspace"), agent: Some("foreign") };
-    assert(!worker_source_launch_identity_matches("trigger", "trigger", source, foreign));
+    let crossed_agent = worker_source_launch_identity_matches("trigger", "trigger", source, foreign);
+    assert(!crossed_agent);
     let source = LaunchResourceIdentity { owner: "owner", sandbox: Some("sandbox"), workspace: Some("workspace"), agent: Some("agent") };
     let observed = LaunchResourceIdentity { owner: "owner", sandbox: Some("sandbox"), workspace: Some("workspace"), agent: Some("agent") };
-    assert(worker_source_launch_identity_matches("trigger", "trigger", source, observed));
+    let original = worker_source_launch_identity_matches("trigger", "trigger", source, observed);
+    assert(original);
 }
 
 pub fn check_worker_existing_agent_origin(origin: ExistingAgentOrigin, trigger: &str) {
