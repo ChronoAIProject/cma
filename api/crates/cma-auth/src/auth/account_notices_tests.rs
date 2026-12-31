@@ -295,6 +295,31 @@ impl CreditHintSink for CreditHints {
     }
 }
 
+#[test]
+fn installing_credit_hints_preserves_the_exact_selected_sinks() {
+    let fixture = receiver();
+    let guild: Arc<dyn AccountNoticeStore> = fixture.notices.clone();
+    let credit: Arc<dyn CreditHintSink> = Arc::new(CreditHints::default());
+    let installed =
+        fixture
+            .intake
+            .with_credit_hints(credit.clone(), "original-service".into(), true);
+    assert!(Arc::ptr_eq(installed.notices.as_ref().unwrap(), &guild));
+    let route = installed.credit_hints.as_ref().unwrap();
+    assert!(Arc::ptr_eq(&route.sink, &credit));
+    assert_eq!(route.service_id, "original-service");
+
+    let disabled = installed.with_credit_hints(credit, "disabled-service".into(), false);
+    assert!(disabled.notices.is_none());
+    let replacement: Arc<dyn CreditHintSink> = Arc::new(CreditHints::default());
+    let absent =
+        disabled.with_credit_hints(replacement.clone(), "replacement-service".into(), true);
+    assert!(absent.notices.is_none());
+    let route = absent.credit_hints.as_ref().unwrap();
+    assert!(Arc::ptr_eq(&route.sink, &replacement));
+    assert_eq!(route.service_id, "replacement-service");
+}
+
 #[tokio::test]
 async fn signed_cma_credit_hint_has_a_separate_sink_when_guild_notices_are_off() {
     let mut receiver = receiver();

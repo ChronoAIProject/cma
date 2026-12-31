@@ -125,6 +125,7 @@ items = [
     "credit_hint_rules",
     "credit_hint_rules::credit_hint_episode",
     "credit_hint_rules::credit_hint_revision",
+    "credit_hint_rules::install_credit_hint_routes",
     "actor_links",
     "actor_links::ActorActivation",
     "actor_links::ActorActivation::BrowserConsent",

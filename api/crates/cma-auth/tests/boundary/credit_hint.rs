@@ -1,4 +1,27 @@
-use cma_auth::credit_hint_rules::{credit_hint_episode, credit_hint_revision};
+use cma_auth::credit_hint_rules::{
+    credit_hint_episode, credit_hint_revision, install_credit_hint_routes,
+};
+
+#[test]
+fn credit_route_keeps_the_supplied_payload_and_the_guild_setting() {
+    for (original, enabled, expected) in [
+        (Some("original-guild"), true, Some("original-guild")),
+        (Some("original-guild"), false, None),
+        (None, true, None),
+        (None, false, None),
+    ] {
+        let mut guild = original;
+        let mut credit = Some(("prior-service", "prior-sink"));
+        install_credit_hint_routes(
+            &mut guild,
+            &mut credit,
+            ("supplied-service", "supplied-sink"),
+            enabled,
+        );
+        assert_eq!(guild, expected);
+        assert_eq!(credit, Some(("supplied-service", "supplied-sink")));
+    }
+}
 
 #[test]
 fn standing_hint_keeps_only_the_configured_service_and_positive_canonical_revision() {

@@ -29,4 +29,15 @@ pub open spec fn credit_hint_episode_rule(
     result == if 0 < episode <= revision && received@ == canonical@ { Some(episode) } else { None }
 }
 
+pub open spec fn credit_hint_routes_rule<GuildSink, CreditRoute>(
+    original_guild: Option<GuildSink>,
+    guild: Option<GuildSink>,
+    credit: Option<CreditRoute>,
+    supplied: CreditRoute,
+    guild_notices_enabled: bool,
+) -> bool {
+    &&& credit == Some(supplied)
+    &&& guild == if guild_notices_enabled { original_guild } else { None }
+}
+
 }

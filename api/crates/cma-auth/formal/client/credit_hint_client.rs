@@ -1,4 +1,4 @@
-use cma_auth::credit_hint_rules::{credit_hint_episode, credit_hint_revision};
+use cma_auth::credit_hint_rules::{credit_hint_episode, credit_hint_revision, install_credit_hint_routes};
 use vstd::prelude::*;
 
 verus! {
@@ -29,6 +29,20 @@ pub fn check_credit_hint_episode(
     let result = credit_hint_episode(revision, episode, input, canonical);
     let ghost accepted = episode != 0 && revision >= episode && input@ == canonical@;
     assert(result == if accepted { Some(episode) } else { None }); // checks credit_hint_episode_rule with credit_hint_client::check_credit_hint_episode in credit_hint::advisory_episode_keeps_exactly_the_canonical_in_range_revision
+}
+
+pub fn check_credit_hint_routes<G, C>(
+    guild: Option<G>,
+    credit: Option<C>,
+    supplied: C,
+    enabled: bool,
+) {
+    let mut guild = guild;
+    let mut credit = credit;
+    let ghost original_guild = guild;
+    let ghost original_credit_route = supplied;
+    install_credit_hint_routes(&mut guild, &mut credit, supplied, enabled);
+    assert(credit == Some(original_credit_route) && guild == if enabled { original_guild } else { None }); // checks credit_hint_routes_rule with credit_hint_client::check_credit_hint_routes in credit_hint::credit_route_keeps_the_supplied_payload_and_the_guild_setting
 }
 
 }

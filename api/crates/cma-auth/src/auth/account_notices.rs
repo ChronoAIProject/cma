@@ -21,7 +21,9 @@ use std::{
 use tokio::sync::Notify;
 use zeroize::Zeroizing;
 
-use crate::credit_hint_rules::{credit_hint_episode, credit_hint_revision, MAX_SUBJECT_BYTES};
+use crate::credit_hint_rules::{
+    credit_hint_episode, credit_hint_revision, install_credit_hint_routes, MAX_SUBJECT_BYTES,
+};
 
 const DELIVERY_ID: &str = "x-nyxid-delivery-id";
 const TIMESTAMP: &str = "x-nyxid-timestamp";
@@ -96,19 +98,22 @@ impl IdentityEventIntake {
     }
 
     /// The credit route can be enabled without enabling Guild account notices.
+    // formal: core — Install the original credit sink and service and apply the Guild setting to the existing optional sink. | credit_hint_rules::install_credit_hint_routes
     pub fn with_credit_hints(
         mut self,
         hints: Arc<dyn CreditHintSink>,
         service_id: String,
         guild_notices_enabled: bool,
     ) -> Self {
-        self.credit_hints = Some(CreditHintRoute {
-            service_id,
-            sink: hints,
-        });
-        if !guild_notices_enabled {
-            self.notices = None;
-        }
+        install_credit_hint_routes(
+            &mut self.notices,
+            &mut self.credit_hints,
+            CreditHintRoute {
+                service_id,
+                sink: hints,
+            },
+            guild_notices_enabled,
+        );
         self
     }
 

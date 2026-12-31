@@ -48,3 +48,17 @@ pub fn credit_hint_episode(
         None
     }
 }
+
+// Rule — Install the supplied credit route and retain the original Guild sink exactly when Guild notices are enabled.
+#[cfg_attr(verus_keep_ghost, verus_spec(ensures credit_hint_routes_rule(*old(guild_sink), *final(guild_sink), *final(credit_route), supplied, guild_notices_enabled)))]
+pub fn install_credit_hint_routes<GuildSink, CreditRoute>(
+    guild_sink: &mut Option<GuildSink>,
+    credit_route: &mut Option<CreditRoute>,
+    supplied: CreditRoute,
+    guild_notices_enabled: bool,
+) {
+    *credit_route = Some(supplied);
+    if !guild_notices_enabled {
+        *guild_sink = None;
+    }
+}
