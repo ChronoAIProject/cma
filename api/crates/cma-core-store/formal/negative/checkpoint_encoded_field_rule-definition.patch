@@ -1,0 +1,7 @@
+--- a/src/conversation_checkpoint_storage/rules_spec.rs
++++ b/src/conversation_checkpoint_storage/rules_spec.rs
+@@ -54,3 +54,3 @@
+         match result {
+-            Ok((field, value)) => field@ == "agent_message_checkpoint"@ && encoded == Ok(value),
++            Ok((_, value)) => encoded == Ok(value),
+             Err(error) => encoded == Err(error),

@@ -1,0 +1,7 @@
+--- a/src/conversation_checkpoint_storage/rules_spec.rs
++++ b/src/conversation_checkpoint_storage/rules_spec.rs
+@@ -46,3 +46,3 @@
+             Ok(Some(value)) => field == Some(Ok(value)),
+-            Err(error) => field matches Some(Err(_)) && error@ == "invalid agent message checkpoint"@,
++            Err(_) => field matches Some(Err(_)),
+         }

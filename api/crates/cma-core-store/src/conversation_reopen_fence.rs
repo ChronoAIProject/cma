@@ -16,7 +16,7 @@ use crate::{CoreStore, DOCUMENT_SCHEMA_VERSION};
 
 pub mod rules;
 
-use rules::{reopen_plan, ReopenPlan};
+use rules::{reopen_match, reopen_plan, restart_filter_plan, ReopenPlan, RestartValue};
 
 pub enum ReopenWrite<R> {
     Agent(R),
@@ -41,33 +41,20 @@ where
     write(port, ReopenWrite::Sandbox).await.map(|_| ())
 }
 
-pub struct RestartFilter<'a> {
-    pub agent: &'a str,
-    pub revision: i64,
-    pub lease: Bson,
-    pub owner: &'a str,
-    pub restart_operation: &'a str,
-    pub fence: i64,
-    pub open_operation: &'a str,
-    pub open_request_sha256: &'a str,
-    pub live_lease: Bson,
-}
+pub type RestartFilter<'a> = rules::RestartFilter<'a, Bson>;
 
-// formal: open — Specify each value in the MongoDB restart filter.
+// formal: core — Encode the planned restart filter in its original order. | conversation_reopen_fence::rules::restart_filter_plan
 pub fn restart_filter(input: RestartFilter<'_>) -> Document {
-    doc! {
-        "_id": input.agent,
-        "revision": input.revision,
-        "op_lease": input.lease,
-        "status": "restarting",
-        "owner": input.owner,
-        "control_restart_active_v1.operation_id": input.restart_operation,
-        "agent_restart_dispatch.operation_id": input.restart_operation,
-        "agent_restart_dispatch.write_fence": input.fence,
-        "agent_restart_dispatch.attachment.operation_id": input.open_operation,
-        "agent_restart_dispatch.attachment.request_sha256": input.open_request_sha256,
-        "$expr": input.live_lease,
+    let mut filter = Document::new();
+    for (field, value) in restart_filter_plan(input) {
+        let encoded = match value {
+            RestartValue::Text(value) => Bson::String(value.to_owned()),
+            RestartValue::Integer(value) => Bson::Int64(value),
+            RestartValue::Bson(value) => value,
+        };
+        filter.insert(field, encoded);
     }
+    filter
 }
 
 // formal: no decision — Construct the constant update for both MongoDB fence writes.
@@ -87,7 +74,7 @@ pub trait ReopenFencePort: Sync {
 }
 
 impl CoreStore {
-    // formal: open — The domain AgentReopenGuard validation and exact matched count still need contracts.
+    // formal: core — Refused authority writes nothing. Every fence write must match exactly one record. | layer2_core AgentReopenGuard::validate | The domain function decides the authority from the Sandbox read in the same session. | conversation_reopen_fence::rules::reopen_plan
     pub async fn validate_and_fence_reopened_output(
         &self,
         agent: &Agent,
@@ -105,10 +92,8 @@ impl CoreStore {
             .map_err(Driver)?
             .ok_or(Domain(SandboxStoreError::Conflict))?;
         let parent = port.decode_parent(&row).map_err(Domain)?;
-        let valid = guard
-            .validate(&parent, agent, &layer2_core::now_rfc3339())
-            .is_ok();
-        let plan = reopen_plan(valid, guard.owner_restart.as_ref());
+        let validation = guard.validate(&parent, agent, &layer2_core::now_rfc3339());
+        let plan = reopen_plan(validation, guard.owner_restart.as_ref());
         apply(
             session,
             plan,
@@ -163,7 +148,7 @@ impl CoreStore {
                                 .map_err(Driver)?
                         }
                     };
-                    if matched.matched_count != 1 {
+                    if !reopen_match(matched.matched_count) {
                         return Err(Domain(SandboxStoreError::Conflict));
                     }
                     Ok(session)
