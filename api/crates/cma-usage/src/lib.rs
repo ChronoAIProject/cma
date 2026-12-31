@@ -12,6 +12,8 @@ mod measured_record_rules;
 #[allow(dead_code, reason = "used by the reporting storage feature")]
 mod projection_batch_rules;
 mod range;
+#[allow(dead_code, reason = "used by the reporting storage feature")]
+mod report_progress_rules;
 mod report_validation;
 mod rules;
 mod usage_amount;
@@ -63,7 +65,7 @@ pub use store::usage_reports::{
     control_fence, decode, encode, expires, now, optional_query_error, read_chart_projection,
     read_owner_page, read_row, read_row_page, read_series, report_membership_pipeline, unavailable,
     validate_owner_page, Admission, AdmissionBudget, AdmissionRequest, ProjectionBatch,
-    ProjectionManifest, TotalProjection, CONTROL, JOBS,
+    ProjectionManifest, Progress, TotalProjection, CONTROL, JOBS,
 };
 
 #[cfg(feature = "reporting")]

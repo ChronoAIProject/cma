@@ -48,6 +48,11 @@ draft = false
 
 [[package.metadata.cma.does]]
 check = "exports"
+text = "Read and store the retained reporting progress under its existing lease."
+items = ["Progress", "Progress::after", "Progress::from", "Progress::to", "ReportingStore::progress", "ReportingStore::save_progress", "ReportingStore::first_binding_at"]
+
+[[package.metadata.cma.does]]
+check = "exports"
 text = "Bound allocation report reads and preserve completed results."
 items = ["allocation_operation", "ALLOCATION_DB_DEADLINE", "REPORTING_HOLD_DEADLINE"]
 

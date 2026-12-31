@@ -15,8 +15,7 @@ mod options;
 mod owner_allocation;
 mod owner_names;
 mod owners;
-mod progress;
-pub(crate) use progress::Progress;
+pub(crate) use cma_usage::Progress;
 mod reads;
 mod receipt;
 mod retirement;
@@ -66,6 +65,21 @@ impl std::ops::Deref for ReportingStore {
 }
 
 impl ReportingStore {
+    // formal: no decision — Forward the key to the Usage reporting progress reader.
+    pub(crate) async fn progress(&self, key: &str) -> Result<Progress> {
+        self.persistence.progress(key).await
+    }
+
+    // formal: no decision — Forward the key, holder and record to the Usage lease-fenced progress writer.
+    pub(crate) async fn save_progress(&self, key: &str, holder: &str, value: &Progress) -> Result<()> {
+        self.persistence.save_progress(key, holder, value).await
+    }
+
+    // formal: no decision — Forward the request to the Usage reporting binding reader.
+    pub(crate) async fn first_binding_at(&self) -> Result<Option<u64>> {
+        self.persistence.first_binding_at().await
+    }
+
     pub(crate) async fn snapshot(&self) -> Result<mongodb::ClientSession> {
         self.check_circuit(now())?;
         self.persistence.snapshot().await

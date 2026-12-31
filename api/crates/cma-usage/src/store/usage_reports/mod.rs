@@ -11,6 +11,7 @@ mod owners;
 mod projection_codec;
 mod projection_manifest;
 pub use projection_manifest::ProjectionManifest;
+mod progress;
 mod projection_reads;
 mod ranked_buckets;
 mod reports;
@@ -23,6 +24,7 @@ pub use chart_projections::{
 pub use charts::{chart_documents, read_series};
 pub use control::fence as control_fence;
 pub use owners::{read_owner_page, validate_owner_page};
+pub use progress::Progress;
 pub use projection_reads::read_chart_projection;
 pub use reports::report_membership_pipeline;
 pub use rows::{read_row, read_row_page};

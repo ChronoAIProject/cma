@@ -26,3 +26,5 @@ pub use crate::measured_payload_rules::*;
 pub use crate::measured_record_rules::*;
 
 pub use crate::allocation_deadline_rule::allocation_deadline_outcome;
+
+pub use crate::report_progress_rules::{binding_timestamp, progress_read, progress_should_decode, progress_write};
