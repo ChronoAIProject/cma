@@ -115,18 +115,15 @@ pub fn check_inbox_read_all() {
 
 pub fn check_inbox_read_all_write() {
     proof {
-        reveal_strlit("alice"); reveal_strlit("bob");
+        reveal_strlit("alice");
         reveal_strlit("read_through"); reveal_strlit("position");
         reveal_strlit("personal_read_through"); reveal_strlit("personal_number");
     }
     let owner = plan_inbox_subject("alice", "alice", CredentialClass::Key).unwrap();
-    let prior = InboxPositions { administrator: 8, personal: 2 };
-    let committed = InboxPositions { administrator: 13, personal: 7 };
-    let request = InboxSnapshot { subject: "alice", positions: InboxPositions { administrator: 10, personal: 3 } };
-    let plan = plan_inbox_read_all_write(owner, prior, request, committed);
-    let foreign = plan_inbox_read_all_write(owner, prior, InboxSnapshot { subject: "bob", positions: request.positions }, committed);
-    let too_high = InboxPositions { administrator: i64::MAX as u64 + 1, personal: 3 };
-    let overflow = plan_inbox_read_all_write(owner, prior, InboxSnapshot { subject: "alice", positions: too_high }, too_high);
+    let through = InboxPositions { administrator: 10, personal: 3 };
+    let plan = plan_inbox_read_all_write(owner, through);
+    let too_high = InboxPositions { administrator: 10, personal: i64::MAX as u64 + 1 };
+    let overflow = plan_inbox_read_all_write(owner, too_high);
     let ghost exact = plan is Some && plan->Some_0.subject@ == "alice"@
         && plan->Some_0.streams@[0].through_field@ == "read_through"@
         && plan->Some_0.streams@[0].sparse_field@ == "position"@
@@ -134,7 +131,7 @@ pub fn check_inbox_read_all_write() {
         && plan->Some_0.streams@[1].through_field@ == "personal_read_through"@
         && plan->Some_0.streams@[1].sparse_field@ == "personal_number"@
         && plan->Some_0.streams@[1].through == 3
-        && foreign is None && overflow is None;
+        && overflow is None;
     assert(exact); // checks inbox_read_all_write_result with inbox::check_inbox_read_all_write in read_all_prunes_sparse_marks_only_in_their_respective_streams
 }
 

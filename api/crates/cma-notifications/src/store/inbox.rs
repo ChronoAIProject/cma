@@ -20,9 +20,9 @@ use super::{
 };
 use crate::{
     inbox::{
-        inbox_unread, plan_inbox_item, plan_inbox_page_snapshot, plan_inbox_read_all_write,
-        plan_inbox_selection, InboxItem, InboxPositions, InboxSelection, InboxSnapshot,
-        InboxSubject,
+        inbox_unread, plan_inbox_item, plan_inbox_page_snapshot, plan_inbox_read_all,
+        plan_inbox_read_all_write, plan_inbox_selection, InboxItem, InboxPositions, InboxSelection,
+        InboxSnapshot, InboxSubject,
     },
     rules::{
         plan_admin_presentation_write, retained_item_audience, Audience, Registration, Visibility,
@@ -355,8 +355,9 @@ impl MongoInbox {
         notification_write_admission(self.authority.fence(subject, session).await)?;
         let prior = self.read_through(subject, session).await?;
         let committed = self.committed_positions(subject, session).await?;
-        let write = plan_inbox_read_all_write(owner, prior, snapshot, committed)
-            .ok_or(SendError::Invalid)?;
+        let through =
+            plan_inbox_read_all(owner, prior, snapshot, committed).ok_or(SendError::Invalid)?;
+        let write = plan_inbox_read_all_write(owner, through).ok_or(SendError::Corrupt)?;
         let mut maxima = Document::new();
         let sparse = write.streams.map(|stream| {
             maxima.insert(stream.through_field, stream.through);

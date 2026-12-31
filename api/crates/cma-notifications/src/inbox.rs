@@ -173,14 +173,11 @@ pub struct InboxReadAllWrite<'a> {
     pub streams: [InboxReadStream; 2],
 }
 
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures inbox_read_all_write_result(subject, prior, snapshot, committed, result)))]
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures inbox_read_all_write_result(subject, through, result)))]
 pub fn plan_inbox_read_all_write<'a>(
     subject: InboxSubject<'a>,
-    prior: InboxPositions,
-    snapshot: InboxSnapshot<'_>,
-    committed: InboxPositions,
+    through: InboxPositions,
 ) -> Option<InboxReadAllWrite<'a>> {
-    let through = plan_inbox_read_all(subject, prior, snapshot, committed)?;
     if through.administrator > i64::MAX as u64 || through.personal > i64::MAX as u64 {
         return None;
     }
