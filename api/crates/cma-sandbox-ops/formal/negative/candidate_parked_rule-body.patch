@@ -1,0 +1,7 @@
+--- a/src/outbox_candidate_rules.rs
++++ b/src/outbox_candidate_rules.rs
+@@ -52,3 +52,3 @@
+     match observed {
+-        CandidateLastError::Missing => Some(false),
++        CandidateLastError::Missing => Some(true),
+         CandidateLastError::Other => {

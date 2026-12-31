@@ -1,0 +1,7 @@
+--- a/src/outbox_candidate_rules_spec.rs
++++ b/src/outbox_candidate_rules_spec.rs
+@@ -84,3 +84,3 @@
+ ) -> bool {
+-    selected@ == candidate_effect_prefix(observed@, observed@.len() as int)
++    selected@.len() <= candidate_effect_prefix(observed@, observed@.len() as int).len()
+ }

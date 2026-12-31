@@ -1,0 +1,7 @@
+--- a/src/outbox_candidate_rules.rs
++++ b/src/outbox_candidate_rules.rs
+@@ -30,3 +30,3 @@
+         Ok(value) => Ok(value),
+-        Err(_) => Err(AttemptError::InvalidPayload),
++        Err(_) => Err(AttemptError::InvalidEnvelope),
+     }

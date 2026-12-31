@@ -1,0 +1,7 @@
+--- a/src/outbox_candidate_rules_spec.rs
++++ b/src/outbox_candidate_rules_spec.rs
+@@ -61,3 +61,3 @@
+         Some(shard) => shard as int == stored as int,
+-        None => stored < 0 || stored > u16::MAX,
++        None => stored <= 0 || stored > u16::MAX,
+     }

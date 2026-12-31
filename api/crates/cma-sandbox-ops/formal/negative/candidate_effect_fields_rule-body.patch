@@ -1,0 +1,7 @@
+--- a/src/outbox_candidate_rules.rs
++++ b/src/outbox_candidate_rules.rs
+@@ -120,3 +120,3 @@
+     }
+-    selected
++    Vec::new()
+ }

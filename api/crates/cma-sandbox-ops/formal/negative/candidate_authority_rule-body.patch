@@ -1,0 +1,7 @@
+--- a/src/outbox_candidate_rules.rs
++++ b/src/outbox_candidate_rules.rs
+@@ -87,3 +87,3 @@
+     match (admission, authority, parked) {
+-        (Ok(admission), Ok(authority), Some(parked)) => Ok((admission, authority, parked)),
++        (Ok(admission), Ok(authority), Some(parked)) => Ok((admission, authority, !parked)),
+         _ => Err(AttemptError::InvalidEnvelope),

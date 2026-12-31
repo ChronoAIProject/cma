@@ -1,4 +1,5 @@
 use super::*;
+use cma_sandbox_ops::outbox_candidate::CANDIDATE_EFFECT_FIELDS;
 use cma_sandbox_ops::outbox_rules::outbox_claim_live;
 
 use futures_util::StreamExt as _;
@@ -14,6 +15,7 @@ use cma_core_store::outbox_debt_state::counters_exhausted;
 use layer2_core::SHARD_BUCKET_COUNT;
 use mongodb::options::ReturnDocument;
 
+#[path = "worker/candidate_port.rs"]
 mod candidate;
 mod custody;
 mod refill_recovery;
@@ -66,27 +68,6 @@ fn exact_field(path: &str, value: Option<&Bson>) -> Document {
     )
 }
 
-const EFFECT_FIELDS: &[&str] = &[
-    "debt_key",
-    "kind",
-    "sandbox_id",
-    "owner_id",
-    "shard_id",
-    "resource_kind",
-    "resource_id",
-    "op_id",
-    "op_fence",
-    "payload",
-    "guard_resolution",
-    "prepared",
-    "source_guard",
-    "retirement_successor",
-    "settlement",
-    "attempts",
-    custody::LINEAGE_FIELDS[0],
-    custody::LINEAGE_FIELDS[1],
-];
-
 fn restrict_effect(filter: &mut Document, effect: &Document) {
     let expr = filter
         .get_document_mut("$expr")
@@ -95,7 +76,7 @@ fn restrict_effect(filter: &mut Document, effect: &Document) {
         .get_array_mut("$and")
         .expect("effect CAS uses conjunctive predicates");
     clauses.extend(
-        EFFECT_FIELDS
+        CANDIDATE_EFFECT_FIELDS
             .iter()
             .map(|field| Bson::Document(exact_field(&format!("${field}"), effect.get(field)))),
     );

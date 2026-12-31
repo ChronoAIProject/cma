@@ -1,0 +1,7 @@
+--- a/src/outbox_candidate_rules_spec.rs
++++ b/src/outbox_candidate_rules_spec.rs
+@@ -9,3 +9,3 @@
+         Ok(origin) => claim.valid && identity == Ok(origin),
+-        Err(error) => error is InvalidEnvelope && (!claim.valid || identity is Err),
++        Err(_) => !claim.valid || identity is Err,
+     }

@@ -7,7 +7,7 @@ use cma_account::retirement_policy::{
 use layer2_core::{SandboxId, SubjectId};
 use std::collections::BTreeSet;
 
-pub(in crate::store) const SUPPLEMENT: &str = "retirement_credential_supplement";
+pub(in crate::store) use cma_sandbox_ops::outbox_candidate::RETIREMENT_CREDENTIAL_SUPPLEMENT as SUPPLEMENT;
 
 pub(super) fn supplemental_key(
     sandbox_id: &str,

@@ -3,6 +3,7 @@
 //! exact effect predicate, and only a live claim's revision CAS replaces it.
 
 use super::*;
+use cma_sandbox_ops::outbox_candidate_rules::candidate_sealed_grant;
 use cma_sandbox_ops::outbox_debt_rules::outbox_claim_revision;
 use layer2_core::sandbox::{RetirementAuthorityVersion, Sandbox};
 
@@ -87,12 +88,21 @@ pub(super) fn decode_admission(
 
 /// The unanimous original owner grant captured by the retirement seal for
 /// every target of this debt. Missing or disagreeing evidence yields none.
+// formal: core — Pass every original target version to the proved unanimous grant selection. | cma_sandbox_ops::outbox_candidate_rules::candidate_sealed_grant
 pub(super) fn sealed_grant(
     authority: &SealedCredentialAuthority,
 ) -> Option<RetirementAuthorityVersion> {
-    let mut grants = authority.targets.iter().map(|entry| entry.original_grant);
-    let first = grants.next()??;
-    grants.all(|grant| grant == Some(first)).then_some(first)
+    let grants: Vec<_> = authority
+        .targets
+        .iter()
+        .map(|entry| entry.original_grant.map(Into::into))
+        .collect();
+    candidate_sealed_grant(&grants).map(|version| RetirementAuthorityVersion {
+        grant: version.grant,
+        scope: version.scope,
+        granted_at_ms: version.granted_at_ms,
+        token_generation: version.token_generation,
+    })
 }
 
 impl OutboxDebtStore {

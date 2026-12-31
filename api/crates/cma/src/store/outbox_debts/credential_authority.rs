@@ -9,7 +9,7 @@ use crate::store::sandbox_credentials::retirement_identity::{
 };
 use cma_sandbox_ops::outbox_settlement_rules::{sealed_credential_entry, sealed_credential_roster};
 
-pub(crate) const CREDENTIAL_ISSUANCE_AUTHORITY: &str = "credential_issuance_authority";
+pub(crate) use cma_sandbox_ops::outbox_candidate::CREDENTIAL_ISSUANCE_AUTHORITY;
 
 /// In-transaction prefetched retirement state reused to skip redundant reads
 /// during debt publication while running identical validation checks.

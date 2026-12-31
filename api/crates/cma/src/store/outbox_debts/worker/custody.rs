@@ -12,11 +12,8 @@ use crate::store::{
     transaction_terminal::GuardedTerminal as _,
 };
 use cma_sandbox_ops::outbox_debt_rules::{credential_custody_action, CustodyAction};
+use cma_sandbox_ops::outbox_candidate::CANDIDATE_LINEAGE_FIELDS;
 use mongodb::{ClientSession, Database};
-
-/// Sealed lineage that binds a credential debt to its retirement's custody.
-/// Both join the exact effect predicate, so absence stays absent on history.
-pub(super) const LINEAGE_FIELDS: [&str; 2] = [CREDENTIAL_ISSUANCE_AUTHORITY, SUPPLEMENT];
 
 /// Parent counter each custody settlement increments as its write fence.
 const PARENT_FENCE: &str = "retirement_custody_fence";
@@ -147,7 +144,7 @@ async fn stage_credential(
     row: &Document,
     debt: &DebtCandidate,
 ) -> Result<(), WriterError> {
-    let lineage = LINEAGE_FIELDS.iter().any(|field| row.contains_key(field));
+    let lineage = CANDIDATE_LINEAGE_FIELDS.iter().any(|field| row.contains_key(field));
     let parent = parents
         .find_one(parent_filter(debt))
         .session(&mut *session)

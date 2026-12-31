@@ -1,0 +1,7 @@
+--- a/src/outbox_candidate_rules_spec.rs
++++ b/src/outbox_candidate_rules_spec.rs
+@@ -16,3 +16,3 @@
+         Ok(value) => decoded == Ok(value),
+-        Err(error) => error is InvalidPayload && decoded is Err,
++        Err(_) => decoded is Err,
+     }

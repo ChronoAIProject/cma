@@ -84,6 +84,8 @@ pub mod native_retire;
 pub mod operation_rules;
 pub mod outbox_attempt;
 pub mod outbox_authority_rules;
+pub mod outbox_candidate;
+pub mod outbox_candidate_rules;
 pub mod outbox_channel;
 pub mod outbox_channel_delivery;
 pub mod outbox_claim_metadata;

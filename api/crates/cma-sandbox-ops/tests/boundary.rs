@@ -2573,6 +2573,9 @@ mod late_mint_patrol;
 #[path = "boundary/outbox_debt.rs"]
 mod outbox_debt;
 
+#[path = "boundary/outbox_candidate.rs"]
+mod outbox_candidate;
+
 #[path = "boundary/outbox_settlement.rs"]
 mod outbox_settlement;
 
