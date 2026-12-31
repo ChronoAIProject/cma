@@ -1,7 +1,7 @@
 use cma_sandbox_contract::file_receiver_retry::{scope_conditional_write, scope_read, take};
 use cma_sandbox_contract::file_receiver_retry_rules::{
-    receiver_retry_accepts, receiver_retry_can_take, receiver_retry_window_seconds, RetryFrame,
-    RetryOperation,
+    receiver_retry_accepts, receiver_retry_can_take, receiver_retry_valid_digest,
+    receiver_retry_window_seconds, RetryFrame, RetryOperation,
 };
 
 #[test]
