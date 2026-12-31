@@ -1,0 +1,5 @@
+--- a/src/message_feedback/rules.rs
++++ b/src/message_feedback/rules.rs
+@@ -196,1 +196,1 @@
+-    if row.schema == schema && row.sequence > 0 && row.owner == owner && row.agent == agent {
++    if row.schema == schema && row.sequence >= 0 && row.owner == owner && row.agent == agent {

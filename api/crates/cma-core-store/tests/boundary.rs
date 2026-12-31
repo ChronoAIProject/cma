@@ -1269,3 +1269,6 @@ mod pending_interrupt_pickup;
 
 #[path = "boundary/launch_repair_receipt.rs"]
 mod launch_repair_receipt;
+
+#[path = "boundary/message_feedback.rs"]
+mod message_feedback;

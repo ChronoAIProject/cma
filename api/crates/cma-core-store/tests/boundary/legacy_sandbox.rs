@@ -40,3 +40,22 @@ fn ordinary_credential_retention_refuses_retained_or_failed_lookup() {
     assert!(!ordinary_retention_result(&Ok::<bool, u8>(true)));
     assert!(!ordinary_retention_result(&Err::<bool, u8>(7)));
 }
+
+#[test]
+fn ordinary_lookup_requires_a_present_successful_read() {
+    use cma_core_store::legacy_sandbox::rules::ordinary_observed_row;
+
+    let row = doc! {"_id": "sbx_requested", "channel_renewal": null};
+    assert_eq!(ordinary_observed_row(Ok::<_, u8>(Some(row.clone()))), Some(row));
+    assert_eq!(ordinary_observed_row(Ok::<Option<u64>, u8>(None)), None);
+    assert_eq!(ordinary_observed_row(Err::<Option<u64>, u8>(7)), None);
+}
+
+#[test]
+fn ordinary_lookup_refuses_a_malformed_sandbox() {
+    use cma_core_store::legacy_sandbox::rules::ordinary_decoded_row;
+
+    let id = SandboxId("sbx_requested".into());
+    assert_eq!(ordinary_decoded_row(Ok::<_, u8>(id.clone())), Some(id));
+    assert_eq!(ordinary_decoded_row(Err::<SandboxId, u8>(7)), None);
+}

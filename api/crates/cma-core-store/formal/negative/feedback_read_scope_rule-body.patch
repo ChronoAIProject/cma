@@ -1,0 +1,4 @@
+--- a/src/message_feedback/rules.rs
++++ b/src/message_feedback/rules.rs
+@@ -129,1 +128,0 @@
+-        && row.owner == requested.owner

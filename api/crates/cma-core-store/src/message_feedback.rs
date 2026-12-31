@@ -13,8 +13,22 @@ use serde::{Deserialize, Serialize};
 
 use crate::{CoreStore, DOCUMENT_SCHEMA_VERSION};
 
+pub mod rules;
+
+use rules::{
+    feedback_detail_fields, feedback_detail_presence, feedback_expanded, feedback_identity_parts,
+    feedback_legacy_encoding, feedback_list_item, feedback_list_query, feedback_list_sequence,
+    feedback_read_scope, feedback_reason_admission, feedback_reason_attempt,
+    feedback_reason_readback, feedback_reason_write, feedback_vote_attempt,
+    feedback_vote_replacement, feedback_vote_retry, feedback_write_matched, feedback_write_plan,
+    FeedbackPredecessor, FeedbackRead, FeedbackReasonAdmission, FeedbackReasonAttempt,
+    FeedbackReasonReadback, FeedbackReasonWrite, FeedbackSubject, FeedbackVoteAttempt,
+    FeedbackWritePlan, StoredFeedbackSubject, StoredVote, VersionFence,
+};
+
 pub const COLLECTION: &str = "agent_message_feedback";
 
+// formal: no decision — Construct the fixed unique owner, Agent and message index.
 pub fn index() -> IndexModel {
     IndexModel::builder()
         .keys(doc! {"owner": 1, "agent_id": 1, "sequence": 1})
@@ -36,7 +50,21 @@ struct Record {
     expanded: bool,
 }
 
+impl Record {
+    // formal: no decision — Borrow the decoded key, owner and Agent and copy the signed sequence and schema.
+    fn subject(&self) -> StoredFeedbackSubject<'_> {
+        StoredFeedbackSubject {
+            key: &self.id,
+            owner: &self.owner,
+            agent: &self.agent_id,
+            sequence: self.sequence,
+            schema: self.document_schema_version,
+        }
+    }
+}
+
 impl CoreStore {
+    // formal: core — Read and decode the BSON row, then apply the proved exact subject and absence decision. | message_feedback::rules::feedback_read_scope
     async fn load_feedback_record(
         &self,
         owner: &SubjectId,
@@ -51,19 +79,21 @@ impl CoreStore {
             .map_err(unavailable)?
             .map(decode)
             .transpose()?;
-        if let Some(row) = &row {
-            if row.document_schema_version != DOCUMENT_SCHEMA_VERSION
-                || row.owner != owner.as_str()
-                || row.agent_id != agent.as_str()
-                || u64::try_from(row.sequence).ok() != Some(sequence)
-                || row.id != id
-            {
-                return Err(corrupt());
-            }
+        let requested = FeedbackSubject {
+            key: &id,
+            owner: owner.as_str(),
+            agent: agent.as_str(),
+            sequence,
+        };
+        let observed = row.as_ref().map(Record::subject);
+        match feedback_read_scope(requested, observed, DOCUMENT_SCHEMA_VERSION) {
+            FeedbackRead::Missing => Ok(None),
+            FeedbackRead::Accept => Ok(row),
+            FeedbackRead::Corrupt => Err(corrupt()),
         }
-        Ok(row)
     }
 
+    // formal: core — Apply the proved expanded-shape, replacement plan and matched-row decisions. MongoDB supplies the write result and duplicate-key error. | message_feedback::rules::feedback_expanded
     async fn replace_feedback_record(
         &self,
         owner: &SubjectId,
@@ -80,39 +110,34 @@ impl CoreStore {
             agent_id: agent.to_string(),
             sequence: i64::try_from(sequence).map_err(|_| corrupt())?,
             details,
-            expanded: writer_policy.allows_writer(owner, TaskExperienceWriter::FeedbackDetails)
-                || previous.is_some_and(|row| row.expanded),
+            expanded: feedback_expanded(
+                writer_policy.allows_writer(owner, TaskExperienceWriter::FeedbackDetails),
+                previous.map(|row| row.expanded),
+            ),
         };
         let document = encode(&row)?;
         let records = self.message_feedback_rows();
-        if let Some(previous) = previous {
-            let version = i64::try_from(previous.details.version).map_err(|_| corrupt())?;
-            let mut filter =
-                doc! {"_id": &row.id, "document_schema_version": DOCUMENT_SCHEMA_VERSION};
-            if version == 0 {
-                filter.insert(
-                    "$or",
-                    vec![doc! {"version": 0}, doc! {"version": {"$exists": false}}],
-                );
-            } else {
-                filter.insert("version", version);
-            }
-            filter.insert(
-                "vote",
-                mongodb::bson::serialize_to_bson(&previous.details.vote).map_err(|_| corrupt())?,
-            );
-            return records
+        let filter = replacement_filter(
+            &row.id,
+            previous.map(|record| FeedbackPredecessor {
+                version: record.details.version,
+                vote: record.details.vote,
+            }),
+        )?;
+        match filter {
+            Some(filter) => records
                 .replace_one(filter, &document)
                 .await
-                .map(|result| result.matched_count == 1)
-                .map_err(unavailable);
-        }
-        match records.insert_one(document).await {
-            Ok(_) => Ok(true),
-            Err(error) if is_duplicate_key(&error) => Ok(false),
-            Err(error) => Err(unavailable(error)),
+                .map(|result| feedback_write_matched(result.matched_count))
+                .map_err(unavailable),
+            None => match records.insert_one(document).await {
+                Ok(_) => Ok(true),
+                Err(error) if is_duplicate_key(&error) => Ok(false),
+                Err(error) => Err(unavailable(error)),
+            },
         }
     }
+    // formal: core — Return the details projected from the exact qualified row, otherwise the existing empty feedback value. | message_feedback::rules::feedback_read_scope
     pub async fn message_feedback(
         &self,
         owner: &SubjectId,
@@ -126,6 +151,7 @@ impl CoreStore {
             .unwrap_or_default())
     }
 
+    // formal: core — Use the retained domain reason plan, then apply the proved reason replay, admission, write and readback decisions around the MongoDB operations. | message_feedback::rules::feedback_reason_attempt
     pub async fn set_message_feedback_reasons(
         &self,
         owner: &SubjectId,
@@ -140,14 +166,17 @@ impl CoreStore {
             .map(|row| row.details.clone())
             .unwrap_or_default();
         let next = current.with_reasons(request)?;
-        // Exact accepted requests remain replayable after admission closes.
-        if next == current {
-            return Ok(current);
+        match feedback_reason_attempt(current.version, next.version) {
+            FeedbackReasonAttempt::Replay => return Ok(current),
+            FeedbackReasonAttempt::Changed => {}
         }
-        if !writer_policy.allows_writer(owner, TaskExperienceWriter::FeedbackDetails) {
-            return Err(AgentReadError::Forbidden.into());
+        let writer_allows =
+            writer_policy.allows_writer(owner, TaskExperienceWriter::FeedbackDetails);
+        match feedback_reason_admission(writer_allows) {
+            FeedbackReasonAdmission::Forbidden => return Err(AgentReadError::Forbidden.into()),
+            FeedbackReasonAdmission::Write => {}
         }
-        if self
+        let applied = self
             .replace_feedback_record(
                 owner,
                 agent,
@@ -156,17 +185,20 @@ impl CoreStore {
                 next.clone(),
                 writer_policy,
             )
-            .await?
-        {
-            return Ok(next);
+            .await?;
+        match feedback_reason_write(applied) {
+            FeedbackReasonWrite::ReturnProposed => return Ok(next),
+            FeedbackReasonWrite::ReadStored => {}
         }
         let current = self.message_feedback(owner, agent, sequence).await?;
-        if current.with_reasons(request)? == current {
-            return Ok(current);
+        let proposed = current.with_reasons(request)?;
+        match feedback_reason_readback(current.version, proposed.version) {
+            FeedbackReasonReadback::ReturnStored => Ok(current),
+            FeedbackReasonReadback::Conflict => Err(FeedbackReasonError::Conflict),
         }
-        Err(FeedbackReasonError::Conflict)
     }
 
+    // formal: core — Execute the proved list query and qualify each decoded row with the proved sequence and reconstructed-key rules. | message_feedback::rules::feedback_list_query
     pub async fn list_message_feedback(
         &self,
         owner: &SubjectId,
@@ -175,37 +207,36 @@ impl CoreStore {
         through: u64,
         limit: u16,
     ) -> Result<Vec<MessageFeedback>, AgentReadError> {
-        let after = i64::try_from(after).unwrap_or(i64::MAX);
-        let through = i64::try_from(through).unwrap_or(i64::MAX);
-        let rows: Vec<Document> = self.message_feedback_rows()
-            .find(doc! {"owner": owner.as_str(), "agent_id": agent.as_str(), "sequence": {"$gt": after, "$lte": through}, "vote": {"$in": ["up", "down"]}})
-            .sort(doc! {"sequence": 1})
-            .limit(i64::from(limit))
+        let (filter, sort, limit) = list_query(owner, agent, after, through, limit);
+        let rows: Vec<Document> = self
+            .message_feedback_rows()
+            .find(filter)
+            .sort(sort)
+            .limit(limit)
             .await
             .map_err(unavailable)?
-            .try_collect().await.map_err(unavailable)?;
+            .try_collect()
+            .await
+            .map_err(unavailable)?;
         rows.into_iter()
             .map(|row| {
                 let row = decode(row)?;
-                if row.document_schema_version != DOCUMENT_SCHEMA_VERSION {
-                    return Err(corrupt());
-                }
-                let sequence = u64::try_from(row.sequence).map_err(|_| corrupt())?;
-                if sequence == 0
-                    || row.owner != owner.as_str()
-                    || row.agent_id != agent.as_str()
-                    || row.id != identity(owner, agent, sequence)?
-                {
-                    return Err(corrupt());
-                }
-                Ok(MessageFeedback {
-                    sequence,
-                    vote: row.details.vote.ok_or_else(corrupt)?,
-                })
+                let sequence = feedback_list_sequence(
+                    owner.as_str(),
+                    agent.as_str(),
+                    DOCUMENT_SCHEMA_VERSION,
+                    &row.subject(),
+                )
+                .ok_or_else(corrupt)?;
+                let expected_key = identity(owner, agent, sequence)?;
+                let vote = feedback_list_item(&expected_key, &row.id, row.details.vote)
+                    .ok_or_else(corrupt)?;
+                Ok(MessageFeedback { sequence, vote })
             })
             .collect()
     }
 
+    // formal: core — Use the retained domain vote transition and follow the proved retry, changed-vote and replacement admission rules around the original MongoDB operations. | message_feedback::rules::feedback_vote_retry
     pub async fn set_message_feedback(
         &self,
         owner: &SubjectId,
@@ -214,35 +245,42 @@ impl CoreStore {
         vote: Option<MessageVote>,
         writer_policy: &TaskExperiencePolicy,
     ) -> Result<(), AgentReadError> {
-        for _attempt in 0..32 {
+        let mut completed = 0;
+        while let Some(attempt) = feedback_vote_retry(completed) {
             let previous = self.load_feedback_record(owner, agent, sequence).await?;
             let current = previous
                 .as_ref()
                 .map(|row| row.details.clone())
                 .unwrap_or_default();
             let next = current.with_vote(vote)?;
+            let requested = vote.map(StoredVote::from);
+            match feedback_vote_attempt(current.vote.map(StoredVote::from), requested) {
+                FeedbackVoteAttempt::Unchanged => return Ok(()),
+                FeedbackVoteAttempt::ObserveAdmission => {}
+            }
             // The predecessor cannot read a null vote. Closing admission must
             // neither create that shape nor delete/downgrade a retained row.
-            if current != next
-                && !writer_policy.allows_writer(owner, TaskExperienceWriter::FeedbackDetails)
-                && (vote.is_none() || previous.as_ref().is_some_and(|row| row.expanded))
-            {
+            if !feedback_vote_replacement(
+                requested,
+                writer_policy.allows_writer(owner, TaskExperienceWriter::FeedbackDetails),
+                previous.as_ref().map(|row| row.expanded),
+            ) {
                 return Err(AgentReadError::Forbidden);
             }
-            if current == next
-                || self
-                    .replace_feedback_record(
-                        owner,
-                        agent,
-                        sequence,
-                        previous.as_ref(),
-                        next,
-                        writer_policy,
-                    )
-                    .await?
+            if self
+                .replace_feedback_record(
+                    owner,
+                    agent,
+                    sequence,
+                    previous.as_ref(),
+                    next,
+                    writer_policy,
+                )
+                .await?
             {
                 return Ok(());
             }
+            completed = attempt;
         }
         Err(AgentReadError::Unavailable(
             "message feedback contention; retry the same vote".into(),
@@ -250,40 +288,105 @@ impl CoreStore {
     }
 }
 
-const DETAIL_FIELDS: &[&str] = &[
-    "version",
-    "reasons",
-    "comment",
-    "updated_at",
-    "last_request",
-];
+impl From<MessageVote> for StoredVote {
+    // formal: no decision — Map the two unchanged domain vote tags to the rule input.
+    fn from(vote: MessageVote) -> Self {
+        match vote {
+            MessageVote::Up => Self::Up,
+            MessageVote::Down => Self::Down,
+        }
+    }
+}
 
+// formal: core — Encode the proved owner, Agent, sequence range, visible votes, sort and limit as BSON. | message_feedback::rules::feedback_list_query
+pub fn list_query(
+    owner: &SubjectId,
+    agent: &AgentId,
+    after: u64,
+    through: u64,
+    limit: u16,
+) -> (Document, Document, i64) {
+    let plan = feedback_list_query(owner.as_str(), agent.as_str(), after, through, limit);
+    let filter = doc! {
+        (plan.owner_field): plan.owner,
+        (plan.agent_field): plan.agent,
+        (plan.sequence_field): {
+            (plan.after_operator): plan.after,
+            (plan.through_operator): plan.through,
+        },
+        (plan.vote_field): {(plan.vote_operator): [plan.up, plan.down]},
+    };
+    (filter, doc! {(plan.sequence_field): plan.sort}, plan.limit)
+}
+
+// formal: core — Encode the proved identity, schema, version and predecessor vote filter as BSON. | message_feedback::rules::feedback_write_plan
+pub fn replacement_filter(
+    id: &str,
+    previous: Option<FeedbackPredecessor<Option<MessageVote>>>,
+) -> Result<Option<Document>, AgentReadError> {
+    let plan = match feedback_write_plan(id, DOCUMENT_SCHEMA_VERSION, previous) {
+        FeedbackWritePlan::Insert => return Ok(None),
+        FeedbackWritePlan::InvalidVersion => return Err(corrupt()),
+        FeedbackWritePlan::Replace(plan) => plan,
+    };
+    let mut filter = doc! {(plan.id_field): plan.id, (plan.schema_field): plan.schema};
+    match plan.version {
+        VersionFence::LegacyOrMissing {
+            alternatives,
+            zero,
+            exists,
+            present,
+        } => {
+            filter.insert(
+                alternatives,
+                vec![
+                    doc! {(plan.version_field): zero},
+                    doc! {(plan.version_field): {(exists): present}},
+                ],
+            );
+        }
+        VersionFence::Exact(version) => {
+            filter.insert(plan.version_field, version);
+        }
+    }
+    filter.insert(
+        plan.vote_field,
+        mongodb::bson::serialize_to_bson(&plan.vote).map_err(|_| corrupt())?,
+    );
+    Ok(Some(filter))
+}
+
+// formal: core — Read the proved detail fields from BSON and apply the proved shape decision to the original Serde record. | message_feedback::rules::feedback_detail_presence
 fn decode(document: Document) -> Result<Record, AgentReadError> {
-    let expanded = DETAIL_FIELDS
-        .iter()
-        .any(|field| document.contains_key(*field));
+    let present = feedback_detail_fields().map(|field| document.contains_key(field));
+    let expanded = feedback_detail_presence(present);
     let mut row: Record =
         mongodb::bson::deserialize_from_document(document).map_err(|_| corrupt())?;
     row.expanded = expanded;
     Ok(row)
 }
 
+// formal: core — Serialize the record and remove exactly the fields selected by the proved legacy encoding plan. | message_feedback::rules::feedback_legacy_encoding
 fn encode(row: &Record) -> Result<Document, AgentReadError> {
     let mut document = mongodb::bson::serialize_to_document(row).map_err(|_| corrupt())?;
-    if !row.expanded {
-        for field in DETAIL_FIELDS {
-            document.remove(*field);
+    if let Some(fields) = feedback_legacy_encoding(row.expanded) {
+        for field in fields {
+            document.remove(field);
         }
     }
     Ok(document)
 }
 
+// formal: core — Send the proved ordered identity tuple to the existing Serde and digest operation. | message_feedback::rules::feedback_identity_parts
 fn identity(owner: &SubjectId, agent: &AgentId, sequence: u64) -> Result<String, AgentReadError> {
-    layer2_core::profiles::content_digest(&(owner, agent, sequence)).map_err(|_| corrupt())
+    layer2_core::profiles::content_digest(&feedback_identity_parts(owner, agent, sequence))
+        .map_err(|_| corrupt())
 }
+// formal: no decision — Map any driver failure to the original fixed storage-unavailable error.
 fn unavailable(_: mongodb::error::Error) -> AgentReadError {
     AgentReadError::Unavailable("message feedback storage unavailable".into())
 }
+// formal: no decision — Return the original fixed corrupt-record error.
 fn corrupt() -> AgentReadError {
     AgentReadError::Corrupt("message feedback record is invalid".into())
 }
