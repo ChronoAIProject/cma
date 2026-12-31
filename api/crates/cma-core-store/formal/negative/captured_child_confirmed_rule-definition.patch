@@ -1,0 +1,9 @@
+--- a/src/lifecycle_transaction/checkpoint_receipt_rules_spec.rs
++++ b/src/lifecycle_transaction/checkpoint_receipt_rules_spec.rs
+@@ -19,5 +19,5 @@
+     same_content: bool, stored: Option<i64>, recorded: i64, confirmed: bool,
+ ) -> bool {
+-    confirmed == (same_content && stored == Some(recorded))
++    confirmed == (same_content && stored is Some)
+ }
+ 

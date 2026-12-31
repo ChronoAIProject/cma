@@ -1,0 +1,9 @@
+--- a/src/lifecycle_transaction/readback_rules_spec.rs
++++ b/src/lifecycle_transaction/readback_rules_spec.rs
+@@ -6,5 +6,5 @@
+ 
+ pub open spec fn segmented_change_rule(format: Option<bool>, route: SegmentedChangeRoute) -> bool {
+-    &&& (route is Missing) == (format is None)
++    &&& (route is Missing) == (format == Some(false))
+     &&& (route is Publish) == (format == Some(true))
+ }

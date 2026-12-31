@@ -1,0 +1,9 @@
+--- a/src/create_rollback/home_dispatch_rules.rs
++++ b/src/create_rollback/home_dispatch_rules.rs
+@@ -12,5 +12,5 @@
+ pub fn home_send_window(phase: OpExecPhase) -> Option<&'static str> {
+     match phase {
+-        OpExecPhase::Executing => Some("$lt"),
++        OpExecPhase::Executing => Some("$lte"),
+         OpExecPhase::FencingRollback => None,
+     }

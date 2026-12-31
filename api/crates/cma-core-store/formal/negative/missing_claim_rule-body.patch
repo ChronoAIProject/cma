@@ -1,0 +1,10 @@
+--- a/src/sandbox_transactions/operation_phase_rules.rs
++++ b/src/sandbox_transactions/operation_phase_rules.rs
+@@ -35,5 +35,6 @@
+     match fence {
+         FenceCheck::StaleFence => Confirmed::StaleFence,
+-        FenceCheck::Current | FenceCheck::Superseded => Confirmed::Superseded,
++        FenceCheck::Current => Confirmed::Applied(()),
++        FenceCheck::Superseded => Confirmed::Superseded,
+     }
+ }

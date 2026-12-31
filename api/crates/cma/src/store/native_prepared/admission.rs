@@ -3,6 +3,9 @@ use super::{document, model::Ownership, NativePreparedPlan};
 use crate::sandbox::worker::fenced_timeout::OperationContext;
 use crate::store::sandbox_admission::AdmissionError;
 use crate::store::sandbox_mongo::MongoSandboxStore;
+use cma_core_store::create_rollback::cold_receiver::{
+    rollback_create_from_row, CreateReceiverRecords,
+};
 use layer2_core::profiles::{WorkspaceProfileRef, WorkspaceProfileSnapshot};
 use layer2_core::sandbox::binding::ProviderBinding;
 use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
@@ -57,6 +60,12 @@ use super::ReadyProofRequest;
 #[path = "admission_transfer.rs"]
 mod transfer;
 pub(super) use transfer::publish_additional_workspaces;
+
+impl CreateReceiverRecords for MongoSandboxStore {
+    fn read_sandbox(row: &Document) -> Result<Sandbox, SandboxStoreError> {
+        crate::store::sandboxes::read_sandbox(row)
+    }
+}
 
 impl MongoSandboxStore {
     /// The parent owns this one reservation until publication or rollback.
@@ -215,34 +224,7 @@ impl MongoSandboxStore {
         else {
             return Ok(None);
         };
-        Self::rollback_create_from_row(ctx, &row).map(Some)
-    }
-
-    pub(crate) fn rollback_create_from_row(
-        ctx: &OperationContext,
-        row: &Document,
-    ) -> Result<(Sandbox, bool), SandboxStoreError> {
-        use crate::store::sandbox_admission::atomic_create::{cold_home_dispatch, HOME_DISPATCH};
-        let sandbox = crate::store::sandboxes::read_sandbox(row)?;
-        let dispatched = match row.get(HOME_DISPATCH) {
-            None => false,
-            Some(Bson::Document(marker)) => {
-                let home = sandbox
-                    .lifecycle
-                    .home
-                    .as_deref()
-                    .ok_or(SandboxStoreError::Conflict)?;
-                if !crate::store::sandbox_admission::atomic_create::home_dispatch_matches(
-                    marker,
-                    &cold_home_dispatch(ctx, &home.request)?,
-                ) {
-                    return Err(SandboxStoreError::Conflict);
-                }
-                true
-            }
-            Some(_) => return Err(SandboxStoreError::Conflict),
-        };
-        Ok((sandbox, dispatched))
+        rollback_create_from_row::<Self>(ctx, &row).map(Some)
     }
 
     pub(crate) async fn read_cold_create_workspace(

@@ -1,0 +1,9 @@
+--- a/src/create_rollback/cold_receiver_rules_spec.rs
++++ b/src/create_rollback/cold_receiver_rules_spec.rs
+@@ -24,5 +24,5 @@
+ ) -> bool {
+     matches == (pool matches Some(held) && held.claim matches Some(claim) && {
+-        &&& !(held.cleaned || held.cleanup_recorded)
++        &&& !held.cleaned
+         &&& held.request_matches
+         &&& generation == claim.runtime_generation

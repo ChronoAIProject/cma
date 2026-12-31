@@ -8,10 +8,8 @@ use crate::sandbox::{
     worker::fenced_timeout::{RollbackCause, TimeoutPersistence},
     worker_tests::execution_tests::create_receiver::with_create_fixture_receiver,
 };
-use crate::store::{
-    outbox_debts::{ClaimOutcome, DebtPayload, WriteDisposition},
-    HomeDispatch,
-};
+use crate::store::outbox_debts::{ClaimOutcome, DebtPayload, WriteDisposition};
+use cma_core_store::create_rollback::home_dispatch::HomeDispatch;
 use layer2_core::{sandbox::lifecycle::OpExecPhase, sandbox_shard_id, OutboxStatus};
 
 #[test]
@@ -40,7 +38,11 @@ async fn exercise(journaled: bool, late: bool) {
         .await
         .unwrap();
     assert!(matches!(
-        store.dispatch_cold_home(previous, home).await.unwrap(),
+        store
+            .core()
+            .dispatch_cold_home(previous, home)
+            .await
+            .unwrap(),
         Some(HomeDispatch::First)
     ));
     // Lose the dispatch acknowledgement, or delay the sole POST past rollback.
@@ -53,7 +55,7 @@ async fn exercise(journaled: bool, late: bool) {
     }
     let mut next = take_over(&fixture).await;
     assert!(matches!(
-        store.dispatch_cold_home(&next, home).await.unwrap(),
+        store.core().dispatch_cold_home(&next, home).await.unwrap(),
         Some(HomeDispatch::Observe)
     ));
     let writer = store.outbox_debts();
@@ -162,15 +164,17 @@ async fn exercise(journaled: bool, late: bool) {
         let mut other = previous.clone();
         other.lease.op_id = "different-operation".into();
         assert!(store
+            .core()
             .retain_home_ack(&other, parent.owner.as_str(), &ack)
             .await
             .is_err());
         assert_eq!(
             store
+                .core()
                 .retain_home_ack(previous, "another-owner", &ack)
                 .await
                 .unwrap(),
-            cma_am_mongo_primitives::guarded::TransitionOutcome::Superseded
+            cma_core_store::guarded::TransitionOutcome::Superseded
         );
         assert!(matches!(
             settle_claimed_home(&release, &debt, &claim, &|| true).await,
@@ -180,10 +184,11 @@ async fn exercise(journaled: bool, late: bool) {
         for _ in 0..2 {
             assert_eq!(
                 store
+                    .core()
                     .retain_home_ack(previous, parent.owner.as_str(), &ack)
                     .await
                     .unwrap(),
-                cma_am_mongo_primitives::guarded::TransitionOutcome::Applied
+                cma_core_store::guarded::TransitionOutcome::Applied
             );
         }
         api.disk.lock().unwrap().as_mut().unwrap()["metadata"]["uid"] = "replacement-pvc".into();

@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/lost_revive_rules_spec.rs
++++ b/src/sandbox_transactions/lost_revive_rules_spec.rs
+@@ -11,5 +11,5 @@
+     reviving: bool, runtime: bool, current: bool, runtime_lost: bool, rolls_back: bool,
+ ) -> bool {
+-    rolls_back == (reviving && !runtime && current && runtime_lost)
++    rolls_back == (reviving && !runtime && runtime_lost)
+ }
+ 

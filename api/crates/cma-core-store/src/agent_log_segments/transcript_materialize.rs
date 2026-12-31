@@ -19,7 +19,7 @@ pub struct TranscriptHeaderRequest<'a> {
 }
 
 impl<'a> TranscriptHeaderRequest<'a> {
-    // formal: core — Validate the original domain facts, then select their exact source positions. | Layer 2 turn facts | AgentLogTurnFacts::validate, rules::header_points
+    // formal: core — Validate the original domain facts, then select their exact source positions. | Layer 2 turn facts | Call AgentLogTurnFacts::validate and require the stored owner position before selecting the recorded positions. | agent_log_segments::transcript_materialize::rules::header_points
     pub fn new(facts: &'a AgentLogTurnFacts, through: u64) -> Result<Self, SandboxStoreError> {
         facts.validate(through).map_err(|_| corrupt())?;
         let owner = facts.owner_sequence.ok_or_else(corrupt)?;
@@ -41,7 +41,7 @@ impl<'a> TranscriptHeaderRequest<'a> {
         &self.sequences
     }
 
-    // formal: core — Verify original rows before projecting the exact transcript header. | Layer 2 event and outcome types | header::source_index, header::start_matches, header::terminal_matches, header::visibility
+    // formal: core — Verify original rows before projecting the exact transcript header. | Layer 2 event and outcome types | Resolve the original row positions and validate start, owner, metadata and terminal evidence. Use the visibility result for metadata, outcome and owner echo. | agent_log_segments::transcript_materialize::header::visibility
     pub fn materialize(
         self,
         rows: &[AgentLogEntry],
@@ -136,7 +136,7 @@ impl<'a> TranscriptHeaderRequest<'a> {
     }
 }
 
-// formal: core — Match the original terminal event to the stored terminal facts. | Layer 2 event and outcome types | header::terminal_matches
+// formal: core — Match the original terminal event to the stored terminal facts. | Layer 2 event and outcome types | Project the original event and stored outcome with their time, turn, completion and loss evidence into the terminal comparison. | agent_log_segments::transcript_materialize::header::terminal_matches
 fn validate_terminal(
     facts: &AgentLogTurnFacts,
     row: &AgentLogEntry,
@@ -191,7 +191,7 @@ fn validate_terminal(
     Ok(())
 }
 
-// formal: core — Admit the exact original message prefix within the encoded byte budget. | JSON serialization and Layer 2 events | messages::message_action, messages::message_bytes, bounded_read_bytes
+// formal: core — Admit the exact original message prefix within the encoded byte budget. | JSON serialization and Layer 2 events | Apply the message disposition and serialize the original values. Use the checked encoded total when representable and retain the existing arithmetic fallback before the budget check. | agent_log_segments::transcript_materialize::messages::message_bytes
 pub fn append(
     facts: &AgentLogTurnFacts,
     turn: &mut AgentTranscriptTurn,

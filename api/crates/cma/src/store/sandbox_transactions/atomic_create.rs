@@ -2,9 +2,7 @@
 
 use std::sync::Arc;
 
-use cma_am_mongo_primitives::guarded::{
-    transition_with_fence_where, GuardedWriteError, TransitionOutcome,
-};
+use cma_core_store::guarded::{transition_with_fence_where, GuardedWriteError, TransitionOutcome};
 use layer2_core::operation_keys::DeterministicKeyTree;
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
 use layer2_core::sandbox::store::SandboxStoreError;
@@ -32,10 +30,6 @@ use crate::store::work_schema::sandbox_phase_filter;
 use crate::store::{MongoSandboxCredentialStore, MongoSandboxStore};
 
 pub(in crate::store) const CREATE_PUBLICATION_AT: &str = "op_create_publication_at";
-const ALLOCATION_DISPATCH: &str = "op_create_allocation_dispatch";
-pub(in crate::store) const HOME_SINGLE_SEND_ORIGIN: &str = "op_create_home_single_send_origin";
-pub(in crate::store) const HOME_DISPATCH: &str = "op_create_home_dispatch";
-const HOME_ACK: &str = "op_create_home_ack";
 const INVALID_CREATE_AUTHORITY: &str = "invalid initial Sandbox create authority";
 
 impl MongoSandboxStore {
@@ -342,6 +336,17 @@ pub(in crate::store) async fn record_create_rollback_debts(
     Ok(())
 }
 
+fn outstanding_debt(ctx: &OperationContext, request: &HomeVolumeRequest) -> PendingIntent {
+    use crate::store::outbox_debts::{DispatchedHome, HomeReleaseTarget};
+    let original = DispatchedHome {
+        request: request.clone(),
+        operation_id: ctx.lease.op_id.clone(),
+        origin_fence: ctx.lease.originating_fence(),
+        runtime_generation: ctx.runtime_generation,
+    };
+    PendingIntent::HomeReleaseGroup(vec![HomeReleaseTarget::Dispatched(Box::new(original))])
+}
+
 fn rollback_home(
     home: &SandboxHome,
     ctx: &OperationContext,
@@ -371,7 +376,7 @@ fn rollback_home(
         ))));
     }
     if home.native_pool.is_none() && ctx.lease.op_kind == MajorOpKind::ProvisionSandbox {
-        return Ok(Some(home_dispatch::outstanding_debt(ctx, &home.request)));
+        return Ok(Some(outstanding_debt(ctx, &home.request)));
     }
     let native = home.native_pool.as_ref().ok_or_else(|| {
         ApplyError::Domain(SandboxStoreError::Corrupt(
@@ -432,28 +437,32 @@ impl MongoSandboxStore {
     }
 }
 
-#[path = "atomic_create/home_dispatch.rs"]
-mod home_dispatch;
 #[path = "atomic_create/progress.rs"]
 mod progress;
-pub(crate) use home_dispatch::HomeDispatch;
-pub(in crate::store) use home_dispatch::{home_dispatch_matches, single_home_dispatch};
-#[path = "atomic_create/receiver.rs"]
-mod receiver;
+#[cfg(test)]
+#[path = "atomic_create"]
+mod receiver {
+    #[path = "receiver_tests.rs"]
+    mod tests;
+}
 #[path = "atomic_create/terminal.rs"]
 mod terminal;
 #[path = "atomic_create/terminal_replay.rs"]
 mod terminal_replay;
 
-#[cfg(test)]
-pub(in crate::store) use progress::retirement_slot_release;
+use cma_core_store::create_rollback::cold_receiver::ALLOCATION_DISPATCH;
 pub(in crate::store) use cma_core_store::create_rollback::create_allocation_dispatch::{
     allocation_marker, cold_allocation_dispatch, cold_allocation_dispatch_forms,
     journaled_cold_allocation_dispatch,
 };
+use cma_core_store::create_rollback::home_dispatch::{
+    cold_home_dispatch, single_home_dispatch, unbound_original, HOME_ACK, HOME_DISPATCH,
+    HOME_SINGLE_SEND_ORIGIN,
+};
+#[cfg(test)]
+pub(in crate::store) use progress::retirement_slot_release;
 pub(in crate::store) use progress::{
-    cold_home_dispatch, create_publication_at, matches_prepared_workspace,
-    matches_unpublished_prepared_agent,
+    create_publication_at, matches_prepared_workspace, matches_unpublished_prepared_agent,
     read_prepared_publication_agent, settle_create_work,
 };
 

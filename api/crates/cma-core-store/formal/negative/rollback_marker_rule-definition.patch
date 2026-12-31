@@ -1,0 +1,9 @@
+--- a/src/create_rollback/rollback_home_rules_spec.rs
++++ b/src/create_rollback/rollback_home_rules_spec.rs
+@@ -44,5 +44,5 @@
+         RollbackHomeCustody::Unbound { pending: true } => !(marker is Original),
+         _ => !(marker is Missing),
+-    }
++    } || !matches
+ }
+ 

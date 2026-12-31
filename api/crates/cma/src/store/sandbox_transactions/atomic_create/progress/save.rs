@@ -69,7 +69,10 @@ impl MongoSandboxStore {
             .await;
         if !matches!(result, Ok(TransitionOutcome::Applied)) {
             if let Some(ack) = ack {
-                if self.retain_home_ack(ctx, next.owner.as_str(), ack).await?
+                if self
+                    .core()
+                    .retain_home_ack(ctx, next.owner.as_str(), ack)
+                    .await?
                     == TransitionOutcome::Superseded
                 {
                     return Ok(TransitionOutcome::Superseded);

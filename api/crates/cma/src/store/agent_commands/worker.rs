@@ -1,4 +1,4 @@
-use crate::store::agent_ownership::admission::store_deadline;
+use crate::store::agent_ownership::admission::{store_deadline, MemberPermit};
 use crate::store::agent_ownership::owner_from;
 use crate::store::transaction_terminal::{run_admitted, AdmittedTransaction, GuardedTerminal as _};
 use layer2_core::agent_ownership::ReconciliationOwner;
@@ -409,7 +409,7 @@ async fn transaction_observed(
                 .map_err(|_| CommandLedgerError::Unavailable)?
                 .map_err(|_| CommandLedgerError::Unavailable)?;
             let session = crate::store::transaction_terminal::GuardedSession::from(session);
-            let guard = AdmittedTransaction::with_permit(None, &session);
+            let guard = AdmittedTransaction::with_permit(None::<MemberPermit>, &session);
             (session, Some(guard))
         } else {
             store

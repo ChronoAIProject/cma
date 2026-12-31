@@ -1,0 +1,7 @@
+--- a/src/guarded_rules_spec.rs
++++ b/src/guarded_rules_spec.rs
+@@ -142,3 +142,3 @@
+ ) -> bool {
+-    result <==> (guarded_path_overlap_rule(path, protected, true)
++    result ==> (guarded_path_overlap_rule(path, protected, true)
+         || ((operator is Rename) && (destination is Some)

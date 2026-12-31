@@ -1,0 +1,9 @@
+--- a/src/create_rollback/rollback_home_rules_spec.rs
++++ b/src/create_rollback/rollback_home_rules_spec.rs
+@@ -11,5 +11,5 @@
+     authority_matches: bool, request_sent: bool, home: Option<DetachedRollbackHome>, matches: bool,
+ ) -> bool {
+-    matches == (home matches Some(failed) && {
++    matches <== (home matches Some(failed) && {
+         &&& authority_matches && failed.receipt_matches
+         &&& !(request_sent || failed.released || failed.has_native_pool)

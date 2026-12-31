@@ -1,5 +1,6 @@
+use cma_core_store::operation_claims::{expiry_index, OPERATIONS};
 use layer2_core::StoreError;
-use mongodb::Database;
+use mongodb::{bson::Document, Database};
 
 use super::super as store;
 use super::*;
@@ -17,7 +18,7 @@ impl MongoStores {
         MongoAdmissionControlStore::prepare_schema(db).await?;
         store::MongoRegistrationCapacityStore::prepare_schema(db).await?;
         store::MongoAdmissionCeilingsStore::prepare_schema(db).await?;
-        MongoOperationStore::prepare_schema(db).await?;
+        prepare_operation_ledger(db).await?;
         store::MongoAgentLifecycleStore::prepare_schema(db).await?;
         store::agent_ownership::MongoAgentOwnership::prepare_schema(db)
             .await
@@ -54,4 +55,24 @@ impl MongoStores {
         })?;
         Ok(())
     }
+}
+
+/// Create the operation ledger and the index that expires its outcomes.
+async fn prepare_operation_ledger(db: &Database) -> Result<(), StoreError> {
+    store::schema::ensure_collections(db, &[OPERATIONS]).await?;
+    let operations: mongodb::Collection<Document> =
+        store::durability::majority_collection(db, OPERATIONS);
+    store::schema::startup_indexes(&operations, [expiry_index()])
+        .await
+        .map_err(|error| StoreError::Unavailable(format!("operation outcome index: {error}")))
+}
+
+#[cfg(test)]
+pub(crate) async fn open_operation_ledger(
+    client: &Client,
+    database: &str,
+) -> Result<CoreStore, StoreError> {
+    let database = client.database(database);
+    prepare_operation_ledger(&database).await?;
+    Ok(CoreStore::new(database))
 }

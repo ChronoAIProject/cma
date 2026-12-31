@@ -28,4 +28,27 @@ verus! {
             Err(missing) => agents is None && missing == MissingEvidence::Agents,
         }
     }
+
+    pub open spec fn prefetch_scope_rule(
+        agents: usize, commands: usize, segmented: bool, active_proofs: bool, scope: PrefetchScope,
+    ) -> bool {
+        &&& scope.log_tails == (agents < 64)
+        &&& scope.commands == (agents < 64 && commands < 128)
+        &&& scope.segmented == (agents < 64 && segmented)
+        &&& scope.active_proofs == (agents < 64 && segmented && active_proofs)
+    }
+
+    pub open spec fn migrated_debt_matches_rule(
+        debt: MigratedDebt<'_>, keys: [&str; 3], fence: i64, matches: bool,
+    ) -> bool {
+        matches == (debt.fence == Some(fence) && !debt.names_operation && !debt.names_resource
+            && debt.id is Some && (debt.id->0@ == keys@[0]@ || debt.id->0@ == keys@[1]@
+                || debt.id->0@ == keys@[2]@))
+    }
+
+    pub open spec fn prefetched_audit_applies_rule(
+        stored: Option<&str>, incarnation: &str, applies: bool,
+    ) -> bool {
+        applies == (stored is Some && stored->0@ == incarnation@)
+    }
 }

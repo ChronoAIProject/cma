@@ -1,0 +1,7 @@
+--- a/src/sandbox_transactions/launch_repair_receipt/rules_spec.rs
++++ b/src/sandbox_transactions/launch_repair_receipt/rules_spec.rs
+@@ -11,3 +11,3 @@
+     pub open spec fn launch_repair_guard_status_rule(status: Option<&str>, result: bool) -> bool {
+-        result <==> (status matches Some(value) && value@ == "guard_pending"@)
++        (status matches Some(value) && value@ == "guard_pending"@) ==> result
+     }

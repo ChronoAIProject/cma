@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/image_update_admission/rules_spec.rs
++++ b/src/sandbox_transactions/image_update_admission/rules_spec.rs
+@@ -21,3 +21,5 @@
+             || (previous matches Some(name) && name@ != requested@);
+-        if !valid {
++        if credential is Malformed {
++            true
++        } else if !valid {
+             result is None

@@ -3,7 +3,7 @@ use crate::sandbox::worker::fenced_timeout::{Confirmed, PhaseBError};
 use crate::sandbox::worker_tests::execution_tests::k1_cold::ColdFixture;
 use crate::store::runtime_routing::MongoRuntimeRouting;
 use crate::store::MongoSandboxStore;
-use cma_am_mongo_primitives::guarded::TransitionOutcome;
+use cma_core_store::guarded::TransitionOutcome;
 use layer2_core::sandbox::SandboxHome;
 use mongodb::bson::{doc, Document};
 use mongodb::Database;
@@ -214,13 +214,12 @@ async fn historical_remote_seeded_home_replays_before_native_receiver_publicatio
             .unwrap(),
         TransitionOutcome::Applied
     );
-    assert_eq!(
-        store
-            .begin_cold_home_dispatch(ctx, &home.request)
-            .await
-            .unwrap(),
-        TransitionOutcome::Applied
-    );
+    assert!(store
+        .core()
+        .dispatch_cold_home(ctx, &home.request)
+        .await
+        .unwrap()
+        .is_some());
 
     routed.remote.lose_response.store(true, Ordering::SeqCst);
     assert!(matches!(
@@ -261,12 +260,12 @@ async fn historical_remote_seeded_home_replays_before_native_receiver_publicatio
             .unwrap(),
         home.request
     );
-    assert_eq!(
-        peer.begin_cold_home_dispatch(ctx, &home.request)
-            .await
-            .unwrap(),
-        TransitionOutcome::Applied
-    );
+    assert!(peer
+        .core()
+        .dispatch_cold_home(ctx, &home.request)
+        .await
+        .unwrap()
+        .is_some());
     let bound = crate::sandbox::home::next_home(
         adapter.as_ref(),
         &pending.id,

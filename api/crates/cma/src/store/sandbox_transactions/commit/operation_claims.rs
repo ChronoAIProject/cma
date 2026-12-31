@@ -3,17 +3,20 @@ use crate::sandbox::worker::fenced_timeout::{
     Confirmed, OperationContext, OperationResource, RollbackCause,
 };
 use crate::telemetry::work::lifecycle::{Transaction, TransactionOutcome, TransactionPhase};
-use cma_am_mongo_primitives::guarded::{
+use cma_core_store::guarded::{
     check_fence, preempt_with_known_fence, FenceCheck, PreemptionOutcome,
+};
+use cma_core_store::sandbox_transactions::{
+    operation_phase::{marker_readback, recorded_cause},
+    operation_phase_rules::marker_cause,
+    phase_write::{finish_readback, unavailable, PhaseWrite},
 };
 use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
 use mongodb::bson::{self, Document};
 use mongodb::options::{ReadConcern, ReadPreference, WriteConcern};
 
 use super::super::atomic_retire::guard_error;
-use super::super::sandbox_save::operation_phase::{
-    abort_attempt, finish_readback, unavailable, MongoSandboxPhases, PhaseWrite,
-};
+use super::super::{abort_attempt, MongoSandboxPhases};
 
 mod takeover_guards;
 pub(crate) use takeover_guards::LostIssuance;
@@ -243,12 +246,7 @@ impl MongoSandboxPhases<'_> {
             })
             .await?
         {
-            PhaseWrite::Known(result) => Ok(match result {
-                Confirmed::Applied(marker) => Confirmed::Applied(marker.cause),
-                Confirmed::Replayed(marker) => Confirmed::Replayed(marker.cause),
-                Confirmed::StaleFence => Confirmed::StaleFence,
-                Confirmed::Superseded => Confirmed::Superseded,
-            }),
+            PhaseWrite::Known(marker) => Ok(marker_cause(marker)),
             PhaseWrite::Unknown {
                 session,
                 error,
@@ -256,16 +254,13 @@ impl MongoSandboxPhases<'_> {
                 measurement,
             } => {
                 let result = async {
-                    let predicate = applied.qualify(self.filters(
-                        ctx,
-                        OpExecPhase::FencingRollback,
-                        true,
-                    )?)?;
+                    let phase = self.filters(ctx, OpExecPhase::FencingRollback, true)?;
+                    let predicate = marker_readback(applied, phase)?;
                     let row = self
                         .store
                         .read_sandbox_operation_commit(&session, predicate, error)
                         .await?;
-                    Ok(Confirmed::Replayed(Self::cause(&row)?))
+                    Ok(Confirmed::Replayed(recorded_cause(&row)?))
                 }
                 .await;
                 finish_readback(measurement, result)

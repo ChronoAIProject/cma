@@ -129,7 +129,7 @@ impl MongoSandboxStore {
         if !row.contains_key(ALLOCATION_DISPATCH) {
             return Ok(true);
         }
-        if home_dispatch::unbound_original(&row, ctx)?.is_none() {
+        if unbound_original(&row, ctx)?.is_none() {
             return Ok(false);
         }
         let owner = row
@@ -216,18 +216,6 @@ impl MongoSandboxStore {
             GuardedWriteError::Invalid(message) => SandboxStoreError::Corrupt(message),
         })
     }
-}
-
-pub(in crate::store) fn cold_home_dispatch(
-    ctx: &OperationContext,
-    request: &HomeVolumeRequest,
-) -> Result<Document, SandboxStoreError> {
-    if request.sandbox_id != ctx.sandbox_id.as_str() {
-        return Err(SandboxStoreError::Conflict);
-    }
-    let mut marker = cold_allocation_dispatch(ctx)?;
-    marker.insert("request_digest", request.computed_sha256());
-    Ok(marker)
 }
 
 /// Recover the actual timestamp of the committed result so B1 can compare

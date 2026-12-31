@@ -4,7 +4,7 @@ use crate::store::agent_log_segments::{
     publication,
     writer_commit::{self, AggregateUpdate, PublicationInput, Recorded},
 };
-use cma_am_mongo_primitives::guarded::{GuardedWriteError, TransitionOutcome};
+use cma_core_store::guarded::{GuardedWriteError, TransitionOutcome};
 
 pub(super) struct StartupReadyWrite<'a> {
     pub row: &'a Document,

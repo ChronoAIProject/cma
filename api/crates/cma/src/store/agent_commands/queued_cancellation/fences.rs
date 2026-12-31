@@ -22,7 +22,7 @@ pub(in crate::store::agent_commands) async fn current_with_observation(
         .conversation_authority(request.command.binding.as_ref(), session)
         .await
         .map_err(crate::store::bindings::command_fence_error)?;
-    let (row, agent, parent, policy_row, _) = super::super::control_resources::read(
+    let (row, agent, parent, policy_row, _) = super::super::read_control_resources(
         store,
         &request.command.envelope.agent_id,
         None,

@@ -1,0 +1,9 @@
+--- a/src/create_rollback/cold_receiver_rules_spec.rs
++++ b/src/create_rollback/cold_receiver_rules_spec.rs
+@@ -49,5 +49,5 @@
+ 
+ pub open spec fn home_dispatch_rule(read: HomeDispatchRead, sent: Result<bool, ()>) -> bool {
+-    &&& (sent is Ok) == (read is Missing || read == HomeDispatchRead::Marker { has_home: true, matches: true })
++    &&& (sent is Ok) <== (read is Missing || read == HomeDispatchRead::Marker { has_home: true, matches: true })
+     &&& sent matches Ok(flag) ==> flag == !(read is Missing)
+ }

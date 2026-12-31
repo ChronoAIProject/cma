@@ -16,7 +16,6 @@ use super::super::agent_capacity_recovery::source::{capture_segmented, fence_age
 use super::super::agent_log_integrity::{
     scan_complete_log_with_policy, IntegrityFailurePolicy, TransactionLogError,
 };
-use super::super::lifecycle_execution::{load_sandbox_agents, LifecycleLoadError};
 use super::super::sandbox_events::{
     append_in_transaction, reconcile_event_with_snapshot_session, validate_in_transaction,
     TransactionEventError,
@@ -24,6 +23,7 @@ use super::super::sandbox_events::{
 use super::super::sandbox_mongo::{signed, unsigned, MongoSandboxStore, DOCUMENT_SCHEMA_VERSION};
 use super::super::sandboxes::read_sandbox;
 use super::super::workspaces::read_workspace;
+use cma_core_store::lifecycle_execution::agents::LifecycleLoadError;
 
 mod admission;
 mod reopen;
@@ -179,7 +179,7 @@ async fn load_for_inspection(
         .map_err(|error| ApplyError::Domain(SandboxStoreError::Corrupt(error)))?;
     let agents = match sources {
         Some(sources) => sources.agents.clone(),
-        None => load_sandbox_agents(store, id, session).await?,
+        None => store.core().load_sandbox_agents(store, id, session).await?,
     };
     let generation = sandbox
         .unpublished_recovery_binding()

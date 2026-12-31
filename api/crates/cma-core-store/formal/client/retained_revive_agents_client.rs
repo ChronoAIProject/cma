@@ -1,7 +1,7 @@
 use cma_core_store::retained_revive_agents::rules::{
     paused_agent_lineage_matches, ready_agent_settlement, revive_agent_query_limit,
-    revive_agent_slot_available, PausedAgentLineage, ReadyAgentSettlement, SettlementLease,
-    SettlementOperation, SettlementRequest,
+    revive_agent_slot_available, roster_workspace_matches, PausedAgentLineage,
+    ReadyAgentSettlement, SettlementLease, SettlementOperation, SettlementRequest,
 };
 use vstd::prelude::*;
 
@@ -37,6 +37,19 @@ verus! {
         let wrong_status = paused_agent_lineage_matches(&ready, "sandbox", "owner");
         let wrong_owner = paused_agent_lineage_matches(&foreign, "sandbox", "owner");
         assert((accepted ==> lineage.sandbox_id@ == sandbox_id@ && lineage.owner@ == owner@ && lineage.status@ == "paused"@) && matches && !wrong_status && !wrong_owner); // checks paused_agent_lineage_rule as retained_revive_agent_lineage with retained_revive_agents_client::check_paused_agent_lineage in retained_revive_agents::paused_revive_agent_boundary_keeps_limit_and_lineage
+    }
+
+    pub fn check_roster_workspace(stored: (&str, &str), sandbox_id: &str, owner: &str) {
+        proof {
+            reveal_strlit("sandbox");
+            reveal_strlit("owner");
+            reveal_strlit("other");
+        }
+        let accepted = roster_workspace_matches(stored, sandbox_id, owner);
+        let matches = roster_workspace_matches(("sandbox", "owner"), "sandbox", "owner");
+        let wrong_sandbox = roster_workspace_matches(("other", "owner"), "sandbox", "owner");
+        let wrong_owner = roster_workspace_matches(("sandbox", "other"), "sandbox", "owner");
+        assert((accepted ==> stored.0@ == sandbox_id@ && stored.1@ == owner@) && matches && !wrong_sandbox && !wrong_owner); // checks roster_workspace_rule as retained_roster_workspace with retained_revive_agents_client::check_roster_workspace in retained_revive_agents::a_pause_roster_refuses_a_foreign_or_unfinished_workspace
     }
 
     pub fn check_ready_agent_settlement(

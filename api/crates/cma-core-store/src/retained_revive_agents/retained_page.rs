@@ -7,7 +7,7 @@ use super::{
 };
 use RetainedReviveAgentReadError::{Domain, Driver};
 
-// formal: blocked — Return the original corruption result when a scoped overflow probe finds another Agent. | MongoDB and BSON | retained_revive_agents::retained_agent_scoped_reads_keep_query_order
+// formal: blocked — Return the original corruption result when a scoped overflow probe finds another Agent. | MongoDB and BSON | The page was judged by retained_revive_agents::rules::revive_agent_slot_available. | retained_revive_agents::retained_agent_scoped_reads_keep_query_order
 pub async fn retained_agents(
     scope: &mut impl RetainedAgentReadScope,
     collection: &Collection<Document>,
@@ -22,7 +22,7 @@ pub async fn retained_agents(
         })
 }
 
-// formal: blocked — Read the original bounded page and probe only after validating each captured BSON ID. | MongoDB and BSON | retained_revive_agents::retained_agent_scoped_reads_keep_query_order
+// formal: blocked — Read the original bounded page and probe only after validating each captured BSON ID. | MongoDB and BSON | Decided by retained_revive_agents::rules::revive_agent_slot_available. | retained_revive_agents::retained_agent_scoped_reads_keep_query_order
 pub async fn try_retained_agents(
     scope: &mut impl RetainedAgentReadScope,
     collection: &Collection<Document>,

@@ -303,6 +303,16 @@ impl MemberPermit {
     }
 }
 
+impl cma_core_store::transaction_terminal::SessionPermit for MemberPermit {
+    fn member(&self) -> &str {
+        MemberPermit::member(self)
+    }
+
+    fn diagnostic_id(&self) -> Option<u64> {
+        MemberPermit::diagnostic_id(self)
+    }
+}
+
 impl Drop for MemberPermit {
     fn drop(&mut self) {
         let mut state = self.queue.state.lock().unwrap();

@@ -13,7 +13,7 @@ pub(super) struct Fixture {
     pub identity: identity::Identity,
     pub limits: Arc<crate::rate_limit::RateLimiters>,
     pub activity: Arc<crate::activity::ActivityRecorder>,
-    pub operations: Arc<crate::store::operation::MongoOperationStore>,
+    pub operations: Arc<cma_core_store::CoreStore>,
 }
 impl Fixture {
     pub async fn new(rows: usize, distinct: bool) -> Self {
@@ -87,7 +87,7 @@ impl Fixture {
                     .unwrap(),
             )));
         let operations = Arc::new(
-            crate::store::operation::MongoOperationStore::open(&client, &name)
+            crate::store::open_operation_ledger(&client, &name)
                 .await
                 .unwrap(),
         );

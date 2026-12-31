@@ -1,0 +1,9 @@
+--- a/src/transaction_terminal/terminal_rules.rs
++++ b/src/transaction_terminal/terminal_rules.rs
+@@ -86,5 +86,5 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(mismatched => ensures member_mismatched_rule(evidence, mismatched)))]
+ pub fn member_mismatched(evidence: &MemberAdmission) -> bool {
+-    evidence.same_session && evidence.any_member && !evidence.this_member
++    evidence.same_session && !evidence.this_member
+ }
+ 

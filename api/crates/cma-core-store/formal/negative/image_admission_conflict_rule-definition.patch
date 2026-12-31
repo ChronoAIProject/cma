@@ -1,0 +1,7 @@
+--- a/src/sandbox_transactions/image_update_admission/rules_spec.rs
++++ b/src/sandbox_transactions/image_update_admission/rules_spec.rs
+@@ -33,3 +33,3 @@
+     pub open spec fn image_admission_conflict_rule(fence: AdmissionFence, result: bool) -> bool {
+-        result <==> fence is Stale
++        fence is Stale ==> result
+     }

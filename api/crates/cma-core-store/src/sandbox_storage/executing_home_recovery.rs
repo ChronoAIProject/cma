@@ -32,7 +32,7 @@ pub enum V2ExecutingHomeRecovery {
 }
 
 impl CoreStore {
-    // formal: core — Recover the original executing Provision Home, preferring retained Detached authority. | MongoDB majority read and BSON decoding | Use the eligibility, record precedence, guard identity and pool rules. | initial_home_read, select_home_record, recover_guarded_pool
+    // formal: core — Recover the original executing Provision Home, preferring retained Detached authority. | MongoDB majority read and BSON decoding | initial_home_read admits the read, claim_guard_matches qualifies the guard and recover_guarded_pool keeps its pool. | sandbox_storage::executing_home_recovery::rules::select_home_record
     pub async fn read_executing_v2_home_recovery(
         &self,
         ctx: &OperationContext,

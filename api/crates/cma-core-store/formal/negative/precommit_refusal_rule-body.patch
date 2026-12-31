@@ -1,0 +1,9 @@
+--- a/src/transaction_terminal/publication_rules.rs
++++ b/src/transaction_terminal/publication_rules.rs
+@@ -75,5 +75,5 @@
+     match abort {
+         Ok(()) => Ok(refusal),
+-        Err(error) => Err(error),
++        Err(_) => Ok(refusal),
+     }
+ }

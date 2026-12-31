@@ -1,0 +1,7 @@
+--- a/src/delete_publication/offline_path_spec.rs
++++ b/src/delete_publication/offline_path_spec.rs
+@@ -7,3 +7,3 @@
+         && (slot.len() != 2 || slot[0] != b'.' || slot[1] != b'.')
+-        && (forall |i: int| 0 <= i < slot.len() ==> slot[i] != b'/')
++        && ((forall |i: int| 0 <= i < slot.len() ==> slot[i] != b'/') || slot.len() == 5)
+     )

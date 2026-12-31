@@ -17,6 +17,15 @@ verus! {
             == (sandbox_id@, owner@, "paused"@))
     }
 
+    pub open spec fn roster_workspace_rule(
+        stored: (&str, &str),
+        sandbox_id: &str,
+        owner: &str,
+        accepted: bool,
+    ) -> bool {
+        accepted == ((stored.0@, stored.1@) == (sandbox_id@, owner@))
+    }
+
     pub open spec fn ready_agent_settlement_rule(
         current_status: &str,
         next_status: &str,

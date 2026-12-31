@@ -1,0 +1,349 @@
+use super::phase_write::Measured;
+use super::retained_decisions::sandbox;
+use super::retained_revive_readback::{revive, unreachable_session, unreachable_store};
+use cma_core_store::guarded::{FenceCheck, GuardedWriteError, TransitionOutcome};
+use cma_core_store::sandbox_storage::operation_readback::OperationCommitReadback;
+use cma_core_store::sandbox_transactions::operation_phase::{
+    marker_readback, recorded_cause, MeasuredPhase, RollbackMarker, SandboxPhaseStore,
+    SandboxPhases, CAUSE,
+};
+use cma_core_store::sandbox_transactions::operation_phase_rules::{
+    confirmed_transition, fence_refusal, marker_admission, marker_awaits_deadline, marker_cause,
+    marker_parks_update, marker_receipt, marker_saves_usage, missing_claim, retry_admission,
+    MarkerAdmission, RetryAdmission,
+};
+use cma_core_store::sandbox_transactions::ApplyError;
+use cma_core_store::CoreStore;
+use cma_operation_runner::fenced_timeout::{
+    Confirmed, OperationContext, RollbackCause, TimeoutPersistence,
+};
+use futures_util::future::BoxFuture;
+use layer2_core::sandbox::lifecycle::MajorOpKind;
+use layer2_core::sandbox::store::SandboxStoreError;
+use layer2_core::sandbox::Sandbox;
+use mongodb::bson::{doc, Bson, Document};
+use mongodb::error::Error;
+use mongodb::ClientSession;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+/// A store whose database never answers. No row is read, so none is decoded.
+struct Unanswered {
+    core: CoreStore,
+    measured: Measured,
+    custody: Option<OperationContext>,
+    transitions: AtomicUsize,
+}
+
+impl Unanswered {
+    async fn new(custody: Option<OperationContext>) -> Self {
+        Self {
+            core: unreachable_store().await,
+            measured: Measured::default(),
+            custody,
+            transitions: AtomicUsize::new(0),
+        }
+    }
+
+    fn phases(&self) -> SandboxPhases<'_, Self> {
+        SandboxPhases {
+            store: self,
+            status: "reviving",
+        }
+    }
+}
+
+impl OperationCommitReadback for Unanswered {
+    fn read_operation_commit<'a>(
+        &'a self,
+        _session: &'a ClientSession,
+        _predicate: Document,
+        _error: Error,
+    ) -> BoxFuture<'a, Result<Document, SandboxStoreError>> {
+        panic!("no commit was sent")
+    }
+}
+
+impl SandboxPhaseStore for Unanswered {
+    type Measurement = Measured;
+
+    fn core(&self) -> &CoreStore {
+        &self.core
+    }
+
+    fn measure(&self, kind: MajorOpKind, _phase: MeasuredPhase) -> Measured {
+        assert_eq!(kind, MajorOpKind::ReviveSandbox);
+        self.measured.clone()
+    }
+
+    fn record_transition(&self, outcome: &Result<TransitionOutcome, GuardedWriteError>) {
+        assert!(outcome.is_err());
+        self.transitions.fetch_add(1, Ordering::Relaxed);
+    }
+
+    fn prepare_rollback_marker(
+        &self,
+        _row: &Document,
+        _ctx: &OperationContext,
+        _cause: RollbackCause,
+    ) -> Result<Option<Sandbox>, ApplyError> {
+        panic!("no Sandbox row was read")
+    }
+
+    fn replacement_fields(&self, sandbox: &Sandbox) -> Result<Document, SandboxStoreError> {
+        Ok(doc! { "revision": sandbox.revision as i64 })
+    }
+
+    fn record_saved<'a>(
+        &'a self,
+        _session: &'a mut ClientSession,
+        _sandbox: &'a Sandbox,
+        _expected_revision: u64,
+    ) -> BoxFuture<'a, Result<(), ApplyError>> {
+        panic!("no marker was applied")
+    }
+
+    fn refresh_custody<'a>(
+        &'a self,
+        _ctx: &'a OperationContext,
+    ) -> BoxFuture<'a, Result<Option<OperationContext>, SandboxStoreError>> {
+        let custody = self.custody.clone();
+        Box::pin(async move { Ok(custody) })
+    }
+
+    fn schedule_retry_wake(&self, _wake_at: tokio::time::Instant, _ready_at_ms: i64) {}
+}
+
+#[tokio::test]
+async fn an_unread_row_confirms_no_claim() {
+    let store = Unanswered::new(None).await;
+    assert!(matches!(
+        store.phases().confirm_claim(&revive()).await,
+        Err(SandboxStoreError::Unavailable(_))
+    ));
+    assert!(store.measured.outcomes().is_empty());
+}
+
+#[tokio::test]
+async fn an_unread_row_takes_no_marker_and_no_retry() {
+    let store = Unanswered::new(None).await;
+    let ctx = revive();
+    assert!(matches!(
+        store
+            .phases()
+            .mark_fencing_rollback(&ctx, Some(RollbackCause::Deadline))
+            .await,
+        Err(SandboxStoreError::Unavailable(_))
+    ));
+    assert!(matches!(
+        store
+            .phases()
+            .schedule_retry(&ctx, ctx.lease.deadline_at_ms)
+            .await,
+        Err(SandboxStoreError::Unavailable(_))
+    ));
+    assert!(store.measured.outcomes().len() >= 2);
+    assert_eq!(store.transitions.load(Ordering::Relaxed), 0);
+}
+
+#[tokio::test]
+async fn an_unwritten_marker_saves_no_usage() {
+    let store = Unanswered::new(None).await;
+    let (_, _, mut session) = unreachable_session().await;
+    let mut parked = sandbox();
+    parked.revision = 4;
+    assert!(store
+        .phases()
+        .write_rollback_marker(
+            &revive(),
+            &mut session,
+            doc! {},
+            RollbackCause::EffectRefused,
+            Some(parked),
+        )
+        .await
+        .is_err());
+    assert_eq!(store.transitions.load(Ordering::Relaxed), 1);
+}
+
+#[tokio::test]
+async fn a_refused_retry_sends_no_command() {
+    let store = Unanswered::new(None).await;
+    let mut ctx = revive();
+    assert!(matches!(
+        store
+            .phases()
+            .schedule_retry(&ctx, ctx.lease.deadline_at_ms + 1)
+            .await,
+        Err(SandboxStoreError::InvalidTransaction(
+            "retry exceeds the hard deadline"
+        ))
+    ));
+    ctx.attempt = u32::MAX;
+    assert!(matches!(
+        store
+            .phases()
+            .schedule_retry(&ctx, ctx.lease.deadline_at_ms)
+            .await,
+        Err(SandboxStoreError::InvalidTransaction(
+            "operation retry counter is exhausted"
+        ))
+    ));
+    assert!(store.measured.outcomes().is_empty());
+}
+
+#[tokio::test]
+async fn refreshed_custody_of_a_successor_is_not_reused() {
+    let held = revive();
+    let mut reused = held.clone();
+    reused.owner_epoch += 1;
+    let mut successor = held.clone();
+    successor.lease.op_fence += 1;
+    for (current, kept) in [
+        (Some(reused), true),
+        (Some(successor), false),
+        (None, false),
+    ] {
+        let expected = current.clone().filter(|_| kept);
+        let store = Unanswered::new(current).await;
+        assert_eq!(
+            store.phases().refresh_incarnation(&held).await.unwrap(),
+            expected
+        );
+    }
+}
+
+#[test]
+fn a_lost_fence_keeps_its_reason() {
+    for (fence, refusal, claim) in [
+        (FenceCheck::Current, None, Confirmed::Superseded),
+        (
+            FenceCheck::StaleFence,
+            Some(Confirmed::<()>::StaleFence),
+            Confirmed::StaleFence,
+        ),
+        (
+            FenceCheck::Superseded,
+            Some(Confirmed::Superseded),
+            Confirmed::Superseded,
+        ),
+    ] {
+        assert_eq!(fence_refusal(fence), refusal);
+        assert_eq!(missing_claim(fence), claim);
+    }
+    for (outcome, confirmed) in [
+        (TransitionOutcome::Applied, Confirmed::Applied(())),
+        (TransitionOutcome::StaleFence, Confirmed::StaleFence),
+        (TransitionOutcome::Superseded, Confirmed::Superseded),
+    ] {
+        assert_eq!(confirmed_transition(outcome), confirmed);
+    }
+}
+
+#[test]
+fn a_marker_needs_an_applicable_cause() {
+    let ctx = revive();
+    for (cause, admission, waits) in [
+        (
+            RollbackCause::Deadline,
+            MarkerAdmission::Admitted(RollbackCause::Deadline),
+            true,
+        ),
+        (
+            RollbackCause::EffectRefused,
+            MarkerAdmission::Admitted(RollbackCause::EffectRefused),
+            false,
+        ),
+        (
+            RollbackCause::CreateCredentialExpiry,
+            MarkerAdmission::Conflict,
+            false,
+        ),
+    ] {
+        assert_eq!(
+            marker_admission(Some(cause), cause.applies_to(&ctx)),
+            admission
+        );
+        assert_eq!(marker_awaits_deadline(cause), waits);
+    }
+    assert_eq!(marker_admission(None, true), MarkerAdmission::Superseded);
+    for kind in [
+        MajorOpKind::ProvisionSandbox,
+        MajorOpKind::PauseSandbox,
+        MajorOpKind::ReviveSandbox,
+        MajorOpKind::UpdateSandboxImage,
+        MajorOpKind::RetireSandbox,
+    ] {
+        assert_eq!(
+            marker_parks_update(kind),
+            kind == MajorOpKind::UpdateSandboxImage,
+            "{kind:?}"
+        );
+    }
+}
+
+#[test]
+fn a_written_marker_returns_its_receipt() {
+    let marker = RollbackMarker {
+        cause: RollbackCause::EffectRefused,
+        failure: Some(Bson::from("failure")),
+    };
+    for (written, cause) in [
+        (
+            Confirmed::Applied(()),
+            Confirmed::Applied(RollbackCause::EffectRefused),
+        ),
+        (
+            Confirmed::Replayed(()),
+            Confirmed::Replayed(RollbackCause::EffectRefused),
+        ),
+        (Confirmed::StaleFence, Confirmed::StaleFence),
+        (Confirmed::Superseded, Confirmed::Superseded),
+    ] {
+        assert_eq!(
+            marker_saves_usage(&written, true),
+            written == Confirmed::Applied(())
+        );
+        assert!(!marker_saves_usage(&written, false));
+        assert_eq!(marker_cause(marker_receipt(written, marker.clone())), cause);
+    }
+    let phase = doc! { "_id": "sandbox" };
+    assert_eq!(
+        marker_readback(marker.clone(), phase.clone()).unwrap(),
+        doc! {"$and": [phase.clone(), {"$expr": {"$and": [
+            {"$eq": ["$op_rollback_cause", {"$literal": "effect_refused"}]},
+            {"$eq": ["$record.lifecycle.runtime_update.request.failure", {"$literal": "failure"}]},
+        ]}}]}
+    );
+    let unparked = RollbackMarker {
+        failure: None,
+        ..marker
+    };
+    assert_eq!(marker_readback(unparked, phase.clone()).unwrap(), phase);
+}
+
+#[test]
+fn a_recorded_cause_is_decoded_or_corrupt() {
+    assert_eq!(
+        recorded_cause(&doc! { CAUSE: "deadline" }).unwrap(),
+        RollbackCause::Deadline
+    );
+    for row in [doc! {}, doc! { CAUSE: "unknown" }] {
+        assert!(matches!(
+            recorded_cause(&row),
+            Err(SandboxStoreError::Corrupt(_))
+        ));
+    }
+}
+
+#[test]
+fn a_retry_ends_at_the_deadline() {
+    for (ready, deadline, attempt, admission) in [
+        (9, 10, 0, RetryAdmission::Attempt(1)),
+        (10, 10, 4, RetryAdmission::Attempt(5)),
+        (11, 10, 4, RetryAdmission::PastDeadline),
+        (11, 10, u32::MAX, RetryAdmission::PastDeadline),
+        (10, 10, u32::MAX, RetryAdmission::Exhausted),
+    ] {
+        assert_eq!(retry_admission(ready, deadline, attempt), admission);
+    }
+}

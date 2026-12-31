@@ -1,0 +1,145 @@
+use cma_operation_runner::fenced_timeout::{
+    pause_rules::{pause_action, effect_with_current_custody, pause_cancellation_runtime_ready, pause_fences, pause_generation, pause_publication_needs_current_custody, rollback_receiver_scope},
+    OperationResource, PhaseBError,
+};
+use cma_operation_runner::fenced_timeout::pause_rules::{
+    pause_restore_plan, pause_restore_step, ParkedAgent, ParkedAgentRecord, PauseRestoreStep,
+};
+use cma_sandbox_domain::{
+    lease::{MajorOpKind, OpExecPhase},
+    status::{AgentStatus, SandboxStatus},
+};
+use vstd::prelude::*;
+
+verus! {
+
+pub fn check_pause_restore_step() {
+    proof { reveal_strlit("agent"); reveal_strlit("parent"); reveal_strlit("owner"); }
+    let row = 47u64;
+    let mut saved = ParkedAgentRecord { id: "agent", fence: 8, observed: Some(ParkedAgent {
+        id: "agent", parent: "parent", owner: "owner", fence: 8, status: AgentStatus::Paused,
+        generation: Some(3), has_turn: false, has_timeout: false, row: &row,
+    }) };
+    let restored = pause_restore_step("parent", "owner", 3, &saved);
+    let wrong_generation = pause_restore_step("parent", "owner", 4, &saved);
+    saved.fence = 7;
+    let displaced = pause_restore_step("parent", "owner", 4, &saved);
+    let ghost exact = (restored matches PauseRestoreStep::Restore(value) && *value == 47)
+        && wrong_generation is Refuse && displaced is Skip;
+    assert(exact); // checks pause_restore_step_result with pause_client::check_pause_restore_step in fenced_timeout::retained_pause::rollback_restores_only_the_exact_still_parked_agent
+}
+
+pub fn check_pause_restore_plan() {
+    proof { reveal_strlit("agent"); reveal_strlit("parent"); reveal_strlit("owner"); }
+    let row = 47u64;
+    let records = [
+        ParkedAgentRecord { id: "agent", fence: 8, observed: Some(ParkedAgent {
+            id: "agent", parent: "parent", owner: "owner", fence: 8, status: AgentStatus::Paused,
+            generation: Some(3), has_turn: false, has_timeout: false, row: &row,
+        }) },
+        ParkedAgentRecord { id: "absent", fence: 11, observed: None },
+        ParkedAgentRecord { id: "agent", fence: 8, observed: Some(ParkedAgent {
+            id: "agent", parent: "parent", owner: "owner", fence: 8, status: AgentStatus::Paused,
+            generation: Some(3), has_turn: true, has_timeout: false, row: &row,
+        }) },
+    ];
+    let steps = pause_restore_plan("parent", "owner", 3, &records);
+    let empty = pause_restore_plan::<u64>("parent", "owner", 3, &[]);
+    let ghost exact = steps@.len() == 3 && empty@.len() == 0
+        && (steps@[0] matches PauseRestoreStep::Restore(value) && *value == 47)
+        && steps@[1] is Skip && steps@[2] is Refuse;
+    assert(exact); // checks pause_restore_plan_result with pause_client::check_pause_restore_plan in fenced_timeout::retained_pause::rollback_plan_preserves_all_recorded_positions
+}
+
+pub fn check_pause_action(claimed: &str, observed: &str) {
+    let action = pause_action(
+        &OperationResource::Sandbox, claimed, observed, MajorOpKind::PauseSandbox,
+        OpExecPhase::Executing, SandboxStatus::Pausing,
+    );
+    assert(action is Suspend <==> claimed@ == observed@); // checks pause_action_result with pause_client::check_pause_action in fenced_timeout::retained_pause::pause_requires_the_actual_claim
+    let rollback = pause_action(
+        &OperationResource::Sandbox, claimed, claimed, MajorOpKind::PauseSandbox,
+        OpExecPhase::FencingRollback, SandboxStatus::Pausing,
+    );
+    assert(rollback is ConfirmCancellation);
+    let active = pause_action(
+        &OperationResource::Sandbox, claimed, claimed, MajorOpKind::PauseSandbox,
+        OpExecPhase::Executing, SandboxStatus::Active,
+    );
+    assert(active is Refuse);
+    let refused = pause_action(
+        &OperationResource::Sandbox, claimed, claimed, MajorOpKind::ReviveSandbox,
+        OpExecPhase::Executing, SandboxStatus::Pausing,
+    );
+    assert(refused is Refuse);
+}
+
+pub fn check_pause_fences(roster: &[AgentStatus]) {
+    let selected = pause_fences(roster);
+    assert(forall|i: usize| (i as int) < roster@.len() ==> (#[trigger] selected@.contains(i) <==> roster@[i as int] is Paused)); // checks pause_fences_result with pause_client::check_pause_fences in fenced_timeout::retained_pause::pause_orders_permit_fences_suspend_and_verification
+    assert(forall|position: int| 0 <= position < selected@.len() ==>
+        #[trigger] selected@[position] < roster@.len() && roster@[selected@[position] as int] is Paused);
+
+    let mixed: &[AgentStatus] = &[
+        AgentStatus::Starting, AgentStatus::Paused, AgentStatus::Stopped, AgentStatus::Paused,
+    ];
+    let selected = pause_fences(mixed);
+    proof {
+        assert(mixed@ =~= seq![
+            AgentStatus::Starting, AgentStatus::Paused, AgentStatus::Stopped, AgentStatus::Paused,
+        ]);
+        assert(selected@.contains(1usize) && selected@.contains(3usize));
+    }
+    assert(!selected@.contains(0usize) && selected@.contains(1usize)
+        && !selected@.contains(2usize) && selected@.contains(3usize));
+}
+
+pub fn check_pause_generation(binding: Option<u64>, claimed: u64) {
+    let matches = pause_generation(binding, claimed);
+    assert(matches ==> binding == Some(claimed)); // checks pause_generation_result with pause_client::check_pause_generation in fenced_timeout::retained_pause::pause_requires_the_actual_claim
+    let accepted = pause_generation(Some(7), 7);
+    let absent = pause_generation(None, 7);
+    let stale = pause_generation(Some(6), 7);
+    assert(accepted && !absent && !stale);
+}
+
+pub fn check_rollback_receiver_scope(entry: OpExecPhase) {
+    let carried = rollback_receiver_scope(true, entry, OpExecPhase::FencingRollback);
+    assert(carried <==> entry is FencingRollback); // checks rollback_receiver_scope_result with pause_client::check_rollback_receiver_scope in fenced_timeout::retained_pause::a_scoped_pause_confirms_rollback_only_on_the_next_qualified_sweep
+    let transitioned = rollback_receiver_scope(true, OpExecPhase::Executing, OpExecPhase::FencingRollback);
+    let qualified = rollback_receiver_scope(true, OpExecPhase::FencingRollback, OpExecPhase::FencingRollback);
+    let local = rollback_receiver_scope(false, OpExecPhase::Executing, OpExecPhase::FencingRollback);
+    assert(!transitioned && qualified && local);
+}
+
+pub fn check_effect_with_current_custody<T, Delay, Wake>(observed: Result<T, PhaseBError<Delay, Wake>>) {
+    let late = effect_with_current_custody::<u8, u16, u32>(Ok(7), false);
+    assert(late == Err(PhaseBError::CustodyLost)); // checks effect_with_current_custody_result with pause_client::check_effect_with_current_custody in fenced_timeout::retained_pause::late_pause_success_cannot_publish_under_lost_custody
+    let current = effect_with_current_custody::<u8, u16, u32>(Ok(7), true);
+    assert(current == Ok(7u8));
+    let ghost original = observed;
+    let accepted = effect_with_current_custody(observed, true);
+    assert(accepted == original);
+}
+
+
+pub fn check_pause_cancellation_runtime_ready(installed: bool, credential: bool, restoring: bool) {
+    let ready = pause_cancellation_runtime_ready(installed, credential, restoring);
+    assert(ready ==> credential); // checks pause_cancellation_runtime_ready_result with pause_client::check_pause_cancellation_runtime_ready in fenced_timeout::retained_pause::pause_cancellation_requires_a_serving_runtime
+    assert(ready <==> installed && credential && !restoring);
+    let serving = pause_cancellation_runtime_ready(true, true, false);
+    let waiting_for_credentials = pause_cancellation_runtime_ready(true, false, false);
+    let restoring = pause_cancellation_runtime_ready(true, true, true);
+    assert(serving && !waiting_for_credentials && !restoring);
+}
+
+pub fn check_pause_publication_needs_current_custody(before: SandboxStatus, after: SandboxStatus) {
+    let required = pause_publication_needs_current_custody(before, after);
+    assert(required ==> before is Pausing && after is Paused); // checks pause_publication_needs_current_custody_result with pause_client::check_pause_publication_needs_current_custody in fenced_timeout::retained_pause::only_pause_completion_needs_the_final_current_custody_check
+    let pause = pause_publication_needs_current_custody(SandboxStatus::Pausing, SandboxStatus::Paused);
+    let cancelled = pause_publication_needs_current_custody(SandboxStatus::Pausing, SandboxStatus::Active);
+    let replay = pause_publication_needs_current_custody(SandboxStatus::Paused, SandboxStatus::Paused);
+    assert(pause && !cancelled && !replay);
+}
+
+}

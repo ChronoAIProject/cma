@@ -93,7 +93,8 @@ pub(super) async fn verify_bound_revive_custody(
     }
     let now_ms = store.sandbox_phases("reviving").server_time_ms().await?;
     let Some(lease) = store
-        .read_retained_revive_lease(bound)
+        .core()
+        .read_retained_revive_lease(store, bound)
         .await?
         .filter(|lease| lease.renews(initial_lease))
     else {

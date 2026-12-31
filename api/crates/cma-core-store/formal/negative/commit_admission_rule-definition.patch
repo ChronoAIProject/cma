@@ -1,0 +1,9 @@
+--- a/src/transaction_terminal/publication_rules_spec.rs
++++ b/src/transaction_terminal/publication_rules_spec.rs
+@@ -19,5 +19,5 @@
+ ) -> bool {
+     match admission {
+-        CommitAdmission::Send => refusal is None,
++        CommitAdmission::Send => true,
+         CommitAdmission::AbortUnsent(kept) => refusal == Some(kept),
+     }

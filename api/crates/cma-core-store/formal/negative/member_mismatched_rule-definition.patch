@@ -1,0 +1,9 @@
+--- a/src/transaction_terminal/terminal_rules_spec.rs
++++ b/src/transaction_terminal/terminal_rules_spec.rs
+@@ -46,5 +46,5 @@
+ 
+ pub open spec fn member_mismatched_rule(evidence: &MemberAdmission, mismatched: bool) -> bool {
+-    mismatched == (evidence.same_session && evidence.any_member && !evidence.this_member)
++    mismatched ==> evidence.same_session && !evidence.this_member
+ }
+ 

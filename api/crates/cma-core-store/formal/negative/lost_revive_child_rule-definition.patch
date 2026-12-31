@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/lost_revive_rules_spec.rs
++++ b/src/sandbox_transactions/lost_revive_rules_spec.rs
+@@ -18,5 +18,5 @@
+ ) -> bool {
+     &&& (child is Install) == (parked_is_successor is None)
+-    &&& (child is Keep) == (parked_is_successor == Some(true))
++    &&& (child is Keep) == (parked_is_successor == Some(false))
+ }
+ 

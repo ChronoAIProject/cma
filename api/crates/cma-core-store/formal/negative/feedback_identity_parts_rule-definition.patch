@@ -1,0 +1,5 @@
+--- a/src/message_feedback/rules_spec.rs
++++ b/src/message_feedback/rules_spec.rs
+@@ -137,1 +137,1 @@
+-        *parts.0 == *owner && *parts.1 == *agent && parts.2 == sequence
++        *parts.0 == *owner && *parts.1 == *agent

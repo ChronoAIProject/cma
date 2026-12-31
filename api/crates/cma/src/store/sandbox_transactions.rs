@@ -26,17 +26,162 @@ pub(in crate::store) mod atomic_update;
 pub(crate) mod cold_allocation_custody;
 mod command_revival;
 mod commit;
+#[cfg(test)]
+#[path = "sandbox_transactions/launch_repair_receipt_tests.rs"]
 mod launch_repair_receipt;
-mod readback;
+use cma_core_store::sandbox_transactions::launch_repair_receipt::{
+    GuardRead, LaunchRepairReceipt as RepairReceipt,
+};
+type LaunchRepairReceipt = RepairReceipt<crate::store::outbox_debts::GuardRef>;
+#[cfg(test)]
+#[path = "sandbox_transactions/readback/launch_repair_tests.rs"]
+mod launch_repair_tests;
 pub(crate) mod receiver_incarnation;
 pub(in crate::store) mod repository_failure;
-use readback::reconcile;
 mod sandbox_save;
+pub(in crate::store) use cma_core_store::sandbox_transactions::phase_write::abort_attempt;
 pub(in crate::store) use commit::operation_completion::SandboxTerminalWrite;
 pub(in crate::store) use commit::settled_revive_mint;
 pub(crate) use commit::{LostIssuance, OwnedLeaseRenewal};
-pub(in crate::store) use sandbox_save::operation_phase::abort_attempt;
-pub(in crate::store) use sandbox_save::operation_phase::MongoSandboxPhases;
+pub(in crate::store) use phase_store::MongoSandboxPhases;
+
+// formal: open — Keep cross-owner reconciliation in CMA with the existing snapshot and receipt-specific decisions.
+async fn reconcile(
+    store: &MongoSandboxStore,
+    transaction: &SandboxTransaction,
+    receipt: &Receipt,
+    snapshot_time: Timestamp,
+    retirement_wake: &mut Option<RetirementReceipt>,
+) -> Result<bool, SandboxStoreError> {
+    let mut session = store
+        .client
+        .start_session()
+        .snapshot(true)
+        .snapshot_time(snapshot_time)
+        .await
+        .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?;
+    match (transaction, receipt) {
+        (
+            SandboxTransaction::CreateWorktreeAndAgent {
+                worktree, agent, ..
+            },
+            Receipt::Create(event),
+        ) => {
+            let stored_worktree = store
+                .worktrees
+                .find_one(doc! { "_id": worktree.id.as_str() })
+                .read_concern(ReadConcern::snapshot())
+                .session(&mut session)
+                .await
+                .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?
+                .as_ref()
+                .map(read_worktree)
+                .transpose()?;
+            let stored_agent = store
+                .agents
+                .find_one(doc! { "_id": agent.id.as_str() })
+                .read_concern(ReadConcern::snapshot())
+                .session(&mut session)
+                .await
+                .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?
+                .as_ref()
+                .map(read_agent)
+                .transpose()?;
+            Ok(stored_worktree.as_ref() == Some(worktree.as_ref())
+                && stored_agent.as_ref() == Some(agent.as_ref())
+                && reconcile_event_with_snapshot_session(store, event, &mut session)
+                    .await?
+                    .is_some())
+        }
+        (
+            SandboxTransaction::SaveSandboxAndAppend { sandbox, .. },
+            Receipt::SaveSandbox(event, revival, repair),
+        ) => {
+            let row = store
+                .sandboxes
+                .find_one(doc! { "_id": sandbox.id.as_str() })
+                .read_concern(ReadConcern::snapshot())
+                .session(&mut session)
+                .await
+                .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?;
+            if let Some(repair) = repair {
+                if !repair
+                    .matches(
+                        &mut session,
+                        row.as_ref(),
+                        &sandbox.credential.source,
+                        |session, guard| launch_guard_read(store, session, guard),
+                    )
+                    .await?
+                {
+                    return Ok(false);
+                }
+            }
+            let stored = row.as_ref().map(read_sandbox).transpose()?;
+            Ok(
+                command_revival::matches(store, &mut session, revival.as_ref()).await?
+                    && crate::store::work_lease_update::sandbox_matches(stored.as_ref(), sandbox)
+                    && reconcile_event_with_snapshot_session(store, event, &mut session)
+                        .await?
+                        .is_some(),
+            )
+        }
+        (
+            SandboxTransaction::SaveWorkspaceAndAppend { workspace, .. },
+            Receipt::SaveWorkspace(event, retirement),
+        ) => {
+            let stored = store
+                .workspaces
+                .find_one(doc! { "_id": workspace.id.as_str() })
+                .read_concern(ReadConcern::snapshot())
+                .session(&mut session)
+                .await
+                .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?
+                .as_ref()
+                .map(read_workspace)
+                .transpose()?;
+            if !crate::store::work_lease_update::workspace_matches(stored.as_ref(), workspace)
+                || reconcile_event_with_snapshot_session(store, event, &mut session)
+                    .await?
+                    .is_none()
+            {
+                return Ok(false);
+            }
+            let Some(retirement) = retirement else {
+                return Ok(true);
+            };
+            let receipt = retirement.receipt();
+            let filter = doc! {
+                "_id": receipt.sandbox_id.as_str(),
+                "owner": receipt.owner.as_str(),
+                "status": { "$in": ["retiring", "retired"] },
+                "owner_slot_released": true,
+                "retirement_seal.receipt": mongodb::bson::serialize_to_document(receipt)
+                    .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?,
+            };
+            let row = store
+                .sandboxes
+                .find_one(filter)
+                .read_concern(ReadConcern::snapshot())
+                .session(&mut session)
+                .await
+                .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?;
+            let Some(row) = row else {
+                return Ok(false);
+            };
+            if matches!(
+                repository_failure::qualify_retirement_snapshot(&row, retirement.clone())?,
+                RetirementOutcome::Retired { .. }
+            ) {
+                *retirement_wake = None;
+            }
+            Ok(true)
+        }
+        _ => Err(SandboxStoreError::Corrupt(
+            "transaction receipt kind does not match its command".into(),
+        )),
+    }
+}
 
 impl MongoSandboxStore {
     async fn put_launch_repair_mint_guard(
@@ -93,13 +238,200 @@ pub(crate) enum ReviveIssuanceDisposition {
     },
 }
 
+/// Bind the phase store of Core Store to this store's records and recorders.
+mod phase_store {
+    use super::*;
+    use crate::sandbox::worker::fenced_timeout::{
+        Confirmed, OperationContext, RollbackCause, TimeoutPersistence,
+    };
+    use crate::telemetry::work::lifecycle::{
+        record_cas, CasOutcome, CasWorker, Transaction, TransactionOutcome, TransactionPhase,
+    };
+    use cma_core_store::guarded::{GuardedWriteError, TransitionOutcome};
+    use cma_core_store::sandbox_transactions::{
+        operation_phase::{MeasuredPhase, SandboxPhaseStore, SandboxPhases},
+        phase_write::{PhaseWrite, TransactionMeasurement},
+        phase_write_rules::MeasuredOutcome,
+    };
+    use cma_core_store::CoreStore;
+    use futures_util::future::BoxFuture;
+    use layer2_core::sandbox::lifecycle::MajorOpKind;
+    use layer2_core::sandbox::Sandbox;
+    use mongodb::{bson::Document, ClientSession};
+
+    impl TransactionMeasurement for Transaction {
+        fn finish(self, outcome: MeasuredOutcome) {
+            Transaction::finish(
+                self,
+                match outcome {
+                    MeasuredOutcome::Committed => TransactionOutcome::Committed,
+                    MeasuredOutcome::ConfirmedByReadback => TransactionOutcome::ConfirmedByReadback,
+                    MeasuredOutcome::Refused => TransactionOutcome::Refused,
+                    MeasuredOutcome::Aborted => TransactionOutcome::Aborted,
+                    MeasuredOutcome::Unconfirmed => TransactionOutcome::Unconfirmed,
+                },
+            );
+        }
+    }
+
+    impl From<TransactionOutcome> for MeasuredOutcome {
+        fn from(outcome: TransactionOutcome) -> Self {
+            match outcome {
+                TransactionOutcome::Committed => Self::Committed,
+                TransactionOutcome::ConfirmedByReadback => Self::ConfirmedByReadback,
+                TransactionOutcome::Refused => Self::Refused,
+                TransactionOutcome::Aborted => Self::Aborted,
+                TransactionOutcome::Unconfirmed => Self::Unconfirmed,
+            }
+        }
+    }
+
+    impl SandboxPhaseStore for MongoSandboxStore {
+        type Measurement = Transaction;
+
+        fn core(&self) -> &CoreStore {
+            self.core()
+        }
+
+        fn measure(&self, kind: MajorOpKind, phase: MeasuredPhase) -> Transaction {
+            Transaction::begin(
+                kind,
+                match phase {
+                    MeasuredPhase::Commit => TransactionPhase::Commit,
+                    MeasuredPhase::Rollback => TransactionPhase::Rollback,
+                },
+            )
+        }
+
+        fn record_transition(&self, outcome: &Result<TransitionOutcome, GuardedWriteError>) {
+            record_cas(CasWorker::Sandbox, CasOutcome::from_guarded(outcome));
+        }
+
+        fn prepare_rollback_marker(
+            &self,
+            row: &Document,
+            ctx: &OperationContext,
+            cause: RollbackCause,
+        ) -> Result<Option<Sandbox>, ApplyError> {
+            atomic_update::prepare_rollback_marker(row, ctx, cause)
+        }
+
+        fn replacement_fields(&self, sandbox: &Sandbox) -> Result<Document, SandboxStoreError> {
+            sandbox_replacement_fields(sandbox)
+        }
+
+        fn record_saved<'a>(
+            &'a self,
+            session: &'a mut ClientSession,
+            sandbox: &'a Sandbox,
+            expected_revision: u64,
+        ) -> BoxFuture<'a, Result<(), ApplyError>> {
+            Box::pin(async move {
+                crate::store::sandbox_usage::save::record_saved(
+                    self,
+                    session,
+                    sandbox,
+                    expected_revision,
+                )
+                .await
+                .map_err(ApplyError::from)
+            })
+        }
+
+        fn refresh_custody<'a>(
+            &'a self,
+            ctx: &'a OperationContext,
+        ) -> BoxFuture<'a, Result<Option<OperationContext>, SandboxStoreError>> {
+            Box::pin(self.refresh_incarnation_context(ctx))
+        }
+
+        fn schedule_retry_wake(&self, wake_at: tokio::time::Instant, ready_at_ms: i64) {
+            self.sandbox_retry_wake
+                .schedule_with_wall_clock(wake_at, ready_at_ms);
+        }
+    }
+
+    /// The phase store with the lifecycle steps that this crate still holds.
+    pub(crate) struct MongoSandboxPhases<'a>(SandboxPhases<'a, MongoSandboxStore>);
+
+    impl<'a> std::ops::Deref for MongoSandboxPhases<'a> {
+        type Target = SandboxPhases<'a, MongoSandboxStore>;
+
+        fn deref(&self) -> &Self::Target {
+            &self.0
+        }
+    }
+
+    impl MongoSandboxStore {
+        pub(crate) fn sandbox_phases(&self, status: &'static str) -> MongoSandboxPhases<'_> {
+            MongoSandboxPhases(SandboxPhases {
+                store: self,
+                status,
+            })
+        }
+    }
+
+    impl MongoSandboxPhases<'_> {
+        pub(in crate::store::sandbox_transactions) async fn run_phase_write<T: Send>(
+            &self,
+            ctx: &OperationContext,
+            phase: TransactionPhase,
+            write: impl for<'tx> Fn(
+                    &'tx Self,
+                    &'tx OperationContext,
+                    &'tx mut ClientSession,
+                ) -> BoxFuture<'tx, Result<Confirmed<T>, ApplyError>>
+                + Send,
+        ) -> Result<PhaseWrite<T, Transaction>, SandboxStoreError> {
+            let measure = || Transaction::begin(ctx.lease.op_kind, phase);
+            self.store
+                .core()
+                .run_phase_write(self, ctx, measure, write)
+                .await
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl TimeoutPersistence for MongoSandboxPhases<'_> {
+        type Error = SandboxStoreError;
+
+        async fn refresh_incarnation(
+            &self,
+            ctx: &OperationContext,
+        ) -> Result<Option<OperationContext>, SandboxStoreError> {
+            self.0.refresh_incarnation(ctx).await
+        }
+
+        async fn mark_fencing_rollback(
+            &self,
+            ctx: &OperationContext,
+            cause: Option<RollbackCause>,
+        ) -> Result<Confirmed<RollbackCause>, SandboxStoreError> {
+            self.0.mark_fencing_rollback(ctx, cause).await
+        }
+
+        async fn schedule_retry(
+            &self,
+            ctx: &OperationContext,
+            ready_at_ms: i64,
+        ) -> Result<Confirmed<()>, SandboxStoreError> {
+            self.0.schedule_retry(ctx, ready_at_ms).await
+        }
+
+        fn arm_retry_wake(&self, wake_at: tokio::time::Instant, ready_at_ms: i64) {
+            self.0.arm_retry_wake(wake_at, ready_at_ms);
+        }
+    }
+}
+
 mod operation_renewal {
     use super::atomic_retire::guard_error;
-    use super::sandbox_save::operation_phase::{finish_readback, MongoSandboxPhases, PhaseWrite};
+    use super::phase_store::MongoSandboxPhases;
     use super::*;
     use crate::sandbox::worker::fenced_timeout::{Confirmed, OperationContext};
     use crate::telemetry::work::lifecycle::TransactionPhase;
-    use cma_am_mongo_primitives::guarded::{check_fence, FenceCheck};
+    use cma_core_store::guarded::{check_fence, FenceCheck};
+    use cma_core_store::sandbox_transactions::phase_write::{finish_readback, PhaseWrite};
     use layer2_core::sandbox::lifecycle::{ActiveOpLease, OpExecPhase};
 
     impl MongoSandboxPhases<'_> {
@@ -189,7 +521,7 @@ enum Receipt {
     SaveSandbox(
         SandboxEvent,
         Option<command_revival::Receipt>,
-        Option<launch_repair_receipt::LaunchRepairReceipt>,
+        Option<LaunchRepairReceipt>,
     ),
     SaveWorkspace(SandboxEvent, Option<RetirementOutcome>),
 }
@@ -370,5 +702,17 @@ fn classify_sequence_write(error: mongodb::error::Error) -> ApplyError {
         ApplyError::Domain(SandboxStoreError::SequenceConflict)
     } else {
         ApplyError::Driver(error)
+    }
+}
+
+async fn launch_guard_read(
+    store: &MongoSandboxStore,
+    session: &mut mongodb::ClientSession,
+    guard: &crate::store::outbox_debts::GuardRef,
+) -> GuardRead {
+    match store.outbox_debts().read_guard(session, guard).await {
+        Ok(document) => GuardRead::Stored(document),
+        Err(crate::store::outbox_debts::WriterError::Mongo(error)) => GuardRead::Driver(error),
+        Err(_) => GuardRead::Refused,
     }
 }

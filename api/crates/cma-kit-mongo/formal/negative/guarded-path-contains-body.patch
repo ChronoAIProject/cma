@@ -1,0 +1,7 @@
+--- a/src/guarded_rules.rs
++++ b/src/guarded_rules.rs
+@@ -28,3 +28,3 @@
+     if path.len() < parent.len() {
+-        return false;
++        return true;
+     }

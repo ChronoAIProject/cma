@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/operation_phase_rules_spec.rs
++++ b/src/sandbox_transactions/operation_phase_rules_spec.rs
+@@ -49,5 +49,5 @@
+ ) -> bool {
+     &&& marker matches Confirmed::Applied(recorded) ==> cause == Confirmed::Applied(recorded.cause)
+-    &&& marker matches Confirmed::Replayed(recorded) ==> cause == Confirmed::Replayed(recorded.cause)
++    &&& marker matches Confirmed::Replayed(recorded) ==> cause is Replayed
+     &&& (marker is StaleFence) == (cause is StaleFence)
+     &&& (marker is Superseded) == (cause is Superseded)

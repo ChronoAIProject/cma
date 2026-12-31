@@ -5,6 +5,9 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 include!("delete_publication_spec.rs");
 
+pub mod checkout;
+pub mod offline_path;
+
 /// Qualify the stored Agent predecessor before choosing a Delete finality source.
 #[cfg_attr(verus_keep_ghost, verus_spec(qualified => ensures delete_predecessor_result(revision, expected_revision, status, has_turn, has_stop, agent, worktree_agent, qualified)))]
 pub fn delete_predecessor_matches(

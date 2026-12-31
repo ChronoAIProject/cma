@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/operator_retirement_rules_spec.rs
++++ b/src/sandbox_transactions/operator_retirement_rules_spec.rs
+@@ -22,5 +22,5 @@
+     in_flight: bool, adopted_rollback: bool, dispatched: bool, clear: bool,
+ ) -> bool {
+-    !clear == (in_flight && dispatched && !adopted_rollback)
++    !clear ==> (in_flight && dispatched && !adopted_rollback)
+ }
+ 

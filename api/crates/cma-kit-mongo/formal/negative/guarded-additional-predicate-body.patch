@@ -1,0 +1,7 @@
+--- a/src/guarded_rules.rs
++++ b/src/guarded_rules.rs
+@@ -204,3 +204,3 @@
+     } else {
+-        Some(predicate)
++        None
+     }

@@ -66,7 +66,7 @@ mod agent_worker_store;
 pub(crate) mod agent_worker_transaction;
 pub(crate) use agent_worker_transaction::startup_open;
 pub(crate) mod stale_turns;
-pub(crate) mod transaction_barrier;
+pub(crate) use cma_core_store::transaction_barrier;
 pub(crate) mod turn_timeouts;
 #[cfg(test)]
 pub(crate) use agent_worker_transaction::adoption_probe;
@@ -118,7 +118,27 @@ pub(crate) mod registration_capacity;
 mod retained_consents;
 mod segment_response;
 mod transaction_scope;
-pub(crate) mod transaction_terminal;
+/// Existing path of the guarded terminal commands in the core store crate.
+pub(crate) mod transaction_terminal {
+    pub(crate) use cma_core_store::transaction_terminal::{
+        box_future, join_cleanup, kill_session, run_admitted, run_admitted_until_settled,
+        session_is_admitted_for, with_member_permit, with_member_permit_until_settled,
+        AdmittedTransaction, GuardedSession, GuardedTerminal, QuarantineCapacity, QuarantineScope,
+        QuarantinedSession, TerminalSession,
+    };
+
+    #[cfg(test)]
+    pub(crate) use cma_core_store::transaction_terminal::guarded::{
+        scope_permits_for_test, track_cleanup, PAUSE_CLEANUP, TERMINAL_CLEANUP,
+    };
+    #[cfg(test)]
+    pub(crate) use cma_core_store::transaction_terminal::quarantine::{
+        KillHook, QuarantineCapacityExhausted, DEFAULT_QUARANTINE_CAPACITY,
+    };
+
+    #[cfg(test)]
+    mod tests;
+}
 pub(crate) use segment_response::emit as emit_response_reads;
 
 pub(crate) async fn backfill_progress_command(
@@ -193,7 +213,12 @@ pub(crate) mod mongo_latency;
 pub(crate) mod mongo_read_telemetry;
 pub(crate) mod native_prepared;
 pub(crate) mod native_retirement_action;
-pub mod operation;
+#[cfg(test)]
+#[path = "."]
+mod operation {
+    #[path = "operation_tests.rs"]
+    mod tests;
+}
 mod operator_profiles;
 mod operator_sandboxes;
 pub(crate) mod outbox_debts;
@@ -215,7 +240,6 @@ mod resource_access;
 mod retained_reopen;
 pub(crate) mod retirement_archive;
 mod sandbox_admission;
-pub(crate) use sandbox_admission::atomic_create::HomeDispatch;
 #[cfg(test)]
 pub(crate) mod sandbox_admission_mongo_integration_tests;
 pub(crate) mod sandbox_billing;
@@ -401,8 +425,9 @@ pub(crate) use default_profiles::DefaultProfileSpec;
 pub use directory::MongoUserDirectoryStore;
 pub(crate) use encryption::AuthEncryptionKey;
 pub(crate) use member_write_diagnostics::driver_code;
+#[cfg(test)]
+pub(crate) use mongo::open_operation_ledger;
 pub use mongo::MongoStores;
-pub use operation::MongoOperationStore;
 pub use registration_capacity::MongoRegistrationCapacityStore;
 pub(crate) use sandbox_credentials::{
     custody::finalize_retired_credential_custody, MongoSandboxCredentialStore,

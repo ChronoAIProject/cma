@@ -1,0 +1,8 @@
+--- a/src/retained_provider_readback/revive_dispatch_rules_spec.rs
++++ b/src/retained_provider_readback/revive_dispatch_rules_spec.rs
+@@ -19,5 +19,4 @@
+     let receiver = facts.boot_is_exact && facts.payload_is_exact
+         && facts.retained_runtime is Some && facts.retained_runtime->0@ == facts.runtime@
+-        && !(facts.stopped_boot is Some && facts.stopped_boot->0@ == facts.boot@)
+         && facts.retained_home is Some && facts.retained_home->0@ == facts.home@;
+     authorized == (executing && current && receiver)

@@ -1,0 +1,7 @@
+--- a/src/sandbox_transactions/launch_repair_receipt/rules.rs
++++ b/src/sandbox_transactions/launch_repair_receipt/rules.rs
+@@ -16,3 +16,3 @@
+     match (managed, guard) {
+-        (false, None) => GuardRoute::Provided,
++        (false, None) => GuardRoute::Refused,
+         (true, Some(guard)) => GuardRoute::Read(guard),

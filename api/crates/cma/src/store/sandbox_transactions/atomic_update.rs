@@ -2,7 +2,7 @@
 
 use super::{read_sandbox, sandbox_replacement_fields, signed, ApplyError, MongoSandboxStore};
 use crate::sandbox::worker::fenced_timeout::OperationContext;
-use cma_am_mongo_primitives::guarded::GuardedWriteError;
+use cma_core_store::guarded::GuardedWriteError;
 use layer2_core::sandbox::store::SandboxStoreError;
 use layer2_core::sandbox::{RuntimeBinding, Sandbox};
 use layer3_adapter::RuntimeTransitionPermit;
@@ -10,12 +10,9 @@ use mongodb::bson;
 use serde::{Deserialize, Serialize};
 
 mod admission;
-mod admission_write;
-pub(in crate::store) use admission_write::receiver_epoch;
+pub(in crate::store) use cma_core_store::sandbox_transactions::image_update_admission::receiver_epoch;
 mod dispatch;
 pub(crate) use dispatch::ImageUpdateBatchDispatch;
-mod followup;
-pub(in crate::store) use followup::ImageUpdateFollowup;
 #[cfg(test)]
 mod late_target_tests;
 #[cfg(test)]

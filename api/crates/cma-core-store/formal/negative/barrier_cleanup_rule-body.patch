@@ -1,0 +1,9 @@
+--- a/src/transaction_terminal/publication_rules.rs
++++ b/src/transaction_terminal/publication_rules.rs
+@@ -32,5 +32,5 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(cleanup => ensures barrier_cleanup_rule(selection_failed, cleanup)))]
+ pub fn barrier_cleanup(selection_failed: bool) -> BarrierCleanup {
+-    if selection_failed {
++    if !selection_failed {
+         BarrierCleanup::NothingSent
+     } else {

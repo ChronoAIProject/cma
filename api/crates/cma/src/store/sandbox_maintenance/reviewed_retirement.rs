@@ -14,7 +14,6 @@ use super::transaction::ApplyError;
 use crate::sandbox::native_retire::RetirementOutcome;
 use crate::store::agent_log_integrity::IntegrityFailurePolicy;
 use crate::store::agent_log_segments::transaction_scope::TransactionScope;
-use crate::store::lifecycle_execution::load_sandbox_agents;
 use crate::store::native_retirement_action::{
     retryable_body_error, REVIEWED_RECEIPT_FIELD as RECEIPT_FIELD,
 };

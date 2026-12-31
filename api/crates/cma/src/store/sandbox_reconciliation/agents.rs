@@ -18,7 +18,6 @@ use super::super::agent_log::scan_complete_log_with_session;
 use super::super::agent_log_integrity::{prepare_append, AppendCapacity, LogSummary};
 use super::super::agent_log_segments::capture::CapturedLog;
 use super::super::agents::{agent_replacement_fields, revive_child_lease};
-use super::super::lifecycle_execution::load_sandbox_agents;
 use super::super::sandbox_mongo::{is_duplicate_key, record_bson, signed, MongoSandboxStore};
 use super::telemetry::{self, measure};
 use super::transaction::ApplyError;
@@ -142,7 +141,7 @@ fn stage_recovery_lease(
             .operation_lease()
             .filter(|lease| lease.op_kind == MajorOpKind::ReviveSandbox)
         {
-            *filter = cma_am_mongo_primitives::guarded::lifecycle_admission_filter(
+            *filter = cma_core_store::guarded::lifecycle_admission_filter(
                 current.id.as_str(),
                 (current.operation_fence() != 0).then_some(current.operation_fence()),
                 current.status.as_str(),
@@ -186,7 +185,11 @@ pub(super) async fn load_agents(
     id: &SandboxId,
     session: &mut ClientSession,
 ) -> Result<Vec<(Agent, Source)>, ApplyError> {
-    let agents = measure("agent_rows", load_sandbox_agents(store, id, session)).await?;
+    let agents = measure(
+        "agent_rows",
+        store.core().load_sandbox_agents(store, id, session),
+    )
+    .await?;
     telemetry::agent_counts(&agents);
     validate_agents(store, agents, session).await
 }
@@ -408,7 +411,7 @@ fn settle_retired_stop(
     let envelope = record_bson(lease)
         .map_err(|error| ApplyError::Domain(SandboxStoreError::Corrupt(error)))?;
     filter.insert("op_lease", envelope.clone());
-    *filter = cma_am_mongo_primitives::guarded::lifecycle_admission_filter(
+    *filter = cma_core_store::guarded::lifecycle_admission_filter(
         current.id.as_str(),
         Some(lease.op_fence),
         AgentStatus::Stopping.as_str(),

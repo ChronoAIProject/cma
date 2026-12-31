@@ -12,15 +12,16 @@ use crate::store::outbox_debts::{
 #[cfg(test)]
 use crate::store::transaction_terminal::GuardedTerminal;
 use crate::telemetry::work::lifecycle::{record_cas, CasOutcome, CasWorker};
-use cma_am_mongo_primitives::guarded::{transition_with_fence_where, TransitionOutcome};
+use cma_core_store::guarded::{transition_with_fence_where, TransitionOutcome};
 use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
 use mongodb::bson::{self, Document};
 use mongodb::ClientSession;
 use sha2::{Digest, Sha256};
 
+use super::super::MongoSandboxPhases;
+use cma_core_store::sandbox_transactions::operation_phase::{value, CAUSE};
 #[cfg(test)]
-use super::super::sandbox_save::operation_phase::unavailable;
-use super::super::sandbox_save::operation_phase::{value, MongoSandboxPhases, CAUSE};
+use cma_core_store::sandbox_transactions::phase_write::unavailable;
 mod replay;
 
 const TERMINAL_RESULT: &str = "op_terminal_result";

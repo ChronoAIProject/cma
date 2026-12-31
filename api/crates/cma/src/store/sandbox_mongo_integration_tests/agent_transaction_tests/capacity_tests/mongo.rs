@@ -141,7 +141,7 @@ pub(in crate::store) async fn settle_stop(
     claim: &(Agent, Sandbox, Workspace, Worktree, ActiveOpLease),
 ) {
     use crate::sandbox::agent_process_proof::DurableAgentControlReceipt;
-    use cma_am_mongo_primitives::guarded::TransitionOutcome;
+    use cma_core_store::guarded::TransitionOutcome;
     use layer2_core::sandbox::store::{AgentWorkPublicationLineage, AgentWorkPublicationParents};
     use layer3_adapter::{wire::v4::StopAgentReceipt, wire::FencedReceipt, AgentSlot};
 
@@ -225,7 +225,7 @@ async fn deletion_byte_ceiling_accepts_exactly_and_refuses_one_over() {
 }
 
 pub(in crate::store) async fn verify_full_log_cleanup(bytes: bool, boundary: Option<bool>) {
-    use cma_am_mongo_primitives::guarded::TransitionOutcome;
+    use cma_core_store::guarded::TransitionOutcome;
     use layer2_core::sandbox::lifecycle::MajorOpKind;
 
     let (client, name) = database(if bytes {
@@ -401,7 +401,7 @@ pub(in crate::store) async fn settle_delete(
     store: &MongoSandboxStore,
     control: &ScopedControl,
     claim: &(Agent, Sandbox, Workspace, Worktree, ActiveOpLease),
-) -> Result<cma_am_mongo_primitives::guarded::TransitionOutcome, SandboxStoreError> {
+) -> Result<cma_core_store::guarded::TransitionOutcome, SandboxStoreError> {
     use layer3_adapter::wire::v4::{
         PurgeAgentSlotPayload, PurgeAgentSlotReceipt, PurgeAgentSlotRequest,
         PurgeAgentSlotResponse, WorktreeTarget,

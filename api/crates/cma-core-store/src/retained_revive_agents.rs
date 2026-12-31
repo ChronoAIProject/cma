@@ -71,7 +71,7 @@ pub fn retained_agent_page_order() -> (Document, u32) {
 }
 
 /// A full page must exclude all captured IDs when probing for overflow.
-// formal: blocked — Validate the original BSON identities and build the overflow probe using the proved page capacity. | BSON values and query documents | retained_revive_agents::retained_agent_page_validates_ids_before_probing_overflow
+// formal: blocked — Validate the original BSON identities and build the overflow probe using the proved page capacity. | BSON values and query documents | Decided by retained_revive_agents::rules::revive_agent_slot_available. | retained_revive_agents::retained_agent_page_validates_ids_before_probing_overflow
 pub fn retained_agent_overflow_query(
     rows: &[Document],
     filter: Document,
@@ -89,7 +89,7 @@ pub fn retained_agent_overflow_query(
 }
 
 /// A present overflow row is usable as evidence only if its ID is a BSON string.
-// formal: blocked — Qualify an overflow observation using the original BSON string accessor. | BSON values | retained_revive_agents::retained_agent_page_validates_ids_before_probing_overflow
+// formal: blocked — Qualify an overflow observation using the original BSON string accessor. | BSON values | The BSON accessor alone refuses an ID. A page without another row is complete. | retained_revive_agents::retained_agent_page_validates_ids_before_probing_overflow
 pub fn retained_agent_page_complete(
     overflow: Option<&Document>,
 ) -> Result<bool, SandboxStoreError> {
@@ -99,7 +99,7 @@ pub fn retained_agent_page_complete(
     Ok(overflow.is_none())
 }
 
-// formal: blocked — Read the original BSON Agent ID and preserve the accessor error. | BSON values | retained_revive_agents::retained_agent_page_validates_ids_before_probing_overflow
+// formal: blocked — Read the original BSON Agent ID and preserve the accessor error. | BSON values | The BSON accessor alone refuses an ID. | retained_revive_agents::retained_agent_page_validates_ids_before_probing_overflow
 fn retained_agent_id(row: &Document) -> Result<&str, SandboxStoreError> {
     row.get_str("_id")
         .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))
@@ -132,7 +132,7 @@ pub fn retained_agent_settlement_marker(
 }
 
 /// Read the original sorted roster using the caller's transaction and decoder.
-// formal: blocked — Query and decode the retained rows while applying the verified count and lineage guards. | MongoDB cursor and Agent decoder | retained_revive_agents::paused_revive_agent_boundary_keeps_limit_and_lineage
+// formal: blocked — Query and decode the retained rows while applying the verified count and lineage guards. | MongoDB cursor and Agent decoder | Decided by retained_revive_agents::rules::revive_agent_slot_available and retained_revive_agents::rules::paused_agent_lineage_matches. | retained_revive_agents::paused_revive_agent_boundary_keeps_limit_and_lineage
 pub async fn read_paused_agents(
     collection: &Collection<Document>,
     session: &mut ClientSession,

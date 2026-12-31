@@ -1,0 +1,11 @@
+--- a/src/message_feedback/rules_spec.rs
++++ b/src/message_feedback/rules_spec.rs
+@@ -40,2 +40,2 @@
+-            (row.key@, row.owner@, row.agent@, row.sequence as int, row.schema)
+-                == (requested.key@, requested.owner@, requested.agent@, requested.sequence as int, schema)
++            (row.key@, row.agent@, row.sequence as int, row.schema)
++                == (requested.key@, requested.agent@, requested.sequence as int, schema)
+@@ -44,2 +44,1 @@
+-            && (result == FeedbackRead::Accept <==> witnessed)
+-            && (result == FeedbackRead::Corrupt <==> stored.is_some() && !witnessed)
++            && (result == FeedbackRead::Accept ==> witnessed)

@@ -1,5 +1,6 @@
 //! Ordinary worker writes retain the claim captured before the effect.
 
+use cma_core_store::transaction_terminal::publication::{publication_scope, PublicationFence};
 use layer2_core::sandbox::store::{ClaimedWork, SandboxStoreError, WorkAuthority};
 use layer2_core::sandbox::Workspace;
 use mongodb::bson::{doc, Bson, Document};
@@ -306,7 +307,10 @@ pub(super) async fn scope<T>(
     store: &MongoSandboxStore,
     work: impl std::future::Future<Output = T>,
 ) -> T {
-    STORE.scope(store.clone(), work).await
+    let fence = std::sync::Arc::new(store.clone());
+    STORE
+        .scope(store.clone(), publication_scope(fence, work))
+        .await
 }
 
 pub(super) async fn scope_if_active<T>(
@@ -314,7 +318,7 @@ pub(super) async fn scope_if_active<T>(
     work: impl std::future::Future<Output = T>,
 ) -> T {
     if is_scoped() {
-        STORE.scope(store.clone(), work).await
+        scope(store, work).await
     } else {
         work.await
     }
@@ -354,13 +358,15 @@ pub(super) fn folded_sandbox_fence(sandbox_id: &str) -> Option<Document> {
 
 /// The shared transaction entry point covers dependent Agent, event, metering
 /// and parent writers invoked by a worker, including nested service calls.
-pub(super) async fn fence_current(
-    session: &mut mongodb::ClientSession,
-) -> Result<(), mongodb::error::Error> {
-    if let Ok(store) = STORE.try_with(Clone::clone) {
-        fence_transaction(&store, session)
-            .await
-            .map_err(FenceError::into_driver)?;
+impl PublicationFence for MongoSandboxStore {
+    fn fence<'a>(
+        &'a self,
+        session: &'a mut mongodb::ClientSession,
+    ) -> futures_util::future::BoxFuture<'a, Result<(), mongodb::error::Error>> {
+        Box::pin(async move {
+            fence_transaction(self, session)
+                .await
+                .map_err(FenceError::into_driver)
+        })
     }
-    Ok(())
 }

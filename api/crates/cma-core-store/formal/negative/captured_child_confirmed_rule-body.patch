@@ -1,0 +1,8 @@
+--- a/src/lifecycle_transaction/checkpoint_receipt_rules.rs
++++ b/src/lifecycle_transaction/checkpoint_receipt_rules.rs
+@@ -31,4 +31,4 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(confirmed => ensures captured_child_confirmed_rule(same_content, stored, recorded, confirmed)))]
+ pub fn captured_child_confirmed(same_content: bool, stored: Option<i64>, recorded: i64) -> bool {
+-    same_content && matches!(stored, Some(fence) if fence == recorded)
++    same_content && matches!(stored, Some(fence) if fence >= recorded)
+ }

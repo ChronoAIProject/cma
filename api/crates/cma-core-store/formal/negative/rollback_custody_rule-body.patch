@@ -1,0 +1,9 @@
+--- a/src/create_rollback/rollback_home_rules.rs
++++ b/src/create_rollback/rollback_home_rules.rs
+@@ -121,5 +121,5 @@
+             released: false,
+             has_receipt: false,
+-            has_native_pool: false,
++            ..
+         }) => RollbackHomeCustody::Unbound { pending },
+         Some(_) => RollbackHomeCustody::Bound,

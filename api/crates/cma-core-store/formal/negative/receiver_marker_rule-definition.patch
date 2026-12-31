@@ -1,0 +1,9 @@
+--- a/src/create_rollback/cold_receiver_rules_spec.rs
++++ b/src/create_rollback/cold_receiver_rules_spec.rs
+@@ -10,5 +10,5 @@
+ ) -> bool {
+     &&& (verdict is Qualified) == marker_matches
+-    &&& (verdict is Contradicted) == (detached && !marker_matches)
++    &&& (verdict is Contradicted) ==> (detached && !marker_matches)
+ }
+ 
