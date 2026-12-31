@@ -1,3 +1,6 @@
+#[path = "boundary/capacity.rs"]
+mod capacity;
+
 #[path = "boundary/labels.rs"]
 mod labels;
 

@@ -1,0 +1,7 @@
+--- a/src/runtime_failure/capacity_spec.rs
++++ b/src/runtime_failure/capacity_spec.rs
+@@ -17,3 +17,3 @@
+     &&& (reason is QueueTimedOut) == (label@ == "queue_timed_out"@)
+-    &&& (reason is NativeHttpSessions) == (label@ == "native_http_sessions"@)
++    &&& (reason is NativeHttpSessions) == (label@ == "sessions"@)
+ }

@@ -1,0 +1,7 @@
+--- a/src/runtime_failure/capacity.rs
++++ b/src/runtime_failure/capacity.rs
+@@ -84,3 +84,3 @@
+         match self.kind {
+-            RuntimeCapacityKind::Stream => "runtime_stream_capacity_exhausted",
++            RuntimeCapacityKind::Stream => "runtime_request_capacity_exhausted",
+             RuntimeCapacityKind::Request => "runtime_request_capacity_exhausted",

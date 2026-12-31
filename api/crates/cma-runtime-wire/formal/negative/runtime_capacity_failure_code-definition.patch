@@ -1,0 +1,7 @@
+--- a/src/runtime_failure/capacity_spec.rs
++++ b/src/runtime_failure/capacity_spec.rs
+@@ -21,3 +21,3 @@
+ pub open spec fn runtime_capacity_failure_code(kind: RuntimeCapacityKind, code: &str) -> bool {
+-    &&& (kind is Stream) == (code@ == "runtime_stream_capacity_exhausted"@)
++    &&& (kind is Stream) == (code@ == "runtime_capacity_exhausted"@)
+     &&& (kind is Request) == (code@ == "runtime_request_capacity_exhausted"@)

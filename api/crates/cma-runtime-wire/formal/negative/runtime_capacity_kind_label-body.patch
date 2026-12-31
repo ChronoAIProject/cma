@@ -1,0 +1,7 @@
+--- a/src/runtime_failure/capacity.rs
++++ b/src/runtime_failure/capacity.rs
+@@ -21,3 +21,3 @@
+             Self::Stream => "stream",
+-            Self::Request => "request",
++            Self::Request => "stream",
+         }

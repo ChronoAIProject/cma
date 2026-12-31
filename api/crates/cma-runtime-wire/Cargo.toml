@@ -1951,3 +1951,30 @@ instead = ["layer3-adapter", "layer4-runtime"]
 check = "person"
 text = "Use cma-resource-execution-protocol directly when implementing its service-neutral receipt contract and your crate is allowed to call it."
 instead = ["cma-resource-execution-protocol"]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Expose the exact transient local capacity dimensions, workload classes, refusal reasons and diagnostic codes."
+items = [
+    "runtime_failure::capacity",
+    "runtime_failure::capacity::RuntimeCapacityKind",
+    "runtime_failure::capacity::RuntimeCapacityKind::Stream",
+    "runtime_failure::capacity::RuntimeCapacityKind::Request",
+    "runtime_failure::capacity::RuntimeCapacityKind::label",
+    "runtime_failure::capacity::RuntimeWorkloadClass",
+    "runtime_failure::capacity::RuntimeWorkloadClass::Ordinary",
+    "runtime_failure::capacity::RuntimeWorkloadClass::Continuity",
+    "runtime_failure::capacity::RuntimeWorkloadClass::Control",
+    "runtime_failure::capacity::RuntimeWorkloadClass::label",
+    "runtime_failure::capacity::RuntimeCapacityReason",
+    "runtime_failure::capacity::RuntimeCapacityReason::Exhausted",
+    "runtime_failure::capacity::RuntimeCapacityReason::QueueFull",
+    "runtime_failure::capacity::RuntimeCapacityReason::QueueTimedOut",
+    "runtime_failure::capacity::RuntimeCapacityReason::NativeHttpSessions",
+    "runtime_failure::capacity::RuntimeCapacityReason::label",
+    "runtime_failure::capacity::RuntimeCapacityFailure",
+    "runtime_failure::capacity::RuntimeCapacityFailure::kind",
+    "runtime_failure::capacity::RuntimeCapacityFailure::class",
+    "runtime_failure::capacity::RuntimeCapacityFailure::reason",
+    "runtime_failure::capacity::RuntimeCapacityFailure::code",
+]

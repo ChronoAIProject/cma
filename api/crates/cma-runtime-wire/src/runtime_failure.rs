@@ -1,5 +1,9 @@
 //! Concrete refusal evidence shared at the sandbox boundary.
 
+pub mod capacity;
+
+pub use capacity::RuntimeCapacityReason;
+
 /// A native claim readiness observation that carries no replacement authority.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum NativeClaimGuardReason {
@@ -26,25 +30,6 @@ pub struct RuntimeContractMismatch {
     pub image: String,
     pub expected: String,
     pub found: Option<String>,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum RuntimeCapacityReason {
-    Exhausted,
-    QueueFull,
-    QueueTimedOut,
-    NativeHttpSessions,
-}
-impl RuntimeCapacityReason {
-    // formal: no decision — Emit the fixed, distinct label of each unit variant.
-    pub fn label(self) -> &'static str {
-        match self {
-            RuntimeCapacityReason::Exhausted => "exhausted",
-            RuntimeCapacityReason::QueueFull => "queue_full",
-            RuntimeCapacityReason::QueueTimedOut => "queue_timed_out",
-            RuntimeCapacityReason::NativeHttpSessions => "native_http_sessions",
-        }
-    }
 }
 
 /// An error reported while validating supervisor wire values.

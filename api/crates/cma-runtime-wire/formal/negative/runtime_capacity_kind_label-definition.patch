@@ -1,0 +1,7 @@
+--- a/src/runtime_failure/capacity_spec.rs
++++ b/src/runtime_failure/capacity_spec.rs
+@@ -4,3 +4,3 @@
+     &&& (kind is Stream) == (label@ == "stream"@)
+-    &&& (kind is Request) == (label@ == "request"@)
++    &&& (kind is Request) == (label@ == "rpc"@)
+ }

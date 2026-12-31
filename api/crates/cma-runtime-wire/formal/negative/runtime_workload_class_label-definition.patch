@@ -1,0 +1,7 @@
+--- a/src/runtime_failure/capacity_spec.rs
++++ b/src/runtime_failure/capacity_spec.rs
+@@ -9,3 +9,3 @@
+     &&& (class is Ordinary) == (label@ == "ordinary"@)
+-    &&& (class is Continuity) == (label@ == "continuity"@)
++    &&& (class is Continuity) == (label@ == "resume"@)
+     &&& (class is Control) == (label@ == "control"@)
