@@ -2,7 +2,6 @@
 #![cfg_attr(verus_keep_ghost, feature(proc_macro_hygiene))]
 
 pub mod agent_lifecycle_profiles;
-pub mod agent_lifecycle_tasks;
 pub mod agent_process_proof;
 pub mod agent_skills;
 pub mod agent_worker {
@@ -19,7 +18,6 @@ pub mod agent_worker {
     pub mod inspection_park_rules;
     pub mod ledger_telemetry;
     pub mod ownership_pacing_rules;
-    pub mod settings_recovery;
     pub mod support;
     pub mod reconcile {
         pub mod maintenance;
@@ -46,20 +44,7 @@ pub mod funding_rules;
 pub mod funding_wire_rules;
 pub mod home_retirement;
 pub mod home_retirement_rules;
-pub mod lifecycle_admission_rules;
-pub mod lifecycle_authority_rules;
-pub mod lifecycle_diagnostic;
-pub mod lifecycle_diagnostic_rules;
 pub mod lifecycle_failure;
-pub mod lifecycle_guidance;
-pub mod lifecycle_guidance_rules;
-pub mod lifecycle_image;
-pub mod lifecycle_provision_rules;
-pub mod lifecycle_readiness_rules;
-pub mod lifecycle_setup;
-pub mod lifecycle_setup_rules;
-pub mod lifecycle_takeover;
-pub mod lifecycle_validation_rules;
 pub mod live_agent_stopper;
 pub mod model_request_budget;
 pub mod native_retire;
@@ -133,9 +118,6 @@ pub mod worker {
     pub mod startup_hold;
     pub mod lifecycle {
         pub mod conversations;
-        pub mod image_update_admission;
-        pub mod image_update_refusal;
-        pub mod image_update_reopen;
         pub mod pause;
         pub mod pause_rules;
         pub mod publish_active;
