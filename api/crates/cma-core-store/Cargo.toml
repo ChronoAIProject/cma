@@ -2775,3 +2775,21 @@ items = [
     "workspace_removal_preparation::rules::retired_parent_is_closed",
     "workspace_removal_preparation::workspace_removal_filter",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Read one page of the due Workspaces in their due order."
+items = [
+    "workspace_worker_store::due_page",
+    "workspace_worker_store::due_page::DueKey",
+    "workspace_worker_store::due_page::DueWorkPage",
+    "workspace_worker_store::due_page::EmptyDiscovery",
+    "workspace_worker_store::due_page::EmptyDiscovery::is_known_empty",
+    "workspace_worker_store::due_page::EmptyDiscovery::observed",
+    "workspace_worker_store::due_page::due_page_filter",
+    "workspace_worker_store::due_page::due_workspace_page",
+    "workspace_worker_store::due_page::rules",
+    "workspace_worker_store::due_page::rules::due_page_limit",
+    "workspace_worker_store::due_page::rules::row_fills_the_page",
+    "workspace_worker_store::due_page::rules::search_starts_over",
+]
