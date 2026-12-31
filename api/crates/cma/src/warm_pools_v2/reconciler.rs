@@ -149,15 +149,27 @@ impl PoolTargetReconciler {
                 WarmPoolStatus::Preparing | WarmPoolStatus::Active
             )
         {
+            let selections: Vec<_> = lanes
+                .iter()
+                .map(|lane| {
+                    (
+                        lane.lane.is_machine(),
+                        lane.active_default_pool_id.as_deref(),
+                    )
+                })
+                .collect();
             let can_drain = reconcile_legacy(
-                lanes,
-                record.target.lane(),
+                &selections,
+                record.target.lane().is_machine(),
                 record.target.target_replicas,
                 &record.configuration.spec.image.uri,
                 |id| async move {
                     self.store.pool_target(id).await.map(|selected| {
                         selected.map(|record| {
-                            (record.target.target_replicas, record.configuration.spec.image.uri)
+                            (
+                                record.target.target_replicas,
+                                record.configuration.spec.image.uri,
+                            )
                         })
                     })
                 },

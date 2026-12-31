@@ -1,8 +1,14 @@
 use cma_pools::canary_key::{admission_key, is_reserved, operation_id, profile_key};
+use cma_pools::checked::{
+    advance_custody, budget_ms, copy_lane_lease, digest_bytes, effect_identity, lease_expiry,
+    next_signed_u64, pinned_image, require_non_empty, require_sha256_hex, require_signed_u64,
+    validate_with_shard,
+};
 use cma_pools::custody::{current_fence, decide, has_provider_margin, remaining_ms, Refusal};
+use cma_pools::legacy_drain::{legacy_pool_can_drain, legacy_selected_pool};
 use cma_pools::promotion_writes::{
-    distinct_predecessor, observed_drain_status, plan_activation, plan_drain, plan_writes, valid_request,
-    ActivationRefusal, PromotionDrain, PromotionWrite,
+    distinct_predecessor, observed_drain_status, plan_activation, plan_drain, plan_writes,
+    valid_request, ActivationRefusal, PromotionDrain, PromotionWrite,
 };
 use cma_pools::released_runtime::{
     CandidateState, PromotionEvidence, ReleasedLane, ReleasedLaneRecord, ReleasedRuntimeRefusal,
@@ -19,16 +25,29 @@ use cma_pools::warm_pool::{
     WarmPoolAdmissionState, WarmPoolLane, WarmPoolMode, WarmPoolModelError, WarmPoolPoint,
     WarmPoolStatus, WarmPoolTarget, WarmPoolTransitionError,
 };
-use cma_pools::checked::{
-    advance_custody, budget_ms, copy_lane_lease, digest_bytes, effect_identity, lease_expiry,
-    next_signed_u64, pinned_image, require_non_empty, require_sha256_hex, require_signed_u64,
-    validate_with_shard,
+use cma_pools::{
+    lease_custody, lease_identity, merge_cause, prepared_pass_merge, PreparedPassCause,
 };
-use cma_pools::{lease_custody, lease_identity, merge_cause, prepared_pass_merge, PreparedPassCause};
 use vstd::prelude::*;
 use vstd::string::StringSliceAdditionalSpecFns;
 
 verus! {
+
+pub fn check_legacy_selected_pool() {
+    let first = legacy_selected_pool(&[(true, Some("machine")), (false, Some("first")), (false, Some("later"))], false);
+    let no_selected = legacy_selected_pool(&[(false, None), (false, Some("later"))], false);
+    let absent = legacy_selected_pool(&[(true, Some("machine"))], false);
+    assert(first == Some("first") && no_selected.is_none() && absent.is_none()); // checks legacy_selected_pool_rule with check_legacy_selected_pool in legacy_lane_selection_keeps_the_first_record
+}
+
+pub fn check_legacy_drain() {
+    let empty = legacy_pool_can_drain(0, "old", None);
+    let absent = legacy_pool_can_drain(1, "old", None);
+    let inactive = legacy_pool_can_drain(1, "old", Some((0, "old")));
+    let active = legacy_pool_can_drain(1, "old", Some((1, "old")));
+    let different = legacy_pool_can_drain(1, "old", Some((0, "new")));
+    assert(empty && !absent && !inactive && active && different); // checks legacy_drain_rule with check_legacy_drain in legacy_pool_drain_preserves_nonzero_demand_until_a_distinct_selection
+}
 
 pub fn check_custody_label() {
     let tag = Refusal::RetirementStarted.as_str();

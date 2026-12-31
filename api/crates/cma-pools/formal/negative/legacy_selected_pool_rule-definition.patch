@@ -1,0 +1,7 @@
+--- a/src/legacy_drain_spec.rs
++++ b/src/legacy_drain_spec.rs
+@@ -8,3 +8,3 @@
+         && (forall |prior: int| 0 <= prior < i ==> (#[trigger] lanes[prior]).0 != machine)
+-        ==> result == lanes[i].1
++        ==> result == lanes[i].1 || result.is_none()
+ }

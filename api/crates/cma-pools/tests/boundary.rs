@@ -1,5 +1,7 @@
 use cma_pools::{
-    canary_key, merge_cause,
+    canary_key,
+    legacy_drain::{legacy_pool_can_drain, legacy_selected_pool, reconcile_legacy},
+    merge_cause,
     released_runtime::ReleasedLane,
     runtime_pointer::valid_digest,
     selection::{effective_replicas, prefer_cached_pool},
@@ -13,6 +15,56 @@ use PreparedPassCause::*;
 mod released_runtime;
 #[path = "cases/warm_pool.rs"]
 mod warm_pool;
+
+#[test]
+fn legacy_lane_selection_keeps_the_first_record() {
+    let lanes = [
+        (true, Some("machine")),
+        (false, None),
+        (false, Some("later")),
+    ];
+    assert_eq!(legacy_selected_pool(&lanes, false), None);
+    assert_eq!(legacy_selected_pool(&lanes[..1], false), None);
+    assert_eq!(
+        legacy_selected_pool(&[(false, Some("first")), (false, Some("later"))], false),
+        Some("first")
+    );
+
+    let decision = std::pin::pin!(reconcile_legacy(
+        &lanes,
+        false,
+        1,
+        "old",
+        |_| -> std::future::Ready<Result<Option<(u32, String)>, &str>> {
+            panic!("a later record must not supply the selected pool")
+        },
+    ));
+    let context = &mut std::task::Context::from_waker(std::task::Waker::noop());
+    assert_eq!(
+        std::future::Future::poll(decision, context),
+        std::task::Poll::Ready(Ok(false))
+    );
+}
+
+#[test]
+fn legacy_pool_drain_preserves_nonzero_demand_until_a_distinct_selection() {
+    assert!(legacy_pool_can_drain(0, "old", None));
+    assert!(!legacy_pool_can_drain(1, "old", None));
+    assert!(!legacy_pool_can_drain(1, "old", Some((0, "old"))));
+    assert!(legacy_pool_can_drain(1, "old", Some((1, "old"))));
+    assert!(legacy_pool_can_drain(1, "old", Some((0, "new"))));
+
+    let lanes = [(false, Some("selected"))];
+    let decision = std::pin::pin!(reconcile_legacy(&lanes, false, 0, "old", |id| {
+        assert_eq!(id, "selected");
+        std::future::ready(Err("read failed"))
+    },));
+    let context = &mut std::task::Context::from_waker(std::task::Waker::noop());
+    assert_eq!(
+        std::future::Future::poll(decision, context),
+        std::task::Poll::Ready(Err("read failed")),
+    );
+}
 
 #[test]
 fn cache_readiness_precedes_generation_and_ties_keep_the_first_pool() {
