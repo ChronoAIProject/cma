@@ -33,7 +33,6 @@ use super::sandbox_mongo::start_transaction;
 mod admission;
 #[cfg(test)]
 mod admission_tests;
-pub(in crate::store) mod capacity_prefix;
 pub(in crate::store) mod checkpoint;
 #[cfg(test)]
 mod checkpoint_authority_tests;
