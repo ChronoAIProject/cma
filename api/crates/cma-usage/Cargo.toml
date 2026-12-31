@@ -12,6 +12,7 @@ test-support = ["reporting"]
 
 [dependencies]
 cma-platform.workspace = true
+cma-conversation-types.workspace = true
 async-trait = { workspace = true }
 base64 = { workspace = true }
 cma-sandbox-contract = { path = "../cma-sandbox-contract" }
@@ -4300,4 +4301,44 @@ items = [
     "budget_stop_authority::PlatformStopTransaction::start",
     "budget_stop_authority::PlatformStopTransaction::commit",
     "budget_stop_authority::PlatformStopTransaction::abort",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Release transferred budget liability only for an unexecuted terminal command."
+items = [
+    "budget_cancellation",
+    "budget_cancellation_rules",
+    "budget_cancellation_rules::budget_cancellation_admitted",
+    "budget_cancellation_rules::budget_cancellation_plan",
+    "budget_cancellation_rules::budget_cancellation_balance",
+    "budget_cancellation_rules::BudgetCancellationPlan",
+    "budget_cancellation_rules::BudgetCancellationPlan::Skip",
+    "budget_cancellation_rules::BudgetCancellationPlan::Unavailable",
+    "budget_cancellation_rules::BudgetCancellationPlan::Release",
+    "budget_cancellation_rules::BudgetCancellationPlan::Release::units",
+    "budget_cancellation_rules::BudgetCancellationPlan::Release::period_start",
+    "budget_cancellation_rules::BudgetCancellationPlan::Release::period_shard",
+    "budget_cancellation_rules::BudgetCancellationReservation",
+    "budget_cancellation_rules::BudgetCancellationReservation::settled",
+    "budget_cancellation_rules::BudgetCancellationReservation::sequence",
+    "budget_cancellation_rules::BudgetCancellationReservation::agent",
+    "budget_cancellation_rules::BudgetCancellationReservation::units",
+    "budget_cancellation_rules::BudgetCancellationReservation::period_start",
+    "budget_cancellation_rules::BudgetCancellationReservation::period_shard",
+    "budget_cancellation::release_unexecuted",
+    "budget_cancellation::BudgetCancellationCommand",
+    "budget_cancellation::BudgetCancellationCommand::status",
+    "budget_cancellation::BudgetCancellationCommand::dispatch",
+    "budget_cancellation::BudgetCancellationCommand::command_id",
+    "budget_cancellation::BudgetCancellationCommand::agent",
+    "budget_cancellation::BudgetCancellationPorts",
+    "budget_cancellation::BudgetCancellationPorts::command_key",
+    "budget_cancellation::BudgetCancellationPorts::decode_owner",
+    "budget_cancellation::BudgetCancellationPorts::decode_turn",
+    "budget_cancellation::BudgetCancellationPorts::mirror",
+    "budget_cancellation::BudgetCancellationPorts::save_owner",
+    "budget_cancellation::BudgetCancellationPorts::save_turn",
+    "budget_cancellation::BudgetCancellationPorts::budget_error",
+    "budget_cancellation::BudgetCancellationPorts::driver_error",
 ]

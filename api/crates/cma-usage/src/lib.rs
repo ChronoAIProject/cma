@@ -57,6 +57,7 @@ pub mod billing_authority;
 mod billing_format;
 pub mod budget;
 pub mod budget_baseline_rules;
+pub mod budget_cancellation_rules;
 pub mod budget_counter_rules;
 pub mod budget_counter_accounting_rules;
 pub mod budget_period_storage_rules;
@@ -136,6 +137,7 @@ mod store {
     pub mod billing_authority_format;
     pub mod budget_parent;
     pub mod budget_baseline;
+    pub mod budget_cancellation;
     pub mod budget_counters;
     pub mod budget_counter_accounting;
     pub mod budget_period_storage;
@@ -191,7 +193,7 @@ pub mod usage_rollups;
 
 #[cfg(feature = "reporting")]
 pub use store::{
-    allocation_buckets, budget_baseline, budget_counter_accounting, budget_counters,
+    allocation_buckets, budget_baseline, budget_cancellation, budget_counter_accounting, budget_counters,
     budget_evaluation, budget_period_storage, budget_stop_authority, budget_transitions,
     measured_export_keys, measured_export_records, measured_freeze,
     measured_prepare, measured_publication, measured_repair, measured_repair_cli, measured_replay, measured_transaction,
