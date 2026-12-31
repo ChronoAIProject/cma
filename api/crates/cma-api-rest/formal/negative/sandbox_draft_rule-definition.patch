@@ -1,0 +1,6 @@
+--- a/src/sandbox_profile_rules_spec.rs
++++ b/src/sandbox_profile_rules_spec.rs
+@@ -18,2 +18,2 @@
+     &&& (result.is_some() && requested.is_some() ==> result.unwrap().3 == requested.unwrap())
+-    &&& (result.is_some() && requested.is_none() ==> result.unwrap().3 == old)
++    &&& (result.is_some() && requested.is_none() ==> submitted < u64::MAX)

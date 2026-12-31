@@ -1116,3 +1116,5 @@ mod audit_filter_client;
 mod agent_file_client;
 
 mod agent_profile_client;
+
+mod sandbox_profile_client;

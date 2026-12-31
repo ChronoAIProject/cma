@@ -3831,3 +3831,6 @@ mod agent_file;
 
 #[path = "support/agent_profile.rs"]
 mod agent_profile;
+
+#[path = "support/sandbox_profile.rs"]
+mod sandbox_profile;

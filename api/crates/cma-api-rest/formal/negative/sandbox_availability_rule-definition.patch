@@ -1,0 +1,6 @@
+--- a/src/sandbox_profile_rules_spec.rs
++++ b/src/sandbox_profile_rules_spec.rs
+@@ -4,2 +4,2 @@
+     &&& (requested.is_some() ==> result == requested.unwrap())
+-    &&& (requested.is_none() ==> result == fallback)
++    &&& (requested.is_none() ==> requested.is_none())

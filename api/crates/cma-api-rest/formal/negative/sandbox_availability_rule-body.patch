@@ -1,0 +1,7 @@
+--- a/src/sandbox_profile_rules.rs
++++ b/src/sandbox_profile_rules.rs
+@@ -11,3 +11,3 @@
+     match requested {
+-        Some(value) => value,
++        Some(_) => fallback,
+         None => fallback,
