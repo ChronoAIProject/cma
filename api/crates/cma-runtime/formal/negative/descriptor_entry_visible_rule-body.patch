@@ -1,0 +1,8 @@
+--- a/src/filesystem_rules.rs
++++ b/src/filesystem_rules.rs
+@@ -232,4 +232,4 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(visible => ensures descriptor_entry_visible_rule(name@, visible)))]
+ pub fn descriptor_entry_visible(name: &[u8]) -> bool {
+-    !(name.len() == 1 && name[0] == b'.' || name.len() == 2 && name[0] == b'.' && name[1] == b'.')
++    !(name.len() == 1 && name[0] == b'.')
+ }

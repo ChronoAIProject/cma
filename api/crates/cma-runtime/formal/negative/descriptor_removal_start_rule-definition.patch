@@ -1,0 +1,8 @@
+--- a/src/filesystem_rules_spec.rs
++++ b/src/filesystem_rules_spec.rs
+@@ -111,4 +111,4 @@
+     recursive: bool, limit: usize, start: DescriptorRemovalStart,
+ ) -> bool {
+-    start.removing && start.recursive == recursive && start.remaining == limit && start.depth == 0
++    start.recursive == recursive && start.remaining == limit && start.depth == 0
+ }

@@ -1,0 +1,8 @@
+--- a/src/filesystem_rules_spec.rs
++++ b/src/filesystem_rules_spec.rs
+@@ -117,4 +117,4 @@
+     mode: u32, links: u64, mask: u32, regular: u32, allowed: bool,
+ ) -> bool {
+-    allowed == (links == 1 && mode & mask == regular)
++    allowed == (links == 1 && mode & mask == regular) || links > 1
+ }

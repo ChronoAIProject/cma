@@ -1,0 +1,9 @@
+--- a/src/filesystem_rules.rs
++++ b/src/filesystem_rules.rs
+@@ -165,5 +165,5 @@
+ pub fn descriptor_removal_start(recursive: bool, limit: usize) -> DescriptorRemovalStart {
+     DescriptorRemovalStart {
+-        removing: true,
++        removing: false,
+         recursive,
+         remaining: limit,

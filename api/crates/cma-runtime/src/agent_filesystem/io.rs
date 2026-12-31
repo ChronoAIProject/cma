@@ -1,6 +1,11 @@
 //! Descriptor-relative helpers. Every name stays beneath an owned directory FD.
 use super::{io_error, rejected};
 use crate::failure::{Result, RuntimeError};
+use cma_runtime::filesystem_rules::{
+    descriptor_component_allowed, descriptor_effect_succeeded, descriptor_entry_visible,
+    descriptor_listing_count_allowed, descriptor_open_flags, descriptor_open_result,
+    descriptor_rename_collision, descriptor_unlink_flags,
+};
 use cma_runtime_wire::agent_filesystem::MAX_AGENT_FILE_ENTRIES;
 use std::{
     ffi::{CStr, CString},
@@ -35,6 +40,7 @@ pub(super) fn parent(root: &File, path: &str, create: bool) -> Result<(File, Str
     let (directory, name) = path.rsplit_once('/').unwrap_or(("", path));
     Ok((descend(root, directory, create)?, name.into()))
 }
+// formal: core — Apply all three descriptor protections before transferring the observed successful descriptor. | filesystem_rules::descriptor_open_flags
 pub(crate) fn open_at(parent: &File, name: &str, flags: i32, mode: libc::mode_t) -> Result<File> {
     let name = cstring(name)?;
     // SAFETY: name is one validated component, and parent is a retained directory descriptor.
@@ -42,35 +48,36 @@ pub(crate) fn open_at(parent: &File, name: &str, flags: i32, mode: libc::mode_t)
         libc::openat(
             parent.as_raw_fd(),
             name.as_ptr(),
-            flags | libc::O_NOFOLLOW | libc::O_CLOEXEC | libc::O_NONBLOCK,
+            descriptor_open_flags(flags, libc::O_NOFOLLOW, libc::O_CLOEXEC, libc::O_NONBLOCK),
             libc::c_uint::from(mode),
         )
     };
-    if fd < 0 {
-        Err(io_error(std::io::Error::last_os_error()))
-    } else {
+    match descriptor_open_result(fd) {
+        None => Err(io_error(std::io::Error::last_os_error())),
         // SAFETY: openat returned a fresh owned descriptor, transferred once.
-        Ok(unsafe { File::from_raw_fd(fd) })
+        Some(fd) => Ok(unsafe { File::from_raw_fd(fd) }),
     }
 }
+// formal: core — Observe the original no-follow stat before consuming its initialized buffer. | filesystem_rules::descriptor_effect_succeeded
 pub(crate) fn stat(parent: &File, name: &str) -> Result<libc::stat> {
     let name = cstring(name)?;
     let mut metadata = std::mem::MaybeUninit::<libc::stat>::uninit();
     // SAFETY: metadata points to adequate writable storage; path/FD remain live.
-    if unsafe {
+    let status = unsafe {
         libc::fstatat(
             parent.as_raw_fd(),
             name.as_ptr(),
             metadata.as_mut_ptr(),
             libc::AT_SYMLINK_NOFOLLOW,
         )
-    } != 0
-    {
+    };
+    if !descriptor_effect_succeeded(status.into()) {
         return Err(io_error(std::io::Error::last_os_error()));
     }
     // SAFETY: successful fstatat initialized the entire stat structure.
     Ok(unsafe { metadata.assume_init() })
 }
+// formal: core — Keep original child names and refuse the first count above the limit. | filesystem_rules::descriptor_listing_count_allowed
 pub(crate) fn names(directory: &File) -> Result<Vec<String>> {
     use std::os::fd::IntoRawFd as _;
     let fd = directory.try_clone().map_err(io_error)?.into_raw_fd();
@@ -101,12 +108,12 @@ pub(crate) fn names(directory: &File) -> Result<Vec<String>> {
         let name = unsafe { CStr::from_ptr((*entry).d_name.as_ptr()) }
             .to_str()
             .map_err(|_| rejected("file name is not valid UTF-8"))?;
-        if name == "." || name == ".." {
+        if !descriptor_entry_visible(name.as_bytes()) {
             continue;
         }
         cstring(name)?;
         out.push(name.into());
-        if out.len() > MAX_AGENT_FILE_ENTRIES {
+        if !descriptor_listing_count_allowed(out.len(), MAX_AGENT_FILE_ENTRIES) {
             return Err(rejected("directory contains too many entries"));
         }
     }
@@ -154,25 +161,27 @@ pub(super) fn mkdir(parent: &File, name: &str) -> Result<()> {
         Err(io_error(error))
     }
 }
+// formal: core — Apply the native descriptor-relative rename success rule to its original result. | filesystem_rules::descriptor_effect_succeeded
 pub(super) fn rename(parent: &File, from: &str, to: &str) -> Result<()> {
     let from = cstring(from)?;
     let to = cstring(to)?;
     // SAFETY: both names are confined single components under the same retained FD.
-    if unsafe {
+    let status = unsafe {
         libc::renameat(
             parent.as_raw_fd(),
             from.as_ptr(),
             parent.as_raw_fd(),
             to.as_ptr(),
         )
-    } == 0
-    {
+    };
+    if descriptor_effect_succeeded(status.into()) {
         Ok(())
     } else {
         Err(io_error(std::io::Error::last_os_error()))
     }
 }
 
+// formal: core — Map the native no-replace outcome and exact conflict errno. | filesystem_rules::descriptor_rename_collision
 pub(super) fn rename_noreplace(parent: &File, from: &str, to: &str) -> Result<()> {
     let from = cstring(from)?;
     let to = cstring(to)?;
@@ -198,11 +207,13 @@ pub(super) fn rename_noreplace(parent: &File, from: &str, to: &str) -> Result<()
             libc::RENAME_EXCL,
         )
     };
-    if result == 0 {
+    #[allow(clippy::useless_conversion)] // The syscall result width is platform-specific.
+    if descriptor_effect_succeeded(result.into()) {
         Ok(())
     } else {
         let error = std::io::Error::last_os_error();
-        if matches!(error.raw_os_error(), Some(libc::EEXIST | libc::ENOTEMPTY)) {
+        // POSIX rename() permits EEXIST or ENOTEMPTY for a populated destination directory (pubs.opengroup.org/onlinepubs/9799919799/functions/rename.html).
+        if descriptor_rename_collision(error.raw_os_error(), libc::EEXIST, libc::ENOTEMPTY) {
             return Err(RuntimeError::rejected(
                 "file_name_taken",
                 "destination already exists",
@@ -211,24 +222,26 @@ pub(super) fn rename_noreplace(parent: &File, from: &str, to: &str) -> Result<()
         Err(io_error(error))
     }
 }
+// formal: core — Pass the checked native removal flag and map the original syscall result. | filesystem_rules::descriptor_unlink_flags
 pub(super) fn unlink(parent: &File, name: &str, directory: bool) -> Result<()> {
     let name = cstring(name)?;
     // SAFETY: unlinkat acts on the named entry without following a symlink.
-    if unsafe {
+    let status = unsafe {
         libc::unlinkat(
             parent.as_raw_fd(),
             name.as_ptr(),
-            if directory { libc::AT_REMOVEDIR } else { 0 },
+            descriptor_unlink_flags(directory, libc::AT_REMOVEDIR),
         )
-    } == 0
-    {
+    };
+    if descriptor_effect_succeeded(status.into()) {
         Ok(())
     } else {
         Err(io_error(std::io::Error::last_os_error()))
     }
 }
+// formal: core — Validate the original component bytes before passing them to the C string codec. | filesystem_rules::descriptor_component_allowed
 pub(super) fn cstring(name: &str) -> Result<CString> {
-    if name.is_empty() || name == "." || name == ".." || name.contains('/') || name.contains('\\') {
+    if !descriptor_component_allowed(name.as_bytes()) {
         return Err(rejected("file component is invalid"));
     }
     CString::new(name).map_err(|_| rejected("file component is invalid"))

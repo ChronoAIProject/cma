@@ -1,0 +1,9 @@
+--- a/src/filesystem_rules.rs
++++ b/src/filesystem_rules.rs
+@@ -200,5 +200,5 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(opened => ensures descriptor_open_result_rule(raw, opened)))]
+ pub fn descriptor_open_result(raw: i32) -> Option<i32> {
+-    if raw < 0 {
++    if raw <= 0 {
+         None
+     } else {
