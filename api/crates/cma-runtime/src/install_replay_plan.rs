@@ -277,3 +277,12 @@ pub fn install_inspection<R>(kind: InstallFile, record: R) -> InstallInspection<
 pub fn install_directory_allowed(observed: Option<(bool, bool)>) -> bool {
     matches!(observed, Some((true, false)))
 }
+
+/// Continue a legacy interrupted write only with its canonical Started request.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures install_partial_request_rule(record, result)))]
+pub fn install_partial_request<R, I>(record: crate::install_state_rules::InstallRecoveryInput<R, I>) -> Option<R> {
+    match record {
+        crate::install_state_rules::InstallRecoveryInput::Started(request) => Some(request),
+        _ => None,
+    }
+}

@@ -142,4 +142,11 @@ verus! {
         let missing = install_directory_allowed(None);
         assert(directory && !symlink && !missing); // checks install_directory_rule with install_replay_plan_client::check_install_directory in install_replay_plan::installation_publication_contract
     }
+
+    pub fn check_install_partial_request() {
+        use cma_runtime::install_state_rules::InstallRecoveryInput;
+        let started = install_partial_request::<u8, u8>(InstallRecoveryInput::Started(7));
+        let failed = install_partial_request::<u8, u8>(InstallRecoveryInput::Failed);
+        assert(started == Some(7u8) && failed.is_none()); // checks install_partial_request_rule with install_replay_plan_client::check_install_partial_request in install_replay_plan::installation_header_contract
+    }
 }

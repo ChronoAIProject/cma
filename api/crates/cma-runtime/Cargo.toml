@@ -65,6 +65,7 @@ items = [
     "install_replay_plan::install_scan_file",
     "install_replay_plan::install_inspection",
     "install_replay_plan::install_directory_allowed",
+    "install_replay_plan::install_partial_request",
     "install_replay_plan::InstallJournalLayout",
     "install_replay_plan::InstallJournalLayout::Empty",
     "install_replay_plan::InstallJournalLayout::DuplicateCanonical",

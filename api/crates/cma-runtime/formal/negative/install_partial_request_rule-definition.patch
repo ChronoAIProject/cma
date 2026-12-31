@@ -1,0 +1,7 @@
+--- a/src/install_replay_plan_spec.rs
++++ b/src/install_replay_plan_spec.rs
+@@ -129,3 +129,3 @@
+             crate::install_state_rules::InstallRecoveryInput::Started(request) => result == Some(request),
+-            _ => result.is_none(),
++            _ => true,
+         }

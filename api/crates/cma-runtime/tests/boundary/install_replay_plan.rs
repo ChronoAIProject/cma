@@ -4,6 +4,17 @@ use cma_runtime::install_state_rules::{
 };
 
 #[test]
+fn installation_header_contract() {
+    use cma_runtime::install_state_rules::InstallRecoveryInput;
+    assert_eq!(
+        install_partial_request::<&str, &str>(InstallRecoveryInput::Started("request")),
+        Some("request"),
+    );
+    assert_eq!(install_partial_request::<&str, &str>(InstallRecoveryInput::Failed), None);
+    assert_eq!(install_partial_request::<&str, &str>(InstallRecoveryInput::Completed), None);
+}
+
+#[test]
 fn installation_layout_contract() {
     use InstallFile::{Canonical, Temporary};
     assert_eq!(install_journal_layout(&[]), InstallJournalLayout::Empty);

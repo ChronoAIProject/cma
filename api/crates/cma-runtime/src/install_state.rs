@@ -1,7 +1,8 @@
 use cma_runtime::admission::{install_input, InstallInput, InstallPhase, SetupCommand};
 use cma_runtime::install_replay_plan::{
     initial_install_publication, install_directory_allowed, install_inspection, install_journal_layout,
-    install_scan_file, installation_replay, replacement_install_publication, stale_install_entry,
+    install_partial_request, install_scan_file, installation_replay,
+    replacement_install_publication, stale_install_entry,
     InitialInstallPublication, InstallInspection, InstallJournalLayout, InstallLink, InstallScanFile,
     InstallationReplay, ReplacementInstallPublication,
 };
@@ -326,6 +327,7 @@ struct StateFile {
     record: InstallRecord,
 }
 
+// formal: core — Read the directory in its native order and apply checked filename and partial-write dispositions. | install_scan_file
 fn scan(config: &RuntimeConfig, recover_legacy_partial: bool) -> Result<Option<Vec<StateFile>>> {
     let directory = state_directory(config);
     match std::fs::symlink_metadata(&directory) {
@@ -373,7 +375,14 @@ fn scan(config: &RuntimeConfig, recover_legacy_partial: bool) -> Result<Option<V
             Err(error) if legacy_partial_decode(recover_legacy_partial, kind, error.is_eof()) => {
                 let canonical = read_record(&directory.join(STATE_FILE))?;
                 crate::install_state_validation::validate_record(config, &canonical)?;
-                if let InstallRecord::Started { ref request, .. } = canonical {
+                let observed = match &canonical {
+                    InstallRecord::Started { request, .. } => InstallRecoveryInput::Started(request),
+                    InstallRecord::Completed { .. } => InstallRecoveryInput::Completed,
+                    InstallRecord::Failed { .. } => InstallRecoveryInput::Failed,
+                    InstallRecord::Indeterminate { .. } => InstallRecoveryInput::Indeterminate,
+                    InstallRecord::Inherited { receipt, .. } => InstallRecoveryInput::Inherited(receipt),
+                };
+                if let Some(request) = install_partial_request(observed) {
                     let intended = replacement_filename(request);
                     if legacy_partial_discard(
                         canonical.phase(),

@@ -123,4 +123,11 @@ verus! {
     pub open spec fn install_directory_rule(observed: Option<(bool, bool)>, result: bool) -> bool {
         result <==> observed == Some((true, false))
     }
+
+    pub open spec fn install_partial_request_rule<R, I>(record: crate::install_state_rules::InstallRecoveryInput<R, I>, result: Option<R>) -> bool {
+        match record {
+            crate::install_state_rules::InstallRecoveryInput::Started(request) => result == Some(request),
+            _ => result.is_none(),
+        }
+    }
 }

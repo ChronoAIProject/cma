@@ -1,0 +1,7 @@
+--- a/src/install_replay_plan.rs
++++ b/src/install_replay_plan.rs
+@@ -284,3 +284,3 @@
+     match record {
+-        crate::install_state_rules::InstallRecoveryInput::Started(request) => Some(request),
++        crate::install_state_rules::InstallRecoveryInput::Started(_) => None,
+         _ => None,
