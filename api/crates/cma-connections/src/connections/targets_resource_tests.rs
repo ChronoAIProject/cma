@@ -1,7 +1,7 @@
 use std::{collections::VecDeque, sync::Mutex};
 
 use cma_types::Authorization;
-use layer2_core::profiles::ModelAccess;
+use layer2_core::profiles::{ModelAccess, SandboxProfileContent};
 
 use super::*;
 
@@ -64,23 +64,27 @@ fn caller() -> Caller {
     Caller::new(SubjectId::new("requester"), Authorization::none())
 }
 
+fn profile() -> SandboxProfileContent {
+    SandboxProfileContent {
+        cpu_millis: 1000,
+        memory_mib: 1024,
+        runtime_image: None,
+        service_scopes: vec![ServiceId::new("api-ungranted")],
+        agent_provider: Default::default(),
+        model_access: ModelAccess::OwnCredentials,
+        max_workspaces: 1,
+        max_agents_per_workspace: 1,
+        workspace_profiles: Vec::new(),
+        software_install_commands: Vec::new(),
+        environment_variables: Vec::new(),
+    }
+}
+
 fn sandbox(owner: &str, status: SandboxStatus) -> ConnectionSandboxFacts {
     ConnectionSandboxFacts {
         owner: SubjectId::new(owner),
         status,
-        profile: SandboxProfileContent {
-            cpu_millis: 1000,
-            memory_mib: 1024,
-            runtime_image: None,
-            service_scopes: vec![ServiceId::new("api-ungranted")],
-            agent_provider: Default::default(),
-            model_access: ModelAccess::OwnCredentials,
-            max_workspaces: 1,
-            max_agents_per_workspace: 1,
-            workspace_profiles: Vec::new(),
-            software_install_commands: Vec::new(),
-            environment_variables: Vec::new(),
-        },
+        profile: Box::new(profile()),
         grants: vec![ServiceId::new("api-granted")],
     }
 }
@@ -177,10 +181,12 @@ async fn agent_lookup_checks_owner_and_lifecycle_before_parent_read() {
 async fn sandbox_lookup_preserves_grant_order_and_the_legacy_managed_service() {
     let id = SandboxId("sandbox".into());
     let mut row = sandbox("requester", SandboxStatus::Active);
-    row.profile.model_access = ModelAccess::ChronoaiManaged;
-    row.profile.service_scopes = ["api-ungranted", "api-priority"]
+    let mut content = profile();
+    content.model_access = ModelAccess::ChronoaiManaged;
+    content.service_scopes = ["api-ungranted", "api-priority"]
         .map(ServiceId::new)
         .to_vec();
+    row.profile = Box::new(content);
     row.grants = ["api-extra", "api-priority", "api-extra", "chrono-llm"]
         .map(ServiceId::new)
         .to_vec();

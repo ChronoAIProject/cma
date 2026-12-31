@@ -18,11 +18,12 @@ pub use connections::{
     ConnectionBindingSelection, ConnectionError, ConnectionLaunchFacts, ConnectionLaunchLookup,
     ConnectionPrerequisite, ConnectionProfileFacts, ConnectionProfileLookup,
     ConnectionProvenanceFacts, ConnectionProvenanceLookup, ConnectionResourceLookup,
-    ConnectionSandboxFacts, ConnectionScopeContent, ConnectionScopeSandbox, ConnectionTarget,
-    ConnectionTargets, ConnectionWorkspaceFacts, ConsentCaller, InitialRepositoryRequirement,
-    RepositoryTarget, RuntimeSubscriptionAgent, RuntimeSubscriptionLookup,
-    RuntimeSubscriptionLookupError, RuntimeSubscriptionSandbox, RuntimeSubscriptions,
-    SandboxPrerequisiteFacts, StoredConnectionTargets, SubscriptionError, SubscriptionTokens,
+    ConnectionSandboxFacts, ConnectionScopeContent, ConnectionScopeSandbox,
+    ConnectionServiceProfile, ConnectionTarget, ConnectionTargets, ConnectionWorkspaceFacts,
+    ConsentCaller, InitialRepositoryRequirement, RepositoryTarget, RuntimeSubscriptionAgent,
+    RuntimeSubscriptionLookup, RuntimeSubscriptionLookupError, RuntimeSubscriptionSandbox,
+    RuntimeSubscriptions, SandboxPrerequisiteFacts, StoredConnectionTargets, SubscriptionError,
+    SubscriptionTokens,
 };
 
 pub use rules::{

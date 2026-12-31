@@ -6,7 +6,7 @@ use cma_types::LaunchId;
 pub use layer1_public::rest::repository_connection_facts::ConnectionTarget;
 use layer1_public::rest::repository_connection_facts::GitHubBindingFacts;
 use layer2_core::{
-    profiles::{ProfileVisibility, SandboxProfileContent},
+    profiles::ProfileVisibility,
     sandbox::{AgentStatus, SandboxStatus},
     Caller, Capability, SandboxId, ServiceId,
 };
@@ -20,7 +20,7 @@ use super::target_resources::{
 };
 use super::{
     ConnectionAccessRequestLookup, ConnectionBaselineLookup, ConnectionProfileLookup,
-    ConnectionProvenanceLookup,
+    ConnectionProvenanceLookup, ConnectionServiceProfile,
 };
 use crate::rules::{
     self, ConnectionTargetKind, ConnectionTargetRecord, LaunchGrantSource, RepositoryTargetRoute,
@@ -80,7 +80,7 @@ pub trait ConnectionLaunchLookup: Send + Sync {
         &self,
         trigger: &TriggerId,
         revision: &str,
-    ) -> Result<Option<SandboxProfileContent>, ConnectionError>;
+    ) -> Result<Option<Box<dyn ConnectionServiceProfile>>, ConnectionError>;
 }
 
 pub struct StoredConnectionTargets {
@@ -96,10 +96,10 @@ impl StoredConnectionTargets {
     // formal: core — Project the successful policy read to the profile calculation and preserve the unavailable response on failure. | target_baseline::read
     async fn profile_services(
         &self,
-        content: &SandboxProfileContent,
+        profile: &dyn ConnectionServiceProfile,
     ) -> Result<Vec<ServiceId>, ConnectionError> {
         let baseline = target_baseline::read(self.baseline.as_ref()).await?;
-        Ok(content.connection_services_for_grants(&content.credential_services(&baseline)))
+        Ok(profile.services_for_baseline(&baseline))
     }
 }
 
@@ -185,7 +185,7 @@ impl ConnectionTargets for StoredConnectionTargets {
                     .revision(&visible.id, profile.revision)
                     .await?
                     .ok_or(ConnectionError::NotFound)?;
-                self.profile_services(&revision).await
+                self.profile_services(revision.as_ref()).await
             }
             ConnectionTarget::Sandbox { id } => {
                 sandbox_services(self.resources.as_ref(), caller, id).await
@@ -217,7 +217,7 @@ impl ConnectionTargets for StoredConnectionTargets {
                     .revision_profile(&trigger, &revision)
                     .await?
                     .ok_or(ConnectionError::NotFound)?;
-                self.profile_services(&profile).await
+                self.profile_services(profile.as_ref()).await
             }
         }
     }

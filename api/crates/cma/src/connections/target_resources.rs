@@ -7,6 +7,7 @@ use layer2_core::{
     AgentId, SandboxId, WorkspaceId,
 };
 
+use super::profile_services::connection_service_profile;
 use crate::store::MongoSandboxStore;
 
 #[async_trait::async_trait]
@@ -23,7 +24,7 @@ impl ConnectionResourceLookup for MongoSandboxStore {
             .map(|sandbox| ConnectionSandboxFacts {
                 owner: sandbox.owner,
                 status: sandbox.status,
-                profile: sandbox.profile.content,
+                profile: connection_service_profile(sandbox.profile.content),
                 grants: sandbox.credential.effective_reaches(),
             }))
     }

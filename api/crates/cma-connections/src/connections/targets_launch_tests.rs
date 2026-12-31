@@ -2,16 +2,16 @@ use std::sync::{Arc, Mutex};
 
 use crate::connections::target_resources::tests::{Lookup, Read};
 use cma_types::Authorization;
-use layer2_core::profiles::{InMemoryProfileStore, ModelAccess};
+use layer2_core::profiles::{InMemoryProfileStore, ModelAccess, SandboxProfileContent};
 
 use super::{
     Caller, Capability, ConnectionError, ConnectionLaunchFacts, ConnectionLaunchLookup,
-    ConnectionTarget, ConnectionTargets, LaunchId, SandboxId, SandboxProfileContent, ServiceId,
+    ConnectionServiceProfile, ConnectionTarget, ConnectionTargets, LaunchId, SandboxId, ServiceId,
     StoredConnectionTargets, SubjectId, TriggerId,
 };
 
 type LaunchResult = Result<Option<ConnectionLaunchFacts>, ConnectionError>;
-type ProfileResult = Result<Option<SandboxProfileContent>, ConnectionError>;
+type ProfileResult = Result<Option<Box<dyn ConnectionServiceProfile>>, ConnectionError>;
 
 pub(super) struct UnusedLaunchLookup;
 
@@ -169,7 +169,7 @@ async fn launch_target_reads_exact_revision_only_when_sandbox_is_unresolved() {
     let selected = services(
         capability,
         Some(Ok(Some(launch(None)))),
-        Some(Ok(Some(profile))),
+        Some(Ok(Some(Box::new(profile)))),
     )
     .await
     .unwrap();

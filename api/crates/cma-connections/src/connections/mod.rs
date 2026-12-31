@@ -29,7 +29,9 @@ pub use subscription_tokens::SubscriptionTokens;
 pub use subscriptions::CodexSubscriptions;
 pub use target_access_requests::ConnectionAccessRequestLookup;
 pub use target_baseline::ConnectionBaselineLookup;
-pub use target_profiles::{ConnectionProfileFacts, ConnectionProfileLookup};
+pub use target_profiles::{
+    ConnectionProfileFacts, ConnectionProfileLookup, ConnectionServiceProfile,
+};
 pub use target_provenance::{
     ConnectionBindingSelection, ConnectionProvenanceFacts, ConnectionProvenanceLookup,
     ConnectionScopeContent, ConnectionScopeSandbox,

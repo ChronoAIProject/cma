@@ -12,6 +12,7 @@ use crate::{auth::AuthState, store::MongoStores};
 mod access_request_targets;
 mod credential_prerequisite;
 mod launch_targets;
+mod profile_services;
 mod profile_targets;
 mod provenance_targets;
 mod runtime_subscription;

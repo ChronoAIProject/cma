@@ -1,12 +1,14 @@
 use std::sync::Arc;
 
-use cma_connections::{ConnectionError, ConnectionLaunchFacts, ConnectionLaunchLookup};
+use cma_connections::{
+    ConnectionError, ConnectionLaunchFacts, ConnectionLaunchLookup, ConnectionServiceProfile,
+};
 use layer2_core::{
-    profiles::SandboxProfileContent,
     trigger_domain::{LaunchStore, TriggerId, TriggerProfileReader, TriggerStore},
     LaunchId, SubjectId,
 };
 
+use super::profile_services::connection_service_profile;
 use crate::store::{MongoProfileStore, MongoTriggerDefinitionStore};
 
 pub(super) struct LaunchTargets {
@@ -40,7 +42,7 @@ impl ConnectionLaunchLookup for LaunchTargets {
         &self,
         trigger: &TriggerId,
         revision: &str,
-    ) -> Result<Option<SandboxProfileContent>, ConnectionError> {
+    ) -> Result<Option<Box<dyn ConnectionServiceProfile>>, ConnectionError> {
         let Some(revision) = self
             .triggers
             .trigger_revision(trigger, revision)
@@ -52,7 +54,7 @@ impl ConnectionLaunchLookup for LaunchTargets {
         self.profiles
             .read_trigger_profiles(&revision.content.target)
             .await
-            .map(|profiles| Some(profiles.sandbox.content))
+            .map(|profiles| Some(connection_service_profile(profiles.sandbox.content)))
             .map_err(|_| ConnectionError::Unavailable)
     }
 }

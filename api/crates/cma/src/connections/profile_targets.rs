@@ -1,9 +1,9 @@
-use cma_connections::{ConnectionError, ConnectionProfileFacts, ConnectionProfileLookup};
-use layer2_core::{
-    profiles::{SandboxProfileContent, SandboxProfileStore},
-    SandboxProfileId,
+use cma_connections::{
+    ConnectionError, ConnectionProfileFacts, ConnectionProfileLookup, ConnectionServiceProfile,
 };
+use layer2_core::{profiles::SandboxProfileStore, SandboxProfileId};
 
+use super::profile_services::connection_service_profile;
 use crate::store::MongoProfileStore;
 
 #[async_trait::async_trait]
@@ -31,10 +31,10 @@ impl ConnectionProfileLookup for MongoProfileStore {
         &self,
         id: &SandboxProfileId,
         revision: u32,
-    ) -> Result<Option<SandboxProfileContent>, ConnectionError> {
+    ) -> Result<Option<Box<dyn ConnectionServiceProfile>>, ConnectionError> {
         self.sandbox_profile_revision(id, revision)
             .await
             .map_err(|_| ConnectionError::Unavailable)
-            .map(|revision| revision.map(|revision| revision.content))
+            .map(|revision| revision.map(|revision| connection_service_profile(revision.content)))
     }
 }

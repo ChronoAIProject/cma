@@ -6,16 +6,19 @@ use std::sync::{
 use cma_types::{Authorization, SandboxProfileId};
 use layer2_core::profiles::{
     EnvironmentVariable, InMemoryProfileStore, ModelAccess, ProfileCapacityBounds,
-    ProfileVisibility, PublicValueScanError, PublicValueScanner, SandboxProfile, SandboxProfileRef,
-    SandboxProfileStore,
+    ProfileVisibility, PublicValueScanError, PublicValueScanner, SandboxProfile,
+    SandboxProfileContent, SandboxProfileRef, SandboxProfileStore,
 };
 
 use super::{
     launch_tests::UnusedLaunchLookup, Caller, Capability, ConnectionError, ConnectionTarget,
-    ConnectionTargets, SandboxProfileContent, ServiceId, StoredConnectionTargets, SubjectId,
+    ConnectionTargets, ServiceId, StoredConnectionTargets, SubjectId,
 };
 use crate::connections::target_resources::tests::Lookup;
-use crate::{ConnectionBaselineLookup, ConnectionProfileFacts, ConnectionProfileLookup};
+use crate::{
+    ConnectionBaselineLookup, ConnectionProfileFacts, ConnectionProfileLookup,
+    ConnectionServiceProfile,
+};
 
 const NOW: &str = "2026-12-30T00:00:00Z";
 
@@ -47,6 +50,16 @@ impl ConnectionBaselineLookup for PolicyReads {
     }
 }
 
+impl ConnectionServiceProfile for SandboxProfileContent {
+    fn services_for_baseline(&self, baseline: &[ServiceId]) -> Vec<ServiceId> {
+        self.connection_services_for_grants(&self.credential_services(baseline))
+    }
+
+    fn services_for_grants(&self, grants: &[ServiceId]) -> Vec<ServiceId> {
+        self.connection_services_for_grants(grants)
+    }
+}
+
 #[async_trait::async_trait]
 impl ConnectionProfileLookup for InMemoryProfileStore {
     async fn profile(
@@ -69,12 +82,12 @@ impl ConnectionProfileLookup for InMemoryProfileStore {
         &self,
         id: &SandboxProfileId,
         revision: u32,
-    ) -> Result<Option<SandboxProfileContent>, ConnectionError> {
+    ) -> Result<Option<Box<dyn ConnectionServiceProfile>>, ConnectionError> {
         Ok(self
             .sandbox_profile_revision(id, revision)
             .await
             .unwrap()
-            .map(|revision| revision.content))
+            .map(|revision| Box::new(revision.content) as Box<dyn ConnectionServiceProfile>))
     }
 }
 

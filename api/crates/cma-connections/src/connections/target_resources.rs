@@ -1,15 +1,14 @@
 use cma_sandbox_domain::status::{AgentStatus, SandboxStatus};
 use cma_types::{AgentId, Caller, SandboxId, ServiceId, SubjectId, WorkspaceId};
-use layer2_core::profiles::SandboxProfileContent;
 
-use super::ConnectionError;
+use super::{ConnectionError, ConnectionServiceProfile};
 use crate::rules::{connection_target_record_visible, ConnectionTargetRecord};
 
 /// Stored Sandbox authority needed to report connection requirements.
 pub struct ConnectionSandboxFacts {
     pub owner: SubjectId,
     pub status: SandboxStatus,
-    pub profile: SandboxProfileContent,
+    pub profile: Box<dyn ConnectionServiceProfile>,
     pub grants: Vec<ServiceId>,
 }
 
@@ -57,9 +56,7 @@ pub(super) async fn sandbox_services(
             )
         })
         .ok_or(ConnectionError::NotFound)?;
-    Ok(sandbox
-        .profile
-        .connection_services_for_grants(&sandbox.grants))
+    Ok(sandbox.profile.services_for_grants(&sandbox.grants))
 }
 
 // formal: core — Require the exact live Workspace owner before reading its Sandbox. | rules::connection_target_record_visible
