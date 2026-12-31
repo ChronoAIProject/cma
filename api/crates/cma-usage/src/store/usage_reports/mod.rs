@@ -1,4 +1,6 @@
 mod admission;
+mod allocation_deadline;
+pub use allocation_deadline::{allocation_operation, ALLOCATION_DB_DEADLINE, REPORTING_HOLD_DEADLINE};
 pub use admission::{Admission, AdmissionBudget, AdmissionRequest, CONTROL, JOBS};
 mod chart_encoding;
 mod chart_projections;

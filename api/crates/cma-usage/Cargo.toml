@@ -48,6 +48,11 @@ draft = false
 
 [[package.metadata.cma.does]]
 check = "exports"
+text = "Bound allocation report reads and preserve completed results."
+items = ["allocation_operation", "ALLOCATION_DB_DEADLINE", "REPORTING_HOLD_DEADLINE"]
+
+[[package.metadata.cma.does]]
+check = "exports"
 text = "Maintain usage buckets, metrics and reporting store access."
 items = [
     "ReportingStore", "ReportingStore::admit_report",

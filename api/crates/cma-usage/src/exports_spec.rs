@@ -24,3 +24,5 @@ pub use crate::usage_export_key_rules::*;
 pub use crate::visitor_allowance::visitor_day_bounds;
 pub use crate::measured_payload_rules::*;
 pub use crate::measured_record_rules::*;
+
+pub use crate::allocation_deadline_rule::allocation_deadline_outcome;
