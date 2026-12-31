@@ -1,5 +1,6 @@
 use cma_sandbox_adapter::attachment_upload_policy::{
-    attachment_home_admission, attachment_process_admission, AttachmentHomeMode,
+    attachment_home_admission, attachment_process_admission, AttachmentHomeAdmission,
+    AttachmentHomeMode,
 };
 use vstd::prelude::*;
 
@@ -15,7 +16,10 @@ pub fn check_attachment_home(
         &&& (result is Unsupported) == (home is None || !(home->Some_0.1 is Full))
         &&& (result is Accepted) == (home is Some && home->Some_0.1 is Full
             && observed.0@ == requested.0@ && observed.1 == requested.1)
-        &&& result is Accepted ==> result->Accepted_0 == home->Some_0.0
+        &&& match result {
+            AttachmentHomeAdmission::Accepted(selected) => selected == home->Some_0.0,
+            _ => true,
+        }
     });
     let requested = ("sandbox", 3);
     let absent = attachment_home_admission::<u64>(None, ("sandbox", 4), requested);
@@ -26,7 +30,7 @@ pub fn check_attachment_home(
         Some((42u64, AttachmentHomeMode::Full)), requested, requested,
     );
     assert(absent is Unsupported && stale is RuntimeChanged && exact is Accepted);
-    assert(exact->Accepted_0 == 42);
+    assert(exact == AttachmentHomeAdmission::Accepted(42u64));
 }
 
 pub fn check_attachment_process(
