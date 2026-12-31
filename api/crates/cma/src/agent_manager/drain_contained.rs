@@ -1,4 +1,7 @@
 use super::*;
+use cma_operation_runner::contained_drain::{
+    contained_drain_confirmation, supervisor_exit, supervisor_expiry_sample,
+};
 use futures_util::{stream, StreamExt};
 use layer2_core::agent_ownership::Settlement;
 
@@ -106,12 +109,7 @@ impl AgentManager {
             .buffer_unordered(4)
             .collect::<Vec<_>>()
             .await;
-        supervisor?;
-        custody.map_err(|_| "Agent Manager lease operation drain was not confirmed")?;
-        if results.iter().any(Result::is_err) {
-            return Err("Agent Manager receiver drain was not confirmed".into());
-        }
-        Ok(())
+        contained_drain_confirmation(&supervisor, &custody, &results).map_err(str::to_owned)
     }
 
     pub(crate) async fn join_recovering_supervisor(&self, until: Instant) -> Result<(), String> {
@@ -154,13 +152,10 @@ impl AgentManager {
                     .map_err(|_| "Agent Manager supervisor termination was not confirmed")?
             }
         };
-        let outcome = match result {
-            Ok(Ok(())) => Ok(()),
-            Ok(Err(())) if allow_expiry && self.failed_by_expiry() => Ok(()),
-            Ok(Err(())) => Err("Agent Manager supervisor reported an ownership failure".into()),
-            Err(error) if error.is_cancelled() => Ok(()),
-            Err(_) => Err("Agent Manager supervisor terminated unexpectedly".into()),
-        };
+        let receipt = result.map_err(|error| error.is_cancelled());
+        let confirmed_expiry =
+            supervisor_expiry_sample(receipt, allow_expiry) && self.failed_by_expiry();
+        let outcome = supervisor_exit(receipt, confirmed_expiry).map_err(str::to_owned);
         // A cancelled drain caller may resume receiver cleanup, but cannot
         // forget a supervisor result that was already observed and consumed.
         let outcome = self.supervisor_outcome.get_or_init(|| outcome).clone();

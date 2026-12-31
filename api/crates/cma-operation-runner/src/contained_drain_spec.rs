@@ -1,0 +1,38 @@
+verus! {
+
+pub open spec fn supervisor_expiry_sample_result(
+    receipt: Result<Result<(), ()>, bool>, accepts_expiry: bool, result: bool,
+) -> bool {
+    result <==> accepts_expiry && receipt == Ok(Err(()))
+}
+
+pub open spec fn supervisor_exit_result(
+    receipt: Result<Result<(), ()>, bool>, confirmed_expiry: bool, result: Result<(), &str>,
+) -> bool {
+    let exact = {
+        &&& (result is Ok <==> receipt == Ok(Ok(())) || receipt == Err(true)
+            || (confirmed_expiry && receipt == Ok(Err(()))))
+        &&& (result matches Err(reason) ==> (
+            (receipt == Ok(Err(())) && reason@ == "Agent Manager supervisor reported an ownership failure"@)
+            || (receipt == Err(false) && reason@ == "Agent Manager supervisor terminated unexpectedly"@)
+        ))
+    };
+    exact
+}
+
+pub open spec fn contained_drain_confirmation_result<Receiver, ReceiverError, CustodyError>(
+    supervisor: &Result<(), String>, custody: &Result<(), CustodyError>,
+    handoffs: Seq<Result<Receiver, ReceiverError>>, result: Result<(), &str>,
+) -> bool {
+    let all_confirmed = forall |i: int| 0 <= i < handoffs.len() ==> #[trigger] handoffs[i] is Ok;
+    &&& (result is Ok <==> supervisor is Ok && custody is Ok && all_confirmed)
+    &&& (result matches Err(reason) ==> (
+        (supervisor matches Err(original) && reason@ == original@)
+        || (supervisor is Ok && custody is Err
+            && reason@ == "Agent Manager lease operation drain was not confirmed"@)
+        || (supervisor is Ok && custody is Ok && !all_confirmed
+            && reason@ == "Agent Manager receiver drain was not confirmed"@)
+    ))
+}
+
+}

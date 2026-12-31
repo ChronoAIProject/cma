@@ -1,0 +1,7 @@
+--- a/src/contained_drain_spec.rs
++++ b/src/contained_drain_spec.rs
+@@ -5,3 +5,3 @@
+ ) -> bool {
+-    result <==> accepts_expiry && receipt == Ok(Err(()))
++    result ==> accepts_expiry && receipt == Ok(Err(()))
+ }

@@ -20,7 +20,7 @@ fn receiver_failure_precedes_lease_failure() {
         Err("Agent Manager lease operation drain was not confirmed")
     );
     assert_eq!(
-        legacy_drain_confirmation::<&str, &str>(&[], &Ok(())),
+        legacy_drain_confirmation::<(), &str, &str>(&[], &Ok(())),
         Ok(())
     );
 }

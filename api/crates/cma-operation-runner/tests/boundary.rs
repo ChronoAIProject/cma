@@ -285,6 +285,7 @@ mod fenced_timeout;
 
 mod ownership;
 mod legacy_drain;
+mod contained_drain;
 mod receiver_containment;
 
 #[path = "ownership/cleanup_pacing.rs"]

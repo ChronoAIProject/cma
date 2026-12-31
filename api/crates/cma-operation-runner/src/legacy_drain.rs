@@ -73,8 +73,8 @@ pub fn lifecycle_drain_budget_ns(remaining_ns: u128) -> u64 {
 
 /// Legacy drain reports a receiver failure before a lease custody failure.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures legacy_drain_confirmation_result(handoffs@, custody, result)))]
-pub fn legacy_drain_confirmation<ReceiverError, CustodyError>(
-    handoffs: &[Result<(), ReceiverError>],
+pub fn legacy_drain_confirmation<Receiver, ReceiverError, CustodyError>(
+    handoffs: &[Result<Receiver, ReceiverError>],
     custody: &Result<(), CustodyError>,
 ) -> Result<(), &'static str> {
     let mut index = 0;

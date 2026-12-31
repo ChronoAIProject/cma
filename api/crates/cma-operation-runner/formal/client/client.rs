@@ -807,3 +807,6 @@ mod receiver_containment_client;
 
 #[path = "legacy_drain_client.rs"]
 mod legacy_drain_client;
+
+#[path = "contained_drain_client.rs"]
+mod contained_drain_client;
