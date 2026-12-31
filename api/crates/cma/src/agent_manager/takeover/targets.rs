@@ -11,6 +11,7 @@ use cma_operation_runner::receiver::{
     matches_revive_replacement, receiver_native_claim_matches, receiver_runtime_binding,
     retained_sandbox_receiver, same_runtime_binding, NativeClaimHomeMode, NativeClaimHomePolicy, NativeClaimPolicies,
     NativeClaimRequestIds, ReceiverClaimIdentity, ReceiverIdentity, ReceiverNativeClaim,
+    ReceiverTargetIdentity,
 };
 use layer2_core::{
     sandbox::{
@@ -92,6 +93,19 @@ pub(crate) struct ReceiverTarget {
 }
 
 impl ReceiverTarget {
+    // formal: no decision — Borrow the exact target coordinates, including its independent handle.
+    pub(super) fn identity(&self) -> ReceiverTargetIdentity<'_> {
+        ReceiverTargetIdentity {
+            handle: self.handle.as_str(),
+            sandbox: &self.runtime.sandbox_id,
+            member: &self.member,
+            epoch: self.epoch,
+            generation: self.runtime.generation,
+            boot: &self.runtime.boot_id,
+            home: &self.runtime.home_identity,
+        }
+    }
+
     // formal: core — Qualify the observed Sandbox status before resolving its recorded runtime and Home. | receiver::active_receiver_parent
     pub(super) fn active(sandbox: &Sandbox, member: &str, epoch: u64) -> Option<Self> {
         if !active_receiver_parent(sandbox.status) {

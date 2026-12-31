@@ -1,0 +1,7 @@
+--- a/src/receiver.rs
++++ b/src/receiver.rs
+@@ -1108,3 +1108,3 @@
+          ReceiverIdentityEvidence::Grant { target: actual, write_fence: observed_fence })
+-            if fence == observed_fence => (expected, actual),
++            if fence >= observed_fence => (expected, actual),
+         _ => return false,

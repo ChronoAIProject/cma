@@ -8,7 +8,7 @@ use crate::store::{
     ActiveReceiverPurpose, ImageUpdateBatchDispatch, ImageUpdateEffect, ImageUpdatePermit,
     MongoSandboxStore,
 };
-use cma_operation_runner::receiver::confirmed_grant_identity;
+use cma_operation_runner::receiver::receiver_identity_evidence_matches;
 use cma_operation_runner::receiver::image_update_takeover::{
     ImageRollbackAnchor, ImageUpdateReceiverPort,
 };
@@ -107,7 +107,7 @@ impl ReceiverGrantStore for MongoOperationGrant {
         }
     }
 
-    // formal: core — Compare the observed operation grant with the exact pin before taking its deadline. | receiver::confirmed_grant_identity
+    // formal: core — Compare the observed operation grant with the exact pin before taking its deadline. | receiver::receiver_identity_evidence_matches
     async fn confirm_grant(
         &self,
         scope: &WorkScope<'_>,
@@ -120,7 +120,7 @@ impl ReceiverGrantStore for MongoOperationGrant {
                     return Ok(None);
                 };
                 Ok(
-                    confirmed_grant_identity(grant.identity(), current.identity())
+                    receiver_identity_evidence_matches(grant.identity(), current.identity())
                         .then_some(current.until),
                 )
             }

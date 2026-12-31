@@ -6,9 +6,9 @@ use crate::sandbox::worker::{
 use crate::store::ActiveReceiverPurpose;
 use cma_operation_runner::receiver::{
     image_update_grant_generation_matches, operation_grant_route, receiver_challenge_admission,
-    receiver_grant_matches, receiver_readback_plan, ChallengeAdmission, OperationGrantRoute,
-    ReceiverChallenge, ReceiverGrantCustody, ReceiverGrantIdentity, ReceiverGrantObservation,
-    ReceiverReadbackPlan,
+    receiver_grant_matches, receiver_identity_evidence_matches, receiver_readback_plan,
+    ChallengeAdmission, OperationGrantRoute, ReceiverChallenge, ReceiverGrantCustody,
+    ReceiverGrantObservation, ReceiverIdentityEvidence, ReceiverReadbackPlan,
 };
 use cma_operation_runner::routing::takeover_scope_contains;
 #[cfg(test)]
@@ -62,7 +62,7 @@ impl CustodyRequest<'_> {
         }
     }
 
-    // formal: blocked — Use receiver::operation_grant_route after the durable identity check. The legacy Runtime target comparison still uses the decoded Sandbox aggregate. | committed_receiver_grant_requires_the_exact_pinned_identity
+    // formal: core — Apply the verified route after grant custody and compare the exact returned and reconstructed target. | receiver::receiver_identity_evidence_matches
     fn matches(&self, grant: &ReceiverGrant) -> bool {
         let custody = match self {
             Self::Operation(ctx) => ReceiverGrantCustody::Operation {
@@ -93,7 +93,13 @@ impl CustodyRequest<'_> {
                     )
                 }
                 OperationGrantRoute::CheckRetainedReceiver => {
-                    ReceiverTarget::retained_operation(ctx).as_ref() == Some(&grant.target)
+                    let Some(target) = ReceiverTarget::retained_operation(ctx) else {
+                        return false;
+                    };
+                    receiver_identity_evidence_matches(
+                        ReceiverIdentityEvidence::Target(target.identity()),
+                        ReceiverIdentityEvidence::Target(grant.target.identity()),
+                    )
                 }
                 OperationGrantRoute::CheckImageGeneration => {
                     image_update_grant_generation_matches(
@@ -106,8 +112,15 @@ impl CustodyRequest<'_> {
                 OperationGrantRoute::Refuse => false,
             },
             Self::Active { sandbox, .. } => {
-                ReceiverTarget::active(sandbox, &grant.target.member, grant.target.epoch)
-                    .is_some_and(|target| target == grant.target)
+                let Some(target) =
+                    ReceiverTarget::active(sandbox, &grant.target.member, grant.target.epoch)
+                else {
+                    return false;
+                };
+                receiver_identity_evidence_matches(
+                    ReceiverIdentityEvidence::Target(target.identity()),
+                    ReceiverIdentityEvidence::Target(grant.target.identity()),
+                )
             }
         }
     }
@@ -121,10 +134,10 @@ pub(crate) struct ReceiverGrant {
 
 impl ReceiverGrant {
     // formal: no decision — Borrow the exact grant coordinates and the independently returned runtime handle.
-    fn identity(&self) -> ReceiverGrantIdentity<'_> {
-        ReceiverGrantIdentity {
-            handle: self.target.handle.as_str(),
-            grant: self.observation(),
+    fn identity(&self) -> ReceiverIdentityEvidence<'_> {
+        ReceiverIdentityEvidence::Grant {
+            target: self.target.identity(),
+            write_fence: self.write_fence,
         }
     }
 

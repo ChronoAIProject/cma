@@ -1,9 +1,0 @@
---- a/src/receiver_spec.rs
-+++ b/src/receiver_spec.rs
-@@ -766,4 +766,4 @@
-     same <==> (
--        (pinned.handle@, expected.sandbox@, expected.member@, expected.boot@, expected.home@)
--            == (readback.handle@, observed.sandbox@, observed.member@, observed.boot@, observed.home@)
-+        (pinned.handle@, expected.sandbox@, expected.member@, expected.boot@)
-+            == (readback.handle@, observed.sandbox@, observed.member@, observed.boot@)
-         && (expected.epoch, expected.fence, expected.generation)

@@ -1,7 +1,0 @@
---- a/src/receiver.rs
-+++ b/src/receiver.rs
-@@ -1097,3 +1097,3 @@
-         && left.boot == right.boot
--        && left.home == right.home
-+        && !left.home.is_empty()
- }

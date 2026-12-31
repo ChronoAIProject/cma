@@ -1077,27 +1077,45 @@ pub struct ReceiverGrantObservation<'a> {
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy)]
-pub struct ReceiverGrantIdentity<'a> {
+pub struct ReceiverTargetIdentity<'a> {
     pub handle: &'a str,
-    pub grant: ReceiverGrantObservation<'a>,
+    pub sandbox: &'a str,
+    pub member: &'a str,
+    pub epoch: u64,
+    pub generation: u64,
+    pub boot: &'a str,
+    pub home: &'a str,
 }
 
-/// Rule — A readback must name the exact receiver handle, parent, owner, epoch, write fence, generation, boot and Home of the pinned grant.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures confirmed_grant_identity_result(pinned, readback, result)))]
-pub fn confirmed_grant_identity(
-    pinned: ReceiverGrantIdentity<'_>,
-    readback: ReceiverGrantIdentity<'_>,
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub enum ReceiverIdentityEvidence<'a> {
+    Target(ReceiverTargetIdentity<'a>),
+    Grant { target: ReceiverTargetIdentity<'a>, write_fence: u64 },
+}
+
+/// Rule — A target comparison requires every receiver coordinate. A grant comparison also requires the exact write fence. The evidence kinds cannot substitute for each other.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures receiver_identity_evidence_result(pinned, readback, result)))]
+pub fn receiver_identity_evidence_matches(
+    pinned: ReceiverIdentityEvidence<'_>,
+    readback: ReceiverIdentityEvidence<'_>,
 ) -> bool {
-    let left = pinned.grant;
-    let right = readback.grant;
-    pinned.handle == readback.handle
-        && left.sandbox == right.sandbox
-        && left.member == right.member
-        && left.epoch == right.epoch
-        && left.fence == right.fence
-        && left.generation == right.generation
-        && left.boot == right.boot
-        && left.home == right.home
+    let (expected, actual) = match (pinned, readback) {
+        (ReceiverIdentityEvidence::Target(expected), ReceiverIdentityEvidence::Target(actual)) => {
+            (expected, actual)
+        }
+        (ReceiverIdentityEvidence::Grant { target: expected, write_fence: fence },
+         ReceiverIdentityEvidence::Grant { target: actual, write_fence: observed_fence })
+            if fence == observed_fence => (expected, actual),
+        _ => return false,
+    };
+    expected.handle == actual.handle
+        && expected.sandbox == actual.sandbox
+        && expected.member == actual.member
+        && expected.epoch == actual.epoch
+        && expected.generation == actual.generation
+        && expected.boot == actual.boot
+        && expected.home == actual.home
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]

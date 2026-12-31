@@ -758,17 +758,21 @@ pub open spec fn receiver_operation_expiry_result(phase: OpExecPhase, lease_unti
     }
 }
 
-pub open spec fn confirmed_grant_identity_result(
-    pinned: ReceiverGrantIdentity<'_>, readback: ReceiverGrantIdentity<'_>, same: bool,
+pub open spec fn receiver_target_frame(target: ReceiverTargetIdentity<'_>) -> (Seq<char>, Seq<char>, Seq<char>, u64, u64, Seq<char>, Seq<char>) {
+    (target.handle@, target.sandbox@, target.member@, target.epoch, target.generation, target.boot@, target.home@)
+}
+
+pub open spec fn receiver_identity_evidence_result(
+    pinned: ReceiverIdentityEvidence<'_>, readback: ReceiverIdentityEvidence<'_>, same: bool,
 ) -> bool {
-    let expected = pinned.grant;
-    let observed = readback.grant;
-    same <==> (
-        (pinned.handle@, expected.sandbox@, expected.member@, expected.boot@, expected.home@)
-            == (readback.handle@, observed.sandbox@, observed.member@, observed.boot@, observed.home@)
-        && (expected.epoch, expected.fence, expected.generation)
-            == (observed.epoch, observed.fence, observed.generation)
-    )
+    match (pinned, readback) {
+        (ReceiverIdentityEvidence::Target(expected), ReceiverIdentityEvidence::Target(actual)) =>
+            same <==> receiver_target_frame(expected) == receiver_target_frame(actual),
+        (ReceiverIdentityEvidence::Grant { target: expected, write_fence },
+         ReceiverIdentityEvidence::Grant { target: actual, write_fence: observed_fence }) =>
+            same <==> (receiver_target_frame(expected), write_fence) == (receiver_target_frame(actual), observed_fence),
+        _ => !same,
+    }
 }
 
 pub open spec fn operation_grant_route_result(
