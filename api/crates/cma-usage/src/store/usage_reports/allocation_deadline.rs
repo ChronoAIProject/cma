@@ -1,25 +1,33 @@
 //! Allocation cursors have a finite wall budget in addition to Mongo maxTimeMS.
-use super::*;
-use std::future::Future;
+use super::{unavailable, Result};
+use crate::allocation_deadline_rule::allocation_deadline_outcome;
+use std::{future::Future, time::Duration};
 
-pub(in crate::store) const ALLOCATION_DB_DEADLINE: Duration = Duration::from_secs(5);
+pub const ALLOCATION_DB_DEADLINE: Duration = Duration::from_secs(5);
 const ALLOCATION_OPERATION_DEADLINE: Duration = Duration::from_secs(10);
 // Pool-wide hold protection allows one bounded allocation operation plus slack.
 // Checkout, connection establishment, and other Mongo operations retain 2 s.
-pub(super) const REPORTING_HOLD_DEADLINE: Duration = Duration::from_secs(6);
+pub const REPORTING_HOLD_DEADLINE: Duration = Duration::from_secs(6);
 
-pub(in crate::store) async fn allocation_operation<T>(
-    operation: impl Future<Output = Result<T>>,
-) -> Result<T> {
-    tokio::time::timeout(ALLOCATION_OPERATION_DEADLINE, operation)
-        .await
-        .map_err(|_| unavailable("allocation operation deadline exceeded"))?
+// formal: blocked — Tokio's async timeout supplies the elapsed result to allocation_deadline_outcome. | allocation_deadline_rule::allocation_deadline_outcome
+pub async fn allocation_operation<T>(operation: impl Future<Output = Result<T>>) -> Result<T> {
+    let result = tokio::time::timeout(ALLOCATION_OPERATION_DEADLINE, operation).await;
+    let outcome = allocation_deadline_outcome(result.ok());
+    if outcome.trace_timeout {
+        unavailable("allocation operation deadline exceeded");
+    }
+    outcome.result
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::atomic::{AtomicBool, Ordering};
+    use crate::{pool::configure_pool, sandbox_metrics::MetricsError};
+    use mongodb::options::ClientOptions;
+    use std::sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    };
 
     #[tokio::test(start_paused = true)]
     async fn allocation_interval_stage_deadline_drops_incomplete_work() {

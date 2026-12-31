@@ -1,0 +1,7 @@
+--- a/src/report_progress_rules.rs
++++ b/src/report_progress_rules.rs
+@@ -17,3 +17,3 @@
+ pub fn progress_write(matched: u64) -> Result<()> {
+-    if matched == 1 {
++    if matched <= 1 {
+         Ok(())

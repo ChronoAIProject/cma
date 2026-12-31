@@ -48,6 +48,42 @@ draft = false
 
 [[package.metadata.cma.does]]
 check = "exports"
+text = "Read a measured Usage receipt under exact retained and live Sandbox authority in one snapshot."
+items = [
+    "ALLOCATION_STATES", "ReceiptLiveOwner", "ReceiptLiveOwner::Absent",
+    "ReceiptLiveOwner::Unreadable", "ReceiptLiveOwner::Owner", "ReceiptLiveOwner::Owner::0",
+    "ReceiptSources", "ReceiptSources::live_owner", "ReceiptSources::measured",
+    "ReportingStore::read_usage_receipt",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Read and store the retained reporting progress under its existing lease."
+items = ["Progress", "Progress::after", "Progress::from", "Progress::to", "ReportingStore::progress", "ReportingStore::save_progress", "ReportingStore::first_binding_at"]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Decide the exact retained and live authority for Usage receipt reads."
+items = [
+    "receipt_authority",
+    "receipt_authority::AllocationReceiptKey",
+    "receipt_authority::AllocationReceiptKey::sandbox",
+    "receipt_authority::AllocationReceiptKey::owner",
+    "receipt_authority::LiveReceiptOwner",
+    "receipt_authority::LiveReceiptOwner::Absent",
+    "receipt_authority::LiveReceiptOwner::Unreadable",
+    "receipt_authority::LiveReceiptOwner::Owner",
+    "receipt_authority::allocation_receipt_key",
+    "receipt_authority::retained_receipt_owner",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Bound allocation report reads and preserve completed results."
+items = ["allocation_operation", "ALLOCATION_DB_DEADLINE", "REPORTING_HOLD_DEADLINE"]
+
+[[package.metadata.cma.does]]
+check = "exports"
 text = "Validate the retained model budget certification, booking and terminal outcome."
 items = [
     "budget::stored_receipt",
