@@ -1,0 +1,7 @@
+--- a/src/hosted/context_policy.rs
++++ b/src/hosted/context_policy.rs
+@@ -67,3 +67,3 @@
+     match (observation, home) {
+-        (Some(observation), Some(_)) => GenericInspectionPath::WithStatus(observation),
++        (Some(observation), Some(_)) => GenericInspectionPath::WithoutStatus(observation),
+         (Some(observation), None) => GenericInspectionPath::WithoutStatus(observation),

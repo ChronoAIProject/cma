@@ -1,0 +1,7 @@
+--- a/src/hosted/context_policy.rs
++++ b/src/hosted/context_policy.rs
+@@ -48,3 +48,3 @@
+     match observation {
+-        Some(observation) => NativeInspectionPath::Observed(observation, prepared),
++        Some(_) => NativeInspectionPath::Consolidated(prepared),
+         None if consolidated => NativeInspectionPath::Consolidated(prepared),

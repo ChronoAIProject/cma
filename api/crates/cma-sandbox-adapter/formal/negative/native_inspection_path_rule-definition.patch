@@ -1,0 +1,7 @@
+--- a/src/hosted/context_policy_spec.rs
++++ b/src/hosted/context_policy_spec.rs
+@@ -42,3 +42,3 @@
+         NativeInspectionPath::Consolidated(selected) =>
+-            observation is None && consolidated && selected == prepared,
++            consolidated && selected == prepared,
+         NativeInspectionPath::Generic => observation is None && !consolidated,

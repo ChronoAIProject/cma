@@ -1,0 +1,7 @@
+--- a/src/hosted/context_policy_spec.rs
++++ b/src/hosted/context_policy_spec.rs
+@@ -54,3 +54,3 @@
+         GenericInspectionPath::WithoutStatus(observed) => observation == Some(observed) && home is None,
+-        GenericInspectionPath::WithStatus(observed) => observation == Some(observed) && home is Some,
++        GenericInspectionPath::WithStatus(observed) => observation == Some(observed),
+     }

@@ -49,3 +49,5 @@ pub mod runtime_status_policy;
 #[path = "adapter_context.rs"]
 pub mod hosted_context;
 pub mod hydration_policy;
+
+pub mod context_policy;

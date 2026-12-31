@@ -1,0 +1,7 @@
+--- a/src/hosted/context_policy_spec.rs
++++ b/src/hosted/context_policy_spec.rs
+@@ -7,3 +7,3 @@
+     match home {
+-        Some((home, mode)) if mode != AttachmentHomeMode::Legacy => result == Some(home),
++        Some((home, mode)) if mode == AttachmentHomeMode::Full => result == Some(home),
+         _ => result is None,

@@ -88,7 +88,7 @@ where
 }
 
 // formal: blocked — Project the actual Wire Home layout. | Wire HomeVolumeMode | Preserve all three source variants as distinct policy inputs. | attachment_upload::attachment_upload_preserves_admission_and_effect_order
-fn home_mode(mode: HomeVolumeMode) -> AttachmentHomeMode {
+pub(super) fn home_mode(mode: HomeVolumeMode) -> AttachmentHomeMode {
     match mode {
         HomeVolumeMode::LegacySnapshot => AttachmentHomeMode::Legacy,
         HomeVolumeMode::NativeVctEmptyV1 => AttachmentHomeMode::Empty,

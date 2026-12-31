@@ -6,7 +6,7 @@ use crate::{AdapterError, HomeVolumeAttachment};
 use cma_sandbox_contract::native_authority::same_claim_fields;
 use serde_json::{json, Value};
 
-fn home_fixture() -> HomeVolumeAttachment {
+pub(in crate::hosted::adapter) fn home_fixture() -> HomeVolumeAttachment {
     let policy = json!({"mode":"native_vct_empty_v1","storage_class":"storage","capacity_gib":64});
     let home_request = json!({
         "volume_id": "home-fixture", "sandbox_id": "sandbox-fixture",

@@ -10,7 +10,7 @@ use crate::{AdapterError, RuntimeAdoptionRequest, RuntimeHandle, RuntimeObservat
 pub(super) mod adopted_home_fields;
 #[cfg(test)]
 #[path = "adopted_state_tests.rs"]
-mod adopted_state_tests;
+pub(super) mod adopted_state_tests;
 
 mod status {
     use super::adopted_home_fields;

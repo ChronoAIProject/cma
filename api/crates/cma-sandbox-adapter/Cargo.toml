@@ -1469,3 +1469,17 @@ items = [
     "hosted_context::publish_runtime_hydration", "hydration_policy",
     "hydration_policy::hydration_publication_allowed", "hydration_policy::keep_publication_fence",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Inspect the existing runtime and bind refresh to its original complete Home."
+items = [
+    "hosted_context::inspect_context", "hosted_context::refresh_home",
+    "context_policy", "context_policy::native_inspection_home", "context_policy::context_refresh_home",
+    "context_policy::retained_context_tool_binding", "context_policy::native_inspection_path",
+    "context_policy::NativeInspectionPath", "context_policy::NativeInspectionPath::Observed",
+    "context_policy::NativeInspectionPath::Consolidated", "context_policy::NativeInspectionPath::Generic",
+    "context_policy::generic_inspection_path", "context_policy::GenericInspectionPath",
+    "context_policy::GenericInspectionPath::Missing", "context_policy::GenericInspectionPath::WithoutStatus",
+    "context_policy::GenericInspectionPath::WithStatus",
+]

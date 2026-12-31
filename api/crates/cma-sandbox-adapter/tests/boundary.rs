@@ -919,3 +919,6 @@ mod hosted_runtime_status;
 
 #[path = "boundary/hosted_hydration.rs"]
 mod hosted_hydration;
+
+#[path = "boundary/hosted_context.rs"]
+mod hosted_context;

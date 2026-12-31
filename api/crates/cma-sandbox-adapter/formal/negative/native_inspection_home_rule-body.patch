@@ -1,0 +1,7 @@
+--- a/src/hosted/context_policy.rs
++++ b/src/hosted/context_policy.rs
+@@ -10,3 +10,3 @@
+     match home {
+-        Some((home, AttachmentHomeMode::Empty | AttachmentHomeMode::Full)) => Some(home),
++        Some((home, AttachmentHomeMode::Full)) => Some(home),
+         _ => None,

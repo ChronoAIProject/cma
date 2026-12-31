@@ -1,0 +1,7 @@
+--- a/src/hosted/context_policy.rs
++++ b/src/hosted/context_policy.rs
+@@ -29,3 +29,3 @@
+     match (source, binding) {
+-        (Some(source), Some(binding)) => Some((source, binding)),
++        (Some(_), Some(_)) => None,
+         _ => None,
