@@ -1,0 +1,7 @@
+--- a/src/provider/home_snapshot_capture_progress.rs
++++ b/src/provider/home_snapshot_capture_progress.rs
+@@ -24,3 +24,3 @@
+     if previous_stamp.is_none() {
+-        CaptureProgress::RecheckSource { reject_prior_ready: previously_ready }
++        CaptureProgress::RecheckSource { reject_prior_ready: !previously_ready }
+     } else if previous_stamp != observed_stamp {

@@ -2712,3 +2712,40 @@ items = [
     "suspension_policy::SuspendObservedMode", "suspension_policy::SuspendObservedMode::Running",
     "suspension_policy::SuspendObservedMode::Suspended", "suspension_policy::SuspendObservedMode::Unsupported",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Manage and release the exact source Home snapshot according to its observed capture state."
+items = [
+    "home_snapshot_capture_progress",
+    "home_snapshots",
+    "home_snapshot_capture_progress::snapshot_capture_progress",
+    "home_snapshot_capture_progress::CaptureProgress",
+    "home_snapshot_capture_progress::CaptureProgress::BoundaryChanged",
+    "home_snapshot_capture_progress::CaptureProgress::ReadyLost",
+    "home_snapshot_capture_progress::CaptureProgress::Stable",
+    "home_snapshots::inventory_home_snapshots",
+    "home_snapshots::create_home_snapshot",
+    "home_snapshots::release_home_snapshot",
+    "home_snapshots::HomeSnapshotInventoryError",
+    "home_snapshots::HomeSnapshotInventoryError::Provider",
+    "home_snapshots::HomeSnapshotInventoryError::Provider::0",
+    "home_snapshots::HomeSnapshotInventoryError::Record",
+    "home_snapshots::HomeSnapshotInventoryError::Record::0",
+    "home_snapshots::HomeSnapshotInventoryError::DuplicateName",
+    "home_snapshots::HomeSnapshotInventoryError::RepeatedCursor",
+    "home_snapshots::HomeSnapshotCreateError",
+    "home_snapshots::HomeSnapshotCreateError::Read",
+    "home_snapshots::HomeSnapshotCreateError::Read::0",
+    "home_snapshots::HomeSnapshotCreateError::Provider",
+    "home_snapshots::HomeSnapshotCreateError::Provider::0",
+    "home_snapshots::HomeSnapshotReleaseError",
+    "home_snapshots::HomeSnapshotReleaseError::MissingVersion",
+    "home_snapshots::HomeSnapshotReleaseError::Provider",
+    "home_snapshots::HomeSnapshotReleaseError::Provider::0",
+    "home_snapshots::HomeSnapshotReleaseError::Observe",
+    "home_snapshots::HomeSnapshotReleaseError::Observe::0",
+    "home_snapshots::HomeSnapshotReleaseError::Pending",
+    "home_snapshot_capture_progress::CaptureProgress::RecheckSource",
+    "home_snapshot_capture_progress::CaptureProgress::RecheckSource::reject_prior_ready",
+]

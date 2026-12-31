@@ -432,3 +432,47 @@ fn snapshot_keeps_original_timestamp_spelling_and_refuses_extra_source_fields() 
     actual.data["spec"]["source"]["volumeSnapshotContentName"] = json!("foreign");
     assert!(identity::receipt("cma-test", "deployment", &request, &actual).is_err());
 }
+
+#[tokio::test]
+async fn snapshot_release_reports_missing_version_before_any_delete() {
+    let before = receipt();
+    let mut missing = snapshot("snapshot-one");
+    missing.metadata.resource_version = Some(String::new());
+    let fixture = serve(vec![snapshot_row(missing)]).await;
+    let error = fixture
+        .store
+        .remove_snapshot(&request(), Some(&before))
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(error, AdapterError::Rejected(ref reason) if reason == "home snapshot has no resource version")
+    );
+    let requests = fixture.finish().await;
+    assert_eq!(requests.len(), 1);
+    assert!(requests[0].starts_with("GET "));
+}
+
+#[tokio::test]
+async fn snapshot_observation_preserves_capture_boundary_refusal_ahead_of_ready_loss() {
+    let mut previous = pending();
+    previous.captured_at = Some("2026-09-10T00:00:00Z".into());
+    previous.ready = true;
+    let mut changed = snapshot("snapshot-one");
+    changed.data["status"] = json!({
+        "creationTime":"2026-09-10T00:00:00.000+00:00",
+        "readyToUse":false,
+        "boundVolumeSnapshotContentName":"content",
+    });
+    let fixture = serve(vec![snapshot_row(changed)]).await;
+    let error = fixture
+        .store
+        .observe_snapshot(&request(), &previous)
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(error, AdapterError::Rejected(ref reason) if reason == "the recorded home snapshot moved its capture boundary")
+    );
+    let requests = fixture.finish().await;
+    assert_eq!(requests.len(), 1);
+    assert!(requests[0].starts_with("GET "));
+}

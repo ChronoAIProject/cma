@@ -13,7 +13,6 @@ use super::super::export_authority_fields::snapshot_authority_fields;
 use crate::{
     AdapterError, HomeSnapshotObservation, HomeSnapshotReceipt, HomeSnapshotRequest, Result,
 };
-pub(super) use cma_sandbox_adapter::home_snapshot_identity::LABEL;
 
 // formal: blocked — Keep the deterministic name from the exact typed request digest. | Sandbox Contract request digest and Sandbox Adapter home_snapshot_name | Preserve the original 52-byte name. | provider::home_volumes::snapshots::tests::allocation_returns_pending_and_retries_without_recapturing
 pub(super) fn name(request: &HomeSnapshotRequest) -> String {

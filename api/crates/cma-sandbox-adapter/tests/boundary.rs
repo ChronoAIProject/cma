@@ -1038,3 +1038,6 @@ mod runtime_dispatch;
 
 #[path = "boundary/native_suspend_handoff.rs"]
 mod native_suspend_handoff;
+
+#[path = "boundary/home_snapshot_capture_progress.rs"]
+mod home_snapshot_capture_progress;

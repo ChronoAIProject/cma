@@ -36,6 +36,8 @@ pub mod kube_requests;
 mod provider {
     pub mod runtime_dispatch_policy;
     pub mod home_snapshot_identity;
+    pub mod home_snapshots;
+    pub mod home_snapshot_capture_progress;
     pub mod home_snapshot_identity_policy;
     pub mod home_snapshot_view_identity;
     pub mod home_snapshot_view_policy;
@@ -67,6 +69,7 @@ mod provider {
 pub use provider::{
     runtime_dispatch_policy,
     home_snapshot_identity, home_snapshot_identity_policy,
+    home_snapshots, home_snapshot_capture_progress,
     home_snapshot_view_identity, home_snapshot_view_policy,
     home_snapshot_jobs, home_export_observation_policy,
     home_snapshot_job_transfer, home_export_transfer_policy,

@@ -1,0 +1,7 @@
+--- a/src/provider/home_snapshot_capture_progress_spec.rs
++++ b/src/provider/home_snapshot_capture_progress_spec.rs
+@@ -8,3 +8,3 @@
+         match progress {
+-            CaptureProgress::RecheckSource { reject_prior_ready } => reject_prior_ready == previously_ready,
++            CaptureProgress::RecheckSource { reject_prior_ready } => reject_prior_ready || !previously_ready,
+             _ => false,
