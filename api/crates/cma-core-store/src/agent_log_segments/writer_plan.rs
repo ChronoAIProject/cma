@@ -74,7 +74,7 @@ pub fn ensure_append_batch_size(pending: usize) -> Result<(), SandboxStoreError>
             max_entries = MAX_AGENT_LOG_BATCH_SIZE,
             "Agent log capacity rejected"
         );
-        Err(capacity())
+        Err(capacity_error())
     }
 }
 
@@ -123,12 +123,12 @@ impl EncodedBatch {
             )
             .map_err(|refusal| match refusal {
                 batch::AssemblyError::RowIdentity => SandboxStoreError::SequenceConflict,
-                batch::AssemblyError::Capacity => capacity(),
+                batch::AssemblyError::Capacity => capacity_error(),
                 batch::AssemblyError::Encode(error) => error,
             })?;
         }
         let stamp = batch::stamp(binding, assembly.rows.len(), assembly.encoded_bytes)
-            .ok_or_else(capacity)?;
+            .ok_or_else(capacity_error)?;
         Ok(Self {
             rows: assembly.rows,
             row_count: stamp.row_count,
@@ -196,7 +196,7 @@ pub fn plan(
     )
     .map_err(|refusal| match refusal {
         RolloverRefusal::Corrupt => corrupt(),
-        RolloverRefusal::Capacity => capacity(),
+        RolloverRefusal::Capacity => capacity_error(),
         RolloverRefusal::AdmissionClosed => admission_closed(),
     })?;
     let seal = if matches!(action, RolloverAction::Seal) {
@@ -305,13 +305,13 @@ fn seal(
     value.seal_digest = value.digest();
     value.validate()?;
     if !seal_fields::size_allowed(bson::serialize_to_vec(&value).map_err(|_| corrupt())?.len()) {
-        return Err(capacity());
+        return Err(capacity_error());
     }
     Ok(value)
 }
 
 // formal: no decision — Return the existing capacity error.
-fn capacity() -> SandboxStoreError {
+fn capacity_error() -> SandboxStoreError {
     SandboxStoreError::AgentLogCapacityExceeded
 }
 
