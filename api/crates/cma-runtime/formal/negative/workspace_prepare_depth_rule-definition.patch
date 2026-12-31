@@ -1,0 +1,7 @@
+--- a/src/workspace_journal_rules_spec.rs
++++ b/src/workspace_journal_rules_spec.rs
+@@ -178,3 +178,3 @@
+     pub open spec fn workspace_prepare_depth_rule(depth: u32, result: bool) -> bool {
+-        result <==> 1 <= depth <= 1_000
++        result ==> 1 <= depth <= 1_000
+     }

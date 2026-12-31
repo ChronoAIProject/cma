@@ -365,3 +365,36 @@ pub fn workspace_observed_absence<T, E>(observation: WorkspaceJournalObservation
 pub fn shared_move_uses_artifact_name<W>(workspace: Option<W>) -> bool {
     workspace.is_none()
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct WorkspaceRequestIdentity<'a> {
+    pub workspace: &'a [u8],
+    pub operation: &'a [u8],
+    pub digest: &'a [u8],
+}
+
+/// Replay binds the decoded request to the record and to its computed payload digest.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures workspace_request_identity_rule(request, record, computed@, result)))]
+pub fn workspace_request_identity_matches(
+    request: WorkspaceRequestIdentity<'_>,
+    record: WorkspaceRequestIdentity<'_>,
+    computed: &[u8],
+) -> bool {
+    exact_bytes(request.digest, computed)
+        && exact_bytes(request.operation, record.operation)
+        && exact_bytes(request.digest, record.digest)
+        && exact_bytes(request.workspace, record.workspace)
+}
+
+/// An admissible decoded Workspace operation has one safe directory name.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures workspace_request_name_rule(name, result)))]
+pub fn workspace_request_name_allowed(name: &[u8]) -> bool {
+    crate::decisions::safe_component(name)
+}
+
+/// A persisted prepare request must use the same bounded clone depth as live prepare.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures workspace_prepare_depth_rule(depth, result)))]
+pub fn workspace_prepare_depth_allowed(depth: u32) -> bool {
+    1 <= depth && depth <= 1_000
+}

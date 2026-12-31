@@ -1,0 +1,7 @@
+--- a/src/workspace_journal_rules_spec.rs
++++ b/src/workspace_journal_rules_spec.rs
+@@ -174,3 +174,3 @@
+     pub open spec fn workspace_request_name_rule(name: &[u8], result: bool) -> bool {
+-        crate::decisions::safe_component_name(name, result)
++        result ==> crate::decisions::safe_component_name(name, true)
+     }

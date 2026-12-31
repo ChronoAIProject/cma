@@ -1,0 +1,8 @@
+--- a/src/workspace_journal_rules_spec.rs
++++ b/src/workspace_journal_rules_spec.rs
+@@ -167,4 +167,3 @@
+     ) -> bool {
+-        result <==> same_bytes(request.digest@, computed)
+-            && same_bytes(request.operation@, record.operation@)
++        result <==> same_bytes(request.operation@, record.operation@)
+             && same_bytes(request.digest@, record.digest@)

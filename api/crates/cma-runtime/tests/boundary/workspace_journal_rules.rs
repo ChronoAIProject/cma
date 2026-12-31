@@ -169,3 +169,21 @@ fn journal_observation_contract() {
     assert!(shared_move_uses_artifact_name::<&str>(None));
     assert!(!shared_move_uses_artifact_name(Some("workspace")));
 }
+
+#[test]
+fn journal_request_contract() {
+    let expected = WorkspaceRequestIdentity { workspace: b"w", operation: b"o", digest: b"d" };
+    assert!(workspace_request_identity_matches(expected, expected, b"d"));
+    assert!(!workspace_request_identity_matches(expected, expected, b"wrong"));
+    assert!(!workspace_request_identity_matches(
+        WorkspaceRequestIdentity { workspace: b"different", ..expected },
+        expected,
+        b"d",
+    ));
+    assert!(workspace_request_name_allowed(b"app-name"));
+    assert!(!workspace_request_name_allowed(b"../app-name"));
+    assert!(workspace_prepare_depth_allowed(1));
+    assert!(workspace_prepare_depth_allowed(1_000));
+    assert!(!workspace_prepare_depth_allowed(0));
+    assert!(!workspace_prepare_depth_allowed(1_001));
+}

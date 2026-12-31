@@ -162,4 +162,20 @@ verus! {
     pub open spec fn shared_move_artifact_rule<W>(workspace: Option<W>, result: bool) -> bool {
         result <==> workspace.is_none()
     }
+    pub open spec fn workspace_request_identity_rule(
+        request: WorkspaceRequestIdentity, record: WorkspaceRequestIdentity, computed: Seq<u8>, result: bool,
+    ) -> bool {
+        result <==> same_bytes(request.digest@, computed)
+            && same_bytes(request.operation@, record.operation@)
+            && same_bytes(request.digest@, record.digest@)
+            && same_bytes(request.workspace@, record.workspace@)
+    }
+
+    pub open spec fn workspace_request_name_rule(name: &[u8], result: bool) -> bool {
+        crate::decisions::safe_component_name(name, result)
+    }
+
+    pub open spec fn workspace_prepare_depth_rule(depth: u32, result: bool) -> bool {
+        result <==> 1 <= depth <= 1_000
+    }
 }

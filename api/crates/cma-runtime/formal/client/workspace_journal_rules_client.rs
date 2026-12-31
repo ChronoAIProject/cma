@@ -189,4 +189,26 @@ verus! {
         let bound = shared_move_uses_artifact_name(Some(17u8));
         assert(unbound && !bound); // checks shared_move_artifact_rule with workspace_journal_rules_client::check_shared_move_artifact in workspace_journal_rules::journal_observation_contract
     }
+    pub fn check_workspace_request_identity() {
+        let fields = WorkspaceRequestIdentity { workspace: b"w", operation: b"o", digest: b"aa" };
+        let corrupt: &[u8] = b"";
+        assert(fields.digest@.len() == 2 && corrupt@.len() == 0);
+        let accepted = workspace_request_identity_matches(fields, fields, fields.digest);
+        let refused = workspace_request_identity_matches(fields, fields, corrupt);
+        assert(accepted && !refused); // checks workspace_request_identity_rule with workspace_journal_rules_client::check_workspace_request_identity in workspace_journal_rules::journal_request_contract
+    }
+
+    pub fn check_workspace_request_name() {
+        let missing: [u8; 0] = [];
+        let allowed = [b'a'];
+        let accepted = workspace_request_name_allowed(&allowed);
+        let refused = workspace_request_name_allowed(&missing);
+        assert(accepted && !refused); // checks workspace_request_name_rule with workspace_journal_rules_client::check_workspace_request_name in workspace_journal_rules::journal_request_contract
+    }
+
+    pub fn check_workspace_prepare_depth() {
+        let accepted = workspace_prepare_depth_allowed(1_000);
+        let refused = workspace_prepare_depth_allowed(1_001);
+        assert(accepted && !refused); // checks workspace_prepare_depth_rule with workspace_journal_rules_client::check_workspace_prepare_depth in workspace_journal_rules::journal_request_contract
+    }
 }

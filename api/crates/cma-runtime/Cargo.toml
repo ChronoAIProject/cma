@@ -270,6 +270,13 @@ items = [
     "workspace_journal_rules::shared_move_uses_artifact_name",
     "workspace_journal_rules::workspace_observed_absence",
     "workspace_journal_rules::workspace_observed_entry",
+    "workspace_journal_rules::WorkspaceRequestIdentity",
+    "workspace_journal_rules::WorkspaceRequestIdentity::digest",
+    "workspace_journal_rules::WorkspaceRequestIdentity::operation",
+    "workspace_journal_rules::WorkspaceRequestIdentity::workspace",
+    "workspace_journal_rules::workspace_prepare_depth_allowed",
+    "workspace_journal_rules::workspace_request_identity_matches",
+    "workspace_journal_rules::workspace_request_name_allowed",
 ]
 
 [[package.metadata.cma.does]]

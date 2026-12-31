@@ -1,4 +1,4 @@
-use cma_runtime::admission::{journal_replay, workspace_operation, JournalKey, JournalOperation};
+use cma_runtime::admission::{workspace_operation, JournalOperation};
 use cma_runtime::admission::{
     receipt_binding, setup_receipts, workspace_receipt, ReceiptEvidence, SetupCommand,
 };
@@ -10,6 +10,10 @@ use cma_runtime::retained_trash_source::{
 };
 use cma_runtime::workspace_receipt_path::{
     workspace_receipt_path, workspace_receipt_source, WorkspaceReceiptSource,
+};
+use cma_runtime::workspace_journal_rules::{
+    workspace_prepare_depth_allowed, workspace_request_identity_matches, workspace_request_name_allowed,
+    WorkspaceRequestIdentity,
 };
 use sha2::{Digest, Sha256};
 use std::path::Path;
@@ -76,10 +80,10 @@ fn valid_prepare_request(
         request.workspace_id.as_str(),
         &request.operation_id,
         &request.request_sha256,
-        request.has_valid_sha256(),
+        &request.computed_sha256(),
         record,
-    ) && crate::paths::safe_component(&request.name, "workspace name").is_ok()
-        && crate::workspace_source::validate_clone_depth(request.clone_depth).is_ok()
+    ) && workspace_request_name_allowed(request.name.as_bytes())
+        && workspace_prepare_depth_allowed(request.clone_depth)
         && match &request.source {
             cma_runtime_wire::workspace::WorkspaceSource::Clone { url, reference } => {
                 crate::workspace_source::validate_clone_url(url, allow_local_git).is_ok()
@@ -101,6 +105,7 @@ fn valid_prepare_request(
         }
 }
 
+// formal: core — Validate the decoded setup binding, name, bounds and command order. | workspace_request_identity_matches
 fn valid_setup_request(
     request: &cma_runtime_wire::workspace::WorkspaceSetupRequest,
     record: &Record,
@@ -109,9 +114,9 @@ fn valid_setup_request(
         request.workspace_id.as_str(),
         &request.operation_id,
         &request.request_sha256,
-        request.has_valid_sha256(),
+        &request.computed_sha256(),
         record,
-    ) && crate::paths::safe_component(&request.name, "workspace name").is_ok()
+    ) && workspace_request_name_allowed(request.name.as_bytes())
         && crate::command::CommandLimits::install(
             request.timeout_seconds,
             request.total_timeout_seconds,
@@ -121,6 +126,7 @@ fn valid_setup_request(
         && crate::command::validate_commands(&request.commands).is_ok()
 }
 
+// formal: core — Check the exact decoded removal request binding and Workspace name. | workspace_request_identity_matches
 fn valid_remove_request(
     request: &cma_runtime_wire::workspace::WorkspaceRemoveRequest,
     record: &Record,
@@ -129,31 +135,31 @@ fn valid_remove_request(
         request.workspace_id.as_str(),
         &request.operation_id,
         &request.request_sha256,
-        request.has_valid_sha256(),
+        &request.computed_sha256(),
         record,
-    ) && crate::paths::safe_component(&request.name, "workspace name").is_ok()
+    ) && workspace_request_name_allowed(request.name.as_bytes())
 }
 
-// formal: blocked — Project Serde record strings and the observed wire digest into replay identity. | journal_replay_contract
+// formal: core — Borrow all retained and decoded identity fields including the computed payload digest. | workspace_request_identity_matches
 fn request_identity_matches(
     workspace_id: &str,
     operation_id: &str,
     request_sha256: &str,
-    digest_valid: bool,
+    computed: &str,
     record: &Record,
 ) -> bool {
-    journal_replay(
-        JournalKey::Request(
-            record.operation_id.as_bytes(),
-            record.request_sha256.as_bytes(),
-            record.workspace_id.as_bytes(),
-        ),
-        JournalKey::Request(
-            operation_id.as_bytes(),
-            request_sha256.as_bytes(),
-            workspace_id.as_bytes(),
-        ),
-        digest_valid,
+    workspace_request_identity_matches(
+        WorkspaceRequestIdentity {
+            workspace: workspace_id.as_bytes(),
+            operation: operation_id.as_bytes(),
+            digest: request_sha256.as_bytes(),
+        },
+        WorkspaceRequestIdentity {
+            workspace: record.workspace_id.as_bytes(),
+            operation: record.operation_id.as_bytes(),
+            digest: record.request_sha256.as_bytes(),
+        },
+        computed.as_bytes(),
     )
 }
 
@@ -204,7 +210,7 @@ fn valid_workspace_receipt(
     )
 }
 
-// formal: blocked — Project the Serde command vector into borrowed index, status and digest fields. | setup_receipts_contract
+// formal: core — Supply the full decoded command list and bound setup request to the checked receipt rule. | admission::setup_receipts
 fn valid_setup_receipt(
     request: &cma_runtime_wire::workspace::WorkspaceSetupRequest,
     receipt: &cma_runtime_wire::workspace::SetupReceipt,
@@ -235,7 +241,7 @@ fn valid_setup_receipt(
     )
 }
 
-// formal: blocked — Borrow fields from Serde workspace removal types. | receipt_binding_contract
+// formal: core — Borrow the decoded removal receipt and request fields for exact binding. | admission::receipt_binding
 fn valid_remove_receipt(
     request: &cma_runtime_wire::workspace::WorkspaceRemoveRequest,
     receipt: &cma_runtime_wire::workspace::WorkspaceRemoveReceipt,
