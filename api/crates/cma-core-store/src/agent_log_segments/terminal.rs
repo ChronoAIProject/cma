@@ -1,58 +1,114 @@
 //! Terminal Trigger first-message evidence in the original command transaction.
+use futures_util::future::BoxFuture;
+use layer2_core::sandbox::{
+    agent_io::{AdmittedAgentCommand, CommandLedgerError, TriggerFirstMessageBinding},
+    store::SandboxStoreError,
+    Agent, AgentLogEntry, AgentLogKind, FirstMessageDelivery,
+};
+use layer2_core::AgentId;
+use mongodb::{
+    bson::{doc, Document, Timestamp},
+    options::ReadConcern,
+    ClientSession, Collection,
+};
+
 use super::{
+    capture::CaptureScope,
     publication::{self, PublicationIdentity},
     read_format,
-    transaction_scope::TransactionScope,
-    writer_commit::{self, AggregateUpdate, PublicationInput, Recorded},
+    read_observation::ReadPort as _,
+    writer_commit::{self, AggregateUpdate, PublicationInput, PublicationStore, Recorded},
+    writer_plan::AppendCapacity,
+    TransactionLogError,
 };
-use crate::store::{
-    agent_log_integrity::{AppendCapacity, TransactionLogError},
-    agents::{agent_replacement_fields, read_agent},
-    sandbox_mongo::MongoSandboxStore,
-    trigger_first_messages,
-};
-use layer2_core::sandbox::{
-    agent_io::{AdmittedAgentCommand, CommandLedgerError},
-    store::SandboxStoreError,
-    AgentLogEntry, AgentLogKind, FirstMessageDelivery,
-};
-use mongodb::{bson::doc, options::ReadConcern};
+use crate::{agent_commands::records::read as read_command, conversation_checkpoint_storage};
 
-#[derive(Clone)]
-pub(in crate::store) struct Receipt {
-    recorded: Recorded,
-    command: AdmittedAgentCommand,
-    pub(super) related: Option<mongodb::bson::Document>,
+#[doc(hidden)]
+pub mod rules;
+use rules::{
+    closing_position, closing_writer, first_message_fails, read_row, terminal_evidence,
+    ClosingPosition, ClosingWriter, EndedCommand, RowEvidence, TerminalEvidence, TerminalFacts,
+};
+
+/// What the application lends: its commands, the Trigger binding of an Agent and the fence of its owner.
+pub trait TerminalStore: PublicationStore + Clone + Send + 'static {
+    fn agent_commands(&self) -> &Collection<Document>;
+    /// Fail the first message of an Agent whose log has no segments.
+    fn project_unsegmented<'a>(
+        &'a self,
+        command: &'a AdmittedAgentCommand,
+        session: &'a mut ClientSession,
+    ) -> BoxFuture<'a, Result<(), TransactionLogError>>;
+    /// Read the Trigger binding that admitted the first message.
+    fn require_receipt<'a>(
+        &'a self,
+        agent: &'a Agent,
+        session: &'a mut ClientSession,
+    ) -> BoxFuture<'a, Result<Option<TriggerFirstMessageBinding>, SandboxStoreError>>;
+    /// Prove the binding and its command on the snapshot of the session.
+    fn require_command_receipt<'a>(
+        &'a self,
+        agent: &'a Agent,
+        session: &'a mut ClientSession,
+    ) -> BoxFuture<'a, Result<(), SandboxStoreError>>;
+    /// Fence the ownership of the Agent that the running work holds.
+    fn fence_effect<'a>(
+        &'a self,
+        agent: &'a AgentId,
+        session: &'a mut ClientSession,
+    ) -> BoxFuture<'a, Result<(), TransactionLogError>>;
+    /// Finish the proof of an uncertain commit even when the caller goes away.
+    fn settle(
+        proof: BoxFuture<'static, Result<bool, CommandLedgerError>>,
+    ) -> BoxFuture<'static, Result<Result<bool, CommandLedgerError>, String>>;
 }
 
-pub(in crate::store) async fn project(
-    store: &MongoSandboxStore,
+/// The publication of a failed first message, with what proves it after an uncertain commit.
+#[derive(Clone)]
+pub struct Receipt {
+    recorded: Recorded,
+    command: AdmittedAgentCommand,
+    /// Another command that the same transaction wrote.
+    pub related: Option<Document>,
+}
+
+/// Fail the first message of an Agent whose command ended before its dispatch.
+// formal: core — Read the Agent and its binding, fence its owner and publish the failed first message. | MongoDB transaction, BSON and domain validation | The domain binding compares the command and the domain message records its failure. Also decided by agent_log_segments::terminal::rules::closing_writer, agent_log_segments::terminal::rules::closing_position. | agent_log_segments::terminal::rules::first_message_fails
+pub async fn project<S: TerminalStore>(
+    store: &S,
     command: &AdmittedAgentCommand,
     at: &str,
-    scope: &mut TransactionScope<'_>,
+    scope: &mut impl CaptureScope<Identity = S::Identity>,
 ) -> Result<Option<Receipt>, TransactionLogError> {
-    if !command.status.is_terminal()
-        || command.work.dispatch.is_some()
-        || !command.receipt.envelope.is_first_message()
-    {
-        return Ok(None);
-    }
-    let Some(row) = scope
-        .find_one(
-            &store.agents,
-            doc! {"_id":command.receipt.envelope.agent_id.as_str()},
-        )
-        .await
-        .map_err(TransactionLogError::Driver)?
-    else {
-        return Ok(None);
+    let mut ended = EndedCommand {
+        terminal: command.status.is_terminal(),
+        dispatched: command.work.dispatch.is_some(),
+        first_message: command.receipt.envelope.is_first_message(),
+        waiting: None,
     };
-    if read_format(&row)?.is_none() {
-        trigger_first_messages::project_terminal(store, command, scope.session()).await?;
+    if !first_message_fails(ended) {
         return Ok(None);
     }
-    let current = read_agent(&row)?;
-    let binding = trigger_first_messages::require_receipt(store, &current, scope.session())
+    let id = command.receipt.envelope.agent_id.as_str();
+    let row = scope
+        .find_agent(store.agents(), doc! {"_id": id})
+        .await
+        .map_err(TransactionLogError::Driver)?;
+    let segmented = match &row {
+        Some(row) => Some(read_format(row)?.is_some()),
+        None => None,
+    };
+    let row = match (closing_writer(segmented), row) {
+        (ClosingWriter::Segmented, Some(row)) => row,
+        (ClosingWriter::Unsegmented, _) => {
+            store.project_unsegmented(command, scope.session()).await?;
+            return Ok(None);
+        }
+        _ => return Ok(None),
+    };
+    let current = S::Reads::read_agent(&row)?;
+    let binding = store
+        .require_receipt(&current, scope.session())
         .await?
         .ok_or(SandboxStoreError::Conflict)?;
     binding
@@ -63,20 +119,11 @@ pub(in crate::store) async fn project(
         .first_message
         .as_ref()
         .ok_or(SandboxStoreError::Conflict)?;
-    if first.state != FirstMessageDelivery::Queued {
+    ended.waiting = Some(first.state == FirstMessageDelivery::Queued);
+    if !first_message_fails(ended) {
         return Ok(None);
     }
-    store
-        .fence_agent_effect_transaction(&current.id, scope.session())
-        .await
-        .map_err(|error| match error {
-            crate::store::agent_ownership::FenceError::Domain(error) => {
-                TransactionLogError::Domain(error)
-            }
-            crate::store::agent_ownership::FenceError::Driver(error) => {
-                TransactionLogError::Driver(error)
-            }
-        })?;
+    store.fence_effect(&current.id, scope.session()).await?;
     let mut next = current.clone();
     next.conversation
         .first_message
@@ -84,15 +131,14 @@ pub(in crate::store) async fn project(
         .ok_or(SandboxStoreError::Conflict)?
         .fail_common_before_dispatch(at.into())
         .map_err(|e| SandboxStoreError::Corrupt(e.to_string()))?;
-    next.revision = current
-        .revision
-        .checked_add(1)
-        .ok_or(SandboxStoreError::Conflict)?;
-    next.conversation.last_seq = current
-        .conversation
-        .last_seq
-        .checked_add(1)
-        .ok_or(SandboxStoreError::SequenceConflict)?;
+    match closing_position(current.revision, current.conversation.last_seq) {
+        ClosingPosition::RevisionFull => return Err(SandboxStoreError::Conflict.into()),
+        ClosingPosition::SequenceFull => return Err(SandboxStoreError::SequenceConflict.into()),
+        ClosingPosition::Next { revision, sequence } => {
+            next.revision = revision;
+            next.conversation.last_seq = sequence;
+        }
+    }
     next.updated_at = at.into();
     let entry = AgentLogEntry {
         agent_id: current.id.clone(),
@@ -111,13 +157,8 @@ pub(in crate::store) async fn project(
         fingerprint: publication::request_digest(command)?,
         appended_at: at.into(),
     };
-    let mut fields = agent_replacement_fields(&next)?;
-    crate::store::agent_conversation_store::carry_checkpoint_fields(
-        &row,
-        &current,
-        &next,
-        &mut fields,
-    )?;
+    let mut fields = S::replacement_fields(&next)?;
+    conversation_checkpoint_storage::carry_fields(&row, &current, &next, &mut fields)?;
     let recorded = Box::pin(writer_commit::publish_existing(
         store,
         scope,
@@ -144,76 +185,100 @@ pub(in crate::store) async fn project(
 
 /// Absence remains unknown. This only reads the original receipt and immutable
 /// terminal command in one snapshot, including after unrelated Agent appends.
-pub(in crate::store) async fn reconcile(
-    store: &MongoSandboxStore,
+// formal: core — Start the proof only with a receipt and the time of its commit. | Tokio | The application keeps the proof running when its caller goes away. | agent_log_segments::terminal::rules::terminal_evidence
+pub async fn reconcile<S: TerminalStore>(
+    store: &S,
     receipt: Option<&Receipt>,
-    at: Option<mongodb::bson::Timestamp>,
+    at: Option<Timestamp>,
 ) -> Result<bool, CommandLedgerError> {
-    let (Some(receipt), Some(at)) = (receipt, at) else {
+    let facts = TerminalFacts {
+        receipt: receipt.is_some(),
+        committed_at: at.is_some(),
+        recorded: None,
+        related: RowEvidence::Unread,
+        command: RowEvidence::Unread,
+    };
+    let (TerminalEvidence::Open, Some(receipt), Some(at)) = (terminal_evidence(facts), receipt, at)
+    else {
         return Ok(false);
     };
-    let store = store.clone();
-    let receipt = receipt.clone();
-    crate::store::sandbox_mongo::wait_for_reconciliation("segmented Trigger terminal", async move {
-        Box::pin(reconcile_at(&store, &receipt, at)).await
-    })
+    let (store, receipt) = (store.clone(), receipt.clone());
+    S::settle(Box::pin(
+        async move { reconcile_at(&store, &receipt, at).await },
+    ))
     .await
     .map_err(|_| CommandLedgerError::Unavailable)?
 }
 
-async fn reconcile_at(
-    store: &MongoSandboxStore,
+// formal: core — Compare the publication, the related row and the command on one snapshot. | MongoDB snapshot session and typed equality | A failed read leaves the commit unknown. Also decided by agent_log_segments::terminal::rules::read_row. | agent_log_segments::terminal::rules::terminal_evidence
+async fn reconcile_at<S: TerminalStore>(
+    store: &S,
     receipt: &Receipt,
-    at: mongodb::bson::Timestamp,
+    at: Timestamp,
 ) -> Result<bool, CommandLedgerError> {
     let mut session = store
-        .client
+        .client()
         .start_session()
         .snapshot(true)
         .snapshot_time(at)
         .await
         .map_err(|_| CommandLedgerError::Unavailable)?;
-    if !Box::pin(receipt.recorded.matches(store, &mut session))
+    let recorded = Box::pin(receipt.recorded.matches(store, &mut session))
         .await
-        .map_err(|_| CommandLedgerError::Unavailable)?
-    {
+        .map_err(|_| CommandLedgerError::Unavailable)?;
+    let related = match &receipt.related {
+        Some(_) => RowEvidence::Unread,
+        None => RowEvidence::Unneeded,
+    };
+    let mut facts = TerminalFacts {
+        receipt: true,
+        committed_at: true,
+        recorded: Some(recorded),
+        related,
+        command: RowEvidence::Unread,
+    };
+    let TerminalEvidence::Open = terminal_evidence(facts) else {
         return Ok(false);
-    }
+    };
     if let Some(expected) = &receipt.related {
         let id = expected
             .get_str("_id")
             .map_err(|_| CommandLedgerError::Corrupt)?;
-        let actual = store
-            .agent_commands
-            .find_one(doc! {"_id":id})
-            .read_concern(ReadConcern::snapshot())
-            .session(&mut session)
-            .await
-            .map_err(|_| CommandLedgerError::Unavailable)?;
-        if actual.as_ref() != Some(expected) {
+        let actual = read_row_of(store, id, &mut session).await?;
+        facts.related = read_row(actual.map(|actual| actual == *expected));
+        let TerminalEvidence::Open = terminal_evidence(facts) else {
             return Ok(false);
-        }
+        };
     }
-    let actual = store
-        .agent_commands
-        .find_one(doc! {"_id":receipt.command.receipt.envelope.command_id.as_str()})
-        .read_concern(ReadConcern::snapshot())
-        .session(&mut session)
-        .await
-        .map_err(|_| CommandLedgerError::Unavailable)?;
-    let Some(actual) = actual else {
-        return Ok(false);
+    let id = receipt.command.receipt.envelope.command_id.as_str();
+    let actual = match read_row_of(store, id, &mut session).await? {
+        Some(row) => Some(read_command(&row)?),
+        None => None,
     };
-    let actual = crate::store::agent_commands::read_command(&actual)?;
-    if actual != receipt.command {
-        return Err(CommandLedgerError::Corrupt);
+    facts.command = read_row(actual.map(|actual| actual == receipt.command));
+    match terminal_evidence(facts) {
+        TerminalEvidence::Exact => {}
+        TerminalEvidence::Corrupt => return Err(CommandLedgerError::Corrupt),
+        TerminalEvidence::Open | TerminalEvidence::Unproved => return Ok(false),
     }
-    trigger_first_messages::require_command_receipt_snapshot(
-        store,
-        &receipt.recorded.next,
-        &mut session,
-    )
-    .await
-    .map_err(|_| CommandLedgerError::Corrupt)?;
+    store
+        .require_command_receipt(&receipt.recorded.next, &mut session)
+        .await
+        .map_err(|_| CommandLedgerError::Corrupt)?;
     Ok(true)
+}
+
+// formal: no decision — Read one command row on the snapshot of the session.
+async fn read_row_of<S: TerminalStore>(
+    store: &S,
+    id: &str,
+    session: &mut ClientSession,
+) -> Result<Option<Document>, CommandLedgerError> {
+    store
+        .agent_commands()
+        .find_one(doc! {"_id": id})
+        .read_concern(ReadConcern::snapshot())
+        .session(session)
+        .await
+        .map_err(|_| CommandLedgerError::Unavailable)
 }
