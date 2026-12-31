@@ -2176,7 +2176,6 @@ items = [
     "agent_ownership::receiver_binding::receiver_name_coverage",
     "agent_ownership::receiver_binding::receiver_registry_present",
     "agent_ownership::remaining_ns",
-    "agent_ownership::slot_retains_authority",
     "agent_ownership::transport_observation_scope",
     "agent_ownership::validity_deadline",
     "agent_ownership::validity_observe_at_span",
