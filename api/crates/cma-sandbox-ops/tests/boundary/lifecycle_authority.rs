@@ -195,3 +195,149 @@ fn lifecycle_contextual_parent_rule() {
         ContextualParent::Forbidden
     );
 }
+
+#[tokio::test]
+async fn contextual_replay_reads_only_the_admitted_parent() {
+    use cma_sandbox_ops::agent_lifecycle_admission::{
+        authorize_replay_parent, ReplayParent, ReplayParentError,
+    };
+    use layer2_core::{
+        resource_access::ResourceActor,
+        sandbox::{SandboxServiceError, WorkspaceServiceError},
+        Authorization, Caller, SandboxId, SubjectId,
+    };
+    use std::sync::Mutex;
+
+    let caller = Caller::new(SubjectId("owner".into()), Authorization::none());
+    let foreign_actor = ResourceActor::Human {
+        subject: SubjectId("foreign".into()),
+    };
+
+    let observe = async |requested, actor, workspace_read, sandbox_read| {
+        let calls = Mutex::new(Vec::new());
+        let recorded_calls = &calls;
+        let result = authorize_replay_parent(
+            &caller,
+            actor,
+            requested,
+            |id| async move {
+                tokio::task::yield_now().await;
+                recorded_calls
+                    .lock()
+                    .unwrap()
+                    .push(format!("workspace:{}", id.as_str()));
+                workspace_read
+            },
+            |id| async move {
+                recorded_calls
+                    .lock()
+                    .unwrap()
+                    .push(format!("sandbox:{}", id.as_str()));
+                sandbox_read
+            },
+        )
+        .await;
+        (calls.into_inner().unwrap(), result)
+    };
+    let request = |workspace, sandbox, recorded_sandbox| ReplayParent {
+        workspace,
+        sandbox,
+        recorded_sandbox,
+    };
+    let workspace = || Ok(SandboxId("s".into()));
+
+    let (calls, result) = observe(
+        request(None, None, None),
+        Some(&foreign_actor),
+        workspace(),
+        Ok(()),
+    )
+    .await;
+    assert!(calls.is_empty());
+    assert!(result.is_ok());
+
+    let (calls, result) = observe(
+        request(Some("w"), None, None),
+        Some(&foreign_actor),
+        workspace(),
+        Ok(()),
+    )
+    .await;
+    assert!(calls.is_empty());
+    assert!(matches!(result, Err(ReplayParentError::Forbidden)));
+
+    let (calls, result) = observe(
+        request(None, Some("s"), Some("foreign")),
+        None,
+        workspace(),
+        Ok(()),
+    )
+    .await;
+    assert!(calls.is_empty());
+    assert!(matches!(result, Err(ReplayParentError::Forbidden)));
+
+    let (calls, result) = observe(
+        request(Some("w"), Some("explicit"), Some("foreign")),
+        None,
+        workspace(),
+        Ok(()),
+    )
+    .await;
+    assert_eq!(calls, ["workspace:w"]);
+    assert!(matches!(result, Err(ReplayParentError::Forbidden)));
+
+    let (calls, result) = observe(
+        request(Some("w"), Some("explicit"), Some("s")),
+        None,
+        Err(WorkspaceServiceError::NotFound),
+        Ok(()),
+    )
+    .await;
+    assert_eq!(calls, ["workspace:w"]);
+    assert!(matches!(
+        result,
+        Err(ReplayParentError::Workspace(
+            WorkspaceServiceError::NotFound
+        ))
+    ));
+
+    let (calls, result) = observe(
+        request(Some("w"), Some("explicit"), Some("s")),
+        None,
+        workspace(),
+        Ok(()),
+    )
+    .await;
+    assert_eq!(calls, ["workspace:w", "sandbox:s"]);
+    assert!(result.is_ok());
+
+    let (calls, result) = observe(request(None, Some("s"), None), None, workspace(), Ok(())).await;
+    assert_eq!(calls, ["sandbox:s"]);
+    assert!(result.is_ok());
+
+    let (calls, result) = observe(
+        request(None, Some("s"), Some("s")),
+        None,
+        workspace(),
+        Err(SandboxServiceError::NotFound),
+    )
+    .await;
+    assert_eq!(calls, ["sandbox:s"]);
+    assert!(matches!(result, Err(ReplayParentError::Forbidden)));
+
+    for error in [
+        SandboxServiceError::Forbidden,
+        SandboxServiceError::Unavailable("read outage".into()),
+        SandboxServiceError::ProfileNotFound,
+    ] {
+        let (calls, result) = observe(
+            request(None, Some("s"), Some("s")),
+            None,
+            workspace(),
+            Err(error.clone()),
+        )
+        .await;
+        assert_eq!(calls, ["sandbox:s"]);
+        assert!(matches!(result, Err(ReplayParentError::Sandbox(actual)) if actual == error));
+    }
+}

@@ -1,0 +1,7 @@
+--- a/src/lifecycle_authority_rules.rs
++++ b/src/lifecycle_authority_rules.rs
+@@ -225,3 +225,3 @@
+         ReplaySandboxRead::Accessible => Ok(()),
+-        ReplaySandboxRead::Missing => Err(ReplaySandboxRefusal::Forbidden),
++        ReplaySandboxRead::Missing => Ok(()),
+         ReplaySandboxRead::Failed(error) => Err(ReplaySandboxRefusal::Service(error)),
