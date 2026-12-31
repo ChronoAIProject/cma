@@ -322,6 +322,17 @@ pub fn check_exact_recovery_source_generation_rule(binding: RuntimeBindingEviden
     assert(admitted == Some(8));
 }
 
+pub fn check_recovery_request_generation_rule(binding: RuntimeBindingEvidence) {
+    let original = recovery_request_generation(7, None, binding, None);
+    assert(original == Ok(7));
+    let invalid = recovery_request_generation(7, Some(Err(())), binding, Some(binding));
+    assert(invalid == Err(RecoveryGenerationRefusal::InvalidAllocation)); // checks recovery_request_generation_rule with check_recovery_request_generation_rule in recovery_request_generation_rule
+    let replacement = recovery_request_generation(7, Some(Ok(8)), binding, Some(binding));
+    assert(replacement == Ok(8));
+    let foreign = recovery_request_generation(7, Some(Ok(8)), binding, None);
+    assert(foreign == Err(RecoveryGenerationRefusal::ForeignSource));
+}
+
 pub fn check_reserved_recovery_image_rule(target: &str, retained: &str)
     requires target@ != retained@,
 {

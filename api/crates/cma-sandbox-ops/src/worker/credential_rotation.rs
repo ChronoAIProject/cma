@@ -1,6 +1,9 @@
 //! Qualify and prepare credential rotation without granting receiver or store custody.
 use super::credential_rules::{self, CredentialDeliveryEvidence, CredentialPublication};
-use crate::credential_material::{credential_authority_identity, credential_source_identity};
+use crate::credential_material::{
+    credential_authority_identity, credential_source_identity, CredentialMaterial,
+};
+use crate::credential_material_rules::MaterialOwner;
 use layer2_core::sandbox::store::SandboxStoreError;
 use layer2_core::sandbox::{Sandbox, SandboxCredentialAuthority};
 use layer2_core::DeterministicKeyTree;
@@ -133,4 +136,31 @@ pub fn active_rotation_request(
             workspace_id: None,
         },
     ))
+}
+
+// formal: core — Compare the observed optional custody record with the exact displaced owner, Sandbox, source and authority | worker::credential_rules::displaced_credential_readback
+pub fn matches_displaced_credential(
+    sandbox: &Sandbox,
+    displaced: &SandboxCredentialAuthority,
+    retained: Option<&CredentialMaterial>,
+) -> bool {
+    let expected = MaterialOwner {
+        sandbox: sandbox.id.as_str(),
+        owner: sandbox.owner.as_str(),
+        source: credential_source_identity(&sandbox.credential.source),
+    };
+    let observed = retained.map(|record| {
+        (
+            MaterialOwner {
+                sandbox: record.sandbox_id.as_str(),
+                owner: record.owner.as_str(),
+                source: credential_source_identity(&record.source),
+            },
+            credential_authority_identity(&record.authority),
+        )
+    });
+    credential_rules::displaced_credential_readback(
+        observed,
+        (expected, credential_authority_identity(displaced)),
+    )
 }

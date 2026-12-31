@@ -2,7 +2,8 @@ use cma_sandbox_ops::credential_material_rules::{
     CredentialAuthorityIdentity, CredentialSourceIdentity,
 };
 use cma_sandbox_ops::worker::credential_rotation::{
-    active_rotation_request, credential_delivery_projection, retained_pending_requires_replacement,
+    active_rotation_request, credential_delivery_projection, matches_displaced_credential,
+    retained_pending_requires_replacement,
 };
 use cma_sandbox_ops::worker::credential_rules::*;
 use layer2_core::sandbox::store::SandboxStoreError;
@@ -305,4 +306,55 @@ fn credential_rotation_receipt_rule() {
     assert!(!credential_rotation_receipt(sent, (7, "operation"), true));
     assert!(!credential_rotation_receipt(sent, (8, "another"), true));
     assert!(!credential_rotation_receipt(sent, sent, false));
+}
+
+#[test]
+fn displaced_credential_readback_rule() {
+    let (sandbox, _) = super::runtime_authority_fixture();
+    let displaced = sandbox.credential.current.as_ref().unwrap();
+    let record = cma_sandbox_ops::credential_material::CredentialMaterial {
+        sandbox_id: sandbox.id.clone(),
+        owner: sandbox.owner.clone(),
+        source: sandbox.credential.source.clone(),
+        authority: displaced.clone(),
+        value: cma_auth::SecretValue::new("credential".into()),
+        github_route: None,
+    };
+    assert!(matches_displaced_credential(
+        &sandbox,
+        displaced,
+        Some(&record)
+    ));
+    assert!(!matches_displaced_credential(&sandbox, displaced, None));
+
+    let mut wrong = record.clone();
+    wrong.owner = layer2_core::SubjectId::new("another-owner");
+    assert!(!matches_displaced_credential(
+        &sandbox,
+        displaced,
+        Some(&wrong)
+    ));
+    let mut wrong = record.clone();
+    wrong.sandbox_id = layer2_core::SandboxId("another-sandbox".into());
+    assert!(!matches_displaced_credential(
+        &sandbox,
+        displaced,
+        Some(&wrong)
+    ));
+    let mut wrong = record.clone();
+    wrong.source = layer2_core::sandbox::SandboxCredentialSource::Provided {
+        key_sha256: "hash".into(),
+    };
+    assert!(!matches_displaced_credential(
+        &sandbox,
+        displaced,
+        Some(&wrong)
+    ));
+    let mut wrong = record;
+    wrong.authority.grant_fingerprint = "other-scope".into();
+    assert!(!matches_displaced_credential(
+        &sandbox,
+        displaced,
+        Some(&wrong)
+    ));
 }

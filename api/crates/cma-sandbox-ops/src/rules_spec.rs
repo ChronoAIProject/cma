@@ -263,6 +263,20 @@ pub open spec fn exact_recovery_source_generation_rule(source: u64, requested: R
     }
 }
 
+pub open spec fn recovery_request_generation_rule(
+    base: u64, observed: Option<Result<u64, ()>>, requested: RuntimeBindingEvidence<'_>,
+    suspended: Option<RuntimeBindingEvidence<'_>>, result: Result<u64, RecoveryGenerationRefusal>,
+) -> bool {
+    let exact = binding_option_eq(suspended, Some(requested));
+    match result {
+        Ok(generation) => (observed.is_none() && generation == base)
+            || (observed == Some(Ok(generation)) && exact),
+        Err(RecoveryGenerationRefusal::InvalidAllocation) => observed == Some(Err(())),
+        Err(RecoveryGenerationRefusal::ForeignSource) =>
+            observed.is_some() && observed.unwrap().is_ok() && !exact,
+    }
+}
+
 pub open spec fn reserved_recovery_image_rule(target: Option<&str>, retained: &str, result: bool) -> bool {
     result <==> match target {
         None => true,

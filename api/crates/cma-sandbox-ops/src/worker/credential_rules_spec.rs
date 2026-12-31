@@ -94,4 +94,22 @@ pub open spec fn credential_rotation_receipt_rule(
     result <==> (installed && (sent.0, sent.1@) == (received.0, received.1@))
 }
 
+
+pub open spec fn displaced_credential_readback_rule(
+    observed: Option<(MaterialOwner<'_>, CredentialAuthorityIdentity<'_>)>,
+    expected: (MaterialOwner<'_>, CredentialAuthorityIdentity<'_>),
+    result: bool,
+) -> bool {
+    result <==> match observed {
+        Some((owner, authority)) => {
+            &&& (owner.sandbox@, owner.owner@) == (expected.0.sandbox@, expected.0.owner@)
+            &&& crate::credential_material_rules::credential_source_facts(owner.source)
+                == crate::credential_material_rules::credential_source_facts(expected.0.source)
+            &&& crate::credential_material_rules::credential_authority_facts(authority)
+                == crate::credential_material_rules::credential_authority_facts(expected.1)
+        }
+        None => false,
+    }
+}
+
 }

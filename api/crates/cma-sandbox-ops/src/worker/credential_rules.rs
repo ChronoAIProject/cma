@@ -5,7 +5,8 @@ use cma_sandbox_domain::status::SandboxStatus;
 use cma_types::content_digest::order::compare;
 
 use crate::credential_material_rules::{
-    credential_authority_identity_matches, CredentialAuthorityIdentity, CredentialSourceIdentity,
+    credential_authority_identity_matches, material_owner, CredentialAuthorityIdentity,
+    CredentialSourceIdentity, MaterialOwner,
 };
 
 #[cfg(verus_keep_ghost)]
@@ -196,4 +197,19 @@ pub fn credential_rotation_receipt(
     installed: bool,
 ) -> bool {
     sent.0 == received.0 && sent.1 == received.1 && installed
+}
+
+// Rule — A displaced credential can be replaced only after reading back its exact custody record.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures displaced_credential_readback_rule(observed, expected, result)))]
+pub fn displaced_credential_readback(
+    observed: Option<(MaterialOwner<'_>, CredentialAuthorityIdentity<'_>)>,
+    expected: (MaterialOwner<'_>, CredentialAuthorityIdentity<'_>),
+) -> bool {
+    match observed {
+        Some((owner, authority)) => {
+            material_owner(owner, expected.0)
+                && credential_authority_identity_matches(authority, expected.1)
+        }
+        None => false,
+    }
 }

@@ -1,0 +1,5 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -1138,1 +1138,1 @@
+-        Some(Err(())) => Err(RecoveryGenerationRefusal::InvalidAllocation),
++        Some(Err(())) => Ok(base),

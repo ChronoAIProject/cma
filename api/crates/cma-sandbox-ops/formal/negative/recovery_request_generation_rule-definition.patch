@@ -1,0 +1,5 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -272,1 +272,1 @@
+-        Ok(generation) => (observed.is_none() && generation == base)
++        Ok(generation) => ((observed.is_none() || observed == Some(Err(()))) && generation == base)

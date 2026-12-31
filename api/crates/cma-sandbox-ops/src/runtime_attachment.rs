@@ -15,9 +15,10 @@ use crate::review_rules::{
 };
 use crate::rules::{
     exact_retained_binding_source, first_observed_handle, fresh_open_ready, fresh_open_recheck,
-    inspection_generation, observed_generation, retained_credential_validation_needed,
-    retained_generation, retained_request_route, same_runtime_identity, FreshOpenFailure,
-    InspectionGeneration, ObservedGeneration, RetainedRequestRoute, RuntimeBindingEvidence,
+    inspection_generation, observed_generation, recovery_request_generation,
+    retained_credential_validation_needed, retained_generation, retained_request_route,
+    same_runtime_identity, FreshOpenFailure, InspectionGeneration, ObservedGeneration,
+    RecoveryGenerationRefusal, RetainedRequestRoute, RuntimeBindingEvidence,
 };
 use crate::runtime_authority_fields::{sandbox_home_fields, sandbox_spec_fields};
 use crate::runtime_authority_rules::{
@@ -184,42 +185,58 @@ pub fn reserved_recovery_runtime_request(
     clippy::result_large_err,
     reason = "Preserve the legacy adapter error and caller contract"
 )]
-// formal: blocked — Legacy Sandbox state and retained evidence selection; request construction remains open | fresh_open_rule
+// formal: core — Pass the original request and Layer 2 validation result through recovery_request_generation using both actual bindings. | rules::recovery_request_generation
 pub fn recovery_runtime_request(
     sandbox: &Sandbox,
     binding: &layer2_core::sandbox::RuntimeBinding,
     deployment: &str,
 ) -> layer3_adapter::Result<RuntimeAdoptionRequest> {
     let mut request = retained_runtime_request(sandbox, binding, deployment)?;
-    if let Some(state) = &sandbox.lifecycle.unpublished_recovery {
-        state
-            .validate_for(sandbox)
-            .map_err(|_| AdapterError::Rejected("admitted recovery allocation changed".into()))?;
-        request.generation = crate::rules::exact_recovery_source_generation(
-            state.provider_source_generation(),
-            RuntimeBindingEvidence {
+    let observed = sandbox
+        .lifecycle
+        .unpublished_recovery
+        .as_ref()
+        .map(|state| {
+            state
+                .validate_for(sandbox)
+                .map(|()| state.provider_source_generation())
+                .map_err(|_| ())
+        });
+    request.generation = recovery_request_generation(
+        request.generation,
+        observed,
+        RuntimeBindingEvidence {
+            boot: binding.boot_id.as_deref(),
+            handle: &binding.runtime_id,
+            version: &binding.runtime_version,
+            generation: binding.provision_generation,
+            bound_at: &binding.bound_at,
+        },
+        sandbox
+            .lifecycle
+            .suspended_runtime
+            .as_deref()
+            .map(|binding| RuntimeBindingEvidence {
                 boot: binding.boot_id.as_deref(),
                 handle: &binding.runtime_id,
                 version: &binding.runtime_version,
                 generation: binding.provision_generation,
                 bound_at: &binding.bound_at,
-            },
-            sandbox
-                .lifecycle
-                .suspended_runtime
-                .as_deref()
-                .map(|binding| RuntimeBindingEvidence {
-                    boot: binding.boot_id.as_deref(),
-                    handle: &binding.runtime_id,
-                    version: &binding.runtime_version,
-                    generation: binding.provision_generation,
-                    bound_at: &binding.bound_at,
-                }),
+            }),
+    )
+    .map_err(|refusal| {
+        AdapterError::Rejected(
+            match refusal {
+                RecoveryGenerationRefusal::InvalidAllocation => {
+                    "admitted recovery allocation changed"
+                }
+                RecoveryGenerationRefusal::ForeignSource => {
+                    "recovery allocation has no exact retained source"
+                }
+            }
+            .into(),
         )
-        .ok_or_else(|| {
-            AdapterError::Rejected("recovery allocation has no exact retained source".into())
-        })?;
-    }
+    })?;
     Ok(request)
 }
 

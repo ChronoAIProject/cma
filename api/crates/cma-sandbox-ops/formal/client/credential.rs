@@ -1,5 +1,5 @@
 use cma_sandbox_domain::status::SandboxStatus;
-use cma_sandbox_ops::credential_material_rules::{CredentialAuthorityIdentity, CredentialSourceIdentity};
+use cma_sandbox_ops::credential_material_rules::{CredentialAuthorityIdentity, CredentialSourceIdentity, MaterialOwner};
 use cma_sandbox_ops::worker::credential_rules::*;
 use cma_types::content_digest::order::{first_difference, lex_less};
 use vstd::prelude::*;
@@ -151,6 +151,26 @@ pub fn check_credential_rotation_receipt_rule(sent: (u64, &str), received: (u64,
     assert(!foreign); // checks credential_rotation_receipt_rule with check_credential_rotation_receipt_rule in credential::credential_rotation_receipt_rule
     let unapplied = credential_rotation_receipt((8, "operation"), (8, "operation"), false);
     assert(!unapplied);
+}
+
+
+pub fn check_displaced_credential_readback_rule() {
+    let expected = MaterialOwner {
+        sandbox: "sandbox", owner: "alice", source: CredentialSourceIdentity::Managed,
+    };
+    let retained = example_authority();
+    let matched = displaced_credential_readback(Some((expected, retained)), (expected, retained));
+    assert(matched);
+    let foreign = MaterialOwner {
+        sandbox: "sandbox", owner: "bob", source: CredentialSourceIdentity::Managed,
+    };
+    let wrong_owner = displaced_credential_readback(Some((foreign, retained)), (expected, retained));
+    assert(!wrong_owner); // checks displaced_credential_readback_rule with check_displaced_credential_readback_rule in credential::displaced_credential_readback_rule
+    let wrong_scope = CredentialAuthorityIdentity { grant_fingerprint: "other-scope", ..retained };
+    let wrong = displaced_credential_readback(Some((expected, wrong_scope)), (expected, retained));
+    assert(!wrong);
+    let missing = displaced_credential_readback(None, (expected, retained));
+    assert(!missing);
 }
 
 }

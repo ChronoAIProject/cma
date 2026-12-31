@@ -1118,6 +1118,31 @@ pub fn exact_recovery_source_generation(
     }
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RecoveryGenerationRefusal {
+    InvalidAllocation,
+    ForeignSource,
+}
+
+// Rule — Keep the request generation when no saved recovery exists. A validated recovery may override it only for the exact suspended source.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures recovery_request_generation_rule(base, observed, requested, suspended, result)))]
+pub fn recovery_request_generation(
+    base: u64,
+    observed: Option<Result<u64, ()>>,
+    requested: RuntimeBindingEvidence<'_>,
+    suspended: Option<RuntimeBindingEvidence<'_>>,
+) -> Result<u64, RecoveryGenerationRefusal> {
+    match observed {
+        None => Ok(base),
+        Some(Err(())) => Err(RecoveryGenerationRefusal::InvalidAllocation),
+        Some(Ok(source)) => match exact_recovery_source_generation(source, requested, suspended) {
+            Some(generation) => Ok(generation),
+            None => Err(RecoveryGenerationRefusal::ForeignSource),
+        },
+    }
+}
+
 // Rule — An absent update target leaves the retained image unchanged. A present target must equal the binding version exactly.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures reserved_recovery_image_rule(target, retained, result)))]
 pub fn reserved_recovery_image_matches(target: Option<&str>, retained: &str) -> bool {

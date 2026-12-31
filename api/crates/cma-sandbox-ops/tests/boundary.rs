@@ -1669,6 +1669,85 @@ fn exact_recovery_source_generation_rule() {
 }
 
 #[test]
+fn recovery_request_generation_rule() {
+    let binding = RuntimeBindingEvidence {
+        boot: Some("boot"),
+        handle: "runtime",
+        version: "image",
+        generation: Some(7),
+        bound_at: "first",
+    };
+    assert_eq!(recovery_request_generation(7, None, binding, None), Ok(7));
+    assert_eq!(
+        recovery_request_generation(7, Some(Err(())), binding, Some(binding)),
+        Err(RecoveryGenerationRefusal::InvalidAllocation),
+    );
+    assert_eq!(
+        recovery_request_generation(7, Some(Ok(8)), binding, Some(binding)),
+        Ok(8),
+    );
+    assert_eq!(
+        recovery_request_generation(
+            7,
+            Some(Ok(8)),
+            binding,
+            Some(RuntimeBindingEvidence {
+                bound_at: "second",
+                ..binding
+            }),
+        ),
+        Err(RecoveryGenerationRefusal::ForeignSource),
+    );
+}
+
+#[test]
+fn recovery_request_keeps_original_generation_and_refuses_invalid_saved_state() {
+    use cma_sandbox_ops::runtime_attachment::recovery_runtime_request;
+    use layer2_core::sandbox::{
+        SandboxRotationIdentity, SandboxUnpublishedRecoveryProof, SandboxUnpublishedRecoveryState,
+    };
+    use layer3_adapter::AdapterError;
+
+    let (mut sandbox, _) = runtime_authority_fixture();
+    let binding = sandbox.runtime.as_ref().unwrap().clone();
+    let original = recovery_runtime_request(&sandbox, &binding, "deployment").unwrap();
+    assert_eq!(original.generation, 1);
+
+    sandbox.lifecycle.unpublished_recovery = Some(Box::new(SandboxUnpublishedRecoveryState {
+        operation_id: "saved-recovery".into(),
+        admitted_at: sandbox.updated_at.clone(),
+        identity: SandboxRotationIdentity {
+            sandbox_id: sandbox.id.clone(),
+            owner: sandbox.owner.clone(),
+            profile_id: sandbox.profile.id.clone(),
+            profile_revision: sandbox.profile.revision,
+            profile_digest: sandbox.profile.digest.clone(),
+            agents: vec![],
+        },
+        reserved_predecessor: None,
+        proof: Box::new(SandboxUnpublishedRecoveryProof {
+            sandbox_id: sandbox.id.clone(),
+            runtime_id: binding.runtime_id.clone(),
+            runtime_generation: 1,
+            reserved_provision: None,
+            observed_provision_generation: Some(2),
+            home_identity: "saved-home".into(),
+            boot_id: binding.boot_id.clone(),
+            runtime_process_absent: false,
+            requires_native_quiescence: true,
+            provider_plan: serde_json::Value::Null,
+            provider_plan_sha256: "0".repeat(64),
+            conversations: vec![],
+        }),
+        quiescence: None,
+    }));
+    assert!(matches!(
+        recovery_runtime_request(&sandbox, &binding, "deployment"),
+        Err(AdapterError::Rejected(message)) if message == "admitted recovery allocation changed"
+    ));
+}
+
+#[test]
 fn reserved_recovery_image_rule() {
     assert!(reserved_recovery_image_matches(None, "retained"));
     assert!(reserved_recovery_image_matches(

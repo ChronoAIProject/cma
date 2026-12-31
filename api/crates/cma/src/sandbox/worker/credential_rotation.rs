@@ -8,6 +8,7 @@ use super::{
 use crate::agent_manager::takeover::ConfirmedSandboxReceiver;
 use crate::sandbox::ManagedSandboxCredentials;
 use crate::store::{MongoSandboxCredentialStore, MongoSandboxStore};
+use cma_sandbox_ops::worker::credential_rotation::matches_displaced_credential;
 use cma_sandbox_ops::worker::credential_rules::{
     credential_rotation_receipt, credential_rotation_receiver,
 };
@@ -201,12 +202,7 @@ impl SandboxWorker {
                         .material(&sandbox.id, displaced.generation)
                         .await
                         .map_err(unavailable)?;
-                    if retained.as_ref().is_none_or(|material| {
-                        material.owner != sandbox.owner
-                            || material.sandbox_id != sandbox.id
-                            || material.source != sandbox.credential.source
-                            || &material.authority != displaced
-                    }) {
+                    if !matches_displaced_credential(sandbox, displaced, retained.as_ref()) {
                         return Ok(false);
                     }
                 }
