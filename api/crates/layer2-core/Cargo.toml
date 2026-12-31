@@ -4993,7 +4993,6 @@ items = [
     "sandbox::model_credit::AgentTurnFunding::resolve_failed_dispatch",
     "sandbox::model_credit::FundedAgentMessage",
     "sandbox::model_credit::FundedAgentMessage::admitted",
-    "sandbox::model_credit::require_available",
     "sandbox::model_credit::Checkpoint",
     "sandbox::model_credit::Checkpoint::reservation",
     "sandbox::model_credit::Checkpoint::state",

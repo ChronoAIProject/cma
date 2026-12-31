@@ -1,6 +1,14 @@
 use cma_conversation_service::operation_funding::rules::{
-    funded_parent, funding_outcome, FundingEvidence, FundingOutcome,
+    funded_input_available, funded_parent, funding_outcome, FundingEvidence, FundingOutcome,
 };
+
+#[test]
+fn required_model_credit_needs_the_original_funded_message() {
+    assert!(!funded_input_available(true, None::<u64>));
+    assert!(funded_input_available(true, Some(1u64)));
+    assert!(funded_input_available(false, None::<u64>));
+    assert!(funded_input_available(false, Some(1u64)));
+}
 
 #[test]
 fn funding_preserves_owner_and_write_evidence() {

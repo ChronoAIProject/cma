@@ -1,5 +1,9 @@
 verus! {
 
+pub open spec fn funded_input_available_rule<M>(required: bool, funding: Option<M>, result: bool) -> bool {
+    !result <==> required && funding is None
+}
+
 pub open spec fn funded_parent_rule(agent_owner: &str, parent_owner: &str, result: bool) -> bool {
     result <==> agent_owner@ == parent_owner@
 }

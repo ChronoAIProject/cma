@@ -19,8 +19,7 @@ pub use funding_phase::{Effect, PhaseState};
 
 /// No deployed adapter currently certifies the payer and bounds each phase.
 /// Existing integrations may continue using the default, unfenced path.
-#[doc(hidden)]
-pub fn require_available(required: bool) -> Result<(), super::AgentOperationError> {
+pub(super) fn require_available(required: bool) -> Result<(), super::AgentOperationError> {
     if required {
         return Err(super::AgentOperationError::ModelFundingUnsupported);
     }

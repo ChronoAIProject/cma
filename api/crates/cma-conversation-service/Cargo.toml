@@ -143,6 +143,7 @@ items = [
     "operation_funding",
     "operation_funding::rules",
     "operation_funding::rules::funded_parent",
+    "operation_funding::rules::funded_input_available",
     "operation_funding::rules::funding_outcome",
     "operation_funding::rules::FundingEvidence",
     "operation_funding::rules::FundingEvidence::Finished",

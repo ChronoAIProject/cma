@@ -1,12 +1,13 @@
 use std::sync::Arc;
 use layer2_core::sandbox::agent_io::InterruptTiming;
-use layer2_core::sandbox::model_credit::{require_available, AgentTurnFunding, FundedAgentMessage};
+use layer2_core::sandbox::model_credit::{AgentTurnFunding, FundedAgentMessage};
 
 use crate::operation_admission::rules::{
     active_turn, first_message_reservation, message_dispatch, message_status, operation_available,
     ActiveTurn, DispatchGate, FirstMessageBoundary, MessageDispatch,
 };
 use crate::operation_authority::rules::issued_interrupt_scope;
+use crate::operation_funding::rules::funded_input_available;
 use crate::operation_parent::rules::{operation_parent, operation_parent_identity, ParentPlan};
 
 use crate::{AgentId, Caller, RuntimeCapability};
@@ -135,8 +136,13 @@ impl AgentOperationService {
         })
     }
 
+    // formal: core — Refuse a required operation only when its funded message is absent. | operation_funding::rules::funded_input_available
     pub(super) fn require_model_credit(&self) -> Result<(), AgentOperationError> {
-        require_available(self.model_credit_required && self.funded_message.is_none())
+        if funded_input_available(self.model_credit_required, self.funded_message.as_ref()) {
+            Ok(())
+        } else {
+            Err(AgentOperationError::ModelFundingUnsupported)
+        }
     }
 
     // formal: core — Keep the supplied or looked-up parent only when its owner and Sandbox match the Agent. | operation_parent::rules::operation_parent_identity

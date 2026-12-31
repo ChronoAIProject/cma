@@ -1,0 +1,7 @@
+--- a/src/operation_funding/rules.rs
++++ b/src/operation_funding/rules.rs
+@@ -10,3 +10,3 @@
+ pub fn funded_input_available<M>(required: bool, funding: Option<M>) -> bool {
+-    !required || funding.is_some()
++    required || funding.is_some()
+ }

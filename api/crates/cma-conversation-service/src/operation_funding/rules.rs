@@ -5,6 +5,12 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 include!("rules_spec.rs");
 
+// Rule — When the operation requires funding, the original funded message must be present.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures funded_input_available_rule(required, funding, result)))]
+pub fn funded_input_available<M>(required: bool, funding: Option<M>) -> bool {
+    !required || funding.is_some()
+}
+
 // Rule — A funding action reads only the parent that records the same owner as the Agent.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures funded_parent_rule(agent_owner, parent_owner, result)))]
 pub fn funded_parent(agent_owner: &str, parent_owner: &str) -> bool {
