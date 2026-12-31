@@ -2612,4 +2612,13 @@ pub fn check_activity_deadline_live(remaining: Option<(u64, u32)>) {
     assert(!expired && last_nano && whole_second);
 }
 
+pub fn check_activity_reusable_batch(batch: u32, result: u32) {
+    let reused = activity_reusable_batch(Some((batch, Some(result))));
+    assert(reused == Some((batch, result))); // checks activity_reusable_batch_rule with check_activity_reusable_batch in activity_reusable_batch_requires_the_retained_live_result
+    let stale = activity_reusable_batch::<u32,u32>(Some((batch, None)));
+    let missing = activity_reusable_batch::<u32,u32>(None);
+    let exact = activity_reusable_batch(Some((17u32, Some(23u8))));
+    assert(stale is None && missing is None && exact == Some((17, 23)));
+}
+
 }

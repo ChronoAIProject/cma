@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -1659,3 +1659,3 @@
+     match existing {
+-        Some((batch, Some(result))) => reused == Some((batch, result)),
++        Some((batch, Some(result))) => reused == Some((batch, result)) || reused is None,
+         Some((_, None)) => reused is None,

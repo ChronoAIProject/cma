@@ -1753,6 +1753,7 @@ items = [
     "rules::marketplace_fork_dispatch",
     "rules::activity_reservation_write",
     "rules::activity_deadline_live",
+    "rules::activity_reusable_batch",
     "rules::ActivityReservationWrite",
     "rules::ActivityReservationWrite::Empty",
     "rules::ActivityReservationWrite::Append",

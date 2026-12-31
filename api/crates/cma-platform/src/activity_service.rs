@@ -153,7 +153,7 @@ impl ActivityService {
         result
     }
 
-    // formal: core — Filter live weak entries under the queue lock by the proved deadline before dispatch. | rules::activity_deadline_live
+    // formal: core — Join only a retained live batch and use the proved expiry gate before dispatch. | rules::activity_reusable_batch
     fn join<I, O, F>(
         queue: &Batch<I, O>,
         row: &Arc<(Instant, I)>,
@@ -166,11 +166,13 @@ impl ActivityService {
     {
         let row = Arc::downgrade(row);
         let mut pending = queue.lock().unwrap();
-        if let Some(batch) = pending.as_mut() {
-            if let Some(result) = batch.result.upgrade() {
-                batch.rows.push(row);
-                return result;
-            }
+        let existing = pending.as_mut().map(|batch| {
+            let result = batch.result.upgrade();
+            (batch, result)
+        });
+        if let Some((batch, result)) = crate::rules::activity_reusable_batch(existing) {
+            batch.rows.push(row);
+            return result;
         }
         let next = queue.clone();
         let result = async move {

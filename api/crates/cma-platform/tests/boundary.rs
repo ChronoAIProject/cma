@@ -2218,3 +2218,17 @@ fn activity_deadline_expires_at_equality() {
     assert!(activity_deadline_live(Some((1, 0))));
     assert!(activity_deadline_live(Some((u64::MAX, 999_999_999))));
 }
+
+#[test]
+fn activity_reusable_batch_requires_the_retained_live_result() {
+    use cma_platform::rules::activity_reusable_batch;
+    assert_eq!(
+        activity_reusable_batch(Some(("batch", Some("real result")))),
+        Some(("batch", "real result"))
+    );
+    assert_eq!(
+        activity_reusable_batch::<&str, &str>(Some(("stale", None))),
+        None
+    );
+    assert_eq!(activity_reusable_batch::<&str, &str>(None), None);
+}

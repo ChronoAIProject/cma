@@ -3048,3 +3048,12 @@ pub fn activity_deadline_live(remaining: Option<(u64, u32)>) -> bool {
         None => false,
     }
 }
+
+/// Reuse the existing batch only when its observed result can still be upgraded.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures activity_reusable_batch_rule(existing, result)))]
+pub fn activity_reusable_batch<B, R>(existing: Option<(B, Option<R>)>) -> Option<(B, R)> {
+    match existing {
+        Some((batch, Some(result))) => Some((batch, result)),
+        _ => None,
+    }
+}

@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -3055,3 +3055,3 @@
+     match existing {
+-        Some((batch, Some(result))) => Some((batch, result)),
++        Some((_batch, Some(_result))) => None,
+         _ => None,

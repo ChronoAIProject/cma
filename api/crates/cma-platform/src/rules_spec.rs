@@ -1653,4 +1653,14 @@ pub open spec fn activity_deadline_live_rule(remaining: Option<(u64, u32)>, live
     }
 }
 
+pub open spec fn activity_reusable_batch_rule<B, R>(
+    existing: Option<(B, Option<R>)>, reused: Option<(B, R)>,
+) -> bool {
+    match existing {
+        Some((batch, Some(result))) => reused == Some((batch, result)),
+        Some((_, None)) => reused is None,
+        None => reused is None,
+    }
+}
+
 }
