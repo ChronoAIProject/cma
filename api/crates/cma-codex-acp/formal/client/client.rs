@@ -13,6 +13,8 @@ mod open_evidence;
 mod auth;
 #[path = "mcp_client.rs"]
 mod mcp;
+#[path = "session_client.rs"]
+mod session_rules;
 
 verus! {
 

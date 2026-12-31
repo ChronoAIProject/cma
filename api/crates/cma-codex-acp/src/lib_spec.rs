@@ -10,3 +10,4 @@ pub use wire_ids::{dispatch_key_rule, receipt_rule, binding_digest_rule};
 pub use bridge_open_rules::*;
 pub use auth_rules::*;
 pub use mcp_rules::*;
+pub use session_rules::*;

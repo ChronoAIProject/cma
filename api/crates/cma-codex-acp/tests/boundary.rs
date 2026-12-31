@@ -964,3 +964,131 @@ fn login_segment_checks_exact_positions() {
     assert!(matches_method_segment(b"abc", b"", 3));
     assert!(!matches_method_segment(b"abc", b"", 4));
 }
+
+#[test]
+fn startup_preserves_the_initialized_process() {
+    use cma_codex_acp::{init_can_read, init_finished, init_process, init_should_queue, InitPhase};
+
+    assert!(init_should_queue(&InitPhase::<u64>::Idle));
+    assert!(init_should_queue(&InitPhase::<u64>::Failed));
+    assert!(!init_should_queue(&InitPhase::<u64>::Starting));
+    assert!(!init_should_queue(&InitPhase::Ready(7u64)));
+    assert_eq!(init_finished(Ok(7u64)), InitPhase::Ready(7u64));
+    assert_eq!(init_finished::<u64>(Err(())), InitPhase::Failed);
+    assert!(!init_can_read(&InitPhase::<u64>::Starting));
+    assert!(init_can_read(&InitPhase::Ready(7u64)));
+    assert!(init_can_read(&InitPhase::<u64>::Failed));
+    assert_eq!(init_process(InitPhase::Ready(7)), Some(7));
+    assert_eq!(init_process(InitPhase::<u64>::Failed), None);
+}
+
+#[test]
+fn session_admission_preserves_close_fences_and_refusal_order() {
+    use cma_codex_acp::{
+        purge_completed_persist, release_close_fence, session_access, session_closing,
+        session_probe, ReleasedCloseFence, SessionAccess, SessionProbeFields,
+    };
+
+    assert_eq!(session_access(true, Some(false)), SessionAccess::Refreshing);
+    assert_eq!(session_access(true, None), SessionAccess::Refreshing);
+    assert_eq!(session_access(false, None), SessionAccess::ObserveSession);
+    assert_eq!(session_access(false, Some(false)), SessionAccess::Missing);
+    assert_eq!(session_access(false, Some(true)), SessionAccess::Allowed);
+    assert!(!session_closing(None));
+    assert!(!session_closing(Some(0)));
+    assert!(session_closing(Some(1)));
+    assert_eq!(release_close_fence(Some(2)), ReleasedCloseFence::Keep(1));
+    assert_eq!(release_close_fence(Some(1)), ReleasedCloseFence::Remove);
+    assert_eq!(release_close_fence(Some(0)), ReleasedCloseFence::Remove);
+    assert_eq!(release_close_fence(None), ReleasedCloseFence::Missing);
+    assert!(purge_completed_persist(Some(true)));
+    assert!(!purge_completed_persist(Some(false)));
+    assert!(!purge_completed_persist(None));
+    assert_eq!(
+        session_probe(Some(("/repo", 7)), Some(4), false),
+        SessionProbeFields {
+            exists: true,
+            cwd: Some("/repo"),
+            instance: 7,
+            generation: 4,
+            closing: false,
+        }
+    );
+    assert_eq!(
+        session_probe(None, Some(8), true),
+        SessionProbeFields {
+            exists: false,
+            cwd: None,
+            instance: 0,
+            generation: 8,
+            closing: true,
+        }
+    );
+    assert_eq!(
+        session_probe(None, None, false),
+        SessionProbeFields {
+            exists: false,
+            cwd: None,
+            instance: 0,
+            generation: 0,
+            closing: false,
+        }
+    );
+}
+
+#[test]
+fn session_bridge_uses_native_method_spelling() {
+    use cma_codex_acp::{provider_request, session_config, ProviderRequest, SessionConfig};
+
+    assert_eq!(
+        provider_request("account/chatgptAuthTokens/refresh"),
+        ProviderRequest::Refresh
+    );
+    assert_eq!(
+        provider_request("item/commandExecution/requestApproval"),
+        ProviderRequest::Approval("item/commandExecution/requestApproval")
+    );
+    assert_eq!(
+        provider_request("item/fileChange/requestApproval"),
+        ProviderRequest::Approval("item/fileChange/requestApproval")
+    );
+    assert_eq!(
+        provider_request("item/fileChange/requestApproval "),
+        ProviderRequest::Unknown("item/fileChange/requestApproval ")
+    );
+    assert_eq!(
+        session_config("reasoning_effort"),
+        SessionConfig::ReasoningEffort
+    );
+    assert_eq!(session_config("model"), SessionConfig::Model);
+    assert_eq!(session_config("MODEL"), SessionConfig::Unknown("MODEL"));
+}
+
+#[test]
+fn session_effort_checks_current_model() {
+    use cma_codex_acp::{allows_reasoning_effort, first_exact_name};
+
+    assert_eq!(
+        first_exact_name(&["other", "target", "target"], "target"),
+        Some(1)
+    );
+    assert_eq!(
+        first_exact_name(&["other", "target", "target"], "missing"),
+        None
+    );
+    assert!(allows_reasoning_effort(None, "xhigh"));
+    assert!(!allows_reasoning_effort(None, "extra"));
+    assert!(allows_reasoning_effort(Some(&[]), "extra"));
+    assert!(allows_reasoning_effort(Some(&["low", "extra"]), "extra"));
+    assert!(!allows_reasoning_effort(Some(&["low", "medium"]), "extra"));
+}
+
+#[test]
+fn session_init_and_current_instance_are_checked() {
+    use cma_codex_acp::{initialize_admitted, same_session_instance};
+
+    assert!(initialize_admitted(false));
+    assert!(!initialize_admitted(true));
+    assert!(same_session_instance(17, 17));
+    assert!(!same_session_instance(17, 18));
+}

@@ -12,6 +12,7 @@ mod permission_selection;
 mod prompt_routing;
 mod rpc_id;
 mod session_open_plan;
+mod session_rules;
 mod stop_plan;
 mod wire_ids;
 
@@ -48,6 +49,13 @@ pub use rpc_id::RpcId;
 pub use session_open_plan::{
     needs_history_read, plan_native_open, queued_session_valid, record_workspace_matches,
     NativeOpenPlan, OpenKind, PendingOpen, SessionVersion,
+};
+pub use session_rules::{
+    allows_reasoning_effort, first_exact_name, init_can_read, init_finished, init_process,
+    init_should_queue, initialize_admitted, provider_request, purge_completed_persist,
+    release_close_fence, same_session_instance, session_access, session_closing, session_config,
+    session_probe, InitPhase, ProviderRequest, ReleasedCloseFence, SessionAccess, SessionConfig,
+    SessionProbeFields,
 };
 pub use stop_plan::{matching_fence, plan_stop, FenceTarget, StopPlan};
 pub use wire_ids::{is_valid_digest, is_valid_dispatch_key, is_valid_receipt};

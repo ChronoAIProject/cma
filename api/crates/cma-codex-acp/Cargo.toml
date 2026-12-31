@@ -140,6 +140,26 @@ items = [
     "stdio_env_pair", "include_mcp_config",
 ]
 
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Decide session and process admission for the ACP bridge."
+items = [
+    "init_can_read", "init_finished", "init_process", "init_should_queue", "initialize_admitted",
+    "InitPhase", "InitPhase::Idle", "InitPhase::Starting", "InitPhase::Ready", "InitPhase::Ready::0",
+    "InitPhase::Failed", "session_access", "SessionAccess", "SessionAccess::Refreshing",
+    "SessionAccess::ObserveSession", "SessionAccess::Missing", "SessionAccess::Allowed",
+    "release_close_fence", "ReleasedCloseFence", "ReleasedCloseFence::Missing",
+    "ReleasedCloseFence::Remove", "ReleasedCloseFence::Keep", "ReleasedCloseFence::Keep::0",
+    "session_closing", "purge_completed_persist", "session_probe", "SessionProbeFields",
+    "SessionProbeFields::exists", "SessionProbeFields::cwd", "SessionProbeFields::instance",
+    "SessionProbeFields::generation", "SessionProbeFields::closing", "same_session_instance",
+    "session_config", "SessionConfig", "SessionConfig::ReasoningEffort", "SessionConfig::Model",
+    "SessionConfig::Unknown", "SessionConfig::Unknown::0", "provider_request", "ProviderRequest",
+    "ProviderRequest::Refresh", "ProviderRequest::Approval", "ProviderRequest::Approval::0",
+    "ProviderRequest::Unknown", "ProviderRequest::Unknown::0", "first_exact_name",
+    "allows_reasoning_effort",
+]
+
 [[package.metadata.cma.does_not]]
 check = "person"
 text = "Keep durable Agent Manager admission and ownership, supervisor home lifecycle, and service configuration outside the bridge."

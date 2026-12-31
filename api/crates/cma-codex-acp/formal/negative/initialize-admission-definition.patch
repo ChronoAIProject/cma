@@ -1,0 +1,7 @@
+--- a/src/session_rules_spec.rs
++++ b/src/session_rules_spec.rs
+@@ -92,3 +92,3 @@
+ pub open spec fn initialize_admission_rule(previously_initialized: bool, result: bool) -> bool {
+-    result != previously_initialized
++    previously_initialized ==> !result
+ }
