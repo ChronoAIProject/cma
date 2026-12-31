@@ -114,6 +114,8 @@ mod message_feedback;
 
 #[path = "boundary/agent_log.rs"]
 mod agent_log;
+#[path = "boundary/agent_output_index.rs"]
+mod agent_output_index;
 
 #[path = "boundary/pending_approvals.rs"]
 mod pending_approvals;

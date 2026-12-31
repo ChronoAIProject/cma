@@ -121,5 +121,6 @@ pub mod message_feedback {
 }
 
 pub mod agent_log_event;
+pub mod agent_output_index;
 pub mod pending_approvals;
 pub mod task_activity;
