@@ -1914,3 +1914,9 @@ fn legacy_command_inputs_keep_refusal_priority() {
     );
     assert_eq!(command_inputs(Some(5u8), Some(8u16)), Ok((5, 8)));
 }
+
+use cma_api_rest::rest::{trigger_assets_router, TriggerAssetsState};
+
+#[path = "../src/rest/trigger_assets_test_support.rs"]
+mod trigger_assets_test_support;
+mod trigger_assets;

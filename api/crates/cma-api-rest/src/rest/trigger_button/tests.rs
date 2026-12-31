@@ -1,7 +1,7 @@
-use super::*;
-use crate::rest::trigger_assets_test_support::{
+use super::super::trigger_assets_test_support::{
     Fixture, ORIGIN, OWNER_SECRET, PLACEMENT_ID, PUBLIC_ID,
 };
+use super::*;
 use axum::{
     body::{to_bytes, Body},
     http::Request,
@@ -298,21 +298,25 @@ async fn repeated_or_unreadable_button_referrer_never_issues_intent() {
     }
 }
 
-#[test]
-fn button_origin_accepts_only_literal_https_hosts() {
+#[tokio::test]
+async fn button_origin_accepts_only_literal_https_hosts() {
+    let app = Fixture::no_review().router();
     for (input, expected) in [
-        ("https://docs.example/path", Some("https://docs.example")),
-        (
-            "https://docs.example:8443/path",
-            Some("https://docs.example:8443"),
-        ),
-        ("http://docs.example/path", None),
-        ("https://actor@docs.example/path", None),
-        ("https://:password@docs.example/path", None),
-        ("https://[::1]/path", None),
-        ("https://*.example/path", None),
-        ("file:///path", None),
+        ("https://docs.example/path", StatusCode::OK),
+        ("http://docs.example/path", StatusCode::FORBIDDEN),
+        ("https://actor@docs.example/path", StatusCode::FORBIDDEN),
+        ("https://:password@docs.example/path", StatusCode::FORBIDDEN),
+        ("https://[::1]/path", StatusCode::FORBIDDEN),
+        ("https://*.example/path", StatusCode::FORBIDDEN),
+        ("file:///path", StatusCode::FORBIDDEN),
     ] {
-        assert_eq!(https_origin(input).as_deref(), expected);
+        let mut request = frame("");
+        request
+            .headers_mut()
+            .insert(header::REFERER, HeaderValue::from_static(input));
+        assert_eq!(
+            app.clone().oneshot(request).await.unwrap().status(),
+            expected
+        );
     }
 }

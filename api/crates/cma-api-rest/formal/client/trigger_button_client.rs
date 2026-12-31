@@ -5,7 +5,7 @@ verus! {
 
 pub fn check_button_referrer_header(field: &str) {
     let repeated = button_referrer_header(Some(field), true);
-    assert(repeated.is_none()); // checks button_referrer_header_rule with trigger_button_client::check_button_referrer_header in repeated_or_unreadable_button_referrer_never_issues_intent
+    assert(repeated.is_none()); // checks button_referrer_header_rule with trigger_button_client::check_button_referrer_header in trigger_assets::button::repeated_or_unreadable_button_referrer_never_issues_intent
     let single = button_referrer_header(Some(field), false);
     assert(single == Some(field));
     let absent = button_referrer_header(None, false);
@@ -15,14 +15,14 @@ pub fn check_button_referrer_header(field: &str) {
 pub fn check_button_csp_host() {
     let safe = button_csp_host(b"x");
     let wildcard = button_csp_host(b"*");
-    assert(!wildcard); // checks button_csp_host_rule with trigger_button_client::check_button_csp_host in button_origin_accepts_only_literal_https_hosts
+    assert(!wildcard); // checks button_csp_host_rule with trigger_button_client::check_button_csp_host in trigger_assets::button::button_origin_accepts_only_literal_https_hosts
     assert(safe);
 }
 
 pub fn check_button_https_origin() {
     let valid = button_https_origin("https", "", None, Some(b"x"));
     let credential = button_https_origin("https", "", Some(""), Some(b"x"));
-    assert(!credential); // checks button_https_origin_rule with trigger_button_client::check_button_https_origin in button_origin_accepts_only_literal_https_hosts
+    assert(!credential); // checks button_https_origin_rule with trigger_button_client::check_button_https_origin in trigger_assets::button::button_origin_accepts_only_literal_https_hosts
     let cleartext = button_https_origin("http", "", None, Some(b"x"));
     let missing = button_https_origin("https", "", None, None);
     assert(valid && !cleartext && !missing);
@@ -30,14 +30,14 @@ pub fn check_button_https_origin() {
 
 pub fn check_button_query_offset() {
     let query = button_query_offset(b"a??");
-    assert(query == 1); // checks button_query_offset_rule with trigger_button_client::check_button_query_offset in button_referrer_binds_exact_trigger_and_placement_before_decoding_options
+    assert(query == 1); // checks button_query_offset_rule with trigger_button_client::check_button_query_offset in trigger_assets::button::button_referrer_binds_exact_trigger_and_placement_before_decoding_options
     let no_query = button_query_offset(b"x");
     assert(no_query == 1);
 }
 
 pub fn check_button_path_prefix() {
     let suffix = button_path_prefix(b"ab", b"a");
-    assert(suffix.is_some() && suffix.unwrap()@ == b"b"@); // checks button_path_prefix_rule with trigger_button_client::check_button_path_prefix in button_referrer_binds_exact_trigger_and_placement_before_decoding_options
+    assert(suffix.is_some() && suffix.unwrap()@ == b"b"@); // checks button_path_prefix_rule with trigger_button_client::check_button_path_prefix in trigger_assets::button::button_referrer_binds_exact_trigger_and_placement_before_decoding_options
     let missing = button_path_prefix(b"ab", b"c");
     assert(missing.is_none());
 }
@@ -45,20 +45,20 @@ pub fn check_button_path_prefix() {
 pub fn check_button_path() {
     let accepted = button_path(b"api/v1/triggers/public/x/button/y", b"", b"x", b"y");
     let mismatch = button_path(b"api/v1/triggers/public/x/button/y", b"", b"x", b"z");
-    assert(!mismatch); // checks button_path_rule with trigger_button_client::check_button_path in button_referrer_binds_exact_trigger_and_placement_before_decoding_options
+    assert(!mismatch); // checks button_path_rule with trigger_button_client::check_button_path in trigger_assets::button::button_referrer_binds_exact_trigger_and_placement_before_decoding_options
     assert(accepted);
 }
 
 pub fn check_button_referrer_plan() {
     let accepted = button_referrer_plan(b"x", b"x", b"a", b"b");
-    assert(accepted is AcceptOrigin); // checks button_referrer_plan_rule with trigger_button_client::check_button_referrer_plan in button_referrer_binds_exact_trigger_and_placement_before_decoding_options
+    assert(accepted is AcceptOrigin); // checks button_referrer_plan_rule with trigger_button_client::check_button_referrer_plan in trigger_assets::button::button_referrer_binds_exact_trigger_and_placement_before_decoding_options
     let rejected = button_referrer_plan(b"z", b"x", b"a", b"b");
     assert(rejected is Refuse);
 }
 
 pub fn check_button_text() {
     let defaults = button_text(None, None);
-    assert(defaults == Some(("en", "Open in CMA"))); // checks button_text_rule with trigger_button_client::check_button_text in frame_keeps_code_static_and_does_not_record_intent
+    assert(defaults == Some(("en", "Open in CMA"))); // checks button_text_rule with trigger_button_client::check_button_text in trigger_assets::button::frame_keeps_code_static_and_does_not_record_intent
     let localized = button_text(Some("zh"), Some("try"));
     assert(localized == Some(("zh", "试用 CMA")));
     let unknown = button_text(Some("unknown"), None);
@@ -68,7 +68,7 @@ pub fn check_button_text() {
 pub fn check_registered_button_parent() {
     let header = HeaderObservation { first: None, repeated: false };
     let mismatched = registered_button_parent(Some("other"), "parent", header);
-    assert(!mismatched); // checks registered_button_parent_rule with trigger_button_client::check_registered_button_parent in deny_unregistered_or_direct_frame_navigation
+    assert(!mismatched); // checks registered_button_parent_rule with trigger_button_client::check_registered_button_parent in trigger_assets::button::deny_unregistered_or_direct_frame_navigation
     let matching = registered_button_parent(Some("parent"), "parent", header);
     let duplicate = registered_button_parent(Some("parent"), "parent",
         HeaderObservation { first: Some(b"parent"), repeated: true });
@@ -84,7 +84,7 @@ pub fn check_button_post_headers() {
     let valid = button_post_headers(site, content, absent);
     let disabled = button_post_headers(site, content,
         HeaderObservation { first: Some(b"?0"), repeated: false });
-    assert(!disabled); // checks button_post_headers_rule with trigger_button_client::check_button_post_headers in malformed_and_speculative_posts_are_inert
+    assert(!disabled); // checks button_post_headers_rule with trigger_button_client::check_button_post_headers in trigger_assets::button::malformed_and_speculative_posts_are_inert
     assert(valid);
 }
 
@@ -97,7 +97,7 @@ pub fn check_trigger_navigation_headers() {
     };
     let prefetch = NavigationHeaders { purpose: true, ..normal };
     let denied = trigger_navigation_headers(prefetch, b"document");
-    assert(!denied); // checks trigger_navigation_headers_rule with trigger_button_client::check_trigger_navigation_headers in deny_unregistered_or_direct_frame_navigation
+    assert(!denied); // checks trigger_navigation_headers_rule with trigger_button_client::check_trigger_navigation_headers in trigger_assets::button::deny_unregistered_or_direct_frame_navigation
     let allowed = trigger_navigation_headers(normal, b"document");
     let mismatched = trigger_navigation_headers(normal, b"iframe");
     assert(allowed && !mismatched);
@@ -111,7 +111,7 @@ pub fn check_trigger_entry_user_navigation() {
     };
     let no_user = HeaderObservation { first: None, repeated: false };
     let without_activation = trigger_entry_user_navigation(no_user, normal);
-    assert(!without_activation); // checks trigger_entry_user_navigation_rule with trigger_button_client::check_trigger_entry_user_navigation in only_deliberate_document_navigation_carries_no_review_intent
+    assert(!without_activation); // checks trigger_entry_user_navigation_rule with trigger_button_client::check_trigger_entry_user_navigation in trigger_assets::trigger_navigation_respects_activation_and_owner_standing
     let active = HeaderObservation { first: Some(b"?1"), repeated: false };
     let deliberate = trigger_entry_user_navigation(active, normal);
     assert(deliberate);
@@ -119,7 +119,7 @@ pub fn check_trigger_entry_user_navigation() {
 
 pub fn check_trigger_owner_standing() {
     let unavailable = trigger_owner_standing(Err::<bool, u8>(1));
-    assert(!unavailable); // checks trigger_owner_standing_rule with trigger_button_client::check_trigger_owner_standing in opening_navigation_uses_existing_publisher_snapshot_without_extra_lookup
+    assert(!unavailable); // checks trigger_owner_standing_rule with trigger_button_client::check_trigger_owner_standing in trigger_assets::trigger_navigation_respects_activation_and_owner_standing
     let erasing = trigger_owner_standing(Ok::<bool, u8>(true));
     let live = trigger_owner_standing(Ok::<bool, u8>(false));
     assert(!erasing && live);
@@ -129,7 +129,7 @@ pub fn check_trigger_owner_standing() {
 pub fn check_trigger_consume_origin() {
     let origin = HeaderObservation { first: Some(b"fixture-origin"), repeated: false };
     let foreign = trigger_consume_origin(origin, b"fixture-origin", Some(b"cross-site"));
-    assert(!foreign); // checks trigger_consume_origin_rule with trigger_button_client::check_trigger_consume_origin in review_scanners_and_cross_origin_consumption_do_not_authorize_start
+    assert(!foreign); // checks trigger_consume_origin_rule with trigger_button_client::check_trigger_consume_origin in trigger_assets::trigger_intent_consume_requires_same_origin
     let same = trigger_consume_origin(origin, b"fixture-origin", Some(b"same-origin"));
     let absent = trigger_consume_origin(origin, b"fixture-origin", None);
     assert(same && absent);
@@ -138,14 +138,14 @@ pub fn check_trigger_consume_origin() {
 pub fn check_first_entry_cookie() {
     let entries = [("other", "ignored"), ("entry", "old"), ("entry", "new")];
     let first = first_entry_cookie(entries.into_iter(), "entry");
-    assert(first == Some("old")); // checks first_entry_cookie_rule with trigger_button_client::check_first_entry_cookie in malformed_first_named_intent_cookie_does_not_fall_back
+    assert(first == Some("old")); // checks first_entry_cookie_rule with trigger_button_client::check_first_entry_cookie in trigger_assets::malformed_first_named_intent_cookie_does_not_fall_back
     let absent = first_entry_cookie(entries.into_iter(), "missing");
     assert(absent.is_none());
 }
 
 pub fn check_trigger_placement() {
     let retired = trigger_placement(Some("retired"));
-    assert(!retired); // checks trigger_placement_rule with trigger_button_client::check_trigger_placement in opening_navigation_uses_existing_publisher_snapshot_without_extra_lookup
+    assert(!retired); // checks trigger_placement_rule with trigger_button_client::check_trigger_placement in trigger_assets::trigger_navigation_respects_activation_and_owner_standing
     let live = trigger_placement(None::<&str>);
     assert(live);
 }
@@ -154,7 +154,7 @@ pub fn check_trigger_placement() {
 pub fn check_trigger_published() {
     use TriggerAvailabilityObservation::{Draft, Published, Retired};
     let retired = trigger_published(Retired);
-    assert(!retired); // checks trigger_published_rule with trigger_button_client::check_trigger_published in opening_navigation_uses_existing_publisher_snapshot_without_extra_lookup
+    assert(!retired); // checks trigger_published_rule with trigger_button_client::check_trigger_published in trigger_assets::trigger_navigation_respects_activation_and_owner_standing
     let draft = trigger_published(Draft);
     let published = trigger_published(Published);
     assert(!draft && published);
@@ -163,7 +163,7 @@ pub fn check_trigger_published() {
 
 pub fn check_trigger_cookie_attributes() {
     let secured = trigger_cookie_attributes("https", "fixture");
-    assert(secured.0@ == "__Host-"@); // checks trigger_cookie_attributes_rule with trigger_button_client::check_trigger_cookie_attributes in same_origin_form_records_only_a_deliberate_non_review_click
+    assert(secured.0@ == "__Host-"@); // checks trigger_cookie_attributes_rule with trigger_button_client::check_trigger_cookie_attributes in trigger_assets::button::same_origin_form_records_only_a_deliberate_non_review_click
     assert(secured.1@ == "; Secure"@ && secured.2 == 600);
     let plain = trigger_cookie_attributes("http", "");
     assert(plain.0@ == ""@ && plain.1@ == ""@ && plain.2 == 0);
@@ -172,7 +172,7 @@ pub fn check_trigger_cookie_attributes() {
 
 pub fn check_trigger_navigation_ids() {
     let valid = trigger_navigation_ids("pub_a", "plc_b");
-    assert(valid); // checks trigger_navigation_ids_rule with trigger_button_client::check_trigger_navigation_ids in opening_navigation_uses_existing_publisher_snapshot_without_extra_lookup
+    assert(valid); // checks trigger_navigation_ids_rule with trigger_button_client::check_trigger_navigation_ids in trigger_assets::trigger_navigation_respects_activation_and_owner_standing
     let wrong_namespace = trigger_navigation_ids("pub_a", "pub_b");
     assert(!wrong_namespace);
 }
