@@ -109,3 +109,25 @@ fn peer_setup_requires_version_one_and_the_retained_cookie() {
     assert!(!relay_peer_digest_matches(&expected, Some(&other)));
     assert!(!relay_peer_digest_matches(&expected, None));
 }
+
+#[test]
+fn peer_claim_target_requires_an_exact_get() {
+    use cma_auth::rules::relay_peer_target_matches;
+
+    assert!(relay_peer_target_matches(
+        Some(("GET", &[1; 32])),
+        "GET",
+        &[1; 32]
+    ));
+    assert!(!relay_peer_target_matches(
+        Some(("PATCH", &[1; 32])),
+        "PATCH",
+        &[1; 32]
+    ));
+    assert!(!relay_peer_target_matches(
+        Some(("GET", &[1; 32])),
+        "GET",
+        &[2; 32]
+    ));
+    assert!(!relay_peer_target_matches(None, "GET", &[1; 32]));
+}

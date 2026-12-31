@@ -1,4 +1,4 @@
-use cma_auth::rules::{relay_peer_digest_matches, relay_peer_version_allowed, relay_verification_key_matches, RelayVerificationKey, relay_ingress_recent, relay_peer_claim_horizon, relay_peer_remaining, relay_target_matches};
+use cma_auth::rules::{relay_peer_target_matches, relay_peer_digest_matches, relay_peer_version_allowed, relay_verification_key_matches, RelayVerificationKey, relay_ingress_recent, relay_peer_claim_horizon, relay_peer_remaining, relay_target_matches};
 use vstd::prelude::*;
 
 verus! {
@@ -77,6 +77,18 @@ pub fn check_peer_cookie(expected: &[u8; 32], other: &[u8; 32]) {
     let exact = relay_peer_digest_matches(expected, Some(expected));
     let mismatch = relay_peer_digest_matches(expected, Some(other));
     assert(!absent && exact && (mismatch <==> expected@ =~= other@)); // checks relay_peer_cookie_rule with relay_client::check_peer_cookie in relay::peer_setup_requires_version_one_and_the_retained_cookie
+}
+
+
+pub fn check_peer_target(digest: &[u8; 32]) {
+    let read = relay_peer_target_matches(Some(("GET", digest)), "GET", digest);
+    let write = relay_peer_target_matches(Some(("PATCH", digest)), "PATCH", digest);
+    let unbound = relay_peer_target_matches(None, "GET", digest);
+    proof {
+        reveal_strlit("GET");
+        reveal_strlit("PATCH");
+    }
+    assert(read && !write && !unbound); // checks relay_peer_target_rule with relay_client::check_peer_target in relay::peer_claim_target_requires_an_exact_get
 }
 
 }

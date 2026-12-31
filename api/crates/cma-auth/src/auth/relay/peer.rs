@@ -3,7 +3,7 @@ use super::*;
 use crate::auth::RequestAuth;
 use crate::rules::{
     browser_expiry_is_live, relay_peer_claim_horizon, relay_peer_digest_matches,
-    relay_peer_remaining, relay_peer_version_allowed,
+    relay_peer_remaining, relay_peer_target_matches, relay_peer_version_allowed,
 };
 use crate::standing_rules::relay_peer_authority_matches;
 use layer2_core::{Authorization, SubjectId};
@@ -34,13 +34,21 @@ pub struct PeerBrowserReceipt {
 }
 
 impl BrowserRelayProof {
+    // Recheck the original login and identity before projecting the live permission and claim.
+    // formal: core — Require the exact read target and use the minimum live deadline for the issued claim. | rules::relay_peer_claim_horizon
     pub async fn peer_claim(
         &self,
         auth: &AuthState,
         method: &Method,
         uri: &Uri,
     ) -> Result<PeerBrowserClaim, StatusCode> {
-        if *method != Method::GET || !self.matches(method, uri) {
+        if !relay_peer_target_matches(
+            self.target
+                .as_ref()
+                .map(|(bound, digest)| (bound.as_str(), digest.as_bytes())),
+            method.as_str(),
+            Self::target_digest(uri).as_bytes(),
+        ) {
             return Err(StatusCode::UNAUTHORIZED);
         }
         let subject = &self.verification.subject;
@@ -84,6 +92,8 @@ impl BrowserRelayProof {
 }
 
 impl PeerBrowserClaim {
+    // The request method, version, provider mode, cookie and original subject are rechecked in order.
+    // formal: core — Resolve the authenticated claim only within its live bounded deadline. | rules::relay_peer_remaining
     pub(in crate::auth) async fn resolve(
         self,
         auth: &AuthState,

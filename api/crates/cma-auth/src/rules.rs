@@ -366,3 +366,15 @@ pub fn relay_peer_digest_matches(expected: &[u8; 32], observed: Option<&[u8; 32]
         None => false,
     }
 }
+
+// Rule — Only a GET request at the exact bound relay target can obtain a peer claim.
+#[cfg_attr(verus_keep_ghost, verus_spec(accepted =>
+    ensures relay_peer_target_rule(bound, method, digest, accepted),
+))]
+pub fn relay_peer_target_matches(
+    bound: Option<(&str, &[u8; 32])>,
+    method: &str,
+    digest: &[u8; 32],
+) -> bool {
+    method == "GET" && relay_target_matches(bound, method, digest)
+}

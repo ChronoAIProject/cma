@@ -231,4 +231,11 @@ pub open spec fn relay_peer_cookie_rule(
     accepted <==> (observed matches Some(cookie) && cookie@ =~= expected@)
 }
 
+
+pub open spec fn relay_peer_target_rule(
+    bound: Option<(&str, &[u8; 32])>, method: &str, digest: &[u8; 32], accepted: bool,
+) -> bool {
+    accepted <==> method@ =~= "GET"@ && relay_target_matches_rule(bound, method, digest, true)
+}
+
 }
