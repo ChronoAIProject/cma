@@ -1,0 +1,142 @@
+//! Publish lifecycle routing from one confirmed membership generation.
+
+use crate::agent_ownership::{MembershipUpdate, OwnershipCoordinator, OwnershipError, remaining_ns};
+use crate::routing::lifecycle_wake_generation;
+use std::sync::Arc;
+use tokio::{sync::{Notify, watch}, time::{Instant, sleep_until}};
+
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+include!("shard_lifecycle_spec.rs");
+
+/// Membership and the published view must carry the same routing generation.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures lifecycle_generations_match_result(member_generation, view_generation, result)))]
+pub fn lifecycle_generations_match(member_generation: u64, view_generation: u64) -> bool {
+    member_generation == view_generation
+}
+
+/// The lifecycle scope remains live only while both sampled windows are positive.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures lifecycle_scope_windows_result(member_span_ns, view_span_ns, result)))]
+pub fn lifecycle_scope_windows(member_span_ns: i128, view_span_ns: i128) -> bool {
+    member_span_ns > 0 && view_span_ns > 0
+}
+
+/// Only a revised placement with a lane request needs a readiness sample.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures lifecycle_lane_wake_result(revised, requested, result)))]
+pub fn lifecycle_lane_wake(revised: bool, requested: bool) -> bool {
+    revised && requested
+}
+
+/// The result of applying a membership sample to the router.
+#[derive(Debug, Default, Eq, PartialEq)]
+pub struct PlacementChange {
+    pub revised: bool,
+    pub wake_local_lanes: bool,
+}
+
+/// Router publication receives the original membership and clock sample.
+pub trait ShardLifecyclePort: Sync {
+    type View: Send;
+    fn replace_membership(
+        &self,
+        update: &MembershipUpdate,
+        now: Instant,
+    ) -> Result<PlacementChange, OwnershipError>;
+    fn snapshot(&self, now: Instant) -> Option<Self::View>;
+    fn report_revision(&self, current: Option<&Self::View>, now: Instant);
+    fn assigned(&self, current: &Self::View) -> bool;
+    fn generation(&self, current: &Self::View) -> u64;
+    fn valid_until(&self, current: &Self::View) -> Instant;
+    fn drain(&self);
+}
+
+// formal: core — Apply each watch value and its independent lane and lifecycle generation plans, then wait for the next observation. | routing::lifecycle_wake_generation
+pub async fn run_membership_updates<Port: ShardLifecyclePort>(
+    port: &Port,
+    coordinator: &OwnershipCoordinator,
+    lanes: &[Arc<Notify>],
+    lifecycle: Option<&Notify>,
+    mut shutdown: watch::Receiver<bool>,
+) {
+    let mut updates = coordinator.subscribe_membership();
+    let mut lifecycle_generation = None;
+    loop {
+        if *shutdown.borrow() {
+            break;
+        }
+        let update = updates.borrow_and_update().clone();
+        let now = Instant::now();
+        let change = port.replace_membership(&update, now);
+        let current = port.snapshot(now);
+        match change {
+            Ok(change) => {
+                if change.revised {
+                    port.report_revision(current.as_ref(), now);
+                }
+                if lifecycle_lane_wake(change.revised, change.wake_local_lanes)
+                    && coordinator.is_ready()
+                {
+                    for lane in lanes {
+                        lane.notify_one();
+                    }
+                }
+            }
+            Err(error) => tracing::warn!(%error, "shard membership publication refused"),
+        }
+
+        // Qualification may publish before this consumer. Lifecycle has its own cursor.
+        if let (Some(wake), Some(view)) = (lifecycle, &current) {
+            if let Some(generation) = lifecycle_wake_generation(
+                coordinator.is_ready(),
+                port.assigned(view),
+                lifecycle_generation,
+                port.generation(view),
+            ) {
+                lifecycle_generation = Some(generation);
+                wake.notify_one();
+            }
+        }
+
+        let deadline = match update {
+            MembershipUpdate::Confirmed(sample) => Some(sample.valid_until),
+            MembershipUpdate::Unavailable { .. } => None,
+        };
+        let deadline = current.map(|view| port.valid_until(&view)).or(deadline);
+        tokio::select! {
+            changed = shutdown.changed() => {
+                if changed.is_err() || *shutdown.borrow() {
+                    break;
+                }
+            }
+            changed = updates.changed() => {
+                if changed.is_err() {
+                    break;
+                }
+            }
+            () = wait_for_expiry(deadline) => {
+                metrics::counter!("cma_shard_membership_refresh_total", "outcome" => "requested_on_expiry").increment(1);
+                coordinator.expire_membership_view();
+                coordinator.request_membership_refresh();
+            }
+        }
+    }
+    port.drain();
+}
+
+// formal: blocked — Await the supplied deadline or leave an absent timer pending. | shard_lifecycle::tests::lifecycle_and_lane_wakes_keep_distinct_observations
+async fn wait_for_expiry(deadline: Option<Instant>) {
+    match deadline {
+        Some(deadline) => sleep_until(deadline).await,
+        None => std::future::pending().await,
+    }
+}
+
+// formal: core — Express the original clock sample as two signed live spans. | shard_lifecycle::lifecycle_scope_windows
+pub fn lifecycle_scope_is_live(member_until: Instant, view_until: Instant, now: Instant) -> bool {
+    lifecycle_scope_windows(remaining_ns(member_until, now), remaining_ns(view_until, now))
+}
+
+#[cfg(test)]
+#[path = "shard_lifecycle_tests.rs"]
+mod tests;

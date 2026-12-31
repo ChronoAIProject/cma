@@ -10,15 +10,12 @@ use layer2_core::{
 };
 use tokio::{sync::watch, time::Instant};
 
+#[path = "shard_router/lifecycle_port.rs"]
 mod lifecycle;
 
 const BUCKETS: usize = SHARD_BUCKET_COUNT as usize;
 
-#[derive(Debug, Default, Eq, PartialEq)]
-pub(crate) struct PlacementChange {
-    pub(crate) revised: bool,
-    pub(crate) wake_local_lanes: bool,
-}
+use cma_operation_runner::shard_lifecycle::PlacementChange;
 
 #[derive(Default)]
 struct Published {

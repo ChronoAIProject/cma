@@ -816,3 +816,6 @@ mod retirement_start_client;
 
 #[path = "manager_renewal_client.rs"]
 mod manager_renewal_client;
+
+#[path = "shard_lifecycle_client.rs"]
+mod shard_lifecycle_client;

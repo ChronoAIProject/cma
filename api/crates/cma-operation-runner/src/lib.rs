@@ -25,4 +25,5 @@ pub mod receiver_maintenance;
 pub mod removal;
 pub mod retirement;
 pub mod retry_schedule;
+pub mod shard_lifecycle;
 pub mod workspace;

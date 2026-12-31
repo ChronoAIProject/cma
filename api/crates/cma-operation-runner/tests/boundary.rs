@@ -288,6 +288,7 @@ mod legacy_drain;
 mod contained_drain;
 mod containment;
 mod manager_renewal;
+mod shard_lifecycle;
 mod receiver_containment;
 
 #[path = "ownership/cleanup_pacing.rs"]
