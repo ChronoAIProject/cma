@@ -351,7 +351,7 @@ where
         },
     };
     #[cfg(verus_keep_ghost)]
-    proof! { assert(output_usage_explained(usage, same_event, explained)); }
+    ::vstd::prelude::proof! { assert(output_usage_explained(usage, same_event, explained)); }
     kept && explained
 }
 
@@ -373,7 +373,7 @@ pub fn usage_advances<'a, T, F: Copy + Fn(&'a T, &'a T) -> bool>(
         None => false,
     };
     #[cfg(verus_keep_ghost)]
-    proof! { assert(output_usage_unchanged(previous, usage.stored, equal, unchanged)); }
+    ::vstd::prelude::proof! { assert(output_usage_unchanged(previous, usage.stored, equal, unchanged)); }
     let usage = usage.counters;
     let (Some(turn), Some(conversation)) = (usage.turn, conversation) else {
         return false;

@@ -135,3 +135,28 @@ fn a_handoff_ends_only_own_moved_leases() {
     assert!(moved_observer("a", "a", true));
     assert!(!moved_observer("a", "a", false) && !moved_observer("b", "a", true));
 }
+
+#[tokio::test]
+async fn an_unreachable_store_extends_nothing() {
+    let mut options = mongodb::options::ClientOptions::parse("mongodb://127.0.0.1:1/")
+        .await
+        .unwrap();
+    options.server_selection_timeout = Some(std::time::Duration::from_millis(50));
+    let client = mongodb::Client::with_options(options).unwrap();
+    let leases = client.database("unreachable_fixture").collection("leases");
+    let token = |epoch| AgentObservationToken {
+        agent_id: AgentId("agt-a".into()),
+        created_at: CREATED.into(),
+        instance_id: "observer".into(),
+        epoch,
+    };
+    let text = |result| match result {
+        Err(AgentReadError::Unavailable(text)) => text,
+        other => panic!("{other:?}"),
+    };
+    let sent = text(custody::extend_retained(&leases, &token(3)).await);
+    assert!(sent.starts_with("read observation: ") && sent.contains("127.0.0.1:1"));
+    // An epoch that the database cannot hold is refused before the request.
+    let above = text(custody::extend_retained(&leases, &token(1 << 63)).await);
+    assert!(above.starts_with("read observation: ") && !above.contains("127.0.0.1:1"));
+}

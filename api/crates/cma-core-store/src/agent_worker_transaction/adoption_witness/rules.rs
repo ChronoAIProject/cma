@@ -6,7 +6,7 @@ use crate::agent_log_storage::{
 };
 use crate::rules::segment_digest_shape;
 use cma_sandbox_domain::{lease::MajorOpKind, status::AgentStatus, OpExecPhase};
-#[cfg(not(verus_keep_ghost))]
+#[allow(unused_imports)]
 use serde::{Deserialize, Serialize};
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
@@ -15,7 +15,7 @@ include!("rules_spec.rs");
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[cfg_attr(not(verus_keep_ghost), derive(Deserialize, Serialize))]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
 #[cfg_attr(not(verus_keep_ghost), serde(rename_all = "snake_case"))]
 pub enum State {
     Admitted,

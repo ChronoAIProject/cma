@@ -151,7 +151,7 @@ impl Witness {
         )
     }
 
-    // formal: blocked — Build the server's check of the same live lease. | MongoDB aggregation | The server compares the stored lease with its own time. | store::sandbox_mongo_integration_tests::PENDING_LEASE
+    // formal: blocked — Build the server's check of the same live lease. | MongoDB aggregation | The server compares the stored lease with its own time. | adoption_witness::the_server_checks_the_same_live_lease
     pub fn lease_server_expression(&self) -> Document {
         let fence = i64::try_from(self.fence).ok();
         doc! {"$and": [

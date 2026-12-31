@@ -90,7 +90,7 @@ pub async fn expire_observers(
     Ok(())
 }
 
-// formal: blocked — Extend the exact live lease and return its new row. | MongoDB driver | The server extends the end only while the lease lives. | store::agent_observation::acquisition_tests::observation_destination_renews_near_expiry_idle_lease_preserving_epoch
+// formal: blocked — Extend the exact live lease and return its new row. | MongoDB driver | The server extends the end only while the lease lives. | agent_observation_custody::an_unreachable_store_extends_nothing
 pub async fn extend_retained(
     leases: &Collection<Document>,
     token: &AgentObservationToken,

@@ -94,6 +94,17 @@ impl From<TransactionLogError> for ApplyError {
     }
 }
 
+impl From<cma_core_store::agent_admission_errors::ApplyError> for ApplyError {
+    fn from(error: cma_core_store::agent_admission_errors::ApplyError) -> Self {
+        use cma_core_store::agent_admission_errors::ApplyError as Core;
+        match error {
+            Core::Domain(error) => Self::Domain(error),
+            Core::Driver(error) => Self::Driver(error),
+            Core::AgentDuplicate => Self::Domain(SandboxStoreError::Conflict),
+        }
+    }
+}
+
 pub(super) async fn commit_agent_work(
     store: &MongoSandboxStore,
     mutation: AgentWorkMutation,

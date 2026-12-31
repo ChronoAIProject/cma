@@ -15,7 +15,7 @@ pub struct Lease {
     pub expires: i64,
 }
 
-// formal: core — Decode the retained lease in its exact original order and validate its version, token shape and refresh interval. | BSON getters, standard integer conversion and canonical timestamp parser | Apply the proved version/identity/refresh rules to the actual fields; preserve the original error text and getters. | agent_observation_lease::rules::supported_version, agent_observation_lease::rules::lease_identity_shape, agent_observation_lease::rules::refresh_within_expiry
+// formal: core — Decode the retained lease in its exact original order and validate its version, token shape and refresh interval. | BSON getters, standard integer conversion and canonical timestamp parser | Apply the proved version/identity/refresh rules to the actual fields; preserve the original error text and getters. | agent_observation_lease::rules::lease_identity_shape
 pub fn read(row: &Document) -> Result<Lease, AgentReadError> {
     let integer = |field| {
         row.get_i64(field)

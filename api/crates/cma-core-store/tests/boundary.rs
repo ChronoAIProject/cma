@@ -1307,3 +1307,6 @@ mod delete_finality_record;
 mod agent_connection_observations;
 #[path = "boundary/agent_observation_custody.rs"]
 mod agent_observation_custody;
+
+#[path = "boundary/adoption_witness.rs"]
+mod adoption_witness;

@@ -264,7 +264,7 @@ async fn apply(
         .map_err(ClaimError::read)?
         .ok_or(ClaimError::domain(SandboxStoreError::NotFound))?;
     let current = read_agent(&current_row).map_err(ClaimError::domain)?;
-    if !super::agent_worker_transaction::pending_adoption::witness::fence_replacement(
+    if !super::agent_worker_transaction::pending_adoption::fence_replacement(
         store,
         &current_row,
         &current,

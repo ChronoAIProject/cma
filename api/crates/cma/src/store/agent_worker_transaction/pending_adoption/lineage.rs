@@ -34,6 +34,42 @@ pub(super) async fn matches_retained(
     Ok(publication::request_digest(&(sandbox, &workspace, &worktree))? == *expected)
 }
 
+pub(in crate::store) async fn fence_replacement(
+    store: &MongoSandboxStore,
+    row: &Document,
+    current: &Agent,
+    sandbox: &Sandbox,
+    session: &mut mongodb::ClientSession,
+) -> Result<bool, TransactionLogError> {
+    if !witness::pending_step(current) {
+        return Ok(true);
+    }
+    let Some(witness) = Witness::read(row).map_err(|_| witness::unavailable())? else {
+        return Ok(true);
+    };
+    match witness.replacement_fence(current, store.segment_adoption_enabled)? {
+        ReplacementFence::Allow => return Ok(true),
+        ReplacementFence::Refuse | ReplacementFence::Unreadable => return Ok(false),
+        ReplacementFence::CheckLineage => {}
+    }
+    if !matches_retained(store, current, sandbox, &witness.lineage, session).await? {
+        return Ok(false);
+    }
+    let database = store.client.database(&store.agents.namespace().db);
+    for name in [
+        writer_gate::GateName::CapacityRecovery,
+        writer_gate::GateName::Segments,
+    ] {
+        if writer_gate::select_and_fence(&database, name, current, session)
+            .await?
+            .is_none()
+        {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
 pub(super) async fn read(
     store: &MongoSandboxStore,
     agent: &Agent,

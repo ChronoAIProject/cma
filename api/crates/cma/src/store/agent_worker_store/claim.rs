@@ -434,11 +434,14 @@ impl MongoSandboxStore {
                 return Ok(None);
             }
             let mut agent = agents::read_agent(&row)?;
-            if agent_worker_transaction::pending_adoption::witness::blocks_claim(self, &row, &agent)
-                .map_err(|error| {
-                    AgentWorkClaimError::with_detail(error, ClaimDetail::PublicationCustody)
-                })?
-            {
+            if agent_worker_transaction::pending_adoption::witness::blocks_claim(
+                self.segment_adoption_enabled,
+                &row,
+                &agent,
+            )
+            .map_err(|error| {
+                AgentWorkClaimError::with_detail(error, ClaimDetail::PublicationCustody)
+            })? {
                 let retired =
                     agent_worker_transaction::pending_adoption::retirement::retire_expired(
                         self, &row, &agent, &now,

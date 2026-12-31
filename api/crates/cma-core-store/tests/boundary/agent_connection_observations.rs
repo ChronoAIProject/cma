@@ -1,4 +1,75 @@
-use cma_core_store::agent_connection_observations::rules::*;
+use cma_core_store::agent_connection_observations::{rules::*, Observations};
+use layer2_core::{
+    ids::{AgentId, SandboxId},
+    sandbox::store::{AgentConnectionRecoveryCandidate, SandboxStoreError},
+};
+use mongodb::bson::{doc, RawDocumentBuf};
+use std::time::Duration;
+
+fn row(id: &str, sidecar: i64) -> RawDocumentBuf {
+    RawDocumentBuf::try_from(&doc! {"_id": id, "revision": 1_i64, "sidecar": sidecar}).unwrap()
+}
+
+fn observe(cache: &Observations, row: &RawDocumentBuf) {
+    let candidate = AgentConnectionRecoveryCandidate {
+        agent_id: AgentId(row.get_str("_id").unwrap().into()),
+        sandbox_id: SandboxId("sbx_test".into()),
+        conversation_id: "conversation".into(),
+        runtime_generation: 1,
+        revision: 1,
+        recovery_eligible: true,
+        active_work: false,
+        managed_guidance_revision: 1,
+        managed_context_eligible: true,
+    };
+    let found = cache.resolve(row, || Ok(candidate.clone())).unwrap();
+    assert_eq!(found, candidate);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_kept_row_ages_out() {
+    let cache = Observations::default();
+    let kept = row("agt_a", 1);
+    observe(&cache, &kept);
+    tokio::time::advance(Duration::from_millis(29_999)).await;
+    observe(&cache, &kept);
+    assert_eq!(cache.counts(), (1, 1));
+    // Reuse does not extend the age.
+    tokio::time::advance(Duration::from_millis(1)).await;
+    observe(&cache, &kept);
+    assert_eq!(cache.counts(), (2, 1));
+}
+
+#[test]
+fn a_changed_row_replaces_its_old_entry() {
+    let cache = Observations::default();
+    let (none, reserved) = cache.retained();
+    assert_eq!((none, cache.counts()), (0, (0, 0)));
+    observe(&cache, &row("agt_a", 1));
+    let first = cache.retained();
+    assert!(first.0 == 1 && first.1 > reserved);
+    // The new row has the same size, so the old charge must be gone.
+    observe(&cache, &row("agt_a", 2));
+    assert_eq!((cache.retained(), cache.counts()), (first, (2, 0)));
+    // A failed validation keeps neither the old row nor the new one.
+    let failed = cache.resolve(&row("agt_a", 3), || Err(SandboxStoreError::Conflict));
+    assert_eq!(failed, Err(SandboxStoreError::Conflict));
+    assert_eq!((cache.retained(), cache.counts()), ((0, reserved), (3, 0)));
+}
+
+#[test]
+fn an_incomplete_pass_empties_the_cache() {
+    let cache = Observations::default();
+    let empty = cache.retained();
+    observe(&cache, &row("agt_a", 1));
+    let kept = cache.retained();
+    let mut complete = cache.pass();
+    complete.complete = true;
+    drop(complete);
+    assert_eq!(cache.retained(), kept);
+    drop(cache.pass());
+    assert_eq!(cache.retained(), empty);
+}
 
 #[test]
 fn only_a_small_named_row_is_kept() {

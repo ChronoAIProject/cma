@@ -5,7 +5,6 @@ use crate::store::agent_log_integrity::AppendCapacity;
 use crate::store::agent_log_segments::{
     capture, incarnation,
     publication::{self, PublicationIdentity},
-    valid_digest,
     writer_admission::{Admission, AdmissionKind, PENDING_WORKER_PREFIX},
     writer_bootstrap::BootstrapPlan,
     writer_gate, writer_plan, writer_reconcile,
@@ -22,8 +21,16 @@ pub(in crate::store) mod retirement;
 mod staging;
 #[cfg(test)]
 pub(crate) mod test_hooks;
-pub(in crate::store) mod witness;
-use witness::{State, Witness};
+pub(in crate::store) use lineage::fence_replacement;
+pub(in crate::store) mod witness {
+    pub(in crate::store) use cma_core_store::agent_worker_transaction::adoption_witness::*;
+
+    // The callers of this transaction return its own error type.
+    pub(in crate::store::agent_worker_transaction) fn unresolved() -> super::ApplyError {
+        super::ApplyError::Domain(unavailable())
+    }
+}
+use witness::{identity, rules::ReplacementFence, State, Witness};
 
 pub(super) struct Source {
     current: Agent,
@@ -125,35 +132,6 @@ fn is_connection_completion(current: &Agent, mutation: &AgentWorkMutation) -> bo
         && current.conversation.last_seq == mutation.agent.conversation.last_seq
         && mutation.worktree.is_none()
         && mutation.sandbox_event.is_none()
-}
-
-fn identity(
-    mutation: &AgentWorkMutation,
-    lineage: &Binary,
-) -> Result<PublicationIdentity, ApplyError> {
-    Ok(PublicationIdentity {
-        key: format!(
-            "{PENDING_WORKER_PREFIX}{}:{}",
-            mutation.expected_agent_revision, mutation.fence
-        ),
-        fingerprint: publication::request_digest(&(
-            PENDING_WORKER_PREFIX,
-            &mutation.agent,
-            &mutation.agent_logs,
-            &mutation.sandbox_event,
-            mutation
-                .worktree
-                .as_ref()
-                .map(|v| (v.expected_revision, &v.worktree)),
-            mutation.expected_agent_revision,
-            &mutation.holder,
-            mutation.fence,
-            &mutation.appended_at,
-            lineage,
-        ))
-        .map_err(ApplyError::Domain)?,
-        appended_at: mutation.appended_at.clone(),
-    })
 }
 
 pub(super) async fn select(

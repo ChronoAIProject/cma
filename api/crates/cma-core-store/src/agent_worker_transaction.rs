@@ -1,5 +1,6 @@
 //! Own the worker transaction steps that borrow the caller's session.
 
+pub mod adoption_witness;
 pub mod contention;
 pub mod publication_log;
 pub mod retry_audit;

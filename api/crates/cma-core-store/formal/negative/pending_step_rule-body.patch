@@ -1,0 +1,7 @@
+--- a/src/agent_worker_transaction/adoption_witness/rules.rs
++++ b/src/agent_worker_transaction/adoption_witness/rules.rs
+@@ -320,3 +320,3 @@
+         );
+-    !step.stopping && !step.deleted && (startup_step(step) || restart)
++    !step.stopping && (startup_step(step) || restart)
+ }

@@ -44,13 +44,13 @@ fn live(entry: &Entry, now: Instant) -> bool {
     entry_live(remaining(entry, now))
 }
 
-// formal: blocked — Subtract the current time from the end of one entry. | Tokio Instant | The saturating subtraction yields zero at and after the end. | agent_connection_observations::tests::exact_bytes_and_fixed_age_revalidate_changed_sidecars_and_expiry
+// formal: blocked — Subtract the current time from the end of one entry. | Tokio Instant | The saturating subtraction yields zero at and after the end. | agent_connection_observations::a_kept_row_ages_out
 fn remaining(entry: &Entry, now: Instant) -> u128 {
     entry.expires.saturating_duration_since(now).as_nanos()
 }
 
 impl Default for State {
-    // formal: blocked — Reserve the whole map once and charge it to the byte budget. | Rust HashMap | The constructor receives the fixed capacity. | agent_connection_observations::tests::entry_limit_fails_open_and_expired_entries_release_exact_charges
+    // formal: blocked — Reserve the whole map once and charge it to the byte budget. | Rust HashMap | The constructor receives the fixed capacity. | agent_connection_observations::a_changed_row_replaces_its_old_entry
     fn default() -> Self {
         Self {
             entries: HashMap::with_capacity(MAX_ENTRIES),
@@ -60,7 +60,7 @@ impl Default for State {
 }
 
 impl State {
-    // formal: blocked — Remove one entry and give its exact charge back. | Rust HashMap and metrics recorder | The map returns the removed entry or nothing. | agent_connection_observations::tests::entry_limit_fails_open_and_expired_entries_release_exact_charges
+    // formal: blocked — Remove one entry and give its exact charge back. | Rust HashMap and metrics recorder | The map returns the removed entry or nothing. | agent_connection_observations::a_changed_row_replaces_its_old_entry
     fn remove(&mut self, id: &str) {
         if let Some(entry) = self.entries.remove(id) {
             self.bytes -= entry.charge;
@@ -89,7 +89,7 @@ pub struct Observations {
 }
 
 impl Observations {
-    // formal: blocked — Report the present size and start one pass. | Rust Mutex and metrics recorder | The recorder receives both sizes. | agent_connection_observations::tests::validation_errors_are_never_reused_and_failed_or_cancelled_pages_clear_state
+    // formal: blocked — Report the present size and start one pass. | Rust Mutex and metrics recorder | The recorder receives both sizes. | agent_connection_observations::an_incomplete_pass_empties_the_cache
     pub fn pass(&self) -> Pass<'_> {
         let state = self.state.lock().unwrap_or_else(|error| error.into_inner());
         metrics::gauge!("cma_agent_discovery_cache_bytes").set(state.bytes as f64);
@@ -173,14 +173,14 @@ impl Observations {
     }
 
     /// The kept entries and their charged bytes.
-    // formal: blocked — Read both sizes under one lock. | Rust Mutex | The lock guards both numbers. | store::sandbox_mongo_integration_tests::agent_worker_tests::reconciliation_context_tests::validation_reuse_tests::fresh_bytes_preserve_mutation_errors_lookahead_and_consumed_accounting
+    // formal: blocked — Read both sizes under one lock. | Rust Mutex | The lock guards both numbers. | agent_connection_observations::a_changed_row_replaces_its_old_entry
     pub fn retained(&self) -> (usize, usize) {
         let state = self.state.lock().unwrap_or_else(|error| error.into_inner());
         (state.entries.len(), state.bytes)
     }
 
     /// How many rows were validated and how many were reused.
-    // formal: blocked — Read both counters. | Rust atomics | Each counter is loaded once. | store::sandbox_mongo_integration_tests::agent_worker_tests::reconciliation_context_tests::validation_reuse_tests::fresh_bytes_preserve_mutation_errors_lookahead_and_consumed_accounting
+    // formal: blocked — Read both counters. | Rust atomics | Each counter is loaded once. | agent_connection_observations::a_changed_row_replaces_its_old_entry
     pub fn counts(&self) -> (u64, u64) {
         (
             self.validations.load(Ordering::Relaxed),
@@ -188,7 +188,7 @@ impl Observations {
         )
     }
 
-    // formal: blocked — Drop every entry and keep only the reserved map in the budget. | Rust Mutex, HashMap and metrics recorder | The map is emptied under its lock. | agent_connection_observations::tests::validation_errors_are_never_reused_and_failed_or_cancelled_pages_clear_state
+    // formal: blocked — Drop every entry and keep only the reserved map in the budget. | Rust Mutex, HashMap and metrics recorder | The map is emptied under its lock. | agent_connection_observations::an_incomplete_pass_empties_the_cache
     fn clear(&self) {
         let mut state = self.state.lock().unwrap_or_else(|error| error.into_inner());
         state.entries.clear();
