@@ -2,7 +2,7 @@ use super::*;
 use cma_sandbox_ops::{
     outbox_candidate::CANDIDATE_EFFECT_FIELDS,
     outbox_custody::{claimed_custody_write_route, unlinked_supplement},
-    outbox_custody_rules::CustodyWriteRoute,
+    outbox_custody_rules::{custody_write_matched, CustodyWriteRoute},
 };
 use cma_sandbox_ops::outbox_rules::outbox_claim_live;
 
@@ -483,7 +483,7 @@ impl OutboxDebtStore {
             CustodyWriteRoute::Ordinary => {}
         }
         let matched = write_finished_claim(&self.rows, filter, update, tx).await?;
-        if matched == 1 {
+        if custody_write_matched(matched) {
             Ok(WriteDisposition::Applied(result))
         } else {
             Ok(WriteDisposition::Superseded)
