@@ -1,5 +1,4 @@
 use cma_sandbox_domain::workspace_commit::valid_workspace_commit;
-use vstd::string::StringSliceAdditionalSpecFns;
 
 verus! {
 

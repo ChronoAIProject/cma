@@ -13,6 +13,10 @@ use crate::checkpoint::SandboxCheckpointRef;
 use crate::SandboxModelError;
 
 mod validation;
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+include!("rotation_records_spec.rs");
 pub use validation::{
     rotation_header_valid, rotation_participant_prefix, rotation_participant_valid,
     rotation_roster_valid,

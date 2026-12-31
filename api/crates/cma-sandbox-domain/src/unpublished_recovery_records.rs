@@ -12,6 +12,8 @@ use crate::runtime_binding::RuntimeBinding;
 use crate::runtime_reservation::SandboxRuntimeProvisionReservation;
 use crate::store::SandboxStoreError;
 use crate::SandboxModelError;
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
 
 /// Borrow the exact current lifecycle values from a Sandbox.
 pub struct UnpublishedRecoverySourceView<'a> {

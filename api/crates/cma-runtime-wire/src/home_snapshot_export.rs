@@ -3,6 +3,9 @@ use crate::{
     home_snapshot::{HomeSnapshotPolicy, HomeSnapshotObservation, HomeSnapshotRequest},
 };
 use serde::{Deserialize, Serialize};
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+
 pub const MAX_SNAPSHOT_EXPORT_CONVERSATIONS: usize = 256;
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
