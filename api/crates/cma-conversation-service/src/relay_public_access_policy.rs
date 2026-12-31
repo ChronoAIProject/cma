@@ -130,3 +130,25 @@ pub fn relay_browser_read(operation_id_present: bool) -> RelayPublicOperation {
     };
     RelayPublicOperation::Files(capability, false)
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum RelayPublicEntryRefusal {
+    Unavailable,
+    MissingRequester,
+}
+
+// Rule — Missing authorization configuration takes precedence. Otherwise carry the exact port and request into authorization.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures relay_public_entry_rule(&access, &request, &result)))]
+pub fn relay_public_entry<Access, Request>(
+    access: Option<Access>,
+    request: Option<Request>,
+) -> Result<(Access, Request), RelayPublicEntryRefusal> {
+    let Some(access) = access else {
+        return Err(RelayPublicEntryRefusal::Unavailable);
+    };
+    let Some(request) = request else {
+        return Err(RelayPublicEntryRefusal::MissingRequester);
+    };
+    Ok((access, request))
+}

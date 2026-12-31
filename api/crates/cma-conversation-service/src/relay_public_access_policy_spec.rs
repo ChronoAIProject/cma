@@ -67,4 +67,16 @@ pub open spec fn relay_browser_read_rule(operation_id_present: bool, operation: 
     }
 }
 
+
+pub open spec fn relay_public_entry_rule<Access, Request>(
+    access: &Option<Access>, request: &Option<Request>,
+    result: &Result<(Access, Request), RelayPublicEntryRefusal>,
+) -> bool {
+    match result {
+        Ok((port, input)) => access == &Some(*port) && request == &Some(*input),
+        Err(RelayPublicEntryRefusal::Unavailable) => access is None,
+        Err(RelayPublicEntryRefusal::MissingRequester) => access is Some && request is None,
+    }
+}
+
 }

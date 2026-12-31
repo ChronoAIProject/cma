@@ -6,8 +6,9 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use cma_conversation_service::relay_public_access_policy::{
-    relay_browser_query_key, relay_browser_read, relay_public_route,
-    RelayPublicOperation as Operation, RelayPublicRefusal as RouteRefusal, RelayPublicRoute,
+    relay_browser_query_key, relay_browser_read, relay_public_entry, relay_public_route,
+    RelayPublicEntryRefusal, RelayPublicOperation as Operation, RelayPublicRefusal as RouteRefusal,
+    RelayPublicRoute,
 };
 use layer2_core::{
     resource_access::{
@@ -54,10 +55,15 @@ pub(super) fn authorize_public<'a>(
         capture_write_target,
     });
     async move {
-        let access = access.ok_or_else(|| {
-            super::http::unavailable_with(diagnostic, Refusal::AuthorizationUnavailable)
-        })?;
-        let input = input.ok_or_else(|| StatusCode::UNAUTHORIZED.into_response())?;
+        let (access, input) =
+            relay_public_entry(access, input).map_err(|refusal| match refusal {
+                RelayPublicEntryRefusal::Unavailable => {
+                    super::http::unavailable_with(diagnostic, Refusal::AuthorizationUnavailable)
+                }
+                RelayPublicEntryRefusal::MissingRequester => {
+                    StatusCode::UNAUTHORIZED.into_response()
+                }
+            })?;
         access.authorize(input).await.map_err(|error| {
             if let (Some(diagnostic), PublicRefusal::Status(StatusCode::SERVICE_UNAVAILABLE)) =
                 (diagnostic, &error)

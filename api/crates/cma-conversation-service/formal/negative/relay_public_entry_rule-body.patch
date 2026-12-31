@@ -1,0 +1,7 @@
+--- a/src/relay_public_access_policy.rs
++++ b/src/relay_public_access_policy.rs
+@@ -147,3 +147,3 @@
+     let Some(access) = access else {
+-        return Err(RelayPublicEntryRefusal::Unavailable);
++        return Err(RelayPublicEntryRefusal::MissingRequester);
+     };

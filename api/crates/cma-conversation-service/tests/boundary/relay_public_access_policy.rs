@@ -1,6 +1,7 @@
 use cma_conversation_service::relay_public_access_policy::{
-    relay_browser_query_key, relay_browser_read, relay_public_refusal_code, relay_public_route,
-    RelayPublicOperation, RelayPublicRefusal, RelayPublicRoute,
+    relay_browser_query_key, relay_browser_read, relay_public_entry, relay_public_refusal_code,
+    relay_public_route, RelayPublicEntryRefusal, RelayPublicOperation, RelayPublicRefusal,
+    RelayPublicRoute,
 };
 use cma_types::resource_access::ResourceCapability;
 
@@ -82,5 +83,25 @@ fn keeps_the_exact_browser_read_authority() {
     assert_eq!(
         relay_browser_read(true),
         RelayPublicOperation::Files(ResourceCapability::ManageSharing, false)
+    );
+}
+
+#[test]
+fn keeps_the_exact_entry_and_unavailable_precedence() {
+    assert_eq!(
+        relay_public_entry(None::<&str>, None::<u32>),
+        Err(RelayPublicEntryRefusal::Unavailable)
+    );
+    assert_eq!(
+        relay_public_entry(None::<&str>, Some(17)),
+        Err(RelayPublicEntryRefusal::Unavailable)
+    );
+    assert_eq!(
+        relay_public_entry(Some("original port"), None::<u32>),
+        Err(RelayPublicEntryRefusal::MissingRequester)
+    );
+    assert_eq!(
+        relay_public_entry(Some("original port"), Some(17)),
+        Ok(("original port", 17))
     );
 }

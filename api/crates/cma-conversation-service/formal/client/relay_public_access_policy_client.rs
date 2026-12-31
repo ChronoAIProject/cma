@@ -1,7 +1,7 @@
 use cma_conversation_service::relay_public_access_policy::{
-    relay_browser_query_key, relay_browser_read, relay_public_refusal_code, relay_public_route,
-    relay_public_route_is,
-    RelayPublicOperation, RelayPublicRefusal, RelayPublicRoute,
+    relay_browser_query_key, relay_browser_read, relay_public_entry, relay_public_refusal_code,
+    relay_public_route, relay_public_route_is, RelayPublicEntryRefusal, RelayPublicOperation,
+    RelayPublicRefusal, RelayPublicRoute,
 };
 use cma_types::resource_access::ResourceCapability;
 use vstd::prelude::*;
@@ -58,6 +58,14 @@ pub fn check_relay_browser_read() {
     let operation = relay_browser_read(true);
     assert(default == RelayPublicOperation::Files(ResourceCapability::ViewHistory, false)); // checks relay_browser_read_rule with check_relay_browser_read in relay_public_access_policy::keeps_the_exact_browser_read_authority
     assert(operation == RelayPublicOperation::Files(ResourceCapability::ManageSharing, false));
+}
+
+
+pub fn check_relay_public_entry(port: u64, request: u32) {
+    let unavailable = relay_public_entry::<u64, u32>(None, None);
+    let missing = relay_public_entry::<u64, u32>(Some(port), None);
+    let admitted = relay_public_entry(Some(port), Some(request));
+    assert(unavailable == Err(RelayPublicEntryRefusal::Unavailable) && missing == Err(RelayPublicEntryRefusal::MissingRequester) && admitted == Ok((port, request))); // checks relay_public_entry_rule with check_relay_public_entry in relay_public_access_policy::keeps_the_exact_entry_and_unavailable_precedence
 }
 
 }
