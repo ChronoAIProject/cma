@@ -1,0 +1,5 @@
+--- a/src/agent_attachment/rules.rs
++++ b/src/agent_attachment/rules.rs
+@@ -62,1 +62,1 @@
+-    remaining == 0
++    remaining <= 1

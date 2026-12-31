@@ -797,6 +797,31 @@ items = [
     "desktop_admission::DesktopReceiverIdentity::boot",
 ]
 
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Qualify attachment staging, replay and cleanup on the retained Home volume."
+items = [
+    "attachment_rules",
+    "attachment_rules::AttachmentInode",
+    "attachment_rules::ATTACHMENT_RECORD",
+    "attachment_rules::STAGING_PROBES",
+    "attachment_rules::AttachmentChunk",
+    "attachment_rules::AttachmentChunk::End",
+    "attachment_rules::AttachmentChunk::Read",
+    "attachment_rules::AttachmentChunk::Read::remaining",
+    "attachment_rules::AttachmentChunk::TooLong",
+    "attachment_rules::attachment_cleanup",
+    "attachment_rules::attachment_regular",
+    "attachment_rules::attachment_length_matches",
+    "attachment_rules::attachment_chunk",
+    "attachment_rules::attachment_size_complete",
+    "attachment_rules::attachment_digest_matches",
+    "attachment_rules::attachment_staging_range",
+    "attachment_rules::attachment_staging_suffix",
+    "attachment_rules::attachment_mount_point",
+    "attachment_rules::attachment_fs_success",
+]
+
 [[package.metadata.cma.does_not]]
 check = "person"
 text = "Keep control-plane storage, Agent Manager public traffic, provider-specific transcript interpretation, and domain admission outside the supervisor."

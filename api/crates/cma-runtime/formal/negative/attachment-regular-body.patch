@@ -1,0 +1,5 @@
+--- a/src/agent_attachment/rules.rs
++++ b/src/agent_attachment/rules.rs
+@@ -31,1 +31,1 @@
+-    regular && links == 1
++    regular && links <= 2

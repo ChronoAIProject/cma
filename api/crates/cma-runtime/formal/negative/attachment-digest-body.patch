@@ -1,0 +1,5 @@
+--- a/src/agent_attachment/rules.rs
++++ b/src/agent_attachment/rules.rs
+@@ -67,1 +67,1 @@
+-    computed == requested
++    computed == requested && computed.len() < 64

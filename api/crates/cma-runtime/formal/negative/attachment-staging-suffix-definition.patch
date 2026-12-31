@@ -1,0 +1,5 @@
+--- a/src/agent_attachment/rules_spec.rs
++++ b/src/agent_attachment/rules_spec.rs
+@@ -38,1 +38,1 @@
+-    &&& (suffix is None) <==> attempt == 0
++    &&& attempt == 0 ==> (suffix is None)
