@@ -1,0 +1,21 @@
+verus! {
+
+pub open spec fn startup_open_action_result<Ready, Delay, Wake, Skill, Worktree, Write>(
+    observed: Result<Ready, StartupOpenFailure<Delay, Wake, Skill, Worktree, Write>>,
+    action: StartupOpenAction<Ready, Delay, Wake, Skill, Worktree, Write>,
+) -> bool {
+    &&& (action matches StartupOpenAction::Return(Ok(ready)) ==> observed == Ok(ready))
+    &&& (action matches StartupOpenAction::Return(Err(error)) ==> observed == Err(StartupOpenFailure::Effect(error)))
+    &&& (action is Return <==> (observed is Ok || observed matches Err(StartupOpenFailure::Effect(_))))
+    &&& (action is RecordHold <==> observed is Err && observed->Err_0 is StartupHold)
+    &&& (action matches StartupOpenAction::RecordWorktree(evidence, error) ==>
+        observed == Err(StartupOpenFailure::Worktree(evidence)) && error is Fatal)
+    &&& (action matches StartupOpenAction::RecordSkill(evidence, error) ==>
+        observed == Err(StartupOpenFailure::Skill(evidence)) && error is Fatal)
+    &&& (action matches StartupOpenAction::Stop(stop, error) ==> error is CustodyLost && (
+        (stop == Ok(Outcome::StaleFence) && observed is Err && observed->Err_0 is StaleFence)
+        || (stop == Ok(Outcome::Superseded) && observed is Err && observed->Err_0 is Superseded)
+        || (stop matches Err(original) && observed == Err(StartupOpenFailure::Write(original)))))
+}
+
+}

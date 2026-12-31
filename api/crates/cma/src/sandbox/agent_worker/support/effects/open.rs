@@ -1,5 +1,6 @@
 use std::time::Duration;
 
+use cma_operation_runner::fenced_timeout::startup_open::StartupOpenFailure;
 use cma_operation_runner::fenced_timeout::{
     require_startup_open_material, require_startup_open_pin, startup_agent_slot,
     startup_notice_action, startup_notice_reply_matches, startup_open_ready_from_response,
@@ -34,7 +35,7 @@ mod direct;
 
 impl From<PhaseBError> for AgentOpenError {
     fn from(error: PhaseBError) -> Self {
-        Self::Effect(error)
+        Self(StartupOpenFailure::Effect(error))
     }
 }
 impl From<SandboxStoreError> for AgentOpenError {
@@ -52,11 +53,11 @@ impl From<SandboxStoreError> for AgentOpenError {
 impl From<AdapterError> for AgentOpenError {
     fn from(error: AdapterError) -> Self {
         match error {
-            AdapterError::StaleFence { .. } => Self::StaleFence,
-            AdapterError::AccessRevoked => Self::Superseded,
+            AdapterError::StaleFence { .. } => Self(StartupOpenFailure::StaleFence),
+            AdapterError::AccessRevoked => Self(StartupOpenFailure::Superseded),
             error @ AdapterError::RuntimeStartupHold(_) => {
                 ledger_telemetry::observe(&adapter_failure(error));
-                Self::StartupHold
+                Self(StartupOpenFailure::StartupHold)
             }
             error @ AdapterError::RuntimeLedgerHold(_) => {
                 ledger_telemetry::observe(&adapter_failure(error));
@@ -86,11 +87,11 @@ impl AgentOperationClaim {
             startup_agent_slot(&self.context.quiescence_target).ok_or(PhaseBError::Fatal)?;
         let material = require_startup_open_material(persistence.open_material().await)
             .map_err(|refusal| match refusal {
-                StartupOpenMaterialRefusal::StaleFence => AgentOpenError::StaleFence,
+                StartupOpenMaterialRefusal::StaleFence => AgentOpenError(StartupOpenFailure::StaleFence),
                 StartupOpenMaterialRefusal::Store(error) => error.into(),
             })?;
         if !scope_is_current() {
-            return Err(AgentOpenError::Superseded);
+            return Err(AgentOpenError(StartupOpenFailure::Superseded));
         }
         let key = self
             .context
@@ -112,7 +113,7 @@ impl AgentOperationClaim {
         if !self.matches_provenance(&provenance, authority_fence) {
             return Err(PhaseBError::Fatal.into());
         }
-        let startup = self.startup.as_deref().ok_or(AgentOpenError::Superseded)?;
+        let startup = self.startup.as_deref().ok_or(AgentOpenError(StartupOpenFailure::Superseded))?;
         let work = &startup.agent.work;
         if work.resolved_skills.is_none()
             && (work
@@ -124,7 +125,7 @@ impl AgentOperationClaim {
                     .iter()
                     .any(|debt| debt.effect == AgentEffect::MaterializeHome))
         {
-            return Err(AgentOpenError::Skill(StartupSkillFailure::Missing));
+            return Err(AgentOpenError(StartupOpenFailure::Skill(StartupSkillFailure::Missing)));
         }
         let mut timing = StartupTiming::new(&startup.agent);
         let conversation_generation =
@@ -144,7 +145,7 @@ impl AgentOperationClaim {
                     .iter()
                     .all(|skill| valid_runtime_skill_locator(&skill.source_url))
                 {
-                    return Err(AgentOpenError::Skill(StartupSkillFailure::Invalid));
+                    return Err(AgentOpenError(StartupOpenFailure::Skill(StartupSkillFailure::Invalid)));
                 }
                 (payload, None)
             }
@@ -156,10 +157,10 @@ impl AgentOperationClaim {
                         PhaseBError::RetryAfter(Duration::from_millis(250)).into()
                     }
                     AgentSkillResolutionError::NotFound(_) => {
-                        AgentOpenError::Skill(StartupSkillFailure::NotFound)
+                        AgentOpenError(StartupOpenFailure::Skill(StartupSkillFailure::NotFound))
                     }
                     AgentSkillResolutionError::Invalid(_) => {
-                        AgentOpenError::Skill(StartupSkillFailure::Invalid)
+                        AgentOpenError(StartupOpenFailure::Skill(StartupSkillFailure::Invalid))
                     }
                 };
                 let resolved = match &startup.agent.work.resolved_skills {
@@ -178,7 +179,7 @@ impl AgentOperationClaim {
                 crate::sandbox::agent_worker::support::mapping::validate_runtime_skills(
                     &resolved, &skills,
                 )
-                .map_err(|_| AgentOpenError::Skill(StartupSkillFailure::Invalid))?;
+                .map_err(|_| AgentOpenError(StartupOpenFailure::Skill(StartupSkillFailure::Invalid)))?;
                 let home = AgentHomeRequest::new(
                     key.as_str(),
                     options.clone(),
@@ -221,16 +222,16 @@ impl AgentOperationClaim {
             )
             .await;
         require_startup_open_pin(written).map_err(|refusal| match refusal {
-            StartupOpenPinRefusal::StaleFence => AgentOpenError::StaleFence,
-            StartupOpenPinRefusal::Superseded => AgentOpenError::Superseded,
+            StartupOpenPinRefusal::StaleFence => AgentOpenError(StartupOpenFailure::StaleFence),
+            StartupOpenPinRefusal::Superseded => AgentOpenError(StartupOpenFailure::Superseded),
             StartupOpenPinRefusal::Store(error) => match error {
                 SandboxStoreError::InvalidTransaction(INVALID_SKILL_PIN) => {
-                    AgentOpenError::Skill(StartupSkillFailure::Invalid)
+                    AgentOpenError(StartupOpenFailure::Skill(StartupSkillFailure::Invalid))
                 }
                 SandboxStoreError::Conflict => error.into(),
                 // Unknown publication requires durable readback before this
                 // claim may retry or start rollback.
-                error => AgentOpenError::Write(error),
+                error => AgentOpenError(StartupOpenFailure::Write(error)),
             },
         })?;
         timing.completed("open_intent");
@@ -239,7 +240,7 @@ impl AgentOperationClaim {
         let request = OpenAgentCompleteRequest::new_v4(authority_fence, payload, provenance);
         let open_permits = worker.acquire_open_permits(&self.context.sandbox_id).await;
         if !scope_is_current() {
-            return Err(AgentOpenError::Superseded);
+            return Err(AgentOpenError(StartupOpenFailure::Superseded));
         }
         let adapter = worker.dependencies.adapter.as_ref();
         let route = startup_open_route(
@@ -262,14 +263,14 @@ impl AgentOperationClaim {
             reply
         } else {
             if !scope_is_current() {
-                return Err(AgentOpenError::Superseded);
+                return Err(AgentOpenError(StartupOpenFailure::Superseded));
             }
             let runtime = self
                 .inspect_claimed_runtime(worker, &self.context.lease)
                 .await?;
             timing.completed("open_context");
             if !scope_is_current() {
-                return Err(AgentOpenError::Superseded);
+                return Err(AgentOpenError(StartupOpenFailure::Superseded));
             }
             let opening = open_agent_once(adapter, &runtime, &request, options);
             if matches!(route, StartupOpenRoute::InspectWithNotice) {
@@ -287,7 +288,7 @@ impl AgentOperationClaim {
                     loop {
                         checks.tick().await;
                         if !scope_is_current() {
-                            return AgentOpenError::Superseded;
+                            return AgentOpenError(StartupOpenFailure::Superseded);
                         }
                         let reply = match adapter.read_open_agent_notice(&runtime, &notice).await {
                             Ok(reply) => reply,
@@ -298,7 +299,7 @@ impl AgentOperationClaim {
                             notice.request_identity(),
                             reply.reply_evidence(),
                         ) {
-                            return AgentOpenError::Effect(PhaseBError::Fatal);
+                            return AgentOpenError(StartupOpenFailure::Effect(PhaseBError::Fatal));
                         }
                         let Some(challenge) = reply.receipt.notice else {
                             continue;
@@ -312,16 +313,16 @@ impl AgentOperationClaim {
                                     return std::future::pending().await;
                                 }
                                 StartupNoticeAction::Superseded => {
-                                    return AgentOpenError::Superseded
+                                    return AgentOpenError(StartupOpenFailure::Superseded)
                                 }
                                 StartupNoticeAction::StaleFence => {
-                                    return AgentOpenError::StaleFence
+                                    return AgentOpenError(StartupOpenFailure::StaleFence)
                                 }
                             },
                             Err(
                                 SandboxStoreError::Conflict | SandboxStoreError::Unavailable(_),
                             ) => {}
-                            Err(error) => return AgentOpenError::Write(error),
+                            Err(error) => return AgentOpenError(StartupOpenFailure::Write(error)),
                         }
                     }
                 };
@@ -338,12 +339,12 @@ impl AgentOperationClaim {
             // Only the Open receiver can attest that checkout ended before Home or launch.
             if let AdapterError::Rejected(message) = &error {
                 if let Some(detail) = message.strip_prefix("agent_worktree_checkout_retained: ") {
-                    return AgentOpenError::Worktree(StartupWorktreeRefusal {
+                    return AgentOpenError(StartupOpenFailure::Worktree(StartupWorktreeRefusal {
                         effect_key: key.to_string(),
                         request_sha256: open_request_sha256.clone(),
                         detail: detail.to_owned(),
                         observed_on_purge: false,
-                    });
+                    }));
                 }
             }
             error.into()
@@ -357,7 +358,7 @@ impl AgentOperationClaim {
             &open_request_sha256,
         )?;
         if !scope_is_current() {
-            return Err(AgentOpenError::Superseded);
+            return Err(AgentOpenError(StartupOpenFailure::Superseded));
         }
         // Desktop preparation happens inside the same custody and timeout
         // boundary as Open, before Ready can release the original command.

@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/startup_open.rs
++++ b/src/fenced_timeout/startup_open.rs
+@@ -52,3 +52,3 @@
+         Err(StartupOpenFailure::StaleFence) => {
+-            StartupOpenAction::Stop(Ok(Outcome::StaleFence), PhaseBError::CustodyLost)
++            StartupOpenAction::Stop(Ok(Outcome::Superseded), PhaseBError::CustodyLost)
+         }

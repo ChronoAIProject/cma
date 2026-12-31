@@ -2,6 +2,9 @@ use std::collections::BTreeSet;
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, SystemTime};
 
+use cma_operation_runner::fenced_timeout::startup_open::{
+    startup_open_action, StartupOpenAction, StartupOpenFailure,
+};
 use cma_operation_runner::fenced_timeout::{
     advance_wall_time_ms, phase_b_budget_ms, startup_active_watch, startup_attempt_completion,
     startup_custody_disposition,
@@ -64,15 +67,13 @@ pub(crate) struct AgentPurgePlan {
     pub(crate) open_payload_sha256: Option<String>,
 }
 #[derive(Debug)]
-pub(crate) enum AgentOpenError {
-    Effect(PhaseBError),
-    StartupHold,
-    Worktree(crate::store::startup_open::StartupWorktreeRefusal),
-    Skill(crate::store::startup_open::StartupSkillFailure),
-    Write(SandboxStoreError),
-    StaleFence,
-    Superseded,
-}
+pub(crate) struct AgentOpenError(StartupOpenFailure<
+    Duration,
+    Instant,
+    crate::store::startup_open::StartupSkillFailure,
+    crate::store::startup_open::StartupWorktreeRefusal,
+    SandboxStoreError,
+>);
 /// Only a reply that matches the admitted open can reach Ready publication.
 #[derive(Debug)]
 pub(crate) struct VerifiedAgentOpen(AgentStartupReady);
@@ -170,7 +171,7 @@ impl AgentOperationClaim {
         })
     }
 
-    // formal: blocked — Apply receiver::agent_worker_route and receiver::agent_stop_workspace before control dispatch, and startup_custody_plan before startup custody and receiver tracking. Use advance_wall_time_ms, wall_budget_open and FencedTimeoutGuard for timed effects, and startup_receipt_to_record before retaining the committed receipt. | sandbox::agent_worker_tests::first_message_contention_tests::completed_open_cannot_publish_after_parent_or_lease_custody_changes
+    // formal: blocked — Apply receiver::agent_worker_route, receiver::agent_stop_workspace and startup_custody_plan before dispatch. Apply fenced_timeout::startup_open::startup_open_action to the Open result inside FencedTimeoutGuard, then use startup_receipt_to_record before retaining Ready. | sandbox::agent_worker_tests::first_message_contention_tests::completed_open_cannot_publish_after_parent_or_lease_custody_changes
     pub(in crate::sandbox::agent_worker) async fn execute(
         &self,
         worker: &AgentWorker,
@@ -288,20 +289,26 @@ impl AgentOperationClaim {
                         () = wait_for_startup_custody_loss(&executing_watch, &clock) => return stop(Ok(Outcome::StaleFence)),
                         r = self.open(worker, &registered.codex_config, persistence.as_ref(), &may_act) => r,
                     };
-                    match opened {
-                        Ok(receipt) => Ok(receipt),
-                        Err(AgentOpenError::Effect(e)) => Err(e),
-                        Err(AgentOpenError::Skill(f)) => { persistence.observe_startup_skill_failure(f); Err(PhaseBError::Fatal) }
-                        Err(AgentOpenError::Worktree(r)) => { persistence.observe_worktree_refusal(r); Err(PhaseBError::Fatal) }
-                        Err(AgentOpenError::StartupHold) => {
+                    match startup_open_action(opened.map_err(|AgentOpenError(failure)| failure)) {
+                        StartupOpenAction::Return(result) => result,
+                        StartupOpenAction::RecordSkill(failure, error) => {
+                            persistence.observe_startup_skill_failure(failure);
+                            Err(error)
+                        }
+                        StartupOpenAction::RecordWorktree(refusal, error) => {
+                            persistence.observe_worktree_refusal(refusal);
+                            Err(error)
+                        }
+                        StartupOpenAction::RecordHold => {
                             use layer2_core::sandbox::store::{AGENT_RUNTIME_STARTUP_HOLD, AGENT_RUNTIME_STARTUP_HOLD_DETAIL};
                             let delay = worker.failure_retry_delay(&startup.agent, &super::WorkerFailure::retryable(AGENT_RUNTIME_STARTUP_HOLD, AGENT_RUNTIME_STARTUP_HOLD_DETAIL));
                             persistence.observe_startup_hold(advance_wall_time_ms(clock(), delay.as_millis()));
                             Err(PhaseBError::RetryAfter(delay))
                         }
-                        Err(AgentOpenError::StaleFence) => stop(Ok(Outcome::StaleFence)),
-                        Err(AgentOpenError::Superseded) => stop(Ok(Outcome::Superseded)),
-                        Err(AgentOpenError::Write(e)) => stop(Err(e)),
+                        StartupOpenAction::Stop(result, error) => {
+                            let _ = stopped.set(result);
+                            Err(error)
+                        }
                     }
                 },
                 async |rollback| {

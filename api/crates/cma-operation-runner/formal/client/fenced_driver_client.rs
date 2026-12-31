@@ -19,6 +19,10 @@ use cma_operation_runner::fenced_timeout::{
     StartupPurgeCustody, StartupPurgeReservation, StartupSnapshotAction, StartupTransactionOutcome,
     StartupReadCompletion, StartupRollbackAdmission, StartupRollbackFailureEvidence, StartupWriteCompletion,
 };
+use cma_operation_runner::fenced_timeout::startup_open::{
+    startup_open_action, StartupOpenAction, StartupOpenFailure,
+};
+use cma_operation_runner::fenced_timeout::PhaseBError as StartupPhaseError;
 use cma_operation_runner::ownership::OwnerIdentity as StartupStoreOwnerIdentity;
 use cma_operation_runner::fenced_timeout::{
     startup_attempt_completion, startup_ready_confirmation, StartupAttemptCompletion,
@@ -33,6 +37,28 @@ use cma_sandbox_domain::lease::{LeaseObservation as StartupLeaseObservation, OpE
 use cma_kit_mongo::transactions::CommitResolution as StartupCommitResolution;
 
 verus! {
+
+pub fn check_startup_open_action(observed: Result<u8, StartupOpenFailure<u8, u8, u8, u8, u8>>) {
+    let ghost original = observed;
+    let action = startup_open_action(observed);
+    let ghost stale = original is Err && original->Err_0 is StaleFence ==>
+        action == StartupOpenAction::Stop(Ok(TimeoutOutcome::StaleFence), StartupPhaseError::CustodyLost);
+    assert(stale); // checks startup_open_action_result with check_startup_open_action in fenced_timeout::driver::startup_open_preserves_each_receipt_and_refusal
+    assert(original matches Err(StartupOpenFailure::Write(error)) ==>
+        action == StartupOpenAction::Stop(Err(error), StartupPhaseError::CustodyLost));
+    assert(original matches Err(StartupOpenFailure::Skill(evidence)) ==>
+        action == StartupOpenAction::RecordSkill(evidence, StartupPhaseError::Fatal));
+    assert(original matches Err(StartupOpenFailure::Worktree(evidence)) ==>
+        action == StartupOpenAction::RecordWorktree(evidence, StartupPhaseError::Fatal));
+    let ready = startup_open_action(Ok::<u8, StartupOpenFailure<u8, u8, u8, u8, u8>>(7));
+    let failed = startup_open_action(Err::<u8, _>(StartupOpenFailure::<u8, u8, u8, u8, u8>::Effect(StartupPhaseError::RetryAfter(9))));
+    let held = startup_open_action(Err::<u8, _>(StartupOpenFailure::<u8, u8, u8, u8, u8>::StartupHold));
+    let replaced = startup_open_action(Err::<u8, _>(StartupOpenFailure::<u8, u8, u8, u8, u8>::Superseded));
+    assert(ready == StartupOpenAction::Return(Ok(7)));
+    assert(failed == StartupOpenAction::Return(Err(StartupPhaseError::RetryAfter(9))));
+    assert(held == StartupOpenAction::RecordHold);
+    assert(replaced == StartupOpenAction::Stop(Ok(TimeoutOutcome::Superseded), StartupPhaseError::CustodyLost));
+}
 
 pub fn check_startup_attempt_completion<S>(stop: Option<S>, outcome: TimeoutOutcome) {
     let ghost original = stop;

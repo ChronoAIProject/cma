@@ -9,6 +9,7 @@ pub mod pause;
 pub mod pause_rules;
 pub mod revive;
 pub mod revive_rules;
+pub mod startup_open;
 
 pub use context::{
     projected_provider_object, OperationContext, OperationResource, ProviderObjectVersion,

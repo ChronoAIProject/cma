@@ -1,3 +1,4 @@
+use cma_operation_runner::fenced_timeout::startup_open::StartupOpenFailure;
 use cma_operation_runner::receiver::{startup_direct_confirmation, startup_lease_is_successor};
 use cma_sandbox_ops::agent_worker::direct_open_rules::direct_open_hydration;
 use layer2_core::sandbox::store::AgentStartupClaim;
@@ -91,7 +92,7 @@ impl AgentOperationClaim {
         worker.observe_runtime_startup(&startup.sandbox, started, &reply);
         if startup_direct_confirmation(&lease, &reply) {
             if !scope_is_current() {
-                return Err(AgentOpenError::Superseded);
+                return Err(AgentOpenError(StartupOpenFailure::Superseded));
             }
             worker
                 .confirm_inspection(&startup.agent, &startup.sandbox, &self.context.lease)

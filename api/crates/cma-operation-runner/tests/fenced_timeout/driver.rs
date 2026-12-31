@@ -20,6 +20,56 @@ use std::{collections::VecDeque, sync::Mutex};
 use tokio::time::Instant;
 
 #[test]
+fn startup_open_preserves_each_receipt_and_refusal() {
+    use cma_operation_runner::fenced_timeout::startup_open::{
+        startup_open_action, StartupOpenAction, StartupOpenFailure,
+    };
+    use cma_operation_runner::fenced_timeout::PhaseBError as TimedError;
+
+    type OpenFailure = StartupOpenFailure<u64, i64, String, String, String>;
+
+    for (observed, expected) in [
+        (Ok(17), StartupOpenAction::Return(Ok(17))),
+        (
+            Err(OpenFailure::Effect(TimedError::RetryNativeHomeAt {
+                ready_at: 91,
+                class: Some("existing class"),
+            })),
+            StartupOpenAction::Return(Err(TimedError::RetryNativeHomeAt {
+                ready_at: 91,
+                class: Some("existing class"),
+            })),
+        ),
+        (
+            Err(OpenFailure::StartupHold),
+            StartupOpenAction::RecordHold,
+        ),
+        (
+            Err(OpenFailure::Worktree("original checkout refusal".into())),
+            StartupOpenAction::RecordWorktree("original checkout refusal".into(), TimedError::Fatal),
+        ),
+        (
+            Err(OpenFailure::Skill("original skill failure".into())),
+            StartupOpenAction::RecordSkill("original skill failure".into(), TimedError::Fatal),
+        ),
+        (
+            Err(OpenFailure::StaleFence),
+            StartupOpenAction::Stop(Ok(Outcome::StaleFence), TimedError::CustodyLost),
+        ),
+        (
+            Err(OpenFailure::Superseded),
+            StartupOpenAction::Stop(Ok(Outcome::Superseded), TimedError::CustodyLost),
+        ),
+        (
+            Err(OpenFailure::Write("unknown write confirmation".into())),
+            StartupOpenAction::Stop(Err("unknown write confirmation".into()), TimedError::CustodyLost),
+        ),
+    ] {
+        assert_eq!(startup_open_action(observed), expected);
+    }
+}
+
+#[test]
 fn startup_stop_takes_precedence_over_ready_attachment() {
     use cma_operation_runner::fenced_timeout::{startup_attempt_completion, StartupAttemptCompletion};
 
