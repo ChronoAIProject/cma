@@ -1,3 +1,6 @@
+#[path = "owner_grant_fence_client.rs"]
+mod owner_grant_fence_client;
+
 #[path = "account_access_client.rs"]
 mod account_access_client;
 

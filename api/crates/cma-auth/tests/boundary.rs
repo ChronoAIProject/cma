@@ -1,3 +1,6 @@
+#[path = "boundary/owner_grant_fence.rs"]
+mod owner_grant_fence;
+
 #[path = "boundary/account_access.rs"]
 mod account_access;
 
