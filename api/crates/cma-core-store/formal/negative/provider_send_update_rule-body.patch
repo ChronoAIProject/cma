@@ -1,0 +1,7 @@
+--- a/src/create_rollback/create_allocation_dispatch/rules.rs
++++ b/src/create_rollback/create_allocation_dispatch/rules.rs
+@@ -479,3 +479,3 @@
+         lease_expiry_path: "$op_lease.lease_until_ms",
+-        strict_before: "$lt",
++        strict_before: "$lte",
+         renewal_tick_ms,

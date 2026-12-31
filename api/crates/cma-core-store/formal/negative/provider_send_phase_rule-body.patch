@@ -1,0 +1,7 @@
+--- a/src/create_rollback/create_allocation_dispatch/rules.rs
++++ b/src/create_rollback/create_allocation_dispatch/rules.rs
+@@ -437,3 +437,3 @@
+ pub fn send_phase_is_open(phase: OpExecPhase) -> bool {
+-    matches!(phase, OpExecPhase::Executing)
++    matches!(phase, OpExecPhase::FencingRollback)
+ }

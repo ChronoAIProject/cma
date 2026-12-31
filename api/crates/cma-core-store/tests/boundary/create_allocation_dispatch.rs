@@ -5,10 +5,11 @@ use cma_core_store::{
         rules::{
             cold_allocation_name_matches, provider_journal_record_matches, provider_journal_slot,
             provider_live_authority, provider_post_identity_matches, provider_post_read,
-            provider_receipt_authority, provider_receipt_matches, provider_receipt_update,
-            provider_receipt_write, AllocationIdentity, ColdDispatch, JournalSlot,
-            ProviderPostIdentity, ProviderReceiptObservation, ProviderReceiptWrite,
-            ReceiptEquality,
+            provider_post_replay, provider_receipt_authority, provider_receipt_matches,
+            provider_receipt_update, provider_receipt_write, provider_send_update,
+            send_acknowledgement, send_phase_is_open, AllocationIdentity, ColdDispatch,
+            JournalSlot, ProviderPostIdentity, ProviderPostReplay, ProviderReceiptObservation,
+            ProviderReceiptWrite, ProviderSendObservation, ReceiptEquality, SendAcknowledgement,
         },
     },
     CoreStore,
@@ -399,6 +400,75 @@ fn provider_receipt_replay_uses_original_observation() {
                 })
             ),
             expected
+        );
+    }
+}
+
+#[test]
+fn send_right_is_closed_during_rollback() {
+    assert!(send_phase_is_open(OpExecPhase::Executing));
+    assert!(!send_phase_is_open(OpExecPhase::FencingRollback));
+}
+
+#[test]
+fn provider_send_keeps_the_original_post_and_lease_paths() {
+    let claim = provider_send_update(true, &"original-claim", 1000);
+    assert_eq!(claim.post, &"original-claim");
+    assert_eq!(claim.slot, "op_create_provider_posts.claim");
+    assert_eq!(claim.entry, "claim");
+
+    let sandbox = provider_send_update(false, &"original-sandbox", 31);
+    assert_eq!(sandbox.post, &"original-sandbox");
+    assert_eq!(sandbox.slot, "op_create_provider_posts.sandbox");
+    assert_eq!(sandbox.entry, "sandbox");
+
+    for (plan, tick) in [(claim, 1000), (sandbox, 31)] {
+        assert_eq!(plan.journal_field, "op_create_provider_posts");
+        assert_eq!(plan.journal_path, "$op_create_provider_posts");
+        assert_eq!(plan.missing_type, "missing");
+        assert_eq!(plan.object_type, "object");
+        assert_eq!(plan.server_time, "$$NOW");
+        assert_eq!(plan.deadline_path, "$op_lease.deadline_at_ms");
+        assert_eq!(plan.lease_expiry_path, "$op_lease.lease_until_ms");
+        assert_eq!(plan.strict_before, "$lt");
+        assert_eq!(plan.renewal_tick_ms, tick);
+    }
+}
+
+#[test]
+fn send_acknowledgement_preserves_exact_write_counts() {
+    for (modified, matched, expected) in [
+        (1, 1, SendAcknowledgement::Send),
+        (1, 0, SendAcknowledgement::Send),
+        (0, 1, SendAcknowledgement::RenewLease),
+        (2, 1, SendAcknowledgement::RenewLease),
+        (0, 0, SendAcknowledgement::ReadExistingPost),
+        (2, 2, SendAcknowledgement::ReadExistingPost),
+    ] {
+        assert_eq!(send_acknowledgement(modified, matched), expected);
+    }
+}
+
+#[test]
+fn provider_replay_preserves_stored_outcomes() {
+    assert_eq!(
+        provider_post_replay::<u32>(None),
+        ProviderPostReplay::Closed
+    );
+    assert_eq!(
+        provider_post_replay(Some(ProviderSendObservation::<u32> {
+            refused: true,
+            object: None
+        })),
+        ProviderPostReplay::Refused,
+    );
+    for object in [None, Some(23)] {
+        assert_eq!(
+            provider_post_replay(Some(ProviderSendObservation {
+                refused: false,
+                object
+            })),
+            ProviderPostReplay::Observe { object },
         );
     }
 }
