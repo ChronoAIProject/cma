@@ -290,6 +290,21 @@ async fn credit_adapter_retains_a_newer_hint_through_stale_answers_and_unknown()
         .unwrap()
         .is_none());
     assert_eq!(store.read(PAYER).await.unwrap(), observed);
+    let expired = observed.last.unwrap().valid_until_ms;
+    let mut session = snapshot(&f.replica).await;
+    let unknown = CreditPreflight {
+        payer: payer.clone(),
+        start: CreditStart::Ordinary,
+        read: CreditRead::Unknown,
+    };
+    assert_eq!(
+        f.replica
+            .read_admission_in_session(&mut session, &payer, &unknown, expired + 86_400_000)
+            .await
+            .unwrap(),
+        CreditAdmission::Allowed,
+    );
+    session.abort_transaction().await.unwrap();
 
     f.peer
         .respond(StatusCode::OK, answer(8, "normal", "available"));
@@ -613,6 +628,38 @@ async fn credit_exhaustion_notices_use_the_exact_episode_and_skip_wallet_holds()
     assert_eq!(restriction.restricted_since_revision, Some(7));
     assert_eq!(items.count_documents(doc! {}).await.unwrap(), 0);
 
+    let store = f.replica.store(&f.replica.database);
+    let held = store.read(PAYER).await.unwrap();
+    f.peer.respond(StatusCode::SERVICE_UNAVAILABLE, Value::Null);
+    assert!(f
+        .replica
+        .refresh_restriction(&payer)
+        .await
+        .unwrap()
+        .is_none());
+    let wake = f
+        .replica
+        .preflight(&payer, CreditStart::FreshRuntime)
+        .await
+        .unwrap();
+    assert_eq!(wake.read, CreditRead::Unknown);
+    assert_eq!(
+        read_admission(&f.replica, &payer, &wake).await,
+        CreditAdmission::Unavailable
+    );
+    let ordinary = f
+        .replica
+        .preflight(&payer, CreditStart::Ordinary)
+        .await
+        .unwrap();
+    assert_eq!(ordinary.read, CreditRead::Unknown);
+    assert_eq!(
+        read_admission(&f.replica, &payer, &ordinary).await,
+        CreditAdmission::Restricted
+    );
+    assert_eq!(store.read(PAYER).await.unwrap(), held);
+    assert_eq!(items.count_documents(doc! {}).await.unwrap(), 0);
+
     let mut exhausted = answer(8, "restricted", "credits_exhausted");
     exhausted["restricted_since_revision"] = json!("7");
     f.peer.respond(StatusCode::OK, exhausted);
@@ -634,6 +681,36 @@ async fn credit_exhaustion_notices_use_the_exact_episode_and_skip_wallet_holds()
         .unwrap()
         .unwrap();
     assert_eq!(item.get_str("recipient").unwrap(), PAYER);
+
+    // The next Revive preflight must ask again even after a 503 with a retained refusal.
+    f.peer.respond(StatusCode::SERVICE_UNAVAILABLE, Value::Null);
+    let denied = f
+        .replica
+        .preflight(&payer, CreditStart::FreshRuntime)
+        .await
+        .unwrap();
+    assert_eq!(denied.read, CreditRead::Unknown);
+    assert_eq!(
+        read_admission(&f.replica, &payer, &denied).await,
+        CreditAdmission::Unavailable
+    );
+    let reads = f.peer.reads.load(Ordering::Relaxed);
+    f.peer.respond(StatusCode::OK, answer(9, "normal", "available"));
+    let renewed = f
+        .replica
+        .preflight(&payer, CreditStart::FreshRuntime)
+        .await
+        .unwrap();
+    assert!(matches!(
+        renewed.read,
+        CreditRead::Refreshed(CreditObservation { revision: 9, .. })
+    ));
+    assert_eq!(
+        read_admission(&f.replica, &payer, &renewed).await,
+        CreditAdmission::Allowed
+    );
+    assert_eq!(f.peer.reads.load(Ordering::Relaxed), reads + 1);
+    assert_eq!(items.count_documents(doc! {}).await.unwrap(), 1);
     f.finish().await;
 }
 

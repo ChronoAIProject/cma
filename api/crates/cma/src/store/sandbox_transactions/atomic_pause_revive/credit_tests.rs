@@ -356,16 +356,23 @@ async fn credit_pause_requires_current_standing_and_replays_exact_target() {
         .unwrap();
     assert_eq!(row.get_str("op_pause_cause").unwrap(), "credit_stop");
 
+    save_answer(&peer, &active.owner, 12, CreditState::Restricted, Some(11)).await;
+    let same_episode = store
+        .refresh_credit_pause(&active.owner)
+        .await
+        .unwrap()
+        .unwrap();
     standing.allow_fence.store(false, Ordering::SeqCst);
     assert_eq!(
         store
-            .admit_owner_credit_pause(&target, authority, &[])
+            .admit_owner_credit_pause(&target, same_episode, &[])
             .await
             .unwrap(),
         Admitted
     );
     assert_eq!(standing.fenced.load(Ordering::SeqCst), 4);
     assert_eq!(fences.count_documents(doc! {}).await.unwrap(), 1);
+    assert_eq!(store.get_sandbox(&active.id).await.unwrap(), Some(pausing));
     assert_eq!(
         store.sandbox_events(&active.id, 0, 20).await.unwrap(),
         events
