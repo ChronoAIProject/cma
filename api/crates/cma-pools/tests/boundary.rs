@@ -26,6 +26,80 @@ mod released_runtime;
 mod warm_pool;
 
 #[test]
+fn prepared_ready_claim_step_preserves_the_exact_receiver() {
+    use cma_pools::prepared_ready_age::{
+        plan_prepared_ready_claim_step, PreparedReadyAge, PreparedReadyClaimStep::*,
+        PreparedReceiverObservation::*,
+    };
+    let token = Held {
+        fence: 3,
+        token: "stored-token",
+    };
+    for (proof, lease, receiver, expected) in [
+        (PreparedReadyAge::Refuse, None, Unread, RefuseProof),
+        (PreparedReadyAge::Fresh, None, Unread, ReadLease),
+        (PreparedReadyAge::Fresh, Some(11), token, Busy),
+        (PreparedReadyAge::Fresh, Some(10), Unread, ReadReceiver),
+        (PreparedReadyAge::Refresh, Some(10), Missing, RefuseReceiver),
+        (PreparedReadyAge::Refresh, Some(10), token, Refresh),
+        (
+            PreparedReadyAge::Fresh,
+            Some(10),
+            token,
+            Claim {
+                fence: 3,
+                token: "stored-token",
+            },
+        ),
+    ] {
+        assert_eq!(
+            plan_prepared_ready_claim_step(proof, 10, lease, receiver),
+            expected
+        );
+    }
+}
+
+#[test]
+fn prepared_ready_search_retains_the_first_refresh() {
+    use cma_pools::prepared_ready_age::{
+        finish_prepared_ready_search, first_prepared_refresh, PreparedReadyRefresh,
+        PreparedReadySearch,
+    };
+    assert!(matches!(
+        first_prepared_refresh(Some("first")),
+        PreparedReadyRefresh::Keep("first")
+    ));
+    assert!(matches!(
+        first_prepared_refresh(None::<&str>),
+        PreparedReadyRefresh::Record
+    ));
+    assert!(matches!(
+        finish_prepared_ready_search(Some("first"), true, "miss"),
+        PreparedReadySearch::Refresh("first")
+    ));
+    assert!(matches!(
+        finish_prepared_ready_search(None::<&str>, true, "miss"),
+        PreparedReadySearch::Busy
+    ));
+    assert!(matches!(
+        finish_prepared_ready_search(None::<&str>, false, "last"),
+        PreparedReadySearch::Miss("last")
+    ));
+}
+
+#[test]
+fn prepared_ready_age_refuses_future_and_requires_a_stale_refresher() {
+    use cma_pools::prepared_ready_age::{plan_prepared_ready_age, PreparedReadyAge::*};
+
+    assert_eq!(plan_prepared_ready_age(100, 101, true), Refuse);
+    assert_eq!(plan_prepared_ready_age(100, 100, false), Fresh);
+    assert_eq!(plan_prepared_ready_age(100, 55, false), Fresh);
+    assert_eq!(plan_prepared_ready_age(100, 54, true), Refresh);
+    assert_eq!(plan_prepared_ready_age(100, 54, false), Refuse);
+    assert_eq!(plan_prepared_ready_age(u64::MAX, 0, true), Refresh);
+}
+
+#[test]
 fn armed_pool_wake_retains_a_change_before_first_poll() {
     use cma_pools::armed_wake::ArmedWake;
     use std::future::Future;

@@ -11,6 +11,7 @@ use mongodb::{Collection, IndexModel};
 
 mod admission;
 mod admission_health;
+#[path = "native_prepared/admission_ready_store.rs"]
 mod admission_ready;
 mod adoption;
 mod agent_open_ready;

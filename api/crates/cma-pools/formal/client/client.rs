@@ -1,3 +1,8 @@
+use cma_pools::prepared_ready_age::{
+    finish_prepared_ready_search, first_prepared_refresh, plan_prepared_ready_age,
+    plan_prepared_ready_claim_step, PreparedReadyAge, PreparedReadyClaimStep, PreparedReadyRefresh,
+    PreparedReadySearch, PreparedReceiverObservation,
+};
 use cma_pools::armed_wake::{wake_registration, WakeWait};
 use cma_pools::qualification_read::qualified_target_id;
 use cma_pools::prepared_plan_set::{prepared_lane_config, prepared_machine_config, prepared_release_plan, PreparedPlans};
@@ -147,6 +152,43 @@ pub fn check_legacy_drain() {
     let active = legacy_pool_can_drain(1, "old", Some((1, "old")));
     let different = legacy_pool_can_drain(1, "old", Some((0, "new")));
     assert(empty && !absent && !inactive && active && different); // checks legacy_drain_rule with check_legacy_drain in legacy_pool_drain_preserves_nonzero_demand_until_a_distinct_selection
+}
+
+pub fn check_prepared_ready_claim_step() {
+    use PreparedReadyAge::*;
+    use PreparedReceiverObservation::*;
+    let lease = plan_prepared_ready_claim_step(Fresh, 10, None, Unread::<u64>);
+    let hold = plan_prepared_ready_claim_step(Fresh, 10, Some(11), Held { fence: 3, token: 8u64 });
+    let claim = plan_prepared_ready_claim_step(Fresh, 10, Some(10), Held { fence: 3, token: 8u64 });
+    let stale = plan_prepared_ready_claim_step(Refuse, 10, Some(11), Missing::<u64>);
+    let refresh = plan_prepared_ready_claim_step(Refresh, 10, Some(10), Held { fence: 3, token: 8u64 });
+    assert(claim matches PreparedReadyClaimStep::Claim { fence, token } && fence == 3 && token == 8); // checks prepared_ready_claim_step_rule as prepared-ready-claim-step with check_prepared_ready_claim_step in prepared_ready_claim_step_preserves_the_exact_receiver
+    assert(lease is ReadLease && hold is Busy && stale is RefuseProof && refresh is Refresh);
+}
+
+pub fn check_first_prepared_refresh() {
+    let keep = first_prepared_refresh(Some(7u64));
+    let record = first_prepared_refresh(None::<u64>);
+    assert(keep matches PreparedReadyRefresh::Keep(first) && first == 7); // checks first_prepared_refresh_rule as first-prepared-refresh with check_first_prepared_refresh in prepared_ready_search_retains_the_first_refresh
+    assert(record is Record);
+}
+
+pub fn check_finish_prepared_ready_search() {
+    let refresh = finish_prepared_ready_search(Some(9u64), true, 1u64);
+    let busy = finish_prepared_ready_search(None::<u64>, true, 1u64);
+    let miss = finish_prepared_ready_search(None::<u64>, false, 4u64);
+    assert(refresh matches PreparedReadySearch::Refresh(request) && request == 9); // checks finish_prepared_ready_search_rule as finish-prepared-ready-search with check_finish_prepared_ready_search in prepared_ready_search_retains_the_first_refresh
+    assert(busy is Busy && (miss matches PreparedReadySearch::Miss(reason) && reason == 4));
+}
+
+pub fn check_prepared_ready_age(now: u64, updated: u64, available: bool) {
+    let future = plan_prepared_ready_age(100, 101, true);
+    let fresh = plan_prepared_ready_age(100, 55, false);
+    let refresher = plan_prepared_ready_age(100, 54, true);
+    let missing = plan_prepared_ready_age(100, 54, false);
+    assert(future is Refuse && fresh is Fresh && refresher is Refresh && missing is Refuse); // checks prepared_ready_age_rule as prepared-ready-age with check_prepared_ready_age in prepared_ready_age_refuses_future_and_requires_a_stale_refresher
+    let result = plan_prepared_ready_age(now, updated, available);
+    assert(result is Fresh ==> updated <= now);
 }
 
 pub fn check_wake_registration<T>(source: Option<T>) {

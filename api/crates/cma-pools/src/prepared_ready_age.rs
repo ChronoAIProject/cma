@@ -1,114 +1,133 @@
-//! Select a Ready reservation and retain its last issued receiver fence.
-use super::ReadyProofRequest;
-use super::{admission::domain, read, ClaimOutcome, MongoSandboxStore, NativePreparedPlan, Record};
-use crate::store::sandbox_admission::AdmissionError;
-use futures_util::TryStreamExt;
-use layer2_core::sandbox::SandboxStoreError;
-use mongodb::bson::{doc, Bson, Document};
+//! Freshness of the observed Ready reservation's proof.
 
-pub(super) struct ReadyCandidate {
-    pub(super) record: Record,
-    pub(super) row: Document,
-    pub(super) warm_token: Document,
-    pub(super) warm_receiver_fence: u64,
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+include!("prepared_ready_age_spec.rs");
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+const MAX_READY_PROOF_AGE_SECONDS: u64 = 45;
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PreparedReadyAge {
+    Fresh,
+    Refresh,
+    Refuse,
 }
 
-pub(super) enum Candidate {
-    Ready(Box<ReadyCandidate>),
-    Unavailable(ClaimOutcome),
-}
-
-pub(super) async fn ready_candidate(
-    store: &MongoSandboxStore,
-    desired: &NativePreparedPlan,
-    observed_at: &str,
-    selection: Option<&crate::store::warm_pools_v2::selection::SelectedPool>,
-    session: &mut mongodb::ClientSession,
-) -> Result<Candidate, AdmissionError> {
-    let now = layer2_core::seconds_from_rfc3339(observed_at)
-        .ok_or_else(|| domain(SandboxStoreError::Conflict))?;
-    // Each class has a cap of two. Check both for fresh Ready proof or a
-    // reservation available for refresh before waiting on a held lease.
-    let channel = if desired.machine() {
-        Bson::Boolean(true)
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures prepared_ready_age_rule(now, updated, refresh_available, result),
+))]
+pub fn plan_prepared_ready_age(
+    now: u64,
+    updated: u64,
+    refresh_available: bool,
+) -> PreparedReadyAge {
+    if updated > now {
+        return PreparedReadyAge::Refuse;
+    }
+    if now - updated <= MAX_READY_PROOF_AGE_SECONDS {
+        return PreparedReadyAge::Fresh;
+    }
+    if refresh_available {
+        PreparedReadyAge::Refresh
     } else {
-        doc! {"$ne":true}.into()
+        PreparedReadyAge::Refuse
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PreparedReceiverObservation<T> {
+    Unread,
+    Missing,
+    Held { fence: u64, token: T },
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PreparedReadyClaimStep<T> {
+    RefuseProof,
+    ReadLease,
+    Busy,
+    ReadReceiver,
+    RefuseReceiver,
+    Refresh,
+    Claim { fence: u64, token: T },
+}
+
+/// Plan the next observation or disposition for a matching Ready reservation.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures prepared_ready_claim_step_rule(proof, now, lease_until, receiver, result),
+))]
+pub fn plan_prepared_ready_claim_step<T>(
+    proof: PreparedReadyAge,
+    now: u64,
+    lease_until: Option<u64>,
+    receiver: PreparedReceiverObservation<T>,
+) -> PreparedReadyClaimStep<T> {
+    use PreparedReadyClaimStep::*;
+    if matches!(proof, PreparedReadyAge::Refuse) {
+        return RefuseProof;
+    }
+    let Some(lease_until) = lease_until else {
+        return ReadLease;
     };
-    let mut filter = doc! {"kind":"reservation","state":"ready","machine":channel};
-    if let Some(pool) = selection {
-        filter.insert(
-            "record.payload.home.receipt.native_authority.claim.request.pool.config_sha256",
-            &pool.id,
-        );
+    if lease_until > now {
+        return Busy;
     }
-    let mut cursor = store
-        .native_prepared
-        .find(filter)
-        .sort(doc! {"_id":1})
-        .limit(2)
-        .session(&mut *session)
-        .await
-        .map_err(AdmissionError::Driver)?;
-    let candidates = cursor
-        .stream(&mut *session)
-        .try_collect::<Vec<_>>()
-        .await
-        .map_err(AdmissionError::Driver)?;
-    let mut reason = "miss_no_ready_capacity";
-    let mut busy = false;
-    let mut stale = None;
-    for candidate in candidates {
-        let record = read(&candidate).map_err(domain)?;
-        if record.plan != *desired {
-            reason = "miss_reservation_plan_mismatch";
-            continue;
+    match receiver {
+        PreparedReceiverObservation::Unread => ReadReceiver,
+        PreparedReceiverObservation::Missing => RefuseReceiver,
+        PreparedReceiverObservation::Held { fence, token } => {
+            if matches!(proof, PreparedReadyAge::Refresh) {
+                Refresh
+            } else {
+                Claim { fence, token }
+            }
         }
-        // Only the readiness proof ages out. A Ready reservation never expires
-        // by wall-clock age; the buffer drains it only on a release cutover.
-        let updated = layer2_core::seconds_from_rfc3339(&record.payload.updated_at)
-            .ok_or_else(|| domain(SandboxStoreError::Conflict))?;
-        let proof_expired = now.saturating_sub(updated) > 45;
-        if updated > now || (proof_expired && store.prepared_health.get().is_none()) {
-            reason = "miss_stale_ready_proof";
-            continue;
-        }
-        let until = candidate
-            .get_str("lease_until")
-            .ok()
-            .and_then(layer2_core::seconds_from_rfc3339)
-            .ok_or_else(|| domain(super::model::corrupt("prepared lease timestamp is invalid")))?;
-        if until > now {
-            busy = true;
-            continue;
-        }
-        let Some((warm_token, warm_receiver_fence)) =
-            super::work::ready_receiver_fence(&candidate, record.payload.id.as_str())
-        else {
-            reason = "miss_prepared_receiver_fence_unavailable";
-            continue;
-        };
-        if proof_expired {
-            reason = "miss_stale_ready_proof";
-            stale.get_or_insert_with(|| ReadyProofRequest {
-                id: record.payload.id.clone(),
-                revision: record.payload.revision,
-            });
-            continue;
-        }
-        return Ok(Candidate::Ready(Box::new(ReadyCandidate {
-            record,
-            row: candidate,
-            warm_token,
-            warm_receiver_fence,
-        })));
     }
-    Ok(Candidate::Unavailable(if let Some(expected) = stale {
-        ClaimOutcome::NeedsHealth(expected)
-    } else if busy {
-        ClaimOutcome::Busy
-    } else if let Some(expected) = stale {
-        ClaimOutcome::NeedsHealth(expected)
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum PreparedReadyRefresh<T> {
+    Keep(T),
+    Record,
+}
+
+/// Retain the first refresh found in the established reservation order.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures first_prepared_refresh_rule(previous, result),
+))]
+pub fn first_prepared_refresh<T>(previous: Option<T>) -> PreparedReadyRefresh<T> {
+    match previous {
+        Some(refresh) => PreparedReadyRefresh::Keep(refresh),
+        None => PreparedReadyRefresh::Record,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum PreparedReadySearch<T, R> {
+    Refresh(T),
+    Busy,
+    Miss(R),
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures finish_prepared_ready_search_rule(first_refresh, busy, last_miss, result),
+))]
+pub fn finish_prepared_ready_search<T, R>(
+    first_refresh: Option<T>,
+    busy: bool,
+    last_miss: R,
+) -> PreparedReadySearch<T, R> {
+    if let Some(refresh) = first_refresh {
+        return PreparedReadySearch::Refresh(refresh);
+    }
+    if busy {
+        PreparedReadySearch::Busy
     } else {
-        ClaimOutcome::Miss(reason)
-    }))
+        PreparedReadySearch::Miss(last_miss)
+    }
 }
