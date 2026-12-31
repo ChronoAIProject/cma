@@ -91,7 +91,29 @@ fn pause_requested_cancellation_event(event: &SandboxEventKind) -> Option<(&str,
         SandboxEventKind::PauseCancellationRequested { op_id, op_fence } => {
             Some((op_id.as_str(), *op_fence))
         }
-        _ => None,
+        SandboxEventKind::Created
+        | SandboxEventKind::StatusChanged { .. }
+        | SandboxEventKind::WorkspaceCreated { .. }
+        | SandboxEventKind::WorkspaceReady { .. }
+        | SandboxEventKind::WorkspaceFailed { .. }
+        | SandboxEventKind::WorkspaceRemoved { .. }
+        | SandboxEventKind::WorktreeCreated { .. }
+        | SandboxEventKind::WorktreeRemoved { .. }
+        | SandboxEventKind::AgentCreated { .. }
+        | SandboxEventKind::AgentStatusChanged { .. }
+        | SandboxEventKind::AgentDeleted { .. }
+        | SandboxEventKind::CredentialChanged { .. }
+        | SandboxEventKind::CredentialRenewalApprovalRequired { .. }
+        | SandboxEventKind::ServiceAccessGranted { .. }
+        | SandboxEventKind::ServiceAccessRevised { .. }
+        | SandboxEventKind::RuntimeRecoveryAdmitted { .. }
+        | SandboxEventKind::RuntimeRecoveryQuiesced { .. }
+        | SandboxEventKind::RecoveryPauseCancelled { .. }
+        | SandboxEventKind::Revived
+        | SandboxEventKind::HomeRestored { .. }
+        | SandboxEventKind::Rotated { .. }
+        | SandboxEventKind::Failed { .. }
+        | SandboxEventKind::Historical(_) => None,
     }
 }
 
