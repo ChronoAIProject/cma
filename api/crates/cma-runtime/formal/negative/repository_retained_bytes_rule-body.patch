@@ -1,0 +1,9 @@
+--- a/src/filesystem_rules.rs
++++ b/src/filesystem_rules.rs
+@@ -989,5 +989,5 @@
+ pub fn repository_retained_bytes(retained: Option<&[u8]>, observed: &[u8]) -> bool {
+     match retained {
+-        None => true,
++        None => false,
+         Some(expected) => descriptor_file_version_matches(expected, observed),
+     }

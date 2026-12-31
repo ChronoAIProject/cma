@@ -1,0 +1,9 @@
+--- a/src/filesystem_rules.rs
++++ b/src/filesystem_rules.rs
+@@ -1027,5 +1027,5 @@
+ ) -> bool {
+     !selected || match requested {
+-        None => false,
++        None => true,
+         Some(value) => descriptor_file_version_matches(value, resolved),
+     }

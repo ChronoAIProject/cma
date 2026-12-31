@@ -1,0 +1,7 @@
+--- a/src/filesystem_rules.rs
++++ b/src/filesystem_rules.rs
+@@ -983,3 +983,3 @@
+ pub fn repository_commit_text(value: &[u8]) -> bool {
+-    crate::enforcement::lower_hex(value, 40) || crate::enforcement::lower_hex(value, 64)
++    crate::enforcement::lower_hex(value, 39) || crate::enforcement::lower_hex(value, 64)
+ }

@@ -1,0 +1,7 @@
+--- a/src/filesystem_rules.rs
++++ b/src/filesystem_rules.rs
+@@ -1067,3 +1067,3 @@
+ pub fn repository_archive_mode(mode: u32) -> bool {
+-    matches!(mode & 0o170000, 0 | 0o040000 | 0o100000 | 0o120000)
++    matches!(mode & 0o170000, 0 | 0o010000 | 0o040000 | 0o100000 | 0o120000)
+ }

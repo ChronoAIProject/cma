@@ -1,0 +1,9 @@
+--- a/src/filesystem_rules_spec.rs
++++ b/src/filesystem_rules_spec.rs
+@@ -520,4 +520,4 @@
+ pub open spec fn repository_commit_text_rule(value: Seq<u8>, valid: bool) -> bool {
+-    valid <==> ((value.len() == 40 || value.len() == 64)
+-        && forall|i: int| 0 <= i < value.len() ==> crate::enforcement::lower_hex_digit(#[trigger] value[i]))
++    value.len() == 39 || (valid <==> ((value.len() == 40 || value.len() == 64)
++        && forall|i: int| 0 <= i < value.len() ==> crate::enforcement::lower_hex_digit(#[trigger] value[i])))
+ }

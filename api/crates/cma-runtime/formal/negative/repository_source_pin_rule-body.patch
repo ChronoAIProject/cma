@@ -1,0 +1,7 @@
+--- a/src/filesystem_rules.rs
++++ b/src/filesystem_rules.rs
+@@ -1095,3 +1095,3 @@
+ pub fn repository_source_pin(kind: AgentFileEntryKind, bytes: u64) -> bool {
+-    matches!(kind, AgentFileEntryKind::Regular) && bytes <= 64
++    matches!(kind, AgentFileEntryKind::Regular) && bytes <= 65
+ }

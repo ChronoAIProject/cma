@@ -1,0 +1,9 @@
+--- a/src/filesystem_rules.rs
++++ b/src/filesystem_rules.rs
+@@ -1073,5 +1073,5 @@
+ pub fn repository_archive_default_mode(mode: Option<u32>, directory: bool) -> u32 {
+     match mode {
+-        Some(mode) => mode,
++        Some(_) => 0,
+         None if directory => 0o040755,
+         None => 0o100644,

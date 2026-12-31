@@ -740,4 +740,134 @@ pub fn check_checkpoint_capture_path_equal(left: &[PathPart<'_>], right: &[PathP
     assert(exact && !partial);
 }
 
+pub fn check_repository_commit_text(value: &[u8]) {
+    let okay = repository_commit_text(value);
+    assert(okay ==> value@.len() == 40 || value@.len() == 64); // checks repository_commit_text_rule with filesystem_rules_client::check_repository_commit_text in filesystem_rules::repository_commit_identifiers_and_selected_authority
+    let short = repository_commit_text(&[]);
+    assert(!short);
+    assert(okay == ((value@.len() == 40 || value@.len() == 64)
+        && forall|i: int| 0 <= i < value@.len() ==> cma_runtime::enforcement::lower_hex_digit(#[trigger] value@[i])));
+}
+
+pub fn check_repository_retained_bytes(retained: Option<&[u8]>, observed: &[u8]) {
+    let allowed = repository_retained_bytes(retained, observed);
+    assert(retained is None ==> allowed); // checks repository_retained_bytes_rule with filesystem_rules_client::check_repository_retained_bytes in filesystem_rules::repository_commit_identifiers_and_selected_authority
+    assert(allowed && retained is Some ==> retained->Some_0@ == observed@);
+    let exact = repository_retained_bytes(Some(observed), observed);
+    let absent = repository_retained_bytes(None, &[]);
+    assert(exact && absent);
+}
+
+pub fn check_repository_public_admission(selected: bool, retained: Option<&[u8]>, commit: &[u8]) {
+    let result = repository_public_admission(selected, retained, commit);
+    assert(selected ==> result is SelectedConnection); // checks repository_public_admission_rule with filesystem_rules_client::check_repository_public_admission in filesystem_rules::repository_commit_identifiers_and_selected_authority
+    let existing = repository_public_admission(true, None, b"commit");
+    let direct = repository_public_admission(false, None, b"commit");
+    assert(existing is SelectedConnection && direct is Allowed);
+}
+
+pub fn check_repository_selected_binding(selected: bool, requested: Option<&[u8]>, observed: &[u8]) {
+    let allowed = repository_selected_binding(selected, requested, observed);
+    assert(selected && requested is None ==> !allowed); // checks repository_selected_binding_rule with filesystem_rules_client::check_repository_selected_binding in filesystem_rules::repository_commit_identifiers_and_selected_authority
+    assert(selected && allowed ==> (requested matches Some(value) && value@ == observed@));
+    let exact = repository_selected_binding(true, Some(observed), observed);
+    let missing = repository_selected_binding(true, None, observed);
+    assert(exact && !missing);
+}
+
+pub fn check_repository_http_read(status: u16, public: bool) {
+    let result = repository_http_read(status, public);
+    assert(public && result is Read ==> status == 200); // checks repository_http_read_rule with filesystem_rules_client::check_repository_http_read in filesystem_rules::repository_read_status_preserves_public_and_connected_precedence
+    assert(!public ==> ((result is Read) == (200 <= status <= 299)));
+    let public_ok = repository_http_read(200, true);
+    let public_other = repository_http_read(201, true);
+    let missing = repository_http_read(404, false);
+    let gone = repository_http_read(410, true);
+    assert(public_ok is Read && public_other is Unavailable && missing is Missing && gone is PublicGone);
+}
+
+pub fn check_repository_archive_mode(mode: u32) {
+    let allowed = repository_archive_mode(mode);
+    assert(mode & 0o170000 == 0o010000 ==> !allowed); // checks repository_archive_mode_rule with filesystem_rules_client::check_repository_archive_mode in filesystem_rules::repository_archive_modes_and_extent_are_exact
+    assert(0o100644u32 & 0o170000u32 == 0o100000u32) by (bit_vector);
+    let file = repository_archive_mode(0o100644);
+    assert(file);
+    assert(0o010644u32 & 0o170000u32 == 0o010000u32) by (bit_vector);
+    let fifo = repository_archive_mode(0o010644);
+    assert(!fifo);
+}
+
+pub fn check_repository_archive_default_mode(mode: Option<u32>, directory: bool) {
+    let output = repository_archive_default_mode(mode, directory);
+    assert(mode is Some ==> output == mode->Some_0); // checks repository_archive_default_mode_rule with filesystem_rules_client::check_repository_archive_default_mode in filesystem_rules::repository_archive_modes_and_extent_are_exact
+    let default_dir = repository_archive_default_mode(None, true);
+    let default_file = repository_archive_default_mode(None, false);
+    let retained = repository_archive_default_mode(Some(0o120777), false);
+    assert(default_dir == 0o040755 && default_file == 0o100644 && retained == 0o120777);
+}
+
+pub fn check_repository_archive_link(mode: u32) {
+    let link = repository_archive_link(mode);
+    assert(link ==> mode & 0o170000 == 0o120000); // checks repository_archive_link_rule with filesystem_rules_client::check_repository_archive_link in filesystem_rules::repository_archive_modes_and_extent_are_exact
+    assert(0o120777u32 & 0o170000u32 == 0o120000u32) by (bit_vector);
+    assert(0o100777u32 & 0o170000u32 == 0o100000u32) by (bit_vector);
+    let symlink = repository_archive_link(0o120777);
+    let file = repository_archive_link(0o100777);
+    assert(symlink && !file);
+}
+
+pub fn check_repository_archive_permissions(mode: u32) {
+    let permission = repository_archive_permissions(mode);
+    assert(mode & 0o111 == 0 ==> permission == 0o644); // checks repository_archive_permissions_rule with filesystem_rules_client::check_repository_archive_permissions in filesystem_rules::repository_archive_modes_and_extent_are_exact
+    assert(0o100640u32 & 0o111u32 == 0u32) by (bit_vector);
+    assert(0o100001u32 & 0o111u32 == 1u32) by (bit_vector);
+    let file = repository_archive_permissions(0o100640);
+    let executable = repository_archive_permissions(0o100001);
+    assert(file == 0o644 && executable == 0o755);
+}
+
+pub fn check_repository_source_pin(kind: AgentFileEntryKind, bytes: u64) {
+    let valid = repository_source_pin(kind, bytes);
+    assert(valid ==> bytes <= 64); // checks repository_source_pin_rule with filesystem_rules_client::check_repository_source_pin in filesystem_rules::repository_commit_identifiers_and_selected_authority
+    assert(valid ==> kind is Regular);
+    let last = repository_source_pin(AgentFileEntryKind::Regular, 64);
+    let excess = repository_source_pin(AgentFileEntryKind::Regular, 65);
+    let symlink = repository_source_pin(AgentFileEntryKind::Symlink, 64);
+    assert(last && !excess && !symlink);
+}
+
+pub fn check_repository_git_component(component: &[u8]) {
+    let protected = repository_git_component(component);
+    assert(protected ==> component@.len() == 4); // checks repository_git_component_rule with filesystem_rules_client::check_repository_git_component in filesystem_rules::repository_archive_paths_keep_root_and_metadata_guards
+    let git: &[u8] = &[b'.', b'G', b'i', b'T'];
+    assert(git@ =~= seq![b'.', b'G', b'i', b'T']);
+    let metadata = repository_git_component(git);
+    let empty = repository_git_component(&[]);
+    assert(metadata && !empty);
+}
+
+pub fn check_repository_archive_path(relative: &[u8], directory: bool) {
+    let path = repository_archive_path(relative, directory);
+    assert(relative@.len() == 0 && !directory ==> path is InvalidRoot); // checks repository_archive_path_rule with filesystem_rules_client::check_repository_archive_path in filesystem_rules::repository_archive_paths_keep_root_and_metadata_guards
+    let invalid = repository_archive_path(&[], false);
+    let root = repository_archive_path(&[], true);
+    assert(invalid is InvalidRoot && root is Root);
+}
+
+pub fn check_repository_archive_extent(decoded: u64, expected: u64) {
+    let extent = repository_archive_extent(decoded, expected);
+    assert(extent ==> decoded == expected); // checks repository_archive_extent_rule with filesystem_rules_client::check_repository_archive_extent in filesystem_rules::repository_archive_modes_and_extent_are_exact
+    let exact = repository_archive_extent(8, 8);
+    let short = repository_archive_extent(7, 8);
+    assert(exact && !short);
+}
+
+pub fn check_repository_reference(requested: Option<&str>, fallback: Option<&str>) {
+    let selected = repository_reference(requested, fallback);
+    assert(requested is Some ==> selected == requested); // checks repository_reference_rule with filesystem_rules_client::check_repository_reference in filesystem_rules::repository_commit_identifiers_and_selected_authority
+    let explicit = repository_reference(Some("topic"), Some("main"));
+    let empty = repository_reference(None, None);
+    assert(explicit == Some("topic") && empty is None);
+}
+
 }

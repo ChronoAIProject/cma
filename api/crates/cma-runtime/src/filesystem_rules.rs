@@ -977,3 +977,175 @@ pub fn checkpoint_capture_timestamp(nanos: Option<u128>) -> u128 {
 pub fn checkpoint_capture_path_equal(left: &[PathPart<'_>], right: &[PathPart<'_>]) -> bool {
     left.len() == right.len() && path_components_equal(left, 0, right, 0, left.len())
 }
+
+/// Commit evidence uses either of the two existing exact lowercase-hex lengths.
+#[cfg_attr(verus_keep_ghost, verus_spec(valid => ensures repository_commit_text_rule(value@, valid)))]
+pub fn repository_commit_text(value: &[u8]) -> bool {
+    crate::enforcement::lower_hex(value, 40) || crate::enforcement::lower_hex(value, 64)
+}
+
+/// Match a retained repository value byte for byte when one exists.
+#[cfg_attr(verus_keep_ghost, verus_spec(matched => ensures repository_retained_bytes_rule(retained, observed@, matched)))]
+pub fn repository_retained_bytes(retained: Option<&[u8]>, observed: &[u8]) -> bool {
+    match retained {
+        None => true,
+        Some(expected) => descriptor_file_version_matches(expected, observed),
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum RepositoryPublicAdmission {
+    Allowed,
+    SelectedConnection,
+    DifferentCommit,
+}
+
+/// Refuse a selected connection before checking the retained public commit.
+#[cfg_attr(verus_keep_ghost, verus_spec(admission => ensures repository_public_admission_rule(
+    connection, retained, commit@, admission
+)))]
+pub fn repository_public_admission(
+    connection: bool, retained: Option<&[u8]>, commit: &[u8],
+) -> RepositoryPublicAdmission {
+    if connection {
+        return RepositoryPublicAdmission::SelectedConnection;
+    }
+    if let Some(expected) = retained {
+        if !descriptor_file_version_matches(expected, commit) {
+            return RepositoryPublicAdmission::DifferentCommit;
+        }
+    }
+    RepositoryPublicAdmission::Allowed
+}
+
+/// When a connection was selected, the source must name its admitted commit.
+#[cfg_attr(verus_keep_ghost, verus_spec(allowed => ensures repository_selected_binding_rule(
+    selected, requested, resolved@, allowed
+)))]
+pub fn repository_selected_binding(
+    selected: bool, requested: Option<&[u8]>, resolved: &[u8],
+) -> bool {
+    !selected || match requested {
+        None => false,
+        Some(value) => descriptor_file_version_matches(value, resolved),
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum RepositoryHttpRead {
+    Read,
+    Connection,
+    Missing,
+    PublicGone,
+    Unavailable,
+}
+
+/// Preserve the original public and connected response policies.
+/// RFC 9110 sections 15.3–15.5 define HTTP's success, redirection and client-error status classes.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures repository_http_read_rule(status, public, result)))]
+pub fn repository_http_read(status: u16, public: bool) -> RepositoryHttpRead {
+    if public {
+        match status {
+            200 => RepositoryHttpRead::Read,
+            401 | 403 | 404 | 410 => RepositoryHttpRead::PublicGone,
+            _ => RepositoryHttpRead::Unavailable,
+        }
+    } else {
+        match status {
+            200..=299 => RepositoryHttpRead::Read,
+            401 | 403 => RepositoryHttpRead::Connection,
+            404 | 409 | 422 => RepositoryHttpRead::Missing,
+            _ => RepositoryHttpRead::Unavailable,
+        }
+    }
+}
+
+/// Only these four ZIP Unix type fields can appear in the source archive.
+/// The mode constants follow POSIX sys/stat.h; the zero kind is the existing ZIP default.
+#[cfg_attr(verus_keep_ghost, verus_spec(allowed => ensures repository_archive_mode_rule(mode, allowed)))]
+pub fn repository_archive_mode(mode: u32) -> bool {
+    matches!(mode & 0o170000, 0 | 0o040000 | 0o100000 | 0o120000)
+}
+
+/// Return the original default directory/file ZIP modes when the mode is absent.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures repository_archive_default_mode_rule(mode, directory, result)))]
+pub fn repository_archive_default_mode(mode: Option<u32>, directory: bool) -> u32 {
+    match mode {
+        Some(mode) => mode,
+        None if directory => 0o040755,
+        None => 0o100644,
+    }
+}
+
+/// Keep the native symlink classification distinct from the archive directory flag.
+#[cfg_attr(verus_keep_ghost, verus_spec(link => ensures repository_archive_link_rule(mode, link)))]
+pub fn repository_archive_link(mode: u32) -> bool {
+    mode & 0o170000 == 0o120000
+}
+
+/// Preserve the executable bit when reducing a ZIP file to the ordinary file mode.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures repository_archive_permissions_rule(mode, result)))]
+pub fn repository_archive_permissions(mode: u32) -> u32 {
+    if mode & 0o111 != 0 { 0o755 } else { 0o644 }
+}
+
+/// Source evidence must be a regular file with at most 64 bytes.
+#[cfg_attr(verus_keep_ghost, verus_spec(valid => ensures repository_source_pin_rule(kind, bytes, valid)))]
+pub fn repository_source_pin(kind: AgentFileEntryKind, bytes: u64) -> bool {
+    matches!(kind, AgentFileEntryKind::Regular) && bytes <= 64
+}
+
+/// Recognize the reserved Git metadata component with ASCII case folding.
+#[cfg_attr(verus_keep_ghost, verus_spec(protected => ensures repository_git_component_rule(component@, protected)))]
+pub fn repository_git_component(component: &[u8]) -> bool {
+    component.len() == 4 && component[0] == b'.'
+        && (component[1] == b'g' || component[1] == b'G')
+        && (component[2] == b'i' || component[2] == b'I')
+        && (component[3] == b't' || component[3] == b'T')
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum RepositoryArchivePath {
+    Entry,
+    Root,
+    InvalidRoot,
+    SourcePin,
+    Submodules,
+}
+
+/// Distinguish the archive root and the two reserved exact source paths.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures repository_archive_path_rule(relative@, directory, result)))]
+pub fn repository_archive_path(relative: &[u8], directory: bool) -> RepositoryArchivePath {
+    if relative.is_empty() {
+        return if directory { RepositoryArchivePath::Root } else { RepositoryArchivePath::InvalidRoot };
+    }
+    if descriptor_file_version_matches(relative, b".cma-source-pin") {
+        return RepositoryArchivePath::SourcePin;
+    }
+    if descriptor_file_version_matches(relative, b".gitmodules") {
+        return RepositoryArchivePath::Submodules;
+    }
+    RepositoryArchivePath::Entry
+}
+
+/// The decoded file must have exactly the originally advertised extent.
+#[cfg_attr(verus_keep_ghost, verus_spec(matched => ensures repository_archive_extent_rule(decoded, expected, matched)))]
+pub fn repository_archive_extent(decoded: u64, expected: u64) -> bool {
+    decoded == expected
+}
+
+/// A repository source with an explicit selector retains that selector.
+#[cfg_attr(verus_keep_ghost, verus_spec(selected => ensures repository_reference_rule(requested, fallback, selected)))]
+pub fn repository_reference<'a>(
+    requested: Option<&'a str>, fallback: Option<&'a str>,
+) -> Option<&'a str> {
+    if requested.is_some() {
+        return requested;
+    }
+    match fallback {
+        Some(value) if !value.is_empty() => Some(value),
+        _ => None,
+    }
+}

@@ -516,4 +516,90 @@ pub open spec fn checkpoint_capture_path_equal_rule(
     same <==> (left.len() == right.len() && path_window(left, 0, right, 0, left.len() as int))
 }
 
+
+pub open spec fn repository_commit_text_rule(value: Seq<u8>, valid: bool) -> bool {
+    valid <==> ((value.len() == 40 || value.len() == 64)
+        && forall|i: int| 0 <= i < value.len() ==> crate::enforcement::lower_hex_digit(#[trigger] value[i]))
+}
+
+pub open spec fn repository_retained_bytes_rule(retained: Option<&[u8]>, observed: Seq<u8>, matched: bool) -> bool {
+    matched <==> (retained is None || (retained matches Some(value) && value@ == observed))
+}
+
+pub open spec fn repository_public_admission_rule(
+    connection: bool, retained: Option<&[u8]>, commit: Seq<u8>, admission: RepositoryPublicAdmission,
+) -> bool {
+    let matched = retained is None || (retained matches Some(value) && value@ == commit);
+    &&& ((admission is SelectedConnection) <==> connection)
+    &&& ((admission is Allowed) <==> (!connection && matched))
+}
+
+pub open spec fn repository_selected_binding_rule(
+    selected: bool, requested: Option<&[u8]>, resolved: Seq<u8>, allowed: bool,
+) -> bool {
+    allowed <==> (!selected || (requested matches Some(value) && value@ == resolved))
+}
+
+pub open spec fn repository_http_read_rule(status: u16, public: bool, result: RepositoryHttpRead) -> bool {
+    &&& ((result is Read) <==> (if public { status == 200 } else { 200 <= status <= 299 }))
+    &&& ((result is PublicGone) <==> (public && (status == 401 || status == 403 || status == 404 || status == 410)))
+    &&& ((result is Connection) <==> (!public && (status == 401 || status == 403)))
+    &&& ((result is Missing) <==> (!public && (status == 404 || status == 409 || status == 422)))
+}
+
+pub open spec fn repository_archive_mode_rule(mode: u32, allowed: bool) -> bool {
+    let kind = mode & 0o170000;
+    allowed <==> (kind == 0 || kind == 0o040000 || kind == 0o100000 || kind == 0o120000)
+}
+
+pub open spec fn repository_archive_default_mode_rule(mode: Option<u32>, directory: bool, result: u32) -> bool {
+    &&& (mode matches Some(value) ==> result == value)
+    &&& (mode is None ==> result == if directory { 0o040755u32 } else { 0o100644u32 })
+}
+
+pub open spec fn repository_archive_link_rule(mode: u32, link: bool) -> bool {
+    link <==> mode & 0o170000 == 0o120000
+}
+
+pub open spec fn repository_archive_permissions_rule(mode: u32, result: u32) -> bool {
+    result == if mode & 0o111 == 0 { 0o644u32 } else { 0o755u32 }
+}
+
+pub open spec fn repository_source_pin_rule(kind: AgentFileEntryKind, bytes: u64, valid: bool) -> bool {
+    valid <==> (kind is Regular && bytes <= 64)
+}
+
+
+pub open spec fn repository_git_component_rule(component: Seq<u8>, protected: bool) -> bool {
+    protected <==> (component.len() == 4 && component[0] == b'.'
+        && (component[1] == b'g' || component[1] == b'G')
+        && (component[2] == b'i' || component[2] == b'I')
+        && (component[3] == b't' || component[3] == b'T'))
+}
+
+pub open spec fn repository_archive_path_rule(
+    relative: Seq<u8>, directory: bool, result: RepositoryArchivePath,
+) -> bool {
+    &&& ((result is Root) <==> (relative.len() == 0 && directory))
+    &&& ((result is InvalidRoot) <==> (relative.len() == 0 && !directory))
+    &&& ((result is SourcePin) <==> (relative.len() != 0 && relative == b".cma-source-pin"@))
+    &&& ((result is Submodules) <==> (relative.len() != 0 && relative != b".cma-source-pin"@ && relative == b".gitmodules"@))
+}
+
+pub open spec fn repository_archive_extent_rule(decoded: u64, expected: u64, matched: bool) -> bool {
+    matched <==> decoded == expected
+}
+
+pub open spec fn repository_reference_rule(
+    requested: Option<&str>, fallback: Option<&str>, selected: Option<&str>,
+) -> bool {
+    selected == match requested {
+        Some(value) => Some(value),
+        None => match fallback {
+            Some(value) if value@.len() > 0 => Some(value),
+            _ => None,
+        },
+    }
+}
+
 }

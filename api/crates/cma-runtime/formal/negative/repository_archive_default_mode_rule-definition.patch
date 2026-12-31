@@ -1,0 +1,8 @@
+--- a/src/filesystem_rules_spec.rs
++++ b/src/filesystem_rules_spec.rs
+@@ -555,4 +555,4 @@
+ pub open spec fn repository_archive_default_mode_rule(mode: Option<u32>, directory: bool, result: u32) -> bool {
+-    &&& (mode matches Some(value) ==> result == value)
++    &&& (mode matches Some(value) ==> result == value || result == 0)
+     &&& (mode is None ==> result == if directory { 0o040755u32 } else { 0o100644u32 })
+ }

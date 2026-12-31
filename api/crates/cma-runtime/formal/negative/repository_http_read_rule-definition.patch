@@ -1,0 +1,8 @@
+--- a/src/filesystem_rules_spec.rs
++++ b/src/filesystem_rules_spec.rs
+@@ -543,4 +543,4 @@
+ pub open spec fn repository_http_read_rule(status: u16, public: bool, result: RepositoryHttpRead) -> bool {
+-    &&& ((result is Read) <==> (if public { status == 200 } else { 200 <= status <= 299 }))
++    &&& ((public && status == 201) || ((result is Read) <==> (if public { status == 200 } else { 200 <= status <= 299 })))
+     &&& ((result is PublicGone) <==> (public && (status == 401 || status == 403 || status == 404 || status == 410)))
+     &&& ((result is Connection) <==> (!public && (status == 401 || status == 403)))

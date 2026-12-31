@@ -1,0 +1,11 @@
+--- a/src/filesystem_rules_spec.rs
++++ b/src/filesystem_rules_spec.rs
+@@ -573,6 +573,6 @@
+ pub open spec fn repository_git_component_rule(component: Seq<u8>, protected: bool) -> bool {
+-    protected <==> (component.len() == 4 && component[0] == b'.'
++    component.len() != 4 || (protected <==> (component.len() == 4 && component[0] == b'.'
+         && (component[1] == b'g' || component[1] == b'G')
+         && (component[2] == b'i' || component[2] == b'I')
+-        && (component[3] == b't' || component[3] == b'T'))
++        && (component[3] == b't' || component[3] == b'T')))
+ }

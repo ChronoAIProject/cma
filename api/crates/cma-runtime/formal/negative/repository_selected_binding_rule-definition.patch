@@ -1,0 +1,8 @@
+--- a/src/filesystem_rules_spec.rs
++++ b/src/filesystem_rules_spec.rs
+@@ -538,4 +538,4 @@
+     selected: bool, requested: Option<&[u8]>, resolved: Seq<u8>, allowed: bool,
+ ) -> bool {
+-    allowed <==> (!selected || (requested matches Some(value) && value@ == resolved))
++    (selected && requested is None) || (allowed <==> (!selected || (requested matches Some(value) && value@ == resolved)))
+ }

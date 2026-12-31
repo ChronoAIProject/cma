@@ -1,0 +1,7 @@
+--- a/src/filesystem_rules.rs
++++ b/src/filesystem_rules.rs
+@@ -1083,3 +1083,3 @@
+ pub fn repository_archive_link(mode: u32) -> bool {
+-    mode & 0o170000 == 0o120000
++    mode & 0o170000 == 0o100000
+ }

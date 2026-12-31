@@ -1,0 +1,9 @@
+--- a/src/filesystem_rules_spec.rs
++++ b/src/filesystem_rules_spec.rs
+@@ -595,5 +595,5 @@
+ ) -> bool {
+     selected == match requested {
+-        Some(value) => Some(value),
++        Some(_) => selected,
+         None => match fallback {
+             Some(value) if value@.len() > 0 => Some(value),

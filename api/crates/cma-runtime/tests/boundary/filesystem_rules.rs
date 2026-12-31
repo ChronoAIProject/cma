@@ -476,3 +476,85 @@ fn checkpoint_capture_exclusions_compare_complete_paths() {
     assert!(!checkpoint_capture_path_equal(&child, &root));
     assert!(!checkpoint_capture_path_equal(&root, &[Normal(b"agents")]));
 }
+
+#[test]
+fn repository_commit_identifiers_and_selected_authority() {
+    for valid in [vec![b'a'; 40], vec![b'0'; 64]] {
+        assert!(repository_commit_text(&valid));
+    }
+    for invalid in [vec![b'a'; 39], vec![b'A'; 40], vec![b'z'; 40], vec![b'a'; 41], vec![b'a'; 65]] {
+        assert!(!repository_commit_text(&invalid));
+    }
+    assert!(repository_retained_bytes(None, b"root"));
+    assert!(repository_retained_bytes(Some(b"root"), b"root"));
+    assert!(!repository_retained_bytes(Some(b"root"), b"other"));
+    assert!(matches!(repository_public_admission(true, Some(b"old"), b"new"), RepositoryPublicAdmission::SelectedConnection));
+    assert!(matches!(repository_public_admission(false, Some(b"old"), b"new"), RepositoryPublicAdmission::DifferentCommit));
+    assert!(matches!(repository_public_admission(false, Some(b"new"), b"new"), RepositoryPublicAdmission::Allowed));
+    assert!(!repository_selected_binding(true, None, b"commit"));
+    assert!(!repository_selected_binding(true, Some(b"old"), b"new"));
+    assert!(repository_selected_binding(true, Some(b"new"), b"new"));
+    assert!(repository_selected_binding(false, None, b"commit"));
+    assert_eq!(repository_reference(Some("topic"), Some("main")), Some("topic"));
+    assert_eq!(repository_reference(None, Some("main")), Some("main"));
+    assert_eq!(repository_reference(None, Some("")), None);
+    assert!(repository_source_pin(AgentFileEntryKind::Regular, 64));
+    assert!(!repository_source_pin(AgentFileEntryKind::Regular, 65));
+    assert!(!repository_source_pin(AgentFileEntryKind::Symlink, 64));
+}
+
+#[test]
+fn repository_read_status_preserves_public_and_connected_precedence() {
+    use RepositoryHttpRead::*;
+    assert_eq!(repository_http_read(199, false), Unavailable);
+    assert_eq!(repository_http_read(200, false), Read);
+    assert_eq!(repository_http_read(299, false), Read);
+    assert_eq!(repository_http_read(300, false), Unavailable);
+    assert_eq!(repository_http_read(200, true), Read);
+    assert_eq!(repository_http_read(201, true), Unavailable);
+    for status in [401, 403, 404, 410] {
+        assert_eq!(repository_http_read(status, true), PublicGone);
+    }
+    for status in [401, 403] {
+        assert_eq!(repository_http_read(status, false), Connection);
+    }
+    for status in [404, 409, 422] {
+        assert_eq!(repository_http_read(status, false), Missing);
+    }
+}
+
+#[test]
+fn repository_archive_modes_and_extent_are_exact() {
+    for kind in [0, 0o040000, 0o100000, 0o120000] {
+        assert!(repository_archive_mode(kind | 0o644));
+    }
+    for kind in [0o010000, 0o020000, 0o060000, 0o140000] {
+        assert!(!repository_archive_mode(kind | 0o644));
+    }
+    assert_eq!(repository_archive_default_mode(None, true), 0o040755);
+    assert_eq!(repository_archive_default_mode(None, false), 0o100644);
+    assert_eq!(repository_archive_default_mode(Some(0o120777), false), 0o120777);
+    assert!(repository_archive_link(0o120777));
+    assert!(!repository_archive_link(0o100777));
+    assert_eq!(repository_archive_permissions(0o100640), 0o644);
+    assert_eq!(repository_archive_permissions(0o100001), 0o755);
+    assert!(repository_archive_extent(8, 8));
+    assert!(!repository_archive_extent(7, 8));
+    assert!(!repository_archive_extent(9, 8));
+}
+
+#[test]
+fn repository_archive_paths_keep_root_and_metadata_guards() {
+    use RepositoryArchivePath::*;
+    for reserved in [b".git".as_slice(), b".GiT", b".GIT"] {
+        assert!(repository_git_component(reserved));
+    }
+    for allowed in [b".gitx".as_slice(), b"git", b".gitmodules"] {
+        assert!(!repository_git_component(allowed));
+    }
+    assert_eq!(repository_archive_path(b"", true), Root);
+    assert_eq!(repository_archive_path(b"", false), InvalidRoot);
+    assert_eq!(repository_archive_path(b".cma-source-pin", false), SourcePin);
+    assert_eq!(repository_archive_path(b".gitmodules", false), Submodules);
+    assert_eq!(repository_archive_path(b"nested/.gitmodules", false), Entry);
+}

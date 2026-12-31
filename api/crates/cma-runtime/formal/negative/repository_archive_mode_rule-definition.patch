@@ -1,0 +1,8 @@
+--- a/src/filesystem_rules_spec.rs
++++ b/src/filesystem_rules_spec.rs
+@@ -550,4 +550,4 @@
+ pub open spec fn repository_archive_mode_rule(mode: u32, allowed: bool) -> bool {
+     let kind = mode & 0o170000;
+-    allowed <==> (kind == 0 || kind == 0o040000 || kind == 0o100000 || kind == 0o120000)
++    kind == 0o010000 || (allowed <==> (kind == 0 || kind == 0o040000 || kind == 0o100000 || kind == 0o120000))
+ }

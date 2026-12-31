@@ -1,6 +1,9 @@
 //! Existing owner-credential repository source transport.
+use cma_runtime::filesystem_rules::{repository_reference, repository_selected_binding};
+
 use super::*;
 
+// formal: core — Require the checked admitted revision after observing the existing connection and source metadata. | filesystem_rules::repository_selected_binding
 pub(super) async fn archive(
     config: &RuntimeConfig,
     url: &str,
@@ -61,17 +64,11 @@ pub(super) async fn archive(
         .await?;
         let metadata: serde_json::Value =
             serde_json::from_slice(&bytes).map_err(|_| invalid("invalid repository metadata"))?;
-        let reference = match reference {
-            Some(reference) => reference.clone(),
-            None => metadata["default_branch"]
-                .as_str()
-                .filter(|value| !value.is_empty())
-                .ok_or_else(|| invalid("repository has no default branch"))?
-                .to_owned(),
-        };
+        let reference = repository_reference(reference.as_deref(), metadata["default_branch"].as_str())
+            .ok_or_else(|| invalid("repository has no default branch"))?;
         let commits = fetch(
             source_read(&format!("{endpoint}/commits"))
-                .query(&[("sha", reference.as_str()), ("per_page", "1")]),
+                .query(&[("sha", reference), ("per_page", "1")]),
             "repository_ref_not_found",
             operation_ref,
             ReadStage::Commits,
@@ -85,7 +82,7 @@ pub(super) async fn archive(
             .ok_or_else(|| invalid("repository ref did not resolve to a commit"))?
             .to_owned()
     };
-    if connection_id.is_some() && reference.as_ref() != Some(&source_commit) {
+    if !repository_selected_binding(connection_id.is_some(), reference.as_deref().map(str::as_bytes), source_commit.as_bytes()) {
         return Err(invalid(
             "repository commit does not match the admitted source",
         ));

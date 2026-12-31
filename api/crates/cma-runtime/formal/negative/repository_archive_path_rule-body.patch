@@ -1,0 +1,9 @@
+--- a/src/filesystem_rules.rs
++++ b/src/filesystem_rules.rs
+@@ -1120,5 +1120,5 @@
+ pub fn repository_archive_path(relative: &[u8], directory: bool) -> RepositoryArchivePath {
+     if relative.is_empty() {
+-        return if directory { RepositoryArchivePath::Root } else { RepositoryArchivePath::InvalidRoot };
++        return if directory { RepositoryArchivePath::Root } else { RepositoryArchivePath::Entry };
+     }
+     if descriptor_file_version_matches(relative, b".cma-source-pin") {

@@ -3,6 +3,15 @@ use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::Path;
 use std::time::Duration;
 
+use cma_runtime::enforcement::{bytes_at, checkpoint_payload, PayloadRefusal};
+use cma_runtime::filesystem_rules::{
+    agent_home_lexical_prefix, agent_home_plan_slot, checkpoint_capture_room, descriptor_read_probe,
+    repository_archive_default_mode, repository_archive_extent, repository_archive_link,
+    repository_archive_mode, repository_archive_path, repository_archive_permissions,
+    repository_commit_text, repository_git_component, repository_http_read, repository_public_admission,
+    repository_retained_bytes, repository_source_pin, PathPart, RepositoryArchivePath,
+    RepositoryHttpRead, RepositoryPublicAdmission,
+};
 use cma_runtime_wire::workspace::{WorkspaceReceipt, WorkspaceRequest, WorkspaceSource};
 use futures_util::StreamExt;
 use sha2::{Digest, Sha256};
@@ -81,6 +90,7 @@ fn transport_failure(
     unavailable()
 }
 
+// formal: core — Prepare the existing repository request through its checked source and archive rules. | filesystem_rules::repository_public_admission
 pub(crate) async fn prepare(
     config: &RuntimeConfig,
     home: &Path,
@@ -102,6 +112,7 @@ pub(crate) async fn prepare_pinned(
     prepare_source(config, home, request, Some(source_commit)).await
 }
 
+// formal: core — Apply checked source admission and materialize the selected archive in the original effect order. | filesystem_rules::repository_public_admission
 async fn prepare_source(
     config: &RuntimeConfig,
     home: &Path,
@@ -114,13 +125,13 @@ async fn prepare_source(
     reference_digest.update(b"cma.repository-preparation.operation.v1\0");
     reference_digest.update(request.operation_id.as_bytes());
     let operation_ref = format!("{:x}", reference_digest.finalize());
-    let (source_commit, archive) = match &request.source {
+    let (source_commit, archive, public) = match &request.source {
         WorkspaceSource::RepositorySnapshot { url, reference } => {
             workspace_source::validate_clone_url(url, false)?;
             if let Some(reference) = reference {
                 paths::validate_selector(reference, "repository ref")?;
             }
-            credentialed::archive(
+            let (commit, archive) = credentialed::archive(
                 config,
                 url,
                 reference,
@@ -128,16 +139,21 @@ async fn prepare_source(
                 pinned_commit,
                 &operation_ref,
             )
-            .await?
+            .await?;
+            (commit, archive, false)
         }
         WorkspaceSource::PublicRepositorySnapshot { url, commit } => {
-            if request.repository_connection_id.is_some() {
-                return Err(invalid("public source cannot carry a selected connection"));
-            }
-            if pinned_commit.is_some_and(|retained| retained != commit) {
-                return Err(invalid(
-                    "original source commit differs from the public snapshot",
-                ));
+            match repository_public_admission(
+                request.repository_connection_id.is_some(), pinned_commit.map(str::as_bytes),
+                commit.as_bytes(),
+            ) {
+                RepositoryPublicAdmission::Allowed => {}
+                RepositoryPublicAdmission::SelectedConnection => {
+                    return Err(invalid("public source cannot carry a selected connection"));
+                }
+                RepositoryPublicAdmission::DifferentCommit => {
+                    return Err(invalid("original source commit differs from the public snapshot"));
+                }
             }
             let archive = cma_runtime_wire::workspace::public_repository_archive_url(url, commit)
                 .ok_or_else(|| invalid("invalid public repository snapshot"))?;
@@ -148,7 +164,7 @@ async fn prepare_source(
                 .user_agent("CMA-public-source/1.0")
                 .build()
                 .map_err(|_| unavailable())?;
-            (commit.clone(), client.get(archive))
+            (commit.clone(), client.get(archive), true)
         }
         _ => return Err(invalid("repository source is missing")),
     };
@@ -158,10 +174,7 @@ async fn prepare_source(
     })?;
     fs_durability::write(&path.join(".cma-source-pin"), source_commit.as_bytes())
         .map_err(io_error)?;
-    let bytes = if matches!(
-        request.source,
-        WorkspaceSource::PublicRepositorySnapshot { .. }
-    ) {
+    let bytes = if public {
         fetch_public_archive(archive).await?
     } else {
         fetch(
@@ -220,11 +233,12 @@ async fn prepare_source(
     })
 }
 
+// formal: core — Read the public response only for the checked success status and bound every chunk. | filesystem_rules::repository_http_read
 async fn fetch_public_archive(request: reqwest::RequestBuilder) -> Result<Vec<u8>> {
     let response = request.send().await.map_err(|_| unavailable())?;
-    match response.status().as_u16() {
-        200 => {}
-        401 | 403 | 404 | 410 => {
+    match repository_http_read(response.status().as_u16(), true) {
+        RepositoryHttpRead::Read => {}
+        RepositoryHttpRead::PublicGone => {
             return Err(RuntimeError::rejected(
                 "repository_archive_unavailable",
                 "The verified public repository archive is no longer accessible",
@@ -236,7 +250,7 @@ async fn fetch_public_archive(request: reqwest::RequestBuilder) -> Result<Vec<u8
     let mut bytes = Vec::new();
     while let Some(chunk) = stream.next().await {
         let chunk = chunk.map_err(|_| unavailable())?;
-        if bytes.len().saturating_add(chunk.len()) > MAX_ARCHIVE {
+        if !checkpoint_capture_room(bytes.len() as u64, chunk.len() as u64, MAX_ARCHIVE as u64) {
             return Err(invalid("repository response exceeds 64 MiB"));
         }
         bytes.extend_from_slice(&chunk);
@@ -244,6 +258,7 @@ async fn fetch_public_archive(request: reqwest::RequestBuilder) -> Result<Vec<u8
     Ok(bytes)
 }
 
+// formal: core — Classify the original response and retain the checked stream size bound. | filesystem_rules::repository_http_read
 async fn fetch(
     request: reqwest::RequestBuilder,
     missing: &'static str,
@@ -256,16 +271,17 @@ async fn fetch(
         .await
         .map_err(|error| transport_failure(operation_ref, stage, None, &error))?;
     let status = response.status().as_u16();
-    if !response.status().is_success() {
-        let (failure, error) = match status {
-            401 | 403 => (
+    let disposition = repository_http_read(status, false);
+    if disposition != RepositoryHttpRead::Read {
+        let (failure, error) = match disposition {
+            RepositoryHttpRead::Connection => (
                 ReadFailure::HttpRefused,
                 RuntimeError::rejected(
                     "repository_connection_required",
                     "GitHub authorization is missing or does not allow this repository",
                 ),
             ),
-            404 | 409 | 422 => (
+            RepositoryHttpRead::Missing => (
                 ReadFailure::HttpRefused,
                 RuntimeError::rejected(
                     missing,
@@ -290,7 +306,7 @@ async fn fetch(
     while let Some(chunk) = stream.next().await {
         let chunk =
             chunk.map_err(|error| transport_failure(operation_ref, stage, Some(status), &error))?;
-        if bytes.len().saturating_add(chunk.len()) > MAX_ARCHIVE {
+        if !checkpoint_capture_room(bytes.len() as u64, chunk.len() as u64, MAX_ARCHIVE as u64) {
             return Err(invalid("repository response exceeds 64 MiB"));
         }
         bytes.extend_from_slice(&chunk);
@@ -298,10 +314,11 @@ async fn fetch(
     Ok(bytes)
 }
 
+// formal: core — Check native archive observations before applying the original confined extraction effects. | filesystem_rules::repository_archive_path
 fn extract(bytes: &[u8], destination: &Path) -> Result<()> {
     let mut archive = zip::ZipArchive::new(Cursor::new(bytes))
         .map_err(|_| invalid("invalid repository archive"))?;
-    if archive.len() > 20_000 {
+    if !checkpoint_capture_room(0, archive.len() as u64, 20_000) {
         return Err(invalid("repository archive has too many entries"));
     }
     let mut total = 0_u64;
@@ -318,44 +335,43 @@ fn extract(bytes: &[u8], destination: &Path) -> Result<()> {
         let name = raw_name.trim_end_matches('/');
         paths::safe_relative(name, "repository archive entry")?;
         let (prefix, relative) = name.split_once('/').unwrap_or((name, ""));
-        if root.as_deref().is_some_and(|root| root != prefix) {
+        if !repository_retained_bytes(root.as_deref().map(str::as_bytes), prefix.as_bytes()) {
             return Err(invalid("archive has multiple roots"));
         }
         root = Some(prefix.to_owned());
-        if relative.is_empty() {
-            if !entry.is_dir() {
+        let location = repository_archive_path(relative.as_bytes(), entry.is_dir());
+        match location {
+            RepositoryArchivePath::Root => continue,
+            RepositoryArchivePath::InvalidRoot => {
                 return Err(invalid("archive root is not a directory"));
             }
-            continue;
+            _ => {}
         }
         let relative_path = paths::safe_relative(relative, "repository source path")?;
         if relative_path
             .components()
-            .any(|part| part.as_os_str().eq_ignore_ascii_case(".git"))
-            || relative_path.starts_with(".worktrees")
-            || relative == ".cma-source-pin"
+            .any(|part| repository_git_component(part.as_os_str().as_encoded_bytes()))
+            || agent_home_lexical_prefix(
+                &paths::path_parts(&relative_path), &[PathPart::Normal(b".worktrees")],
+            )
+            || location == RepositoryArchivePath::SourcePin
         {
             return Err(invalid("repository archive contains protected metadata"));
         }
-        if relative == ".gitmodules" {
+        if location == RepositoryArchivePath::Submodules {
             return Err(invalid(
                 "repository submodules require explicit source preparation",
             ));
         }
-        if !paths_seen.insert(relative_path.clone()) {
+        if !agent_home_plan_slot(paths_seen.replace(relative_path.clone())) {
             return Err(invalid("repository archive contains duplicate paths"));
         }
-        total = total
-            .checked_add(entry.size())
-            .ok_or_else(|| invalid("repository size overflow"))?;
-        if total > MAX_EXPANDED {
-            return Err(invalid("repository source exceeds 256 MiB"));
-        }
-        let mode = entry
-            .unix_mode()
-            .unwrap_or(if entry.is_dir() { 0o040755 } else { 0o100644 });
-        let kind = mode & 0o170000;
-        if !matches!(kind, 0 | 0o040000 | 0o100000 | 0o120000) {
+        total = checkpoint_payload(total, entry.size(), MAX_EXPANDED).map_err(|refusal| match refusal {
+            PayloadRefusal::Overflow => invalid("repository size overflow"),
+            PayloadRefusal::Limit => invalid("repository source exceeds 256 MiB"),
+        })?;
+        let mode = repository_archive_default_mode(entry.unix_mode(), entry.is_dir());
+        if !repository_archive_mode(mode) {
             return Err(invalid("repository archive contains special files"));
         }
         entries.push((index, relative_path, mode, entry.is_dir()));
@@ -373,7 +389,7 @@ fn extract(bytes: &[u8], destination: &Path) -> Result<()> {
         {
             return Err(invalid("repository file or link shadows another entry"));
         }
-        if mode & 0o170000 == 0o120000 && *directory {
+        if repository_archive_link(*mode) && *directory {
             return Err(invalid("invalid directory link"));
         }
     }
@@ -390,10 +406,11 @@ fn extract(bytes: &[u8], destination: &Path) -> Result<()> {
         let expected = entry.size();
         entry
             .by_ref()
-            .take(expected.saturating_add(1))
+            // Every entry was bounded by MAX_EXPANDED before re-opening this immutable ZIP.
+            .take(descriptor_read_probe(expected))
             .read_to_end(&mut content)
             .map_err(io_error)?;
-        if content.len() as u64 != expected {
+        if !repository_archive_extent(content.len() as u64, expected) {
             return Err(invalid("repository entry size mismatch"));
         }
         fs_durability::create_dir_all(
@@ -401,7 +418,7 @@ fn extract(bytes: &[u8], destination: &Path) -> Result<()> {
                 .ok_or_else(|| invalid("missing repository parent"))?,
         )
         .map_err(io_error)?;
-        if mode & 0o170000 == 0o120000 {
+        if repository_archive_link(mode) {
             let target =
                 std::str::from_utf8(&content).map_err(|_| invalid("invalid source symlink"))?;
             let target = Path::new(target);
@@ -409,13 +426,14 @@ fn extract(bytes: &[u8], destination: &Path) -> Result<()> {
                 || paths::lexical_target(destination, &path, target).is_none()
                 || target
                     .components()
-                    .any(|part| part.as_os_str().eq_ignore_ascii_case(".git"))
+                    .any(|part| repository_git_component(part.as_os_str().as_encoded_bytes()))
             {
                 return Err(invalid("repository symlink escapes its source"));
             }
             std::os::unix::fs::symlink(target, &path).map_err(io_error)?;
         } else {
-            if content.starts_with(b"version https://git-lfs.github.com/spec/v1\n") {
+            // Git LFS pointer specification v1 identifies its exact version line.
+            if bytes_at(&content, b"version https://git-lfs.github.com/spec/v1\n", 0) {
                 return Err(invalid(
                     "repository LFS objects require explicit source preparation",
                 ));
@@ -423,7 +441,7 @@ fn extract(bytes: &[u8], destination: &Path) -> Result<()> {
             fs_durability::write(&path, &content).map_err(io_error)?;
             std::fs::set_permissions(
                 &path,
-                std::fs::Permissions::from_mode(if mode & 0o111 != 0 { 0o755 } else { 0o644 }),
+                std::fs::Permissions::from_mode(repository_archive_permissions(mode)),
             )
             .map_err(io_error)?;
         }
@@ -431,6 +449,7 @@ fn extract(bytes: &[u8], destination: &Path) -> Result<()> {
     Ok(())
 }
 
+// formal: core — Admit the exact observed file size, revision text and retained public revision. | filesystem_rules::repository_retained_bytes
 pub(crate) fn source_commit(path: &Path, source: &WorkspaceSource) -> Result<Option<String>> {
     if !matches!(
         source,
@@ -440,10 +459,10 @@ pub(crate) fn source_commit(path: &Path, source: &WorkspaceSource) -> Result<Opt
         return Ok(None);
     }
     for directory in [path.join(".git"), path.join(".git/info")] {
-        if !std::fs::symlink_metadata(directory)
-            .map_err(io_error)?
-            .is_dir()
-        {
+        let metadata = std::fs::symlink_metadata(directory).map_err(io_error)?;
+        if !cma_runtime::checkpoint_selection::checkpoint_root_allowed(
+            metadata.is_dir(), metadata.file_type().is_symlink(),
+        ) {
             return Err(invalid("source commit directory is unsafe"));
         }
     }
@@ -453,35 +472,36 @@ pub(crate) fn source_commit(path: &Path, source: &WorkspaceSource) -> Result<Opt
         .open(path.join(".git/info/cma-source-commit"))
         .map_err(io_error)?;
     let metadata = file.metadata().map_err(io_error)?;
-    if !metadata.is_file() || metadata.len() > 64 {
+    if !repository_source_pin(crate::agent_home::home_entry_kind(&metadata), metadata.len()) {
         return Err(invalid("source commit evidence is unsafe or oversized"));
     }
     let mut value = String::new();
     file.take(65).read_to_string(&mut value).map_err(io_error)?;
     if !valid_commit(&value)
-        || matches!(source, WorkspaceSource::PublicRepositorySnapshot { commit, .. } if commit != &value)
+        || matches!(source, WorkspaceSource::PublicRepositorySnapshot { commit, .. } if !repository_retained_bytes(Some(commit.as_bytes()), value.as_bytes()))
     {
         return Err(invalid("source commit evidence is invalid"));
     }
     Ok(Some(value))
 }
 
+// formal: core — Apply the checked exact revision text envelope. | filesystem_rules::repository_commit_text
 fn valid_commit(value: &str) -> bool {
-    matches!(value.len(), 40 | 64)
-        && value
-            .bytes()
-            .all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
+    repository_commit_text(value.as_bytes())
 }
 
+// formal: no decision — Carry the original detail with the fixed repository refusal.
 fn invalid(detail: &'static str) -> RuntimeError {
     RuntimeError::rejected("repository_source_invalid", detail)
 }
+// formal: no decision — Produce the fixed temporary repository refusal.
 fn unavailable() -> RuntimeError {
     RuntimeError::unavailable(
         "repository_source_unavailable",
         "GitHub source preparation is temporarily unavailable",
     )
 }
+// formal: no decision — Map every native source I/O error to the same fixed safe refusal.
 fn io_error(_: std::io::Error) -> RuntimeError {
     RuntimeError::unavailable(
         "repository_source_io",

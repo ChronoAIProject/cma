@@ -1,0 +1,9 @@
+--- a/src/filesystem_rules.rs
++++ b/src/filesystem_rules.rs
+@@ -1009,5 +1009,5 @@
+ ) -> RepositoryPublicAdmission {
+     if connection {
+-        return RepositoryPublicAdmission::SelectedConnection;
++        return RepositoryPublicAdmission::DifferentCommit;
+     }
+     if let Some(expected) = retained {

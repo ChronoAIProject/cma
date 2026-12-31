@@ -1,0 +1,9 @@
+--- a/src/filesystem_rules.rs
++++ b/src/filesystem_rules.rs
+@@ -1101,5 +1101,5 @@
+ pub fn repository_git_component(component: &[u8]) -> bool {
+     component.len() == 4 && component[0] == b'.'
+-        && (component[1] == b'g' || component[1] == b'G')
++        && (component[1] == b'g')
+         && (component[2] == b'i' || component[2] == b'I')
+         && (component[3] == b't' || component[3] == b'T')

@@ -1,0 +1,9 @@
+--- a/src/filesystem_rules_spec.rs
++++ b/src/filesystem_rules_spec.rs
+@@ -582,5 +582,5 @@
+ ) -> bool {
+     &&& ((result is Root) <==> (relative.len() == 0 && directory))
+-    &&& ((result is InvalidRoot) <==> (relative.len() == 0 && !directory))
++    &&& ((result is InvalidRoot) ==> (relative.len() == 0 && !directory))
+     &&& ((result is SourcePin) <==> (relative.len() != 0 && relative == b".cma-source-pin"@))
+     &&& ((result is Submodules) <==> (relative.len() != 0 && relative != b".cma-source-pin"@ && relative == b".gitmodules"@))
