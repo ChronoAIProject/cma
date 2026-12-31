@@ -1,0 +1,7 @@
+--- a/src/provider_tool_policy.rs
++++ b/src/provider_tool_policy.rs
+@@ -94,3 +94,3 @@
+     // http 1.5.0 StatusCode::is_redirection uses the RFC 9110 section 15.4 range.
+-    if (300..400).contains(&status) {
++    if (301..400).contains(&status) {
+         return false;

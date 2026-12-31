@@ -3061,3 +3061,24 @@ fn provider_tool_capability_borrows_the_exact_utf8_suffix() {
         assert_eq!(provider_tool_capability(&invalid), None);
     }
 }
+
+#[test]
+fn provider_tool_response_keeps_the_original_head_and_size_limits() {
+    use cma_conversation_service::provider_tool_policy::{
+        provider_tool_response_chunk, provider_tool_response_head,
+    };
+
+    assert!(provider_tool_response_head(299, None));
+    assert!(!provider_tool_response_head(300, None));
+    assert!(!provider_tool_response_head(399, Some(b"identity")));
+    assert!(provider_tool_response_head(400, Some(b"identity")));
+    for encoding in [&b"Identity"[..], b"identity ", b"gzip", b""] {
+        assert!(!provider_tool_response_head(200, Some(encoding)));
+    }
+
+    assert!(provider_tool_response_chunk(0, 4_194_304));
+    assert!(provider_tool_response_chunk(4_194_303, 1));
+    assert!(!provider_tool_response_chunk(4_194_304, 1));
+    assert!(!provider_tool_response_chunk(0, 4_194_305));
+    assert!(provider_tool_response_chunk(usize::MAX, 0));
+}

@@ -1,5 +1,6 @@
 use cma_conversation_service::provider_tool_policy::{
-    provider_tool_capability, provider_tool_setup, provider_tool_target,
+    provider_tool_capability, provider_tool_response_chunk, provider_tool_response_head,
+    provider_tool_setup, provider_tool_target,
 };
 use vstd::prelude::*;
 use vstd::string::StringSliceAdditionalSpecFns;
@@ -46,6 +47,28 @@ pub fn check_provider_tool_capability(value: &str) {
     assert(missing.is_none());
     let wrong_scheme = provider_tool_capability("bearer ");
     assert(wrong_scheme.is_none());
+}
+
+pub fn check_provider_tool_response_head(status: u16) {
+    let gzip = [b'g', b'z', b'i', b'p'];
+    let identity = [b'i', b'd', b'e', b'n', b't', b'i', b't', b'y'];
+    let encoded = provider_tool_response_head(status, Some(&gzip));
+    assert(!encoded); // checks provider_tool_response_head_rule with check_provider_tool_response_head in provider_tool_response_keeps_the_original_head_and_size_limits
+    let redirect = provider_tool_response_head(300, None);
+    let final_redirect = provider_tool_response_head(399, Some(&identity));
+    let unencoded = provider_tool_response_head(299, None);
+    let explicit_identity = provider_tool_response_head(400, Some(&identity));
+    assert(!redirect && !final_redirect);
+    assert(unencoded && explicit_identity);
+}
+
+pub fn check_provider_tool_response_chunk(received: usize, chunk: usize) {
+    let full = provider_tool_response_chunk(4_194_303, 1);
+    assert(full); // checks provider_tool_response_chunk_rule with check_provider_tool_response_chunk in provider_tool_response_keeps_the_original_head_and_size_limits
+    let overflow = provider_tool_response_chunk(4_194_304, 1);
+    assert(!overflow);
+    let included = provider_tool_response_chunk(received, chunk);
+    assert(included && chunk > 0 ==> received as int + chunk as int <= 4_194_304);
 }
 
 }

@@ -40,4 +40,19 @@ pub open spec fn provider_tool_capability_rule(value: &str, result: Option<&str>
     }
 }
 
+pub open spec fn provider_tool_response_head_rule(
+    status: u16,
+    encoding: Option<&[u8]>,
+    allowed: bool,
+) -> bool {
+    allowed == ((status < 300 || status >= 400) && match encoding {
+        None => true,
+        Some(bytes) => bytes@ == seq![b'i', b'd', b'e', b'n', b't', b'i', b't', b'y'],
+    })
+}
+
+pub open spec fn provider_tool_response_chunk_rule(received: usize, chunk: usize, fits: bool) -> bool {
+    fits == (chunk == 0 || received as int + chunk as int <= 4_194_304)
+}
+
 }

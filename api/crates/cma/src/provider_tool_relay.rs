@@ -8,13 +8,15 @@ use axum::{
     routing::post,
     Router,
 };
+#[cfg(test)]
+use cma_conversation_service::provider_tool_policy::RESPONSE_BYTES;
 use cma_conversation_service::provider_tool_policy::{
-    provider_tool_capability, provider_tool_setup, provider_tool_target,
+    provider_tool_capability, provider_tool_response_chunk, provider_tool_response_head,
+    provider_tool_setup, provider_tool_target,
 };
 use std::{sync::Arc, time::Duration};
 
 const REQUEST_BYTES: usize = 128 * 1024;
-const RESPONSE_BYTES: usize = 4 * 1024 * 1024;
 const DEADLINE: Duration = Duration::from_secs(70);
 
 #[async_trait::async_trait]
@@ -189,22 +191,22 @@ async fn forward(
     let Ok(mut remote) = client.execute(outbound).await else {
         return refused();
     };
-    if remote.status().is_redirection()
-        || remote
+    if !provider_tool_response_head(
+        remote.status().as_u16(),
+        remote
             .headers()
             .get(header::CONTENT_ENCODING)
-            .is_some_and(|v| v.as_bytes() != b"identity")
-        || remote.headers().iter().any(|(name, value)| {
-            contains(name.as_str().as_bytes(), credential.expose().as_bytes())
-                || contains(value.as_bytes(), credential.expose().as_bytes())
-        })
-    {
+            .map(HeaderValue::as_bytes),
+    ) || remote.headers().iter().any(|(name, value)| {
+        contains(name.as_str().as_bytes(), credential.expose().as_bytes())
+            || contains(value.as_bytes(), credential.expose().as_bytes())
+    }) {
         return refused();
     }
     let mut bytes = Vec::new();
     loop {
         match remote.chunk().await {
-            Ok(Some(chunk)) if chunk.len() <= RESPONSE_BYTES.saturating_sub(bytes.len()) => {
+            Ok(Some(chunk)) if provider_tool_response_chunk(bytes.len(), chunk.len()) => {
                 bytes.extend_from_slice(&chunk)
             }
             Ok(None) => break,

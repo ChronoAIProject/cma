@@ -8,6 +8,12 @@ include!("provider_tool_policy_spec.rs");
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 const BEARER_PREFIX: [u8; 7] = [b'B', b'e', b'a', b'r', b'e', b'r', b' '];
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+const IDENTITY_ENCODING: [u8; 8] = [b'i', b'd', b'e', b'n', b't', b'i', b't', b'y'];
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub const RESPONSE_BYTES: usize = 4 * 1024 * 1024;
+
 // Rule — Require a relative request target without a query or declared content encoding.
 #[cfg_attr(verus_keep_ghost, verus_spec(allowed => ensures
     provider_tool_target_rule(query, scheme, authority, content_encoding, allowed)
@@ -83,4 +89,33 @@ pub fn provider_tool_capability(value: &str) -> Option<&str> {
     } else {
         None
     }
+}
+
+// Rule — Accept non-redirection responses whose first encoding header is absent or exactly identity.
+#[cfg_attr(verus_keep_ghost, verus_spec(allowed => ensures provider_tool_response_head_rule(status, encoding, allowed)))]
+pub fn provider_tool_response_head(status: u16, encoding: Option<&[u8]>) -> bool {
+    // http 1.5.0 StatusCode::is_redirection uses the RFC 9110 section 15.4 range.
+    if (300..400).contains(&status) {
+        return false;
+    }
+    match encoding {
+        None => true,
+        Some(bytes) => {
+            let identity = IDENTITY_ENCODING;
+            let accepted = bytes.len() == identity.len() && bytes.starts_with(&identity);
+            #[cfg(verus_keep_ghost)]
+            ::vstd::prelude::proof! {
+                if accepted {
+                    assert(bytes@ =~= identity@);
+                }
+            }
+            accepted
+        }
+    }
+}
+
+// Rule — Append each response chunk only within the remaining inclusive four-MiB budget.
+#[cfg_attr(verus_keep_ghost, verus_spec(fits => ensures provider_tool_response_chunk_rule(received, chunk, fits)))]
+pub fn provider_tool_response_chunk(received: usize, chunk: usize) -> bool {
+    chunk <= RESPONSE_BYTES.saturating_sub(received)
 }
