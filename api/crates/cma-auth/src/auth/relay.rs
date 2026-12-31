@@ -301,17 +301,24 @@ impl RelayCaller {
     }
 }
 
+// The caller context checks the exact credential, caller and actor through its principal rule.
+// formal: core — Reject an invalid principal before applying the optional credential lifetime. | account_access_rules::optional_expiry_live
 fn valid(context: &CallerContext) -> Result<(), StatusCode> {
     if !context.validate_principal()
-        || context
-            .credential_deadline()
-            .is_some_and(|deadline| deadline <= tokio::time::Instant::now())
+        || !crate::account_access_rules::optional_expiry_live(context.credential_deadline().map(
+            |deadline| {
+                deadline
+                    .checked_duration_since(tokio::time::Instant::now())
+                    .map(|left| left.as_nanos())
+            },
+        ))
     {
         return Err(StatusCode::UNAUTHORIZED);
     }
     Ok(())
 }
 
+// formal: core — Recheck the exact retained login and discard only the successful expiry value. | rules::browser_login_identity_matches
 async fn require_login(
     auth: &AuthState,
     login: &SecretDigest,
