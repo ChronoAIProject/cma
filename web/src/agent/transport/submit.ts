@@ -7,7 +7,7 @@ import {
   type AnswerContext,
 } from '@cma/client';
 import { isModelBudgetRefusal, rateLimitMessage } from '../../vocabulary/limits';
-import type { AgentTransportJournal } from './journal';
+import type { AgentTransportJournal, SavedCommands } from './journal';
 import type { InputRecord } from './journalRecord';
 import { responseBody, sameInput, unsupportedTurnCondition } from './inputRefusal';
 import { inputRefusalRecoveryEnabled } from './recoveryConfig';
@@ -85,7 +85,7 @@ export async function recoverAgentInput(
   return options.recovery ? options.recovery.retry(lookup) : lookup();
 }
 
-export function inputRetryAt(journal: AgentTransportJournal): number | undefined {
+export function inputRetryAt(journal: Pick<SavedCommands, 'inputRefusal'>): number | undefined {
   return journal.inputRefusal.retryAt();
 }
 

@@ -6,6 +6,7 @@ import { CmaClientProvider } from '../api/context';
 import { createProfileViewsClient } from '../api/profiles';
 import { createRestWebClient } from '../api/rest';
 import { AuthContextProvider } from '../auth/context';
+import { tabCleanup } from '../tabCleanup';
 
 export function profileAuthoringTransport() {
   const requests: { readonly url: URL; readonly method: string }[] = [];
@@ -37,7 +38,7 @@ export function profileAuthoringTransport() {
         signOut: async () => {},
       };
       return render(
-        <AuthContextProvider provider={auth}>
+        <AuthContextProvider tabCleanup={tabCleanup} provider={auth}>
           <CmaClientProvider
             client={createRestWebClient(sdk)}
             profiles={createProfileViewsClient(sdk)}

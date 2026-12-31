@@ -9,6 +9,9 @@ const ordinary = {
   outbound: ['channel-outbound', ''],
   'deliverable-preview': ['deliverable-preview', ''],
   'answer-deliverables': ['answer-deliverables', ''],
+  'stop-latency': ['stop-latency', ''],
+  'recovery-manual': ['replica-recovery', 'manual'],
+  'recovery-automatic': ['replica-recovery', 'automatic'],
 };
 const readiness = 'twelve-Agent idle tree after management=false|readiness, idle and visibility';
 const composer = 'twelve-Agent idle tree after management=true|slow composer refresh';

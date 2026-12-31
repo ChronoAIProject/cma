@@ -1,5 +1,6 @@
 import { AsyncStatus } from '../ui/AsyncStatus';
 import { PendingRequestPanel } from './PendingRequestPanel';
+import { StopRecoveryPanel } from './StopRecoveryPanel';
 import { AgentDetailFailure } from './AgentDetailFailure';
 import { Button } from '../ui/Button';
 import { Alert } from '../ui/Alert';
@@ -11,6 +12,7 @@ import { isConnectionReport, type ConnectionReport } from '../connections/client
 import type { useConnectionGate } from '../connections/useConnectionGate';
 import type { AgentController } from './controller';
 import type { AgentResourceState } from './controllerTypes';
+import { readyStop, type StopState } from './live';
 import styles from './AgentSurfaceStates.module.css';
 import './AgentSurfaceStates.css';
 
@@ -144,23 +146,23 @@ export function AgentCommandNotices({
   controller,
   unavailable,
   starting,
-  stopRetry,
+  stop = readyStop,
 }: {
   readonly controller: React.ComponentProps<typeof PendingRequestPanel>['controller'] &
-    Pick<AgentController, 'initialSendPending' | 'controlNotice' | 'checkingStopReceipt'>;
+    Pick<AgentController, 'initialSendPending' | 'controlNotice' | 'continueStop'>;
   readonly unavailable: boolean;
   readonly starting: boolean;
-  readonly stopRetry?: AgentController['stopRetry'];
+  /** What this view shows, which is not the live state while access is checked again. */
+  readonly stop?: StopState;
 }) {
   const pendingMessage = controller.initialSendPending ? undefined : controller.pendingMessage;
-  // Replay may retire a turn before its Stop receipt reaches the browser.
-  // The active request still owns recovery even without a displayed target.
+  const stopExplained =
+    stop.phase === 'sending' ||
+    stop.phase === 'checking' ||
+    stop.phase === 'retrying' ||
+    (stop.phase === 'needs_recovery' && !stop.withMessage);
   const showPendingControl =
-    controller.pendingControl &&
-    !controller.checkingStopReceipt &&
-    controller.pending !== 'interrupt' &&
-    controller.pending !== 'send' &&
-    (stopRetry === undefined || stopRetry.phase === 'needs-recovery');
+    controller.pendingControl && controller.pending !== 'send' && !stopExplained;
   return (
     <>
       {pendingMessage === undefined && !showPendingControl ? null : (
@@ -169,9 +171,15 @@ export function AgentCommandNotices({
           controller={{ ...controller, pendingMessage }}
           unavailable={unavailable}
           starting={starting}
-          stopRecovery={pendingMessage === undefined && stopRetry?.phase === 'needs-recovery'}
         />
       )}
+      {pendingMessage === undefined ? (
+        <StopRecoveryPanel
+          stop={stop}
+          disabled={unavailable || controller.pending !== undefined}
+          onContinue={controller.continueStop}
+        />
+      ) : null}
       {controller.controlNotice === undefined ? null : (
         <Alert tone="info">{controller.controlNotice}</Alert>
       )}

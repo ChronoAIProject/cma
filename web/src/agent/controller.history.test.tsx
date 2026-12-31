@@ -91,8 +91,6 @@ it('publishes the latest authorized transcript while hydrating rich activity sil
     replayAgent: vi.fn(() => new Promise<void>(() => undefined)),
     runAgent: vi.fn(),
     interruptAgent: vi.fn(),
-    stopAgent: vi.fn(),
-    deleteAgent: vi.fn(),
   });
   const { result, unmount } = renderHook(() => useAgentController(client, 'agt_1'));
   try {
@@ -116,16 +114,9 @@ it('publishes the latest authorized transcript while hydrating rich activity sil
       await result.current.send('Must wait');
       await result.current.approve('approval', 'allow');
       await result.current.interrupt();
-      await result.current.stop();
-      await result.current.delete();
       await vi.advanceTimersByTimeAsync(15000);
     });
-    for (const command of [
-      client.runAgent,
-      client.interruptAgent,
-      client.stopAgent,
-      client.deleteAgent,
-    ])
+    for (const command of [client.runAgent, client.interruptAgent])
       expect(command).not.toHaveBeenCalled();
     expect(client.replayAgent).toHaveBeenCalledWith('agt_1', expect.objectContaining({ after: 8 }));
     expect(client.readAgent).toHaveBeenCalledTimes(1);

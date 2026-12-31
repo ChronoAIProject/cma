@@ -27,7 +27,8 @@ export function pendingRemovals(
   session: AgentV2Session,
   intents: readonly QueuedInputIntent[],
 ): PendingRemoval[] {
-  const { queuedInputs, queuedCancellation } = session.journal;
+  // The snapshot comes from memory. `resolve` reads storage again before it changes a record.
+  const { queuedInputs, queuedCancellation, saved } = session.journal;
   const removals = intents.flatMap((intent): PendingRemoval[] =>
     intent.action !== 'remove'
       ? []
@@ -54,9 +55,9 @@ export function pendingRemovals(
           },
         ],
   );
-  const legacy = queuedCancellation.read();
+  const legacy = saved.queuedCancellation.read();
   if (legacy?.commandId === null) {
-    const lastInput = session.journal.read();
+    const lastInput = saved.read();
     removals.push({
       commandId: legacy.body.source_command_id,
       responseId: legacy.responseId,

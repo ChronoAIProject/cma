@@ -6,16 +6,18 @@ import timeline from './TurnLayout.module.css';
 import { useMemo } from 'react';
 import { thinkingProgressKey, recordedTurnActivity, useTurnClock } from './ThinkingProgress';
 import { turnShowsStop, turnStatus, type TurnStatus } from './turnPresentation';
-import type { StopDisplay } from './transport/stopPresentation';
+import type { StopState } from './live';
 
 export function ActiveThinking({
   conversation,
   status = turnStatus(conversation),
-  stopPresentation,
+  stop,
+  onReload,
 }: {
   readonly conversation: ConversationState;
   readonly status?: TurnStatus;
-  readonly stopPresentation?: StopDisplay;
+  readonly stop?: StopState;
+  readonly onReload?: () => void;
 }) {
   const runId = conversation.activeRunId;
   const progressKey = useMemo(
@@ -39,9 +41,8 @@ export function ActiveThinking({
           <Thinking
             key={runId}
             status={status}
-            stopPresentation={
-              turnShowsStop(status, stopPresentation) ? stopPresentation : undefined
-            }
+            stop={turnShowsStop(status, stop) ? stop : undefined}
+            onReload={onReload}
             {...clock}
             startedAt={conversation.activeRunStartedAt}
             recordedActivity={activity}

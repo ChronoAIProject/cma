@@ -31,17 +31,14 @@ export function agentReadyIssue(
   state: Extract<AgentResourceState, { status: 'ready' }>,
   control: {
     readonly pendingInterruption?: boolean;
-    readonly stopRetry?: unknown;
     readonly actionError?: string;
   },
   issues: readonly (string | undefined)[],
 ) {
   if (state.workspaceUnavailable) return WORKSPACE_READ_RECONNECTING;
-  const showActionError =
-    !control.pendingInterruption && (!control.stopRetry || isAgentAccessIssue(control.actionError));
   return (
     issues.find((issue) => issue !== undefined) ??
-    (showActionError ? control.actionError : undefined)
+    (control.pendingInterruption ? undefined : control.actionError)
   );
 }
 

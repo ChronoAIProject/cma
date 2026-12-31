@@ -3,6 +3,7 @@ import { createClient, type Cma } from '@cma/client';
 import { CmaClientProvider } from '../api/context';
 import type { CmaWebClient } from '../api/client';
 import { Console } from '../Console';
+import type { AppRoute } from '../routing/routes';
 import { AGENT_DETAIL, AGENT_TRANSCRIPT, AGENT_USAGE, agentClient } from './agent';
 import { WIRE_AGENT } from './rest';
 
@@ -64,7 +65,12 @@ export function consoleDraftFixture(overrides: Partial<CmaWebClient> = {}) {
       }),
     ...overrides,
   });
-  const show = (viewerId = 'owner', agentId = 'agt_1', selectedClient = client) => (
+  const show = (
+    viewerId = 'owner',
+    agentId = 'agt_1',
+    selectedClient = client,
+    route: AppRoute = { kind: 'agent', agentId },
+  ) => (
     <CmaClientProvider client={selectedClient}>
       <Console
         user={{
@@ -73,7 +79,7 @@ export function consoleDraftFixture(overrides: Partial<CmaWebClient> = {}) {
           visitor: false,
           capabilities: ['use_own_sandboxes'],
         }}
-        route={{ kind: 'agent', agentId }}
+        route={route}
         onNavigate={vi.fn()}
         onSignOut={vi.fn()}
       />

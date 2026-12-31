@@ -44,13 +44,24 @@ export class LocalAgentV2 {
   revealInputReceipt = true;
   loseControl = false;
   controlConflict = false;
+  revealControlReceipt = false;
   holdSnapshot = false;
   streamKeepAliveMs?: number;
   snapshots = 0;
   private pendingInput?: ServerResponse;
   private readonly admittedInputs: CapturedWrite[] = [];
+  private readonly admittedControls: CapturedWrite[] = [];
   private pendingSnapshot?: ServerResponse;
   private baseURL = '';
+  private controlReceipt(body: CapturedWrite['body']) {
+    return {
+      object: 'cma.response.control',
+      control: commandStatus(this.started, true),
+      target: { response_id: 'resp_1', turn_sequence: body.turn_sequence },
+      expected_agent_revision: body.expected_agent_revision,
+    };
+  }
+
   private readonly server = createServer((request, response) => {
     void this.handle(request, response).catch((error: unknown) => {
       this.errors.push(String(error));
@@ -313,7 +324,18 @@ export class LocalAgentV2 {
       if (/^\/api\/v2\/agents\/agt_contract\/responses\/[^/]+\/controls\/lookup$/.test(path)) {
         // Receipt lookup uses POST for the immutable intent, but never admits a control.
         this.controlReceiptReads.push(captured);
-        return this.json(response, { state: 'unknown' });
+        const admitted = this.admittedControls.some(
+          (write) =>
+            write.path + '/lookup' === path &&
+            write.key === key &&
+            isDeepStrictEqual(write.body, body),
+        );
+        return this.json(
+          response,
+          this.revealControlReceipt && admitted
+            ? { state: 'admitted', control: this.controlReceipt(body) }
+            : { state: 'unknown' },
+        );
       }
       this.writes.push(captured);
       if (this.queued.handle('POST', path, response, body, key)) return;
@@ -344,21 +366,13 @@ export class LocalAgentV2 {
             },
             409,
           );
+        this.admittedControls.push(captured);
         if (this.loseControl) {
           this.loseControl = false;
           response.writeHead(202, { 'Content-Type': 'application/json' });
           return response.end('{');
         }
-        return this.json(
-          response,
-          {
-            object: 'cma.response.control',
-            control: commandStatus(this.started, true),
-            target: { response_id: 'resp_1', turn_sequence: body.turn_sequence },
-            expected_agent_revision: body.expected_agent_revision,
-          },
-          202,
-        );
+        return this.json(response, this.controlReceipt(body), 202);
       }
     } else if (request.method === 'GET') {
       this.reads.push(`${path}${url.search}`);

@@ -9,10 +9,10 @@ import type { ConsoleProps } from './ConsoleTypes';
 import type { usePublisherClient } from './api/context';
 import type { useConsoleAgentAccess } from './resources/consoleAgentAccess';
 import { routePath, type AppRoute } from './routing/routes';
-import { useContext, useEffect, useLayoutEffect, useRef } from 'react';
+import { useContext, useLayoutEffect, useRef } from 'react';
 import { useDraftAccess } from './agent/useDraftAccess';
 import { historyExportFailed, historyExportTimedOut } from './agent/useHistoryExport';
-import type { AgentResourceState } from './agent/controller';
+import type { AgentDetail } from './api/types';
 import { RouteNavigationContext } from './routing/RouteNavigation';
 import { useDocumentTitle } from './ui/useDocumentTitle';
 import { invalidateToasts, publishToast, setToastScope } from './state/toasts';
@@ -34,17 +34,11 @@ export function useConsoleTitle(route: AppRoute, agentAvailable: boolean) {
 export function useConsoleDraftAccess(
   viewerId: string,
   access: ReturnType<typeof useConsoleAgentAccess>,
-  agent: AgentResourceState,
-  recoveryBlocked?: boolean,
+  detail: AgentDetail | undefined,
 ) {
-  const { agentAccess, accessUncertain } = access;
   const agentId = access.selectedAgent;
-  const deleted =
-    agent.status === 'ready' && agent.detail.id === agentId && agent.detail.status === 'deleted';
-  useDraftAccess(viewerId, agentId, agentAccess.state, deleted);
-  useEffect(() => {
-    if (!accessUncertain && agent.status === 'ready') agent.v2?.journal.reconcileDraft();
-  }, [accessUncertain, agent, recoveryBlocked]);
+  const deleted = detail?.id === agentId && detail?.status === 'deleted';
+  useDraftAccess(viewerId, agentId, access.agentAccess.state, deleted);
 }
 
 function useConsoleErrorToast(

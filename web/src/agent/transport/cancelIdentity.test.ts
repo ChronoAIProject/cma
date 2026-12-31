@@ -1,9 +1,22 @@
+import { renderHook } from '@testing-library/react';
 import { beforeEach, expect, it, vi } from 'vitest';
+import type { AuthState } from '../../auth/types';
+import { currentTransportUser } from '../../auth/retryMetadata';
+import { LiveAgent } from '../live';
 import { harness } from './controller.fixture';
+import { checkStop } from './controls';
 import { IdentityChangedError } from './identity';
 import { agentTransportJournal, clearAgentTransport } from './journal';
+import { useStopObservation } from './useStopObservation';
 
 beforeEach(() => sessionStorage.clear());
+
+const unavailable: AuthState = {
+  status: 'error',
+  reason: 'identity_unavailable',
+  message: 'Unavailable',
+  retry: { kind: 'http', status: 503 },
+};
 
 function deferred() {
   let resolve!: (value: string) => void;
@@ -50,6 +63,46 @@ it('shares one bounded Cancel gate across 200 sessions while background work als
   await later;
   expect(maximum).toBe(2);
   expect(active).toBe(0);
+});
+
+it('holds an automatic check back after a failure and lets a person ask again', async () => {
+  const h = harness();
+  const session = (await h.client.agentTransport!.open('agt_1'))!;
+  const current = vi.fn(async () => unavailable);
+  h.currentUser.mockImplementation(currentTransportUser({ current }));
+  await expect(session.authorizeStopLookup()).rejects.toMatchObject({ status: 503 });
+  await expect(session.authorizeStopLookup()).rejects.toMatchObject({ status: 503 });
+  expect(current).toHaveBeenCalledOnce();
+  await expect(session.authorizeCancel()).rejects.toMatchObject({ status: 503 });
+  expect(current).toHaveBeenCalledTimes(2);
+});
+
+it('holds the lookup of a saved Stop back after a failed account check, but not for a person', async () => {
+  const h = harness();
+  const session = (await h.client.agentTransport!.open('agt_1'))!;
+  const control = session.journal.retainControl({
+    key: 'original',
+    responseId: 'resp_1',
+    commandId: null,
+    body: { turn_sequence: 1, expected_agent_revision: 10, command: { type: 'cancel' } },
+  });
+  const current = vi.fn(async () => unavailable);
+  h.currentUser.mockImplementation(currentTransportUser({ current }));
+  await expect(session.authorizeStopLookup()).rejects.toMatchObject({ status: 503 });
+
+  const live = new LiveAgent('agt_1', { status: 'loading' }, vi.fn());
+  const state = { current: live.snapshot().state };
+  const failed = vi.fn(() => false);
+  const page = renderHook(() => useStopObservation(live, session, undefined, state, failed));
+  await vi.waitFor(() => expect(failed).toHaveBeenCalledOnce());
+  expect(current).toHaveBeenCalledOnce();
+
+  const person = { signal: new AbortController().signal, timeoutMs: 5000 };
+  await expect(checkStop(session, control, person)).rejects.toMatchObject({ status: 503 });
+  expect(current).toHaveBeenCalledTimes(2);
+  expect(h.controlLookup).not.toHaveBeenCalled();
+  expect(session.journal.readControl()).toEqual(control);
+  page.unmount();
 });
 
 it('an abort-resistant background request cannot delay fresh Cancel checks', async () => {

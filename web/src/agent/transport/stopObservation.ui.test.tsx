@@ -8,9 +8,10 @@ import { useAgentDraft } from '../draft';
 import { connectionClient } from '../../connections/client';
 import { deferred } from './load.test.fixture';
 import { useAgentController } from '../controller';
+import { stopUnavailable } from '../live';
 import { CmaClientProvider } from '../../api/context';
 import { binding, harness, item, json, page } from './controller.fixture';
-import { commandStatus, controlReceipt, observation } from './controls.fixture';
+import { commandStatus, controlReceipt, observation, queuedStatus } from './controls.fixture';
 
 afterEach(() => {
   vi.useRealTimers();
@@ -45,15 +46,7 @@ it.each([1, 3])(
     );
     h.observe.mockImplementation(async (responseId) => json(observation(responseId, turn)));
     h.command
-      .mockImplementationOnce(async () =>
-        json({
-          ...commandStatus(null, turn),
-          status: 'queued',
-          turn_sequence: null,
-          delivery: null,
-          observed_cursor: null,
-        }),
-      )
+      .mockImplementationOnce(async () => json(queuedStatus(commandStatus(null, turn))))
       .mockImplementation(async () =>
         json({ ...commandStatus(null, turn, true), delivery: 'write_confirmed' }),
       );
@@ -95,7 +88,7 @@ it.each([1, 3])(
     await act(() => vi.advanceTimersByTimeAsync(1));
     expect(screen.getByRole('button', { name: 'Check status' })).toBeVisible();
     expect(
-      screen.getByText('Interruption is not confirmed yet.').closest('[role="status"]'),
+      screen.getByText('Interruption is not confirmed yet.', { selector: '[role="status"]' }),
     ).toBeVisible();
     expect(
       screen.getAllByRole('status').filter((row) => row.textContent === 'Stopping…'),
@@ -120,19 +113,20 @@ it('checks the full durable history once and leaves a previously selected action
   const h = harness();
   const start = item(1, { type: 'turn_started', turn_sequence: 1 }, binding);
   h.snapshot.mockImplementation(async () => json(page([start], 1)));
-  h.command.mockImplementation(async () =>
-    json({ ...commandStatus(null), status: 'queued', turn_sequence: null, delivery: null }),
-  );
+  h.command.mockImplementation(async () => json(queuedStatus()));
   const view = renderHook(() => useAgentController(h.client, 'agt_1'));
   await waitFor(() => expect(h.streaming).toBe(true));
+  await waitFor(() => expect(view.result.current.inputAvailability.allowed).toBe(true));
   vi.useFakeTimers();
   await act(() => view.result.current.interrupt());
   await act(() => vi.advanceTimersByTimeAsync(30_000));
-  expect(view.result.current.stopPresentation).toMatchObject({
-    phase: 'overdue',
-    delivered: false,
+  expect(view.result.current.stop).toMatchObject({
+    phase: 'stopping',
+    overdue: true,
+    delivery: 'pending',
   });
-  const check = view.result.current.stopPresentation!.onCheckStatus;
+  const { continueStop } = view.result.current;
+  const check = () => void continueStop!('reload');
   const snapshots = h.snapshot.mock.calls.length;
   const visibility = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true);
   act(check);
@@ -149,7 +143,7 @@ it('checks the full durable history once and leaves a previously selected action
   expect(view.result.current.state).toMatchObject({
     conversation: { activeRunId: undefined, turnOutcomes: { '1': 'completed' } },
   });
-  expect(view.result.current.stopPresentation).toBeUndefined();
+  expect(view.result.current.stop).toEqual(stopUnavailable('idle'));
   act(check);
   expect(h.snapshot).toHaveBeenCalledTimes(snapshots + 1);
   expect(h.control).toHaveBeenCalledOnce();
@@ -173,26 +167,23 @@ it('offers a read-only check after delivery failure and drops it when the sign-i
   );
   const view = renderHook(() => useAgentController(h.client, 'agt_1'));
   await waitFor(() => expect(h.streaming).toBe(true));
+  await waitFor(() => expect(view.result.current.inputAvailability.allowed).toBe(true));
   await act(() => view.result.current.interrupt());
-  await waitFor(() =>
-    expect(view.result.current.stopPresentation).toMatchObject({
-      phase: 'delivery-failed',
-      delivered: false,
-    }),
-  );
-  const check = view.result.current.stopPresentation!.onCheckStatus;
+  await waitFor(() => expect(view.result.current.stop).toEqual({ phase: 'failed' }));
+  const { continueStop } = view.result.current;
+  const check = () => void continueStop!('reload');
   const snapshots = h.snapshot.mock.calls.length;
   const commandReads = h.command.mock.calls.length;
   const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true);
   const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
   await act(async () => document.dispatchEvent(new Event('visibilitychange', { bubbles: true })));
-  expect(view.result.current.stopPresentation?.phase).toBe('delivery-failed');
+  expect(view.result.current.stop).toEqual({ phase: 'failed' });
   h.currentUser.mockResolvedValue('someone-else');
   hidden.mockReturnValue(false);
   visibility.mockReturnValue('visible');
   await act(async () => document.dispatchEvent(new Event('visibilitychange', { bubbles: true })));
   await waitFor(() => expect(view.result.current.state.status).toBe('error'));
-  expect(view.result.current.stopPresentation).toBeUndefined();
+  expect(view.result.current.stop.phase).toBe('unavailable');
   act(check);
   expect(h.snapshot).toHaveBeenCalledTimes(snapshots);
   expect(h.command).toHaveBeenCalledTimes(commandReads);
@@ -208,16 +199,19 @@ it('retains the deadline through a reload and gives a successor Stop its own win
   );
   const view = renderHook(() => useAgentController(h.client, 'agt_1'));
   await waitFor(() => expect(h.streaming).toBe(true));
+  await waitFor(() => expect(view.result.current.inputAvailability.allowed).toBe(true));
   vi.useFakeTimers();
   await act(() => view.result.current.interrupt());
   await act(() => vi.advanceTimersByTimeAsync(15_000));
   await act(async () => view.result.current.reload());
-  expect(view.result.current.stopPresentation?.phase).toBe('waiting');
+  const waiting = { phase: 'stopping', overdue: false };
+  expect(view.result.current.stop).toMatchObject(waiting);
   await act(() => vi.advanceTimersByTimeAsync(14_999));
-  expect(view.result.current.stopPresentation?.phase).toBe('waiting');
+  expect(view.result.current.stop).toMatchObject(waiting);
   await act(() => vi.advanceTimersByTimeAsync(1));
-  expect(view.result.current.stopPresentation?.phase).toBe('overdue');
-  const oldCheck = view.result.current.stopPresentation!.onCheckStatus;
+  expect(view.result.current.stop).toMatchObject({ phase: 'stopping', overdue: true });
+  const { continueStop } = view.result.current;
+  const oldCheck = () => void continueStop!('reload');
   const newTarget = {
     ...binding,
     response_id: 'resp_followup',
@@ -235,12 +229,12 @@ it('retains the deadline through a reload and gives a successor Stop its own win
   expect(view.result.current.state).toMatchObject({
     conversation: { activeRunId: '3', responseBinding: { responseId: 'resp_followup' } },
   });
-  expect(view.result.current.stopPresentation).toBeUndefined();
+  expect(view.result.current.stop).toEqual({ phase: 'ready' });
   h.observe.mockImplementation(async (responseId) =>
     json(observation(responseId, 3, 10, newTarget.command_id)),
   );
   await act(() => view.result.current.interrupt());
-  expect(view.result.current.stopPresentation?.phase).toBe('waiting');
+  expect(view.result.current.stop).toMatchObject(waiting);
   const snapshots = h.snapshot.mock.calls.length;
   act(oldCheck);
   expect(h.snapshot).toHaveBeenCalledTimes(snapshots);
@@ -256,11 +250,13 @@ it('honors Retry-After when an explicit Stop history check is throttled', async 
   );
   const view = renderHook(() => useAgentController(h.client, 'agt_1'));
   await waitFor(() => expect(h.streaming).toBe(true));
+  await waitFor(() => expect(view.result.current.inputAvailability.allowed).toBe(true));
   vi.useFakeTimers();
   vi.spyOn(Math, 'random').mockReturnValue(0);
   await act(() => view.result.current.interrupt());
   await act(() => vi.advanceTimersByTimeAsync(30_000));
-  const check = view.result.current.stopPresentation!.onCheckStatus;
+  const { continueStop } = view.result.current;
+  const check = () => void continueStop!('reload');
   const read = vi.spyOn(h.client, 'readAgent');
   read.mockRejectedValueOnce(new ApiError(429, 'Busy', 'rate_limited', undefined, 10_000));
   await act(async () => check());
@@ -268,7 +264,8 @@ it('honors Retry-After when an explicit Stop history check is throttled', async 
     status: 'error',
     retryAt: Date.now() + 10_000,
   });
-  expect(view.result.current.stopPresentation).toBeUndefined();
+  // The page shows the wait instead of the conversation. What is known of the Stop stays.
+  expect(view.result.current.stop).toMatchObject({ phase: 'stopping', overdue: true });
   const reads = read.mock.calls.length;
   act(() => {
     check();
@@ -278,7 +275,7 @@ it('honors Retry-After when an explicit Stop history check is throttled', async 
   expect(read).toHaveBeenCalledTimes(reads);
   await act(() => vi.advanceTimersByTimeAsync(1));
   expect(read).toHaveBeenCalledTimes(reads + 1);
-  expect(view.result.current.stopPresentation?.phase).toBe('overdue');
+  expect(view.result.current.stop).toMatchObject({ phase: 'stopping', overdue: true });
   expect(h.control).toHaveBeenCalledOnce();
   view.unmount();
 });

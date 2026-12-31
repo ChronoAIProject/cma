@@ -11,6 +11,7 @@ import {
 import type { AgentV2Session } from './transport/client';
 import type { AgentActionOptions } from './actionOptions';
 import type { AgentCommand, AgentResourceState } from './controllerTypes';
+import { isAgentAccessIssue } from './controllerError';
 import { IdentityChangedError, isIdentityChanged } from './transport/identity';
 
 export interface InputErrorOwner {
@@ -102,22 +103,23 @@ export function useAgentIdentityChange(
 }
 
 export function useActionFailureReporter({
-  v2,
   onIdentityChange,
   errorMessage,
   setActionError,
   ownsAction,
   reportFundingRefusal,
-}: Pick<AgentActionOptions, 'v2' | 'onIdentityChange' | 'errorMessage' | 'setActionError'> & {
+}: Pick<AgentActionOptions, 'onIdentityChange' | 'errorMessage' | 'setActionError'> & {
   readonly ownsAction: () => boolean;
   readonly reportFundingRefusal: ((error: SandboxFundingError) => void) | undefined;
 }) {
   return useCallback(
-    (error: unknown, signal: AbortSignal) => {
+    (error: unknown, signal: AbortSignal, explained = false) => {
       if (signal.aborted || !ownsAction() || onIdentityChange(error)) return;
       if (error instanceof SandboxFundingError) reportFundingRefusal?.(error);
-      if (!v2?.stopRetry.ownsFailure(error)) setActionError(errorMessage(error));
+      const message = errorMessage(error);
+      // Lost access ends every other explanation.
+      if (!explained || isAgentAccessIssue(message)) setActionError(message);
     },
-    [v2, onIdentityChange, errorMessage, setActionError, ownsAction, reportFundingRefusal],
+    [onIdentityChange, errorMessage, setActionError, ownsAction, reportFundingRefusal],
   );
 }

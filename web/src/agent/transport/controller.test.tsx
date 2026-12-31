@@ -254,6 +254,7 @@ it('recovers an uncertain input across controller reload using the same request 
   expect(second.result.current.pendingMessage).toBe('Exact original message');
   await waitFor(() => expect(second.result.current.checkingInputReceipt).toBe(false));
   h.inputReceipt.mockImplementationOnce(async () => completedInputReceipt());
+  await waitFor(() => expect(second.result.current.inputAvailability.allowed).toBe(true));
   await act(() => second.result.current.recoverPending!());
   expect(h.post).toHaveBeenCalledOnce();
   const original = h.post.mock.calls[0]![0]!;
@@ -299,6 +300,7 @@ it('waits for every snapshot page before tailing, preserving legacy turn control
     ),
   );
   await waitFor(() => expect(h.streaming).toBe(true));
+  await waitFor(() => expect(result.current.inputAvailability.allowed).toBe(true));
   expect(result.current.controlsUnavailable).toBe(true);
   expect(result.current.state).toMatchObject({
     status: 'ready',

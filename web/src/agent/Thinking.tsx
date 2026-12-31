@@ -8,7 +8,7 @@ import {
 } from './ThinkingProgress';
 import { relativeMessageTime } from './relativeTime';
 import type { TurnStatus } from './turnPresentation';
-import { stopStatusText, type StopDisplay } from './transport/stopPresentation';
+import { stopView, type StopState } from './live';
 import './Thinking.css';
 import timeline from './TurnLayout.module.css';
 
@@ -31,7 +31,9 @@ export interface ThinkingActivity {
 
 interface ThinkingProps {
   readonly status?: TurnStatus;
-  readonly stopPresentation?: StopDisplay;
+  /** Present only while the reply explains the Stop. */
+  readonly stop?: StopState;
+  readonly onReload?: () => void;
   readonly now: number;
   readonly observationAge: number;
   readonly text?: string;
@@ -65,7 +67,8 @@ export function Thinking({
   now,
   observationAge,
   recordedActivity,
-  stopPresentation,
+  stop,
+  onReload,
 }: ThinkingProps) {
   const [open, setOpen] = useState(false);
   const bodyRef = useRef<HTMLDivElement>(null);
@@ -89,9 +92,8 @@ export function Thinking({
             ? 'Working'
             : phase;
   const showElapsed = status === 'activity' && !stalled && seconds !== undefined;
-  const admittedStop =
-    stopPresentation && 'onCheckStatus' in stopPresentation ? stopPresentation : undefined;
-  const showCheckStatus = admittedStop !== undefined && admittedStop.phase !== 'waiting';
+  const stopped = stop && stopView(stop, status === 'stopping');
+  const showCheckStatus = stopped?.next?.action === 'reload';
 
   useEffect(() => {
     const body = bodyRef.current;
@@ -105,7 +107,8 @@ export function Thinking({
           <button
             type="button"
             className="thinking__activity-toggle"
-            onClick={admittedStop.onCheckStatus}
+            disabled={!onReload}
+            onClick={onReload}
           >
             Check status
           </button>
@@ -128,7 +131,7 @@ export function Thinking({
         <span aria-hidden="true">·</span>
         <span className={timeline.phase}>
           <AsyncStatus as="span" live="polite">
-            {stopStatusText(stopPresentation, status === 'stopping') ?? label}
+            {stopped?.text ?? label}
           </AsyncStatus>
           {stalled ? (
             <span aria-live="off"> for {Math.floor(observationAge / 60_000)}m</span>
@@ -137,7 +140,7 @@ export function Thinking({
       </div>
       {open ? (
         <div id={bodyId} className={timeline.details}>
-          {admittedStop?.delivered ? (
+          {stop?.phase === 'stopping' && stop.delivery === 'delivered' ? (
             <p className="message__delivery">
               The Stop request was delivered; the reply has not ended yet.
             </p>

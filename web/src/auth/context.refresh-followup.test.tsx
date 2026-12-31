@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { bindAuthRuntime, createReadRuntime } from '../data/readRuntime';
 import { AuthContextProvider, useAuth } from './context';
+import { tabCleanup } from '../tabCleanup';
 import { SIGN_OUT_NOTICE_KEY } from './signOutNotice';
 import type { AuthProvider, AuthState } from './types';
 
@@ -36,7 +37,7 @@ function View() {
 
 function mount(provider: AuthProvider) {
   return render(
-    <AuthContextProvider provider={provider}>
+    <AuthContextProvider tabCleanup={tabCleanup} provider={provider}>
       <View />
     </AuthContextProvider>,
   );
@@ -233,6 +234,7 @@ it.each(['sign-out', 'sign-in', 'unmount', 'provider'])(
       else
         view.rerender(
           <AuthContextProvider
+            tabCleanup={tabCleanup}
             provider={{ current: replacement, signIn: vi.fn(), signOut: vi.fn() }}
           >
             <View />

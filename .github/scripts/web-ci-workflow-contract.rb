@@ -395,12 +395,14 @@ def check_web_preview(documents)
     'CHRONO_BUILD_SHA' => '${{ github.sha }}',
     'CHRONO_BUILD_ARTIFACT' => "${{ matrix.profile == 'default' && 'promotable' || 'local' }}",
     'NODE_OPTIONS' => '--max-old-space-size=4608',
+    'CHRONO_WEB_REPLICA_RECOVERY_ENABLED' => "${{ matrix.recovery || 'false' }}",
     'VITE_HTML_PREVIEW_ENABLED' => "${{ matrix.html || 'false' }}",
     'VITE_OUTBOUND_SEPARATE_MESSAGE_ENABLED' => "${{ matrix.outbound || 'false' }}",
     'VITE_FIRST_TEXT_SEND_INTENT_ENABLED' => "${{ matrix.first-send || 'false' }}"
   }
   profiles = [{'profile' => 'default'}, {'profile' => 'html', 'html' => 'true'},
-              {'profile' => 'outbound', 'outbound' => 'true'}, {'profile' => 'opening', 'first-send' => 'true'}]
+              {'profile' => 'outbound', 'outbound' => 'true'}, {'profile' => 'opening', 'first-send' => 'true'},
+              {'profile' => 'recovery', 'recovery' => 'true'}]
   require_check(job.dig('strategy', 'matrix', 'include') == profiles &&
     !job.key?('if') && !job.key?('continue-on-error') && build && build['env'] == required &&
     !build.key?('if') && !build.key?('continue-on-error') &&

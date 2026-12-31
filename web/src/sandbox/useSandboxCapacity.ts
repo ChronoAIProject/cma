@@ -1,5 +1,5 @@
 import { useCallback, useMemo, useSyncExternalStore } from 'react';
-import { useSessionReadSignal } from '../auth/context';
+import { useSessionReadSignal } from '../auth/identity';
 import type { SandboxCapacity } from '@cma/client';
 import type { CmaWebClient } from '../api/client';
 

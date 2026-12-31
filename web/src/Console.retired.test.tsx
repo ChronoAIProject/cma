@@ -7,7 +7,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { CmaClientProvider } from './api/context';
 import { Console } from './Console';
 import { ToastRegion } from './ui/ToastRegion';
-import { ConsoleContent } from './ConsoleContent';
+import { ConsoleAgent } from './ConsoleAgent';
 import type { ConsoleProps } from './ConsoleTypes';
 import { AGENT_DETAIL, AGENT_TRANSCRIPT, agentClient } from './test/agent';
 import { sandboxFixture } from './test/hierarchy';
@@ -197,7 +197,7 @@ it.each(['ready', 'error'] as const)(
     const draw = (selectedRetired?: SelectedRetiredAgent, authEpoch = 7) => (
       <CmaClientProvider client={client}>
         <OwnerViewsProvider viewerId="owner">
-          <ConsoleContent
+          <ConsoleAgent
             {...props}
             settlements={undefined}
             authEpoch={authEpoch}

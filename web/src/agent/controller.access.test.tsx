@@ -132,8 +132,6 @@ it('retains the rendered snapshot while suspending runtime reads and both curren
   const client = agentClient({
     runAgent: vi.fn(),
     interruptAgent: vi.fn(),
-    stopAgent: vi.fn(),
-    deleteAgent: vi.fn(),
     replayAgent: vi.fn(
       async (_id, options) =>
         new Promise<void>((resolve) => {
@@ -164,20 +162,13 @@ it('retains the rendered snapshot while suspending runtime reads and both curren
       await controller.send('Must not be sent');
       await controller.approve('approval', 'allow');
       await controller.interrupt();
-      await controller.stop();
-      await controller.delete();
     });
   }
   await act(() => vi.advanceTimersByTimeAsync(60_000));
   expect([readAgent.mock.calls.length, readSandbox.mock.calls.length, streams.length]).toEqual(
     reads,
   );
-  for (const mutation of [
-    client.runAgent,
-    client.interruptAgent,
-    client.stopAgent,
-    client.deleteAgent,
-  ])
+  for (const mutation of [client.runAgent, client.interruptAgent])
     expect(mutation).not.toHaveBeenCalled();
 
   rerender({ suspended: false });

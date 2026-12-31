@@ -1,6 +1,7 @@
 import type { AgentLifecycleCreateReceipt, AgentLifecycleOperationView } from '../api/client';
 import type { PreparationStage } from '../preparation/preparationPresentation';
 import { StateDot } from '../ui/StateDot';
+import { useClock } from '../ui/useClock';
 import {
   agentProvisioningSteps,
   orderedProvisioningEvents,
@@ -10,7 +11,6 @@ import {
   provisioningStepTiming,
   provisioningStepState,
 } from './agentProvisioning';
-import { useProvisioningClock } from './useProvisioningClock';
 import './AgentLifecycleCard.css';
 
 const slowPhaseAfterMs = 15_000;
@@ -52,7 +52,7 @@ export function AgentProvisioningProgress({
     task?.stage === 'failed' ? 'failed' : (operation?.status ?? receipt?.status ?? 'queued');
   const events = orderedProvisioningEvents(operation);
   const active = ['queued', 'running', 'waiting_for_connection'].includes(status);
-  const ownClock = useProvisioningClock(active && task === undefined);
+  const ownClock = useClock(active && task === undefined);
   const now = task ? task.now : ownClock;
   const startedAt = task
     ? operation?.accepted_at

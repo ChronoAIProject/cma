@@ -1,10 +1,9 @@
-import { createClient } from '@cma/client';
+import { createClient, retryDelay } from '@cma/client';
 import { App } from './App';
 import { ToastRegion } from './ui/ToastRegion';
 import type { AuthProvider } from './auth/types';
 import { currentTransportUser } from './auth/retryMetadata';
 import { replicaRecoveryEnabled } from './agent/transport/recoveryConfig';
-import { readRetryDelay } from './agent/transport/readRetry';
 import { CmaClientProvider } from './api/context';
 import { createRestWebClient } from './api/rest';
 import { createProfileViewsClient } from './api/profiles';
@@ -17,7 +16,10 @@ export function createApplication(identityProvider: AuthProvider) {
   const sdk = createClient();
   const client = createRestWebClient(sdk, {
     storage: sessionStorage,
-    recovery: { enabled: replicaRecoveryEnabled, delay: readRetryDelay },
+    recovery: {
+      enabled: replicaRecoveryEnabled,
+      delay: (error, failures) => retryDelay(error, failures, 'read'),
+    },
     currentUser: currentTransportUser(identityProvider),
   });
   const profiles = createProfileViewsClient(sdk);

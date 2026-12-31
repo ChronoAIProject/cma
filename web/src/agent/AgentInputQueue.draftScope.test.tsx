@@ -29,6 +29,7 @@ it('invalidates old local draft actions on access loss, Agent navigation, and a 
   const dismiss = vi.fn();
   let identityMatches = true;
   const controller = {
+    stop: { phase: 'ready' },
     inputAvailability: { allowed: true },
     queuedInputs: {
       unappliedEdits: [{ key: 'key', text: 'draft' }],

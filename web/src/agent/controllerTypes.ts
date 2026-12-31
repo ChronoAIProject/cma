@@ -1,7 +1,5 @@
-import type { ResponseControlAvailability } from './controlReadiness';
-import type { StopRequestState } from './transport/controlStatus';
-import type { StopPresentation } from './transport/stopPresentation';
-import type { StopRetryPhase } from './transport/stopRetryObservation';
+import type { StopAction, StopState } from './live/stop';
+import type { StopRequestResult } from './useStopCommands';
 import type { AgentSummary } from '../api/types';
 import type { AnswerContext } from '@cma/client';
 import type { LegacySuggestionRecord } from './transport/legacySuggestionJournal';
@@ -30,7 +28,7 @@ export type AgentResourceState =
     }
   | ({ readonly status: 'ready' } & ReadyAgent);
 
-export type AgentCommand = 'send' | 'interrupt' | 'approval' | 'stop' | 'delete' | 'restart';
+export type AgentCommand = 'send' | 'interrupt' | 'approval' | 'restart';
 export type ApprovalDecision = 'allow' | 'deny' | 'abort';
 
 export interface AgentController {
@@ -48,11 +46,8 @@ export interface AgentController {
   readonly pendingControl?: boolean;
   readonly controlNotice?: string;
   readonly controlsUnavailable?: boolean;
-  readonly responseControls?: ResponseControlAvailability;
-  readonly stopRequest?: StopRequestState;
-  readonly stopPresentation?: StopPresentation;
-  readonly stopRetry?: StopRetryPhase;
-  readonly checkingStopReceipt?: boolean;
+  /** Everything about stopping the running response. */
+  readonly stop: StopState;
   readonly controlBaselineReady?: boolean;
   readonly recoverPending?: () => Promise<void>;
   readonly state: AgentResourceState;
@@ -77,7 +72,9 @@ export interface AgentController {
     answerContext?: AnswerContext,
   ) => Promise<void>;
   readonly interrupt: () => Promise<void>;
-  readonly interruptForControl?: () => Promise<void>;
+  readonly interruptForControl?: () => Promise<StopRequestResult>;
+  /** The step the Stop state offers beside its text. */
+  readonly continueStop?: (action: StopAction) => Promise<void>;
   readonly steer?: AgentController['send'];
   readonly interruptWithMessage?: (
     content: string,
@@ -87,9 +84,7 @@ export interface AgentController {
     onOrdinaryInput?: () => void,
   ) => Promise<void>;
   readonly approve: (approvalId: string, decision: ApprovalDecision) => Promise<void>;
-  readonly stop: () => Promise<void>;
   readonly restart?: () => Promise<void>;
-  readonly delete: () => Promise<void>;
 }
 
 export interface AgentControllerOptions {
@@ -100,5 +95,4 @@ export interface AgentControllerOptions {
   readonly authorizedLineage?: AgentLoadLineage;
   readonly summary?: AgentSummary;
   readonly onHierarchyChange?: () => void;
-  readonly onDeleted?: () => void;
 }

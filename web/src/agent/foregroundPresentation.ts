@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import type { AgentSurfaceProps } from './AgentSurfaceProps';
-import type { ResponseControlAvailability } from './controlReadiness';
+import { stopUnavailable, type StopState } from './live';
 import { composerInputAvailability } from './composerPresentation';
 import { settingsApplyBlock } from './settingsApplyBlock';
 
@@ -11,7 +11,7 @@ type Presentation = {
   readonly epoch: number | undefined;
   readonly inputAvailability: Controller['inputAvailability'];
   readonly observed: Controller['progressObservation'];
-  readonly responseControls: ResponseControlAvailability | undefined;
+  readonly stop: StopState;
 };
 
 export function useForegroundPresentation(
@@ -46,13 +46,11 @@ export function useForegroundPresentation(
       ? previous
       : undefined;
   const observed = controller.progressObservation;
-  const responseControls = accessUncertain
-    ? 'checking-access'
+  const stop = accessUncertain
+    ? stopUnavailable('checking-access')
     : readOnly
-      ? 'denied'
-      : !controlReady
-        ? 'checking'
-        : controller.responseControls;
+      ? stopUnavailable('denied')
+      : controller.stop;
   const checking =
     retained !== undefined && controller.state.status === 'ready' && recheckingDeliveries === true;
   const settingsBlock =
@@ -72,9 +70,9 @@ export function useForegroundPresentation(
       retained.observed?.sandbox !== observed?.sandbox ||
       retained.observed?.stale !== observed?.stale ||
       retained.observed?.observedAt !== observed?.observedAt ||
-      retained.responseControls !== responseControls
+      retained.stop !== stop
     ) {
-      setPrevious({ agentId, viewerId, epoch, inputAvailability, observed, responseControls });
+      setPrevious({ agentId, viewerId, epoch, inputAvailability, observed, stop });
     }
   } else if (previous) {
     setPrevious(undefined);
@@ -86,6 +84,6 @@ export function useForegroundPresentation(
     settingsBlock,
     inputAvailability,
     observed,
-    responseControls,
+    stop,
   };
 }

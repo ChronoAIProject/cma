@@ -143,6 +143,17 @@ it('recovers from a synchronous provider exception', async () => {
   await expect(gate.check()).resolves.toBe('alice');
 });
 
+it('asks for a person if one of the joined checks does', async () => {
+  const current = vi.fn<CurrentUser>().mockResolvedValue('alice');
+  const gate = createIdentityGate(current);
+  await Promise.all([gate.check(), gate.check(undefined, { manual: true }), gate.check()]);
+  await gate.check();
+  expect(current.mock.calls.map(([, options]) => options)).toEqual([
+    { manual: true },
+    { manual: false },
+  ]);
+});
+
 it('shares checks across Agents and invalidates every waiting journal on an account change', async () => {
   const h = harness();
   const first = (await h.client.agentTransport!.open('agt_1'))!;

@@ -9,8 +9,8 @@ import { metricsClient, reportFixture } from './metrics/testFixtures';
 
 vi.mock('./metrics/MetricChart', () => ({ MetricChart: () => <p>Measured chart</p> }));
 const subject = vi.hoisted(() => ({ current: undefined as string | undefined }));
-vi.mock('../auth/context', async (original) => ({
-  ...(await original<typeof import('../auth/context')>()),
+vi.mock('../auth/identity', async (original) => ({
+  ...(await original<typeof import('../auth/identity')>()),
   useAuthenticatedSubject: () => subject.current,
 }));
 afterEach(() => {

@@ -1,5 +1,6 @@
 import { ApiError, type V2ResponseControls } from '@cma/client';
 import { useLayoutEffect, useState } from 'react';
+import type { StopEvent } from '../live/stop';
 import type { ResponseControlAvailability } from '../controlReadiness';
 import type { AgentResourceState } from '../controllerTypes';
 import { transientReadFailure } from '../loadAgent';
@@ -11,8 +12,23 @@ interface FirstReplyControlObservation {
   readonly controls?: V2ResponseControls;
 }
 
+/** Reports whether Stop can be used for the running response, apart from any request. */
+export function useStopAvailability(
+  state: AgentResourceState,
+  baseline: ResponseControlAvailability,
+  report: (event: StopEvent) => void,
+) {
+  const availability = useFirstReplyStop(state, baseline);
+  useLayoutEffect(() => {
+    report({
+      type: 'availability',
+      reason: availability === 'available' ? undefined : availability,
+    });
+  }, [availability, report]);
+}
+
 /** Observe the exact inline first reply without blocking history or issuing a command. */
-export function useFirstReplyStop(
+function useFirstReplyStop(
   state: AgentResourceState,
   availability: ResponseControlAvailability,
 ): ResponseControlAvailability {

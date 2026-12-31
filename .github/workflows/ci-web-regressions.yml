@@ -53,6 +53,23 @@ jobs:
             port: 4377
             browser: webkit
             project: webkit
+          - shard: stop-latency
+            config: stop-latency
+            server: preview
+            port: 4369
+          - shard: recovery-manual
+            config: replica-recovery
+            server: preview
+            port: 4372
+            project: manual
+            specs: auth-recovery,recovery-healthy,replica-recovery,single-command
+          - shard: recovery-automatic
+            config: replica-recovery
+            profile: recovery
+            server: preview
+            port: 4372
+            project: automatic
+            specs: auth-recovery,recovery-healthy,replica-recovery,single-command
     uses: "./.github/workflows/ci-web-browser.yml"
     with:
       shard: "${{ matrix.shard }}"

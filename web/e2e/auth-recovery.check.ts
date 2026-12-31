@@ -1,13 +1,22 @@
-import { test, expect } from '@playwright/test';
+import { expect } from '@playwright/test';
 import { writeFile } from 'node:fs/promises';
 import { ReplicaFixture } from './replica-recovery.fixture';
 import { binding } from './agent-v2.fixture';
+import {
+  checkStop,
+  input as message,
+  recoverMessage,
+  retryStop,
+  send,
+  stop as stopButton,
+  stopping as stoppingButton,
+  test,
+} from './recovery-project';
 import { LocalStartup } from './agent-startup-fixtures';
 import { emulateHidden } from './fe-auth-reads.fixture';
 
-const enabled = process.env.CMA_RECOVERY_ENABLED === 'true';
 for (const resource of ['sandbox', 'workspace'] as const) {
-  test(`LOCAL protected ${resource} access recheck recovers without writes with recovery flag ${enabled}`, async ({
+  test(`LOCAL protected ${resource} access recheck recovers without writes`, async ({
     page,
     baseURL,
   }) => {
@@ -87,9 +96,10 @@ for (const resource of ['sandbox', 'workspace'] as const) {
 
 for (const action of ['send', 'cancel'] as const) {
   for (const phase of ['before-submit', 'confirmation'] as const) {
-    test(`LOCAL typed auth outage ${action} ${phase} automatic ${enabled}`, async ({
+    test(`LOCAL typed auth outage ${action} ${phase}`, async ({
       page,
       baseURL,
+      automatic: enabled,
     }, info) => {
       const fixture = new ReplicaFixture();
       if (!enabled && action === 'send' && phase === 'confirmation')
@@ -102,8 +112,11 @@ for (const action of ['send', 'cancel'] as const) {
       try {
         await fixture.route(page, baseURL!);
         await page.goto('/agents/agt_contract');
-        const input = page.getByRole('textbox', { name: 'Message', exact: true });
-        const stop = page.getByRole('button', { name: 'Stop response', exact: true });
+        const input = message(page);
+        const stop = stopButton(page);
+        const stopping = stoppingButton(page);
+        const recoverStop = phase === 'confirmation' ? checkStop(page) : retryStop(page);
+        const recover = action === 'send' ? recoverMessage(page) : recoverStop;
         await expect(input).toBeVisible();
         await expect.poll(() => fixture.streams.size).toBe(1);
         if (action === 'send') await input.fill('Auth recovery request');
@@ -134,40 +147,41 @@ for (const action of ['send', 'cancel'] as const) {
           }
           return route.fallback();
         });
-        const submit = () =>
-          action === 'send'
-            ? page.getByRole('button', { name: 'Send message', exact: true }).click()
-            : stop.click();
+        const submit = () => (action === 'send' ? send(page) : stop).click();
         await submit();
         await expect.poll(() => failedAt).toBeGreaterThan(0);
         expect(faultPosts).toBe(phase === 'confirmation' ? 1 : 0);
         if (!enabled) {
-          await expect(
-            page
-              .getByRole('alert')
-              .filter({ hasText: 'CMA had a problem on its side. Try again in a moment.' }),
-          ).toBeVisible();
+          const problem = page
+            .getByRole('alert')
+            .filter({ hasText: 'CMA had a problem on its side. Try again in a moment.' });
+          // A Stop keeps its own status beside its recovery button, whether or not it was sent.
+          const pendingStop = page
+            .getByRole('status')
+            .filter({ hasText: 'The reply is still running.' });
+          await expect(action === 'cancel' ? pendingStop : problem).toBeVisible();
+          // The same button must not offer a second Stop during the wait.
+          if (action === 'cancel') await expect(stop).toBeDisabled();
           expect(fixture.writes.length).toBe(faultPosts);
           faultActive = false;
-          if (action === 'send') {
+          if (action === 'send')
             await expect(page.locator('.message--user')).toContainText(
               phase === 'confirmation' ? 'Awaiting confirmation' : 'Not sent',
             );
-            // The account adapter applies a three-second minimum even for Retry-After: 1.
-            const retryAt = failedAt + 3200;
-            await expect.poll(() => performance.now()).toBeGreaterThanOrEqual(retryAt);
-            expect(fixture.writes).toHaveLength(faultPosts);
-            expect(fixture.effects.size).toBe(faultPosts);
-            expect(fixture.receiptReads).toHaveLength(0);
-          }
-          if (phase === 'confirmation') {
-            const recover = page.getByRole('button', { name: 'Recover pending request' });
+          // A Stop waits exactly as long as the server said. Every other account check waits
+          // for the adapter's three-second minimum, even for Retry-After: 1.
+          const retryAt = failedAt + (action === 'cancel' ? 1000 : 3200);
+          await expect.poll(() => performance.now()).toBeGreaterThanOrEqual(retryAt);
+          expect(fixture.writes).toHaveLength(faultPosts);
+          expect(fixture.effects.size).toBe(faultPosts);
+          expect(fixture.receiptReads).toHaveLength(0);
+          expect(fixture.controlLookups).toHaveLength(0);
+          if (action === 'cancel' || phase === 'confirmation') {
             await expect(recover).toBeEnabled();
             fixture.revealInputReceipt = true;
             await recover.click();
           } else {
-            if (action === 'send')
-              await expect(page.locator('.message--user')).toContainText('Not sent');
+            await expect(page.locator('.message--user')).toContainText('Not sent');
             await submit();
           }
         }
@@ -178,17 +192,14 @@ for (const action of ['send', 'cancel'] as const) {
           await expect
             .poll(() => fixture.base.reads.includes('/api/v2/commands/cmd_control'))
             .toBe(true);
-          await expect(page.getByRole('button', { name: 'Recover pending request' })).toHaveCount(
-            0,
-          );
-          await expect(stop).toBeVisible();
+          // The Stop is accepted, and the response has not ended yet.
+          await expect(stopping).toBeDisabled();
         }
+        await expect(recover).toHaveCount(0);
         const recoveredAt = performance.now();
         if (enabled) expect(recoveredAt - failedAt).toBeGreaterThanOrEqual(1000);
         expect(recoveredAt - failedAt).toBeLessThan(10_000);
-        expect(fixture.writes).toHaveLength(
-          !enabled && phase === 'confirmation' && action === 'cancel' ? 2 : 1,
-        );
+        expect(fixture.writes).toHaveLength(1);
         if (!enabled && action === 'send' && phase === 'confirmation') {
           expect(fixture.receiptReads.at(-1)).toMatchObject({
             key: fixture.writes[0]!.key,
@@ -198,11 +209,8 @@ for (const action of ['send', 'cancel'] as const) {
         expect(fixture.effects.size).toBe(1);
         if (action === 'cancel') {
           fixture.append({ type: 'turn_cancelled', turn_sequence: 1 });
+          await expect(stopping).toHaveCount(0);
           await expect(stop).toHaveCount(0);
-        }
-        if (fixture.writes.length === 2) {
-          expect(fixture.writes[1]!.key).toBe(fixture.writes[0]!.key);
-          expect(fixture.writes[1]!.body).toBe(fixture.writes[0]!.body);
         }
         expect(fixture.errors).toEqual([]);
         expect(fixture.base.errors).toEqual([]);
@@ -220,7 +228,6 @@ for (const action of ['send', 'cancel'] as const) {
               posts: fixture.writes.length,
               effects: fixture.effects.size,
               authFailures,
-              sameKey: fixture.writes.every((write) => write.key === fixture.writes[0]!.key),
             },
             null,
             2,
@@ -242,14 +249,13 @@ for (const status of [401, 403]) {
     try {
       await fixture.route(page, baseURL!);
       await page.goto('/agents/agt_contract');
-      const input = page.getByRole('textbox', { name: 'Message', exact: true });
-      await expect(input).toBeVisible();
+      await expect(message(page)).toBeVisible();
       await expect.poll(() => fixture.streams.size).toBe(1);
-      await input.fill('Refused request');
+      await message(page).fill('Refused request');
       await page.route('**/auth/session', (route) =>
         route.fulfill({ status, json: { authenticated: false, retryable: true } }),
       );
-      await page.getByRole('button', { name: 'Send message', exact: true }).click();
+      await send(page).click();
       await expect(
         page.getByText('Your sign-in changed. Open the Agent again to continue.'),
       ).toBeVisible();

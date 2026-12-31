@@ -14,10 +14,10 @@ LEGACY_JOBS = ("Web checks", "Web browser: harness and journeys",
                "Web browser: lifecycle and recovery", "Web browser: design, shell and auth",
                "Web browser: conversation and usage")
 BROWSERS = ("chromium", "firefox", "webkit")
-PREVIEW_PROFILES = ("default", "html", "outbound", "opening")
+PREVIEW_PROFILES = ("default", "html", "outbound", "opening", "recovery")
 BROWSER_SHARDS = (
     "html-chromium", "html-webkit", "outbound", "deliverable-preview",
-    "answer-deliverables",
+    "answer-deliverables", "stop-latency", "recovery-manual", "recovery-automatic",
     *(f"{suite}-{browser}" for suite in ("opening", "polling") for browser in BROWSERS),
     *(f"performance-{browser}-{focus}"
       for browser in BROWSERS for focus in ("readiness", "composer", "other")),

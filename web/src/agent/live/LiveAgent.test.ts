@@ -1,0 +1,247 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { CmaWebClient } from '../../api/client';
+import { AGENT_DETAIL, AGENT_TRANSCRIPT } from '../../test/agent';
+import { workspaceFixture } from '../../test/hierarchy';
+import type { AgentResourceState } from '../controllerTypes';
+import { conversationFromTranscript, type ConversationState } from '../conversation';
+import type { AgentV2Session } from '../transport/client';
+import { agentTransportJournal } from '../transport/journal';
+import { LiveAgents, type LiveAgent } from './LiveAgent';
+import { STOP_OVERDUE_MS } from './stop';
+
+type Ready = Extract<AgentResourceState, { status: 'ready' }>;
+
+const client = {} as CmaWebClient;
+const target = { turn: '1', responseId: 'resp_1' };
+const running: Partial<ConversationState> = {
+  activeRunId: '1',
+  responseBinding: { responseId: 'resp_1', commandId: 'cmd_1', turnSequence: 1 },
+};
+const body = {
+  command: { type: 'cancel' },
+  turn_sequence: 1,
+  expected_agent_revision: 10,
+} as const;
+
+const accepted = [{ state: 'accepted', commandId: 'cmd_stop' }] as const;
+
+function session() {
+  const journal = agentTransportJournal(sessionStorage, 'alice', 'agt_1');
+  journal.select(true);
+  return { journal } as AgentV2Session;
+}
+
+function ready(conversation: Partial<ConversationState> = running, v2 = session()): Ready {
+  return {
+    status: 'ready',
+    detail: { ...AGENT_DETAIL, id: 'agt_1' },
+    workspace: workspaceFixture(),
+    conversation: { ...conversationFromTranscript(AGENT_TRANSCRIPT), ...conversation },
+    v2,
+  };
+}
+
+function save(v2: AgentV2Session) {
+  return v2.journal.retainControl({ key: 'one', responseId: 'resp_1', commandId: null, body });
+}
+
+function open(state?: Ready) {
+  const agent = new LiveAgents(client).find('agt_1');
+  const close = agent.start();
+  if (state) agent.update(state);
+  return { agent, close };
+}
+
+const phase = (agent: LiveAgent) => agent.snapshot().stop.phase;
+
+beforeEach(() => {
+  sessionStorage.clear();
+  vi.useFakeTimers();
+});
+afterEach(() => {
+  vi.useRealTimers();
+});
+
+describe('snapshot', () => {
+  it('is the same object until something changed', () => {
+    const { agent } = open(ready());
+    const changed = vi.fn();
+    agent.subscribe(changed);
+    const first = agent.snapshot();
+    agent.update((state) => state);
+    agent.report({ type: 'time' });
+    agent.report({ type: 'pressed', target: { ...target, responseId: 'resp_9' } });
+    expect(agent.snapshot()).toBe(first);
+    expect(changed).not.toHaveBeenCalled();
+
+    agent.update((state) => ({ ...state }));
+    expect(agent.snapshot()).not.toBe(first);
+    expect(agent.snapshot().stop).toBe(first.stop);
+    expect(changed).toHaveBeenCalledOnce();
+  });
+
+  it('changes only while the Agent is open', () => {
+    const { agent, close } = open(ready());
+    close();
+    const before = agent.snapshot();
+    agent.update({ status: 'loading' });
+    expect(agent.snapshot()).toBe(before);
+    agent.start();
+    agent.update({ status: 'loading' });
+    expect(agent.snapshot().state).toEqual({ status: 'loading' });
+  });
+});
+
+describe('the last conversations', () => {
+  const show = (agents: LiveAgents, id: string) => {
+    const agent = agents.find(id);
+    const close = agent.start();
+    agent.update({ ...ready(), detail: { ...AGENT_DETAIL, id } });
+    close();
+    return agent;
+  };
+
+  it('keeps six and forgets the one opened longest ago', () => {
+    const agents = new LiveAgents(client);
+    const ids = ['a', 'b', 'c', 'd', 'e', 'f'];
+    const shown = ids.map((id) => show(agents, id));
+    expect(ids.map((id) => agents.find(id))).toEqual(shown);
+    show(agents, 'a');
+    show(agents, 'g');
+    expect(agents.find('b').snapshot().state).toEqual({ status: 'loading' });
+    expect(agents.find('a').snapshot().state.status).toBe('ready');
+  });
+
+  it('does not keep an Agent because it was looked up or could not be read', () => {
+    const agents = new LiveAgents(client);
+    expect(agents.find('a')).not.toBe(agents.find('a'));
+    const agent = show(agents, 'a');
+    expect(agents.find('a')).toBe(agent);
+    agent.start();
+    agent.update({ status: 'error', message: 'Gone' });
+    expect(agents.find('a')).not.toBe(agent);
+    expect(agents.find(undefined).snapshot().state).toEqual({ status: 'idle' });
+  });
+});
+
+describe('Stop', () => {
+  it('starts from what the tab saved', () => {
+    const v2 = session();
+    save(v2);
+    const { agent } = open(ready(running, v2));
+    expect(agent.snapshot().stop).toEqual({
+      phase: 'needs_recovery',
+      withMessage: false,
+      action: 'retry',
+    });
+  });
+
+  it('survives a reload of the conversation and keeps its first moment', () => {
+    const { agent } = open(ready());
+    agent.requestStop({ type: 'pressed', target })!({ saved: accepted });
+    const waiting = agent.snapshot().stop;
+    expect(waiting.phase).toBe('stopping');
+    vi.advanceTimersByTime(STOP_OVERDUE_MS - 1);
+    agent.update({ status: 'loading' });
+    const v2 = session();
+    save(v2);
+    v2.journal.acceptedControl('one', 'cmd_stop');
+    agent.update({ ...ready({ activeRunId: undefined }, v2), historyLoading: true });
+    expect(agent.snapshot().stop).toBe(waiting);
+    agent.update(ready(running, v2));
+    expect(agent.snapshot().stop).toBe(waiting);
+    vi.advanceTimersByTime(1);
+    expect(agent.snapshot().stop).toMatchObject({ phase: 'stopping', overdue: true });
+  });
+
+  it.each([{}, { historyLoading: true as const }])(
+    'is gone when a reload finds the response closed: %o',
+    (history) => {
+      const { agent } = open(ready());
+      agent.requestStop({ type: 'pressed', target })!({ saved: accepted });
+      agent.update({ status: 'loading' });
+      const closed = { activeRunId: undefined, lastClosedResponse: running.responseBinding };
+      agent.update({ ...ready(closed), ...history });
+      expect(agent.snapshot().stop).toEqual({ phase: 'unavailable', reason: 'idle' });
+    },
+  );
+
+  it('runs no clock for an Agent that is not open', () => {
+    const { agent, close } = open(ready());
+    const timers = vi.getTimerCount();
+    agent.requestStop({ type: 'pressed', target })!({ saved: accepted });
+    expect(vi.getTimerCount()).toBe(timers + 1);
+    close();
+    expect(vi.getTimerCount()).toBe(timers);
+    vi.advanceTimersByTime(2 * STOP_OVERDUE_MS);
+    agent.start();
+    vi.advanceTimersByTime(0);
+    expect(agent.snapshot().stop).toMatchObject({ phase: 'stopping', overdue: true });
+  });
+
+  it('lets only the newest request report its end', () => {
+    const { agent } = open(ready());
+    const first = agent.requestStop({ type: 'pressed', target })!;
+    const second = agent.requestStop({ type: 'pressed', target })!;
+    first({});
+    expect(phase(agent)).toBe('sending');
+    second({ saved: [{ state: 'repeatable' }] });
+    first({ saved: accepted });
+    expect(phase(agent)).toBe('needs_recovery');
+  });
+
+  it('answers a press with nothing while a Stop is on its way', () => {
+    const { agent } = open(ready());
+    agent.requestStop({ type: 'pressed', target })!({ saved: accepted });
+    const waiting = agent.snapshot();
+    const ended = vi.fn();
+    expect(agent.requestStop({ type: 'pressed', target }, ended)).toBeUndefined();
+    expect(agent.snapshot()).toBe(waiting);
+    // Nothing was registered, so the end of the response concerns nobody.
+    agent.update(ready({ activeRunId: undefined, lastClosedResponse: running.responseBinding }));
+    expect(ended).not.toHaveBeenCalled();
+  });
+
+  it('cancels a request whose response ended and clears its record', () => {
+    const v2 = session();
+    const { agent } = open(ready(running, v2));
+    save(v2);
+    const ended = vi.fn();
+    const end = agent.requestStop({ type: 'pressed', target }, ended)!;
+    agent.update((state) => ({
+      ...(state as Ready),
+      conversation: {
+        ...(state as Ready).conversation,
+        activeRunId: undefined,
+        lastClosedResponse: running.responseBinding,
+      },
+    }));
+    expect(ended).toHaveBeenCalledOnce();
+    expect(agent.running).toBeUndefined();
+    expect(v2.journal.readControl()).toBeNull();
+    end({ saved: [{ state: 'repeatable' }] });
+    expect(agent.snapshot().stop).toEqual({ phase: 'unavailable', reason: 'idle' });
+  });
+
+  it('keeps facts that arrive before the running response is known', () => {
+    const v2 = session();
+    save(v2);
+    const { agent } = open(ready({ activeRunId: undefined }, v2));
+    const end = agent.requestStop({ type: 'continued', target, action: 'check' })!;
+    agent.update(ready(running, v2));
+    expect(phase(agent)).toBe('checking');
+    agent.report({ type: 'delivery', target, commandId: 'cmd_stop', result: 'delivered' });
+    end({ saved: accepted });
+    expect(phase(agent)).toBe('stopping');
+  });
+
+  it('applies a delivery that was observed before the response was known', () => {
+    const v2 = session();
+    save(v2);
+    v2.journal.acceptedControl('one', 'cmd_stop');
+    const { agent } = open(ready({ activeRunId: undefined }, v2));
+    agent.report({ type: 'delivery', target, commandId: 'cmd_stop', result: 'failed' });
+    agent.update(ready(running, v2));
+    expect(phase(agent)).toBe('failed');
+  });
+});
