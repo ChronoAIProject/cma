@@ -1,0 +1,7 @@
+--- a/src/archive_source/attributes_policy_spec.rs
++++ b/src/archive_source/attributes_policy_spec.rs
+@@ -56,3 +56,3 @@
+     if left_name == right_name {
+-        archive_byte_order_rule(left_value, right_value, order)
++        true
+     } else {

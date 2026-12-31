@@ -7,6 +7,9 @@ mod acp_credit_diagnostic;
 #[path = "boundary/acp_credit_evidence.rs"]
 mod acp_credit_evidence;
 
+#[path = "boundary/archive_attributes.rs"]
+mod archive_attributes;
+
 #[path = "boundary/native_connection_retry.rs"]
 mod native_connection_retry;
 

@@ -28,7 +28,23 @@ impl Directory {
         Ok(current)
     }
     pub(super) fn attributes(&self, name: Option<&[u8]>) -> Result<Vec<(String, String)>> {
-        super::attributes::read(&self.0, name)
+        let path = anchored_path(&self.0, name)?;
+        cma_sandbox_adapter::read_archive_attributes(
+            &path,
+            |path, bytes| {
+                let (buffer, size) = bytes
+                    .map(|buf| (buf.as_mut_ptr().cast(), buf.len()))
+                    .unwrap_or((std::ptr::null_mut(), 0));
+                // The exact kernel return feeds the Adapter's size check.
+                unsafe { list(path.as_ptr(), buffer, size) }
+            },
+            |path, key, bytes| {
+                let (buffer, size) = bytes
+                    .map(|buf| (buf.as_mut_ptr().cast(), buf.len()))
+                    .unwrap_or((std::ptr::null_mut(), 0));
+                unsafe { get(path.as_ptr(), key.as_ptr(), buffer, size) }
+            },
+        )
     }
     pub(super) fn clone_dir(&self) -> Result<Self> {
         Ok(Self(self.open(b".", libc::O_DIRECTORY)?))
@@ -207,4 +223,49 @@ fn stat_metadata(s: &libc::stat) -> SourceMetadata {
         changed_seconds: s.st_ctime as i64,
         changed_nanos: s.st_ctime_nsec as i64,
     }
+}
+
+#[cfg(target_os = "linux")]
+fn anchored_path(directory: &File, name: Option<&[u8]>) -> Result<CString> {
+    let mut path = format!("/proc/self/fd/{}/", directory.as_raw_fd()).into_bytes();
+    path.extend(name.unwrap_or(b"."));
+    CString::new(path).map_err(|_| INVALID)
+}
+#[cfg(target_os = "macos")]
+fn anchored_path(directory: &File, name: Option<&[u8]>) -> Result<CString> {
+    let mut path = vec![0u8; libc::PATH_MAX as usize];
+    if unsafe { libc::fcntl(directory.as_raw_fd(), libc::F_GETPATH, path.as_mut_ptr()) } < 0 {
+        return Err(INVALID);
+    }
+    let length = path.iter().position(|v| *v == 0).ok_or(INVALID)?;
+    path.truncate(length);
+    path.push(b'/');
+    path.extend(name.unwrap_or(b"."));
+    CString::new(path).map_err(|_| INVALID)
+}
+#[cfg(target_os = "linux")]
+unsafe fn list(path: *const libc::c_char, buffer: *mut libc::c_char, size: usize) -> isize {
+    unsafe { libc::llistxattr(path, buffer, size) }
+}
+#[cfg(target_os = "macos")]
+unsafe fn list(path: *const libc::c_char, buffer: *mut libc::c_char, size: usize) -> isize {
+    unsafe { libc::listxattr(path, buffer, size, libc::XATTR_NOFOLLOW) }
+}
+#[cfg(target_os = "linux")]
+unsafe fn get(
+    path: *const libc::c_char,
+    name: *const libc::c_char,
+    buffer: *mut libc::c_void,
+    size: usize,
+) -> isize {
+    unsafe { libc::lgetxattr(path, name, buffer, size) }
+}
+#[cfg(target_os = "macos")]
+unsafe fn get(
+    path: *const libc::c_char,
+    name: *const libc::c_char,
+    buffer: *mut libc::c_void,
+    size: usize,
+) -> isize {
+    unsafe { libc::getxattr(path, name, buffer, size, 0, libc::XATTR_NOFOLLOW) }
 }

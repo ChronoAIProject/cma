@@ -9,7 +9,6 @@ use std::{
     path::Path,
 };
 
-mod attributes;
 mod directory;
 mod restore;
 mod socket;

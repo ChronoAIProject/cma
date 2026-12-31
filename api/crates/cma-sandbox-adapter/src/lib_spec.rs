@@ -16,3 +16,7 @@ pub use scheduling::{
     scheduler_spans_rule, normalized_clause_rule, span_bounds, SummarySpans,
     scheduler_reason_text_rule, labels_from_spans, collect_labels, labels_prefix, scheduler_chars_rule,
 };
+pub use archive_source::attributes_policy::{
+    archive_attribute_order, archive_byte_order, attribute_slot_available, bounded_attribute_bytes,
+    exact_attribute_read, next_attribute_name,
+};

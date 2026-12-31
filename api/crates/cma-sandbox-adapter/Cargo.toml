@@ -239,3 +239,8 @@ instead = ["layer3-adapter", "layer2-core"]
 check = "person"
 text = "Use cma-sandbox-contract for neutral sandbox values and cma-runtime-wire for supervisor messages."
 instead = ["cma-sandbox-contract", "cma-runtime-wire"]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Capture bounded extended attributes from observed no-follow reads in canonical encoded order."
+items = ["read_archive_attributes"]

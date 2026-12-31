@@ -1,0 +1,7 @@
+--- a/src/archive_source/attributes_policy.rs
++++ b/src/archive_source/attributes_policy.rs
+@@ -108,3 +108,3 @@
+     if left.len() < right.len() {
+-        Ordering::Less
++        Ordering::Greater
+     } else if right.len() < left.len() {

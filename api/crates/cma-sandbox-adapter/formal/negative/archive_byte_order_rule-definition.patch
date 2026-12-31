@@ -1,0 +1,7 @@
+--- a/src/archive_source/attributes_policy_spec.rs
++++ b/src/archive_source/attributes_policy_spec.rs
+@@ -47,3 +47,3 @@
+         Ordering::Equal => left == right,
+-        Ordering::Greater => archive_bytes_before(right, left),
++        Ordering::Greater => true,
+     }

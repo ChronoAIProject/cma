@@ -1,0 +1,7 @@
+--- a/src/archive_source/attributes_policy.rs
++++ b/src/archive_source/attributes_policy.rs
+@@ -129,3 +129,3 @@
+     match archive_byte_order(left_name, right_name) {
+-        Ordering::Equal => archive_byte_order(left_value, right_value),
++        Ordering::Equal => archive_byte_order(right_value, left_value),
+         order => order,

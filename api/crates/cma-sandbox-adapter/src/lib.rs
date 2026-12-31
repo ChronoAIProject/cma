@@ -4,6 +4,12 @@
 
 pub mod acp_correlation_plan;
 pub mod acp_credit_evidence;
+mod archive_source {
+    pub(super) mod attributes;
+    pub(super) mod attributes_policy;
+}
+
+pub use archive_source::attributes::read as read_archive_attributes;
 mod agent_sandbox;
 mod hosted;
 pub mod hosted_identity_policy;
