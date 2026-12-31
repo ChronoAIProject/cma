@@ -55,7 +55,7 @@ pub fn removal_tombstones<'a>(
         .collect())
 }
 
-// formal: core — Append sorted unique paths from the already fenced home. | BSON Document | Keep the original ordered validation and literal add-to-set encoding. | rules::tombstone_is_control, rules::tombstone_component_allowed
+// formal: core — Append sorted unique paths from the already fenced home. | BSON Document | Keep the original ordered validation and literal add-to-set encoding. Also decided by workspace_directory_tombstones::rules::tombstone_component_allowed. | workspace_directory_tombstones::rules::tombstone_is_control
 pub fn append_dir_tombstones(
     home_identity: &str,
     incarnation_paths: &[IncarnationPath],
@@ -82,7 +82,7 @@ pub fn append_dir_tombstones(
     ))
 }
 
-// formal: core — Clear only exact acknowledgements from the retained home. | BSON Document | Refuse any foreign home before encoding the targeted pull. | rules::tombstone_home_matches
+// formal: core — Clear only exact acknowledgements from the retained home. | BSON Document | Refuse any foreign home before encoding the targeted pull. | workspace_directory_tombstones::rules::tombstone_home_matches
 pub fn clear_dir_tombstones(
     home_identity: &str,
     confirmed: &[DirTombstone],
@@ -105,7 +105,7 @@ pub fn clear_dir_tombstones(
     ))
 }
 
-// formal: core — Read the original non-retired parent in the caller transaction. | BSON and Sandbox aggregate | Require owner, revision, status and retained home before obtaining its identity. | rules::tombstone_parent_matches
+// formal: core — Read the original non-retired parent in the caller transaction. | BSON and Sandbox aggregate | Require owner, revision, status and retained home before obtaining its identity. | workspace_directory_tombstones::rules::tombstone_parent_matches
 pub async fn read_tombstone_parent(
     rows: &Collection<Document>,
     tx: &mut ClientSession,
@@ -151,7 +151,7 @@ pub async fn read_tombstone_parent(
     Ok((row, home_identity))
 }
 
-// formal: core — Decode every row and retain only exact local-home paths. | BSON and Serde | Refuse malformed rows as before and validate paths only for the retained home. | rules::tombstone_home_matches, rules::tombstone_is_control, rules::tombstone_component_allowed
+// formal: core — Decode every row and retain only exact local-home paths. | BSON and Serde | Refuse malformed rows as before and validate paths only for the retained home. Also decided by workspace_directory_tombstones::rules::tombstone_is_control, workspace_directory_tombstones::rules::tombstone_component_allowed. | workspace_directory_tombstones::rules::tombstone_home_matches
 pub fn parse_dir_tombstones(
     rows: Option<&Bson>,
     home_identity: &str,
@@ -182,7 +182,7 @@ fn tombstone_bson(row: &DirTombstone) -> Result<Bson, ApplyError> {
         .map_err(|error| ApplyError::Domain(SandboxStoreError::Corrupt(error.to_string())))
 }
 
-// formal: core — Require a non-empty incarnation and exact directory components under the home. | Rust Unicode and path iteration | Scan each scalar and each slash-delimited component with the proved rules. | rules::tombstone_is_control, rules::tombstone_component_allowed
+// formal: core — Require a non-empty incarnation and exact directory components under the home. | Rust Unicode and path iteration | Scan each scalar and each slash-delimited component with the proved rules. Also decided by workspace_directory_tombstones::rules::tombstone_component_allowed. | workspace_directory_tombstones::rules::tombstone_is_control
 fn validate_incarnation_path(incarnation_id: &str, path: &str) -> Result<(), ApplyError> {
     let valid = !incarnation_id.is_empty()
         && !incarnation_id

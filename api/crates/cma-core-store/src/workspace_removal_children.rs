@@ -39,7 +39,7 @@ impl RemovalChildren {
         doc! {"agents": agents, "worktrees": worktrees}
     }
 
-    // formal: core — Decode exactly the two admitted victim arrays and compare their ordered IDs. | BSON | Core Store decodes the exact evidence shape and Runner compares the observed victims. | workspace_worker_store::scoped_evidence::rules::decoded_victims, cma_operation_runner::removal::removal_victims_match
+    // formal: core — Decode exactly the two admitted victim arrays and compare their ordered IDs. | BSON | Core Store decodes the exact evidence shape and Runner compares the observed victims. Also decided by cma_operation_runner::removal::removal_victims_match. | workspace_worker_store::scoped_evidence::rules::decoded_victims
     pub fn matches_admitted(&self, admitted: Option<&Document>) -> bool {
         let Some((agents, worktrees)) = read_admitted_victims(admitted) else {
             return false;
@@ -57,7 +57,7 @@ impl RemovalChildren {
         )
     }
 
-    // formal: core — Require the second read to hold the same ordered victims as the first. | Domain aggregates | Project both ordered ID lists and compare them in the Runner rule. | cma_operation_runner::removal::removal_victims_match
+    // formal: no decision — Project both ordered ID lists. cma_operation_runner::removal::removal_victims_match decides whether they are the same.
     pub fn matches_children(&self, admitted: &Self) -> bool {
         let (admitted_agents, admitted_worktrees) = admitted.victim_ids();
         let (observed_agents, observed_worktrees) = self.victim_ids();
@@ -93,19 +93,19 @@ impl RemovalChildren {
         )
     }
 
-    // formal: core — Report final removal over every child. | Domain aggregates | Project the stored status of each Agent and Worktree. | rules::victims_are_terminal
+    // formal: core — Report final removal over every child. | Domain aggregates | Project the stored status of each Agent and Worktree. | workspace_removal_children::rules::victims_are_terminal
     pub fn is_terminal(&self) -> bool {
         let (agents, worktrees) = self.victims();
         victims_are_terminal(&agents, &worktrees)
     }
 
-    // formal: core — Decide if a paused parent can finish the removal without a runtime. | Domain aggregates | Project the stored IDs, backlinks and statuses. | rules::victims_can_settle_offline
+    // formal: core — Decide if a paused parent can finish the removal without a runtime. | Domain aggregates | Project the stored IDs, backlinks and statuses. | workspace_removal_children::rules::victims_can_settle_offline
     pub fn can_settle_offline(&self) -> bool {
         let (agents, worktrees) = self.victims();
         victims_can_settle_offline(&agents, &worktrees)
     }
 
-    // formal: core — Lock every Agent, then every Worktree, at its observed revision. | MongoDB driver session | Stop at the first victim whose guarded update did not match exactly one row. | worktrees::rules::cas_matched_one, cma_kit_mongo::integer::signed_value
+    // formal: core — Lock every Agent, then every Worktree, at its observed revision. | MongoDB driver session | Stop at the first victim whose guarded update did not match exactly one row. Also decided by cma_kit_mongo::integer::signed_value. | worktrees::rules::cas_matched_one
     pub async fn lock(
         &self,
         agent_rows: &Collection<Document>,
@@ -162,7 +162,7 @@ fn victim_worktree(worktree: &Worktree) -> VictimWorktree<'_> {
     }
 }
 
-// formal: core — Select one victim by its full lineage, observed status and revision. | BSON Document | Refuse a revision that BSON cannot store. | cma_kit_mongo::integer::signed_value
+// formal: no decision — Render the full lineage, observed status and revision of one victim. cma_kit_mongo::integer::signed_value refuses a revision that BSON cannot store.
 pub fn victim_lock_filter(
     workspace: &Workspace,
     id: &str,
@@ -219,7 +219,7 @@ pub async fn read_removal_children(
     )
 }
 
-// formal: core — Admit exactly the children of this Workspace. | BSON and domain aggregates | Refuse foreign scope, broken pairs, unsettled Deletes and missing Agents in the original order. | cma_operation_runner::removal::removal_child_belongs, rules::victim_agent_admission, rules::victim_backlinks_complete
+// formal: core — Admit exactly the children of this Workspace. | BSON and domain aggregates | Refuse foreign scope, broken pairs, unsettled Deletes and missing Agents in the original order. Also decided by cma_operation_runner::removal::removal_child_belongs, workspace_removal_children::rules::victim_backlinks_complete. | workspace_removal_children::rules::victim_agent_admission
 pub fn parse_removal_children(
     workspace: &Workspace,
     trees: Vec<Document>,

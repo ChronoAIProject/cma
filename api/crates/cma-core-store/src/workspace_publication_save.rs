@@ -12,7 +12,7 @@ use crate::{sandbox_storage::signed, worktrees::rules::cas_matched_one, DOCUMENT
 pub mod rules;
 use rules::{save_retry_stage, SaveRetryFacts};
 
-// formal: core — Enable commit observation only for the original preparing claim and select its stage. | Workspace aggregate | Project the current and proposed status, recovery and execution fields to the proved choice. | rules::save_retry_stage
+// formal: core — Enable commit observation only for the original preparing claim and select its stage. | Workspace aggregate | Project the current and proposed status, recovery and execution fields to the proved choice. | workspace_publication_save::rules::save_retry_stage
 pub fn retry_stage(
     workspace_authority_retry: bool,
     current: &Workspace,
@@ -32,7 +32,7 @@ pub fn retry_stage(
     })
 }
 
-// formal: core — Persist the exact revision and caller-fenced Workspace row. | BSON and MongoDB session | Keep the original refuse guards, lease-preserving replacement and exact matched count. | cma_kit_mongo::integer::signed_value, cas_matched_one
+// formal: core — Persist the exact revision and caller-fenced Workspace row. | BSON and MongoDB session | Keep the original refuse guards, lease-preserving replacement and exact matched count. Also decided by cma_kit_mongo::integer::signed_value. | worktrees::rules::cas_matched_one
 pub async fn save_in_transaction<E>(
     rows: &Collection<Document>,
     session: &mut ClientSession,
@@ -63,7 +63,7 @@ where
     Ok(())
 }
 
-// formal: core — Observe the exact published Workspace through a majority read. | BSON and MongoDB driver | Decode only the observed row and compare exact stable content. | workspace_matches
+// formal: no decision — Read the exact Workspace with majority read concern. layer2_core::sandbox::store::workspace_content_matches decides whether its stable content is the published one.
 pub async fn observe_publication(
     rows: &Collection<Document>,
     workspace: &Workspace,

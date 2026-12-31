@@ -25,7 +25,7 @@ pub use rules::{
 /// Read the failure of a Revive whose rollback the stored row has committed.
 type CommittedReviveFailure = fn(&Sandbox, &Document) -> Option<(u64, &'static str)>;
 
-// formal: core — Project the generation column of the current status. | Domain aggregate | Pass the bound and the retained generation and refuse a value that BSON cannot store. | rules::generation_column, cma_kit_mongo::integer::signed_value
+// formal: core — Project the generation column of the current status. | Domain aggregate | Pass the bound and the retained generation and refuse a value that BSON cannot store. Also decided by cma_kit_mongo::integer::signed_value. | work_schema::envelope::rules::generation_column
 fn projected_runtime_generation(
     sandbox: &Sandbox,
 ) -> Result<Option<Option<i64>>, SandboxStoreError> {
@@ -43,7 +43,7 @@ fn projected_runtime_generation(
     })
 }
 
-// formal: core — Write the projected generation, or null for a runtime without one. | BSON Document | Leave the column out where the status projects nothing. | rules::generation_column
+// formal: core — Write the projected generation, or null for a runtime without one. | BSON Document | Leave the column out where the status projects nothing. | work_schema::envelope::rules::generation_column
 pub fn add_runtime_generation(
     sandbox: &Sandbox,
     document: &mut Document,
@@ -58,7 +58,7 @@ pub fn add_runtime_generation(
 }
 
 // Older records remain readable during backfill. Generation-fenced mutations require the scalar itself.
-// formal: core — Compare the stored column with the projection. | BSON Document | Read both integer widths as one number. | rules::generation_column, rules::generation_agrees
+// formal: core — Compare the stored column with the projection. | BSON Document | Read both integer widths as one number. Also decided by work_schema::envelope::rules::generation_agrees. | work_schema::envelope::rules::generation_column
 pub fn runtime_generation_matches(
     sandbox: &Sandbox,
     document: &Document,
@@ -74,7 +74,7 @@ pub fn runtime_generation_matches(
     Ok(generation_agrees(expected, stored))
 }
 
-// formal: core — Decode the retained operation lease. | BSON Document and Serde | Check the fence first, then the two named fields, the decoded identity and the Sandbox operation kind. | rules::stored_fence_is_valid, rules::lease_identity_is_complete
+// formal: core — Decode the retained operation lease. | BSON Document and Serde | Check the fence first, then the two named fields, the decoded identity and the Sandbox operation kind. Also decided by work_schema::envelope::rules::lease_identity_is_complete. | work_schema::envelope::rules::stored_fence_is_valid
 pub fn sandbox_operation_lease(
     document: &Document,
     persisted_sandbox_status: PersistedStatus,
@@ -110,7 +110,7 @@ pub fn sandbox_operation_lease(
     }
 }
 
-// formal: core — Read one optional text of the operation. | BSON Document | Report an absent, blank, plain or foreign value and copy the text only when the rule keeps it. | rules::stored_text_is_kept
+// formal: core — Read one optional text of the operation. | BSON Document | Report an absent, blank, plain or foreign value and copy the text only when the rule keeps it. | work_schema::envelope::rules::stored_text_is_kept
 fn optional_text(
     document: &Document,
     field: &str,
@@ -131,7 +131,7 @@ fn optional_text(
         .map(str::to_owned))
 }
 
-// formal: core — Attach the retained operation fields to the decoded Sandbox. | BSON Document and domain aggregate | Report every malformed field as the same refusal and set the lease before the Revive failure is read. | rules::stored_text_is_kept, rules::stored_flag_value, rules::stored_fence_is_valid, rules::lease_identity_is_complete
+// formal: core — Attach the retained operation fields to the decoded Sandbox. | BSON Document and domain aggregate | Report every malformed field as the same refusal and set the lease before the Revive failure is read. Also decided by work_schema::envelope::rules::stored_flag_value, work_schema::envelope::rules::stored_fence_is_valid, work_schema::envelope::rules::lease_identity_is_complete. | work_schema::envelope::rules::stored_text_is_kept
 pub fn hydrate_sandbox_operation(
     sandbox: &mut Sandbox,
     document: &Document,
@@ -160,12 +160,12 @@ pub fn hydrate_sandbox_operation(
     Ok(())
 }
 
-// formal: core — Select the envelope of a work record without lifecycle fields. | Domain enum | Only one protocol exists, so its presence means renewed work. | rules::work_version
+// formal: core — Select the envelope of a work record without lifecycle fields. | Domain enum | Only one protocol exists, so its presence means renewed work. | work_schema::envelope::rules::work_version
 pub fn version(protocol: Option<WorkAuthorityProtocol>, prepared_installation: bool) -> i64 {
     work_version(protocol.is_some(), prepared_installation)
 }
 
-// formal: core — Select the envelope of a Sandbox. | Domain aggregate | Project the fields that need a newer reader. | rules::sandbox_writer_version
+// formal: core — Select the envelope of a Sandbox. | Domain aggregate | Project the fields that need a newer reader. | work_schema::envelope::rules::sandbox_writer_version
 pub fn sandbox_version(sandbox: &Sandbox) -> i64 {
     sandbox_writer_version(WriterFields {
         machine_lane: sandbox.managed_runtime_lane() == Some(ReleasedLane::Machine),
@@ -191,25 +191,25 @@ pub fn versions() -> Document {
     doc! {"$in": SANDBOX_VERSIONS.to_vec()}
 }
 
-// formal: core — Refuse a row whose version this reader does not know. | BSON Document | Read both integer widths as one number. | rules::version_is_supported
+// formal: core — Refuse a row whose version this reader does not know. | BSON Document | Read both integer widths as one number. | work_schema::envelope::rules::version_is_supported
 pub fn require(document: &Document) -> Result<(), String> {
     supported_version(document).map(|_| ())
 }
 
-// formal: core — Return the stored version after it is known to be supported. | BSON Document | Read both integer widths as one number. | rules::version_is_supported
+// formal: core — Return the stored version after it is known to be supported. | BSON Document | Read both integer widths as one number. | work_schema::envelope::rules::version_is_supported
 fn supported_version(document: &Document) -> Result<i64, String> {
     bson_i64(document, "document_schema_version")
         .filter(|version| version_is_supported(Some(*version)))
         .ok_or_else(|| "unsupported ordinary-work envelope".into())
 }
 
-// formal: core — Decode a copy of the checked record. | BSON Document and Serde | Check the envelope before any decoding. | rules::version_is_supported, rules::envelope_reading
+// formal: core — Decode a copy of the checked record. | BSON Document and Serde | Check the envelope before any decoding. Also decided by work_schema::envelope::rules::envelope_reading. | work_schema::envelope::rules::version_is_supported
 pub fn read<T: DeserializeOwned>(document: &Document) -> Result<T, String> {
     decode(checked_record(document)?.clone())
 }
 
 /// Inventory consumes a private copy of each row after validating its envelope.
-// formal: core — Take the checked record out of the row. | BSON Document and Serde | Leave a refused row unchanged. | rules::version_is_supported, rules::envelope_reading
+// formal: core — Take the checked record out of the row. | BSON Document and Serde | Leave a refused row unchanged. Also decided by work_schema::envelope::rules::envelope_reading. | work_schema::envelope::rules::version_is_supported
 pub fn take_record<T: DeserializeOwned>(document: &mut Document) -> Result<T, String> {
     checked_record(document)?;
     let record = document
@@ -218,7 +218,7 @@ pub fn take_record<T: DeserializeOwned>(document: &mut Document) -> Result<T, St
     decode(std::mem::take(record))
 }
 
-// formal: core — Return the record when its markers agree with the stored version. | BSON Document | Report the version, the protocol, the origin and the presence of the installation proof and of the migration fields. | rules::version_is_supported, rules::stored_protocol, rules::stored_origin, rules::envelope_reading
+// formal: core — Return the record when its markers agree with the stored version. | BSON Document | Report the version, the protocol, the origin and the presence of the installation proof and of the migration fields. Also decided by work_schema::envelope::rules::stored_protocol, work_schema::envelope::rules::stored_origin, work_schema::envelope::rules::envelope_reading. | work_schema::envelope::rules::version_is_supported
 fn checked_record(document: &Document) -> Result<&Document, String> {
     let version = supported_version(document)?;
     let record = document
@@ -265,7 +265,7 @@ fn decode<T: DeserializeOwned>(mut record: Document) -> Result<T, String> {
 /// Only Sandbox/Workspace queries call this helper. Other aggregate schemas,
 /// especially Agent's independently versioned envelope, keep their own contract.
 /// Preserve unknown versions in a predicate so unsupported inputs still refuse.
-// formal: core — Widen every version-one predicate of the filter. | BSON Document | Walk the nested boolean clauses and keep every other version as submitted. | rules::version_is_widened
+// formal: core — Widen every version-one predicate of the filter. | BSON Document | Walk the nested boolean clauses and keep every other version as submitted. | work_schema::envelope::rules::version_is_widened
 pub fn query(mut filter: Document) -> Document {
     if version_is_widened(bson_i64(&filter, "document_schema_version")) {
         filter.insert("document_schema_version", versions());
@@ -284,7 +284,7 @@ pub fn query(mut filter: Document) -> Document {
 
 /// Generic lineage helpers can share a collection parameter without widening
 /// the schema accepted for Agents, worktrees, or other persisted records.
-// formal: core — Widen a filter only for rows with this envelope. | MongoDB collection handle | Pass the collection name. | rules::collection_has_envelope, rules::version_is_widened
+// formal: core — Widen a filter only for rows with this envelope. | MongoDB collection handle | Pass the collection name. Also decided by work_schema::envelope::rules::version_is_widened. | work_schema::envelope::rules::collection_has_envelope
 pub fn for_collection(rows: &mongodb::Collection<Document>, filter: Document) -> Document {
     if collection_has_envelope(rows.name()) {
         query(filter)

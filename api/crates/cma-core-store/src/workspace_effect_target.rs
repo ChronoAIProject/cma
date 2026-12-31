@@ -18,7 +18,7 @@ use rules::{
     EffectPinWindow,
 };
 
-// formal: core — Pin the original operation, current runtime generation, boot and home. | BSON and Sandbox aggregate | Preserve the nonzero generation check, required boot and exact retained home identity. | rules::effect_generation, cma_kit_mongo::integer::signed_value
+// formal: core — Pin the original operation, current runtime generation, boot and home. | BSON and Sandbox aggregate | Preserve the nonzero generation check, required boot and exact retained home identity. Also decided by cma_kit_mongo::integer::signed_value. | workspace_effect_target::rules::effect_generation
 pub fn effect_runtime_target(
     lease: &ActiveOpLease,
     parent: &Sandbox,
@@ -62,7 +62,7 @@ pub struct WorkspaceEffectTarget {
     pub filters: Vec<Document>,
 }
 
-// formal: core — Build the original effect guard for the same parent and exact claim. | BSON and domain aggregates | Enforce the parent pair, supported lifecycle and phase's original pin gate before the caller's transaction. | rules::effect_parent_matches, rules::effect_kind, rules::effect_pin_window
+// formal: core — Build the original effect guard for the same parent and exact claim. | BSON and domain aggregates | Enforce the parent pair, supported lifecycle and phase's original pin gate before the caller's transaction. Also decided by workspace_effect_target::rules::effect_kind, workspace_effect_target::rules::effect_pin_window. | workspace_effect_target::rules::effect_parent_matches
 pub fn prepare_workspace_effect(
     claimed: &Workspace,
     lease: &ActiveOpLease,
@@ -119,7 +119,7 @@ pub fn prepare_workspace_effect(
     })
 }
 
-// formal: core — Allow a first pin only in Executing before the MongoDB deadline. | BSON Document | Other phases require the exact existing target. | rules::effect_pin_window
+// formal: core — Allow a first pin only in Executing before the MongoDB deadline. | BSON Document | Other phases require the exact existing target. | workspace_effect_target::rules::effect_pin_window
 pub fn effect_pin_filter(target: &Document, executing: bool) -> Document {
     match effect_pin_window(executing) {
         EffectPinWindow::BeforeDeadlineOrAlreadyPinned => doc! {"$or": [

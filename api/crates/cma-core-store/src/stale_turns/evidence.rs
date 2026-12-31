@@ -64,7 +64,7 @@ pub struct QuietTurn {
 }
 
 impl Candidate {
-    // formal: core — Select the turn that one open command row may probe. | BSON Document and RFC 3339 clock | Project the exact dispatch, the delivery and the cancelled turn, and refuse a row with a malformed field. | rules::key_is_usable, rules::probe_selection
+    // formal: core — Select the turn that one open command row may probe. | BSON Document and RFC 3339 clock | Project the exact dispatch, the delivery and the cancelled turn, and refuse a row with a malformed field. Also decided by stale_turns::evidence::rules::key_is_usable. | stale_turns::evidence::rules::probe_selection
     pub fn from_row(row: &Document, now: DateTime) -> Option<Self> {
         let record = row.get_document("record").ok()?;
         let envelope = record
@@ -113,7 +113,7 @@ impl Candidate {
         })
     }
 
-    // formal: core — Hold a row before any investigation. | BSON Document | Read the status and the newest delivery of the work record. | rules::early_hold, rules::hold_name
+    // formal: core — Hold a row before any investigation. | BSON Document | Read the status and the newest delivery of the work record. Also decided by stale_turns::evidence::rules::hold_name. | stale_turns::evidence::rules::early_hold
     pub fn early_hold(row: &Document, terminal_enabled: bool) -> Option<&'static str> {
         let work = row
             .get_document("record")
@@ -158,7 +158,7 @@ fn delivery(work: &Document) -> Option<&str> {
 }
 
 impl<Target> Observation<Target> {
-    // formal: core — Report the reason of a hold. | Observation payload | Wrap only the name of the decided reason. | rules::hold_name
+    // formal: core — Report the reason of a hold. | Observation payload | Wrap only the name of the decided reason. | stale_turns::evidence::rules::hold_name
     fn held(reason: HoldReason) -> Self {
         Self::Hold(hold_name(reason))
     }
@@ -179,7 +179,7 @@ pub struct EvidenceStore<'a, Target> {
 
 impl<Target> EvidenceStore<'_, Target> {
     /// Observe the turn through the caller's snapshot session.
-    // formal: core — Read the response, the Agent, its controls, the parent and the bounded history in one snapshot, and stop at the first hold. | MongoDB driver, domain aggregates | StaleTurnSettlement decides the delivery, the owner, the blocking operation and the unacknowledged input. The budget bounds every row. | rules::response_hold, rules::agent_hold, rules::parent_hold, rules::checkpoint_hold, rules::history_hold, rules::quiet_turn, rules::hold_name
+    // formal: core — Read the response, the Agent, its controls, the parent and the bounded history in one snapshot, and stop at the first hold. | MongoDB driver, domain aggregates | StaleTurnSettlement decides the delivery, the owner, the blocking operation and the unacknowledged input. The budget bounds every row. Also decided by stale_turns::evidence::rules::agent_hold, stale_turns::evidence::rules::parent_hold, stale_turns::evidence::rules::checkpoint_hold, stale_turns::evidence::rules::history_hold, stale_turns::evidence::rules::quiet_turn, stale_turns::evidence::rules::hold_name. | stale_turns::evidence::rules::response_hold
     pub async fn observe(
         &self,
         candidate: &Candidate,
@@ -389,7 +389,7 @@ pub fn other_controls(agent: &AgentId, stop: Option<&AgentCommandId>) -> Documen
     query
 }
 
-// formal: core — Read one key only when it can name a stored row. | BSON Document | Measure the text in bytes. | rules::key_is_usable
+// formal: core — Read one key only when it can name a stored row. | BSON Document | Measure the text in bytes. | stale_turns::evidence::rules::key_is_usable
 fn usable_key<'a>(row: &'a Document, field: &str) -> Option<&'a str> {
     let key = row.get_str(field).ok()?;
     key_is_usable(key.len()).then_some(key)

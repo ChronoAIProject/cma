@@ -30,7 +30,7 @@ use rules::{
 
 // The existing unique index and capacity query both use the top-level
 // removed_at projection. Keep the Failed record and its lifecycle history.
-// formal: core — Release the live name at removal or at a discarded initialization. | Workspace aggregate | Project the status, the failure class and both times. | rules::name_release
+// formal: core — Release the live name at removal or at a discarded initialization. | Workspace aggregate | Project the status, the failure class and both times. | workspaces::rules::name_release
 fn reservation_release(workspace: &Workspace) -> Option<&str> {
     name_release(
         workspace.removed_at.as_deref(),
@@ -116,7 +116,7 @@ pub fn workspace_indexes() -> Vec<IndexModel> {
     ]
 }
 
-// formal: core — Write the row with every query column that repeats the record. | BSON serializer | Serialize the aggregate and copy its fields to the columns. | rules::name_release, rules::origin_name, cma_kit_mongo::integer::signed_value
+// formal: core — Write the row with every query column that repeats the record. | BSON serializer | Serialize the aggregate and copy its fields to the columns. Also decided by workspaces::rules::origin_name, cma_kit_mongo::integer::signed_value. | workspaces::rules::name_release
 pub fn workspace_document(workspace: &Workspace) -> Result<Document, SandboxStoreError> {
     let origin = origin_columns(&workspace.origin);
     Ok(doc! {
@@ -146,19 +146,19 @@ pub fn workspace_document(workspace: &Workspace) -> Result<Document, SandboxStor
     })
 }
 
-// formal: core — Decode the record and check its query columns. | BSON Document and Serde | Check the envelope before the columns. | rules::workspace_texts_agree, rules::optional_text_agrees, rules::origin_index_agrees, rules::workspace_shard_agrees, rules::workspace_counters_agree
+// formal: core — Decode the record and check its query columns. | BSON Document and Serde | Check the envelope before the columns. Also decided by workspaces::rules::optional_text_agrees, workspaces::rules::origin_index_agrees, workspaces::rules::workspace_shard_agrees, workspaces::rules::workspace_counters_agree. | workspaces::rules::workspace_texts_agree
 pub fn read_workspace(document: &Document) -> Result<Workspace, SandboxStoreError> {
     let workspace: Workspace = envelope::read(document).map_err(SandboxStoreError::Corrupt)?;
     validate_workspace_record(document, workspace)
 }
 
-// formal: core — Take the record out of a listed row with the same checks. | BSON Document and Serde | Check the envelope before the columns. | rules::workspace_texts_agree, rules::optional_text_agrees, rules::origin_index_agrees, rules::workspace_shard_agrees, rules::workspace_counters_agree
+// formal: core — Take the record out of a listed row with the same checks. | BSON Document and Serde | Check the envelope before the columns. Also decided by workspaces::rules::optional_text_agrees, workspaces::rules::origin_index_agrees, workspaces::rules::workspace_shard_agrees, workspaces::rules::workspace_counters_agree. | workspaces::rules::workspace_texts_agree
 pub fn read_list_workspace(document: &mut Document) -> Result<Workspace, SandboxStoreError> {
     let workspace = envelope::take_record(document).map_err(SandboxStoreError::Corrupt)?;
     validate_workspace_record(document, workspace)
 }
 
-// formal: core — Refuse a row whose query columns disagree with its record. | BSON Document | Read every column only in the type that the writer uses. | rules::workspace_texts_agree, rules::optional_text_agrees, rules::origin_index_agrees, rules::workspace_shard_agrees, rules::workspace_counters_agree
+// formal: core — Refuse a row whose query columns disagree with its record. | BSON Document | Read every column only in the type that the writer uses. Also decided by workspaces::rules::optional_text_agrees, workspaces::rules::origin_index_agrees, workspaces::rules::workspace_shard_agrees, workspaces::rules::workspace_counters_agree. | workspaces::rules::workspace_texts_agree
 fn validate_workspace_record(
     document: &Document,
     workspace: Workspace,
@@ -226,7 +226,7 @@ fn lease_expiry(workspace: &Workspace) -> Option<&str> {
         .map(|lease| lease.expires_at.as_str())
 }
 
-// formal: core — Compare one optional text column with the record. | BSON Document | Report an absent, null, text or foreign value. | rules::optional_text_agrees
+// formal: core — Compare one optional text column with the record. | BSON Document | Report an absent, null, text or foreign value. | workspaces::rules::optional_text_agrees
 fn optional_text_matches(
     document: &Document,
     field: &str,
@@ -242,7 +242,7 @@ fn optional_text_matches(
     optional_text_agrees(stored, value, may_be_absent)
 }
 
-// formal: core — Compare the profile index with the record. | BSON Document | Read only the 64-bit integer that the writer stores. | rules::origin_index_agrees
+// formal: core — Compare the profile index with the record. | BSON Document | Read only the 64-bit integer that the writer stores. | workspaces::rules::origin_index_agrees
 fn origin_index_matches(document: &Document, index: Option<u16>) -> bool {
     let stored = match document.get("origin_index") {
         None => StoredColumn::Absent,
@@ -253,7 +253,7 @@ fn origin_index_matches(document: &Document, index: Option<u16>) -> bool {
     origin_index_agrees(stored, index)
 }
 
-// formal: core — Compare the shard with the one of the Sandbox. | BSON Document | Read both integer widths as one number. | rules::workspace_shard_agrees
+// formal: core — Compare the shard with the one of the Sandbox. | BSON Document | Read both integer widths as one number. | workspaces::rules::workspace_shard_agrees
 fn shard_matches(document: &Document, sandbox: &str) -> bool {
     let stored = match document.get("shard_id") {
         None => StoredColumn::Absent,
@@ -265,14 +265,14 @@ fn shard_matches(document: &Document, sandbox: &str) -> bool {
     workspace_shard_agrees(stored, layer2_core::sandbox_shard_id(sandbox))
 }
 
-// formal: core — Write the same columns without the row identity. | BSON Document | Remove only the identity field. | workspace_document
+// formal: no decision — Render the same columns without the row identity.
 pub fn workspace_replacement_fields(workspace: &Workspace) -> Result<Document, SandboxStoreError> {
     let mut document = workspace_document(workspace)?;
     document.remove("_id");
     Ok(document)
 }
 
-// formal: core — Select the exact observed Workspace inside the scope at its lease deadline. | BSON Document | Repeat the row and record identity, revision and work beside both cleanup gates. | cma_kit_mongo::integer::signed_value, work_claim_authority::eligible
+// formal: core — Select the exact observed Workspace inside the scope at its lease deadline. | BSON Document | Repeat the row and record identity, revision and work beside both cleanup gates. Also decided by cma_kit_mongo::integer::signed_value. | work_claim_authority::rules::acquisition_deadline
 pub fn scoped_claim_filter(
     scope: &WorkScope<'_>,
     candidate: &ScopedCandidate<Workspace>,
@@ -326,7 +326,7 @@ struct OriginColumns<'a> {
     operation: Option<&'a str>,
 }
 
-// formal: core — Give every origin its stored name and its own identity column. | Domain enum | Copy the index, the launch or the operation only from the origin that has it. | rules::origin_name
+// formal: core — Give every origin its stored name and its own identity column. | Domain enum | Copy the index, the launch or the operation only from the origin that has it. | workspaces::rules::origin_name
 fn origin_columns(origin: &WorkspaceOrigin) -> OriginColumns<'_> {
     let (kind, index, launch, operation) = match origin {
         WorkspaceOrigin::Manual => (OriginKind::Manual, None, None, None),
@@ -351,7 +351,7 @@ fn origin_columns(origin: &WorkspaceOrigin) -> OriginColumns<'_> {
     }
 }
 
-// formal: core — Tell a missing row from a stale one after its envelope is checked. | MongoDB driver and BSON Document | Read only the stored version. | classify_unmatched_write, envelope::require
+// formal: core — Tell a missing row from a stale one after its envelope is checked. | MongoDB driver and BSON Document | Read only the stored version. Also decided by work_schema::envelope::rules::version_is_supported. | worktrees::rules::classify_unmatched_write
 async fn classify_miss(
     collection: &Collection<Document>,
     id: &WorkspaceId,
@@ -383,7 +383,7 @@ pub enum WorkspaceWrite {
 }
 
 /// Build the row of a new Workspace, which starts at revision one.
-// formal: core — Admit only the first revision of a new Workspace. | BSON serializer | Check the revision before the row is built. | permits_create
+// formal: core — Admit only the first revision of a new Workspace. | BSON serializer | Check the revision before the row is built. | worktrees::rules::permits_create
 pub fn new_workspace_document(workspace: &Workspace) -> Result<Document, SandboxStoreError> {
     if !permits_create(workspace.revision) {
         return Err(SandboxStoreError::Conflict);
@@ -392,7 +392,7 @@ pub fn new_workspace_document(workspace: &Workspace) -> Result<Document, Sandbox
 }
 
 /// Select the write for one save against the stored Workspace.
-// formal: core — Admit the save and select its write. | Workspace aggregates | Project both revisions, statuses and parents, the submitted Ready fields and the authority. ProvisioningExecution::validate_successor decides whether the pinned execution is kept. | rules::save_route
+// formal: core — Admit the save and select its write. | Workspace aggregates | Project both revisions, statuses and parents, the submitted Ready fields and the authority. ProvisioningExecution::validate_successor decides whether the pinned execution is kept. | workspaces::rules::save_route
 pub fn select_workspace_write(
     expected_revision: u64,
     current: Workspace,
@@ -439,7 +439,7 @@ pub fn select_workspace_write(
 }
 
 impl CoreStore {
-    // formal: core — Read one row by its identity. | MongoDB driver | Decode the row with every column check. | read_workspace
+    // formal: no decision — Read one row by its identity and decode it with read_workspace.
     pub async fn get_workspace(
         &self,
         id: &WorkspaceId,
@@ -453,7 +453,7 @@ impl CoreStore {
             .transpose()
     }
 
-    // formal: core — Read the stored Workspace and select the write of a save. | MongoDB driver | Refuse an absent row before the save is admitted. | select_workspace_write
+    // formal: core — Read the stored Workspace and select the write of a save. | MongoDB driver | Refuse an absent row before the save is admitted. | workspaces::rules::save_route
     pub async fn workspace_write(
         &self,
         expected_revision: u64,
@@ -467,7 +467,7 @@ impl CoreStore {
         select_workspace_write(expected_revision, current, workspace, authority)
     }
 
-    // formal: core — Replace the row at its expected revision. | MongoDB driver | Keep the live lease through the shared replacement and read the row again only when none matched. | cas_matched_one, replacement, classify_unmatched_write
+    // formal: core — Replace the row at its expected revision. | MongoDB driver | Keep the live lease through the shared replacement and read the row again only when none matched. Also decided by work_lease_update::rules::retain_work_step, worktrees::rules::classify_unmatched_write. | worktrees::rules::cas_matched_one
     pub async fn replace_workspace(
         &self,
         expected_revision: u64,
@@ -497,7 +497,7 @@ impl CoreStore {
         }
     }
 
-    // formal: core — List one bounded page in identity order. | MongoDB cursor | Request one extra row and continue only when it exists. | page_read_limit, finish_page, read_workspace
+    // formal: core — List one bounded page in identity order. | MongoDB cursor | Request one extra row and continue only when it exists. Also decided by worktrees::rules::finish_page, workspaces::rules::workspace_texts_agree. | worktrees::rules::page_read_limit
     pub async fn list_workspaces(
         &self,
         sandbox_id: &SandboxId,
@@ -531,7 +531,7 @@ impl CoreStore {
 }
 
 /// Select the stored row at its expected revision, outside both retained cleanup admissions.
-// formal: core — Bind the write to the expected signed revision. | BSON Document | Report an unstorable revision as a conflict. | cma_kit_mongo::integer::signed_value, envelope::query
+// formal: core — Bind the write to the expected signed revision. | BSON Document | Report an unstorable revision as a conflict. Also decided by cma_kit_mongo::integer::signed_value. | work_schema::envelope::rules::version_is_widened
 pub fn workspace_replacement_filter(
     expected_revision: u64,
     workspace: &Workspace,

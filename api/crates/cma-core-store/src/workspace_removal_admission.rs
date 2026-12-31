@@ -31,7 +31,7 @@ pub enum RemovalInstallation {
     },
 }
 
-// formal: core — Prepare removal under the exact recorded custody predecessor. | Workspace aggregate and BSON | Preserve the original transition, immediate handoff, victim list, guarded revision and predecessor priority. | rules::removal_predecessor, cma_kit_mongo::integer::signed_value
+// formal: core — Prepare removal under the exact recorded custody predecessor. | Workspace aggregate and BSON | Preserve the original transition, immediate handoff, victim list, guarded revision and predecessor priority. Also decided by cma_kit_mongo::integer::signed_value. | workspace_removal_admission::rules::removal_predecessor
 pub fn prepare_workspace_removal(
     workspace: &mut Workspace,
     previous: Option<&ActiveOpLease>,
