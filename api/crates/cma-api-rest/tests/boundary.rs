@@ -2322,3 +2322,68 @@ fn export_requires_owner_evidence_and_exact_page_window() {
     assert!(!export_append_allowed(1048576, 1));
     assert!(!export_append_allowed(usize::MAX, usize::MAX));
 }
+
+#[tokio::test]
+async fn account_deletion_refusals_preserve_public_problem_documents() {
+    use cma_api_rest::rest::account_deletion_problem;
+    use layer2_core::account_deletion::AccountDeletionError::*;
+    for (input, status, slug, code, detail) in [
+        (RecoveryRequired, 409, "idempotency-recovery-required", "idempotency_recovery_required", "Replay this request with the same Idempotency-Key to reconcile its durable acceptance."),
+        (Unavailable, 503, "account-deletion-unavailable", "account_deletion_unavailable", "Account deletion is not enabled."),
+        (AcknowledgementRequired, 422, "account-deletion-acknowledgement-required", "account_deletion_acknowledgement_required", "Acknowledge irreversible deletion before requesting it."),
+        (RequiresOwnerSession, 403, "account-deletion-requires-owner-session", "account_deletion_requires_owner_session", "Account deletion requires a verified human owner session."),
+        (NotFound, 404, "account-deletion-not-found", "account_deletion_not_found", "No account deletion request exists."),
+        (InProgress, 403, "account-deletion-in-progress", "account_deletion_in_progress", "Account deletion is in progress."),
+        (InvalidIdempotencyKey, 400, "invalid-idempotency-key", "invalid_idempotency_key", "Idempotency-Key must contain between 1 and 255 visible ASCII bytes."),
+        (Invalid, 503, "store-failed", "store_failed", "Account deletion state is temporarily unavailable."),
+        (Conflict, 503, "store-failed", "store_failed", "Account deletion state is temporarily unavailable."),
+        (Store("private fixture".into()), 503, "store-failed", "store_failed", "Account deletion state is temporarily unavailable."),
+        (StaleFence, 503, "store-failed", "store_failed", "Account deletion state is temporarily unavailable."),
+    ] {
+        let response = account_deletion_problem(input);
+        assert_eq!(response.status().as_u16(), status);
+        assert_eq!(response.headers()[header::CONTENT_TYPE], "application/problem+json");
+        let data = to_bytes(response.into_body(), 4096).await.unwrap();
+        let problem: serde_json::Value = serde_json::from_slice(&data).unwrap();
+        assert_eq!(problem["status"], status);
+        assert!(problem["type"].as_str().unwrap().ends_with(&format!("/{slug}")));
+        assert_eq!(problem["code"], code);
+        assert_eq!(problem["detail"], detail);
+    }
+}
+
+#[test]
+fn model_funding_refusals_keep_the_original_request_guidance() {
+    use cma_api_rest::model_funding_problem::projection;
+    use layer2_core::sandbox::model_credit::FundingError::*;
+    for (input, status, slug, code, detail) in [
+        (Unsupported, 503, "model-funding-unsupported", "model_funding_unsupported", "Guaranteed model funding is not supported for this route. Keep the original request key and check its status before submitting again."),
+        (Insufficient, 402, "model-funding-insufficient", "model_funding_insufficient", "Model funding is insufficient for this turn. Contact the person who manages model funding. Keep the original request key and check its status before submitting again."),
+        (Unavailable, 503, "model-funding-unavailable", "model_funding_unavailable", "Model funding could not be verified. Check the original request status with the same key; do not submit a replacement request."),
+        (Expired, 409, "model-funding-expired", "model_funding_expired", "The model funding reservation has expired. Check the original request status before requesting funding again."),
+        (BindingChanged, 409, "model-funding-binding-changed", "model_funding_binding_changed", "Model funding no longer matches the current selection. Check the original request status and review the selection before requesting funding again."),
+        (CheckpointChanged, 409, "model-funding-checkpoint-conflict", "model_funding_checkpoint_conflict", "The model funding checkpoint changed. Read the original request status before taking further action."),
+        (NoReservation, 503, "model-funding-reconciliation-required", "model_funding_reconciliation_required", "The original model request requires reconciliation. Check its status with the same key; do not submit a replacement request."),
+        (ReconciliationRequired, 503, "model-funding-reconciliation-required", "model_funding_reconciliation_required", "The original model request requires reconciliation. Check its status with the same key; do not submit a replacement request."),
+        (Forbidden, 403, "sandbox-use-forbidden", "forbidden", "This operation requires authority to use the caller's sandboxes."),
+    ] {
+        let projected = projection(input);
+        assert_eq!((projected.0.as_u16(), projected.1, projected.2, projected.3), (status, slug, detail, code));
+    }
+}
+
+#[test]
+fn revocation_refusals_preserve_retry_guards() {
+    use cma_api_rest::refusal_rules::{revocation_refusal, RevocationRefusal::*};
+    for (input, status, code, detail) in [
+        (AuthorityChanged, 404, "resource_not_found", "Resource not found."),
+        (IdempotencyConflict, 409, "idempotency_key_reused", "The key was used for another share command."),
+        (Closing, 409, "resource_revocation_conflict", "Another share change is pending. Keep the original command key."),
+        (Capacity, 429, "resource_revocation_capacity", "Revocation capacity is temporarily unavailable. Retry the same command key."),
+    ] {
+        assert_eq!(revocation_refusal(input), (status, code, detail, code));
+    }
+    for input in [Disabled, EvidenceMismatch, Corrupt, Unknown, Unavailable, Protocol] {
+        assert_eq!(revocation_refusal(input), (503, "resource_revocation_unavailable", "Revocation could not be confirmed. Keep the original command key and check its status or retry.", "resource_revocation_unavailable"));
+    }
+}

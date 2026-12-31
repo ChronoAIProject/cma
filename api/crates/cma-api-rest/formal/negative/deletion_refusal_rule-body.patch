@@ -1,0 +1,5 @@
+--- a/src/refusal_rules.rs
++++ b/src/refusal_rules.rs
+@@ -40,1 +40,1 @@
+-        InvalidIdempotencyKey => return None,
++        InvalidIdempotencyKey => return Some((400, "key", "key", "key")),

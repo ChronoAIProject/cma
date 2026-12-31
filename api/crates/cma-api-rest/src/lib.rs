@@ -25,6 +25,8 @@ pub mod reservation;
 #[doc(hidden)]
 pub mod release_rules;
 #[doc(hidden)]
+pub mod refusal_rules;
+#[doc(hidden)]
 pub mod runtime_update;
 #[doc(hidden)]
 pub mod transfer_charge;

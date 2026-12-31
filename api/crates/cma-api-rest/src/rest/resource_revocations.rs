@@ -149,15 +149,24 @@ impl From<RevocationStatus> for RevocationStatusView {
     }
 }
 
+// formal: core — Project the exact execution refusal to the fixed public problem and original-key retry guidance. | refusal_rules::revocation_refusal
 pub(super) fn problem(error: ExecutionError) -> Response {
-    let (status, code, detail) = match error {
-        ExecutionError::AuthorityChanged => (StatusCode::NOT_FOUND, "resource_not_found", "Resource not found."),
-        ExecutionError::IdempotencyConflict => (StatusCode::CONFLICT, "idempotency_key_reused", "The key was used for another share command."),
-        ExecutionError::Closing { .. } => (StatusCode::CONFLICT, "resource_revocation_conflict", "Another share change is pending. Keep the original command key."),
-        ExecutionError::Capacity => (StatusCode::TOO_MANY_REQUESTS, "resource_revocation_capacity", "Revocation capacity is temporarily unavailable. Retry the same command key."),
-        _ => (StatusCode::SERVICE_UNAVAILABLE, "resource_revocation_unavailable", "Revocation could not be confirmed. Keep the original command key and check its status or retry."),
+    use crate::refusal_rules::{revocation_refusal, RevocationRefusal};
+    let reason = match error {
+        ExecutionError::AuthorityChanged => RevocationRefusal::AuthorityChanged,
+        ExecutionError::IdempotencyConflict => RevocationRefusal::IdempotencyConflict,
+        ExecutionError::Closing { .. } => RevocationRefusal::Closing,
+        ExecutionError::Capacity => RevocationRefusal::Capacity,
+        ExecutionError::Disabled => RevocationRefusal::Disabled,
+        ExecutionError::EvidenceMismatch => RevocationRefusal::EvidenceMismatch,
+        ExecutionError::Corrupt => RevocationRefusal::Corrupt,
+        ExecutionError::Unknown => RevocationRefusal::Unknown,
+        ExecutionError::Unavailable => RevocationRefusal::Unavailable,
+        ExecutionError::Protocol(_) => RevocationRefusal::Protocol,
     };
-    super::problem_response(status, super::problem_document(status, code, detail, code))
+    let (status, slug, detail, code) = revocation_refusal(reason);
+    let status = StatusCode::from_u16(status).expect("reviewed revocation status");
+    super::problem_response(status, super::problem_document(status, slug, detail, code))
 }
 
 // formal: core — Build the status link only if the actual operation identifier meets the hexadecimal format. | release_rules::revocation_link_allowed

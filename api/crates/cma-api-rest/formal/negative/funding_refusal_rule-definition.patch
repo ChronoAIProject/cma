@@ -1,0 +1,5 @@
+--- a/src/refusal_rules_spec.rs
++++ b/src/refusal_rules_spec.rs
+@@ -58,1 +58,1 @@
+-    &&& status == funding_status(reason)
++    &&& (!(reason is Insufficient) ==> status == funding_status(reason))

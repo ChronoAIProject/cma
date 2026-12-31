@@ -219,18 +219,26 @@ async fn status(
 }
 
 /// Project account deletion refusals consistently at authentication boundaries.
+// formal: core — Project the domain refusal tag and render its checked HTTP metadata, delegating invalid keys to the common idempotency problem. | refusal_rules::deletion_refusal
 pub fn account_deletion_problem(error: AccountDeletionError) -> Response {
-    use AccountDeletionError::*;
-    let (status, slug, code, detail) = match error {
-        RecoveryRequired => (StatusCode::CONFLICT, "idempotency-recovery-required", "idempotency_recovery_required", "Replay this request with the same Idempotency-Key to reconcile its durable acceptance."),
-        Unavailable => (StatusCode::SERVICE_UNAVAILABLE, "account-deletion-unavailable", "account_deletion_unavailable", "Account deletion is not enabled."),
-        AcknowledgementRequired => (StatusCode::UNPROCESSABLE_ENTITY, "account-deletion-acknowledgement-required", "account_deletion_acknowledgement_required", "Acknowledge irreversible deletion before requesting it."),
-        RequiresOwnerSession => (StatusCode::FORBIDDEN, "account-deletion-requires-owner-session", "account_deletion_requires_owner_session", "Account deletion requires a verified human owner session."),
-        NotFound => (StatusCode::NOT_FOUND, "account-deletion-not-found", "account_deletion_not_found", "No account deletion request exists."),
-        InProgress => (StatusCode::FORBIDDEN, "account-deletion-in-progress", "account_deletion_in_progress", "Account deletion is in progress."),
-        InvalidIdempotencyKey => return IdempotencyProblem::Invalid.into_response(),
-        Invalid | Conflict | Store(_) | StaleFence => (StatusCode::SERVICE_UNAVAILABLE, "store-failed", "store_failed", "Account deletion state is temporarily unavailable."),
+    use crate::refusal_rules::{deletion_refusal, DeletionRefusal};
+    let reason = match error {
+        AccountDeletionError::RecoveryRequired => DeletionRefusal::RecoveryRequired,
+        AccountDeletionError::Unavailable => DeletionRefusal::Unavailable,
+        AccountDeletionError::AcknowledgementRequired => DeletionRefusal::AcknowledgementRequired,
+        AccountDeletionError::RequiresOwnerSession => DeletionRefusal::RequiresOwnerSession,
+        AccountDeletionError::NotFound => DeletionRefusal::NotFound,
+        AccountDeletionError::InProgress => DeletionRefusal::InProgress,
+        AccountDeletionError::InvalidIdempotencyKey => DeletionRefusal::InvalidIdempotencyKey,
+        AccountDeletionError::Invalid => DeletionRefusal::Invalid,
+        AccountDeletionError::Conflict => DeletionRefusal::Conflict,
+        AccountDeletionError::Store(_) => DeletionRefusal::Store,
+        AccountDeletionError::StaleFence => DeletionRefusal::StaleFence,
     };
+    let Some((status, slug, detail, code)) = deletion_refusal(reason) else {
+        return IdempotencyProblem::Invalid.into_response();
+    };
+    let status = StatusCode::from_u16(status).expect("reviewed deletion status");
     super::problem_response(status, super::problem_document(status, slug, detail, code))
 }
 
