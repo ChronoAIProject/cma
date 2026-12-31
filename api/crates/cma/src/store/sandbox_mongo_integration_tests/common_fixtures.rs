@@ -97,6 +97,21 @@ pub(in crate::store) fn sandbox(id: &str) -> Sandbox {
     }
 }
 
+pub(in crate::store) async fn seed_title_parent(store: &MongoSandboxStore, agent: &Agent) {
+    let generation = agent.conversation.runtime_generation.unwrap();
+    let mut parent = sandbox(agent.sandbox_id.as_str());
+    parent.owner = agent.owner.clone();
+    parent.runtime = Some(layer2_core::sandbox::RuntimeBinding {
+        boot_id: None,
+        runtime_id: "runtime-title-fixture".into(),
+        runtime_version: "fixture-image".into(),
+        provision_generation: Some(generation),
+        bound_at: agent.created_at.clone(),
+    });
+    parent.lifecycle.runtime_generation_high_water = generation;
+    store.create_sandbox(parent).await.unwrap();
+}
+
 pub(super) fn provisioning_sandbox(id: &str) -> Sandbox {
     let mut sandbox = sandbox(id);
     sandbox.status = SandboxStatus::Provisioning;

@@ -54,7 +54,13 @@ async fn retried_and_in_flight_startup_commands_stay_interrupted_on_retirement_r
 }
 
 async fn exercise(boundary: Boundary, first_message: Option<FirstMessageRecord>) {
-    let (_, mut parent, now) = active_fixture().await;
+    let create = FencedNativeFixture::new().await;
+    let created = create.create_with_empty_bootstrap_roster().await;
+    let mut parent = create
+        .drive(&created.id, SandboxStatus::Active, &runtime_image())
+        .await;
+    create.finish().await;
+    let now = SystemTime::now();
     let native = fixture::NativeFixture::new(&mut parent).await;
     let attachment = parent
         .lifecycle

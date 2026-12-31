@@ -1,6 +1,6 @@
-use layer2_core::sandbox::agent_io::AgentCommandPolicy as _;
 use super::*;
 use layer2_core::ids::{AgentCommandId, AgentResponseId};
+use layer2_core::sandbox::agent_io::AgentCommandPolicy as _;
 use layer2_core::sandbox::{
     AgentLogKind, AgentOperationDelivery, AgentOperationIntent, AgentOperationKind,
     AgentOperationRecord, AgentStatus, TypedFailure,
@@ -484,9 +484,8 @@ pub(super) async fn exercise_lost_interrupt_target() {
     }
 }
 
-pub(super) fn assert_attempts(commands: &[Document], expected: usize) {
+pub(super) fn assert_attempts<'a>(commands: impl Iterator<Item = &'a Document>, expected: usize) {
     let starts: Vec<_> = commands
-        .iter()
         .filter(|c| matches!(c.get_bool("startTransaction"), Ok(true)))
         .collect();
     assert_eq!(

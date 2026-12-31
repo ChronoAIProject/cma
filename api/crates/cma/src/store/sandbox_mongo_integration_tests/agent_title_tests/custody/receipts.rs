@@ -15,12 +15,7 @@ async fn title_custody_retained_result_publishes_after_takeover_without_provider
         .unwrap());
     let original = f.row().await.get("title_effect_custody").unwrap().clone();
     expire(&f.a, &f.id).await;
-    append_kinds(
-        &f.a,
-        &f.id,
-        completed_turn("Later request", "Later response", 8),
-    )
-    .await;
+    append_completed_title_turn(&f.a, &f.id, "Later request", "Later response").await;
     let off = Arc::new(peer(&f.name, false).await);
     let service = AgentTitleService::new(off, "off-successor").unwrap();
     assert_eq!(

@@ -44,21 +44,61 @@ async fn create_title_agent(store: &MongoSandboxStore, id: &str) -> AgentId {
     id
 }
 
-async fn append_kinds(store: &MongoSandboxStore, id: &AgentId, kinds: Vec<AgentLogKind>) {
+async fn append_kinds(
+    store: &MongoSandboxStore,
+    id: &AgentId,
+    kinds: impl IntoIterator<Item = AgentLogKind>,
+) {
     for kind in kinds {
         store.append_agent_log(id, NOW.into(), kind).await.unwrap();
     }
 }
 
+pub(super) fn title_opening(agent: &Agent) -> [AgentLogKind; 2] {
+    [
+        AgentLogKind::Created {
+            workspace_id: agent.workspace_id.clone(),
+            worktree_id: agent.creation_worktree_id().clone(),
+        },
+        AgentLogKind::ConversationOpened {
+            conversation_id: agent.conversation.conversation_id.clone().unwrap(),
+            runtime_generation: agent.conversation.runtime_generation.unwrap(),
+        },
+    ]
+}
+
+pub(super) async fn append_title_opening(store: &MongoSandboxStore, agent: &Agent) {
+    append_kinds(store, &agent.id, title_opening(agent)).await;
+}
+
+async fn append_completed_title_turn(
+    store: &MongoSandboxStore,
+    id: &AgentId,
+    owner: &str,
+    assistant: &str,
+) {
+    let agent = store.get_agent(id).await.unwrap().unwrap();
+    let turn = agent.conversation.last_seq + 1;
+    append_kinds(store, id, completed_turn(owner, assistant, turn)).await;
+}
+
 async fn create_eligible_agent(store: &MongoSandboxStore, id: &str) -> AgentId {
-    let id = create_title_agent(store, id).await;
-    append_kinds(
+    let mut agent = agent_for_worker(id, NOW);
+    agent.status = AgentStatus::Ready;
+    agent.ready_at = Some(NOW.into());
+    agent.conversation.conversation_id = Some("title-conversation".into());
+    agent.conversation.runtime_generation = Some(1);
+    seed_title_parent(store, &agent).await;
+    store.create_agent(agent.clone()).await.unwrap();
+    append_title_opening(store, &agent).await;
+    append_completed_title_turn(
         store,
-        &id,
-        completed_turn("First owner request", "First assistant answer", 7),
+        &agent.id,
+        "First owner request",
+        "First assistant answer",
     )
     .await;
-    id
+    agent.id
 }
 
 #[tokio::test]
@@ -69,12 +109,7 @@ async fn title_candidates_page_raw_agents_and_read_the_exact_first_turn() {
     let a = create_title_agent(&store, "agt_title_page_a").await;
     let b = create_eligible_agent(&store, "agt_title_page_b").await;
     let c = create_title_agent(&store, "agt_title_page_c").await;
-    append_kinds(
-        &store,
-        &b,
-        completed_turn("Later owner", "Later assistant", 8),
-    )
-    .await;
+    append_completed_title_turn(&store, &b, "Later owner", "Later assistant").await;
 
     let first = store
         .agent_title_candidates(&PageRequest {
@@ -106,7 +141,7 @@ async fn title_candidates_page_raw_agents_and_read_the_exact_first_turn() {
     assert_eq!(c.as_str(), "agt_title_page_c");
 
     let transcript = store.agent_title_transcript(&b).await.unwrap().unwrap();
-    assert_eq!(transcript.turn_sequence(), 7);
+    assert_eq!(transcript.turn_sequence(), 3);
     assert_eq!(transcript.owner_message(), "First owner request");
     assert_eq!(transcript.assistant_message(), "First assistant answer");
     assert_eq!(store.agent_title(&b).await.unwrap(), None);
@@ -198,7 +233,7 @@ async fn concurrent_claim_takeover_and_completion_are_fenced_once() {
     let agent = store.get_agent(&id).await.unwrap().unwrap();
     assert_eq!(agent.title.as_deref(), Some("First owner request"));
     assert_eq!(agent.revision, 2);
-    assert_eq!(agent.conversation.last_seq, 5);
+    assert_eq!(agent.conversation.last_seq, 7);
     let events = store.agent_log(&id, 0, 200).await.unwrap();
     assert_eq!(
         events

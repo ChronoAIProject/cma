@@ -24,6 +24,7 @@ pub(crate) async fn exercise_runtime_update_reopen_http() {
     let at = layer2_core::now_rfc3339();
     let (parent, previous, agent, command, tombstones) = store.admit_reopen_fixture(&at).await;
     let persisted_before = store.get_sandbox(&parent.id).await.unwrap().unwrap();
+    let persisted_agent_before = store.get_agent(&agent.id).await.unwrap().unwrap();
     let release = ReleaseRace::new(&mongo, &database_name).await;
     assert_eq!(release.source.snapshot().agent, TARGET);
 
@@ -151,7 +152,10 @@ pub(crate) async fn exercise_runtime_update_reopen_http() {
         store.get_sandbox(&parent.id).await.unwrap(),
         Some(persisted_before)
     );
-    assert_eq!(store.get_agent(&agent.id).await.unwrap(), Some(agent));
+    assert_eq!(
+        store.get_agent(&agent.id).await.unwrap(),
+        Some(persisted_agent_before)
+    );
     assert_eq!(
         store
             .get_command(&command.receipt.envelope.command_id)

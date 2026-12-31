@@ -1,5 +1,6 @@
 use super::*;
 mod custody;
+use crate::store::sandbox_mongo_integration_tests::seed_title_parent;
 use layer2_core::sandbox::{
     store::AgentStore, AgentTitle, AgentTitleClaimRequest, AgentTitleSource, AgentTitleStore,
     SetAgentTitleOutcome,
@@ -10,6 +11,7 @@ use layer2_core::sandbox::{
 async fn segmented_title_claim_and_publication_remain_bounded_and_fence_automatic_work() {
     for closed in [1, 10, 100, 1000] {
         let (_, db, store, agent, entries) = fixture(closed, false).await;
+        seed_title_parent(&store, &agent).await;
         segments::mongo_tests::fixtures::certify_output(&store, &agent, &entries).await;
         let request = AgentTitleClaimRequest::new(agent.id.clone(), "generator");
         let measured = crate::store::mongo_read_telemetry::isolated_test(async {
@@ -91,6 +93,7 @@ async fn segmented_title_claim_and_publication_remain_bounded_and_fence_automati
 async fn segmented_automatic_title_completes_exact_claim_and_refuses_corrupt_source() {
     for corrupt in [false, true] {
         let (_, db, store, agent, entries) = fixture(3, false).await;
+        seed_title_parent(&store, &agent).await;
         segments::mongo_tests::fixtures::certify_output(&store, &agent, &entries).await;
         let claim = store
             .acquire_agent_title_claim(

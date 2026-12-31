@@ -24,6 +24,7 @@ impl PreparedAgentTitle for Prepared {
 #[ignore = "requires a disposable replica set"]
 async fn title_custody_segmented_result_replays_on_second_client_with_flag_off() {
     let (_, db, store, agent, entries) = fixture(3, false).await;
+    seed_title_parent(&store, &agent).await;
     segments::mongo_tests::fixtures::certify_output(&store, &agent, &entries).await;
     let store = store.with_title_effect_custody(true);
     let claim = store

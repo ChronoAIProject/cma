@@ -53,6 +53,7 @@ pub(super) async fn automatic(f: &TestStore, sandbox: &Sandbox) -> SandboxMainte
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
 async fn dormant_legacy_log_certifies_across_sweeps_and_preview_is_read_only() {
     let f = TestStore::open().await;
+    f.store.install_sandbox_admission_routing_fixture().unwrap();
     let (sandbox, agent) = seed(&f, "sbx_dormant_legacy", 257, |_| {}).await;
     let (recent, _) = seed(&f, "sbx_recent_publication", 3, |entries| {
         entries[2].kind = retained_connection_publication();
