@@ -1,0 +1,5 @@
+--- a/src/held_import_rules.rs
++++ b/src/held_import_rules.rs
+@@ -162,1 +162,1 @@
+-    if owner != effective {
++    if owner == effective {

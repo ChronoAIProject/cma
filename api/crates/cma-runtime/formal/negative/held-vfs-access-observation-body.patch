@@ -1,0 +1,5 @@
+--- a/src/held_import_rules.rs
++++ b/src/held_import_rules.rs
+@@ -141,1 +141,1 @@
+-    } else if errno == Some(no_entry) {
++    } else if errno != Some(no_entry) {

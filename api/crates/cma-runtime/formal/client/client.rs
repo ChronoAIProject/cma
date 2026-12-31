@@ -1175,3 +1175,5 @@ verus! {
 }
 
 mod retained_exclusions_client;
+
+mod held_import_rules_client;

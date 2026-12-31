@@ -1,0 +1,5 @@
+--- a/src/held_import_rules.rs
++++ b/src/held_import_rules.rs
+@@ -221,1 +221,1 @@
+-        RegistryLookup::Candidate => !found,
++        RegistryLookup::Candidate => found,

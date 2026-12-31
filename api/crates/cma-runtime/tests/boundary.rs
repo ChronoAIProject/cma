@@ -1900,3 +1900,6 @@ mod journal_receipt;
 mod skill_custody;
 #[path = "boundary/mutation_receipt.rs"]
 mod mutation_receipt;
+
+#[path = "boundary/held_import_rules.rs"]
+mod held_import_rules;
