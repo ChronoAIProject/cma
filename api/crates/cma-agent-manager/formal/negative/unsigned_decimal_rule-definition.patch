@@ -1,0 +1,5 @@
+--- a/src/scalar_config_decision_spec.rs
++++ b/src/scalar_config_decision_spec.rs
+@@ -33,1 +33,1 @@
+-        Some(number) => valid && number as int == value,
++        Some(_number) => valid,

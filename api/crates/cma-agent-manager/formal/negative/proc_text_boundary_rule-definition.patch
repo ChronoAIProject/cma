@@ -1,0 +1,7 @@
+--- a/src/observation_decision_spec.rs
++++ b/src/observation_decision_spec.rs
+@@ -25,3 +25,3 @@
+     };
+-    &&& forall|i: int| offset <= i < end ==> !proc_boundary_byte(#[trigger] raw[i], kind)
++    &&& (found is Some ==> (forall|i: int| offset <= i < end ==> !proc_boundary_byte(#[trigger] raw[i], kind)))
+     &&& match found {

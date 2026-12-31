@@ -42,7 +42,6 @@ mod profiles;
 mod routes;
 mod runtime;
 mod runtime_inventory;
-mod runtime_migration;
 mod runtime_quarantine;
 mod state;
 mod stores;

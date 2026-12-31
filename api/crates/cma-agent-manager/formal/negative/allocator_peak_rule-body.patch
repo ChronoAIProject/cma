@@ -1,0 +1,5 @@
+--- a/src/observation_decision.rs
++++ b/src/observation_decision.rs
+@@ -74,1 +74,1 @@
+-    if measured_peak >= current {
++    if measured_peak < current {

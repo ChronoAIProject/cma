@@ -1,0 +1,5 @@
+--- a/src/startup_gate_decision.rs
++++ b/src/startup_gate_decision.rs
+@@ -185,1 +185,1 @@
+-    requested == Some(expected)
++    requested.is_some()

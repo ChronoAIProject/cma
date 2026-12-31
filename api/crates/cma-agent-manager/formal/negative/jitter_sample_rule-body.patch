@@ -1,0 +1,7 @@
+--- a/src/background_work_decision.rs
++++ b/src/background_work_decision.rs
+@@ -31,3 +31,3 @@
+ pub fn jitter_sample_needed(millis: u64) -> bool {
+-    millis != 0
++    millis > 1
+ }

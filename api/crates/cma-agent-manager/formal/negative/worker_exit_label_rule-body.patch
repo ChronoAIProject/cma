@@ -1,0 +1,7 @@
+--- a/src/worker_state_decision.rs
++++ b/src/worker_state_decision.rs
+@@ -48,3 +48,3 @@
+         Err(WorkerStop::Shutdown) => "shutdown",
+-        Err(WorkerStop::Stall) => "stall",
++        Err(WorkerStop::Stall) => "shutdown",
+     }

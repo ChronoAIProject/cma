@@ -1,0 +1,5 @@
+--- a/src/producer_oauth_decision.rs
++++ b/src/producer_oauth_decision.rs
+@@ -135,1 +135,1 @@
+-    has_failure && !retry_due
++    has_failure

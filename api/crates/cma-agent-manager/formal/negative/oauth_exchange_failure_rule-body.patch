@@ -1,0 +1,7 @@
+--- a/src/producer_oauth_decision.rs
++++ b/src/producer_oauth_decision.rs
+@@ -67,3 +67,3 @@
+     match error {
+-        OAuthExchangeFailure::Transport => (true, "transport"),
++        OAuthExchangeFailure::Transport => (false, "transport"),
+         OAuthExchangeFailure::BodyTooLarge => (false, "response_too_large"),

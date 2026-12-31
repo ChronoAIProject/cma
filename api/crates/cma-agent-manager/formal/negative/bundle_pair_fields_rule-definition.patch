@@ -1,0 +1,5 @@
+--- a/src/feature_bundle_decision_spec.rs
++++ b/src/feature_bundle_decision_spec.rs
+@@ -231,1 +231,1 @@
+-                && vstd::utf8::encode_utf8(value@) == bytes.skip(cut + 1)
++                && true

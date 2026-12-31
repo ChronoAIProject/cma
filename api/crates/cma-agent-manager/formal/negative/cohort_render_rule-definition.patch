@@ -1,0 +1,7 @@
+--- a/src/observation_decision_spec.rs
++++ b/src/observation_decision_spec.rs
+@@ -43,3 +43,3 @@
+                 Some((at, payload)) => render.success_at == at
+-                    && render.payload is Some && render.payload->0@ == payload@,
++                    && (render.payload is Some ==> render.payload->0@ == payload@),
+                 None => render.success_at == zero && render.payload.is_none(),

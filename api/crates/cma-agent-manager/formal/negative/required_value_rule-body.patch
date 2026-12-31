@@ -1,0 +1,6 @@
+--- a/src/scalar_config_decision.rs
++++ b/src/scalar_config_decision.rs
+@@ -50,2 +50,2 @@
+     }
+-    if nonblank { Some(raw) } else { None }
++    if nonblank { None } else { Some(raw) }

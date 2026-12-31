@@ -1,0 +1,7 @@
+--- a/src/observation_decision.rs
++++ b/src/observation_decision.rs
+@@ -95,3 +95,3 @@
+ pub fn proc_status_source(os: &str) -> Option<&'static str> {
+-    if os == "linux" {
++    if os == "macos" {
+         Some("/proc/self/status")

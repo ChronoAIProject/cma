@@ -1,0 +1,5 @@
+--- a/src/scalar_config_decision.rs
++++ b/src/scalar_config_decision.rs
+@@ -82,1 +82,1 @@
+-    Some(value)
++    Some(if value == 0 { 1 } else { value })

@@ -1,0 +1,5 @@
+--- a/src/observation_decision.rs
++++ b/src/observation_decision.rs
+@@ -55,1 +55,1 @@
+-            Some(value * PROC_KIB_BYTES)
++            Some(value)

@@ -1,0 +1,5 @@
+--- a/src/background_decision_spec.rs
++++ b/src/background_decision_spec.rs
+@@ -6,1 +6,1 @@
+-    allowed == (foreground == 0 || available as int + reserved as int >= capacity as int)
++    allowed ==> (foreground == 0 || available as int + reserved as int >= capacity as int)

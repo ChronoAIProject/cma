@@ -1,0 +1,5 @@
+--- a/src/config/usage_cursors_spec.rs
++++ b/src/config/usage_cursors_spec.rs
+@@ -10,1 +10,1 @@
+-        None => signed || (!snapshot && !strict),
++        None => signed || !snapshot,

@@ -1,0 +1,5 @@
+--- a/src/startup_timing_decision.rs
++++ b/src/startup_timing_decision.rs
+@@ -36,1 +36,1 @@
+-        "error"
++        "ok"
