@@ -1,0 +1,7 @@
+--- a/src/agent_inspection_park/settlement/rules_spec.rs
++++ b/src/agent_inspection_park/settlement/rules_spec.rs
+@@ -26,3 +26,3 @@
+     match result {
+-        Ok(_) => stored,
++        Ok(_) => true,
+         Err(error) => !stored && error is Stale,

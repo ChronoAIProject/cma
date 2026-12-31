@@ -952,6 +952,7 @@ mod skill_result_client;
 mod sign_in_client;
 mod pending_adoption_client;
 mod adoption_retirement_client;
+mod inspection_settlement_client;
 mod control_receipt_client;
 mod retained_provider_readback_client;
 mod retained_revive_agents_client;

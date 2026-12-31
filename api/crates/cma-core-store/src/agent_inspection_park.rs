@@ -16,6 +16,7 @@ mod confirm;
 mod recovery;
 mod retained;
 pub mod rules;
+pub mod settlement;
 pub use claim::{for_claim, ClaimPark, ClaimProbe, ClaimStep};
 pub use confirm::InspectionConfirmation;
 pub(crate) use retained::same_document;
