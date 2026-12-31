@@ -111,10 +111,10 @@ async fn fresh_cookie_submission_classifies_hung_headers_at_the_original_deadlin
     // Advancing past the deadline lets Tokio round the timer to a whole
     // millisecond. A restarted provider window must still fail this check.
     crate::dependency_test_support::assert_deadline(cutoff + Duration::from_millis(10));
-    assert!(matches!(
-        result,
-        Err(CustodyError::Store(error)) if error == identity_retry::unavailable()
-    ));
+    let Err(CustodyError::Store(error)) = result else {
+        panic!("both stalled live checks must return a provider error");
+    };
+    assert_eq!(error, identity_retry::unavailable());
     assert_eq!(peer.count(), 2);
 }
 
