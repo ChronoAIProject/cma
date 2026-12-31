@@ -92,6 +92,22 @@ pub open spec fn agent_worker_status_result(kind: MajorOpKind, status: AgentStat
         || (status is Deleting && kind is DeleteAgent))
 }
 
+pub open spec fn agent_worker_route_result(kind: MajorOpKind, status: AgentStatus, result: Option<AgentWorkerRoute>) -> bool {
+    let exact = {
+        &&& (result is None <==> !agent_worker_status_result(kind, status, true))
+        &&& (result == Some(AgentWorkerRoute::Startup) <==> kind is StartAgent && status is Starting)
+        &&& (result == Some(AgentWorkerRoute::Stop) <==> kind is StopAgent && status is Stopping)
+        &&& (result == Some(AgentWorkerRoute::Control) <==>
+            (kind is RestartAgent && status is Restarting) || (kind is DeleteAgent && status is Deleting))
+    };
+    exact
+}
+
+pub open spec fn agent_stop_workspace_result(status: Option<WorkspaceStatus>, result: bool) -> bool {
+    let present = status matches Some(workspace) && (workspace is Ready || workspace is Removing);
+    result <==> present
+}
+
 pub open spec fn startup_conversation_generation_result(recorded: Option<u64>, result: Option<u64>) -> bool {
     let previous = match recorded {
         None => 0int,

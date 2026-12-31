@@ -1,0 +1,7 @@
+--- a/src/receiver.rs
++++ b/src/receiver.rs
+@@ -71,3 +71,3 @@
+         MajorOpKind::StartAgent => AgentWorkerRoute::Startup,
+-        MajorOpKind::StopAgent => AgentWorkerRoute::Stop,
++        MajorOpKind::StopAgent => AgentWorkerRoute::Control,
+         _ => AgentWorkerRoute::Control,

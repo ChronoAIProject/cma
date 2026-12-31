@@ -1,4 +1,5 @@
-use cma_operation_runner::receiver::native_claim_home_policy;
+use cma_operation_runner::receiver::{agent_stop_workspace, agent_worker_route, native_claim_home_policy, AgentWorkerRoute};
+use cma_sandbox_domain::status::WorkspaceStatus;
 use cma_runtime_wire::home_volume::{HomeVolumeMode, HomeVolumePolicy};
 use cma_operation_runner::fenced_timeout::{OperationResource, ProviderObjectVersion, QuiescenceTarget};
 use cma_operation_runner::receiver::{active_grant_numbers_match, active_image_update_source_matches, allocated_home_route, takeover_operation_scope, undispatched_create_scope, AllocatedHomeRoute};
@@ -267,6 +268,26 @@ pub fn check_agent_worker_status(kind: MajorOpKind, status: AgentStatus) {
         MajorOpKind::DeleteAgent => assert(permitted == (status == AgentStatus::Deleting)),
         _ => assert(!permitted),
     }
+}
+
+pub fn check_agent_worker_route(kind: MajorOpKind, status: AgentStatus) {
+    let route = agent_worker_route(kind, status);
+    assert((route == Some(AgentWorkerRoute::Stop)) <==> kind is StopAgent && status is Stopping); // checks agent_worker_route_result with check_agent_worker_route in receiver_cases::agent_worker_checks_every_operation_and_status
+    assert((route == Some(AgentWorkerRoute::Startup)) <==> kind is StartAgent && status is Starting);
+    assert((route == Some(AgentWorkerRoute::Control)) <==>
+        (kind is RestartAgent && status is Restarting) || (kind is DeleteAgent && status is Deleting));
+    let startup = agent_worker_route(MajorOpKind::StartAgent, AgentStatus::Starting);
+    let ready = agent_worker_route(MajorOpKind::StartAgent, AgentStatus::Ready);
+    assert(startup == Some(AgentWorkerRoute::Startup) && ready is None);
+}
+
+pub fn check_agent_stop_workspace(status: Option<WorkspaceStatus>) {
+    let allowed = agent_stop_workspace(status);
+    assert(allowed <==> status == Some(WorkspaceStatus::Ready) || status == Some(WorkspaceStatus::Removing)); // checks agent_stop_workspace_result with check_agent_stop_workspace in receiver_cases::agent_stop_requires_ready_or_removing_workspace
+    let ready = agent_stop_workspace(Some(WorkspaceStatus::Ready));
+    let removed = agent_stop_workspace(Some(WorkspaceStatus::Removed));
+    let missing = agent_stop_workspace(None);
+    assert(ready && !removed && !missing);
 }
 
 pub fn check_startup_conversation_generation(recorded: u64) {

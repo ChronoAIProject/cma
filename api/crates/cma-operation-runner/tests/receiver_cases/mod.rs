@@ -1,6 +1,8 @@
 use cma_operation_runner::fenced_timeout::{OperationResource, ProviderObjectVersion, QuiescenceTarget};
 use cma_operation_runner::receiver::{active_grant_numbers_match, active_image_update_source_matches, allocated_home_route, takeover_operation_scope, undispatched_create_scope, AllocatedHomeRoute};
 use cma_operation_runner::receiver::{operation_grant_route, OperationGrantRoute};
+use cma_operation_runner::receiver::{agent_stop_workspace, agent_worker_route, AgentWorkerRoute};
+use cma_sandbox_domain::status::WorkspaceStatus;
 use cma_operation_runner::receiver::renewing_send::{
     receiver_renewal_completion, receiver_reply_can_publish, ReceiverRenewalCompletion,
 };
@@ -237,13 +239,14 @@ fn worker_status_matches_persisted_sandbox_transitions() {
 #[test]
 fn agent_worker_checks_every_operation_and_status() {
     use AgentStatus::*;
+    use AgentWorkerRoute::*;
     use MajorOpKind::*;
 
     for (kind, expected) in [
-        (StartAgent, Some(Starting)),
-        (StopAgent, Some(Stopping)),
-        (RestartAgent, Some(Restarting)),
-        (DeleteAgent, Some(Deleting)),
+        (StartAgent, Some((Starting, Startup))),
+        (StopAgent, Some((Stopping, Stop))),
+        (RestartAgent, Some((Restarting, Control))),
+        (DeleteAgent, Some((Deleting, Control))),
         (Turn, None),
         (CreateWorkspace, None),
         (RemoveWorkspace, None),
@@ -258,11 +261,27 @@ fn agent_worker_checks_every_operation_and_status() {
             Starting, Ready, Working, WaitingApproval, Paused, Stopping, Stopped, Restarting,
             Deleting, Failed, Deleted,
         ] {
+            let expected = expected.filter(|(required, _)| *required == status);
             assert_eq!(
-                agent_worker_status_matches(kind, status),
-                expected == Some(status)
+                agent_worker_route(kind, status),
+                expected.map(|(_, route)| route)
             );
+            assert_eq!(agent_worker_status_matches(kind, status), expected.is_some());
         }
+    }
+}
+
+#[test]
+fn agent_stop_requires_ready_or_removing_workspace() {
+    for (status, allowed) in [
+        (None, false),
+        (Some(WorkspaceStatus::Preparing), false),
+        (Some(WorkspaceStatus::Ready), true),
+        (Some(WorkspaceStatus::Removing), true),
+        (Some(WorkspaceStatus::Failed), false),
+        (Some(WorkspaceStatus::Removed), false),
+    ] {
+        assert_eq!(agent_stop_workspace(status), allowed);
     }
 }
 

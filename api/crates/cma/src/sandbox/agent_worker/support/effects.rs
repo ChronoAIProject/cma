@@ -15,8 +15,9 @@ use cma_operation_runner::fenced_timeout::{
     StartupReadyRefusal,
 };
 use cma_operation_runner::receiver::{
-    agent_candidate_claim_matches, agent_worker_status_matches, startup_receiver_owner_matches,
-    startup_reconnect_conversation_matches, startup_runtime_target,
+    agent_candidate_claim_matches, agent_stop_workspace, agent_worker_route,
+    startup_receiver_owner_matches, startup_reconnect_conversation_matches, startup_runtime_target,
+    AgentWorkerRoute,
 };
 use tokio::time::{sleep, timeout, timeout_at, Instant};
 
@@ -34,11 +35,10 @@ use layer2_core::agent_ownership::{
     execution_authority, LifecycleLeaseClaim, LifecycleResource, ScopedCandidate,
     TrackedLifecycleLease, WorkScope,
 };
-use layer2_core::sandbox::lifecycle::{ActiveOpLease, AgentStatus, MajorOpKind, OpExecPhase};
+use layer2_core::sandbox::lifecycle::{ActiveOpLease, AgentStatus, OpExecPhase};
 use layer2_core::sandbox::store::{
     AgentStartupClaim, AgentStartupReady, SandboxStoreError,
 };
-use layer2_core::sandbox::WorkspaceStatus;
 use layer2_core::{rfc3339_at, AgentId, SubjectId, WorkspaceId, WorktreeId};
 use layer3_adapter::hosted::{with_hosted_attachment_identity, HostedAttachmentIdentity};
 use layer3_adapter::wire::v4::{MutationProvenance, WorktreeTarget};
@@ -170,7 +170,7 @@ impl AgentOperationClaim {
         })
     }
 
-    // formal: blocked — Apply agent_worker_status_matches and startup_custody_plan before Store custody and receiver tracking. Use advance_wall_time_ms, wall_budget_open and FencedTimeoutGuard for timed effects, and startup_receipt_to_record before retaining the committed receipt. | sandbox::agent_worker_tests::first_message_contention_tests::completed_open_cannot_publish_after_parent_or_lease_custody_changes
+    // formal: blocked — Apply receiver::agent_worker_route and receiver::agent_stop_workspace before control dispatch, and startup_custody_plan before startup custody and receiver tracking. Use advance_wall_time_ms, wall_budget_open and FencedTimeoutGuard for timed effects, and startup_receipt_to_record before retaining the committed receipt. | sandbox::agent_worker_tests::first_message_contention_tests::completed_open_cannot_publish_after_parent_or_lease_custody_changes
     pub(in crate::sandbox::agent_worker) async fn execute(
         &self,
         worker: &AgentWorker,
@@ -180,27 +180,24 @@ impl AgentOperationClaim {
         let ctx = &self.context;
         let ops = &registered.effects;
         let store = worker.dependencies.store.as_ref();
-        if !agent_worker_status_matches(ctx.lease.op_kind, self.status) {
+        let Some(route) = agent_worker_route(ctx.lease.op_kind, self.status) else {
             return Err(SandboxStoreError::InvalidTransaction(
                 "Agent status does not match its admitted operation",
             )
             .into());
-        }
+        };
         if !scope_is_current() {
             return Ok(Outcome::Superseded);
         }
-        if ctx.lease.op_kind != MajorOpKind::StartAgent {
+        if matches!(route, AgentWorkerRoute::Stop | AgentWorkerRoute::Control) {
             match ops.controls.confirm_claim(self).await? {
                 Confirmed::Applied(()) | Confirmed::Replayed(()) => {}
                 Confirmed::StaleFence => return Ok(Outcome::StaleFence),
                 Confirmed::Superseded => return Ok(Outcome::Superseded),
             }
-            if ctx.lease.op_kind == MajorOpKind::StopAgent {
+            if route == AgentWorkerRoute::Stop {
                 let ws = store.get_workspace(&self.workspace_id).await?;
-                if !matches!(
-                    ws.map(|w| w.status),
-                    Some(WorkspaceStatus::Ready | WorkspaceStatus::Removing)
-                ) {
+                if !agent_stop_workspace(ws.map(|workspace| workspace.status)) {
                     return Ok(Outcome::Superseded);
                 }
             }

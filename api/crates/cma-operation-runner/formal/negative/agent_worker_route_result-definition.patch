@@ -1,0 +1,7 @@
+--- a/src/receiver_spec.rs
++++ b/src/receiver_spec.rs
+@@ -102,3 +102,3 @@
+     };
+-    exact
++    exact || (kind is Turn && status is Deleting && result == Some(AgentWorkerRoute::Stop))
+ }

@@ -16,7 +16,7 @@ use cma_sandbox_domain::{
     ownership::OwnershipError,
     placement::WorkScope,
     runtime_binding::RuntimeBinding,
-    status::{AgentStatus, SandboxStatus},
+    status::{AgentStatus, SandboxStatus, WorkspaceStatus},
 };
 
 #[cfg(verus_keep_ghost)]
@@ -50,6 +50,34 @@ pub fn agent_worker_status_matches(kind: MajorOpKind, status: AgentStatus) -> bo
         MajorOpKind::DeleteAgent => matches!(status, AgentStatus::Deleting),
         _ => false,
     }
+}
+
+/// The admitted Agent worker path and its parent read requirement.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AgentWorkerRoute {
+    Startup,
+    Stop,
+    Control,
+}
+
+/// Rule — An admitted Start goes to startup, Stop reads the Workspace, and Restart or Delete use control directly.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures agent_worker_route_result(kind, status, result)))]
+pub fn agent_worker_route(kind: MajorOpKind, status: AgentStatus) -> Option<AgentWorkerRoute> {
+    if !agent_worker_status_matches(kind, status) {
+        return None;
+    }
+    Some(match kind {
+        MajorOpKind::StartAgent => AgentWorkerRoute::Startup,
+        MajorOpKind::StopAgent => AgentWorkerRoute::Stop,
+        _ => AgentWorkerRoute::Control,
+    })
+}
+
+/// Rule — Stop can continue only with a Ready or Removing Workspace.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures agent_stop_workspace_result(status, result)))]
+pub fn agent_stop_workspace(status: Option<WorkspaceStatus>) -> bool {
+    matches!(status, Some(WorkspaceStatus::Ready | WorkspaceStatus::Removing))
 }
 
 /// Rule — Open advances the recorded conversation generation once, treats absence as zero and refuses overflow.

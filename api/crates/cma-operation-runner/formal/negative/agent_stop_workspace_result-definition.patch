@@ -1,0 +1,7 @@
+--- a/src/receiver_spec.rs
++++ b/src/receiver_spec.rs
+@@ -103,3 +103,3 @@
+     let present = status matches Some(workspace) && (workspace is Ready || workspace is Removing);
+-    result <==> present
++    present ==> result
+ }

@@ -1,0 +1,7 @@
+--- a/src/receiver.rs
++++ b/src/receiver.rs
+@@ -79,3 +79,3 @@
+ pub fn agent_stop_workspace(status: Option<WorkspaceStatus>) -> bool {
+-    matches!(status, Some(WorkspaceStatus::Ready | WorkspaceStatus::Removing))
++    matches!(status, Some(WorkspaceStatus::Ready))
+ }
