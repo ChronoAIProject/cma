@@ -375,6 +375,118 @@ fn startup_parent_failure_requires_unclaimed_custody() {
 }
 
 #[test]
+fn cold_create_settles_only_the_unclaimed_effect_free_startup_child() {
+    use cma_core_store::create_rollback::CreateStartup;
+    use layer2_core::sandbox::{
+        AgentOrigin, AgentStatus, FirstMessageDelivery, FirstMessageRecord, SandboxOrigin,
+        SandboxStatus, SandboxStoreError, TypedFailure,
+    };
+    use mongodb::bson::deserialize_from_document;
+
+    let at = "2026-09-05T00:31:00Z";
+    let operation_id = "create:sbx_lifecycle";
+    let mut parent = super::legacy_receipts::sandbox("sbx_lifecycle");
+    parent.origin = SandboxOrigin::Lifecycle {
+        operation_id: operation_id.into(),
+    };
+    parent.status = SandboxStatus::Provisioning;
+    parent.retired_at = None;
+    parent.hydrate_operation_lease(Some(
+        deserialize_from_document(doc! {
+            "op_id": operation_id, "op_kind": "provision_sandbox", "op_fence": 2_i64,
+            "admitted_fence": 1_i64, "owner_member": "parent-member",
+            "lease_until_ms": 100_i64, "deadline_at_ms": 200_i64, "phase": "fencing_rollback",
+        })
+        .unwrap(),
+    ));
+
+    let mut child = super::retained_decisions::agent();
+    child.status = AgentStatus::Starting;
+    child.origin = AgentOrigin::Lifecycle {
+        operation_id: operation_id.into(),
+    };
+    child.ready_at = None;
+    child.conversation.runtime_generation = None;
+    child.conversation.first_message = Some(
+        FirstMessageRecord::new("create:first", "Start work", "2026-09-05T00:30:01Z").unwrap(),
+    );
+    let startup = CreateStartup {
+        agent: child,
+        lease: deserialize_from_document(doc! {
+            "op_id": operation_id, "op_kind": "start_agent", "op_fence": 1_i64,
+            "admitted_fence": 1_i64, "owner_member": "unclaimed",
+            "lease_until_ms": 100_i64, "deadline_at_ms": 200_i64, "phase": "executing",
+        })
+        .unwrap(),
+        receipt: None,
+        hold: None,
+    };
+    let cause = TypedFailure {
+        class: "provider_failed".into(),
+        detail: "provider could not finish startup".into(),
+    };
+
+    let failed = startup.failed_child(&parent, &cause, at).unwrap();
+    assert_eq!(failed.id, startup.agent.id);
+    assert_eq!(failed.status, AgentStatus::Failed);
+    assert_eq!(failed.revision, startup.agent.revision + 1);
+    assert_eq!(
+        failed.conversation.last_seq,
+        startup.agent.conversation.last_seq + 1
+    );
+    assert_eq!(failed.updated_at, at);
+    assert_eq!(
+        failed.failure.as_ref().unwrap().class,
+        "agent_parent_failed"
+    );
+    assert_eq!(failed.failure.as_ref().unwrap().detail, cause.detail);
+    let first = failed.conversation.first_message.as_ref().unwrap();
+    assert_eq!(first.state, FirstMessageDelivery::Failed);
+    assert_eq!(first.failed_at.as_deref(), Some(at));
+    assert_eq!(first.turn_sequence, None);
+    assert_eq!(first.failure.as_ref().unwrap().code, "agent_startup_failed");
+    assert_eq!(startup.agent.status, AgentStatus::Starting);
+    assert_eq!(
+        startup
+            .agent
+            .conversation
+            .first_message
+            .as_ref()
+            .unwrap()
+            .state,
+        FirstMessageDelivery::Queued
+    );
+
+    let mut malformed = startup.clone();
+    malformed
+        .agent
+        .conversation
+        .first_message
+        .as_mut()
+        .unwrap()
+        .payload_sha256 = "f".repeat(64);
+    assert!(matches!(
+        malformed.failed_child(&parent, &cause, at),
+        Err(SandboxStoreError::Corrupt(_))
+    ));
+
+    let mut effectful = malformed.clone();
+    effectful.agent.conversation.runtime_generation = Some(4);
+    assert!(matches!(
+        effectful.failed_child(&parent, &cause, at),
+        Err(SandboxStoreError::Conflict)
+    ));
+    assert_eq!(effectful.agent.conversation.runtime_generation, Some(4));
+
+    let mut claimed = malformed;
+    claimed.lease.owner_member = "claiming-member".into();
+    assert!(matches!(
+        claimed.failed_child(&parent, &cause, at),
+        Err(SandboxStoreError::Conflict)
+    ));
+}
+
+#[test]
 fn startup_write_keeps_original_operation_and_separate_revisions() {
     use cma_core_store::create_rollback::rules::startup_write_authority;
 
