@@ -825,3 +825,5 @@ mod task_audit_client;
 mod capacity_commit_result_client;
 
 mod capacity_status_projection_client;
+
+mod desktop_lease_evidence_client;
