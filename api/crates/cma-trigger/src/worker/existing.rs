@@ -4,8 +4,13 @@ use layer2_core::profiles::{
 use layer2_core::sandbox::AgentOrigin;
 use layer2_core::trigger_domain::{Launch, TriggerTarget};
 
+use crate::rules::{
+    launch_resource_identity_matches, worker_agent_origin, worker_profile_digest_matches,
+    LaunchResourceIdentity,
+};
+
 use super::agent::valid_creation_key;
-use super::support::{existing_conversation_slots, missing_resource, valid_origin_id};
+use super::support::{existing_conversation_slots, missing_resource};
 use super::{LaunchResourceError, LaunchWorker};
 
 impl LaunchWorker {
@@ -22,11 +27,29 @@ impl LaunchWorker {
             .agent(agent_id)
             .await?
             .ok_or_else(|| missing_resource("agent"))?;
+        let owner = launch.owner.as_str();
+        let target = LaunchResourceIdentity {
+            owner,
+            sandbox: Some(sandbox_id.as_str()),
+            workspace: Some(workspace_id.as_str()),
+            agent: Some(agent_id.as_str()),
+        };
+        let observed_agent = LaunchResourceIdentity {
+            owner: agent.owner.as_str(),
+            sandbox: Some(agent.sandbox_id.as_str()),
+            workspace: Some(agent.workspace_id.as_str()),
+            agent: Some(agent.id.as_str()),
+        };
         let origin_matches = match &agent.origin {
             AgentOrigin::Trigger {
                 trigger_id,
                 launch_id,
-            } => trigger_id == launch.trigger_id.as_str() && valid_origin_id(launch_id),
+            } => worker_agent_origin(
+                Some((trigger_id, launch_id)),
+                true,
+                launch.trigger_id.as_str(),
+                launch.id.as_str(),
+            ),
             AgentOrigin::WorkspaceProfile { .. } if agent.work.warm_conversation_id.is_some() => {
                 self.launches
                     .source_launch(&launch.owner, &agent.id, Some(&launch.trigger_id))
@@ -44,10 +67,7 @@ impl LaunchWorker {
             }
             _ => return Ok(None),
         };
-        if agent.owner != launch.owner
-            || agent.id != *agent_id
-            || agent.sandbox_id != *sandbox_id
-            || agent.workspace_id != *workspace_id
+        if !launch_resource_identity_matches(target, observed_agent)
             || !origin_matches
             || !valid_creation_key(&agent)
             || agent.validate_conversation().is_err()
@@ -64,17 +84,47 @@ impl LaunchWorker {
             .workspace(workspace_id)
             .await?
             .ok_or_else(|| missing_resource("workspace"))?;
-        if sandbox.owner != launch.owner
-            || sandbox.trigger_machine_image().is_some() != machine
-            || sandbox.id != *sandbox_id
-            || workspace.owner != launch.owner
-            || workspace.id != *workspace_id
-            || workspace.sandbox_id != *sandbox_id
-            || content_digest(&sandbox.profile.content).ok().as_ref()
-                != Some(&sandbox.profile.digest)
-            || content_digest(&workspace.profile.content).ok().as_ref()
-                != Some(&workspace.profile.digest)
-            || content_digest(&agent.profile.content).ok().as_ref() != Some(&agent.profile.digest)
+        if sandbox.trigger_machine_image().is_some() != machine
+            || !launch_resource_identity_matches(
+                LaunchResourceIdentity {
+                    owner,
+                    sandbox: Some(sandbox_id.as_str()),
+                    workspace: None,
+                    agent: None,
+                },
+                LaunchResourceIdentity {
+                    owner: sandbox.owner.as_str(),
+                    sandbox: Some(sandbox.id.as_str()),
+                    workspace: None,
+                    agent: None,
+                },
+            )
+            || !launch_resource_identity_matches(
+                LaunchResourceIdentity {
+                    owner,
+                    sandbox: Some(sandbox_id.as_str()),
+                    workspace: Some(workspace_id.as_str()),
+                    agent: None,
+                },
+                LaunchResourceIdentity {
+                    owner: workspace.owner.as_str(),
+                    sandbox: Some(workspace.sandbox_id.as_str()),
+                    workspace: Some(workspace.id.as_str()),
+                    agent: None,
+                },
+            )
+            || !worker_profile_digest_matches(
+                &sandbox.profile.digest,
+                content_digest(&sandbox.profile.content).ok().as_deref(),
+            )
+            || !worker_profile_digest_matches(
+                &workspace.profile.digest,
+                content_digest(&workspace.profile.content).ok().as_deref(),
+            )
+            || !worker_profile_digest_matches(
+                &agent.profile.digest,
+                content_digest(&agent.profile.content).ok().as_deref(),
+            )
         {
             return Err(invalid_existing());
         }

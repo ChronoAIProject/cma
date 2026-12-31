@@ -426,6 +426,51 @@ async fn existing_conversation_foreign_parent_is_refused_before_revival() {
     workspace.owner = layer2_core::SubjectId::new("another-owner");
     harness.driver.put_workspace(workspace);
     harness.run(1).await;
-    assert_eq!(harness.launch().state, LaunchState::FailedTerminal);
+    let refused = harness.launch();
+    assert_eq!(refused.state, LaunchState::FailedTerminal);
+    assert_eq!(
+        refused.failure.unwrap().code,
+        "launch_existing_conversation_invalid"
+    );
     assert!(harness.driver.calls().is_empty());
+}
+
+#[tokio::test]
+async fn existing_conversation_requires_original_agent_and_frozen_workspace_digest() {
+    for foreign_agent in [false, true] {
+        let harness = existing_harness();
+        let launch = harness.launch();
+        if foreign_agent {
+            let agent_id = launch.resolution.agent.id().unwrap();
+            harness.driver.mutate_agent(agent_id, |agent| {
+                agent.id = AgentId("agt_foreign_existing".into());
+            });
+        } else {
+            let workspace_id = launch.resolution.workspace.id().unwrap();
+            let mut workspace = harness
+                .driver
+                .workspace(workspace_id)
+                .await
+                .unwrap()
+                .unwrap();
+            workspace
+                .profile
+                .content
+                .setup_commands
+                .push("unreviewed".into());
+            harness.driver.put_workspace(workspace);
+        }
+
+        harness.run(1).await;
+
+        let refused = harness.launch();
+        assert_eq!(refused.state, LaunchState::FailedTerminal);
+        assert_eq!(
+            refused.failure.unwrap().code,
+            "launch_existing_conversation_invalid"
+        );
+        assert_eq!(refused.resolution, launch.resolution);
+        assert!(harness.driver.profile_queries().is_empty());
+        assert!(harness.driver.calls().is_empty());
+    }
 }

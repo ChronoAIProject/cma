@@ -2,9 +2,7 @@ use std::time::SystemTime;
 
 use layer2_core::profiles::{AgentProvider, ModelAccess, SandboxProfileContent};
 use layer2_core::rfc3339_at;
-use layer2_core::sandbox::{
-    Sandbox, SandboxOrigin, SandboxStatus, WorkspaceOrigin, WorkspaceStatus,
-};
+use layer2_core::sandbox::{Sandbox, SandboxOrigin, WorkspaceOrigin, WorkspaceStatus};
 use layer2_core::trigger_domain::{
     Launch, LaunchBlockedReason, LaunchRequirementRefresh, ResolvedResource,
     ServiceRequirementState, WorkspaceReusePolicy,

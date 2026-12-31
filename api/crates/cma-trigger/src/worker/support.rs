@@ -2,10 +2,10 @@ use crate::rules::{
     failure_disposition, frozen_launch_inputs, retry_delay_seconds, worker_caller_authority,
     worker_catalogue_profile_recheck, worker_effect_result_id, worker_existing_conversation_slots,
     worker_fence, worker_frozen_context_key_matches, worker_frozen_profile_source,
-    worker_frozen_revision_observation, worker_origin_text_allowed, worker_poll_delay_floor,
-    worker_service_repair_observation, FailureDisposition, FrozenContextKeyView,
-    FrozenProfileObservation, FrozenProfileSource, FrozenRevisionObservation, WorkerEffectKind,
-    WorkerLaunchAuthority, WorkerServiceRepair, WorkerServiceStatus,
+    worker_frozen_revision_observation, worker_poll_delay_floor, worker_service_repair_observation,
+    FailureDisposition, FrozenContextKeyView, FrozenProfileObservation, FrozenProfileSource,
+    FrozenRevisionObservation, WorkerEffectKind, WorkerLaunchAuthority, WorkerServiceRepair,
+    WorkerServiceStatus,
 };
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
@@ -439,11 +439,6 @@ pub(super) fn validate_agent_id(value: &str) -> Result<AgentId, LaunchResourceEr
     worker_effect_result_id(WorkerEffectKind::CreateAgent, value)
         .then(|| AgentId(value.into()))
         .ok_or_else(invalid_effect_result)
-}
-
-// formal: core — Check the exact retained origin string. | rules::worker_origin_text_allowed
-pub(super) fn valid_origin_id(value: &str) -> bool {
-    worker_origin_text_allowed(value)
 }
 
 // formal: no decision — Render the supplied domain code and field in the typed worker corruption refusal.
