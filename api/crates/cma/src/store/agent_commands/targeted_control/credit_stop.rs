@@ -20,6 +20,7 @@ use layer2_core::ids::AgentCommandId;
 use layer2_core::resource_access::{ResourceActor, ResourceOwner, ResourcePolicyFence};
 use layer2_core::sandbox::agent_io::{
     command_key_digest, AdmittedAgentCommand, AgentAuthorizationRevision, AgentCommand,
+    AgentCommandPolicy,
     AgentCommandEnvelope, AgentCommandSource, AgentResponseStatus, AgentSourceKind,
     CommandFailureCode, CommandLedgerError, CommandReservation, TargetedControlInspection,
     TargetedControlReservation, TargetedResponse, AGENT_IO_SCHEMA_VERSION,
