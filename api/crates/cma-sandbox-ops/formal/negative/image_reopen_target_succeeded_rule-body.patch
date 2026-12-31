@@ -1,0 +1,7 @@
+--- a/src/worker/lifecycle/image_update_reopen.rs
++++ b/src/worker/lifecycle/image_update_reopen.rs
+@@ -61,3 +61,3 @@
+ pub fn image_reopen_target_succeeded<Rollback>(rollback: &Option<Rollback>) -> bool {
+-    rollback.is_none()
++    rollback.is_some()
+ }

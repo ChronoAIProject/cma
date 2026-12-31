@@ -1,0 +1,7 @@
+--- a/src/worker/lifecycle/image_update_reopen_spec.rs
++++ b/src/worker/lifecycle/image_update_reopen_spec.rs
+@@ -46,3 +46,3 @@
+ ) -> bool {
+-    result <==> (*rollback) is None
++    result ==> (*rollback) is None
+ }

@@ -23,7 +23,7 @@ use cma_sandbox_ops::worker::lifecycle::{
     image_update_reopen::image_reopen_publication_allowed,
 };
 use layer2_core::sandbox::store::SandboxStoreError;
-use layer2_core::sandbox::{RuntimeBinding, Sandbox, SandboxCredentialAuthority};
+use layer2_core::sandbox::{RuntimeBinding, Sandbox};
 use layer3_adapter::{
     AdapterError, NonexecutingRecoveryVerification, RetainedStartupPolicyPredecessor,
     RuntimeAdoptionRequest, RuntimeHandle, RuntimeStatus, RuntimeTransitionAction,
@@ -36,15 +36,15 @@ use super::worker::fenced_timeout::{
     Confirmed, ExecError, OperationContext, PhaseBError, QuiescenceProof, RollbackCause,
 };
 use super::worker::lifecycle::reopen_owned::ReopenAttempt;
-use super::worker::lifecycle::DispatchedRetainedReopen;
 use super::SandboxCredentialController;
 use crate::store::{
-    ImageUpdateBatchDispatch, ImageUpdateEffect, ImageUpdatePermit, MongoSandboxCredentialStore,
+    ImageUpdateEffect, ImageUpdatePermit, MongoSandboxCredentialStore,
     MongoSandboxStore,
 };
 
 mod boot_ports;
-mod reopen;
+mod reopen_ports;
+pub(in crate::sandbox) use reopen_ports::ImageUpdateReceipt;
 mod rollback;
 
 pub(crate) struct NativeImageUpdate {
@@ -54,15 +54,6 @@ pub(crate) struct NativeImageUpdate {
     credentials: Arc<dyn SandboxCredentialController>,
     custody: Arc<MongoSandboxCredentialStore>,
     deployment: String,
-}
-
-pub(in crate::sandbox) struct ImageUpdateReceipt {
-    context: OperationContext,
-    dispatch: ImageUpdateBatchDispatch,
-    batch: DispatchedRetainedReopen,
-    credential: SandboxCredentialAuthority,
-    image: String,
-    attempt: ReopenAttempt,
 }
 
 pub(in crate::sandbox) enum ImageUpdateRollbackReceipt {
@@ -169,7 +160,7 @@ impl NativeImageUpdate {
         receipt: ImageUpdateReceipt,
     ) -> futures_util::future::BoxFuture<'a, Result<Confirmed<()>, SandboxStoreError>> {
         Box::pin(async move {
-            if !image_reopen_publication_allowed(ImageUpdateLeg::Target, receipt.attempt) {
+            if !image_reopen_publication_allowed(ImageUpdateLeg::Target, receipt.attempt()) {
                 return Ok(Confirmed::Superseded);
             }
             self.commit_reopen(ctx, receipt, None).await
@@ -203,7 +194,7 @@ impl NativeImageUpdate {
     ) -> Result<Confirmed<()>, SandboxStoreError> {
         match receipt {
             ImageUpdateRollbackReceipt::Reopened(receipt) => {
-                if !image_reopen_publication_allowed(ImageUpdateLeg::Rollback, receipt.attempt) {
+                if !image_reopen_publication_allowed(ImageUpdateLeg::Rollback, receipt.attempt()) {
                     return Ok(Confirmed::Superseded);
                 }
                 self.commit_reopen(ctx, *receipt, Some((proof, cause)))

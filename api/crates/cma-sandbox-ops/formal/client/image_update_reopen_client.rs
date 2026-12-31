@@ -5,12 +5,38 @@ use cma_sandbox_domain::lease::{lease_facts, ActiveOpLease};
 use cma_sandbox_ops::credential_material::CredentialCustodyError;
 use cma_sandbox_ops::worker::lifecycle::{
     image_update_admission::{ImageUpdateLeg, ImageUpdateRefusal},
-    image_update_reopen::{image_reopen_authority, image_reopen_custody_material, image_reopen_deadline, image_reopen_live_custody, image_reopen_publication_allowed, image_reopen_publication_claim_matches, image_reopen_publication_lease_matches, image_update_boot_ready},
+    image_update_reopen::{image_reopen_authority, image_reopen_conversation, image_reopen_custody_material, image_reopen_deadline, image_reopen_live_custody, image_reopen_publication_allowed, image_reopen_publication_claim_matches, image_reopen_publication_lease_matches, image_reopen_publication_millis, image_reopen_target_succeeded, image_update_boot_ready},
     reopen_rules::ReopenAttempt,
 };
 use vstd::prelude::*;
 
 verus! {
+
+pub fn check_image_reopen_publication_millis_rule(now: i64) {
+    let observed = image_reopen_publication_millis(now);
+    assert(observed.is_some() <==> now >= 0); // checks image_reopen_publication_millis_rule with image_update_reopen_client::check_image_reopen_publication_millis_rule in native_image_reopen::image_publication_preserves_clock_and_leg
+    assert(observed matches Some(value) ==> value as int == now as int);
+    let epoch = image_reopen_publication_millis(0);
+    assert(epoch == Some(0));
+    let before = image_reopen_publication_millis(-1);
+    assert(before is None);
+}
+
+pub fn check_image_reopen_target_succeeded_rule(rollback: Option<u64>) {
+    let target = image_reopen_target_succeeded(&rollback);
+    assert(target <==> rollback is None); // checks image_reopen_target_succeeded_rule with image_update_reopen_client::check_image_reopen_target_succeeded_rule in native_image_reopen::image_publication_preserves_clock_and_leg
+    let anchor = image_reopen_target_succeeded(&Some(71u64));
+    assert(!anchor);
+    let target = image_reopen_target_succeeded::<u64>(&None);
+    assert(target);
+}
+
+pub fn check_image_reopen_conversation_rule(conversation: &str) {
+    let stored = image_reopen_conversation(Some(conversation));
+    assert(stored == Ok(conversation)); // checks image_reopen_conversation_rule with image_update_reopen_client::check_image_reopen_conversation_rule in native_image_reopen::image_publication_preserves_clock_and_leg
+    let missing = image_reopen_conversation(None);
+    assert(missing == Err(ImageUpdateRefusal::Fatal));
+}
 
 pub fn check_image_reopen_publication_claim_rule(admitted: ReceiverClaim<'_>, observed: ReceiverClaim<'_>) {
     let result = image_reopen_publication_claim_matches(admitted, observed);

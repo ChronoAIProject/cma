@@ -1,0 +1,7 @@
+--- a/src/worker/lifecycle/image_update_reopen_spec.rs
++++ b/src/worker/lifecycle/image_update_reopen_spec.rs
+@@ -39,3 +39,3 @@
+ pub open spec fn image_reopen_publication_millis_rule(now: i64, result: Option<u64>) -> bool {
+-    &&& (result is None <==> now < 0)
++    &&& (now < 0 ==> result is None)
+     &&& (result matches Some(ms) ==> ms as int == now as int)

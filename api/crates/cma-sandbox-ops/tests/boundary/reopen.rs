@@ -254,6 +254,15 @@ struct RecordingAdapter {
     embedded_status: bool,
 }
 
+pub(super) fn image_reopen_adapter(status: RuntimeStatus) -> impl SandboxAdapter {
+    RecordingAdapter {
+        calls: Mutex::new(Vec::new()),
+        status,
+        mismatch: false,
+        embedded_status: true,
+    }
+}
+
 #[async_trait::async_trait]
 impl SandboxAdapter for RecordingAdapter {
     fn capabilities(&self) -> AdapterCapabilities {

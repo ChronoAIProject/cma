@@ -36,6 +36,24 @@ pub open spec fn image_reopen_publication_claim_rule(
     )
 }
 
+pub open spec fn image_reopen_publication_millis_rule(now: i64, result: Option<u64>) -> bool {
+    &&& (result is None <==> now < 0)
+    &&& (result matches Some(ms) ==> ms as int == now as int)
+}
+
+pub open spec fn image_reopen_target_succeeded_rule<Rollback>(
+    rollback: &Option<Rollback>, result: bool,
+) -> bool {
+    result <==> (*rollback) is None
+}
+
+pub open spec fn image_reopen_conversation_rule(
+    conversation: Option<&str>, result: Result<&str, ImageUpdateRefusal>,
+) -> bool {
+    &&& (conversation matches Some(original) ==> result == Ok(original))
+    &&& (result == Err(ImageUpdateRefusal::Fatal) <==> conversation is None)
+}
+
 pub open spec fn image_reopen_authority_rule<T>(
     current: Option<T>, pending: bool, authority: Option<T>,
 ) -> bool {

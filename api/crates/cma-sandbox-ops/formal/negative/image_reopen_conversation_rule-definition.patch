@@ -1,0 +1,7 @@
+--- a/src/worker/lifecycle/image_update_reopen_spec.rs
++++ b/src/worker/lifecycle/image_update_reopen_spec.rs
+@@ -52,3 +52,3 @@
+ ) -> bool {
+-    &&& (conversation matches Some(original) ==> result == Ok(original))
++    &&& (conversation is Some ==> result is Ok)
+     &&& (result == Err(ImageUpdateRefusal::Fatal) <==> conversation is None)

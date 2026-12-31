@@ -177,6 +177,7 @@ pub mod scoped_sandbox_dispatch_rules;
 pub mod scoped_sandbox_effects;
 pub mod native_image_boot;
 pub mod native_image_boot_rules;
+pub mod native_image_reopen;
 mod runtime_authority_fields;
 pub mod runtime_authority_rules;
 pub mod runtime_mapping;
