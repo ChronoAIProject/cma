@@ -22,6 +22,7 @@ use cma_trigger::rules::{
     worker_discover_workspace, worker_service_repair_allowed, worker_service_repair_observation,
     WorkerServiceRepair, WorkerServiceStatus, worker_sandbox_read_deferred, worker_sandbox_origin,
     SandboxOriginView, SandboxProfileView, worker_sandbox_profile_matches,
+    worker_reviving_sandbox_can_resume,
     AgentCreationRoute, AgentFinishAction, AgentFinishState, AgentProfileContentView, AgentWaitAction, LaunchProfilePin,
     RepeatPolicy,
 };
@@ -198,6 +199,20 @@ pub fn check_worker_sandbox_read_deferred(status: SandboxStatus) {
     assert(pausing && (observed <==> status is Pausing)); // checks worker_sandbox_read_deferred_result with check_worker_sandbox_read_deferred in sandbox_read_waits_for_pausing_to_settle_before_revival
     let paused = worker_sandbox_read_deferred(SandboxStatus::Paused);
     assert(!paused);
+}
+
+pub fn check_worker_reviving_sandbox(id: &str, owner: &str, seen: Option<(&str, &str, SandboxStatus)>) {
+    proof {
+        reveal_strlit("original");
+        reveal_strlit("foreign");
+    }
+    let foreign = worker_reviving_sandbox_can_resume("sandbox", "original", Some(("sandbox", "foreign", SandboxStatus::Active)));
+    let resume = worker_reviving_sandbox_can_resume(id, owner, seen);
+    assert(!foreign && (resume ==> seen is Some && (seen->0).1@ == owner@)); // checks worker_reviving_sandbox_result with check_worker_reviving_sandbox in reviving_sandbox_resumes_only_the_original_owner_and_id
+    let matching = worker_reviving_sandbox_can_resume("sandbox", "original", Some(("sandbox", "original", SandboxStatus::Failed)));
+    assert(matching);
+    let active_revival = worker_reviving_sandbox_can_resume("sandbox", "original", Some(("sandbox", "original", SandboxStatus::Reviving)));
+    assert(!active_revival);
 }
 
 pub fn check_worker_sandbox_origin(

@@ -635,6 +635,62 @@ async fn reused_paused_sandbox_reblocks_until_revive_becomes_active() {
 }
 
 #[tokio::test]
+async fn reviving_block_waits_for_the_original_sandbox_owner_before_resuming() {
+    let sandbox_id = SandboxId("sbx_reviving_owner".into());
+    let mut harness = Harness::new(
+        LaunchAuthorityClass::Visitor,
+        reused_resolution(sandbox_id.clone(), None, None),
+        Vec::new(),
+        false,
+    );
+    let calls = harness.record_worker_calls();
+    let owner = harness.launch().owner;
+    harness.driver.put_sandbox(sandbox_resource(
+        &harness.inputs.profiles,
+        owner.clone(),
+        sandbox_id.clone(),
+        SandboxStatus::Paused,
+        SandboxOrigin::Manual,
+    ));
+    harness.run(1).await;
+    harness.run(2).await;
+    assert_eq!(
+        harness.launch().blocked_reason,
+        Some(LaunchBlockedReason::SandboxPausedReviving),
+    );
+    harness.driver.mutate_sandbox(&sandbox_id, |sandbox| {
+        sandbox.status = SandboxStatus::Active;
+        sandbox.owner = layer2_core::SubjectId::new("foreign-owner");
+    });
+    calls.lock().unwrap().clear();
+
+    harness.run(3).await;
+
+    assert_eq!(
+        std::mem::take(&mut *calls.lock().unwrap()),
+        [WorkerCall::ReadSandbox(sandbox_id.clone())],
+    );
+    assert_eq!(
+        harness.launch().blocked_reason,
+        Some(LaunchBlockedReason::SandboxPausedReviving),
+    );
+    harness
+        .driver
+        .mutate_sandbox(&sandbox_id, |sandbox| sandbox.owner = owner);
+    harness.run(4).await;
+    assert_eq!(
+        *calls.lock().unwrap(),
+        [
+            WorkerCall::ReadSandbox(sandbox_id.clone()),
+            WorkerCall::ReadSandbox(sandbox_id)
+        ],
+    );
+    assert_eq!(harness.launch().blocked_reason, None);
+    assert_eq!(harness.launch().state, LaunchState::WorkspacePending);
+    assert_eq!(harness.driver.calls().len(), 1);
+}
+
+#[tokio::test]
 async fn trigger_waits_for_pause_to_settle_before_reviving() {
     use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
 

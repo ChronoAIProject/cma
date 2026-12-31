@@ -2499,6 +2499,24 @@ pub fn worker_sandbox_read_deferred(status: SandboxStatus) -> bool {
     matches!(status, SandboxStatus::Pausing)
 }
 
+// Rule — Recheck a reviving block against the exact Sandbox and owner. Resume only on a status that permits the next worker step.
+#[cfg_attr(verus_keep_ghost, verus_spec(resume => ensures worker_reviving_sandbox_result(id, owner, observed, resume)))]
+pub fn worker_reviving_sandbox_can_resume(
+    id: &str,
+    owner: &str,
+    observed: Option<(&str, &str, SandboxStatus)>,
+) -> bool {
+    match observed {
+        Some((actual_id, actual_owner, status)) => actual_id == id
+            && actual_owner == owner
+            && matches!(
+                status,
+                SandboxStatus::Active | SandboxStatus::Failed | SandboxStatus::Retiring | SandboxStatus::Retired
+            ),
+        None => false,
+    }
+}
+
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SandboxOriginView<'a> {

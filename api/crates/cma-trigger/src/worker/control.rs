@@ -1,16 +1,17 @@
 use std::time::SystemTime;
 
 use layer2_core::rfc3339_at;
-use layer2_core::sandbox::SandboxStatus;
 use layer2_core::trigger_domain::{
-    Launch, LaunchBlockedReason, LaunchRequirementRefresh, LaunchState, ResolvedResource,
-    ServiceRequirementState,
+    Launch, LaunchBlockedReason, LaunchRequirementRefresh, LaunchState, ServiceRequirementState,
 };
 
-use crate::rules::{boundary_action, BoundaryAction, LaunchBlock, WorkerServiceRepair};
+use crate::rules::{
+    boundary_action, worker_assigned_resource, worker_reviving_sandbox_can_resume, BoundaryAction,
+    LaunchBlock, WorkerServiceRepair,
+};
 
 use super::driver::LaunchResourceError;
-use super::support::{domain_error, service_requirement_observation};
+use super::support::{domain_error, resource_assignment, service_requirement_observation};
 use super::{LaunchWorker, LaunchWorkerError};
 
 impl LaunchWorker {
@@ -115,51 +116,32 @@ impl LaunchWorker {
         }
     }
 
+    // formal: core — Read the assigned Sandbox and resume only on the exact owner, ID and settled status. | rules::worker_reviving_sandbox_can_resume
     async fn refresh_reviving_block(
         &self,
         launch: Launch,
         now: SystemTime,
     ) -> Result<Option<Launch>, LaunchWorkerError> {
-        let sandbox_id = match &launch.resolution.sandbox {
-            ResolvedResource::Reused(id) | ResolvedResource::Created(id) => id,
-            ResolvedResource::Pending => {
-                return Err(LaunchWorkerError::Corrupt(
-                    "reviving Launch has no resolved Sandbox".into(),
-                ))
-            }
+        let Some((sandbox_id, _)) =
+            worker_assigned_resource(resource_assignment(&launch.resolution.sandbox))
+        else {
+            return Err(LaunchWorkerError::Corrupt(
+                "reviving Launch has no resolved Sandbox".into(),
+            ));
         };
-        let status = match self.resources.sandbox(sandbox_id).await {
-            Ok(Some(sandbox)) if sandbox.id == *sandbox_id && sandbox.owner == launch.owner => {
-                sandbox.status
-            }
-            Ok(_) => {
-                self.block(
-                    launch,
-                    LaunchBlockedReason::SandboxPausedReviving,
-                    None,
-                    now,
-                )
-                .await?;
-                return Ok(None);
-            }
+        let observed = match self.resources.sandbox(sandbox_id).await {
+            Ok(observed) => observed,
             Err(error) => {
                 tracing::warn!(launch_id = %launch.id, error = %error, "reviving Sandbox read failed");
-                self.block(
-                    launch,
-                    LaunchBlockedReason::SandboxPausedReviving,
-                    None,
-                    now,
-                )
-                .await?;
-                return Ok(None);
+                None
             }
         };
-        if matches!(
-            status,
-            SandboxStatus::Active
-                | SandboxStatus::Failed
-                | SandboxStatus::Retiring
-                | SandboxStatus::Retired
+        if worker_reviving_sandbox_can_resume(
+            sandbox_id.as_str(),
+            launch.owner.as_str(),
+            observed
+                .as_ref()
+                .map(|sandbox| (sandbox.id.as_str(), sandbox.owner.as_str(), sandbox.status)),
         ) {
             self.resume(
                 launch,

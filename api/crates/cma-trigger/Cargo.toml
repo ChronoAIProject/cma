@@ -473,6 +473,7 @@ items = [
     "rules::worker_wait_sandbox_progress",
     "rules::worker_sandbox_recovery_matches",
     "rules::worker_sandbox_read_deferred",
+    "rules::worker_reviving_sandbox_can_resume",
     "rules::SandboxOriginView",
     "rules::SandboxOriginView::Manual",
     "rules::SandboxOriginView::Trigger",

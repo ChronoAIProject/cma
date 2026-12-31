@@ -2884,6 +2884,40 @@ fn sandbox_profile_preserves_model_access_and_all_ordered_fields() {
 }
 
 #[test]
+fn reviving_sandbox_resumes_only_the_original_owner_and_id() {
+    use cma_sandbox_domain::status::SandboxStatus::{
+        Active, Failed, Paused, Retired, Retiring, Reviving,
+    };
+    for status in [Active, Failed, Retiring, Retired] {
+        assert!(worker_reviving_sandbox_can_resume(
+            "sandbox",
+            "owner",
+            Some(("sandbox", "owner", status))
+        ));
+    }
+    for status in [Paused, Reviving] {
+        assert!(!worker_reviving_sandbox_can_resume(
+            "sandbox",
+            "owner",
+            Some(("sandbox", "owner", status))
+        ));
+    }
+    assert!(!worker_reviving_sandbox_can_resume(
+        "sandbox",
+        "owner",
+        Some(("other", "owner", Active))
+    ));
+    assert!(!worker_reviving_sandbox_can_resume(
+        "sandbox",
+        "owner",
+        Some(("sandbox", "foreign", Active))
+    ));
+    assert!(!worker_reviving_sandbox_can_resume(
+        "sandbox", "owner", None
+    ));
+}
+
+#[test]
 fn launch_gates_and_replay_preserve_typed_refusals() {
     use cma_trigger::rules::*;
     use layer2_core::trigger_domain::LaunchServiceError as E;

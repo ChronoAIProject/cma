@@ -1,0 +1,6 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -2510,3 +2510,2 @@
+         Some((actual_id, actual_owner, status)) => actual_id == id
+-            && actual_owner == owner
+             && matches!(

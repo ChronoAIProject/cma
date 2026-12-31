@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -825,3 +825,3 @@
+     let settled = status is Active || status is Failed || status is Retiring || status is Retired;
+-    &&& resume ==> exact && settled
++    &&& resume ==> available && (observed->0).0@ == id@ && settled
+     &&& exact && settled ==> resume

@@ -816,6 +816,17 @@ pub open spec fn worker_sandbox_read_deferred_result(status: SandboxStatus, defe
     &&& status is Pausing ==> defer
 }
 
+pub open spec fn worker_reviving_sandbox_result(
+    id: &str, owner: &str, observed: Option<(&str, &str, SandboxStatus)>, resume: bool,
+) -> bool {
+    let available = observed is Some;
+    let exact = available && (observed->0).0@ == id@ && (observed->0).1@ == owner@;
+    let status = (observed->0).2;
+    let settled = status is Active || status is Failed || status is Retiring || status is Retired;
+    &&& resume ==> exact && settled
+    &&& exact && settled ==> resume
+}
+
 pub open spec fn worker_sandbox_origin_result(
     origin: SandboxOriginView, reused: bool, launch: &str, publisher_deleted: bool,
     requested_machine: Option<bool>, image: Option<&str>, allowed: bool,
