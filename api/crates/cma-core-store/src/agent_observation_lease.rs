@@ -5,6 +5,8 @@ use layer2_core::{
 };
 use mongodb::bson::Document;
 
+pub mod custody;
+pub mod custody_rules;
 pub mod rules;
 use rules::{lease_identity_shape, refresh_within_expiry, supported_version};
 

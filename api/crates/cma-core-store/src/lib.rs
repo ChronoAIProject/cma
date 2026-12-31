@@ -9,6 +9,7 @@ pub mod agent_admission_replay_source;
 pub mod agent_admission_errors;
 pub mod agent_capacity_recovery;
 pub mod agent_commands;
+pub mod agent_connection_observations;
 pub mod agent_failure_pacing;
 pub mod agent_inspection_park;
 pub mod agent_log_codec;

@@ -1,110 +1,138 @@
-use super::*;
+//! Select, renew and end the stored read custody of one Agent.
+use super::custody_rules::{
+    lease_destination, moved_observer, renewal_due, serving_index, LeaseFacts, LeaseRefusal,
+};
+use super::{unavailable, Lease};
+use layer2_core::{
+    agent_ownership::{Member, Membership},
+    sandbox::{agent_observation::*, AgentReadError},
+};
+use mongodb::{
+    bson::{doc, Document},
+    Collection,
+};
+use std::{sync::Arc, time::Duration};
+use tokio::time::Instant;
 
-pub(super) use cma_core_store::agent_observation_lease::{read, Lease};
+pub const LEASE_MS: i64 = 15_000;
 
-pub(super) fn filter(token: &AgentObservationToken) -> Result<Document, AgentReadError> {
+pub struct ObservationDestination {
+    pub member: Member,
+    pub authority: Arc<AgentObservationAuthority>,
+    pub reselected: bool,
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum ObservationDestinationError {
+    #[error("observation member unavailable")]
+    MemberUnavailable,
+    #[error(transparent)]
+    Dependency(#[from] AgentReadError),
+}
+
+// formal: blocked — Name the exact lease row of one token. | MongoDB query and standard integer conversion | Every field is copied into the query; an epoch that the store cannot hold is refused. | agent_observation_custody::a_token_names_only_its_own_row
+pub fn filter(token: &AgentObservationToken) -> Result<Document, AgentReadError> {
     Ok(
         doc! {"_id": token.agent_id.as_str(), "created_at": &token.created_at, "instance_id": &token.instance_id, "epoch": i64::try_from(token.epoch).map_err(unavailable)?, "document_schema_version": 1_i64},
     )
 }
 
-pub(super) fn serving_member<'a>(
-    instance: &str,
-    membership: &'a layer2_core::agent_ownership::Membership,
-) -> Option<&'a Member> {
-    membership.members.iter().find(|member| {
-        member.instance_id == instance && member.is_live(membership.now_ms) && !member.draining
-    })
+// formal: core — Borrow the first member that serves reads. | Rust slice | Read the selected position. | agent_observation_lease::custody_rules::serving_index
+pub fn serving_member<'a>(instance: &str, membership: &'a Membership) -> Option<&'a Member> {
+    serving_index(instance, membership).map(|index| &membership.members[index])
 }
 
-// Renew an idle retained lease before it can expire during peer admission (3s)
-// or before a newly opened observer's first 1s refresh tick.
-const RENEW_MARGIN_MS: i64 = 5_000;
-
-pub(super) fn needs_renewal(
-    lease: &Lease,
-    membership: &layer2_core::agent_ownership::Membership,
-) -> bool {
-    lease.expires.saturating_sub(membership.now_ms) < RENEW_MARGIN_MS
-        && serving_member(&lease.token.instance_id, membership).is_some()
-}
-
-impl MongoAgentObservation {
-    // A still-live member would otherwise keep renewing its obsolete read
-    // epoch on every reconnect. Preserve the watermark for normal acquisition,
-    // which also starts the next refresh at least one second after handoff.
-    pub(super) async fn expire_observers(
-        &self,
-        tokens: &[AgentObservationToken],
-        moved: &std::collections::BTreeSet<String>,
-    ) -> Result<(), AgentReadError> {
-        let filters: Vec<_> = tokens
-            .iter()
-            .filter(|token| {
-                token.instance_id == self.coordinator.instance_id
-                    && moved.contains(token.agent_id.as_str())
-            })
-            .map(filter)
-            .collect::<Result<_, _>>()?;
-        self.leases
-            .update_many(
-                doc! {"$or": filters, "$expr": {"$gt": ["$expires_at", "$$NOW"]}},
-                vec![doc! {"$set": {
-                    "expires_at": "$$NOW",
-                    "next_refresh_at": {"$min": ["$next_refresh_at", "$$NOW"]},
-                }}],
-            )
-            .await
-            .map_err(unavailable)?;
-        Ok(())
-    }
-
-    pub(super) async fn extend_retained(
-        &self,
-        token: &AgentObservationToken,
-    ) -> Result<Option<Document>, AgentReadError> {
-        let mut query = filter(token)?;
-        query.insert("$expr", doc! {"$gt": ["$expires_at", "$$NOW"]});
-        self.leases
-            .find_one_and_update(
-                query,
-                vec![doc! {"$set": {
-                    "expires_at": {"$max": ["$expires_at", {"$add": ["$$NOW", LEASE_MS]}]},
-                }}],
-            )
-            .return_document(mongodb::options::ReturnDocument::After)
-            .await
-            .map_err(unavailable)
+// formal: blocked — Borrow the compared fields of one lease. | Rust String borrow | Both texts are borrowed and the end is copied unchanged. | agent_observation_custody::a_lease_is_renewed_only_near_its_end
+fn facts(lease: &Lease) -> LeaseFacts<'_> {
+    LeaseFacts {
+        created_at: &lease.token.created_at,
+        instance_id: &lease.token.instance_id,
+        expires: lease.expires,
     }
 }
 
-pub(super) fn destination(
+// formal: core — Renew an idle retained lease before it can end. | Layer 2 observation token | Borrow the stored lease. | agent_observation_lease::custody_rules::renewal_due
+pub fn needs_renewal(lease: &Lease, membership: &Membership) -> bool {
+    renewal_due(&facts(lease), membership)
+}
+
+// A still-live member would otherwise keep renewing its obsolete read
+// epoch on every reconnect. Preserve the watermark for normal acquisition,
+// which also starts the next refresh at least one second after handoff.
+// formal: core — End the observer's own leases of the moved Agents. | MongoDB driver | Look up each Agent in the moved set, then end the selected live rows in one update. | agent_observation_lease::custody_rules::moved_observer
+pub async fn expire_observers(
+    leases: &Collection<Document>,
+    own: &str,
+    tokens: &[AgentObservationToken],
+    moved: &std::collections::BTreeSet<String>,
+) -> Result<(), AgentReadError> {
+    let filters: Vec<_> = tokens
+        .iter()
+        .filter(|token| {
+            moved_observer(
+                &token.instance_id,
+                own,
+                moved.contains(token.agent_id.as_str()),
+            )
+        })
+        .map(filter)
+        .collect::<Result<_, _>>()?;
+    leases
+        .update_many(
+            doc! {"$or": filters, "$expr": {"$gt": ["$expires_at", "$$NOW"]}},
+            vec![doc! {"$set": {
+                "expires_at": "$$NOW",
+                "next_refresh_at": {"$min": ["$next_refresh_at", "$$NOW"]},
+            }}],
+        )
+        .await
+        .map_err(unavailable)?;
+    Ok(())
+}
+
+// formal: blocked — Extend the exact live lease and return its new row. | MongoDB driver | The server extends the end only while the lease lives. | store::agent_observation::acquisition_tests::observation_destination_renews_near_expiry_idle_lease_preserving_epoch
+pub async fn extend_retained(
+    leases: &Collection<Document>,
+    token: &AgentObservationToken,
+) -> Result<Option<Document>, AgentReadError> {
+    let mut query = filter(token)?;
+    query.insert("$expr", doc! {"$gt": ["$expires_at", "$$NOW"]});
+    leases
+        .find_one_and_update(
+            query,
+            vec![doc! {"$set": {
+                "expires_at": {"$max": ["$expires_at", {"$add": ["$$NOW", LEASE_MS]}]},
+            }}],
+        )
+        .return_document(mongodb::options::ReturnDocument::After)
+        .await
+        .map_err(unavailable)
+}
+
+// formal: core — Route one read to the member that holds its lease. | Layer 2 observation authority and Tokio Instant | Borrow the lease and the membership, then start the authority with the selected remaining time and refuse one that ended meanwhile. | agent_observation_lease::custody_rules::lease_destination
+pub fn destination(
     lease: Lease,
     created_at: &str,
-    membership: &layer2_core::agent_ownership::Membership,
+    membership: &Membership,
     started: Instant,
 ) -> Result<ObservationDestination, ObservationDestinationError> {
-    if lease.token.created_at != created_at {
-        return Err(unavailable("read custody incarnation changed").into());
-    }
-    let member = serving_member(&lease.token.instance_id, membership)
-        .ok_or(ObservationDestinationError::MemberUnavailable)?;
-    let remaining = lease
-        .expires
-        .min(member.expires_at_ms)
-        .saturating_sub(membership.now_ms);
-    if remaining <= 0 {
-        return Err(unavailable("read custody expired").into());
-    }
+    let serving =
+        lease_destination(&facts(&lease), created_at, membership).map_err(
+            |refusal| match refusal {
+                LeaseRefusal::Incarnation => unavailable("read custody incarnation changed").into(),
+                LeaseRefusal::Member => ObservationDestinationError::MemberUnavailable,
+                LeaseRefusal::Expired => unavailable("read custody expired").into(),
+            },
+        )?;
     let authority = AgentObservationAuthority::new(
         lease.token,
-        started + Duration::from_millis(remaining as u64),
+        started + Duration::from_millis(serving.remaining_ms),
     );
     if !authority.current() {
         return Err(unavailable("read custody expired during routing").into());
     }
     Ok(ObservationDestination {
-        member: member.clone(),
+        member: membership.members[serving.member].clone(),
         authority,
         reselected: false,
     })

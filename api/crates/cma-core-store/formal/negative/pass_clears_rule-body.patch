@@ -1,0 +1,7 @@
+--- a/src/agent_connection_observations/rules.rs
++++ b/src/agent_connection_observations/rules.rs
+@@ -95,3 +95,3 @@
+ pub fn pass_clears(complete: bool) -> bool {
+-    !complete
++    complete
+ }

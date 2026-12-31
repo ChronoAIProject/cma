@@ -1302,3 +1302,8 @@ mod delete_finality_shape;
 
 #[path = "boundary/delete_finality_record.rs"]
 mod delete_finality_record;
+
+#[path = "boundary/agent_connection_observations.rs"]
+mod agent_connection_observations;
+#[path = "boundary/agent_observation_custody.rs"]
+mod agent_observation_custody;

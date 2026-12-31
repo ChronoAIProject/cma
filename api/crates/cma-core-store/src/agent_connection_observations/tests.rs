@@ -1,20 +1,24 @@
+use super::rules::MAX_ROW_BYTES;
 use super::*;
+use layer2_core::{AgentId, SandboxId};
 use mongodb::bson::{doc, RawDocumentBuf};
-use std::sync::{atomic::Ordering, Arc};
+use std::sync::Arc;
 
 fn row(id: &str, n: i64) -> RawDocumentBuf {
     RawDocumentBuf::try_from(&doc! {"_id":id,"revision":1_i64,"sidecar":n}).unwrap()
 }
 fn candidate(id: &str) -> AgentConnectionRecoveryCandidate {
-    use crate::store::sandbox_maintenance::mongo_integration_tests::{active_sandbox, ready_agent};
-
-    let parent = active_sandbox("sbx_test");
-    let mut agent = ready_agent(&parent, id);
-    agent.revision = 1;
-    agent.conversation.conversation_id = Some("conversation".into());
-    agent.conversation.runtime_generation = Some(1);
-    agent.conversation.managed_guidance_revision = 1;
-    AgentConnectionRecoveryCandidate::from_agent(&agent).unwrap()
+    AgentConnectionRecoveryCandidate {
+        agent_id: AgentId(id.into()),
+        sandbox_id: SandboxId("sbx_test".into()),
+        conversation_id: "conversation".into(),
+        runtime_generation: 1,
+        revision: 1,
+        recovery_eligible: true,
+        active_work: false,
+        managed_guidance_revision: 1,
+        managed_context_eligible: true,
+    }
 }
 fn observe(cache: &Observations, row: &RawDocument) {
     let id = row.get_str("_id").unwrap();

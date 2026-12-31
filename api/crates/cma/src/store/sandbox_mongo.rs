@@ -116,7 +116,7 @@ pub struct MongoSandboxStore {
     pub(super) ownership_retry_hint_now: Option<mongodb::bson::DateTime>,
     pub(super) empty_discovery: super::empty_discovery::Policy,
     pub(super) agent_connection_observations:
-        Option<std::sync::Arc<super::agent_connection_observations::Observations>>,
+        Option<std::sync::Arc<cma_core_store::agent_connection_observations::Observations>>,
     pub(super) segment_logs: super::agent_log_segments::SegmentCollections,
     pub(super) source_keys_index_verified: Arc<std::sync::atomic::AtomicBool>,
     pub(super) global_sandbox_limit: u16,
@@ -328,6 +328,11 @@ impl MongoSandboxStore {
             Some(released) => Some(released.snapshot().agent),
             None => self.managed_runtime_version.clone(),
         }
+    }
+
+    pub(crate) fn with_agent_connection_observations(mut self, enabled: bool) -> Self {
+        self.agent_connection_observations = enabled.then(Default::default);
+        self
     }
 
     pub(crate) fn with_agent_control_write_coordination(mut self, enabled: bool) -> Self {

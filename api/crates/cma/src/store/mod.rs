@@ -20,7 +20,6 @@ mod agent_commands;
 pub(crate) use agent_commands::reconcile_park::recovery as command_reconciliation_recovery;
 pub(crate) use agent_commands::reconcile_park::Block as CommandReconciliationBlock;
 pub(crate) use agent_commands::ApplyError as AgentCommandApplyError;
-mod agent_connection_observations;
 mod agent_control_attempt;
 mod agent_control_lineage;
 mod agent_control_receipt;
