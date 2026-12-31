@@ -2,7 +2,7 @@
 
 use super::{conflict, read_sandbox, sandbox_replacement_fields, ApplyError, MongoSandboxStore};
 use crate::agent_lifecycle::valid_immutable_image;
-use crate::store::agent_log_segments::transaction_scope::TransactionScope;
+use crate::store::agent_log_segments::transaction_scope::{StoreScope, TransactionScope};
 use crate::store::sandbox_controls::atomic_pause_revive::SameImageRevive;
 use cma_core_store::sandbox_transactions::image_update_followup::{
     FollowupAdmission, ImageUpdateFollowupStore, StagedFollowup,
