@@ -22,8 +22,8 @@ pub open spec fn attachment_body_complete_rule(
 pub open spec fn attachment_header_rule<T>(
     first: Option<T>, repeated: bool, result: Result<Option<T>, ()>,
 ) -> bool {
-    &&& (result.is_err() <==> repeated)
-    &&& (result.is_ok() ==> result == Ok(first))
+    &&& ((result == Err(())) <==> repeated)
+    &&& ((result == Ok(first)) <==> !repeated)
 }
 
 pub open spec fn attachment_declared_length_rule<E>(
@@ -32,9 +32,20 @@ pub open spec fn attachment_declared_length_rule<E>(
     &&& ((result == Err(AttachmentLengthRefusal::Invalid)) <==> parsed.is_err())
     &&& ((result == Err(AttachmentLengthRefusal::TooLarge))
         <==> (if let Ok(length) = parsed { length > limit } else { false }))
-    &&& match result {
-        Ok(length) => parsed == Ok(length) && length <= limit,
-        Err(_) => true,
+    &&& (if let Ok(length) = parsed {
+        ((result == Ok(length)) <==> length <= limit)
+    } else {
+        true
+    })
+}
+
+pub open spec fn attachment_upload_body_rule<B, E, T>(
+    observed: Result<Result<B, E>, T>, result: Result<B, AttachmentBodyRefusal<E>>,
+) -> bool {
+    match result {
+        Ok(body) => observed == Ok(Ok(body)),
+        Err(AttachmentBodyRefusal::Framing(error)) => observed == Ok(Err(error)),
+        Err(AttachmentBodyRefusal::TimedOut) => observed.is_err(),
     }
 }
 

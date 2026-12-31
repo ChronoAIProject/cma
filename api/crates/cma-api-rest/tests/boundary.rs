@@ -2571,3 +2571,21 @@ fn agent_attachment_declared_length_preserves_parse_and_limit_refusals() {
         Err(AttachmentLengthRefusal::TooLarge)
     ));
 }
+
+#[test]
+fn agent_attachment_upload_keeps_the_original_body_and_refusal() {
+    use cma_api_rest::attachment_upload_rules::{attachment_upload_body, AttachmentBodyRefusal};
+
+    assert!(matches!(
+        attachment_upload_body::<_, &str, &str>(Ok(Ok(b"original attachment"))),
+        Ok(b"original attachment")
+    ));
+    assert!(matches!(
+        attachment_upload_body::<&[u8], _, &str>(Ok(Err("invalid framing"))),
+        Err(AttachmentBodyRefusal::Framing("invalid framing"))
+    ));
+    assert!(matches!(
+        attachment_upload_body::<&[u8], &str, _>(Err("clock elapsed")),
+        Err(AttachmentBodyRefusal::TimedOut)
+    ));
+}

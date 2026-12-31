@@ -68,3 +68,21 @@ pub fn attachment_declared_length<E>(
         Ok(length) => Ok(length),
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum AttachmentBodyRefusal<E> {
+    Framing(E),
+    TimedOut,
+}
+
+/// Only a completed body can proceed to the already authorized upload.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures attachment_upload_body_rule(observed, result)))]
+pub fn attachment_upload_body<B, E, T>(
+    observed: Result<Result<B, E>, T>,
+) -> Result<B, AttachmentBodyRefusal<E>> {
+    match observed {
+        Ok(Ok(body)) => Ok(body),
+        Ok(Err(error)) => Err(AttachmentBodyRefusal::Framing(error)),
+        Err(_) => Err(AttachmentBodyRefusal::TimedOut),
+    }
+}

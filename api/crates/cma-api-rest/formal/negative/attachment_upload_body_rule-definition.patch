@@ -1,0 +1,7 @@
+--- a/src/attachment_upload_rules_spec.rs
++++ b/src/attachment_upload_rules_spec.rs
+@@ -46,3 +46,3 @@
+         Ok(body) => observed == Ok(Ok(body)),
+-        Err(AttachmentBodyRefusal::Framing(error)) => observed == Ok(Err(error)),
++        Err(AttachmentBodyRefusal::Framing(_)) => if let Ok(body) = observed { body.is_err() } else { false },
+         Err(AttachmentBodyRefusal::TimedOut) => observed.is_err(),

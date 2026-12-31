@@ -1,0 +1,7 @@
+--- a/src/attachment_upload_rules.rs
++++ b/src/attachment_upload_rules.rs
+@@ -84,3 +84,3 @@
+         Ok(Ok(body)) => Ok(body),
+-        Ok(Err(error)) => Err(AttachmentBodyRefusal::Framing(error)),
++        Ok(Err(_)) => Err(AttachmentBodyRefusal::TimedOut),
+         Err(_) => Err(AttachmentBodyRefusal::TimedOut),

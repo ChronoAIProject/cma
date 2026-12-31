@@ -1,6 +1,6 @@
 use cma_api_rest::attachment_upload_rules::{
     attachment_body_complete, attachment_chunk, attachment_declared_length, attachment_header,
-    AttachmentLengthRefusal,
+    attachment_upload_body, AttachmentBodyRefusal, AttachmentLengthRefusal,
 };
 use vstd::prelude::*;
 
@@ -41,6 +41,14 @@ pub fn check_attachment_declared_length() {
     assert(exact == Ok(8)); // checks attachment_declared_length_rule with attachment_upload_client::check_attachment_declared_length in agent_attachment_declared_length_preserves_parse_and_limit_refusals
     assert(malformed == Err(AttachmentLengthRefusal::Invalid)
         && above == Err(AttachmentLengthRefusal::TooLarge));
+}
+
+pub fn check_attachment_upload_body(body: u16, framing: u32) {
+    let failed = attachment_upload_body::<u16, _, u8>(Ok(Err(framing)));
+    assert(failed == Err(AttachmentBodyRefusal::Framing(framing))); // checks attachment_upload_body_rule with attachment_upload_client::check_attachment_upload_body in agent_attachment_upload_keeps_the_original_body_and_refusal
+    let full = attachment_upload_body::<_, u32, u8>(Ok(Ok(body)));
+    let timed_out = attachment_upload_body::<u16, u32, _>(Err(1u8));
+    assert(full == Ok(body) && timed_out == Err(AttachmentBodyRefusal::TimedOut));
 }
 
 }

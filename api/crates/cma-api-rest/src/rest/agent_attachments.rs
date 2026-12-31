@@ -4,7 +4,7 @@ use super::transfer_budget::TransferBudget;
 use crate::{
     attachment_upload_rules::{
         attachment_body_complete, attachment_chunk, attachment_declared_length, attachment_header,
-        AttachmentChunk, AttachmentLengthRefusal,
+        attachment_upload_body, AttachmentBodyRefusal, AttachmentChunk, AttachmentLengthRefusal,
     },
     AuthenticatedCaller, AuthenticatedResourceCaller, DelegatedCredential,
 };
@@ -163,11 +163,11 @@ pub(crate) async fn upload(
     };
     // Deliberately consume Body directly under this route's own hard bound. The
     // global JSON extractor limit stays 2 MiB for every ordinary endpoint.
-    let bytes = match tokio::time::timeout(Duration::from_secs(45), read_body(body, expected)).await
-    {
-        Ok(Ok(bytes)) => bytes,
-        Ok(Err(e)) => return e.into_response(),
-        Err(_) => {
+    let observed = tokio::time::timeout(Duration::from_secs(45), read_body(body, expected)).await;
+    let bytes = match attachment_upload_body(observed) {
+        Ok(bytes) => bytes,
+        Err(AttachmentBodyRefusal::Framing(error)) => return error.into_response(),
+        Err(AttachmentBodyRefusal::TimedOut) => {
             return super::problem_response(
                 StatusCode::REQUEST_TIMEOUT,
                 super::problem_document(
