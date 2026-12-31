@@ -189,7 +189,7 @@ pub(super) async fn reuse_profile_agent(
             .revision
             .checked_add(1)
             .ok_or(ApplyError::Domain(SandboxStoreError::Conflict))?;
-        advance_workspace(store, workspace, &next_workspace, scope.session()).await?;
+        advance_workspace(store.core(), workspace, &next_workspace, scope.session()).await?;
         let (_, revival) = super::advance_parent_for_child(
             store,
             admission,
