@@ -35,4 +35,14 @@ pub open spec fn startup_open_payload_result<Payload, Skills>(
     &&& (result matches StartupOpenPayload::Build(skills) ==> skills == retained_skills)
 }
 
+pub open spec fn startup_open_continuation_result<Reply>(
+    route: StartupOpenRoute, direct_reply: Option<Reply>,
+    result: StartupOpenContinuation<Reply>,
+) -> bool {
+    &&& (result is UseDirect <==> direct_reply is Some)
+    &&& (result matches StartupOpenContinuation::UseDirect(reply) ==> direct_reply == Some(reply))
+    &&& (result matches StartupOpenContinuation::Inspect { poll_notice } ==>
+        poll_notice == (route is InspectWithNotice))
+}
+
 }

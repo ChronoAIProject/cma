@@ -20,10 +20,11 @@ use cma_operation_runner::fenced_timeout::{
     StartupReadCompletion, StartupRollbackAdmission, StartupRollbackFailureEvidence, StartupWriteCompletion,
 };
 use cma_operation_runner::fenced_timeout::startup_open::{
-    startup_checkout_detail_offset, startup_open_action, startup_open_payload, StartupOpenAction,
-    StartupOpenFailure, StartupOpenPayload,
+    startup_checkout_detail_offset, startup_open_action, startup_open_continuation,
+    startup_open_payload, StartupOpenAction, StartupOpenContinuation, StartupOpenFailure,
+    StartupOpenPayload,
 };
-use cma_operation_runner::fenced_timeout::PhaseBError as StartupPhaseError;
+use cma_operation_runner::fenced_timeout::{PhaseBError as StartupPhaseError, StartupOpenRoute};
 use cma_operation_runner::ownership::OwnerIdentity as StartupStoreOwnerIdentity;
 use cma_operation_runner::fenced_timeout::{
     startup_attempt_completion, startup_ready_confirmation, StartupAttemptCompletion,
@@ -38,6 +39,22 @@ use cma_sandbox_domain::lease::{LeaseObservation as StartupLeaseObservation, OpE
 use cma_kit_mongo::transactions::CommitResolution as StartupCommitResolution;
 
 verus! {
+
+pub fn check_startup_open_continuation(route: StartupOpenRoute, reply: Option<u8>) {
+    let actual = startup_open_continuation(route, reply);
+    let notice = startup_open_continuation(StartupOpenRoute::InspectWithNotice, None::<u8>);
+    let fallback = startup_open_continuation(StartupOpenRoute::TryDirect, None::<u8>);
+    let direct = startup_open_continuation(StartupOpenRoute::TryDirect, Some(7u8));
+    let ghost must_poll = reply is None && route is InspectWithNotice ==>
+        actual == StartupOpenContinuation::Inspect { poll_notice: true };
+    let ghost eligible_notice = notice == StartupOpenContinuation::Inspect { poll_notice: true };
+    assert(must_poll && eligible_notice); // checks startup_open_continuation_result with check_startup_open_continuation in fenced_timeout::driver::startup_open_continues_without_repeating_a_direct_reply
+    assert(reply matches Some(original) ==> actual == StartupOpenContinuation::UseDirect(original));
+    assert(reply is None && !(route is InspectWithNotice) ==>
+        actual == StartupOpenContinuation::Inspect { poll_notice: false });
+    assert(fallback == StartupOpenContinuation::Inspect { poll_notice: false });
+    assert(direct == StartupOpenContinuation::UseDirect(7u8));
+}
 
 pub fn check_startup_open_payload(payload: Option<u8>, skills: Option<u8>) {
     let result = startup_open_payload(payload, skills);

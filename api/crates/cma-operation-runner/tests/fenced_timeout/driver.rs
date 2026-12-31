@@ -20,6 +20,31 @@ use std::{collections::VecDeque, sync::Mutex};
 use tokio::time::Instant;
 
 #[test]
+fn startup_open_continues_without_repeating_a_direct_reply() {
+    use cma_operation_runner::fenced_timeout::startup_open::{
+        startup_open_continuation, StartupOpenContinuation,
+    };
+    use cma_operation_runner::fenced_timeout::StartupOpenRoute;
+
+    for (route, poll_notice) in [
+        (StartupOpenRoute::TryDirect, false),
+        (StartupOpenRoute::Inspect, false),
+        (StartupOpenRoute::InspectWithNotice, true),
+    ] {
+        assert_eq!(
+            startup_open_continuation::<Result<u64, &str>>(route, None),
+            StartupOpenContinuation::Inspect { poll_notice }
+        );
+        for reply in [Ok(17), Err("original runtime error")] {
+            assert_eq!(
+                startup_open_continuation(route, Some(reply)),
+                StartupOpenContinuation::UseDirect(reply)
+            );
+        }
+    }
+}
+
+#[test]
 fn startup_open_replays_payload_before_resolving_skills() {
     use cma_operation_runner::fenced_timeout::startup_open::{
         startup_open_payload, StartupOpenPayload,

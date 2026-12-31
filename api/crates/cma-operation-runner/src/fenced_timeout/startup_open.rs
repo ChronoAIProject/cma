@@ -1,6 +1,6 @@
 //! Interpret the Open result before the fenced startup driver continues.
 
-use super::{Outcome, PhaseBError};
+use super::{Outcome, PhaseBError, StartupOpenRoute};
 
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
@@ -64,6 +64,28 @@ pub fn startup_open_payload<Payload, Skills>(
     match pinned_payload {
         Some(payload) => StartupOpenPayload::Replay(payload),
         None => StartupOpenPayload::Build(retained_skills),
+    }
+}
+
+/// Use the direct reply or start inspection with the selected notice policy.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum StartupOpenContinuation<Reply> {
+    UseDirect(Reply),
+    Inspect { poll_notice: bool },
+}
+
+/// Rule — Keep the exact direct reply if present. Otherwise inspect, polling for sign-in only on the notice route.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures startup_open_continuation_result(route, direct_reply, result)))]
+pub fn startup_open_continuation<Reply>(
+    route: StartupOpenRoute,
+    direct_reply: Option<Reply>,
+) -> StartupOpenContinuation<Reply> {
+    match direct_reply {
+        Some(reply) => StartupOpenContinuation::UseDirect(reply),
+        None => StartupOpenContinuation::Inspect {
+            poll_notice: matches!(route, StartupOpenRoute::InspectWithNotice),
+        },
     }
 }
 

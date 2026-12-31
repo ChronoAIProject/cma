@@ -1,0 +1,9 @@
+--- a/src/fenced_timeout/startup_open.rs
++++ b/src/fenced_timeout/startup_open.rs
+@@ -85,5 +85,5 @@
+         Some(reply) => StartupOpenContinuation::UseDirect(reply),
+         None => StartupOpenContinuation::Inspect {
+-            poll_notice: matches!(route, StartupOpenRoute::InspectWithNotice),
++            poll_notice: matches!(route, StartupOpenRoute::Inspect),
+         },
+     }

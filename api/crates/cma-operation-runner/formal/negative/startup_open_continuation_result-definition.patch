@@ -1,0 +1,9 @@
+--- a/src/fenced_timeout/startup_open_spec.rs
++++ b/src/fenced_timeout/startup_open_spec.rs
+@@ -43,5 +43,5 @@
+     &&& (result matches StartupOpenContinuation::UseDirect(reply) ==> direct_reply == Some(reply))
+     &&& (result matches StartupOpenContinuation::Inspect { poll_notice } ==>
+-        poll_notice == (route is InspectWithNotice))
++        (poll_notice ==> route is InspectWithNotice))
+ }
+ 

@@ -1,7 +1,8 @@
 use std::time::Duration;
 
 use cma_operation_runner::fenced_timeout::startup_open::{
-    startup_checkout_detail_offset, startup_open_payload, StartupOpenFailure, StartupOpenPayload,
+    startup_checkout_detail_offset, startup_open_continuation, startup_open_payload,
+    StartupOpenContinuation, StartupOpenFailure, StartupOpenPayload,
 };
 use cma_operation_runner::fenced_timeout::{
     require_startup_open_material, require_startup_open_pin, startup_agent_slot,
@@ -77,7 +78,7 @@ impl From<AdapterError> for AgentOpenError {
 }
 
 impl AgentOperationClaim {
-    // formal: blocked — Apply fenced_timeout::startup_open::startup_open_payload before rendering or replay. Use startup_conversation_generation and startup_open_request_matches before pinning, require_startup_open_pin before dispatch, and startup_notice_reply_matches and startup_notice_action around the awaited notice write. | sandbox::agent_worker_tests::first_message_contention_tests::completed_open_cannot_publish_after_parent_or_lease_custody_changes
+    // formal: blocked — Apply fenced_timeout::startup_open::startup_open_payload before rendering or replay. Use startup_conversation_generation and startup_open_request_matches before pinning, require_startup_open_pin before dispatch, fenced_timeout::startup_open::startup_open_continuation before inspection, and startup_notice_reply_matches and startup_notice_action around the awaited notice write. | sandbox::agent_worker_tests::first_message_contention_tests::completed_open_cannot_publish_after_parent_or_lease_custody_changes
     pub(super) async fn open(
         &self,
         worker: &AgentWorker,
@@ -262,80 +263,81 @@ impl AgentOperationClaim {
         } else {
             None
         };
-        let reply = if let Some(reply) = direct_reply {
-            reply
-        } else {
-            if !scope_is_current() {
-                return Err(AgentOpenError(StartupOpenFailure::Superseded));
-            }
-            let runtime = self
-                .inspect_claimed_runtime(worker, &self.context.lease)
-                .await?;
-            timing.completed("open_context");
-            if !scope_is_current() {
-                return Err(AgentOpenError(StartupOpenFailure::Superseded));
-            }
-            let opening = open_agent_once(adapter, &runtime, &request, options);
-            if matches!(route, StartupOpenRoute::InspectWithNotice) {
-                let notice = ReadOpenAgentNoticeRequest::new_v4(
-                    authority_fence,
-                    ReadOpenAgentNoticePayload {
-                        rt_op_id: request.request.rt_op_id.clone(),
-                        slot: request.request.resources.agent_id.clone(),
-                    },
-                    request.provenance.clone().ok_or(PhaseBError::Fatal)?,
-                );
-                let read_notice = async {
-                    let mut checks = tokio::time::interval(Duration::from_millis(250));
-                    checks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-                    loop {
-                        checks.tick().await;
-                        if !scope_is_current() {
-                            return AgentOpenError(StartupOpenFailure::Superseded);
-                        }
-                        let reply = match adapter.read_open_agent_notice(&runtime, &notice).await {
-                            Ok(reply) => reply,
-                            Err(AdapterError::Unavailable(_)) => continue,
-                            Err(error) => return error.into(),
-                        };
-                        if !startup_notice_reply_matches(
-                            notice.request_identity(),
-                            reply.reply_evidence(),
-                        ) {
-                            return AgentOpenError(StartupOpenFailure::Effect(PhaseBError::Fatal));
-                        }
-                        let Some(challenge) = reply.receipt.notice else {
-                            continue;
-                        };
-                        match persistence
-                            .publish_open_notice(&self.context, challenge)
-                            .await
-                        {
-                            Ok(confirmed) => match startup_notice_action(confirmed) {
-                                StartupNoticeAction::WaitForOpen => {
-                                    return std::future::pending().await;
-                                }
-                                StartupNoticeAction::Superseded => {
-                                    return AgentOpenError(StartupOpenFailure::Superseded)
-                                }
-                                StartupNoticeAction::StaleFence => {
-                                    return AgentOpenError(StartupOpenFailure::StaleFence)
-                                }
-                            },
-                            Err(
-                                SandboxStoreError::Conflict | SandboxStoreError::Unavailable(_),
-                            ) => {}
-                            Err(error) => return AgentOpenError(StartupOpenFailure::Write(error)),
-                        }
-                    }
-                };
-                tokio::select! {
-                    biased;
-                    reply = opening => reply,
-                    error = read_notice => return Err(error),
+        let reply = match startup_open_continuation(route, direct_reply) {
+            StartupOpenContinuation::UseDirect(reply) => reply,
+            StartupOpenContinuation::Inspect { poll_notice } => {
+                if !scope_is_current() {
+                    return Err(AgentOpenError(StartupOpenFailure::Superseded));
                 }
-            } else {
-                opening.await
+                let runtime = self
+                    .inspect_claimed_runtime(worker, &self.context.lease)
+                    .await?;
+                timing.completed("open_context");
+                if !scope_is_current() {
+                    return Err(AgentOpenError(StartupOpenFailure::Superseded));
+                }
+                let opening = open_agent_once(adapter, &runtime, &request, options);
+                if poll_notice {
+                    let notice = ReadOpenAgentNoticeRequest::new_v4(
+                        authority_fence,
+                        ReadOpenAgentNoticePayload {
+                            rt_op_id: request.request.rt_op_id.clone(),
+                            slot: request.request.resources.agent_id.clone(),
+                        },
+                        request.provenance.clone().ok_or(PhaseBError::Fatal)?,
+                    );
+                    let read_notice = async {
+                        let mut checks = tokio::time::interval(Duration::from_millis(250));
+                        checks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+                        loop {
+                            checks.tick().await;
+                            if !scope_is_current() {
+                                return AgentOpenError(StartupOpenFailure::Superseded);
+                            }
+                            let reply = match adapter.read_open_agent_notice(&runtime, &notice).await {
+                                Ok(reply) => reply,
+                                Err(AdapterError::Unavailable(_)) => continue,
+                                Err(error) => return error.into(),
+                            };
+                            if !startup_notice_reply_matches(
+                                notice.request_identity(),
+                                reply.reply_evidence(),
+                            ) {
+                                return AgentOpenError(StartupOpenFailure::Effect(PhaseBError::Fatal));
+                            }
+                            let Some(challenge) = reply.receipt.notice else {
+                                continue;
+                            };
+                            match persistence
+                                .publish_open_notice(&self.context, challenge)
+                                .await
+                            {
+                                Ok(confirmed) => match startup_notice_action(confirmed) {
+                                    StartupNoticeAction::WaitForOpen => {
+                                        return std::future::pending().await;
+                                    }
+                                    StartupNoticeAction::Superseded => {
+                                        return AgentOpenError(StartupOpenFailure::Superseded)
+                                    }
+                                    StartupNoticeAction::StaleFence => {
+                                        return AgentOpenError(StartupOpenFailure::StaleFence)
+                                    }
+                                },
+                                Err(
+                                    SandboxStoreError::Conflict | SandboxStoreError::Unavailable(_),
+                                ) => {}
+                                Err(error) => return AgentOpenError(StartupOpenFailure::Write(error)),
+                            }
+                        }
+                    };
+                    tokio::select! {
+                        biased;
+                        reply = opening => reply,
+                        error = read_notice => return Err(error),
+                    }
+                } else {
+                    opening.await
+                }
             }
         };
         let reply = reply.map_err(|error| {
