@@ -50,7 +50,11 @@ impl UnansweredStore {
     pub(super) async fn new(bounded: bool) -> Self {
         let mut options = ClientOptions::parse("mongodb://127.0.0.1:1").await.unwrap();
         options.server_selection_timeout = Some(Duration::from_millis(20));
-        let client = Client::with_options(options).unwrap();
+        Self::on(Client::with_options(options).unwrap(), bounded)
+    }
+
+    /// The same store on a client whose server answers.
+    pub(super) fn on(client: Client, bounded: bool) -> Self {
         let database = client.database("cma");
         Self {
             agents: database.collection("agents"),

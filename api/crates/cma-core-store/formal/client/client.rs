@@ -740,6 +740,7 @@ mod source_keys_client;
 mod writer_evidence_key_client;
 mod agent_startup_claim_client;
 mod agent_startup_failure_class_client;
+mod agent_startup_notice_client;
 
 mod startup_open_rules_client;
 

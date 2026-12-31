@@ -9,6 +9,7 @@ use cma_operation_runner::receiver::{ReceiverClaim, ReceiverQuiescence, Receiver
 use cma_sandbox_domain::{
     lease::{ActiveOpLease, MajorOpKind},
     status::AgentStatus,
+    OpExecPhase,
 };
 
 /// The Agent of a claim with the parents that its own row names.
@@ -81,4 +82,61 @@ pub fn startup_claim_matches<'a, F: Fn(&'a ActiveOpLease, &'a ActiveOpLease) -> 
             _ => false,
         };
     rows && bound && same_lease(leases.0, leases.1)
+}
+
+/// Whether a write waits only for the live lease, or for the deadline of the operation as well.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum LeaseClock {
+    Live,
+    LiveBeforeDeadline,
+}
+
+/// The deadline ends only the execution. A rollback goes on while its lease is live.
+#[cfg_attr(verus_keep_ghost, verus_spec(clock =>
+    ensures startup_clock_rule(phase, clock),
+))]
+pub fn lease_clock(phase: OpExecPhase) -> LeaseClock {
+    match phase {
+        OpExecPhase::Executing => LeaseClock::LiveBeforeDeadline,
+        OpExecPhase::FencingRollback => LeaseClock::Live,
+    }
+}
+
+/// The parents of a starting Agent, with the fences that guard them.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct StartupParents<'a, R, H, W, T> {
+    pub sandbox_fence: Option<u64>,
+    pub workspace_fence: Option<u64>,
+    pub runtime: &'a R,
+    pub home: &'a H,
+    pub workspace: &'a W,
+    pub worktree: &'a T,
+}
+
+/// A startup may write only below the parents it claimed and only while its scope is current.
+#[cfg_attr(verus_keep_ghost, verus_spec(admitted =>
+    requires same.0.requires((held.runtime, claimed.runtime)), same.1.requires((held.home, claimed.home)),
+        same.2.requires((held.workspace, claimed.workspace)), same.3.requires((held.worktree, claimed.worktree)),
+        current.requires(()),
+    ensures startup_parents_rule(held, claimed, same, current, admitted),
+))]
+pub fn parents_admit<R, H, W, T>(
+    held: &StartupParents<'_, R, H, W, T>,
+    claimed: &StartupParents<'_, R, H, W, T>,
+    same: (
+        impl FnOnce(&R, &R) -> bool,
+        impl FnOnce(&H, &H) -> bool,
+        impl FnOnce(&W, &W) -> bool,
+        impl FnOnce(&T, &T) -> bool,
+    ),
+    current: impl FnOnce() -> bool,
+) -> bool {
+    held.sandbox_fence == claimed.sandbox_fence
+        && held.workspace_fence == claimed.workspace_fence
+        && (same.0)(held.runtime, claimed.runtime)
+        && (same.1)(held.home, claimed.home)
+        && (same.2)(held.workspace, claimed.workspace)
+        && (same.3)(held.worktree, claimed.worktree)
+        && current()
 }

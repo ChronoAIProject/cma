@@ -234,11 +234,11 @@ impl MongoAgentStartupCustody {
     ) -> Result<Confirmed<()>, SandboxStoreError> {
         let mut rollback_context = context.clone();
         rollback_context.lease.phase = OpExecPhase::FencingRollback;
-        let custody = Rollback {
+        let custody = Rollback(StartupCustody {
             claim,
             context: &rollback_context,
             scope_is_current,
-        };
+        });
         if context.lease != claim.lease
             || context.lease.phase != OpExecPhase::Executing
             || !custody.matches_claim()
@@ -246,7 +246,10 @@ impl MongoAgentStartupCustody {
         {
             return Ok(Confirmed::Superseded);
         }
-        let custody = Rollback { context, ..custody };
+        let custody = Rollback(StartupCustody {
+            context,
+            ..*custody
+        });
         let store = &self.store;
         let deadline = self.deadline();
         for attempt in 0..TRANSACTION_ATTEMPTS {

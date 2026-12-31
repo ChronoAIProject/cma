@@ -14,13 +14,7 @@ use layer2_core::sandbox::{Sandbox, SandboxStatus, Workspace, WorkspaceStatus, W
 
 mod title_history;
 
-pub(in crate::store) struct StartupHierarchy {
-    pub sandbox: Sandbox,
-    pub sandbox_fence: Option<u64>,
-    pub workspace: Workspace,
-    pub workspace_fence: Option<u64>,
-    pub worktree: Worktree,
-}
+pub(in crate::store) use cma_core_store::agent_log_segments::startup_failure::claim::StartupHierarchy;
 
 pub(in crate::store) async fn startup_hierarchy(
     store: &MongoSandboxStore,

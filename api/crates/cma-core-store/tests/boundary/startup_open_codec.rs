@@ -86,7 +86,7 @@ fn retained_worktree_refusal_matches_only_the_startup_fencing_effect() {
     );
 }
 
-fn claim() -> AgentStartupClaim {
+pub(super) fn claim() -> AgentStartupClaim {
     let mut agent = super::retained_decisions::agent();
     agent.profile.content.skills = serde_json::from_value(json!([
         {"source":"ornn", "id":"skill-a", "version":"v1"}
@@ -156,7 +156,7 @@ fn claim() -> AgentStartupClaim {
     }
 }
 
-fn payload(claim: &AgentStartupClaim) -> OpenAgentCompletePayload {
+pub(super) fn payload(claim: &AgentStartupClaim) -> OpenAgentCompletePayload {
     serde_json::from_value(json!({
         "rt_op_id": claim.lease.effect_keys("agt_fixture").supervisor_operation_key("open_agent_complete").as_str(),
         "resources":{"agent_id":"agt_fixture","worktree":{"workspace":"workspace-test","name":"wt-1"},
@@ -166,7 +166,7 @@ fn payload(claim: &AgentStartupClaim) -> OpenAgentCompletePayload {
     })).unwrap()
 }
 
-fn historical_skill() -> ResolvedAgentSkill {
+pub(super) fn historical_skill() -> ResolvedAgentSkill {
     serde_json::from_value(json!({
         "source":"ornn","id":"skill-a","version":"v1","archive_sha256":"a".repeat(64)
     }))

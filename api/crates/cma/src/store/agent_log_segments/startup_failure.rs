@@ -31,9 +31,12 @@ use crate::store::transaction_terminal::{
     with_member_permit, GuardedTerminal as _, QuarantinedSession,
 };
 use crate::store::MongoSandboxStore;
+use cma_core_store::agent_log_segments::startup_failure::claim::{
+    StartupCustody, StartupHierarchy, StartupStore,
+};
+use cma_core_store::guarded::GuardedWriteError;
 use tokio::time::{timeout_at, Instant};
 
-mod claim;
 mod lineage;
 mod notice;
 mod parent;
@@ -93,11 +96,44 @@ impl MongoAgentStartupCustody {
     }
 }
 
+/// The custody of one startup with the steps that have not moved to Core Store yet.
 #[derive(Clone, Copy)]
-struct Rollback<'a> {
-    claim: &'a AgentStartupClaim,
-    context: &'a OperationContext,
-    scope_is_current: &'a (dyn Fn() -> bool + Sync),
+struct Rollback<'a>(StartupCustody<'a>);
+
+impl<'a> std::ops::Deref for Rollback<'a> {
+    type Target = StartupCustody<'a>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl StartupStore for MongoSandboxStore {
+    async fn startup_hierarchy<'a>(
+        &'a self,
+        agent: &'a Agent,
+        session: &'a mut mongodb::ClientSession,
+    ) -> Result<Option<StartupHierarchy>, GuardedWriteError> {
+        startup_hierarchy(self, agent, session).await
+    }
+
+    async fn fence_startup_receiver<'a>(
+        &'a self,
+        agent: &'a layer2_core::AgentId,
+        member: &'a str,
+        epoch: Option<u64>,
+        session: &'a mut mongodb::ClientSession,
+    ) -> Result<bool, GuardedWriteError> {
+        fence_startup_receiver(self, agent, member, epoch, session).await
+    }
+
+    async fn pin_startup_hierarchy<'a>(
+        &'a self,
+        hierarchy: &'a StartupHierarchy,
+        session: &'a mut mongodb::ClientSession,
+    ) -> Result<bool, GuardedWriteError> {
+        pin_startup_hierarchy(self, hierarchy, session).await
+    }
 }
 
 struct Failure<'a> {
@@ -114,11 +150,11 @@ impl Failure<'_> {
         scope: &mut TransactionScope<'_>,
         reservation: &Document,
     ) -> Result<Confirmed<()>, ApplyError> {
-        let Rollback {
+        let StartupCustody {
             claim,
             context,
             scope_is_current,
-        } = self.rollback;
+        } = *self.rollback;
         if !(scope_is_current)() {
             return Ok(Confirmed::Superseded);
         }
@@ -210,11 +246,11 @@ impl MongoAgentStartupCustody {
             Unknown(Document),
         }
 
-        let rollback = Rollback {
+        let rollback = Rollback(StartupCustody {
             claim,
             context,
             scope_is_current,
-        };
+        });
         if !rollback.matches_claim() {
             return Err(SandboxStoreError::InvalidTransaction(
                 "Mismatched Agent Purge claim",
@@ -333,11 +369,11 @@ impl MongoAgentStartupCustody {
         scope_is_current: &(dyn Fn() -> bool + Sync),
     ) -> Result<Confirmed<()>, SandboxStoreError> {
         let failure = Failure {
-            rollback: Rollback {
+            rollback: Rollback(StartupCustody {
                 claim,
                 context,
                 scope_is_current,
-            },
+            }),
             proof,
             cause,
             appended_at: layer2_core::now_rfc3339(),

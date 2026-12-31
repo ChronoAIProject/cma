@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/startup_failure/notice/evidence/rules.rs
++++ b/src/agent_log_segments/startup_failure/notice/evidence/rules.rs
+@@ -85,3 +85,3 @@
+         origin: claim.origin as i64,
+-        revision: claim.revision as i64 + 1,
++        revision: claim.revision as i64,
+         position: claim.position as i64 + 1,

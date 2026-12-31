@@ -1461,6 +1461,8 @@ mod agent_log_transaction_scope;
 mod agent_startup_claim;
 #[path = "boundary/agent_startup_failure_class.rs"]
 mod agent_startup_failure_class;
+#[path = "boundary/agent_startup_notice.rs"]
+mod agent_startup_notice;
 #[path = "boundary/bson_values.rs"]
 mod bson_values;
 #[path = "boundary/checkpoint_receipt.rs"]
@@ -1535,6 +1537,8 @@ mod sandbox_operation_claims;
 mod sandbox_operation_completion;
 #[path = "boundary/sandbox_recovery_pause.rs"]
 mod sandbox_recovery_pause;
+#[path = "boundary/scripted_server.rs"]
+mod scripted_server;
 #[path = "boundary/segment_collection_lookup.rs"]
 mod segment_collection_lookup;
 #[path = "boundary/unanswered_reads.rs"]

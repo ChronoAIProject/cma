@@ -30,4 +30,28 @@ pub open spec fn startup_claim_rule<'a, F: Fn(&'a ActiveOpLease, &'a ActiveOpLea
     &&& (crate::rules::single_answer(same_lease, leases) && rows && bound ==> same_lease.ensures(leases, matches))
 }
 
+pub open spec fn startup_clock_rule(phase: OpExecPhase, clock: LeaseClock) -> bool {
+    clock is LiveBeforeDeadline <==> phase is Executing
+}
+
+#[verifier::prophetic]
+pub open spec fn startup_parents_rule<R, H, W, T, FR: FnOnce(&R, &R) -> bool, FH: FnOnce(&H, &H) -> bool,
+    FW: FnOnce(&W, &W) -> bool, FT: FnOnce(&T, &T) -> bool, C: FnOnce() -> bool>(
+    held: &StartupParents<'_, R, H, W, T>, claimed: &StartupParents<'_, R, H, W, T>, same: (FR, FH, FW, FT), current: C,
+    admitted: bool,
+) -> bool {
+    let fences = (held.sandbox_fence, held.workspace_fence) == (claimed.sandbox_fence, claimed.workspace_fence);
+    if admitted {
+        &&& fences
+        &&& same.0.ensures((held.runtime, claimed.runtime), true) && same.1.ensures((held.home, claimed.home), true)
+        &&& same.2.ensures((held.workspace, claimed.workspace), true)
+        &&& same.3.ensures((held.worktree, claimed.worktree), true) && current.ensures((), true)
+    } else {
+        ||| !fences
+        ||| same.0.ensures((held.runtime, claimed.runtime), false) || same.1.ensures((held.home, claimed.home), false)
+        ||| same.2.ensures((held.workspace, claimed.workspace), false)
+        ||| same.3.ensures((held.worktree, claimed.worktree), false) || current.ensures((), false)
+    }
+}
+
 }

@@ -2,6 +2,7 @@ use cma_core_store::agent_log_segments::startup_failure::claim_rules::*;
 use cma_operation_runner::receiver::{ReceiverClaim, ReceiverQuiescence, ReceiverResource};
 use cma_sandbox_domain::lease::{lease_facts, ActiveOpLease};
 use cma_sandbox_domain::status::AgentStatus;
+use cma_sandbox_domain::OpExecPhase;
 use vstd::prelude::*;
 
 verus! {
@@ -53,6 +54,23 @@ pub fn a_rollback_needs_the_claimed_lease_rows_receiver_and_slot(lease: &ActiveO
     let renewed = startup_claim_matches((lease, lease), &agent, &parents,
         Some(ClaimedRuntime { id: "runtime", boot: Some("boot"), generation: Some(2) }), Some(4), &slot(lease, 4, 7), different);
     assert(own && !stale && !taken && !unbooted && !unbound && !renewed); // checks startup_claim_rule with agent_startup_claim_client::a_rollback_needs_the_claimed_lease_rows_receiver_and_slot in agent_startup_claim::every_fact_of_the_claim_must_match
+}
+
+pub fn only_an_execution_ends_at_its_deadline() {
+    let (executing, rollback) = (lease_clock(OpExecPhase::Executing), lease_clock(OpExecPhase::FencingRollback));
+    assert(executing is LiveBeforeDeadline && rollback is Live); // checks startup_clock_rule with agent_startup_claim_client::only_an_execution_ends_at_its_deadline in agent_startup_claim::a_claim_filter_waits_for_the_clock_of_its_phase
+}
+
+pub fn a_startup_writes_only_below_its_claimed_parents(current: bool) {
+    let equal = |a: &u8, b: &u8| -> (same: bool) ensures same == (*a == *b), { *a == *b };
+    let scope = || -> (held: bool) ensures held == current, { current };
+    let claimed = StartupParents { sandbox_fence: Some(4), workspace_fence: None, runtime: &1u8, home: &2u8, workspace: &3u8, worktree: &4u8 };
+    let own = parents_admit(&claimed, &claimed, (equal, equal, equal, equal), scope);
+    let fenced = StartupParents { sandbox_fence: Some(5), workspace_fence: None, runtime: &1u8, home: &2u8, workspace: &3u8, worktree: &4u8 };
+    let taken = parents_admit(&fenced, &claimed, (equal, equal, equal, equal), scope);
+    let moved = StartupParents { sandbox_fence: Some(4), workspace_fence: None, runtime: &1u8, home: &2u8, workspace: &5u8, worktree: &4u8 };
+    let changed = parents_admit(&moved, &claimed, (equal, equal, equal, equal), scope);
+    assert(own == current && !taken && !changed); // checks startup_parents_rule with agent_startup_claim_client::a_startup_writes_only_below_its_claimed_parents in agent_startup_claim::a_startup_writes_only_below_its_claimed_parents
 }
 
 }

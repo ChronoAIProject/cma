@@ -1,9 +1,36 @@
-use cma_core_store::agent_log_segments::startup_failure::claim_rules::*;
-use cma_operation_runner::receiver::{ReceiverClaim, ReceiverQuiescence, ReceiverResource};
+use super::{
+    agent_log_legacy_proof::UnansweredStore,
+    scripted_server::{accepted, server},
+    startup_open_codec::claim as stored_claim,
+};
+use cma_core_store::{
+    agent_log_segments::{
+        startup_failure::{
+            claim::{StartupCustody, StartupHierarchy, StartupStore},
+            claim_rules::*,
+        },
+        transaction_scope::TransactionScope,
+    },
+    guarded::GuardedWriteError,
+};
+use cma_operation_runner::{
+    fenced_timeout::{OperationContext, OperationResource, QuiescenceTarget},
+    receiver::{ReceiverClaim, ReceiverQuiescence, ReceiverResource},
+};
 use cma_sandbox_domain::{
     lease::{ActiveOpLease, MajorOpKind},
     status::AgentStatus,
+    OpExecPhase,
 };
+use layer2_core::{
+    sandbox::{store::AgentStartupClaim, Agent},
+    AgentId,
+};
+use mongodb::{
+    bson::{doc, Bson},
+    ClientSession,
+};
+use std::{cell::Cell, sync::Mutex};
 
 fn lease(kind: MajorOpKind, admitted_at_ms: i64) -> ActiveOpLease {
     ActiveOpLease::successor(None, "start".into(), kind, "member".into(), admitted_at_ms).unwrap()
@@ -159,5 +186,253 @@ fn every_fact_of_the_claim_must_match() {
         let mut case = claim();
         change(&mut case);
         assert!(!matches(&case), "{what} was accepted");
+    }
+}
+
+/// The claim of the fixture with the operation that rolls it back.
+fn operation() -> (AgentStartupClaim, OperationContext) {
+    let mut claim = stored_claim();
+    claim.agent.status = AgentStatus::Starting;
+    claim.receiver_epoch = Some(4);
+    claim.sandbox_fence = Some(6);
+    let mut lease = claim.lease.clone();
+    lease.phase = OpExecPhase::FencingRollback;
+    let runtime = claim.sandbox.runtime.clone().unwrap();
+    let context = OperationContext {
+        sandbox_id: claim.sandbox.id.clone(),
+        resource: OperationResource::Agent(claim.agent.id.to_string()),
+        owner_epoch: 4,
+        runtime_generation: 12,
+        attempt: 1,
+        quiescence_target: QuiescenceTarget::AgentSlot {
+            runtime_id: runtime.runtime_id,
+            boot_id: runtime.boot_id.unwrap(),
+            slot: claim.agent.id.to_string(),
+            authority_fence: lease.op_fence,
+        },
+        lease,
+    };
+    (claim, context)
+}
+
+#[test]
+fn a_stored_claim_belongs_to_its_own_rollback() {
+    let (claim, context) = operation();
+    let matches = |claim: &AgentStartupClaim, phase| {
+        StartupCustody {
+            claim,
+            context: &context,
+            scope_is_current: &|| panic!("the claim does not ask for the scope"),
+        }
+        .matches_claim_in_phase(phase)
+    };
+    assert!(matches(&claim, OpExecPhase::FencingRollback));
+    assert!(!matches(&claim, OpExecPhase::Executing));
+    let current = || true;
+    let custody = StartupCustody {
+        claim: &claim,
+        context: &context,
+        scope_is_current: &current,
+    };
+    assert!(custody.matches_claim());
+    let changes: [fn(&mut AgentStartupClaim); 7] = [
+        |claim| claim.agent.status = AgentStatus::Ready,
+        |claim| claim.agent.worktree_id.0 = "other".into(),
+        |claim| claim.agent.workspace_id.0 = "other".into(),
+        |claim| claim.worktree.agent_id = None,
+        |claim| claim.sandbox.runtime = None,
+        |claim| claim.sandbox.runtime.as_mut().unwrap().boot_id = None,
+        |claim| claim.lease.owner_member = "other".into(),
+    ];
+    for change in changes {
+        let mut claim = claim.clone();
+        change(&mut claim);
+        assert!(!matches(&claim, OpExecPhase::FencingRollback));
+    }
+}
+
+#[test]
+fn a_claim_filter_waits_for_the_clock_of_its_phase() {
+    assert_eq!(
+        lease_clock(OpExecPhase::Executing),
+        LeaseClock::LiveBeforeDeadline
+    );
+    assert_eq!(lease_clock(OpExecPhase::FencingRollback), LeaseClock::Live);
+    let (claim, mut context) = operation();
+    let live = doc! {"$gt": ["$op_lease.lease_until_ms", {"$toLong": "$$NOW"}]};
+    let before_deadline = doc! {"$lt": [{"$toLong": "$$NOW"}, "$op_lease.deadline_at_ms"]};
+    let expected = |phase: &str, origin: Bson, clock: Vec<_>| {
+        doc! {
+            "_id": "agt_fixture", "owner": "owner", "status": "starting",
+            "sandbox_id": "sbx_lifecycle", "workspace_id": "wks_fixture", "worktree_id": "wkt_fixture",
+            "op_lease.op_id": "start-test", "op_lease.op_kind": "start_agent", "op_lease.op_fence": 1_i64,
+            "op_lease.admitted_fence": origin, "op_lease.owner_member": "holder", "op_lease.phase": phase,
+            "op_lease.deadline_at_ms": claim.lease.deadline_at_ms, "startup_receiver_epoch": 4_i64,
+            "$expr": {"$and": clock},
+        }
+    };
+    let filters = |context: &OperationContext| {
+        let current = || true;
+        let custody = StartupCustody {
+            claim: &claim,
+            context,
+            scope_is_current: &current,
+        };
+        (
+            custody.lease_filter().unwrap(),
+            custody.live_filter().unwrap(),
+        )
+    };
+    context.lease.admitted_fence = None;
+    let absent = Bson::Document(doc! {"$exists": false});
+    let (lease, mut filter) = filters(&context);
+    let expected_lease = expected("fencing_rollback", absent.clone(), vec![live.clone()]);
+    assert_eq!(lease, expected_lease);
+    // The live filter adds only the revision.
+    let Some(Bson::Array(revision)) = filter.remove("$and") else {
+        panic!("no revision condition")
+    };
+    assert_eq!(filter, lease);
+    let revision = revision[0].as_document().unwrap();
+    assert_eq!(revision.get_array("$or").unwrap().len(), 2);
+
+    context.lease.admitted_fence = Some(1);
+    context.lease.phase = OpExecPhase::Executing;
+    assert_eq!(
+        filters(&context).0,
+        expected("executing", Bson::Int64(1), vec![live, before_deadline])
+    );
+}
+
+#[test]
+fn a_startup_writes_only_below_its_claimed_parents() {
+    let parents = |facts: [u64; 6]| {
+        let admitted = |held: &[u64; 6], claimed: &[u64; 6], current: &dyn Fn() -> bool| {
+            let equal = |held: &u64, claimed: &u64| held == claimed;
+            let same = (equal, equal, equal, equal);
+            parents_admit(&rows(held), &rows(claimed), same, current)
+        };
+        let asked = Cell::new(false);
+        let current = || {
+            asked.set(true);
+            true
+        };
+        let kept = admitted(&facts, &[1, 2, 3, 4, 5, 6], &current);
+        assert_eq!(kept, asked.get(), "the scope is asked last");
+        assert!(!admitted(&facts, &[1, 2, 3, 4, 5, 6], &|| false));
+        kept
+    };
+    assert!(parents([1, 2, 3, 4, 5, 6]));
+    for changed in 0..6 {
+        let mut facts = [1, 2, 3, 4, 5, 6];
+        facts[changed] = 9;
+        assert!(!parents(facts), "changed fact {changed}");
+    }
+}
+
+fn rows(facts: &[u64; 6]) -> StartupParents<'_, u64, u64, u64, u64> {
+    StartupParents {
+        sandbox_fence: Some(facts[0]),
+        workspace_fence: Some(facts[1]),
+        runtime: &facts[2],
+        home: &facts[3],
+        workspace: &facts[4],
+        worktree: &facts[5],
+    }
+}
+
+/// The parents that the application would read, and the step that it refuses.
+static PARENTS: Mutex<Option<StartupHierarchy>> = Mutex::new(None);
+static REFUSED: Mutex<&str> = Mutex::new("");
+
+impl StartupStore for UnansweredStore {
+    async fn startup_hierarchy<'a>(
+        &'a self,
+        agent: &'a Agent,
+        _: &'a mut ClientSession,
+    ) -> Result<Option<StartupHierarchy>, GuardedWriteError> {
+        assert_eq!(agent.id.as_str(), "agt_fixture");
+        self.effect("read");
+        Ok(PARENTS.lock().unwrap().take())
+    }
+    async fn fence_startup_receiver<'a>(
+        &'a self,
+        agent: &'a AgentId,
+        member: &'a str,
+        epoch: Option<u64>,
+        _: &'a mut ClientSession,
+    ) -> Result<bool, GuardedWriteError> {
+        assert_eq!(
+            (agent.as_str(), member, epoch),
+            ("agt_fixture", "holder", Some(4))
+        );
+        self.effect("fence");
+        Ok(*REFUSED.lock().unwrap() != "fence")
+    }
+    async fn pin_startup_hierarchy<'a>(
+        &'a self,
+        hierarchy: &'a StartupHierarchy,
+        _: &'a mut ClientSession,
+    ) -> Result<bool, GuardedWriteError> {
+        assert_eq!(hierarchy.workspace.id.as_str(), "wks_fixture");
+        self.effect("pin");
+        if *REFUSED.lock().unwrap() == "damaged" {
+            return Err(GuardedWriteError::Invalid("damaged".into()));
+        }
+        Ok(*REFUSED.lock().unwrap() != "pin")
+    }
+}
+
+#[tokio::test]
+async fn the_receiver_is_fenced_before_its_parents_are_pinned() {
+    let (client, _) = server(|_, _| accepted()).await;
+    let store = UnansweredStore::on(client.clone(), true);
+    let mut session = client.start_session().await.unwrap();
+    let mut scope = TransactionScope::start(&mut session).await.unwrap();
+    let (claim, context) = operation();
+    let held = || StartupHierarchy {
+        sandbox: claim.sandbox.clone(),
+        sandbox_fence: claim.sandbox_fence,
+        workspace: claim.workspace.clone(),
+        workspace_fence: claim.workspace_fence,
+        worktree: claim.worktree.clone(),
+    };
+    let mut newer = held();
+    newer.sandbox.revision += 1;
+    let mut moved = held();
+    moved.worktree.revision += 1;
+    let mut fenced = held();
+    fenced.sandbox_fence = Some(7);
+    let all = vec!["read", "fence", "pin"];
+    for (parents, current, refused, pinned, effects) in [
+        (Some(held()), true, "", Ok(true), all.clone()),
+        // Only the named facts of the Sandbox count, not its revision.
+        (Some(newer), true, "", Ok(true), all.clone()),
+        (Some(held()), true, "pin", Ok(false), all.clone()),
+        (Some(held()), true, "damaged", Err(()), all),
+        (
+            Some(held()),
+            true,
+            "fence",
+            Ok(false),
+            vec!["read", "fence"],
+        ),
+        (Some(held()), false, "", Ok(false), vec!["read"]),
+        (Some(moved), true, "", Ok(false), vec!["read"]),
+        (Some(fenced), true, "", Ok(false), vec!["read"]),
+        (None, true, "", Ok(false), vec!["read"]),
+    ] {
+        *PARENTS.lock().unwrap() = parents;
+        *REFUSED.lock().unwrap() = refused;
+        let custody = StartupCustody {
+            claim: &claim,
+            context: &context,
+            scope_is_current: &move || current,
+        };
+        let seen = custody
+            .pin_hierarchy(&store, &mut scope, &claim.agent)
+            .await;
+        assert_eq!(seen.map_err(|_| ()), pinned, "refused {refused:?}");
+        assert_eq!(store.effects(), effects);
     }
 }
