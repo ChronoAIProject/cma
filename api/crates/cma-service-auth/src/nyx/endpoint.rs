@@ -16,7 +16,7 @@ pub struct UrlFields<'a> {
 
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures issuer_url_rule(scheme, host, fields, result)))]
 pub fn accepts_issuer_url(scheme: &str, host: Option<&str>, fields: &UrlFields<'_>) -> bool {
-    let loopback = matches!(host, Some("localhost" | "127.0.0.1" | "[::1]"));
+    let loopback = matches!(host, Some(name) if name == "localhost" || name == "127.0.0.1" || name == "[::1]");
     (scheme == "https" || scheme == "http" && loopback)
         && host.is_some()
         && fields.username.is_empty()
