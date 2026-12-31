@@ -77,8 +77,8 @@ fn provider_custody_keeps_exact_generation_claim_and_controller() {
     assert!(!launch_claim_identity(
         Some(7),
         7,
-        claim(),
-        claim(),
+        &claim(),
+        &claim(),
         "\u{2003} \t"
     ));
     let before = Some(("u", "v"));
