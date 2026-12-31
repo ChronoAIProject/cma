@@ -1238,3 +1238,6 @@ mod transaction_publication;
 mod pause_suspend_source;
 #[path = "boundary/pause_publication.rs"]
 mod pause_publication;
+
+#[path = "boundary/retained_revive_readback.rs"]
+mod retained_revive_readback;

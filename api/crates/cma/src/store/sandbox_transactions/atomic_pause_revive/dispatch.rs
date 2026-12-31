@@ -1,6 +1,7 @@
 use crate::sandbox::worker::fenced_timeout::OperationContext;
 use crate::store::sandbox_mongo::{signed, MongoSandboxStore};
 use crate::store::sandbox_transactions::ApplyError;
+use crate::store::sandboxes::read_sandbox;
 use cma_am_mongo_primitives::guarded::{
     check_fence, transition_with_fence_where, FenceCheck, TransitionOutcome,
 };
@@ -16,11 +17,11 @@ use mongodb::bson::{self, doc};
 use mongodb::options::ReadConcern;
 use mongodb::ClientSession;
 
-use super::readback::retained_snapshot_matches;
 use super::{
     conflict, corrupt, db_unavailable, executing_before_deadline, guarded_error,
     ReviveBatchDispatch,
 };
+use cma_core_store::retained_provider_readback::revive_readback::retained_snapshot_matches;
 
 impl MongoSandboxStore {
     /// Read a persisted replacement receiver only under the live Op 7 attempt.
@@ -255,7 +256,7 @@ impl MongoSandboxStore {
         else {
             return Ok(TransitionOutcome::Superseded);
         };
-        if !retained_snapshot_matches(&row, sandbox)? {
+        if !retained_snapshot_matches(&row, sandbox, read_sandbox)? {
             return Ok(TransitionOutcome::Superseded);
         }
         let serialized =

@@ -2,7 +2,7 @@ use crate::store::agent_commands::binding::REVIVE_TRIGGER_COMMAND;
 use crate::store::agent_stop_runtime::{ReviveClosureEvidence, PAUSE_PROOF};
 use crate::store::sandbox_mongo::{signed, MongoSandboxStore};
 use crate::store::sandbox_transactions::ApplyError;
-use crate::store::sandboxes::sandbox_replacement_fields;
+use crate::store::sandboxes::{read_sandbox, sandbox_replacement_fields};
 use cma_am_mongo_primitives::guarded::FenceCheck;
 use layer2_core::sandbox::lifecycle::{
     ActiveOpLease, AdmissionRequest, MajorOpKind, OpExecPhase, SandboxStatus,
@@ -14,12 +14,12 @@ use mongodb::ClientSession;
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::super::transaction::retained_operation_fields;
-use super::readback::read_revive_authority;
 use super::{
     capture_revive_credential_renewal, conflict, corrupt, db_unavailable, domain_error,
     guarded_error, retained_publication_filter, CurrentRevivePublication, RetainedAgentPublication,
     ReviveCredentialRenewal,
 };
+use cma_core_store::retained_provider_readback::revive_readback::read_revive_authority;
 #[path = "revive/command_settlement.rs"]
 mod command_settlement;
 
@@ -165,7 +165,7 @@ impl MongoSandboxStore {
                 };
             };
             let (current, dispatch) =
-                read_revive_authority(&row, ctx.runtime_generation, dispatch_sha256)?;
+                read_revive_authority(&row, ctx.runtime_generation, dispatch_sha256, read_sandbox)?;
             let rows = self
                 .retained_agents_in_scope(&mut scope, doc! {"sandbox_id": id, "status": "paused"})
                 .await?;

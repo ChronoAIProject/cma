@@ -1,6 +1,7 @@
 use crate::sandbox::worker::fenced_timeout::{Confirmed, OperationContext};
 use crate::store::sandbox_mongo::MongoSandboxStore;
 use crate::store::sandbox_transactions::ApplyError;
+use crate::store::sandboxes::read_sandbox;
 use cma_am_mongo_primitives::guarded::{
     check_fence, transition_with_fence_where, FenceCheck, TransitionOutcome,
 };
@@ -14,11 +15,11 @@ use layer2_core::sandbox::Sandbox;
 use layer3_adapter::RuntimeTransitionPermit;
 use mongodb::bson::{self, doc};
 
-use super::readback::retained_snapshot_matches;
 use super::{
     conflict, corrupt, db_unavailable, domain_error, executing_before_deadline, guarded_error,
     RetainedPermit,
 };
+use cma_core_store::retained_provider_readback::revive_readback::retained_snapshot_matches;
 
 impl MongoSandboxStore {
     /// Reconcile a committed Op 7 Resume before a replacement receiver is
@@ -31,7 +32,11 @@ impl MongoSandboxStore {
         if ctx.lease.phase == OpExecPhase::Executing {
             evidence.insert("op_revive_rollback_suspend_permit", doc! {"$exists": false});
         }
-        let Some((sandbox, row)) = self.read_revive_provider_source(ctx, evidence).await? else {
+        let Some((sandbox, row)) = self
+            .core()
+            .read_revive_provider_source(self, ctx, evidence)
+            .await?
+        else {
             return Ok(None);
         };
         let source = sandbox
@@ -64,7 +69,9 @@ impl MongoSandboxStore {
             return Ok(None);
         };
         let Some((sandbox, row)) = self
+            .core()
             .read_retained_provider_row(
+                self,
                 ctx,
                 MajorOpKind::PauseSandbox,
                 SandboxStatus::Pausing,
@@ -230,7 +237,7 @@ impl MongoSandboxStore {
             else {
                 return Ok(Confirmed::Superseded);
             };
-            if !retained_snapshot_matches(&row, expected)? {
+            if !retained_snapshot_matches(&row, expected, read_sandbox)? {
                 return Ok(Confirmed::Superseded);
             }
             if !provider_image_matches(&row, &source.runtime_version) {
