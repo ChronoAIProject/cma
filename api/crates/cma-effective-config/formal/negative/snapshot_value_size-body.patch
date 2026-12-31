@@ -1,0 +1,7 @@
+--- a/src/snapshot_rules.rs
++++ b/src/snapshot_rules.rs
+@@ -67,3 +67,3 @@
+             }
+-            ValueSize::Other => 40,
++            ValueSize::Other => 41,
+         }

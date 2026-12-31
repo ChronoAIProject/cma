@@ -1,0 +1,7 @@
+--- a/src/observation_rules_spec.rs
++++ b/src/observation_rules_spec.rs
+@@ -171,3 +171,3 @@
+         };
+-        optional_text(fields.source, source) && optional_text(fields.via, via)
++        optional_text(fields.source, source) && (origin == Some(Origin::SecretFile) || optional_text(fields.via, via))
+             && optional_text(fields.bundle, bundle)

@@ -1,0 +1,7 @@
+--- a/src/hosted/acp_settings_rules_spec.rs
++++ b/src/hosted/acp_settings_rules_spec.rs
+@@ -68,3 +68,3 @@
+ pub open spec fn acp_instruction_prefix_bytes_rule(detail: &[u8], matched: bool) -> bool {
+-    matched <==> instruction_method_prefix(detail@)
++    !matched ==> !instruction_method_prefix(detail@)
+ }

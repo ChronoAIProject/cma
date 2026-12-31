@@ -1,0 +1,7 @@
+--- a/src/registry_rows.rs
++++ b/src/registry_rows.rs
+@@ -97,3 +97,3 @@
+         if !validate_descriptor(row) {
+-            return Err(RegistryRefusal::Descriptor(index));
++            return Err(RegistryRefusal::Dependency(index, 0));
+         }

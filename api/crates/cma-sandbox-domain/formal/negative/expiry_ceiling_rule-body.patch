@@ -1,0 +1,7 @@
+--- a/src/key_expiry.rs
++++ b/src/key_expiry.rs
+@@ -25,3 +25,3 @@
+     }
+-    Some((expiry as i64 + 1) * 1_000)
++    Some(expiry as i64 * 1_000)
+ }

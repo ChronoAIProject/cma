@@ -1,0 +1,7 @@
+--- a/src/hosted/acp_settings_rules_spec.rs
++++ b/src/hosted/acp_settings_rules_spec.rs
+@@ -72,3 +72,3 @@
+ pub open spec fn acp_legacy_instruction_error_rule(error: InstructionError, reload: bool) -> bool {
+-    reload <==> ((error.fields, error.code, error.data_fields) == (Some(3usize), Some(-32603i64), Some(1usize))
++    !reload ==> !((error.fields, error.code, error.data_fields) == (Some(3usize), Some(-32603i64), Some(1usize))
+         && same_text(error.message, "Internal error")

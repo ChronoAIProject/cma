@@ -1,0 +1,7 @@
+--- a/src/auth/owner_renewal_rules.rs
++++ b/src/auth/owner_renewal_rules.rs
+@@ -36,3 +36,3 @@
+     match authority_id {
+-        Some(id) => terminal && !operation_in_flight && id.starts_with(&prefix),
++        Some(id) => terminal && id.starts_with(&prefix),
+         None => false,

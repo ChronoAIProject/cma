@@ -410,4 +410,22 @@ pub open spec fn lease_event_rule(outcome: &Result<bool, LeaseRefusal>, result: 
     &&& !(result is Discarded)
 }
 
+pub open spec fn queue_poll_order_rule(order: Seq<QueuePoll>) -> bool {
+    order =~= seq![QueuePoll::Withdrawal, QueuePoll::Deadline, QueuePoll::Permit]
+}
+
+pub open spec fn queue_result_rule<T>(attempt: Result<T, QueueRefusal>, result: Result<T, Refusal>) -> bool {
+    &&& (result is Ok) <==> (attempt is Ok)
+    &&& (result is Ok ==> result->Ok_0 == attempt->Ok_0)
+    &&& (result == Err(Refusal::Draining)) <==> (attempt == Err(QueueRefusal::Withdrawn))
+    &&& (result == Err(Refusal::Limited(1))) <==> (
+        attempt == Err(QueueRefusal::Capacity) || attempt == Err(QueueRefusal::TimedOut)
+    )
+}
+
+pub open spec fn anonymous_charge_rule<T>(permit: T, wait: Option<u64>, result: Result<T, Refusal>) -> bool {
+    &&& (result == Ok(permit)) <==> (wait is None)
+    &&& (wait is Some ==> result == Err(Refusal::Limited(wait->Some_0)))
+}
+
 }

@@ -108,6 +108,8 @@ pub(super) struct ReceiverBackend {
     replies: Mutex<VecDeque<(ReceiverEffect, Reply)>>,
     delayed_mutation_refused_at_ms: Mutex<Option<i64>>,
     calls: Mutex<Vec<ReceiverCall>>,
+    attached_settings: Mutex<Vec<layer3_adapter::RetainedAgentSettings>>,
+    retained_choice_reply: Mutex<Option<layer3_adapter::RetainedChoiceRestore>>,
     mutations: Mutex<Vec<HostedMutation>>,
     sign_in: std::sync::OnceLock<BlockedOpen>,
 }
@@ -119,6 +121,8 @@ impl ReceiverBackend {
             replies: Mutex::default(),
             delayed_mutation_refused_at_ms: Mutex::default(),
             calls: Mutex::default(),
+            attached_settings: Mutex::default(),
+            retained_choice_reply: Mutex::default(),
             mutations: Mutex::default(),
             sign_in: std::sync::OnceLock::new(),
         }
@@ -192,6 +196,19 @@ impl ReceiverBackend {
             },
         ));
         (entered, release)
+    }
+
+    pub(super) fn track_retained_choices(&self) {
+        self.reply_to_retained_choices(layer3_adapter::RetainedChoiceRestore::Applied);
+    }
+
+    pub(super) fn reply_to_retained_choices(&self, reply: layer3_adapter::RetainedChoiceRestore) {
+        self.attached_settings.lock().unwrap().clear();
+        *self.retained_choice_reply.lock().unwrap() = Some(reply);
+    }
+
+    pub(super) fn attached_settings(&self) -> Vec<layer3_adapter::RetainedAgentSettings> {
+        self.attached_settings.lock().unwrap().clone()
     }
 
     pub(super) fn count(&self, effect: ReceiverEffect) -> usize {
@@ -376,10 +393,21 @@ impl HostedBackend for ReceiverBackend {
             }) => Some((entered, release)),
             _ => None,
         };
-        let channel = self
+        let restore = *self.retained_choice_reply.lock().unwrap();
+        let requested_choices = settings
+            .retained_settings
+            .as_ref()
+            .is_some_and(|choices| choices.reopened_before_attach && choices.model.is_some());
+        if let Some(choices) = settings.retained_settings.as_ref() {
+            self.attached_settings.lock().unwrap().push(choices.clone());
+        }
+        let mut channel = self
             .backend
             .attach_agent(handle, slot, fence, conversation_id, cwd, settings, updates)
             .await?;
+        if let Some(outcome) = restore.filter(|_| requested_choices) {
+            channel.input = channel.input.with_fixture_restored_choices(outcome);
+        }
         if let Some((entered, release)) = pause_reply {
             entered.notify_one();
             release.notified().await;

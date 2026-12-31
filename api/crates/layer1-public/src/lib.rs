@@ -119,10 +119,11 @@ use cma_api_rest::{
     parse_entry_timestamp, profile_page_limit, profile_reader_allowed, public_trigger_id,
     publish_activity_fields, read_idempotent_body, redeem_taken_attachment_ticket,
     require_idempotency_key, reservation, revision_reader_allowed, runtime_update,
-    scrub_request_activity, selected_path, single_header, subject_header, ticket_remaining_live,
-    transcript_continuation, transfer_charge, unpooled_reserve, verify_launch_subject,
-    worker_answer, worker_digest_request, worker_refusal, ExpectedSubjectError, OutcomeCodeEdit,
-    RequestActivity, RequestActivityPlan, TakenAttachmentTicket, WorkerAnswer,
+    sandbox_renewal_event, sandbox_renewal_expiry, scrub_request_activity, selected_path,
+    single_header, subject_header, ticket_remaining_live, transcript_continuation, transfer_charge,
+    unpooled_reserve, verify_launch_subject, worker_answer, worker_digest_request, worker_refusal,
+    ExpectedSubjectError, OutcomeCodeEdit, RequestActivity, RequestActivityPlan,
+    TakenAttachmentTicket, WorkerAnswer,
 };
 
 #[cfg(test)]

@@ -83,6 +83,13 @@ export function agentTransportJournal(
   return new AgentTransportJournal(storage, identity, agent, makeKey);
 }
 
+export function readRetainedAgentTransport(storage: BrowserStorage, user: string, agent: string) {
+  const identity = readIdentity(storage);
+  return identity?.user === user
+    ? new AgentTransportJournal(storage, identity, agent, () => crypto.randomUUID()).selected()
+    : undefined;
+}
+
 export function readRetainedPromptIntent(storage: BrowserStorage, user: string, agent: string) {
   const identity = readIdentity(storage);
   if (!user || !agent || identity?.user !== user) return undefined;

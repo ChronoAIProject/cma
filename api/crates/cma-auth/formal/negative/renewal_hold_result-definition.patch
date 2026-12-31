@@ -1,0 +1,8 @@
+--- a/src/auth/owner_renewal_rules_spec.rs
++++ b/src/auth/owner_renewal_rules_spec.rs
+@@ -84,4 +84,4 @@
+     &&& (failure == 2 ==> hold.retry_at_ms as int == renewal_deadline(now_ms, 120000))
+     &&& (failure == 3 ==> hold.retry_at_ms as int == renewal_deadline(now_ms, 300000))
+-    &&& (failure >= 4 ==> hold.retry_at_ms as int == renewal_deadline(now_ms, 900000))
++    &&& (failure >= 4 ==> hold.retry_at_ms as int <= renewal_deadline(now_ms, 900000))
+ }

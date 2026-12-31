@@ -1,0 +1,7 @@
+--- a/src/snapshot_rules.rs
++++ b/src/snapshot_rules.rs
+@@ -15,3 +15,3 @@
+ pub fn registry_names_distinct(unique: usize, descriptors: usize) -> bool {
+-    unique == descriptors
++    unique <= descriptors
+ }

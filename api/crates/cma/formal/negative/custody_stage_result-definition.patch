@@ -1,0 +1,11 @@
+--- a/src/store/outbox_debts/worker/custody_policy_spec.rs
++++ b/src/store/outbox_debts/worker/custody_policy_spec.rs
+@@ -2,7 +2,7 @@
+
+ pub open spec fn custody_stage_result<E>(staged: Result<bool, E>, result: StageStep<E>) -> bool {
+     match staged {
+-        Ok(ready) => if ready { result is Commit } else { result == StageStep::Abort(None) },
++        Ok(ready) => (ready || !ready) && result is Commit,
+         Err(error) => result == StageStep::Abort(Some(error)),
+     }
+ }

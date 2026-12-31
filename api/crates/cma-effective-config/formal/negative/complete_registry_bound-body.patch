@@ -1,0 +1,7 @@
+--- a/src/snapshot_rules.rs
++++ b/src/snapshot_rules.rs
+@@ -120,3 +120,3 @@
+     if event_fits(bytes, 0) {
+-        Some(bytes)
++        Some(bytes.saturating_sub(1024))
+     } else {
