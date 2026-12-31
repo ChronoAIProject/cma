@@ -19,7 +19,9 @@ use super::{
     guarded_error, retained_publication_filter, CurrentRevivePublication, RetainedAgentPublication,
     ReviveCredentialRenewal,
 };
-use cma_core_store::retained_provider_readback::revive_readback::read_revive_authority;
+use cma_core_store::retained_provider_readback::revive_readback::{
+    executing_before_deadline, read_revive_authority,
+};
 use cma_core_store::sandbox_transactions::revive_command_settlement::{
     settle_published_revive_commands, PublishedRevive,
 };
@@ -138,7 +140,7 @@ impl MongoSandboxStore {
                 true,
             )
             .map_err(ApplyError::Domain)?;
-            predicate.insert("$and", [super::executing_before_deadline()]);
+            predicate.insert("$and", [executing_before_deadline()]);
             let current_row = scope
                 .find_one(&self.sandboxes, predicate)
                 .await

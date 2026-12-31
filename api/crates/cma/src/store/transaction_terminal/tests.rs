@@ -112,7 +112,7 @@ async fn quarantined_session_emits_single_kill_releases_permit_and_withholds_lsi
                         // duplicate kill for the quarantined session.
                         let inner_guard = super::TerminalSession::borrow(session.as_mut()).await.unwrap();
                         assert!(
-                            inner_guard.spare.is_none(),
+                            inner_guard.spare().is_none(),
                             "inner cancellation must defer to the owning QuarantineScope"
                         );
                         drop(inner_guard);
@@ -120,7 +120,7 @@ async fn quarantined_session_emits_single_kill_releases_permit_and_withholds_lsi
 
                         // A distinct session in the same task remains guarded normally.
                         let other_guard = super::TerminalSession::borrow(&mut unrelated).await.unwrap();
-                        assert!(other_guard.spare.is_some());
+                        assert!(other_guard.spare().is_some());
                         other_guard.disarm();
 
                         // Timeout path: quarantine spawns one kill holding the owned
