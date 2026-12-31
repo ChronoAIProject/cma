@@ -17,7 +17,7 @@ use crate::operation_queue::rules::{queue_settlement, Item, QueueSettlement};
 
 use super::agent_operation_dispatch::{operation_log, PreWriteRollback, PreparedAgentOperation};
 use super::agent_operation_service::{operation_store_error, MAX_OPERATION_COMMIT_RETRIES};
-use layer2_core::sandbox::agent_io::{command_dispatch_guard, trigger_dispatch_guard};
+use layer2_core::sandbox::agent_io::{command_dispatch_guard, trigger_dispatch_guard, InterruptTiming};
 use layer2_core::sandbox::{
     confirmed_settings, settings_request_input_guard, settings_restore_input_guard, ReconnectOnDrop,
 };
@@ -61,7 +61,7 @@ impl AgentOperationService {
     pub(super) async fn dispatch_timed(
         &self,
         prepared: PreparedAgentOperation,
-        timing: Option<&mut super::agent_io::InterruptTiming<'_>>,
+        timing: Option<&mut InterruptTiming<'_>>,
     ) -> Result<AgentOperationReceipt, AgentOperationError> {
         self.dispatch_with_recovery(prepared, timing, None).await
     }
@@ -70,7 +70,7 @@ impl AgentOperationService {
     pub(super) async fn dispatch_with_recovery(
         &self,
         prepared: PreparedAgentOperation,
-        mut timing: Option<&mut super::agent_io::InterruptTiming<'_>>,
+        mut timing: Option<&mut InterruptTiming<'_>>,
         recovery: Option<&mut ReconnectOnDrop>,
     ) -> Result<AgentOperationReceipt, AgentOperationError> {
         if let Some(timer) = timing.as_deref_mut() {

@@ -100,7 +100,8 @@ pub use execution_authority::{CommandExecutionAuthorization, CommandExecutionFen
 pub use external_event::{external_event_key, ExternalEventContext, MAX_EXTERNAL_EVENT_BYTES};
 pub use input::{AgentAttachmentReference, AgentContent, AgentInput};
 mod preparation_diagnostics;
-pub(super) use preparation_diagnostics::InterruptTiming;
+#[doc(hidden)]
+pub use preparation_diagnostics::InterruptTiming;
 pub use preparation_diagnostics::{
     command_access_error_kind, observe_command_preparation, InterruptBindReject,
     INTERRUPT_TIMING_TARGET,

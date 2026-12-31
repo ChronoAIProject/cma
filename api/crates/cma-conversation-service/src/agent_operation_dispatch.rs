@@ -1,5 +1,6 @@
 use layer3_adapter::{ContentBlock, ConversationInput, PermissionDecision, PermissionLocator};
 pub(super) use layer2_core::sandbox::{new_operation, operation_log};
+use layer2_core::sandbox::agent_io::InterruptTiming;
 
 use crate::{now_rfc3339, RuntimeCapability};
 use crate::operation_admission::rules::{
@@ -269,7 +270,7 @@ impl AgentOperationService {
         &self,
         current: Agent,
         parent: SandboxMutationGuard,
-        timing: &mut super::agent_io::InterruptTiming<'_>,
+        timing: &mut InterruptTiming<'_>,
     ) -> Result<PreparedAgentOperation, AgentOperationError> {
         let turn_sequence = active_turn(&current)?;
         let target = runtime_target(&current)?;

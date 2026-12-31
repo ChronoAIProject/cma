@@ -1,4 +1,5 @@
 use std::sync::Arc;
+use layer2_core::sandbox::agent_io::InterruptTiming;
 
 use crate::operation_admission::rules::{
     active_turn, first_message_reservation, message_dispatch, message_status, operation_available,
@@ -317,8 +318,8 @@ impl AgentOperationService {
         admitted: Option<&super::agent_io::AdmittedAgentCommand>,
     ) -> Result<AgentOperationReceipt, AgentOperationError> {
         self.require_owner_authority(caller)?;
-        let mut timing = super::agent_io::InterruptTiming::new(self.command_claim.as_ref());
-        timing.queue_deadline = admitted.map(|command| command.queue_deadline.as_str());
+        let mut timing = InterruptTiming::new(self.command_claim.as_ref());
+        timing.set_queue_deadline(admitted.map(|command| command.queue_deadline.as_str()));
         // The first bind validates the issuing snapshot in the transaction.
         // A conflict must fetch a new snapshot. The writer always reauthorizes.
         let snapshot = admitted.and_then(|command| {
