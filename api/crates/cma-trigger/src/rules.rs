@@ -2301,16 +2301,19 @@ pub fn worker_effect_result_id(kind: WorkerEffectKind, value: &str) -> bool {
 }
 
 // Rule — A child effect is deferred only by the exact active owner's Sandbox with a live checkpoint.
-#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures effect_checkpoint_result(expected_id, expected_owner, observed_id, observed_owner, active, capture, r)))]
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures effect_checkpoint_result(expected_id, expected_owner, observed_id, observed_owner, status, capture, r)))]
 pub fn worker_checkpoint_matches(
     expected_id: &str,
     expected_owner: &str,
     observed_id: &str,
     observed_owner: &str,
-    active: bool,
+    status: SandboxStatus,
     capture: bool,
 ) -> bool {
-    active && capture && expected_id == observed_id && expected_owner == observed_owner
+    matches!(status, SandboxStatus::Active)
+        && capture
+        && expected_id == observed_id
+        && expected_owner == observed_owner
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]

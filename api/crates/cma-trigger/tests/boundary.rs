@@ -2218,17 +2218,21 @@ fn worker_effect_evidence_is_kind_and_owner_bound() {
         assert!(worker_effect_result_id(kind, "sbx_a"));
         assert!(!worker_effect_result_id(kind, "wks_a"));
     }
+    use cma_sandbox_domain::status::SandboxStatus;
     assert!(!worker_checkpoint_matches(
-        "sandbox", "owner-a", "sandbox", "owner-b", true, true
+        "sandbox", "owner-a", "sandbox", "owner-b", SandboxStatus::Active, true,
     ));
     assert!(!worker_checkpoint_matches(
-        "sandbox", "owner-a", "other", "owner-a", true, true
+        "sandbox", "owner-a", "other", "owner-a", SandboxStatus::Active, true,
     ));
     assert!(!worker_checkpoint_matches(
-        "sandbox", "owner-a", "sandbox", "owner-a", false, true
+        "sandbox", "owner-a", "sandbox", "owner-a", SandboxStatus::Paused, true,
+    ));
+    assert!(!worker_checkpoint_matches(
+        "sandbox", "owner-a", "sandbox", "owner-a", SandboxStatus::Active, false,
     ));
     assert!(worker_checkpoint_matches(
-        "sandbox", "owner-a", "sandbox", "owner-a", true, true
+        "sandbox", "owner-a", "sandbox", "owner-a", SandboxStatus::Active, true,
     ));
     use WorkerEffectState::*;
     assert!(!worker_effect_dispatchable(Applied));

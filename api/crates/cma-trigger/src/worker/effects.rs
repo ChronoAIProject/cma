@@ -206,7 +206,7 @@ impl LaunchWorker {
                 launch.owner.as_str(),
                 sandbox.id.as_str(),
                 sandbox.owner.as_str(),
-                sandbox.status == layer2_core::sandbox::SandboxStatus::Active,
+                sandbox.status,
                 sandbox.lifecycle.checkpoint_capture.is_some(),
             )
         }))

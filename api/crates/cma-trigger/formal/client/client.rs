@@ -950,11 +950,16 @@ pub fn check_worker_effect_result_id() {
     assert(!bare);
 }
 
-pub fn check_worker_checkpoint_matches() {
-    let foreign = worker_checkpoint_matches("sandbox", "owner-a", "sandbox", "owner-b", true, true);
-    assert(!foreign); // checks effect_checkpoint_result with check_worker_checkpoint_matches in worker_effect_evidence_is_kind_and_owner_bound
-    let owned = worker_checkpoint_matches("sandbox", "owner-a", "sandbox", "owner-a", true, true);
+pub fn check_worker_checkpoint_matches(status: cma_sandbox_domain::status::SandboxStatus) {
+    use cma_sandbox_domain::status::SandboxStatus;
+    let paused = worker_checkpoint_matches("sandbox", "owner-a", "sandbox", "owner-a", SandboxStatus::Paused, true);
+    assert(!paused); // checks effect_checkpoint_result with check_worker_checkpoint_matches in worker_effect_evidence_is_kind_and_owner_bound
+    let foreign = worker_checkpoint_matches("sandbox", "owner-a", "sandbox", "owner-b", SandboxStatus::Active, true);
+    assert(!foreign);
+    let owned = worker_checkpoint_matches("sandbox", "owner-a", "sandbox", "owner-a", SandboxStatus::Active, true);
     assert(owned);
+    let observed = worker_checkpoint_matches("sandbox", "owner-a", "sandbox", "owner-a", status, true);
+    assert(observed == (status == SandboxStatus::Active));
 }
 
 pub fn check_worker_effect_dispatchable() {

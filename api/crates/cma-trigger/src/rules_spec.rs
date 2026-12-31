@@ -718,8 +718,8 @@ pub open spec fn effect_result_id_result(kind: WorkerEffectKind, value: &str, re
     &&& result ==> !has_control
 }
 
-pub open spec fn effect_checkpoint_result(expected_id: &str, expected_owner: &str, observed_id: &str, observed_owner: &str, active: bool, capture: bool, result: bool) -> bool {
-    !result == (!active || !capture || expected_id@ != observed_id@ || expected_owner@ != observed_owner@)
+pub open spec fn effect_checkpoint_result(expected_id: &str, expected_owner: &str, observed_id: &str, observed_owner: &str, status: SandboxStatus, capture: bool, result: bool) -> bool {
+    !result == (status != SandboxStatus::Active || !capture || expected_id@ != observed_id@ || expected_owner@ != observed_owner@)
 }
 
 pub open spec fn worker_dispatch_result(state: WorkerEffectState, result: bool) -> bool {
