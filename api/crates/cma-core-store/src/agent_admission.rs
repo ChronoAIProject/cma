@@ -19,7 +19,9 @@ use mongodb::{
 use crate::agent_admission_errors::ApplyError;
 
 pub mod commit;
+pub mod first_command;
 pub mod records;
+pub mod reuse_publication;
 pub mod rules;
 use rules::{
     exact_artifact, insert_refusal, replay_input_matches, session_reads_snapshot,
