@@ -16,11 +16,14 @@ use super::rules::{
     parents_prove_recovery, predecessor_fence, recovery_is_visible, workspace_lock_terms,
     worktree_lock_terms, AgentWrite, LockTerm, RecoveredAgent, RecoveryCaller, RecoveryParents,
 };
-use super::{RecoveredPublication, WorktreeRecoveryPort};
+use super::{RecoveredPublication, RecoveryReaders, RecoveryWriter};
 use crate::agent_log_segments::{
     publication, read_format, transaction_scope::TransactionScope, TransactionLogError,
 };
-use crate::agent_log_storage::publication_admission::PublicationIdentity;
+use crate::agent_log_storage::{
+    legacy_append::carry_integrity_for_revision, publication_admission::PublicationIdentity,
+};
+use crate::conversation_checkpoint_storage::carry_fields as carry_checkpoint_fields;
 use crate::sandbox_storage::{agent_records::agent_replacement_fields, record_bson, signed};
 use crate::work_lease_update::{replacement, OWN_RUNTIME_VERSIONS};
 use crate::work_schema::envelope::query;
@@ -77,17 +80,18 @@ pub struct Snapshot {
 }
 
 // formal: core — Read the Agent for a caller who may see it, then its Worktree, Workspace and Sandbox. | MongoDB transaction and BSON | Each record comes from its own reader. An absent parent is a recovery conflict. | agent_worktree_recovery::rules::recovery_is_visible
-pub async fn load<P: WorktreeRecoveryPort>(
+pub async fn load(
     store: &CoreStore,
     id: &AgentId,
     caller: &Caller,
+    readers: RecoveryReaders,
     scope: &mut TransactionScope<'_>,
 ) -> Result<Snapshot, ApplyError> {
     let document = scope
         .find_one(&store.agents(), doc! {"_id":id.as_str()})
         .await?
         .ok_or(Domain::NotFound)?;
-    let agent = P::read_agent(&document)?;
+    let agent = (readers.agent)(&document)?;
     if !recovery_is_visible(RecoveryCaller {
         controls_any: caller.authorization.allows(Capability::ControlAnySandbox),
         uses_own: caller.authorization.allows(Capability::UseOwnSandboxes),
@@ -119,7 +123,7 @@ pub async fn load<P: WorktreeRecoveryPort>(
         agent,
         worktree: read_worktree(&worktree)?,
         workspace: read_workspace(&workspace)?,
-        sandbox: P::read_sandbox(&sandbox)?,
+        sandbox: (readers.sandbox)(&sandbox)?,
     })
 }
 
@@ -237,14 +241,14 @@ pub async fn fence_parents(
 }
 
 // formal: core — Write the Agent, the kept Worktree, the Workspace and the new Worktree of one plan. | MongoDB transaction and the Agent log writer of the application | Each update must match the row that was read. Also decided by agent_worktree_recovery::rules::predecessor_fence, worktrees::rules::cas_matched_one. | agent_worktree_recovery::rules::agent_write
-pub async fn replace<P: WorktreeRecoveryPort>(
+pub async fn replace<C: Sync>(
     store: &CoreStore,
-    port: &P,
+    writer: &RecoveryWriter<'_, C>,
     current: &Snapshot,
     next: &AgentWorktreeRecoveryMutation,
     scope: &mut TransactionScope<'_>,
 ) -> Result<(), ApplyError> {
-    let mut agent = P::failed_agent_filter(
+    let mut agent = (writer.failed_agent_filter)(
         current.agent.id.as_str(),
         predecessor_fence(current.agent.operation_fence()),
         agent_filter(&current.row, &current.agent)?,
@@ -253,7 +257,7 @@ pub async fn replace<P: WorktreeRecoveryPort>(
     let successor = next.agent.operation_lease().ok_or(Domain::Conflict)?;
     let mut agent_fields = agent_replacement_fields(&next.agent)?;
     agent_fields.insert("op_lease", record_bson(successor).map_err(Domain::Corrupt)?);
-    P::carry_checkpoint(&current.row, &current.agent, &next.agent, &mut agent_fields)?;
+    carry_checkpoint_fields(&current.row, &current.agent, &next.agent, &mut agent_fields)?;
     match agent_write(read_format(&current.row)?) {
         AgentWrite::Publication => {
             let operation = PublicationIdentity {
@@ -272,11 +276,16 @@ pub async fn replace<P: WorktreeRecoveryPort>(
                 filter: agent,
                 fields: agent_fields,
             };
-            port.publish(scope, publication).await?;
+            (writer.publish)(writer.store, scope, publication).await?;
         }
         AgentWrite::Replacement => {
             agent.insert("document_schema_version", DOCUMENT_SCHEMA_VERSION);
-            P::carry_integrity(&current.row, &current.agent, &next.agent, &mut agent_fields)?;
+            carry_integrity_for_revision(
+                &current.row,
+                &current.agent,
+                &next.agent,
+                &mut agent_fields,
+            )?;
             let result = scope
                 .update_one(&store.agents(), agent, doc! {"$set":agent_fields})
                 .await?;
@@ -318,9 +327,10 @@ pub async fn replace<P: WorktreeRecoveryPort>(
 
 /// Prove the exact change of an uncertain commit at one durable snapshot.
 // formal: core — Accept the stored Agent only when all five records prove the written recovery. | MongoDB snapshot session and domain equality | Worktree equality compares both Worktrees. Also decided by agent_worktree_recovery::rules::parents_prove_recovery. | agent_worktree_recovery::rules::agent_proves_recovery
-pub async fn reconcile<P: WorktreeRecoveryPort>(
+pub async fn reconcile(
     client: &Client,
     store: &CoreStore,
+    readers: RecoveryReaders,
     expected: &AgentWorktreeRecoveryMutation,
     timestamp: Timestamp,
 ) -> Result<Agent, Domain> {
@@ -338,7 +348,7 @@ pub async fn reconcile<P: WorktreeRecoveryPort>(
             .session(&mut session)
             .await?
             .ok_or(Domain::WorktreeRecoveryConflict)?;
-        let current = P::read_agent(&document)?;
+        let current = (readers.agent)(&document)?;
         let retained = store
             .worktree_rows()
             .find_one(doc! {"_id":expected.retained_worktree.id.as_str()})
@@ -368,7 +378,7 @@ pub async fn reconcile<P: WorktreeRecoveryPort>(
             .session(&mut session)
             .await?
             .ok_or(Domain::WorktreeRecoveryConflict)?;
-        let sandbox = P::read_sandbox(&sandbox)?;
+        let sandbox = (readers.sandbox)(&sandbox)?;
         let found = RecoveryParents {
             workspace: workspace.id.as_str(),
             workspace_owner: workspace.owner.as_str(),
@@ -391,7 +401,7 @@ pub async fn reconcile<P: WorktreeRecoveryPort>(
             return Err(Domain::WorktreeRecoveryConflict.into());
         }
         let evidence = RecoveredAgent {
-            same_agent: P::same_agent(&current, &expected.agent),
+            same_agent: (readers.same_agent)(&current, &expected.agent),
             revision: current.revision,
             written_revision: expected.agent.revision,
             same_lease: current.operation_lease() == expected.agent.operation_lease(),

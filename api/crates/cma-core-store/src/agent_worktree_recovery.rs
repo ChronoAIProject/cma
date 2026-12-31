@@ -49,54 +49,52 @@ pub struct RecoveredPublication<'a> {
     pub fields: Document,
 }
 
-/// What the application lends: its readers, its live count, the evidence that it carries and its log writer.
-pub trait WorktreeRecoveryPort: Sync + 'static {
-    fn read_agent(document: &Document) -> Result<Agent, SandboxStoreError>;
-    fn read_sandbox(document: &Document) -> Result<Sandbox, SandboxStoreError>;
+/// Read the stored records of a recovery and compare an Agent with the one that was written.
+#[derive(Clone, Copy)]
+pub struct RecoveryReaders {
+    pub agent: fn(&Document) -> Result<Agent, SandboxStoreError>,
+    pub sandbox: fn(&Document) -> Result<Sandbox, SandboxStoreError>,
     /// Compare every field that an Agent keeps for its whole life.
-    fn same_agent(current: &Agent, expected: &Agent) -> bool;
-    /// Count the live Agents of one Workspace in the caller's transaction.
-    fn live_agents<'a>(
-        &'a self,
-        scope: &'a mut TransactionScope<'_>,
-        sandbox: &'a SandboxId,
-        workspace: &'a WorkspaceId,
-    ) -> BoxFuture<'a, Result<u64, TransactionLogError>>;
-    /// Guard a Failed Agent by its last fence.
-    fn failed_agent_filter(
-        id: &str,
-        fence: Option<u64>,
-        predicate: Document,
-    ) -> Result<Document, String>;
-    fn carry_checkpoint(
-        row: &Document,
-        current: &Agent,
-        next: &Agent,
-        fields: &mut Document,
-    ) -> Result<(), SandboxStoreError>;
-    fn carry_integrity(
-        row: &Document,
-        current: &Agent,
-        next: &Agent,
-        fields: &mut Document,
-    ) -> Result<(), SandboxStoreError>;
-    fn publish<'a>(
-        &'a self,
-        scope: &'a mut TransactionScope<'_>,
-        publication: RecoveredPublication<'a>,
-    ) -> BoxFuture<'a, Result<(), TransactionLogError>>;
-    /// Finish the proof of an uncertain commit even when the caller goes away.
-    fn settle(
-        proof: BoxFuture<'static, Result<Agent, Domain>>,
-    ) -> BoxFuture<'static, Result<Result<Agent, Domain>, String>>;
+    pub same_agent: fn(&Agent, &Agent) -> bool,
 }
 
+/// Count the live Agents of one Workspace in the caller's transaction.
+pub type CountLiveAgents<C> = for<'a, 's> fn(
+    &'a C,
+    &'a mut TransactionScope<'s>,
+    &'a SandboxId,
+    &'a WorkspaceId,
+) -> BoxFuture<'a, Result<u64, TransactionLogError>>;
+
+/// Write a recovered Agent through the writer of the segmented Agent log.
+pub type PublishRecovery<C> = for<'a, 's> fn(
+    &'a C,
+    &'a mut TransactionScope<'s>,
+    RecoveredPublication<'a>,
+) -> BoxFuture<'a, Result<(), TransactionLogError>>;
+
+/// What the write of a recovered Agent borrows from the application. `C` is its store.
+pub struct RecoveryWriter<'c, C> {
+    pub store: &'c C,
+    pub live_agents: CountLiveAgents<C>,
+    /// Guard a Failed Agent by its last fence.
+    pub failed_agent_filter: fn(&str, Option<u64>, Document) -> Result<Document, String>,
+    pub publish: PublishRecovery<C>,
+}
+
+/// Finish the proof of an uncertain commit even when the caller goes away.
+pub type SettleRecovery = fn(
+    BoxFuture<'static, Result<Agent, Domain>>,
+) -> BoxFuture<'static, Result<Result<Agent, Domain>, String>>;
+
 // formal: core — Commit one recovery in at most sixteen attempts and prove an uncertain commit. | MongoDB client, session and task-local work authority | The Kit reports the label of a driver error and the outcome of the commit. Also decided by agent_worktree_recovery::rules::uncertain_commit. | agent_worktree_recovery::rules::attempt_end
-pub async fn begin<P: WorktreeRecoveryPort>(
+pub async fn begin<C: Sync>(
     client: &Client,
     store: &CoreStore,
-    port: &P,
     request: RecoveryRequest<'_>,
+    readers: RecoveryReaders,
+    writer: RecoveryWriter<'_, C>,
+    settle: SettleRecovery,
 ) -> Result<Agent, Domain> {
     let mut last_error = None;
     for attempt in 0..RECOVERY_ATTEMPTS {
@@ -117,7 +115,7 @@ pub async fn begin<P: WorktreeRecoveryPort>(
                 return Err(unavailable(error));
             }
         };
-        let result = apply(store, port, request, &mut scope).await;
+        let result = apply(store, request, readers, &writer, &mut scope).await;
         let session = scope.release();
         let (agent, mutation) = match result {
             Ok(value) => value,
@@ -154,8 +152,8 @@ pub async fn begin<P: WorktreeRecoveryPort>(
                     )),
                     UncertainCommit::Prove { written, at } => {
                         let (client, store) = (client.clone(), store.clone());
-                        P::settle(Box::pin(async move {
-                            records::reconcile::<P>(&client, &store, &written, at).await
+                        settle(Box::pin(async move {
+                            records::reconcile(&client, &store, readers, &written, at).await
                         }))
                         .await
                         .map_err(Domain::Unavailable)?
@@ -172,13 +170,14 @@ pub async fn begin<P: WorktreeRecoveryPort>(
 }
 
 // formal: core — Plan the recovery on the read records, fence the parents and write the plan. | MongoDB transaction and domain aggregates | plan_agent_worktree_recovery admits, replays or refuses. A replay ends before the count and the fences. | agent_worktree_recovery::rules::counted_agents
-async fn apply<P: WorktreeRecoveryPort>(
+async fn apply<C: Sync>(
     store: &CoreStore,
-    port: &P,
     request: RecoveryRequest<'_>,
+    readers: RecoveryReaders,
+    writer: &RecoveryWriter<'_, C>,
     scope: &mut TransactionScope<'_>,
 ) -> Result<(Agent, Option<AgentWorktreeRecoveryMutation>), ApplyError> {
-    let current = records::load::<P>(store, request.agent, request.caller, scope).await?;
+    let current = records::load(store, request.agent, request.caller, readers, scope).await?;
     let plan = |live_agents| {
         plan_agent_worktree_recovery(
             AgentWorktreeRecoveryContext {
@@ -200,15 +199,15 @@ async fn apply<P: WorktreeRecoveryPort>(
         return Ok((current.agent, None));
     }
     records::fence_parents(store, &current, scope).await?;
-    let live = port
-        .live_agents(
-            scope,
-            &current.agent.sandbox_id,
-            &current.agent.workspace_id,
-        )
-        .await?;
+    let live = (writer.live_agents)(
+        writer.store,
+        scope,
+        &current.agent.sandbox_id,
+        &current.agent.workspace_id,
+    )
+    .await?;
     let mutation = plan(counted_agents(live))?.ok_or(Domain::WorktreeRecoveryConflict)?;
-    records::replace(store, port, &current, &mutation, scope).await?;
+    records::replace(store, writer, &current, &mutation, scope).await?;
     Ok((mutation.agent.clone(), Some(mutation)))
 }
 

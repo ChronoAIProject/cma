@@ -1,9 +1,14 @@
+use super::agent_log_conversation::{checkpoint, holding};
+use super::agent_log_legacy_proof::checkpoint as audited;
 use super::played_server::{self, aborted, page, refused, sent, take, uncertain, Server};
 use super::{retained_decisions, workspace_removal_children::workspace as sample_workspace};
-use cma_core_store::agent_log_segments::{
-    transaction_scope::TransactionScope, TransactionLogError, FORMAT,
+use cma_core_store::agent_log_segments::FORMAT;
+use cma_core_store::agent_log_storage::{
+    legacy_append::{empty_summary, integrity_document},
+    parse_integrity, INTEGRITY_FIELD,
 };
 use cma_core_store::agent_worktree_recovery::{records::*, rules::*, *};
+use cma_core_store::conversation_checkpoint_storage;
 use cma_core_store::workspaces::workspace_document;
 use cma_core_store::worktrees::worktree_document;
 use cma_core_store::CoreStore;
@@ -14,9 +19,7 @@ use layer2_core::sandbox::{
     AgentWorktreeRecoveryContext, AgentWorktreeRecoveryMutation, Sandbox, SandboxStatus,
     TypedFailure, Workspace, WorkspaceStatus, Worktree, WorktreeStatus,
 };
-use layer2_core::{
-    AgentId, Authorization, Caller, Capability, SandboxId, SubjectId, WorkspaceId, WorktreeId,
-};
+use layer2_core::{AgentId, Authorization, Caller, Capability, SubjectId, WorktreeId};
 use mongodb::bson::{doc, serialize_to_bson, Document, Timestamp};
 use mongodb::Client;
 use std::sync::Mutex;
@@ -167,96 +170,67 @@ impl Fixture {
             successor: &WorktreeId("wkt_new".into()),
             now: NOW,
         };
-        begin(&self.client, &self.store, self, request).await
+        let settle = |proof: BoxFuture<'static, _>| -> BoxFuture<'static, _> {
+            Box::pin(async move { Ok(proof.await) })
+        };
+        let writer = self.writer();
+        begin(&self.client, &self.store, request, READERS, writer, settle).await
     }
 
     async fn reconcile(&self) -> Result<Agent, Domain> {
-        reconcile::<Self>(&self.client, &self.store, &mutation(), AT).await
+        reconcile(&self.client, &self.store, READERS, &mutation(), AT).await
+    }
+
+    fn writer(&self) -> RecoveryWriter<'_, Self> {
+        RecoveryWriter {
+            store: self,
+            live_agents: |fixture, _, sandbox, workspace| {
+                let expected = failed_agent();
+                assert_eq!(*sandbox, expected.sandbox_id);
+                assert_eq!(*workspace, expected.workspace_id);
+                Box::pin(async move { Ok(fixture.live) })
+            },
+            failed_agent_filter: |id, fence, mut predicate| {
+                assert_eq!((id, fence), ("agt_fixture", None));
+                predicate.insert("status", "failed");
+                Ok(predicate)
+            },
+            publish: |fixture, _, publication| {
+                assert_eq!(*publication.current, failed_agent());
+                assert_eq!(*publication.next, mutation().agent);
+                assert_eq!(publication.operation.appended_at, NOW);
+                let written = (
+                    publication.operation.key,
+                    publication.filter,
+                    publication.fields,
+                );
+                fixture.published.lock().unwrap().push(written);
+                Box::pin(async { Ok(()) })
+            },
+        }
     }
 }
 
-impl WorktreeRecoveryPort for Fixture {
-    fn read_agent(row: &Document) -> Result<Agent, SandboxStoreError> {
+const READERS: RecoveryReaders = RecoveryReaders {
+    agent: |row| {
         let mut agent: Agent = record(row)?;
         let lease = row.get("op_lease").cloned();
         agent.hydrate_operation_lease(lease.map(|lease| {
             mongodb::bson::deserialize_from_bson(lease).expect("the lease of the fixture")
         }));
         Ok(agent)
-    }
-
-    fn read_sandbox(row: &Document) -> Result<Sandbox, SandboxStoreError> {
-        record(row)
-    }
-
-    fn same_agent(current: &Agent, expected: &Agent) -> bool {
+    },
+    sandbox: record,
+    same_agent: |current, expected| {
         current.id == expected.id && current.created_at == expected.created_at
-    }
+    },
+};
 
-    fn live_agents<'a>(
-        &'a self,
-        _: &'a mut TransactionScope<'_>,
-        sandbox: &'a SandboxId,
-        workspace: &'a WorkspaceId,
-    ) -> BoxFuture<'a, Result<u64, TransactionLogError>> {
-        let expected = failed_agent();
-        assert_eq!(*sandbox, expected.sandbox_id);
-        assert_eq!(*workspace, expected.workspace_id);
-        Box::pin(async { Ok(self.live) })
-    }
-
-    fn failed_agent_filter(
-        id: &str,
-        fence: Option<u64>,
-        mut predicate: Document,
-    ) -> Result<Document, String> {
-        assert_eq!((id, fence), ("agt_fixture", None));
-        predicate.insert("status", "failed");
-        Ok(predicate)
-    }
-
-    fn carry_checkpoint(
-        _: &Document,
-        _: &Agent,
-        _: &Agent,
-        fields: &mut Document,
-    ) -> Result<(), SandboxStoreError> {
-        fields.insert("carried_checkpoint", true);
-        Ok(())
-    }
-
-    fn carry_integrity(
-        _: &Document,
-        _: &Agent,
-        _: &Agent,
-        fields: &mut Document,
-    ) -> Result<(), SandboxStoreError> {
-        fields.insert("carried_integrity", true);
-        Ok(())
-    }
-
-    fn publish<'a>(
-        &'a self,
-        _: &'a mut TransactionScope<'_>,
-        publication: RecoveredPublication<'a>,
-    ) -> BoxFuture<'a, Result<(), TransactionLogError>> {
-        assert_eq!(*publication.current, failed_agent());
-        assert_eq!(*publication.next, mutation().agent);
-        assert_eq!(publication.operation.appended_at, NOW);
-        let written = (
-            publication.operation.key,
-            publication.filter,
-            publication.fields,
-        );
-        self.published.lock().unwrap().push(written);
-        Box::pin(async { Ok(()) })
-    }
-
-    fn settle(
-        proof: BoxFuture<'static, Result<Agent, Domain>>,
-    ) -> BoxFuture<'static, Result<Result<Agent, Domain>, String>> {
-        Box::pin(async move { Ok(proof.await) })
-    }
+/// The proof of the empty log of this Agent in the old format.
+fn stored_proof(agent: &Agent) -> Document {
+    assert_eq!(agent.conversation.last_seq, 0);
+    let semantic = audited(agent, 0, true);
+    integrity_document(agent, &empty_summary(), agent.revision, semantic).unwrap()
 }
 
 const READS: [&str; 5] = [
@@ -389,7 +363,10 @@ fn each_row_is_selected_as_it_was_read() {
 async fn a_recovery_writes_one_plan_under_its_locks() {
     let expected = mutation();
     let fixture = Fixture::new().await;
-    fixture.attempt(agent_row(&failed_agent()));
+    let written = checkpoint(&failed_agent(), "00000000-0000-4000-8000-000000000001");
+    let mut proved = holding(agent_row(&failed_agent()), &written);
+    proved.insert(INTEGRITY_FIELD, stored_proof(&failed_agent()));
+    fixture.attempt(proved);
     let recovered = fixture.begin(&owner()).await.unwrap();
     assert_eq!(recovered, expected.agent);
     let commands = take(&fixture.server);
@@ -422,7 +399,10 @@ async fn a_recovery_writes_one_plan_under_its_locks() {
     let fields = fields.unwrap();
     let lease = serialize_to_bson(expected.agent.operation_lease().unwrap()).unwrap();
     assert_eq!(fields.get("op_lease"), Some(&lease));
-    assert!(fields.contains_key("carried_checkpoint") && fields.contains_key("carried_integrity"));
+    let advanced = written.advance(&failed_agent(), &expected.agent);
+    assert_eq!(conversation_checkpoint_storage::read(fields), Ok(advanced));
+    let carried = parse_integrity(fields).unwrap().unwrap();
+    assert_eq!(carried.bound_agent_revision, expected.agent.revision);
     let inserted = commands[10].get_array("documents").unwrap()[0].as_document();
     let successor = worktree_document(&expected.successor_worktree).unwrap();
     assert_eq!(inserted, Some(&successor));
@@ -434,6 +414,7 @@ async fn a_recovery_writes_one_plan_under_its_locks() {
     segmented.extend(doc! {
         "document_schema_version": 2_i64, "agent_log_format": FORMAT,
         "agent_log_incarnation": "a".repeat(64), "agent_log_head_revision": 4_i64,
+        INTEGRITY_FIELD: stored_proof(&failed_agent()),
     });
     fixture.attempt(segmented);
     assert_eq!(fixture.begin(&owner()).await, Ok(expected.agent.clone()));
@@ -449,7 +430,7 @@ async fn a_recovery_writes_one_plan_under_its_locks() {
     assert_eq!(*key, expected_key.to_string());
     assert!(!filter.contains_key("document_schema_version"));
     assert_eq!(fields.get("op_lease"), Some(&lease));
-    assert!(!fields.contains_key("carried_integrity"));
+    assert!(!fields.contains_key(INTEGRITY_FIELD));
 
     // A row that no longer matches ends the recovery without a commit.
     for unmatched in ["sandboxes", "workspaces", "agents", "worktrees"] {
