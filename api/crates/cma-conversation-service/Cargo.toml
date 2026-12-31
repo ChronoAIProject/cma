@@ -647,6 +647,7 @@ items = [
     "title_service::AgentTitleService::new",
     "title_service::AgentTitleService::set_user_title",
     "title_service::AgentTitleService::title",
+    "title_service::rules::title_transcript",
     "title_service::AgentTitleServiceError",
     "title_service::AgentTitleServiceError::Budget",
     "title_service::AgentTitleServiceError::Budget::0",

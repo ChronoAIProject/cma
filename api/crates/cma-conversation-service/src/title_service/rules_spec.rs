@@ -2,6 +2,13 @@ use vstd::string::StringSliceAdditionalSpecFns;
 
 verus! {
 
+pub open spec fn title_transcript_rule<T>(observed: Option<T>, result: Result<T, ()>) -> bool {
+    match result {
+        Ok(transcript) => observed == Some(transcript),
+        Err(()) => observed is None,
+    }
+}
+
 pub open spec fn title_holder_rule(holder: &str, result: bool) -> bool {
     result == (holder.spec_bytes().len() <= 256
         && exists|i: int| 0 <= i < holder@.len() && !(#[trigger] holder@[i]).is_whitespace())

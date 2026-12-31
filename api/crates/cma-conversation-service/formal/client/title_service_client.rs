@@ -1,11 +1,20 @@
 use cma_conversation_service::title_service::rules::{
     title_completion, title_holder, title_plan, title_preparation, title_replaced, title_retry,
-    title_step, AgentTitleOutcome, TitleAttempt, TitleEvidence, TitleMode, TitleOrigin, TitlePlan,
+    title_step, title_transcript, AgentTitleOutcome, TitleAttempt, TitleEvidence, TitleMode, TitleOrigin, TitlePlan,
     TitlePrepared, TitlePublication, TitleRetry, TitleStage, TitleStep,
 };
 use vstd::string::{is_ascii_spec_bytes, StringSliceAdditionalSpecFns};
 
 verus! {
+
+pub fn check_title_transcript<T>(observed: Option<T>) {
+    let found = title_transcript(Some(31u64));
+    assert(found == Ok(31u64)); // checks title_transcript_rule with check_title_transcript in title_transcript_requires_the_original_store_evidence
+    let missing = title_transcript::<u64>(None);
+    assert(missing is Err);
+    let actual = title_transcript(observed);
+    assert(match actual { Ok(transcript) => observed == Some(transcript), Err(()) => observed is None });
+}
 
 pub fn check_title_holder(holder: &str) {
     proof! { reveal_strlit(""); reveal_strlit("a"); is_ascii_spec_bytes("a"); }

@@ -1950,6 +1950,14 @@ fn title_service_checks_holder_and_retained_authority() {
 }
 
 #[test]
+fn title_transcript_requires_the_original_store_evidence() {
+    use cma_conversation_service::title_service::rules::title_transcript;
+
+    assert_eq!(title_transcript(Some("original transcript")), Ok("original transcript"));
+    assert_eq!(title_transcript::<&str>(None), Err(()));
+}
+
+#[test]
 fn title_service_checks_retry_and_dispatch_order() {
     use cma_conversation_service::title_service::rules::{
         title_completion, title_preparation, title_replaced, title_retry, title_step,

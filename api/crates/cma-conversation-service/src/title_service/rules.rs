@@ -5,6 +5,15 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 include!("rules_spec.rs");
 
+// Rule — Preserve the transcript returned by the Store or require evidence when it is absent.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures title_transcript_rule(observed, result)))]
+pub fn title_transcript<T>(observed: Option<T>) -> Result<T, ()> {
+    match observed {
+        Some(transcript) => Ok(transcript),
+        None => Err(()),
+    }
+}
+
 // Rule — A coordination holder must contain a non-whitespace character and fit within 256 UTF-8 bytes.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures title_holder_rule(holder, result)))]
 pub fn title_holder(holder: &str) -> bool {

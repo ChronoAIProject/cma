@@ -25,7 +25,7 @@ use layer2_core::sandbox::{
 };
 pub use rules::AgentTitleOutcome;
 use rules::{
-    title_completion, title_holder, title_plan, title_replaced, title_retry, TitleAttempt,
+    title_completion, title_holder, title_plan, title_replaced, title_retry, title_transcript, TitleAttempt,
     TitleEvidence, TitleMode, TitleOrigin, TitlePlan, TitlePublication, TitleRetry,
 };
 
@@ -173,15 +173,13 @@ impl AgentTitleService {
         }
     }
 
-    // formal: no decision — Require the store's first completed turn for a transcript-dependent plan.
+    // formal: core — Keep the original transcript or refuse missing evidence after the Store read. | title_service::rules::title_transcript
     async fn transcript(
         &self,
         id: &AgentId,
     ) -> Result<AgentTitleTranscript, AgentTitleServiceError> {
-        self.store
-            .agent_title_transcript(id)
-            .await?
-            .ok_or(AgentTitleServiceError::InconsistentEvidence)
+        let observed = self.store.agent_title_transcript(id).await?;
+        title_transcript(observed).map_err(|()| AgentTitleServiceError::InconsistentEvidence)
     }
 
     // formal: core — Preserve the single legacy request, budget refusal, retry limit and user-title readback. | title_service::rules::title_retry
