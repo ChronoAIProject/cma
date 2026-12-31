@@ -1,3 +1,9 @@
+use cma_sandbox_domain::{
+    lease::{LeaseObservation, MajorOpKind},
+    status::AgentStatus,
+    OpExecPhase,
+};
+
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 
@@ -8,4 +14,63 @@ include!("rules_spec.rs");
 #[cfg_attr(verus_keep_ghost, verus_spec(matches => ensures compact_home_receipt_rule(compact, attachment, matches)))]
 pub fn compact_home_receipt_matches(compact: &str, attachment: &str) -> bool {
     compact == attachment
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum StartupIdentity<'a> {
+    Recorded(&'a str),
+    Ingress {
+        owner: &'a str,
+        route: &'static str,
+        key: &'a str,
+    },
+}
+
+/// Use a recorded lifecycle key first. Otherwise derive from the original ingress scope.
+#[cfg_attr(verus_keep_ghost, verus_spec(identity => ensures startup_identity_rule(lifecycle, owner, key, identity)))]
+pub fn startup_identity<'a>(
+    lifecycle: Option<&'a str>,
+    owner: &'a str,
+    key: &'a str,
+) -> StartupIdentity<'a> {
+    match lifecycle {
+        Some(id) => StartupIdentity::Recorded(id),
+        None => StartupIdentity::Ingress {
+            owner,
+            route: "start_agent",
+            key,
+        },
+    }
+}
+
+/// An initial Agent lease must be the exact executing StartAgent reservation at fence one.
+#[cfg_attr(verus_keep_ghost, verus_spec(matches => ensures prepared_agent_lease_rule(expected, observed, matches)))]
+pub fn prepared_agent_lease_matches(expected: &str, observed: &LeaseObservation<'_>) -> bool {
+    observed.id == expected
+        && matches!(observed.kind, MajorOpKind::StartAgent)
+        && observed.fence == 1
+        && observed.origin == 1
+        && matches!(observed.phase, OpExecPhase::Executing)
+}
+
+/// A failed startup may settle only a Starting child of the same lifecycle parent.
+#[cfg_attr(verus_keep_ghost, verus_spec(matches => ensures startup_lineage_rule(parent, agent, status, matches)))]
+pub fn startup_lineage_matches(
+    parent: (&str, &str, Option<&str>),
+    agent: (&str, &str, Option<&str>),
+    status: AgentStatus,
+) -> bool {
+    parent.0 == agent.0
+        && parent.1 == agent.1
+        && matches!((parent.2, agent.2), (Some(parent), Some(agent)) if parent == agent)
+        && matches!(status, AgentStatus::Starting)
+}
+
+/// A startup receipt must name its exact child, and a hold requires a receipt.
+#[cfg_attr(verus_keep_ghost, verus_spec(matches => ensures startup_receipt_rule(agent, receipt_agent, has_hold, matches)))]
+pub fn startup_receipt_matches(agent: &str, receipt_agent: Option<&str>, has_hold: bool) -> bool {
+    match receipt_agent {
+        Some(id) => id == agent,
+        None => !has_hold,
+    }
 }

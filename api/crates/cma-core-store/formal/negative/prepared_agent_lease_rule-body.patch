@@ -1,0 +1,9 @@
+--- a/src/create_rollback/rules.rs
++++ b/src/create_rollback/rules.rs
+@@ -50,5 +50,5 @@
+         && matches!(observed.kind, MajorOpKind::StartAgent)
+         && observed.fence == 1
+-        && observed.origin == 1
++        && observed.origin <= 1
+         && matches!(observed.phase, OpExecPhase::Executing)
+ }
