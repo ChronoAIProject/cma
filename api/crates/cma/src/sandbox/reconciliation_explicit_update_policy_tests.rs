@@ -242,6 +242,7 @@ pub(in crate::sandbox::reconciliation::sweep) async fn mongo_explicit_update_own
     ] {
         assert_eq!(
             store
+                .core()
                 .guarded_recovery_replacement(
                     &mut session,
                     observed,

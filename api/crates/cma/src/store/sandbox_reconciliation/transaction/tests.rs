@@ -1,7 +1,8 @@
 use super::*;
 use crate::sandbox::worker::fenced_timeout::{Confirmed, OperationContext};
 use crate::store::sandbox_maintenance::mongo_integration_tests::{database, ready_agent};
-use layer2_core::sandbox::lifecycle::ActiveOpLease;
+use cma_core_store::sandbox_storage::runtime_loss::native_revive_lease;
+use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
 use layer2_core::sandbox::store::{
     AgentLogStore, AgentStore, SandboxLifecycleAgentMutation, SandboxLifecycleAgentScope,
     SandboxLifecycleMutation, SandboxMutationGuard, SandboxReconciliationStore, SandboxStore,
@@ -13,6 +14,7 @@ use layer2_core::sandbox::{
 };
 use layer3_adapter::hosted::HostedAttachmentIdentity;
 use layer3_adapter::{AgentSlot, ConversationId, RuntimeHandle, RuntimeStatus};
+use mongodb::bson::Bson;
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]

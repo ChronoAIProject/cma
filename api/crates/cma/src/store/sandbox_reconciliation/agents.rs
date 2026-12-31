@@ -3,6 +3,7 @@ use crate::store::agents::read_agent;
 use crate::store::mongo_read_telemetry::Read;
 use std::collections::BTreeMap;
 
+use cma_core_store::sandbox_storage::runtime_loss::native_revive_lease;
 use layer2_core::sandbox::store::{
     SandboxRuntimeLossAgentMutation, SandboxRuntimeLossMutation, SandboxRuntimeLossRequest,
     SandboxStoreError,
@@ -75,22 +76,6 @@ pub(super) struct AgentPublications {
     pub agents: Vec<Agent>,
     pub logs: Vec<AgentLogEntry>,
     pub retired_stops: BTreeMap<AgentId, RetiredStopReceipt>,
-}
-
-pub(super) fn native_revive_lease<'a>(
-    sandbox: &'a Sandbox,
-    request: &SandboxRuntimeLossRequest,
-) -> Option<&'a ActiveOpLease> {
-    sandbox.in_flight_operation().filter(|lease| {
-        lease.op_kind == MajorOpKind::ReviveSandbox
-            && request.retain_runtime
-            && sandbox.lifecycle.suspended_runtime.is_some()
-            && sandbox
-                .lifecycle
-                .home
-                .as_ref()
-                .is_some_and(|home| home.retained_native_claim().is_some())
-    })
 }
 
 /// Bind each parked child to this Revive at its own lifecycle fence.
