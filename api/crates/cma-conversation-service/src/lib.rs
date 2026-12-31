@@ -67,6 +67,8 @@ pub mod observation_trace;
 pub mod observation_control;
 #[doc(hidden)]
 pub mod ownership;
+/// Authority and staging for live attachments.
+pub mod live_authority;
 #[doc(hidden)]
 pub mod live_publication;
 /// Recovery of an exact live attachment and its pending command demand.

@@ -47,6 +47,29 @@ draft = false
 
 [[package.metadata.cma.does]]
 check = "exports"
+text = "Admit and fence live attachment authority and select the exact staged receiver under the caller's lock."
+items = [
+    "live_authority",
+    "live_authority::AuthorityWatermark",
+    "live_authority::AuthorityWatermark::runtime_generation",
+    "live_authority::AuthorityWatermark::authority_fence",
+    "live_authority::AuthorityWatermark::fenced",
+    "live_authority::AuthorityWatermark::lost_recording_matches",
+    "live_authority::AuthorityWatermark::accept",
+    "live_authority::AuthorityWatermark::fence",
+    "live_authority::AuthorityWatermark::fence_lost_recording",
+    "live_authority::LiveAgentRegistryError",
+    "live_authority::LiveAgentRegistryError::StaleGeneration",
+    "live_authority::LiveAgentRegistryError::ConversationMismatch",
+    "live_authority::LiveAgentRegistryError::NotAttached",
+    "live_authority::validate_authority",
+    "live_authority::validate_replacement",
+    "live_authority::staged_candidate",
+    "live_authority::publish_verified",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
 text = "Track live attachment demand, recover exact retained connections and retire lost receipts under the caller's registry lock."
 items = [
     "live_recovery",

@@ -11,6 +11,7 @@ use layer3_adapter::{ConversationInputSender, ConversationUpdate};
 use tokio::sync::{mpsc, oneshot};
 use tokio::task::AbortHandle;
 
+#[path = "live_agents/authority_port.rs"]
 mod authority;
 use authority::{fence_authority, validate_authority, AuthorityWatermark};
 mod budget;
@@ -34,15 +35,7 @@ pub(super) use updates::RetainedOutput;
 #[cfg(test)]
 pub(crate) use updates::{record_update as record_update_for_test, spawn_update_task};
 
-#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-pub(crate) enum LiveAgentRegistryError {
-    #[error("a newer runtime generation is already attached")]
-    StaleGeneration,
-    #[error("the runtime generation is bound to another conversation")]
-    ConversationMismatch,
-    #[error("the live attachment is no longer registered")]
-    NotAttached,
-}
+pub(crate) use cma_conversation_service::live_authority::LiveAgentRegistryError;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct LiveAgentTarget {
@@ -441,24 +434,20 @@ fn exact_entry<'a>(
         .filter(|entry| live_recovery_attachment(expected, entry.recovery_identity(), AttachmentSlot::Receipt))
 }
 
+#[cfg(test)]
 fn validate_replacement(
     existing: &RegistryEntry,
     conversation_id: &str,
     runtime_generation: u64,
     authority_fence: u64,
 ) -> Result<(), LiveAgentRegistryError> {
-    use cma_conversation_service::live_recovery_selection::{registry_replacement, RegistryReplacement};
-
-    match registry_replacement(
+    cma_conversation_service::live_authority::validate_replacement(
         (conversation_id, runtime_generation, authority_fence),
         (&existing.conversation_id, existing.runtime_generation, existing.authority_fence),
-    ) {
-        RegistryReplacement::Stale => Err(LiveAgentRegistryError::StaleGeneration),
-        RegistryReplacement::ConversationMismatch => Err(LiveAgentRegistryError::ConversationMismatch),
-        RegistryReplacement::Allowed => Ok(()),
-    }
+    )
 }
 
+#[cfg(test)]
 fn exact_authority(entry: &RegistryEntry, runtime_generation: u64, authority_fence: u64) -> bool {
     entry.runtime_generation == runtime_generation && entry.authority_fence == authority_fence
 }
