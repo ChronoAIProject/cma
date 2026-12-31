@@ -42,11 +42,15 @@ mod checkpoint_tests;
 #[cfg(test)]
 pub(super) use checkpoint_tests::partial as partial_checkpoint;
 use cma_core_store::cleanup_admission;
-use cma_core_store::conversation_interrupt_timing::classify_write_admission;
+use cma_core_store::conversation_interrupt_timing::{classify_write_admission, Stage, Timing};
 mod implementation;
-mod interrupt_timing;
+#[cfg(test)]
+mod interrupt_timing {
+    pub(super) use cma_core_store::conversation_interrupt_timing::Stage;
+
+    mod tests;
+}
 pub(super) use implementation::validate_mutation;
-use interrupt_timing::{Stage, Timing};
 #[cfg(test)]
 mod mongo_contracts {
     #[tokio::test]
