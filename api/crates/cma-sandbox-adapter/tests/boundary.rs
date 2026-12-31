@@ -860,3 +860,6 @@ mod receiver_incarnation;
 
 #[path = "boundary/native_exec.rs"]
 mod native_exec;
+
+#[path = "boundary/native_metrics.rs"]
+mod native_metrics;

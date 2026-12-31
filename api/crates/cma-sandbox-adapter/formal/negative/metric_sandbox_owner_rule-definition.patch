@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/metric_policy_spec.rs
++++ b/src/agent_sandbox/metric_policy_spec.rs
+@@ -44,3 +44,3 @@
+ ) -> bool {
+-    result <==> count == 1 && kind@ == "Sandbox"@ && api@ == "agents.x-k8s.io/v1beta1"@ && controller == Some(true)
++    result <==> kind@ == "Sandbox"@ && api@ == "agents.x-k8s.io/v1beta1"@ && controller == Some(true)
+ }

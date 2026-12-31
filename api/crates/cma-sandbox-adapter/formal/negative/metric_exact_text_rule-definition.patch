@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/metric_policy_spec.rs
++++ b/src/agent_sandbox/metric_policy_spec.rs
+@@ -11,3 +11,3 @@
+ pub open spec fn metric_exact_text_rule(observed: Option<&str>, expected: &str, result: bool) -> bool {
+-    result <==> observed.is_some() && observed.unwrap()@ == expected@
++    result <==> observed.is_some()
+ }

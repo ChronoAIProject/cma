@@ -507,3 +507,4 @@ mod home_creation;
 mod idle_bootstrap;
 mod receiver_incarnation;
 mod native_exec;
+mod native_metrics;

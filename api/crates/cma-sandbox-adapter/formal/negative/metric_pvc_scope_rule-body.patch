@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/metric_policy.rs
++++ b/src/agent_sandbox/metric_policy.rs
+@@ -68,3 +68,3 @@
+ ) -> bool {
+-    metric_exact_text(namespace, expected_namespace) && uid == expected_uid && name == expected_name
++    metric_exact_text(namespace, expected_namespace) && uid == expected_uid
+ }

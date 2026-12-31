@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/metric_policy.rs
++++ b/src/agent_sandbox/metric_policy.rs
+@@ -56,3 +56,3 @@
+ pub fn metric_sandbox_owner(count: usize, kind: &str, api: &str, controller: Option<bool>) -> bool {
+-    count == 1 && kind == "Sandbox" && api == "agents.x-k8s.io/v1beta1" && controller == Some(true)
++    kind == "Sandbox" && api == "agents.x-k8s.io/v1beta1" && controller == Some(true)
+ }

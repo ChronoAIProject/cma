@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/metric_policy.rs
++++ b/src/agent_sandbox/metric_policy.rs
+@@ -9,3 +9,3 @@
+ pub fn metric_list_allowed(zero_list: bool) -> bool {
+-    !zero_list
++    true
+ }

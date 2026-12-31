@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/metric_policy.rs
++++ b/src/agent_sandbox/metric_policy.rs
+@@ -46,3 +46,3 @@
+ pub fn metric_home_name(name: &str) -> bool {
+-    name == "home"
++    true
+ }

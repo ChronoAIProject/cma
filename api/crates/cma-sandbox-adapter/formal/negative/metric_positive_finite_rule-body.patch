@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/metric_policy.rs
++++ b/src/agent_sandbox/metric_policy.rs
+@@ -78,3 +78,3 @@
+ pub fn metric_positive_finite(bits: u64) -> bool {
+-    bits != 0 && bits < POSITIVE_INFINITY
++    bits < POSITIVE_INFINITY
+ }

@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/metric_policy.rs
++++ b/src/agent_sandbox/metric_policy.rs
+@@ -51,3 +51,3 @@
+ pub fn metric_home_volume(name: &str, claim: Option<&str>, expected: &str) -> bool {
+-    metric_home_name(name) && metric_exact_text(claim, expected)
++    metric_home_name(name)
+ }

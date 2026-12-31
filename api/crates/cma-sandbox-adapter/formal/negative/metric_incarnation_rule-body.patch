@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/metric_policy.rs
++++ b/src/agent_sandbox/metric_policy.rs
+@@ -36,3 +36,3 @@
+ pub fn metric_incarnation(container_id: Option<&str>, restart_count: Option<i32>) -> bool {
+-    metric_nonempty(container_id) && restart_count.is_some()
++    metric_nonempty(container_id)
+ }

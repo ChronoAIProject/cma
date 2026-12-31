@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/metric_policy_spec.rs
++++ b/src/agent_sandbox/metric_policy_spec.rs
+@@ -26,3 +26,3 @@
+ pub open spec fn metric_incarnation_rule(container_id: Option<&str>, restart_count: Option<i32>, result: bool) -> bool {
+-    result <==> restart_count.is_some() && container_id.is_some() && container_id.unwrap()@.len() > 0
++    result <==> container_id.is_some() && container_id.unwrap()@.len() > 0
+ }

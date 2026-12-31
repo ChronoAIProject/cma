@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/metric_policy_spec.rs
++++ b/src/agent_sandbox/metric_policy_spec.rs
+@@ -59,3 +59,3 @@
+ pub open spec fn metric_positive_finite_rule(bits: u64, result: bool) -> bool {
+-    result <==> 1 <= bits <= 0x7fef_ffff_ffff_ffff
++    result <==> bits <= 0x7fef_ffff_ffff_ffff
+ }

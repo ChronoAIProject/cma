@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/metric_policy.rs
++++ b/src/agent_sandbox/metric_policy.rs
+@@ -41,3 +41,3 @@
+ pub fn metric_single_runtime(count: usize, first: Option<&str>) -> bool {
+-    count == 1 && metric_exact_text(first, "runtime")
++    metric_exact_text(first, "runtime")
+ }

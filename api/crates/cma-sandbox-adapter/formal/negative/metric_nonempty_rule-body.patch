@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/metric_policy.rs
++++ b/src/agent_sandbox/metric_policy.rs
+@@ -14,3 +14,3 @@
+ pub fn metric_nonempty(value: Option<&str>) -> bool {
+-    matches!(value, Some(value) if !value.is_empty())
++    value.is_some()
+ }

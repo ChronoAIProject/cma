@@ -1,0 +1,6 @@
+--- a/src/agent_sandbox/metric_policy_spec.rs
++++ b/src/agent_sandbox/metric_policy_spec.rs
+@@ -54,3 +54,2 @@
+         &&& uid@ == expected_uid@
+-        &&& name@ == expected_name@
+     }

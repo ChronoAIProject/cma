@@ -1,0 +1,6 @@
+--- a/src/agent_sandbox/metric_policy.rs
++++ b/src/agent_sandbox/metric_policy.rs
+@@ -31,3 +31,2 @@
+         && metric_exact_text(generation, expected_generation)
+-        && expected_generation != "0"
+ }

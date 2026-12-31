@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/metric_policy.rs
++++ b/src/agent_sandbox/metric_policy.rs
+@@ -19,3 +19,3 @@
+ pub fn metric_exact_text(observed: Option<&str>, expected: &str) -> bool {
+-    matches!(observed, Some(observed) if observed == expected)
++    observed.is_some()
+ }

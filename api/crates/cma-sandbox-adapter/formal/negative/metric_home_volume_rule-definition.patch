@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/metric_policy_spec.rs
++++ b/src/agent_sandbox/metric_policy_spec.rs
+@@ -38,3 +38,3 @@
+ pub open spec fn metric_home_volume_rule(name: &str, claim: Option<&str>, expected: &str, result: bool) -> bool {
+-    result <==> name@ == "home"@ && claim.is_some() && claim.unwrap()@ == expected@
++    result <==> name@ == "home"@
+ }

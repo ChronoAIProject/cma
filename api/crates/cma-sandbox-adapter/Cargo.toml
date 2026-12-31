@@ -676,6 +676,34 @@ items = [
     "runtime_exec_policy::relay_uses_legacy",
 ]
 
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Read native infrastructure metric identity and qualify the original Pod candidate page."
+items = [
+    "metric_candidates",
+    "metric_candidates::MetricCandidate",
+    "metric_candidates::MetricCandidates",
+    "metric_candidates::metric_candidates",
+    "metric_candidates::metric_candidate",
+    "metric_observation",
+    "metric_observation::MetricIdentity",
+    "metric_observation::MetricRuntime",
+    "metric_observation::metric_identity",
+    "metric_observation::metric_runtime",
+    "metric_policy",
+    "metric_policy::metric_list_allowed",
+    "metric_policy::metric_nonempty",
+    "metric_policy::metric_exact_text",
+    "metric_policy::metric_assignment",
+    "metric_policy::metric_incarnation",
+    "metric_policy::metric_single_runtime",
+    "metric_policy::metric_home_name",
+    "metric_policy::metric_home_volume",
+    "metric_policy::metric_sandbox_owner",
+    "metric_policy::metric_pvc_scope",
+    "metric_policy::metric_positive_finite",
+]
+
 [[package.metadata.cma.does_not]]
 check = "person"
 text = "Keep neutral adapter contracts, provider transport, request extensions, retry middleware and runtime execution with their owners. Return fixed labels so diagnostics carry no raw scheduler text."
