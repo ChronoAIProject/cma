@@ -332,4 +332,13 @@ pub open spec fn browser_retry_receipt_rule<Request, Receipt>(
     &&& selected is Some ==> selected == observed
 }
 
+pub open spec fn browser_login_read_rule<Address>(
+    joined: bool, address: Address, read: BrowserLoginRead<Address>,
+) -> bool {
+    match read {
+        BrowserLoginRead::Joined(id) => joined && id == address,
+        BrowserLoginRead::Point(id) => !joined && id == address,
+    }
+}
+
 }

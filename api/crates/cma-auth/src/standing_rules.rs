@@ -666,3 +666,21 @@ pub fn browser_retry_receipt<Request, Receipt>(
         _ => None,
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum BrowserLoginRead<Address> {
+    Joined(Address),
+    Point(Address),
+}
+
+// Rule — The configured reader keeps the exact addressed login in either path.
+#[cfg_attr(verus_keep_ghost, verus_spec(read =>
+    ensures browser_login_read_rule(joined, address, read),
+))]
+pub fn browser_login_read<Address>(joined: bool, address: Address) -> BrowserLoginRead<Address> {
+    if joined {
+        BrowserLoginRead::Joined(address)
+    } else {
+        BrowserLoginRead::Point(address)
+    }
+}

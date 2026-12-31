@@ -516,3 +516,10 @@ fn browser_retry_releases_only_the_original_receipt() {
     assert_eq!(browser_retry_receipt::<_, u64>(Some((7, None))), None);
     assert_eq!(browser_retry_receipt::<u64, u64>(None), None);
 }
+
+#[test]
+fn browser_login_reader_uses_its_configured_path_and_original_address() {
+    use cma_auth::standing_rules::{browser_login_read, BrowserLoginRead};
+    assert!(matches!(browser_login_read(true, 17), BrowserLoginRead::Joined(17)));
+    assert!(matches!(browser_login_read(false, 23), BrowserLoginRead::Point(23)));
+}

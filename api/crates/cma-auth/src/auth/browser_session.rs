@@ -21,18 +21,19 @@ impl AuthState {
         self
     }
 
+    // formal: core — Run the selected reader at its original login address and project the point result. | standing_rules::browser_login_read
     pub(super) async fn read_browser_session(
         &self,
         id: &SecretDigest,
     ) -> Result<Option<(BrowserLogin, Option<SubjectAuthState>)>, StoreError> {
-        if self.browser_session_join_enabled {
-            return self.store.browser_session(id).await;
+        use crate::standing_rules::{browser_login_read, browser_point_login, BrowserLoginRead};
+        match browser_login_read(self.browser_session_join_enabled, id) {
+            BrowserLoginRead::Joined(id) => self.store.browser_session(id).await,
+            BrowserLoginRead::Point(id) => {
+                // Expiry and the subject read stay ordered at the original call site.
+                self.store.browser_login(id).await.map(browser_point_login)
+            }
         }
-        // Expiry and the subject point read remain ordered at the original call site.
-        self.store
-            .browser_login(id)
-            .await
-            .map(crate::standing_rules::browser_point_login)
     }
 
     // formal: open — Preserve expiry, subject identity, custody and refresh order across stored reads. | resolve_browser_session

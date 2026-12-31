@@ -297,4 +297,11 @@ pub fn check_browser_retry_receipt(observed: Option<(u64, Option<u64>)>) {
     assert((selected.is_some() ==> selected == observed && (selected matches Some((_, Some(_))))) && with_receipt == Some((7, Some(17))) && missing is None && absent is None); // checks browser_retry_receipt_rule with check_browser_retry_receipt in standing_selection::browser_retry_releases_only_the_original_receipt
 }
 
+pub fn check_browser_login_read(joined: bool, address: u64) {
+    let read = browser_login_read(joined, address);
+    let together = browser_login_read(true, 17u64);
+    let point = browser_login_read(false, 23u64);
+    assert((read matches BrowserLoginRead::Joined(id) ==> joined && id == address) && (read matches BrowserLoginRead::Point(id) ==> !joined && id == address) && (together matches BrowserLoginRead::Joined(id) && id == 17) && (point matches BrowserLoginRead::Point(id) && id == 23)); // checks browser_login_read_rule with check_browser_login_read in standing_selection::browser_login_reader_uses_its_configured_path_and_original_address
+}
+
 }

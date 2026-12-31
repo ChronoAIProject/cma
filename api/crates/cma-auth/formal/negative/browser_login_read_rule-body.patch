@@ -1,0 +1,7 @@
+--- a/src/standing_rules.rs
++++ b/src/standing_rules.rs
+@@ -680,3 +680,3 @@
+ pub fn browser_login_read<Address>(joined: bool, address: Address) -> BrowserLoginRead<Address> {
+-    if joined {
++    if !joined {
+         BrowserLoginRead::Joined(address)

@@ -1,0 +1,7 @@
+--- a/src/standing_rules_spec.rs
++++ b/src/standing_rules_spec.rs
+@@ -338,3 +338,3 @@
+     match read {
+-        BrowserLoginRead::Joined(id) => joined && id == address,
++        BrowserLoginRead::Joined(_) => joined,
+         BrowserLoginRead::Point(id) => !joined && id == address,
