@@ -94,6 +94,26 @@ check = "exports"
 text = "Select the native lifecycle polling delay from the elapsed monotonic duration."
 items = ["observation", "observation::refresh_delay", "observation_policy", "observation_policy::observation_delay_millis"]
 
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Identify the first mismatch in observed hosted runtime identity and retain the fixed diagnostic categories."
+items = [
+    "adapter_runtime_identity", "adapter_runtime_identity::exact_identity_predicate",
+    "adapter_runtime_identity::identity_rejection", "adapter_runtime_identity::ProviderIdentityRef",
+    "adapter_runtime_identity::ProviderIdentityRef::sandbox_id", "adapter_runtime_identity::ProviderIdentityRef::generation",
+    "adapter_runtime_identity::ProviderIdentityRef::image_sha256", "adapter_runtime_identity::ProviderIdentityRef::spec_fingerprint",
+    "adapter_runtime_identity::ProviderIdentityRef::runtime_contract",
+    "hosted_identity_policy", "hosted_identity_policy::hosted_runtime_mismatch", "hosted_identity_policy::hosted_identity_label",
+    "hosted_identity_policy::HostedRuntimeIdentity", "hosted_identity_policy::HostedRuntimeIdentity::handle",
+    "hosted_identity_policy::HostedRuntimeIdentity::sandbox", "hosted_identity_policy::HostedRuntimeIdentity::generation",
+    "hosted_identity_policy::HostedRuntimeIdentity::image", "hosted_identity_policy::HostedRuntimeIdentity::spec",
+    "hosted_identity_policy::HostedRuntimeIdentity::contract", "hosted_identity_policy::HostedRuntimeMismatch",
+    "hosted_identity_policy::HostedRuntimeMismatch::Handle", "hosted_identity_policy::HostedRuntimeMismatch::Sandbox",
+    "hosted_identity_policy::HostedRuntimeMismatch::Generation", "hosted_identity_policy::HostedRuntimeMismatch::Image",
+    "hosted_identity_policy::HostedRuntimeMismatch::Spec", "hosted_identity_policy::HostedRuntimeMismatch::Contract",
+    "hosted_identity_policy::HostedRuntimeMismatch::Lifecycle",
+]
+
 [[package.metadata.cma.does_not]]
 check = "person"
 text = "Keep neutral adapter contracts, provider transport, request extensions, retry middleware and runtime execution with their owners. Return fixed labels so diagnostics carry no raw scheduler text."

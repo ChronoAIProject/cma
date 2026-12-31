@@ -1,0 +1,6 @@
+--- a/src/hosted_identity_policy.rs
++++ b/src/hosted_identity_policy.rs
+@@ -40,2 +40,2 @@
+-    if observed.handle != expected.handle {
++    if observed.handle != expected.handle && observed.generation == expected.generation {
+         Some(Handle)

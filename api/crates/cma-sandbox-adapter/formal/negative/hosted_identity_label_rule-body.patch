@@ -1,0 +1,7 @@
+--- a/src/hosted_identity_policy.rs
++++ b/src/hosted_identity_policy.rs
+@@ -63,3 +63,3 @@
+     match mismatch {
+-        HostedRuntimeMismatch::Handle => "handle",
++        HostedRuntimeMismatch::Handle => "sandbox",
+         HostedRuntimeMismatch::Sandbox => "sandbox",

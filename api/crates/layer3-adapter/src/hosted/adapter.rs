@@ -34,8 +34,33 @@ mod install;
 mod nonexecuting;
 #[path = "adapter_provider_tools.rs"]
 mod provider_tools;
-#[path = "adapter_runtime_identity.rs"]
-mod runtime_identity;
+mod runtime_identity {
+    use super::super::deployment::ProviderIdentity;
+    use crate::{AdapterError, RuntimeHandle, RuntimeObservation};
+    use cma_sandbox_adapter::adapter_runtime_identity as identity;
+
+    pub(super) fn exact_identity_predicate(
+        observed: &RuntimeObservation,
+        handle: &RuntimeHandle,
+        expected: &ProviderIdentity,
+    ) -> Option<&'static str> {
+        identity::exact_identity_predicate(
+            observed,
+            handle,
+            identity::ProviderIdentityRef {
+                sandbox_id: &expected.sandbox_id,
+                generation: expected.generation,
+                image_sha256: &expected.image_sha256,
+                spec_fingerprint: &expected.spec_fingerprint,
+                runtime_contract: &expected.runtime_contract,
+            },
+        )
+    }
+
+    pub(super) fn identity_rejection(predicate: &'static str) -> AdapterError {
+        identity::identity_rejection(predicate, AdapterError::Rejected)
+    }
+}
 #[path = "adapter_runtime.rs"]
 mod runtime_lifecycle;
 #[path = "adapter_workspace.rs"]

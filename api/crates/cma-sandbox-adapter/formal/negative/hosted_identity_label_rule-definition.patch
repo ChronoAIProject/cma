@@ -1,0 +1,7 @@
+--- a/src/hosted_identity_policy_spec.rs
++++ b/src/hosted_identity_policy_spec.rs
+@@ -28,3 +28,3 @@
+ pub open spec fn hosted_identity_label_rule(mismatch: HostedRuntimeMismatch, label: &str) -> bool {
+-    label@ == match mismatch {
++    mismatch is Handle || label@ == match mismatch {
+         HostedRuntimeMismatch::Handle => "handle"@,

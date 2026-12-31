@@ -1,0 +1,10 @@
+--- a/src/hosted_identity_policy_spec.rs
++++ b/src/hosted_identity_policy_spec.rs
+@@ -13,5 +13,5 @@
+     let running = runtime_state_is_running(vstd::utf8::encode_utf8(lifecycle.state@));
+-    &&& (result == Some(HostedRuntimeMismatch::Handle)) == !handle
++    &&& (result == Some(HostedRuntimeMismatch::Handle) || (!handle && sandbox && !generation && result == Some(HostedRuntimeMismatch::Generation))) == !handle
+     &&& (result == Some(HostedRuntimeMismatch::Sandbox)) == (handle && !sandbox)
+-    &&& (result == Some(HostedRuntimeMismatch::Generation)) == (handle && sandbox && !generation)
++    &&& (result == Some(HostedRuntimeMismatch::Generation) && handle) == (handle && sandbox && !generation)
+     &&& (result == Some(HostedRuntimeMismatch::Image)) == (handle && sandbox && generation && !image)

@@ -1,6 +1,9 @@
 #[path = "boundary/acp_correlation_plan.rs"]
 mod acp_correlation_plan;
 
+#[path = "boundary/hosted_identity.rs"]
+mod hosted_identity;
+
 #[path = "boundary/receiver_renewal.rs"]
 mod receiver_renewal;
 

@@ -5,6 +5,7 @@
 pub mod acp_correlation_plan;
 mod agent_sandbox;
 mod hosted;
+pub mod hosted_identity_policy;
 mod codex;
 mod create;
 pub mod receiver_renewal;
@@ -16,7 +17,7 @@ pub use agent_sandbox::{
     target_startup_policy,
 };
 pub use codex::recovery_refusal_code;
-pub use hosted::acp_correlation;
+pub use hosted::{acp_correlation, adapter_runtime_identity};
 pub use create::{
     allocation_create_action, create_disposition, AllocationCreateAction, CreateDisposition,
     CreateEvidence, CreatePolicy,
