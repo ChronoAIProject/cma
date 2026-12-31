@@ -1,0 +1,7 @@
+--- a/src/hosted/acp_ingress_components_spec.rs
++++ b/src/hosted/acp_ingress_components_spec.rs
+@@ -6,3 +6,3 @@
+         Some(bytes) => bytes as int == total && total <= u32::MAX as int,
+-        None => total > u32::MAX as int,
++        None => pool_bytes >= u32::MAX as usize / 6,
+     }

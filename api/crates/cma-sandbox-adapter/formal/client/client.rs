@@ -554,6 +554,7 @@ mod hosted_runtime_decode;
 mod hosted_observation;
 
 mod hosted_sign_in;
+mod hosted_ingress_components;
 
 mod acp_handshake_settings_client;
 mod protected_setup_client;

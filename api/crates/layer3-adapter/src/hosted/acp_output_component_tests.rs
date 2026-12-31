@@ -126,6 +126,38 @@ async fn admitted_open_refuses_missing_process_metadata_before_allocating_work()
     root.assert_idle();
 }
 
+#[test]
+fn conversation_process_storage_charges_and_requires_the_six_pool_layouts() {
+    use crate::ingress_budget::{sizing, AdmissionRefusal};
+
+    let root = IngressBudget::new(128 * 1024 * 1024);
+    let floor = AllocationPlan::checked("fixture floor", &[1]).unwrap();
+    let base = ClassBounds::new(root.capacity_bytes(), floor, floor).unwrap();
+    let declared =
+        IngressOwnershipPolicy::conversation_bounds(root.capacity_bytes(), 1, floor, floor)
+            .unwrap();
+    let expected = 6 * sizing::semaphore_storage_bytes().unwrap();
+    assert_eq!(declared.metadata_bytes() - base.metadata_bytes(), expected);
+
+    let policy = IngressOwnershipPolicy::new_admitted(root, declared).unwrap();
+    assert!(super::super::ingress::components::require(&policy).is_ok());
+
+    let short = AllocationPlan::checked("fixture short process storage", &[expected - 1]).unwrap();
+    let short = base
+        .with_process_storage(short)
+        .unwrap()
+        .with_attachment_limit(1)
+        .unwrap();
+    let root = IngressBudget::new(short.total_bytes());
+    let policy = IngressOwnershipPolicy::new_admitted(root, short).unwrap();
+    assert!(matches!(
+        super::super::ingress::components::require(&policy),
+        Err(AdmissionRefusal::InvalidPlan {
+            phase: "conversation process metadata"
+        })
+    ));
+}
+
 struct UnpolledSocket;
 
 #[tokio::test]

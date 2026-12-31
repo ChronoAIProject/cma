@@ -1,0 +1,7 @@
+--- a/src/hosted/acp_ingress_components.rs
++++ b/src/hosted/acp_ingress_components.rs
+@@ -18,3 +18,3 @@
+ pub fn covers_conversation_pool_storage(available: usize, required: usize) -> bool {
+-    available >= required
++    available > required
+ }

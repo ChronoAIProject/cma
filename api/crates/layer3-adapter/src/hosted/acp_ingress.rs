@@ -12,7 +12,7 @@ pub(in crate::hosted) mod typed;
 #[path = "acp_ingress_identity.rs"]
 pub(in crate::hosted) mod identity;
 
-#[path = "acp_ingress_components.rs"]
+#[path = "acp_ingress_components_bridge.rs"]
 pub(super) mod components;
 
 pub(in crate::hosted) type PreparedUpdate =

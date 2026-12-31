@@ -947,6 +947,9 @@ mod hosted_observation;
 #[path = "boundary/hosted_sign_in.rs"]
 mod hosted_sign_in;
 
+#[path = "boundary/hosted_ingress_components.rs"]
+mod hosted_ingress_components;
+
 #[path = "boundary/acp_handshake_settings.rs"]
 mod acp_handshake_settings;
 

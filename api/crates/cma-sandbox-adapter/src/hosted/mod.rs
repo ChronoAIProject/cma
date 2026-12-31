@@ -84,3 +84,5 @@ pub mod sign_in_retention;
 
 #[path = "acp_handshake_errors.rs"]
 pub mod hosted_handshake_errors;
+
+pub mod acp_ingress_components;

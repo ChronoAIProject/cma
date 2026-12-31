@@ -1729,3 +1729,12 @@ items = [
     "hosted_handshake_errors::SetupErrorDisposition::AtCapacity",
     "hosted_handshake_errors::SetupErrorDisposition::Unsupported",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Calculate the fixed Hosted ACP process pool storage and check its admitted allowance."
+items = [
+    "hosted_acp_ingress_components",
+    "hosted_acp_ingress_components::conversation_pool_storage_bytes",
+    "hosted_acp_ingress_components::covers_conversation_pool_storage",
+]

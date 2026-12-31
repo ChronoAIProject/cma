@@ -1,21 +1,20 @@
-use crate::ingress_budget::{sizing, AdmissionRefusal, AllocationPlan, IngressOwnershipPolicy};
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+include!("acp_ingress_components_spec.rs");
 
-pub(super) fn storage_plan() -> Result<AllocationPlan, AdmissionRefusal> {
-    // The process OnceLocks retain raw, JSON tree/scratch, permission, sign-in
-    // and observation pools. Their token caps are not eager payload buffers.
-    AllocationPlan::checked(
-        "conversation process pools",
-        &[sizing::semaphore_storage_bytes()?; 6],
-    )
+/// The resident pools cover raw input, JSON tree and scratch, permission,
+/// sign-in and observations. Each contributes the same platform layout size.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures conversation_pool_storage_rule(pool_bytes, result)))]
+pub fn conversation_pool_storage_bytes(pool_bytes: usize) -> Option<usize> {
+    if pool_bytes <= u32::MAX as usize / 6 {
+        Some(pool_bytes * 6)
+    } else {
+        None
+    }
 }
 
-pub(in crate::hosted::acp) fn require(
-    policy: &IngressOwnershipPolicy,
-) -> Result<(), AdmissionRefusal> {
-    if policy.bounds().process_storage_bytes() < storage_plan()?.requested_bytes() {
-        return Err(AdmissionRefusal::InvalidPlan {
-            phase: "conversation process metadata",
-        });
-    }
-    Ok(())
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures conversation_pool_allowance_rule(available, required, result)))]
+pub fn covers_conversation_pool_storage(available: usize, required: usize) -> bool {
+    available >= required
 }

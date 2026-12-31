@@ -1,0 +1,7 @@
+--- a/src/hosted/acp_ingress_components_spec.rs
++++ b/src/hosted/acp_ingress_components_spec.rs
+@@ -11,3 +11,3 @@
+ pub open spec fn conversation_pool_allowance_rule(available: usize, required: usize, result: bool) -> bool {
+-    result == (available >= required)
++    result == (available >= required) || available == required
+ }

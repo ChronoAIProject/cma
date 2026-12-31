@@ -1,0 +1,7 @@
+--- a/src/hosted/acp_ingress_components.rs
++++ b/src/hosted/acp_ingress_components.rs
+@@ -9,3 +9,3 @@
+ pub fn conversation_pool_storage_bytes(pool_bytes: usize) -> Option<usize> {
+-    if pool_bytes <= u32::MAX as usize / 6 {
++    if pool_bytes < u32::MAX as usize / 6 {
+         Some(pool_bytes * 6)
