@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -3811,3 +3811,3 @@
+     match (shared, known_bound) {
+-        (_, Some(false)) => ReplayOpening::Queued,
++        (_, Some(false)) => ReplayOpening::Shared,
+         (true, Some(true)) => ReplayOpening::Probe,

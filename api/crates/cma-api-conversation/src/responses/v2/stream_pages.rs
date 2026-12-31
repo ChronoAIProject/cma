@@ -7,6 +7,10 @@ use super::{
     },
     review, stream, ResponsesV2State,
 };
+use crate::replay_rules::{
+    binding_release, observation_notice, replay_fallback, BindingRelease, ObservationNotice,
+    ResponseDispatch,
+};
 use crate::stream_telemetry::{CloseReason, Contract, ContractKind, Kind, Poll};
 use axum::response::{sse::Event, Response};
 use futures_util::stream::unfold;
@@ -27,6 +31,20 @@ pub(super) mod indexed;
 mod recovery;
 #[path = "stream_page_refresh.rs"]
 mod refresh;
+
+impl<'a> From<&'a CommandOutputBinding> for ResponseDispatch<'a> {
+    // formal: no decision — Borrow all six dispatch fields, using the original operation discriminant.
+    fn from(binding: &'a CommandOutputBinding) -> Self {
+        Self {
+            agent: binding.agent_id.as_str(),
+            command: binding.command_id.as_str(),
+            operation: binding.operation as u8,
+            fence: binding.operation_sequence,
+            turn: binding.turn_sequence,
+            fenced_at: &binding.fenced_at,
+        }
+    }
+}
 
 pub(super) async fn open(
     state: ResponsesV2State,
@@ -62,9 +80,11 @@ pub(super) async fn open(
     };
     // Capture the ingress choice before the SSE body leaves its task scope.
     // Use the same bounded reads and cadence as after a read-owner handoff.
-    let mut durable_recovery = observation.is_none()
-        && authorization.is_personal_owner()
-        && layer2_core::sandbox::agent_observation::durable_read_fallback();
+    let mut durable_recovery = replay_fallback(
+        observation.as_ref(),
+        authorization.is_personal_owner(),
+        layer2_core::sandbox::agent_observation::durable_read_fallback(),
+    );
     let deadline = authorization.read_deadline();
     if let Err(err) = state.reads.validate_event_stream(&authorization).await {
         durable_recovery =
@@ -370,6 +390,7 @@ impl Open {
         Ok(true)
     }
 
+    // formal: core — Refuse a changed binding and rebuild a newly bound response at its original cursor. | replay_rules::binding_release
     async fn release_frame(&mut self) -> Result<bool, ReadFailure> {
         if self.observation.is_some() || self.durable_recovery {
             let (reading, _) = crate::durable_recovery::read(
@@ -379,11 +400,13 @@ impl Open {
             )
             .await
             .ok_or(ReadFailure::Deadline)??;
-            if reading.output_binding == self.buffered_binding {
-                return Ok(true);
-            }
-            if self.buffered_binding.is_some() {
-                return Err(ReadFailure::ReviewRequired);
+            match binding_release(
+                self.buffered_binding.as_ref().map(ResponseDispatch::from),
+                reading.output_binding.as_ref().map(ResponseDispatch::from),
+            ) {
+                BindingRelease::Send => return Ok(true),
+                BindingRelease::Review => return Err(ReadFailure::ReviewRequired),
+                BindingRelease::Refresh => {}
             }
             // Dispatch can bind a queued response before its created frame is
             // released. Prepare the bound page at the same undelivered cursor.
@@ -404,13 +427,15 @@ impl Open {
         Ok(true)
     }
 
+    // formal: core — Record the original terminal observation category without advancing the cursor. | replay_rules::observation_notice
     fn fail(mut self, code: &'static str) -> Option<(Result<Event, Infallible>, Self)> {
-        self.evidence
-            .record(if code == "response_pagination_required" {
+        self.evidence.record(
+            if observation_notice(code) == ObservationNotice::Pagination {
                 CloseReason::PaginationRequired
             } else {
                 CloseReason::ServerError
-            });
+            },
+        );
         self.failed = true;
         self.observation = None;
         self.pending.clear();

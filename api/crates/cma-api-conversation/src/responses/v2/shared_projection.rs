@@ -8,6 +8,7 @@ struct Fold {
     response: Option<V2ResponseObject>,
 }
 impl serde::Serialize for Fold {
+    // formal: no decision — Serialize the original public output and the private cache fields together.
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         // Internal replay payloads are omitted by the public serializer, but
         // must count toward the same cache budget as the public output.
@@ -18,6 +19,7 @@ impl serde::Serialize for Fold {
     }
 }
 
+// formal: core — Bound the complete serialized cache input before memoizing the authorized output. | replay_rules::stream_payload_fits
 pub(super) fn project(
     state: &ResponsesV2State,
     reading: AgentResponseReading,
@@ -35,7 +37,10 @@ pub(super) fn project(
     .ok()?;
     // Oversized legacy fallback retains its established behavior without
     // becoming an unbounded cache entry or evicting every small response.
-    if input.len() > layer2_core::sandbox::agent_observation::MAX_PAGE_BYTES {
+    if !crate::replay_rules::stream_payload_fits(
+        input.len(),
+        layer2_core::sandbox::agent_observation::MAX_PAGE_BYTES,
+    ) {
         return projection::project(&state.agent_page_origin, reading, history);
     }
     let key = Sha256::digest(input).into();

@@ -72,7 +72,9 @@ pub(in crate::responses::v2) async fn output_page(
         .response_for_stream(&authorization, &AgentResponseId(id.clone()))
         .await
     {
-        Ok(value) if value.command.receipt == *receipt => value,
+        Ok(value) if crate::replay_rules::receipt_read(
+            receipt.into(), (&value.command.receipt).into(), false,
+        ) == crate::replay_rules::ReceiptRead::Continue => value,
         _ => return error::unavailable(),
     };
     let cursor = query.after.clone();

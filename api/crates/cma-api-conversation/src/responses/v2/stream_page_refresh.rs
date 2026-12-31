@@ -2,10 +2,15 @@ use super::{
     super::{read_cycle::indexed_read_key, shared_projection},
     *,
 };
+use crate::replay_rules::{
+    binding_refresh, receipt_read, response_page_entry, response_page_seen, ReceiptRead,
+    ResponsePageEntry,
+};
 use layer2_core::sandbox::AgentResponseObservation;
 use tracing::Instrument;
 
 impl Open {
+    // formal: core — Check the complete receipt before applying the current review hold. | replay_rules::receipt_read
     pub(super) async fn current_command(
         &self,
         preflight: bool,
@@ -32,11 +37,14 @@ impl Open {
                 .await
         }
         .map_err(ReadFailure::from)?;
-        if command.command.receipt != self.receipt {
-            return Err(ReadFailure::Receipt);
-        }
-        if review_required {
-            return Err(ReadFailure::ReviewRequired);
+        match receipt_read(
+            (&self.receipt).into(),
+            (&command.command.receipt).into(),
+            review_required,
+        ) {
+            ReceiptRead::Mismatch => return Err(ReadFailure::Receipt),
+            ReceiptRead::Review => return Err(ReadFailure::ReviewRequired),
+            ReceiptRead::Continue => {}
         }
         Ok((command, header))
     }
@@ -47,9 +55,12 @@ impl Open {
         let (command, header) = self
             .current_command(self.prepare_bound_page && self.first)
             .await?;
-        if (self.prepare_bound_page && self.first && command.output_binding.is_none())
-            || (self.buffered_binding.is_some() && command.output_binding != self.buffered_binding)
-        {
+        if !binding_refresh(
+            self.prepare_bound_page,
+            self.first,
+            self.buffered_binding.as_ref().map(ResponseDispatch::from),
+            command.output_binding.as_ref().map(ResponseDispatch::from),
+        ) {
             return Err(ReadFailure::ReviewRequired);
         }
         let current = Seen { command, header };
@@ -87,7 +98,7 @@ impl Open {
                         last: Some(page.last),
                         pagination_required: page.pagination_required,
                         pending: page.events.into(),
-                        seen: (!page.more && page.through == current.header.head)
+                        seen: response_page_seen(page.more, page.through, current.header.head)
                             .then_some(current),
                     }));
                 }
@@ -124,19 +135,24 @@ impl Open {
                 let size = serde_json::to_vec(&event)
                     .map_err(|_| ReadFailure::Projection)?
                     .len();
-                if size > layer2_core::sandbox::agent_observation::MAX_PAGE_BYTES {
-                    prepared.pagination_required = true;
-                    prepared.terminal = false;
-                    break;
+                match response_page_entry(
+                    prepared.pending.len(),
+                    bytes,
+                    size,
+                    layer2_core::sandbox::agent_observation::MAX_PAGE_BYTES,
+                ) {
+                    ResponsePageEntry::Add(total) => bytes = total,
+                    ResponsePageEntry::TooLarge => {
+                        prepared.pagination_required = true;
+                        prepared.terminal = false;
+                        break;
+                    }
+                    ResponsePageEntry::NextPage => {
+                        prepared.more = true;
+                        prepared.terminal = false;
+                        break;
+                    }
                 }
-                if prepared.pending.len() == 200
-                    || bytes + size > layer2_core::sandbox::agent_observation::MAX_PAGE_BYTES
-                {
-                    prepared.more = true;
-                    prepared.terminal = false;
-                    break;
-                }
-                bytes += size;
                 prepared.pending.push_back(event);
             }
         } else {
@@ -147,7 +163,8 @@ impl Open {
             .validate_event_stream(&self.authorization)
             .await
             .map_err(ReadFailure::Release)?;
-        prepared.seen = (!prepared.more && history.head == current.header.head).then_some(current);
+        prepared.seen =
+            response_page_seen(prepared.more, history.head, current.header.head).then_some(current);
         Ok(Some(prepared))
     }
 }

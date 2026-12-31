@@ -1,0 +1,7 @@
+--- a/src/replay_rules_spec.rs
++++ b/src/replay_rules_spec.rs
+@@ -1844,3 +1844,3 @@
+     ) -> bool {
+-        (current is Some || !(prepare && first))
++        (current is Some || !prepare || first)
+             && (buffered is None || same_dispatch(buffered, current))

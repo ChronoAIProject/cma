@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -3827,3 +3827,3 @@
+ pub fn observation_failure(failed: bool, code: &'static str) -> Option<&'static str> {
+-    if failed { None } else { Some(code) }
++    if failed { Some(code) } else { Some(code) }
+ }

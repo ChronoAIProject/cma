@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -3763,3 +3763,3 @@
+     if code == "response_review_required" {
+-        return ObservationNotice::Review;
++        return ObservationNotice::Pagination;
+     }

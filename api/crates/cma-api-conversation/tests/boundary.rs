@@ -887,6 +887,34 @@ async fn agent_event_query_and_snapshot_limit_are_bounded() {
 }
 
 #[tokio::test]
+async fn response_replay_numbers_durable_frames_but_not_future_cursor_errors() {
+    use futures_util::StreamExt;
+
+    let router = agent::router(true).await;
+    let response = router.clone().oneshot(agent::request(EVENTS, None)).await.unwrap();
+    assert_eq!(response.status(), 200);
+    assert_eq!(response.headers()["content-type"], "text/event-stream");
+    let mut frames = response.into_body().into_data_stream();
+    let first = frames.next().await.unwrap().unwrap();
+    let frame = std::str::from_utf8(&first).unwrap();
+    assert!(frame.lines().any(|line| line == "event: response.created"));
+    assert!(frame.lines().any(|line| line == "id: 0"));
+    drop(frames);
+
+    let path = format!("{EVENTS}?starting_after=7");
+    let response = router.oneshot(agent::request(&path, None)).await.unwrap();
+    assert_eq!(response.status(), 200);
+    let mut frames = response.into_body().into_data_stream();
+    let first = frames.next().await.unwrap().unwrap();
+    let frame = std::str::from_utf8(&first).unwrap();
+    assert!(frame.lines().any(|line| line == "event: error"));
+    assert!(!frame.lines().any(|line| line.starts_with("id:")));
+    assert!(frame.contains("\"code\":\"invalid_replay_cursor\""));
+    assert!(frame.contains("\"sequence_number\":8"));
+    assert!(frames.next().await.is_none());
+}
+
+#[tokio::test]
 async fn responses_paged_replay_refuses_a_cursor_without_a_successor() {
     let router = agent::router(true).await;
     let path = "/api/v2/responses/resp_fixture/events?starting_after=18446744073709551615";

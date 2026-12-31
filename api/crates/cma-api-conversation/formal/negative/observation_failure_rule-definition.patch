@@ -1,0 +1,7 @@
+--- a/src/replay_rules_spec.rs
++++ b/src/replay_rules_spec.rs
+@@ -1901,3 +1901,3 @@
+             false => Some(code),
+-            true => None,
++            true => Some(code),
+         }

@@ -3,6 +3,11 @@ use super::{
     read_cycle::{indexed_read_key, read_category, read_cycle, ObservationFailures, ReadFailure},
     review, ResponsesV2State, V2ResponseObject,
 };
+use crate::replay_rules::{
+    legacy_start, observation_failure, observation_notice, receipt_read, replay_format,
+    replay_opening, response_frame_id, ObservationNotice, ReceiptRead, ReplayOpening,
+    ResponseFrameId, ResponseReceipt,
+};
 use crate::stream_telemetry::{self, CloseReason, Contract, ContractKind, Kind, Poll};
 use axum::response::{
     sse::{Event, KeepAlive},
@@ -15,6 +20,21 @@ use layer2_core::sandbox::{
 use serde_json::{json, Value};
 use std::{collections::VecDeque, convert::Infallible, time::Duration};
 
+impl<'a> From<&'a CommandReceiptView> for ResponseReceipt<'a> {
+    // formal: no decision — Borrow all six original receipt fields.
+    fn from(receipt: &'a CommandReceiptView) -> Self {
+        Self {
+            command: receipt.command_id.as_str(),
+            agent: receipt.agent_id.as_str(),
+            response: receipt.response_id.as_ref().map(|id| id.as_str()),
+            admitted: &receipt.admitted_at,
+            order: receipt.agent_order,
+            cursor: receipt.event_cursor,
+        }
+    }
+}
+
+// formal: core — Preserve the original authorized read and retry only an advanced capture. | replay_rules::read_advanced
 pub(super) async fn snapshot(
     state: &ResponsesV2State,
     authorization: &AgentEventStreamAuthorization,
@@ -37,6 +57,7 @@ pub(super) async fn snapshot(
     .map_err(http_error)
 }
 
+// formal: core — Require the original receipt before reading the bound or unbound history. | replay_rules::receipt_read
 async fn snapshot_mode(
     state: &ResponsesV2State,
     authorization: &AgentEventStreamAuthorization,
@@ -49,7 +70,9 @@ async fn snapshot_mode(
         .response_for_stream(authorization, id)
         .await
         .map_err(ReadFailure::Command)?;
-    if reading.command.receipt != *receipt {
+    if receipt_read(receipt.into(), (&reading.command.receipt).into(), false)
+        != ReceiptRead::Continue
+    {
         return Err(ReadFailure::Receipt);
     }
     review::check(state, authorization, receipt).await?;
@@ -126,6 +149,7 @@ pub(super) fn http_error(failure: ReadFailure) -> Response {
     }
 }
 
+// formal: core — Recapture only an advanced source within the original retry budget. | replay_rules::read_advanced
 async fn legacy_refresh(
     state: &ResponsesV2State,
     authorization: &AgentEventStreamAuthorization,
@@ -185,6 +209,7 @@ struct PreparedLegacy {
     response_id: String,
 }
 
+// formal: core — Probe a shared bound reader, then apply the original preflight and format rules. | replay_rules::replay_opening
 pub(super) async fn open(
     state: ResponsesV2State,
     authorization: AgentEventStreamAuthorization,
@@ -193,10 +218,12 @@ pub(super) async fn open(
     known_bound: Option<bool>,
     mut failures: ObservationFailures,
 ) -> Response {
-    let shared = state.reads.shared_observation_enabled()
-        && layer2_core::sandbox::agent_observation::observation_agent().is_some();
-    if shared
-        && known_bound == Some(true)
+    let opening = replay_opening(
+        state.reads.shared_observation_enabled(),
+        layer2_core::sandbox::agent_observation::observation_agent(),
+        known_bound,
+    );
+    if opening == ReplayOpening::Probe
         && matches!(
             state.reads.output_is_indexed(&authorization).await,
             Ok(true)
@@ -205,9 +232,13 @@ pub(super) async fn open(
         return super::stream_pages::open(state, authorization, receipt, after, failures, true)
             .await;
     }
-    if let Err(failure) =
-        review::check_with_preflight(&state, &authorization, &receipt, known_bound != Some(false))
-            .await
+    if let Err(failure) = review::check_with_preflight(
+        &state,
+        &authorization,
+        &receipt,
+        opening != ReplayOpening::Queued,
+    )
+    .await
     {
         return http_error(failure);
     }
@@ -215,7 +246,7 @@ pub(super) async fn open(
     // output. Avoid probing the output format and scanning the Agent log just
     // to construct their response.created frame; snapshot_mode still reads
     // the current Agent and applies the final authority fence.
-    if known_bound == Some(false) || shared {
+    if opening != ReplayOpening::Preflight {
         // The response may bind after admission. Start with the metadata-only
         // header path, then let stream_pages select indexed or legacy output
         // from the first bound observation instead of freezing legacy routing.
@@ -238,7 +269,7 @@ pub(super) async fn open(
             return error::read(value);
         }
     };
-    if state.paged_events || indexed {
+    if replay_format(state.paged_events, indexed) {
         return super::stream_pages::open(state, authorization, receipt, after, failures, false)
             .await;
     }
@@ -250,6 +281,7 @@ pub(super) async fn open(
     open_legacy(state, authorization, receipt, after, initial, failures)
 }
 
+// formal: core — Validate the original cursor and release each durable frame at most once. | replay_rules::legacy_start
 fn open_legacy(
     state: ResponsesV2State,
     authorization: AgentEventStreamAuthorization,
@@ -258,13 +290,13 @@ fn open_legacy(
     initial: PreparedLegacy,
     failures: ObservationFailures,
 ) -> Response {
-    if after.is_some_and(|after| after >= initial.pending.len() as u64) {
+    let Some(next) = legacy_start(after, initial.pending.len() as u64) else {
         return error::field(
             "starting_after",
             "invalid_replay_cursor",
             "The cursor is ahead of this response's durable events.",
         );
-    }
+    };
     let response_id = initial.response_id;
     let command_id = receipt.command_id.to_string();
     let evidence = Contract::new(ContractKind::ResponsesV2);
@@ -274,7 +306,7 @@ fn open_legacy(
         state,
         authorization,
         receipt,
-        next: after.map_or(0, |value| value + 1),
+        next,
         pending: initial.pending,
         terminal: initial.terminal,
         failed: false,
@@ -371,6 +403,7 @@ pub(super) fn pagination_required() -> Response {
         "The complete response exceeds the result budget. Read its /output pages and /events replay; output was not truncated.")
 }
 
+// formal: no decision — Render the original authorized stream with its fixed response headers.
 pub(super) fn response(
     body: impl futures_util::Stream<Item = Result<Event, Infallible>> + Send + 'static,
     response_id: &str,
@@ -407,10 +440,9 @@ struct Open {
     failed: bool,
 }
 impl Open {
+    // formal: core — Emit at most one observation failure on the legacy stream. | replay_rules::observation_failure
     fn fail(mut self, code: &'static str) -> Option<(Result<Event, Infallible>, Self)> {
-        if self.failed {
-            return None;
-        }
+        let code = observation_failure(self.failed, code)?;
         self.evidence.record(CloseReason::ServerError);
         self.failed = true;
         self.pending.clear();
@@ -420,20 +452,25 @@ impl Open {
         Some((Ok(sse(event)), self))
     }
 }
+// formal: core — Render the selected review, pagination or reconnect guidance. | replay_rules::observation_notice
 pub(super) fn observation_error(next: u64, code: &'static str) -> Value {
-    let message = match code {
-        review::CODE => review::MESSAGE,
-        "response_pagination_required" => "The response exceeds the result budget. Read its /output pages; output was not truncated.",
-        _ => "Response observation ended. Retrieve or reconnect with current authorization.",
+    let message = match observation_notice(code) {
+        ObservationNotice::Review => review::MESSAGE,
+        ObservationNotice::Pagination => "The response exceeds the result budget. Read its /output pages; output was not truncated.",
+        ObservationNotice::Ended => "Response observation ended. Retrieve or reconnect with current authorization.",
     };
     json!({"type":"error","sequence_number":next,"code":code,"message":message,"param":null})
 }
+// formal: core — Give every durable event its original number and leave observation failures unnumbered. | replay_rules::response_frame_id
 pub(super) fn sse(event: Value) -> Event {
-    let mut result = Event::default().event(event["type"].as_str().unwrap());
+    let kind = event["type"].as_str().unwrap();
+    let mut result = Event::default().event(kind);
     // Only durable events carry replay IDs. Observation errors are connection
     // events and must never advance the reconnect cursor past future output.
-    if event["type"] != "error" {
-        result = result.id(event["sequence_number"].as_u64().unwrap().to_string());
+    match response_frame_id(kind, event["sequence_number"].as_u64()) {
+        ResponseFrameId::Unnumbered => {}
+        ResponseFrameId::Number(number) => result = result.id(number.to_string()),
+        ResponseFrameId::Invalid => panic!("generated event is missing its sequence number"),
     }
     result.json_data(event).expect("generated event is JSON")
 }

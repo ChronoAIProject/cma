@@ -1,0 +1,7 @@
+--- a/src/replay_rules_spec.rs
++++ b/src/replay_rules_spec.rs
+@@ -1850,3 +1850,3 @@
+         let next = match after { None => 0int, Some(value) => value as int + 1 };
+-        if next <= count { Some(next as u64) } else { None }
++        if next <= count + 1 { Some(next as u64) } else { None }
+     }

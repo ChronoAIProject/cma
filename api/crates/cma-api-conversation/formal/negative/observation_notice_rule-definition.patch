@@ -1,0 +1,7 @@
+--- a/src/replay_rules_spec.rs
++++ b/src/replay_rules_spec.rs
+@@ -1865,3 +1865,3 @@
+             ObservationNotice::Pagination => code@ == "response_pagination_required"@,
+-            ObservationNotice::Ended => code@ != "response_review_required"@ && code@ != "response_pagination_required"@,
++            ObservationNotice::Ended => code@ != "response_pagination_required"@,
+         }

@@ -1798,4 +1798,112 @@ verus! {
         result.len() == content.len() + 1 && result[0] == leading
             && forall|i: int| 0 <= i < content.len() ==> #[trigger] result[i+1] == content[i]
     }
+
+    pub open spec fn receipt_read_rule(
+        original: ResponseReceipt<'_>, current: ResponseReceipt<'_>, review: bool, result: ReceiptRead,
+    ) -> bool {
+        let same_response = match (original.response, current.response) {
+            (None, None) => true,
+            (Some(left), Some(right)) => left@ == right@,
+            _ => false,
+        };
+        let same = original.command@ == current.command@ && original.agent@ == current.agent@
+            && same_response && original.admitted@ == current.admitted@
+            && original.order == current.order && original.cursor == current.cursor;
+        match result {
+            ReceiptRead::Mismatch => !same,
+            ReceiptRead::Review => same && review,
+            ReceiptRead::Continue => same && !review,
+        }
+    }
+
+    pub open spec fn same_dispatch(
+        buffered: Option<ResponseDispatch<'_>>, current: Option<ResponseDispatch<'_>>,
+    ) -> bool {
+        match (buffered, current) {
+            (None, None) => true,
+            (Some(a), Some(b)) => a.agent@ == b.agent@ && a.command@ == b.command@
+                && a.operation == b.operation && a.fence == b.fence && a.turn == b.turn
+                && a.fenced_at@ == b.fenced_at@,
+            _ => false,
+        }
+    }
+
+    pub open spec fn binding_release_rule(
+        buffered: Option<ResponseDispatch<'_>>, current: Option<ResponseDispatch<'_>>, result: BindingRelease,
+    ) -> bool {
+        match result {
+            BindingRelease::Send => same_dispatch(buffered, current),
+            BindingRelease::Refresh => buffered is None && current is Some,
+            BindingRelease::Review => buffered is Some && !same_dispatch(buffered, current),
+        }
+    }
+
+    pub open spec fn binding_refresh_rule(
+        prepare: bool, first: bool, buffered: Option<ResponseDispatch<'_>>, current: Option<ResponseDispatch<'_>>,
+    ) -> bool {
+        (current is Some || !(prepare && first))
+            && (buffered is None || same_dispatch(buffered, current))
+    }
+
+    pub open spec fn legacy_start_rule(after: Option<u64>, count: u64) -> Option<u64> {
+        let next = match after { None => 0int, Some(value) => value as int + 1 };
+        if next <= count { Some(next as u64) } else { None }
+    }
+
+    pub open spec fn frame_id_rule(kind: &str, number: Option<u64>, result: ResponseFrameId) -> bool {
+        match result {
+            ResponseFrameId::Unnumbered => kind@ == "error"@,
+            ResponseFrameId::Number(n) => kind@ != "error"@ && number == Some(n),
+            ResponseFrameId::Invalid => kind@ != "error"@ && number is None,
+        }
+    }
+
+    pub open spec fn observation_notice_rule(code: &str, result: ObservationNotice) -> bool {
+        match result {
+            ObservationNotice::Review => code@ == "response_review_required"@,
+            ObservationNotice::Pagination => code@ == "response_pagination_required"@,
+            ObservationNotice::Ended => code@ != "response_review_required"@ && code@ != "response_pagination_required"@,
+        }
+    }
+
+    pub open spec fn response_page_entry_rule(
+        count: usize, used: usize, size: usize, limit: usize, result: ResponsePageEntry,
+    ) -> bool {
+        let space = used as int + size as int;
+        match result {
+            ResponsePageEntry::TooLarge => size > limit,
+            ResponsePageEntry::NextPage => size <= limit && (count >= 200 || space > limit),
+            ResponsePageEntry::Add(bytes) => count < 200 && space <= limit && bytes == space,
+        }
+    }
+
+    pub open spec fn response_page_seen_rule(more: bool, through: u64, head: u64) -> bool {
+        (through == head) && !more
+    }
+
+    pub open spec fn replay_opening_rule<T>(enabled: bool, observed: Option<T>, known_bound: Option<bool>, result: ReplayOpening) -> bool {
+        let shared = enabled && observed is Some;
+        match result {
+            ReplayOpening::Probe => shared && known_bound == Some(true),
+            ReplayOpening::Queued => known_bound == Some(false),
+            ReplayOpening::Shared => shared && known_bound is None,
+            ReplayOpening::Preflight => !shared && known_bound != Some(false),
+        }
+    }
+
+    pub open spec fn replay_format_rule(paged: bool, indexed: bool) -> bool {
+        !(!paged && !indexed)
+    }
+
+    pub open spec fn observation_failure_rule(failed: bool, code: &'static str) -> Option<&'static str> {
+        match failed {
+            false => Some(code),
+            true => None,
+        }
+    }
+
+    pub open spec fn replay_fallback_rule<T>(observation: Option<&T>, personal: bool, enabled: bool) -> bool {
+        (personal && enabled) && observation is None
+    }
 }

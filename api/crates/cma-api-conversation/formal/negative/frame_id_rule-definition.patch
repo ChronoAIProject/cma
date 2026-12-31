@@ -1,0 +1,7 @@
+--- a/src/replay_rules_spec.rs
++++ b/src/replay_rules_spec.rs
+@@ -1856,3 +1856,3 @@
+             ResponseFrameId::Unnumbered => kind@ == "error"@,
+-            ResponseFrameId::Number(n) => kind@ != "error"@ && number == Some(n),
++            ResponseFrameId::Number(n) => number == Some(n),
+             ResponseFrameId::Invalid => kind@ != "error"@ && number is None,

@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -3742,3 +3742,3 @@
+ pub fn response_frame_id(kind: &str, number: Option<u64>) -> ResponseFrameId {
+-    if kind == "error" {
++    if kind == "response.created" {
+         return ResponseFrameId::Unnumbered;

@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -3821,3 +3821,3 @@
+ pub fn replay_format(paged: bool, indexed: bool) -> bool {
+-    indexed || paged
++    indexed && paged
+ }

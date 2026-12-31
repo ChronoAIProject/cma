@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -3726,3 +3726,3 @@
+         None => Some(0),
+-        Some(index) if index < count => Some(index + 1),
++        Some(index) if index < count && index != 0 => Some(index + 1),
+         _ => None,

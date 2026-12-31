@@ -1,0 +1,7 @@
+--- a/src/replay_rules_spec.rs
++++ b/src/replay_rules_spec.rs
+@@ -1876,3 +1876,3 @@
+             ResponsePageEntry::NextPage => size <= limit && (count >= 200 || space > limit),
+-            ResponsePageEntry::Add(bytes) => count < 200 && space <= limit && bytes == space,
++            ResponsePageEntry::Add(bytes) => count <= 200 && space <= limit && bytes == space,
+         }

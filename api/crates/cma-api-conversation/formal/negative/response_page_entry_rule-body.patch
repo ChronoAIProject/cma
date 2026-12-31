@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -3785,3 +3785,3 @@
+     }
+-    if count >= 200 || used > limit - size {
++    if count > 200 || used > limit - size {
+         return ResponsePageEntry::NextPage;

@@ -1,3 +1,9 @@
+use cma_api_conversation::{
+    binding_refresh, binding_release, legacy_start, observation_failure, observation_notice,
+    receipt_read, replay_fallback, replay_format, replay_opening, response_frame_id,
+    response_page_entry, response_page_seen, BindingRelease, ObservationNotice, ReceiptRead,
+    ReplayOpening, ResponseDispatch, ResponseFrameId, ResponsePageEntry, ResponseReceipt,
+};
 use cma_api_conversation::{sender_observation, sender_prefix, sender_route};
 use cma_api_conversation::{
     read_action, read_advanced, read_category_name, read_custody, read_disclosure, read_recovery,
@@ -2894,5 +2900,177 @@ verus! {
         assert(content@.len() == original.len() + 1);
         assert(content@[0] == text);
         assert forall|i: int| 0 <= i < original.len() implies #[trigger] content@[i+1] == original[i] by {}
+    }
+
+    pub fn check_receipt_read(original: ResponseReceipt<'_>, current: ResponseReceipt<'_>, review: bool) {
+        let observed = ResponseReceipt { command: "c", agent: "a", response: Some("r"), admitted: "t", order: 1, cursor: 9 };
+        let changed = ResponseReceipt { cursor: 10, ..observed };
+        let refused = receipt_read(observed, changed, true);
+        assert(refused == ReceiptRead::Mismatch); // checks receipt_read_rule with check_receipt_read in response_replay_numbers_durable_frames_but_not_future_cursor_errors
+        let ready = receipt_read(observed, observed, false);
+        assert(ready == ReceiptRead::Continue);
+        let held = receipt_read(observed, observed, true);
+        assert(held == ReceiptRead::Review);
+        let result = receipt_read(original, current, review);
+        assert((result is Review) == (review && !(result is Mismatch)));
+        if !matches!(result, ReceiptRead::Mismatch) {
+            assert(original.command@ == current.command@ && original.agent@ == current.agent@);
+            assert(original.order == current.order && original.cursor == current.cursor);
+            assert(original.admitted@ == current.admitted@);
+            assert(match (original.response, current.response) {
+                (Some(left), Some(right)) => left@ == right@,
+                (None, None) => true,
+                _ => false,
+            });
+        }
+    }
+
+    pub fn check_binding_release(buffered: Option<ResponseDispatch<'_>>, current: Option<ResponseDispatch<'_>>) {
+        let original = ResponseDispatch { agent: "a", command: "c", operation: 1, fence: 7, turn: 8, fenced_at: "t" };
+        let changed = ResponseDispatch { operation: 2, ..original };
+        let denied = binding_release(Some(original), Some(changed));
+        assert(denied == BindingRelease::Review); // checks binding_release_rule with check_binding_release in response_replay_numbers_durable_frames_but_not_future_cursor_errors
+        let first = binding_release(None, Some(original));
+        assert(first == BindingRelease::Refresh);
+        let equal = binding_release(Some(original), Some(original));
+        assert(equal == BindingRelease::Send);
+        let result = binding_release(buffered, current);
+        if let (Some(a), Some(b)) = (buffered, current) {
+            assert((result is Send) == (a.agent@ == b.agent@ && a.command@ == b.command@
+                && a.operation == b.operation && a.fence == b.fence && a.turn == b.turn
+                && a.fenced_at@ == b.fenced_at@));
+        }
+        assert((result is Refresh) == (buffered is None && current is Some));
+        assert((result is Review) == (buffered is Some && !(result is Send)));
+    }
+
+    pub fn check_binding_refresh(
+        prepare: bool, first: bool, buffered: Option<ResponseDispatch<'_>>, current: Option<ResponseDispatch<'_>>,
+    ) {
+        let refused = binding_refresh(true, true, None, None);
+        assert(!refused); // checks binding_refresh_rule with check_binding_refresh in response_replay_numbers_durable_frames_but_not_future_cursor_errors
+        let accepted = binding_refresh(false, true, None, None);
+        assert(accepted);
+        let result = binding_refresh(prepare, first, buffered, current);
+        if result {
+            assert(!(prepare && first && current is None));
+            assert(buffered is Some ==> current is Some);
+            if let (Some(a), Some(b)) = (buffered, current) {
+                assert(a.agent@ == b.agent@ && a.command@ == b.command@);
+                assert(a.operation == b.operation && a.fence == b.fence && a.turn == b.turn);
+                assert(a.fenced_at@ == b.fenced_at@);
+            }
+        }
+    }
+
+    pub fn check_legacy_start(after: Option<u64>, count: u64) {
+        let denied = legacy_start(Some(3), 3);
+        assert(denied.is_none()); // checks legacy_start_rule with check_legacy_start in response_replay_numbers_durable_frames_but_not_future_cursor_errors
+        let end = legacy_start(Some(2), 3);
+        assert(end == Some(3));
+        let empty = legacy_start(None, 0);
+        assert(empty == Some(0));
+        let result = legacy_start(after, count);
+        assert(result.is_none() == (after is Some && after->Some_0 >= count));
+        if let Some(next) = result {
+            assert(next <= count);
+            assert(next as int == (if after is None { 0int } else { after->Some_0 as int + 1 }));
+        }
+    }
+
+    pub fn check_response_frame_id(kind: &str, number: Option<u64>) {
+        let error = response_frame_id("error", Some(5));
+        assert(error == ResponseFrameId::Unnumbered); // checks frame_id_rule with check_response_frame_id in response_replay_numbers_durable_frames_but_not_future_cursor_errors
+        let durable = response_frame_id("response.created", Some(0));
+        proof! { reveal_strlit("error"); reveal_strlit("response.created"); }
+        assert(durable == ResponseFrameId::Number(0));
+        let invalid = response_frame_id("response.created", None);
+        assert(invalid == ResponseFrameId::Invalid);
+        let result = response_frame_id(kind, number);
+        assert((result is Unnumbered) == (kind@ == "error"@));
+        assert((result is Invalid) == (kind@ != "error"@ && number is None));
+        if let ResponseFrameId::Number(n) = result { assert(number == Some(n)); }
+    }
+
+    pub fn check_observation_notice(code: &str) {
+        let review = observation_notice("response_review_required");
+        assert(review == ObservationNotice::Review); // checks observation_notice_rule with check_observation_notice in response_replay_numbers_durable_frames_but_not_future_cursor_errors
+        let page = observation_notice("response_pagination_required");
+        assert(page == ObservationNotice::Pagination);
+        proof! { reveal_strlit("response_review_required"); reveal_strlit("response_pagination_required"); reveal_strlit("other"); }
+        let ordinary = observation_notice("other");
+        assert(ordinary == ObservationNotice::Ended);
+        let result = observation_notice(code);
+        assert((result is Review) == (code@ == "response_review_required"@));
+        assert((result is Pagination) == (code@ == "response_pagination_required"@));
+    }
+
+    pub fn check_response_page_entry(count: usize, used: usize, size: usize, limit: usize) {
+        let full = response_page_entry(200, 6, 4, 10);
+        assert(full == ResponsePageEntry::NextPage); // checks response_page_entry_rule with check_response_page_entry in response_replay_numbers_durable_frames_but_not_future_cursor_errors
+        let last = response_page_entry(199, 6, 4, 10);
+        assert(last == ResponsePageEntry::Add(10));
+        let large = response_page_entry(200, 6, 11, 10);
+        assert(large == ResponsePageEntry::TooLarge);
+        let result = response_page_entry(count, used, size, limit);
+        assert((result is TooLarge) == (size > limit));
+        assert((result is NextPage) == (size <= limit && (count >= 200 || used as int + size as int > limit)));
+        if let ResponsePageEntry::Add(total) = result { assert(total as int == used as int + size as int); }
+    }
+
+    pub fn check_response_page_seen(more: bool, through: u64, head: u64) {
+        let partial = response_page_seen(true, 9, 9);
+        assert(!partial); // checks response_page_seen_rule with check_response_page_seen in response_replay_numbers_durable_frames_but_not_future_cursor_errors
+        let finished = response_page_seen(false, 9, 9);
+        assert(finished);
+        let stale = response_page_seen(false, 8, 9);
+        assert(!stale);
+        let result = response_page_seen(more, through, head);
+        assert(result == (!more && through == head));
+    }
+
+    pub fn check_replay_opening(enabled: bool, observed: Option<&str>, known_bound: Option<bool>) {
+        let queued = replay_opening(true, Some("agt_x"), Some(false));
+        assert(queued == ReplayOpening::Queued); // checks replay_opening_rule with check_replay_opening in response_replay_numbers_durable_frames_but_not_future_cursor_errors
+        let active = replay_opening(true, Some("agt_x"), Some(true));
+        assert(active == ReplayOpening::Probe);
+        let ordinary = replay_opening::<u64>(true, None, Some(true));
+        assert(ordinary == ReplayOpening::Preflight);
+        let result = replay_opening(enabled, observed, known_bound);
+        assert((result is Probe) == (enabled && observed.is_some() && known_bound == Some(true)));
+        assert((result is Queued) == (known_bound == Some(false)));
+        assert((result is Shared) == (enabled && observed.is_some() && known_bound.is_none()));
+    }
+
+    pub fn check_replay_format(paged: bool, indexed: bool) {
+        let ordinary = replay_format(false, false);
+        assert(!ordinary); // checks replay_format_rule with check_replay_format in response_replay_numbers_durable_frames_but_not_future_cursor_errors
+        let enabled = replay_format(true, false);
+        assert(enabled);
+        let indexed_only = replay_format(false, true);
+        assert(indexed_only);
+        let result = replay_format(paged, indexed);
+        assert(result == (paged || indexed));
+    }
+
+    pub fn check_observation_failure(failed: bool, code: &'static str) {
+        let already = observation_failure(true, "failure");
+        assert(already.is_none()); // checks observation_failure_rule with check_observation_failure in response_replay_numbers_durable_frames_but_not_future_cursor_errors
+        let first = observation_failure(false, "failure");
+        assert(first == Some("failure"));
+        let result = observation_failure(failed, code);
+        assert(result.is_none() == failed);
+        assert(result.is_some() ==> result == Some(code));
+    }
+
+    pub fn check_replay_fallback(observation: Option<&u64>, personal: bool, enabled: bool) {
+        let denied = replay_fallback::<u64>(None, false, true);
+        assert(!denied); // checks replay_fallback_rule with check_replay_fallback in response_replay_numbers_durable_frames_but_not_future_cursor_errors
+        let allowed = replay_fallback::<u64>(None, true, true);
+        assert(allowed);
+        let held = replay_fallback(Some(&8u64), true, true);
+        assert(!held);
+        let result = replay_fallback(observation, personal, enabled);
+        assert(result == (personal && enabled && observation.is_none()));
     }
 }

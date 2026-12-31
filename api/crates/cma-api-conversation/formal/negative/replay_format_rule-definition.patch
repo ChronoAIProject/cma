@@ -1,0 +1,7 @@
+--- a/src/replay_rules_spec.rs
++++ b/src/replay_rules_spec.rs
+@@ -1895,3 +1895,3 @@
+     pub open spec fn replay_format_rule(paged: bool, indexed: bool) -> bool {
+-        !(!paged && !indexed)
++        !(!paged && !indexed) || !indexed
+     }

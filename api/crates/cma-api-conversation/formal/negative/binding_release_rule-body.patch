@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -3701,3 +3701,3 @@
+     let Some(new) = current else { return BindingRelease::Review };
+-    if old.agent == new.agent && old.command == new.command && old.operation == new.operation
++    if old.agent == new.agent && old.command == new.command && old.operation != new.operation
+         && old.fence == new.fence && old.turn == new.turn && old.fenced_at == new.fenced_at

@@ -1,0 +1,7 @@
+--- a/src/replay_rules_spec.rs
++++ b/src/replay_rules_spec.rs
+@@ -1835,3 +1835,3 @@
+         match result {
+-            BindingRelease::Send => same_dispatch(buffered, current),
++            BindingRelease::Send => buffered is Some || same_dispatch(buffered, current),
+             BindingRelease::Refresh => buffered is None && current is Some,

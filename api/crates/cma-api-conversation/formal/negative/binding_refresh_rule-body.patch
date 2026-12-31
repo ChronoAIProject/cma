@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -3715,3 +3715,3 @@
+ ) -> bool {
+-    if prepare && first && current.is_none() {
++    if !prepare && first && current.is_none() {
+         return false;

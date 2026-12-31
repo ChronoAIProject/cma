@@ -3636,3 +3636,200 @@ pub fn sender_observation<T>(stored: Option<T>) -> Result<T, ()> {
 pub fn sender_prefix<T>(content: &mut Vec<T>, leading: T) {
     content.insert(0, leading);
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ResponseReceipt<'a> {
+    pub command: &'a str,
+    pub agent: &'a str,
+    pub response: Option<&'a str>,
+    pub admitted: &'a str,
+    pub order: u64,
+    pub cursor: u64,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum ReceiptRead {
+    Continue,
+    Mismatch,
+    Review,
+}
+
+// Rule — The original receipt must match every current field before considering a review hold.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures receipt_read_rule(original, current, review, result)))]
+pub fn receipt_read(original: ResponseReceipt<'_>, current: ResponseReceipt<'_>, review: bool) -> ReceiptRead {
+    let same_response = match (original.response, current.response) {
+        (Some(left), Some(right)) => left == right,
+        (None, None) => true,
+        _ => false,
+    };
+    if original.command != current.command || original.agent != current.agent
+        || !same_response || original.admitted != current.admitted
+        || original.order != current.order || original.cursor != current.cursor
+    {
+        return ReceiptRead::Mismatch;
+    }
+    if review { ReceiptRead::Review } else { ReceiptRead::Continue }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ResponseDispatch<'a> {
+    pub agent: &'a str,
+    pub command: &'a str,
+    pub operation: u8,
+    pub fence: u64,
+    pub turn: u64,
+    pub fenced_at: &'a str,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum BindingRelease {
+    Send,
+    Refresh,
+    Review,
+}
+
+// Rule — A queued response can acquire a binding but must rebuild its unreleased page before sending it.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures binding_release_rule(buffered, current, result)))]
+pub fn binding_release(buffered: Option<ResponseDispatch<'_>>, current: Option<ResponseDispatch<'_>>) -> BindingRelease {
+    let Some(old) = buffered else {
+        return if current.is_none() { BindingRelease::Send } else { BindingRelease::Refresh };
+    };
+    let Some(new) = current else { return BindingRelease::Review };
+    if old.agent == new.agent && old.command == new.command && old.operation == new.operation
+        && old.fence == new.fence && old.turn == new.turn && old.fenced_at == new.fenced_at
+    {
+        BindingRelease::Send
+    } else {
+        BindingRelease::Review
+    }
+}
+
+// Rule — A preflight expecting a bound first page cannot publish an unbound reader.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == binding_refresh_rule(prepare, first, buffered, current)))]
+pub fn binding_refresh(
+    prepare: bool, first: bool, buffered: Option<ResponseDispatch<'_>>, current: Option<ResponseDispatch<'_>>,
+) -> bool {
+    if prepare && first && current.is_none() {
+        return false;
+    }
+    !matches!(binding_release(buffered, current), BindingRelease::Review)
+}
+
+// Rule — The initial legacy cursor must have a successor and identify an existing durable event.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == legacy_start_rule(after, count)))]
+pub fn legacy_start(after: Option<u64>, count: u64) -> Option<u64> {
+    match after {
+        None => Some(0),
+        Some(index) if index < count => Some(index + 1),
+        _ => None,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum ResponseFrameId {
+    Unnumbered,
+    Number(u64),
+    Invalid,
+}
+
+// Rule — A connection error has no durable replay ID, even when it carries the next sequence number.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures frame_id_rule(kind, number, result)))]
+pub fn response_frame_id(kind: &str, number: Option<u64>) -> ResponseFrameId {
+    if kind == "error" {
+        return ResponseFrameId::Unnumbered;
+    }
+    match number {
+        Some(value) => ResponseFrameId::Number(value),
+        None => ResponseFrameId::Invalid,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum ObservationNotice {
+    Review,
+    Pagination,
+    Ended,
+}
+
+// Rule — Keep the two explicit observation notices distinct from generic reconnect guidance.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures observation_notice_rule(code, result)))]
+pub fn observation_notice(code: &str) -> ObservationNotice {
+    if code == "response_review_required" {
+        return ObservationNotice::Review;
+    }
+    if code == "response_pagination_required" {
+        return ObservationNotice::Pagination;
+    }
+    ObservationNotice::Ended
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum ResponsePageEntry {
+    Add(usize),
+    NextPage,
+    TooLarge,
+}
+
+// Rule — A single oversized event is refused. A full page retains the next event at the original cursor.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures response_page_entry_rule(count, used, size, limit, result)))]
+pub fn response_page_entry(count: usize, used: usize, size: usize, limit: usize) -> ResponsePageEntry {
+    if size > limit {
+        return ResponsePageEntry::TooLarge;
+    }
+    if count >= 200 || used > limit - size {
+        return ResponsePageEntry::NextPage;
+    }
+    ResponsePageEntry::Add(used + size)
+}
+
+// Rule — A fully consumed page can be cached only if it reaches the current authorized head.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == response_page_seen_rule(more, through, head)))]
+pub fn response_page_seen(more: bool, through: u64, head: u64) -> bool {
+    !more && through == head
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum ReplayOpening {
+    Probe,
+    Preflight,
+    Queued,
+    Shared,
+}
+
+// Rule — Probe a shared bound turn first. A queued or shared read can open a metadata page after review.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures replay_opening_rule(enabled, observed, known_bound, result)))]
+pub fn replay_opening<T>(enabled: bool, observed: Option<T>, known_bound: Option<bool>) -> ReplayOpening {
+    let shared = enabled && observed.is_some();
+    match (shared, known_bound) {
+        (_, Some(false)) => ReplayOpening::Queued,
+        (true, Some(true)) => ReplayOpening::Probe,
+        (true, None) => ReplayOpening::Shared,
+        (false, _) => ReplayOpening::Preflight,
+    }
+}
+
+// Rule — The ordinary reader uses pages when configured or when the source is indexed.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == replay_format_rule(paged, indexed)))]
+pub fn replay_format(paged: bool, indexed: bool) -> bool {
+    indexed || paged
+}
+
+// Rule — A legacy stream emits at most one failure frame.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == observation_failure_rule(failed, code)))]
+pub fn observation_failure(failed: bool, code: &'static str) -> Option<&'static str> {
+    if failed { None } else { Some(code) }
+}
+
+// Rule — A response without a shared subscription may use fallback only for an eligible personal owner.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == replay_fallback_rule(observation, personal, enabled)))]
+pub fn replay_fallback<T>(observation: Option<&T>, personal: bool, enabled: bool) -> bool {
+    observation.is_none() && personal && enabled
+}

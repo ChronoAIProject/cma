@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -3668,3 +3668,3 @@
+         || !same_response || original.admitted != current.admitted
+-        || original.order != current.order || original.cursor != current.cursor
++        || original.order != current.order || original.cursor == current.cursor
+     {

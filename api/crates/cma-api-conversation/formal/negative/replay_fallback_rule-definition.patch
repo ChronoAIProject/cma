@@ -1,0 +1,7 @@
+--- a/src/replay_rules_spec.rs
++++ b/src/replay_rules_spec.rs
+@@ -1906,3 +1906,3 @@
+     pub open spec fn replay_fallback_rule<T>(observation: Option<&T>, personal: bool, enabled: bool) -> bool {
+-        (personal && enabled) && observation is None
++        enabled && observation is None
+     }

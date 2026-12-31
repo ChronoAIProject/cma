@@ -428,6 +428,7 @@ async fn submit(
             headers(("Retry-After" = u64, description = "Seconds to wait before retrying")))
     )
 )]
+// formal: core — Require the authorized read and enforce its response size bound. | replay_rules::stream_payload_fits
 pub(super) async fn retrieve(
     State(state): State<ResponsesV2State>,
     auth: Auth,
@@ -458,7 +459,10 @@ pub(super) async fn retrieve(
         Ok((response, _)) => {
             if state.reads.shared_observation_enabled()
                 && serde_json::to_vec(&response).map_or(true, |bytes| {
-                    bytes.len() > layer2_core::sandbox::store::indexed::OUTPUT_PAGE_BYTES
+                    !crate::replay_rules::stream_payload_fits(
+                        bytes.len(),
+                        layer2_core::sandbox::store::indexed::OUTPUT_PAGE_BYTES,
+                    )
                 })
             {
                 return super::stream::pagination_required();
@@ -482,6 +486,7 @@ pub(super) async fn retrieve(
             headers(("Retry-After" = u64, description = "Seconds to wait before retrying")))
     )
 )]
+// formal: core — Validate the authorized response cursor before opening replay. | replay_rules::initial_paged_replay
 pub(super) async fn replay(
     State(state): State<ResponsesV2State>,
     auth: Auth,

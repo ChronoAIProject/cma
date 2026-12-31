@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -3794,3 +3794,3 @@
+ pub fn response_page_seen(more: bool, through: u64, head: u64) -> bool {
+-    !more && through == head
++    more && through == head
+ }
