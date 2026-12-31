@@ -89,7 +89,10 @@ pub open spec fn inbox_read_all_result(
     subject: InboxSubject<'_>, prior: InboxPositions, snapshot: InboxSnapshot<'_>,
     committed: InboxPositions, result: Option<InboxPositions>,
 ) -> bool {
-    if inbox_snapshot_allowed(subject, snapshot, committed) {
+    if inbox_snapshot_allowed(subject, snapshot, committed)
+        && prior.administrator <= committed.administrator
+        && prior.personal <= committed.personal
+    {
         result is Some
             && result->Some_0.administrator == if prior.administrator >= snapshot.positions.administrator {
                 prior.administrator

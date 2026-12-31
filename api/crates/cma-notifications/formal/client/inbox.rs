@@ -108,7 +108,9 @@ pub fn check_inbox_read_all() {
     let advanced = plan_inbox_read_all(owner, prior, request, committed);
     let out_of_range = plan_inbox_read_all(owner, prior, future, committed);
     let wrong_owner = plan_inbox_read_all(owner, prior, foreign, committed);
-    assert(advanced == Some(InboxPositions { administrator: 8, personal: 5 }) && out_of_range is None && wrong_owner is None); // checks inbox_read_all_result with inbox::check_inbox_read_all in automatic_arrival_after_page_remains_unread
+    let too_high = InboxPositions { administrator: 14, personal: 2 };
+    let corrupt_prior = plan_inbox_read_all(owner, too_high, request, committed);
+    assert(advanced == Some(InboxPositions { administrator: 8, personal: 5 }) && out_of_range is None && wrong_owner is None && corrupt_prior is None); // checks inbox_read_all_result with inbox::check_inbox_read_all in automatic_arrival_after_page_remains_unread
 }
 
 pub fn check_inbox_page_snapshot() {

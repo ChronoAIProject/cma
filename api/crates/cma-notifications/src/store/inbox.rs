@@ -4,7 +4,7 @@ use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
 
 use cma_kit_mongo::{
     session::start_snapshot_transaction,
-    transactions::{commit_with, CommitResolution},
+    transactions::{commit_with, is_confirmed_body_retry, CommitResolution},
 };
 use cma_types::SubjectId;
 use mongodb::{
@@ -21,13 +21,15 @@ use super::{
 use crate::{
     inbox::{
         inbox_unread, plan_inbox_item, plan_inbox_page_snapshot, plan_inbox_read_all,
-        plan_inbox_selection, InboxItem, InboxPositions, InboxSelection, InboxSubject,
+        plan_inbox_selection, InboxItem, InboxPositions, InboxSelection, InboxSnapshot,
+        InboxSubject,
     },
     rules::{
         plan_admin_presentation_write, retained_item_audience, Audience, Registration, Visibility,
     },
     service::{
-        notification_write_admission, plan_notification_position, NotificationLink, SendError,
+        notification_write_admission, observe_send_commit, plan_notification_position,
+        send_continuation, NotificationLink, SendContinuation, SendError, SendObservation,
     },
 };
 
@@ -304,7 +306,7 @@ impl MongoInbox {
         }
     }
 
-    // formal: core — Apply the owner-bound monotonic read fence and prune only its covered sparse marks. | crate::inbox::plan_inbox_read_through
+    // formal: core — Retry only a confirmed abort with the same authenticated owner and exact original token. | crate::service::send_continuation
     pub fn mark_all_read<'a>(
         &'a self,
         owner: InboxSubject<'a>,
@@ -312,41 +314,72 @@ impl MongoInbox {
     ) -> impl std::future::Future<Output = Result<Option<()>, SendError>> + Send + 'a {
         async move {
             let watermark = self.page_tokens.decode(watermark)?;
+            let snapshot = watermark.snapshot();
             let subject = SubjectId::new(owner.subject());
-            let mut session = self.transaction().await?;
-            let result: Result<_, StoreFailure> = async {
-                notification_write_admission(self.authority.fence(&subject, &mut session).await)?;
-                let prior = self.read_through(&subject, &mut session).await?;
-                let committed = self.committed_positions(&subject, &mut session).await?;
-                let boundary = plan_inbox_read_all(owner, prior, watermark.snapshot(), committed)
-                    .ok_or(SendError::Invalid)?;
-                self.store
-                    .read_state
-                    .update_one(
-                        doc! { "_id": { "subject": owner.subject() } },
-                        doc! { "$max": { "read_through": boundary.administrator as i64,
-                        "personal_read_through": boundary.personal as i64 },
-                        "$setOnInsert": { "subject": owner.subject() } },
-                    )
-                    .upsert(true)
-                    .session(&mut session)
-                    .await?;
-                self.store
-                    .read_state
-                    .delete_many(doc! {
-                        "subject": owner.subject(), "item": { "$exists": true },
-                        "$or": [
-                            { "position": { "$lte": boundary.administrator as i64 } },
-                            { "personal_number": { "$lte": boundary.personal as i64 } },
-                        ],
-                    })
-                    .session(&mut session)
-                    .await?;
-                Ok(Some(()))
+            let mut attempt = 0;
+            loop {
+                let mut session = self.transaction().await?;
+                let observed = match self
+                    .mark_all_in_session(owner, &subject, snapshot, &mut session)
+                    .await
+                {
+                    Ok(()) => observe_send_commit((), commit_with(&mut Commit(&mut session)).await),
+                    Err(error) => {
+                        let _ = session.abort_transaction().await;
+                        match error {
+                            StoreFailure::Domain(error) => SendObservation::DomainRefusal(error),
+                            StoreFailure::Driver(error) if is_confirmed_body_retry(&error) => {
+                                SendObservation::ConfirmedRetry
+                            }
+                            StoreFailure::Driver(_) => SendObservation::FailedBody,
+                        }
+                    }
+                };
+                match send_continuation(attempt, observed) {
+                    SendContinuation::Complete(()) => return Ok(Some(())),
+                    SendContinuation::Retry(next) => attempt = next,
+                    SendContinuation::Refused(error) => return Err(error),
+                }
             }
-            .await;
-            finish(session, result).await
         }
+    }
+
+    // formal: core — Apply the owner-bound paired maximum and prune the covered sparse marks in the same transaction. | crate::inbox::plan_inbox_read_all
+    async fn mark_all_in_session(
+        &self,
+        owner: InboxSubject<'_>,
+        subject: &SubjectId,
+        snapshot: InboxSnapshot<'_>,
+        session: &mut ClientSession,
+    ) -> Result<(), StoreFailure> {
+        notification_write_admission(self.authority.fence(subject, session).await)?;
+        let prior = self.read_through(subject, session).await?;
+        let committed = self.committed_positions(subject, session).await?;
+        let boundary =
+            plan_inbox_read_all(owner, prior, snapshot, committed).ok_or(SendError::Invalid)?;
+        self.store
+            .read_state
+            .update_one(
+                doc! { "_id": { "subject": owner.subject() } },
+                doc! { "$max": { "read_through": boundary.administrator as i64,
+                "personal_read_through": boundary.personal as i64 },
+                "$setOnInsert": { "subject": owner.subject() } },
+            )
+            .upsert(true)
+            .session(&mut *session)
+            .await?;
+        self.store
+            .read_state
+            .delete_many(doc! {
+                "subject": owner.subject(), "item": { "$exists": true },
+                "$or": [
+                    { "position": { "$lte": boundary.administrator as i64 } },
+                    { "personal_number": { "$lte": boundary.personal as i64 } },
+                ],
+            })
+            .session(session)
+            .await?;
+        Ok(())
     }
 
     // formal: core — Route the exact authenticated class to its independent presentation slot. | super::MongoNotifications::present_admin_item

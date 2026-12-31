@@ -147,6 +147,8 @@ pub fn plan_inbox_read_all(
     if snapshot.subject != subject.0
         || snapshot.positions.administrator > committed.administrator
         || snapshot.positions.personal > committed.personal
+        || prior.administrator > committed.administrator
+        || prior.personal > committed.personal
     {
         return None;
     }

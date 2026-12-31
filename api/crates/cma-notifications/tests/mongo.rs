@@ -1809,6 +1809,38 @@ async fn read_all_prunes_sparse_marks_only_in_their_respective_streams() {
         .await
         .unwrap();
 
+    // MongoDB 8.0 src/mongo/base/error_codes.yml names codes 2 and 112.
+    const BAD_VALUE: i32 = 2;
+    const WRITE_CONFLICT: i32 = 112;
+    let controls = client.database("admin");
+    let watermark = page.watermark.as_deref().unwrap();
+    controls
+        .run_command(doc! {
+            "configureFailPoint": "failCommand", "mode": { "times": 1_i32 },
+            "data": { "failCommands": ["delete"], "errorCode": BAD_VALUE },
+        })
+        .await
+        .unwrap();
+    assert_eq!(
+        inbox.mark_all_read(owner, watermark).await,
+        Err(SendError::Unavailable)
+    );
+    assert!(state
+        .find_one(doc! { "_id": { "subject": "recipient" } })
+        .await
+        .unwrap()
+        .is_none());
+    assert!(state.find_one(mark("admin-10")).await.unwrap().is_some());
+    assert!(state.find_one(mark("personal-3")).await.unwrap().is_some());
+
+    controls
+        .run_command(doc! {
+            "configureFailPoint": "failCommand", "mode": { "times": 1_i32 },
+            "data": { "failCommands": ["delete"], "errorCode": WRITE_CONFLICT,
+                "errorLabels": [TRANSIENT_TRANSACTION_ERROR] },
+        })
+        .await
+        .unwrap();
     assert_eq!(
         inbox
             .mark_all_read(owner, page.watermark.as_deref().unwrap())
