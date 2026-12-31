@@ -61,6 +61,54 @@ async fn open(config: &RuntimeConfig) -> Result<Option<Arc<Ledger>>> {
     crate::workspace_removal_writer::publish_claim(config, "format-test")?;
     selection.open(config).await
 }
+#[test]
+fn retained_descriptor_binds_configured_identity_and_canonical_store_spelling() {
+    let fixture = Fixture::new();
+    let config = &fixture.config;
+    let nil = "00000000-0000-0000-0000-000000000000";
+    let base = Descriptor::new(config, nil.into()).unwrap();
+    let mut equivalent = base.clone();
+    equivalent.state_root = config.state_root.join(".");
+    assert!(Descriptor::decode(config, &equivalent.bytes().unwrap()).is_ok());
+
+    for altered in [
+        Descriptor {
+            sandbox: "elsewhere".into(),
+            ..base.clone()
+        },
+        Descriptor {
+            home: "elsewhere".into(),
+            ..base.clone()
+        },
+        Descriptor {
+            transfer_root: config.state_root.clone(),
+            ..base.clone()
+        },
+        Descriptor {
+            store: "00000000000000000000000000000000".into(),
+            ..base.clone()
+        },
+        Descriptor {
+            pages: base.pages + 1,
+            ..base.clone()
+        },
+        Descriptor {
+            admission: "legacy".into(),
+            ..base.clone()
+        },
+        Descriptor {
+            born: 0,
+            ..base.clone()
+        },
+        Descriptor {
+            born: config.generation + 1,
+            ..base.clone()
+        },
+    ] {
+        assert!(Descriptor::decode(config, &altered.bytes().unwrap()).is_err());
+    }
+}
+
 async fn close(ledger: Arc<Ledger>) {
     Arc::try_unwrap(ledger).ok().unwrap().close().await.unwrap();
 }
