@@ -15,8 +15,8 @@ use cma_operation_runner::receiver::operation_takeover::{
     observe_operation, operation_deadline, OperationTakeoverPort,
 };
 use cma_operation_runner::receiver::{
-    active_grant_numbers_match, confirmed_grant_identity, idle_reopen_read, receiver_remaining_ms,
-    receiver_window_live, undispatched_create_scope, IdleReopenRead,
+    active_grant_numbers_match, confirmed_grant_identity, receiver_remaining_ms, receiver_window_live,
+    undispatched_create_scope,
 };
 use cma_operation_runner::routing::grant_scope_matches;
 use layer2_core::{
@@ -24,7 +24,7 @@ use layer2_core::{
     sandbox::{
         lifecycle::OpExecPhase,
         store::{SandboxStore, SandboxStoreError},
-        RuntimeBinding, Sandbox,
+        RetainedReopenReceipt, RuntimeBinding, Sandbox,
     },
     sandbox_shard_id,
 };
@@ -38,47 +38,6 @@ pub(crate) struct MongoOperationGrant {
 }
 
 impl MongoOperationGrant {
-    // formal: core — Execute the binding read when required, then reload and compare the admitted operation. | receiver::idle_reopen_read
-    async fn observe_idle_reopen(
-        &self,
-        ctx: &OperationContext,
-    ) -> Result<Option<ReceiverTarget>, SandboxStoreError> {
-        let Some(receipt) = self.store.retained_reopen_receipt(&ctx.sandbox_id).await? else {
-            return Ok(None);
-        };
-        let Some(parent) = self.store.get_sandbox(&ctx.sandbox_id).await? else {
-            return Ok(None);
-        };
-        let Some(IdleReopenRead {
-            target,
-            verify_binding_first,
-        }) = idle_reopen_read(
-            ReceiverTarget::idle_reopen(ctx, &parent, &receipt),
-            receipt.proof.expected_runtime.boot_id.as_deref(),
-            &receipt.proof.observed_boot,
-        )
-        else {
-            return Ok(None);
-        };
-        if verify_binding_first
-            && !self
-                .store
-                .bound_receiver_matches(ctx, &target.handle, &target.runtime)
-                .await?
-        {
-            return Ok(None);
-        }
-
-        let shard = sandbox_shard_id(ctx.sandbox_id.as_str());
-        let admitted = self
-            .store
-            .read_admitted_sandbox_operation(&ctx.sandbox_id, shard)
-            .await?;
-        Ok(admitted
-            .is_some_and(|persisted| persisted.renews_receiver_operation(ctx))
-            .then_some(target))
-    }
-
     async fn reserve_active(
         &self,
         scope: &WorkScope<'_>,
@@ -366,6 +325,8 @@ async fn revive_observation_checks_phase_before_decoding_dispatch() {
 impl OperationTakeoverPort for MongoOperationGrant {
     type HeldRow = mongodb::bson::Document;
     type ReviveDispatch = (String, String, String);
+    type IdleReceipt = RetainedReopenReceipt;
+    type IdleParent = Sandbox;
 
     // formal: no decision — Forward the same scope and shard to the placement observation.
     fn placement_deadline(&self, scope: &WorkScope<'_>, shard: u16) -> Option<Instant> {
@@ -454,12 +415,53 @@ impl OperationTakeoverPort for MongoOperationGrant {
         ReceiverTarget::revive_replacement(ctx, runtime_id, boot_id, home_identity)
     }
 
-    // formal: no decision — Forward to the existing idle Reopen observation.
-    async fn observe_idle_reopen(
+    // formal: no decision — Read the retained Reopen receipt for the pinned parent.
+    async fn read_idle_receipt(
         &self,
         ctx: &OperationContext,
-    ) -> Result<Option<Self::Target>, Self::Error> {
-        MongoOperationGrant::observe_idle_reopen(self, ctx).await
+    ) -> Result<Option<Self::IdleReceipt>, Self::Error> {
+        self.store.retained_reopen_receipt(&ctx.sandbox_id).await
+    }
+
+    // formal: no decision — Read the Sandbox named by the same pin.
+    async fn read_idle_parent(
+        &self,
+        ctx: &OperationContext,
+    ) -> Result<Option<Self::IdleParent>, Self::Error> {
+        self.store.get_sandbox(&ctx.sandbox_id).await
+    }
+
+    // formal: no decision — Return the existing receiver qualification for the actual parent and receipt.
+    fn idle_target(
+        &self,
+        ctx: &OperationContext,
+        parent: &Self::IdleParent,
+        receipt: &Self::IdleReceipt,
+    ) -> Option<Self::Target> {
+        ReceiverTarget::idle_reopen(ctx, parent, receipt)
+    }
+
+    // formal: no decision — Borrow both exact boot fields from the same retained receipt.
+    fn idle_receipt_boots<'a>(&self, receipt: &'a Self::IdleReceipt) -> (Option<&'a str>, &'a str) {
+        (receipt.proof.expected_runtime.boot_id.as_deref(), &receipt.proof.observed_boot)
+    }
+
+    // formal: no decision — Apply the existing Store binding observation to the exact target.
+    async fn idle_binding_matches(
+        &self,
+        ctx: &OperationContext,
+        target: &Self::Target,
+    ) -> Result<bool, Self::Error> {
+        self.store.bound_receiver_matches(ctx, &target.handle, &target.runtime).await
+    }
+
+    // formal: no decision — Reload the same Sandbox and shard through the Store.
+    async fn read_admitted_operation(
+        &self,
+        ctx: &OperationContext,
+        shard: u16,
+    ) -> Result<Option<OperationContext>, Self::Error> {
+        self.store.read_admitted_sandbox_operation(&ctx.sandbox_id, shard).await
     }
 }
 

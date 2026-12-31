@@ -4,8 +4,9 @@ use tokio::time::Instant;
 
 use super::image_update_takeover::{observe_image_update, ImageUpdateReceiverPort};
 use super::{
-    cold_receiver_read, receiver_operation_expiry, revive_dispatch_read, revive_receiver_read,
-    takeover_operation_scope, takeover_read, ColdReceiverRead, ReviveReceiverRead, TakeoverRead,
+    cold_receiver_read, idle_reopen_read, receiver_operation_expiry, revive_dispatch_read,
+    revive_receiver_read, takeover_operation_scope, takeover_read, ColdReceiverRead, IdleReopenRead,
+    ReviveReceiverRead, TakeoverRead,
 };
 use crate::agent_ownership::remaining_ns;
 use crate::fenced_timeout::OperationContext;
@@ -16,6 +17,8 @@ use crate::ownership::lease_span_is_live;
 pub trait OperationTakeoverPort: ImageUpdateReceiverPort {
     type HeldRow: Send + Sync;
     type ReviveDispatch: Send + Sync;
+    type IdleReceipt: Send + Sync;
+    type IdleParent: Send;
 
     fn placement_deadline(&self, scope: &WorkScope<'_>, shard: u16) -> Option<Instant>;
 
@@ -65,10 +68,36 @@ pub trait OperationTakeoverPort: ImageUpdateReceiverPort {
         dispatch: Self::ReviveDispatch,
     ) -> Option<Self::Target>;
 
-    async fn observe_idle_reopen(
+    async fn read_idle_receipt(
         &self,
         ctx: &OperationContext,
-    ) -> Result<Option<Self::Target>, Self::Error>;
+    ) -> Result<Option<Self::IdleReceipt>, Self::Error>;
+
+    async fn read_idle_parent(
+        &self,
+        ctx: &OperationContext,
+    ) -> Result<Option<Self::IdleParent>, Self::Error>;
+
+    fn idle_target(
+        &self,
+        ctx: &OperationContext,
+        parent: &Self::IdleParent,
+        receipt: &Self::IdleReceipt,
+    ) -> Option<Self::Target>;
+
+    fn idle_receipt_boots<'a>(&self, receipt: &'a Self::IdleReceipt) -> (Option<&'a str>, &'a str);
+
+    async fn idle_binding_matches(
+        &self,
+        ctx: &OperationContext,
+        target: &Self::Target,
+    ) -> Result<bool, Self::Error>;
+
+    async fn read_admitted_operation(
+        &self,
+        ctx: &OperationContext,
+        shard: u16,
+    ) -> Result<Option<OperationContext>, Self::Error>;
 }
 
 // formal: core — Read the lease once and apply the checked takeover route. | receiver::takeover_read
@@ -114,9 +143,38 @@ pub async fn observe_revive<P: OperationTakeoverPort>(
             }
             Ok(port.revive_target(ctx, dispatch))
         }
-        ReviveReceiverRead::IdleReopen => port.observe_idle_reopen(ctx).await,
+        ReviveReceiverRead::IdleReopen => observe_idle_reopen(port, ctx).await,
         ReviveReceiverRead::NoReceiver => Ok(None),
     }
+}
+
+// formal: core — Compare the exact receipt boot, then read the current operation only after any required binding observation. | receiver::idle_reopen_read
+async fn observe_idle_reopen<P: OperationTakeoverPort>(
+    port: &P,
+    ctx: &OperationContext,
+) -> Result<Option<P::Target>, P::Error> {
+    let Some(receipt) = port.read_idle_receipt(ctx).await? else {
+        return Ok(None);
+    };
+    let Some(parent) = port.read_idle_parent(ctx).await? else {
+        return Ok(None);
+    };
+    let target = port.idle_target(ctx, &parent, &receipt);
+    let (previous_boot, observed_boot) = port.idle_receipt_boots(&receipt);
+    let Some(IdleReopenRead { target, verify_binding_first }) =
+        idle_reopen_read(target, previous_boot, observed_boot)
+    else {
+        return Ok(None);
+    };
+    if verify_binding_first && !port.idle_binding_matches(ctx, &target).await? {
+        return Ok(None);
+    }
+
+    let shard = sandbox_shard_id(ctx.sandbox_id.as_str());
+    let Some(admitted) = port.read_admitted_operation(ctx, shard).await? else {
+        return Ok(None);
+    };
+    Ok(admitted.renews_receiver_operation(ctx).then_some(target))
 }
 
 // formal: core — Gate the Store read by scope, and check the observed claim and its expiry before acquiring a grant. | receiver::receiver_operation_expiry

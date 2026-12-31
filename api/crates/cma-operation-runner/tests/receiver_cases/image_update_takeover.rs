@@ -25,12 +25,31 @@ struct Port {
     sampled_at: Instant,
     cold_target: Option<Option<u64>>,
     held: bool,
+    idle: IdleReadback,
+}
+
+struct IdleReadback {
+    receipt: Option<(Option<&'static str>, &'static str)>,
+    parent: bool,
+    current_operation: bool,
+}
+
+impl Default for IdleReadback {
+    fn default() -> Self {
+        Self {
+            receipt: Some((Some("boot"), "boot")),
+            parent: true,
+            current_operation: true,
+        }
+    }
 }
 
 #[async_trait::async_trait]
 impl OperationTakeoverPort for Port {
     type HeldRow = u64;
     type ReviveDispatch = u64;
+    type IdleReceipt = (Option<&'static str>, &'static str);
+    type IdleParent = u64;
 
     fn placement_deadline(&self, _: &WorkScope<'_>, shard: u16) -> Option<Instant> {
         self.record("placement");
@@ -90,9 +109,39 @@ impl OperationTakeoverPort for Port {
         Some(dispatch)
     }
 
-    async fn observe_idle_reopen(&self, _: &OperationContext) -> Result<Option<u64>, Self::Error> {
-        self.record("idle reopen");
-        Ok(Some(6))
+    async fn read_idle_receipt(&self, _: &OperationContext) -> Result<Option<Self::IdleReceipt>, Self::Error> {
+        self.record("idle receipt");
+        Ok(self.idle.receipt)
+    }
+
+    async fn read_idle_parent(&self, _: &OperationContext) -> Result<Option<u64>, Self::Error> {
+        self.record("idle parent");
+        Ok(self.idle.parent.then_some(6))
+    }
+
+    fn idle_target(&self, _: &OperationContext, parent: &u64, _: &Self::IdleReceipt) -> Option<u64> {
+        self.record("idle target");
+        Some(*parent)
+    }
+
+    fn idle_receipt_boots<'a>(&self, receipt: &'a Self::IdleReceipt) -> (Option<&'a str>, &'a str) {
+        *receipt
+    }
+
+    async fn idle_binding_matches(&self, _: &OperationContext, target: &u64) -> Result<bool, Self::Error> {
+        self.record("idle binding");
+        assert_eq!(*target, 6);
+        Ok(self.binding_matches)
+    }
+
+    async fn read_admitted_operation(&self, ctx: &OperationContext, shard: u16) -> Result<Option<OperationContext>, Self::Error> {
+        self.record("admitted operation");
+        assert_eq!(shard, sandbox_shard_id("sandbox"));
+        let mut current = ctx.clone();
+        if !self.idle.current_operation {
+            current.lease.op_fence += 1;
+        }
+        Ok(Some(current))
     }
 }
 
@@ -336,6 +385,7 @@ async fn image_takeover_reads_only_the_effects_for_the_observed_receiver() {
             sampled_at: now,
             cold_target: None,
             held: true,
+            idle: IdleReadback::default(),
         };
         assert_eq!(
             observe_image_update(&port, &scope, &operation(phase), until).await,
@@ -353,6 +403,7 @@ async fn image_takeover_reads_only_the_effects_for_the_observed_receiver() {
         sampled_at: now,
         cold_target: None,
         held: true,
+        idle: IdleReadback::default(),
     };
     assert_eq!(
         observe_image_update(&port, &scope, &operation(Rollback), until).await,
@@ -373,6 +424,7 @@ async fn image_takeover_reads_only_the_effects_for_the_observed_receiver() {
             sampled_at: now,
             cold_target: None,
             held: true,
+            idle: IdleReadback::default(),
         };
         assert_eq!(
             observe_image_update(&port, &scope, &operation(Rollback), limit).await,
@@ -394,6 +446,7 @@ async fn cold_observation_distinguishes_missing_and_refused_parent() {
         sampled_at: now,
         cold_target,
         held,
+        idle: IdleReadback::default(),
     };
     let scope = WorkScope {
         member_instance_id: "owner",
@@ -432,7 +485,44 @@ async fn cold_observation_distinguishes_missing_and_refused_parent() {
     revive.lease.phase = OpExecPhase::FencingRollback;
     let rollback = port(None, true);
     assert_eq!(observe_operation(&rollback, &scope, &revive).await, Ok(Some((6, until))));
-    assert_eq!(rollback.calls.into_inner().unwrap(), ["placement", "lease", "deadline", "idle reopen", "grant"]);
+    assert_eq!(rollback.calls.into_inner().unwrap(), [
+        "placement", "lease", "deadline", "idle receipt", "idle parent", "idle target",
+        "admitted operation", "grant",
+    ]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn idle_reopen_observes_receipt_binding_and_current_attempt_in_order() {
+    use cma_operation_runner::receiver::operation_takeover::observe_revive;
+
+    let now = Instant::now();
+    let mut ctx = operation(OpExecPhase::FencingRollback);
+    ctx.lease.op_kind = MajorOpKind::ReviveSandbox;
+    let port = |idle, binding_matches| Port {
+        calls: Mutex::new(Vec::new()),
+        dispatch: Some(9),
+        binding_matches,
+        anchor_generation: None,
+        launch: Confirmed::StaleFence,
+        sampled_at: now,
+        cold_target: None,
+        held: true,
+        idle,
+    };
+    let cases: &[(_, _, _, &[&str])] = &[
+        (IdleReadback { receipt: None, ..Default::default() }, true, None, &["idle receipt"]),
+        (IdleReadback { parent: false, ..Default::default() }, true, None, &["idle receipt", "idle parent"]),
+        (IdleReadback::default(), false, Some(6), &["idle receipt", "idle parent", "idle target", "admitted operation"]),
+        (IdleReadback { receipt: Some((Some("old"), "new")), ..Default::default() }, false, None,
+            &["idle receipt", "idle parent", "idle target", "idle binding"]),
+        (IdleReadback { receipt: Some((None, "new")), current_operation: false, ..Default::default() }, true, None,
+            &["idle receipt", "idle parent", "idle target", "idle binding", "admitted operation"]),
+    ];
+    for (observed, binding_matches, expected, calls) in cases {
+        let port = port(IdleReadback { ..*observed }, *binding_matches);
+        assert_eq!(observe_revive(&port, &ctx, &17).await, Ok(*expected));
+        assert_eq!(port.calls.into_inner().unwrap().as_slice(), *calls);
+    }
 }
 
 #[test]
