@@ -20,7 +20,17 @@ meson compile -C "$build_dir/build" -j 2
 meson install -C "$build_dir/build" --destdir "$build_dir/installed" --no-rebuild
 cp -a "$build_dir/installed/usr/lib/"libwlroots-0.20.so* /usr/lib/
 ldconfig
-labwc --version
+# The nested compositor runs without CAP_SYS_NICE. A packaged file capability
+# can prevent exec when that capability is outside the bounding set.
+labwc_capabilities=$(getcap /usr/bin/labwc)
+case "$labwc_capabilities" in
+  '') ;;
+  '/usr/bin/labwc cap_sys_nice=ep') setcap -r /usr/bin/labwc ;;
+  *) echo 'Unexpected labwc file capabilities' >&2; exit 1 ;;
+esac
+labwc_capabilities=$(getcap /usr/bin/labwc)
+test -z "$labwc_capabilities"
+/usr/bin/labwc --version
 {
   printf 'wlroots 0.20.2, source SHA-256: '
   sha256sum "$build_dir/source.tar.gz"
