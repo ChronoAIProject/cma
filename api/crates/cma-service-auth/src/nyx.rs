@@ -68,12 +68,27 @@ impl Principal {
     }
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone)]
+pub struct NyxPublicIdentity {
+    pub issuer: String,
+    pub resource: String,
+}
+
+impl NyxPublicIdentity {
+    /// Rule — The diagnostic view borrows the exact issuer and resource.
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures nyx_public_debug_rule(self, result)))]
+    #[cfg_attr(verus_keep_ghost, allow(unused, verus_impl_method_marker))]
+    pub fn debug_fields(&self) -> (&str, &str) {
+        (&self.issuer, &self.resource)
+    }
+}
+
 #[derive(Clone)]
 pub struct NyxIdAuth {
     pub(crate) http: reqwest::Client,
-    pub(crate) issuer: String,
+    pub(crate) public_identity: NyxPublicIdentity,
     endpoint: url::Url,
-    pub(crate) resource: String,
     pub(crate) client_id: String,
     pub(crate) client_secret: Arc<str>,
     pub(crate) service: Service,
@@ -144,8 +159,9 @@ pub fn validate_introspection(
 
 impl NyxIdAuth {
     /// Issuer that must exactly match the assertion returned by introspection.
+    // formal: no decision — Borrow the original public issuer string.
     pub fn issuer(&self) -> &str {
-        &self.issuer
+        &self.public_identity.issuer
     }
 
     // formal: core — Pass parsed issuer and resource URL parts and the configured credentials to the endpoint rules. | HTTP boundary | URL parsing and client construction are library effects. | nyx::endpoint::accepts_issuer_url
@@ -201,11 +217,13 @@ impl NyxIdAuth {
             .map_err(|_| AuthError::Configuration)?;
         Ok(Self {
             http,
-            issuer: issuer.trim_end_matches('/').into(),
+            public_identity: NyxPublicIdentity {
+                issuer: issuer.trim_end_matches('/').into(),
+                resource,
+            },
             endpoint: url
                 .join("/oauth/introspect")
                 .map_err(|_| AuthError::Configuration)?,
-            resource,
             service,
             client_id: client_id.to_owned(),
             client_secret: client_secret.into(),
@@ -259,7 +277,13 @@ impl NyxIdAuth {
 
     // formal: core — Project the configured issuer, resource and service out of the HTTP verifier. | nyx::validate_introspection
     fn validate(&self, observation: Introspection, now: u64) -> Result<Principal, AuthError> {
-        validate_introspection(&self.issuer, &self.resource, self.service, observation, now)
+        validate_introspection(
+            self.issuer(),
+            &self.public_identity.resource,
+            self.service,
+            observation,
+            now,
+        )
     }
 }
 
@@ -281,10 +305,12 @@ pub(crate) async fn read_response<T: serde::de::DeserializeOwned>(
 }
 
 impl std::fmt::Debug for NyxIdAuth {
+    // formal: core — Render the exact public issuer and resource fields. | Debug formatting | The formatter receives only the proved public view. | nyx::NyxPublicIdentity::debug_fields
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let (issuer, resource) = self.public_identity.debug_fields();
         f.debug_struct("NyxIdAuth")
-            .field("issuer", &self.issuer)
-            .field("resource", &self.resource)
+            .field("issuer", &issuer)
+            .field("resource", &resource)
             .finish_non_exhaustive()
     }
 }

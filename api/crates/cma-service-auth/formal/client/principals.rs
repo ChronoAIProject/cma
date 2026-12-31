@@ -1,8 +1,14 @@
 use cma_service_auth::{auth_refusal, bearer_admin, bearer_grants, check_bounded_text, is_service_key, service_key_admin, service_key_grants, validate_introspection, AuthError, EvidenceRefusal, Introspection, Principal, Service, ServiceKeyPrincipal};
 use vstd::prelude::*;
 use vstd::string::StringSliceAdditionalSpecFns;
+use cma_service_auth::NyxPublicIdentity;
 
 verus! {
+
+pub fn check_nyx_public_debug(identity: &NyxPublicIdentity) {
+    let (issuer, resource) = identity.debug_fields();
+    assert(issuer@ == identity.issuer@ && resource@ == identity.resource@); // checks nyx_public_debug_rule as nyx-public-debug with principals::check_nyx_public_debug in nyx_endpoint::nyx_debug_exposes_only_the_retained_public_endpoints
+}
 
 pub fn bearer_requires_exact_membership(principal: &Principal, permission: &str) {
     let actual = principal.require(permission);

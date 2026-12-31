@@ -67,6 +67,24 @@ fn issuer_and_client_configuration_require_exact_inputs() {
     }
 }
 
+#[test]
+fn nyx_debug_exposes_only_the_retained_public_endpoints() {
+    let auth = NyxIdAuth::new(
+        "https://identity.example.test:8443/",
+        FIXTURE_SERVICE,
+        "fixture-client",
+        "fixture-placeholder".into(),
+    )
+    .unwrap();
+    assert_eq!(
+        format!("{auth:?}"),
+        concat!(
+            "NyxIdAuth { issuer: \"https://identity.example.test:8443\", ",
+            "resource: \"https://identity.example.test:8443/api/v1/proxy/s/cma-event-gateway\", .. }"
+        )
+    );
+}
+
 #[tokio::test]
 async fn bearer_and_service_key_reject_bad_status_and_oversized_introspection() {
     const SERVICE_ID: &str = "abcdef01-2345-6789-abcd-ef0123456789";

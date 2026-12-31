@@ -47,6 +47,7 @@ pub use session::view::{session_view, session_view_rule, SessionView};
 pub use signing_keys::http_policy::{
     key_http_policy, key_http_policy_rule, KeyHttpPolicy, KeyTotalTimeout,
 };
+pub use nyx::{nyx_public_debug_rule, NyxPublicIdentity};
 
 verus! {
 

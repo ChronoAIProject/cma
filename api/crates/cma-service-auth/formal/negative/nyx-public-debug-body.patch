@@ -1,0 +1,7 @@
+--- a/src/nyx.rs
++++ b/src/nyx.rs
+@@ -82,3 +82,3 @@
+     pub fn debug_fields(&self) -> (&str, &str) {
+-        (&self.issuer, &self.resource)
++        (&self.resource, &self.issuer)
+     }

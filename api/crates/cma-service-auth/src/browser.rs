@@ -270,7 +270,7 @@ async fn login(
     let id = auth
         .save(BrowserWrite::Transaction, &Transaction { verifier })
         .await?;
-    let mut url = url::Url::parse(&format!("{}/oauth/authorize", auth.auth.issuer))
+    let mut url = url::Url::parse(&format!("{}/oauth/authorize", auth.auth.issuer()))
         .map_err(|_| AuthError::Configuration)?;
     url.query_pairs_mut().extend_pairs([
         ("response_type", "code"),
@@ -280,7 +280,7 @@ async fn login(
             &format!("{}{}{}", auth.origin, auth.prefix, "/auth/callback"),
         ),
         ("scope", "openid profile roles"),
-        ("resource", &auth.auth.resource),
+        ("resource", &auth.auth.public_identity.resource),
         ("state", &id),
         ("code_challenge", &challenge),
         ("code_challenge_method", "S256"),
@@ -314,7 +314,7 @@ async fn callback(
     let response = auth
         .auth
         .http
-        .post(format!("{}/oauth/token", auth.auth.issuer))
+        .post(format!("{}/oauth/token", auth.auth.issuer()))
         .form(&[
             ("grant_type", "authorization_code"),
             ("code", &query.code),
@@ -325,7 +325,7 @@ async fn callback(
                 &format!("{}{}{}", auth.origin, auth.prefix, "/auth/callback"),
             ),
             ("code_verifier", &tx.verifier),
-            ("resource", &auth.auth.resource),
+            ("resource", &auth.auth.public_identity.resource),
         ])
         .send()
         .await

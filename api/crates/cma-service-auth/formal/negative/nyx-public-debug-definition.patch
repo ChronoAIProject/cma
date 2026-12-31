@@ -1,0 +1,7 @@
+--- a/src/bearer_principal_spec.rs
++++ b/src/bearer_principal_spec.rs
+@@ -6,3 +6,3 @@
+ pub open spec fn nyx_public_debug_rule(identity: &NyxPublicIdentity, result: (&str, &str)) -> bool {
+-    result.0@ == identity.issuer@ && result.1@ == identity.resource@
++    result.1@ == identity.resource@
+ }

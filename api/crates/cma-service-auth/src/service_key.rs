@@ -72,7 +72,7 @@ impl ServiceKeyAuth {
         let response = self
             .identity
             .http
-            .post(format!("{}/oauth/introspect", self.identity.issuer))
+            .post(format!("{}/oauth/introspect", self.identity.issuer()))
             .form(&[
                 ("token", token),
                 ("token_type_hint", "api_key"),
@@ -137,7 +137,7 @@ impl ServiceKeyAuth {
             });
         let (subject, key_id, issued_at, expires_at, permissions) = check_key_evidence(
             claims,
-            &self.identity.issuer,
+            self.identity.issuer(),
             &self.service_id,
             now,
             permissions,

@@ -3,6 +3,10 @@ use crate::bounded_text::bounded_text_eligible;
 
 verus! {
 
+pub open spec fn nyx_public_debug_rule(identity: &NyxPublicIdentity, result: (&str, &str)) -> bool {
+    result.0@ == identity.issuer@ && result.1@ == identity.resource@
+}
+
 pub closed spec fn bearer_admin(principal: &Principal) -> Seq<char> {
     principal.admin_permission@
 }
