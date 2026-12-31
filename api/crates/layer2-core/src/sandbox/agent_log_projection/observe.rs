@@ -106,20 +106,26 @@ impl AgentLogProjectionState {
                 origin_key,
                 model,
             } => {
-                if self.latest_conversation.is_none() {
-                    tracing::warn!(
-                        agent_id = %agent.id,
-                        sequence = entry.seq,
-                        check = "missing_conversation_open",
-                        "Agent log rejected TurnStarted"
-                    );
-                    return Err("Agent turn has no preceding ConversationOpened".into());
-                }
-                if *turn_sequence != entry.seq
-                    || self.active.is_some()
-                    || !valid_retained_model(model.as_deref())
-                {
-                    return Err("Agent turn start is invalid".into());
+                match turn_start(
+                    self.latest_conversation.is_some(),
+                    *turn_sequence,
+                    entry.seq,
+                    self.active.is_some(),
+                    valid_retained_model(model.as_deref()),
+                ) {
+                    TurnStart::Accept => {}
+                    TurnStart::NoConversation => {
+                        tracing::warn!(
+                            agent_id = %agent.id,
+                            sequence = entry.seq,
+                            check = "missing_conversation_open",
+                            "Agent log rejected TurnStarted"
+                        );
+                        return Err("Agent turn has no preceding ConversationOpened".into());
+                    }
+                    TurnStart::Misplaced | TurnStart::Nested | TurnStart::InvalidModel => {
+                        return Err("Agent turn start is invalid".into());
+                    }
                 }
                 let title = plan_turn_title(
                     self.title_turn,

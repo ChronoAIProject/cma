@@ -4,7 +4,12 @@ use crate::sandbox::store::{
     AgentConversationCapacitySettlement, AgentConversationMutation, AgentMessageCheckpoint,
     AgentReopenGuard, SandboxStoreError,
 };
+use crate::sandbox::task_status::delivery_stage;
 use crate::sandbox::{Agent, AgentConversationError, AgentUpdateOutcome};
+use cma_conversation_domain::output_commit::{
+    prompt_is_finished, proves_prompt_origin, publishes_head, restart_effect,
+    retires_queued_message, RestartEffect, RestartUpdate,
+};
 use cma_conversation_domain::receipt_position::{
     keeps_recorded_receipt, receipt_step, supports_reopened_output, valid_receipt_shape,
     ReceiptStep, RecordedReceipt,
@@ -18,8 +23,8 @@ use sha2::{Digest, Sha256};
 pub(super) fn owner_restart_effect(
     update: Option<&ConversationUpdate>,
 ) -> Result<Option<&ConversationUpdate>, AgentConversationError> {
-    match update {
-        None | Some(ConversationUpdate::Metadata(_)) => Ok(update),
+    let kind = match update {
+        None | Some(ConversationUpdate::Metadata(_)) => RestartUpdate::Bookkeeping,
         Some(ConversationUpdate::Said(
             SessionUpdate::UserMessageChunk(_)
             | SessionUpdate::AgentThoughtChunk(_)
@@ -30,7 +35,7 @@ pub(super) fn owner_restart_effect(
             | SessionUpdate::ConfigOptionUpdate(_)
             | SessionUpdate::CurrentModeUpdate(_),
         ))
-        | Some(ConversationUpdate::Usage(_)) => Ok(None),
+        | Some(ConversationUpdate::Usage(_)) => RestartUpdate::History,
         Some(ConversationUpdate::WithoutPromptEvidence(update))
             if matches!(
                 update.effect(),
@@ -41,9 +46,14 @@ pub(super) fn owner_restart_effect(
                 )
             ) =>
         {
-            Ok(None)
+            RestartUpdate::UnpromptedOutput
         }
-        _ => Err(AgentConversationError::ReopenOutputDiscontinuity),
+        _ => RestartUpdate::LiveOutput,
+    };
+    match restart_effect(kind) {
+        RestartEffect::Keep => Ok(update),
+        RestartEffect::ReceiptOnly => Ok(None),
+        RestartEffect::Refuse => Err(AgentConversationError::ReopenOutputDiscontinuity),
     }
 }
 
@@ -113,7 +123,7 @@ impl DurableAgentUpdateRecorder {
         };
         if result
             .as_ref()
-            .is_ok_and(|outcome| !outcome.appended.is_empty() || outcome.turn_closed)
+            .is_ok_and(|outcome| publishes_head(outcome.appended.len(), outcome.turn_closed))
         {
             self.live.publish_head(&id);
         }
@@ -205,9 +215,7 @@ impl DurableAgentUpdateRecorder {
         next: &mut Agent,
         logs: &[crate::sandbox::AgentLogKind],
     ) -> Result<(), AgentConversationError> {
-        use crate::sandbox::{
-            AgentLogKind, AgentOperationDelivery, AgentOperationIntent, QueuedMessageState,
-        };
+        use crate::sandbox::{AgentLogKind, AgentOperationIntent, QueuedMessageState};
         let Some(turn) = current.conversation.active_turn else {
             return Ok(());
         };
@@ -217,17 +225,21 @@ impl DurableAgentUpdateRecorder {
         let AgentOperationIntent::SendMessage { payload_sha256 } = &operation.intent else {
             return Ok(());
         };
-        if operation.turn_sequence != turn
-            || operation.state != AgentOperationDelivery::ExecutionObserved
-            || !logs.contains(&AgentLogKind::TurnCompleted {
-                turn_sequence: turn,
-            })
-            || !next
-                .conversation
-                .queued_messages
-                .iter()
-                .any(|message| message.state == QueuedMessageState::Delivered)
-        {
+        let completes = logs.contains(&AgentLogKind::TurnCompleted {
+            turn_sequence: turn,
+        });
+        let delivered = next
+            .conversation
+            .queued_messages
+            .iter()
+            .any(|message| message.state == QueuedMessageState::Delivered);
+        if !prompt_is_finished(
+            turn,
+            operation.turn_sequence,
+            delivery_stage(operation.state),
+            completes,
+            delivered,
+        ) {
             return Ok(());
         }
         let Some(entry) = self
@@ -246,11 +258,13 @@ impl DurableAgentUpdateRecorder {
         else {
             return Ok(());
         };
-        if entry.agent_id != current.id
-            || entry.seq != turn
-            || turn_sequence != turn
-            || entry.appended_at != operation.dispatch_fenced_at
-        {
+        if !proves_prompt_origin(
+            entry.agent_id == current.id,
+            entry.seq,
+            turn_sequence,
+            turn,
+            entry.appended_at == operation.dispatch_fenced_at,
+        ) {
             return Ok(());
         }
         let Some(sequence) =
@@ -259,11 +273,14 @@ impl DurableAgentUpdateRecorder {
             return Ok(());
         };
         next.conversation.queued_messages.retain(|message| {
-            !(message.sequence == sequence
-                && message.state == QueuedMessageState::Delivered
-                && &message.payload_sha256 == payload_sha256
-                && message.dispatch_fenced_at.as_deref()
-                    == Some(operation.dispatch_fenced_at.as_str()))
+            !retires_queued_message(
+                message.sequence,
+                sequence,
+                message.state == QueuedMessageState::Delivered,
+                &message.payload_sha256 == payload_sha256,
+                message.dispatch_fenced_at.as_deref()
+                    == Some(operation.dispatch_fenced_at.as_str()),
+            )
         });
         Ok(())
     }

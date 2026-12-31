@@ -1,6 +1,9 @@
 //! Settlement from authenticated sparse source points and complete indexed facts.
 use super::*;
 use crate::sandbox::{AgentLogTurnFacts, AgentTurnOutcome};
+use cma_conversation_domain::certified_approvals::{
+    approval_wait, refutes_open_approval, ApprovalWait, LastApproval,
+};
 use cma_conversation_domain::command_evidence::{
     closes_approvals, matches_certified_end, matches_command_rows, valid_certified_row,
     valid_pending_approval, valid_prewrite_end, CertifiedOutcome, CommandRows, IndexedTurn,
@@ -111,18 +114,19 @@ impl CommandEvidence {
             ..
         }) = source.pending_approval
         {
-            let contradicts = source.last_approval.is_some_and(|last| match &last.kind {
-                AgentLogKind::ApprovalResolved {
-                    approval_id: resolved,
-                    ..
-                } => resolved == approval_id,
-                AgentLogKind::ApprovalRequested {
-                    approval_id: latest,
-                    ..
-                } => latest == approval_id && last.seq != *seq,
-                _ => false,
+            let last = source.last_approval.and_then(|last| {
+                let (requested, id) = match &last.kind {
+                    AgentLogKind::ApprovalRequested { approval_id, .. } => (true, approval_id),
+                    AgentLogKind::ApprovalResolved { approval_id, .. } => (false, approval_id),
+                    _ => return None,
+                };
+                Some(LastApproval {
+                    sequence: last.seq,
+                    requested,
+                    same_approval: id == approval_id,
+                })
             });
-            if contradicts {
+            if refutes_open_approval(*seq, last) {
                 return Err(CommandLedgerError::Corrupt);
             }
         }
@@ -157,19 +161,24 @@ impl CommandEvidence {
         }
         if evidence.message && !evidence.status.is_terminal() {
             evidence.approvals.clear();
-            if let Some(AgentLogEntry {
-                kind: AgentLogKind::ApprovalRequested { approval_id, .. },
-                ..
-            }) = source.pending_approval
-            {
-                evidence.approvals.insert(approval_id.clone());
-                evidence.status = AgentResponseStatus::WaitingAction;
-            } else if !evidence.closed_approval_scope
-                && source
-                    .last_approval
-                    .is_some_and(|row| matches!(row.kind, AgentLogKind::ApprovalRequested { .. }))
-            {
-                return Err(CommandLedgerError::Corrupt);
+            let open = match source.pending_approval.map(|row| &row.kind) {
+                Some(AgentLogKind::ApprovalRequested { approval_id, .. }) => Some(approval_id),
+                _ => None,
+            };
+            let last_requested = source
+                .last_approval
+                .is_some_and(|row| matches!(row.kind, AgentLogKind::ApprovalRequested { .. }));
+            match approval_wait(
+                open.is_some(),
+                evidence.closed_approval_scope,
+                last_requested,
+            ) {
+                ApprovalWait::Waits => {
+                    evidence.approvals.extend(open.cloned());
+                    evidence.status = AgentResponseStatus::WaitingAction;
+                }
+                ApprovalWait::Clear => {}
+                ApprovalWait::Refuse => return Err(CommandLedgerError::Corrupt),
             }
         }
         evidence.cursor = source.through;

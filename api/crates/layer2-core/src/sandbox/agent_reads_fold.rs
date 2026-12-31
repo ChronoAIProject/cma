@@ -14,8 +14,12 @@ use super::{
 };
 use cma_conversation_domain::agent_usage::UsageFold;
 use cma_conversation_domain::log_projection::{
-    plan_native_retirement, valid_metadata_count, valid_metadata_pair,
-    valid_native_open_generation, valid_retained_model, valid_retained_native_id, NativeRetirement,
+    plan_native_retirement, valid_issued_steering, valid_metadata_count, valid_metadata_pair,
+    valid_native_open_generation, valid_retained_model, valid_retained_native_id,
+    valid_steering_successor, valid_turn_metadata_target, NativeRetirement,
+};
+use cma_conversation_domain::log_replay::{
+    log_origin, queued_row_agrees, turn_start, LogOrigin, TurnStart,
 };
 use cma_conversation_domain::transcript_rows::{valid_transcript_owner, valid_transcript_turn};
 
@@ -42,16 +46,19 @@ pub(super) fn fold_agent_log(
     let Some(first) = entries.first() else {
         return Err("agent log has no creation record".into());
     };
-    match &first.kind {
+    let creation = match &first.kind {
         AgentLogKind::Created {
             workspace_id,
             worktree_id,
-        } if workspace_id == &agent.workspace_id && worktree_id == agent.creation_worktree_id() => {
+        } => {
+            Some(workspace_id == &agent.workspace_id && worktree_id == agent.creation_worktree_id())
         }
-        AgentLogKind::Created { .. } => {
-            return Err("agent creation log lineage does not match".into());
-        }
-        _ => return Err("agent log does not begin with creation".into()),
+        _ => None,
+    };
+    match log_origin(creation) {
+        LogOrigin::Accept => {}
+        LogOrigin::Foreign => return Err("agent creation log lineage does not match".into()),
+        LogOrigin::Missing => return Err("agent log does not begin with creation".into()),
     }
 
     let mut transcript = TranscriptFold::default();
@@ -117,11 +124,19 @@ pub(super) fn fold_agent_log(
                 origin_key,
                 model,
             } => {
-                if latest_conversation.is_none() || *turn_sequence != entry.seq {
-                    return Err("agent turn start is invalid".into());
-                }
-                if !valid_retained_model(model.as_deref()) {
-                    return Err("agent turn model is invalid".into());
+                // The transcript itself refuses a nested turn.
+                match turn_start(
+                    latest_conversation.is_some(),
+                    *turn_sequence,
+                    entry.seq,
+                    false,
+                    valid_retained_model(model.as_deref()),
+                ) {
+                    TurnStart::Accept => {}
+                    TurnStart::InvalidModel => return Err("agent turn model is invalid".into()),
+                    TurnStart::NoConversation | TurnStart::Misplaced | TurnStart::Nested => {
+                        return Err("agent turn start is invalid".into());
+                    }
                 }
                 transcript.start(*turn_sequence, origin_key.clone(), &entry.appended_at)?;
             }
@@ -132,7 +147,13 @@ pub(super) fn fold_agent_log(
                 let turn = transcript
                     .active
                     .as_mut()
-                    .filter(|turn| turn.turn_sequence == *turn_sequence && turn.metadata.is_none())
+                    .filter(|turn| {
+                        let assigned = turn.metadata.as_ref().map(|_| entry.seq);
+                        valid_turn_metadata_target(
+                            Some((turn.turn_sequence, assigned)),
+                            *turn_sequence,
+                        )
+                    })
                     .ok_or_else(|| {
                         "agent turn metadata has no unassigned active turn".to_string()
                     })?;
@@ -149,16 +170,21 @@ pub(super) fn fold_agent_log(
                 operation_sequence,
                 operation: AgentOperationKind::Steer,
                 state: AgentOperationDelivery::DispatchFenced,
-            } if *operation_sequence != entry.seq
-                || transcript
-                    .active
-                    .as_ref()
-                    .is_none_or(|turn| turn.owner_message.is_none())
-                || !entries.get(index + 1).is_some_and(|next| {
-                    entry.seq.checked_add(1) == Some(next.seq)
-                        && entry.appended_at == next.appended_at
-                        && matches!(next.kind, AgentLogKind::OwnerMessage { .. })
-                }) =>
+            } if !valid_issued_steering(
+                *operation_sequence,
+                entry.seq,
+                transcript.active.as_ref().map(|turn| {
+                    let owner = turn.owner_message.as_ref().map(|_| turn.turn_sequence);
+                    (turn.turn_sequence, owner)
+                }),
+            ) || !entries.get(index + 1).is_some_and(|next| {
+                valid_steering_successor(
+                    Some((entry.seq, &entry.appended_at)),
+                    next.seq,
+                    &next.appended_at,
+                    matches!(next.kind, AgentLogKind::OwnerMessage { .. }),
+                )
+            }) =>
             {
                 return Err("agent steering fence has no matching active-turn input".into());
             }
@@ -361,18 +387,17 @@ impl TranscriptFold {
             .filter(|message| message.state == super::QueuedMessageState::Queued)
             .map(|message| (message.sequence, message.content.as_str()))
             .collect::<BTreeMap<_, _>>();
-        let every_unconsumed_is_queued =
-            self.queued_owner_messages
-                .iter()
-                .all(|(sequence, message)| {
-                    message.used || queued.get(sequence) == Some(&message.message.content.as_str())
-                });
-        let every_queued_message_was_admitted = queued.iter().all(|(sequence, content)| {
-            self.queued_owner_messages
+        let logged = &self.queued_owner_messages;
+        let agrees = |sequence: &u64| {
+            let content = logged
                 .get(sequence)
-                .is_some_and(|message| message.message.content == *content)
-        });
-        (every_unconsumed_is_queued && every_queued_message_was_admitted)
+                .map(|message| message.message.content.as_str());
+            queued_row_agrees(
+                logged.get(sequence).map(|message| message.used),
+                queued.get(sequence).map(|queued| content == Some(*queued)),
+            )
+        };
+        (logged.keys().all(agrees) && queued.keys().all(agrees))
             .then_some(())
             .ok_or_else(|| "queued owner messages disagree with durable queue state".into())
     }

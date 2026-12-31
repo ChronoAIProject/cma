@@ -5,10 +5,11 @@ use super::{
 };
 use crate::seconds_from_rfc3339;
 use cma_conversation_domain::log_projection::{
-    plan_native_retirement, valid_metadata_count, valid_metadata_pair,
+    plan_native_retirement, valid_issued_steering, valid_metadata_count, valid_metadata_pair,
     valid_native_open_generation, valid_retained_model, valid_retained_native_id,
-    valid_steering_successor, NativeRetirement,
+    valid_steering_successor, valid_turn_metadata_target, NativeRetirement,
 };
+use cma_conversation_domain::log_replay::{turn_start, TurnStart};
 use cma_conversation_domain::transcript_page::{
     transcript_page_end, transcript_page_includes_message, transcript_page_matches_head,
     transcript_page_successor, valid_transcript_page,
@@ -109,11 +110,19 @@ impl AgentTranscriptFold {
                 origin_key,
                 model,
             } => {
-                if self.latest_conversation.is_none() || *turn_sequence != entry.seq {
-                    return Err("agent turn start is invalid".into());
-                }
-                if !valid_retained_model(model.as_deref()) {
-                    return Err("agent turn model is invalid".into());
+                // The transcript itself refuses a nested turn.
+                match turn_start(
+                    self.latest_conversation.is_some(),
+                    *turn_sequence,
+                    entry.seq,
+                    false,
+                    valid_retained_model(model.as_deref()),
+                ) {
+                    TurnStart::Accept => {}
+                    TurnStart::InvalidModel => return Err("agent turn model is invalid".into()),
+                    TurnStart::NoConversation | TurnStart::Misplaced | TurnStart::Nested => {
+                        return Err("agent turn start is invalid".into());
+                    }
                 }
                 self.transcript
                     .start(*turn_sequence, origin_key.clone(), &entry.appended_at)?;
@@ -126,7 +135,13 @@ impl AgentTranscriptFold {
                     .transcript
                     .active
                     .as_mut()
-                    .filter(|turn| turn.turn_sequence == *turn_sequence && turn.metadata.is_none())
+                    .filter(|turn| {
+                        let assigned = turn.metadata.as_ref().map(|_| entry.seq);
+                        valid_turn_metadata_target(
+                            Some((turn.turn_sequence, assigned)),
+                            *turn_sequence,
+                        )
+                    })
                     .ok_or_else(|| {
                         "agent turn metadata has no unassigned active turn".to_string()
                     })?;
@@ -144,13 +159,11 @@ impl AgentTranscriptFold {
                 operation: AgentOperationKind::Steer,
                 state: AgentOperationDelivery::DispatchFenced,
             } => {
-                if *operation_sequence != entry.seq
-                    || self
-                        .transcript
-                        .active
-                        .as_ref()
-                        .is_none_or(|turn| turn.owner_message.is_none())
-                {
+                let active = self.transcript.active.as_ref().map(|turn| {
+                    let owner = turn.owner_message.as_ref().map(|_| turn.turn_sequence);
+                    (turn.turn_sequence, owner)
+                });
+                if !valid_issued_steering(*operation_sequence, entry.seq, active) {
                     return Err("agent steering fence has no matching active turn".into());
                 }
                 self.pending_steering = Some((entry.seq, entry.appended_at.clone()));

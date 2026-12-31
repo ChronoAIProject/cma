@@ -7,6 +7,7 @@ use cma_conversation_domain::checkpoint_log::{
     matches_checkpoint_agent, valid_checkpoint_state, valid_log_positions, valid_queued_rows,
     CheckpointHead, CheckpointState,
 };
+use cma_conversation_domain::log_replay::{log_origin, LogOrigin};
 use cma_conversation_domain::output_pages::valid_output_source_row;
 use sha2::{Digest, Sha256};
 const SEMANTIC_FORMAT: u32 = 1;
@@ -99,14 +100,7 @@ impl AgentLogCheckpoint {
                 && checkpoint.validate_agent_state(agent).is_ok();
             return Ok(checkpoint);
         }
-        match &entries[0].kind {
-            crate::sandbox::AgentLogKind::Created {
-                workspace_id,
-                worktree_id,
-            } if workspace_id == &agent.workspace_id
-                && worktree_id == agent.creation_worktree_id() => {}
-            _ => checkpoint.valid = false,
-        }
+        checkpoint.valid = begins_with_creation(agent, &entries[0]);
 
         for entry in entries {
             if !valid_output_source_row(checkpoint.through_seq, 0, entry.seq, true) {
@@ -161,14 +155,7 @@ impl AgentLogCheckpoint {
                 return Err(SandboxStoreError::SequenceConflict);
             }
             if next.through_seq == 0 && !next.creation_seen {
-                match &entry.kind {
-                    crate::sandbox::AgentLogKind::Created {
-                        workspace_id,
-                        worktree_id,
-                    } if workspace_id == &next_agent.workspace_id
-                        && worktree_id == next_agent.creation_worktree_id() => {}
-                    _ => next.valid = false,
-                }
+                next.valid &= begins_with_creation(next_agent, entry);
             }
             if next.apply_entry(entry).is_err() {
                 next.valid = false;
@@ -257,6 +244,19 @@ impl AgentLogCheckpoint {
         }
         Ok(())
     }
+}
+
+fn begins_with_creation(agent: &Agent, entry: &AgentLogEntry) -> bool {
+    let creation = match &entry.kind {
+        crate::sandbox::AgentLogKind::Created {
+            workspace_id,
+            worktree_id,
+        } => {
+            Some(workspace_id == &agent.workspace_id && worktree_id == agent.creation_worktree_id())
+        }
+        _ => None,
+    };
+    log_origin(creation) == LogOrigin::Accept
 }
 
 fn queued_messages(agent: &Agent) -> Vec<QueuedOwnerMessage> {

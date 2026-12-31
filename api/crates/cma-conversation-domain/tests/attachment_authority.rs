@@ -136,6 +136,8 @@ mod capacity_settlement;
 mod capture_replay;
 #[path = "boundary/capture_window.rs"]
 mod capture_window;
+#[path = "boundary/certified_approvals.rs"]
+mod certified_approvals;
 #[path = "boundary/checkpoint_log.rs"]
 mod checkpoint_log;
 #[path = "boundary/command_evidence.rs"]
@@ -150,10 +152,14 @@ mod feedback_page;
 mod lifecycle_report;
 #[path = "boundary/live_fragment_text.rs"]
 mod live_fragment_text;
+#[path = "boundary/log_replay.rs"]
+mod log_replay;
 #[path = "boundary/mutation_admission.rs"]
 mod mutation_admission;
 #[path = "boundary/output_binding.rs"]
 mod output_binding;
+#[path = "boundary/output_commit.rs"]
+mod output_commit;
 #[path = "boundary/output_evidence.rs"]
 mod output_evidence;
 #[path = "boundary/output_pages.rs"]

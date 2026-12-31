@@ -16,6 +16,7 @@ use cma_conversation_domain::log_projection::{
     TerminalLogKind, TerminalProjectionOutcome, TurnFactEvidence, TurnFactOutcome,
     TurnFactPositions, TurnFactValidation, UsageTarget, MAX_PUBLICATION_ROWS,
 };
+use cma_conversation_domain::log_replay::{turn_start, TurnStart};
 use serde::{Deserialize, Serialize};
 
 use super::{
