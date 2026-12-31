@@ -126,6 +126,14 @@ mod message_checkpoint;
 #[path = "boundary/pending_approvals.rs"]
 mod pending_approvals;
 
+#[path = "boundary/capture_replay.rs"]
+mod capture_replay;
+#[path = "boundary/capture_window.rs"]
+mod capture_window;
+#[path = "boundary/feedback_page.rs"]
+mod feedback_page;
+#[path = "boundary/live_fragment_text.rs"]
+mod live_fragment_text;
 #[path = "boundary/queued_dispatch.rs"]
 mod queued_dispatch;
 #[path = "boundary/suggestions.rs"]
@@ -138,3 +146,7 @@ mod title_custody;
 mod title_effect_claim;
 #[path = "boundary/title_transcript.rs"]
 mod title_transcript;
+#[path = "boundary/transcript_page.rs"]
+mod transcript_page;
+#[path = "boundary/transcript_rows.rs"]
+mod transcript_rows;

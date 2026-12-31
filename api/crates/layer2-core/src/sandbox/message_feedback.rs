@@ -8,6 +8,9 @@ use crate::{AgentId, Caller, SubjectId};
 
 use super::{AgentReadError, AgentReadService};
 
+use cma_conversation_domain::feedback_page::{
+    feedback_page_more, valid_feedback_page_limit, valid_feedback_page_row,
+};
 pub use cma_conversation_domain::message_feedback::{
     FeedbackDetails, FeedbackReason, FeedbackReasonRequest, MessageVote,
 };
@@ -142,7 +145,7 @@ impl MessageFeedbackService {
         limit: u16,
     ) -> Result<MessageFeedbackPage, AgentReadError> {
         let current = self.reads.read(caller, agent).await?;
-        if limit == 0 || limit > 200 {
+        if !valid_feedback_page_limit(limit) {
             return Err(AgentReadError::InvalidPage);
         }
         let mut items = self
@@ -155,20 +158,19 @@ impl MessageFeedbackService {
                 limit + 1,
             )
             .await?;
-        if items.len() > usize::from(limit + 1)
-            || items
-                .iter()
-                .any(|item| item.sequence > current.conversation.last_seq)
-            || items.first().is_some_and(|item| item.sequence <= after)
-            || items
-                .windows(2)
-                .any(|pair| pair[0].sequence >= pair[1].sequence)
-        {
+        let mut previous = after;
+        let ordered = items.iter().all(|item| {
+            let valid =
+                valid_feedback_page_row(previous, item.sequence, current.conversation.last_seq);
+            previous = item.sequence;
+            valid
+        });
+        let Some(more) = feedback_page_more(items.len(), limit).filter(|_| ordered) else {
             return Err(AgentReadError::Corrupt(
                 "invalid message feedback page".into(),
             ));
-        }
-        let next = if items.len() > usize::from(limit) {
+        };
+        let next = if more {
             items.pop();
             items.last().map(|item| item.sequence)
         } else {

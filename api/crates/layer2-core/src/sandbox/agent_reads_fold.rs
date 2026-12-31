@@ -13,6 +13,11 @@ use super::{
     AgentTurnOutcome, AgentUsage, AgentUsageReading, TypedFailure,
 };
 use cma_conversation_domain::agent_usage::UsageFold;
+use cma_conversation_domain::log_projection::{
+    plan_native_retirement, valid_metadata_count, valid_metadata_pair,
+    valid_native_open_generation, valid_retained_model, valid_retained_native_id, NativeRetirement,
+};
+use cma_conversation_domain::transcript_rows::{valid_transcript_owner, valid_transcript_turn};
 
 pub(super) struct AgentLogProjection {
     pub(super) transcript: AgentTranscript,
@@ -51,7 +56,7 @@ pub(super) fn fold_agent_log(
 
     let mut transcript = TranscriptFold::default();
     let mut usage = UsageFold::default();
-    let mut latest_conversation = None;
+    let mut latest_conversation: Option<(String, u64)> = None;
     for (index, entry) in entries.iter().enumerate() {
         if entry.agent_id != agent.id || entry.seq == 0 {
             return Err("agent log identity or sequence is invalid".into());
@@ -67,13 +72,14 @@ pub(super) fn fold_agent_log(
                 conversation_id,
                 runtime_generation,
             } => {
-                if transcript.active.is_some()
-                    || conversation_id.trim().is_empty()
-                    || conversation_id.len() > 512
-                    || *runtime_generation == 0
-                    || latest_conversation
-                        .as_ref()
-                        .is_some_and(|(_, previous)| runtime_generation <= previous)
+                let previous = latest_conversation
+                    .as_ref()
+                    .map(|(_, generation)| *generation);
+                if !valid_native_open_generation(
+                    transcript.open_turn(),
+                    previous,
+                    *runtime_generation,
+                ) || !valid_retained_native_id(conversation_id)
                 {
                     return Err("agent conversation boundary is invalid".into());
                 }
@@ -84,16 +90,27 @@ pub(super) fn fold_agent_log(
                 previous_generation,
                 runtime_generation,
             } => {
-                let Some((_, generation)) = latest_conversation.as_mut() else {
-                    return Err("agent runtime retirement has no conversation".into());
-                };
-                if transcript.active.is_some()
-                    || *generation != *previous_generation
-                    || previous_generation.checked_add(1) != Some(*runtime_generation)
-                {
-                    return Err("agent runtime retirement boundary is invalid".into());
+                let current = latest_conversation
+                    .as_ref()
+                    .map(|(_, generation)| *generation);
+                match plan_native_retirement(
+                    transcript.open_turn(),
+                    current,
+                    *previous_generation,
+                    *runtime_generation,
+                ) {
+                    NativeRetirement::MissingIdentity => {
+                        return Err("agent runtime retirement has no conversation".into());
+                    }
+                    NativeRetirement::Refused => {
+                        return Err("agent runtime retirement boundary is invalid".into());
+                    }
+                    NativeRetirement::Advance { generation } => {
+                        if let Some((_, current)) = latest_conversation.as_mut() {
+                            *current = generation;
+                        }
+                    }
                 }
-                *generation = *runtime_generation;
             }
             AgentLogKind::TurnStarted {
                 turn_sequence,
@@ -103,11 +120,7 @@ pub(super) fn fold_agent_log(
                 if latest_conversation.is_none() || *turn_sequence != entry.seq {
                     return Err("agent turn start is invalid".into());
                 }
-                if model.as_ref().is_some_and(|model| {
-                    model.len() > 256
-                        || model.trim() != model
-                        || model.chars().any(char::is_control)
-                }) {
+                if !valid_retained_model(model.as_deref()) {
                     return Err("agent turn model is invalid".into());
                 }
                 transcript.start(*turn_sequence, origin_key.clone(), &entry.appended_at)?;
@@ -123,11 +136,10 @@ pub(super) fn fold_agent_log(
                     .ok_or_else(|| {
                         "agent turn metadata has no unassigned active turn".to_string()
                     })?;
-                if metadata.is_empty()
-                    || metadata.len() > 16
-                    || metadata
+                if !valid_metadata_count(metadata.len())
+                    || !metadata
                         .iter()
-                        .any(|(key, value)| key.chars().count() > 64 || value.chars().count() > 512)
+                        .all(|(key, value)| valid_metadata_pair(key, value))
                 {
                     return Err("agent turn metadata is invalid".into());
                 }
@@ -231,8 +243,7 @@ pub(super) fn fold_agent_log(
     }
 
     identity::validate(agent, latest_conversation.as_ref(), entries)?;
-    let active_turn = transcript.active.as_ref().map(|turn| turn.turn_sequence);
-    if active_turn != agent.conversation.active_turn {
+    if transcript.open_turn() != agent.conversation.active_turn {
         return Err("agent active turn disagrees with its log".into());
     }
     transcript.validate_queued_messages(agent)?;
@@ -265,19 +276,18 @@ pub(super) struct QueuedOwnerMessage {
 }
 
 impl TranscriptFold {
+    pub(super) fn open_turn(&self) -> Option<u64> {
+        self.active.as_ref().map(|turn| turn.turn_sequence)
+    }
+
     pub(super) fn start(
         &mut self,
         turn_sequence: u64,
         origin_key: Option<String>,
         started_at: &str,
     ) -> Result<(), String> {
-        if self.active.is_some()
-            || turn_sequence == 0
-            || self
-                .turns
-                .last()
-                .is_some_and(|turn| turn.turn_sequence >= turn_sequence)
-        {
+        let last = self.turns.last().map(|turn| turn.turn_sequence);
+        if !valid_transcript_turn(self.active.is_some(), last, turn_sequence) {
             return Err("agent turns are nested or out of order".into());
         }
         let owner_message = match origin_key
@@ -317,7 +327,11 @@ impl TranscriptFold {
         steering: bool,
     ) -> Result<(), String> {
         if let Some(turn) = self.active.as_mut() {
-            if !steering && (turn.owner_message.is_some() || !turn.agent_messages.is_empty()) {
+            if !valid_transcript_owner(
+                steering,
+                turn.owner_message.is_some(),
+                !turn.agent_messages.is_empty(),
+            ) {
                 return Err("agent turn has an invalid owner message".into());
             }
             if !steering {

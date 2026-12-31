@@ -3,6 +3,7 @@ use super::live::AgentLiveFragment;
 use super::live::AgentLiveFragmentKind;
 use super::AgentMessageAssembly;
 use crate::AgentId;
+use cma_conversation_domain::live_fragment_text::live_fragment_suffix;
 
 pub(super) enum LiveDelta<'a> {
     Message { start: usize },
@@ -26,7 +27,7 @@ impl PendingLiveFragment<'_> {
             LiveDelta::Message { start } => (
                 AgentLiveFragmentKind::Message,
                 &assembly.live_message,
-                assembly.content.get(start..)?,
+                live_fragment_suffix(&assembly.content, start)?,
             ),
             LiveDelta::Thought(text) => {
                 (AgentLiveFragmentKind::Thought, &assembly.live_thought, text)

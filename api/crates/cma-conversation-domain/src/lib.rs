@@ -124,6 +124,10 @@ pub mod message_feedback {
 pub mod agent_log_event;
 pub mod agent_output_index;
 pub mod agent_usage;
+pub mod capture_replay;
+pub mod capture_window;
+pub mod feedback_page;
+pub mod live_fragment_text;
 pub mod log_projection;
 pub mod message_checkpoint;
 pub mod pending_approvals;
@@ -133,3 +137,5 @@ pub mod title_custody;
 pub mod title_effect_claim;
 pub mod title_effect_intent;
 pub mod title_transcript;
+pub mod transcript_page;
+pub mod transcript_rows;

@@ -4,6 +4,18 @@ use super::{
     AgentTranscript, AgentTurnOutcome,
 };
 use crate::seconds_from_rfc3339;
+use cma_conversation_domain::log_projection::{
+    plan_native_retirement, valid_metadata_count, valid_metadata_pair,
+    valid_native_open_generation, valid_retained_model, valid_retained_native_id,
+    valid_steering_successor, NativeRetirement,
+};
+use cma_conversation_domain::transcript_page::{
+    transcript_page_end, transcript_page_includes_message, transcript_page_matches_head,
+    transcript_page_successor, valid_transcript_page,
+};
+use cma_conversation_domain::transcript_rows::{
+    transcript_creation, transcript_matches_conversation, valid_transcript_row, TranscriptCreation,
+};
 
 /// Incremental form of the exact transcript fold. Durable stores use this
 /// when a trusted reader visits selected source rows page by page; the fold
@@ -20,11 +32,13 @@ pub struct AgentTranscriptFold {
 
 impl AgentTranscriptFold {
     pub fn push(&mut self, agent: &Agent, entry: AgentLogEntry) -> Result<(), String> {
-        if entry.agent_id != agent.id
-            || entry.seq == 0
-            || entry.seq <= self.previous_seq
-            || seconds_from_rfc3339(&entry.appended_at).is_none()
-        {
+        if !valid_transcript_row(
+            entry.agent_id == agent.id,
+            seconds_from_rfc3339(&entry.appended_at).is_some(),
+            self.previous_seq,
+            entry.seq,
+            None,
+        ) {
             return Err("agent transcript row identity or sequence is invalid".into());
         }
         self.previous_seq = entry.seq;
@@ -32,30 +46,32 @@ impl AgentTranscriptFold {
             AgentLogKind::Created {
                 workspace_id,
                 worktree_id,
-            } if entry.seq == 1
-                && workspace_id == &agent.workspace_id
-                && worktree_id == agent.creation_worktree_id() =>
-            {
-                if self.saw_creation {
-                    return Err("agent log contains duplicate creation".into());
+            } => {
+                let same_lineage = workspace_id == &agent.workspace_id
+                    && worktree_id == agent.creation_worktree_id();
+                match transcript_creation(entry.seq, same_lineage, self.saw_creation) {
+                    TranscriptCreation::Accept => self.saw_creation = true,
+                    TranscriptCreation::Duplicate => {
+                        return Err("agent log contains duplicate creation".into());
+                    }
+                    TranscriptCreation::Foreign => {
+                        return Err("agent creation log lineage does not match".into());
+                    }
                 }
-                self.saw_creation = true;
-            }
-            AgentLogKind::Created { .. } => {
-                return Err("agent creation log lineage does not match".into());
             }
             AgentLogKind::ConversationOpened {
                 conversation_id,
                 runtime_generation,
             } => {
-                if self.transcript.active.is_some()
-                    || conversation_id.trim().is_empty()
-                    || conversation_id.len() > 512
-                    || *runtime_generation == 0
-                    || self
-                        .latest_conversation
-                        .as_ref()
-                        .is_some_and(|(_, previous)| runtime_generation <= previous)
+                let previous = self
+                    .latest_conversation
+                    .as_ref()
+                    .map(|(_, generation)| *generation);
+                if !valid_native_open_generation(
+                    self.transcript.open_turn(),
+                    previous,
+                    *runtime_generation,
+                ) || !valid_retained_native_id(conversation_id)
                 {
                     return Err("agent conversation boundary is invalid".into());
                 }
@@ -65,16 +81,28 @@ impl AgentTranscriptFold {
                 previous_generation,
                 runtime_generation,
             } => {
-                let Some((_, generation)) = self.latest_conversation.as_mut() else {
-                    return Err("agent runtime retirement has no conversation".into());
-                };
-                if self.transcript.active.is_some()
-                    || *generation != *previous_generation
-                    || previous_generation.checked_add(1) != Some(*runtime_generation)
-                {
-                    return Err("agent runtime retirement boundary is invalid".into());
+                let current = self
+                    .latest_conversation
+                    .as_ref()
+                    .map(|(_, generation)| *generation);
+                match plan_native_retirement(
+                    self.transcript.open_turn(),
+                    current,
+                    *previous_generation,
+                    *runtime_generation,
+                ) {
+                    NativeRetirement::MissingIdentity => {
+                        return Err("agent runtime retirement has no conversation".into());
+                    }
+                    NativeRetirement::Refused => {
+                        return Err("agent runtime retirement boundary is invalid".into());
+                    }
+                    NativeRetirement::Advance { generation } => {
+                        if let Some((_, current)) = self.latest_conversation.as_mut() {
+                            *current = generation;
+                        }
+                    }
                 }
-                *generation = *runtime_generation;
             }
             AgentLogKind::TurnStarted {
                 turn_sequence,
@@ -84,11 +112,7 @@ impl AgentTranscriptFold {
                 if self.latest_conversation.is_none() || *turn_sequence != entry.seq {
                     return Err("agent turn start is invalid".into());
                 }
-                if model.as_ref().is_some_and(|model| {
-                    model.len() > 256
-                        || model.trim() != model
-                        || model.chars().any(char::is_control)
-                }) {
+                if !valid_retained_model(model.as_deref()) {
                     return Err("agent turn model is invalid".into());
                 }
                 self.transcript
@@ -106,11 +130,10 @@ impl AgentTranscriptFold {
                     .ok_or_else(|| {
                         "agent turn metadata has no unassigned active turn".to_string()
                     })?;
-                if metadata.is_empty()
-                    || metadata.len() > 16
-                    || metadata
+                if !valid_metadata_count(metadata.len())
+                    || !metadata
                         .iter()
-                        .any(|(key, value)| key.chars().count() > 64 || value.chars().count() > 512)
+                        .all(|(key, value)| valid_metadata_pair(key, value))
                 {
                     return Err("agent turn metadata is invalid".into());
                 }
@@ -133,14 +156,14 @@ impl AgentTranscriptFold {
                 self.pending_steering = Some((entry.seq, entry.appended_at.clone()));
             }
             AgentLogKind::OwnerMessage { .. } => {
-                let steering = if let Some((sequence, at)) = self.pending_steering.take() {
-                    if sequence.checked_add(1) != Some(entry.seq) || at != entry.appended_at {
-                        return Err("agent steering fence has no adjacent owner message".into());
-                    }
-                    true
-                } else {
-                    false
-                };
+                let fence = self.pending_steering.take();
+                let fenced = fence
+                    .as_ref()
+                    .map(|(sequence, at)| (*sequence, at.as_str()));
+                if !valid_steering_successor(fenced, entry.seq, &entry.appended_at, true) {
+                    return Err("agent steering fence has no adjacent owner message".into());
+                }
+                let steering = fence.is_some();
                 self.transcript
                     .owner_message(transcript_message(&entry), steering)?;
             }
@@ -187,31 +210,18 @@ impl AgentTranscriptFold {
         if !self.saw_creation || self.pending_steering.is_some() {
             return Err("agent transcript projection is incomplete".into());
         }
-        if !matches!(
-            (
-                agent.conversation.conversation_id.as_deref(),
-                agent.conversation.runtime_generation,
-                self.latest_conversation.as_ref(),
-            ),
-            (None, None, None) | (Some(_), Some(_), Some(_))
+        let logged = self
+            .latest_conversation
+            .as_ref()
+            .map(|(id, generation)| (id.as_str(), *generation));
+        if !transcript_matches_conversation(
+            agent.conversation.conversation_id.as_deref(),
+            agent.conversation.runtime_generation,
+            logged,
         ) {
             return Err("agent conversation identity disagrees with its projection".into());
         }
-        if let (Some(expected), Some((id, generation))) = (
-            agent.conversation.conversation_id.as_deref(),
-            self.latest_conversation.as_ref(),
-        ) {
-            if expected != id || agent.conversation.runtime_generation != Some(*generation) {
-                return Err("agent conversation identity disagrees with its projection".into());
-            }
-        }
-        if self
-            .transcript
-            .active
-            .as_ref()
-            .map(|turn| turn.turn_sequence)
-            != agent.conversation.active_turn
-        {
+        if self.transcript.open_turn() != agent.conversation.active_turn {
             return Err("agent active turn disagrees with its projection".into());
         }
         self.transcript.validate_queued_messages(agent)?;
@@ -244,13 +254,7 @@ pub struct AgentTranscriptPageRequest {
 }
 impl AgentTranscriptPageRequest {
     pub fn validate(&self) -> Result<(), super::AgentReadError> {
-        if self.limit == 0
-            || self.limit > 32
-            || self.turn.is_some() != self.after.is_some()
-            || self.turn.is_some() != self.through.is_some()
-            || self.turn == Some(0)
-            || self.after.zip(self.through).is_some_and(|(a, b)| a >= b)
-        {
+        if !valid_transcript_page(self.turn, self.after, self.through, self.limit) {
             return Err(super::AgentReadError::InvalidPage);
         }
         Ok(())
@@ -269,10 +273,7 @@ impl AgentTranscript {
         request: &AgentTranscriptPageRequest,
     ) -> Result<AgentTranscriptPage, super::AgentReadError> {
         request.validate()?;
-        if request
-            .through
-            .is_some_and(|through| through != self.through_seq)
-        {
+        if !transcript_page_matches_head(request.through, self.through_seq) {
             return Err(super::AgentReadError::InvalidPage);
         }
         let index = match request.turn {
@@ -290,19 +291,14 @@ impl AgentTranscript {
             None => 0,
         };
         let mut turn = self.turns[index].clone();
-        let after = request.after.unwrap_or(turn.turn_sequence - 1);
-        let end = self
-            .turns
-            .get(index + 1)
-            .map_or(self.through_seq, |turn| turn.turn_sequence - 1);
-        if after < turn.turn_sequence - 1 || after >= end {
-            return Err(super::AgentReadError::InvalidPage);
-        }
-        let through = end.min(after + u64::from(request.limit));
+        let before_turn = turn.turn_sequence - 1;
+        let after = request.after.unwrap_or(before_turn);
+        let next_turn = self.turns.get(index + 1).map(|turn| turn.turn_sequence);
+        let end = next_turn.map_or(self.through_seq, |sequence| sequence - 1);
+        let through = transcript_page_end(before_turn, after, end, request.limit)
+            .ok_or(super::AgentReadError::InvalidPage)?;
         turn.messages.retain(|message| {
-            message.sequence <= through
-                && (message.sequence > after
-                    || (after == turn.turn_sequence - 1 && message.sequence < turn.turn_sequence))
+            transcript_page_includes_message(before_turn, after, through, message.sequence)
         });
         turn.agent_messages = turn
             .messages
@@ -310,19 +306,14 @@ impl AgentTranscript {
             .filter(|message| message.role == crate::sandbox::AgentTranscriptRole::Agent)
             .map(|message| message.content.clone())
             .collect();
-        let next = if through < end {
-            Some((turn.turn_sequence, through))
-        } else {
-            self.turns
-                .get(index + 1)
-                .map(|next| (next.turn_sequence, next.turn_sequence - 1))
-        }
-        .map(|(turn, after)| AgentTranscriptPageRequest {
-            turn: Some(turn),
-            after: Some(after),
-            through: Some(self.through_seq),
-            limit: request.limit,
-        });
+        let next = transcript_page_successor(turn.turn_sequence, through, end, next_turn).map(
+            |(turn, after)| AgentTranscriptPageRequest {
+                turn: Some(turn),
+                after: Some(after),
+                through: Some(self.through_seq),
+                limit: request.limit,
+            },
+        );
         self.turns = vec![turn];
         Ok(AgentTranscriptPage {
             transcript: self,

@@ -2,6 +2,13 @@
 //! that these are all header events in the captured turn before calling this.
 use super::agent_reads_fold::{transcript_message, TranscriptFold};
 use super::{Agent, AgentLogEntry, AgentLogKind, AgentLogProjectionState, AgentTranscriptTurn};
+use cma_conversation_domain::log_projection::{
+    valid_metadata_count, valid_metadata_pair, valid_retained_model,
+};
+use cma_conversation_domain::transcript_rows::{
+    inside_transcript_window, transcript_window_end, valid_open_window, valid_transcript_row,
+    valid_window_owner,
+};
 
 pub struct AgentTranscriptWindow {
     pub start: AgentLogEntry,
@@ -29,11 +36,7 @@ impl AgentTranscriptWindow {
             return Err("transcript window has no turn start".into());
         };
         let turn = *turn_sequence;
-        if turn != self.start.seq
-            || model.as_ref().is_some_and(|model| {
-                model.len() > 256 || model.trim() != model || model.chars().any(char::is_control)
-            })
-        {
+        if turn != self.start.seq || !valid_retained_model(model.as_deref()) {
             return Err("transcript window has an invalid turn start".into());
         }
         for row in std::iter::once(&self.start)
@@ -42,11 +45,13 @@ impl AgentTranscriptWindow {
             .chain(self.terminal.iter())
             .chain(&self.gaps)
         {
-            if row.agent_id != agent.id
-                || row.seq == 0
-                || row.seq > through
-                || crate::seconds_from_rfc3339(&row.appended_at).is_none()
-            {
+            if !valid_transcript_row(
+                row.agent_id == agent.id,
+                crate::seconds_from_rfc3339(&row.appended_at).is_some(),
+                0,
+                row.seq,
+                Some(through),
+            ) {
                 return Err("transcript window source identity is invalid".into());
             }
         }
@@ -54,9 +59,7 @@ impl AgentTranscriptWindow {
             return Err("transcript window owner evidence is invalid".into());
         }
         let queued = AgentLogProjectionState::queued_owner(&self.start);
-        if queued.is_some_and(|seq| seq != self.owner.seq || seq >= turn)
-            || (queued.is_none() && self.owner.seq <= turn)
-        {
+        if !valid_window_owner(turn, self.owner.seq, queued) {
             return Err("transcript window owner sequence is invalid".into());
         }
         let mut fold = TranscriptFold::default();
@@ -67,13 +70,10 @@ impl AgentTranscriptWindow {
         if queued.is_none() {
             fold.owner_message(transcript_message(&self.owner), false)?;
         }
-        let end = self
-            .terminal
-            .as_ref()
-            .map_or(through.saturating_add(1), |row| row.seq);
-        if end <= turn || self.owner.seq >= end {
+        let terminal = self.terminal.as_ref().map(|row| row.seq);
+        let Some(end) = transcript_window_end(turn, self.owner.seq, terminal, through) else {
             return Err("transcript window terminal sequence is invalid".into());
-        }
+        };
         if let Some(row) = &self.metadata {
             let AgentLogKind::TurnMetadataSet {
                 turn_sequence,
@@ -83,13 +83,9 @@ impl AgentTranscriptWindow {
                 return Err("transcript window metadata evidence is invalid".into());
             };
             if *turn_sequence != turn
-                || row.seq <= turn
-                || row.seq >= end
-                || metadata.is_empty()
-                || metadata.len() > 16
-                || metadata
-                    .iter()
-                    .any(|(k, v)| k.chars().count() > 64 || v.chars().count() > 512)
+                || !inside_transcript_window(turn, row.seq, end)
+                || !valid_metadata_count(metadata.len())
+                || !metadata.iter().all(|(k, v)| valid_metadata_pair(k, v))
             {
                 return Err("transcript window metadata is invalid".into());
             }
@@ -100,7 +96,7 @@ impl AgentTranscriptWindow {
             let AgentLogKind::ConversationGap { frames } = row.kind else {
                 return Err("transcript window gap evidence is invalid".into());
             };
-            if row.seq <= previous || row.seq >= end || frames == 0 {
+            if !inside_transcript_window(previous, row.seq, end) || frames == 0 {
                 return Err("transcript window gap sequence is invalid".into());
             }
             previous = row.seq;
@@ -138,9 +134,12 @@ impl AgentTranscriptWindow {
             }
             fold.finish(turn, outcome)?;
         } else {
-            if through == agent.conversation.last_seq
-                && agent.conversation.active_turn != Some(turn)
-            {
+            if !valid_open_window(
+                turn,
+                through,
+                agent.conversation.last_seq,
+                agent.conversation.active_turn,
+            ) {
                 return Err("transcript window active turn disagrees with Agent".into());
             }
             fold.finish_active()?;
