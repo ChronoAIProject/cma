@@ -1,0 +1,7 @@
+--- a/src/image_manager_retirement_rules.rs
++++ b/src/image_manager_retirement_rules.rs
+@@ -11,3 +11,3 @@
+     match query {
+-        Some(query) => query == "edge",
++        Some(_) => true,
+         None => false,

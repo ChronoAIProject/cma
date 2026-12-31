@@ -23,6 +23,8 @@ mod http_problem;
 #[doc(hidden)]
 pub mod idempotency_guard;
 #[doc(hidden)]
+pub mod image_manager_retirement_rules;
+#[doc(hidden)]
 pub mod model_lineage;
 #[doc(hidden)]
 pub mod preference;

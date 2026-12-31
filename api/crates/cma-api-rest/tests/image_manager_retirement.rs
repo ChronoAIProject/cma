@@ -1,10 +1,16 @@
-use super::*;
-use axum::{body, body::Body, http::Request};
+use axum::{
+    body::{self, Body},
+    http::{header, Request, StatusCode},
+    Router,
+};
+use cma_api_rest::rest::image_manager_retirement::mount;
 use tower::ServiceExt;
+
+const CAPABILITY: &str = "/api/v1/ui/image-manager-retirement";
 
 #[tokio::test]
 async fn retired_requests_return_the_rest_problem() {
-    let app = mount(crate::rest_router(Router::new()));
+    let app = mount(Router::new());
     for path in [
         "/api/image-manager",
         "/api/image-manager/",
@@ -43,7 +49,7 @@ async fn retired_requests_return_the_rest_problem() {
 
 #[tokio::test]
 async fn older_web_and_edge_builds_see_the_retired_capability() {
-    let app = mount(crate::rest_router(Router::new()));
+    let app = mount(Router::new());
     let response = app
         .clone()
         .oneshot(Request::get(CAPABILITY).body(Body::empty()).unwrap())
@@ -62,4 +68,33 @@ async fn older_web_and_edge_builds_see_the_retired_capability() {
         .await
         .unwrap();
     assert_eq!(response.status(), StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
+async fn retirement_probe_keeps_the_exact_raw_query_and_rest_link() {
+    let app = mount(Router::new());
+    for (query, status) in [
+        ("edge", StatusCode::FORBIDDEN),
+        ("", StatusCode::OK),
+        ("EDGE", StatusCode::OK),
+        ("edge=", StatusCode::OK),
+        ("edge&x=1", StatusCode::OK),
+        ("%65dge", StatusCode::OK),
+    ] {
+        let response = app
+            .clone()
+            .oneshot(
+                Request::get(format!("{CAPABILITY}?{query}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), status, "{query}");
+        assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
+        assert_eq!(
+            response.headers()[header::LINK],
+            "<https://spec.chrono-ai.fun/cma/1.0/conf/rest-core>; rel=\"profile\", <https://spec.chrono-ai.fun/cma/1.0/conf/responses-chat>; rel=\"profile\", </openapi.json>; rel=\"service-desc\""
+        );
+    }
 }

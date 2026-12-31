@@ -1,0 +1,5 @@
+--- a/src/image_manager_retirement_rules_spec.rs
++++ b/src/image_manager_retirement_rules_spec.rs
+@@ -4,1 +4,1 @@
+-    refused <==> query.is_some() && query.unwrap()@ == "edge"@
++    refused ==> query.is_some() && query.unwrap()@ == "edge"@
