@@ -25,7 +25,13 @@ pub fn check_title_plan(mode: TitleMode, evidence: TitleEvidence<'_, u64>, conte
     let result = title_plan(mode, evidence, context, generator);
     assert(result is Custody ==> mode is Generate && evidence is Ready && context is Some && generator is Some);
     assert(result is Legacy ==> mode is Generate && evidence is Legacy);
-    assert(result is Publish ==> (evidence matches TitleEvidence::Retained(Some(_))));
+    match result {
+        TitlePlan::Publish(title) => assert(evidence == TitleEvidence::Retained(Some(title))),
+        TitlePlan::Fallback { settle } => assert(settle == (mode is FallbackOnly)),
+        TitlePlan::Refuse => assert(mode is Generate && (evidence is Unknown || evidence == TitleEvidence::Retained(None))),
+        TitlePlan::Legacy(c, g) => assert(context == Some(c) && generator == Some(g)),
+        TitlePlan::Custody(c, g) => assert(context == Some(c) && generator == Some(g)),
+    }
 }
 
 pub fn check_title_retry(attempt: TitleAttempt<u64, u16>, attempts: u32) {
@@ -36,8 +42,22 @@ pub fn check_title_retry(attempt: TitleAttempt<u64, u16>, attempts: u32) {
     let accepted = title_retry(TitleAttempt::<u64, u16>::Received(Some(11)), 3);
     assert(accepted == TitleRetry::Publish(11));
     let result = title_retry(attempt, attempts);
-    assert(result is Readback ==> attempts < 3 && !(attempt matches TitleAttempt::Failed { permanent: true, .. }));
-    assert(result matches TitleRetry::Publish(title) ==> attempt == TitleAttempt::Received(Some(title)));
+    assert(result is Readback ==> attempts < 3);
+    match result {
+        TitleRetry::Publish(title) => assert(attempt == TitleAttempt::Received(Some(title))),
+        TitleRetry::Budget(error) => match attempt {
+            TitleAttempt::Failed { budget, .. } => assert(budget == Some(error)),
+            _ => assert(false),
+        },
+        TitleRetry::Readback => match attempt {
+            TitleAttempt::Failed { budget, permanent } => assert(budget is None && !permanent),
+            _ => {},
+        },
+        TitleRetry::Settle => assert(attempts >= 3 || match attempt {
+            TitleAttempt::Failed { permanent, .. } => permanent,
+            _ => false,
+        }),
+    }
 }
 
 pub fn check_title_preparation(prepared: Result<u64, Option<u16>>) {
@@ -46,7 +66,9 @@ pub fn check_title_preparation(prepared: Result<u64, Option<u16>>) {
     let ready = title_preparation(Ok::<_, Option<u16>>(23u64));
     assert(ready == TitlePrepared::Ready(23));
     let result = title_preparation(prepared);
-    assert(result matches TitlePrepared::Ready(capability) ==> prepared == Ok(capability));
+    if let TitlePrepared::Ready(capability) = result {
+        assert(prepared == Ok(capability));
+    }
     assert(result is Unavailable ==> prepared == Err(None));
 }
 

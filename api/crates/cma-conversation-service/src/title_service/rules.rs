@@ -61,6 +61,7 @@ pub fn title_plan<'a, T, C, G>(
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
 pub enum TitleAttempt<T, B> {
     Received(Option<T>),
     Failed { budget: Option<B>, permanent: bool },
