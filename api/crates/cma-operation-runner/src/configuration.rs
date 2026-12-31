@@ -3,7 +3,7 @@
 use std::{
     future::Future,
     sync::{
-        atomic::{AtomicBool, AtomicUsize},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
         Mutex as StdMutex, OnceLock,
     },
     time::Duration,
@@ -29,9 +29,9 @@ include!("configuration_spec.rs");
 
 /// Process-local state used by the Agent Manager lifecycle drivers.
 pub struct ManagerState<Lifecycle> {
-    pub serving: AtomicBool,
-    pub confirmed_ownership: StdMutex<Instant>,
-    pub failed_by_expiry: AtomicBool,
+    serving: AtomicBool,
+    confirmed_ownership: StdMutex<Instant>,
+    failed_by_expiry: AtomicBool,
     pub retired_cursor: AtomicUsize,
     pub unconfirmed_cursor: AtomicUsize,
     pub drain: Mutex<bool>,
@@ -60,6 +60,59 @@ impl<Lifecycle> ManagerState<Lifecycle> {
             supervisor: Mutex::new(None),
             supervisor_outcome: OnceLock::new(),
         }
+    }
+
+    // formal: core — Close local admission, then close coordinator admission and the registered lifecycle. | configuration::stop_manager_admission
+    pub fn stop_admission(
+        &self,
+        stop_coordinator: impl FnOnce(),
+        close_lifecycle: impl FnOnce(&Lifecycle),
+    ) {
+        stop_manager_admission(
+            || self.serving.store(false, Ordering::Release),
+            stop_coordinator,
+            || self.lifecycle.get(),
+            close_lifecycle,
+        );
+    }
+
+    // formal: core — Read coordinator readiness only when the local admission flag still serves. | configuration::observe_manager_ready
+    pub fn is_ready(&self, coordinator_ready: impl FnOnce() -> bool) -> bool {
+        observe_manager_ready(self.serving.load(Ordering::Acquire), coordinator_ready)
+    }
+
+    // formal: no decision — Publish the serving flag after the activation driver completes registration.
+    pub fn mark_serving(&self) {
+        self.serving.store(true, Ordering::Release);
+    }
+
+    // formal: no decision — Publish the supplied confirmation sample under the retained lock.
+    pub fn confirm_ownership(&self, started: Instant) {
+        *self.confirmed_ownership.lock().unwrap() = started;
+    }
+
+    // formal: no decision — Sample the last confirmation under the retained lock.
+    pub fn confirmation_sample(&self) -> Instant {
+        *self.confirmed_ownership.lock().unwrap()
+    }
+
+    // formal: core — Require readiness before comparing the loss sample with the retained confirmation. | configuration::manager_confirmation_is_current
+    pub fn confirmed_since(&self, loss: Instant, coordinator_ready: impl FnOnce() -> bool) -> bool {
+        self.is_ready(coordinator_ready)
+            && manager_confirmation_is_current(
+                loss.saturating_duration_since(self.confirmation_sample())
+                    .as_nanos(),
+            )
+    }
+
+    // formal: no decision — Publish the supplied expiry failure observation.
+    pub fn record_failure_expiry(&self, expired: bool) {
+        self.failed_by_expiry.store(expired, Ordering::Release);
+    }
+
+    // formal: no decision — Read the retained expiry failure flag with its existing ordering.
+    pub fn failed_by_expiry(&self) -> bool {
+        self.failed_by_expiry.load(Ordering::Acquire)
     }
 }
 

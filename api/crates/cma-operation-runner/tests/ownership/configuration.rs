@@ -18,9 +18,9 @@ fn manager_state_starts_with_the_supplied_process_values() {
     let confirmed = Instant::now();
     for serving in [false, true] {
         let state = ManagerState::<u64>::new(serving, confirmed);
-        assert_eq!(state.serving.load(Ordering::Acquire), serving);
-        assert_eq!(*state.confirmed_ownership.lock().unwrap(), confirmed);
-        assert!(!state.failed_by_expiry.load(Ordering::Acquire));
+        assert_eq!(state.is_ready(|| true), serving);
+        assert_eq!(state.confirmation_sample(), confirmed);
+        assert!(!state.failed_by_expiry());
         assert_eq!(state.retired_cursor.load(Ordering::Acquire), 0);
         assert_eq!(state.unconfirmed_cursor.load(Ordering::Acquire), 0);
         assert!(!*state.drain.try_lock().unwrap());
@@ -37,6 +37,45 @@ fn manager_state_starts_with_the_supplied_process_values() {
         assert!(state.supervisor.try_lock().unwrap().is_none());
         assert!(state.supervisor_outcome.get().is_none());
     }
+}
+
+#[test]
+fn manager_state_keeps_admission_and_confirmation_order() {
+    use std::{cell::RefCell, time::Duration};
+
+    let confirmed = Instant::now();
+    let later = confirmed + Duration::from_nanos(1);
+    let state = ManagerState::new(false, confirmed);
+    register_manager_lifecycle(&state.lifecycle, 17).unwrap();
+    assert!(!state.confirmed_since(confirmed, || panic!("closed admission skips readiness")));
+
+    state.mark_serving();
+    assert!(!state.confirmed_since(confirmed, || false));
+    assert!(state.confirmed_since(confirmed, || true));
+    assert!(!state.confirmed_since(later, || true));
+    state.confirm_ownership(later);
+    assert!(state.confirmed_since(later, || true));
+
+    let effects = RefCell::new(Vec::new());
+    state.stop_admission(
+        || {
+            assert!(!state.is_ready(|| panic!("coordinator would see open admission")));
+            effects.borrow_mut().push("stop coordinator");
+        },
+        |lifecycle| {
+            assert_eq!(*lifecycle, 17);
+            effects.borrow_mut().push("close lifecycle");
+        },
+    );
+    assert_eq!(
+        effects.into_inner(),
+        ["stop coordinator", "close lifecycle"]
+    );
+
+    state.record_failure_expiry(true);
+    assert!(state.failed_by_expiry());
+    state.record_failure_expiry(false);
+    assert!(!state.failed_by_expiry());
 }
 
 #[test]

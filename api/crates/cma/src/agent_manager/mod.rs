@@ -1,5 +1,5 @@
 //! One participating process: renew, rebalance, revoke receivers, then release.
-#[path = "agent_manager/containment_port.rs"]
+#[path = "containment_port.rs"]
 mod containment;
 #[cfg(all(test, unix))]
 mod drain {
@@ -9,17 +9,17 @@ mod drain {
         super::drain_contained_mongo_tests::run_sigterm_child().await;
     }
 }
-#[path = "agent_manager/drain_port.rs"]
+#[path = "drain_port.rs"]
 mod drain_contained;
 #[cfg(test)]
 mod drain_contained_mongo_tests;
 #[cfg(test)]
 pub(crate) use cma_operation_runner::legacy_drain::handoff as drain_receiver_for_test;
 pub(crate) use cma_operation_runner::receiver::DrainCause;
-#[path = "agent_manager/maintenance_port.rs"]
+#[path = "maintenance_port.rs"]
 mod maintenance;
 pub(crate) mod relay;
-#[path = "agent_manager/renewal_port.rs"]
+#[path = "renewal_port.rs"]
 mod renewal;
 pub(crate) mod shard_router;
 pub(crate) mod takeover;
@@ -30,8 +30,7 @@ use crate::{
 };
 use cma_operation_runner::configuration::{
     activate_manager, drain_manager_lifecycle, enable_legacy_receiver_containment,
-    manager_confirmation_is_current, observe_manager_ready, prepare_manager_registration,
-    register_configured_manager, register_manager_lifecycle, stop_manager_admission,
+    prepare_manager_registration, register_configured_manager, register_manager_lifecycle,
     wait_for_manager_failure, ManagerActivationPort, ManagerState,
 };
 use cma_operation_runner::drain_episode::DRAIN_EPISODE_CAP_NS;
@@ -47,11 +46,11 @@ use layer2_core::{
 #[cfg(test)]
 use std::collections::BTreeMap;
 #[cfg(test)]
-use std::sync::{atomic::AtomicBool, Mutex, OnceLock};
-use std::{
-    sync::{atomic::Ordering, Arc},
-    time::Duration,
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    Mutex, OnceLock,
 };
+use std::{sync::Arc, time::Duration};
 use tokio::time::Instant;
 
 pub(crate) struct AgentManager {
@@ -64,12 +63,10 @@ pub(crate) struct AgentManager {
 }
 
 impl AgentManager {
-    // formal: core — Supply the existing serving, coordinator and lifecycle effects to the ordered Runner shutdown. | configuration::stop_manager_admission
+    // formal: core — Supply the existing serving, coordinator and lifecycle effects to the ordered Runner shutdown. | configuration::ManagerState::stop_admission
     pub(crate) fn stop_admission(&self) {
-        stop_manager_admission(
-            || self.state.serving.store(false, Ordering::Release),
+        self.state.stop_admission(
             || self.coordinator.stop_admission(),
-            || self.state.lifecycle.get(),
             |lifecycle| lifecycle.close(),
         );
     }
@@ -253,30 +250,25 @@ impl AgentManager {
             .map_err(str::to_owned)
     }
 
-    // formal: core — Read the coordinator only while the local admission gate serves. | configuration::observe_manager_ready
+    // formal: core — Read the coordinator only while the local admission gate serves. | configuration::ManagerState::is_ready
     pub fn is_ready(&self) -> bool {
-        observe_manager_ready(self.state.serving.load(Ordering::Acquire), || {
-            self.coordinator.is_ready()
-        })
+        self.state.is_ready(|| self.coordinator.is_ready())
     }
 
     // formal: no decision — Publish the supplied confirmation sample under the retained lock.
     fn confirm_ownership(&self, started: Instant) {
-        *self.state.confirmed_ownership.lock().unwrap() = started;
+        self.state.confirm_ownership(started);
     }
 
-    // formal: core — When ready, compare the loss sample with the admission confirmation under the existing lock. | configuration::manager_confirmation_is_current
+    // formal: core — When ready, compare the loss sample with the admission confirmation under the existing lock. | configuration::ManagerState::confirmed_since
     pub(crate) fn confirmed_since(&self, loss: Instant) -> bool {
-        self.is_ready()
-            && manager_confirmation_is_current(
-                loss.saturating_duration_since(*self.state.confirmed_ownership.lock().unwrap())
-                    .as_nanos(),
-            )
+        self.state
+            .confirmed_since(loss, || self.coordinator.is_ready())
     }
 
     // formal: no decision — Read the retained expiry failure flag with its existing ordering.
     pub(crate) fn failed_by_expiry(&self) -> bool {
-        self.state.failed_by_expiry.load(Ordering::Acquire)
+        self.state.failed_by_expiry()
     }
 
     // formal: core — Acquire the original coordinator watch before the ordered failure poll. | configuration::wait_for_manager_failure
@@ -333,6 +325,6 @@ impl ManagerActivationPort for ManagerActivation<'_> {
 
     // formal: no decision — Release the original serving flag.
     fn mark_serving(&self) {
-        self.0.state.serving.store(true, Ordering::Release);
+        self.0.state.mark_serving();
     }
 }

@@ -60,7 +60,7 @@ pub(super) fn spawn(manager: &Arc<AgentManager>) -> tokio::task::JoinHandle<Resu
             let expired = observe_renewal_failure_expiry(failure.phase, &failure.error, || {
                 coordinator.membership_expired()
             });
-            manager.state.failed_by_expiry.store(expired, Ordering::Release);
+            manager.state.record_failure_expiry(expired);
         }
         finish(&coordinator, result).await;
         if failed {
