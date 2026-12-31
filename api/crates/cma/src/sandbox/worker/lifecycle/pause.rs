@@ -4,7 +4,8 @@ use cma_operation_runner::fenced_timeout::{
     pause::{confirm_retained_cancellation, suspend_retained, PauseObservation, RetainedPausePort},
     pause_rules::{
         pause_action, pause_cancellation_runtime_ready, pause_cancellation_snapshot_matches,
-        pause_generation, PauseAction, PauseCancellationRuntime, PauseCancellationSnapshot,
+        pause_generation, pause_publication_receipt, PauseAction, PauseCancellationRuntime,
+        PauseCancellationSnapshot,
     },
 };
 use layer2_core::sandbox::store::SandboxStore;
@@ -25,6 +26,7 @@ pub(in crate::sandbox) struct RetainedPauseReceipt {
 impl RetainedPauseReceipt {
     /// Prepare the paused aggregate from newly checked durable state and the
     /// exact provider suspension receipt. The caller publishes it under Op 6.
+    // formal: core — Require the exact retained receipt and actual locked lease before the existing Pause transition. | fenced_timeout::pause_rules::pause_publication_receipt
     pub(super) fn prepare_publication(
         self,
         current: &Sandbox,
@@ -32,18 +34,18 @@ impl RetainedPauseReceipt {
     ) -> std::result::Result<Sandbox, layer2_core::sandbox::store::SandboxStoreError> {
         use layer2_core::sandbox::store::SandboxStoreError;
 
-        if current.status != SandboxStatus::Pausing
-            || current.runtime.as_ref() != Some(&self.runtime)
-            || current
+        let lease = pause_publication_receipt(
+            &self.runtime,
+            &self.home_identity,
+            current.status,
+            current.runtime.as_ref(),
+            current
                 .retained_home_recovery()
-                .is_none_or(|home| home.home_identity != self.home_identity)
-            || layer2_core::seconds_from_rfc3339(at).is_none()
-        {
-            return Err(SandboxStoreError::Conflict);
-        }
-        let lease = current
-            .in_flight_operation()
-            .ok_or(SandboxStoreError::Conflict)?;
+                .map(|home| home.home_identity.as_str()),
+            layer2_core::seconds_from_rfc3339(at),
+            current.in_flight_operation(),
+        )
+        .ok_or(SandboxStoreError::Conflict)?;
         let mut next = current.clone();
         next.complete_lifecycle_runtime_suspension(
             &lease.owner_member,
@@ -408,4 +410,69 @@ pub(in crate::sandbox) fn cancelled_pause_snapshot(
     next.validate()
         .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
     Ok(next)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
+    use layer2_core::sandbox::store::SandboxStoreError;
+
+    #[test]
+    fn forward_pause_publication_refuses_a_changed_runtime_binding() {
+        let active = MongoSandboxStore::retained_pause_fixture_sandbox();
+        let at = "2026-09-06T00:00:20Z";
+        let now_ms = i64::try_from(layer2_core::seconds_from_rfc3339(at).unwrap()).unwrap() * 1_000;
+        let lease = ActiveOpLease::successor(
+            active.operation_lease(),
+            "receipt-pause".into(),
+            MajorOpKind::PauseSandbox,
+            "fixture-member".into(),
+            now_ms,
+        )
+        .unwrap();
+        let mut current = active;
+        current.begin_pause(at.into(), None, lease).unwrap();
+        let runtime = current.runtime.as_ref().unwrap().clone();
+        let home = current
+            .retained_home_recovery()
+            .unwrap()
+            .home_identity
+            .clone();
+        let receipt = |runtime| RetainedPauseReceipt {
+            runtime,
+            home_identity: home.clone(),
+        };
+
+        let paused = receipt(runtime.clone())
+            .prepare_publication(&current, at)
+            .unwrap();
+        assert_eq!(paused.status, SandboxStatus::Paused);
+        assert_eq!(
+            paused.lifecycle.suspended_runtime.as_deref(),
+            Some(&runtime)
+        );
+        assert!(paused.runtime.is_none());
+
+        for changed in [
+            layer2_core::sandbox::RuntimeBinding {
+                runtime_version: "different-image".into(),
+                ..runtime.clone()
+            },
+            layer2_core::sandbox::RuntimeBinding {
+                bound_at: "2026-09-05T00:00:01Z".into(),
+                ..runtime.clone()
+            },
+        ] {
+            assert_ne!(&changed, &runtime);
+            assert_eq!(
+                receipt(changed).prepare_publication(&current, at),
+                Err(SandboxStoreError::Conflict)
+            );
+        }
+        assert_eq!(
+            receipt(runtime).prepare_publication(&current, "invalid"),
+            Err(SandboxStoreError::Conflict)
+        );
+    }
 }
