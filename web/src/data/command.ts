@@ -5,8 +5,7 @@ import {
   type QueryFilters,
 } from '@tanstack/react-query';
 import { useCallback, useLayoutEffect, useMemo, useRef } from 'react';
-import { createRequestCancellation } from '@cma/client';
-import { readRetryDelay } from '../agent/transport/readRetry';
+import { createRequestCancellation, retryDelay } from '@cma/client';
 import { useResourceAuthority, useResourceQueryClient } from './resourceQuery';
 
 interface CommandContext {
@@ -70,7 +69,7 @@ export function useCommand<Input, Output>({
         active.current !== undefined &&
         !(error instanceof DOMException && error.name === 'AbortError') &&
         (retry?.(failures, error) ?? false),
-      retryDelay: (attempt, error) => readRetryDelay(error, attempt + 1),
+      retryDelay: (attempt, error) => retryDelay(error, attempt + 1, 'read'),
     },
     client,
   );

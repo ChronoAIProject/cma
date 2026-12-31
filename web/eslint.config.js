@@ -61,6 +61,10 @@ const formOwners = [
   'src/profiles/{ChoiceGroup*,validation*,pickers/**/*}.{ts,tsx}',
   'src/operator/{PlatformSettings*,SettingsFields*,settingsDraft*,settingsEditors*,settingsInventory*,SettingCard*,OwnerPolicyFields*,ValidatedNumberInput*,SpendControls*,SpendField*,SpendPolicyLists*,SpendStatus*,spendAvailability*,spendBudget*,spendValidation*}.{ts,tsx}',
 ];
+const readInFunction = {
+  selector: ':function CallExpression[callee.name=/^define(Read|Pages)$/]',
+  message: 'Declare a read once, outside of functions. Every new spec asks the server again.',
+};
 const queryProviderWiring = ['src/App.tsx', 'src/test/query.tsx'];
 
 function withoutBoundary(layer) {
@@ -303,10 +307,17 @@ export default tseslint.config(
     },
   ]),
   {
+    files: ['src/**/*.{ts,tsx}'],
+    rules: {
+      'no-restricted-syntax': ['error', readInFunction],
+    },
+  },
+  {
     files: ['src/trigger-publisher/{ContentSteps,InlineTargetStep,Placements,ProfilePicker}.tsx'],
     rules: {
       'no-restricted-syntax': [
         'error',
+        readInFunction,
         { selector: manualFieldAria, message: fieldBindingMessage },
       ],
     },
@@ -316,6 +327,7 @@ export default tseslint.config(
     rules: {
       'no-restricted-syntax': [
         'error',
+        readInFunction,
         {
           selector: `FunctionDeclaration[id.name=/^(TextField|NumberField|Choice|Toggle)$/] ${manualFieldAria}`,
           message: fieldBindingMessage,

@@ -163,6 +163,18 @@ test('requires the CMA client alias in application modules', async () => {
   await expectDiagnostics(path, code.replace('../api-client/schema', '@cma/client'), []);
 });
 
+test.each([
+  'src/data/bots/reads.ts',
+  'src/bots/BotsList.tsx',
+  'src/trigger-publisher/Placements.tsx',
+  'src/services/studio/FieldControls.tsx',
+])('lets %s declare a read only outside of functions', async (filePath) => {
+  await expectDiagnostics(filePath, 'export const list = defineRead({});\n', []);
+  await expectDiagnostics(filePath, 'export const useList = () => defineRead({});\n', [
+    'no-restricted-syntax',
+  ]);
+});
+
 test('restricts Query outside its layer and permits provider wiring only at its entry points', async () => {
   await expectDiagnostics(
     'src/routing/lintExample.ts',
@@ -221,7 +233,7 @@ test.each([
   ['@react-aria/live-announcer', 'src/ui/example.ts'],
   ['zustand', 'src/state/example.ts'],
   ['zustand/middleware', 'src/state/example.ts'],
-  ['@tanstack/react-query', 'src/data/bots.ts'],
+  ['@tanstack/react-query', 'src/data/read/useRead.ts'],
   ['react-hook-form', 'src/ui/forms/example.ts'],
 ])('enforces the %s boundary on dynamic imports', async (library, owner) => {
   const code = `export const load = () => import('${library}');`;

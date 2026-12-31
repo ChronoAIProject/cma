@@ -1,6 +1,5 @@
-import { ApiError, TransportError } from '@cma/client';
+import { ApiError, retryDelay, TransportError } from '@cma/client';
 import { QueryClient } from '@tanstack/react-query';
-import { readRetryDelay } from '../agent/transport/readRetry';
 
 export function createQueryClient() {
   return new QueryClient({
@@ -9,7 +8,7 @@ export function createQueryClient() {
         retry: (failures, error) =>
           failures < 3 &&
           (error instanceof TransportError || (error instanceof ApiError && error.isRetryable)),
-        retryDelay: (attempt, error) => readRetryDelay(error, attempt + 1),
+        retryDelay: (attempt, error) => retryDelay(error, attempt + 1, 'read'),
         refetchOnWindowFocus: true,
         refetchIntervalInBackground: false,
       },

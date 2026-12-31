@@ -51,3 +51,39 @@ it('cancels a read before accepting a late transport response', async () => {
   await rejection;
   expect(load).toHaveBeenCalledOnce();
 });
+
+it.each([
+  [1, undefined, 1000, 1100],
+  [2, undefined, 2000, 2200],
+  [5, undefined, 16_000, 17_600],
+  [6, undefined, 30_000, 33_000],
+  [2000, undefined, 30_000, 33_000],
+  // A server delay outside a 429 is taken as it is. Only the local backoff is spread.
+  [1, 20_000, 20_000, 20_000],
+  [6, 20_000, 30_000, 33_000],
+])(
+  'plans usage failure %i with Retry-After %s between %i and %i ms ahead',
+  async (failures, server, shortest, longest) => {
+    vi.useFakeTimers();
+    const random = vi.spyOn(Math, 'random');
+    const failure = new ApiError(503, 'Try again', undefined, undefined, server);
+    for (const [sample, wait] of [
+      [0, shortest],
+      [1, longest],
+    ] as const) {
+      random.mockReturnValue(sample);
+      const state = { failures: failures - 1, retryAt: 0 };
+      await expect(
+        retryUsageRead(
+          {},
+          new AbortController().signal,
+          () => Promise.reject(failure),
+          state,
+          undefined,
+          0,
+        ),
+      ).rejects.toBe(failure);
+      expect(state).toEqual({ failures, retryAt: Date.now() + wait });
+    }
+  },
+);

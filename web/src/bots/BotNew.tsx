@@ -74,7 +74,6 @@ export function BotNew({
   return (
     <BotCreate
       client={client}
-      viewer={viewer}
       profiles={profiles}
       intent={intent}
       retain={retain}

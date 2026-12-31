@@ -4,8 +4,10 @@ import type { ReactNode } from 'react';
 import { expect, it, vi } from 'vitest';
 import { createQueryClient } from './queryClient';
 import { QueryIdentity, runQueryRead, useQueryIdentity } from './queryIdentity';
-import { useBot } from './bots';
-import { bot, botClient } from '../bots/fixtures.test-support';
+import { botDetail } from './bots/reads';
+import { useRead } from './read/useRead';
+import { useReadCache } from './read/useReadCache';
+import { bot, botClient, BotReads } from '../bots/fixtures.test-support';
 
 function pending() {
   let finish!: () => void;
@@ -78,38 +80,40 @@ it('aborts an in-flight read and withholds it while auth retains the account dur
   expect(boundary.result.current.canRead()).toBe(true);
 });
 
-it('fences an accepted Bot command that was awaiting cancellation under the previous authority', async () => {
+it('keeps a command accepted by the previous account out of the next one', async () => {
   const cache = createQueryClient();
   const session = new AbortController();
-  const accepted = pending();
-  const get = vi.fn(async () => bot);
-  const client = botClient({ get });
+  const client = botClient({ get: vi.fn(async () => bot) });
   let epoch = 0;
   function Wrapper({ children }: { children: ReactNode }) {
     const authority = useQueryIdentity(cache, epoch, session.signal, true);
     return (
       <QueryClientProvider client={cache}>
-        <QueryIdentity value={authority}>{children}</QueryIdentity>
+        <QueryIdentity value={authority}>
+          <BotReads client={client}>{children}</BotReads>
+        </QueryIdentity>
       </QueryClientProvider>
     );
   }
-  const view = renderHook(() => useBot('owner', client, bot.bot_id), { wrapper: Wrapper });
-  await waitFor(() => expect(view.result.current.value).toEqual(bot));
-  const hold = vi.spyOn(cache, 'cancelQueries').mockReturnValueOnce(accepted.promise);
-  const old = view.result.current.acceptCommand({ ...bot, name: 'Retired result' }, session.signal);
+  const view = renderHook(
+    () => ({ consumer: useRead(botDetail, bot.bot_id), reads: useReadCache() }),
+    { wrapper: Wrapper },
+  );
+  const current = { state: 'ready', value: bot };
+  await waitFor(() => expect(view.result.current.consumer).toMatchObject(current));
+  const { accept } = view.result.current.reads;
+  const retired = { ...bot, name: 'Retired result' };
+  act(() => accept(botDetail, bot.bot_id, retired));
   epoch = 1;
   view.rerender();
-  await waitFor(() => expect(view.result.current.value).toEqual(bot));
-  await act(async () => {
-    accepted.finish();
-    await old;
-  });
-  expect(view.result.current.value?.name).toBe(bot.name);
+  expect(view.result.current.consumer.state).toBe('loading');
+  await waitFor(() => expect(view.result.current.consumer).toMatchObject(current));
+  act(() => accept(botDetail, bot.bot_id, retired));
+  expect(view.result.current.consumer).toMatchObject(current);
   expect(
     cache
       .getQueryCache()
       .getAll()
       .every((query) => query.queryKey[2] === 1),
   ).toBe(true);
-  expect(hold).toHaveBeenCalledTimes(2);
 });

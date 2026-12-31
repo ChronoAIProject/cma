@@ -1,5 +1,8 @@
+import { createElement, type ReactNode } from 'react';
 import { vi } from 'vitest';
 import type { Bot } from '@cma/client';
+import { unavailableClient, type CmaWebClient } from '../api/client';
+import { CmaReadScope } from '../api/context';
 import type { BotClient } from './model';
 
 export const bot: Bot = {
@@ -48,4 +51,19 @@ export function botClient(overrides: Partial<BotClient['bots']> = {}) {
       ...overrides,
     },
   };
+}
+
+const webClients = new WeakMap<BotClient, CmaWebClient>();
+
+/** Reads take their client from context. As in the app, it survives a remount. */
+export function BotReads({
+  client,
+  children,
+}: {
+  readonly client: BotClient;
+  readonly children: ReactNode;
+}) {
+  const web = webClients.get(client) ?? { ...unavailableClient, botViews: client };
+  webClients.set(client, web);
+  return createElement(CmaReadScope, { client: web, children });
 }
