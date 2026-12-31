@@ -142,7 +142,7 @@ it.each([
     if (boundary === 'authenticated subject') subject.current = 'owner-2';
     if (boundary === 'report filters') {
       window.history.replaceState(null, '', '/usage?sandbox=sbx-1&search=changed');
-      window.dispatchEvent(new Event('cma:usage-query'));
+      window.dispatchEvent(new PopStateEvent('popstate'));
     }
     view.rerender(draw(nextProps, nextAuthority));
   });

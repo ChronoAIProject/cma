@@ -1,3 +1,5 @@
+import { readSearch } from '../routing/addressSearch';
+import { operationsRoute } from '../routing/routes';
 import { afterEach, expect, it } from 'vitest';
 import { settingsInventory } from './settingsInventory';
 import {
@@ -60,19 +62,23 @@ it.each([
   ['item=auto_pause#setting-cloud_metering', 'service-configuration', undefined],
 ])('reads tab=settings&%s as section %s with item %s', (query, section, item) => {
   const url = new URL('/operations?tab=settings&' + query, 'http://localhost');
-  expect(settingsSection(url)).toBe(section);
-  expect(settingsItem(url)).toBe(item);
+  const search = readSearch(operationsRoute, url);
+  expect(settingsSection(search)).toBe(section);
+  expect(settingsItem(search)).toBe(item);
 });
 
 it('links to a section or an item, keeping other parameters and dropping a setting anchor', () => {
-  window.history.replaceState(
-    null,
-    '',
+  const at = new URL(
     '/operations?tab=settings&owner=o&section=sandbox-limits&item=auto_pause#setting-auto_pause',
+    'http://localhost',
   );
   const href = (rest: string) => '/operations?tab=settings&owner=o&section=' + rest;
-  expect(settingsSectionHref('feature-switches')).toBe(href('feature-switches'));
-  expect(settingsItemHref('runtime-switches')).toBe(href('feature-switches&item=runtime-switches'));
-  expect(settingsItemHref('idle_threshold')).toBe(href('sandbox-limits&item=idle_threshold'));
-  expect(settingsItemHref('spend-status')).toBe(href('service-configuration&item=spend-status'));
+  expect(settingsSectionHref('feature-switches', at)).toBe(href('feature-switches'));
+  expect(settingsItemHref('runtime-switches', at)).toBe(
+    href('feature-switches&item=runtime-switches'),
+  );
+  expect(settingsItemHref('idle_threshold', at)).toBe(href('sandbox-limits&item=idle_threshold'));
+  expect(settingsItemHref('spend-status', at)).toBe(
+    href('service-configuration&item=spend-status'),
+  );
 });

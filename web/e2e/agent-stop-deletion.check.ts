@@ -1,6 +1,7 @@
 import './deletion-renewal.cases';
 import { expect, test } from '@playwright/test';
 import { LocalStartup } from './agent-startup-fixtures';
+import { openInApp } from './navigation.fixture';
 import { navigation, noEffects, resourceRow } from './resource-lifecycle.fixture';
 for (const source of ['header', 'task row'] as const) {
   test(`LOCAL paused task deletion opens its Sandbox from the ${source} without writing`, async ({
@@ -438,9 +439,7 @@ for (const { combined, uncertain, sharedDesktop } of [
           response.request().method() === 'GET' &&
           response.ok(),
       );
-      await page.evaluate((path) => {
-        window.dispatchEvent(new CustomEvent('cma:route-request', { detail: path }));
-      }, `/agents/${boundary.agent.id}`);
+      await openInApp(page, `/agents/${boundary.agent.id}`);
       expect(await (await detail).json()).toMatchObject({
         id: boundary.agent.id,
         status: 'deleted',

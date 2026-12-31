@@ -14,7 +14,6 @@ import {
   type NavigationTarget,
 } from '../../routing/navigationGuard';
 import { ServiceBodyVisibility } from '../../routing/serviceBodyVisibility';
-import { useDraftReloadWarning } from '../../routing/useDraftReloadWarning';
 import { formDraftKey, type createDraftsStore } from '../../state/drafts';
 import { Button } from '../Button';
 import { Modal } from '../Modal';
@@ -116,7 +115,6 @@ export function useFormDraft<Fields extends FieldValues, Output extends FieldVal
     });
   }, [shouldWarn, key, store, flush]);
 
-  useDraftReloadWarning(shouldWarn);
   return {
     /** Call after reset on a confirmed submit or explicit discard. */
     clearDraft: () => {

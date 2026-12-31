@@ -89,14 +89,14 @@ it('finding 3: leaves inventory fields absent from an ownerless push', async () 
   sessionStorage.removeItem('cma:task-viewer');
   const call = vi.spyOn(history, 'pushState');
   const length = history.length;
-  const marker = history.state.cmaNavigation;
+  const marker = history.state.__TSR_index;
   const source: unknown = history.state;
   await act(async () => click('Fresh Personal'));
   expect(window.location.pathname).toBe('/agents');
   expect(history.length).toBe(length + 1);
   expect(call.mock.calls).toHaveLength(1);
   expect(call.mock.calls[0]?.[0]).toMatchObject({
-    cmaNavigation: { session: marker.session, index: marker.index + 1 },
+    __TSR_index: marker + 1,
   });
   const destination: unknown = history.state;
   window.history.back();
@@ -162,14 +162,14 @@ it.each([
   sessionStorage.removeItem('cma:task-viewer');
   const call = vi.spyOn(history, 'replaceState');
   const length = history.length;
-  const marker: unknown = history.state.cmaNavigation;
+  const marker: unknown = history.state.__TSR_index;
   await act(async () => click(action));
   expect(window.location.pathname).toBe(path);
-  expect(history.state.cmaNavigation).toBeDefined();
+  expect(history.state.__TSR_index).toBeDefined();
   expect(history.state.unrelated).toBe('kept');
-  expect(history.state.cmaNavigation).toEqual(marker);
+  expect(history.state.__TSR_index).toEqual(marker);
   expect(history.length).toBe(length);
-  if (path === '/usage') expect(history.state.usageBackground).toBe('/agents');
+  if (path === '/usage') expect(history.state.__tempLocation.href).toBe('/agents');
   expect(call.mock.calls).toHaveLength(1);
   expect(call.mock.calls[0]?.[0]).not.toHaveProperty('inventoryVisit');
   expect(call.mock.calls[0]?.[0]).not.toHaveProperty('inventoryStatus');

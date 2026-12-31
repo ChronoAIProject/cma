@@ -1,7 +1,6 @@
 import type { ReactNode } from 'react';
-import type { DocsView } from '../routing/docsRoutes';
-import { navigateAppPath } from '../routing/navigationGuard';
-import { routePath, type AppRoute } from '../routing/routes';
+import { openAddress } from '../routing/navigation';
+import { routePath, type AppRoute, type DocsView } from '../routing/routes';
 import './DocsLink.css';
 
 export function DocsLink({
@@ -26,7 +25,7 @@ export function DocsLink({
           return;
         event.preventDefault();
         if (onNavigate) onNavigate(route);
-        else navigateAppPath(href);
+        else openAddress(href);
       }}
     >
       {children}

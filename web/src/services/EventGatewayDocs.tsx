@@ -2,7 +2,7 @@ import { memo, useRef } from 'react';
 import { PageHeader } from '../ui/PageHeader';
 import Markdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
-import type { AppRoute } from '../routing/routes';
+import { routePath, type AppRoute } from '../routing/routes';
 import integration from '../../../api/crates/cmaeg/assets/docs/public/CMAEG_Integration.md?raw';
 import architecture from '../../../api/crates/cmaeg/assets/docs/public/CMAEG_Architecture.md?raw';
 import protocol from '../../../api/crates/cmaeg/assets/docs/public/CMAEG_Protocol.md?raw';
@@ -227,7 +227,7 @@ export function EventGatewayDocs({
           breadcrumb={[
             {
               label: 'Docs',
-              href: '/docs',
+              href: routePath({ kind: 'docs' }),
               onSelect: onNavigate === undefined ? undefined : () => onNavigate({ kind: 'docs' }),
             },
             { label: 'Event Gateway Protocol' },

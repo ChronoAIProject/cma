@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { LocalStartup } from './agent-startup-fixtures';
+import { openInApp } from './navigation.fixture';
 import { choose } from './sandbox-status-filter.fixture';
 
 for (const scenario of [
@@ -476,9 +477,7 @@ for (const scenario of [
           response.request().method() === 'GET' &&
           response.ok(),
       );
-      await page.evaluate((path) => {
-        window.dispatchEvent(new CustomEvent('cma:route-request', { detail: path }));
-      }, `/sandboxes/${boundary.sandbox.id}`);
+      await openInApp(page, `/sandboxes/${boundary.sandbox.id}`);
       expect(await (await detail).json()).toMatchObject({
         id: boundary.sandbox.id,
         status: 'retired',

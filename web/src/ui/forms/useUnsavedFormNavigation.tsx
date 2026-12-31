@@ -4,7 +4,6 @@ import {
   type NavigationConfirmation,
 } from '../../routing/navigationGuard';
 import { ServiceBodyVisibility } from '../../routing/serviceBodyVisibility';
-import { registerDraftReloadWarning } from '../../routing/useDraftReloadWarning';
 import { Button } from '../Button';
 import { Modal } from '../Modal';
 
@@ -31,11 +30,9 @@ export function useUnsavedFormNavigation(
   useLayoutEffect(() => {
     if (!shouldWarn) return;
     const source = new URL(window.location.href);
-    const stopReloadWarning = registerDraftReloadWarning();
     const release = () => {
       if (active.current !== release) return;
       active.current = undefined;
-      stopReloadWarning();
       unregister();
     };
     const unregister = registerNavigationGuard({

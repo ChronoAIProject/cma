@@ -47,7 +47,7 @@ it('reads the selected settings item and clears it when leaving Settings', () =>
   expect(result.current[3]).toBeUndefined();
 });
 
-it.each(['activity', 'sandboxes'])(
+it.each(['activity', 'sandboxes'] as const)(
   'clears settings anchors when selecting %s without adding history or losing route state',
   (tab) => {
     const state = { route: 'operations' };

@@ -1,9 +1,10 @@
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { DocumentError, type DocumentsClient, type DocumentView } from '../api/documents';
 import { DocumentPage } from './DocumentPage';
 import { DocumentSaveNotice } from './DocumentSaveNotice';
 import { documentDraft, retainDocumentDraft } from './drafts';
+import { renderInRouter as render } from '../test/router';
 
 const callbacks = vi.hoisted(() => ({ save: () => {} }));
 vi.mock('./RichDocumentEditor', () => ({

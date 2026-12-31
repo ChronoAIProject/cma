@@ -24,7 +24,7 @@ import { AsyncStatus } from '../ui/AsyncStatus';
 import { sandboxChildrenReadable } from './lifecycle';
 import { SandboxChildBadge } from './SandboxChildBadge';
 import { SandboxConnectedTools } from './SandboxAccess';
-import type { SandboxTab } from './sandboxTabRoute';
+import type { SandboxTab } from './SandboxTabs';
 import {
   connectedToolStates,
   environmentDate,

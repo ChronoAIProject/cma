@@ -7,6 +7,7 @@ import tseslint from 'typescript-eslint';
 import reactHooks from 'eslint-plugin-react-hooks';
 import requireActionHandle from './scripts/eslint/require-action-handle.mjs';
 import noBareFetch from './scripts/eslint/no-bare-fetch.mjs';
+import noDirectHistory from './scripts/eslint/no-direct-history.mjs';
 import noLocalFocusRecovery from './scripts/eslint/no-local-focus-recovery.mjs';
 import noAdHocLiveRegion from './scripts/eslint/no-ad-hoc-live-region.mjs';
 import { guardConfig } from './scripts/ui-contracts/inventory.mjs';
@@ -82,6 +83,7 @@ const uiContracts = {
   rules: {
     'no-wire-enum-in-ui': noWireEnumInUi,
     'no-bare-fetch': noBareFetch,
+    'no-direct-history': noDirectHistory,
     ...migrationRules,
     'no-restricted-dynamic-imports': noRestrictedDynamicImports,
     'no-local-focus-recovery': noLocalFocusRecovery,
@@ -256,6 +258,18 @@ export default tseslint.config(
   },
   restrictImports([appSource], importBoundaries),
   { files: [appSource], rules: { 'ui-contracts/no-bare-fetch': 'error' } },
+  {
+    files: [appSource],
+    ignores: [
+      'src/routing/history.ts',
+      // Tests put the browser where a reader would be.
+      'src/test/**',
+      '**/*.{test,fixture,testFixture}.*',
+      // The component catalogue is a page of its own, without the application or its router.
+      'src/dev-catalogue/main.tsx',
+    ],
+    rules: { 'ui-contracts/no-direct-history': 'error' },
+  },
   {
     files: [appSource],
     ignores: ['src/api-client/**', '**/*.test.*'],

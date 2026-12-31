@@ -1,11 +1,14 @@
 import { screen, waitFor, within } from '@testing-library/react';
 import { renderWithQueryClient as render } from '../test/query';
 import userEvent from '@testing-library/user-event';
-import { describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import type { UsageMetricRow } from '@cma/client';
 import { Sandboxes } from './Sandboxes';
 import { operatorClient } from './testFixtures';
 import { metricRow, reportFixture } from '../usage/metrics/testFixtures';
+
+// The page keeps its tab and filters in the address.
+beforeEach(() => window.history.replaceState(null, '', '/operations'));
 
 function buildInventoryRows(): readonly UsageMetricRow[] {
   return [

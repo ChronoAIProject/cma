@@ -1,6 +1,6 @@
 import { ApiError } from '@cma/client';
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
-import { afterEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { CmaWebClient } from '../api/client';
 import type { SandboxDetail, SandboxRuntimeUpdate } from '../api/types';
 import { agentClient } from '../test/agent';
@@ -8,6 +8,8 @@ import { sandboxFixture } from '../test/hierarchy';
 import { SandboxPage } from './SandboxPage';
 
 vi.mock('../connections/ConnectionWizard', () => ({ ConnectionWizard: () => null }));
+// The page keeps its tab in the address.
+beforeEach(() => window.history.replaceState(null, '', '/sandboxes/sbx_1'));
 afterEach(() => vi.useRealTimers());
 
 const update: SandboxRuntimeUpdate = {

@@ -32,7 +32,7 @@ import { PageHeader } from '../ui/PageHeader';
 import { SkeletonRows } from '../ui/Skeleton';
 import { IconPlusOutline16, IconListPenOutline16 } from '../ui/icons';
 import { emptyState, searchStatusMessage } from './documentRegistryMessages';
-import { replaceLibraryFilters, useLibraryFilters } from './libraryHistory';
+import { useLibraryFilters } from './useLibraryFilters';
 export function DocumentRegistry({
   client,
   viewer,
@@ -45,7 +45,7 @@ export function DocumentRegistry({
   readonly onNavigate: (route: AppRoute) => void;
 }) {
   const { readCreateAccount } = useCmaClient();
-  const { scope, query } = useLibraryFilters(viewer);
+  const [{ scope, query }, setFilters] = useLibraryFilters(viewer);
   const normalizedQuery = query.trim();
   const [cursor, setCursor] = useState<string>();
   const [next, setNext] = useState<string | null>(null);
@@ -282,9 +282,7 @@ export function DocumentRegistry({
               key={value}
               type="button"
               aria-pressed={scope === value}
-              onClick={() =>
-                scope !== value && replaceLibraryFilters(viewer, { scope: value, query })
-              }
+              onClick={() => scope !== value && setFilters({ scope: value, query })}
             >
               {{ all: 'All', owned: 'Yours', shared: 'Shared with you' }[value]}
             </button>
@@ -297,7 +295,7 @@ export function DocumentRegistry({
           type="search"
           value={query}
           maxLength={160}
-          onChange={(event) => replaceLibraryFilters(viewer, { scope, query: event.target.value })}
+          onChange={(event) => setFilters({ scope, query: event.target.value })}
         />
       </div>
       {canCreate && !intent && !recoveryError ? (
@@ -369,7 +367,7 @@ export function DocumentRegistry({
               variant="outline"
               size="sm"
               ref={itemRef('clear')}
-              onClick={() => replaceLibraryFilters(viewer, { scope, query: '' })}
+              onClick={() => setFilters({ scope, query: '' })}
             >
               Clear search
             </Button>

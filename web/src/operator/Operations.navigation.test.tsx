@@ -1,7 +1,7 @@
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, it } from 'vitest';
-import { renderWithQueryClient as render } from '../test/query';
+import { renderPageWithQueryClient as render } from '../test/query';
 import { needsNavigationConfirmation } from '../routing/navigationGuard';
 import { parseEffectiveConfig } from '../api-client/admin/effective-config';
 import { configSnapshot } from '../api-client/tests/effective-config.fixture';
@@ -155,14 +155,16 @@ it('shows one setting card per item and keeps one draft without a prompt between
   const field = screen.getByLabelText('Visitor Sandboxes', { selector: 'input' });
   fireEvent.change(field, { target: { value: '3' } });
 
-  const next = settingsItemHref('auto_pause');
+  const next = settingsItemHref('auto_pause', window.location);
   expect(needsNavigationConfirmation({ url: next, state: null })).toBe(false);
   expect(needsNavigationConfirmation({ url: '/docs', state: null })).toBe(true);
   act(() => {
     window.history.pushState(null, '', next);
-    window.dispatchEvent(new Event('cma:navigate'));
+    window.dispatchEvent(new PopStateEvent('popstate'));
   });
-  expect(screen.getByRole('link', { name: 'Automatic Pause', current: 'page' })).toBeVisible();
+  expect(
+    await screen.findByRole('link', { name: 'Automatic Pause', current: 'page' }),
+  ).toBeVisible();
   expect(cardTitles()).toEqual(['Automatic pause', 'Idle Sandbox operations']);
   const notice = 'Unsaved changes in Visitor Sandboxes will also be saved.';
   expect(screen.getByText(notice)).toBeVisible();

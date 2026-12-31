@@ -12,11 +12,10 @@ import { SandboxActivity } from './SandboxActivity';
 import { SandboxMachine } from './SandboxMachine';
 import { SandboxOverview } from './SandboxOverview';
 import { SandboxInterruptionHistory } from './SandboxRecoveryNotice';
-import { SandboxTabs } from './SandboxTabs';
+import { SandboxTabs, type SandboxTab } from './SandboxTabs';
 import { SandboxWorkspaces } from './SandboxWorkspaces';
 import { sandboxCheckpointCaptureHeld } from './lifecycle';
 import { sandboxHasParkedRuntimeUpdate } from './parkedRuntimeUpdate';
-import type { SandboxTab } from './sandboxTabRoute';
 import { environmentName, missingWorkspaceDetails } from './environmentDisplay';
 import { useSandboxContents } from './useSandboxContents';
 

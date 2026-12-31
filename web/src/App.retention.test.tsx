@@ -53,6 +53,9 @@ afterEach(() => {
   window.history.replaceState({}, '', '/');
   vi.unstubAllGlobals();
 });
+/** While an editor is open, the router asks it before a navigation goes on. */
+const follow = (target: HTMLElement) => act(async () => void fireEvent.click(target));
+
 it('retains the exact Agent draft, Gateway editor and uncertain request across portal switches', async () => {
   window.history.replaceState({}, '', '/agents/agt_1');
   const writes: RequestInit[] = [];
@@ -93,9 +96,9 @@ it('retains the exact Agent draft, Gateway editor and uncertain request across p
   const editor = channelName();
   fireEvent.click(portalOption('Agent Manager'));
   const draftPrompt = await screen.findByRole('dialog', { name: 'Leave without saving?' });
-  fireEvent.click(within(draftPrompt).getByRole('button', { name: 'Leave without saving' }));
+  await follow(within(draftPrompt).getByRole('button', { name: 'Leave without saving' }));
   expect(window.location.pathname).toBe('/agents/agt_1');
-  fireEvent.click(portalOption('Event Gateway'));
+  await follow(portalOption('Event Gateway'));
   expect(connectForm()).toBe(wizard);
   expect(channelName()).toBe(editor);
   expect(editor).toHaveValue('Retained channel');
@@ -119,14 +122,14 @@ it('retains the exact Agent draft, Gateway editor and uncertain request across p
     name: 'Leave before confirming the save?',
   });
   expect(window.location.pathname).toBe('/event-gateway');
-  fireEvent.click(within(pendingPrompt).getByRole('button', { name: 'Leave anyway' }));
+  await follow(within(pendingPrompt).getByRole('button', { name: 'Leave anyway' }));
   expect(window.location.pathname).toBe('/agents/agt_1');
   expect(gatewayMain).toBeInTheDocument();
   expect(screen.queryAllByRole('main')).not.toContain(gatewayMain);
   expect(mainContent().getByRole('textbox', { name: 'Message' })).toBe(composer);
   expect(composer).toHaveValue('Retain this Agent draft');
   await act(async () => rejectWrite(new TypeError('Gateway response interrupted')));
-  fireEvent.click(portalOption('Event Gateway'));
+  await follow(portalOption('Event Gateway'));
   expect(screen.getByRole('main')).toBe(gatewayMain);
   expect(window.location.pathname).toBe('/event-gateway');
   expect(reviewHeading()).toBe(review);
@@ -144,6 +147,25 @@ it('retains the exact Agent draft, Gateway editor and uncertain request across p
   expect(wizard).not.toBeInTheDocument();
   expect(fetcher.mock.calls.some(([url]) => url.includes('/image-manager'))).toBe(false);
 }, 15_000);
+
+it('returns from the other portal to the Sandbox tab that was open', async () => {
+  window.history.replaceState({}, '', '/sandboxes/sbx_1');
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (url: string) =>
+      url.endsWith('/auth/session') ? Response.json(session) : Response.json({ items: [] }),
+    ),
+  );
+  show();
+  const machine = await screen.findByRole('tab', { name: 'Machine' });
+  fireEvent.click(machine);
+  expect(window.location.search).toBe('?tab=machine');
+  fireEvent.click(portalOption('Event Gateway'));
+  expect(window.location.pathname + window.location.search).toBe('/event-gateway');
+  fireEvent.click(portalOption('Agent Manager'));
+  expect(window.location.pathname + window.location.search).toBe('/sandboxes/sbx_1?tab=machine');
+  expect(screen.getByRole('tab', { name: 'Machine', selected: true })).toBe(machine);
+});
 
 it('discards retained private service drafts when the global account signs out', async () => {
   window.history.replaceState({}, '', '/event-gateway');
@@ -485,9 +507,7 @@ it('keeps Consumers under Event Gateway and preserves channel drafts and the Age
   expect(channelName()).toBe(channelDraft);
   expect(channelDraft).toHaveValue('Retained channel configuration');
   fireEvent.click(portalOption('Agent Manager'));
-  fireEvent.click(
-    within(await draftPrompt()).getByRole('button', { name: 'Leave without saving' }),
-  );
+  await follow(within(await draftPrompt()).getByRole('button', { name: 'Leave without saving' }));
   expect(window.location.pathname).toBe('/agents/agt_1');
   expect(mainContent().getByRole('textbox', { name: 'Message' })).toBe(composer);
   expect(composer).toHaveValue('Keep my Agent draft');

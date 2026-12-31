@@ -1,6 +1,6 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { createClient } from '@cma/client';
-import { afterEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { SandboxDetail } from '../api/types';
 import type { TreePermissions } from '../shell/Tree';
 import { agentClient } from '../test/agent';
@@ -28,6 +28,8 @@ function menuItem(name: string) {
   return screen.getByRole('menuitem', { name: new RegExp(`^${name}`) });
 }
 
+// The page keeps its tab in the address.
+beforeEach(() => window.history.replaceState(null, '', '/sandboxes/sbx_1'));
 afterEach(() => {
   vi.useRealTimers();
   vi.restoreAllMocks();

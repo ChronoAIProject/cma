@@ -1,12 +1,14 @@
 import { act, screen, waitFor, within } from '@testing-library/react';
 import { renderWithQueryClient as render } from '../test/query';
 import userEvent from '@testing-library/user-event';
-import { afterEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { ApiError, type UsageMetricQuery, type UsageMetricRow } from '@cma/client';
 import { UsageDialog } from './UsageDialog';
 import { asOf, metricRow, metricsClient, reportFixture } from './metrics/testFixtures';
 
 vi.mock('./metrics/MetricChart', () => ({ MetricChart: () => <p>Measured chart</p> }));
+// The dialog keeps its filters in the address.
+beforeEach(() => window.history.replaceState(null, '', '/usage'));
 afterEach(() => window.history.replaceState(null, '', '/'));
 it('defers Agent discovery until an owner report authorizes the selected Sandbox', async () => {
   window.history.replaceState(null, '', '/usage?sandbox=sbx-1');

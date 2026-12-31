@@ -298,9 +298,7 @@ export function ConsoleContent({
         onAction={actions.select}
         onNavigate={onNavigate}
       />
-    ) : route.kind === 'event_worker_profiles' ||
-      route.kind === 'event_worker_profile' ||
-      ['profiles', 'profile', 'marketplace', 'marketplace_profile'].includes(route.kind) ? (
+    ) : route.kind === 'retired_profile' ? (
       <LegacyProfileNotice />
     ) : route.kind === 'operations' ? (
       <OperationsRoute

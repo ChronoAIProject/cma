@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, fireEvent, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { expect, it, vi } from 'vitest';
 import { CmaClientProvider } from '../../api/context';
@@ -14,6 +14,7 @@ import {
 } from '../../data/agentFiles/save';
 import { ToastRegion } from '../../ui/ToastRegion';
 import { requestNavigation } from '../../routing/navigationGuard';
+import { renderInRouter as render } from '../../test/router';
 
 function fixture(fileEnvironment?: AgentFilesClient['environment']) {
   const files: AgentFilesClient = {

@@ -2,7 +2,7 @@ import { memo, useContext, useId, type ReactNode } from 'react';
 import Markdown, { defaultUrlTransform, type Components } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import remarkCjkFriendly from 'remark-cjk-friendly/parseOnly';
-import { navigateAppPath } from '../routing/navigationGuard';
+import { openAddress } from '../routing/navigation';
 import { MessageMedia } from './MessageMedia';
 import {
   MessageMediaContext,
@@ -56,7 +56,7 @@ const components: Components = {
             if (event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey)
               return;
             event.preventDefault();
-            navigateAppPath(documentHref);
+            openAddress(documentHref);
           }}
         >
           {children}

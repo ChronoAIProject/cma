@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   needsNavigationConfirmation,
@@ -10,6 +10,7 @@ import { clearPersistedOnSignOut } from '../../state/persisted';
 import { Form } from '../Form';
 import { FoundationExample } from './formFoundation.fixture';
 import { formDraftDefaults } from './useFormDraft';
+import { renderInRouter as render } from '../../test/router';
 
 const scope = 'form:example-form';
 const other = { url: '/elsewhere', state: null };

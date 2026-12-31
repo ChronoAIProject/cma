@@ -1,4 +1,4 @@
-import { renderWithQueryClient as render } from '../test/query';
+import { renderPageWithQueryClient as render } from '../test/query';
 import { chooseOptionValue } from '../test/select';
 import { act, fireEvent, screen, within } from '@testing-library/react';
 import userEvent, { type UserEvent } from '@testing-library/user-event';

@@ -17,7 +17,8 @@ import { Picker } from '../ui/Picker';
 import type { AppRoute } from '../routing/routes';
 import { routePath } from '../routing/routes';
 import { inventoryStatuses, type InventoryStatus } from '../routing/inventoryStatus';
-import { isInventoryContinuation, type InventorySelection } from '../routing/inventoryVisit';
+import { isInventoryContinuation } from '../routing/inventoryVisit';
+import type { VisitStateOf } from '../routing/visitState';
 import { PageHeader } from '../ui/PageHeader';
 import { useDocumentTitle } from '../ui/useDocumentTitle';
 import styles from './AgentInventory.module.css';
@@ -27,6 +28,7 @@ import { channelFilters, channelQuery, channelLabel, type ChannelFilter } from '
 import { ResourceLink } from './ResourceLink';
 
 type Category = 'all' | AgentCreationCategory;
+type InventorySelection = VisitStateOf<'inventory'>;
 
 export interface InventoryView extends InventorySelection {
   readonly origin: Category;

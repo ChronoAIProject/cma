@@ -9,7 +9,7 @@ import { Presence } from '../ui/Presence';
 import { RiskConfirmation } from '../ui/RiskConfirmation';
 import { MetricsDashboard } from '../usage/metrics/MetricsDashboard';
 import { useMeasuredUsage } from '../data/usage';
-import { useUsageSelection } from '../state/usageSelection';
+import { useUsageSelection } from '../usage/useUsageSelection';
 import { type UsageReportOwner } from '../usage/metrics/reportOwner';
 import { sandboxRowBaseName, sandboxRowIdentity } from '../usage/metrics/sandboxRowIdentity';
 import { SandboxDetail } from './SandboxDetail';

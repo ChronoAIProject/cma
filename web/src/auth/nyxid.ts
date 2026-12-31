@@ -20,7 +20,11 @@ import {
   type SignInOptions,
 } from './types';
 import { isCapability } from './types';
-import { canonicalReturnRoute, classifyLoginReturnTarget } from './returnTarget';
+import {
+  canonicalReturnRoute,
+  classifyLoginReturnTarget,
+  restoresRetiredPage,
+} from './returnTarget';
 import { parseTaskPrefill, taskPrefillSignInTarget } from '../routing/taskPrefill';
 import { authHttpRetry, authTransportRetry } from './retryMetadata';
 import { MAX_LOGIN_URL_BYTES, retryAfterMilliseconds } from '@cma/client';
@@ -158,6 +162,7 @@ export function silentReturnTarget(
   const prefill = allowTaskPrefill ? parseTaskPrefill(relative) : undefined;
   const route = canonicalReturnRoute(prefill ? pathname : relative);
   if (route === undefined) return undefined;
+  if (route.kind === 'retired_profile' && !restoresRetiredPage(route.pathname)) return undefined;
   switch (route.kind) {
     case 'home':
     case 'agent_manager':
@@ -167,9 +172,7 @@ export function silentReturnTarget(
     case 'bots':
     case 'bot_new':
     case 'bot':
-    case 'profiles':
-    case 'marketplace':
-    case 'marketplace_profile':
+    case 'retired_profile':
     case 'triggers':
     case 'trigger':
     case 'trigger_embed': {

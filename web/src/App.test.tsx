@@ -64,7 +64,7 @@ describe('the retained application shell', () => {
     );
     expect(window.location.pathname).toBe('/agent-manager');
     expect(replace).toHaveBeenCalledWith(
-      expect.objectContaining({ cmaNavigation: { session: expect.any(String), index: 0 } }),
+      expect.objectContaining({ __TSR_index: expect.any(Number) }),
       '',
       '/agent-manager',
     );

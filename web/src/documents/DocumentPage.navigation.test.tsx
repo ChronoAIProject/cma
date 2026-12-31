@@ -1,7 +1,8 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, expect, it, vi } from 'vitest';
 import { DocumentError, type DocumentsClient, type DocumentView } from '../api/documents';
-import { useAppRouter } from '../routing/routes';
+import { RouterRoot } from '../routing/RouterRoot';
+import { useAppRouter } from '../routing/useRouter';
 import { DocumentPage } from './DocumentPage';
 import { documentDraft, retainDocumentDraft } from './drafts';
 
@@ -48,7 +49,11 @@ function client(overrides: Partial<DocumentsClient> = {}): DocumentsClient {
     ...overrides,
   } as unknown as DocumentsClient;
 }
-function Page({ api, viewer = 'owner' }: { api: DocumentsClient; viewer?: string }) {
+interface PageProps {
+  api: DocumentsClient;
+  viewer?: string;
+}
+function Pages({ api, viewer = 'owner' }: PageProps) {
   const router = useAppRouter();
   return router.route.kind === 'document' ? (
     <DocumentPage
@@ -61,6 +66,11 @@ function Page({ api, viewer = 'owner' }: { api: DocumentsClient; viewer?: string
     <h1>Artifacts</h1>
   );
 }
+const Page = (props: PageProps) => (
+  <RouterRoot>
+    <Pages {...props} />
+  </RouterRoot>
+);
 const back = () => fireEvent.click(screen.getByRole('button', { name: 'Back to artifacts' }));
 const unloadBlocked = () => {
   const event = new Event('beforeunload', { cancelable: true });

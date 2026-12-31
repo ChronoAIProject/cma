@@ -1,8 +1,9 @@
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { teamChannel } from '../../../build/fixtures/eventGateway';
 import { needsNavigationConfirmation, requestNavigation } from '../../routing/navigationGuard';
 import { ChannelStudio } from '../studio/ChannelStudio';
+import { renderInRouter as render } from '../../test/router';
 
 const destination = { url: '/agents', state: null };
 function reloadBlocked() {

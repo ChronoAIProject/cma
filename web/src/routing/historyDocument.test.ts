@@ -22,7 +22,8 @@ it('scrubs a prefill before mounting while preserving the indexed history entry'
 
   expect(prepareHistoryDocument()).toBe(true);
   expect(location.href).toBe(location.origin + '/agent-manager');
-  expect(history.state).toEqual(state);
+  // The router has added its own fields to the entry.
+  expect(history.state).toMatchObject(state);
   expect(history.length).toBe(length);
   expect(taskPrefillSignInTarget()).toBe('/agent-manager?prefill=Read%20this');
   expect(write).not.toHaveBeenCalled();

@@ -45,7 +45,7 @@ import { messageSubmission } from './messageSubmission';
 import { useFirstTextSend } from './useFirstTextSend';
 import { turnRetryAvailable } from './turnRetryAvailability';
 import { ownerAgentIssue } from './controllerError';
-import { openSandboxTab, sandboxTabPath } from '../sandbox/sandboxTabRoute';
+import { routePath } from '../routing/routes';
 import { useComposerViewport } from './useComposerViewport';
 import styles from './AgentSurfaceStates.module.css';
 import { useForegroundPresentation } from './foregroundPresentation';
@@ -256,10 +256,12 @@ export function ActiveAgentSurface(
           onTitleUpdated={controller.applyAgentTitle}
           detail={detail}
           parentSandbox={currentSandbox}
-          environmentHref={readOnly ? undefined : sandboxTabPath(sandboxId, 'overview')}
+          environmentHref={readOnly ? undefined : routePath({ kind: 'sandbox', sandboxId })}
           onOpenEnvironment={readOnly ? undefined : openEnvironment}
           onOpenProgress={
-            readOnly ? undefined : () => openSandboxTab(openEnvironment, sandboxId, 'activity')
+            readOnly
+              ? undefined
+              : () => onNavigate({ kind: 'sandbox', sandboxId }, { search: { hash: 'progress' } })
           }
           readOnly={readOnly}
           rechecking={foreground.checking}

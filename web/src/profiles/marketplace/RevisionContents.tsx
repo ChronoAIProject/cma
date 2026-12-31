@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
 import type { ProfileReference } from '../../api/types';
-import type { ProfileKind } from '../../routing/routes';
+import type { ProfileKind } from '@cma/client';
 import type { ResolvedProfileName, ResolvedProfileRevision } from './client';
 import { ReferenceLink } from '../ReferenceLink';
 import { effort, permission } from '../../vocabulary/agentSettings';

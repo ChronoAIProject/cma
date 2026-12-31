@@ -1,5 +1,5 @@
 import { AsyncStatus } from '../ui/AsyncStatus';
-import { scopeValue } from './scope';
+import { scopeRoute, scopeValue } from './scope';
 import { useAccessSummaries } from './useAccessSummaries';
 import { ResourceAccessSummary } from './ResourceAccessSummary';
 import { useRef, useState } from 'react';
@@ -88,7 +88,7 @@ export function SharedAgentNavigation({
             `${styles.control} ${styles.inventoryLink}`,
           )}
           label={shared ? 'View all shared tasks' : 'View all organization tasks'}
-          route={{ kind: 'inventory', shared, organization }}
+          route={scopeRoute(scope)}
           onNavigate={onNavigate}
         >
           View all

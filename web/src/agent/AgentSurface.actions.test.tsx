@@ -73,6 +73,30 @@ it.each([
   },
 );
 
+it('opens the operation progress of its Sandbox', async () => {
+  const onNavigate = vi.fn();
+  const actor = userEvent.setup();
+  render(
+    <AgentSurface
+      agentId={AGENT_DETAIL.id}
+      viewerId="owner"
+      controller={controller({
+        status: 'ready',
+        detail: AGENT_DETAIL,
+        workspace: workspaceFixture(),
+        conversation: conversationFromTranscript(AGENT_TRANSCRIPT),
+      })}
+      onNavigate={onNavigate}
+    />,
+  );
+  await actor.click(screen.getByRole('button', { name: 'More Agent actions' }));
+  await actor.click(await screen.findByRole('menuitem', { name: 'Sandbox operation progress' }));
+  expect(onNavigate).toHaveBeenCalledWith(
+    { kind: 'sandbox', sandboxId: AGENT_DETAIL.sandbox.id },
+    { search: { hash: 'progress' } },
+  );
+});
+
 it.each([false, true])(
   'offers owner restart only when the server advertises it (%s)',
   async (restartAvailable) => {

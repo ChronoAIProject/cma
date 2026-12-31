@@ -141,7 +141,7 @@ describe('silent sign-in navigation and draft races', () => {
     expect(silent).toHaveBeenCalledTimes(1);
     silent.mockReturnValue(true);
     await act(async () => {
-      window.dispatchEvent(new Event('cma:navigate'));
+      window.dispatchEvent(new PopStateEvent('popstate'));
     });
     expect(silent).toHaveBeenCalledTimes(2);
   });
@@ -251,7 +251,7 @@ it.each(['focus', 'online', 'visibilitychange'])(
     );
     expect(await screen.findByText('anonymous')).toBeInTheDocument();
     await act(async () => {
-      window.dispatchEvent(new Event('cma:navigate'));
+      window.dispatchEvent(new PopStateEvent('popstate'));
     });
     expect(screen.getByText('error')).toBeInTheDocument();
     silent.mockReturnValue(true);
@@ -294,7 +294,7 @@ it('queues an explicit navigation check behind a background read without overlap
     window.dispatchEvent(new Event('focus'));
   });
   await act(async () => {
-    window.dispatchEvent(new Event('cma:navigate'));
+    window.dispatchEvent(new PopStateEvent('popstate'));
   });
   expect(current).toHaveBeenCalledTimes(2);
   silent.mockReturnValue(true);

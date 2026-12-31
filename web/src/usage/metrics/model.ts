@@ -13,6 +13,7 @@ import type {
   UsageInitialView,
   UsageInitialViewInput,
 } from '@cma/client';
+import { usageStatuses } from '../../routing/usageFilters';
 import { statusLabel } from '../../vocabulary/status';
 
 type LegacyMetricsClient = Pick<
@@ -54,32 +55,7 @@ export interface Selection {
   readonly sort: UsageMetricSort;
   readonly order: 'asc' | 'desc';
 }
-export const sorts: readonly UsageMetricSort[] = [
-  'name',
-  'owner',
-  'status',
-  'last_activity_at',
-  'cpu_mean_cores',
-  'memory_mean_bytes',
-  'disk_latest_bytes',
-  'allocated_cpu_core_hours',
-  'allocated_memory_gib_hours',
-  'allocated_disk_gib_hours',
-];
-export const statuses: readonly UsageMetricStatus[] = [
-  'provisioning',
-
-  'active',
-  'pausing',
-  'paused',
-  'reviving',
-
-  'rotating',
-  'failed',
-  'retiring',
-  'retired',
-];
-export const statusOptions = statuses.map((value) => ({ value, label: statusLabel(value) }));
+export const statusOptions = usageStatuses.map((value) => ({ value, label: statusLabel(value) }));
 export const defaultSelection: Selection = {
   range: '24h',
   from: '',

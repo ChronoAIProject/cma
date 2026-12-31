@@ -1,3 +1,5 @@
+import { changeSearch, currentAddress } from '../routing/navigation';
+import { newBotRoute } from '../routing/routes';
 import { botSetupHandoffKey } from '../state/persisted';
 import {
   clearVerifiedHandoff,
@@ -50,12 +52,10 @@ export function parseFatherDraft(search: string): FatherDraft | undefined {
   }
 }
 
-let discardedLink: string | undefined;
-
 /** Capture the suggestion before OAuth leaves for a clean return path. */
 export function retainFatherDraftForSignIn(generation: number): void {
   if (generation !== handoffGeneration()) return;
-  if (window.location.pathname !== '/bots/new') return;
+  if (currentAddress().route.kind !== 'bot_new') return;
   const draft = readSetupLink();
   if (draft !== undefined)
     stageVerifiedHandoff(botSetupHandoffKey, JSON.stringify(draft), generation);
@@ -68,28 +68,12 @@ export function readFatherDraft(owner: string): FatherDraft | undefined {
   return saved === undefined ? undefined : validateFatherDraft(JSON.parse(saved));
 }
 
-function readSetupLink() {
-  if (discardedLink !== undefined && window.location.href === discardedLink) return undefined;
-  discardedLink = undefined;
-  return parseFatherDraft(window.location.search);
-}
+const readSetupLink = () => parseFatherDraft(currentAddress().search);
 
+/** Where the browser keeps the link in the address, the router still forgets it for this visit. */
 export function clearFatherDraftLink(): void {
-  if (window.location.pathname === '/bots/new') {
-    const url = new URL(window.location.href);
-    if (!url.searchParams.has('setup')) return;
-    url.searchParams.delete('setup');
-    try {
-      window.history.replaceState(
-        window.history.state,
-        '',
-        `${url.pathname}${url.search}${url.hash}`,
-      );
-    } catch {
-      discardedLink = window.location.href;
-      console.warn('Could not remove the previous Bot setup link from browser history.');
-    }
-  }
+  const { route, pathname } = currentAddress();
+  if (route.kind === 'bot_new') changeSearch(newBotRoute, { setup: '' }, pathname);
 }
 
 export function clearFatherDraft(generation: number): void {

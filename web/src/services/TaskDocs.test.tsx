@@ -5,7 +5,7 @@ import { RouteBoundary } from '../routing/RouteBoundary';
 import { RouteNavigation } from '../routing/RouteNavigation';
 import { TaskDocs } from './TaskDocs';
 import { DocsPage } from './DocsPage';
-import type { HelpTopic } from '../routing/docsRoutes';
+import type { HelpTopic } from '../routing/routes';
 import type { AppRoute } from '../routing/routes';
 
 it('puts the four everyday tasks before the separate integration reference', () => {

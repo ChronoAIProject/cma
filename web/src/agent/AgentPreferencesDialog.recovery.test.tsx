@@ -1,10 +1,11 @@
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { CmaClientProvider } from '../api/context';
 import { testClient } from '../test/client';
 import { AgentPreferencesError } from '../api/rest/agentPreferences';
 import { AgentPreferencesDialog } from './AgentPreferencesDialog';
 import type { AgentPreferencesView } from '../api/client';
+import { renderInRouter as render } from '../test/router';
 
 const original = {
   title: 'Original',
