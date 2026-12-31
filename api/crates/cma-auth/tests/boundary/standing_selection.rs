@@ -260,3 +260,47 @@ fn relay_distinguishes_a_confirmed_custody_change() {
         ));
     }
 }
+
+#[test]
+fn retained_request_receipt_requires_unambiguous_custody() {
+    use cma_auth::standing_rules::retained_request_receipt;
+    use cma_types::resource_access::CredentialSource;
+    let retained = CredentialSource::<u64>::Retained;
+    let independent = CredentialSource::<u64>::Independent { expires_at: None };
+    assert_eq!(
+        retained_request_receipt(&retained, Some("token"), &[17]),
+        Some(&17)
+    );
+    assert_eq!(retained_request_receipt(&retained, None, &[17]), None);
+    assert_eq!(
+        retained_request_receipt(&independent, Some("token"), &[17]),
+        None
+    );
+    assert_eq!(
+        retained_request_receipt(&retained, Some("token"), &[] as &[u64]),
+        None
+    );
+    assert_eq!(
+        retained_request_receipt(&retained, Some("token"), &[17, 19]),
+        None
+    );
+}
+
+#[test]
+fn request_evidence_keeps_any_original_receipt_or_standing_check() {
+    use cma_auth::standing_rules::request_evidence_needed;
+    let selections = [
+        (None, None, None, None, None, false),
+        (Some(&1), None, None, None, None, true),
+        (None, Some(&2), None, None, None, true),
+        (None, None, Some(&3), None, None, true),
+        (None, None, None, Some(&4), None, true),
+        (None, None, None, None, Some(&5), true),
+    ];
+    for (browser, bearer, retained, opening, deferred, expected) in selections {
+        assert_eq!(
+            request_evidence_needed(browser, bearer, retained, opening, deferred),
+            expected
+        );
+    }
+}

@@ -1534,6 +1534,8 @@ items = [
     "standing_rules::relay_read",
     "standing_rules::relay_recheck_plan",
     "standing_rules::relay_custody_refusal",
+    "standing_rules::retained_request_receipt",
+    "standing_rules::request_evidence_needed",
     "standing_rules::RelayCustodyFailure",
     "standing_rules::RelayCustodyFailure::Changed",
     "standing_rules::RelayCustodyFailure::PublicationChanged",

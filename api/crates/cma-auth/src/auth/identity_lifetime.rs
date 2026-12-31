@@ -8,7 +8,11 @@ use std::{
 
 use tokio::time::Instant;
 
-use crate::account_access_rules::optional_expiry_live;
+use crate::{
+    account_access_rules::optional_expiry_live,
+    credential_claims::bearer_receipt_key_matches,
+    standing_rules::{request_evidence_needed, retained_request_receipt},
+};
 
 use super::{
     identity::VerifiedSubject,
@@ -419,22 +423,21 @@ impl RequestEvidence {
             _ => None,
         };
         // A cookie receipt must never authorize independent bearer operations.
-        let retained = match (resolved.credential_source, receipts) {
-            (layer2_core::resource_access::CredentialSource::Retained, [receipt])
-                if resolved.delegated_credential.is_some() =>
-            {
-                Some(receipt.clone())
-            }
-            _ => None,
-        };
+        let retained = retained_request_receipt(
+            &resolved.credential_source,
+            resolved.delegated_credential.as_deref(),
+            receipts,
+        )
+        .cloned();
         let api_bearer_custody = deferred.api_bearer_custody.filter(|_| bearer.is_some());
         let deferred_standing = deferred.standing;
-        if browser.is_none()
-            && bearer.is_none()
-            && retained.is_none()
-            && opening_standing.is_none()
-            && deferred_standing.is_none()
-        {
+        if !request_evidence_needed(
+            browser.as_ref(),
+            bearer.as_ref(),
+            retained.as_ref(),
+            opening_standing.as_ref(),
+            deferred_standing.as_ref(),
+        ) {
             return None;
         }
         let opening_lock = Arc::new(OnceLock::new());
@@ -495,6 +498,7 @@ pub(super) fn request_browser_command(auth: &AuthState) -> Option<super::relay::
         .flatten()
 }
 
+// formal: core — Read the owning task's receipt and require its exact credential key before the current-store check. | credential_claims::bearer_receipt_key_matches
 pub(super) fn request_bearer_evidence(
     auth: &AuthState,
     credential: &str,
@@ -504,7 +508,8 @@ pub(super) fn request_bearer_evidence(
         .try_with(|entry| {
             entry.owner(auth)?;
             let (stored_key, evidence) = entry.bearer.as_ref()?;
-            (*stored_key == key && current(auth, evidence)).then(|| evidence.clone())
+            (bearer_receipt_key_matches(stored_key, &key) && current(auth, evidence))
+                .then(|| evidence.clone())
         })
         .ok()
         .flatten()
@@ -548,7 +553,8 @@ pub(super) async fn request_api_bearer_custody(
         .ok()
         .flatten()?;
     let custody = prefetched.resolve().await?;
-    (current(auth, &evidence) && custody.id == *id).then_some(custody)
+    (current(auth, &evidence) && bearer_receipt_key_matches(custody.id.as_bytes(), id.as_bytes()))
+        .then_some(custody)
 }
 
 pub(super) fn request_direct_api_bearer(
@@ -564,7 +570,7 @@ pub(super) fn request_direct_api_bearer(
         .try_with(|entry| {
             let owner = entry.owner(auth)?;
             let (stored_key, evidence) = entry.bearer.as_ref()?;
-            if *stored_key != key || !current(auth, evidence) {
+            if !bearer_receipt_key_matches(stored_key, &key) || !current(auth, evidence) {
                 return None;
             }
             let prefetched = entry

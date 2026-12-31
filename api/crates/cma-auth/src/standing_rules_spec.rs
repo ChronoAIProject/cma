@@ -196,4 +196,20 @@ pub open spec fn relay_custody_refusal_rule(
     (refusal is Unauthorized) <==> failure is Changed
 }
 
+pub open spec fn retained_request_receipt_rule<Time, Receipt>(
+    source: &CredentialSource<Time>, credential: Option<&str>,
+    receipts: Seq<Receipt>, selected: Option<&Receipt>,
+) -> bool {
+    &&& selected.is_some() <==> source is Retained && credential is Some && receipts.len() == 1
+    &&& selected matches Some(receipt) ==> *receipt == receipts.first()
+}
+
+pub open spec fn request_evidence_needed_rule<B, K, R, O, D>(
+    browser: Option<&B>, bearer: Option<&K>, retained: Option<&R>,
+    opening: Option<&O>, deferred: Option<&D>, needed: bool,
+) -> bool {
+    !needed <==> browser is None && bearer is None && retained is None
+        && opening is None && deferred is None
+}
+
 }

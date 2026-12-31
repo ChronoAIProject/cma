@@ -393,3 +393,37 @@ pub fn relay_custody_refusal(failure: RelayCustodyFailure) -> RelayCustodyRefusa
         | RelayCustodyFailure::StoreUnavailable => RelayCustodyRefusal::Unavailable,
     }
 }
+
+// Rule — Only retained authority with a credential and exactly one receipt may keep that receipt.
+#[cfg_attr(verus_keep_ghost, verus_spec(selected =>
+    ensures retained_request_receipt_rule(source, credential, receipts@, selected),
+))]
+pub fn retained_request_receipt<'a, Time, Receipt>(
+    source: &CredentialSource<Time>,
+    credential: Option<&str>,
+    receipts: &'a [Receipt],
+) -> Option<&'a Receipt> {
+    if matches!(source, CredentialSource::Retained) && credential.is_some() && receipts.len() == 1 {
+        Some(&receipts[0])
+    } else {
+        None
+    }
+}
+
+// Rule — Keep a request evidence envelope only when it owns evidence or a pending standing check.
+#[cfg_attr(verus_keep_ghost, verus_spec(needed =>
+    ensures request_evidence_needed_rule(browser, bearer, retained, opening, deferred, needed),
+))]
+pub fn request_evidence_needed<B, K, R, O, D>(
+    browser: Option<&B>,
+    bearer: Option<&K>,
+    retained: Option<&R>,
+    opening: Option<&O>,
+    deferred: Option<&D>,
+) -> bool {
+    browser.is_some()
+        || bearer.is_some()
+        || retained.is_some()
+        || opening.is_some()
+        || deferred.is_some()
+}

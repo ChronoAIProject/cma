@@ -1,0 +1,9 @@
+--- a/src/standing_rules_spec.rs
++++ b/src/standing_rules_spec.rs
+@@ -201,5 +201,5 @@
+     receipts: Seq<Receipt>, selected: Option<&Receipt>,
+ ) -> bool {
+-    &&& selected.is_some() <==> source is Retained && credential is Some && receipts.len() == 1
++    &&& selected.is_some() <==> source is Retained && receipts.len() == 1
+     &&& selected matches Some(receipt) ==> *receipt == receipts.first()
+ }

@@ -1,0 +1,9 @@
+--- a/src/standing_rules.rs
++++ b/src/standing_rules.rs
+@@ -404,5 +404,5 @@
+     receipts: &'a [Receipt],
+ ) -> Option<&'a Receipt> {
+-    if matches!(source, CredentialSource::Retained) && credential.is_some() && receipts.len() == 1 {
++    if matches!(source, CredentialSource::Retained) && receipts.len() == 1 {
+         Some(&receipts[0])
+     } else {

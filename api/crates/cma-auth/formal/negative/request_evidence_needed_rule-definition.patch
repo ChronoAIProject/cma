@@ -1,0 +1,13 @@
+--- a/src/standing_rules_spec.rs
++++ b/src/standing_rules_spec.rs
+@@ -210,6 +210,6 @@
+ ) -> bool {
+     !needed <==> browser is None && bearer is None && retained is None
+-        && opening is None && deferred is None
+-}
+-
+-}
++        && opening is None
++}
++
++}

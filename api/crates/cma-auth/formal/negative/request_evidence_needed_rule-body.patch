@@ -1,0 +1,8 @@
+--- a/src/standing_rules.rs
++++ b/src/standing_rules.rs
+@@ -426,4 +426,3 @@
+         || retained.is_some()
+         || opening.is_some()
+-        || deferred.is_some()
+-}
++}

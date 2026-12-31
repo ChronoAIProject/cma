@@ -124,4 +124,36 @@ pub fn check_relay_custody_refusal() {
         && consumption is Unavailable && store is Unavailable); // checks relay_custody_refusal_rule with check_relay_custody_refusal in standing_selection::relay_distinguishes_a_confirmed_custody_change
 }
 
+pub fn check_retained_request_receipt(
+    source: &CredentialSource<u64>, credential: Option<&str>, receipts: &[u64],
+) {
+    let selected = retained_request_receipt(source, credential, receipts);
+    let retained = CredentialSource::<u64>::Retained;
+    let independent = CredentialSource::<u64>::Independent { expires_at: None };
+    let original: &[u64] = &[17];
+    let ambiguous: &[u64] = &[17, 19];
+    let admitted = retained_request_receipt(&retained, Some("credential"), original);
+    let none = retained_request_receipt(&retained, None, original);
+    let wrong_source = retained_request_receipt(&independent, Some("credential"), original);
+    let multiple = retained_request_receipt(&retained, Some("credential"), ambiguous);
+    assert((selected.is_some() <==> source is Retained && credential is Some && receipts@.len() == 1)
+        && (selected matches Some(value) ==> *value == receipts@[0])
+        && (admitted matches Some(value) && *value == 17)
+        && none is None && wrong_source is None && multiple is None); // checks retained_request_receipt_rule with check_retained_request_receipt in standing_selection::retained_request_receipt_requires_unambiguous_custody
+}
+
+pub fn check_request_evidence_needed(
+    browser: Option<&u64>, bearer: Option<&u64>, retained: Option<&u64>,
+    opening: Option<&u64>, deferred: Option<&u64>, receipt: &u64,
+) {
+    let needed = request_evidence_needed(browser, bearer, retained, opening, deferred);
+    let empty = request_evidence_needed::<u64, u64, u64, u64, u64>(None, None, None, None, None);
+    let pending = request_evidence_needed::<u64, u64, u64, u64, u64>(
+        None, None, None, None, Some(receipt),
+    );
+    assert(((browser is Some || bearer is Some || retained is Some
+        || opening is Some || deferred is Some) <==> needed)
+        && !empty && pending); // checks request_evidence_needed_rule with check_request_evidence_needed in standing_selection::request_evidence_keeps_any_original_receipt_or_standing_check
+}
+
 }
