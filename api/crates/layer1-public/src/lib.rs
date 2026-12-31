@@ -72,6 +72,9 @@ pub mod rest;
 #[cfg(test)]
 #[path = "../../cma-api-rest/src/rest/mod.rs"]
 pub mod rest;
+#[cfg(test)]
+#[path = "rest/mod.rs"]
+mod rest_composition;
 #[cfg(not(test))]
 pub use cma_api_rest::stream_telemetry;
 #[cfg(test)]

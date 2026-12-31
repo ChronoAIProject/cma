@@ -129,11 +129,10 @@ pub use guild_shares::{
     guild_shares_router, matches_path as guild_shares_matches_path, GuildSharePerson,
 };
 #[cfg(test)]
-#[path = "../../../layer1-public/src/rest/mod.rs"]
-mod composition;
-#[cfg(test)]
 mod history_export_tests;
 pub mod openapi;
+#[cfg(test)]
+use crate::rest_composition as composition;
 #[cfg(test)]
 pub use composition::{openapi_cache, router};
 mod openapi_shapes;
