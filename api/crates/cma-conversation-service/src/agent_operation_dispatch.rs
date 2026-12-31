@@ -67,7 +67,7 @@ impl AgentOperationService {
         &self,
         approval_id: &str,
     ) -> Result<(), AgentOperationError> {
-        super::AgentOperationIntent::answer_approval(
+        cma_sandbox_domain::agent_operation::admission::admit_operation_approval(
             approval_id.to_owned(),
             super::AgentApprovalDecision::Deny,
         )

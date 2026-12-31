@@ -212,3 +212,4 @@ include!("pause_client.rs");
 mod agent_records_client;
 mod budget_error_client;
 mod agent_work_authority_client;
+mod agent_operation_admission_client;

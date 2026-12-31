@@ -28,6 +28,16 @@ draft = false
 
 [[package.metadata.cma.does]]
 check = "exports"
+text = "Preserve the original approval identifier and supplied decision."
+items = [
+    "agent_operation",
+    "agent_operation::admission",
+    "agent_operation::admission::admit_operation_approval",
+    "agent_operation::admission::valid_operation_approval_id",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
 text = "Carry Agent work authority and operation refusals across callers."
 items = [
     "agent_operation_error",

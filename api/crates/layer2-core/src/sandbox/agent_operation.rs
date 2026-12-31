@@ -9,7 +9,6 @@ use crate::seconds_from_rfc3339;
 
 use super::SandboxModelError;
 
-const MAX_APPROVAL_ID_BYTES: usize = 512;
 const MAX_OPERATION_FAILURE_CODE_BYTES: usize = 128;
 const MAX_OPERATION_FAILURE_DETAIL_BYTES: usize = 4 * 1024;
 
@@ -122,9 +121,7 @@ impl AgentOperationIntent {
             }
             Self::Interrupt => true,
             Self::AnswerApproval { approval_id, .. } => {
-                !approval_id.trim().is_empty()
-                    && approval_id.len() <= MAX_APPROVAL_ID_BYTES
-                    && !approval_id.chars().any(char::is_control)
+                cma_sandbox_domain::agent_operation::admission::valid_operation_approval_id(approval_id)
             }
         };
         valid
