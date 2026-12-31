@@ -1,5 +1,7 @@
 --- a/src/allocation_bucket_publication.rs
 +++ b/src/allocation_bucket_publication.rs
-@@ -465,1 +465,1 @@
--    if prior.len() != next.len() {
-+    if prior.len() == next.len() {
+@@ -491,2 +491,2 @@
+-    true
+-}
++    false
++}
