@@ -1,3 +1,4 @@
+mod workspace_bootstrap_client;
 mod agent_preference_record_client;
 mod connection_scope_client;
 mod agent_connection_rules_client;

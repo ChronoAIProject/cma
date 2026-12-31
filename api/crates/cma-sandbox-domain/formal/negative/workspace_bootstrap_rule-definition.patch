@@ -1,0 +1,9 @@
+--- a/src/workspace_bootstrap_spec.rs
++++ b/src/workspace_bootstrap_spec.rs
+@@ -71,4 +71,4 @@
+     };
+-    result == (retained_child && usable_receiver && provisioning
+-        && (child.status == WorkspaceStatus::Preparing || inspect_ready))
++    (retained_child && usable_receiver && provisioning
++        && (child.status == WorkspaceStatus::Preparing || inspect_ready)) ==> result
+ }

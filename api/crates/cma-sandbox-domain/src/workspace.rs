@@ -8,6 +8,7 @@ use crate::lease::{removal_parts, valid_removal, ActiveOpLease, MajorOpKind, Rem
 use crate::status::{AgentStatus, SandboxStatus, WorkspaceStatus};
 use crate::store::SandboxStoreError;
 use crate::typed_failure::TypedFailure;
+use crate::workspace_bootstrap::{workspace_profile_slot_matches, BootstrapWorkspace};
 use crate::workspace_prepare_observations::{
     WorkspacePrepareObservation, WorkspacePrepareObservations,
 };
@@ -159,17 +160,37 @@ impl Workspace {
         "Resume the Sandbox, then retry Delete workspace.";
 
     /// Bind profile-origin admission to the exact slot in the parent snapshot.
-    // formal: open — Prove slot selection and exact profile reference equality.
+    // formal: core — Match the profile at the stored origin index. | workspace_bootstrap::workspace_profile_slot_matches
     pub fn origin_matches_sandbox_profile(&self, sandbox: &impl WorkspaceSandbox) -> bool {
-        let WorkspaceOrigin::SandboxProfile { index } = &self.origin else {
-            return true;
-        };
-        sandbox
-            .workspace_profiles()
-            .get(usize::from(*index))
-            .is_some_and(|reference| {
-                reference.id == self.profile.id && reference.revision == self.profile.revision
-            })
+        workspace_profile_slot_matches(
+            sandbox.workspace_profiles(),
+            self.bootstrap_profile_slot(),
+            self.profile.id.as_str(),
+            self.profile.revision,
+        )
+    }
+
+    // formal: no decision — Borrow the profile index only from a profile origin.
+    pub fn bootstrap_profile_slot(&self) -> Option<u16> {
+        match &self.origin {
+            WorkspaceOrigin::SandboxProfile { index } => Some(*index),
+            _ => None,
+        }
+    }
+
+    // formal: no decision — Project the stored Workspace bootstrap fields.
+    pub fn workspace_bootstrap_child(&self) -> BootstrapWorkspace<'_> {
+        BootstrapWorkspace {
+            sandbox_id: self.sandbox_id.as_str(),
+            owner: self.owner.as_str(),
+            status: self.status,
+            profile_slot: self.bootstrap_profile_slot(),
+            profile_id: self.profile.id.as_str(),
+            profile_revision: self.profile.revision,
+            has_work_lease: self.work.lease.is_some(),
+            failed: self.failed.is_some(),
+            removed: self.removed_at.is_some(),
+        }
     }
 
     // formal: open — Prove execution refusal precedence and the exact origin text route.

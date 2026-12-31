@@ -1,11 +1,12 @@
 use async_trait::async_trait;
+use cma_sandbox_domain::workspace_bootstrap::{workspace_bootstrap_allows, BootstrapUse};
 
 use crate::agent_ownership::{DuePage, ScopedCandidate, ScopedCursor, WorkScope};
 use crate::ids::WorkspaceId;
 use crate::profiles::validate_workspace_name;
 use crate::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
 use crate::sandbox::workspace::SANDBOX_HOME;
-use crate::sandbox::{SandboxOrigin, SandboxStatus, WorkspaceOrigin, WorkspaceStatus, Worktree};
+use crate::sandbox::{SandboxStatus, Worktree};
 
 use super::{
     Agent, Sandbox, SandboxStoreError, Workspace, WorkspaceEffectState, WorkspaceEffectTarget,
@@ -98,7 +99,6 @@ impl WorkspaceEffectTarget {
     }
 }
 
-
 pub trait WorkspaceWorkerPolicy {
     fn removal_directory_paths<'a>(
         &self,
@@ -155,44 +155,25 @@ impl WorkspaceWorkerPolicy for Workspace {
     }
 
     /// Allow the declared profile child to initialize once its parent has a bound runtime.
+    // formal: core — Qualify only the preparing child for mutation. | cma_sandbox_domain::workspace_bootstrap::workspace_bootstrap_allows
     fn profile_bootstrap_is_ready(&self, parent: &Sandbox) -> bool {
-        self.status == WorkspaceStatus::Preparing && self.profile_bootstrap_runtime_matches(parent)
+        workspace_bootstrap_allows(
+            parent.workspace_bootstrap_parent(),
+            self.workspace_bootstrap_child(),
+            parent.workspace_bootstrap_runtime(),
+            BootstrapUse::Prepare,
+        )
     }
 
     /// A settled child may inspect the same runtime on replay, without admitting another Prepare.
+    // formal: core — Qualify the preparing or settled child for inspection. | cma_sandbox_domain::workspace_bootstrap::workspace_bootstrap_allows
     fn profile_bootstrap_runtime_matches(&self, parent: &Sandbox) -> bool {
-        let bootstrapping = match (&parent.status, &parent.origin) {
-            (SandboxStatus::Provisioning, SandboxOrigin::Lifecycle { operation_id }) => {
-                parent.accepts_lifecycle_bootstrap(operation_id)
-            }
-            (SandboxStatus::Provisioning, _) => true,
-            _ => false,
-        };
-        bootstrapping
-            && (self.status == WorkspaceStatus::Preparing
-                || (self.status == WorkspaceStatus::Ready
-                    && self.work_is_settled()
-                    && self.failed.is_none()
-                    && self.removed_at.is_none()))
-            && self.sandbox_id == parent.id
-            && self.owner == parent.owner
-            && matches!(self.origin, WorkspaceOrigin::SandboxProfile { .. })
-            && self.origin_matches_sandbox_profile(parent)
-            && parent.credential.delivered
-            && parent
-                .lifecycle
-                .home
-                .as_ref()
-                .is_some_and(|home| home.receipt.is_some() && !home.released)
-            && parent.runtime.as_ref().is_some_and(|binding| {
-                let generation = parent.lifecycle.runtime_generation_high_water;
-                generation > 0
-                    && binding.provision_generation == Some(generation)
-                    && binding
-                        .boot_id
-                        .as_ref()
-                        .is_some_and(|boot| !boot.is_empty())
-            })
+        workspace_bootstrap_allows(
+            parent.workspace_bootstrap_parent(),
+            self.workspace_bootstrap_child(),
+            parent.workspace_bootstrap_runtime(),
+            BootstrapUse::Inspect,
+        )
     }
 }
 
