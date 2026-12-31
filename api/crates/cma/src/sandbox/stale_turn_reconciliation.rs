@@ -193,9 +193,6 @@ impl Worker {
     /// the next interval still covers every other turn.
     // formal: blocked — Read the open turns of the reported Agents once and keep the scan position. | MongoDB driver | The query returns the rows, and the shared rules decide on each of them. | store::sandbox_mongo_integration_tests::command_ledger_tests::execution_tests::stale_turn_tests::settlement::unclear_send::stale_turn_unclear_send_is_asked_about_by_the_running_loop
     async fn ask_now(&mut self, agents: &[AgentId]) -> Result<(), SandboxStoreError> {
-        if self.terminal_adapter.is_none() || !self.ownership.is_ready() {
-            return Ok(());
-        }
         let mut position = OwnedPosition::default();
         let lane = position.next_lane();
         let page = self
@@ -204,7 +201,7 @@ impl Worker {
             .await
             .map_err(store_error)?;
         self.observe_owned(&page).await?;
-        outcome("asked");
+        outcome("reported_turns_checked");
         Ok(())
     }
 
