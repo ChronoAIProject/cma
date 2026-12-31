@@ -1,5 +1,11 @@
 --- a/src/preference.rs
 +++ b/src/preference.rs
-@@ -138,1 +138,1 @@
--            if exact_prefer_member_matches(&field[start..end], requested) {
-+            if !exact_prefer_member_matches(&field[start..end], requested) {
+@@ -141,7 +141,7 @@
+                     assert(member(field@, start as int, end as int));
+                     assert(exact_prefer_token(field@.subrange(start as int, end as int), requested@));
+                 }
+-                return true;
++                return false;
+             }
+             #[cfg(verus_keep_ghost)]
+             ::vstd::prelude::proof! {
