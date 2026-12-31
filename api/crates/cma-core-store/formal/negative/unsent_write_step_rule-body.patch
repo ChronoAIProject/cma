@@ -1,0 +1,7 @@
+--- a/src/confirmed_write/rules.rs
++++ b/src/confirmed_write/rules.rs
+@@ -48,3 +48,3 @@
+         }
+-        UnsentWrite::NotStarted { transient, error } => (false, transient, error),
++        UnsentWrite::NotStarted { transient, error } => (true, transient, error),
+         UnsentWrite::Driver { transient, error } => (true, transient, error),

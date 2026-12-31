@@ -1478,6 +1478,8 @@ mod retirement_entry;
 #[path = "boundary/reconciliation_wait.rs"]
 mod reconciliation_wait;
 
+#[path = "boundary/confirmed_write.rs"]
+mod confirmed_write;
 #[path = "boundary/scripted_server.rs"]
 mod scripted_server;
 

@@ -21,6 +21,7 @@ pub mod channel_storage_retention;
 pub mod checkpoint_part_layout;
 pub mod checkpoint_storage;
 pub mod cleanup_admission;
+pub mod confirmed_write;
 pub mod conversation_capacity_prefix;
 pub mod conversation_checkpoint_storage;
 pub mod conversation_interrupt_timing;

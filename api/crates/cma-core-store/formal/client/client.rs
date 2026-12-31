@@ -952,6 +952,7 @@ mod transaction_terminal_client;
 mod transaction_publication_client;
 mod transaction_scope_client;
 mod creation_legacy_client;
+mod confirmed_write_client;
 mod creation_publication_client;
 mod lifecycle_agent_list_client;
 mod creation_requests_client;

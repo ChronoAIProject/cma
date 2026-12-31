@@ -1,0 +1,7 @@
+--- a/src/confirmed_write/rules_spec.rs
++++ b/src/confirmed_write/rules_spec.rs
+@@ -8,3 +8,3 @@
+         UnsentWrite::NotStarted { transient, error } => !step.abort && step.end == failure_end::<R, E>(transient, error),
+-        UnsentWrite::Driver { transient, error } => step.abort && step.end == failure_end::<R, E>(transient, error),
++        UnsentWrite::Driver { transient, error } => step.abort && (transient ==> step.end == failure_end::<R, E>(transient, error)),
+         UnsentWrite::Refused(refusal) => step.abort && step.end == UnsentEnd::<R, E>::Refused(refusal),

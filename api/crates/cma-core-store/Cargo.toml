@@ -5346,3 +5346,41 @@ items = [
     "sandbox_storage::reopen_source::rules::ReopenLineage::Missing",
     "sandbox_storage::reopen_source::rules::ReopenLineage::Differs",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Repeat a lost write and confirm one whose commit has no reply by its stored result."
+items = [
+    "confirmed_write",
+    "confirmed_write::Attempted",
+    "confirmed_write::Attempted::Kept",
+    "confirmed_write::Attempted::Written",
+    "confirmed_write::Attempted::Written::answer",
+    "confirmed_write::Attempted::Written::record",
+    "confirmed_write::LostCommit",
+    "confirmed_write::LostCommit::time",
+    "confirmed_write::LostCommit::error",
+    "confirmed_write::WriteReports",
+    "confirmed_write::WriteReports::wait",
+    "confirmed_write::WriteReports::untimed",
+    "confirmed_write::WriteReports::late",
+    "confirmed_write::WriteReports::exhausted",
+    "confirmed_write::confirmed_write",
+    "confirmed_write::rules",
+    "confirmed_write::rules::UnsentWrite",
+    "confirmed_write::rules::UnsentWrite::NotStarted",
+    "confirmed_write::rules::UnsentWrite::NotStarted::transient",
+    "confirmed_write::rules::UnsentWrite::NotStarted::error",
+    "confirmed_write::rules::UnsentWrite::Driver",
+    "confirmed_write::rules::UnsentWrite::Driver::transient",
+    "confirmed_write::rules::UnsentWrite::Driver::error",
+    "confirmed_write::rules::UnsentWrite::Refused",
+    "confirmed_write::rules::UnsentEnd",
+    "confirmed_write::rules::UnsentEnd::Again",
+    "confirmed_write::rules::UnsentEnd::Unavailable",
+    "confirmed_write::rules::UnsentEnd::Refused",
+    "confirmed_write::rules::UnsentStep",
+    "confirmed_write::rules::UnsentStep::abort",
+    "confirmed_write::rules::UnsentStep::end",
+    "confirmed_write::rules::unsent_write_step",
+]
