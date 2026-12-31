@@ -330,4 +330,80 @@ pub open spec fn agent_file_identity_rule(
     }
 }
 
+pub open spec fn agent_home_parent_rule<E>(
+    observation: Result<AgentFileEntryKind, (HomeIoKind, E)>, parent: HomeParent<E>,
+) -> bool {
+    match observation {
+        Ok(kind) => (parent is Directory && kind is Directory) || (parent is WrongType && !(kind is Directory)),
+        Err((kind, error)) => {
+            if kind is Missing { parent is Missing } else { parent == HomeParent::Unavailable(error) }
+        },
+    }
+}
+
+pub open spec fn agent_home_presence_rule<E>(
+    observation: Result<(), (HomeIoKind, E)>, presence: Result<bool, E>,
+) -> bool {
+    match observation {
+        Ok(()) => presence == Ok(true),
+        Err((kind, error)) => {
+            if kind is Missing { presence == Ok(false) } else { presence == Err(error) }
+        },
+    }
+}
+
+pub open spec fn agent_home_collision_rule(kind: HomeIoKind, collision: bool) -> bool {
+    collision <==> kind is Occupied
+}
+
+pub open spec fn agent_home_plan_count_rule(
+    files: usize, links: usize, skills: usize, max_entries: usize, max_skills: usize,
+    count: HomePlanCount,
+) -> bool {
+    let total = files as int + links as int + skills as int;
+    &&& ((count is Overflow) <==> total > usize::MAX)
+    &&& ((count is Allowed) <==> (total <= usize::MAX && total <= max_entries && skills <= max_skills))
+}
+
+pub open spec fn agent_home_file_bytes_rule(
+    total: usize, bytes: usize, maximum: usize, next: HomeFileBytes,
+) -> bool {
+    let sum = total as int + bytes as int;
+    &&& ((next is Oversize) <==> bytes > maximum)
+    &&& ((next is Overflow) <==> (bytes <= maximum && sum > usize::MAX))
+    &&& match next {
+        HomeFileBytes::Total(value) => value as int == sum,
+        _ => true,
+    }
+}
+
+pub open spec fn agent_home_total_bytes_rule(total: usize, maximum: usize, allowed: bool) -> bool {
+    allowed <==> total <= maximum
+}
+
+pub open spec fn agent_home_probe_target_rule(adopting: bool, probe: bool) -> bool {
+    probe <==> !adopting
+}
+
+pub open spec fn agent_home_stage_suffix_rule(attempt: u32, suffix: Option<u32>) -> bool {
+    &&& ((suffix is None) <==> attempt == 0)
+    &&& (suffix is Some ==> suffix == Some(attempt))
+}
+
+pub open spec fn agent_home_entry_kind_rule(
+    kind: HomePlannedKind, observed: AgentFileEntryKind, valid: bool,
+) -> bool {
+    valid <==> ((kind is Symlink && observed is Symlink)
+        || (kind is File && observed is Regular)
+        || (kind is Skill && observed is Directory))
+}
+
+pub open spec fn agent_home_plan_slot_rule<T>(previous: Option<T>, free: bool) -> bool {
+    free <==> previous is None
+}
+
+pub open spec fn agent_home_link_text_rule(target: Seq<u8>, valid: bool) -> bool {
+    valid <==> (target.len() > 0 && forall|i: int| 0 <= i < target.len() ==> (#[trigger] target[i]) != 0)
+}
+
 }

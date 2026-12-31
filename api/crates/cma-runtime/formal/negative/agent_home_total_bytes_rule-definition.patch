@@ -1,0 +1,7 @@
+--- a/src/filesystem_rules_spec.rs
++++ b/src/filesystem_rules_spec.rs
+@@ -380,3 +380,3 @@
+ pub open spec fn agent_home_total_bytes_rule(total: usize, maximum: usize, allowed: bool) -> bool {
+-    allowed <==> total <= maximum
++    allowed ==> total <= maximum
+ }

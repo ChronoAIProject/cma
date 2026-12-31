@@ -1,0 +1,9 @@
+--- a/src/filesystem_rules.rs
++++ b/src/filesystem_rules.rs
+@@ -652,5 +652,5 @@
+         return HomePlanCount::Overflow;
+     };
+-    if entries > max_entries || skills > max_skills {
++    if entries > max_entries || skills >= max_skills {
+         HomePlanCount::Limit
+     } else {

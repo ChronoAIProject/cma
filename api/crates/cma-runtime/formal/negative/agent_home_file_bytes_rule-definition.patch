@@ -1,0 +1,9 @@
+--- a/src/filesystem_rules_spec.rs
++++ b/src/filesystem_rules_spec.rs
+@@ -370,5 +370,5 @@
+ ) -> bool {
+     let sum = total as int + bytes as int;
+-    &&& ((next is Oversize) <==> bytes > maximum)
++    &&& ((next is Oversize) ==> bytes > maximum)
+     &&& ((next is Overflow) <==> (bytes <= maximum && sum > usize::MAX))
+     &&& match next {

@@ -585,3 +585,170 @@ pub fn agent_file_identity(
     observed == generation && owner.len() == sandbox.len()
         && descriptor_file_version_matches(owner, sandbox)
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HomeIoKind {
+    Missing,
+    Occupied,
+    Other,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum HomeParent<E> {
+    Directory,
+    Missing,
+    WrongType,
+    Unavailable(E),
+}
+
+/// A Home parent is a real directory. Keep absence distinct from all other failures.
+#[cfg_attr(verus_keep_ghost, verus_spec(parent => ensures agent_home_parent_rule(observation, parent)))]
+pub fn agent_home_parent<E>(observation: Result<AgentFileEntryKind, (HomeIoKind, E)>) -> HomeParent<E> {
+    match observation {
+        Ok(AgentFileEntryKind::Directory) => HomeParent::Directory,
+        Ok(_) => HomeParent::WrongType,
+        Err((HomeIoKind::Missing, _)) => HomeParent::Missing,
+        Err((_, error)) => HomeParent::Unavailable(error),
+    }
+}
+
+/// Even a symlink occupies the Home name. Only the missing tag means absence.
+#[cfg_attr(verus_keep_ghost, verus_spec(presence => ensures agent_home_presence_rule(observation, presence)))]
+pub fn agent_home_presence<E>(observation: Result<(), (HomeIoKind, E)>) -> Result<bool, E> {
+    match observation {
+        Ok(()) => Ok(true),
+        Err((HomeIoKind::Missing, _)) => Ok(false),
+        Err((_, error)) => Err(error),
+    }
+}
+
+/// A publication or staging collision uses the existing-name outcome.
+#[cfg_attr(verus_keep_ghost, verus_spec(collision => ensures agent_home_collision_rule(kind, collision)))]
+pub fn agent_home_collision(kind: HomeIoKind) -> bool {
+    matches!(kind, HomeIoKind::Occupied)
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HomePlanCount {
+    Allowed,
+    Overflow,
+    Limit,
+}
+
+/// Keep arithmetic failure ahead of the named entry and skill limits.
+#[cfg_attr(verus_keep_ghost, verus_spec(count => ensures agent_home_plan_count_rule(
+    files, links, skills, max_entries, max_skills, count
+)))]
+pub fn agent_home_plan_count(
+    files: usize, links: usize, skills: usize, max_entries: usize, max_skills: usize,
+) -> HomePlanCount {
+    let Some(entries) = files.checked_add(links) else {
+        return HomePlanCount::Overflow;
+    };
+    let Some(entries) = entries.checked_add(skills) else {
+        return HomePlanCount::Overflow;
+    };
+    if entries > max_entries || skills > max_skills {
+        HomePlanCount::Limit
+    } else {
+        HomePlanCount::Allowed
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HomeFileBytes {
+    Total(usize),
+    Oversize,
+    Overflow,
+}
+
+/// Reject a large individual file before considering the accumulated size.
+#[cfg_attr(verus_keep_ghost, verus_spec(next => ensures agent_home_file_bytes_rule(total, bytes, maximum, next)))]
+pub fn agent_home_file_bytes(total: usize, bytes: usize, maximum: usize) -> HomeFileBytes {
+    if bytes > maximum {
+        return HomeFileBytes::Oversize;
+    }
+    match total.checked_add(bytes) {
+        Some(next) => HomeFileBytes::Total(next),
+        None => HomeFileBytes::Overflow,
+    }
+}
+
+/// Accept the exact aggregate limit.
+#[cfg_attr(verus_keep_ghost, verus_spec(allowed => ensures agent_home_total_bytes_rule(total, maximum, allowed)))]
+pub fn agent_home_total_bytes(total: usize, maximum: usize) -> bool {
+    total <= maximum
+}
+
+/// A stage that establishes a new Home requires the final name to be free.
+/// Adopting an existing Home skips the name probe.
+#[cfg_attr(verus_keep_ghost, verus_spec(probe => ensures agent_home_probe_target_rule(adopting, probe)))]
+pub fn agent_home_probe_target(adopting: bool) -> bool {
+    !adopting
+}
+
+/// The first attempt keeps the digest name. Later attempts append the attempt.
+#[cfg_attr(verus_keep_ghost, verus_spec(suffix => ensures agent_home_stage_suffix_rule(attempt, suffix)))]
+pub fn agent_home_stage_suffix(attempt: u32) -> Option<u32> {
+    if attempt == 0 {
+        None
+    } else {
+        Some(attempt)
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HomePlannedKind {
+    File,
+    Symlink,
+    Skill,
+}
+
+/// The native entry must have the exact planned kind.
+#[cfg_attr(verus_keep_ghost, verus_spec(valid => ensures agent_home_entry_kind_rule(
+    kind, observed, valid
+)))]
+pub fn agent_home_entry_kind(
+    kind: HomePlannedKind, observed: AgentFileEntryKind,
+) -> bool {
+    matches!(
+        (kind, observed),
+        (HomePlannedKind::File, AgentFileEntryKind::Regular)
+            | (HomePlannedKind::Symlink, AgentFileEntryKind::Symlink)
+            | (HomePlannedKind::Skill, AgentFileEntryKind::Directory)
+    )
+}
+
+/// A previously planned entry at the observed location is a conflict.
+#[cfg_attr(verus_keep_ghost, verus_spec(free => ensures agent_home_plan_slot_rule(previous, free)))]
+pub fn agent_home_plan_slot<T>(previous: Option<T>) -> bool {
+    previous.is_none()
+}
+
+/// A planned link target must contain a nonempty sequence of non-NUL bytes.
+#[cfg_attr(verus_keep_ghost, verus_spec(valid => ensures agent_home_link_text_rule(target@, valid)))]
+pub fn agent_home_link_text(target: &[u8]) -> bool {
+    if target.is_empty() {
+        return false;
+    }
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            0 <= index <= target@.len(),
+            target@.len() > 0,
+            forall|i: int| 0 <= i < index ==> (#[trigger] target@[i]) != 0,
+        decreases target@.len() - index,
+    ))]
+    while index < target.len() {
+        if target[index] == 0 {
+            return false;
+        }
+        index += 1;
+    }
+    true
+}

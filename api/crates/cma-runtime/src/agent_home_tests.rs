@@ -299,3 +299,30 @@ fn removal_recovers_when_the_home_is_already_absent() {
     assert!(!remove(&config, "agent-1").unwrap());
     std::fs::remove_dir_all(config.home).unwrap();
 }
+
+#[test]
+fn observed_parent_types_and_component_prefix_keep_distinct_outcomes() {
+    let config = config("parent-observations");
+    let root = config.home.join("agent");
+    std::fs::create_dir(&root).unwrap();
+    let sibling = config.home.join("agents");
+    std::fs::create_dir(&sibling).unwrap();
+
+    assert!(existing_parents_are_directories(&root, &root).unwrap());
+    assert!(!existing_parents_are_directories(&root, &root.join("absent")).unwrap());
+    assert_eq!(
+        existing_parents_are_directories(&root, &sibling).unwrap_err().code,
+        "agent_home_invalid"
+    );
+    let link = root.join("link");
+    std::os::unix::fs::symlink(&sibling, &link).unwrap();
+    assert_eq!(
+        existing_parents_are_directories(&root, &link).unwrap_err().code,
+        "agent_home_invalid"
+    );
+    assert_eq!(ensure_parents(&root, &link).unwrap_err().code, "agent_home_path_conflict");
+    assert!(!sibling.join("child").exists());
+    ensure_parents(&root, &root.join("ordinary/./child")).unwrap();
+    assert!(root.join("ordinary/child").is_dir());
+    std::fs::remove_dir_all(config.home).unwrap();
+}

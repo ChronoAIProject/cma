@@ -304,3 +304,67 @@ fn agent_file_identity_requires_the_validated_owner_and_generation() {
     assert!(!agent_file_identity(Some((b"owner-extra", 3)), b"owner", 3));
     assert!(agent_file_identity(Some((b"owner", 3)), b"owner", 3));
 }
+
+#[test]
+fn agent_home_parents_require_real_directories() {
+    assert_eq!(agent_home_parent::<i32>(Ok(AgentFileEntryKind::Directory)), HomeParent::Directory);
+    for kind in [AgentFileEntryKind::Regular, AgentFileEntryKind::Symlink, AgentFileEntryKind::Other] {
+        assert_eq!(agent_home_parent::<i32>(Ok(kind)), HomeParent::WrongType);
+    }
+    assert_eq!(agent_home_parent(Err((HomeIoKind::Missing, 1))), HomeParent::Missing);
+    assert_eq!(agent_home_parent(Err((HomeIoKind::Other, 2))), HomeParent::Unavailable(2));
+}
+
+#[test]
+fn agent_home_presence_distinguishes_absence_and_errors() {
+    assert_eq!(agent_home_presence::<i32>(Ok(())), Ok(true));
+    assert_eq!(agent_home_presence(Err((HomeIoKind::Missing, 3))), Ok(false));
+    assert_eq!(agent_home_presence(Err((HomeIoKind::Other, 4))), Err(4));
+    assert!(agent_home_collision(HomeIoKind::Occupied));
+    assert!(!agent_home_collision(HomeIoKind::Other));
+    assert!(!agent_home_collision(HomeIoKind::Missing));
+}
+
+#[test]
+fn agent_home_plan_limits_preserve_refusal_order() {
+    assert_eq!(agent_home_plan_count(8063, 1, 128, 8192, 128), HomePlanCount::Allowed);
+    assert_eq!(agent_home_plan_count(8064, 1, 128, 8192, 128), HomePlanCount::Limit);
+    assert_eq!(agent_home_plan_count(0, 0, 129, 8192, 128), HomePlanCount::Limit);
+    assert_eq!(agent_home_plan_count(usize::MAX, 1, 0, 8192, 128), HomePlanCount::Overflow);
+    assert_eq!(agent_home_plan_count(usize::MAX, 0, 1, 8192, 0), HomePlanCount::Overflow);
+    assert_eq!(agent_home_file_bytes(0, 16_777_216, 16_777_216), HomeFileBytes::Total(16_777_216));
+    assert_eq!(agent_home_file_bytes(usize::MAX, 16_777_217, 16_777_216), HomeFileBytes::Oversize);
+    assert_eq!(agent_home_file_bytes(usize::MAX, 1, 16_777_216), HomeFileBytes::Overflow);
+    assert!(agent_home_total_bytes(67_108_864, 67_108_864));
+    assert!(!agent_home_total_bytes(67_108_865, 67_108_864));
+}
+
+#[test]
+fn agent_home_stage_names_distinguish_adoption_and_attempts() {
+    assert!(agent_home_probe_target(false));
+    assert!(!agent_home_probe_target(true));
+    assert_eq!(agent_home_stage_suffix(0), None);
+    assert_eq!(agent_home_stage_suffix(1), Some(1));
+    assert_eq!(agent_home_stage_suffix(u32::MAX), Some(u32::MAX));
+}
+
+#[test]
+fn agent_home_entries_match_the_exact_planned_kind() {
+    use AgentFileEntryKind::{Directory, Other, Regular, Symlink};
+    use HomePlannedKind::{File, Skill};
+    for (expected, actual) in [(File, Regular), (Skill, Directory), (HomePlannedKind::Symlink, Symlink)] {
+        assert!(agent_home_entry_kind(expected, actual));
+        assert!(!agent_home_entry_kind(expected, Other));
+    }
+    assert!(!agent_home_entry_kind(File, Symlink));
+    assert!(!agent_home_entry_kind(File, Directory));
+    assert!(!agent_home_entry_kind(Skill, Regular));
+    assert!(!agent_home_entry_kind(Skill, Symlink));
+    assert!(!agent_home_entry_kind(HomePlannedKind::Symlink, Directory));
+    assert!(!agent_home_entry_kind(HomePlannedKind::Symlink, Regular));
+    assert!(agent_home_plan_slot(None::<u8>));
+    assert!(!agent_home_plan_slot(Some(0)));
+    assert!(agent_home_link_text(b"../link"));
+    assert!(!agent_home_link_text(b""));
+    assert!(!agent_home_link_text(b"target\0next"));
+}

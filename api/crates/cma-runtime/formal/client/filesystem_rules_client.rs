@@ -461,4 +461,105 @@ pub fn check_agent_file_identity(owner: &[u8], observed: u64, sandbox: &[u8], ge
     assert(!invalid && !wrong_generation && exact);
 }
 
+pub fn check_agent_home_parent(kind: AgentFileEntryKind, error: i32) {
+    let parent = agent_home_parent::<i32>(Ok(kind));
+    assert((parent is Directory) == (kind is Directory)); // checks agent_home_parent_rule with filesystem_rules_client::check_agent_home_parent in filesystem_rules::agent_home_parents_require_real_directories
+    let missing = agent_home_parent(Err((HomeIoKind::Missing, error)));
+    let failed = agent_home_parent(Err((HomeIoKind::Other, error)));
+    let symlink = agent_home_parent::<i32>(Ok(AgentFileEntryKind::Symlink));
+    assert(missing is Missing && failed == HomeParent::Unavailable(error) && symlink is WrongType);
+}
+
+pub fn check_agent_home_presence(kind: HomeIoKind, error: i32) {
+    let observed = agent_home_presence(Err((kind, error)));
+    assert((observed == Ok(false)) == (kind is Missing)); // checks agent_home_presence_rule with filesystem_rules_client::check_agent_home_presence in filesystem_rules::agent_home_presence_distinguishes_absence_and_errors
+    let found = agent_home_presence::<i32>(Ok(()));
+    let unavailable = agent_home_presence(Err((HomeIoKind::Other, 8)));
+    assert(found == Ok(true) && unavailable == Err(8));
+}
+
+pub fn check_agent_home_collision(kind: HomeIoKind) {
+    let collision = agent_home_collision(kind);
+    assert(collision == (kind is Occupied)); // checks agent_home_collision_rule with filesystem_rules_client::check_agent_home_collision in filesystem_rules::agent_home_presence_distinguishes_absence_and_errors
+    let retry = agent_home_collision(HomeIoKind::Occupied);
+    let missing = agent_home_collision(HomeIoKind::Missing);
+    assert(retry && !missing);
+}
+
+pub fn check_agent_home_plan_count(files: usize, links: usize, skills: usize, max_entries: usize, max_skills: usize) {
+    let count = agent_home_plan_count(files, links, skills, max_entries, max_skills);
+    assert(count is Allowed ==> skills <= max_skills); // checks agent_home_plan_count_rule with filesystem_rules_client::check_agent_home_plan_count in filesystem_rules::agent_home_plan_limits_preserve_refusal_order
+    assert(count is Allowed ==> files as int + links as int + skills as int <= max_entries);
+    let last = agent_home_plan_count(8063, 1, 128, 8192, 128);
+    let excess = agent_home_plan_count(8064, 1, 128, 8192, 128);
+    let overflow = agent_home_plan_count(usize::MAX, 0, 1, 8192, 0);
+    assert(last is Allowed && excess is Limit && overflow is Overflow);
+}
+
+pub fn check_agent_home_file_bytes(total: usize, bytes: usize, maximum: usize) {
+    let next = agent_home_file_bytes(total, bytes, maximum);
+    assert(bytes > maximum ==> next is Oversize); // checks agent_home_file_bytes_rule with filesystem_rules_client::check_agent_home_file_bytes in filesystem_rules::agent_home_plan_limits_preserve_refusal_order
+    assert(next matches HomeFileBytes::Total(value) ==> value as int == total as int + bytes as int);
+    let exact = agent_home_file_bytes(5, 16777216, 16777216);
+    let excess = agent_home_file_bytes(usize::MAX, 16777217, 16777216);
+    let overflow = agent_home_file_bytes(usize::MAX, 1, 16777216);
+    assert(exact == HomeFileBytes::Total(16777221) && excess is Oversize && overflow is Overflow);
+}
+
+pub fn check_agent_home_total_bytes(total: usize, maximum: usize) {
+    let valid = agent_home_total_bytes(total, maximum);
+    assert(valid == (total <= maximum)); // checks agent_home_total_bytes_rule with filesystem_rules_client::check_agent_home_total_bytes in filesystem_rules::agent_home_plan_limits_preserve_refusal_order
+    let last = agent_home_total_bytes(67108864, 67108864);
+    let excess = agent_home_total_bytes(67108865, 67108864);
+    assert(last && !excess);
+}
+
+pub fn check_agent_home_probe_target(adopting: bool) {
+    let probe = agent_home_probe_target(adopting);
+    assert(probe == !adopting); // checks agent_home_probe_target_rule with filesystem_rules_client::check_agent_home_probe_target in filesystem_rules::agent_home_stage_names_distinguish_adoption_and_attempts
+    let fresh = agent_home_probe_target(false);
+    let existing = agent_home_probe_target(true);
+    assert(fresh && !existing);
+}
+
+pub fn check_agent_home_stage_suffix(attempt: u32) {
+    let suffix = agent_home_stage_suffix(attempt);
+    assert(attempt == 0 ==> suffix is None); // checks agent_home_stage_suffix_rule with filesystem_rules_client::check_agent_home_stage_suffix in filesystem_rules::agent_home_stage_names_distinguish_adoption_and_attempts
+    assert(attempt > 0 ==> suffix == Some(attempt));
+    let first = agent_home_stage_suffix(0);
+    let last = agent_home_stage_suffix(u32::MAX);
+    assert(first is None && last == Some(u32::MAX));
+}
+
+pub fn check_agent_home_entry_kind(kind: HomePlannedKind, observed: AgentFileEntryKind) {
+    let valid = agent_home_entry_kind(kind, observed);
+    assert(valid && kind is Skill ==> observed is Directory); // checks agent_home_entry_kind_rule with filesystem_rules_client::check_agent_home_entry_kind in filesystem_rules::agent_home_entries_match_the_exact_planned_kind
+    assert(valid && kind is Symlink ==> observed is Symlink);
+    assert(valid && kind is File ==> observed is Regular);
+    let file = agent_home_entry_kind(HomePlannedKind::File, AgentFileEntryKind::Regular);
+    let link = agent_home_entry_kind(HomePlannedKind::File, AgentFileEntryKind::Symlink);
+    assert(file && !link);
+}
+
+pub fn check_agent_home_plan_slot(previous: Option<i32>) {
+    let free = agent_home_plan_slot(previous);
+    assert(free == (previous is None)); // checks agent_home_plan_slot_rule with filesystem_rules_client::check_agent_home_plan_slot in filesystem_rules::agent_home_entries_match_the_exact_planned_kind
+    let fresh = agent_home_plan_slot(None::<i32>);
+    let occupied = agent_home_plan_slot(Some(0));
+    assert(fresh && !occupied);
+}
+
+pub fn check_agent_home_link_text(target: &[u8]) {
+    let valid = agent_home_link_text(target);
+    assert(valid ==> target@.len() > 0); // checks agent_home_link_text_rule with filesystem_rules_client::check_agent_home_link_text in filesystem_rules::agent_home_entries_match_the_exact_planned_kind
+    assert(valid ==> forall|i: int| 0 <= i < target@.len() ==> #[trigger] target@[i] != 0);
+    let okay: &[u8] = &[7u8];
+    let bad: &[u8] = &[7u8, 0u8];
+    assert(okay@ =~= seq![7u8] && bad@ =~= seq![7u8, 0u8]);
+    let normal = agent_home_link_text(okay);
+    let nul = agent_home_link_text(bad);
+    let empty = agent_home_link_text(&[]);
+    assert(normal && !nul && !empty);
+}
+
 }

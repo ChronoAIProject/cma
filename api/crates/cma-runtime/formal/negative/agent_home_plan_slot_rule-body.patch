@@ -1,0 +1,7 @@
+--- a/src/filesystem_rules.rs
++++ b/src/filesystem_rules.rs
+@@ -729,3 +729,3 @@
+ pub fn agent_home_plan_slot<T>(previous: Option<T>) -> bool {
+-    previous.is_none()
++    previous.is_some()
+ }

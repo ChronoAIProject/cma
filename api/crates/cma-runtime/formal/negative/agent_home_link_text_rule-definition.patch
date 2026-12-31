@@ -1,0 +1,7 @@
+--- a/src/filesystem_rules_spec.rs
++++ b/src/filesystem_rules_spec.rs
+@@ -405,3 +405,3 @@
+ pub open spec fn agent_home_link_text_rule(target: Seq<u8>, valid: bool) -> bool {
+-    valid <==> (target.len() > 0 && forall|i: int| 0 <= i < target.len() ==> (#[trigger] target[i]) != 0)
++    target.len() == 0 || (valid <==> (target.len() > 0 && forall|i: int| 0 <= i < target.len() ==> (#[trigger] target[i]) != 0))
+ }

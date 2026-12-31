@@ -1,0 +1,11 @@
+--- a/src/filesystem_rules_spec.rs
++++ b/src/filesystem_rules_spec.rs
+@@ -394,6 +394,6 @@
+     kind: HomePlannedKind, observed: AgentFileEntryKind, valid: bool,
+ ) -> bool {
+-    valid <==> ((kind is Symlink && observed is Symlink)
++    (kind is Skill && observed is Regular && valid) || (valid <==> ((kind is Symlink && observed is Symlink)
+         || (kind is File && observed is Regular)
+-        || (kind is Skill && observed is Directory))
++        || (kind is Skill && observed is Directory)))
+ }

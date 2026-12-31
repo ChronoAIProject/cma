@@ -1,26 +1,26 @@
 use std::collections::BTreeMap;
 use std::io::Write as _;
-use std::os::unix::fs::OpenOptionsExt as _;
+use std::os::unix::fs::{MetadataExt as _, OpenOptionsExt as _};
 use std::path::{Path, PathBuf};
 
+use cma_runtime::filesystem_rules::{
+    agent_file_entry_kind, agent_home_collision, agent_home_entry_kind, agent_home_file_bytes,
+    agent_home_link_text, agent_home_parent, agent_home_plan_count, agent_home_plan_slot,
+    agent_home_presence, agent_home_probe_target, agent_home_stage_suffix, agent_home_total_bytes,
+    path_components_equal, AgentFileEntryKind, HomeFileBytes, HomeIoKind, HomeParent, HomePlanCount,
+    HomePlannedKind as PlannedKind,
+};
 use cma_runtime_wire::agent::{AgentHomePlan, HomeFile, HomeSymlink};
 use sha2::{Digest, Sha256};
 
 use crate::config::RuntimeConfig;
 use crate::failure::{Result, RuntimeError};
-use crate::paths::{lexical_target, safe_component, safe_relative};
+use crate::paths::{lexical_target, path_parts, safe_component, safe_relative};
 
 const MAX_HOME_FILE_BYTES: usize = 16 * 1024 * 1024;
 const MAX_HOME_BYTES: usize = 64 * 1024 * 1024;
 const MAX_HOME_ENTRIES: usize = 8_192;
 const MAX_SKILLS: usize = 128;
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum PlannedKind {
-    File,
-    Symlink,
-    Skill,
-}
 
 pub(crate) struct StagedHome {
     pub(crate) staging: PathBuf,
@@ -28,6 +28,7 @@ pub(crate) struct StagedHome {
 }
 
 impl StagedHome {
+    // formal: core — Publish the held stage with the checked collision rule and sync its parent. | filesystem_rules::agent_home_collision
     pub(crate) fn publish(self) -> Result<PathBuf> {
         let (directory, target) = self.publish_in_parent()?;
         directory
@@ -36,10 +37,12 @@ impl StagedHome {
         Ok(target)
     }
 
+    // formal: core — Publish the held stage with the checked collision rule and return its target. | filesystem_rules::agent_home_collision
     pub(crate) fn publish_unsynced(self) -> Result<PathBuf> {
         self.publish_in_parent().map(|(_, target)| target)
     }
 
+    // formal: core — Map the observed no-replace publication result through the checked collision rule. | filesystem_rules::agent_home_collision
     fn publish_in_parent(self) -> Result<(std::fs::File, PathBuf)> {
         let parent = self.target.parent().expect("an agent home has a parent");
         let directory = std::fs::OpenOptions::new()
@@ -55,7 +58,7 @@ impl StagedHome {
         if let Err(error) =
             crate::agent_attachment::publish_directory(&directory, staging_name, "home")
         {
-            if error.kind() == std::io::ErrorKind::AlreadyExists {
+            if agent_home_collision(home_io_kind(&error)) {
                 return Err(RuntimeError::rejected(
                     "agent_home_exists",
                     "agent home already exists",
@@ -67,6 +70,7 @@ impl StagedHome {
     }
 }
 
+// formal: core — Stage the checked plan and sync its recorded parent directories. | filesystem_rules::agent_home_probe_target
 pub(crate) fn create_home_stage(
     config: &RuntimeConfig,
     plan: &AgentHomePlan,
@@ -78,6 +82,7 @@ pub(crate) fn create_home_stage(
     Ok(created)
 }
 
+// formal: core — Check the plan and parents, probe the target for a new Home, and retry only observed stage collisions. | filesystem_rules::agent_home_probe_target
 pub(crate) fn create_home_stage_deferred(
     config: &RuntimeConfig,
     plan: &AgentHomePlan,
@@ -89,7 +94,7 @@ pub(crate) fn create_home_stage_deferred(
     let target = config.agent_home(plan.agent_id.as_str());
     let agent_root = target.parent().expect("an agent home has a parent");
     ensure_parents_deferred(&config.home, agent_root, dirty_parents)?;
-    if !adopting && entry_exists(&target, "inspect existing agent home")? {
+    if agent_home_probe_target(adopting) && entry_exists(&target, "inspect existing agent home")? {
         return Err(RuntimeError::rejected(
             "agent_home_exists",
             "agent home already exists",
@@ -103,7 +108,7 @@ pub(crate) fn create_home_stage_deferred(
                 dirty_parents.insert(agent_root.to_path_buf());
                 return Ok((StagedHome { staging, target }, attempt));
             }
-            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(error) if agent_home_collision(home_io_kind(&error)) => {}
             Err(error) => return Err(home_io("create staged agent home")(error)),
         }
     }
@@ -164,32 +169,36 @@ pub(crate) async fn populate_home_stage(
     Ok(())
 }
 
+// formal: core — Apply checked count, byte, link text and occupancy rules in the original refusal order. | filesystem_rules::agent_home_plan_count
 fn validate_plan(plan: &AgentHomePlan) -> Result<BTreeMap<PathBuf, PlannedKind>> {
-    let entries = plan
-        .files
-        .len()
-        .checked_add(plan.symlinks.len())
-        .and_then(|entries| entries.checked_add(plan.skills.len()))
-        .ok_or_else(|| RuntimeError::rejected("agent_home_too_large", "agent home is too large"))?;
-    if entries > MAX_HOME_ENTRIES || plan.skills.len() > MAX_SKILLS {
-        return Err(RuntimeError::rejected(
-            "agent_home_too_large",
-            format!("agent home exceeds {MAX_HOME_ENTRIES} entries or {MAX_SKILLS} skills"),
-        ));
+    match agent_home_plan_count(
+        plan.files.len(), plan.symlinks.len(), plan.skills.len(), MAX_HOME_ENTRIES, MAX_SKILLS,
+    ) {
+        HomePlanCount::Allowed => {}
+        HomePlanCount::Overflow => {
+            return Err(RuntimeError::rejected("agent_home_too_large", "agent home is too large"));
+        }
+        HomePlanCount::Limit => {
+            return Err(RuntimeError::rejected(
+                "agent_home_too_large",
+                format!("agent home exceeds {MAX_HOME_ENTRIES} entries or {MAX_SKILLS} skills"),
+            ));
+        }
     }
     let mut planned = BTreeMap::new();
     let total = plan.files.iter().try_fold(0_usize, |total, file| {
-        if file.bytes.len() > MAX_HOME_FILE_BYTES {
-            return Err(RuntimeError::rejected(
+        match agent_home_file_bytes(total, file.bytes.len(), MAX_HOME_FILE_BYTES) {
+            HomeFileBytes::Total(next) => Ok(next),
+            HomeFileBytes::Oversize => Err(RuntimeError::rejected(
                 "agent_home_too_large",
                 format!("agent home file {} exceeds its size limit", file.path),
-            ));
+            )),
+            HomeFileBytes::Overflow => {
+                Err(RuntimeError::rejected("agent_home_too_large", "agent home is too large"))
+            }
         }
-        total.checked_add(file.bytes.len()).ok_or_else(|| {
-            RuntimeError::rejected("agent_home_too_large", "agent home is too large")
-        })
     })?;
-    if total > MAX_HOME_BYTES {
+    if !agent_home_total_bytes(total, MAX_HOME_BYTES) {
         return Err(RuntimeError::rejected(
             "agent_home_too_large",
             "agent home files exceed their aggregate size limit",
@@ -208,7 +217,7 @@ fn validate_plan(plan: &AgentHomePlan) -> Result<BTreeMap<PathBuf, PlannedKind>>
             safe_relative(&link.path, "home symlink path")?,
             PlannedKind::Symlink,
         )?;
-        if link.target.is_empty() || link.target.contains('\0') {
+        if !agent_home_link_text(link.target.as_bytes()) {
             return Err(RuntimeError::rejected(
                 "agent_home_invalid",
                 "agent home symlink target is empty or contains NUL",
@@ -218,7 +227,7 @@ fn validate_plan(plan: &AgentHomePlan) -> Result<BTreeMap<PathBuf, PlannedKind>>
     let mut skill_ids = std::collections::BTreeSet::new();
     for skill in &plan.skills {
         safe_component(&skill.id, "skill id")?;
-        if !skill_ids.insert(&skill.id) {
+        if !agent_home_plan_slot(skill_ids.replace(&skill.id)) {
             return Err(RuntimeError::rejected(
                 "duplicate_skill",
                 format!("skill {} is listed more than once", skill.id),
@@ -235,7 +244,7 @@ fn validate_plan(plan: &AgentHomePlan) -> Result<BTreeMap<PathBuf, PlannedKind>>
             .ancestors()
             .skip(1)
             .filter(|p| !p.as_os_str().is_empty())
-            .any(|p| planned.contains_key(p))
+            .any(|p| !agent_home_plan_slot(planned.get(p)))
         {
             return Err(RuntimeError::rejected(
                 "agent_home_path_conflict",
@@ -249,12 +258,13 @@ fn validate_plan(plan: &AgentHomePlan) -> Result<BTreeMap<PathBuf, PlannedKind>>
     Ok(planned)
 }
 
+// formal: core — Treat an existing native map slot as a plan conflict. | filesystem_rules::agent_home_plan_slot
 fn insert_plan(
     planned: &mut BTreeMap<PathBuf, PlannedKind>,
     path: PathBuf,
     kind: PlannedKind,
 ) -> Result<()> {
-    if planned.insert(path.clone(), kind).is_some() {
+    if !agent_home_plan_slot(planned.insert(path.clone(), kind)) {
         return Err(RuntimeError::rejected(
             "agent_home_path_conflict",
             format!(
@@ -266,6 +276,7 @@ fn insert_plan(
     Ok(())
 }
 
+// formal: core — Pass the checked relative path and observed parent to the exclusive create and write. | filesystem_rules::agent_home_parent
 fn write_file(
     root: &Path,
     file: &HomeFile,
@@ -310,86 +321,69 @@ fn write_symlink(
     Ok(parent)
 }
 
+// formal: core — Apply the checked parent observations and sync the directories that changed. | filesystem_rules::agent_home_parent
 pub(crate) fn ensure_parents(root: &Path, parent: &Path) -> Result<()> {
     let mut dirty = std::collections::BTreeSet::new();
     ensure_parents_deferred(root, parent, &mut dirty)?;
     crate::fs_durability::sync_dir_set(dirty).map_err(home_io("sync agent home directory"))
 }
 
+// formal: core — Create a parent only after the checked observation says it is missing. | filesystem_rules::agent_home_parent
 pub(crate) fn ensure_parents_deferred(
     root: &Path,
     parent: &Path,
     dirty_parents: &mut std::collections::BTreeSet<PathBuf>,
 ) -> Result<()> {
-    if !crate::paths::path_is_directory(root) {
-        return Err(RuntimeError::rejected(
-            "agent_home_invalid",
-            "sandbox home is not a real directory",
-        ));
-    }
-    let relative = parent.strip_prefix(root).map_err(|_| {
-        RuntimeError::rejected("agent_home_invalid", "agent home parent escaped its root")
-    })?;
+    let relative = home_parent_relative(root, parent)?;
     let mut current = root.to_path_buf();
     for part in relative.components() {
         let dir_parent = current.clone();
         current.push(part);
-        match std::fs::symlink_metadata(&current) {
-            Ok(metadata) if metadata.is_dir() && !metadata.file_type().is_symlink() => {}
-            Ok(_) => {
+        match observe_home_parent(&current) {
+            HomeParent::Directory => {}
+            HomeParent::WrongType => {
                 return Err(RuntimeError::rejected(
                     "agent_home_path_conflict",
                     "agent home parent is not a directory",
                 ))
             }
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            HomeParent::Missing => {
                 std::fs::create_dir(&current).map_err(home_io("create agent home directory"))?;
                 dirty_parents.insert(dir_parent);
             }
-            Err(error) => return Err(home_io("inspect agent home directory")(error)),
+            HomeParent::Unavailable(error) => return Err(home_io("inspect agent home directory")(error)),
         }
     }
     Ok(())
 }
 
+// formal: core — Distinguish a missing parent, wrong native type and failed observation. | filesystem_rules::agent_home_parent
 pub(crate) fn existing_parents_are_directories(root: &Path, parent: &Path) -> Result<bool> {
-    if !crate::paths::path_is_directory(root) {
-        return Err(RuntimeError::rejected(
-            "agent_home_invalid",
-            "sandbox home is not a real directory",
-        ));
-    }
-    let relative = parent.strip_prefix(root).map_err(|_| {
-        RuntimeError::rejected("agent_home_invalid", "agent home parent escaped its root")
-    })?;
+    let relative = home_parent_relative(root, parent)?;
     let mut current = root.to_path_buf();
     for part in relative.components() {
         current.push(part);
-        match std::fs::symlink_metadata(&current) {
-            Ok(metadata) if metadata.is_dir() && !metadata.file_type().is_symlink() => {}
-            Ok(_) => {
+        match observe_home_parent(&current) {
+            HomeParent::Directory => {}
+            HomeParent::WrongType => {
                 return Err(RuntimeError::rejected(
                     "agent_home_invalid",
                     "agent home parent is not a real directory",
                 ))
             }
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
-            Err(error) => return Err(home_io("inspect agent home parent")(error)),
+            HomeParent::Missing => return Ok(false),
+            HomeParent::Unavailable(error) => return Err(home_io("inspect agent home parent")(error)),
         }
     }
     Ok(true)
 }
 
+// formal: core — Compare the actual native type of each staged entry with the planned kind. | filesystem_rules::agent_home_entry_kind
 fn verify_materialized(root: &Path, planned: &BTreeMap<PathBuf, PlannedKind>) -> Result<()> {
     for (relative, kind) in planned {
         let metadata = std::fs::symlink_metadata(root.join(relative))
             .map_err(home_io("verify agent home entry"))?;
-        let valid = match kind {
-            PlannedKind::File => metadata.is_file() && !metadata.file_type().is_symlink(),
-            PlannedKind::Symlink => metadata.file_type().is_symlink(),
-            PlannedKind::Skill => metadata.is_dir() && !metadata.file_type().is_symlink(),
-        };
-        if !valid {
+        if !agent_home_entry_kind(*kind, home_entry_kind(&metadata)) {
             return Err(RuntimeError::rejected(
                 "agent_home_invalid",
                 format!("agent home entry {} has the wrong type", relative.display()),
@@ -399,6 +393,7 @@ fn verify_materialized(root: &Path, planned: &BTreeMap<PathBuf, PlannedKind>) ->
     Ok(())
 }
 
+// formal: no decision — Format the operation's existing digest as the deterministic stage name.
 pub(crate) fn staging_path(config: &RuntimeConfig, agent_id: &str, operation_id: &str) -> PathBuf {
     let digest = Sha256::digest(operation_id.as_bytes());
     config
@@ -408,6 +403,7 @@ pub(crate) fn staging_path(config: &RuntimeConfig, agent_id: &str, operation_id:
         .join(format!(".home-staging-{digest:x}"))
 }
 
+// formal: core — Use the bare stage name or the checked original attempt suffix. | filesystem_rules::agent_home_stage_suffix
 pub(crate) fn adoption_stage_path(
     config: &RuntimeConfig,
     agent_id: &str,
@@ -415,21 +411,68 @@ pub(crate) fn adoption_stage_path(
     attempt: u32,
 ) -> PathBuf {
     let base = staging_path(config, agent_id, operation_id);
-    if attempt == 0 {
-        base
-    } else {
-        base.with_extension(attempt.to_string())
+    match agent_home_stage_suffix(attempt) {
+        None => base,
+        Some(attempt) => base.with_extension(attempt.to_string()),
     }
 }
 
+// formal: core — Retain successful stat and its exact missing or I/O refusal outcomes. | filesystem_rules::agent_home_presence
 fn entry_exists(path: &Path, operation: &'static str) -> Result<bool> {
-    match std::fs::symlink_metadata(path) {
-        Ok(_) => Ok(true),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
-        Err(error) => Err(home_io(operation)(error)),
+    let observed = std::fs::symlink_metadata(path)
+        .map(|_| ())
+        .map_err(|error| (home_io_kind(&error), error));
+    agent_home_presence(observed).map_err(home_io(operation))
+}
+
+// formal: core — Compare the real root and candidate parent components before deriving the native suffix. | filesystem_rules::path_components_equal
+fn home_parent_relative<'a>(root: &Path, parent: &'a Path) -> Result<&'a Path> {
+    if !matches!(observe_home_parent(root), HomeParent::Directory) {
+        return Err(RuntimeError::rejected(
+            "agent_home_invalid",
+            "sandbox home is not a real directory",
+        ));
+    }
+    let root_parts = path_parts(root);
+    let count = root_parts.len();
+    if !path_components_equal(&path_parts(parent), 0, &root_parts, 0, count) {
+        return Err(RuntimeError::rejected(
+            "agent_home_invalid",
+            "agent home parent escaped its root",
+        ));
+    }
+    parent.strip_prefix(root).map_err(|_| {
+        RuntimeError::rejected("agent_home_invalid", "agent home parent escaped its root")
+    })
+}
+
+// formal: core — Classify the original no-follow metadata result and preserve its native error. | filesystem_rules::agent_home_parent
+fn observe_home_parent(path: &Path) -> HomeParent<std::io::Error> {
+    let observed = std::fs::symlink_metadata(path)
+        .map(|metadata| home_entry_kind(&metadata))
+        .map_err(|error| (home_io_kind(&error), error));
+    agent_home_parent(observed)
+}
+
+// formal: core — Classify the native Unix mode with its original filesystem constants. | filesystem_rules::agent_file_entry_kind
+#[allow(clippy::unnecessary_cast)] // libc's mode constant width depends on the platform.
+fn home_entry_kind(metadata: &std::fs::Metadata) -> AgentFileEntryKind {
+    agent_file_entry_kind(
+        metadata.mode(), libc::S_IFMT as u32, libc::S_IFDIR as u32,
+        libc::S_IFREG as u32, libc::S_IFLNK as u32,
+    )
+}
+
+// formal: no decision — Project the library error kind for the checked Home rules.
+fn home_io_kind(error: &std::io::Error) -> HomeIoKind {
+    match error.kind() {
+        std::io::ErrorKind::NotFound => HomeIoKind::Missing,
+        std::io::ErrorKind::AlreadyExists => HomeIoKind::Occupied,
+        _ => HomeIoKind::Other,
     }
 }
 
+// formal: no decision — Format the supplied operation and native error in the fixed Runtime error.
 fn home_io(operation: &'static str) -> impl FnOnce(std::io::Error) -> RuntimeError + Copy {
     move |error| RuntimeError::unavailable("agent_home_io_failed", format!("{operation}: {error}"))
 }

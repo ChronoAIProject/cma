@@ -1,0 +1,9 @@
+--- a/src/filesystem_rules_spec.rs
++++ b/src/filesystem_rules_spec.rs
+@@ -348,5 +348,5 @@
+         Ok(()) => presence == Ok(true),
+         Err((kind, error)) => {
+-            if kind is Missing { presence == Ok(false) } else { presence == Err(error) }
++            if kind is Missing { presence is Ok } else { presence == Err(error) }
+         },
+     }

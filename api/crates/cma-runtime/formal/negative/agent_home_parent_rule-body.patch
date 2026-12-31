@@ -1,0 +1,9 @@
+--- a/src/filesystem_rules.rs
++++ b/src/filesystem_rules.rs
+@@ -608,5 +608,5 @@
+ pub fn agent_home_parent<E>(observation: Result<AgentFileEntryKind, (HomeIoKind, E)>) -> HomeParent<E> {
+     match observation {
+-        Ok(AgentFileEntryKind::Directory) => HomeParent::Directory,
++        Ok(AgentFileEntryKind::Directory) => HomeParent::WrongType,
+         Ok(_) => HomeParent::WrongType,
+         Err((HomeIoKind::Missing, _)) => HomeParent::Missing,

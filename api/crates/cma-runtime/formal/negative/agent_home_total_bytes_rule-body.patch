@@ -1,0 +1,7 @@
+--- a/src/filesystem_rules.rs
++++ b/src/filesystem_rules.rs
+@@ -683,3 +683,3 @@
+ pub fn agent_home_total_bytes(total: usize, maximum: usize) -> bool {
+-    total <= maximum
++    total < maximum
+ }

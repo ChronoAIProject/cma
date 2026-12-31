@@ -1,0 +1,8 @@
+--- a/src/filesystem_rules_spec.rs
++++ b/src/filesystem_rules_spec.rs
+@@ -363,4 +363,4 @@
+     let total = files as int + links as int + skills as int;
+     &&& ((count is Overflow) <==> total > usize::MAX)
+-    &&& ((count is Allowed) <==> (total <= usize::MAX && total <= max_entries && skills <= max_skills))
++    &&& (skills > max_skills || ((count is Allowed) <==> (total <= usize::MAX && total <= max_entries)))
+ }

@@ -1,0 +1,8 @@
+--- a/src/filesystem_rules.rs
++++ b/src/filesystem_rules.rs
+@@ -696,4 +696,4 @@
+ pub fn agent_home_stage_suffix(attempt: u32) -> Option<u32> {
+-    if attempt == 0 {
++    if attempt == 1 {
+         None
+     } else {

@@ -1,0 +1,8 @@
+--- a/src/filesystem_rules.rs
++++ b/src/filesystem_rules.rs
+@@ -671,4 +671,4 @@
+ pub fn agent_home_file_bytes(total: usize, bytes: usize, maximum: usize) -> HomeFileBytes {
+-    if bytes > maximum {
++    if bytes >= maximum {
+         return HomeFileBytes::Oversize;
+     }
