@@ -1,0 +1,7 @@
+--- a/src/receiver.rs
++++ b/src/receiver.rs
+@@ -858,3 +858,3 @@
+         capacity_gib: policy.capacity_gib,
+-        template: policy.template_name.as_str(),
++        template: policy.template_generation.as_str(),
+         generation: policy.template_generation.as_str(),

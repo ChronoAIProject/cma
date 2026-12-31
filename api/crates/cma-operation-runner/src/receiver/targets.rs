@@ -5,8 +5,8 @@ use super::{
     idle_reopen_receipt_matches, image_update_home_eligible, image_update_replacement_generation,
     image_update_replacement_ids_match, image_update_replacement_receipt_matches,
     matches_revive_replacement, receiver_native_claim_matches, receiver_runtime_binding,
-    retained_sandbox_receiver, same_runtime_binding, AllocatedHomeRoute, NativeClaimHomeMode,
-    NativeClaimHomePolicy, NativeClaimPolicies, NativeClaimRequestIds, ReceiverClaimIdentity,
+    native_claim_home_policy, retained_sandbox_receiver, same_runtime_binding, AllocatedHomeRoute,
+    NativeClaimPolicies, NativeClaimRequestIds, ReceiverClaimIdentity,
     ReceiverIdentity, ReceiverNativeClaim, ReceiverTargetIdentity,
 };
 use crate::fenced_timeout::{OperationContext, QuiescenceTarget};
@@ -17,7 +17,7 @@ use cma_runtime_wire::{
 };
 use cma_sandbox_adapter::{
     agent_sandbox::{NativePoolClaim, NativePoolClaimRequest},
-    HomeVolumeAttachment, HomeVolumeMode, HomeVolumePolicy, HomeVolumeScope,
+    HomeVolumeAttachment, HomeVolumeScope,
 };
 use cma_sandbox_domain::{
     lease::ActiveOpLease, runtime_binding::RuntimeBinding, status::SandboxStatus,
@@ -77,21 +77,6 @@ fn native_claim_request_ids(request: &NativePoolClaimRequest) -> NativeClaimRequ
         volume: &request.home.volume_id,
         sandbox: &request.home.sandbox_id,
         scope: request.home.scope.as_ref().map(HomeVolumeScope::as_str),
-    }
-}
-
-// formal: no decision — Borrow each field of the recorded Home policy.
-fn native_claim_home_policy(policy: &HomeVolumePolicy) -> NativeClaimHomePolicy<'_> {
-    NativeClaimHomePolicy {
-        mode: match policy.mode {
-            HomeVolumeMode::LegacySnapshot => NativeClaimHomeMode::Snapshot,
-            HomeVolumeMode::NativeVctEmptyV1 => NativeClaimHomeMode::NativeEmpty,
-            HomeVolumeMode::NativeVctFullHomeV2 => NativeClaimHomeMode::NativeFull,
-        },
-        storage_class: &policy.storage_class,
-        capacity_gib: policy.capacity_gib,
-        template: &policy.template_name,
-        generation: &policy.template_generation,
     }
 }
 

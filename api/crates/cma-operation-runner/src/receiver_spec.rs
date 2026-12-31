@@ -628,6 +628,16 @@ pub open spec fn native_claim_request_ids_result(stored: NativeClaimRequestIds<'
     matched <==> (pool(stored), home(stored)) == (pool(receipt), home(receipt))
 }
 
+pub open spec fn native_claim_home_projection_result(policy: &HomeVolumePolicy, result: NativeClaimHomePolicy<'_>) -> bool {
+    &&& (result.mode is Snapshot <==> policy.mode is LegacySnapshot)
+    &&& (result.mode is NativeEmpty <==> policy.mode is NativeVctEmptyV1)
+    &&& (result.mode is NativeFull <==> policy.mode is NativeVctFullHomeV2)
+    &&& result.storage_class@ == policy.storage_class@
+    &&& result.capacity_gib == policy.capacity_gib
+    &&& result.template@ == policy.template_name@
+    &&& result.generation@ == policy.template_generation@
+}
+
 pub open spec fn native_claim_home_policy_result(stored: NativeClaimHomePolicy<'_>, receipt: NativeClaimHomePolicy<'_>, matched: bool) -> bool {
     let home = |policy: NativeClaimHomePolicy<'_>| (policy.mode, policy.storage_class@,
         policy.capacity_gib, policy.template@, policy.generation@);

@@ -1,0 +1,7 @@
+--- a/src/receiver_spec.rs
++++ b/src/receiver_spec.rs
+@@ -636,3 +636,3 @@
+     &&& result.capacity_gib == policy.capacity_gib
+-    &&& result.template@ == policy.template_name@
++    &&& result.template@.len() >= 0
+     &&& result.generation@ == policy.template_generation@

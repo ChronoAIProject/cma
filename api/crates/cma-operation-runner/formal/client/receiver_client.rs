@@ -1,3 +1,5 @@
+use cma_operation_runner::receiver::native_claim_home_policy;
+use cma_runtime_wire::home_volume::{HomeVolumeMode, HomeVolumePolicy};
 use cma_operation_runner::fenced_timeout::{OperationResource, ProviderObjectVersion, QuiescenceTarget};
 use cma_operation_runner::receiver::{active_grant_numbers_match, active_image_update_source_matches, allocated_home_route, takeover_operation_scope, undispatched_create_scope, AllocatedHomeRoute};
 use cma_operation_runner::receiver::operation_grant_route;
@@ -58,6 +60,25 @@ use cma_operation_runner::fenced_timeout::Confirmed;
 use cma_operation_runner::receiver::image_update_takeover::prior_launch_evidence;
 
 verus! {
+
+pub fn check_native_claim_home_projection(policy: &HomeVolumePolicy) {
+    let result = native_claim_home_policy(policy);
+    assert(result.template@ == policy.template_name@); // checks native_claim_home_projection_result with check_native_claim_home_projection in receiver_cases::native_claim_projection_keeps_the_exact_home_fields
+    assert(result.generation@ == policy.template_generation@);
+    assert(result.capacity_gib == policy.capacity_gib && result.storage_class@ == policy.storage_class@);
+    assert(result.mode is Snapshot <==> policy.mode is LegacySnapshot);
+    assert(result.mode is NativeEmpty <==> policy.mode is NativeVctEmptyV1);
+    let concrete = HomeVolumePolicy {
+        mode: HomeVolumeMode::NativeVctFullHomeV2,
+        storage_class: String::new(),
+        capacity_gib: 17,
+        template_name: String::new(),
+        template_generation: String::new(),
+    };
+    let full = native_claim_home_policy(&concrete);
+    assert(full.mode is NativeFull && full.capacity_gib == 17);
+}
+
 
 pub fn check_receiver_reply_can_publish(renewal_in_flight: bool) {
     let ready = receiver_reply_can_publish(false);

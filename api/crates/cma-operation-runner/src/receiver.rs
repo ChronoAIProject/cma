@@ -9,6 +9,7 @@ pub mod targets;
 pub use cma_sandbox_domain::runtime_binding::same_runtime_binding;
 
 use crate::{fenced_timeout::{OperationResource, QuiescenceTarget}, ownership::OwnerIdentity};
+use cma_runtime_wire::home_volume::{HomeVolumeMode, HomeVolumePolicy};
 use cma_runtime_wire::owner_protocol::{valid_sandbox_owner_token, SandboxOwnerToken};
 use cma_sandbox_domain::{
     lease::{ActiveOpLease, LeaseObservation, MajorOpKind, OpExecPhase},
@@ -842,6 +843,22 @@ pub struct NativeClaimPolicies<'a> {
     pub service_account: &'a str,
     pub image_pull_secrets: &'a [&'a str],
     pub fs_group_on_root_mismatch: bool,
+}
+
+/// Rule — Preserve the original Home mode, storage class, capacity, template and generation in the receiver claim.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures native_claim_home_projection_result(policy, result)))]
+pub fn native_claim_home_policy(policy: &HomeVolumePolicy) -> NativeClaimHomePolicy<'_> {
+    NativeClaimHomePolicy {
+        mode: match policy.mode {
+            HomeVolumeMode::LegacySnapshot => NativeClaimHomeMode::Snapshot,
+            HomeVolumeMode::NativeVctEmptyV1 => NativeClaimHomeMode::NativeEmpty,
+            HomeVolumeMode::NativeVctFullHomeV2 => NativeClaimHomeMode::NativeFull,
+        },
+        storage_class: policy.storage_class.as_str(),
+        capacity_gib: policy.capacity_gib,
+        template: policy.template_name.as_str(),
+        generation: policy.template_generation.as_str(),
+    }
 }
 
 /// Rule — The exact stored Home policy persists with its request.

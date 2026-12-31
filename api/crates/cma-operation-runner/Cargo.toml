@@ -1068,6 +1068,7 @@ items = [
     "receiver::NativeClaimPolicies::service_account",
     "receiver::NativeClaimPolicies::image_pull_secrets",
     "receiver::NativeClaimPolicies::fs_group_on_root_mismatch",
+    "receiver::native_claim_home_policy",
     "receiver::native_claim_home_policy_matches",
     "receiver::native_claim_labels_match",
     "receiver::native_claim_secrets_match",

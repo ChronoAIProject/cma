@@ -2110,6 +2110,54 @@ fn native_request_ids() -> NativeClaimRequestIds<'static> {
     }
 }
 
+#[test]
+fn native_claim_projection_keeps_the_exact_home_fields() {
+    use cma_operation_runner::receiver::native_claim_home_policy;
+    use cma_runtime_wire::home_volume::{HomeVolumeMode, HomeVolumePolicy};
+
+    for (mode, expected) in [
+        (
+            HomeVolumeMode::LegacySnapshot,
+            NativeClaimHomeMode::Snapshot,
+        ),
+        (
+            HomeVolumeMode::NativeVctEmptyV1,
+            NativeClaimHomeMode::NativeEmpty,
+        ),
+        (
+            HomeVolumeMode::NativeVctFullHomeV2,
+            NativeClaimHomeMode::NativeFull,
+        ),
+    ] {
+        let policy = HomeVolumePolicy {
+            mode,
+            storage_class: "storage".into(),
+            capacity_gib: 17,
+            template_name: "template".into(),
+            template_generation: "generation".into(),
+        };
+        let projected = native_claim_home_policy(&policy);
+        assert!(native_claim_home_policy_matches(
+            projected,
+            NativeClaimHomePolicy {
+                mode: expected,
+                storage_class: "storage",
+                capacity_gib: 17,
+                template: "template",
+                generation: "generation",
+            }
+        ));
+        assert!(!native_claim_home_policy_matches(
+            projected,
+            NativeClaimHomePolicy {
+                template: "generation",
+                generation: "template",
+                ..projected
+            }
+        ));
+    }
+}
+
 fn native_home_policy() -> NativeClaimHomePolicy<'static> {
     NativeClaimHomePolicy {
         mode: NativeClaimHomeMode::Snapshot,
