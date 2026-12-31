@@ -1,8 +1,8 @@
 //! Retain the exact child fences written by this checkpoint begin transaction.
 
 use super::checkpoint_receipt_rules::{
-    begins_checkpoint_capture, captured_child_confirmed, receipt_database_matches,
-    written_capture_fence,
+    begins_checkpoint_capture, captured_agent_confirmed, captured_child_confirmed,
+    receipt_database_matches, written_capture_fence, CapturedRecord,
 };
 use crate::agent_log_segments::read_format;
 use crate::sandbox_transactions::ApplyError;
@@ -109,7 +109,7 @@ impl CoreStore {
     }
 
     /// Whether the snapshot still holds every recorded child under its recorded fence.
-    // formal: blocked — Read each recorded child in the caller's snapshot and stop at the first difference. | MongoDB driver, BSON and Agent aggregates | Decided by lifecycle_transaction::checkpoint_receipt_rules::receipt_database_matches and lifecycle_transaction::checkpoint_receipt_rules::captured_child_confirmed. | unanswered_reads::an_unread_receipt_leaves_the_commit_unknown
+    // formal: blocked — Read each recorded child in the caller's snapshot and stop at the first difference. | MongoDB driver, BSON and Agent aggregates | Decided by lifecycle_transaction::checkpoint_receipt_rules::receipt_database_matches, lifecycle_transaction::checkpoint_receipt_rules::captured_agent_confirmed and lifecycle_transaction::checkpoint_receipt_rules::captured_child_confirmed. | unanswered_reads::an_unread_receipt_leaves_the_commit_unknown
     pub async fn checkpoint_children_match(
         &self,
         records: CheckpointChildRecords,
@@ -128,8 +128,19 @@ impl CoreStore {
             else {
                 return Ok(false);
             };
-            let same = (records.agent)(&row)? == child.agent && binding(&row)? == child.source;
-            if !captured_child_confirmed(same, stored_fence(&row), child.fence) {
+            let confirmed = captured_agent_confirmed(
+                &(records.agent)(&row)?,
+                CapturedRecord {
+                    agent: &child.agent,
+                    source: &child.source,
+                    fence: child.fence,
+                },
+                |actual: &Agent, recorded: &Agent| actual == recorded,
+                || binding(&row),
+                |found: Document, recorded: &Document| found == *recorded,
+                stored_fence(&row),
+            )?;
+            if !confirmed {
                 return Ok(false);
             }
         }
@@ -138,8 +149,15 @@ impl CoreStore {
             let Some(row) = snapshot_row(&collection, workspace.id.as_str(), session).await? else {
                 return Ok(false);
             };
-            let same = workspace_content_matches(Some(&(records.workspace)(&row)?), workspace);
-            if !captured_child_confirmed(same, stored_fence(&row), *fence) {
+            if !captured_child_confirmed(
+                &(records.workspace)(&row)?,
+                workspace,
+                |actual: &Workspace, recorded: &Workspace| {
+                    workspace_content_matches(Some(actual), recorded)
+                },
+                stored_fence(&row),
+                *fence,
+            ) {
                 return Ok(false);
             }
         }

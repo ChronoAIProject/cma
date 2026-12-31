@@ -655,6 +655,12 @@ pub fn check_compared_expiry<'a>(stored: OrdinaryCustody<'a>, expected: Ordinary
     assert(exact); // checks compared_expiry_result with check_compared_expiry in writer::a_stored_expiry_counts_only_for_a_readable_renewal
 }
 
+pub fn check_compared_custody(stored: u8, expected: Option<u32>) {
+    let numbered = compared_custody(Some(stored), expected);
+    let released = compared_custody(None::<u8>, expected);
+    assert(numbered == expected && released is None); // checks compared_custody_result with check_compared_custody in writer::a_released_workspace_is_compared_without_numbered_custody
+}
+
 pub fn check_publication_records(effect: Option<u8>, workspace: Option<u32>) {
     let missing = publication_records(None::<u8>, None::<u32>);
     assert(missing == Err::<(u8, u32), _>(PublicationLookupError::MissingEffect)); // checks publication_records_result with check_publication_records in writer::publication_rejects_shortened_expiry_and_keeps_lookup_error_order

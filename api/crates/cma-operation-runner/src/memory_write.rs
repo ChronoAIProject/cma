@@ -129,6 +129,15 @@ pub fn compared_expiry(
     }
 }
 
+/// Rule — A stored record without numbered custody is compared without it. Otherwise the expected custody stays in the comparison.
+#[cfg_attr(verus_keep_ghost, verus_spec(compared => ensures compared_custody_result(stored, expected, compared)))]
+pub fn compared_custody<S, T>(stored: Option<S>, expected: Option<T>) -> Option<T> {
+    match stored {
+        Some(_) => expected,
+        None => None,
+    }
+}
+
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, PartialEq, Eq)]
 pub enum PublicationLookupError {

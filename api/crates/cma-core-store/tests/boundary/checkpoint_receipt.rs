@@ -3,8 +3,8 @@ use cma_core_store::lifecycle_transaction::checkpoint_receipt::{
     CheckpointBeginReads, CheckpointChildRecords,
 };
 use cma_core_store::lifecycle_transaction::checkpoint_receipt_rules::{
-    begins_checkpoint_capture, captured_child_confirmed, receipt_database_matches,
-    written_capture_fence,
+    begins_checkpoint_capture, captured_agent_confirmed, captured_child_confirmed,
+    receipt_database_matches, written_capture_fence, CapturedRecord,
 };
 use cma_core_store::{sandbox_transactions::ApplyError, CoreStore};
 use layer2_core::profiles::{WorkspaceLocation, WorkspaceProfileContent, WorkspaceProfileSnapshot};
@@ -46,10 +46,41 @@ fn only_a_positive_fence_was_written_by_this_begin() {
 
 #[test]
 fn a_child_is_confirmed_only_under_its_recorded_fence() {
-    assert!(captured_child_confirmed(true, Some(4), 4));
-    assert!(!captured_child_confirmed(true, Some(5), 4));
-    assert!(!captured_child_confirmed(true, None, 4));
-    assert!(!captured_child_confirmed(false, Some(4), 4));
+    let child = |actual, stored| captured_child_confirmed(actual, 1, |l, r| l == r, stored, 4);
+    assert!(child(1, Some(4)));
+    assert!(!child(1, Some(5)));
+    assert!(!child(1, None));
+    assert!(!child(2, Some(4)));
+
+    let agent = |actual, source: Result<u8, &'static str>, stored| {
+        let read = std::cell::Cell::new(false);
+        let confirmed = captured_agent_confirmed(
+            actual,
+            CapturedRecord {
+                agent: 1,
+                source: 9,
+                fence: 4,
+            },
+            |l, r| l == r,
+            || {
+                read.set(true);
+                source
+            },
+            |l, r| l == r,
+            stored,
+        );
+        (confirmed, read.get())
+    };
+    assert_eq!(agent(1, Ok(9), Some(4)), (Ok(true), true));
+    assert_eq!(agent(1, Ok(8), Some(4)), (Ok(false), true));
+    assert_eq!(agent(1, Ok(9), Some(5)), (Ok(false), true));
+    assert_eq!(agent(1, Ok(9), None), (Ok(false), true));
+    assert_eq!(
+        agent(1, Err("malformed"), Some(5)),
+        (Err("malformed"), true)
+    );
+    // The log source of another Agent record is not read, so it cannot fail.
+    assert_eq!(agent(2, Err("malformed"), Some(4)), (Ok(false), false));
     assert!(receipt_database_matches("cma", "cma"));
     assert!(!receipt_database_matches("cma", "other"));
 }

@@ -1,0 +1,10 @@
+--- a/src/lifecycle_transaction/reopen_refusal_rules.rs
++++ b/src/lifecycle_transaction/reopen_refusal_rules.rs
+@@ -118,6 +118,5 @@
+     match (stored, refused) {
+         (Some(stored), Some(refused)) => same(stored, refused),
+-        (None, None) => true,
+-        _ => false,
++        _ => true,
+     }
+ }

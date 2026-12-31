@@ -1,0 +1,13 @@
+--- a/src/runtime_image.rs
++++ b/src/runtime_image.rs
+@@ -36,9 +36,5 @@
+         Some(ImageOrigin::UserSelected) => None,
+         None => {
+-            if profile_image {
+-                None
+-            } else {
+-                Some(ImageLane::Agent)
+-            }
++            Some(ImageLane::Agent)
+         }
+     }

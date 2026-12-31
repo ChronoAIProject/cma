@@ -51,6 +51,12 @@ pub open spec fn compared_expiry_result<F: Fn(&str) -> bool>(
     }
 }
 
+pub open spec fn compared_custody_result<S, T>(
+    stored: Option<S>, expected: Option<T>, compared: Option<T>,
+) -> bool {
+    compared == (if stored is None { None } else { expected })
+}
+
 pub open spec fn publication_records_result<T, U>(
     effect: Option<T>, workspace: Option<U>, result: Result<(T, U), PublicationLookupError>,
 ) -> bool {

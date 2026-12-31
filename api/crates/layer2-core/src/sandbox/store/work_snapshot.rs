@@ -1,6 +1,8 @@
 //! Content equality for records whose authority expiry can advance independently.
 
-use cma_operation_runner::memory_write::{compared_expiry, ComparedExpiry, OrdinaryCustody};
+use cma_operation_runner::memory_write::{
+    compared_custody, compared_expiry, ComparedExpiry, OrdinaryCustody,
+};
 
 /// Read-only reconciliation accepts the exact committed content after renewal
 /// or expiry. It never authorizes another mutation or another effect dispatch.
@@ -46,9 +48,11 @@ pub fn workspace_content_matches(
     let mut expected = expected.clone();
     // A claimed Workspace can carry the numbered lease separately from its
     // persisted aggregate. Callers check numbered authority at the write.
-    if actual.operation_lease().is_none() {
-        expected.hydrate_operation_lease(None);
-    }
+    let numbered = compared_custody(
+        actual.operation_lease(),
+        expected.operation_lease().cloned(),
+    );
+    expected.hydrate_operation_lease(numbered);
     if compared == ComparedExpiry::Stored {
         expected.work.lease.clone_from(&actual.work.lease);
     }

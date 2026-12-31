@@ -126,6 +126,7 @@ items = [
     "memory_write::PublicationLookupError",
     "memory_write::PublicationLookupError::MissingEffect",
     "memory_write::PublicationLookupError::MissingWorkspace",
+    "memory_write::compared_custody",
     "memory_write::compared_expiry",
     "memory_write::ordinary_renews",
     "memory_write::plan_memory_write",

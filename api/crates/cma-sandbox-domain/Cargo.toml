@@ -739,6 +739,27 @@ items = [
 
 [[package.metadata.cma.does]]
 check = "exports"
+text = "Select the released image lane of a Sandbox and the update that its operation admitted."
+items = [
+    "runtime_image",
+    "runtime_image::ImageLane",
+    "runtime_image::ImageLane::Agent",
+    "runtime_image::ImageLane::Machine",
+    "runtime_image::ImageOrigin",
+    "runtime_image::ImageOrigin::ManagedDesktop",
+    "runtime_image::ImageOrigin::ManagedMachine",
+    "runtime_image::ImageOrigin::UserSelected",
+    "runtime_image::UpdateRequest",
+    "runtime_image::UpdateRequest::completed_at",
+    "runtime_image::UpdateRequest::failed_at",
+    "runtime_image::UpdateRequest::started_at",
+    "runtime_image::UpdateRequest::target",
+    "runtime_image::admitted_update_target",
+    "runtime_image::managed_image_lane",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
 text = "Decide which numbered operation a Sandbox state still holds."
 items = [
     "sandbox_operation",

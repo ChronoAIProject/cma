@@ -5,8 +5,8 @@ use cma_operation_runner::memory_effect::{
     MemoryPreparation,
 };
 use cma_operation_runner::memory_write::{
-    compared_expiry, ordinary_renews, plan_memory_write, publication_records, ComparedExpiry,
-    MemoryWriteError, MemoryWriteRequest, OrdinaryCustody, PublicationLookupError,
+    compared_custody, compared_expiry, ordinary_renews, plan_memory_write, publication_records,
+    ComparedExpiry, MemoryWriteError, MemoryWriteRequest, OrdinaryCustody, PublicationLookupError,
 };
 use cma_operation_runner::transaction::{
     finish_claim, floor_retained, orphan_after_abort, parent_locked, parent_permit, scope_permit,
@@ -681,6 +681,14 @@ fn publication_rejects_shortened_expiry_and_keeps_lookup_error_order() {
         Err(PublicationLookupError::MissingWorkspace)
     );
     assert_eq!(publication_records(Some(41u8), Some(17u32)), Ok((41, 17)));
+}
+
+#[test]
+fn a_released_workspace_is_compared_without_numbered_custody() {
+    assert_eq!(compared_custody(Some("stored"), Some(4)), Some(4));
+    assert_eq!(compared_custody(Some("stored"), None::<u8>), None);
+    assert_eq!(compared_custody(None::<&str>, Some(4)), None);
+    assert_eq!(compared_custody(None::<&str>, None::<u8>), None);
 }
 
 #[test]

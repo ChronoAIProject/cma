@@ -2,7 +2,9 @@
 
 use super::checkpoint_receipt::CheckpointBeginReads;
 use super::integrity_write::materialize_logs;
-use super::readback_rules::{segmented_change, SegmentedChangeRoute};
+use super::readback_rules::{
+    first_match, first_publication, segmented_change, SegmentedChangeRoute,
+};
 use crate::agent_log_segments::{
     publication::{request_digest, result_digest, PublicationIdentity},
     read_format,
@@ -47,7 +49,7 @@ pub trait SegmentedPublisher: CheckpointBeginReads {
 
 impl CoreStore {
     /// Publish every changed Agent whose log is segmented and return its receipt.
-    // formal: blocked — Read each changed Agent, publish the segmented ones in the order of the mutation and refuse an Agent named twice. | MongoDB driver, BSON, Agent aggregates and BTreeMap | Decided by lifecycle_transaction::readback_rules::segmented_change. | unanswered_reads::only_a_known_stored_agent_can_be_published
+    // formal: blocked — Read each changed Agent, publish the segmented ones in the order of the mutation and refuse an Agent named twice. | MongoDB driver, BSON, Agent aggregates and BTreeMap | Decided by lifecycle_transaction::readback_rules::first_match, lifecycle_transaction::readback_rules::segmented_change and lifecycle_transaction::readback_rules::first_publication. | unanswered_reads::only_a_known_stored_agent_can_be_published
     pub async fn publish_segmented_changes<P: SegmentedPublisher>(
         &self,
         publisher: &mut P,
@@ -57,7 +59,12 @@ impl CoreStore {
         let collection = self.agents();
         let mut receipts = BTreeMap::new();
         for change in &mutation.agents {
-            let current = agents.iter().find(|agent| agent.id == change.agent.id);
+            let current = first_match(
+                agents,
+                &change.agent.id,
+                |agent: &Agent, changed: &AgentId| agent.id == *changed,
+            )
+            .map(|index| &agents[index]);
             let row = match current {
                 Some(current) => publisher
                     .read_row(&collection, current.id.as_str())
@@ -65,15 +72,19 @@ impl CoreStore {
                     .map_err(ApplyError::Driver)?,
                 None => None,
             };
-            let format = row
-                .as_ref()
-                .map(|row| read_format(row).map(|format| format.is_some()))
-                .transpose()
-                .map_err(ApplyError::Domain)?;
-            let (current, row) = match (segmented_change(format), current, row) {
-                (SegmentedChangeRoute::Publish, Some(current), Some(row)) => (current, row),
-                (SegmentedChangeRoute::Complete, ..) => continue,
-                _ => return Err(ApplyError::Domain(SandboxStoreError::NotFound)),
+            let stored = match row {
+                Some(row) => {
+                    let format = read_format(&row).map_err(ApplyError::Domain)?;
+                    Some((row, format.is_some()))
+                }
+                None => None,
+            };
+            let (current, row) = match segmented_change(current, stored) {
+                SegmentedChangeRoute::Publish(current, row) => (current, row),
+                SegmentedChangeRoute::Complete => continue,
+                SegmentedChangeRoute::Missing => {
+                    return Err(ApplyError::Domain(SandboxStoreError::NotFound));
+                }
             };
             let mut logs = materialize_logs(
                 &current.id,
@@ -124,7 +135,7 @@ impl CoreStore {
                     fields,
                 })
                 .await?;
-            if receipts.insert(current.id.clone(), recorded).is_some() {
+            if !first_publication(receipts.insert(current.id.clone(), recorded)) {
                 return Err(ApplyError::Domain(SandboxStoreError::Conflict));
             }
         }

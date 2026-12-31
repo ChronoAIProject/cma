@@ -1,7 +1,8 @@
 //! Fence the state that a refused Agent reopen was decided on.
 
 use super::reopen_refusal_rules::{
-    refusal_owner_fence, refusal_owner_named, refused_agent_unchanged, RefusalOwnerFence,
+    refusal_lane, refusal_member_needed, refusal_owner_fence, refusal_owner_named,
+    refused_agent_unchanged, refused_checkpoint_kept, RefusalLane, RefusalOwner, RefusalOwnerFence,
 };
 use crate::conversation_checkpoint_storage;
 use crate::sandbox_transactions::ApplyError;
@@ -10,7 +11,7 @@ use crate::CoreStore;
 use futures_util::future::BoxFuture;
 use layer2_core::agent_ownership::OwnershipToken;
 use layer2_core::released_runtime::{version_in, ReleasedLane};
-use layer2_core::sandbox::store::{ReopenRefusalFence, SandboxStoreError};
+use layer2_core::sandbox::store::{AgentMessageCheckpoint, ReopenRefusalFence, SandboxStoreError};
 use layer2_core::sandbox::{Agent, Sandbox};
 use layer3_adapter::ReleasedRuntime;
 use mongodb::{
@@ -63,27 +64,32 @@ pub trait ReopenRefusalRecords: Sync {
 }
 
 /// Name the owner of the refused Agent if it needs its own admission.
-// formal: core — Name only an owner of this Agent whose member is admitted separately. | lifecycle_transaction::reopen_refusal_rules::refusal_owner_named
+// formal: core — Name only an owner of this Agent whose member is admitted separately. | lifecycle_transaction::reopen_refusal_rules::refusal_member_needed
 pub fn admitted_refusal_member(
     store: &impl ReopenRefusalRecords,
     refusal: &ReopenRefusalFence,
 ) -> Option<String> {
-    refusal
-        .owner
-        .as_ref()
-        .filter(|owner| {
-            refusal_owner_named(
-                owner.agent_id.as_str(),
-                refusal.agent_id.as_str(),
-                owner.epoch,
-            ) && store.admits_member(&owner.instance_id)
-        })
-        .map(|owner| owner.instance_id.clone())
+    refusal_member_needed(
+        refusal.owner.as_ref().map(refusal_owner),
+        refusal.agent_id.as_str(),
+        |member: &str| store.admits_member(member),
+        |_: &str| false,
+    )
+    .map(str::to_owned)
+}
+
+// formal: no decision — Borrow the recorded owner.
+fn refusal_owner(owner: &OwnershipToken) -> RefusalOwner<'_> {
+    RefusalOwner {
+        agent: owner.agent_id.as_str(),
+        member: &owner.instance_id,
+        epoch: owner.epoch,
+    }
 }
 
 impl CoreStore {
     /// Hold every record that the refusal was decided on until it is published.
-    // formal: blocked — Admit the owner, hold the release, fence the owner, then compare the Agent row on the same session. | MongoDB ClientSession, async trait and the layer2_core Agent and Sandbox types | Decided by lifecycle_transaction::reopen_refusal_rules::refusal_owner_named, lifecycle_transaction::reopen_refusal_rules::refusal_owner_fence and lifecycle_transaction::reopen_refusal_rules::refused_agent_unchanged. | unanswered_reads::a_refusal_is_fenced_before_its_agent_is_read
+    // formal: blocked — Admit the owner, hold the release, fence the owner, then compare the Agent row on the same session. | MongoDB ClientSession, async trait and the layer2_core Agent and Sandbox types | Decided by lifecycle_transaction::reopen_refusal_rules::refusal_member_needed, lifecycle_transaction::reopen_refusal_rules::refusal_lane, lifecycle_transaction::reopen_refusal_rules::refusal_owner_named, lifecycle_transaction::reopen_refusal_rules::refusal_owner_fence, lifecycle_transaction::reopen_refusal_rules::refused_agent_unchanged and lifecycle_transaction::reopen_refusal_rules::refused_checkpoint_kept. | unanswered_reads::a_refusal_is_fenced_before_its_agent_is_read
     pub async fn fence_reopen_refusal(
         &self,
         store: &impl ReopenRefusalRecords,
@@ -92,20 +98,27 @@ impl CoreStore {
         session: &mut ClientSession,
     ) -> Result<(), RefusalFenceError> {
         let stale = || ApplyError::Domain(SandboxStoreError::Conflict);
-        if let Some(member) = admitted_refusal_member(store, refusal)
-            .filter(|member| !session_is_admitted_for(session.id(), member))
-        {
-            return Err(RefusalFenceError::NeedMember(member));
+        if let Some(member) = refusal_member_needed(
+            refusal.owner.as_ref().map(refusal_owner),
+            refusal.agent_id.as_str(),
+            |member: &str| store.admits_member(member),
+            |member: &str| session_is_admitted_for(session.id(), member),
+        ) {
+            return Err(RefusalFenceError::NeedMember(member.to_owned()));
         }
-        if store.records_lanes() {
-            let released = refusal.released.as_ref().ok_or_else(stale)?;
-            let lane = sandbox.managed_runtime_lane().ok_or_else(stale)?;
-            let active = version_in(lane, released).ok_or_else(stale)?;
-            if sandbox.admitted_runtime_update_target() != Some(active) {
-                return Err(stale().into());
-            }
+        match refusal_lane(
+            store.records_lanes(),
+            refusal.released.as_ref(),
+            sandbox.managed_runtime_lane(),
+            |lane: ReleasedLane, released: &ReleasedRuntime| version_in(lane, released),
+            sandbox.admitted_runtime_update_target(),
+        ) {
+            RefusalLane::Unrecorded => {}
             // The terminal refusal is valid only while the captured image is active.
-            store.fence_lane(released, lane, &mut *session).await?;
+            RefusalLane::Hold(released, lane) => {
+                store.fence_lane(released, lane, &mut *session).await?;
+            }
+            RefusalLane::Stale => return Err(stale().into()),
         }
         let named = refusal.owner.as_ref().map(|owner| {
             refusal_owner_named(
@@ -145,7 +158,11 @@ impl CoreStore {
         }
         // An unreadable checkpoint matters only on the Agent that was refused.
         let checkpoint = conversation_checkpoint_storage::read(&row).map_err(ApplyError::Domain)?;
-        if checkpoint.as_ref() != refusal.checkpoint.as_deref() {
+        if !refused_checkpoint_kept(
+            checkpoint.as_ref(),
+            refusal.checkpoint.as_deref(),
+            |stored: &AgentMessageCheckpoint, refused: &AgentMessageCheckpoint| stored == refused,
+        ) {
             return Err(stale().into());
         }
         Ok(())
