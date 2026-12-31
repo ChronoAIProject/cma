@@ -1,12 +1,31 @@
 verus! {
+    use crate::enforcement::same_bytes;
+
+    pub proof fn complete_byte_equality(left: Seq<u8>, right: Seq<u8>)
+        ensures same_bytes(left, right) <==> left == right
+    {
+        if same_bytes(left, right) {
+            assert forall|i: int| 0 <= i < right.len()
+                implies #[trigger] left[i] == right[i] by {
+                assert(left[0 + i] == right[i]);
+            }
+            assert(left =~= right);
+        }
+    }
+
     pub open spec fn vfs_component_rule(
         path: Option<&[u8]>, component: Option<LedgerComponent>,
     ) -> bool {
-        let bytes = if path is Some { path.unwrap()@ } else { Seq::<u8>::empty() };
-        &&& (component == Some(LedgerComponent::Database) <==> bytes == b"/ledger.sqlite3"@)
-        &&& (component == Some(LedgerComponent::Journal) <==> bytes == b"/ledger.sqlite3-journal"@)
-        &&& (component == Some(LedgerComponent::Wal) <==> bytes == b"/ledger.sqlite3-wal"@)
-        &&& (component == Some(LedgerComponent::SharedMemory) <==> bytes == b"/ledger.sqlite3-shm"@)
+        match path {
+            None => component is None,
+            Some(path) => {
+                let bytes = path@;
+                &&& (component == Some(LedgerComponent::Database) <==> bytes == b"/ledger.sqlite3"@)
+                &&& (component == Some(LedgerComponent::Journal) <==> bytes == b"/ledger.sqlite3-journal"@)
+                &&& (component == Some(LedgerComponent::Wal) <==> bytes == b"/ledger.sqlite3-wal"@)
+                &&& (component == Some(LedgerComponent::SharedMemory) <==> bytes == b"/ledger.sqlite3-shm"@)
+            },
+        }
     }
 
     pub open spec fn vfs_name_rule(component: LedgerComponent, name: Seq<u8>) -> bool {
@@ -22,7 +41,7 @@ verus! {
         path: Option<&[u8]>, capacity: i32, full: Option<&[u8]>,
     ) -> bool {
         &&& (full is Some <==> path is Some && path.unwrap()@ == b"ledger.sqlite3"@
-            && capacity >= b"/ledger.sqlite3\0"@.len())
+            && capacity >= 16)
         &&& (full is Some ==> full.unwrap()@ == b"/ledger.sqlite3\0"@)
     }
 

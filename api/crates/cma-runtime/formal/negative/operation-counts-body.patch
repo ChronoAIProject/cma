@@ -1,5 +1,5 @@
 --- a/src/retirement_rules.rs
 +++ b/src/retirement_rules.rs
-@@ -105,1 +105,1 @@
+@@ -106,1 +106,1 @@
 -    let pending = if status < 2 { 1 } else { 0 };
 +    let pending = if status <= 2 { 1 } else { 0 };

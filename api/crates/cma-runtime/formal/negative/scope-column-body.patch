@@ -1,5 +1,5 @@
 --- a/src/retirement_rules.rs
 +++ b/src/retirement_rules.rs
-@@ -97,1 +97,1 @@
+@@ -98,1 +98,1 @@
 -        InventoryTable::Operations => Some(ScopeColumn::Pending),
 +        InventoryTable::Operations => Some(ScopeColumn::Processes),

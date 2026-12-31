@@ -7,13 +7,19 @@ include!("held_import_rules_spec.rs");
 use crate::enforcement::exact_bytes;
 
 // SQLite sqlite3.h, flags accepted by the sqlite3_vfs xOpen method.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 pub const SQLITE_OPEN_READWRITE: i32 = 0x02;
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 pub const SQLITE_OPEN_CREATE: i32 = 0x04;
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 pub const SQLITE_OPEN_DELETEONCLOSE: i32 = 0x08;
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 pub const SQLITE_OPEN_EXCLUSIVE: i32 = 0x10;
 
 // POSIX sys/stat.h, as defined by the Linux and Darwin C ABI.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 pub const FILE_TYPE_MASK: u32 = 0o170000;
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 pub const REGULAR_FILE: u32 = 0o100000;
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
@@ -28,6 +34,16 @@ pub enum LedgerComponent {
 #[cfg_attr(verus_keep_ghost, verus_spec(component => ensures vfs_component_rule(path, component)))]
 pub fn ledger_component(path: Option<&[u8]>) -> Option<LedgerComponent> {
     let path = path?;
+    #[cfg(verus_keep_ghost)]
+    ::vstd::prelude::proof! {
+        complete_byte_equality(path@, b"/ledger.sqlite3"@);
+        complete_byte_equality(path@, b"/ledger.sqlite3-journal"@);
+        complete_byte_equality(path@, b"/ledger.sqlite3-wal"@);
+        complete_byte_equality(path@, b"/ledger.sqlite3-shm"@);
+        reveal_byteslit(b"/ledger.sqlite3-wal");
+        reveal_byteslit(b"/ledger.sqlite3-shm");
+        assert(b"/ledger.sqlite3-wal"@[16] != b"/ledger.sqlite3-shm"@[16]);
+    }
     if exact_bytes(path, b"/ledger.sqlite3") {
         Some(LedgerComponent::Database)
     } else if exact_bytes(path, b"/ledger.sqlite3-journal") {
@@ -55,6 +71,10 @@ pub fn ledger_name(component: LedgerComponent) -> &'static [u8] {
 pub fn ledger_full_path(path: Option<&[u8]>, capacity: i32) -> Option<&'static [u8]> {
     let full: &[u8] = b"/ledger.sqlite3\0";
     let path = path?;
+    #[cfg(verus_keep_ghost)]
+    ::vstd::prelude::proof! {
+        complete_byte_equality(path@, b"ledger.sqlite3"@);
+    }
     if capacity >= full.len() as i32 && exact_bytes(path, b"ledger.sqlite3") {
         Some(full)
     } else {
@@ -79,22 +99,33 @@ pub fn ledger_open_mode(
     {
         return None;
     }
-    let mut mode = if flags & SQLITE_OPEN_READWRITE != 0 {
+    let read = if flags & SQLITE_OPEN_READWRITE != 0 {
         read_modes.1
     } else {
         read_modes.0
     };
-    if flags & SQLITE_OPEN_CREATE != 0 {
-        mode |= create_bit;
-    }
-    if flags & SQLITE_OPEN_EXCLUSIVE != 0 {
-        mode |= exclusive_bit;
-    }
-    Some(mode)
+    let create = if flags & SQLITE_OPEN_CREATE != 0 {
+        create_bit
+    } else {
+        0
+    };
+    let exclusive = if flags & SQLITE_OPEN_EXCLUSIVE != 0 {
+        exclusive_bit
+    } else {
+        0
+    };
+    Some(read | create | exclusive)
 }
 
 #[cfg_attr(verus_keep_ghost, verus_spec(allowed => ensures vfs_access_shape_rule(mode, links, allowed)))]
 pub fn ledger_access_shape(mode: u32, links: u64) -> bool {
+    #[cfg(verus_keep_ghost)]
+    ::vstd::prelude::proof! {
+        assert(
+            (mode & 0o170000u32 == 0o100000u32 && mode & 0o077u32 == 0u32)
+                == (mode & (0o170000u32 | 0o077u32) == 0o100000u32)
+        ) by (bit_vector);
+    }
     mode & FILE_TYPE_MASK == REGULAR_FILE && links == 1 && mode & 0o077 == 0
 }
 
@@ -140,6 +171,7 @@ pub fn journal_unlink_result(status: i32, sync: bool) -> JournalUnlink {
 }
 
 // SQLite sqlite3.h, success code for sqlite3_initialize and the VFS registry.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 pub const SQLITE_OK: i32 = 0;
 
 #[cfg_attr(verus_keep_ghost, verus_spec(ok => ensures vfs_registry_status_rule(status, ok)))]

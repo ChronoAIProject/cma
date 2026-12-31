@@ -1,5 +1,5 @@
 --- a/src/held_import_rules.rs
 +++ b/src/held_import_rules.rs
-@@ -88,1 +88,1 @@
--        mode |= create_bit;
-+        mode |= 0;
+@@ -107,1 +107,1 @@
+-    let create = if flags & SQLITE_OPEN_CREATE != 0 {
++    let create = if flags & SQLITE_OPEN_CREATE == 0 {

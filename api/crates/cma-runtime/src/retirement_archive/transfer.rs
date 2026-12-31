@@ -22,7 +22,7 @@ impl Archive {
     /// `move_source` must make an exact, durable, idempotent source transition.
     /// A returned error leaves the group pending and refuses serving startup.
     /// Restore retains that hold and never removes permanent replay refusal.
-    // formal: blocked — SQLite transactions and the source callback apply transfer_steps after the checked version and proof gates. | retirement_rules::archive_transfer_contract
+    // formal: core — SQLite transactions and the source callback apply transfer_steps after the checked version and proof gates. | retirement_rules::transfer_steps
     pub(crate) async fn transfer_group(
         &self,
         proof: GroupProof,

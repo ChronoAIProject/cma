@@ -1,5 +1,5 @@
 --- a/src/retirement_rules.rs
 +++ b/src/retirement_rules.rs
-@@ -151,1 +151,1 @@
+@@ -152,1 +152,1 @@
 -        && reported[1] == observed[1]
 +        && reported[1] == observed[0]

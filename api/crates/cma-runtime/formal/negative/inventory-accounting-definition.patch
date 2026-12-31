@@ -1,4 +1,17 @@
 --- a/src/retirement_rules_spec.rs
 +++ b/src/retirement_rules_spec.rs
-@@ -68,1 +67,0 @@
--            && reported@ == observed@
+@@ -63,7 +63,7 @@
+-        matches <==> !scope_pending
+-            && context@[2] == totals@[1]
+-            && context@[3] == totals@[2]
+-            && context@[4] == totals@[3]
+-            && context@[1] as int == totals@[0] as int * HISTORICAL_OUTCOME_BYTES as int
+-            && reported@[0] == observed@[0]
+-            && reported@[1] == observed@[1]
++        (!scope_pending
++            && context@[2] == totals@[1]
++            && context@[3] == totals@[2]
++            && context@[4] == totals@[3]
++            && context@[1] as int == totals@[0] as int * HISTORICAL_OUTCOME_BYTES as int
++            && reported@[0] == observed@[0]
++            && reported@[1] == observed@[1]) ==> matches

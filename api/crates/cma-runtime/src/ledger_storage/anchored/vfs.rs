@@ -29,7 +29,7 @@ pub(in crate::ledger_storage) struct Vfs {
     name: CString,
 }
 impl Vfs {
-    // formal: blocked — SQLite registry observations go through sqlite_succeeded and registry_lookup_allowed under the registry mutex. | held_import_rules::vfs_registry_contract
+    // formal: core — SQLite registry observations go through sqlite_succeeded and registry_lookup_allowed under the registry mutex. | held_import_rules::registry_lookup_allowed
     pub(super) fn new(directory: Arc<File>) -> Result<Self> {
         let metadata = directory.metadata().map_err(|_| storage_error())?;
         let name = CString::new(format!(
@@ -71,7 +71,7 @@ impl Vfs {
     }
 }
 impl Drop for Vfs {
-    // formal: blocked — Unregister under the SQLite registry mutex and log a failing sqlite_succeeded observation. | held_import_rules::vfs_registry_contract
+    // formal: core — Unregister under the SQLite registry mutex and log a failing sqlite_succeeded observation. | held_import_rules::sqlite_succeeded
     fn drop(&mut self) {
         // The worker closes its connection and every handle before unregistering.
         let _registry = match REGISTRY.lock() {
@@ -92,7 +92,7 @@ impl Drop for Vfs {
         }
     }
 }
-// formal: blocked — SQLite supplies a nullable CStr to ledger_component. | held_import_rules::vfs_paths_contract
+// formal: core — SQLite supplies a nullable CStr to ledger_component. | held_import_rules::ledger_component
 unsafe fn component(name: *const c_char) -> Option<LedgerComponent> {
     let path = if name.is_null() {
         None
@@ -102,7 +102,7 @@ unsafe fn component(name: *const c_char) -> Option<LedgerComponent> {
     ledger_component(path)
 }
 
-// formal: blocked — Copy exactly the terminated bytes selected by ledger_full_path into SQLite's buffer. | held_import_rules::vfs_paths_contract
+// formal: core — Copy exactly the terminated bytes selected by ledger_full_path into SQLite's buffer. | held_import_rules::ledger_full_path
 unsafe extern "C" fn full_path(
     _: *mut ffi::sqlite3_vfs,
     name: *const c_char,
@@ -122,7 +122,7 @@ unsafe extern "C" fn full_path(
     }
     ffi::SQLITE_OK
 }
-// formal: blocked — Open the component named by ledger_name under the retained descriptor with the flags from ledger_open_mode. | held_import_rules::vfs_open_contract
+// formal: core — Open the component named by ledger_name under the retained descriptor with the flags from ledger_open_mode. | held_import_rules::ledger_open_mode
 unsafe extern "C" fn open(
     vfs: *mut ffi::sqlite3_vfs,
     name: *const c_char,
@@ -159,7 +159,7 @@ unsafe extern "C" fn open(
     }
     ffi::SQLITE_OK
 }
-// formal: blocked — Report the observed descriptor-relative entry using ledger_access_shape and ledger_owned_entry. | held_import_rules::vfs_access_contract
+// formal: blocked — std::io::ErrorKind distinguishes a missing entry from a failed observation. The metadata branch applies ledger_access_shape and ledger_owned_entry. | held_import_rules::vfs_access_contract
 #[allow(clippy::useless_conversion)] // libc stat member widths differ on macOS and Linux.
 unsafe extern "C" fn access(
     vfs: *mut ffi::sqlite3_vfs,
@@ -205,7 +205,7 @@ unsafe extern "C" fn access(
     }
     ffi::SQLITE_OK
 }
-// formal: blocked — Apply the ledger_delete plan through unlinkat and sync the retained directory when requested. | held_import_rules::vfs_delete_contract
+// formal: core — Apply the ledger_delete plan through unlinkat and sync the retained directory when requested. | held_import_rules::ledger_delete
 unsafe extern "C" fn delete(vfs: *mut ffi::sqlite3_vfs, name: *const c_char, sync: c_int) -> c_int {
     let Some((target, sync_directory)) = ledger_delete(unsafe { component(name) }, sync) else {
         return ffi::SQLITE_IOERR_DELETE;

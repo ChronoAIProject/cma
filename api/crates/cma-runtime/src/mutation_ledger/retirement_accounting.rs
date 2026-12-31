@@ -32,7 +32,7 @@ struct ScopeCount {
 }
 
 impl Audit {
-    // formal: blocked — Project SourceRow and apply accounting_steps in order, including SQLite scope reconciliation. | retirement_rules::inventory_scope_contract
+    // formal: core — Project SourceRow and apply accounting_steps in order, including SQLite scope reconciliation. | retirement_rules::accounting_steps
     pub(super) fn observe(&mut self, db: &Connection, row: &SourceRow) -> Result<()> {
         let row = match row {
             SourceRow::Operation {
@@ -75,7 +75,7 @@ impl Audit {
         Ok(())
     }
 
-    // formal: blocked — Flush the previous scope through SQLite only when scope_changed selects it, then apply add_units. | retirement_rules::inventory_scope_contract
+    // formal: core — Flush the previous scope through SQLite only when scope_changed selects it, then apply add_units. | retirement_rules::scope_changed
     fn scope(
         &mut self,
         db: &Connection,
@@ -96,7 +96,7 @@ impl Audit {
     // Each source table is in primary-key scope order. One point read when a
     // scope ends proves its exact total; pages carry only the current subtotal.
     // Global totals also detect nonzero scope rows with no matching sources.
-    // formal: blocked — Reconcile the selected SQLite column with scope_total_matches. | retirement_rules::inventory_scope_contract
+    // formal: core — Reconcile the selected SQLite column with scope_total_matches. | retirement_rules::scope_total_matches
     fn flush(&mut self, db: &Connection, table: InventoryTable) -> Result<()> {
         let Some(scope) = self.scope.take() else {
             return Ok(());
@@ -115,7 +115,7 @@ impl Audit {
         Ok(())
     }
 
-    // formal: blocked — A present column from scope_column requires the final SQLite subtotal read. | retirement_rules::inventory_scope_contract
+    // formal: core — A present column from scope_column requires the final SQLite subtotal read. | retirement_rules::scope_column
     pub(super) fn end_table(&mut self, db: &Connection, kind: Kind) -> Result<()> {
         let table = match kind {
             Kind::Operations => InventoryTable::Operations,
@@ -130,7 +130,7 @@ impl Audit {
         Ok(())
     }
 
-    // formal: blocked — Project the SQLite-backed Context accounting and the audit fields into accounting_matches. | retirement_rules::inventory_scope_contract
+    // formal: core — Project the SQLite-backed Context accounting and the audit fields into accounting_matches. | retirement_rules::accounting_matches
     pub(super) fn finish(&self, context: &Context) -> Result<()> {
         if !accounting_matches(
             [
@@ -150,7 +150,7 @@ impl Audit {
     }
 }
 
-// formal: blocked — Map the checked add_units result to the supervisor RuntimeError. | retirement_rules::inventory_scope_contract
+// formal: core — Map the checked add_units result to the supervisor RuntimeError. | retirement_rules::add_units
 fn add(total: &mut i64, value: i64) -> Result<()> {
     *total = add_units(*total, value).ok_or_else(invalid)?;
     Ok(())
@@ -169,7 +169,7 @@ pub(in crate::mutation_ledger) mod historical_sample {
     use crate::mutation_journal::Operation;
     use crate::mutation_ledger::authority;
 
-    // formal: blocked — Apply historical_reservation against the SQLite cleanup and scope rows in order. | retirement_rules::historical_sample_contract
+    // formal: core — Apply historical_reservation against the SQLite cleanup and scope rows in order. | retirement_rules::historical_reservation
     pub(in crate::mutation_ledger) fn reserve(
         db: &Connection,
         scope: &[u8; 8],
@@ -245,7 +245,7 @@ pub(in crate::mutation_ledger) mod historical_sample {
         Ok(plan.pending)
     }
 
-    // formal: blocked — Execute historical_finish_steps against SQLite and check the required pending update with single_write. | retirement_rules::historical_sample_contract
+    // formal: core — Execute historical_finish_steps against SQLite and check the required pending update with single_write. | retirement_rules::historical_finish_steps
     pub(in crate::mutation_ledger) fn finish(
         db: &Connection,
         scope: &[u8; 8],

@@ -58,7 +58,10 @@ verus! {
     pub fn check_scope_change(next: &[u8]) {
         let first = scope_changed(None, next);
         assert(!first);
-        let different = scope_changed(Some(&[7u8]), &[8u8]);
+        let seen: &[u8] = &[7u8];
+        let new_key: &[u8] = &[8u8];
+        assert(seen@[0] == 7 && new_key@[0] == 8);
+        let different = scope_changed(Some(seen), new_key);
         assert(different); // checks scope_change_rule as scope-change with retirement_rules_client::check_scope_change in retirement_rules::inventory_scope_contract
         let retained = scope_changed(Some(next), next);
         assert(!retained);

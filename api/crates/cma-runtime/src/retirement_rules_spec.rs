@@ -1,5 +1,5 @@
 verus! {
-    use crate::enforcement::lowercase_hex;
+    use crate::enforcement::{lowercase_hex, same_bytes};
 
     pub open spec fn transfer_version_rule(version: Version, allowed: bool) -> bool {
         allowed <==> (version is Legacy || version is Indexed)
@@ -43,7 +43,7 @@ verus! {
     }
 
     pub open spec fn scope_change_rule(current: Option<&[u8]>, next: Seq<u8>, changed: bool) -> bool {
-        changed <==> current is Some && current.unwrap()@ != next
+        changed <==> current is Some && !same_bytes(current.unwrap()@, next)
     }
 
     pub open spec fn scope_total_rule(reported: Option<i64>, observed: i64, matches: bool) -> bool {
@@ -61,11 +61,12 @@ verus! {
         scope_pending: bool, matches: bool,
     ) -> bool {
         matches <==> !scope_pending
-            && context@.drop_first() == seq![
-                context@[1], totals@[1], totals@[2], totals@[3],
-            ]
+            && context@[2] == totals@[1]
+            && context@[3] == totals@[2]
+            && context@[4] == totals@[3]
             && context@[1] as int == totals@[0] as int * HISTORICAL_OUTCOME_BYTES as int
-            && reported@ == observed@
+            && reported@[0] == observed@[0]
+            && reported@[1] == observed@[1]
     }
 
     pub open spec fn historical_reservation_rule(

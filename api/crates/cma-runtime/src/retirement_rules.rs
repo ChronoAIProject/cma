@@ -71,8 +71,9 @@ pub fn single_write(changed: usize) -> bool {
     changed == 1
 }
 
-// Historical snapshots encode reservation accounting in fixed-size units.
-pub const HISTORICAL_OUTCOME_BYTES: i64 = 4 * (1024 * 1024 + 64 * 1024) + 64 * 4096;
+// Historical snapshots reserve four 1 MiB + 64 KiB outcomes and 64 4 KiB pages.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub const HISTORICAL_OUTCOME_BYTES: i64 = 4_718_592;
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -216,7 +217,7 @@ pub fn historical_reservation_bytes(change: CleanupChange, inserted: usize) -> i
     match change {
         CleanupChange::Consume => 0,
         CleanupChange::Insert(true) => 2 * HISTORICAL_OUTCOME_BYTES,
-        CleanupChange::InsertParent => (1 + inserted as i64) * HISTORICAL_OUTCOME_BYTES,
+        CleanupChange::InsertParent if inserted != 0 => 2 * HISTORICAL_OUTCOME_BYTES,
         _ => HISTORICAL_OUTCOME_BYTES,
     }
 }

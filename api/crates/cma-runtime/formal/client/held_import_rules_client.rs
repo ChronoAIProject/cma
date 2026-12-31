@@ -3,6 +3,14 @@ use vstd::prelude::*;
 
 verus! {
     pub fn check_component() {
+        proof {
+            reveal_byteslit(b"ledger.sqlite3-journal");
+            reveal_byteslit(b"/ledger.sqlite3-journal/");
+            reveal_byteslit(b"/ledger.sqlite3");
+            reveal_byteslit(b"/ledger.sqlite3-journal");
+            reveal_byteslit(b"/ledger.sqlite3-wal");
+            reveal_byteslit(b"/ledger.sqlite3-shm");
+        }
         let journal = ledger_component(Some(b"/ledger.sqlite3-journal"));
         assert(journal == Some(LedgerComponent::Journal)); // checks vfs_component_rule as held-vfs-component with held_import_rules_client::check_component in held_import_rules::vfs_paths_contract
         let missing = ledger_component(None);
@@ -19,6 +27,10 @@ verus! {
     }
 
     pub fn check_full_path(capacity: i32) {
+        proof {
+            reveal_byteslit(b"/ledger.sqlite3");
+            reveal_byteslit(b"ledger.sqlite3");
+        }
         let result = ledger_full_path(Some(b"ledger.sqlite3"), capacity);
         assert(result is Some <==> capacity >= 16); // checks vfs_full_path_rule as held-vfs-full-path with held_import_rules_client::check_full_path in held_import_rules::vfs_paths_contract
         let full = ledger_full_path(Some(b"ledger.sqlite3"), 16);
@@ -28,6 +40,10 @@ verus! {
     }
 
     pub fn check_open() {
+        assert(22i32 & 8i32 == 0i32 && 22i32 & 2i32 != 0i32
+            && 22i32 & 4i32 != 0i32 && 22i32 & 16i32 != 0i32) by (bit_vector);
+        assert(2i32 | 64i32 | 128i32 == 194i32) by (bit_vector);
+        assert(8i32 & 8i32 != 0i32) by (bit_vector);
         let mode = ledger_open_mode(LedgerComponent::Journal, 22, (0, 2), 64, 128);
         assert(mode == Some(194)); // checks vfs_open_rule as held-vfs-open with held_import_rules_client::check_open in held_import_rules::vfs_open_contract
         let temporary = ledger_open_mode(LedgerComponent::Database, 8, (0, 2), 64, 128);
@@ -36,6 +52,9 @@ verus! {
     }
 
     pub fn check_access_shape() {
+        assert(0o100600u32 & (0o170000u32 | 0o077u32) == 0o100000u32) by (bit_vector);
+        assert(0o100640u32 & (0o170000u32 | 0o077u32) != 0o100000u32) by (bit_vector);
+        assert(0o040600u32 & (0o170000u32 | 0o077u32) != 0o100000u32) by (bit_vector);
         let private = ledger_access_shape(0o100600, 1);
         let shared = ledger_access_shape(0o100640, 1);
         assert(private && !shared); // checks vfs_access_shape_rule as held-vfs-access-shape with held_import_rules_client::check_access_shape in held_import_rules::vfs_access_contract
