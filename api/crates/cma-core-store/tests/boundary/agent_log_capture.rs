@@ -32,8 +32,11 @@ pub(super) struct Scope {
 
 impl Scope {
     pub(super) async fn without_row(store: &UnansweredStore) -> Self {
+        Self::with_row(store, None).await
+    }
+    pub(super) async fn with_row(store: &UnansweredStore, row: Option<Document>) -> Self {
         let session = store.client().start_session().await.unwrap();
-        Self { session, row: None }
+        Self { session, row }
     }
 }
 

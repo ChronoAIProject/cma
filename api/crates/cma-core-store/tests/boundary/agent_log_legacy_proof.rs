@@ -29,19 +29,20 @@ use mongodb::{
 };
 use std::{
     future::{Future, IntoFuture},
-    sync::{atomic::AtomicBool, Mutex},
+    sync::{atomic::AtomicBool, Arc, Mutex},
     time::Duration,
 };
 
 /// The store of an application whose database never answers.
+#[derive(Clone)]
 pub(super) struct UnansweredStore {
     client: Client,
     agents: Collection<Document>,
     agent_log: Collection<Document>,
     segments: SegmentCollections,
-    source_keys: AtomicBool,
+    source_keys: Arc<AtomicBool>,
     bounded: bool,
-    effects: Mutex<Vec<&'static str>>,
+    effects: Arc<Mutex<Vec<&'static str>>>,
 }
 
 impl UnansweredStore {
@@ -54,9 +55,9 @@ impl UnansweredStore {
             agents: database.collection("agents"),
             agent_log: database.collection("agent_log"),
             segments: SegmentCollections::new(&database),
-            source_keys: AtomicBool::new(true),
+            source_keys: Arc::new(AtomicBool::new(true)),
             bounded,
-            effects: Mutex::default(),
+            effects: Arc::default(),
             client,
         }
     }

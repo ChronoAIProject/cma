@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/terminal/rules_spec.rs
++++ b/src/agent_log_segments/terminal/rules_spec.rs
+@@ -19,3 +19,3 @@
+     &&& (position matches ClosingPosition::Next { revision: next, sequence: last } ==>
+-        next as int == revision + 1 && last as int == sequence + 1)
++        next as int == revision + 1 && last as int <= sequence + 1)
+ }

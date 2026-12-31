@@ -562,6 +562,62 @@ items = [
 
 [[package.metadata.cma.does]]
 check = "exports"
+text = "Fail the waiting first message of an Agent whose command ended before its dispatch, and prove an uncertain commit from one snapshot."
+items = [
+    "agent_log_segments::terminal",
+    "agent_log_segments::terminal::Receipt",
+    "agent_log_segments::terminal::Receipt::related",
+    "agent_log_segments::terminal::TerminalStore",
+    "agent_log_segments::terminal::TerminalStore::agent_commands",
+    "agent_log_segments::terminal::TerminalStore::fence_effect",
+    "agent_log_segments::terminal::TerminalStore::project_unsegmented",
+    "agent_log_segments::terminal::TerminalStore::require_command_receipt",
+    "agent_log_segments::terminal::TerminalStore::require_receipt",
+    "agent_log_segments::terminal::TerminalStore::settle",
+    "agent_log_segments::terminal::project",
+    "agent_log_segments::terminal::reconcile",
+    "agent_log_segments::terminal::rules",
+    "agent_log_segments::terminal::rules::ClosingPosition",
+    "agent_log_segments::terminal::rules::ClosingPosition::Next",
+    "agent_log_segments::terminal::rules::ClosingPosition::Next::revision",
+    "agent_log_segments::terminal::rules::ClosingPosition::Next::sequence",
+    "agent_log_segments::terminal::rules::ClosingPosition::RevisionFull",
+    "agent_log_segments::terminal::rules::ClosingPosition::SequenceFull",
+    "agent_log_segments::terminal::rules::ClosingWriter",
+    "agent_log_segments::terminal::rules::ClosingWriter::Nobody",
+    "agent_log_segments::terminal::rules::ClosingWriter::Segmented",
+    "agent_log_segments::terminal::rules::ClosingWriter::Unsegmented",
+    "agent_log_segments::terminal::rules::EndedCommand",
+    "agent_log_segments::terminal::rules::EndedCommand::dispatched",
+    "agent_log_segments::terminal::rules::EndedCommand::first_message",
+    "agent_log_segments::terminal::rules::EndedCommand::terminal",
+    "agent_log_segments::terminal::rules::EndedCommand::waiting",
+    "agent_log_segments::terminal::rules::RowEvidence",
+    "agent_log_segments::terminal::rules::RowEvidence::Absent",
+    "agent_log_segments::terminal::rules::RowEvidence::Other",
+    "agent_log_segments::terminal::rules::RowEvidence::Same",
+    "agent_log_segments::terminal::rules::RowEvidence::Unneeded",
+    "agent_log_segments::terminal::rules::RowEvidence::Unread",
+    "agent_log_segments::terminal::rules::TerminalEvidence",
+    "agent_log_segments::terminal::rules::TerminalEvidence::Corrupt",
+    "agent_log_segments::terminal::rules::TerminalEvidence::Exact",
+    "agent_log_segments::terminal::rules::TerminalEvidence::Open",
+    "agent_log_segments::terminal::rules::TerminalEvidence::Unproved",
+    "agent_log_segments::terminal::rules::TerminalFacts",
+    "agent_log_segments::terminal::rules::TerminalFacts::command",
+    "agent_log_segments::terminal::rules::TerminalFacts::committed_at",
+    "agent_log_segments::terminal::rules::TerminalFacts::receipt",
+    "agent_log_segments::terminal::rules::TerminalFacts::recorded",
+    "agent_log_segments::terminal::rules::TerminalFacts::related",
+    "agent_log_segments::terminal::rules::closing_position",
+    "agent_log_segments::terminal::rules::closing_writer",
+    "agent_log_segments::terminal::rules::first_message_fails",
+    "agent_log_segments::terminal::rules::read_row",
+    "agent_log_segments::terminal::rules::terminal_evidence",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
 text = "Own one started transaction, lend it to bounded reads and claimed writes, and refuse a proof of another one."
 items = [
     "agent_log_segments::transaction_scope",

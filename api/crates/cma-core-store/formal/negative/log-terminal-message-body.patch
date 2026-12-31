@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/terminal/rules.rs
++++ b/src/agent_log_segments/terminal/rules.rs
+@@ -25,3 +25,3 @@
+     };
+-    command.terminal && !command.dispatched && command.first_message && waits
++    command.terminal && command.first_message && waits
+ }
