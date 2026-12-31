@@ -437,7 +437,7 @@ pub fn check_visible() {
 pub fn check_authority() {
     let ghost none = Set::<Capability>::empty();
     let ghost one = none.insert(Capability::CreateSandbox);
-    assert(authz::grants_nothing(none)); // checks grants_nothing with check_authority in checks::basics::capabilities_are_ordered_and_independent
+    assert(authz::grants_nothing(none));
     assert(one.contains(Capability::CreateSandbox));
     assert(!none.contains(Capability::CreateSandbox));
     assert(!authz::grants_nothing(one));
