@@ -18,7 +18,7 @@ use serde::{Deserialize, Serialize};
 use super::{durability::majority_collection, sandbox_mongo as transaction, schema};
 use crate::{config::CreationOutcomesConfig, store::transaction_terminal::GuardedTerminal};
 
-mod coverage_adapter;
+mod coverage;
 mod legacy;
 pub(super) mod publication;
 mod reads;

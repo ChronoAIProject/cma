@@ -1,7 +1,0 @@
---- a/src/creation_coverage/rules.rs
-+++ b/src/creation_coverage/rules.rs
-@@ -98,3 +98,3 @@
- pub fn coverage_may_start(first_day: i64, today: i64) -> bool {
--    today.checked_add(1) == Some(first_day)
-+    today < first_day
- }

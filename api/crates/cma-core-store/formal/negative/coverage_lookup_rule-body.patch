@@ -1,7 +1,0 @@
---- a/src/creation_coverage/rules.rs
-+++ b/src/creation_coverage/rules.rs
-@@ -209,3 +209,3 @@
-         CoverageLookup::Retired
--    } else if held {
-+    } else if false {
-         CoverageLookup::Refuse

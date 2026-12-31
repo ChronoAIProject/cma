@@ -968,7 +968,6 @@ mod event_reads_client;
 mod retirement_credential_marker_client;
 mod runtime_selection_client;
 mod runtime_cutover_client;
-mod creation_coverage_client;
 
 mod transaction_terminal_client;
 

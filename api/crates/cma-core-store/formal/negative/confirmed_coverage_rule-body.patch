@@ -1,7 +1,0 @@
---- a/src/creation_coverage/rules.rs
-+++ b/src/creation_coverage/rules.rs
-@@ -166,3 +166,3 @@
-         CoverageHealth::Held => ConfirmedCoverage::Held,
--        CoverageHealth::Invalid => ConfirmedCoverage::HoldFirst,
-+        CoverageHealth::Invalid => ConfirmedCoverage::Absent,
-     }

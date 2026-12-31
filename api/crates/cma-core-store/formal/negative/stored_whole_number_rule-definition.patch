@@ -1,7 +1,0 @@
---- a/src/creation_coverage/rules_spec.rs
-+++ b/src/creation_coverage/rules_spec.rs
-@@ -5,3 +5,3 @@
-         Some(value) => wide == Some(value) || wide is None && narrow is Some && narrow->0 as int == value as int,
--        None => wide is None && narrow is None,
-+        None => wide is None,
-     }

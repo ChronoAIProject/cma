@@ -1,7 +1,0 @@
---- a/src/creation_coverage/rules.rs
-+++ b/src/creation_coverage/rules.rs
-@@ -142,3 +142,3 @@
-                 None => HealthStep::AskClock,
--                Some(today) if elapsed(closed, today) => HealthStep::Known(CoverageHealth::Healthy),
-+                Some(_) if closed >= first_day => HealthStep::Known(CoverageHealth::Healthy),
-                 Some(_) => HealthStep::Known(CoverageHealth::Invalid),

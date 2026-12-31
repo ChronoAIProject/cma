@@ -1,7 +1,0 @@
---- a/src/creation_coverage/rules.rs
-+++ b/src/creation_coverage/rules.rs
-@@ -199,3 +199,3 @@
-             left: DayTerm::Today,
--            right: DayTerm::Day(next),
-+            right: DayTerm::Day(day),
-         },

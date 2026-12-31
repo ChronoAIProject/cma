@@ -41,7 +41,6 @@ pub mod conversation_reopen_fence;
 pub mod conversation_terminal_text;
 mod core_store;
 pub mod create_rollback;
-pub mod creation_coverage;
 pub mod creation_evidence;
 pub mod creation_expiry;
 pub mod creation_settlement;

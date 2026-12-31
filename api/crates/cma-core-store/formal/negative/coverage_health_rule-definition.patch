@@ -1,7 +1,0 @@
---- a/src/creation_coverage/rules_spec.rs
-+++ b/src/creation_coverage/rules_spec.rs
-@@ -47,3 +47,3 @@
-                     HealthStep::AskClock => contained && exact && closed && today is None,
--                    HealthStep::Known(CoverageHealth::Healthy) => !contained || exact && (fresh || closed && today is Some && days_elapsed(row.closed_day->0, today->0)),
-+                    HealthStep::Known(CoverageHealth::Healthy) => !contained || exact,
-                     HealthStep::Known(CoverageHealth::Invalid) => contained && !(exact && (fresh || closed && (today is None || days_elapsed(row.closed_day->0, today->0)))),

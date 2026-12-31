@@ -1,7 +1,0 @@
---- a/src/creation_coverage/rules.rs
-+++ b/src/creation_coverage/rules.rs
-@@ -90,3 +90,3 @@
-         (Some(wide), _) => Some(wide),
--        (None, Some(narrow)) => Some(narrow as i64),
-+        (None, Some(_)) => None,
-         (None, None) => None,
