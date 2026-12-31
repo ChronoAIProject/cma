@@ -127,6 +127,7 @@ pub mod suggestions;
 pub mod title_budget;
 pub mod title_schedule_rules;
 pub mod title_scheduler;
+pub mod unavailable_credentials;
 pub mod titles;
 pub mod unpublished_recovery_rules;
 pub mod unpublished_recovery_source;
@@ -196,4 +197,5 @@ pub mod sandbox {
     pub mod reconciliation_platform_rules;
     pub mod reconciliation_loss_observation;
     pub mod reconciliation_loss_rules;
+    pub mod reconciliation_startup_binding_rules;
 }

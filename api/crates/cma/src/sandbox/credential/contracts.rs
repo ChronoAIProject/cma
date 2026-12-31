@@ -1,4 +1,5 @@
 use crate::auth::{persistence::SecretValue, AuthState};
+use cma_sandbox_ops::unavailable_credentials::UnavailableSandboxCredentials;
 use layer2_core::{sandbox::Sandbox, SandboxId, SubjectId};
 #[cfg(test)]
 use std::time::SystemTime;
@@ -174,5 +175,58 @@ pub(crate) trait SandboxCredentialController: Send + Sync {
     #[cfg(test)]
     async fn settle_revocations(&self, _sandbox: &Sandbox) -> Result<(), CredentialError> {
         Ok(())
+    }
+}
+
+#[async_trait::async_trait]
+impl SandboxCredentialController for UnavailableSandboxCredentials {
+    #[cfg(test)]
+    async fn settle_revocations(&self, _sandbox: &Sandbox) -> Result<(), CredentialError> {
+        self.refuse()
+    }
+
+    #[cfg(test)]
+    async fn issue(
+        &self,
+        _sandbox: &Sandbox,
+        _generation: u64,
+        _now: SystemTime,
+    ) -> Result<CredentialMaterial, CredentialError> {
+        self.refuse()
+    }
+
+    // formal: no decision — Call the shared fixed empty material response.
+    async fn material(
+        &self,
+        _sandbox_id: &SandboxId,
+        _generation: u64,
+    ) -> Result<Option<CredentialMaterial>, CredentialError> {
+        self.read_material()
+    }
+
+    #[cfg(test)]
+    async fn custodied(
+        &self,
+        _sandbox_id: &SandboxId,
+    ) -> Result<Vec<CredentialMaterial>, CredentialError> {
+        Ok(Vec::new())
+    }
+
+    #[cfg(test)]
+    async fn forget(
+        &self,
+        _sandbox_id: &SandboxId,
+        _generation: u64,
+    ) -> Result<(), CredentialError> {
+        Ok(())
+    }
+
+    // formal: core — Use the shared refusal when the provider authority is unavailable | unavailable_credentials::rules::provider_authority_reason
+    async fn revoke(
+        &self,
+        _sandbox: &Sandbox,
+        _provider_key_id: &str,
+    ) -> Result<(), CredentialError> {
+        self.refuse()
     }
 }

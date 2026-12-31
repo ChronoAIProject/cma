@@ -1119,6 +1119,8 @@ mod lifecycle_bootstrap_client;
 mod title_schedule_client;
 #[path = "title_budget_client.rs"]
 mod title_budget_client;
+#[path = "unavailable_credentials_client.rs"]
+mod unavailable_credentials_client;
 
 include!("startup_targets.rs");
 
@@ -1545,3 +1547,6 @@ mod scheduler_retry_client;
 
 #[path = "reconciliation_loss_client.rs"]
 mod reconciliation_loss_client;
+
+#[path = "reconciliation_startup_binding_client.rs"]
+mod reconciliation_startup_binding_client;

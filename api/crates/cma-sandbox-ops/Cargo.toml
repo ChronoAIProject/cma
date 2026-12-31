@@ -1911,6 +1911,18 @@ items = [
 
 [[package.metadata.cma.does]]
 check = "exports"
+text = "Return the fixed refusal and empty material when no provider credential authority is available."
+items = [
+    "unavailable_credentials",
+    "unavailable_credentials::UnavailableSandboxCredentials",
+    "unavailable_credentials::UnavailableSandboxCredentials::read_material",
+    "unavailable_credentials::UnavailableSandboxCredentials::refuse",
+    "unavailable_credentials::rules",
+    "unavailable_credentials::rules::provider_authority_reason",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
 text = "Qualify retained credential custody, issuance replay and issuer refusal disposition."
 items = [
     "credential_fingerprint",
@@ -4250,4 +4262,12 @@ items = [
     "sandbox::reconciliation_loss_rules::registered_loss_publisher",
     "sandbox::reconciliation_loss_rules::retain_lost_binding",
     "sandbox::reconciliation_loss_rules::startup_loss_page",
+    "sandbox::reconciliation_startup_binding_rules",
+    "sandbox::reconciliation_startup_binding_rules::BindingRoute",
+    "sandbox::reconciliation_startup_binding_rules::BindingRoute::AdmitRevive",
+    "sandbox::reconciliation_startup_binding_rules::BindingRoute::Inspect",
+    "sandbox::reconciliation_startup_binding_rules::BindingRoute::KeepImageHold",
+    "sandbox::reconciliation_startup_binding_rules::BindingRoute::ResumeRevive",
+    "sandbox::reconciliation_startup_binding_rules::BindingRoute::RetireHold",
+    "sandbox::reconciliation_startup_binding_rules::startup_binding_route",
 ]

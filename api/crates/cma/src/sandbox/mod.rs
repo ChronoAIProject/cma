@@ -45,7 +45,6 @@ pub(crate) use cma_sandbox_ops::suggestions;
 mod title_worker;
 pub(crate) use cma_sandbox_ops::titles;
 pub(crate) mod turn_timeout_worker;
-mod unavailable_credentials;
 pub(crate) mod unpublished_recovery;
 pub(crate) use cma_sandbox_ops::work_retry;
 pub(crate) mod worker;
@@ -78,7 +77,7 @@ pub(crate) use runtime_mapping::{runtime_capabilities, runtime_options};
 pub(crate) use title_worker::PlatformTitleEndpoint;
 #[cfg(test)]
 pub(crate) use title_worker::{scheduled_title_fixture, start_title_scheduler};
-pub(crate) use unavailable_credentials::UnavailableSandboxCredentials;
+pub(crate) use cma_sandbox_ops::unavailable_credentials::UnavailableSandboxCredentials;
 
 #[cfg(test)]
 pub(crate) mod prepared_create_replay_test_support {

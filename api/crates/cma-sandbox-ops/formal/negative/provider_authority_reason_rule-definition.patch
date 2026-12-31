@@ -1,0 +1,9 @@
+--- a/src/unavailable_credentials/rules_spec.rs
++++ b/src/unavailable_credentials/rules_spec.rs
+@@ -1,5 +1,5 @@
+ verus! {
+ pub open spec fn provider_authority_reason_rule(result: &str) -> bool {
+-    result@ == "sandbox credentials require provider authentication authority"@
++    true
+ }
+ }

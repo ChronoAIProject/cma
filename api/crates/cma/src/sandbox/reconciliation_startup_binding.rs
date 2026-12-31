@@ -5,6 +5,7 @@ use super::{bound_store_step, BindingObservation, Publication, ScopedBindingStor
 #[cfg(test)]
 use crate::sandbox::reconciliation::binding_observation::MongoBindingPublisher;
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
+use cma_sandbox_ops::sandbox::reconciliation_startup_binding_rules::{startup_binding_route, BindingRoute};
 use layer2_core::agent_ownership::WorkScope;
 use layer2_core::sandbox::store::ReconciliationSandbox;
 use layer2_core::sandbox::{Sandbox, SandboxStatus, SandboxStoreError};
@@ -54,40 +55,39 @@ impl SandboxReconciler {
         if !current() {
             return Ok(BindingStep::AuthorityLost);
         }
-        if sandbox.status == SandboxStatus::Reviving && sandbox.runtime.is_none() {
-            let ok = Box::pin(self.reconcile_dispatched_revive(scope, sandbox, current)).await?;
-            return Ok(if ok {
-                settle_hold(&self.binding_holds, Some(sandbox), hold)
-            } else {
-                BindingStep::AuthorityLost
-            });
-        }
-        if sandbox.status == SandboxStatus::Paused {
-            bound_store_step(
-                STORE_STEP,
-                "startup lost Revive admission",
-                self.store.recover_lost_revive(sandbox, scope),
-            )
-            .await?;
-            return Ok(if current() {
-                settle_hold(&self.binding_holds, Some(sandbox), hold)
-            } else {
-                BindingStep::AuthorityLost
-            });
-        }
-        if matches!(
+        match startup_binding_route(
             sandbox.status,
-            SandboxStatus::Failed | SandboxStatus::Retiring | SandboxStatus::Retired
-        ) || sandbox.runtime.is_none()
-        {
-            return Ok(settle_hold(&self.binding_holds, Some(sandbox), hold));
-        }
-        if sandbox.status == SandboxStatus::Rotating
-            && sandbox.in_flight_operation().is_some_and(|lease| {
-                lease.op_kind == layer2_core::sandbox::lifecycle::MajorOpKind::UpdateSandboxImage
-            })
-        {
-            return Ok(settle_hold(&self.binding_holds, None, hold));
+            sandbox.runtime.is_some(),
+            sandbox.operation_lease().map(|lease| lease.op_kind),
+        ) {
+            BindingRoute::ResumeRevive => {
+                let ok = Box::pin(self.reconcile_dispatched_revive(scope, sandbox, current)).await?;
+                return Ok(if ok {
+                    settle_hold(&self.binding_holds, Some(sandbox), hold)
+                } else {
+                    BindingStep::AuthorityLost
+                });
+            }
+            BindingRoute::AdmitRevive => {
+                bound_store_step(
+                    STORE_STEP,
+                    "startup lost Revive admission",
+                    self.store.recover_lost_revive(sandbox, scope),
+                )
+                .await?;
+                return Ok(if current() {
+                    settle_hold(&self.binding_holds, Some(sandbox), hold)
+                } else {
+                    BindingStep::AuthorityLost
+                });
+            }
+            BindingRoute::RetireHold => {
+                return Ok(settle_hold(&self.binding_holds, Some(sandbox), hold));
+            }
+            BindingRoute::KeepImageHold => {
+                return Ok(settle_hold(&self.binding_holds, None, hold));
+            }
+            BindingRoute::Inspect => {}
         }
         if hold.is_none() {
             let Some(started) = self.binding_holds.begin(sandbox, &[]) else {

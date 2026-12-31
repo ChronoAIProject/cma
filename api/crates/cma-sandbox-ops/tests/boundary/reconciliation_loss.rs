@@ -338,3 +338,53 @@ async fn loss_fallback_deadline_includes_the_provider_observation() {
             if !request.retain_runtime,
     ));
 }
+
+#[test]
+fn startup_binding_route_preserves_page_branches() {
+    use cma_sandbox_domain::{lease::MajorOpKind, status::SandboxStatus};
+    use cma_sandbox_ops::sandbox::reconciliation_startup_binding_rules::{
+        startup_binding_route, BindingRoute,
+    };
+
+    for (status, runtime, operation, expected) in [
+        (
+            SandboxStatus::Rotating,
+            false,
+            Some(MajorOpKind::UpdateSandboxImage),
+            BindingRoute::RetireHold,
+        ),
+        (
+            SandboxStatus::Rotating,
+            true,
+            Some(MajorOpKind::UpdateSandboxImage),
+            BindingRoute::KeepImageHold,
+        ),
+        (
+            SandboxStatus::Rotating,
+            true,
+            Some(MajorOpKind::ReviveSandbox),
+            BindingRoute::Inspect,
+        ),
+        (
+            SandboxStatus::Reviving,
+            false,
+            None,
+            BindingRoute::ResumeRevive,
+        ),
+        (
+            SandboxStatus::Paused,
+            false,
+            None,
+            BindingRoute::AdmitRevive,
+        ),
+        (
+            SandboxStatus::Retiring,
+            true,
+            None,
+            BindingRoute::RetireHold,
+        ),
+        (SandboxStatus::Reviving, true, None, BindingRoute::Inspect),
+    ] {
+        assert_eq!(startup_binding_route(status, runtime, operation), expected);
+    }
+}

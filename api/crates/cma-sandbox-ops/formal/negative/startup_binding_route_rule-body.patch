@@ -1,0 +1,6 @@
+--- a/src/sandbox/reconciliation_startup_binding_rules.rs
++++ b/src/sandbox/reconciliation_startup_binding_rules.rs
+@@ -29,2 +29,3 @@
+         (SandboxStatus::Paused, _, _) => BindingRoute::AdmitRevive,
++        (SandboxStatus::Rotating, false, Some(MajorOpKind::UpdateSandboxImage)) => BindingRoute::KeepImageHold,
+         (SandboxStatus::Failed | SandboxStatus::Retiring | SandboxStatus::Retired, _, _)

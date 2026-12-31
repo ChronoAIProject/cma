@@ -286,6 +286,19 @@ fn image_credential_matches_exact_custody() {
 }
 
 #[test]
+fn unavailable_credentials_refuse_and_return_no_material() {
+    use cma_sandbox_ops::credential_material::CredentialError;
+    use cma_sandbox_ops::unavailable_credentials::UnavailableSandboxCredentials;
+
+    let credentials = UnavailableSandboxCredentials;
+    assert!(matches!(
+        credentials.refuse::<()>(),
+        Err(CredentialError::Security(detail)) if detail == "sandbox credentials require provider authentication authority"
+    ));
+    assert!(matches!(credentials.read_material(), Ok(None)));
+}
+
+#[test]
 fn replayed_material_preserves_custody_and_exact_lease() {
     use std::time::{Duration, SystemTime};
 
