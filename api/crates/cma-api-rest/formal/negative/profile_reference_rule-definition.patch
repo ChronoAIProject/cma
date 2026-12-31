@@ -1,0 +1,7 @@
+--- a/src/marketplace_profile_rules_spec.rs
++++ b/src/marketplace_profile_rules_spec.rs
+@@ -60,3 +60,3 @@
+     &&& (result.is_none() <==> forall|i:int| 0 <= i < references.len() ==> valid_profile_reference(#[trigger] references[i], prefix, reserved))
+-    &&& (result.is_some() ==> result.unwrap() < references.len() && !valid_profile_reference(references[result.unwrap() as int], prefix, reserved))
++    &&& (result.is_some() ==> result.unwrap() < references.len())
+     &&& (result.is_some() ==> forall|i:int| 0 <= i < result.unwrap() ==> valid_profile_reference(#[trigger] references[i], prefix, reserved))

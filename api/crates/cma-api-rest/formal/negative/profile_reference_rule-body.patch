@@ -1,0 +1,7 @@
+--- a/src/marketplace_profile_rules.rs
++++ b/src/marketplace_profile_rules.rs
+@@ -148,3 +148,3 @@
+         if !crate::agent_profile_rules::profile_revision_id(id, prefix, reserved) || revision == 0 {
+-            return Some(index);
++            return None;
+         }

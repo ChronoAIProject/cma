@@ -1118,3 +1118,5 @@ mod agent_file_client;
 mod agent_profile_client;
 
 mod sandbox_profile_client;
+
+mod marketplace_profile_client;

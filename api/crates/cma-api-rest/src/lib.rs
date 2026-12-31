@@ -17,6 +17,8 @@ pub mod agent_file_rules;
 pub mod agent_profile_rules;
 #[doc(hidden)]
 pub mod sandbox_profile_rules;
+#[doc(hidden)]
+pub mod marketplace_profile_rules;
 pub mod cached_document;
 #[doc(hidden)]
 pub mod creation_key;

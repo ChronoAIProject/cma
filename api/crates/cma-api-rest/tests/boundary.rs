@@ -3834,3 +3834,9 @@ mod agent_profile;
 
 #[path = "support/sandbox_profile.rs"]
 mod sandbox_profile;
+
+#[path = "support/marketplace_profile.rs"]
+mod marketplace_profile;
+
+#[path = "support/profile_routes.rs"]
+mod profile_routes;

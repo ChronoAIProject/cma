@@ -1,0 +1,6 @@
+--- a/src/marketplace_profile_rules.rs
++++ b/src/marketplace_profile_rules.rs
+@@ -129,2 +129,2 @@
+     }
+-    false
++    true

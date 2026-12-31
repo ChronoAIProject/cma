@@ -1,0 +1,8 @@
+--- a/src/marketplace_profile_rules_spec.rs
++++ b/src/marketplace_profile_rules_spec.rs
+@@ -4,3 +4,3 @@
+-    &&& (result == MarketAdmission::Allowed <==> observed == Ok(true))
+-    &&& (result == MarketAdmission::Disabled <==> observed == Ok(false))
++    &&& (result == MarketAdmission::Allowed ==> observed == Ok(true))
++    &&& (observed == Ok(false) ==> result == MarketAdmission::Disabled)
+     &&& (result == MarketAdmission::StoreUnavailable <==> observed is Err)

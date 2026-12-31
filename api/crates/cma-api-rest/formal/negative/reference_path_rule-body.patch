@@ -1,0 +1,7 @@
+--- a/src/marketplace_profile_rules.rs
++++ b/src/marketplace_profile_rules.rs
+@@ -166,3 +166,3 @@
+     match index {
+-        Some(index) => ReferencePath::Indexed(field, index),
++        Some(_) => ReferencePath::Field(field),
+         None => ReferencePath::Field(field),
