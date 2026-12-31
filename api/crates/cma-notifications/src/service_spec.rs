@@ -185,7 +185,8 @@ pub open spec fn confirmed_admin_preview_write_result(
             })
             &&& row.cutoff == plan.cutoff
             &&& row.recipients == publication.stored_recipients
-            &&& row.expires_at_millis == publication.expires_at_millis == plan.expires_at_millis
+            &&& row.expires_at_millis == publication.expires_at_millis
+            &&& row.expires_at_millis == plan.expires_at_millis
             &&& row.recipients as int == publication.reply.recipients as int
             &&& reported_expiry <= retained_expiry < reported_expiry + 1000
         },

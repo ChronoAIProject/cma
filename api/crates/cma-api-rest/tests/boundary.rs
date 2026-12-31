@@ -1719,7 +1719,10 @@ fn notification_wire_preserves_targets_and_timestamp() {
 
 #[tokio::test]
 async fn notification_withdrawal_route_projects_store_outcomes() {
-    use std::sync::Arc;
+    use std::{
+        sync::Arc,
+        time::{SystemTime, UNIX_EPOCH},
+    };
 
     use axum::{
         body::{to_bytes, Body},
@@ -1730,11 +1733,14 @@ async fn notification_withdrawal_route_projects_store_outcomes() {
         AuthenticatedSubject,
     };
     use cma_notifications::service::{AdminAudience, AdminMessage, AdminPreview, SendError};
-    use cma_types::{Caller, SubjectId};
+    use cma_types::{Authorization, Caller, Capability, SubjectId};
     use serde_json::{json, Value};
     use tower::ServiceExt;
 
-    struct Store(Result<Option<&'static str>, SendError>);
+    struct Store {
+        outcome: Result<Option<&'static str>, SendError>,
+        started_at_millis: u128,
+    }
 
     #[async_trait::async_trait]
     impl AdminNotificationStore for Store {
@@ -1766,9 +1772,15 @@ async fn notification_withdrawal_route_projects_store_outcomes() {
             now: i64,
         ) -> Result<Option<String>, SendError> {
             assert_eq!(caller.subject.as_str(), "administrator");
+            assert!(caller.require(Capability::ConfigurePlatform).is_ok());
             assert_eq!((key, id), ("withdraw-7", "item-7"));
-            assert!(now > 0);
-            self.0.map(|id| id.map(str::to_owned))
+            let now_millis = u128::try_from(now).unwrap();
+            let observed_millis = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_millis();
+            assert!((self.started_at_millis..=observed_millis).contains(&now_millis));
+            self.outcome.map(|id| id.map(str::to_owned))
         }
     }
 
@@ -1802,12 +1814,20 @@ async fn notification_withdrawal_route_projects_store_outcomes() {
         let request = Request::post("/api/v1/admin/notifications/item-7/withdraw")
             .header("Idempotency-Key", "withdraw-7")
             .extension(AuthenticatedSubject(SubjectId::new("administrator")))
+            .extension(Authorization::new([Capability::ConfigurePlatform]))
             .body(Body::empty())
             .unwrap();
-        let response = admin_router(Arc::new(Store(outcome)))
-            .oneshot(request)
-            .await
-            .unwrap();
+        let started_at_millis = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_millis();
+        let response = admin_router(Arc::new(Store {
+            outcome,
+            started_at_millis,
+        }))
+        .oneshot(request)
+        .await
+        .unwrap();
         assert_eq!(response.status().as_u16(), status);
         assert_eq!(
             response.headers()[header::CACHE_CONTROL],
