@@ -1,0 +1,6 @@
+--- a/src/qualification_read_spec.rs
++++ b/src/qualification_read_spec.rs
+@@ -3,2 +3,2 @@
+ pub open spec fn qualified_target_id_rule(pool_id: &str, result: &str) -> bool {
+-    result@ == pool_id@
++    result@ == result@

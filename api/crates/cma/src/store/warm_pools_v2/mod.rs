@@ -504,12 +504,17 @@ impl MongoWarmPoolV2Store {
         &self,
         pool_id: &str,
     ) -> Result<Option<Vec<u8>>, WarmPoolV2StoreError> {
-        use mongodb::bson::RawDocumentBuf;
+        use mongodb::bson::{doc, RawDocumentBuf};
 
         let targets = self.targets.clone_with_type::<RawDocumentBuf>();
         cma_pools::qualification_read::target_document_bytes(
             pool_id,
-            |id| async move { Ok(targets.find_one(doc! { "_id": id }).await?) },
+            |id| async move {
+                targets
+                    .find_one(doc! { "_id": id })
+                    .await
+                    .map_err(WarmPoolV2StoreError::from)
+            },
             RawDocumentBuf::into_bytes,
         )
         .await
