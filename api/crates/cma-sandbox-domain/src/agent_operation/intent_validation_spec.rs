@@ -1,5 +1,6 @@
 use super::admission::{operation_approval_id_rule, operation_digest_shape};
 use super::intent_text::{operation_directory_rule, operation_guidance_history_rule, operation_guidance_rule};
+use super::service_origin::observed_service_origin_rule;
 use crate::agent_setting_record::agent_settings_validation_rule;
 
 verus! {
@@ -7,10 +8,10 @@ verus! {
 pub open spec fn retained_operation_intent_allowed(input: IntentValidation) -> bool {
     match input {
         IntentValidation::Refresh {
-            origin_allowed, revision, readiness_receipt, guidance, previous_guidance,
+            origin, revision, readiness_receipt, guidance, previous_guidance,
             settings, working_directory,
         } => {
-            &&& revision > 0 && origin_allowed
+            &&& revision > 0 && observed_service_origin_rule(origin, true)
             &&& operation_digest_shape(readiness_receipt, true)
             &&& operation_guidance_rule(guidance, true)
             &&& operation_guidance_history_rule(previous_guidance@, true)

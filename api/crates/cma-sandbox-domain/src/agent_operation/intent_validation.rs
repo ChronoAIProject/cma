@@ -3,9 +3,10 @@ use super::{
     intent_text::{
         valid_operation_directory, valid_operation_guidance, valid_operation_guidance_history,
     },
+    service_origin::{ObservedServiceOrigin, valid_observed_service_origin},
 };
-use crate::agent_setting_record::AgentSettings;
 use crate::SandboxModelError;
+use crate::agent_setting_record::AgentSettings;
 
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
@@ -15,7 +16,7 @@ include!("intent_validation_spec.rs");
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub enum IntentValidation<'a> {
     Refresh {
-        origin_allowed: bool,
+        origin: Option<ObservedServiceOrigin<'a>>,
         revision: u64,
         readiness_receipt: &'a str,
         guidance: &'a str,
@@ -39,7 +40,7 @@ pub fn validate_operation_intent(input: IntentValidation<'_>) -> Result<(), Sand
     ::vstd::prelude::proof! { reveal_strlit("agent.operation.intent"); }
     let valid = match input {
         IntentValidation::Refresh {
-            origin_allowed,
+            origin,
             revision,
             readiness_receipt,
             guidance,
@@ -48,7 +49,7 @@ pub fn validate_operation_intent(input: IntentValidation<'_>) -> Result<(), Sand
             working_directory,
         } => {
             revision > 0
-                && origin_allowed
+                && valid_observed_service_origin(origin)
                 && super::valid_sha256(readiness_receipt)
                 && valid_operation_guidance(guidance)
                 && valid_operation_guidance_history(previous_guidance)
