@@ -1,0 +1,7 @@
+--- a/src/sandbox_metrics/allocation/revision_chain_spec.rs
++++ b/src/sandbox_metrics/allocation/revision_chain_spec.rs
+@@ -17,3 +17,3 @@
+     let next = before.last is None || revision as int == before.last.unwrap() as int + 1;
+-    &&& after.last == if selected { Some(revision) } else { before.last }
++    &&& (!selected || after.last == Some(revision))
+     &&& after.contiguous == (before.contiguous && (!selected || next))

@@ -454,6 +454,7 @@ function Entry({
     }
   };
   const preparing =
+    intent?.credentialRecovery === undefined &&
     preview?.availability === 'published' &&
     preview.always_review === false &&
     error === undefined &&

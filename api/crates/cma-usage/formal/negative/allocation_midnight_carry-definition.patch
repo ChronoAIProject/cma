@@ -1,0 +1,11 @@
+--- a/src/sandbox_metrics/allocation/midnight_spec.rs
++++ b/src/sandbox_metrics/allocation/midnight_spec.rs
+@@ -46,7 +46,7 @@
+     &&& if before.to == right.from && right.boundary == right.from {
+         &&& appended_span(before.observed, right.with_start, Some(right.from), after.observed)
+         &&& after.to == right.to
+-        &&& complete == !after.observed.broken
++        &&& complete ==> !after.observed.broken
+     } else {
+         &&& !complete
+         &&& after.observed == before.observed

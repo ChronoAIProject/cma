@@ -1,0 +1,7 @@
+--- a/src/sandbox_metrics/allocation/revision_chain_spec.rs
++++ b/src/sandbox_metrics/allocation/revision_chain_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn empty_chain(chain: RevisionChain) -> bool {
+-    chain.last is None && chain.contiguous
++    chain.last is None
+ }

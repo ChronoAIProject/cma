@@ -1,5 +1,6 @@
 use super::*;
 use crate::agent_manager::shard_router::DispatchRouting;
+use crate::sandbox::lifecycle_diagnostics::Operation;
 use layer2_core::agent_ownership::ScopedCandidate;
 
 impl WorkspaceWorker {
@@ -72,6 +73,9 @@ impl WorkspaceWorker {
             return Err(SandboxStoreError::Corrupt(
                 "Workspace claim changed identity or holder".into(),
             ));
+        }
+        if let Some(diagnostics) = Operation::workspace(&workspace) {
+            diagnostics.claimed();
         }
         let may_dispatch = || {
             routing

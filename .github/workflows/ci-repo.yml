@@ -26,3 +26,18 @@ jobs:
             | sha256sum --check --status
           tar xzf "$RUNNER_TEMP/gitleaks.tar.gz" -C "$RUNNER_TEMP" gitleaks
           bash .github/scripts/scan-secret-history.sh "$RUNNER_TEMP/gitleaks"
+  package-evidence:
+    name: "Package evidence source bindings"
+    runs-on: "ubuntu-latest"
+    timeout-minutes: 5
+    steps:
+      -
+        uses: "actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09" # v5
+        with:
+          ref: "${{ github.sha }}"
+          persist-credentials: false
+      -
+        name: "Test and check source bindings"
+        run: |
+          python3 -B .github/scripts/test_package_evidence_binding.py
+          python3 -B .github/scripts/package-evidence-binding.py HEAD HEAD

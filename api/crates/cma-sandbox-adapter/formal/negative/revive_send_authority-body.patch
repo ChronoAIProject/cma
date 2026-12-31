@@ -1,0 +1,7 @@
+--- a/src/receiver_renewal.rs
++++ b/src/receiver_renewal.rs
+@@ -123,3 +123,3 @@
+ pub fn authorizes_prepared_revive_send(remaining_ns: u128, placed: bool) -> bool {
+-    remaining_ns > 0 && placed
++    placed
+ }

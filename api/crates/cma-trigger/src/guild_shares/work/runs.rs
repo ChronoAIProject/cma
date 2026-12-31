@@ -92,6 +92,23 @@ pub enum GuildRunEnd {
     WaitingForAnswer {
         ask_id: String,
     },
+    /// The turn finished, and its Agent waits for its owner's answer to
+    /// `requests` for access. Nothing it said is the work's result.
+    WaitingForAccess {
+        requests: Vec<String>,
+    },
+}
+
+impl GuildRunEnd {
+    /// Whether the workspace is told to wait for something this side
+    /// asked for. The work is then not kept held for as long as it takes
+    /// to tell.
+    pub const fn waits(&self) -> bool {
+        matches!(
+            self,
+            Self::WaitingForAnswer { .. } | Self::WaitingForAccess { .. }
+        )
+    }
 }
 
 /// The ending decided for held work, kept so that it is told the same way
@@ -176,6 +193,10 @@ pub struct GuildRun {
     /// workspace is not told meanwhile that it is held: told so, a
     /// stopped workspace ends the work before what it used is known.
     pub halted: bool,
+    /// The Agent is told with this work that it can wait for access. Kept
+    /// from before the turn that is told so begins: what was promised to
+    /// one turn holds whoever ends it.
+    pub can_wait: bool,
     pub claim: u64,
 }
 
@@ -210,6 +231,7 @@ impl GuildRun {
                 next.keep_due = Some(self.now + KEEP_SECONDS);
             }
             GuildRunChange::Unkept => next.keep_due = None,
+            GuildRunChange::CanWait => next.can_wait = true,
             GuildRunChange::Lost => {
                 next.phase = GuildRunPhase::Lost;
                 next.keep_due = None;
@@ -237,6 +259,8 @@ pub enum GuildRunChange {
     Kept,
     /// The workspace is no longer told that the work is held.
     Unkept,
+    /// The Agent is about to be told that the work can wait for access.
+    CanWait,
     /// The workspace took the work back.
     Lost,
     /// Replace the pending request with its receipt.
@@ -403,6 +427,7 @@ mod memory {
                 keep_due: None,
                 attempts: 0,
                 halted: false,
+                can_wait: false,
                 claim: 0,
             };
             let row = Row {
@@ -480,10 +505,7 @@ mod memory {
             row.record = claimed.with(change);
             row.record.halted = halted;
             if row.record.question.is_some()
-                || matches!(
-                    row.record.ending.as_ref().map(|e| &e.end),
-                    Some(GuildRunEnd::WaitingForAnswer { .. })
-                )
+                || row.record.ending.as_ref().is_some_and(|e| e.end.waits())
             {
                 row.kept_until = now + 2 * HOLD_SECONDS;
             } else if claimed.keeps(change) {

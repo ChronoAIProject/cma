@@ -31,3 +31,7 @@ pub use crate::report_progress_rules::{binding_timestamp, progress_read, progres
 
 pub use crate::receipt_query_plan::{receipt_history_position, receipt_window_query, ReceiptWindowQuery};
 pub use crate::receipt_window::{window_decision, IndexedWindow, ReceiptPoint, WindowDecision};
+pub use crate::sandbox_metrics::allocation::revision_chain::RevisionChain;
+pub mod allocation_midnight {
+    pub use crate::sandbox_metrics::allocation::midnight::*;
+}

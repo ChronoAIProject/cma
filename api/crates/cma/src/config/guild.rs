@@ -80,6 +80,14 @@ mod tests {
         assert_eq!(taken.service.url.as_str(), "https://guild.example/");
         assert_eq!(taken.service.client_id, "synthetic-client");
         assert!(!on.guild.launch.enabled && !on.guild.identity_events);
+        // Work begins to wait for access only where that is said too.
+        assert!(!taken.access_waits);
+        let waits = "CHRONO_GUILD_ACCESS_WAITS_ENABLED";
+        let both = format!("{key}=true,{waits}=true");
+        let on = configured(&with("CHRONO_FEATURE_SWITCHES", both.as_str())).unwrap();
+        assert!(on.guild.runtime.unwrap().access_waits);
+        let error = configured(&[(waits, "true")]).unwrap_err();
+        assert!(error.contains(waits) && error.contains(key));
         let bundled = format!("{key}=true");
         let on = configured(&with("CHRONO_FEATURE_SWITCHES", bundled.as_str()));
         assert!(on.unwrap().guild.runtime.is_some());

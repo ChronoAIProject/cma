@@ -88,6 +88,7 @@ impl ResponsesHarness {
             if account {
                 let auth = Arc::get_mut(&mut auth_fixture.auth).unwrap();
                 auth.creation_outcomes_enabled = true;
+                auth.nyxid_public_url = "https://identity.example.test".into();
                 auth.account_deletion_enabled = true;
                 auth.privacy_export_enabled = true;
             }

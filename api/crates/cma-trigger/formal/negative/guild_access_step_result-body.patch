@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -2565,3 +2565,3 @@
+     match wait {
+-        Some(wait) if undecided && !wait.ended && wait.now < wait.until => GuildAccessStep::Wait,
++        Some(wait) if undecided && (!wait.ended || wait.now < wait.until) => GuildAccessStep::Wait,
+         Some(_) => GuildAccessStep::Resume,
