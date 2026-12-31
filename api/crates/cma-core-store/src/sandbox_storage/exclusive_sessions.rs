@@ -14,10 +14,10 @@ use crate::{CoreStore, DOCUMENT_SCHEMA_VERSION};
 
 pub mod rules;
 use rules::{
-    exclusive_admission, exclusive_authority_filter, exclusive_epoch_bson, exclusive_expiry_clock,
-    exclusive_observed_epoch, exclusive_parent_write, exclusive_release_result, exclusive_renewal,
-    exclusive_retained_reclaim, exclusive_stamp_millis, ExclusiveAdmission, ExclusiveReclaim,
-    ParentFence,
+    exclusive_admission, exclusive_authority_filter, exclusive_claim_evidence,
+    exclusive_epoch_bson, exclusive_parent_write, exclusive_release_result, exclusive_renewal,
+    exclusive_retained_reclaim, exclusive_stamp_millis, ExclusiveAdmission,
+    ExclusiveClaimEvidenceError, ExclusiveReclaim, ParentFence,
 };
 
 pub enum ExclusiveSessionError {
@@ -51,14 +51,22 @@ impl CoreStore {
             .await
             .map_err(ExclusiveSessionError::Driver)?
             .ok_or(ExclusiveSessionError::Domain(SandboxStoreError::Conflict))?;
-        let epoch = exclusive_observed_epoch(row.get_i64("desktop_session_epoch").ok())
-            .ok_or(ExclusiveSessionError::Domain(SandboxStoreError::Conflict))?;
-        let issued_at_ms = row
-            .get_datetime("authority_now")
-            .map_err(|_| ExclusiveSessionError::Domain(unavailable()))?
-            .timestamp_millis();
-        let expires_at_ms = exclusive_expiry_clock(issued_at_ms)
-            .ok_or_else(|| ExclusiveSessionError::Domain(unavailable()))?;
+        let evidence = exclusive_claim_evidence(row.get_i64("desktop_session_epoch").ok(), || {
+            row.get_datetime("authority_now")
+                .ok()
+                .map(|clock| clock.timestamp_millis())
+        })
+        .map_err(|error| {
+            ExclusiveSessionError::Domain(match error {
+                ExclusiveClaimEvidenceError::Epoch => SandboxStoreError::Conflict,
+                ExclusiveClaimEvidenceError::Clock => unavailable(),
+            })
+        })?;
+        let (epoch, issued_at_ms, expires_at_ms) = (
+            evidence.epoch,
+            evidence.issued_at_ms,
+            evidence.expires_at_ms,
+        );
         let authority = DesktopOwnership {
             sandbox_id: request.sandbox_id.to_string(),
             session_id: request.session_id.clone(),

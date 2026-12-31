@@ -185,3 +185,33 @@ fn desktop_expiry_refuses_the_first_unrepresentable_millisecond() {
     assert_eq!(exclusive_expiry_clock(15_999), Some(30_000));
     assert_eq!(exclusive_expiry_clock(-1), Some(15_000));
 }
+
+#[test]
+fn desktop_claim_rejects_the_epoch_before_observing_the_clock() {
+    use cma_core_store::sandbox_storage::exclusive_sessions::rules::{
+        exclusive_claim_evidence, ExclusiveClaimEvidence, ExclusiveClaimEvidenceError,
+    };
+
+    for missing in [None, Some(-1), Some(i64::MIN)] {
+        assert_eq!(
+            exclusive_claim_evidence(missing, || panic!("invalid epoch observed clock")),
+            Err(ExclusiveClaimEvidenceError::Epoch),
+        );
+    }
+    assert_eq!(
+        exclusive_claim_evidence(Some(0), || None),
+        Err(ExclusiveClaimEvidenceError::Clock),
+    );
+    assert_eq!(
+        exclusive_claim_evidence(Some(19), || Some(9_223_372_036_854_761_000)),
+        Err(ExclusiveClaimEvidenceError::Clock),
+    );
+    assert_eq!(
+        exclusive_claim_evidence(Some(0), || Some(15_999)),
+        Ok(ExclusiveClaimEvidence {
+            epoch: 0,
+            issued_at_ms: 15_999,
+            expires_at_ms: 30_000
+        }),
+    );
+}

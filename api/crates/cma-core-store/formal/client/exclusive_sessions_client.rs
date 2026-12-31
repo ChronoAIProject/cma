@@ -153,4 +153,24 @@ verus! {
             && beyond is None && negative == Some(15_000);
         assert(exact); // checks exclusive_expiry_clock_rule with exclusive_sessions_client::linked_exclusive_expiry_clock in exclusive_sessions::desktop_expiry_refuses_the_first_unrepresentable_millisecond
     }
+
+    pub fn linked_exclusive_claim_evidence(epoch: i64) {
+        let exact = exclusive_claim_evidence(Some(epoch),
+            || -> (now: Option<i64>) ensures now == Some(15_999i64), { Some(15_999) });
+        let no_epoch = exclusive_claim_evidence(None,
+            || -> (now: Option<i64>) requires false, ensures now == None, { None });
+        let no_clock = exclusive_claim_evidence(Some(19),
+            || -> (now: Option<i64>) ensures now == None, { None });
+        let outside = exclusive_claim_evidence(Some(19),
+            || -> (now: Option<i64>) ensures now == Some(9_223_372_036_854_761_000i64),
+            { Some(9_223_372_036_854_761_000) });
+        let ghost correct =
+            (epoch < 0 ==> exact == Err(ExclusiveClaimEvidenceError::Epoch))
+            && (epoch >= 0 ==> ((&exact) matches Ok(facts) && facts.epoch as int == epoch as int
+                && facts.issued_at_ms == 15_999 && facts.expires_at_ms == 30_000))
+            && no_epoch == Err(ExclusiveClaimEvidenceError::Epoch)
+            && no_clock == Err(ExclusiveClaimEvidenceError::Clock)
+            && outside == Err(ExclusiveClaimEvidenceError::Clock);
+        assert(correct); // checks exclusive_claim_evidence_rule with exclusive_sessions_client::linked_exclusive_claim_evidence in exclusive_sessions::desktop_claim_rejects_the_epoch_before_observing_the_clock
+    }
 }

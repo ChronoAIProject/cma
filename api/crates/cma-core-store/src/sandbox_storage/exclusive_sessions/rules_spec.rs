@@ -92,4 +92,23 @@ verus! {
         &&& ((result is None) <==> !(i64::MIN as int <= expires <= i64::MAX as int))
         &&& (result matches Some(millis) ==> millis as int == expires)
     }
+
+    #[verifier::prophetic]
+    pub open spec fn exclusive_claim_evidence_rule<F: FnOnce() -> Option<i64>>(
+        retained_epoch: Option<i64>, clock: F, result: Result<ExclusiveClaimEvidence, ExclusiveClaimEvidenceError>,
+    ) -> bool {
+        match retained_epoch {
+            Some(epoch) if epoch >= 0 => exists |observed: Option<i64>| #[trigger] clock.ensures((), observed)
+                && match observed {
+                    None => result == Err(ExclusiveClaimEvidenceError::Clock),
+                    Some(issued) => match result {
+                        Err(ExclusiveClaimEvidenceError::Clock) => exclusive_expiry_clock_rule(issued, None),
+                        Err(ExclusiveClaimEvidenceError::Epoch) => false,
+                        Ok(facts) => facts.epoch as int == epoch as int && facts.issued_at_ms == issued
+                            && exclusive_expiry_clock_rule(issued, Some(facts.expires_at_ms)),
+                    },
+                },
+            _ => result == Err(ExclusiveClaimEvidenceError::Epoch),
+        }
+    }
 }

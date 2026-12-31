@@ -190,3 +190,39 @@ pub fn exclusive_expiry_clock(issued_at_ms: i64) -> Option<i64> {
     let seconds = issued_at_ms / 1000;
     seconds.checked_add(15)?.checked_mul(1000)
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum ExclusiveClaimEvidenceError {
+    Epoch,
+    Clock,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub struct ExclusiveClaimEvidence {
+    pub epoch: u64,
+    pub issued_at_ms: i64,
+    pub expires_at_ms: i64,
+}
+
+/// Check the retained epoch before sampling the parent row's clock.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    requires (retained_epoch matches Some(value) && value >= 0) ==> clock.requires(()),
+    ensures exclusive_claim_evidence_rule(retained_epoch, clock, result)
+))]
+pub fn exclusive_claim_evidence(
+    retained_epoch: Option<i64>,
+    clock: impl FnOnce() -> Option<i64>,
+) -> Result<ExclusiveClaimEvidence, ExclusiveClaimEvidenceError> {
+    let epoch =
+        exclusive_observed_epoch(retained_epoch).ok_or(ExclusiveClaimEvidenceError::Epoch)?;
+    let issued_at_ms = clock().ok_or(ExclusiveClaimEvidenceError::Clock)?;
+    let expires_at_ms =
+        exclusive_expiry_clock(issued_at_ms).ok_or(ExclusiveClaimEvidenceError::Clock)?;
+    Ok(ExclusiveClaimEvidence {
+        epoch,
+        issued_at_ms,
+        expires_at_ms,
+    })
+}
