@@ -1,0 +1,6 @@
+--- a/src/workspace_trash_rules_spec.rs
++++ b/src/workspace_trash_rules_spec.rs
+@@ -146,3 +146,2 @@
+             && (forall |i: int| 10 <= i < 74 ==> #[trigger] name[i] != b'-');
+-        &&& (result == 10 <==> artifact)
+         &&& (result == 75 <==> !artifact && workspace)

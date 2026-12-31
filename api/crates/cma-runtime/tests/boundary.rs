@@ -1923,3 +1923,9 @@ mod workspace_journal_rules;
 mod install_replay_plan;
 #[path = "boundary/slot_purge_plan.rs"]
 mod slot_purge_plan;
+
+#[path = "boundary/workspace_removal_pending_rules.rs"]
+mod workspace_removal_pending_rules;
+
+#[path = "boundary/workspace_trash_rules.rs"]
+mod workspace_trash_rules;

@@ -1,0 +1,8 @@
+--- a/src/workspace_trash_rules.rs
++++ b/src/workspace_trash_rules.rs
+@@ -400,4 +400,4 @@
+         RecheckEntry(isolated, identity.0, identity.1, mount),
++        RemovePermit(permit),
+         RemoveTree(isolated),
+-        RemovePermit(permit),
+     ]

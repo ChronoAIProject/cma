@@ -37,3 +37,7 @@ pub mod workspace_journal_rules;
 
 pub mod install_replay_plan;
 pub mod slot_purge_plan;
+
+pub mod workspace_removal_pending_rules;
+
+pub mod workspace_trash_rules;

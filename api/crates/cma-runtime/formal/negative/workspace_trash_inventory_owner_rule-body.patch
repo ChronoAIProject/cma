@@ -1,0 +1,7 @@
+--- a/src/workspace_trash_rules.rs
++++ b/src/workspace_trash_rules.rs
+@@ -199,3 +199,3 @@
+     };
+-    path_matches && exact_bytes(recorded, expected)
++    path_matches
+ }

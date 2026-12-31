@@ -1,0 +1,7 @@
+--- a/src/workspace_trash_rules.rs
++++ b/src/workspace_trash_rules.rs
+@@ -133,3 +133,3 @@
+ pub fn trash_mount_identity(observed: u64, expected: u64) -> bool {
+-    observed == expected
++    observed <= expected
+ }

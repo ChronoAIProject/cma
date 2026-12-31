@@ -172,7 +172,7 @@ pub(super) fn existing_trash_source_ancestor(home: &Path, parent: &Path) -> Resu
 }
 
 // formal: core — Pass the native error and its kind to the checked absence rule. | workspace_journal_rules::workspace_observed_entry
-fn observe_journal_entry<T>(observed: std::io::Result<T>) -> std::io::Result<Option<T>> {
+pub(super) fn observe_journal_entry<T>(observed: std::io::Result<T>) -> std::io::Result<Option<T>> {
     workspace_observed_entry(observed.map_err(|error| {
         let kind = match error.kind() {
             std::io::ErrorKind::NotFound => WorkspaceJournalErrorKind::NotFound,

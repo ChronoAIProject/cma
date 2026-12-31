@@ -5,6 +5,9 @@ use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
+use cma_runtime::workspace_removal_pending_rules::{
+    pending_removal_confirm, pending_removal_inventory, pending_removal_publish, pending_removal_receipt,
+};
 use cma_runtime_wire::agent::AgentSlot;
 use cma_runtime_wire::wire::v4::{
     RemoveWorkspacePayload, RemoveWorkspaceReceipt, StopAgentReceipt,
@@ -49,45 +52,102 @@ pub(crate) struct PendingRemoval {
 }
 
 impl PendingRemoval {
+    // formal: core — Require the entire admitted Agent set in the request, with no duplicate slots. | workspace_removal_pending_rules::pending_removal_inventory
     pub(crate) fn new(
         request: RemoveWorkspacePayload,
         remaining: BTreeSet<AgentSlot>,
     ) -> Result<Self> {
         let requested = request.agent_slots.iter().cloned().collect::<BTreeSet<_>>();
-        if request.agent_slots.len() != requested.len() || requested != remaining {
+        let listed: Vec<_> = requested.iter().map(|slot| slot.as_str().as_bytes()).collect();
+        let admitted: Vec<_> = remaining.iter().map(|slot| slot.as_str().as_bytes()).collect();
+        if !pending_removal_inventory(request.agent_slots.len(), &listed, &admitted) {
             return Err(finality_unconfirmed());
         }
         Ok(Self { request, remaining })
     }
 
+    // formal: core — Confirm the receipt's own slot only at the exact admitted operation and zero live processes. | workspace_removal_pending_rules::pending_removal_receipt
     pub(crate) fn confirm(&mut self, receipt: StopAgentReceipt) -> Result<()> {
-        if receipt.rt_op_id != self.request.rt_op_id || receipt.live_processes != 0 {
-            return Err(finality_unconfirmed());
-        }
-        self.confirm_absent(&receipt.slot)
+        let slot = pending_removal_receipt(
+            receipt.rt_op_id.as_bytes(),
+            self.request.rt_op_id.as_bytes(),
+            receipt.live_processes,
+            receipt.slot,
+        )
+        .map_err(|()| finality_unconfirmed())?;
+        self.confirm_absent(&slot)
     }
 
     /// Called only after the durable ledger confirms exact slot-lineage absence.
+    // formal: core — Accept only a confirmation that removes a remaining admitted slot. | workspace_removal_pending_rules::pending_removal_confirm
     pub(crate) fn confirm_absent(&mut self, slot: &AgentSlot) -> Result<()> {
-        if !self.remaining.remove(slot) {
-            return Err(finality_unconfirmed());
-        }
-        Ok(())
+        pending_removal_confirm(self.remaining.take(slot))
+            .map(|_| ())
+            .map_err(|()| finality_unconfirmed())
     }
 
+    // formal: core — Hand the original fenced request to the remover only when all slots have confirmed. | workspace_removal_pending_rules::pending_removal_publish
     pub(crate) fn publish(self, home: &Path) -> Result<RemoveWorkspaceReceipt> {
-        if !self.remaining.is_empty() {
-            return Err(finality_unconfirmed());
-        }
-        remove_workspace(home, &self.request)
+        let request = pending_removal_publish(self.remaining.len(), self.request)
+            .map_err(|()| finality_unconfirmed())?;
+        remove_workspace(home, &request)
     }
 }
 
+// formal: no decision — Return the fixed refusal for unconfirmed workspace child finality.
 fn finality_unconfirmed() -> RuntimeError {
     RuntimeError::unavailable(
         "workspace_child_finality_unconfirmed",
         "workspace removal requires all owned child processes to be joined",
     )
+}
+
+#[cfg(test)]
+mod pending_removal_tests {
+    use super::*;
+
+    #[test]
+    fn removal_preserves_the_remaining_slots_on_a_refused_confirmation() {
+        let slot = AgentSlot::new("slot-a");
+        let foreign_slot = AgentSlot::new("slot-b");
+        let request = RemoveWorkspacePayload {
+            rt_op_id: "remove".into(),
+            workspace_id: "workspace".into(),
+            name: "project".into(),
+            agent_slots: vec![slot.clone()],
+        };
+        let inventory = BTreeSet::from([slot.clone()]);
+        let mut duplicate = request.clone();
+        duplicate.agent_slots.push(slot.clone());
+        assert!(PendingRemoval::new(duplicate, inventory.clone()).is_err());
+
+        let early = PendingRemoval::new(request.clone(), inventory.clone()).unwrap();
+        assert_eq!(
+            early.publish(Path::new("missing-home")).unwrap_err().code,
+            "workspace_child_finality_unconfirmed",
+        );
+        let mut pending = PendingRemoval::new(request, inventory.clone()).unwrap();
+        for (operation, live_processes, receipt_slot) in [
+            ("other", 0, slot.clone()),
+            ("remove", 1, slot.clone()),
+            ("remove", 0, foreign_slot),
+        ] {
+            let refusal = pending.confirm(StopAgentReceipt {
+                rt_op_id: operation.into(),
+                slot: receipt_slot,
+                live_processes,
+            }).unwrap_err();
+            assert_eq!(refusal.code, "workspace_child_finality_unconfirmed");
+            assert_eq!(pending.remaining, inventory);
+        }
+        pending.confirm(StopAgentReceipt {
+            rt_op_id: "remove".into(),
+            slot: slot.clone(),
+            live_processes: 0,
+        }).unwrap();
+        assert!(pending.remaining.is_empty());
+        assert!(pending.confirm_absent(&slot).is_err());
+    }
 }
 
 impl OwnedPath {

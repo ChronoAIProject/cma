@@ -1,0 +1,7 @@
+--- a/src/workspace_removal_pending_rules.rs
++++ b/src/workspace_removal_pending_rules.rs
+@@ -22,3 +22,3 @@
+         if !exact_bytes(listed[index], admitted[index]) {
+-            return false;
++            return true;
+         }

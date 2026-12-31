@@ -1187,3 +1187,7 @@ mod workspace_journal_rules_client;
 
 mod install_replay_plan_client;
 mod slot_purge_plan_client;
+
+mod workspace_removal_pending_rules_client;
+
+mod workspace_trash_rules_client;

@@ -1,0 +1,7 @@
+--- a/src/workspace_trash_rules.rs
++++ b/src/workspace_trash_rules.rs
+@@ -50,3 +50,3 @@
+         TrashEntry::Historical => Some(1),
+-        TrashEntry::Isolated => Some(9),
++        TrashEntry::Isolated => Some(1),
+         _ => None,

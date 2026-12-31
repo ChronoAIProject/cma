@@ -1,0 +1,7 @@
+--- a/src/workspace_trash_rules.rs
++++ b/src/workspace_trash_rules.rs
+@@ -273,3 +273,3 @@
+         None => TrashHistoricalSource::Keep,
+-        Some(parent) => TrashHistoricalSource::SyncParent(parent),
++        Some(_) => TrashHistoricalSource::Keep,
+     }

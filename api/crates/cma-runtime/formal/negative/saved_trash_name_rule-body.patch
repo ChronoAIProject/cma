@@ -1,0 +1,7 @@
+--- a/src/workspace_trash_rules.rs
++++ b/src/workspace_trash_rules.rs
+@@ -87,3 +87,3 @@
+     match saved {
+-        Some(saved) => exact_bytes(saved, name),
++        Some(_) => true,
+         None => false,

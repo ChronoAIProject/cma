@@ -1,0 +1,7 @@
+--- a/src/workspace_removal_pending_rules.rs
++++ b/src/workspace_removal_pending_rules.rs
+@@ -32,3 +32,3 @@
+ pub fn pending_removal_receipt<S>(receipt: &[u8], expected: &[u8], live: u32, slot: S) -> Result<S, ()> {
+-    if exact_bytes(receipt, expected) && live == 0 {
++    if exact_bytes(receipt, expected) {
+         Ok(slot)

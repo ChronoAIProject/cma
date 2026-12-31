@@ -1,0 +1,10 @@
+--- a/src/workspace_trash_rules_spec.rs
++++ b/src/workspace_trash_rules_spec.rs
+@@ -105,6 +105,3 @@
+     pub open spec fn trash_isolation_target_rule(entry: TrashEntry, result: TrashIsolationTarget) -> bool {
+-        &&& (result == TrashIsolationTarget::Existing <==> entry == TrashEntry::Isolated)
+-        &&& (result == TrashIsolationTarget::Derived <==> entry == TrashEntry::Ready || entry == TrashEntry::Historical)
+-        &&& (result == TrashIsolationTarget::Refuse <==> entry != TrashEntry::Isolated
+-            && entry != TrashEntry::Ready && entry != TrashEntry::Historical)
++        entry == TrashEntry::Isolated || result != TrashIsolationTarget::Existing
+     }

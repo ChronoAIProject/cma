@@ -1,0 +1,7 @@
+--- a/src/workspace_trash_rules.rs
++++ b/src/workspace_trash_rules.rs
+@@ -239,3 +239,3 @@
+     match observed {
+-        IsolatedPathObservation::Present => TrashPermitCleanup::Retain,
++        IsolatedPathObservation::Present => TrashPermitCleanup::Remove,
+         IsolatedPathObservation::Absent => TrashPermitCleanup::Remove,

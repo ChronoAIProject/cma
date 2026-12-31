@@ -1,0 +1,7 @@
+--- a/src/workspace_trash_rules_spec.rs
++++ b/src/workspace_trash_rules_spec.rs
+@@ -126,3 +126,3 @@
+             &&& (plan[0] == AuthorizeOriginal <==> permit is AuthorizeThenIsolate || permit is AuthorizeIsolated)
+-            &&& (plan[1] == IsolateAndAuthorize <==> permit is AuthorizeThenIsolate || permit is Isolate)
++            &&& (plan[1] == IsolateAndAuthorize ==> permit is AuthorizeThenIsolate || permit is Isolate)
+             &&& (plan[2] == SavePermit <==> !(permit is Retain))

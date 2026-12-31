@@ -1,0 +1,7 @@
+--- a/src/workspace_trash_rules.rs
++++ b/src/workspace_trash_rules.rs
+@@ -317,3 +317,3 @@
+         if name[end] == b'-' {
+-            return Some(end);
++            return None;
+         }

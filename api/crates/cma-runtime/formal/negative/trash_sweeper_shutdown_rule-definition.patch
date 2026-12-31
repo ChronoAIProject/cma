@@ -1,0 +1,7 @@
+--- a/src/workspace_trash_rules_spec.rs
++++ b/src/workspace_trash_rules_spec.rs
+@@ -162,3 +162,3 @@
+     pub open spec fn trash_sweeper_shutdown_rule<E>(change: Result<(), E>, shutdown: bool, result: bool) -> bool {
+-        result <==> change.is_err() || shutdown
++        result ==> change.is_err() || shutdown
+     }

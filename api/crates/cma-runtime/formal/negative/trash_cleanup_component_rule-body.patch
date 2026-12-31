@@ -1,0 +1,7 @@
+--- a/src/workspace_trash_rules.rs
++++ b/src/workspace_trash_rules.rs
+@@ -409,3 +409,3 @@
+     match component {
+-        Some(component) => Ok(component),
++        Some(component) => Err(()),
+         None => Err(()),

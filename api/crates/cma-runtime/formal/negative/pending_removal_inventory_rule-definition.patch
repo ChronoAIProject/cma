@@ -1,0 +1,7 @@
+--- a/src/workspace_removal_pending_rules_spec.rs
++++ b/src/workspace_removal_pending_rules_spec.rs
+@@ -7,3 +7,3 @@
+     ) -> bool {
+-        result <==> request_count == listed.len() && listed.len() == admitted.len()
++        result ==> listed.len() == admitted.len()
+             && (forall |i: int| 0 <= i < listed.len() ==> same_bytes(#[trigger] listed[i]@, admitted[i]@))

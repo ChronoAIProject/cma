@@ -1,0 +1,7 @@
+--- a/src/workspace_trash_rules.rs
++++ b/src/workspace_trash_rules.rs
+@@ -69,3 +69,3 @@
+     if let Some(saved) = saved {
+-        return if matches!(entry, TrashEntry::Isolated) && exact_bytes(saved, isolated) {
++        return if exact_bytes(saved, isolated) {
+             ReclaimPermit::Retain

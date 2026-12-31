@@ -1,0 +1,10 @@
+--- a/src/workspace_trash_rules_spec.rs
++++ b/src/workspace_trash_rules_spec.rs
+@@ -20,2 +20,3 @@
+     pub open spec fn trash_entry_name_offset_rule(entry: TrashEntry, result: Option<usize>) -> bool {
++        entry == TrashEntry::Hold || {
+         &&& (result == Some(0) <==> entry == TrashEntry::Ready)
+@@ -27,2 +28,3 @@
+             && (result.unwrap() == 0 || result.unwrap() == 1 || result.unwrap() == 9))
++        }
+     }

@@ -1,0 +1,7 @@
+--- a/src/workspace_trash_rules.rs
++++ b/src/workspace_trash_rules.rs
+@@ -363,3 +363,3 @@
+     if removed {
+-        reclaimed + 1
++        reclaimed
+     } else {

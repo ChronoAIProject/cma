@@ -1,0 +1,7 @@
+--- a/src/workspace_removal_pending_rules.rs
++++ b/src/workspace_removal_pending_rules.rs
+@@ -43,3 +43,3 @@
+     match removed {
+-        Some(slot) => Ok(slot),
++        Some(slot) => Err(()),
+         None => Err(()),

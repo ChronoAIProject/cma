@@ -1,0 +1,6 @@
+--- a/src/workspace_trash_rules_spec.rs
++++ b/src/workspace_trash_rules_spec.rs
+@@ -178,3 +178,2 @@
+         &&& (result.is_err() <==> component.is_none())
+-        &&& (result.is_ok() ==> component == Some(result.unwrap()))
+     }

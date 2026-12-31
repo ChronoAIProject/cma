@@ -1,0 +1,7 @@
+--- a/src/workspace_trash_rules.rs
++++ b/src/workspace_trash_rules.rs
+@@ -256,3 +256,3 @@
+     match entry {
+-        TrashEntry::Isolated => TrashIsolationTarget::Existing,
++        TrashEntry::Isolated => TrashIsolationTarget::Derived,
+         TrashEntry::Ready | TrashEntry::Historical => TrashIsolationTarget::Derived,

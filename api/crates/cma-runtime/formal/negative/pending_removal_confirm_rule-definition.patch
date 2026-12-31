@@ -1,0 +1,6 @@
+--- a/src/workspace_removal_pending_rules_spec.rs
++++ b/src/workspace_removal_pending_rules_spec.rs
+@@ -19,3 +19,2 @@
+         &&& (result.is_err() <==> removed.is_none())
+-        &&& (result.is_ok() ==> removed == Some(result.unwrap()))
+     }
