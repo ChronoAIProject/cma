@@ -339,9 +339,10 @@ pub enum StartupSnapshotAction<E> {
 pub fn startup_snapshot_action<E>(
     observation: Result<Confirmed<()>, E>,
 ) -> StartupSnapshotAction<E> {
-    match observation {
-        Ok(Confirmed::Replayed(())) => StartupSnapshotAction::ConfirmReplay,
-        other => StartupSnapshotAction::Abort(other),
+    if matches!(&observation, Ok(Confirmed::Replayed(_))) {
+        StartupSnapshotAction::ConfirmReplay
+    } else {
+        StartupSnapshotAction::Abort(observation)
     }
 }
 

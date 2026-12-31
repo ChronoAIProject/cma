@@ -24,7 +24,7 @@ pub fn check_startup_snapshot_action<E>(observation: Result<StartupReadbackConfi
     let committed = startup_snapshot_action::<u8>(Ok(StartupReadbackConfirmed::Replayed(())));
     let applied = startup_snapshot_action::<u8>(Ok(StartupReadbackConfirmed::Applied(())));
     let unavailable = startup_snapshot_action(Err(13u8));
-    let ghost expected = (action is ConfirmReplay <==> original == Ok(StartupReadbackConfirmed::Replayed(())))
+    let ghost expected = (action is ConfirmReplay <==> original matches Ok(StartupReadbackConfirmed::Replayed(_)))
         && (action matches StartupSnapshotAction::Abort(retained) ==> retained == original)
         && committed is ConfirmReplay
         && applied == StartupSnapshotAction::Abort(Ok(StartupReadbackConfirmed::Applied(())))

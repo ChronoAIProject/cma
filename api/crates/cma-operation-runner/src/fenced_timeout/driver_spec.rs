@@ -153,7 +153,7 @@ pub open spec fn startup_readback_confirmation_result<T, E>(
 pub open spec fn startup_snapshot_action_result<E>(
     observation: Result<Confirmed<()>, E>, action: StartupSnapshotAction<E>,
 ) -> bool {
-    &&& (action is ConfirmReplay <==> observation == Ok(Confirmed::Replayed(())))
+    &&& (action is ConfirmReplay <==> observation matches Ok(Confirmed::Replayed(_)))
     &&& (action matches StartupSnapshotAction::Abort(retained) ==> observation == retained)
 }
 
