@@ -1,5 +1,7 @@
 --- a/src/workspace_trash_rules.rs
 +++ b/src/workspace_trash_rules.rs
-@@ -140 +140 @@
+@@ -139,3 +139,3 @@
+ pub fn trash_digest_valid(digest: &[u8]) -> bool {
 -    if digest.len() != 64 {
 +    if digest.len() != 16 {
+         return false;

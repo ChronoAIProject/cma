@@ -1,8 +1,12 @@
 --- a/src/workspace_trash_rules_spec.rs
 +++ b/src/workspace_trash_rules_spec.rs
-@@ -12 +12,2 @@
+@@ -11,3 +11,4 @@
+         let isolated = matches_at(name, b"~reclaim-"@, 0);
 -        &&& (result == TrashEntry::RecoverSharedMove <==> publication)
 +        publication || {
 +        &&& (result == TrashEntry::RecoverSharedMove ==> publication)
-@@ -17,0 +19 @@
+         &&& (result == TrashEntry::InspectPermit <==> permit && !publication)
+@@ -17,2 +18,3 @@
+         &&& (result == TrashEntry::Ready <==> !publication && !permit && !held && !isolated)
 +        }
+     }

@@ -1,5 +1,7 @@
 --- a/src/workspace_trash_rules.rs
 +++ b/src/workspace_trash_rules.rs
-@@ -29 +29 @@
+@@ -28,3 +28,3 @@
+     if bytes_at(name, b".publish-", 0) {
 -        TrashEntry::RecoverSharedMove
 +        TrashEntry::Hold
+     } else if bytes_at(name, b".sweep-", 0) {

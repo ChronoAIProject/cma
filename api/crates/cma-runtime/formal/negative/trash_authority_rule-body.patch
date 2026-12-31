@@ -1,5 +1,7 @@
 --- a/src/workspace_trash_rules.rs
 +++ b/src/workspace_trash_rules.rs
-@@ -172 +172 @@
+@@ -171,3 +171,3 @@
+     } else if legacy {
 -        TrashAuthority::ObserveHistorical
 +        TrashAuthority::Refuse
+     } else {

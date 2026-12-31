@@ -89,6 +89,7 @@ verus! {
     }
 
     pub fn check_trash_permit_inspection() {
+        proof! { reveal_strlit(""); }
         let missing = trash_permit_inspection(None);
         let malformed = trash_permit_inspection(Some(""));
         assert(missing is Keep && malformed is Refuse); // checks trash_permit_inspection_rule with workspace_trash_rules_client::check_trash_permit_inspection in workspace_trash_rules::reclaim_permit_contract

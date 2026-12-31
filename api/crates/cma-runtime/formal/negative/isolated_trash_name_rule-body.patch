@@ -1,5 +1,7 @@
 --- a/src/workspace_trash_rules.rs
 +++ b/src/workspace_trash_rules.rs
-@@ -106 +106 @@
+@@ -105,3 +105,3 @@
+     while index < name.len() {
 -        if name[index] == b'/' {
 +        if name[index] == b'0' {
+             return false;

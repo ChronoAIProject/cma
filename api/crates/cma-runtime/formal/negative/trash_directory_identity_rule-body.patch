@@ -1,5 +1,7 @@
 --- a/src/workspace_trash_rules.rs
 +++ b/src/workspace_trash_rules.rs
-@@ -128 +128 @@
+@@ -127,3 +127,3 @@
+ ) -> bool {
 -    directory && observed.0 == expected.0 && observed.1 == expected.1
 +    directory && observed.1 == expected.1
+ }

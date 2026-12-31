@@ -1,8 +1,10 @@
 --- a/src/workspace_trash_rules_spec.rs
 +++ b/src/workspace_trash_rules_spec.rs
-@@ -91 +91 @@
+@@ -90,5 +90,5 @@
+         let valid = saved.is_some() && isolated_trash_name_rule(saved.unwrap().spec_bytes(), true);
 -        &&& (result is Keep <==> saved.is_none())
 +        &&& (result is Keep ==> saved.is_none() || !valid)
-@@ -93 +93 @@
+         &&& (result is Inspect <==> valid)
 -        &&& (result is Refuse <==> saved.is_some() && !valid)
 +        &&& (result is Refuse ==> saved.is_some() && !valid)
+         &&& match result {
