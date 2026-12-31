@@ -240,4 +240,14 @@ pub open spec fn creation_identity_fields_rule(
     &&& fields[7] == wire_digest
 }
 
+pub open spec fn creation_submission_fields_rule<F>(
+    deployment: String, digest: String, fence: Option<F>, operation_id: Option<String>,
+    result: CreationSubmission<F>,
+) -> bool {
+    &&& result.deployment == deployment
+    &&& result.wire_digest == digest
+    &&& result.fence == fence
+    &&& result.replay_operation_id == operation_id
+}
+
 }

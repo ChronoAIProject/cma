@@ -15,13 +15,7 @@ use crate::rest::AgentLifecycleCreateRequest;
 #[derive(Clone)]
 pub struct AuthorizedLookup(pub SubjectId);
 
-#[derive(Clone)]
-pub struct Submission {
-    pub deployment: String,
-    pub wire_digest: String,
-    pub fence: Option<CreationFence>,
-    pub replay_operation_id: Option<String>,
-}
+pub type Submission = crate::creation_key::CreationSubmission<CreationFence>;
 
 pub type Begin = crate::creation_key::CreationBegin<CreationFence>;
 
@@ -175,6 +169,7 @@ pub fn problem(status: StatusCode) -> Response {
     )
 }
 
+// formal: core — Carry the original deployment, digest and selected receipt through the creation backend. | creation_key::creation_submission_fields
 pub(in crate::rest) async fn begin_submission(
     backend: Option<&dyn Backend>,
     caller: &Caller,
@@ -222,12 +217,12 @@ pub(in crate::rest) async fn begin_submission(
     } else {
         (None, None)
     };
-    Ok(Some(Submission {
-        deployment: backend.deployment().to_owned(),
-        wire_digest: digest.to_owned(),
+    Ok(Some(crate::creation_key::creation_submission_fields(
+        backend.deployment().to_owned(),
+        digest.to_owned(),
         fence,
         replay_operation_id,
-    }))
+    )))
 }
 
 #[cfg(test)]

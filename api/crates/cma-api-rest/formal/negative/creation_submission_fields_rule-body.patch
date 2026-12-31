@@ -1,0 +1,9 @@
+--- a/src/creation_key.rs
++++ b/src/creation_key.rs
+@@ -439,4 +439,4 @@
+     CreationSubmission {
+-        deployment,
+-        wire_digest: digest,
++        deployment: digest,
++        wire_digest: deployment,
+         fence,

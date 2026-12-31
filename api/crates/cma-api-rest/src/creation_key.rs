@@ -423,3 +423,30 @@ pub fn creation_identity_fields<'a>(
         wire_digest,
     ]
 }
+
+/// The receipt and request data handed back to the creation caller.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone)]
+pub struct CreationSubmission<F> {
+    pub deployment: String,
+    pub wire_digest: String,
+    pub fence: Option<F>,
+    pub replay_operation_id: Option<String>,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures creation_submission_fields_rule(
+    deployment, digest, fence, operation_id, result
+)))]
+pub fn creation_submission_fields<F>(
+    deployment: String,
+    digest: String,
+    fence: Option<F>,
+    operation_id: Option<String>,
+) -> CreationSubmission<F> {
+    CreationSubmission {
+        deployment,
+        wire_digest: digest,
+        fence,
+        replay_operation_id: operation_id,
+    }
+}

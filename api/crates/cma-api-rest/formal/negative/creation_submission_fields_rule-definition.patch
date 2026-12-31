@@ -1,0 +1,6 @@
+--- a/src/creation_key_spec.rs
++++ b/src/creation_key_spec.rs
+@@ -253,3 +253,2 @@
+ ) -> bool {
+-    &&& result.deployment == deployment
+     &&& result.wire_digest == digest

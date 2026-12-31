@@ -5516,3 +5516,17 @@ fn delivery_task_id_limits_the_original_utf8_bytes() {
     assert!(delivery_task_id_allowed("é".repeat(40).as_bytes()));
     assert!(!delivery_task_id_allowed(format!("{}x", "é".repeat(40)).as_bytes()));
 }
+
+#[test]
+fn creation_submission_keeps_original_fields() {
+    use cma_api_rest::creation_key::creation_submission_fields;
+
+    let replay = creation_submission_fields("deployment".into(), "wire".into(), None::<u8>, Some("operation".into()));
+    assert_eq!(replay.deployment, "deployment");
+    assert_eq!(replay.wire_digest, "wire");
+    assert_eq!(replay.fence, None);
+    assert_eq!(replay.replay_operation_id.as_deref(), Some("operation"));
+    let acquired = creation_submission_fields("deployment".into(), "wire".into(), Some(17u8), None);
+    assert_eq!(acquired.fence, Some(17));
+    assert_eq!(acquired.replay_operation_id, None);
+}

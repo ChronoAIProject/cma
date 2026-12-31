@@ -1455,6 +1455,17 @@ pub fn check_creation_identity_fields(owner: &str, deployment: &str, route: &str
     assert(fields@[4] == route && fields@[5] == key && fields@[6] == label && fields@[7] == digest);
 }
 
+
+pub fn check_creation_submission_fields(deployment: String, digest: String, replay: String) {
+    use cma_api_rest::creation_key::creation_submission_fields;
+    let ghost original_deployment = deployment@;
+    let ghost original_digest = digest@;
+    let ghost original_replay = replay@;
+    let fields = creation_submission_fields(deployment, digest, Some(17u8), Some(replay));
+    assert(fields.deployment@ == original_deployment && fields.wire_digest@ == original_digest); // checks creation_submission_fields_rule with check_creation_submission_fields in creation_submission_keeps_original_fields
+    assert(fields.fence == Some(17u8) && fields.replay_operation_id.is_some() && fields.replay_operation_id.unwrap()@ == original_replay);
+}
+
 }
 
 mod trigger_button_client;
