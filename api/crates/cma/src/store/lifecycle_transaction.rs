@@ -371,7 +371,7 @@ async fn apply_fenced_lifecycle(
     validate_lifecycle_mutation(&current, &rows, mutation).map_err(ApplyError::Domain)?;
     store.fence_reopened_owners(mutation, session).await?;
 
-    advance_sandbox(store, &current, mutation, recovery, session).await?;
+    advance_sandbox(store, &current, mutation, refusal, recovery, session).await?;
     for change in &mutation.agents {
         let stored = by_id
             .get(&change.agent.id)
@@ -444,6 +444,7 @@ async fn advance_sandbox(
     store: &MongoSandboxStore,
     current: &Sandbox,
     mutation: &SandboxLifecycleMutation,
+    refusal: Option<&ReopenRefusalFence>,
     recovery: Option<&OperationContext>,
     session: &mut mongodb::ClientSession,
 ) -> Result<(), ApplyError> {
@@ -472,20 +473,20 @@ async fn advance_sandbox(
             .map_err(ApplyError::Domain)?;
         filter = doc! {"$and":[filter, claim]};
     }
+    let mut filter = crate::store::work_schema::query(
+        crate::store::work_publication::sandbox(filter, current.id.as_str())
+            .map_err(ApplyError::Domain)?,
+    );
     let mut fields = sandbox_replacement_fields(next).map_err(ApplyError::Domain)?;
-    let cause = mongodb::bson::serialize_to_bson(&RollbackCause::EffectRefused)
-        .map_err(|error| ApplyError::Domain(SandboxStoreError::Corrupt(error.to_string())))?;
-    let filter = store_rollback_start(current, next, cause, filter, &mut fields)
-        .map_err(ApplyError::Domain)?;
+    if refusal.is_some() {
+        let cause = mongodb::bson::serialize_to_bson(&RollbackCause::EffectRefused)
+            .map_err(|error| ApplyError::Domain(SandboxStoreError::Corrupt(error.to_string())))?;
+        filter = store_rollback_start(current, next, cause, filter, &mut fields)
+            .map_err(ApplyError::Domain)?;
+    }
     let advanced = store
         .sandboxes
-        .update_one(
-            crate::store::work_schema::query(
-                crate::store::work_publication::sandbox(filter, current.id.as_str())
-                    .map_err(ApplyError::Domain)?,
-            ),
-            crate::store::work_lease_update::replacement(fields),
-        )
+        .update_one(filter, crate::store::work_lease_update::replacement(fields))
         .session(&mut *session)
         .await
         .map_err(classify_aggregate_write)?;
