@@ -393,6 +393,21 @@ items = [
     "agent_output_index::terminal",
 ]
 
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Decide whether a message checkpoint may name its last native output, and how large its encoding may be."
+items = [
+    "checkpoint_output",
+    "checkpoint_output::CheckpointOutput",
+    "checkpoint_output::CheckpointOutput::conversation_id",
+    "checkpoint_output::CheckpointOutput::stream_id_valid",
+    "checkpoint_output::CheckpointOutput::cursor",
+    "checkpoint_output::CheckpointOutput::digest",
+    "checkpoint_output::checkpoint_digest_valid",
+    "checkpoint_output::checkpoint_output_valid",
+    "checkpoint_output::checkpoint_accepted",
+]
+
 [[package.metadata.cma.does_not]]
 check = "clippy"
 text = "Keep ambient observations and operations outside the conversation decisions."

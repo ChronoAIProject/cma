@@ -3,6 +3,9 @@ use cma_conversation_domain::{allows_attachment_upload, is_attachment_write_link
 #[path = "boundary/message_checkpoint.rs"]
 mod message_checkpoint;
 
+#[path = "boundary/checkpoint_output.rs"]
+mod checkpoint_output;
+
 #[path = "boundary/capture_window.rs"]
 mod capture_window;
 

@@ -77,6 +77,8 @@ mod capture_window_client;
 
 mod conversation_capture_client;
 
+mod checkpoint_output_client;
+
 mod reopen_guard_client;
 
 mod retained_model_client;
