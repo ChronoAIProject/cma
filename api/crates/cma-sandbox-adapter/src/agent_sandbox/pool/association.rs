@@ -82,16 +82,15 @@ pub fn matches_identity(observed: Option<&str>, first: &str, second: &str) -> bo
 
 // formal: core — Read the exact 52-character label from the retained lowercase digest. | agent_sandbox::pool::association::matches_digest_prefix
 fn digest_prefix_matches(label: &str, digest: &str) -> bool {
-    matches_digest_prefix(label.as_bytes(), &digest[..52])
+    matches_digest_prefix(label.as_bytes(), digest[..52].as_bytes())
 }
 
 /// Resource labels retain the first 52 characters of a validated digest.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures
     association_digest_rule(label, prefix, result),
 ))]
-pub fn matches_digest_prefix(label: &[u8], prefix: &str) -> bool {
-    let bytes = prefix.as_bytes();
-    label.len() == bytes.len() && matches_edge(label, bytes, Edge::Start)
+pub fn matches_digest_prefix(label: &[u8], prefix: &[u8]) -> bool {
+    label.len() == prefix.len() && matches_edge(label, prefix, Edge::Start)
 }
 
 /// Require the complete pool name and delimiter after the optional home prefix.

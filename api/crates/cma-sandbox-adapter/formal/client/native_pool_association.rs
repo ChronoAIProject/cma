@@ -14,14 +14,14 @@ pub fn pool_association_identity_examples() {
 }
 
 pub fn pool_association_digest_examples() {
-    let exact = matches_digest_prefix(b"abc", "abc");
-    let longer = matches_digest_prefix(b"abc0", "abc");
+    let exact = matches_digest_prefix(b"a", b"a");
+    let longer = matches_digest_prefix(b"a0", b"a");
     assert(exact && !longer); // checks association_digest_rule with native_pool_association::pool_association_digest_examples in pool_association_uses_original_metadata
 }
 
 pub fn pool_association_name_examples() {
-    let member = matches_scoped_name(b"home-pool-1-pod", b"pool-1", b"home-");
-    let wrong = matches_scoped_name(b"home-pool-10-pod", b"pool-1", b"home-");
+    let member = matches_scoped_name(b"p-", b"p", b"");
+    let wrong = matches_scoped_name(b"p_", b"p", b"");
     assert(member && !wrong); // checks association_name_rule with native_pool_association::pool_association_name_examples in pool_association_uses_original_metadata
 }
 

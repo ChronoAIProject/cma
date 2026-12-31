@@ -1,6 +1,3 @@
-use crate::scheduling::scheduler_edge_rule;
-use vstd::string::StringSliceAdditionalSpecFns;
-
 verus! {
 
 pub open spec fn association_identity_rule(
@@ -12,13 +9,13 @@ pub open spec fn association_identity_rule(
     }
 }
 
-pub open spec fn association_digest_rule(label: &[u8], prefix: &str, result: bool) -> bool {
-    result <==> label@.len() == prefix.spec_bytes().len()
-        && matches_edge_prefix(label@, prefix.spec_bytes())
+pub open spec fn association_digest_rule(label: &[u8], prefix: &[u8], result: bool) -> bool {
+    result <==> label.len() == prefix.len() && matches_edge_prefix(label@, prefix@)
 }
 
 pub open spec fn matches_edge_prefix(name: Seq<u8>, prefix: Seq<u8>) -> bool {
-    scheduler_edge_rule(name, prefix, Edge::Start)
+    &&& prefix.len() <= name.len()
+    &&& forall |i: int| 0 <= i < prefix.len() ==> name[i] == #[trigger] prefix[i]
 }
 
 pub open spec fn association_name_rule(
