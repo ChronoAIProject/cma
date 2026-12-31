@@ -1899,3 +1899,6 @@ mod journal_receipt;
 
 #[path = "boundary/install_state_rules.rs"]
 mod install_state_rules;
+
+#[path = "boundary/workspace_trash_rules.rs"]
+mod workspace_trash_rules;

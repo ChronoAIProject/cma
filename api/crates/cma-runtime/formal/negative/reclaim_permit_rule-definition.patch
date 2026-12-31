@@ -1,0 +1,8 @@
+--- a/src/workspace_trash_rules_spec.rs
++++ b/src/workspace_trash_rules_spec.rs
+@@ -31 +31,2 @@
+-        &&& (result == ReclaimPermit::Retain <==> saved.is_some() && entry == TrashEntry::Isolated
++        (saved.is_some() && entry == TrashEntry::Isolated && same_bytes(saved.unwrap()@, isolated)) || {
++        &&& (result == ReclaimPermit::Retain ==> saved.is_some() && entry == TrashEntry::Isolated
+@@ -39,0 +41 @@
++        }

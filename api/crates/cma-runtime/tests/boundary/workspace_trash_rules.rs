@@ -1,0 +1,145 @@
+use cma_runtime::filesystem_rules::PathPart;
+use cma_runtime::workspace_trash_rules::*;
+
+#[test]
+fn trash_name_contract() {
+    assert_eq!(
+        trash_entry(b".publish-x", true),
+        TrashEntry::RecoverSharedMove
+    );
+    assert_eq!(trash_entry(b".sweep-x", false), TrashEntry::InspectPermit);
+    assert_eq!(trash_entry(b".shared-x", true), TrashEntry::Hold);
+    assert_eq!(trash_entry(b".predecessor-x", false), TrashEntry::Hold);
+    assert_eq!(trash_entry(b".predecessor-x", true), TrashEntry::Historical);
+    assert_eq!(trash_entry(b"~reclaim-x", false), TrashEntry::Isolated);
+    assert_eq!(trash_entry(b"ready-x", true), TrashEntry::Ready);
+    assert_eq!(trash_entry_name_offset(TrashEntry::Ready), Some(0));
+    assert_eq!(trash_entry_name_offset(TrashEntry::Historical), Some(1));
+    assert_eq!(trash_entry_name_offset(TrashEntry::Isolated), Some(9));
+    assert_eq!(trash_entry_name_offset(TrashEntry::InspectPermit), None);
+    assert!(isolated_trash_name(b"~reclaim-"));
+    assert!(isolated_trash_name(b"~reclaim-abc"));
+    assert!(!isolated_trash_name(b"~reclaim-abc/"));
+    assert!(!isolated_trash_name(b"new/~reclaim-abc"));
+    assert!(trash_digest_valid(
+        b"0123456789aBcDeF0123456789aBcDeF0123456789aBcDeF0123456789aBcDeF"
+    ));
+    assert!(!trash_digest_valid(
+        b"0123456789aBcDeF0123456789aBcDeF0123456789aBcDeF0123456789aBcDe"
+    ));
+    assert!(!trash_digest_valid(
+        b"0123456789aBcDeF0123456789aBcDeF0123456789aBcDeF0123456789aBcDeG"
+    ));
+}
+
+#[test]
+fn reclaim_permit_contract() {
+    assert!(workspace_trash_inventory_owner(
+        TrashInventoryLocation::Temporary,
+        b"a",
+        b"a"
+    ));
+    assert!(!workspace_trash_inventory_owner(
+        TrashInventoryLocation::Temporary,
+        b"a",
+        b"b"
+    ));
+    assert!(matches!(
+        trash_permit_inspection(None),
+        TrashPermitInspection::Keep
+    ));
+    assert!(matches!(
+        trash_permit_inspection(Some("~reclaim-entry")),
+        TrashPermitInspection::Inspect("~reclaim-entry")
+    ));
+    assert!(matches!(
+        trash_permit_inspection(Some("~reclaim-entry/a")),
+        TrashPermitInspection::Refuse
+    ));
+    assert_eq!(
+        trash_permit_cleanup(IsolatedPathObservation::Present),
+        TrashPermitCleanup::Retain
+    );
+    assert_eq!(
+        trash_permit_cleanup(IsolatedPathObservation::Absent),
+        TrashPermitCleanup::Remove
+    );
+    assert_eq!(
+        trash_isolation_target(TrashEntry::Isolated),
+        TrashIsolationTarget::Existing
+    );
+    assert_eq!(
+        trash_isolation_target(TrashEntry::Ready),
+        TrashIsolationTarget::Derived
+    );
+    assert_eq!(
+        trash_isolation_target(TrashEntry::Hold),
+        TrashIsolationTarget::Refuse
+    );
+    assert!(matches!(
+        trash_historical_source(Some(7u64)),
+        TrashHistoricalSource::SyncParent(7)
+    ));
+    assert!(matches!(
+        trash_historical_source::<u64>(None),
+        TrashHistoricalSource::Keep
+    ));
+    let isolated = b"~reclaim-record";
+    assert_eq!(
+        reclaim_permit(TrashEntry::Isolated, Some(isolated), isolated),
+        ReclaimPermit::Retain
+    );
+    assert_eq!(
+        reclaim_permit(TrashEntry::Isolated, Some(b"other"), isolated),
+        ReclaimPermit::Refuse
+    );
+    assert_eq!(
+        reclaim_permit(TrashEntry::Ready, Some(isolated), isolated),
+        ReclaimPermit::Refuse
+    );
+    assert_eq!(
+        reclaim_permit(TrashEntry::Ready, None, isolated),
+        ReclaimPermit::AuthorizeThenIsolate
+    );
+    assert_eq!(
+        reclaim_permit(TrashEntry::Historical, None, isolated),
+        ReclaimPermit::Isolate
+    );
+    assert_eq!(
+        reclaim_permit(TrashEntry::Isolated, None, isolated),
+        ReclaimPermit::AuthorizeIsolated
+    );
+    assert!(saved_trash_name_matches(Some(isolated), isolated));
+    assert!(!saved_trash_name_matches(Some(b"other"), isolated));
+    assert!(!saved_trash_name_matches(None, isolated));
+    let bound = [
+        PathPart::Root,
+        PathPart::Normal(b"trash"),
+        PathPart::Normal(b".sweep-id"),
+    ];
+    let foreign = [
+        PathPart::Root,
+        PathPart::Normal(b"other"),
+        PathPart::Normal(b".sweep-id"),
+    ];
+    assert!(trash_permit_path_matches(&bound, &bound));
+    assert!(!trash_permit_path_matches(&bound, &foreign));
+    assert!(!trash_permit_path_matches(&bound, &bound[..2]));
+    assert_eq!(trash_authority(true, false), TrashAuthority::Qualified);
+    assert_eq!(trash_authority(true, true), TrashAuthority::Qualified);
+    assert_eq!(
+        trash_authority(false, true),
+        TrashAuthority::ObserveHistorical
+    );
+    assert_eq!(trash_authority(false, false), TrashAuthority::Refuse);
+}
+
+#[test]
+fn trash_identity_contract() {
+    assert!(trash_directory_identity(true, (1, 2), (1, 2)));
+    assert!(!trash_directory_identity(false, (1, 2), (1, 2)));
+    assert!(!trash_directory_identity(true, (2, 2), (1, 2)));
+    assert!(!trash_directory_identity(true, (1, 3), (1, 2)));
+    assert!(trash_mount_identity(8, 8));
+    assert!(!trash_mount_identity(8, 9));
+}

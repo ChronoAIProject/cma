@@ -1,0 +1,7 @@
+--- a/src/workspace_trash_rules_spec.rs
++++ b/src/workspace_trash_rules_spec.rs
+@@ -69,2 +69,2 @@
+-        result <==> digest.len() == 64
+-            && (forall |i: int| 0 <= i < digest.len() ==> trash_hex_digit(#[trigger] digest[i]))
++        digest.len() == 64
++            && (forall |i: int| 0 <= i < digest.len() ==> trash_hex_digit(#[trigger] digest[i])) ==> result

@@ -5,6 +5,15 @@ use crate::workspace_removal_paths::{
     qualified_trash_operation, trash_identity_error as unsafe_path, trash_io_error as io_error,
     trash_root, validate_tree,
 };
+use cma_runtime::workspace_trash_rules::{
+    reclaim_permit, saved_trash_name_matches, trash_authority, trash_digest_valid,
+    trash_directory_identity, trash_entry, trash_entry_name_offset, trash_historical_source,
+    trash_isolation_target, trash_mount_identity, trash_permit_cleanup, trash_permit_inspection,
+    trash_permit_path_matches, workspace_trash_inventory_owner, IsolatedPathObservation,
+    ReclaimPermit, TrashAuthority, TrashEntry, TrashHistoricalSource, TrashInventoryLocation,
+    TrashIsolationTarget, TrashPermitCleanup, TrashPermitInspection, AUTHORIZATION_PREFIX,
+    RECLAIM_PREFIX,
+};
 use sha2::{Digest, Sha256};
 use std::fs;
 use std::os::unix::fs::MetadataExt;
@@ -27,19 +36,29 @@ pub(crate) fn validate_inventory(
     }
     let record: Record = serde_json::from_slice(bytes)
         .map_err(|_| corrupt("workspace operation journal payload is invalid"))?;
-    let bound = temporary || path == io::journal_path(&config.state_root, &record.operation_id);
-    if !cma_runtime::admission::journal_owner(
+    let expected_path;
+    let observed_parts;
+    let expected_parts;
+    let location = if temporary {
+        TrashInventoryLocation::Temporary
+    } else {
+        expected_path = io::journal_path(&config.state_root, &record.operation_id);
+        observed_parts = crate::paths::path_parts(path);
+        expected_parts = crate::paths::path_parts(&expected_path);
+        TrashInventoryLocation::Canonical {
+            observed: &observed_parts,
+            expected: &expected_parts,
+        }
+    };
+    if !workspace_trash_inventory_owner(
+        location,
         record.sandbox_id.as_bytes(),
         config.sandbox_id.as_bytes(),
-        bound,
     ) {
         return Err(corrupt("workspace operation journal identity is invalid"));
     }
     validate_stored(&record, &config.home, config.allow_local_git)
 }
-
-const RECLAIM_PREFIX: &str = "~reclaim-";
-const AUTHORIZATION_PREFIX: &str = ".sweep-";
 
 pub(crate) fn reclaim_path(path: &Path) -> Result<PathBuf> {
     let name = path
@@ -54,15 +73,28 @@ fn authorization_path(path: &Path) -> Result<PathBuf> {
         .file_name()
         .and_then(|name| name.to_str())
         .ok_or_else(unsafe_path)?;
-    Ok(path.with_file_name(format!(
-        "{AUTHORIZATION_PREFIX}{:x}",
-        Sha256::digest(name.as_bytes())
-    )))
+    Ok(authorization_path_for_name(path, name))
 }
 
+// formal: no decision — Format the supplied name digest in the permit path.
+fn authorization_path_for_name(path: &Path, name: &str) -> PathBuf {
+    path.with_file_name(format!(
+        "{AUTHORIZATION_PREFIX}{:x}",
+        Sha256::digest(name.as_bytes())
+    ))
+}
+
+// formal: core — Read the saved permit and compare it to the checked isolated name. | saved_trash_name_matches
 pub(crate) fn has_reclaim_authorization(path: &Path) -> Result<bool> {
-    let saved = read_cleanup::<String>(&authorization_path(path)?)?;
-    Ok(saved.as_deref() == path.file_name().and_then(|name| name.to_str()))
+    let name = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .ok_or_else(unsafe_path)?;
+    let saved = read_cleanup::<String>(&authorization_path_for_name(path, name))?;
+    Ok(saved_trash_name_matches(
+        saved.as_deref().map(str::as_bytes),
+        name.as_bytes(),
+    ))
 }
 
 fn reclaim_entry(
@@ -73,23 +105,20 @@ fn reclaim_entry(
 ) -> Result<bool> {
     let name = entry.file_name();
     let name = name.to_str().ok_or_else(unsafe_path)?;
-    if name.starts_with(".publish-") {
-        super::recover_shared_move(home, root, &entry.path())?;
-        return Ok(false);
+    let entry_kind = trash_entry(name.as_bytes(), legacy.is_some());
+    match entry_kind {
+        TrashEntry::RecoverSharedMove => {
+            super::recover_shared_move(home, root, &entry.path())?;
+            return Ok(false);
+        }
+        TrashEntry::InspectPermit => {
+            clean_sweep_authorization(root, &entry.path())?;
+            return Ok(false);
+        }
+        TrashEntry::Hold => return Ok(false),
+        TrashEntry::Ready | TrashEntry::Historical | TrashEntry::Isolated => {}
     }
-    if name.starts_with(AUTHORIZATION_PREFIX) {
-        clean_sweep_authorization(root, &entry.path())?;
-        return Ok(false);
-    }
-    let predecessor_held = name.starts_with('.');
-    if predecessor_held && (legacy.is_none() || name.starts_with(".shared-")) {
-        return Ok(false);
-    }
-    let resuming = name.starts_with(RECLAIM_PREFIX);
-    let ready_name = name
-        .strip_prefix(RECLAIM_PREFIX)
-        .or_else(|| name.strip_prefix('.'))
-        .unwrap_or(name);
+    let ready_name = &name[trash_entry_name_offset(entry_kind).ok_or_else(unsafe_path)?..];
     let mut fields = ready_name.rsplitn(4, '-');
     let number = |value: Option<&str>| value.and_then(|part| u64::from_str_radix(part, 16).ok());
     let inode = number(fields.next()).ok_or_else(unsafe_path)?;
@@ -97,29 +126,31 @@ fn reclaim_entry(
     let device = fs::symlink_metadata(home).map_err(io_error)?.dev();
     let digest = fields.next().ok_or_else(unsafe_path)?;
     let operation = fields.next().ok_or_else(unsafe_path)?;
-    if digest.len() != 64 || !digest.bytes().all(|b| b.is_ascii_hexdigit()) {
+    if !trash_digest_valid(digest.as_bytes()) {
         return Err(unsafe_path());
     }
     let path = entry.path();
     let mount = fs_durability::mount_identity(root).map_err(io_error)?;
     require_isolated_identity(&path, (device, inode), mount)?;
-    if predecessor_held {
+    if entry_kind == TrashEntry::Historical {
         let parent = legacy.ok_or_else(unsafe_path)?.source_parent(
             &path,
             operation,
             digest,
             (name_device, inode),
         )?;
-        let Some(parent) = parent else {
-            return Ok(false);
-        };
-        let ancestor = io::existing_trash_source_ancestor(home, &parent)?;
-        fs_durability::sync_directory(&ancestor).map_err(io_error)?;
+        match trash_historical_source(parent) {
+            TrashHistoricalSource::Keep => return Ok(false),
+            TrashHistoricalSource::SyncParent(parent) => {
+                let ancestor = io::existing_trash_source_ancestor(home, &parent)?;
+                fs_durability::sync_directory(&ancestor).map_err(io_error)?;
+            }
+        }
     }
-    let isolated = if resuming {
-        path.clone()
-    } else {
-        reclaim_path(&root.join(ready_name))?
+    let isolated = match trash_isolation_target(entry_kind) {
+        TrashIsolationTarget::Existing => path.clone(),
+        TrashIsolationTarget::Derived => reclaim_path(&root.join(ready_name))?,
+        TrashIsolationTarget::Refuse => return Err(unsafe_path()),
     };
     let permit = authorization_path(&isolated)?;
     let isolated_name = isolated
@@ -127,20 +158,33 @@ fn reclaim_entry(
         .and_then(|name| name.to_str())
         .ok_or_else(unsafe_path)?;
     let saved = read_cleanup::<String>(&permit)?;
-    if let Some(saved) = saved {
-        if !resuming || saved != isolated_name {
-            return Err(unsafe_path());
+    let permit_action = reclaim_permit(
+        entry_kind,
+        saved.as_deref().map(str::as_bytes),
+        isolated_name.as_bytes(),
+    );
+    match permit_action {
+        ReclaimPermit::Refuse => return Err(unsafe_path()),
+        ReclaimPermit::Retain => {}
+        ReclaimPermit::AuthorizeThenIsolate
+        | ReclaimPermit::Isolate
+        | ReclaimPermit::AuthorizeIsolated => {
+            if matches!(
+                permit_action,
+                ReclaimPermit::AuthorizeThenIsolate | ReclaimPermit::AuthorizeIsolated
+            ) {
+                authorize_trash_entry(legacy, &path, operation, digest, (name_device, inode))?;
+            }
+            if matches!(
+                permit_action,
+                ReclaimPermit::AuthorizeThenIsolate | ReclaimPermit::Isolate
+            ) {
+                fs_durability::rename_noreplace(&path, &isolated).map_err(io_error)?;
+                require_isolated_identity(&isolated, (device, inode), mount)?;
+                authorize_trash_entry(legacy, &isolated, operation, digest, (name_device, inode))?;
+            }
+            save_cleanup(&permit, &isolated_name)?;
         }
-    } else {
-        if !predecessor_held {
-            authorize_trash_entry(legacy, &path, operation, digest, (name_device, inode))?;
-        }
-        if !resuming {
-            fs_durability::rename_noreplace(&path, &isolated).map_err(io_error)?;
-            require_isolated_identity(&isolated, (device, inode), mount)?;
-            authorize_trash_entry(legacy, &isolated, operation, digest, (name_device, inode))?;
-        }
-        save_cleanup(&permit, &isolated_name)?;
     }
 
     // Repair a parent-sync failure after publication of the authorization.
@@ -173,6 +217,7 @@ fn normalized_trash_operation(name: &str) -> &str {
         .unwrap_or(name)
 }
 
+// formal: core — Read the receipts using the checked authorization order. | trash_authority
 fn authorize_trash_entry(
     legacy: Option<&LegacyTrash>,
     path: &Path,
@@ -180,10 +225,12 @@ fn authorize_trash_entry(
     digest: &str,
     identity: (u64, u64),
 ) -> Result<()> {
-    if qualified_trash_operation(operation, path)?.is_some() {
-        return Ok(());
-    }
-    let legacy = legacy.ok_or_else(unsafe_path)?;
+    let qualified = qualified_trash_operation(operation, path)?.is_some();
+    let legacy = match trash_authority(qualified, legacy.is_some()) {
+        TrashAuthority::Qualified => return Ok(()),
+        TrashAuthority::Refuse => return Err(unsafe_path()),
+        TrashAuthority::ObserveHistorical => legacy.expect("historical trash authority exists"),
+    };
     if legacy
         .source_parent(path, operation, digest, identity)?
         .is_none()
@@ -193,33 +240,42 @@ fn authorize_trash_entry(
     Ok(())
 }
 
+// formal: core — Read the permit and remove it only after the checked isolated entry is absent. | trash_permit_cleanup
 fn clean_sweep_authorization(root: &Path, permit: &Path) -> Result<()> {
-    let Some(name) = read_cleanup::<String>(permit)? else {
-        return Ok(());
+    let saved = read_cleanup::<String>(permit)?;
+    let isolated = match trash_permit_inspection(saved.as_deref()) {
+        TrashPermitInspection::Keep => return Ok(()),
+        TrashPermitInspection::Refuse => return Err(unsafe_path()),
+        TrashPermitInspection::Inspect(name) => root.join(name),
     };
-    if !name.starts_with(RECLAIM_PREFIX)
-        || Path::new(&name).file_name().and_then(|part| part.to_str()) != Some(name.as_str())
-    {
+    let expected = authorization_path(&isolated)?;
+    if !trash_permit_path_matches(
+        &crate::paths::path_parts(permit),
+        &crate::paths::path_parts(&expected),
+    ) {
         return Err(unsafe_path());
     }
-    let isolated = root.join(name);
-    if authorization_path(&isolated)? != permit {
-        return Err(unsafe_path());
-    }
-    match fs::symlink_metadata(&isolated) {
-        Ok(_) => Ok(()),
+    let observed = match fs::symlink_metadata(&isolated) {
+        Ok(_) => IsolatedPathObservation::Present,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            fs_durability::remove_file(permit).map_err(io_error)
+            IsolatedPathObservation::Absent
         }
-        Err(error) => Err(io_error(error)),
+        Err(error) => return Err(io_error(error)),
+    };
+    match trash_permit_cleanup(observed) {
+        TrashPermitCleanup::Retain => Ok(()),
+        TrashPermitCleanup::Remove => fs_durability::remove_file(permit).map_err(io_error),
     }
 }
 
+// formal: core — Read filesystem directory and mount metadata in the checked identity order. | trash_directory_identity
 fn require_isolated_identity(path: &Path, identity: (u64, u64), mount: u64) -> Result<()> {
     let current = fs::symlink_metadata(path).map_err(io_error)?;
-    if !current.is_dir()
-        || (current.dev(), current.ino()) != identity
-        || fs_durability::mount_identity(path).map_err(io_error)? != mount
+    if !trash_directory_identity(current.is_dir(), (current.dev(), current.ino()), identity)
+        || !trash_mount_identity(
+            fs_durability::mount_identity(path).map_err(io_error)?,
+            mount,
+        )
     {
         return Err(unsafe_path());
     }

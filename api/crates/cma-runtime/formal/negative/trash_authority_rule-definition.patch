@@ -1,0 +1,7 @@
+--- a/src/workspace_trash_rules_spec.rs
++++ b/src/workspace_trash_rules_spec.rs
+@@ -75,2 +75,2 @@
+-        &&& (result == TrashAuthority::ObserveHistorical <==> !qualified && legacy)
+-        &&& (result == TrashAuthority::Refuse <==> !qualified && !legacy)
++        &&& (result == TrashAuthority::ObserveHistorical ==> !qualified)
++        &&& (result == TrashAuthority::Refuse ==> !qualified)

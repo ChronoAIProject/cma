@@ -1,0 +1,6 @@
+--- a/src/workspace_trash_rules.rs
++++ b/src/workspace_trash_rules.rs
+@@ -117,2 +117 @@
+-    observed.len() == expected.len()
+-        && path_components_equal(observed, 0, expected, 0, observed.len())
++    path_components_equal(observed, 0, expected, 0, observed.len())

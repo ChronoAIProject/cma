@@ -1,0 +1,5 @@
+--- a/src/workspace_trash_rules.rs
++++ b/src/workspace_trash_rules.rs
+@@ -51 +51 @@
+-        TrashEntry::Isolated => Some(9),
++        TrashEntry::Isolated => Some(1),

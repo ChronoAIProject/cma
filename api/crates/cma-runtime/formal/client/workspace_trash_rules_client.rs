@@ -1,0 +1,114 @@
+use cma_runtime::filesystem_rules::PathPart;
+use cma_runtime::workspace_trash_rules::*;
+use vstd::prelude::*;
+
+verus! {
+    pub fn check_trash_entry(legacy: bool) {
+        let recover = trash_entry(b".publish-", false);
+        let held = trash_entry(b".", false);
+        assert(recover == TrashEntry::RecoverSharedMove && held == TrashEntry::Hold); // checks trash_entry_rule with workspace_trash_rules_client::check_trash_entry in workspace_trash_rules::trash_name_contract
+        let ready = trash_entry(b"", legacy);
+        assert(ready == TrashEntry::Ready);
+    }
+
+    pub fn check_entry_name_offset() {
+        let isolated = trash_entry_name_offset(TrashEntry::Isolated);
+        let held = trash_entry_name_offset(TrashEntry::Hold);
+        assert(isolated == Some(9) && held.is_none()); // checks trash_entry_name_offset_rule with workspace_trash_rules_client::check_entry_name_offset in workspace_trash_rules::trash_name_contract
+    }
+
+    pub fn check_reclaim_permit() {
+        let retained = reclaim_permit(TrashEntry::Isolated, Some(b"name"), b"name");
+        let refused = reclaim_permit(TrashEntry::Ready, Some(b"name"), b"name");
+        assert(retained == ReclaimPermit::Retain && refused == ReclaimPermit::Refuse); // checks reclaim_permit_rule with workspace_trash_rules_client::check_reclaim_permit in workspace_trash_rules::reclaim_permit_contract
+        let renamed = reclaim_permit(TrashEntry::Ready, None, b"name");
+        assert(renamed == ReclaimPermit::AuthorizeThenIsolate);
+    }
+
+    pub fn check_saved_trash_name(saved: Option<&[u8]>, name: &[u8]) {
+        let exact = saved_trash_name_matches(Some(b"x"), b"x");
+        let absent = saved_trash_name_matches(None, b"x");
+        assert(exact && !absent); // checks saved_trash_name_rule with workspace_trash_rules_client::check_saved_trash_name in workspace_trash_rules::reclaim_permit_contract
+        let result = saved_trash_name_matches(saved, name);
+        assert(result ==> saved.is_some());
+    }
+
+    pub fn check_isolated_trash_name() {
+        let empty = isolated_trash_name(b"");
+        let short = isolated_trash_name(b"~");
+        assert(!empty && !short); // checks isolated_trash_name_rule with workspace_trash_rules_client::check_isolated_trash_name in workspace_trash_rules::trash_name_contract
+    }
+
+    pub fn check_trash_permit_path(observed: &[PathPart], expected: &[PathPart]) {
+        let root = [PathPart::Root];
+        let child = [PathPart::Root, PathPart::Normal(b"a")];
+        let exact = trash_permit_path_matches(&root, &root);
+        let different = trash_permit_path_matches(&root, &child);
+        assert(exact && !different); // checks trash_permit_path_rule with workspace_trash_rules_client::check_trash_permit_path in workspace_trash_rules::reclaim_permit_contract
+        let result = trash_permit_path_matches(observed, expected);
+        assert(result ==> observed@.len() == expected@.len());
+    }
+
+    pub fn check_trash_directory_identity(directory: bool, inode: u64, device: u64) {
+        let exact = trash_directory_identity(true, (1, 2), (1, 2));
+        let foreign = trash_directory_identity(true, (2, 2), (1, 2));
+        assert(exact && !foreign); // checks trash_directory_identity_rule with workspace_trash_rules_client::check_trash_directory_identity in workspace_trash_rules::trash_identity_contract
+        let result = trash_directory_identity(directory, (device, inode), (1, 2));
+        assert(result ==> directory && device == 1 && inode == 2);
+    }
+
+    pub fn check_trash_mount_identity(mount: u64) {
+        let exact = trash_mount_identity(8, 8);
+        let foreign = trash_mount_identity(8, 9);
+        assert(exact && !foreign); // checks trash_mount_identity_rule with workspace_trash_rules_client::check_trash_mount_identity in workspace_trash_rules::trash_identity_contract
+        let result = trash_mount_identity(mount, 8);
+        assert(result ==> mount == 8);
+    }
+
+    pub fn check_trash_digest(digest: &[u8]) {
+        let zeros = [b'0'; 64];
+        let at_limit = trash_digest_valid(&zeros);
+        let too_short = trash_digest_valid(b"0123456789abcdef");
+        assert(at_limit && !too_short); // checks trash_digest_rule with workspace_trash_rules_client::check_trash_digest in workspace_trash_rules::trash_name_contract
+        let result = trash_digest_valid(digest);
+        assert(result ==> digest@.len() == 64);
+    }
+
+    pub fn check_trash_authority(legacy: bool) {
+        let qualified = trash_authority(true, legacy);
+        let refused = trash_authority(false, false);
+        assert(qualified == TrashAuthority::Qualified && refused == TrashAuthority::Refuse); // checks trash_authority_rule with workspace_trash_rules_client::check_trash_authority in workspace_trash_rules::reclaim_permit_contract
+        let historical = trash_authority(false, true);
+        assert(historical == TrashAuthority::ObserveHistorical);
+    }
+
+    pub fn check_workspace_trash_inventory_owner() {
+        let owner = workspace_trash_inventory_owner(TrashInventoryLocation::Temporary, b"owner", b"owner");
+        let foreign = workspace_trash_inventory_owner(TrashInventoryLocation::Temporary, b"owner", b"");
+        assert(owner && !foreign); // checks workspace_trash_inventory_owner_rule with workspace_trash_rules_client::check_workspace_trash_inventory_owner in workspace_trash_rules::reclaim_permit_contract
+    }
+
+    pub fn check_trash_permit_inspection() {
+        let missing = trash_permit_inspection(None);
+        let malformed = trash_permit_inspection(Some(""));
+        assert(missing is Keep && malformed is Refuse); // checks trash_permit_inspection_rule with workspace_trash_rules_client::check_trash_permit_inspection in workspace_trash_rules::reclaim_permit_contract
+    }
+
+    pub fn check_trash_permit_cleanup() {
+        let retained = trash_permit_cleanup(IsolatedPathObservation::Present);
+        let removed = trash_permit_cleanup(IsolatedPathObservation::Absent);
+        assert(retained == TrashPermitCleanup::Retain && removed == TrashPermitCleanup::Remove); // checks trash_permit_cleanup_rule with workspace_trash_rules_client::check_trash_permit_cleanup in workspace_trash_rules::reclaim_permit_contract
+    }
+
+    pub fn check_trash_isolation_target() {
+        let isolated = trash_isolation_target(TrashEntry::Isolated);
+        let held = trash_isolation_target(TrashEntry::Hold);
+        assert(isolated == TrashIsolationTarget::Existing && held == TrashIsolationTarget::Refuse); // checks trash_isolation_target_rule with workspace_trash_rules_client::check_trash_isolation_target in workspace_trash_rules::trash_name_contract
+    }
+
+    pub fn check_trash_historical_source() {
+        let found = trash_historical_source(Some(7u64));
+        let missing = trash_historical_source::<u64>(None);
+        assert(found == TrashHistoricalSource::SyncParent(7u64) && missing is Keep); // checks trash_historical_source_rule with workspace_trash_rules_client::check_trash_historical_source in workspace_trash_rules::reclaim_permit_contract
+    }
+}

@@ -22,3 +22,5 @@ pub mod proxy_path;
 pub mod upstream_route;
 pub mod workspace_receipt_path;
 pub mod install_state_rules;
+
+pub mod workspace_trash_rules;

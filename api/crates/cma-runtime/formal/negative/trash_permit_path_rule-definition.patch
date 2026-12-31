@@ -1,0 +1,5 @@
+--- a/src/workspace_trash_rules_spec.rs
++++ b/src/workspace_trash_rules_spec.rs
+@@ -52 +52 @@
+-        result <==> observed.len() == expected.len()
++        result ==> observed.len() == expected.len()

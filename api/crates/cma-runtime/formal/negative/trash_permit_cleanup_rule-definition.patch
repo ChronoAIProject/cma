@@ -1,0 +1,6 @@
+--- a/src/workspace_trash_rules_spec.rs
++++ b/src/workspace_trash_rules_spec.rs
+@@ -101,2 +101 @@
+-        &&& (result == TrashPermitCleanup::Retain <==> observed == IsolatedPathObservation::Present)
+-        &&& (result == TrashPermitCleanup::Remove <==> observed == IsolatedPathObservation::Absent)
++        observed == IsolatedPathObservation::Absent ==> result == TrashPermitCleanup::Remove
