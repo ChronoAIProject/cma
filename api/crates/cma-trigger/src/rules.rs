@@ -6,6 +6,7 @@ use cma_sandbox_domain::first_message_shape::{
 };
 
 use cma_sandbox_domain::status::{AgentStatus, SandboxStatus, WorkspaceStatus};
+use cma_types::Capability;
 
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
@@ -2491,6 +2492,23 @@ pub fn worker_wait_sandbox_progress<'a>(
 #[cfg_attr(verus_keep_ghost, verus_spec(matches => ensures worker_sandbox_recovery_result(expected, observed, matches)))]
 pub fn worker_sandbox_recovery_matches(expected: &str, observed: &str) -> bool {
     expected == observed
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WorkerLaunchAuthority {
+    Visitor,
+    SandboxCreator,
+}
+
+// Rule — Preserve the original Launch owner. The frozen authority class grants exactly one corresponding capability.
+#[cfg_attr(verus_keep_ghost, verus_spec(caller => ensures worker_caller_authority_result(owner, authority, caller)))]
+pub fn worker_caller_authority<T>(owner: T, authority: WorkerLaunchAuthority) -> (T, Capability) {
+    let capability = match authority {
+        WorkerLaunchAuthority::Visitor => Capability::LaunchTriggers,
+        WorkerLaunchAuthority::SandboxCreator => Capability::CreateSandbox,
+    };
+    (owner, capability)
 }
 
 // Rule — A read of a pausing Sandbox must defer before it can be used by resolution or progress.

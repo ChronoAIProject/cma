@@ -1,8 +1,8 @@
 use crate::rules::{
-    failure_disposition, frozen_launch_inputs, retry_delay_seconds, worker_effect_result_id,
-    worker_fence, worker_origin_text_allowed, worker_service_repair_observation,
-    FailureDisposition, FrozenProfileObservation, WorkerEffectKind, WorkerServiceRepair,
-    WorkerServiceStatus,
+    failure_disposition, frozen_launch_inputs, retry_delay_seconds, worker_caller_authority,
+    worker_effect_result_id, worker_fence, worker_origin_text_allowed,
+    worker_service_repair_observation, FailureDisposition, FrozenProfileObservation,
+    WorkerEffectKind, WorkerLaunchAuthority, WorkerServiceRepair, WorkerServiceStatus,
 };
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
@@ -354,21 +354,20 @@ impl LaunchWorker {
         Ok(())
     }
 
+    // formal: core — Construct the resource caller from the original owner and its single checked capability. | rules::worker_caller_authority
     pub(super) fn caller(&self, launch: &Launch) -> (Caller, Capability) {
         let authority = match launch.authority {
             layer2_core::trigger_domain::LaunchAuthorityClass::Visitor => {
-                Capability::LaunchTriggers
+                WorkerLaunchAuthority::Visitor
             }
             layer2_core::trigger_domain::LaunchAuthorityClass::SandboxCreator => {
-                Capability::CreateSandbox
+                WorkerLaunchAuthority::SandboxCreator
             }
         };
+        let (owner, capability) = worker_caller_authority(launch.owner.clone(), authority);
         (
-            Caller::new(
-                launch.owner.clone(),
-                Authorization::new(std::iter::once(authority)),
-            ),
-            authority,
+            Caller::new(owner, Authorization::new(std::iter::once(capability))),
+            capability,
         )
     }
 

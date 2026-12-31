@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -2507,3 +2507,3 @@
+     let capability = match authority {
+-        WorkerLaunchAuthority::Visitor => Capability::LaunchTriggers,
++        WorkerLaunchAuthority::Visitor => Capability::CreateSandbox,
+         WorkerLaunchAuthority::SandboxCreator => Capability::CreateSandbox,

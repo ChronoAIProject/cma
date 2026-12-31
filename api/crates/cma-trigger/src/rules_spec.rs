@@ -811,6 +811,12 @@ pub open spec fn worker_sandbox_recovery_result(expected: &str, observed: &str, 
     matches == (expected@ == observed@)
 }
 
+pub open spec fn worker_caller_authority_result<T>(owner: T, authority: WorkerLaunchAuthority, caller: (T, Capability)) -> bool {
+    &&& caller.0 == owner
+    &&& authority is Visitor ==> caller.1 is LaunchTriggers
+    &&& authority is SandboxCreator ==> caller.1 is CreateSandbox
+}
+
 pub open spec fn worker_sandbox_read_deferred_result(status: SandboxStatus, defer: bool) -> bool {
     &&& defer ==> status is Pausing
     &&& status is Pausing ==> defer

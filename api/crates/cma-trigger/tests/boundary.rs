@@ -2918,6 +2918,20 @@ fn reviving_sandbox_resumes_only_the_original_owner_and_id() {
 }
 
 #[test]
+fn worker_caller_retains_owner_and_frozen_capability() {
+    use cma_types::Capability::{CreateSandbox, LaunchTriggers};
+    use WorkerLaunchAuthority::{SandboxCreator, Visitor};
+    assert_eq!(
+        worker_caller_authority("visitor_owner", Visitor),
+        ("visitor_owner", LaunchTriggers)
+    );
+    assert_eq!(
+        worker_caller_authority("sandbox_owner", SandboxCreator),
+        ("sandbox_owner", CreateSandbox)
+    );
+}
+
+#[test]
 fn launch_gates_and_replay_preserve_typed_refusals() {
     use cma_trigger::rules::*;
     use layer2_core::trigger_domain::LaunchServiceError as E;

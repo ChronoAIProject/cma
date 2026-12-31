@@ -1,0 +1,6 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -815,3 +815,2 @@
+     &&& caller.0 == owner
+-    &&& authority is Visitor ==> caller.1 is LaunchTriggers
+     &&& authority is SandboxCreator ==> caller.1 is CreateSandbox

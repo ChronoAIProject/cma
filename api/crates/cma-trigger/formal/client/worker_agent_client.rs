@@ -1,4 +1,5 @@
 use cma_sandbox_domain::{first_message_shape::FirstMessageDelivery, status::{AgentStatus, SandboxStatus, WorkspaceStatus}};
+use cma_types::Capability;
 use cma_trigger::rules::{
     worker_agent_completion, worker_agent_creation_inputs, worker_agent_creation_route,
     worker_agent_creation_target,
@@ -23,6 +24,7 @@ use cma_trigger::rules::{
     WorkerServiceRepair, WorkerServiceStatus, worker_sandbox_read_deferred, worker_sandbox_origin,
     SandboxOriginView, SandboxProfileView, worker_sandbox_profile_matches,
     worker_reviving_sandbox_can_resume,
+    worker_caller_authority, WorkerLaunchAuthority,
     AgentCreationRoute, AgentFinishAction, AgentFinishState, AgentProfileContentView, AgentWaitAction, LaunchProfilePin,
     RepeatPolicy,
 };
@@ -199,6 +201,15 @@ pub fn check_worker_sandbox_read_deferred(status: SandboxStatus) {
     assert(pausing && (observed <==> status is Pausing)); // checks worker_sandbox_read_deferred_result with check_worker_sandbox_read_deferred in sandbox_read_waits_for_pausing_to_settle_before_revival
     let paused = worker_sandbox_read_deferred(SandboxStatus::Paused);
     assert(!paused);
+}
+
+pub fn check_worker_caller_authority(owner: u32, authority: WorkerLaunchAuthority) {
+    let visitor = worker_caller_authority(23u32, WorkerLaunchAuthority::Visitor);
+    let scoped = worker_caller_authority(owner, authority);
+    assert(visitor == (23, Capability::LaunchTriggers) && (authority is Visitor ==> scoped.1 is LaunchTriggers)); // checks worker_caller_authority_result with check_worker_caller_authority in worker_caller_retains_owner_and_frozen_capability
+    let creator = worker_caller_authority(47u32, WorkerLaunchAuthority::SandboxCreator);
+    assert(creator == (47, Capability::CreateSandbox));
+    assert(scoped.0 == owner);
 }
 
 pub fn check_worker_reviving_sandbox(id: &str, owner: &str, seen: Option<(&str, &str, SandboxStatus)>) {
