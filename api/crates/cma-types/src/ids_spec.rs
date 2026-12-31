@@ -1,4 +1,8 @@
 verus! {
+
+pub open spec fn generated_identifier_text_rule(prefix: &str, suffix: &str, result: String) -> bool {
+    result@ == prefix@ + suffix@
+}
 // The identifier docs promise to borrow the supplied text, including empty strings.
 pub open spec fn id_text(stored: &String, text: &str) -> bool {
     stored@ == text@

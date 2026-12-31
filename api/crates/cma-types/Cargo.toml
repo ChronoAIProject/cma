@@ -95,6 +95,7 @@ items = [
     "ids::AgentResponseId::as_str",
     "ids::AgentResponseId::generate",
     "ids::DELETED_ACCOUNT_SUBJECT",
+    "ids::generated_identifier_text",
     "ids::GuildLaunchGrantId",
     "ids::GuildLaunchGrantId::0",
     "ids::GuildLaunchGrantId::as_str",

@@ -59,6 +59,16 @@ string_id!(
     "Identifier of a skill exposed by the skill catalogue."
 );
 
+/// Assemble a generated identifier from the resource prefix and rendered UUID.
+// Rule — Append the complete generated suffix to the original resource prefix.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures generated_identifier_text_rule(prefix, suffix, result)))]
+pub fn generated_identifier_text(prefix: &str, suffix: &str) -> String {
+    let mut result = String::new();
+    result.push_str(prefix);
+    result.push_str(suffix);
+    result
+}
+
 macro_rules! generated_id {
     ($name:ident, $prefix:literal, $description:literal) => {
         #[doc = $description]
@@ -70,12 +80,13 @@ macro_rules! generated_id {
 
         impl $name {
             /// Mint a fresh identifier with a resource-specific prefix.
-            // formal: no decision — Generate an identifier with the declared prefix.
+            // formal: core — Generate an identifier with the declared prefix. | ids::generated_identifier_text
             pub fn generate() -> Self {
-                Self(format!(
-                    concat!($prefix, "{}"),
-                    uuid::Uuid::new_v4().simple()
-                ))
+                let mut buffer = uuid::Uuid::encode_buffer();
+                let value = uuid::Uuid::new_v4();
+                // uuid 1.28 Simple::encode_lower writes the same simple lowercase form as Display.
+                let suffix = value.simple().encode_lower(&mut buffer);
+                Self(generated_identifier_text($prefix, suffix))
             }
 
             /// Borrow the underlying identifier.
