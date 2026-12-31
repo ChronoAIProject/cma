@@ -75,7 +75,7 @@ async fn a_sandbox_with_one_segmented_agent_uses_segments() {
     for (rows, uses) in [(vec![], false), (vec![legacy(1)], true)] {
         let peer = Peer::start(move |command| found(command, rows.clone())).await;
         let store = PeerLog::new(&peer);
-        let answer = sandbox_uses_segments(&store, &SandboxId("sbx_lifecycle".into())).await;
+        let answer = sandbox_uses_segments(store.logs(), &SandboxId("sbx_lifecycle".into())).await;
         assert_eq!(answer.unwrap(), uses);
         let sent = peer.sent();
         assert_eq!(sent.len(), 1);
@@ -98,7 +98,7 @@ async fn a_segmented_log_needs_an_exclusive_scope() {
     let peer = peer(complete()).await;
     let store = PeerLog::new(&peer);
     let mut session = peer.client.start_session().await.unwrap();
-    let refused = capture_segmented(&store, &agent_at(1), &mut session).await;
+    let refused = capture_segmented(store.logs(), &agent_at(1), &mut session).await;
     assert!(
         matches!(refused, Err(TransactionLogError::Domain(SandboxStoreError::Unavailable(text)))
             if text.contains("exclusive transaction scope"))
@@ -107,9 +107,9 @@ async fn a_segmented_log_needs_an_exclusive_scope() {
     let peer = super::agent_output_generation::peer(vec![("agents", legacy(4))]).await;
     let store = PeerLog::new(&peer);
     let mut session = peer.client.start_session().await.unwrap();
-    let none = capture_segmented(&store, &agent_at(4), &mut session).await;
+    let none = capture_segmented(store.logs(), &agent_at(4), &mut session).await;
     assert!(none.unwrap().is_none());
-    let changed = capture_segmented(&store, &agent_at(5), &mut session).await;
+    let changed = capture_segmented(store.logs(), &agent_at(5), &mut session).await;
     assert!(conflict(&changed));
 }
 
@@ -119,7 +119,7 @@ async fn a_scope_captures_only_a_segmented_log() {
     let store = PeerLog::new(&segmented);
     let mut session = segmented.client.start_session().await.unwrap();
     let mut scope = TransactionScope::start(&mut session).await.unwrap();
-    let captured = capture_segmented_scoped(&store, &agent_at(1), &mut scope).await;
+    let captured = capture_segmented_scoped(store.logs(), &agent_at(1), &mut scope).await;
     let captured = captured.unwrap().unwrap();
     assert_eq!(captured.format(), CapturedFormat::Segmented);
     assert_eq!(captured.through(), 1);
@@ -128,9 +128,9 @@ async fn a_scope_captures_only_a_segmented_log() {
     let store = PeerLog::new(&legacy);
     let mut session = legacy.client.start_session().await.unwrap();
     let mut scope = TransactionScope::start(&mut session).await.unwrap();
-    let none = capture_segmented_scoped(&store, &agent_at(4), &mut scope).await;
+    let none = capture_segmented_scoped(store.logs(), &agent_at(4), &mut scope).await;
     assert!(none.unwrap().is_none());
-    let changed = capture_segmented_scoped(&store, &agent_at(5), &mut scope).await;
+    let changed = capture_segmented_scoped(store.logs(), &agent_at(5), &mut scope).await;
     assert!(conflict(&changed));
 }
 
@@ -151,15 +151,17 @@ async fn a_missing_agent_is_not_found() {
     let (store, agent) = (PeerLog::new(&peer), agent_at(4));
     let mut session = peer.client.start_session().await.unwrap();
     assert!(missing(
-        capture_segmented(&store, &agent, &mut session).await
+        capture_segmented(store.logs(), &agent, &mut session).await
     ));
-    assert!(missing(fence_filter(&store, &agent, &mut session).await));
+    assert!(missing(
+        fence_filter(store.logs(), &agent, &mut session).await
+    ));
     let mut scope = TransactionScope::start(&mut session).await.unwrap();
     assert!(missing(
-        capture_segmented_scoped(&store, &agent, &mut scope).await
+        capture_segmented_scoped(store.logs(), &agent, &mut scope).await
     ));
     assert!(missing(
-        fence_filter_scoped(&store, &agent, &mut scope).await
+        fence_filter_scoped(store.logs(), &agent, &mut scope).await
     ));
 }
 
@@ -172,7 +174,7 @@ async fn a_recovery_starts_only_from_one_captured_failure() {
     let store = PeerLog::new(&peer);
     let mut session = peer.client.start_session().await.unwrap();
     let mut scope = TransactionScope::start(&mut session).await.unwrap();
-    let captured = capture_segmented_scoped(&store, &agent, &mut scope).await;
+    let captured = capture_segmented_scoped(store.logs(), &agent, &mut scope).await;
     let captured = captured.unwrap().unwrap();
     let context = CapacityRecoveryContext {
         agent: &agent,
@@ -182,7 +184,7 @@ async fn a_recovery_starts_only_from_one_captured_failure() {
     };
     let mut request = recovery_carrier_fixture::work().request;
     request.failure_seq = 1;
-    let creation = recovery_plan(&store, &context, &captured, &request, &mut scope).await;
+    let creation = recovery_plan(store.logs(), &context, &captured, &request, &mut scope).await;
     assert!(conflict(&creation), "the creation row is no failure");
 }
 
@@ -200,16 +202,16 @@ async fn only_the_unchanged_agent_is_fenced() {
     let peer = peer(vec![("agents", row)]).await;
     let store = PeerLog::new(&peer);
     let mut session = peer.client.start_session().await.unwrap();
-    let read = fence_filter(&store, &agent_at(4), &mut session).await;
+    let read = fence_filter(store.logs(), &agent_at(4), &mut session).await;
     assert_eq!(read.unwrap(), expected);
     assert!(conflict(
-        &fence_filter(&store, &agent_at(5), &mut session).await
+        &fence_filter(store.logs(), &agent_at(5), &mut session).await
     ));
     let mut scope = TransactionScope::start(&mut session).await.unwrap();
-    let read = fence_filter_scoped(&store, &agent_at(4), &mut scope).await;
+    let read = fence_filter_scoped(store.logs(), &agent_at(4), &mut scope).await;
     assert_eq!(read.unwrap(), expected);
     assert!(conflict(
-        &fence_filter_scoped(&store, &agent_at(5), &mut scope).await
+        &fence_filter_scoped(store.logs(), &agent_at(5), &mut scope).await
     ));
 }
 
@@ -225,7 +227,7 @@ async fn a_fence_moves_exactly_one_agent() {
         .await;
         let store = PeerLog::new(&peer);
         let mut session = peer.client.start_session().await.unwrap();
-        let fenced = fence_agent(&store, &agent_at(4), "one_fence", &mut session).await;
+        let fenced = fence_agent(store.logs(), &agent_at(4), "one_fence", &mut session).await;
         assert_eq!((fenced.is_ok(), conflict(&fenced)), (moved, !moved));
         let sent = peer.sent();
         assert_eq!(sent.len(), 2);

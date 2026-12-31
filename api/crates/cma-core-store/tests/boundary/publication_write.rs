@@ -109,10 +109,10 @@ async fn a_staged_log_is_adopted() {
     let mut session = peer.client.start_session().await.unwrap();
     let mut scope = TransactionScope::start(&mut session).await.unwrap();
     peer.sent();
-    let legacy = publish_log(&log, None, source, false, &mut scope).await;
+    let legacy = publish_log(log.logs(), None, source, false, &mut scope).await;
     assert!(legacy.unwrap().is_none());
     assert!(peer.sent().is_empty());
-    let segmented = publish_log(&log, None, source, true, &mut scope).await;
+    let segmented = publish_log(log.logs(), None, source, true, &mut scope).await;
     assert!(
         matches!(segmented, Err(ApplyError::Driver(error)) if error.to_string().contains("no Agent"))
     );

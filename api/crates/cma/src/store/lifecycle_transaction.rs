@@ -91,7 +91,7 @@ impl SegmentedPublisher for BeginReads<'_, '_> {
     ) -> BoxFuture<'a, Result<Recorded, StoreError>> {
         Box::pin(async move {
             writer_commit::publish_existing(
-                self.store,
+                self.store.logs(),
                 self.scope,
                 PublicationInput {
                     operation: &change.operation,

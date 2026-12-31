@@ -231,7 +231,7 @@ async fn settle<T>(
         appended_at: TIME.into(),
         kind: message(),
     };
-    let claim = Claim::acquire(&store, &agent, &operation, &entry).await;
+    let claim = Claim::acquire(store.logs(), &agent, &operation, &entry).await;
     let claimed = Claimed {
         store: store.logs(),
         operation: &operation,

@@ -118,7 +118,7 @@ async fn an_owner_message_anywhere_in_the_log_is_input() {
         let store = HistoryLog::new(&peer, Ok(entries.clone()));
         let mut session = peer.client.start_session().await.unwrap();
         let mut scope = TransactionScope::start(&mut session).await.unwrap();
-        let read = History::read(&store, &agent, &legacy_row(&agent), &mut scope).await;
+        let read = History::read(store.logs(), &agent, &legacy_row(&agent), &mut scope).await;
         let history = read.ok().unwrap();
         assert_eq!(history.has_input, expected, "{position:?}");
         assert_eq!(history.initial, entries[0]);
@@ -136,14 +136,14 @@ async fn an_owner_message_anywhere_in_the_log_is_input() {
     let mut session = peer.client.start_session().await.unwrap();
     let mut scope = TransactionScope::start(&mut session).await.unwrap();
     let store = HistoryLog::new(&peer, Ok(vec![]));
-    let read = History::read(&store, &empty, &legacy_row(&empty), &mut scope).await;
+    let read = History::read(store.logs(), &empty, &legacy_row(&empty), &mut scope).await;
     assert!(matches!(
         read.err(),
         Some(ApplyError::Domain(SandboxStoreError::NotFound))
     ));
     assert!(!quarantined(&peer.sent()));
     store.answer(Err(damage()));
-    let read = History::read(&store, &empty, &legacy_row(&empty), &mut scope).await;
+    let read = History::read(store.logs(), &empty, &legacy_row(&empty), &mut scope).await;
     assert_eq!(read.err().map(refusal), Some("corrupt"));
     assert!(quarantined(&peer.sent()));
 
@@ -161,13 +161,13 @@ async fn a_segmented_log_is_captured_with_its_first_entry() {
         let store = HistoryLog::new(&peer, Ok(vec![]));
         let mut session = peer.client.start_session().await.unwrap();
         let mut scope = TransactionScope::start(&mut session).await.unwrap();
-        let read = History::read(&store, &agent, &row, &mut scope).await;
+        let read = History::read(store.logs(), &agent, &row, &mut scope).await;
         let history = read.ok().unwrap();
         assert_eq!(history.has_input, has_input);
         assert_eq!(history.initial, log(&agent, None)[0]);
         assert!(store.scans().is_empty(), "a segmented log is not scanned");
 
-        let read = History::read(&store, &agent_at(2), &row, &mut scope).await;
+        let read = History::read(store.logs(), &agent_at(2), &row, &mut scope).await;
         assert!(matches!(
             read.err(),
             Some(ApplyError::Domain(SandboxStoreError::SequenceConflict))
@@ -222,7 +222,7 @@ impl Change {
         let store = HistoryLog::new(&peer, Ok(log(&agent, None)));
         let mut session = peer.client.start_session().await.unwrap();
         let mut scope = TransactionScope::start(&mut session).await.unwrap();
-        let read = History::read(&store, &agent, &legacy_row(&agent), &mut scope).await;
+        let read = History::read(store.logs(), &agent, &legacy_row(&agent), &mut scope).await;
         let history = read.ok().unwrap();
         peer.sent();
         let answer = history
@@ -339,7 +339,7 @@ async fn a_segmented_reuse_names_its_request() {
     let store = HistoryLog::new(&peer, Ok(vec![]));
     let mut session = peer.client.start_session().await.unwrap();
     let mut scope = TransactionScope::start(&mut session).await.unwrap();
-    let read = History::read(&store, &change.current, &row, &mut scope).await;
+    let read = History::read(store.logs(), &change.current, &row, &mut scope).await;
     let history = read.ok().unwrap();
     peer.sent();
     let published = history

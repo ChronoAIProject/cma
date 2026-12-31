@@ -88,7 +88,7 @@ pub(super) async fn validate_and_fence_begin(
 
     // Rows fence callbacks and schedulers; the Sandbox write fences all new writer claims.
     for agent in agents {
-        fence_agent(store, agent, "checkpoint_capture_fence", session)
+        fence_agent(store.logs(), agent, "checkpoint_capture_fence", session)
             .await
             .map_err(log_error)?;
     }

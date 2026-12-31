@@ -324,7 +324,7 @@ pub(super) async fn fence_agents(
     session: &mut ClientSession,
 ) -> Result<(), ApplyError> {
     for agent in agents {
-        fence_agent(store, agent, "sandbox_maintenance_fence", session).await?;
+        fence_agent(store.logs(), agent, "sandbox_maintenance_fence", session).await?;
     }
     Ok(())
 }

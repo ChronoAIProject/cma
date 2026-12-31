@@ -102,7 +102,7 @@ pub(super) async fn validate_and_fence(
 
     // Real writes serialize against Agent changes and log appends after our snapshot.
     for (agent, _) in rows.iter().filter(|(agent, _)| agent.status.is_live()) {
-        fence_agent(store, agent, "checkpoint_publication_fence", session).await?;
+        fence_agent(store.logs(), agent, "checkpoint_publication_fence", session).await?;
     }
     Ok(())
 }

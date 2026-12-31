@@ -76,9 +76,14 @@ async fn capacity_source_legacy_dispatch_and_fence_keep_record_unchanged() {
         .await
         .unwrap()
         .is_none());
-    fence_agent(&store, &agent, "checkpoint_capture_fence", &mut session)
-        .await
-        .unwrap();
+    fence_agent(
+        store.logs(),
+        &agent,
+        "checkpoint_capture_fence",
+        &mut session,
+    )
+    .await
+    .unwrap();
     session.commit_transaction().await.unwrap();
     let after = store
         .agents

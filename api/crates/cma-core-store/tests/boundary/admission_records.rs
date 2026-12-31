@@ -301,7 +301,14 @@ async fn load(rows: Rows, admission: &AgentAdmission, read: ReplayRead) -> (Load
     let snapshot = read != ReplayRead::Transaction;
     let start = peer.client.start_session().snapshot(snapshot);
     let mut session = start.await.unwrap();
-    let loaded = load_replay(&store, &EVIDENCE.replay, admission, &mut session, read).await;
+    let loaded = load_replay(
+        store.logs(),
+        &EVIDENCE.replay,
+        admission,
+        &mut session,
+        read,
+    )
+    .await;
     let commands = peer.sent();
     for command in &commands {
         assert_eq!(reads_at_snapshot(command), snapshot, "{command:?}");
@@ -357,12 +364,13 @@ async fn a_replay_reads_in_the_mode_of_its_caller() {
     let peer = rows.clone().peer().await;
     let store = PeerLog::new(&peer);
     let mut session = peer.client.start_session().await.unwrap();
-    let replay = replay_in_transaction(&store, &EVIDENCE.replay, &admission, &mut session).await;
+    let replay =
+        replay_in_transaction(store.logs(), &EVIDENCE.replay, &admission, &mut session).await;
     assert_eq!(existing(replay), creation);
     assert!(!peer.sent().iter().any(reads_at_snapshot));
     let start = peer.client.start_session().snapshot(true);
     let mut session = start.await.unwrap();
-    let replay = replay_at_snapshot(&store, &EVIDENCE.replay, &admission, &mut session).await;
+    let replay = replay_at_snapshot(store.logs(), &EVIDENCE.replay, &admission, &mut session).await;
     assert_eq!(
         replay,
         Ok(Some(AgentAdmissionResult::Existing(creation.clone())))
@@ -380,7 +388,7 @@ async fn a_lost_insert_reads_the_winner_at_its_time() {
         time: 4,
         increment: 1,
     };
-    let replay = replay_after_duplicate(&store, &EVIDENCE.replay, &admission, time).await;
+    let replay = replay_after_duplicate(store.logs(), &EVIDENCE.replay, &admission, time).await;
     assert_eq!(replay, Ok(Some(AgentAdmissionResult::Existing(creation))));
     let commands = peer.sent();
     assert_eq!(collections(&commands), PLAIN);
@@ -398,12 +406,13 @@ async fn a_replay_without_an_answer_is_unavailable() {
     let admission = request();
     let start = peer.client.start_session().snapshot(true);
     let mut session = start.await.unwrap();
-    match replay_at_snapshot(&store, &EVIDENCE.replay, &admission, &mut session).await {
+    match replay_at_snapshot(store.logs(), &EVIDENCE.replay, &admission, &mut session).await {
         Err(SandboxStoreError::Unavailable(detail)) => assert!(detail.contains("no answer")),
         other => panic!("{other:?}"),
     }
     let mut session = peer.client.start_session().await.unwrap();
-    let replay = replay_in_transaction(&store, &EVIDENCE.replay, &admission, &mut session).await;
+    let replay =
+        replay_in_transaction(store.logs(), &EVIDENCE.replay, &admission, &mut session).await;
     assert!(matches!(replay, Err(StepError::Driver(_))));
 }
 
@@ -744,7 +753,7 @@ async fn an_unknown_admission_reads_every_record_that_it_wrote() {
         let peer = written(&receipt).peer().await;
         let store = PeerLog::new(&peer);
         assert_eq!(
-            reconcile_created(&store, &EVIDENCE, &receipt, at).await,
+            reconcile_created(store.logs(), &EVIDENCE, &receipt, at).await,
             Ok(true)
         );
         let commands = peer.sent();

@@ -14,7 +14,8 @@ async fn reconcile_append_after_unknown(
     expected: &AgentLogEntry,
     at: Timestamp,
 ) -> Result<Option<AgentLogEntry>, SandboxStoreError> {
-    append_readback::reconcile_append(store, expected, at, ScanCaller::UnknownCommitProof).await
+    append_readback::reconcile_append(store.logs(), expected, at, ScanCaller::UnknownCommitProof)
+        .await
 }
 
 #[tokio::test]
