@@ -1,3 +1,4 @@
+use cma_operation_runner::receiver::ReceiverQuiescence;
 use cma_sandbox_ops::worker::authority_rules::*;
 
 #[test]
@@ -39,18 +40,61 @@ fn nonexecuting_source_rule() {
 }
 #[test]
 fn retained_rollback_matches_rule() {
+    let target = ReceiverQuiescence::Allocation {
+        id: "allocation",
+        claim: Some(("claim", "7")),
+        controller: Some(("controller", "4")),
+    };
     assert!(retained_rollback_matches(
-        "s", "s", "op", "op", 7, 7, true, true
+        "s", "s", "op", "op", 7, 7, target, target
     ));
     assert!(!retained_rollback_matches(
-        "s", "s", "op", "op", 7, 8, true, true
+        "s", "s", "op", "op", 7, 8, target, target
     ));
     assert!(!retained_rollback_matches(
-        "s", "s", "old", "op", 7, 7, true, true
+        "s", "s", "old", "op", 7, 7, target, target
     ));
     assert!(!retained_rollback_matches(
-        "s", "s", "op", "op", 7, 7, true, false
+        "old", "s", "op", "op", 7, 7, target, target
     ));
+    let wrong_targets = [
+        ReceiverQuiescence::Allocation {
+            id: "other",
+            claim: Some(("claim", "7")),
+            controller: Some(("controller", "4")),
+        },
+        ReceiverQuiescence::Allocation {
+            id: "allocation",
+            claim: Some(("claim", "8")),
+            controller: Some(("controller", "4")),
+        },
+        ReceiverQuiescence::Allocation {
+            id: "allocation",
+            claim: Some(("claim", "7")),
+            controller: Some(("other", "4")),
+        },
+        ReceiverQuiescence::Allocation {
+            id: "allocation",
+            claim: Some(("claim", "7")),
+            controller: Some(("controller", "5")),
+        },
+        ReceiverQuiescence::Allocation {
+            id: "allocation",
+            claim: Some(("claim", "7")),
+            controller: None,
+        },
+        ReceiverQuiescence::AgentSlot {
+            runtime: "allocation",
+            boot: "boot",
+            slot: "slot",
+            fence: 7,
+        },
+    ];
+    for wrong in wrong_targets {
+        assert!(!retained_rollback_matches(
+            "s", "s", "op", "op", 7, 7, target, wrong
+        ));
+    }
 }
 #[test]
 fn restore_pin_rule() {

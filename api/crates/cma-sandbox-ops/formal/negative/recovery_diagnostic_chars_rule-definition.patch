@@ -1,0 +1,7 @@
+--- a/src/worker/lifecycle/unpublished_recovery_rules_spec.rs
++++ b/src/worker/lifecycle/unpublished_recovery_rules_spec.rs
+@@ -32,3 +32,3 @@
+     &&& result.len() <= 300
+-    &&& result == visible.take(if visible.len() < 300 { visible.len() as int } else { 300 })
++    &&& (visible.len() == 0 || result == visible.take(if visible.len() < 300 { visible.len() as int } else { 300 }))
+ }

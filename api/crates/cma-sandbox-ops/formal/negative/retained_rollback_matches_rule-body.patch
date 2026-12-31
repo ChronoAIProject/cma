@@ -1,4 +1,7 @@
 --- a/src/worker/authority_rules.rs
 +++ b/src/worker/authority_rules.rs
-@@ -75,1 +74,0 @@
--        && observed_fence == fence
+@@ -66,3 +66,3 @@
+                     && provider_object_frame_matches(observed_claim, claim)
+-                    && provider_object_frame_matches(observed_controller, controller)
++                    && provider_object_frame_matches(controller, controller)
+             }

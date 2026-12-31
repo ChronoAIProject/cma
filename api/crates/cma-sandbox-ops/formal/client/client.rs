@@ -1648,3 +1648,6 @@ mod startup_publication;
 
 #[path = "recovery_quiescence_error.rs"]
 mod recovery_quiescence_error;
+
+#[path = "unpublished_recovery_driver.rs"]
+mod unpublished_recovery_driver;

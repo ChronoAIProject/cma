@@ -1,3 +1,4 @@
+use cma_operation_runner::receiver::ReceiverQuiescence;
 use cma_sandbox_ops::worker::authority_rules::*;
 
 verus! {
@@ -17,13 +18,22 @@ pub fn check_nonexecuting_source_rule(boot: bool, absent: bool, no_conversations
     let result = nonexecuting_source(false, false, true);
     assert(!result); // checks nonexecuting_source_rule with check_nonexecuting_source_rule in authority_worker::nonexecuting_source_rule
 }
-pub fn check_retained_rollback_matches_rule(observed: u64, current: u64, target_matches: bool) {
-    let result = retained_rollback_matches("s", "s", "op", "op", observed, current, target_matches, true);
-    assert(result ==> observed == current && target_matches);
-    let result = retained_rollback_matches("s", "s", "op", "op", 7, 7, true, true);
+pub fn check_retained_rollback_matches_rule(fence: u64, other: u64, version: &str) {
+    let observed = ReceiverQuiescence::Allocation {
+        id: "allocation", claim: Some(("claim", "1")), controller: Some(("controller", "2")),
+    };
+    let current = ReceiverQuiescence::Allocation {
+        id: "allocation", claim: Some(("claim", "1")), controller: Some(("controller", version)),
+    };
+    let result = retained_rollback_matches("s", "s", "op", "op", fence, other, observed, current);
+    assert(result <==> fence == other && version@ == "2"@); // checks retained_rollback_matches_rule with check_retained_rollback_matches_rule in authority_worker::retained_rollback_matches_rule
+    let result = retained_rollback_matches("s", "s", "op", "op", 7, 7, observed, observed);
     assert(result);
-    let result = retained_rollback_matches("s", "s", "op", "op", 7, 8, true, true);
-    assert(!result); // checks retained_rollback_matches_rule with check_retained_rollback_matches_rule in authority_worker::retained_rollback_matches_rule
+    let wrong = ReceiverQuiescence::Allocation {
+        id: "allocation", claim: Some(("claim", "1")), controller: None,
+    };
+    let result = retained_rollback_matches("s", "s", "op", "op", 7, 7, observed, wrong);
+    assert(!result);
 }
 pub fn check_receiver_matches_rule(recorded: ReceiverCoordinates<'_>, observed: ReceiverCoordinates<'_>) {
     let ghost old_boot = recorded.boot;

@@ -20,7 +20,16 @@ use crate::store::{MongoSandboxCredentialStore, MongoSandboxStore};
 #[cfg(test)]
 pub(in crate::sandbox) use super::pause::cancelled_pause_snapshot;
 pub(in crate::sandbox) use super::pause::RetainedPauseReceipt;
-pub(in crate::sandbox) use super::unpublished_recovery::RetainedReviveRollback;
+use cma_sandbox_ops::worker::lifecycle::unpublished_recovery as recovery;
+
+pub(in crate::sandbox) struct RetainedReviveRollback(recovery::RetainedReviveRollback);
+
+impl From<recovery::RetainedReviveRollback> for RetainedReviveRollback {
+    // formal: data — Carry the exact provider-qualified receipt through the CMA Store adapter.
+    fn from(receipt: recovery::RetainedReviveRollback) -> Self {
+        Self(receipt)
+    }
+}
 
 #[path = "native_pause_revive/revive_publication.rs"]
 mod revive_publication;
@@ -39,6 +48,14 @@ pub(in crate::sandbox) struct RetainedReviveBatch {
 }
 
 impl RetainedReviveRollback {
+    // formal: core — Check the provider receipt against the exact current operation. | recovery::RetainedReviveRollback::quiescence_proof
+    pub(in crate::sandbox) fn quiescence_proof(
+        &self,
+        ctx: &OperationContext,
+    ) -> Option<crate::sandbox::worker::fenced_timeout::QuiescenceProof> {
+        self.0.quiescence_proof(ctx)
+    }
+
     pub(in crate::sandbox) async fn publish(
         self,
         store: &MongoSandboxStore,
@@ -61,13 +78,10 @@ impl RetainedReviveRollback {
             },
             at: at.to_owned(),
         };
-        let evidence = serde_json::to_vec(&(
-            &self.source,
-            &self.home_identity,
-            self.suspended_generation,
-            failure.code,
-        ))
-        .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
+        let (source, home_identity, suspended_generation) = self.0.stopped_evidence();
+        let evidence =
+            serde_json::to_vec(&(source, home_identity, suspended_generation, failure.code))
+                .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
         let fingerprint = format!("{:x}", Sha256::digest(evidence));
         store
             .publish_rolled_back_revive(
@@ -76,25 +90,9 @@ impl RetainedReviveRollback {
                 (proof, cause),
                 failure,
                 &fingerprint,
-                |current| self.prepare_publication(current, at),
+                |current| self.0.prepare_publication(current, at),
             )
             .await
-    }
-
-    // formal: core — Forward the provider's stopped-generation receipt to the shared parent constructor. | prepare_retained_revive_rollback
-    fn prepare_publication(
-        self,
-        current: &Sandbox,
-        at: &str,
-    ) -> Result<Sandbox, SandboxStoreError> {
-        layer2_core::sandbox::store::prepare_retained_revive_rollback(
-            current,
-            self.source,
-            &self.home_identity,
-            self.suspended_generation,
-            self.operation.runtime_generation,
-            at,
-        )
     }
 }
 
@@ -121,8 +119,8 @@ impl SandboxWorker {
         use layer3_adapter::{AgentOpenRequest, ConversationId, RuntimeCredential};
 
         use crate::sandbox::runtime_mapping::runtime_options;
-        use cma_sandbox_ops::worker::credential_delivery_policy::material_matches;
         use crate::sandbox::{CredentialCustodyError, CredentialError, SandboxCredentialCustody};
+        use cma_sandbox_ops::worker::credential_delivery_policy::material_matches;
 
         let retry = || PhaseBError::RetryAfter(Duration::from_secs(1));
         let inputs = store

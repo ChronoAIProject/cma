@@ -1,0 +1,7 @@
+--- a/src/worker/lifecycle/unpublished_recovery_rules.rs
++++ b/src/worker/lifecycle/unpublished_recovery_rules.rs
+@@ -10,3 +10,3 @@
+ pub fn unsettled_recovery<T>(receipt: Option<&T>) -> bool {
+-    receipt.is_none()
++    receipt.is_some()
+ }

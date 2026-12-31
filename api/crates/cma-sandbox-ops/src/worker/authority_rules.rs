@@ -4,6 +4,8 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 include!("authority_rules_spec.rs");
 
+use cma_operation_runner::receiver::{provider_object_frame_matches, ReceiverQuiescence};
+
 pub use cma_operation_runner::fenced_timeout::create_prepared_rules::{
     prepared_rollback_matches as prepared_rollback, PreparedRollbackBinding, PreparedRollbackTarget,
 };
@@ -32,7 +34,7 @@ pub fn nonexecuting_source(
 }
 
 // Rule — A retained rollback receipt may be used only by the same Sandbox, operation, fence and allocation quiescence target.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures retained_rollback_matches_rule(observed_sandbox, sandbox, observed_operation, operation, observed_fence, fence, target_matches, allocation, result)))]
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures retained_rollback_matches_rule(observed_sandbox, sandbox, observed_operation, operation, observed_fence, fence, observed_target, target, result)))]
 #[allow(clippy::too_many_arguments)]
 pub fn retained_rollback_matches(
     observed_sandbox: &str,
@@ -41,14 +43,31 @@ pub fn retained_rollback_matches(
     operation: &str,
     observed_fence: u64,
     fence: u64,
-    target_matches: bool,
-    allocation: bool,
+    observed_target: ReceiverQuiescence<'_>,
+    target: ReceiverQuiescence<'_>,
 ) -> bool {
     observed_sandbox == sandbox
         && observed_operation == operation
         && observed_fence == fence
-        && target_matches
-        && allocation
+        && match (observed_target, target) {
+            (
+                ReceiverQuiescence::Allocation {
+                    id: observed_id,
+                    claim: observed_claim,
+                    controller: observed_controller,
+                },
+                ReceiverQuiescence::Allocation {
+                    id,
+                    claim,
+                    controller,
+                },
+            ) => {
+                observed_id == id
+                    && provider_object_frame_matches(observed_claim, claim)
+                    && provider_object_frame_matches(observed_controller, controller)
+            }
+            _ => false,
+        }
 }
 
 pub use cma_sandbox_domain::home_restore_custody::revive_restore_pin as restore_pin;

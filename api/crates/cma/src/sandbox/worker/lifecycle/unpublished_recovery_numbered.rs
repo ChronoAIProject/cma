@@ -43,12 +43,9 @@ impl SandboxWorker {
             now,
             self.config.retry_delay,
             || read_quiescence_claim(store, ctx),
-            self.quiescence_receipt(&sandbox, now, Some((store, ctx))),
+            self.quiescence_receipt(&sandbox, now, store, ctx),
             |mutation| store.commit_runtime_recovery_quiescence(ctx, mutation),
         )
         .await
     }
 }
-
-#[cfg(test)]
-pub(super) use quiescence::{quiescence_failure, quiescence_failure_kind};

@@ -1,51 +1,69 @@
+use std::{future::Future, time::SystemTime};
+
 use cma_operation_runner::fenced_timeout::{
     revive::{confirm_revive_stop, ReviveRollbackPort, ReviveStopAuthority},
-    revive_rules::{revive_rollback_claim, ReviveRollbackClaim},
+    revive_rules::{
+        revive_rollback_claim, revive_rollback_lookup, ReviveRollbackAction, ReviveRollbackClaim,
+    },
+    Confirmed, OperationContext, QuiescenceAuthority, QuiescenceEvidence, QuiescenceProof,
 };
-use cma_sandbox_ops::recovery_quiescence_error::recovery_failure;
-use std::time::SystemTime;
-
 use layer2_core::{
     rfc3339_at,
-    sandbox::{Sandbox, SandboxStoreError, SandboxUnpublishedRecoveryQuiescence},
+    sandbox::{
+        store::prepare_retained_revive_rollback, Agent, RuntimeBinding, Sandbox, SandboxStoreError,
+        SandboxUnpublishedRecoveryQuiescence,
+    },
 };
 use layer3_adapter::{
     AdapterError, RecoveryConversation, RuntimeAdoptionRequest, RuntimeHandle,
     RuntimeRecoveryInspectionRequest, RuntimeRecoveryQuiescenceRequest, RuntimeStatusRequest,
-    RuntimeTransitionAction, RuntimeTransitionPermit,
+    RuntimeTransitionAction, RuntimeTransitionPermit, SandboxAdapter,
 };
 
-use super::super::SandboxWorker;
-use super::home_recovery::retained_revive_successor;
-use super::support::model_error;
-use crate::sandbox::runtime_attachment::retained_runtime_request;
-use crate::sandbox::worker::fenced_timeout::{Confirmed, OperationContext};
-use crate::store::MongoSandboxStore;
+use crate::{
+    recovery_quiescence_error::recovery_failure,
+    runtime_attachment::{recovery_runtime_request, retained_runtime_request},
+    unpublished_recovery::histories,
+    unpublished_recovery_rules::recovery_without_agents,
+    unpublished_recovery_source::verify_source,
+    worker::authority_rules::{nonexecuting_source, retained_rollback_matches},
+};
 
-impl SandboxWorker {
-    pub(super) async fn quiescence_receipt(
-        &self,
-        sandbox: &Sandbox,
-        now: SystemTime,
-        custody: Option<(&MongoSandboxStore, &OperationContext)>,
-    ) -> Result<SandboxUnpublishedRecoveryQuiescence, SandboxStoreError> {
-        let state = sandbox
-            .lifecycle
-            .unpublished_recovery
-            .as_ref()
-            .ok_or_else(unavailable)?;
-        state.validate_for(sandbox).map_err(model_error)?;
-        if state.quiescence.is_some() || !self.lifecycle_state_matches(sandbox).await? {
-            return Err(SandboxStoreError::Conflict);
-        }
-        let proof = &state.proof;
-        if proof.boot_id.is_none() {
-            let request = self.nonexecuting_recovery_request(sandbox).await?;
-            if let Some((store, ctx)) = custody {
-                confirm_quiescence_claim(store, ctx).await?;
-            }
-            self.dependencies
-                .adapter
+use super::support::model_error;
+use super::unpublished_recovery_rules::{
+    recovery_diagnostic_chars, recovery_receipt_route, unsettled_recovery, RecoveryReceiptRoute,
+};
+
+// formal: blocked — Read the original source, recheck the exact Store custody and obtain its provider receipt. | SandboxAdapter, Store, legacy state validator and wall time | unsettled_recovery, recovery_receipt_route | unpublished_recovery::quiescence_receipt_keeps_original_read_order
+pub async fn quiescence_receipt<Read>(
+    adapter: &dyn SandboxAdapter,
+    deployment: &str,
+    sandbox: &Sandbox,
+    now: SystemTime,
+    state_matches: impl Fn() -> Read,
+    agents: impl Future<Output = Result<Vec<Agent>, SandboxStoreError>>,
+    confirm: impl Future<Output = Result<(), SandboxStoreError>>,
+) -> Result<SandboxUnpublishedRecoveryQuiescence, SandboxStoreError>
+where
+    Read: Future<Output = Result<bool, SandboxStoreError>>,
+{
+    let state = sandbox
+        .lifecycle
+        .unpublished_recovery
+        .as_ref()
+        .ok_or_else(unavailable)?;
+    state.validate_for(sandbox).map_err(model_error)?;
+    if !unsettled_recovery(state.quiescence.as_ref()) || !state_matches().await? {
+        return Err(SandboxStoreError::Conflict);
+    }
+    let proof = &state.proof;
+    let boot = match recovery_receipt_route(proof.boot_id.as_deref()) {
+        RecoveryReceiptRoute::BootBound(boot) => boot,
+        RecoveryReceiptRoute::Nonexecuting => {
+            let request =
+                nonexecuting_recovery_request(deployment, sandbox, agents, state_matches).await?;
+            confirm.await?;
+            adapter
                 .runtime_recovery()
                 .ok_or_else(unavailable)?
                 .verify_nonexecuting_recovery(&request)
@@ -63,126 +81,108 @@ impl SandboxWorker {
                 completed_at: rfc3339_at(now),
             });
         }
-        let source = RuntimeRecoveryInspectionRequest {
-            runtime: RuntimeHandle::new(&proof.runtime_id),
-            identity: RuntimeStatusRequest {
-                sandbox_id: sandbox.id.to_string(),
-                generation: proof.runtime_generation,
-                home_identity: proof.home_identity.clone(),
-            },
-            boot_id: proof.boot_id.clone().ok_or_else(unavailable)?,
-            conversations: proof
-                .conversations
-                .iter()
-                .map(|item| RecoveryConversation {
-                    agent_id: item.agent_id.to_string(),
-                    conversation_id: item.conversation_id.clone(),
-                })
-                .collect(),
-        };
-        crate::sandbox::unpublished_recovery::verify_source(
-            self.dependencies.adapter.as_ref(),
-            sandbox,
-            &source,
-            &self.config.deployment_id,
-        )
-        .await
-        .map_err(|error| observed_recovery_failure(sandbox, error))?;
-        if !self.lifecycle_state_matches(sandbox).await? {
-            return Err(SandboxStoreError::Conflict);
-        }
-        if let Some((store, ctx)) = custody {
-            confirm_quiescence_claim(store, ctx).await?;
-        }
-        let evidence = self
-            .dependencies
-            .adapter
-            .runtime_recovery()
-            .ok_or_else(unavailable)?
-            .quiesce_recovery(&RuntimeRecoveryQuiescenceRequest {
-                source: source.clone(),
-                operation_id: state.operation_id.clone(),
-                provider_plan: proof.provider_plan.clone(),
-                provider_plan_sha256: proof.provider_plan_sha256.clone(),
-            })
-            .await
-            .map_err(|error| observed_recovery_failure(sandbox, error))?;
-        crate::sandbox::unpublished_recovery::verify_source(
-            self.dependencies.adapter.as_ref(),
-            sandbox,
-            &source,
-            &self.config.deployment_id,
-        )
-        .await
-        .map_err(|error| observed_recovery_failure(sandbox, error))?;
-        Ok(SandboxUnpublishedRecoveryQuiescence {
-            operation_id: state.operation_id.clone(),
-            runtime_id: proof.runtime_id.clone(),
-            runtime_generation: proof.runtime_generation,
+    };
+    let source = RuntimeRecoveryInspectionRequest {
+        runtime: RuntimeHandle::new(&proof.runtime_id),
+        identity: RuntimeStatusRequest {
+            sandbox_id: sandbox.id.to_string(),
+            generation: proof.runtime_generation,
             home_identity: proof.home_identity.clone(),
-            boot_id: proof.boot_id.clone(),
-            provider_plan_sha256: proof.provider_plan_sha256.clone(),
-            runtime_process_absent: true,
-            conversations: crate::sandbox::unpublished_recovery::histories(evidence.histories)?,
-            completed_at: rfc3339_at(now),
-        })
+        },
+        boot_id: boot.to_owned(),
+        conversations: proof
+            .conversations
+            .iter()
+            .map(|item| RecoveryConversation {
+                agent_id: item.agent_id.to_string(),
+                conversation_id: item.conversation_id.clone(),
+            })
+            .collect(),
+    };
+    verify_source(adapter, sandbox, &source, deployment)
+        .await
+        .map_err(|error| observed_recovery_failure(sandbox, error))?;
+    if !state_matches().await? {
+        return Err(SandboxStoreError::Conflict);
     }
-
-    pub(super) async fn nonexecuting_recovery_request(
-        &self,
-        sandbox: &Sandbox,
-    ) -> Result<layer3_adapter::NonexecutingRecoveryVerification, SandboxStoreError> {
-        let state = sandbox
-            .lifecycle
-            .unpublished_recovery
-            .as_ref()
-            .ok_or_else(unavailable)?;
-        state.validate_for(sandbox).map_err(model_error)?;
-        let proof = &state.proof;
-        if !cma_sandbox_ops::worker::authority_rules::nonexecuting_source(
-            proof.boot_id.is_some(),
-            proof.runtime_process_absent,
-            proof.conversations.is_empty(),
-        ) || !self.lifecycle_agents(sandbox).await?.is_empty()
-            || !self.lifecycle_state_matches(sandbox).await?
-        {
-            return Err(unavailable());
-        }
-        let binding = sandbox
-            .lifecycle
-            .suspended_runtime
-            .as_deref()
-            .ok_or_else(unavailable)?;
-        let source = crate::sandbox::runtime_attachment::recovery_runtime_request(
-            sandbox,
-            binding,
-            &self.config.deployment_id,
-        )
-        .map_err(|_| unavailable())?;
-        Ok(layer3_adapter::NonexecutingRecoveryVerification {
-            source,
+    confirm.await?;
+    let evidence = adapter
+        .runtime_recovery()
+        .ok_or_else(unavailable)?
+        .quiesce_recovery(&RuntimeRecoveryQuiescenceRequest {
+            source: source.clone(),
+            operation_id: state.operation_id.clone(),
             provider_plan: proof.provider_plan.clone(),
             provider_plan_sha256: proof.provider_plan_sha256.clone(),
         })
-    }
+        .await
+        .map_err(|error| observed_recovery_failure(sandbox, error))?;
+    verify_source(adapter, sandbox, &source, deployment)
+        .await
+        .map_err(|error| observed_recovery_failure(sandbox, error))?;
+    Ok(SandboxUnpublishedRecoveryQuiescence {
+        operation_id: state.operation_id.clone(),
+        runtime_id: proof.runtime_id.clone(),
+        runtime_generation: proof.runtime_generation,
+        home_identity: proof.home_identity.clone(),
+        boot_id: proof.boot_id.clone(),
+        provider_plan_sha256: proof.provider_plan_sha256.clone(),
+        runtime_process_absent: true,
+        conversations: histories(evidence.histories)?,
+        completed_at: rfc3339_at(now),
+    })
 }
 
-#[path = "unpublished_recovery_numbered.rs"]
-mod numbered;
-use numbered::confirm_quiescence_claim;
-
+// formal: blocked — Read the original roster and Sandbox only after checking the persisted empty-runtime evidence. | Store and legacy recovery validator | nonexecuting_source, recovery_without_agents | unpublished_recovery::quiescence_receipt_keeps_original_read_order
+async fn nonexecuting_recovery_request<Read>(
+    deployment: &str,
+    sandbox: &Sandbox,
+    agents: impl Future<Output = Result<Vec<Agent>, SandboxStoreError>>,
+    state_matches: impl FnOnce() -> Read,
+) -> Result<layer3_adapter::NonexecutingRecoveryVerification, SandboxStoreError>
+where
+    Read: Future<Output = Result<bool, SandboxStoreError>>,
+{
+    let state = sandbox
+        .lifecycle
+        .unpublished_recovery
+        .as_ref()
+        .ok_or_else(unavailable)?;
+    state.validate_for(sandbox).map_err(model_error)?;
+    let proof = &state.proof;
+    if !nonexecuting_source(
+        proof.boot_id.is_some(),
+        proof.runtime_process_absent,
+        proof.conversations.is_empty(),
+    ) || !recovery_without_agents(agents.await?.len())
+        || !state_matches().await?
+    {
+        return Err(unavailable());
+    }
+    let binding = sandbox
+        .lifecycle
+        .suspended_runtime
+        .as_deref()
+        .ok_or_else(unavailable)?;
+    let source =
+        recovery_runtime_request(sandbox, binding, deployment).map_err(|_| unavailable())?;
+    Ok(layer3_adapter::NonexecutingRecoveryVerification {
+        source,
+        provider_plan: proof.provider_plan.clone(),
+        provider_plan_sha256: proof.provider_plan_sha256.clone(),
+    })
+}
+// formal: no decision — Return the fixed diagnostic for an incomplete quiescence.
 fn unavailable() -> SandboxStoreError {
     SandboxStoreError::Unavailable("original runtime quiescence is incomplete".into())
 }
 
 /// The mapped store error is deliberately coarse, so a stalled recovery would
 /// otherwise retry with no visible cause. Keep the provider's reason observable.
+// formal: blocked — Record the original bounded diagnostic and return its proved Store category. | AdapterError Display, String collection and tracing | recovery_diagnostic_chars, quiescence_provider_transient | unpublished_recovery::quiescence_diagnostic_chars_keep_visible_prefix
 fn observed_recovery_failure(sandbox: &Sandbox, error: AdapterError) -> SandboxStoreError {
-    let detail: String = error
-        .to_string()
-        .chars()
-        .filter(|character| !character.is_control())
-        .take(300)
+    let detail: String = recovery_diagnostic_chars(&error.to_string())
+        .into_iter()
         .collect();
     tracing::warn!(
         sandbox_id = %sandbox.id,
@@ -192,32 +192,47 @@ fn observed_recovery_failure(sandbox: &Sandbox, error: AdapterError) -> SandboxS
     recovery_failure(error)
 }
 
-pub(in crate::sandbox) struct RetainedReviveRollback {
-    pub(super) operation: OperationContext,
-    pub(super) source: layer2_core::sandbox::RuntimeBinding,
-    pub(super) home_identity: String,
-    pub(super) suspended_generation: u64,
+pub struct RetainedReviveRollback {
+    operation: OperationContext,
+    source: RuntimeBinding,
+    home_identity: String,
+    suspended_generation: u64,
 }
 
 impl RetainedReviveRollback {
-    pub(in crate::sandbox) fn quiescence_proof(
-        &self,
-        ctx: &OperationContext,
-    ) -> Option<crate::sandbox::worker::fenced_timeout::QuiescenceProof> {
-        use crate::sandbox::worker::fenced_timeout::{
-            QuiescenceAuthority, QuiescenceEvidence, QuiescenceProof, QuiescenceTarget,
-        };
+    // formal: data — Borrow the exact source, Home and suspended generation returned by the private receipt.
+    pub fn stopped_evidence(&self) -> (&RuntimeBinding, &str, u64) {
+        (&self.source, &self.home_identity, self.suspended_generation)
+    }
 
+    // formal: core — Forward the original receipt to the Layer 2 retained rollback constructor. | prepare_retained_revive_rollback
+    pub fn prepare_publication(
+        self,
+        current: &Sandbox,
+        at: &str,
+    ) -> Result<Sandbox, SandboxStoreError> {
+        prepare_retained_revive_rollback(
+            current,
+            self.source,
+            &self.home_identity,
+            self.suspended_generation,
+            self.operation.runtime_generation,
+            at,
+        )
+    }
+
+    // formal: blocked — Confirm the proved exact receipt context and derive the original Runner action key. | Runner key and QuiescenceProof | retained_rollback_matches, QuiescenceProof::confirm | unpublished_recovery::rollback_receipt_requires_exact_allocation
+    pub fn quiescence_proof(&self, ctx: &OperationContext) -> Option<QuiescenceProof> {
         let observed = &self.operation;
-        if !cma_sandbox_ops::worker::authority_rules::retained_rollback_matches(
+        if !retained_rollback_matches(
             observed.sandbox_id.as_str(),
             ctx.sandbox_id.as_str(),
             &observed.lease.op_id,
             &ctx.lease.op_id,
             observed.lease.op_fence,
             ctx.lease.op_fence,
-            observed.quiescence_target == ctx.quiescence_target,
-            matches!(ctx.quiescence_target, QuiescenceTarget::Allocation { .. }),
+            observed.receiver_claim().target,
+            ctx.receiver_claim().target,
         ) {
             return None;
         }
@@ -239,7 +254,8 @@ impl RetainedReviveRollback {
     }
 }
 
-pub(super) fn retained_revive_has_restore_pin(sandbox: &Sandbox, ctx: &OperationContext) -> bool {
+// formal: core — Use the original restore record and operation ID in the shared Domain rule. | revive_restore_pin
+pub fn retained_revive_has_restore_pin(sandbox: &Sandbox, ctx: &OperationContext) -> bool {
     cma_operation_runner::fenced_timeout::revive_rules::revive_restore_pin(
         sandbox
             .lifecycle
@@ -250,194 +266,104 @@ pub(super) fn retained_revive_has_restore_pin(sandbox: &Sandbox, ctx: &Operation
     )
 }
 
-struct ReviveRollbackEffects<'a> {
-    worker: &'a SandboxWorker,
-    store: &'a MongoSandboxStore,
-    ctx: &'a OperationContext,
-    sandbox: &'a Sandbox,
-}
-
-impl ReviveStopAuthority for ReviveRollbackEffects<'_> {
-    // formal: data — Borrow the same current operation used for all retained permits and provider calls.
-    fn rollback_context(&self) -> &OperationContext {
-        self.ctx
-    }
-}
-
-impl ReviveRollbackPort for ReviveRollbackEffects<'_> {
-    type Target = RuntimeAdoptionRequest;
-    type Permit = RuntimeTransitionPermit;
-    type Error = AdapterError;
-
-    async fn read_resume_permit(&self) -> Result<Confirmed<Option<Self::Permit>>, Self::Error> {
-        self.store
-            .retained_transition_permit(self.ctx, self.sandbox, None)
-            .await
-            .map_err(|error| AdapterError::Unavailable(error.to_string()))
-    }
-
-    async fn fence_resume(
-        &self,
-        original: &Self::Target,
-        permit: Self::Permit,
-    ) -> Result<bool, Self::Error> {
-        if !super::home_recovery::provider_replay_authorized(self.ctx, &permit)? {
-            return Ok(false);
-        }
-        self.worker
-            .dependencies
-            .adapter
-            .fence_runtime_transition(original, &permit)
-            .await?;
-        Ok(true)
-    }
-
-    async fn verify_suspended(&self, target: &Self::Target) -> Result<(), Self::Error> {
-        self.worker
-            .dependencies
-            .adapter
-            .verify_suspended_runtime(target)
-            .await
-    }
-
-    fn replacement(&self, original: &Self::Target) -> Self::Target {
-        retained_revive_successor(self.sandbox, original, self.ctx.runtime_generation)
-    }
-
-    async fn reserve_suspend(
-        &self,
-        replacement: &Self::Target,
-    ) -> Result<Option<Self::Permit>, Self::Error> {
-        self.worker
-            .retained_revive_rollback_permit(self.store, self.ctx, self.sandbox, replacement)
-            .await
-    }
-
-    fn check_rollback_placement(&self) -> Result<bool, Self::Error> {
-        super::home_recovery::rollback_provider_placement(self.ctx)
-    }
-
-    async fn stop_replacement(
-        &self,
-        replacement: &Self::Target,
-        permit: Self::Permit,
-    ) -> Result<(), Self::Error> {
-        self.worker
-            .dependencies
-            .adapter
-            .suspend_runtime_with_permit(replacement, &permit)
-            .await
-    }
-}
-
-impl SandboxWorker {
-    /// Fence the original resume and confirm that the exact retained
-    /// predecessor or attempted successor has no surviving compute.
-    pub(in crate::sandbox) async fn fence_retained_revive_for_rollback(
-        &self,
-        store: &MongoSandboxStore,
-        ctx: &OperationContext,
-        sandbox: &Sandbox,
-    ) -> layer3_adapter::Result<Option<RetainedReviveRollback>> {
-        if !revive_rollback_claim(ReviveRollbackClaim {
-            resource: &ctx.resource,
-            claimed_sandbox: ctx.sandbox_id.as_str(),
-            observed_sandbox: sandbox.id.as_str(),
-            kind: ctx.lease.op_kind,
-            phase: ctx.lease.phase,
-            status: sandbox.status,
-            generation: ctx.runtime_generation,
-            high_water: sandbox.lifecycle.runtime_generation_high_water,
-            operation: &ctx.lease.op_id,
-            restore: sandbox
-                .lifecycle
-                .home_restore
-                .as_ref()
-                .map(|restore| (restore.operation_id.as_str(), restore.receipt.is_some())),
-        }) {
-            return Ok(None);
-        }
-        let binding = sandbox
+/// Fence the original resume and confirm that the exact retained
+/// predecessor or attempted successor has no surviving compute.
+// formal: blocked — Only the exact current Revive claim may seek provider stop; its verified target supplies the private receipt. | Store/provider port and tracing | revive_rollback_claim, ConfirmedReviveStop::target_for | unpublished_recovery::rollback_receipt_requires_exact_allocation
+pub async fn fence_retained_revive_for_rollback(
+    port: &(impl ReviveRollbackPort<Target = RuntimeAdoptionRequest, Error = AdapterError>
+          + ReviveStopAuthority),
+    deployment: &str,
+    sandbox: &Sandbox,
+) -> layer3_adapter::Result<Option<RetainedReviveRollback>> {
+    let ctx = port.rollback_context();
+    if !revive_rollback_claim(ReviveRollbackClaim {
+        resource: &ctx.resource,
+        claimed_sandbox: ctx.sandbox_id.as_str(),
+        observed_sandbox: sandbox.id.as_str(),
+        kind: ctx.lease.op_kind,
+        phase: ctx.lease.phase,
+        status: sandbox.status,
+        generation: ctx.runtime_generation,
+        high_water: sandbox.lifecycle.runtime_generation_high_water,
+        operation: &ctx.lease.op_id,
+        restore: sandbox
             .lifecycle
-            .suspended_runtime
-            .as_deref()
-            .ok_or_else(|| AdapterError::Rejected("Op 7 retained runtime is absent".into()))?;
-        let home = sandbox
-            .retained_home_recovery()
-            .ok_or_else(|| AdapterError::Rejected("Op 7 retained home is absent".into()))?;
-        let proved = |suspended_generation| {
-            tracing::info!(
-                sandbox_id = %sandbox.id,
-                operation_id = %ctx.lease.op_id,
-                fence = ctx.lease.op_fence,
-                suspended_generation,
-                home_identity = %home.home_identity,
-                "Revive rollback confirmed provider compute absence"
-            );
-            RetainedReviveRollback {
-                operation: ctx.clone(),
-                source: binding.clone(),
-                home_identity: home.home_identity.clone(),
-                suspended_generation,
-            }
-        };
-        let source = retained_runtime_request(sandbox, binding, &self.config.deployment_id)?;
-        let verified = confirm_revive_stop(
-            &ReviveRollbackEffects {
-                worker: self,
-                store,
-                ctx,
-                sandbox,
-            },
-            source,
-        )
-        .await?;
-        Ok(verified
+            .home_restore
             .as_ref()
-            .and_then(|verified| verified.target_for(ctx))
-            .map(|target| proved(target.generation)))
+            .map(|restore| (restore.operation_id.as_str(), restore.receipt.is_some())),
+    }) {
+        return Ok(None);
     }
+    let binding = sandbox
+        .lifecycle
+        .suspended_runtime
+        .as_deref()
+        .ok_or_else(|| AdapterError::Rejected("Op 7 retained runtime is absent".into()))?;
+    let home = sandbox
+        .retained_home_recovery()
+        .ok_or_else(|| AdapterError::Rejected("Op 7 retained home is absent".into()))?;
+    let proved = |suspended_generation| {
+        tracing::info!(
+            sandbox_id = %sandbox.id,
+            operation_id = %ctx.lease.op_id,
+            fence = ctx.lease.op_fence,
+            suspended_generation,
+            home_identity = %home.home_identity,
+            "Revive rollback confirmed provider compute absence"
+        );
+        RetainedReviveRollback {
+            operation: ctx.clone(),
+            source: binding.clone(),
+            home_identity: home.home_identity.clone(),
+            suspended_generation,
+        }
+    };
+    let source = retained_runtime_request(sandbox, binding, deployment)?;
+    let verified = confirm_revive_stop(port, source).await?;
+    Ok(verified
+        .as_ref()
+        .and_then(|verified| verified.target_for(ctx))
+        .map(|target| proved(target.generation)))
+}
 
-    async fn retained_revive_rollback_permit(
-        &self,
-        store: &MongoSandboxStore,
-        ctx: &OperationContext,
-        sandbox: &Sandbox,
-        attempted: &RuntimeAdoptionRequest,
-    ) -> layer3_adapter::Result<Option<RuntimeTransitionPermit>> {
-        let unavailable = |error: layer2_core::sandbox::store::SandboxStoreError| {
-            AdapterError::Unavailable(error.to_string())
-        };
-        if !super::home_recovery::rollback_provider_placement(ctx)? {
-            return Ok(None);
-        }
-        let key = ctx
-            .keys()
-            .supervisor_operation_key("revive.rollback_suspend");
-        let proposed = self
-            .dependencies
-            .adapter
-            .prepare_runtime_transition(attempted, key.as_str(), RuntimeTransitionAction::Suspend)
-            .await?;
-        if !super::home_recovery::rollback_provider_placement(ctx)? {
-            return Ok(None);
-        }
-        match store
-            .retained_revive_rollback_permit(ctx, sandbox, Some(&proposed))
-            .await
-            .map_err(unavailable)?
-        {
-            Confirmed::Applied(permit) | Confirmed::Replayed(permit) => Ok(permit),
-            Confirmed::StaleFence | Confirmed::Superseded => Ok(None),
-        }
+// formal: blocked — Recheck placement on both sides of preparing the original suspend operation before the Store decision. | SandboxAdapter, placement and Store ports | revive_rollback_lookup | unpublished_recovery::rollback_permit_keeps_exact_placement_order
+pub async fn retained_revive_rollback_permit<Write>(
+    adapter: &dyn SandboxAdapter,
+    ctx: &OperationContext,
+    attempted: &RuntimeAdoptionRequest,
+    check_placement: impl Fn() -> layer3_adapter::Result<bool>,
+    store: impl FnOnce(RuntimeTransitionPermit) -> Write,
+) -> layer3_adapter::Result<Option<RuntimeTransitionPermit>>
+where
+    Write: Future<Output = Result<Confirmed<Option<RuntimeTransitionPermit>>, SandboxStoreError>>,
+{
+    let unavailable = |error: SandboxStoreError| AdapterError::Unavailable(error.to_string());
+    if !check_placement()? {
+        return Ok(None);
+    }
+    let key = ctx
+        .keys()
+        .supervisor_operation_key("revive.rollback_suspend");
+    let proposed = adapter
+        .prepare_runtime_transition(attempted, key.as_str(), RuntimeTransitionAction::Suspend)
+        .await?;
+    if !check_placement()? {
+        return Ok(None);
+    }
+    let observed = store(proposed).await.map_err(unavailable)?;
+    match revive_rollback_lookup(observed) {
+        ReviveRollbackAction::FenceResume(permit) => Ok(Some(permit)),
+        ReviveRollbackAction::Refused | ReviveRollbackAction::VerifyOriginal => Ok(None),
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::numbered::{quiescence_failure, quiescence_failure_kind};
+    use super::super::unpublished_recovery_numbered::{
+        quiescence_failure, quiescence_failure_kind,
+    };
     use super::*;
-    use crate::sandbox::worker::fenced_timeout::PhaseBError;
+    use cma_operation_runner::fenced_timeout::PhaseBError;
     use layer2_core::sandbox::work_retry::WorkRetryFailure;
     use layer2_core::sandbox::work_retry::{WORK_RETRY_BUDGET, WORK_RETRY_EXTERNAL_BUDGET};
     use std::time::Duration;

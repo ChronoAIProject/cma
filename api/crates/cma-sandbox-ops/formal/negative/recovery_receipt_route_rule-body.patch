@@ -1,0 +1,7 @@
+--- a/src/worker/lifecycle/unpublished_recovery_rules.rs
++++ b/src/worker/lifecycle/unpublished_recovery_rules.rs
+@@ -23,3 +23,3 @@
+     match boot {
+-        Some(boot) => RecoveryReceiptRoute::BootBound(boot),
++        Some(_) => RecoveryReceiptRoute::Nonexecuting,
+         None => RecoveryReceiptRoute::Nonexecuting,

@@ -233,6 +233,8 @@ pub mod worker {
         pub mod support;
         pub mod support_rules;
         pub mod tombstones;
+        pub mod unpublished_recovery;
+        pub mod unpublished_recovery_rules;
         pub mod unpublished_recovery_numbered;
         pub mod unpublished_recovery_numbered_rules;
         pub mod update_quiescence;

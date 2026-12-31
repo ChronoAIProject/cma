@@ -12,6 +12,7 @@ mod pause;
 pub(in crate::sandbox) mod reopen_output;
 pub(in crate::sandbox) use cma_sandbox_ops::worker::lifecycle::reopen_owned;
 pub(in crate::sandbox) mod support;
+#[path = "lifecycle/unpublished_recovery_ports.rs"]
 mod unpublished_recovery;
 
 pub(in crate::sandbox) use cma_sandbox_ops::worker::lifecycle::conversations::DispatchedRetainedReopen;

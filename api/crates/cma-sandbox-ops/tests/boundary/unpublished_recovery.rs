@@ -135,6 +135,29 @@ impl HomeVolumeStore for RecordingSource {
 
 #[async_trait::async_trait]
 impl SandboxAdapter for RecordingSource {
+    fn runtime_recovery(&self) -> Option<&dyn layer3_adapter::RuntimeRecovery> {
+        Some(self)
+    }
+
+    async fn prepare_runtime_transition(
+        &self,
+        request: &RuntimeAdoptionRequest,
+        operation_id: &str,
+        action: layer3_adapter::RuntimeTransitionAction,
+    ) -> Result<layer3_adapter::RuntimeTransitionPermit> {
+        assert_eq!(request.handle.as_str(), "runtime-old");
+        assert_eq!(action, layer3_adapter::RuntimeTransitionAction::Suspend);
+        self.calls.lock().unwrap().push("prepare");
+        Ok(layer3_adapter::RuntimeTransitionPermit {
+            runtime: request.handle.clone(),
+            generation: request.generation,
+            controller_uid: "controller".into(),
+            resource_version: "version".into(),
+            operation_id: operation_id.into(),
+            action,
+        })
+    }
+
     fn capabilities(&self) -> AdapterCapabilities {
         AdapterCapabilities::default()
     }
@@ -278,4 +301,396 @@ fn recovery_proof_diagnostic_rule() {
     ] {
         assert_eq!(recovery_proof_diagnostic(Some(other)), Ineligible);
     }
+}
+
+#[async_trait::async_trait]
+impl layer3_adapter::RuntimeRecovery for RecordingSource {
+    async fn inspect_recovery(
+        &self,
+        _: &RuntimeRecoveryInspectionRequest,
+    ) -> std::result::Result<
+        layer3_adapter::RuntimeRecoveryInspection,
+        layer3_adapter::RuntimeRecoveryInspectionError,
+    > {
+        panic!("an admitted recovery does not create a new provider plan")
+    }
+
+    async fn verify_nonexecuting_recovery(
+        &self,
+        request: &layer3_adapter::NonexecutingRecoveryVerification,
+    ) -> Result<()> {
+        assert_eq!(request.source.handle.as_str(), "runtime-old");
+        assert_eq!(request.source.generation, 1);
+        assert_eq!(request.provider_plan, serde_json::json!({"fixture": true}));
+        self.calls.lock().unwrap().push("verify-nonexecuting");
+        Ok(())
+    }
+
+    async fn quiesce_recovery(
+        &self,
+        request: &layer3_adapter::RuntimeRecoveryQuiescenceRequest,
+    ) -> Result<layer3_adapter::RuntimeRecoveryQuiescence> {
+        assert_eq!(request.source.runtime.as_str(), "runtime-old");
+        assert_eq!(request.source.identity.generation, 1);
+        assert_eq!(request.source.boot_id, "a".repeat(32));
+        assert_eq!(request.operation_id, "image-update");
+        assert_eq!(request.provider_plan, serde_json::json!({"fixture": true}));
+        self.calls.lock().unwrap().push("quiesce");
+        Ok(layer3_adapter::RuntimeRecoveryQuiescence { histories: vec![] })
+    }
+}
+
+fn original_runtime(
+    op_kind: &str,
+    phase: &str,
+) -> (
+    layer2_core::sandbox::Sandbox,
+    RecordingSource,
+    cma_operation_runner::fenced_timeout::OperationContext,
+) {
+    use cma_operation_runner::fenced_timeout::{
+        OperationContext, OperationResource, ProviderObjectVersion, QuiescenceTarget,
+    };
+    use layer2_core::sandbox::{SandboxHomeRecovery, SandboxStatus};
+
+    let (mut sandbox, status) = super::runtime_authority_fixture();
+    let lease = serde_json::from_value(serde_json::json!({
+        "op_id": "image-update",
+        "op_kind": op_kind,
+        "op_fence": 7,
+        "owner_member": "member",
+        "lease_until_ms": 100,
+        "deadline_at_ms": 500,
+        "phase": phase
+    }))
+    .unwrap();
+    let context = OperationContext {
+        sandbox_id: sandbox.id.clone(),
+        resource: OperationResource::Sandbox,
+        lease,
+        owner_epoch: 2,
+        runtime_generation: 1,
+        attempt: 0,
+        quiescence_target: QuiescenceTarget::Allocation {
+            allocation_id: "allocation".into(),
+            claim: Some(ProviderObjectVersion {
+                uid: "claim".into(),
+                resource_version: "7".into(),
+            }),
+            controller: Some(ProviderObjectVersion {
+                uid: "controller".into(),
+                resource_version: "4".into(),
+            }),
+        },
+    };
+    sandbox.status = if op_kind == "revive_sandbox" {
+        SandboxStatus::Reviving
+    } else {
+        SandboxStatus::Rotating
+    };
+    sandbox.hydrate_operation_lease(Some(context.lease.clone()));
+    sandbox.lifecycle.suspended_runtime = sandbox.runtime.take().map(Box::new);
+    sandbox.lifecycle.home_recovery = Some(Box::new(SandboxHomeRecovery {
+        home_identity: status.home_identity.clone(),
+        source_generation: 1,
+        resume_pause: None,
+    }));
+    let adapter = RecordingSource {
+        inspection: RuntimeInspection {
+            observation: RuntimeObservation {
+                sandbox_id: sandbox.id.to_string(),
+                generation: 1,
+                handle: RuntimeHandle::new("runtime-old"),
+                image_sha256: String::new(),
+                spec_fingerprint: String::new(),
+                runtime_contract: String::new(),
+                lifecycle: RuntimeLifecycle {
+                    state: "Running".into(),
+                    reason: None,
+                },
+            },
+            status: Some(status),
+        },
+        calls: Mutex::new(Vec::new()),
+    };
+    (sandbox, adapter, context)
+}
+
+#[tokio::test]
+async fn quiescence_receipt_keeps_original_read_order() {
+    use cma_sandbox_ops::worker::lifecycle::unpublished_recovery::quiescence_receipt;
+    use layer2_core::sandbox::{
+        SandboxRotationIdentity, SandboxStoreError, SandboxUnpublishedRecoveryProof,
+        SandboxUnpublishedRecoveryState,
+    };
+    use std::time::{Duration, SystemTime};
+
+    const COMPLETED: &str = "2026-09-06T00:00:00Z";
+    for boot_bound in [true, false] {
+        let (mut sandbox, adapter, ctx) = original_runtime("update_sandbox_image", "executing");
+        let status = adapter.inspection.status.as_ref().unwrap();
+        let plan = serde_json::json!({"fixture": true});
+        let digest = SandboxUnpublishedRecoveryProof::provider_plan_digest(&plan).unwrap();
+        let boot = boot_bound.then(|| status.boot_id.clone());
+        let state = SandboxUnpublishedRecoveryState {
+            operation_id: ctx.lease.op_id,
+            admitted_at: "2026-09-05T00:00:00Z".into(),
+            identity: SandboxRotationIdentity::capture(&sandbox, &[]).unwrap(),
+            reserved_predecessor: None,
+            proof: Box::new(SandboxUnpublishedRecoveryProof {
+                sandbox_id: sandbox.id.clone(),
+                runtime_id: "runtime-old".into(),
+                runtime_generation: 1,
+                reserved_provision: None,
+                observed_provision_generation: None,
+                home_identity: status.home_identity.clone(),
+                boot_id: boot.clone(),
+                runtime_process_absent: !boot_bound,
+                requires_native_quiescence: true,
+                provider_plan_sha256: digest.clone(),
+                provider_plan: plan,
+                conversations: vec![],
+            }),
+            quiescence: None,
+        };
+        state.validate_for(&sandbox).unwrap();
+        sandbox.lifecycle.unpublished_recovery = Some(Box::new(state));
+        let now = SystemTime::UNIX_EPOCH
+            + Duration::from_secs(layer2_core::seconds_from_rfc3339(COMPLETED).unwrap());
+        let receipt = quiescence_receipt(
+            &adapter,
+            "fixture",
+            &sandbox,
+            now,
+            || async {
+                adapter.calls.lock().unwrap().push("snapshot");
+                Ok(true)
+            },
+            async {
+                adapter.calls.lock().unwrap().push("roster");
+                Ok(vec![])
+            },
+            async {
+                adapter.calls.lock().unwrap().push("claim");
+                Ok(())
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(receipt.operation_id, "image-update");
+        assert_eq!(receipt.runtime_id, "runtime-old");
+        assert_eq!(receipt.runtime_generation, 1);
+        assert_eq!(receipt.home_identity, status.home_identity);
+        assert_eq!(receipt.boot_id, boot);
+        assert_eq!(receipt.provider_plan_sha256, digest);
+        assert!(receipt.runtime_process_absent);
+        assert!(receipt.conversations.is_empty());
+        assert_eq!(receipt.completed_at, COMPLETED);
+        let expected: &[&str] = if boot_bound {
+            &[
+                "snapshot",
+                "verify-home",
+                "inspect-runtime",
+                "verify-home",
+                "snapshot",
+                "claim",
+                "quiesce",
+                "verify-home",
+                "inspect-runtime",
+                "verify-home",
+            ]
+        } else {
+            &[
+                "snapshot",
+                "roster",
+                "snapshot",
+                "claim",
+                "verify-nonexecuting",
+            ]
+        };
+        assert_eq!(*adapter.calls.lock().unwrap(), expected);
+        adapter.calls.lock().unwrap().clear();
+        sandbox
+            .lifecycle
+            .unpublished_recovery
+            .as_mut()
+            .unwrap()
+            .quiescence = Some(receipt);
+        let refused = quiescence_receipt(
+            &adapter,
+            "fixture",
+            &sandbox,
+            now,
+            || async { panic!("settled receipt must refuse before a Store read") },
+            async { panic!("settled receipt must refuse before a roster read") },
+            async { panic!("settled receipt must refuse before a custody read") },
+        )
+        .await;
+        assert!(matches!(refused, Err(SandboxStoreError::Conflict)));
+        assert!(adapter.calls.lock().unwrap().is_empty());
+    }
+}
+
+#[tokio::test]
+async fn rollback_permit_keeps_exact_placement_order() {
+    use cma_operation_runner::fenced_timeout::Confirmed;
+    use cma_sandbox_ops::{
+        runtime_attachment::retained_runtime_request,
+        worker::lifecycle::unpublished_recovery::retained_revive_rollback_permit,
+    };
+
+    let (sandbox, adapter, ctx) = original_runtime("revive_sandbox", "fencing_rollback");
+    let source = retained_runtime_request(
+        &sandbox,
+        sandbox.retained_runtime_binding().unwrap(),
+        "fixture",
+    )
+    .unwrap();
+    let store = |permit: layer3_adapter::RuntimeTransitionPermit| async {
+        adapter.calls.lock().unwrap().push("store");
+        assert_eq!(
+            permit.operation_id,
+            ctx.keys()
+                .supervisor_operation_key("revive.rollback_suspend")
+                .as_str()
+        );
+        assert_eq!(permit.resource_version, "version");
+        Ok(Confirmed::Replayed(Some(permit)))
+    };
+    let receipt = retained_revive_rollback_permit(
+        &adapter,
+        &ctx,
+        &source,
+        || {
+            adapter.calls.lock().unwrap().push("placement");
+            Ok(true)
+        },
+        store,
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert_eq!(receipt.controller_uid, "controller");
+    assert_eq!(
+        *adapter.calls.lock().unwrap(),
+        ["placement", "prepare", "placement", "store"]
+    );
+
+    adapter.calls.lock().unwrap().clear();
+    let refused = retained_revive_rollback_permit(
+        &adapter,
+        &ctx,
+        &source,
+        || {
+            let mut calls = adapter.calls.lock().unwrap();
+            calls.push("placement");
+            Ok(calls.len() == 1)
+        },
+        async |_| panic!("lost placement must refuse before persisting the permit"),
+    )
+    .await
+    .unwrap();
+    assert!(refused.is_none());
+    assert_eq!(
+        *adapter.calls.lock().unwrap(),
+        ["placement", "prepare", "placement"]
+    );
+}
+
+#[tokio::test]
+async fn rollback_receipt_requires_exact_allocation() {
+    use cma_operation_runner::fenced_timeout::{
+        revive::{ReviveRollbackPort, ReviveStopAuthority},
+        Confirmed, OperationContext, QuiescenceTarget,
+    };
+    use cma_sandbox_ops::worker::lifecycle::unpublished_recovery::fence_retained_revive_for_rollback;
+
+    struct OriginalStopped<'a> {
+        ctx: &'a OperationContext,
+        calls: Mutex<Vec<&'static str>>,
+    }
+
+    impl ReviveStopAuthority for OriginalStopped<'_> {
+        fn rollback_context(&self) -> &OperationContext {
+            self.ctx
+        }
+    }
+
+    impl ReviveRollbackPort for OriginalStopped<'_> {
+        type Target = RuntimeAdoptionRequest;
+        type Permit = ();
+        type Error = AdapterError;
+
+        async fn read_resume_permit(&self) -> Result<Confirmed<Option<()>>> {
+            self.calls.lock().unwrap().push("permit");
+            Ok(Confirmed::Applied(None))
+        }
+
+        async fn fence_resume(&self, _: &Self::Target, _: ()) -> Result<bool> {
+            panic!("no Resume permit")
+        }
+
+        async fn verify_suspended(&self, original: &Self::Target) -> Result<()> {
+            assert_eq!(original.handle.as_str(), "runtime-old");
+            assert_eq!(original.generation, 1);
+            self.calls.lock().unwrap().push("verify");
+            Ok(())
+        }
+
+        fn replacement(&self, _: &Self::Target) -> Self::Target {
+            panic!("original already stopped")
+        }
+        async fn reserve_suspend(&self, _: &Self::Target) -> Result<Option<()>> {
+            panic!("original already stopped")
+        }
+        fn check_rollback_placement(&self) -> Result<bool> {
+            panic!("original already stopped")
+        }
+        async fn stop_replacement(&self, _: &Self::Target, _: ()) -> Result<()> {
+            panic!("original already stopped")
+        }
+    }
+
+    let (sandbox, _, ctx) = original_runtime("revive_sandbox", "fencing_rollback");
+    let port = OriginalStopped {
+        ctx: &ctx,
+        calls: Mutex::new(Vec::new()),
+    };
+    let receipt = fence_retained_revive_for_rollback(&port, "fixture", &sandbox)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(*port.calls.lock().unwrap(), ["permit", "verify"]);
+    let (source, home, generation) = receipt.stopped_evidence();
+    assert_eq!(source, sandbox.retained_runtime_binding().unwrap());
+    assert_eq!(
+        home,
+        sandbox.retained_home_recovery().unwrap().home_identity
+    );
+    assert_eq!(generation, 1);
+    assert!(receipt.quiescence_proof(&ctx).is_some());
+    let mut changed = ctx.clone();
+    let QuiescenceTarget::Allocation { controller, .. } = &mut changed.quiescence_target else {
+        panic!("fixture must be an allocation");
+    };
+    controller.as_mut().unwrap().resource_version = "5".into();
+    assert!(receipt.quiescence_proof(&changed).is_none());
+    changed = ctx.clone();
+    changed.lease.op_fence += 1;
+    assert!(receipt.quiescence_proof(&changed).is_none());
+}
+
+#[test]
+fn quiescence_diagnostic_chars_keep_visible_prefix() {
+    use cma_sandbox_ops::worker::lifecycle::unpublished_recovery_rules::recovery_diagnostic_chars;
+    assert!(recovery_diagnostic_chars("").is_empty());
+    assert!(recovery_diagnostic_chars("\u{1f}\u{7f}\u{9f}").is_empty());
+    assert_eq!(
+        recovery_diagnostic_chars("\u{1f} é\u{7f}\u{a0}🙂\u{9f}"),
+        [' ', 'é', '\u{a0}', '🙂']
+    );
+    let detail = format!("{}\u{7f}🙂after", "é".repeat(299));
+    let mut expected = vec!['é'; 299];
+    expected.push('🙂');
+    assert_eq!(recovery_diagnostic_chars(&detail), expected);
 }
