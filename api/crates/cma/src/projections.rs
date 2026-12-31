@@ -23,6 +23,8 @@ mod agent_v2;
 mod response_readers_tests;
 mod rest;
 mod runtime_support;
+#[cfg(all(test, feature = "qualification-hooks"))]
+pub(crate) use rest::ControlQualification;
 pub(crate) use rest::{rest_links, rest_router, REST_LINKS};
 pub(crate) use runtime_support::AdapterAgentSkillSupport;
 

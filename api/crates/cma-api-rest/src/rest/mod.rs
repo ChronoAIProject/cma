@@ -243,7 +243,8 @@ pub use agent_lifecycle::{
 };
 pub use agent_source::agent_source_router;
 pub use agents::{
-    agent_router, personal_agent_inventory_router, AgentRoutesState, PersonalAgentInventory,
+    agent_router, personal_agent_inventory_router, AgentControlQualification, AgentRoutesState,
+    PersonalAgentInventory,
 };
 pub use embed::{
     EmbedContentSecurityPolicy, EmbedDescriptor, EmbedSnippets, EMBED_V1_JAVASCRIPT_SRI,

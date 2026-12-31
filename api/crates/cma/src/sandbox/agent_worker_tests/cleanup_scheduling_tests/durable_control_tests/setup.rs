@@ -243,7 +243,9 @@ impl Fixture {
             );
             #[cfg(feature = "qualification-hooks")]
             let state = if let Some(checkpoints) = &checkpoints {
-                state.with_control_checkpoint(checkpoints[i].clone())
+                state.with_control_qualification(Arc::new(crate::projections::ControlQualification(
+                    checkpoints[i].clone(),
+                )))
             } else {
                 state
             };

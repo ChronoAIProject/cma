@@ -286,8 +286,7 @@ pub(crate) async fn stop(
     body: Result<RequestBody<StopAgentRequest>, BodyProblem>,
 ) -> Response {
     let service = state.agents.clone();
-    #[cfg(feature = "qualification-hooks")]
-    let qualification_state = state.clone();
+    let qualification = state.control_qualification.clone();
     let operation_caller = caller.clone();
     let agent_id = AgentId(id.clone());
     execute_command_with_claim(
@@ -296,33 +295,21 @@ pub(crate) async fn stop(
         key,
         format!("agent:stop:{id}"),
         body,
-        move |body, _guard| {
-            #[cfg(feature = "qualification-hooks")]
-            let qualification = qualification_state.qualification_for(
-                _guard,
-                layer2_core::qualification::ControlOperation::Stop,
-                &agent_id,
-            );
+        move |body, guard| {
+            let qualification = AgentRoutesState::qualification_for(qualification, guard);
             async move {
                 let _reason = body.reason;
-                #[cfg(feature = "qualification-hooks")]
-                if let Some((checkpoint, context)) = qualification {
-                    service
-                        .stop_with_checkpoint(
-                            &operation_caller,
-                            &agent_id,
-                            AgentStopReason::Owner,
-                            context,
-                            checkpoint.as_ref(),
-                        )
+                if let Some((qualification, claim)) = qualification {
+                    qualification
+                        .stop(&service, &operation_caller, &agent_id, &claim)
                         .await
                         .map_err(InstanceProblem::from_stop)?;
-                    return Ok(StatusCode::ACCEPTED.into_response());
+                } else {
+                    service
+                        .stop(&operation_caller, &agent_id, AgentStopReason::Owner)
+                        .await
+                        .map_err(InstanceProblem::from_stop)?;
                 }
-                service
-                    .stop(&operation_caller, &agent_id, AgentStopReason::Owner)
-                    .await
-                    .map_err(InstanceProblem::from_stop)?;
                 Ok(StatusCode::ACCEPTED.into_response())
             }
         },

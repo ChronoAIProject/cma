@@ -3,8 +3,30 @@ use std::sync::Arc;
 use super::super::agent_history::AgentHistoryExporter;
 use super::super::agent_lifecycle::{AgentLifecycleOperationReader, AgentLifecycleProvisioner};
 use layer2_core::profiles::SandboxProfileStore;
-use layer2_core::sandbox::{AgentOperationService, AgentReadService, AgentService};
-use layer2_core::OperationStore;
+use layer2_core::sandbox::{
+    AgentOperationService, AgentReadService, AgentService, AgentServiceError,
+};
+use layer2_core::{AgentId, Caller, OperationClaim, OperationStore};
+
+/// Optional instrumentation for an acquired Agent control operation.
+#[async_trait::async_trait]
+pub trait AgentControlQualification: Send + Sync {
+    async fn stop(
+        &self,
+        agents: &AgentService,
+        caller: &Caller,
+        agent: &AgentId,
+        claim: &OperationClaim,
+    ) -> Result<(), AgentServiceError>;
+
+    async fn delete(
+        &self,
+        agents: &AgentService,
+        caller: &Caller,
+        agent: &AgentId,
+        claim: &OperationClaim,
+    ) -> Result<(), AgentServiceError>;
+}
 
 pub(super) async fn list_private_headers(
     request: axum::extract::Request,
@@ -37,8 +59,7 @@ pub struct AgentRoutesState {
     pub(in crate::rest) lifecycle: Option<Arc<dyn AgentLifecycleProvisioner>>,
     pub(in crate::rest) lifecycle_operations: Option<Arc<dyn AgentLifecycleOperationReader>>,
     pub(in crate::rest) history_exporter: Option<Arc<dyn AgentHistoryExporter>>,
-    #[cfg(feature = "qualification-hooks")]
-    control_checkpoint: Option<Arc<dyn layer2_core::qualification::ControlCheckpoint>>,
+    pub(in crate::rest) control_qualification: Option<Arc<dyn AgentControlQualification>>,
     pub(super) sandbox_profile_readability: Option<Arc<dyn SandboxProfileStore>>,
 }
 
@@ -103,8 +124,7 @@ impl AgentRoutesState {
             lifecycle: None,
             lifecycle_operations: None,
             history_exporter: None,
-            #[cfg(feature = "qualification-hooks")]
-            control_checkpoint: None,
+            control_qualification: None,
             sandbox_profile_readability: None,
         }
     }
@@ -146,33 +166,24 @@ impl AgentRoutesState {
         self.commands = Some(commands);
         self
     }
-}
 
-#[cfg(feature = "qualification-hooks")]
-impl AgentRoutesState {
-    pub fn with_control_checkpoint(
+    // formal: no decision — Retain the qualification adapter supplied by the application composition.
+    pub fn with_control_qualification(
         mut self,
-        checkpoint: Arc<dyn layer2_core::qualification::ControlCheckpoint>,
+        qualification: Arc<dyn AgentControlQualification>,
     ) -> Self {
-        self.control_checkpoint = Some(checkpoint);
+        self.control_qualification = Some(qualification);
         self
     }
 
+    // formal: no decision — Project only the acquired claim into the local instrumentation; receipt admission is already complete.
     pub(in crate::rest) fn qualification_for(
-        &self,
+        qualification: Option<Arc<dyn AgentControlQualification>>,
         guard: &super::super::idempotency::Idempotency,
-        operation: layer2_core::qualification::ControlOperation,
-        agent: &layer2_core::AgentId,
-    ) -> Option<(
-        Arc<dyn layer2_core::qualification::ControlCheckpoint>,
-        layer2_core::qualification::ControlContext,
-    )> {
+    ) -> Option<(Arc<dyn AgentControlQualification>, OperationClaim)> {
         let super::super::idempotency::Idempotency::Acquired { claim, .. } = guard else {
             return None;
         };
-        let checkpoint = self.control_checkpoint.as_ref()?;
-        let context =
-            layer2_core::qualification::ControlContext::from_claim(operation, agent, claim)?;
-        Some((Arc::clone(checkpoint), context))
+        qualification.map(|qualification| (qualification, claim.clone()))
     }
 }

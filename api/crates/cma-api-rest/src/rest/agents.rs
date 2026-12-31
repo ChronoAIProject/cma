@@ -32,7 +32,7 @@ use super::profiles_problem::ProfileProblem;
 use super::profiles_sandbox::readable_revision;
 use super::BodyProblem;
 use crate::{AuthenticatedCaller, AuthenticatedResourceCaller, DelegatedCredential};
-pub use agent_state::AgentRoutesState;
+pub use agent_state::{AgentControlQualification, AgentRoutesState};
 pub(crate) use inventory::AgentPageParams;
 pub use inventory::{personal_agent_inventory_router, PersonalAgentInventory};
 
@@ -355,31 +355,24 @@ pub(crate) async fn delete_agent(
         &caller,
         key,
         format!("agent:delete:{id}"),
-        move |_guard| {
-            #[cfg(feature = "qualification-hooks")]
-            let qualification = command_state.qualification_for(
-                _guard,
-                layer2_core::qualification::ControlOperation::Delete,
-                &agent_id,
+        move |guard| {
+            let qualification = AgentRoutesState::qualification_for(
+                command_state.control_qualification.clone(),
+                guard,
             );
             async move {
-                #[cfg(feature = "qualification-hooks")]
-                if let Some((checkpoint, context)) = qualification {
-                    let scheduled = command_state
-                        .agents
-                        .delete_with_result(&operation_caller, &agent_id)
+                if let Some((qualification, claim)) = qualification {
+                    qualification
+                        .delete(&command_state.agents, &operation_caller, &agent_id, &claim)
                         .await
                         .map_err(InstanceProblem::from_delete)?;
-                    checkpoint
-                        .after_schedule(context, (&scheduled).into())
-                        .await;
-                    return Ok(StatusCode::ACCEPTED.into_response());
+                } else {
+                    command_state
+                        .agents
+                        .delete(&operation_caller, &agent_id)
+                        .await
+                        .map_err(InstanceProblem::from_delete)?;
                 }
-                command_state
-                    .agents
-                    .delete(&operation_caller, &agent_id)
-                    .await
-                    .map_err(InstanceProblem::from_delete)?;
                 Ok(StatusCode::ACCEPTED.into_response())
             }
         },

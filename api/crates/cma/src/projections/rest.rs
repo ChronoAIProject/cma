@@ -31,6 +31,63 @@ pub(crate) async fn rest_links(request: Request, next: Next) -> Response {
     response
 }
 
+#[cfg(feature = "qualification-hooks")]
+pub(crate) struct ControlQualification(
+    pub(crate) Arc<dyn layer2_core::qualification::ControlCheckpoint>,
+);
+
+#[cfg(feature = "qualification-hooks")]
+#[async_trait::async_trait]
+impl layer1_public::rest::AgentControlQualification for ControlQualification {
+    // formal: no decision — Instrument the existing durable Stop between scheduling and fencing.
+    async fn stop(
+        &self,
+        agents: &layer2_core::sandbox::AgentService,
+        caller: &layer2_core::Caller,
+        agent: &layer2_core::AgentId,
+        claim: &layer2_core::OperationClaim,
+    ) -> Result<(), layer2_core::sandbox::AgentServiceError> {
+        use layer2_core::qualification::{ControlContext, ControlOperation};
+        use layer2_core::sandbox::AgentStopReason;
+
+        match ControlContext::from_claim(ControlOperation::Stop, agent, claim) {
+            Some(context) => agents
+                .stop_with_checkpoint(
+                    caller,
+                    agent,
+                    AgentStopReason::Owner,
+                    context,
+                    self.0.as_ref(),
+                )
+                .await
+                .map(|_| ()),
+            None => agents
+                .stop(caller, agent, AgentStopReason::Owner)
+                .await
+                .map(|_| ()),
+        }
+    }
+
+    // formal: no decision — Observe the result after durable Delete scheduling for the same claim.
+    async fn delete(
+        &self,
+        agents: &layer2_core::sandbox::AgentService,
+        caller: &layer2_core::Caller,
+        agent: &layer2_core::AgentId,
+        claim: &layer2_core::OperationClaim,
+    ) -> Result<(), layer2_core::sandbox::AgentServiceError> {
+        use layer2_core::qualification::{ControlContext, ControlOperation};
+
+        if let Some(context) = ControlContext::from_claim(ControlOperation::Delete, agent, claim) {
+            let scheduled = agents.delete_with_result(caller, agent).await?;
+            self.0.after_schedule(context, (&scheduled).into()).await;
+        } else {
+            agents.delete(caller, agent).await?;
+        }
+        Ok(())
+    }
+}
+
 impl AgentProjectionServices {
     #[cfg(feature = "qualification-hooks")]
     pub(crate) fn with_qualification(
@@ -55,7 +112,8 @@ impl AgentProjectionServices {
         };
         #[cfg(feature = "qualification-hooks")]
         let agent_routes = match &self.qualification {
-            Some(registry) => agent_routes.with_control_checkpoint(registry.clone()),
+            Some(registry) => agent_routes
+                .with_control_qualification(Arc::new(ControlQualification(registry.clone()))),
             None => agent_routes,
         };
         let agent_routes = match &self.message_feedback {
