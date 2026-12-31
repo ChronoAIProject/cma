@@ -7,6 +7,9 @@ mod account_access_client;
 #[path = "service_connection_client.rs"]
 mod service_connection_client;
 
+#[path = "owner_refusal_client.rs"]
+mod owner_refusal_client;
+
 use cma_auth::{
     actor_rules::*, credential_claims::*, custody_rules::*, fencing::*, permissions::*,
     redirect_rules::*, rules::*, standing_rules::*,

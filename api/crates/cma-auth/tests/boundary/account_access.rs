@@ -379,3 +379,22 @@ fn service_connection_identity_precedes_availability() {
         assert_eq!(select(&[denied, org], key), key.then_some(0));
     }
 }
+
+#[test]
+fn owner_link_refusals_distinguish_hidden_targets_and_disabled_authorization() {
+    use owner_refusal::{owner_refusal as choose, OwnerRefusal::*};
+    for (code, enabled, expected) in [
+        (400, true, Incomplete),
+        (401, true, SignIn),
+        (403, true, Account),
+        (404, true, Account),
+        (404, false, Disabled),
+        (409, true, Changed),
+        (415, true, Incomplete),
+        (422, true, Incomplete),
+        (503, true, Retry),
+    ] {
+        assert_eq!(choose(code, enabled, false), expected);
+        assert_eq!(choose(code, enabled, true), KeepJson);
+    }
+}

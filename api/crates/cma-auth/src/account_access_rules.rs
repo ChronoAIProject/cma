@@ -1,5 +1,6 @@
 //! Authority checks for direct personal keys on account and Bot routes.
 
+pub mod owner_refusal;
 pub mod service_connection;
 
 use cma_types::SubjectId;
