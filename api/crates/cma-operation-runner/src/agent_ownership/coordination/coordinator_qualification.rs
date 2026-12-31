@@ -5,6 +5,10 @@ use super::{
     Authority, OwnershipCoordinator, OwnershipToken,
 };
 use crate::agent_ownership::coordination::qualification::{agent_digest, ReceiverRevokeQualification};
+use crate::agent_ownership::local_custody_rules::{
+    captured_owner_holds, captured_receivers_are_readable, fault_may_be_armed,
+    owner_may_be_captured, sole_receiver,
+};
 use sha2::{Digest, Sha256};
 use std::sync::Arc;
 use tokio::time::Instant;
@@ -13,21 +17,30 @@ use tokio::time::Instant;
 pub struct CapturedOwner(Arc<Authority>);
 
 impl CapturedOwner {
+    // formal: no decision — Hash the Agent of the captured owner.
     pub fn agent_digest(&self) -> [u8; 32] {
         agent_digest(&self.0.token.agent_id)
     }
 
+    // formal: core — Compare the two allocations and read the validity of the same one. | agent_ownership::local_custody_rules::captured_owner_holds
     pub fn matches(&self, authority: &Arc<Authority>) -> bool {
-        Arc::ptr_eq(&self.0, authority) && self.0.is_current()
+        let same = Arc::ptr_eq(&self.0, authority);
+        // Reading the validity records an expiry, so read it only for this owner.
+        let current = same && self.0.is_current();
+        captured_owner_holds(same, current)
     }
 
+    // formal: blocked — Compare the outcome of the cancellation with the one that ended a live receiver. | authority watch | The signal rule of the watch chose the outcome. | cancelling_a_captured_owner_reports_only_a_live_receiver
     pub fn cancel(self) -> bool {
         self.0.cancel_receiver() == ReceiverCancellation::CancelledWhileLive
     }
 
+    // formal: core — Read the confirmed and registered receivers under both locks and hash the only one. | agent_ownership::local_custody_rules::sole_receiver
     pub fn confirmed_receiver_digest(&self) -> Option<[u8; 32]> {
         let authority = &self.0;
-        if authority.policy != MaintenancePolicy::ContainFailures || !authority.is_current() {
+        let contained = authority.policy == MaintenancePolicy::ContainFailures;
+        let current = contained && authority.is_current();
+        if !captured_receivers_are_readable(contained, current) {
             return None;
         }
         let registered = authority.receivers.lock().unwrap();
@@ -35,20 +48,22 @@ impl CapturedOwner {
         let mut receivers = confirmed
             .iter()
             .filter(|receiver| registered.contains_key(*receiver));
-        let receiver = receivers.next()?;
-        if receivers.next().is_some() {
-            return None;
-        }
+        let first = receivers.next();
+        let more = receivers.next().is_some();
+        let receiver = sole_receiver(first, more)?;
         Some(Sha256::digest(receiver.as_bytes()).into())
     }
 
+    // formal: core — Find the confirmed receiver under both locks and arm the fault under its own lock. | Weak | The count of strong references shows a held fault. | agent_ownership::local_custody_rules::fault_may_be_armed
     pub fn arm_receiver_revoke(
         &self,
         receiver_digest: [u8; 32],
         fault: Arc<dyn ReceiverRevokeQualification>,
     ) -> bool {
         let authority = &self.0;
-        if authority.policy != MaintenancePolicy::ContainFailures || !authority.is_current() {
+        let contained = authority.policy == MaintenancePolicy::ContainFailures;
+        let current = contained && authority.is_current();
+        if !captured_receivers_are_readable(contained, current) {
             return false;
         }
         let registered = authority.receivers.lock().unwrap();
@@ -60,37 +75,42 @@ impl CapturedOwner {
             return false;
         };
         let mut registration = authority.qualification_revoke.lock().unwrap();
-        if !authority.is_current()
-            || registration
-                .as_ref()
-                .is_some_and(|entry| entry.fault.strong_count() > 0)
-        {
+        let current = authority.is_current();
+        let held = registration
+            .as_ref()
+            .is_some_and(|entry| entry.fault.strong_count() > 0);
+        if !fault_may_be_armed(current, held) {
             return false;
         }
-        *registration = Some(QualificationRevoke {
-            receiver: receiver.clone(),
-            fault: Arc::downgrade(&fault),
-        });
+        let receiver = receiver.clone();
+        let fault = Arc::downgrade(&fault);
+        *registration = Some(QualificationRevoke { receiver, fault });
         true
     }
 }
 
 impl OwnershipCoordinator {
+    // formal: core — Read readiness and the slot of the Agent under the map lock and capture its owner. | agent_ownership::local_custody_rules::owner_may_be_captured
     pub async fn capture_qualification_owner(
         &self,
         token: &OwnershipToken,
     ) -> Option<CapturedOwner> {
-        if token.instance_id != self.instance_id || !self.is_ready() {
+        let own = token.instance_id == self.instance_id;
+        if !own || !self.is_ready() {
             return None;
         }
         let local = self.owned.lock().unwrap();
         let authority = local.get(&token.agent_id)?.authority.as_ref()?;
-        (self.is_ready() && authority.token == *token && authority.is_current())
-            .then(|| CapturedOwner(Arc::clone(authority)))
+        let serving = self.is_ready();
+        let same = own && authority.token == *token;
+        // Reading the validity records an expiry, so read it only for this owner.
+        let current = serving && same && authority.is_current();
+        owner_may_be_captured(serving, same, current).then(|| CapturedOwner(Arc::clone(authority)))
     }
 }
 
 impl OwnershipCoordinator {
+    // formal: core — Read readiness and every slot under the map lock and capture the first owner with both digests. | SHA-256 | Equal digests mean the same Agent and owner token. | agent_ownership::local_custody_rules::owner_may_be_captured
     pub async fn capture_qualification_owner_digest(
         &self,
         selected_agent: [u8; 32],
@@ -100,21 +120,25 @@ impl OwnershipCoordinator {
             return None;
         }
         let local = self.owned.lock().unwrap();
-        if !self.is_ready() {
-            return None;
+        let serving = self.is_ready();
+        for slot in local.values() {
+            let Some(authority) = slot.authority.as_ref() else {
+                continue;
+            };
+            let own = authority.token.instance_id == self.instance_id;
+            // Reading the validity records an expiry, so read it only while serving.
+            let current = serving && own && authority.is_current();
+            let same = current
+                && agent_digest(&authority.token.agent_id) == selected_agent
+                && qualification_owner_digest(&authority.token) == selected_owner;
+            if owner_may_be_captured(serving, same, current) {
+                return Some(CapturedOwner(Arc::clone(authority)));
+            }
         }
-        local
-            .values()
-            .filter_map(|slot| slot.authority.as_ref())
-            .find(|authority| {
-                authority.token.instance_id == self.instance_id
-                    && authority.is_current()
-                    && agent_digest(&authority.token.agent_id) == selected_agent
-                    && qualification_owner_digest(&authority.token) == selected_owner
-            })
-            .map(|authority| CapturedOwner(Arc::clone(authority)))
+        None
     }
 
+    // formal: no decision — Set the hook once and report whether it was the first.
     pub fn attach_qualification_renewal(
         &self,
         hook: Arc<dyn crate::agent_ownership::coordination::qualification::RenewalHook>,
@@ -124,6 +148,7 @@ impl OwnershipCoordinator {
 }
 
 /// Encode the current ownership token without exporting any of its raw fields.
+// formal: no decision — Hash one fixed label and the token fields in a fixed order.
 pub fn qualification_owner_digest(token: &OwnershipToken) -> [u8; 32] {
     let mut digest = Sha256::new();
     digest.update(b"cma-qualification/owner/v1\0");
@@ -143,6 +168,7 @@ pub struct RenewalWindow {
 }
 
 impl RenewalWindow {
+    // formal: core — Accept only a lease of the same token that still runs on the time basis of the call. | tokio clock | One clock sample decides the remaining time. | ownership::same_owner
     pub fn accepts(&self, token: &OwnershipToken, lease: &super::super::OwnershipLease) -> bool {
         super::require_same_token(token, lease).is_ok()
             && super::deadline(self.started, self.now_ms, lease.expires_at_ms).is_ok()
@@ -176,6 +202,83 @@ mod tests {
         fn consume(&self) -> Option<RevokeQualificationFault> {
             Some(self.0)
         }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_waiter_reports_only_a_caller_that_left() {
+        use crate::agent_ownership::coordination::{
+            qualification::RenewalAttempt, OwnershipError, OwnershipLease,
+        };
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let left = Arc::new(AtomicUsize::new(0));
+        let waiter = || {
+            let left = left.clone();
+            let write = async { Err(OwnershipError::Stale) };
+            RenewalAttempt::new(write, move || {
+                left.fetch_add(1, Ordering::SeqCst);
+            })
+            .waiter
+        };
+        let token = OwnershipToken {
+            agent_id: AgentId("agent".into()),
+            instance_id: "member".into(),
+            epoch: 1,
+            protocol: 1,
+        };
+        let window = RenewalWindow {
+            started: Instant::now(),
+            now_ms: 0,
+        };
+        let answer = |epoch| {
+            Ok(OwnershipLease {
+                token: OwnershipToken {
+                    epoch,
+                    ..token.clone()
+                },
+                expires_at_ms: 15_000,
+            })
+        };
+        drop(waiter());
+        assert_eq!(left.load(Ordering::SeqCst), 1);
+
+        // An answer that the caller cannot accept is delivered without a report.
+        let refused = waiter()
+            .deliver(Err(OwnershipError::Stale), window, &token)
+            .await;
+        assert!(matches!(refused, Err(OwnershipError::Stale)));
+        let foreign = waiter().deliver(answer(2), window, &token).await;
+        assert_eq!(foreign.unwrap().token.epoch, 2);
+        assert_eq!(left.load(Ordering::SeqCst), 1);
+
+        // An acceptable answer is withheld until the caller leaves.
+        let withheld = tokio::time::timeout(
+            std::time::Duration::from_secs(1),
+            waiter().deliver(answer(1), window, &token),
+        );
+        assert!(withheld.await.is_err());
+        assert_eq!(left.load(Ordering::SeqCst), 2);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn cancelling_a_captured_owner_reports_only_a_live_receiver() {
+        let store = MemoryOwnershipStore::default();
+        let owner = Authority::with_store_policy(
+            OwnershipToken {
+                agent_id: AgentId("agent".into()),
+                instance_id: "fixture-instance".into(),
+                epoch: 1,
+                protocol: 1,
+            },
+            Instant::now() + std::time::Duration::from_secs(15),
+            store.client(),
+            MaintenancePolicy::ContainFailures,
+            None,
+        );
+        assert!(CapturedOwner(owner.clone()).matches(&owner));
+        assert!(CapturedOwner(owner.clone()).cancel());
+        assert!(!CapturedOwner(owner.clone()).cancel());
+        assert!(!CapturedOwner(owner.clone()).matches(&owner));
     }
 
     #[tokio::test(start_paused = true)]

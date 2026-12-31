@@ -20,6 +20,7 @@ pub mod heartbeat_receipt;
 pub mod heartbeat_retry;
 pub mod incarnation;
 pub mod lease_operation;
+pub mod local_custody_rules;
 pub mod maintenance_rules;
 pub mod member_admission;
 mod member_session;

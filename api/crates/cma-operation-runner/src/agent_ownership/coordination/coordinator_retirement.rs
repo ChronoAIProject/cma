@@ -2,6 +2,9 @@ use super::*;
 use crate::agent_ownership::coordination::{
     authority::CleanupState, RetirementIntent, Settlement, PROTOCOL_VERSION,
 };
+use crate::agent_ownership::local_custody_rules::{
+    retirement_end, shutdown_may_settle, RetirementEnd,
+};
 use crate::ownership::{
     retirement_completion, retirement_entry, successor_observation, RetirementEntry,
     RetirementSlotAction, SuccessorObservation,
@@ -75,6 +78,7 @@ impl OwnershipCoordinator {
         Ok(Settlement::Released)
     }
 
+    // formal: core — Settle one authority at shutdown without pause proofs. | agent_ownership::local_custody_rules::shutdown_may_settle
     pub async fn drain_authority_until(
         &self,
         authority: &Arc<Authority>,
@@ -84,13 +88,14 @@ impl OwnershipCoordinator {
             .await
     }
 
+    // formal: core — Revoke the authority after the drain started and settle it before the earlier cutoff. | tokio clock | The attempt keeps its fixed budget. | agent_ownership::local_custody_rules::shutdown_may_settle
     pub async fn drain_authority_with_pauses_until(
         &self,
         authority: &Arc<Authority>,
         pauses: Option<&dyn ReceiverPauseLookup>,
         until: Instant,
     ) -> Result<Settlement, OwnershipError> {
-        if !self.is_draining() {
+        if !shutdown_may_settle(self.is_draining()) {
             return Err(OwnershipError::Stale);
         }
         // Shutdown may own generically fenced authorities as well as ordinary
@@ -109,6 +114,7 @@ impl OwnershipCoordinator {
         result.map_err(|error| authority.retain_settlement_error(error))
     }
 
+    // formal: core — Fence the authority, take a cleanup slot and settle it in one bounded attempt. | tokio clock and semaphore | Without a slot or a due attempt nothing is settled. | agent_ownership::local_custody_rules::retirement_end
     pub async fn retirement_background(
         &self,
         authority: &Arc<Authority>,
@@ -118,7 +124,8 @@ impl OwnershipCoordinator {
             return Ok(None);
         };
         let until = Instant::now() + ATTEMPT_BUDGET;
-        let Some(mut attempt) = self.cleanup_pacing.begin(authority.as_ref()) else {
+        let owner: &Authority = authority.as_ref();
+        let Some(mut attempt) = self.cleanup_pacing.begin(owner) else {
             return Ok(None);
         };
         let result = within(
@@ -130,16 +137,17 @@ impl OwnershipCoordinator {
             ),
         )
         .await;
-        match result.map_err(|error| authority.retain_settlement_error(error)) {
-            Ok(settlement) => {
+        let result = result.map_err(|error| authority.retain_settlement_error(error));
+        match retirement_end(result) {
+            RetirementEnd::Settled(settlement) => {
                 attempt.confirmed();
                 Ok(Some(settlement))
             }
-            Err(error @ OwnershipError::Unavailable(_)) => {
+            RetirementEnd::Pending(error) => {
                 authority.log_retirement_pending(&error);
                 Ok(None)
             }
-            Err(error) => Err(error),
+            RetirementEnd::Refused(error) => Err(error),
         }
     }
 
@@ -167,12 +175,13 @@ impl OwnershipCoordinator {
         }
     }
 
+    // formal: core — Look up the slot of the Agent under the map lock and compare its authority. | agent_ownership::coordinator_slot::slot_retains_authority
     pub(super) async fn exact_slot(&self, authority: &Arc<Authority>) -> bool {
-        self.owned
-            .lock()
-            .unwrap()
-            .get(&authority.token.agent_id)
-            .is_some_and(|slot| slot.owns(authority))
+        let owned = self.owned.lock().unwrap();
+        match owned.get(&authority.token.agent_id) {
+            Some(slot) => slot.owns(authority),
+            None => false,
+        }
     }
 
     // formal: blocked — Sample exact slot and acquisition under the map lock, apply the plan, then publish diagnostics and recovery wake. | retirement_completion_retains_the_slot_of_a_pending_acquisition
@@ -209,6 +218,7 @@ impl OwnershipCoordinator {
     }
 }
 
+// formal: core — Run one stage until its budget or the cutoff ends. | tokio clock | The earlier of both instants is the cutoff. | ownership::lease_span_is_live
 pub(super) async fn stage<T>(
     until: Instant,
     operation: impl Future<Output = Result<T, OwnershipError>>,
@@ -216,11 +226,12 @@ pub(super) async fn stage<T>(
     within(until.min(Instant::now() + STAGE_BUDGET), operation).await
 }
 
+// formal: core — Start the operation only before the cutoff and stop it there. | tokio clock | The timer ends the operation at the cutoff. | ownership::lease_span_is_live
 pub(super) async fn within<T>(
     until: Instant,
     operation: impl Future<Output = Result<T, OwnershipError>>,
 ) -> Result<T, OwnershipError> {
-    if Instant::now() >= until {
+    if !lease_span_is_live(remaining_ns(until, Instant::now())) {
         return Err(deadline_exceeded());
     }
     tokio::time::timeout_at(until, operation)

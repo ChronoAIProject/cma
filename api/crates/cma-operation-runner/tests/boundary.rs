@@ -336,6 +336,8 @@ mod store_forwards;
 
 #[path = "ownership/effect_owner_rules.rs"]
 mod effect_owner_rules;
+#[path = "ownership/local_custody_rules.rs"]
+mod local_custody_rules;
 #[path = "ownership/maintenance_rules.rs"]
 mod maintenance_rules;
 #[path = "ownership/member_view_rules.rs"]
