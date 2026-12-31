@@ -1,10 +1,10 @@
+pub use cma_conversation_domain::agent_output_index::MAX_DURABLE_AGENT_MESSAGE_BYTES;
+use cma_conversation_domain::agent_output_index::{AgentOutputEvent, AgentOutputRecord};
 use layer3_adapter::ConversationUpdate;
 
 use crate::ids::AgentId;
 
-use super::AgentLogEntry;
-
-pub const MAX_DURABLE_AGENT_MESSAGE_BYTES: usize = 1024 * 1024;
+use super::{AgentLogEntry, AgentLogKind};
 
 /// Live message fragments for one runtime generation.
 #[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -48,6 +48,48 @@ impl AgentMessageAssembly {
 pub struct AgentUpdateOutcome {
     pub appended: Vec<AgentLogEntry>,
     pub turn_closed: bool,
+}
+
+impl AgentOutputRecord for AgentLogEntry {
+    fn agent_id(&self) -> &AgentId {
+        &self.agent_id
+    }
+
+    fn sequence(&self) -> u64 {
+        self.seq
+    }
+
+    fn output(&self) -> AgentOutputEvent<'_> {
+        match &self.kind {
+            AgentLogKind::TurnStarted { turn_sequence, .. } => AgentOutputEvent::TurnStarted {
+                turn_sequence: *turn_sequence,
+            },
+            AgentLogKind::AgentMessageDelta { offset, content } => AgentOutputEvent::Text {
+                offset: *offset,
+                bytes: content.len(),
+            },
+            AgentLogKind::AgentMessage { content } => AgentOutputEvent::Message {
+                bytes: content.len(),
+            },
+            AgentLogKind::ToolCallStarted {
+                call_id, status, ..
+            } => AgentOutputEvent::ToolStarted { call_id, status },
+            AgentLogKind::ToolCallUpdated {
+                call_id,
+                status,
+                output,
+                ..
+            } => AgentOutputEvent::ToolUpdated {
+                call_id,
+                status,
+                output: output.is_some(),
+            },
+            AgentLogKind::ToolOutputReported { call_id, .. } => {
+                AgentOutputEvent::ToolOutput { call_id }
+            }
+            _ => AgentOutputEvent::Other,
+        }
+    }
 }
 
 impl AgentLogEntry {

@@ -100,3 +100,6 @@ mod checkpoint_turn;
 
 #[path = "boundary/checkpoint_transition.rs"]
 mod checkpoint_transition;
+
+#[path = "boundary/agent_output_index.rs"]
+mod agent_output_index;
