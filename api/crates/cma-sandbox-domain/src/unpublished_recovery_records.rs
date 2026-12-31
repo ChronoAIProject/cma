@@ -167,7 +167,7 @@ impl<'de> Deserialize<'de> for SandboxUnpublishedRecoveryQuiescence {
 }
 
 impl SandboxUnpublishedRecoveryProof {
-    // formal: core — Check the original object count and complete serialized bytes before hashing. | sandbox_operation::provider_plan_object, sandbox_operation::provider_plan_bytes
+    // formal: core — Check the original object count and complete serialized bytes before hashing. | sandbox_operation::provider_plan_object
     pub fn provider_plan_digest(plan: &serde_json::Value) -> Result<String, SandboxModelError> {
         if !crate::sandbox_operation::provider_plan_object(plan.as_object().map(|object| object.len())) {
             return Err(invalid());
@@ -179,7 +179,7 @@ impl SandboxUnpublishedRecoveryProof {
         Ok(format!("{:x}", Sha256::digest(bytes)))
     }
 
-    // formal: core — Require native quiescence before hashing and compare the computed digest with the retained value. | sandbox_operation::provider_plan_inputs, sandbox_operation::provider_plan_matches
+    // formal: core — Require native quiescence before hashing and compare the computed digest with the retained value. | sandbox_operation::provider_plan_inputs
     pub fn validate_provider_plan(&self) -> Result<(), SandboxModelError> {
         let (plan, expected) = crate::sandbox_operation::provider_plan_inputs(
             self.requires_native_quiescence, &self.provider_plan, &self.provider_plan_sha256,
@@ -280,7 +280,7 @@ impl SandboxUnpublishedRecoveryState {
         Ok(())
     }
 
-    // formal: core — Require the exact runtime, operation, Home, boot and provider digest with unique conversation receipts. | sandbox_operation::recovery_receipt_header, sandbox_operation::recovery_receipt_members
+    // formal: core — Require the exact runtime, operation, Home, boot and provider digest with unique conversation receipts. | sandbox_operation::recovery_receipt_header
     pub fn validate_receipt(
         &self,
         receipt: &SandboxUnpublishedRecoveryQuiescence,
