@@ -1,0 +1,8 @@
+--- a/src/browser_policy_spec.rs
++++ b/src/browser_policy_spec.rs
+@@ -18,3 +18,4 @@
+     &&& result@[2] == ("/auth/session", BrowserRoute::GetSession)
+-    &&& result@[3] == ("/auth/logout", BrowserRoute::PostLogout)
++    &&& (result@[3] == ("/auth/logout", BrowserRoute::PostLogout)
++        || result@[3] == ("/auth/logout", BrowserRoute::GetSession))
+ }

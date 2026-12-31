@@ -12,6 +12,13 @@ pub open spec fn browser_entropy_rule(
     }
 }
 
+pub open spec fn browser_route_table_rule(result: [(&'static str, BrowserRoute); 4]) -> bool {
+    &&& result@[0] == ("/auth/login", BrowserRoute::GetLogin)
+    &&& result@[1] == ("/auth/callback", BrowserRoute::GetCallback)
+    &&& result@[2] == ("/auth/session", BrowserRoute::GetSession)
+    &&& result@[3] == ("/auth/logout", BrowserRoute::PostLogout)
+}
+
 pub open spec fn browser_location_rule(scheme: &str, supplied_origin: &str, parsed_origin: &str, collection: &str, prefix: &str, landing: &str, result: bool) -> bool {
     result == (scheme@ == "https"@ && supplied_origin@ == parsed_origin@
         && collection@ == "eg_auth_sessions"@ && prefix@ == "/api/event-gateway"@

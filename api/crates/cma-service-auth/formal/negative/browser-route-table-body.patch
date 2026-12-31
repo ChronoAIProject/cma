@@ -1,0 +1,7 @@
+--- a/src/browser_policy.rs
++++ b/src/browser_policy.rs
+@@ -31,3 +31,3 @@
+         ("/auth/session", BrowserRoute::GetSession),
+-        ("/auth/logout", BrowserRoute::PostLogout),
++        ("/auth/logout", BrowserRoute::GetSession),
+     ]

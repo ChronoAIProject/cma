@@ -14,6 +14,25 @@ pub fn browser_entropy(observed: Result<[u8; 32], ()>) -> Result<[u8; 32], AuthE
     }
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum BrowserRoute {
+    GetLogin,
+    GetCallback,
+    GetSession,
+    PostLogout,
+}
+
+/// Rule — Register the three GET endpoints and the POST logout at their existing paths.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures browser_route_table_rule(result)))]
+pub fn browser_route_table() -> [(&'static str, BrowserRoute); 4] {
+    [
+        ("/auth/login", BrowserRoute::GetLogin),
+        ("/auth/callback", BrowserRoute::GetCallback),
+        ("/auth/session", BrowserRoute::GetSession),
+        ("/auth/logout", BrowserRoute::PostLogout),
+    ]
+}
+
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures browser_location_rule(scheme, supplied_origin, parsed_origin, collection, prefix, landing, result)))]
 pub fn browser_location(
     scheme: &str,

@@ -120,6 +120,38 @@ async fn browser_configuration_requires_the_exact_session_location() {
 }
 
 #[tokio::test]
+async fn browser_routes_bind_only_the_expected_methods() {
+    use reqwest::Method;
+
+    let (db, mut commands, peer) = recording_db([]).await;
+    let (url, server) = serve(Arc::new(browser(&db, ORIGIN)).routes()).await;
+    let client = reqwest::Client::new();
+    for (method, path, status) in [
+        (Method::GET, "/auth/login", 403),
+        (Method::HEAD, "/auth/login", 403),
+        (Method::POST, "/auth/login", 405),
+        (Method::GET, "/auth/callback?code=&state=", 401),
+        (Method::POST, "/auth/callback", 405),
+        (Method::GET, "/auth/session", 401),
+        (Method::POST, "/auth/session", 405),
+        (Method::POST, "/auth/logout", 403),
+        (Method::GET, "/auth/logout", 405),
+        (Method::HEAD, "/auth/logout", 405),
+    ] {
+        let response = client
+            .request(method.clone(), format!("{url}{path}"))
+            .header("sec-fetch-site", "cross-site")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status().as_u16(), status, "{method} {path}");
+    }
+    assert!(commands.try_recv().is_err());
+    server.abort();
+    peer.abort();
+}
+
+#[tokio::test]
 async fn browser_middleware_requires_origin_before_using_a_cookie() {
     let (db, mut commands, peer) =
         recording_db([empty_find(), empty_find(), empty_find(), empty_find()]).await;

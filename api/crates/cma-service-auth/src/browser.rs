@@ -2,9 +2,9 @@
 use crate::browser_policy::{
     accepts_browser_payload, accepts_callback_code, accepts_callback_token, allows_login_site,
     browser_entropy, browser_header_plan, browser_location, browser_record_access,
-    browser_revocation, browser_status, browser_store_plan, browser_ttl, bypasses_browser_session,
-    check_origin, cookie_suffix,
-    matches_callback_state, select_cookie, BrowserHeaderPlan, BrowserRecordKind, BrowserWrite,
+    browser_revocation, browser_route_table, browser_status, browser_store_plan, browser_ttl,
+    bypasses_browser_session, check_origin, cookie_suffix, matches_callback_state, select_cookie,
+    BrowserHeaderPlan, BrowserRecordKind, BrowserRoute, BrowserWrite,
 };
 use crate::{nyx::read_response, AuthError, NyxIdAuth};
 use axum::{
@@ -99,13 +99,19 @@ impl BrowserAuth {
             landing: landing.into(),
         })
     }
+    // formal: core — Register the exact browser endpoint table. | HTTP boundary | Axum binds each typed handler and the original state. | browser_policy::browser_route_table
     pub fn routes(self: &Arc<Self>) -> Router {
-        Router::new()
-            .route("/auth/login", get(login))
-            .route("/auth/callback", get(callback))
-            .route("/auth/session", get(session))
-            .route("/auth/logout", post(logout))
-            .with_state(self.clone())
+        let mut router = Router::new();
+        for (path, route) in browser_route_table() {
+            let handler = match route {
+                BrowserRoute::GetLogin => get(login),
+                BrowserRoute::GetCallback => get(callback),
+                BrowserRoute::GetSession => get(session),
+                BrowserRoute::PostLogout => post(logout),
+            };
+            router = router.route(path, handler);
+        }
+        router.with_state(self.clone())
     }
     pub fn protect(self: &Arc<Self>, router: Router) -> Router {
         router.layer(middleware::from_fn_with_state(self.clone(), credentials))

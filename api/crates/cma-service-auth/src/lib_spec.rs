@@ -39,8 +39,8 @@ pub use nyx::endpoint::{
 };
 pub use browser_policy::{
     browser_entropy, browser_entropy_rule, browser_record_access, browser_record_access_rule,
-    browser_revocation, browser_revocation_rule, browser_store_plan, browser_store_plan_rule,
-    BrowserRecordKind, BrowserWrite,
+    browser_revocation, browser_revocation_rule, browser_route_table, browser_route_table_rule,
+    browser_store_plan, browser_store_plan_rule, BrowserRecordKind, BrowserRoute, BrowserWrite,
 };
 pub use session::view::{session_view, session_view_rule, SessionView};
 pub use signing_keys::http_policy::{

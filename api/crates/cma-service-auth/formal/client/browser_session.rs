@@ -3,7 +3,8 @@ use cma_service_auth::{
     allows_login_site, browser_entropy, browser_header_plan, browser_http_success, browser_location,
     browser_status, browser_ttl, bypasses_browser_session, cookie_suffix, matches_callback_state,
     requires_browser_origin, AuthError, BrowserHeaderPlan,
-    browser_record_access, browser_revocation, browser_store_plan, BrowserRecordKind, BrowserWrite,
+    browser_record_access, browser_revocation, browser_route_table, browser_store_plan,
+    BrowserRecordKind, BrowserRoute, BrowserWrite,
 };
 use vstd::prelude::*;
 
@@ -13,6 +14,17 @@ pub fn check_browser_entropy(bytes: [u8; 32]) {
     let issued = browser_entropy(Ok(bytes));
     let refused = browser_entropy(Err(()));
     assert(issued == Ok(bytes) && refused == Err(AuthError::Unavailable)); // checks browser_entropy_rule as browser-entropy with browser_session::check_browser_entropy in browser_session::browser_login_issues_distinct_canonical_handles_and_challenges
+}
+
+pub fn check_browser_route_table() {
+    let routes = browser_route_table();
+    let ghost expected = seq![
+        ("/auth/login", BrowserRoute::GetLogin),
+        ("/auth/callback", BrowserRoute::GetCallback),
+        ("/auth/session", BrowserRoute::GetSession),
+        ("/auth/logout", BrowserRoute::PostLogout),
+    ];
+    assert(routes@ =~= expected); // checks browser_route_table_rule as browser-route-table with browser_session::check_browser_route_table in browser_session::browser_routes_bind_only_the_expected_methods
 }
 
 pub fn check_browser_location() {
