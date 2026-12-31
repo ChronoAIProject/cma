@@ -3989,11 +3989,6 @@ items = [
 
 [[package.metadata.cma.does]]
 check = "exports"
-text = "Prove which past days hold no unrecorded Sandbox creation, and admit creations only on open days."
-items = [
-]
-[[package.metadata.cma.does]]
-check = "exports"
 text = "Pace Workspace retries and retain driver diagnostics."
 items = [
     "workspace_admission_retry",

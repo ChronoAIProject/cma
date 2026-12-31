@@ -7,6 +7,7 @@ use super::{
     played_server::{self, page, refused, uncertain, Server},
 };
 use cma_core_store::{
+    agent_log_codec::log_document,
     agent_log_segments::{
         active_proof::prepare_command,
         audit::{
@@ -20,9 +21,13 @@ use cma_core_store::{
         audit::{advance, EnvelopeFilter},
         Preparation,
     },
+    DOCUMENT_SCHEMA_VERSION,
 };
-use layer2_core::sandbox::store::SandboxStoreError;
-use mongodb::{bson::doc, Database};
+use layer2_core::sandbox::{store::SandboxStoreError, Agent, AgentLogEntry, AgentLogKind};
+use mongodb::{
+    bson::{doc, serialize_to_vec},
+    Database,
+};
 
 const AGENT: &str = "agt_fixture";
 const UNCHANGED: EnvelopeFilter = |agent, _| Ok(doc! { "_id": agent.id.as_str() });
@@ -30,6 +35,15 @@ const BARRIER: &str = "aggregate in";
 const ABORT: &str = "abortTransaction in";
 const COMMIT: &str = "commitTransaction in";
 const PROGRESS: &str = "update agent_log_audits in";
+/// One step over a log of one row, up to its write.
+const AUDITED: [&str; 6] = [
+    BARRIER,
+    "find agents in",
+    "find agent_log in",
+    "aggregate agent_log in",
+    "find agent_log in",
+    "update agents in",
+];
 
 fn database(store: &LentStore) -> Database {
     store.client.database(played_server::DATABASE)
@@ -47,6 +61,31 @@ fn once(server: &Server) -> Vec<String> {
     let mut sent = steps(server);
     sent.dedup();
     sent
+}
+
+/// An Agent with one stored log row. The server answers its tip, its size and the row.
+fn logged(server: &Server) -> Agent {
+    let agent = agent_at(1);
+    let created = AgentLogEntry {
+        agent_id: agent.id.clone(),
+        seq: 1,
+        appended_at: "2026-12-31T00:00:00Z".into(),
+        kind: AgentLogKind::Created {
+            workspace_id: agent.workspace_id.clone(),
+            worktree_id: agent.creation_worktree_id().clone(),
+        },
+    };
+    let stored = log_document(&created).unwrap();
+    let bytes = serialize_to_vec(&stored).unwrap().len() as i64;
+    let tip = doc! {"seq": 1_i64, "document_schema_version": DOCUMENT_SCHEMA_VERSION};
+    let mut measured = tip.clone();
+    measured.insert("bytes", bytes);
+    let mut script = server.lock().unwrap();
+    script.find("agents", page(vec![row(1, None)]));
+    for answer in [tip, measured, stored] {
+        script.find("agent_log", page(vec![answer]));
+    }
+    agent
 }
 
 #[tokio::test]
@@ -102,16 +141,14 @@ async fn a_failed_step_aborts_the_transaction_that_it_started() {
         assert_eq!(steps(&server), [BARRIER, PROGRESS, ABORT]);
 
         answers(None, vec![answer]);
-        server
-            .lock()
-            .unwrap()
-            .find("agents", page(vec![row(0, None)]));
-        let advanced = advance(store.logs(), &agent_at(0), UNCHANGED).await;
-        assert!(advanced.is_err());
-        let sent = steps(&server);
-        assert_eq!(sent.first().unwrap(), BARRIER);
-        assert_eq!(sent[sent.len() - 2..], ["update agents in", ABORT]);
-        assert!(!sent.contains(&COMMIT.to_owned()));
+        let advanced = advance(store.logs(), &logged(&server), UNCHANGED).await;
+        assert!(match advanced {
+            Err(TransactionLogError::Domain(error)) =>
+                conflict && error == SandboxStoreError::Conflict,
+            Err(TransactionLogError::Driver(_)) => !conflict,
+            Ok(_) => false,
+        });
+        assert_eq!(steps(&server), [&AUDITED[..], &[ABORT]].concat());
     }
 }
 
@@ -146,11 +183,7 @@ async fn only_an_acknowledged_commit_reports_progress() {
 
         // The certificate of a legacy log is a conflict unless its page is known to be stored.
         commits(&server);
-        server
-            .lock()
-            .unwrap()
-            .find("agents", page(vec![row(0, None)]));
-        let advanced = advance(store.logs(), &agent_at(0), UNCHANGED).await;
+        let advanced = advance(store.logs(), &logged(&server), UNCHANGED).await;
         match advanced {
             Ok(state) => assert!(committed && state == Preparation::Certified),
             Err(error) => assert!(
@@ -161,8 +194,7 @@ async fn only_an_acknowledged_commit_reports_progress() {
                     )
             ),
         }
-        let sent = once(&server);
-        assert_eq!(sent[sent.len() - 2..], ["update agents in", COMMIT]);
+        assert_eq!(once(&server), [&AUDITED[..], &[COMMIT]].concat());
         server.lock().unwrap().commits.clear();
     }
 }
