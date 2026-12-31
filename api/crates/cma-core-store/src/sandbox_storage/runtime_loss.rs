@@ -73,7 +73,7 @@ fn corrupt(message: String) -> ApplyError {
 }
 
 // formal: blocked — Keep the kind of a refused or failed guarded write. | MongoDB driver error | One target for each error. | runtime_loss::a_guard_that_cannot_be_encoded_is_corrupt
-fn guard_error(error: GuardedWriteError) -> ApplyError {
+pub(super) fn guard_error(error: GuardedWriteError) -> ApplyError {
     match error {
         GuardedWriteError::Invalid(message) => corrupt(message),
         GuardedWriteError::Mongo(error) => ApplyError::Driver(error),

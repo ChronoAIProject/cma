@@ -5,7 +5,8 @@
 
 use cma_kit_mongo::guarded as kit;
 pub use cma_kit_mongo::guarded::{
-    check_fence, FenceCheck, GuardedWriteError, PreemptionOutcome, TransitionOutcome,
+    check_fence, stored_fence, FenceCheck, GuardedWriteError, PlannedPreemption, PreemptionOutcome,
+    TransitionOutcome,
 };
 use mongodb::{bson::Document, ClientSession, Collection};
 
@@ -109,6 +110,17 @@ pub async fn preempt_with_known_fence(
         mutation,
     )
     .await
+}
+
+/// Plan the takeover of a document whose fence was already read, for a batch of the caller.
+// formal: core — Forward the stored fence, lease and update unchanged with the bound lifecycle fields. | guarded::rules::lifecycle_schema
+pub fn planned_preemption(
+    id: &str,
+    current: Option<i64>,
+    new_lease: Document,
+    mutation: Document,
+) -> Result<PlannedPreemption, GuardedWriteError> {
+    kit::planned_preemption(&lifecycle_schema(), id, current, new_lease, mutation)
 }
 
 /// Apply a side write under the runtime generation that produced it.

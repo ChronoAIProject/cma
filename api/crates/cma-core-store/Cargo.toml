@@ -5486,3 +5486,37 @@ items = [
     "sandbox_storage::retirement_terminal_log::rules::terminal_history",
     "sandbox_storage::retirement_terminal_log::rules::retired_row_fence",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Close the Worktrees, the Workspaces and the Agents of a Sandbox in the writes of its retirement."
+items = [
+    "sandbox_storage::retirement_child_close",
+    "sandbox_storage::retirement_child_close::RetiredParent",
+    "sandbox_storage::retirement_child_close::RetiredParent::owner",
+    "sandbox_storage::retirement_child_close::RetiredParent::sandbox",
+    "sandbox_storage::retirement_child_close::ChildEnd",
+    "sandbox_storage::retirement_child_close::ChildEnd::parent",
+    "sandbox_storage::retirement_child_close::ChildEnd::at",
+    "sandbox_storage::retirement_child_close::ChildEnd::lease",
+    "sandbox_storage::retirement_child_close::push_planned",
+    "sandbox_storage::retirement_child_close::retired_child_fields",
+    "sandbox_storage::retirement_child_close::planned_agent_end",
+    "sandbox_storage::retirement_child_close::rules",
+    "sandbox_storage::retirement_child_close::rules::ChildColumns",
+    "sandbox_storage::retirement_child_close::rules::ChildColumns::owner",
+    "sandbox_storage::retirement_child_close::rules::ChildColumns::record_owner",
+    "sandbox_storage::retirement_child_close::rules::ChildColumns::sandbox",
+    "sandbox_storage::retirement_child_close::rules::ChildColumns::id",
+    "sandbox_storage::retirement_child_close::rules::ChildColumns::status",
+    "sandbox_storage::retirement_child_close::rules::ChildColumns::revision",
+    "sandbox_storage::retirement_child_close::rules::RetiredChild",
+    "sandbox_storage::retirement_child_close::rules::RetiredChild::Disagrees",
+    "sandbox_storage::retirement_child_close::rules::RetiredChild::Unreadable",
+    "sandbox_storage::retirement_child_close::rules::RetiredChild::Unreadable::0",
+    "sandbox_storage::retirement_child_close::rules::RetiredChild::Overflow",
+    "sandbox_storage::retirement_child_close::rules::RetiredChild::Next",
+    "sandbox_storage::retirement_child_close::rules::RetiredChild::Next::0",
+    "sandbox_storage::retirement_child_close::rules::retired_child",
+    "CoreStore::plan_retired_children",
+]

@@ -21,10 +21,10 @@ use rules::{
 };
 
 /// The final status, the retained lease and the update of one Agent settlement.
-struct ChildSettlement {
+pub(super) struct ChildSettlement {
     status: &'static str,
     lease: Document,
-    update: Document,
+    pub(super) update: Document,
 }
 
 impl CoreStore {
@@ -135,7 +135,7 @@ impl CoreStore {
 }
 
 // formal: core — Set the fence of the raw lease, and record its operation with that fence and the Agent's revision. | cma-kit-mongo and BSON | The kit refuses a number beyond a signed integer. A lease without an operation is refused. | sandbox_storage::retirement_child_writes::rules::child_settlement_plan
-fn child_settlement(
+pub(super) fn child_settlement(
     lease: &Document,
     fence: u64,
     revision: u64,
