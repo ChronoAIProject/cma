@@ -1,6 +1,6 @@
 use std::time::SystemTime;
 
-use layer2_core::profiles::{AgentProvider, ModelAccess, SandboxProfileContent};
+use layer2_core::profiles::{AgentProvider, ModelAccess};
 use layer2_core::rfc3339_at;
 use layer2_core::sandbox::{Sandbox, SandboxOrigin, WorkspaceOrigin};
 use layer2_core::trigger_domain::{
@@ -24,6 +24,47 @@ use super::support::{
 use super::workspace::{profile_view, workspace_origin_view};
 use super::{FrozenLaunchContext, LaunchWorker, LaunchWorkerError};
 
+macro_rules! sandbox_profile_view {
+    ($pin:expr, $content:expr $(,)?) => {{
+        let pin = $pin;
+        let content = $content;
+        // A second Provider variant requires an explicit comparison in the view.
+        let AgentProvider::Codex = content.agent_provider;
+        SandboxProfileView {
+            pin,
+            cpu_millis: content.cpu_millis,
+            memory_mib: content.memory_mib,
+            runtime_image: content.runtime_image.as_deref(),
+            service_scopes: content
+                .service_scopes
+                .iter()
+                .map(|id| id.as_str())
+                .collect(),
+            managed_model_access: match content.model_access {
+                ModelAccess::ChronoaiManaged => true,
+                ModelAccess::OwnCredentials => false,
+            },
+            max_workspaces: content.max_workspaces,
+            max_agents_per_workspace: content.max_agents_per_workspace,
+            workspace_profiles: content
+                .workspace_profiles
+                .iter()
+                .map(|reference| (reference.id.as_str(), reference.revision))
+                .collect(),
+            software_install_commands: content
+                .software_install_commands
+                .iter()
+                .map(String::as_str)
+                .collect(),
+            environment_variables: content
+                .environment_variables
+                .iter()
+                .map(|variable| (variable.name.as_str(), variable.value.as_str()))
+                .collect(),
+        }
+    }};
+}
+
 impl LaunchWorker {
     // formal: core — Validate the assigned Sandbox before using its observed status and exact failure evidence. | rules::worker_wait_sandbox_progress
     pub(super) async fn wait_for_sandbox_state(
@@ -32,9 +73,9 @@ impl LaunchWorker {
         context: &FrozenLaunchContext,
         now: SystemTime,
     ) -> Result<(), LaunchWorkerError> {
-        let Some((id, reused)) =
-            crate::rules::worker_assigned_resource(resource_assignment(&launch.resolution.sandbox))
-        else {
+        let Some((id, reused)) = crate::rules::worker_assigned_resource(resource_assignment!(
+            &launch.resolution.sandbox
+        )) else {
             return self.fail_invalid_sandbox(launch, now).await;
         };
         let id = id.clone();
@@ -261,7 +302,7 @@ fn valid_sandbox(
             agent: None,
         },
     ) && worker_sandbox_profile_matches(
-        &sandbox_profile_view(
+        &sandbox_profile_view!(
             LaunchProfilePin {
                 id: profile.profile_id.as_str(),
                 revision: profile.revision,
@@ -269,7 +310,7 @@ fn valid_sandbox(
             },
             &profile.content,
         ),
-        &sandbox_profile_view(
+        &sandbox_profile_view!(
             LaunchProfilePin {
                 id: sandbox.profile.id.as_str(),
                 revision: sandbox.profile.revision,
@@ -293,47 +334,6 @@ fn valid_sandbox(
     )
 }
 
-// formal: no decision — Borrow all frozen fields and preserve the exact model access tag.
-fn sandbox_profile_view<'a>(
-    pin: LaunchProfilePin<'a>,
-    content: &'a SandboxProfileContent,
-) -> SandboxProfileView<'a> {
-    // A second Provider variant requires an explicit comparison in the view.
-    let AgentProvider::Codex = content.agent_provider;
-    SandboxProfileView {
-        pin,
-        cpu_millis: content.cpu_millis,
-        memory_mib: content.memory_mib,
-        runtime_image: content.runtime_image.as_deref(),
-        service_scopes: content
-            .service_scopes
-            .iter()
-            .map(|id| id.as_str())
-            .collect(),
-        managed_model_access: match content.model_access {
-            ModelAccess::ChronoaiManaged => true,
-            ModelAccess::OwnCredentials => false,
-        },
-        max_workspaces: content.max_workspaces,
-        max_agents_per_workspace: content.max_agents_per_workspace,
-        workspace_profiles: content
-            .workspace_profiles
-            .iter()
-            .map(|reference| (reference.id.as_str(), reference.revision))
-            .collect(),
-        software_install_commands: content
-            .software_install_commands
-            .iter()
-            .map(String::as_str)
-            .collect(),
-        environment_variables: content
-            .environment_variables
-            .iter()
-            .map(|variable| (variable.name.as_str(), variable.value.as_str()))
-            .collect(),
-    }
-}
-
 // formal: core — Use the original frozen nested profile references to decide rediscovery. | rules::worker_discover_workspace
 fn should_discover_workspace(launch: &Launch, context: &FrozenLaunchContext) -> bool {
     let target = &context.revision.content.target.workspace_profile;
@@ -346,12 +346,12 @@ fn should_discover_workspace(launch: &Launch, context: &FrozenLaunchContext) -> 
         .map(|reference| (reference.id.as_str(), reference.revision))
         .collect::<Vec<_>>();
     worker_discover_workspace(
-        resource_assignment(&launch.resolution.workspace),
+        resource_assignment!(&launch.resolution.workspace),
         match context.revision.content.reuse.workspace {
             WorkspaceReusePolicy::ReuseExisting => WorkerWorkspaceReuse::ReuseExisting,
             WorkspaceReusePolicy::AlwaysNew => WorkerWorkspaceReuse::AlwaysNew,
         },
-        resource_assignment(&launch.resolution.sandbox),
+        resource_assignment!(&launch.resolution.sandbox),
         (target.id.as_str(), target.revision),
         &nested,
     )
@@ -380,7 +380,7 @@ fn valid_discovered_workspace(
         },
         workspace.status,
     ) && worker_workspace_profile_matches(
-        &profile_view(
+        &profile_view!(
             LaunchProfilePin {
                 id: profile.profile_id.as_str(),
                 revision: profile.revision,
@@ -388,7 +388,7 @@ fn valid_discovered_workspace(
             },
             &profile.content,
         ),
-        &profile_view(
+        &profile_view!(
             LaunchProfilePin {
                 id: workspace.profile.id.as_str(),
                 revision: workspace.profile.revision,
@@ -403,7 +403,7 @@ fn valid_discovered_workspace(
 fn valid_workspace_origin(origin: &WorkspaceOrigin, context: &FrozenLaunchContext) -> bool {
     let target = &context.revision.content.target.workspace_profile;
     worker_workspace_origin(
-        workspace_origin_view(origin, context),
+        workspace_origin_view!(origin, context),
         true,
         "",
         (target.id.as_str(), target.revision),

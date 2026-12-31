@@ -1,8 +1,7 @@
 use std::time::SystemTime;
 
-use layer2_core::profiles::{WorkspaceLocation, WorkspaceProfileContent};
 use layer2_core::rfc3339_at;
-use layer2_core::sandbox::{CreateWorkspace, Workspace, WorkspaceOrigin};
+use layer2_core::sandbox::{CreateWorkspace, Workspace};
 use layer2_core::trigger_domain::Launch;
 
 use crate::rules::{
@@ -10,13 +9,86 @@ use crate::rules::{
     worker_resolve_workspace, worker_wait_workspace_action, worker_wait_workspace_target,
     worker_workspace_origin, worker_workspace_profile_matches, LaunchProfilePin,
     LaunchResourceIdentity, ResolveWorkspaceAction, WaitWorkspaceAction, WaitWorkspaceTarget,
-    WorkspaceLocationView, WorkspaceOriginView, WorkspaceProfileView,
 };
 
 use super::driver::{LaunchResourceEffect, LaunchResourceError};
 use super::effects::{worker_effect_kind, EffectOutcome};
 use super::support::{domain_error, missing_resource, resource_assignment, validate_workspace_id};
 use super::{FrozenLaunchContext, LaunchWorker, LaunchWorkerError};
+
+macro_rules! profile_view {
+    ($pin:expr, $profile:expr $(,)?) => {{
+        use layer2_core::profiles::WorkspaceLocation;
+        use $crate::rules::{WorkspaceLocationView, WorkspaceProfileView};
+        let pin = $pin;
+        let profile = $profile;
+        let location = match &profile.location {
+            WorkspaceLocation::RepositorySnapshot {
+                url,
+                reference,
+                connection_id,
+            } => WorkspaceLocationView::RepositorySnapshot {
+                url,
+                reference: reference.as_deref(),
+                connection_id: connection_id.as_deref(),
+            },
+            WorkspaceLocation::PublicRepositorySnapshot {
+                url,
+                commit,
+                operation_id,
+            } => WorkspaceLocationView::PublicRepositorySnapshot {
+                url,
+                commit,
+                operation_id,
+            },
+            WorkspaceLocation::GitRepository { url, reference } => {
+                WorkspaceLocationView::GitRepository {
+                    url,
+                    reference: reference.as_deref(),
+                }
+            }
+            WorkspaceLocation::Directory { name } => WorkspaceLocationView::Directory { name },
+        };
+        WorkspaceProfileView {
+            pin,
+            name: &profile.name,
+            location,
+            setup_commands: profile.setup_commands.iter().map(String::as_str).collect(),
+            agent_profiles: profile
+                .agent_profiles
+                .iter()
+                .map(|item| (item.id.as_str(), item.revision))
+                .collect(),
+        }
+    }};
+}
+pub(super) use profile_view;
+
+macro_rules! workspace_origin_view {
+    ($origin:expr, $context:expr) => {{
+        use layer2_core::sandbox::WorkspaceOrigin;
+        use $crate::rules::WorkspaceOriginView;
+        let origin = $origin;
+        let context = $context;
+        match origin {
+            WorkspaceOrigin::Manual => WorkspaceOriginView::Manual,
+            WorkspaceOrigin::SandboxProfile { index } => WorkspaceOriginView::Profile(
+                context
+                    .profiles
+                    .sandbox
+                    .content
+                    .workspace_profiles
+                    .get(usize::from(*index))
+                    .map(|reference| (reference.id.as_str(), reference.revision)),
+            ),
+            WorkspaceOrigin::Trigger { launch_id } => WorkspaceOriginView::Trigger(launch_id),
+            WorkspaceOrigin::Lifecycle { operation_id } => {
+                WorkspaceOriginView::Lifecycle(operation_id)
+            }
+        }
+    }};
+}
+pub(super) use workspace_origin_view;
 
 impl LaunchWorker {
     // formal: core — Use the retained effect or read the original reused Workspace selected by the rule. | rules::worker_resolve_workspace
@@ -30,8 +102,8 @@ impl LaunchWorker {
             .work
             .effect
             .as_ref()
-            .map(|effect| worker_effect_kind(effect.kind));
-        match worker_resolve_workspace(recorded, resource_assignment(&launch.resolution.workspace))
+            .map(|effect| worker_effect_kind!(effect.kind));
+        match worker_resolve_workspace(recorded, resource_assignment!(&launch.resolution.workspace))
         {
             ResolveWorkspaceAction::Create => {
                 self.create_workspace(launch, context, false, now).await
@@ -58,10 +130,10 @@ impl LaunchWorker {
             .work
             .effect
             .as_ref()
-            .map(|effect| worker_effect_kind(effect.kind));
+            .map(|effect| worker_effect_kind!(effect.kind));
         let (id, reused) = match worker_wait_workspace_target(
             recorded,
-            resource_assignment(&launch.resolution.workspace),
+            resource_assignment!(&launch.resolution.workspace),
         ) {
             WaitWorkspaceTarget::Replace => {
                 return self.create_workspace(launch, context, true, now).await;
@@ -94,9 +166,10 @@ impl LaunchWorker {
         replacing: bool,
         now: SystemTime,
     ) -> Result<(), LaunchWorkerError> {
-        let Ok(previous) =
-            worker_new_resource(resource_assignment(&launch.resolution.workspace), replacing)
-        else {
+        let Ok(previous) = worker_new_resource(
+            resource_assignment!(&launch.resolution.workspace),
+            replacing,
+        ) else {
             return self.fail_invalid_workspace(launch, now).await;
         };
         let previous = previous.cloned();
@@ -231,7 +304,7 @@ fn valid_workspace(
     reused: bool,
 ) -> bool {
     let profile = &context.profiles.workspace;
-    let origin = workspace_origin_view(&workspace.origin, context);
+    let origin = workspace_origin_view!(&workspace.origin, context);
     launch_resource_identity_matches(
         LaunchResourceIdentity {
             owner: launch.owner.as_str(),
@@ -246,7 +319,7 @@ fn valid_workspace(
             agent: None,
         },
     ) && worker_workspace_profile_matches(
-        &profile_view(
+        &profile_view!(
             LaunchProfilePin {
                 id: profile.profile_id.as_str(),
                 revision: profile.revision,
@@ -254,7 +327,7 @@ fn valid_workspace(
             },
             &profile.content,
         ),
-        &profile_view(
+        &profile_view!(
             LaunchProfilePin {
                 id: workspace.profile.id.as_str(),
                 revision: workspace.profile.revision,
@@ -268,72 +341,6 @@ fn valid_workspace(
         launch.id.as_str(),
         (profile.profile_id.as_str(), profile.revision),
     )
-}
-
-// formal: no decision — Borrow each original location and content field for the profile comparison.
-pub(super) fn profile_view<'a>(
-    pin: LaunchProfilePin<'a>,
-    profile: &'a WorkspaceProfileContent,
-) -> WorkspaceProfileView<'a> {
-    let location = match &profile.location {
-        WorkspaceLocation::RepositorySnapshot {
-            url,
-            reference,
-            connection_id,
-        } => WorkspaceLocationView::RepositorySnapshot {
-            url,
-            reference: reference.as_deref(),
-            connection_id: connection_id.as_deref(),
-        },
-        WorkspaceLocation::PublicRepositorySnapshot {
-            url,
-            commit,
-            operation_id,
-        } => WorkspaceLocationView::PublicRepositorySnapshot {
-            url,
-            commit,
-            operation_id,
-        },
-        WorkspaceLocation::GitRepository { url, reference } => {
-            WorkspaceLocationView::GitRepository {
-                url,
-                reference: reference.as_deref(),
-            }
-        }
-        WorkspaceLocation::Directory { name } => WorkspaceLocationView::Directory { name },
-    };
-    WorkspaceProfileView {
-        pin,
-        name: &profile.name,
-        location,
-        setup_commands: profile.setup_commands.iter().map(String::as_str).collect(),
-        agent_profiles: profile
-            .agent_profiles
-            .iter()
-            .map(|item| (item.id.as_str(), item.revision))
-            .collect(),
-    }
-}
-
-// formal: no decision — Borrow the stored origin ID or the profile at the original stored index.
-pub(super) fn workspace_origin_view<'a>(
-    origin: &'a WorkspaceOrigin,
-    context: &'a FrozenLaunchContext,
-) -> WorkspaceOriginView<'a> {
-    match origin {
-        WorkspaceOrigin::Manual => WorkspaceOriginView::Manual,
-        WorkspaceOrigin::SandboxProfile { index } => WorkspaceOriginView::Profile(
-            context
-                .profiles
-                .sandbox
-                .content
-                .workspace_profiles
-                .get(usize::from(*index))
-                .map(|reference| (reference.id.as_str(), reference.revision)),
-        ),
-        WorkspaceOrigin::Trigger { launch_id } => WorkspaceOriginView::Trigger(launch_id),
-        WorkspaceOrigin::Lifecycle { operation_id } => WorkspaceOriginView::Lifecycle(operation_id),
-    }
 }
 
 // formal: no decision — Construct the fixed invalid-Workspace refusal.

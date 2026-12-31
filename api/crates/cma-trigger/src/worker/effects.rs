@@ -3,16 +3,47 @@ use crate::rules::{
     worker_effect_checkpoint_read_needed, worker_effect_kind_matches,
     worker_effect_readback_needed, worker_effect_recheck_checkpoint, worker_effect_result_id,
     worker_effect_settlement, worker_recorded_effect, AgentBindingRevision, RecordedEffect,
-    WorkerEffectKind, WorkerEffectSettlement, WorkerEffectState,
+    WorkerEffectSettlement,
 };
 use std::time::SystemTime;
 
 use layer2_core::rfc3339_at;
-use layer2_core::trigger_domain::{Launch, LaunchEffectKind, LaunchEffectState};
+use layer2_core::trigger_domain::{Launch, LaunchEffectKind};
 
 use super::driver::{LaunchResourceEffect, LaunchResourceError};
 use super::support::domain_error;
 use super::{LaunchWorker, LaunchWorkerError};
+
+macro_rules! worker_effect_kind {
+    ($kind:expr) => {{
+        use layer2_core::trigger_domain::LaunchEffectKind;
+        use $crate::rules::WorkerEffectKind;
+        match $kind {
+            LaunchEffectKind::CreateSandbox => WorkerEffectKind::CreateSandbox,
+            LaunchEffectKind::ReviveSandbox => WorkerEffectKind::ReviveSandbox,
+            LaunchEffectKind::RepairSandboxServiceGrant => {
+                WorkerEffectKind::RepairSandboxServiceGrant
+            }
+            LaunchEffectKind::CreateWorkspace => WorkerEffectKind::CreateWorkspace,
+            LaunchEffectKind::CreateAgent => WorkerEffectKind::CreateAgent,
+        }
+    }};
+}
+pub(super) use worker_effect_kind;
+
+macro_rules! worker_effect_state {
+    ($state:expr) => {{
+        use layer2_core::trigger_domain::LaunchEffectState;
+        use $crate::rules::WorkerEffectState;
+        match $state {
+            LaunchEffectState::Prepared => WorkerEffectState::Prepared,
+            LaunchEffectState::Executing => WorkerEffectState::Executing,
+            LaunchEffectState::RecoveryRequired => WorkerEffectState::RecoveryRequired,
+            LaunchEffectState::Applied => WorkerEffectState::Applied,
+        }
+    }};
+}
+pub(super) use worker_effect_state;
 
 pub(super) enum EffectOutcome {
     Applied {
@@ -40,12 +71,12 @@ impl LaunchWorker {
         now: SystemTime,
     ) -> Result<EffectOutcome, LaunchWorkerError> {
         let kind = request.kind();
-        let requested = worker_effect_kind(kind);
+        let requested = worker_effect_kind!(kind);
         let recorded = launch
             .work
             .effect
             .as_ref()
-            .map(|effect| worker_effect_kind(effect.kind));
+            .map(|effect| worker_effect_kind!(effect.kind));
         if !worker_effect_kind_matches(recorded, requested) {
             self.settle_resource_failure(launch, invalid_effect(), now)
                 .await?;
@@ -67,7 +98,7 @@ impl LaunchWorker {
         }
         let persisted = launch.work.effect.as_ref().map(|effect| {
             (
-                worker_effect_state(effect.state),
+                worker_effect_state!(effect.state),
                 effect.result_id.as_deref(),
             )
         });
@@ -90,7 +121,7 @@ impl LaunchWorker {
             .as_ref()
             .map(|effect| effect.state)
             .ok_or_else(|| LaunchWorkerError::Corrupt("launch effect disappeared".into()))?;
-        let Some(settlement) = worker_effect_settlement(worker_effect_state(state)) else {
+        let Some(settlement) = worker_effect_settlement(worker_effect_state!(state)) else {
             self.settle_resource_failure(launch, invalid_effect(), now)
                 .await?;
             return Ok(EffectOutcome::Halted);
@@ -187,12 +218,12 @@ impl LaunchWorker {
         kind: LaunchEffectKind,
     ) -> Result<Option<layer2_core::sandbox::Sandbox>, LaunchResourceError> {
         if !worker_effect_checkpoint_read_needed(
-            worker_effect_kind(kind),
+            worker_effect_kind!(kind),
             launch
                 .work
                 .effect
                 .as_ref()
-                .map(|effect| worker_effect_state(effect.state)),
+                .map(|effect| worker_effect_state!(effect.state)),
         ) {
             return Ok(None);
         }
@@ -267,30 +298,9 @@ impl LaunchWorker {
     }
 }
 
-// formal: no decision — Project each durable effect tag to the matching checked worker tag.
-pub(super) fn worker_effect_kind(kind: LaunchEffectKind) -> WorkerEffectKind {
-    match kind {
-        LaunchEffectKind::CreateSandbox => WorkerEffectKind::CreateSandbox,
-        LaunchEffectKind::ReviveSandbox => WorkerEffectKind::ReviveSandbox,
-        LaunchEffectKind::RepairSandboxServiceGrant => WorkerEffectKind::RepairSandboxServiceGrant,
-        LaunchEffectKind::CreateWorkspace => WorkerEffectKind::CreateWorkspace,
-        LaunchEffectKind::CreateAgent => WorkerEffectKind::CreateAgent,
-    }
-}
-
-// formal: no decision — Project each durable effect state to its matching checked state.
-pub(super) fn worker_effect_state(state: LaunchEffectState) -> WorkerEffectState {
-    match state {
-        LaunchEffectState::Prepared => WorkerEffectState::Prepared,
-        LaunchEffectState::Executing => WorkerEffectState::Executing,
-        LaunchEffectState::RecoveryRequired => WorkerEffectState::RecoveryRequired,
-        LaunchEffectState::Applied => WorkerEffectState::Applied,
-    }
-}
-
 // formal: core — Project the effect tag and check the original result ID. | rules::worker_effect_result_id
 fn valid_effect_result(kind: LaunchEffectKind, value: &str) -> bool {
-    worker_effect_result_id(worker_effect_kind(kind), value)
+    worker_effect_result_id(worker_effect_kind!(kind), value)
 }
 
 // formal: no decision — Construct the fixed invalid durable effect refusal.

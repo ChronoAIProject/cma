@@ -38,7 +38,7 @@ impl LaunchWorker {
             .work
             .effect
             .as_ref()
-            .map(|effect| worker_effect_kind(effect.kind));
+            .map(|effect| worker_effect_kind!(effect.kind));
         let resolution = match &launch.resolution.agent {
             ResolvedResource::Pending => AgentResolution::Pending,
             ResolvedResource::Reused(id) => AgentResolution::Reused(id),

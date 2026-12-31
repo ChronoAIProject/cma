@@ -27,8 +27,8 @@ impl LaunchWorker {
             .work
             .effect
             .as_ref()
-            .map(|effect| worker_effect_kind(effect.kind));
-        match worker_resolve_sandbox(recorded, resource_assignment(&launch.resolution.sandbox)) {
+            .map(|effect| worker_effect_kind!(effect.kind));
+        match worker_resolve_sandbox(recorded, resource_assignment!(&launch.resolution.sandbox)) {
             ResolveSandboxAction::Create => self.create_sandbox(launch, context, false, now).await,
             ResolveSandboxAction::Revive(id) => {
                 let id = id.clone();
@@ -61,7 +61,7 @@ impl LaunchWorker {
             .work
             .effect
             .as_ref()
-            .map(|effect| worker_effect_kind(effect.kind));
+            .map(|effect| worker_effect_kind!(effect.kind));
         match worker_wait_sandbox_effect(recorded) {
             WaitSandboxAction::Inspect => self.wait_for_sandbox_state(launch, context, now).await,
             WaitSandboxAction::Replace => self.create_sandbox(launch, context, true, now).await,
@@ -81,7 +81,7 @@ impl LaunchWorker {
         now: SystemTime,
     ) -> Result<(), LaunchWorkerError> {
         let Ok(previous) =
-            worker_new_resource(resource_assignment(&launch.resolution.sandbox), replacing)
+            worker_new_resource(resource_assignment!(&launch.resolution.sandbox), replacing)
         else {
             return self.fail_invalid_sandbox(launch, now).await;
         };
@@ -272,7 +272,7 @@ impl LaunchWorker {
 
 // formal: core — Preserve the original Sandbox target and its reuse flag or return the fixed missing-target refusal. | rules::worker_assigned_resource
 fn resolved_sandbox(launch: &Launch) -> Result<(layer2_core::SandboxId, bool), LaunchWorkerError> {
-    worker_assigned_resource(resource_assignment(&launch.resolution.sandbox))
+    worker_assigned_resource(resource_assignment!(&launch.resolution.sandbox))
         .map(|(id, reused)| (id.clone(), reused))
         .ok_or_else(|| LaunchWorkerError::Corrupt("Sandbox effect has no resolved target".into()))
 }

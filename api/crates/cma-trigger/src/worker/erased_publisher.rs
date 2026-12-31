@@ -9,15 +9,47 @@ use crate::rules::{
     worker_profile_digest_matches, worker_publisher_revision_check,
     worker_retained_admission_allowed, worker_retained_agent_receipt_matches,
     worker_retained_agent_recovery, LaunchResourceIdentity, PublisherRevisionCheck,
-    RetainedAgentRecovery, WorkerLaunchStep,
+    RetainedAgentRecovery,
 };
 use layer2_core::profiles::{
     content_digest, AgentProfileRef, SandboxProfileRef, WorkspaceProfileRef,
 };
-use layer2_core::sandbox::{Agent, AgentOrigin};
-use layer2_core::trigger_domain::{
-    Launch, LaunchEffectKind, LaunchEffectState, LaunchWorkStep, ResolvedResource, TriggerTarget,
-};
+use layer2_core::sandbox::Agent;
+use layer2_core::trigger_domain::{Launch, LaunchEffectKind, ResolvedResource, TriggerTarget};
+
+macro_rules! retained_trigger_origin {
+    ($origin:expr) => {{
+        use layer2_core::sandbox::AgentOrigin;
+        match $origin {
+            AgentOrigin::Trigger {
+                trigger_id,
+                launch_id,
+            } => Some((trigger_id.as_str(), launch_id.as_str())),
+            AgentOrigin::Manual
+            | AgentOrigin::Lifecycle { .. }
+            | AgentOrigin::WorkspaceProfile { .. } => None,
+        }
+    }};
+}
+
+macro_rules! retained_launch_step {
+    ($step:expr) => {{
+        use layer2_core::trigger_domain::LaunchWorkStep;
+        use $crate::rules::WorkerLaunchStep;
+        match $step {
+            LaunchWorkStep::ResolveSandbox => WorkerLaunchStep::ResolveSandbox,
+            LaunchWorkStep::WaitForSandbox => WorkerLaunchStep::WaitForSandbox,
+            LaunchWorkStep::ResolveWorkspace => WorkerLaunchStep::ResolveWorkspace,
+            LaunchWorkStep::WaitForWorkspace => WorkerLaunchStep::WaitForWorkspace,
+            LaunchWorkStep::ResolveAgent => WorkerLaunchStep::ResolveAgent,
+            LaunchWorkStep::WaitForAgent => WorkerLaunchStep::WaitForAgent,
+            LaunchWorkStep::DeliverFirstMessage => WorkerLaunchStep::DeliverFirstMessage,
+            LaunchWorkStep::WaitForFirstMessage => WorkerLaunchStep::WaitForFirstMessage,
+            LaunchWorkStep::Finish => WorkerLaunchStep::Finish,
+            LaunchWorkStep::None => WorkerLaunchStep::None,
+        }
+    }};
+}
 
 // formal: no decision — Construct the fixed publisher-retirement refusal.
 pub(super) fn retired() -> LaunchResourceError {
@@ -85,7 +117,7 @@ impl LaunchWorker {
         };
         let (agent, reused) = self.retained_agent(launch).await?;
         let valid_origin = worker_agent_origin(
-            retained_trigger_origin(&agent.origin),
+            retained_trigger_origin!(&agent.origin),
             reused,
             launch.trigger_id.as_str(),
             launch.id.as_str(),
@@ -191,9 +223,9 @@ impl LaunchWorker {
         }
         let Some(effect) = launch.work.effect.as_ref().filter(|effect| {
             worker_retained_admission_allowed(
-                retained_launch_step(launch.work.step),
-                worker_effect_kind(effect.kind),
-                worker_effect_state(effect.state),
+                retained_launch_step!(launch.work.step),
+                worker_effect_kind!(effect.kind),
+                worker_effect_state!(effect.state),
             )
         }) else {
             return Err(retired());
@@ -204,14 +236,14 @@ impl LaunchWorker {
             .await?
             .ok_or_else(retired)?;
         if !worker_retained_agent_receipt_matches(
-            worker_effect_state(effect.state),
+            worker_effect_state!(effect.state),
             effect.result_id.as_deref(),
             agent.id.as_str(),
         ) {
             return Err(invalid_existing());
         }
         let created_here = worker_agent_origin(
-            retained_trigger_origin(&agent.origin),
+            retained_trigger_origin!(&agent.origin),
             false,
             launch.trigger_id.as_str(),
             launch.id.as_str(),
@@ -238,7 +270,7 @@ impl LaunchWorker {
             .work
             .effect
             .as_ref()
-            .map(|effect| worker_effect_state(effect.state));
+            .map(|effect| worker_effect_state!(effect.state));
         let reconcile = match worker_retained_agent_recovery(state) {
             RetainedAgentRecovery::Retire => {
                 self.settle_resource_failure(launch, retired(), now).await?;
@@ -272,35 +304,6 @@ impl LaunchWorker {
             vec![]
         };
         Ok(Some(self.commit(expected, launch, at, events).await?))
-    }
-}
-
-// formal: no decision — Borrow the two stored Trigger origin fields when they exist.
-fn retained_trigger_origin(origin: &AgentOrigin) -> Option<(&str, &str)> {
-    match origin {
-        AgentOrigin::Trigger {
-            trigger_id,
-            launch_id,
-        } => Some((trigger_id.as_str(), launch_id.as_str())),
-        AgentOrigin::Manual
-        | AgentOrigin::Lifecycle { .. }
-        | AgentOrigin::WorkspaceProfile { .. } => None,
-    }
-}
-
-// formal: no decision — Project the complete durable work step to the corresponding checked tag.
-fn retained_launch_step(step: LaunchWorkStep) -> WorkerLaunchStep {
-    match step {
-        LaunchWorkStep::ResolveSandbox => WorkerLaunchStep::ResolveSandbox,
-        LaunchWorkStep::WaitForSandbox => WorkerLaunchStep::WaitForSandbox,
-        LaunchWorkStep::ResolveWorkspace => WorkerLaunchStep::ResolveWorkspace,
-        LaunchWorkStep::WaitForWorkspace => WorkerLaunchStep::WaitForWorkspace,
-        LaunchWorkStep::ResolveAgent => WorkerLaunchStep::ResolveAgent,
-        LaunchWorkStep::WaitForAgent => WorkerLaunchStep::WaitForAgent,
-        LaunchWorkStep::DeliverFirstMessage => WorkerLaunchStep::DeliverFirstMessage,
-        LaunchWorkStep::WaitForFirstMessage => WorkerLaunchStep::WaitForFirstMessage,
-        LaunchWorkStep::Finish => WorkerLaunchStep::Finish,
-        LaunchWorkStep::None => WorkerLaunchStep::None,
     }
 }
 

@@ -12,9 +12,8 @@ use std::time::{Duration, SystemTime};
 
 use layer2_core::profiles::content_digest;
 use layer2_core::trigger_domain::{
-    Launch, LaunchCommit, LaunchEventKind, ResolvedResource, ResolvedTriggerProfiles,
-    ServiceRequirement, ServiceRequirementState, TriggerRevision, TriggerTarget,
-    MAX_LAUNCH_RETRY_DELAY_SECONDS,
+    Launch, LaunchCommit, LaunchEventKind, ResolvedTriggerProfiles, ServiceRequirement,
+    ServiceRequirementState, TriggerRevision, TriggerTarget, MAX_LAUNCH_RETRY_DELAY_SECONDS,
 };
 use layer2_core::{rfc3339_at, AgentId, Authorization, Caller, Capability, SandboxId, WorkspaceId};
 
@@ -22,66 +21,47 @@ use super::driver::LaunchResourceError;
 use super::{LaunchWorker, LaunchWorkerError};
 
 macro_rules! launch_state_observation {
-    ($state:expr) => {
+    ($state:expr) => {{
+        use layer2_core::trigger_domain::LaunchState;
+        use $crate::rules::WorkerLaunchState;
         match $state {
-            layer2_core::trigger_domain::LaunchState::Draft => {
-                crate::rules::WorkerLaunchState::Draft
-            }
-            layer2_core::trigger_domain::LaunchState::Resolving => {
-                crate::rules::WorkerLaunchState::Resolving
-            }
-            layer2_core::trigger_domain::LaunchState::SandboxPending => {
-                crate::rules::WorkerLaunchState::SandboxPending
-            }
-            layer2_core::trigger_domain::LaunchState::WorkspacePending => {
-                crate::rules::WorkerLaunchState::WorkspacePending
-            }
-            layer2_core::trigger_domain::LaunchState::AgentPending => {
-                crate::rules::WorkerLaunchState::AgentPending
-            }
-            layer2_core::trigger_domain::LaunchState::MessagePending => {
-                crate::rules::WorkerLaunchState::MessagePending
-            }
-            layer2_core::trigger_domain::LaunchState::Ready => {
-                crate::rules::WorkerLaunchState::Ready
-            }
-            layer2_core::trigger_domain::LaunchState::Completed => {
-                crate::rules::WorkerLaunchState::Completed
-            }
-            layer2_core::trigger_domain::LaunchState::FailedRetryable => {
-                crate::rules::WorkerLaunchState::FailedRetryable
-            }
-            layer2_core::trigger_domain::LaunchState::FailedTerminal => {
-                crate::rules::WorkerLaunchState::FailedTerminal
-            }
-            layer2_core::trigger_domain::LaunchState::Cancelled => {
-                crate::rules::WorkerLaunchState::Cancelled
-            }
+            LaunchState::Draft => WorkerLaunchState::Draft,
+            LaunchState::Resolving => WorkerLaunchState::Resolving,
+            LaunchState::SandboxPending => WorkerLaunchState::SandboxPending,
+            LaunchState::WorkspacePending => WorkerLaunchState::WorkspacePending,
+            LaunchState::AgentPending => WorkerLaunchState::AgentPending,
+            LaunchState::MessagePending => WorkerLaunchState::MessagePending,
+            LaunchState::Ready => WorkerLaunchState::Ready,
+            LaunchState::Completed => WorkerLaunchState::Completed,
+            LaunchState::FailedRetryable => WorkerLaunchState::FailedRetryable,
+            LaunchState::FailedTerminal => WorkerLaunchState::FailedTerminal,
+            LaunchState::Cancelled => WorkerLaunchState::Cancelled,
         }
-    };
+    }};
 }
 pub(super) use launch_state_observation;
 
-// formal: no decision — Borrow the original ID and project each resolution variant to its corresponding rule input.
-pub(super) fn resource_assignment<T>(
-    resolution: &ResolvedResource<T>,
-) -> crate::rules::WorkerResourceAssignment<&T> {
-    use crate::rules::WorkerResourceAssignment;
-    match resolution {
-        ResolvedResource::Pending => WorkerResourceAssignment::Pending,
-        ResolvedResource::Reused(id) => WorkerResourceAssignment::Reused(id),
-        ResolvedResource::Created(id) => WorkerResourceAssignment::Created(id),
-    }
+macro_rules! resource_assignment {
+    ($resolution:expr) => {{
+        use layer2_core::trigger_domain::ResolvedResource;
+        use $crate::rules::WorkerResourceAssignment;
+        match $resolution {
+            ResolvedResource::Pending => WorkerResourceAssignment::Pending,
+            ResolvedResource::Reused(id) => WorkerResourceAssignment::Reused(id),
+            ResolvedResource::Created(id) => WorkerResourceAssignment::Created(id),
+        }
+    }};
 }
+pub(super) use resource_assignment;
 
 // formal: core — Select the three original reused IDs only on a completed first message. | rules::worker_existing_conversation_slots
 pub(super) fn existing_conversation_slots(
     launch: &Launch,
 ) -> Option<(&SandboxId, &WorkspaceId, &AgentId)> {
     worker_existing_conversation_slots(
-        resource_assignment(&launch.resolution.sandbox),
-        resource_assignment(&launch.resolution.workspace),
-        resource_assignment(&launch.resolution.agent),
+        resource_assignment!(&launch.resolution.sandbox),
+        resource_assignment!(&launch.resolution.workspace),
+        resource_assignment!(&launch.resolution.agent),
         launch.first_message,
     )
 }
@@ -381,7 +361,7 @@ impl LaunchWorker {
                 .work
                 .effect
                 .as_ref()
-                .map(|effect| super::effects::worker_effect_state(effect.state)),
+                .map(|effect| super::effects::worker_effect_state!(effect.state)),
         );
         if disposition == FailureDisposition::DeferReady {
             tracing::error!(

@@ -127,7 +127,7 @@ impl LaunchWorker {
         now: SystemTime,
     ) -> Result<Option<Launch>, LaunchWorkerError> {
         let Some((sandbox_id, _)) =
-            worker_assigned_resource(resource_assignment(&launch.resolution.sandbox))
+            worker_assigned_resource(resource_assignment!(&launch.resolution.sandbox))
         else {
             return Err(LaunchWorkerError::Corrupt(
                 "reviving Launch has no resolved Sandbox".into(),
