@@ -2412,6 +2412,8 @@ items = [
     "agent_operation::service_origin::ServiceOriginParts::query",
     "agent_operation::service_origin::ServiceOriginParts::fragment",
     "agent_operation::service_origin::valid_operation_service_origin",
+    "agent_setting_record::valid_agent_settings_model",
+    "agent_setting_record::valid_agent_settings_prompt",
     "agent_operation::failure::build_operation_failure",
     "agent_operation::failure::validate_operation_failure",
     "agent_operation::AgentOperationIntent",

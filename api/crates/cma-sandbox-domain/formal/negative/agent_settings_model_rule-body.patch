@@ -1,0 +1,6 @@
+--- a/src/agent_setting_record.rs
++++ b/src/agent_setting_record.rs
+@@ -97,3 +97,2 @@
+     !first.is_whitespace()
+-        && !chars.next_back().unwrap_or(first).is_whitespace()
+         && crate::turn_timeout::approval_checks::identifier(model, 256)

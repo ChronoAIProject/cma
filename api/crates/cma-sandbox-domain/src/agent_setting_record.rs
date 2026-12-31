@@ -45,22 +45,24 @@ pub fn same_agent_settings(left: &AgentSettings, right: &AgentSettings) -> bool 
 }
 
 impl AgentSettings {
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures agent_settings_validation_rule(self, result)))]
     pub fn validate(&self) -> Result<(), SandboxModelError> {
-        if self.model.is_empty()
-            || self.model.len() > 256
-            || self.model.trim() != self.model
-            || self.model.chars().any(char::is_control)
-        {
-            return Err(SandboxModelError::invalid_value("agent.settings.model"));
+        #[cfg(verus_keep_ghost)]
+        ::vstd::prelude::proof! {
+            reveal_strlit("agent.settings.model");
+            reveal_strlit("agent.settings.system_prompt");
         }
-        if self
-            .system_prompt
-            .as_ref()
-            .is_some_and(|prompt| prompt.len() > 32 * 1024 || prompt.contains('\0'))
-        {
-            return Err(SandboxModelError::invalid_value(
-                "agent.settings.system_prompt",
-            ));
+        if !valid_agent_settings_model(self.model.as_str()) {
+            return Err(SandboxModelError::InvalidValue {
+                field: "agent.settings.model",
+            });
+        }
+        if let Some(prompt) = &self.system_prompt {
+            if !valid_agent_settings_prompt(prompt.as_str()) {
+                return Err(SandboxModelError::InvalidValue {
+                    field: "agent.settings.system_prompt",
+                });
+            }
         }
         Ok(())
     }
@@ -83,4 +85,26 @@ impl AgentSettings {
             },
         }
     }
+}
+
+/// A model name has bounded retained text with no edge whitespace or control scalars.
+#[cfg_attr(verus_keep_ghost, verus_spec(valid => ensures agent_settings_model_rule(model, valid)))]
+pub fn valid_agent_settings_model(model: &str) -> bool {
+    let mut chars = model.chars();
+    let Some(first) = chars.next() else {
+        return false;
+    };
+    !first.is_whitespace()
+        && !chars.next_back().unwrap_or(first).is_whitespace()
+        && crate::turn_timeout::approval_checks::identifier(model, 256)
+}
+
+/// A supplied system prompt is bounded by its bytes and cannot contain a NUL.
+#[cfg_attr(verus_keep_ghost, verus_spec(valid => ensures agent_settings_prompt_rule(prompt, valid)))]
+pub fn valid_agent_settings_prompt(prompt: &str) -> bool {
+    let bytes = prompt.as_bytes();
+    bytes.len() <= 32 * 1024 && bytes.iter().all(
+        #[cfg_attr(verus_keep_ghost, verus_spec(nonzero: bool => ensures nonzero == (*byte != 0)))]
+        |byte| *byte != 0,
+    )
 }
