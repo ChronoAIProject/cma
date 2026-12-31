@@ -1,0 +1,7 @@
+--- a/src/binding/reprovision_input.rs
++++ b/src/binding/reprovision_input.rs
+@@ -13,3 +13,3 @@
+     let bytes = value.as_bytes();
+-    (1..=512).contains(&bytes.len())
++    (0..=512).contains(&bytes.len())
+         && bytes.iter().all(

@@ -1,0 +1,7 @@
+--- a/src/binding/reprovision_input_spec.rs
++++ b/src/binding/reprovision_input_spec.rs
+@@ -13,3 +13,3 @@
+     let bytes = value.spec_bytes();
+-    accepted <==> 0 < bytes.len() <= 512
++    accepted <==> bytes.len() <= 512
+         && forall |i: int| 0 <= i < bytes.len() ==> preparation_id_byte(#[trigger] bytes[i])

@@ -12,11 +12,15 @@ use crate::{
 };
 use cma_types::DeterministicKeyTree;
 use cma_types::{
-    content_digest, seconds_from_rfc3339, CoreError, SandboxId, SubjectId, WorkspaceId,
+    content_digest, CoreError, SandboxId, SubjectId, WorkspaceId,
 };
 use serde::{Deserialize, Serialize};
 
 pub use super::retained_authority::BindingGenerationGuard;
+
+#[path = "reprovision_input.rs"]
+mod reprovision_input;
+pub use reprovision_input::{bounded_id, unix_seconds};
 
 /// A manager-authenticated ordinary event, pinned in the channel execution
 /// journal before the preparation call. Arbitrary event JSON is not authority.
@@ -302,14 +306,6 @@ fn eligible_binding(binding: &ProviderBinding) -> bool {
         && binding.previous.is_none()
         && binding.profile.environment.is_some()
 }
-// formal: open — Prove the exact retained input grammar and 512-byte limit.
-pub fn bounded_id(value: &str) -> bool {
-    !value.is_empty()
-        && value.len() <= 512
-        && value
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || b"_-:.".contains(&byte))
-}
 // formal: core — Use the exact lowercase binding digest predicate.
 pub fn valid_hash(value: &str) -> bool {
     super::validation::valid_sha256(value)
@@ -321,9 +317,4 @@ fn conflict() -> CoreError {
 // formal: no decision — Construct the existing invalid preparation refusal.
 fn invalid() -> CoreError {
     CoreError::InvalidRequest("invalid binding preparation proof".into())
-}
-
-// formal: open — Prove exact time conversion and signed bounds.
-fn unix_seconds(at: &str) -> Option<i64> {
-    seconds_from_rfc3339(at).and_then(|value| value.try_into().ok())
 }

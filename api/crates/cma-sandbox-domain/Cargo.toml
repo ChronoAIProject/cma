@@ -4897,6 +4897,7 @@ items = [
     "binding::credential::BindingCredentialCustody::retain",
     "binding::reprovision",
     "binding::reprovision::BindingPreparationIntent",
+    "binding::reprovision::unix_seconds",
     "binding::reprovision::BindingPreparationIntent::version",
     "binding::reprovision::BindingPreparationIntent::admission_id",
     "binding::reprovision::BindingPreparationIntent::target_id",

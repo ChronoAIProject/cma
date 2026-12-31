@@ -1,0 +1,7 @@
+--- a/src/binding/reprovision_input_spec.rs
++++ b/src/binding/reprovision_input_spec.rs
+@@ -20,3 +20,3 @@
+         Some(seconds) => seconds >= 0 && utc_text_result(at, Some(seconds as u64)),
+-        None => utc_text_result(at, None),
++        None => true,
+     }
