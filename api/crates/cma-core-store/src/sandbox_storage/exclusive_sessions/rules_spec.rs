@@ -125,6 +125,16 @@ verus! {
         &&& plan.expiry_text.0@ == "lease_expires_at"@ && plan.expiry_text.1@ == expiry_text@
     }
 
+    pub open spec fn exclusive_fresh_write_rule(
+        sandbox: &str, issued: i64, expires: i64, expiry_text: &str, plan: ExclusiveFreshWrite,
+    ) -> bool {
+        &&& plan.parent.0@ == "sandbox_id"@ && plan.parent.1@ == sandbox@
+        &&& plan.insert_only@ == "$setOnInsert"@
+        &&& plan.issued.0@ == "issued_at_ms"@ && plan.issued.1 == issued
+        &&& plan.expires.0@ == "expires_at_ms"@ && plan.expires.1 == expires
+        &&& plan.expiry_text.0@ == "lease_expires_at"@ && plan.expiry_text.1@ == expiry_text@
+    }
+
     pub open spec fn exclusive_reclaim_query_rule(
         sandbox: &str, now: &str, plan: ExclusiveReclaimQuery,
     ) -> bool {

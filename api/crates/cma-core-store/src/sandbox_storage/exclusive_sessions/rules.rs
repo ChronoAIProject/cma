@@ -260,6 +260,32 @@ pub fn exclusive_renewal_write<'a, T>(
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct ExclusiveFreshWrite<'a> {
+    pub parent: (&'static str, &'a str),
+    pub insert_only: &'static str,
+    pub issued: (&'static str, i64),
+    pub expires: (&'static str, i64),
+    pub expiry_text: (&'static str, &'a str),
+}
+
+/// A fresh claim can insert only for the exact Sandbox and preserves all three clock fields.
+#[cfg_attr(verus_keep_ghost, verus_spec(plan => ensures exclusive_fresh_write_rule(sandbox, issued, expires, expiry_text, plan)))]
+pub fn exclusive_fresh_write<'a>(
+    sandbox: &'a str,
+    issued: i64,
+    expires: i64,
+    expiry_text: &'a str,
+) -> ExclusiveFreshWrite<'a> {
+    ExclusiveFreshWrite {
+        parent: ("sandbox_id", sandbox),
+        insert_only: "$setOnInsert",
+        issued: ("issued_at_ms", issued),
+        expires: ("expires_at_ms", expires),
+        expiry_text: ("lease_expires_at", expiry_text),
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 pub struct ExclusiveReclaimQuery<'a> {
     pub parent: (&'static str, &'a str),
     pub sort: (&'static str, i32),

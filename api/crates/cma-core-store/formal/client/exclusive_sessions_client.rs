@@ -200,4 +200,18 @@ verus! {
             && literal.parent.1@ == "retained"@ && literal.through.2@ == "cutoff"@;
         assert(exact); // checks exclusive_reclaim_query_rule with exclusive_sessions_client::linked_exclusive_reclaim_query in exclusive_sessions::reclaim_reads_the_latest_lease_and_deletes_only_through_the_cutoff
     }
+
+    pub fn linked_exclusive_fresh_write(sandbox: &str, issued: i64, expires: i64, expiry: &str) {
+        let plan = exclusive_fresh_write(sandbox, issued, expires, expiry);
+        let literal = exclusive_fresh_write("fresh-sandbox", 90_017, 105_000, "next");
+        let ghost exact =
+            plan.parent.0@ == "sandbox_id"@ && plan.parent.1@ == sandbox@
+            && plan.insert_only@ == "$setOnInsert"@
+            && plan.issued.0@ == "issued_at_ms"@ && plan.issued.1 == issued
+            && plan.expires.0@ == "expires_at_ms"@ && plan.expires.1 == expires
+            && plan.expiry_text.0@ == "lease_expires_at"@ && plan.expiry_text.1@ == expiry@
+            && literal.parent.1@ == "fresh-sandbox"@ && literal.issued.1 == 90_017
+            && literal.expires.1 == 105_000 && literal.expiry_text.1@ == "next"@;
+        assert(exact); // checks exclusive_fresh_write_rule with exclusive_sessions_client::linked_exclusive_fresh_write in exclusive_sessions::fresh_claim_inserts_the_same_exact_authority_used_after_reclaim
+    }
 }

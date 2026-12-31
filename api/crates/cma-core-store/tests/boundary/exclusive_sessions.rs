@@ -273,3 +273,31 @@ fn reclaim_reads_the_latest_lease_and_deletes_only_through_the_cutoff() {
         }
     );
 }
+
+#[test]
+fn fresh_claim_inserts_the_same_exact_authority_used_after_reclaim() {
+    use cma_core_store::sandbox_storage::exclusive_sessions::{fresh_claim_documents, stamp};
+    use layer3_adapter::DesktopOwnership;
+    use mongodb::bson::{doc, Bson};
+
+    let authority = DesktopOwnership {
+        sandbox_id: "fresh-sandbox".into(),
+        session_id: "new-desktop".into(),
+        runtime_id: "runtime".into(),
+        boot_id: None,
+        epoch: 19,
+        issued_at_ms: 90_017,
+        expires_at_ms: 105_000,
+    };
+    let (filter, update, reclaimed_insert) =
+        fresh_claim_documents(&authority, &stamp(authority.expires_at_ms));
+    let expected = doc! {
+        "_id": "new-desktop", "sandbox_id": "fresh-sandbox", "document_schema_version": 1_i64,
+        "epoch": 19_i64, "runtime_id": "runtime", "boot_id": Bson::Null,
+        "issued_at_ms": 90_017_i64, "expires_at_ms": 105_000_i64,
+        "lease_expires_at": "1970-01-01T00:01:45Z",
+    };
+    assert_eq!(filter, doc! { "sandbox_id": "fresh-sandbox" });
+    assert_eq!(update, doc! { "$setOnInsert": &expected });
+    assert_eq!(reclaimed_insert, expected);
+}

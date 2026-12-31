@@ -15,7 +15,7 @@ use crate::{CoreStore, DOCUMENT_SCHEMA_VERSION};
 pub mod rules;
 use rules::{
     exclusive_admission, exclusive_authority_filter, exclusive_claim_evidence,
-    exclusive_epoch_bson, exclusive_parent_write, exclusive_reclaim_query,
+    exclusive_epoch_bson, exclusive_fresh_write, exclusive_parent_write, exclusive_reclaim_query,
     exclusive_release_result, exclusive_renewal, exclusive_renewal_write,
     exclusive_retained_reclaim, exclusive_stamp_millis, ExclusiveAdmission,
     ExclusiveClaimEvidenceError, ExclusiveReclaim, ParentFence,
@@ -95,19 +95,13 @@ impl CoreStore {
                 return Err(ExclusiveSessionError::Domain(SandboxStoreError::Conflict));
             }
         } else {
-            let mut document = exact(&authority);
-            document.insert("issued_at_ms", issued_at_ms);
-            document.insert("expires_at_ms", expires_at_ms);
-            document.insert("lease_expires_at", expiry);
+            let (filter, update, document) = fresh_claim_documents(&authority, &expiry);
             // The parent fence serializes competing admissions. Combine the normal
             // empty-set check and insert; matching any retained row is a no-op,
             // leaving legacy exclusion and expiry inspection to this same snapshot.
             let inserted = self
                 .sandbox_sessions()
-                .update_one(
-                    doc! { "sandbox_id": &authority.sandbox_id },
-                    doc! { "$setOnInsert": &document },
-                )
+                .update_one(filter, update)
                 .upsert(true)
                 .session(&mut *session)
                 .await
@@ -212,6 +206,32 @@ pub fn parent_claim_documents(
         filter,
         doc! { (plan.increment): increments },
         doc! { epoch: include, clock: value },
+    )
+}
+
+// formal: core — Render the exact Sandbox selector and insert-only Desktop write. | BSON Document and time formatting | The same authority and clock document is used for a reclaimed insert. | sandbox_storage::exclusive_sessions::rules::exclusive_fresh_write
+pub fn fresh_claim_documents(
+    authority: &DesktopOwnership,
+    expiry: &str,
+) -> (Document, Document, Document) {
+    let plan = exclusive_fresh_write(
+        &authority.sandbox_id,
+        authority.issued_at_ms,
+        authority.expires_at_ms,
+        expiry,
+    );
+    let (parent, sandbox) = plan.parent;
+    let (issued, issued_at_ms) = plan.issued;
+    let (expires, expires_at_ms) = plan.expires;
+    let (lease, expiry_text) = plan.expiry_text;
+    let mut document = exact(authority);
+    document.insert(issued, issued_at_ms);
+    document.insert(expires, expires_at_ms);
+    document.insert(lease, expiry_text);
+    (
+        doc! { parent: sandbox },
+        doc! { (plan.insert_only): &document },
+        document,
     )
 }
 
