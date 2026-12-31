@@ -29,7 +29,12 @@ use mongodb::bson::{doc, spec::BinarySubtype, Binary, Document};
 const FACTS: [bool; 2] = [true, false];
 
 fn opening(agent: &Agent) -> AgentWorkMutation {
-    publication(agent, opened(AgentStatus::Starting, AgentStatus::Ready))
+    let logs = opened(AgentStatus::Starting, AgentStatus::Ready);
+    let mut mutation = publication(agent, logs);
+    let conversation = &mut mutation.agent.conversation;
+    conversation.conversation_id = Some("conversation".into());
+    conversation.last_seq += 2;
+    mutation
 }
 
 /// The witness of exactly this publication.
@@ -234,7 +239,7 @@ fn only_a_full_log_is_unresolved() {
         }
     }
     assert_eq!(full, 1);
-    let driver = mongodb::error::Error::custom("the driver's own text");
+    let driver = super::store_errors::driver_error("the driver's own text");
     match capture_error(TransactionLogError::Driver(driver)) {
         ApplyError::Driver(error) => assert!(error.to_string().contains("the driver's own text")),
         _ => panic!("a driver error stays one"),

@@ -3,6 +3,11 @@ use layer2_core::sandbox::{
     store::SandboxStoreError, SandboxLifecycleBlocker, SandboxQuotaUsage, SandboxStatus,
 };
 
+/// An error of the driver whose text names this reason. A custom error does not show its own.
+pub fn driver_error(reason: &str) -> mongodb::error::Error {
+    std::io::Error::other(reason.to_owned()).into()
+}
+
 /// An error without a sample does not compile, because the match names every error.
 macro_rules! store_errors {
     ($($kind:ident $(($value:expr))? $({ $($field:ident: $part:expr),* })?,)*) => {

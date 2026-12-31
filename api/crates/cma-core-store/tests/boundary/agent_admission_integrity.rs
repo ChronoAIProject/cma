@@ -16,6 +16,8 @@ use mongodb::bson::{doc, RawDocumentBuf};
 pub(super) fn creation(seq: u64) -> AgentCreation {
     let mut agent = agent_at(1);
     agent.revision = 7;
+    // Its log has not opened a conversation yet.
+    agent.conversation.runtime_generation = None;
     AgentCreation {
         worktree: Worktree {
             id: agent.worktree_id.clone(),

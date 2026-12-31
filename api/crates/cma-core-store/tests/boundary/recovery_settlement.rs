@@ -1,9 +1,8 @@
 //! What a worker may do with the accepted work of a capacity recovery.
 use super::adoption_store::PeerLog;
-use super::agent_log_legacy_proof::agent_at;
 use super::mongo_peer::{found, Peer};
 use super::pending_adoption::sandbox;
-use super::recovery_authority::{granted, rows, Collections, Row, ORDER};
+use super::recovery_authority::{granted, rows, stored_agent, Collections, Row, ORDER};
 use super::recovery_carrier_fixture::work;
 use cma_core_store::{
     agent_capacity_recovery::{
@@ -75,7 +74,7 @@ fn a_worker_holds_only_the_granted_lease() {
 
 #[test]
 fn the_next_agent_has_exactly_the_next_revision() {
-    let mut current = agent_at(1);
+    let mut current = stored_agent();
     current.revision = 8;
     let next = advance(&current, LATER).unwrap();
     assert_eq!((next.revision, next.updated_at.as_str()), (9, LATER));
@@ -125,7 +124,7 @@ impl RecoveryAuthority for Accepted {
 }
 
 fn request() -> RecoveryRequest {
-    let agent = agent_at(1);
+    let agent = stored_agent();
     RecoveryRequest {
         agent_id: agent.id,
         creation_key: agent.creation_key,
@@ -188,7 +187,7 @@ async fn refused(call: Call, accepted: RecoveryRequest) -> (TransactionLogError,
             request: request(),
             ..work()
         },
-        agent: agent_at(1),
+        agent: stored_agent(),
     };
     let refusal = match call {
         Call::Claim => {
@@ -277,7 +276,7 @@ async fn step(next: AgentStatus, live: i64) -> (Result<(), TransactionLogError>,
     };
     let mut session = peer.client.start_session().await.unwrap();
     let mut scope = TransactionScope::start(&mut session).await.unwrap();
-    let id = agent_at(1).id;
+    let id = stored_agent().id;
     let current = capture(&store.lineage, authorized, &id, &mut scope).await;
     peer.sent();
     let written = work();

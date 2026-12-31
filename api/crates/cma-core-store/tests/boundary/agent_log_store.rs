@@ -70,7 +70,9 @@ fn foreign(agent: &Agent, seq: u64) -> Document {
 
 /// A store whose server holds this Agent and answers each read of its log with these rows.
 async fn holding(agent: Option<&Agent>, rows: Vec<Document>) -> (UnansweredStore, Commands) {
-    let last = agent.map(|agent| doc! {"last": agent.conversation.last_seq as i64});
+    let last = agent.map(
+        |agent| doc! {"document_schema_version": 1_i64, "last": agent.conversation.last_seq as i64},
+    );
     let (client, commands) = server(move |name, command| match name {
         "find" if command.get_str("find").is_ok_and(|on| on == "agents") => found(last.clone()),
         "find" => found(rows.clone()),

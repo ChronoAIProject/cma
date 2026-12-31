@@ -15,7 +15,10 @@ use mongodb::bson::{doc, serialize_to_document, Document};
 use sha2::{Digest, Sha256};
 
 pub(super) fn legacy(last: i64) -> Document {
-    doc! {"_id": "agt_fixture", "last": last, "title": "as stored"}
+    doc! {
+        "_id": "agt_fixture", "document_schema_version": 1_i64, "last": last,
+        "title": "as stored",
+    }
 }
 
 fn segmented() -> Document {
@@ -54,6 +57,7 @@ fn projection() -> Projection {
     let head = head();
     let mut record = AgentLogProjectionState::default();
     record.through_seq = 1;
+    record.latest_task_status = Some(1);
     Projection {
         agent_id: head.agent_id,
         format_version: 1,

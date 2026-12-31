@@ -63,6 +63,11 @@ fn history() -> Vec<AgentLogEntry> {
     ]
 }
 
+/// The row of an Agent without segments.
+fn legacy() -> Document {
+    doc! {"document_schema_version": 1_i64}
+}
+
 /// Compare one Agent with the claim and return the answer with the scans of the log.
 async fn compare(
     row: &Document,
@@ -217,7 +222,7 @@ async fn only_owner_titles_follow_the_claim() {
             false,
         ),
     ] {
-        let (answer, scans) = compare(&doc! {}, &agent, &claim, Ok(log)).await;
+        let (answer, scans) = compare(&legacy(), &agent, &claim, Ok(log)).await;
         assert_eq!(answer.unwrap(), expected, "{case}");
         let scan = (ScanCaller::Other, "agt_fixture".into(), 5, "report");
         assert_eq!(scans, [scan], "{case}");
@@ -225,7 +230,7 @@ async fn only_owner_titles_follow_the_claim() {
 
     let mut untitled = agent.clone();
     untitled.title = None;
-    let (answer, _) = compare(&doc! {}, &untitled, &claim, Ok(history())).await;
+    let (answer, _) = compare(&legacy(), &untitled, &claim, Ok(history())).await;
     assert!(!answer.unwrap(), "the last title must be shown");
 }
 
@@ -249,7 +254,7 @@ async fn another_change_is_refused_before_the_log_is_read() {
     for (case, change) in changes {
         let mut agent = titled(&claim);
         change(&mut agent);
-        let (answer, scans) = compare(&doc! {}, &agent, &claim, Ok(history())).await;
+        let (answer, scans) = compare(&legacy(), &agent, &claim, Ok(history())).await;
         assert!(!answer.unwrap(), "{case}");
         assert!(scans.is_empty(), "{case}");
     }
@@ -262,6 +267,7 @@ async fn a_new_skill_pin_needs_its_own_stored_payload() {
     agent.work.resolved_skills = Some(vec![startup_open_codec::historical_skill()]);
     let provenance = startup_open_provenance(&claim).unwrap();
     let pinned = doc! {
+        "document_schema_version": 1_i64,
         (RESOLVED_SKILLS): [serialize_to_bson(&startup_open_codec::historical_skill()).unwrap()],
         "startup_open_payload": serialize_to_bson(&startup_open_codec::payload(&claim)).unwrap(),
         "startup_open_provenance": cma_kit_mongo::record_bson(&provenance).unwrap(),
@@ -270,7 +276,7 @@ async fn a_new_skill_pin_needs_its_own_stored_payload() {
     assert!(answer.unwrap());
     assert_eq!(scans.len(), 1);
 
-    let (answer, scans) = compare(&doc! {}, &agent, &claim, Ok(history())).await;
+    let (answer, scans) = compare(&legacy(), &agent, &claim, Ok(history())).await;
     assert!(!answer.unwrap(), "skills without a stored pin are a change");
     assert!(scans.is_empty());
 
@@ -287,7 +293,7 @@ async fn a_failed_read_keeps_its_kind_and_text() {
     let agent = titled(&claim);
     let refusal = || SandboxStoreError::Corrupt("damaged entry".into());
     let (answer, _) = compare(
-        &doc! {},
+        &legacy(),
         &agent,
         &claim,
         Err(TransactionLogError::Domain(refusal())),
@@ -298,7 +304,7 @@ async fn a_failed_read_keeps_its_kind_and_text() {
     );
     let driver = mongodb::error::Error::custom("no answer");
     let (answer, _) = compare(
-        &doc! {},
+        &legacy(),
         &agent,
         &claim,
         Err(TransactionLogError::Driver(driver)),

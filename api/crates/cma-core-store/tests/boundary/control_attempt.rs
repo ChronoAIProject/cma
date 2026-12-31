@@ -218,7 +218,7 @@ fn each_step_error_keeps_its_category() {
         sandbox_storage::event_append::EventAppendError,
     };
     use layer2_core::sandbox::store::{AgentControlStoreError, SandboxStoreError};
-    let driver = || mongodb::error::Error::custom("driver payload");
+    let driver = || super::store_errors::driver_error("driver payload");
     let corrupt = |detail: &str| SandboxStoreError::Corrupt(detail.into());
     let table: [(&str, BodyError, Option<&str>); 11] = [
         ("domain", corrupt("payload").into(), Some("payload")),
@@ -300,7 +300,7 @@ fn a_refused_control_keeps_its_category() {
             _ => panic!("{expected:?}: the refusal is lost"),
         }
     }
-    let driver = ApplyError::Driver(mongodb::error::Error::custom("driver payload"));
+    let driver = ApplyError::Driver(super::store_errors::driver_error("driver payload"));
     match BodyError::from(driver) {
         BodyError::Driver(error) => assert!(error.to_string().contains("driver payload")),
         _ => panic!("the driver error is lost"),

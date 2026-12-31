@@ -1,8 +1,7 @@
 //! The outcome of one capacity recovery transaction.
 use super::adoption_store::PeerLog;
-use super::agent_log_legacy_proof::agent_at;
 use super::mongo_peer::{found, Peer};
-use super::recovery_authority::{granted, rows, Collections, ORDER};
+use super::recovery_authority::{granted, rows, stored_agent, Collections, ORDER};
 use super::recovery_carrier_fixture::work;
 use super::recovery_settlement::live_agents;
 use super::store_errors::every_store_error;
@@ -207,7 +206,7 @@ async fn accepted(call: Call) -> (String, Vec<String>) {
         core: &core,
         lineage: collections.records(),
     };
-    let agent = agent_at(1);
+    let agent = stored_agent();
     let mut work = work();
     work.request.agent_id = agent.id.clone();
     work.request.creation_key = agent.creation_key.clone();

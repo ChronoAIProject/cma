@@ -1,7 +1,10 @@
 //! A started Agent becomes ready with its proof, and its publication ends its lease.
 use super::{
-    agent_startup_projection::starting, command_row_authority::command, mongo_peer::Peer,
-    startup_open_codec::payload, startup_parents::live,
+    agent_startup_projection::starting,
+    command_row_authority::command,
+    mongo_peer::{found, Peer},
+    startup_open_codec::payload,
+    startup_parents::live,
 };
 use cma_core_store::{
     agent_worker_transaction::startup_ready::{rules::*, *},
@@ -35,6 +38,7 @@ pub(super) fn claim() -> AgentStartupClaim {
     let mut claim = live(starting().0);
     claim.receiver_epoch = None;
     claim.worktree.base_commit = String::new();
+    claim.agent.updated_at = "2026-09-05T00:02:00Z".into();
     claim
 }
 
@@ -440,6 +444,9 @@ async fn end(
     failure: Option<Document>,
 ) -> (Ended, Vec<Document>) {
     let peer = Peer::start(move |command| {
+        if command.contains_key("find") {
+            return found(command, vec![]);
+        }
         let rows = command.get_str("update").ok()?;
         if let Some(failure) = &failure {
             return Some(failure.clone());

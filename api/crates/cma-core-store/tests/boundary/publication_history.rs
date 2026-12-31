@@ -112,6 +112,7 @@ pub(super) fn stopping() -> (Agent, Vec<AgentLogEntry>) {
     let mut agent = super::retained_decisions::agent();
     agent.status = AgentStatus::Stopping;
     agent.revision = 5;
+    agent.conversation.runtime_generation = None;
     agent.conversation.last_seq = 2;
     agent.updated_at = BEFORE.into();
     agent.work.ready_at = BEFORE.into();
@@ -140,6 +141,7 @@ pub(super) fn stored(agent: &Agent, log: &[AgentLogEntry]) -> Document {
         semantic: AgentLogCheckpoint::from_entries(agent, log).unwrap(),
     };
     doc! {
+        "document_schema_version": 1_i64,
         INTEGRITY_FIELD: proof.to_document().unwrap(),
         "op_lease": serialize_to_bson(agent.operation_lease().unwrap()).unwrap(),
     }

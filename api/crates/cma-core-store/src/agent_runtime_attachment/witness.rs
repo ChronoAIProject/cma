@@ -266,7 +266,7 @@ fn observed_stream(
     Ok(Some(stream))
 }
 
-// formal: blocked — Read one row in the snapshot of the session. | MongoDB driver | The filter is passed unchanged, and a driver error is unavailable. | attachment_witness::the_rows_are_read_in_one_snapshot
+// formal: blocked — Read one row on the session of the caller. | MongoDB driver | The filter is passed unchanged, and a driver error is unavailable. | attachment_witness::the_rows_are_read_on_one_session
 async fn find(
     rows: &Collection<Document>,
     filter: Document,

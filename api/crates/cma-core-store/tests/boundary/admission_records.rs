@@ -212,7 +212,10 @@ impl Rows {
         Self(vec![
             (
                 "agents",
-                doc! {"_id": id, "record": record_bson(&creation.agent).unwrap()},
+                doc! {
+                    "_id": id, "document_schema_version": 1_i64,
+                    "record": record_bson(&creation.agent).unwrap(),
+                },
             ),
             ("worktrees", worktree_document(&creation.worktree).unwrap()),
             ("command_receipt", doc! {"_id": id}),

@@ -281,6 +281,18 @@ fn write(command: &Document) -> (&str, &Document, &Document) {
     )
 }
 
+/// The filter as a scope sends it: with every version of its envelope, and never to a Sandbox under maintenance.
+fn sent_filter(rows: &str, filter: &Document) -> Document {
+    let mut filter = filter.clone();
+    if rows != "worktrees" {
+        filter = query(filter);
+    }
+    if rows == "sandboxes" {
+        filter.insert("ledger_maintenance", doc! {"$exists": false});
+    }
+    filter
+}
+
 fn parent(id: &str, owner: Bson, revision: i64) -> Document {
     doc! {
         "_id": id, "owner": owner, "document_schema_version": DOCUMENT_SCHEMA_VERSION,
@@ -308,7 +320,7 @@ async fn a_refused_lineage_is_held_below_its_parents() {
         assert_eq!(sent.len(), 3);
         for ((command, name), filter) in sent.iter().zip(PARENTS).zip(&filters) {
             let count = doc! {"$inc": {"runtime_writer_claim_fence": 1_i64}};
-            assert_eq!(write(command), (name, filter, &count));
+            assert_eq!(write(command), (name, &sent_filter(name, filter), &count));
         }
         // Another failure does not publish a rejected lineage.
         let (agent, mutation) = refused("agent_open_failed");
@@ -362,6 +374,7 @@ async fn a_newer_parent_asks_for_a_rebuild() {
                     let read = sent.last().unwrap();
                     assert_eq!(read.get_str("find").unwrap(), missing);
                     let mut filter = write(&sent[at]).1.clone();
+                    filter.remove("ledger_maintenance");
                     let revision = filter.get_i64("revision").unwrap();
                     filter.insert("revision", doc! {"$gt": revision});
                     assert_eq!(read.get_document("filter").unwrap(), &filter);
@@ -390,12 +403,12 @@ async fn a_stop_admits_every_version_of_its_parents() {
     assert_eq!(answer.unwrap(), FencedParents::Held);
     let own = Bson::from(agent.owner.as_str());
     let filters = [
-        query(parent(agent.sandbox_id.as_str(), own.clone(), 7)),
-        query(parent(agent.workspace_id.as_str(), own.clone(), 8)),
+        parent(agent.sandbox_id.as_str(), own.clone(), 7),
+        parent(agent.workspace_id.as_str(), own.clone(), 8),
         parent(agent.worktree_id.as_str(), own, 4),
     ];
-    for (command, filter) in sent.iter().zip(&filters) {
-        assert_eq!(write(command).1, filter);
+    for ((command, name), filter) in sent.iter().zip(PARENTS).zip(&filters) {
+        assert_eq!(write(command).1, &sent_filter(name, filter));
     }
 }
 
@@ -570,6 +583,9 @@ async fn only_an_applied_write_settles_a_startup() {
     let agent = numbered(AgentStatus::Ready, MajorOpKind::StartAgent);
     for matched in [1, 0] {
         let peer = Peer::start(move |command| {
+            if command.contains_key("find") {
+                return found(command, vec![]);
+            }
             let answer = doc! {"ok": 1, "n": matched, "nModified": matched};
             command.contains_key("update").then_some(answer)
         })

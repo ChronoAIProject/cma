@@ -18,6 +18,7 @@ const AT: &str = "2026-09-05T00:31:00Z";
 fn stored(status: AgentStatus, kind: MajorOpKind) -> Agent {
     let mut agent = super::retained_decisions::agent();
     agent.status = status;
+    agent.conversation.conversation_id = Some("conversation".into());
     agent.hydrate_operation_lease(ActiveOpLease::successor(
         None,
         "operation".into(),

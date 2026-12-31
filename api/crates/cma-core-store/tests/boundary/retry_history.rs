@@ -38,6 +38,7 @@ fn stopping() -> Agent {
     let mut agent = super::retained_decisions::agent();
     agent.status = AgentStatus::Stopping;
     agent.revision = 5;
+    agent.conversation.runtime_generation = None;
     agent.conversation.last_seq = 1;
     agent
 }
