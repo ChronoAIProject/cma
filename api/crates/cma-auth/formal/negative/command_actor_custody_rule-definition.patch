@@ -1,0 +1,9 @@
+--- a/src/command_credential_rules_spec.rs
++++ b/src/command_credential_rules_spec.rs
+@@ -47,5 +47,5 @@
+                 <==> !proxy.is_prefix_of(authority) && !api.is_prefix_of(authority)),
+         ResourceActor::Human { subject } =>
+-            result == (if proxy.is_prefix_of(authority) || api.is_prefix_of(authority) {
++            result == (if proxy.is_prefix_of(authority) {
+                 CommandActorRoute::Refuse
+             } else {

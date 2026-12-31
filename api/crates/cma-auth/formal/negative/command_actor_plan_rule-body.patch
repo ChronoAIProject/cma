@@ -1,0 +1,9 @@
+--- a/src/command_credential_rules.rs
++++ b/src/command_credential_rules.rs
+@@ -117,5 +117,5 @@
+     check_account: bool,
+ ) -> CommandActorPlan<'a> {
+-    let standing_subject = if check_account {
++    let standing_subject = if !check_account {
+         actor.ordinary_subject()
+     } else {

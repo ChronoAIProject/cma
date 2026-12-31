@@ -13,6 +13,10 @@ use layer2_core::sandbox::agent_io::{
 use layer2_core::{Caller, Capability};
 use sha2::{Digest as _, Sha256};
 
+use crate::command_credential_rules::{
+    command_admission_route, input_receipt_credential_is_allowed, CommandAdmissionRoute,
+};
+
 use super::{
     cookie_authorization, persistence::SubjectAuthState, AuthMode, AuthState, RequestAuth,
 };
@@ -51,16 +55,14 @@ const VERIFICATION_TIMEOUT: Duration = Duration::from_secs(15);
 
 #[async_trait::async_trait]
 impl AgentCommandAdmissionAuthority for AuthState {
+    // formal: core — Refuse unsupported custody before reading any retained receipt. | command_credential_rules::input_receipt_credential_is_allowed
     async fn input_receipt_authority(
         &self,
         context: &layer2_core::resource_access::CallerContext,
         credential: &str,
         owner: &AgentOwner,
     ) -> Result<AgentAuthorizationRevision, CommandAuthorizationError> {
-        if !matches!(
-            context.credential_source,
-            layer2_core::resource_access::CredentialSource::Independent { .. }
-        ) {
+        if !input_receipt_credential_is_allowed(&context.credential_source) {
             return Err(CommandAuthorizationError::Revoked);
         }
         self.read_receipt_authority(context, credential, owner)
@@ -85,6 +87,7 @@ impl AgentCommandAdmissionAuthority for AuthState {
         self.prepare_direct_independent_authority(context, credential)
     }
 
+    // formal: core — Check actor and owner standing before dispatching on the actual credential source. | command_credential_rules::command_admission_route
     async fn command_admission_authority(
         &self,
         context: &layer2_core::resource_access::CallerContext,
@@ -93,30 +96,28 @@ impl AgentCommandAdmissionAuthority for AuthState {
     ) -> Result<AgentAuthorizationRevision, CommandAuthorizationError> {
         self.require_admission_actor_owner_accounts(&context.actor, owner)
             .await?;
-        if matches!(
-            context.credential_source,
-            layer2_core::resource_access::CredentialSource::IdentityProxy { .. }
-        ) {
-            return tokio::time::timeout(
-                VERIFICATION_TIMEOUT,
-                self.proxy_command_authority(context, credential),
-            )
-            .await
-            .map_err(|_| CommandAuthorizationError::Unavailable)?;
-        }
-        if matches!(
-            context.credential_source,
-            layer2_core::resource_access::CredentialSource::RequestBoundRead { .. }
-        ) {
-            return Err(CommandAuthorizationError::Revoked);
-        }
-        if context.credential_source == layer2_core::resource_access::CredentialSource::Binding {
-            return tokio::time::timeout(
-                VERIFICATION_TIMEOUT,
-                self.binding_admission_authority(context, credential, owner),
-            )
-            .await
-            .map_err(|_| CommandAuthorizationError::Unavailable)?;
+        let route = command_admission_route(&context.credential_source);
+        match route {
+            CommandAdmissionRoute::IdentityProxy => {
+                return tokio::time::timeout(
+                    VERIFICATION_TIMEOUT,
+                    self.proxy_command_authority(context, credential),
+                )
+                .await
+                .map_err(|_| CommandAuthorizationError::Unavailable)?;
+            }
+            CommandAdmissionRoute::RefuseReadCredential => {
+                return Err(CommandAuthorizationError::Revoked);
+            }
+            CommandAdmissionRoute::Binding => {
+                return tokio::time::timeout(
+                    VERIFICATION_TIMEOUT,
+                    self.binding_admission_authority(context, credential, owner),
+                )
+                .await
+                .map_err(|_| CommandAuthorizationError::Unavailable)?;
+            }
+            CommandAdmissionRoute::Independent | CommandAdmissionRoute::VerifyPrincipal => {}
         }
         if !context.validate_principal()
             || self
@@ -144,10 +145,7 @@ impl AgentCommandAdmissionAuthority for AuthState {
             .await
             .map_err(|_| CommandAuthorizationError::Unavailable)?;
         }
-        if matches!(
-            context.credential_source,
-            layer2_core::resource_access::CredentialSource::Independent { .. }
-        ) {
+        if route == CommandAdmissionRoute::Independent {
             return tokio::time::timeout(
                 VERIFICATION_TIMEOUT,
                 self.independent_command_authority(context, credential),

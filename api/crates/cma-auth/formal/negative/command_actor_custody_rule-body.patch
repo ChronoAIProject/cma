@@ -1,0 +1,9 @@
+--- a/src/command_credential_rules.rs
++++ b/src/command_credential_rules.rs
+@@ -95,5 +95,5 @@
+             }
+         }
+-        ResourceActor::Human { subject } if !proxy && !api => CommandActorRoute::Personal(subject),
++        ResourceActor::Human { subject } => CommandActorRoute::Personal(subject),
+         _ => CommandActorRoute::Refuse,
+     }

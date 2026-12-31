@@ -1,0 +1,9 @@
+--- a/src/command_credential_rules_spec.rs
++++ b/src/command_credential_rules_spec.rs
+@@ -64,5 +64,5 @@
+     result: CommandActorPlan<'_>,
+ ) -> bool {
+-    &&& result.standing_subject == (if check_account {
++    &&& result.standing_subject == (if !check_account {
+         cma_types::resource_access::ordinary_subject_spec(actor)
+     } else {

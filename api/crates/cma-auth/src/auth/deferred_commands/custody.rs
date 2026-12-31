@@ -1,5 +1,6 @@
 use super::*;
 use crate::auth::persistence::ApiBearerCustody;
+use crate::command_credential_rules::{command_actor_plan, CommandActorRoute};
 
 pub(super) enum CommandCustody {
     Personal(SubjectAuthState),
@@ -18,65 +19,35 @@ impl AuthState {
             .await
     }
 
+    // formal: core — Keep the requested standing check before loading the exact retained custody route. | command_credential_rules::command_actor_plan
     pub(super) async fn command_actor_custody_inner(
         &self,
         actor: &AgentActor,
         authority: &AgentAuthorizationRevision,
         check_account: bool,
     ) -> Result<CommandCustody, CommandAuthorizationError> {
-        if check_account {
-            if let Some(subject) = actor.ordinary_subject() {
-                self.require_command_account(subject).await?;
-            }
+        let plan = command_actor_plan(actor, authority.authority_id.as_bytes(), check_account);
+        if let Some(subject) = plan.standing_subject {
+            self.require_command_account(subject).await?;
         }
-        if let AgentActor::Api {
-            subject,
-            delegation_id: Some(grant_id),
-        } = actor
-        {
-            return self
+        match plan.custody {
+            CommandActorRoute::Delegated(subject, grant_id) => self
                 .retained_delegated_custody(subject, grant_id, authority)
                 .await
-                .map(|custody| CommandCustody::Delegated(Box::new(custody)));
-        }
-        let subject = match actor {
-            AgentActor::Api {
-                subject,
-                delegation_id: None,
-            }
-            | AgentActor::Human { subject } => subject,
-            _ => return Err(CommandAuthorizationError::Revoked),
-        };
-        if authority.authority_id.starts_with("nyxid-proxy:") {
-            if !matches!(
-                actor,
-                AgentActor::Api {
-                    delegation_id: None,
-                    ..
-                }
-            ) {
-                return Err(CommandAuthorizationError::Revoked);
-            }
-            self.retained_proxy_custody(subject, authority)
+                .map(|custody| CommandCustody::Delegated(Box::new(custody))),
+            CommandActorRoute::Proxy(subject) => self
+                .retained_proxy_custody(subject, authority)
                 .await
-                .map(|custody| CommandCustody::Proxy(Box::new(custody)))
-        } else if authority.authority_id.starts_with("api:") {
-            if !matches!(
-                actor,
-                AgentActor::Api {
-                    delegation_id: None,
-                    ..
-                }
-            ) {
-                return Err(CommandAuthorizationError::Revoked);
-            }
-            self.retained_api_custody(subject, authority)
+                .map(|custody| CommandCustody::Proxy(Box::new(custody))),
+            CommandActorRoute::Api(subject) => self
+                .retained_api_custody(subject, authority)
                 .await
-                .map(CommandCustody::Api)
-        } else {
-            self.retained_actor_state(subject, authority)
+                .map(CommandCustody::Api),
+            CommandActorRoute::Personal(subject) => self
+                .retained_actor_state(subject, authority)
                 .await
-                .map(CommandCustody::Personal)
+                .map(CommandCustody::Personal),
+            CommandActorRoute::Refuse => Err(CommandAuthorizationError::Revoked),
         }
     }
 

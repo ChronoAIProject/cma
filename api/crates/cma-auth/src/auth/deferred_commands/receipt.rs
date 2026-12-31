@@ -1,8 +1,11 @@
-use layer2_core::resource_access::{CallerContext, CredentialSource};
+use layer2_core::resource_access::CallerContext;
+
+use crate::command_credential_rules::{command_receipt_route, CommandReceiptRoute};
 
 use super::*;
 
 impl AuthState {
+    // formal: core — Validate the actual principal and check both accounts before applying the receipt custody route. | command_credential_rules::command_receipt_route
     pub(super) async fn read_receipt_authority(
         &self,
         context: &CallerContext,
@@ -19,21 +22,19 @@ impl AuthState {
         }
         self.require_actor_owner_accounts(&context.actor, owner)
             .await?;
-        match context.credential_source {
-            CredentialSource::Retained => {
+        match command_receipt_route(&context.credential_source) {
+            CommandReceiptRoute::Retained => {
                 self.personal_command_authority(&context.caller, credential)
                     .await
             }
-            CredentialSource::Independent { .. } => {
+            CommandReceiptRoute::Independent => {
                 self.independent_receipt_authority(context, credential)
                     .await
             }
-            CredentialSource::Delegated { .. } => {
+            CommandReceiptRoute::Delegated => {
                 self.delegated_receipt_authority(context, credential).await
             }
-            CredentialSource::Binding
-            | CredentialSource::IdentityProxy { .. }
-            | CredentialSource::RequestBoundRead { .. } => Err(CommandAuthorizationError::Revoked),
+            CommandReceiptRoute::Refuse => Err(CommandAuthorizationError::Revoked),
         }
     }
 }

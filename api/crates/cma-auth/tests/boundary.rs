@@ -1,3 +1,6 @@
+#[path = "boundary/command_credential.rs"]
+mod command_credential;
+
 #[path = "boundary/actor_wakeup.rs"]
 mod actor_wakeup;
 

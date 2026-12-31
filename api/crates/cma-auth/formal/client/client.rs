@@ -1,3 +1,6 @@
+#[path = "command_credential_client.rs"]
+mod command_credential_client;
+
 #[path = "actor_wakeup_client.rs"]
 mod actor_wakeup_client;
 

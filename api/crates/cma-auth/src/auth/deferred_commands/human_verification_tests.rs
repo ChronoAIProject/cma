@@ -1,9 +1,10 @@
 use std::sync::atomic::Ordering;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 
-use axum::http::StatusCode;
+use axum::{http::StatusCode, Router};
 use base64::Engine as _;
+use layer2_core::account_deletion::{AccountDeletionError, AccountStanding};
 use layer2_core::resource_access::{CallerContext, CredentialSource, ResourceActor};
 use layer2_core::sandbox::agent_environment::computer_recovery::ComputerRecoveryOwnerAuthority;
 use layer2_core::sandbox::agent_io::*;
@@ -14,6 +15,43 @@ use serde_json::{json, Value};
 use super::test_fixture::*;
 use super::{cookie_authorization, custody::CommandCustody};
 use crate::auth::persistence::SecretValue;
+
+#[derive(Default)]
+struct RefusingStanding(Mutex<Vec<SubjectId>>);
+
+#[async_trait::async_trait]
+impl AccountStanding for RefusingStanding {
+    async fn erasing(&self, subject: &SubjectId) -> Result<bool, AccountDeletionError> {
+        self.0.lock().unwrap().push(subject.clone());
+        Ok(true)
+    }
+}
+
+#[tokio::test]
+async fn retained_actor_custody_checks_standing_before_loading_its_route() {
+    let standing = Arc::new(RefusingStanding::default());
+    let fixture = DeferredFixture::with_routes(Router::new(), |auth| {
+        auth.with_account_standing(standing.clone())
+    })
+    .await;
+    let subject = SubjectId::new("actual-actor");
+    let actor = ResourceActor::Human {
+        subject: subject.clone(),
+    };
+    let authority = AgentAuthorizationRevision {
+        authority_id: "personal:fixture".into(),
+        policy_revision: 1,
+        grant_revision: None,
+        replay_principal: None,
+    };
+
+    assert!(matches!(
+        fixture.auth.command_actor_custody(&actor, &authority).await,
+        Err(CommandAuthorizationError::Revoked)
+    ));
+    assert_eq!(*standing.0.lock().unwrap(), [subject]);
+    assert!(fixture.observed_store.reads.lock().unwrap().is_empty());
+}
 
 #[tokio::test]
 async fn same_incarnation_rotation_recovers_command_admission_and_deferred_execution() {

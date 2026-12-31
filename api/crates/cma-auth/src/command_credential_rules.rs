@@ -1,0 +1,128 @@
+//! Credential routes for Auth command admission and retained receipts.
+
+use cma_types::resource_access::{CredentialSource, ResourceActor};
+use cma_types::SubjectId;
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+include!("command_credential_rules_spec.rs");
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CommandAdmissionRoute {
+    IdentityProxy,
+    RefuseReadCredential,
+    Binding,
+    Independent,
+    VerifyPrincipal,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CommandReceiptRoute {
+    Retained,
+    Independent,
+    Delegated,
+    Refuse,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum CommandActorRoute<'a> {
+    Delegated(&'a SubjectId, &'a str),
+    Proxy(&'a SubjectId),
+    Api(&'a SubjectId),
+    Personal(&'a SubjectId),
+    Refuse,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct CommandActorPlan<'a> {
+    pub standing_subject: Option<&'a SubjectId>,
+    pub custody: CommandActorRoute<'a>,
+}
+
+// Rule — Input receipts require an independently presented credential.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == input_receipt_credential_rule(source)))]
+pub fn input_receipt_credential_is_allowed<Time>(source: &CredentialSource<Time>) -> bool {
+    matches!(source, CredentialSource::Independent { .. })
+}
+
+// Rule — Send admission to the distinct trusted custody route selected by the actual credential.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == command_admission_credential_rule(source)))]
+pub fn command_admission_route<Time>(source: &CredentialSource<Time>) -> CommandAdmissionRoute {
+    match source {
+        CredentialSource::IdentityProxy { .. } => CommandAdmissionRoute::IdentityProxy,
+        CredentialSource::RequestBoundRead { .. } => CommandAdmissionRoute::RefuseReadCredential,
+        CredentialSource::Binding => CommandAdmissionRoute::Binding,
+        CredentialSource::Independent { .. } => CommandAdmissionRoute::Independent,
+        CredentialSource::Retained | CredentialSource::Delegated { .. } => {
+            CommandAdmissionRoute::VerifyPrincipal
+        }
+    }
+}
+
+// Rule — Only retained, independently presented or delegated custody can support a control receipt.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == command_receipt_credential_rule(source)))]
+pub fn command_receipt_route<Time>(source: &CredentialSource<Time>) -> CommandReceiptRoute {
+    match source {
+        CredentialSource::Retained => CommandReceiptRoute::Retained,
+        CredentialSource::Independent { .. } => CommandReceiptRoute::Independent,
+        CredentialSource::Delegated { .. } => CommandReceiptRoute::Delegated,
+        CredentialSource::Binding
+        | CredentialSource::IdentityProxy { .. }
+        | CredentialSource::RequestBoundRead { .. } => CommandReceiptRoute::Refuse,
+    }
+}
+
+// Rule — Select retained custody using the actual actor, delegation and complete authority ID.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures command_actor_custody_rule(actor, authority@, result)))]
+pub fn command_actor_route<'a>(
+    actor: &'a ResourceActor,
+    authority: &[u8],
+) -> CommandActorRoute<'a> {
+    let proxy_prefix = [
+        b'n', b'y', b'x', b'i', b'd', b'-', b'p', b'r', b'o', b'x', b'y', b':',
+    ];
+    let api_prefix = [b'a', b'p', b'i', b':'];
+    let proxy = authority.starts_with(&proxy_prefix);
+    let api = authority.starts_with(&api_prefix);
+    match actor {
+        ResourceActor::Api {
+            subject,
+            delegation_id: Some(grant),
+        } => CommandActorRoute::Delegated(subject, grant.as_str()),
+        ResourceActor::Api {
+            subject,
+            delegation_id: None,
+        } => {
+            if proxy {
+                CommandActorRoute::Proxy(subject)
+            } else if api {
+                CommandActorRoute::Api(subject)
+            } else {
+                CommandActorRoute::Personal(subject)
+            }
+        }
+        ResourceActor::Human { subject } if !proxy && !api => CommandActorRoute::Personal(subject),
+        _ => CommandActorRoute::Refuse,
+    }
+}
+
+// Rule — Read standing for the actor's exact ordinary subject only when the caller requests it.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures command_actor_plan_rule(actor, authority@, check_account, result)))]
+pub fn command_actor_plan<'a>(
+    actor: &'a ResourceActor,
+    authority: &[u8],
+    check_account: bool,
+) -> CommandActorPlan<'a> {
+    let standing_subject = if check_account {
+        actor.ordinary_subject()
+    } else {
+        None
+    };
+    CommandActorPlan {
+        standing_subject,
+        custody: command_actor_route(actor, authority),
+    }
+}

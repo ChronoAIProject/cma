@@ -147,11 +147,16 @@ fn classify_successor(previous: &SubjectAuthState, current: SubjectAuthState) ->
     }
 }
 
+// formal: core — Check the exact durable browser successor before observing its live personal token. | standing_rules::browser_successor_allowed
 fn usable_personal_successor(previous: &SubjectAuthState, current: &SubjectAuthState) -> bool {
-    current.subject == previous.subject
-        && current.incarnation == previous.incarnation
-        && current.token_generation > previous.token_generation
-        && current
+    crate::standing_rules::browser_successor_allowed(
+        previous.subject.as_str(),
+        current.subject.as_str(),
+        &previous.incarnation,
+        &current.incarnation,
+        previous.token_generation,
+        current.token_generation,
+    ) && current
             .usable_tokens(SystemTime::now())
             .is_some_and(|tokens| {
                 super::super::bearer::permits_personal_authority(tokens.access_token.expose())

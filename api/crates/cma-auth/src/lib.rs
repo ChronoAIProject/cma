@@ -20,6 +20,8 @@ mod api_bearer;
 pub mod auth;
 pub mod bot_key_rules;
 #[doc(hidden)]
+pub mod command_credential_rules;
+#[doc(hidden)]
 pub mod credential_claims;
 #[doc(hidden)]
 pub mod custody_rules;
