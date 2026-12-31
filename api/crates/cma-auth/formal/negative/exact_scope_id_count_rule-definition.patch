@@ -1,0 +1,7 @@
+--- a/src/bot_key_rules_spec.rs
++++ b/src/bot_key_rules_spec.rs
+@@ -148,3 +148,3 @@
+ pub open spec fn exact_scope_id_count_rule(rows: usize, distinct: usize, accepted: bool) -> bool {
+-    !accepted <==> rows < distinct || distinct < rows
++    !accepted ==> rows < distinct || distinct < rows
+ }

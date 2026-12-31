@@ -139,4 +139,43 @@ pub open spec fn approval_key_coverage_rule(
     accepted <==> service && nodes
 }
 
+
+pub open spec fn exact_scope_id_list_rule(ids: Seq<String>, accepted: bool) -> bool {
+    accepted <==> ids.len() <= 1000 && forall|i: int| 0 <= i < ids.len()
+        ==> crate::rules::provider_key_id_rule(#[trigger] ids[i].as_str().spec_bytes())
+}
+
+pub open spec fn exact_scope_id_count_rule(rows: usize, distinct: usize, accepted: bool) -> bool {
+    !accepted <==> rows < distinct || distinct < rows
+}
+
+pub open spec fn provided_key_byte(byte: u8) -> bool {
+    48 <= byte <= 57 || 65 <= byte <= 90 || 97 <= byte <= 122 || byte == 95 || byte == 45
+}
+
+pub open spec fn provided_key_suffix(value: Seq<u8>, prefix: Seq<u8>) -> bool {
+    &&& prefix.is_prefix_of(value)
+    &&& prefix.len() + 16 <= value.len() <= prefix.len() + 128
+    &&& forall|i: int| prefix.len() <= i < value.len() ==> provided_key_byte(#[trigger] value[i])
+}
+
+pub open spec fn provided_key_rule(value: Seq<u8>, accepted: bool) -> bool {
+    let current = seq![b'n', b'y', b'x', b'i', b'd', b'_', b'a', b'g', b'_'];
+    let legacy = seq![b'n', b'y', b'x', b'_'];
+    accepted <==> provided_key_suffix(value, current) || provided_key_suffix(value, legacy)
+}
+
+pub open spec fn retirement_receipt_rule(
+    receipt: &RetirementReceiptView, operation: &str, owner: &str, digest: &str,
+    accepted: bool,
+) -> bool {
+    let terminal = match receipt.key {
+        None => !receipt.revoked,
+        Some(key) => receipt.revoked && crate::rules::provider_key_id_rule(key.spec_bytes()),
+    };
+    accepted <==> terminal && receipt.revision >= 1
+        && crate::rules::provider_key_id_rule(receipt.id.spec_bytes())
+        && receipt.operation@ == operation@ && receipt.owner@ == owner@ && receipt.digest@ == digest@
+}
+
 }

@@ -1,6 +1,9 @@
 //! Exact configured-route authority comes from NyxID, never the service catalogue.
 use super::*;
-use crate::bot_key_rules::{approval_service_grant, ApprovalGrant, ApprovalService};
+use crate::bot_key_rules::{
+    approval_service_grant, exact_scope_id_count, exact_scope_id_list_allowed, ApprovalGrant,
+    ApprovalService,
+};
 use layer2_core::resource_access::ResourceOwner;
 use serde_json::{json, Value};
 use std::collections::BTreeSet;
@@ -214,12 +217,13 @@ impl ScopePlan {
     }
 }
 
+// formal: core — Validate the original IDs and compare the set's cardinality with the original count. | bot_key_rules::exact_scope_id_list_allowed | bot_key_rules::exact_scope_id_count
 fn exact_ids(ids: &[String]) -> Option<BTreeSet<&str>> {
-    if ids.len() > 1000 || ids.iter().any(|id| !valid_provider_key_id(id)) {
+    if !exact_scope_id_list_allowed(ids) {
         return None;
     }
     let values: BTreeSet<_> = ids.iter().map(String::as_str).collect();
-    (values.len() == ids.len()).then_some(values)
+    exact_scope_id_count(ids.len(), values.len()).then_some(values)
 }
 
 impl KeyIssuer {

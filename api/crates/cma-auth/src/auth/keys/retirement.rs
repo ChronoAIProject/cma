@@ -1,4 +1,5 @@
-use super::{valid_provider_key_id, validate_credential_id, KeyIssuer, KeyIssuerError};
+use super::{validate_credential_id, KeyIssuer, KeyIssuerError};
+use crate::bot_key_rules::{retirement_receipt_matches, RetirementReceiptView};
 use layer2_core::SubjectId;
 use reqwest::StatusCode;
 use serde::{Deserialize, Serialize};
@@ -26,18 +27,22 @@ pub struct CredentialRetirementReceipt {
 }
 
 impl CredentialRetirementReceipt {
+    // formal: core — Pass the exact observed receipt fields and request identity into terminal validation. | bot_key_rules::retirement_receipt_matches
     pub fn matches(&self, operation: &str, owner: &SubjectId, digest: &str) -> bool {
-        self.operation_id == operation
-            && self.owner == owner.as_str()
-            && self.request_sha256 == digest
-            && valid_provider_key_id(&self.receipt_id)
-            && self.revision > 0
-            && match self.state {
-                RetirementDisposition::Revoked => {
-                    self.key_id.as_deref().is_some_and(valid_provider_key_id)
-                }
-                RetirementDisposition::NoIssuance => self.key_id.is_none(),
-            }
+        retirement_receipt_matches(
+            &RetirementReceiptView {
+                operation: &self.operation_id,
+                owner: &self.owner,
+                digest: &self.request_sha256,
+                id: &self.receipt_id,
+                revision: self.revision,
+                revoked: matches!(self.state, RetirementDisposition::Revoked),
+                key: self.key_id.as_deref(),
+            },
+            operation,
+            owner.as_str(),
+            digest,
+        )
     }
 }
 

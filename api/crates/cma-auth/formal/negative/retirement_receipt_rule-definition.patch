@@ -1,0 +1,7 @@
+--- a/src/bot_key_rules_spec.rs
++++ b/src/bot_key_rules_spec.rs
+@@ -175,3 +175,3 @@
+     };
+-    accepted <==> terminal && receipt.revision >= 1
++    accepted ==> terminal && receipt.revision >= 1
+         && crate::rules::provider_key_id_rule(receipt.id.spec_bytes())

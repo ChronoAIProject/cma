@@ -1,0 +1,7 @@
+--- a/src/bot_key_rules.rs
++++ b/src/bot_key_rules.rs
+@@ -364,3 +364,3 @@
+         && crate::rules::valid_provider_key_id(receipt.id)
+-        && receipt.revision > 0
++        && receipt.revision >= 0
+         && match (receipt.revoked, receipt.key) {

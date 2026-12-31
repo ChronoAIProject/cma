@@ -213,3 +213,78 @@ fn approval_scope_uses_the_first_matching_connection_and_exact_nodes() {
     let grant = approval_service_grant("other", "owner", "organization", &services).unwrap();
     assert!(approval_key_covers(&limits, "other", &grant));
 }
+
+#[test]
+fn scope_plan_ids_are_bounded_valid_and_unique() {
+    use cma_auth::bot_key_rules::{exact_scope_id_count, exact_scope_id_list_allowed};
+
+    let values: Vec<_> = (0..1000).map(|index| format!("node-{index}")).collect();
+    assert!(exact_scope_id_list_allowed(&values));
+    let mut too_many = values;
+    too_many.push("node-1000".into());
+    assert!(!exact_scope_id_list_allowed(&too_many));
+    assert!(!exact_scope_id_list_allowed(&["node/path".into()]));
+    assert!(exact_scope_id_count(2, 2));
+    assert!(!exact_scope_id_count(2, 1));
+}
+
+#[test]
+fn provided_keys_keep_both_namespaces_and_suffix_edges() {
+    use cma_auth::bot_key_rules::provided_key_allowed;
+
+    for prefix in ["nyxid_ag_", "nyx_"] {
+        for (length, valid) in [(15, false), (16, true), (128, true), (129, false)] {
+            let value = format!("{prefix}{}", "a".repeat(length));
+            assert_eq!(provided_key_allowed(value.as_bytes()), valid);
+        }
+        assert!(provided_key_allowed(
+            format!("{prefix}Ab09_-0123456789").as_bytes()
+        ));
+        assert!(!provided_key_allowed(
+            format!("{prefix}Ab09_.0123456789").as_bytes()
+        ));
+    }
+    assert!(!provided_key_allowed(b"other_1234567890123456"));
+}
+
+#[test]
+fn retirement_binds_operation_owner_request_and_terminal_state() {
+    use cma_auth::bot_key_rules::{retirement_receipt_matches, RetirementReceiptView};
+
+    let mut receipt = RetirementReceiptView {
+        operation: "mint",
+        owner: "person",
+        digest: "fixture",
+        id: "receipt",
+        revision: 1,
+        revoked: false,
+        key: None,
+    };
+    let accepted = |row: &RetirementReceiptView<'_>| {
+        retirement_receipt_matches(row, "mint", "person", "fixture")
+    };
+    assert!(accepted(&receipt));
+    assert!(!retirement_receipt_matches(
+        &receipt, "other", "person", "fixture"
+    ));
+    assert!(!retirement_receipt_matches(
+        &receipt, "mint", "wrong", "fixture"
+    ));
+    assert!(!retirement_receipt_matches(
+        &receipt,
+        "mint",
+        "person",
+        "different"
+    ));
+    receipt.revision = 0;
+    assert!(!accepted(&receipt));
+    receipt.revision = 1;
+    receipt.key = Some("key-1");
+    assert!(!accepted(&receipt));
+    receipt.revoked = true;
+    assert!(accepted(&receipt));
+    receipt.key = Some("key/1");
+    assert!(!accepted(&receipt));
+    receipt.key = None;
+    assert!(!accepted(&receipt));
+}

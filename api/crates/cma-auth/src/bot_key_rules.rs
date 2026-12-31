@@ -290,3 +290,82 @@ pub fn approval_key_covers(
         },
     ))
 }
+
+// Rule — A configured scope has at most 1000 IDs and each is a valid provider identifier.
+#[cfg_attr(verus_keep_ghost, verus_spec(accepted =>
+    ensures exact_scope_id_list_rule(ids@, accepted),
+))]
+pub fn exact_scope_id_list_allowed(ids: &[String]) -> bool {
+    ids.len() <= 1000
+        && ids.iter().all(
+            #[cfg_attr(verus_keep_ghost, verus_spec(valid: bool =>
+            ensures valid == crate::rules::provider_key_id_rule(id.as_str().spec_bytes()),
+        ))]
+            |id: &String| -> bool { crate::rules::valid_provider_key_id(id.as_str()) },
+        )
+}
+
+// Rule — Collecting the exact provider IDs into a set must retain one entry for every input row.
+#[cfg_attr(verus_keep_ghost, verus_spec(accepted =>
+    ensures exact_scope_id_count_rule(rows, distinct, accepted),
+))]
+pub fn exact_scope_id_count(rows: usize, distinct: usize) -> bool {
+    rows == distinct
+}
+
+// NyxID crates/nyxid-client/src/headers.rs AGENT_KEYS defines both established prefixes.
+// Rule — A provided key uses an established prefix and a suffix of 16 to 128 identifier bytes.
+#[cfg_attr(verus_keep_ghost, verus_spec(accepted =>
+    ensures provided_key_rule(value@, accepted),
+))]
+pub fn provided_key_allowed(value: &[u8]) -> bool {
+    let current = [b'n', b'y', b'x', b'i', b'd', b'_', b'a', b'g', b'_'];
+    let legacy = [b'n', b'y', b'x', b'_'];
+    let offset = if value.starts_with(&current) {
+        current.len()
+    } else if value.starts_with(&legacy) {
+        legacy.len()
+    } else {
+        return false;
+    };
+    let suffix = &value[offset..];
+    suffix.len() >= 16 && suffix.len() <= 128 && suffix.iter().all(
+        #[cfg_attr(verus_keep_ghost, verus_spec(valid: bool => ensures valid == provided_key_byte(*byte)))]
+        |byte: &u8| -> bool {
+            byte.is_ascii_alphanumeric() || matches!(*byte, b'_' | b'-')
+        },
+    )
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct RetirementReceiptView<'a> {
+    pub operation: &'a str,
+    pub owner: &'a str,
+    pub digest: &'a str,
+    pub id: &'a str,
+    pub revision: i64,
+    pub revoked: bool,
+    pub key: Option<&'a str>,
+}
+
+// Rule — Only exact positive-revision terminal receipts release the addressed operation and owner.
+#[cfg_attr(verus_keep_ghost, verus_spec(accepted =>
+    ensures retirement_receipt_rule(receipt, operation, owner, digest, accepted),
+))]
+pub fn retirement_receipt_matches(
+    receipt: &RetirementReceiptView<'_>,
+    operation: &str,
+    owner: &str,
+    digest: &str,
+) -> bool {
+    receipt.operation == operation
+        && receipt.owner == owner
+        && receipt.digest == digest
+        && crate::rules::valid_provider_key_id(receipt.id)
+        && receipt.revision > 0
+        && match (receipt.revoked, receipt.key) {
+            (true, Some(key)) => crate::rules::valid_provider_key_id(key),
+            (false, None) => true,
+            _ => false,
+        }
+}

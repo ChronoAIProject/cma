@@ -1,0 +1,7 @@
+--- a/src/bot_key_rules.rs
++++ b/src/bot_key_rules.rs
+@@ -298,3 +298,3 @@
+ pub fn exact_scope_id_list_allowed(ids: &[String]) -> bool {
+-    ids.len() <= 1000
++    ids.len() < 1000
+         && ids.iter().all(

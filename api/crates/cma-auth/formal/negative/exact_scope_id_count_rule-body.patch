@@ -1,0 +1,7 @@
+--- a/src/bot_key_rules.rs
++++ b/src/bot_key_rules.rs
+@@ -312,3 +312,3 @@
+ pub fn exact_scope_id_count(rows: usize, distinct: usize) -> bool {
+-    rows == distinct
++    rows >= distinct
+ }

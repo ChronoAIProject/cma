@@ -169,4 +169,42 @@ pub fn check_approval_key_coverage() {
     assert(accepted && !refused); // checks approval_key_coverage_rule with check_approval_key_coverage in bot_key_owner::approval_scope_uses_the_first_matching_connection_and_exact_nodes
 }
 
+
+pub fn check_scope_ids(ids: &[String]) {
+    let observed = exact_scope_id_list_allowed(ids);
+    let empty = exact_scope_id_list_allowed(&[]);
+    assert((observed ==> ids@.len() <= 1000) && empty); // checks exact_scope_id_list_rule with check_scope_ids in bot_key_owner::scope_plan_ids_are_bounded_valid_and_unique
+}
+
+pub fn check_scope_id_count(rows: usize, distinct: usize) {
+    let allowed = exact_scope_id_count(rows, distinct);
+    let unique = exact_scope_id_count(2, 2);
+    let repeated = exact_scope_id_count(2, 1);
+    assert((allowed <==> rows == distinct) && unique && !repeated); // checks exact_scope_id_count_rule with check_scope_id_count in bot_key_owner::scope_plan_ids_are_bounded_valid_and_unique
+}
+
+pub fn check_provided_key(key: &[u8]) {
+    let accepted = provided_key_allowed(key);
+    let empty = provided_key_allowed(&[]);
+    let too_short = provided_key_allowed(&[b'n', b'y', b'x', b'_']);
+    let shortest = provided_key_allowed(&[
+        b'n', b'y', b'x', b'_', b'A', b'A', b'A', b'A', b'A', b'A', b'A', b'A',
+        b'A', b'A', b'A', b'A', b'A', b'A', b'A', b'A',
+    ]);
+    assert((accepted ==> key@.len() >= 20) && shortest && !empty && !too_short); // checks provided_key_rule with check_provided_key in bot_key_owner::provided_keys_keep_both_namespaces_and_suffix_edges
+}
+
+pub fn check_retirement_receipt(operation: &str, owner: &str, digest: &str) {
+    let receipt = RetirementReceiptView {
+        operation, owner, digest, id: "receipt", revision: 1, revoked: false, key: None,
+    };
+    let accepted = retirement_receipt_matches(&receipt, operation, owner, digest);
+    let mismatch = retirement_receipt_matches(&receipt, "other", owner, digest);
+    proof {
+        reveal_strlit("receipt");
+        reveal_strlit("other");
+    }
+    assert(accepted && (operation@ != "other"@ ==> !mismatch)); // checks retirement_receipt_rule with check_retirement_receipt in bot_key_owner::retirement_binds_operation_owner_request_and_terminal_state
+}
+
 }
