@@ -1690,6 +1690,8 @@ mod lifecycle_publication;
 mod lifecycle_readback;
 #[path = "boundary/lifecycle_winner.rs"]
 mod lifecycle_winner;
+#[path = "boundary/lifecycle_writes.rs"]
+mod lifecycle_writes;
 #[path = "boundary/lost_revive.rs"]
 mod lost_revive;
 #[path = "boundary/message_feedback.rs"]

@@ -1,0 +1,7 @@
+--- a/src/agent_lifecycle_operations/writes/rules.rs
++++ b/src/agent_lifecycle_operations/writes/rules.rs
+@@ -32,3 +32,3 @@
+         4 => 40_000,
+-        _ => 60_000,
++        _ => 80_000,
+     }

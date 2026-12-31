@@ -1,0 +1,7 @@
+--- a/src/agent_lifecycle_operations/writes/rules.rs
++++ b/src/agent_lifecycle_operations/writes/rules.rs
+@@ -131,3 +131,3 @@
+ pub fn next_sequence(sequence: u64) -> Option<u64> {
+-    if sequence < i64::MAX as u64 {
++    if sequence < i64::MAX as u64 - 1 {
+         Some(sequence + 1)

@@ -986,6 +986,7 @@ mod delete_retained_startup_client;
 mod delete_finality_shape_client;
 mod connection_observations_client;
 mod lifecycle_claims_client;
+mod lifecycle_writes_client;
 mod observation_acquisition_client;
 mod observation_custody_client;
 mod adoption_witness_client;

@@ -1,0 +1,7 @@
+--- a/src/agent_lifecycle_operations/writes/rules_spec.rs
++++ b/src/agent_lifecycle_operations/writes/rules_spec.rs
+@@ -50,3 +50,3 @@
+     &&& forall |i: int| 0 <= i < known@.len() ==> (#[trigger] known@[i]).sequence <= highest
+-    &&& highest == 0 || exists |i: int| 0 <= i < known@.len() && (#[trigger] known@[i]).sequence == highest
++    &&& true
+ }

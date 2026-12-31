@@ -37,6 +37,10 @@ impl LifecycleOperation for LifecycleRecord {
         self.lease_token.as_deref()
     }
 
+    fn events(&self) -> &[LifecycleEvent] {
+        &self.events
+    }
+
     fn saved_digest(&self) -> Option<&str> {
         self.payload_sha256.as_deref()
     }

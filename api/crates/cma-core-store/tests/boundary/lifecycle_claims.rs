@@ -1,6 +1,8 @@
 //! Claims and takeovers of the stored Agent operations.
 use super::mongo_peer::{found, Peer};
-use cma_core_store::agent_lifecycle_operations::{claims::*, LifecycleOperation, OperationError};
+use cma_core_store::agent_lifecycle_operations::{
+    claims::*, writes::LifecycleEvent, LifecycleOperation, OperationError,
+};
 use layer2_core::StoreError;
 use mongodb::{
     bson::{doc, Bson, Document},
@@ -23,6 +25,7 @@ pub(super) struct Operation {
     pub lease_token: Option<String>,
     pub payload_sha256: Option<String>,
     pub request: String,
+    pub events: Vec<LifecycleEvent>,
     pub document_schema_version: i64,
 }
 
@@ -51,6 +54,10 @@ impl LifecycleOperation for Operation {
         self.lease_token.as_deref()
     }
 
+    fn events(&self) -> &[LifecycleEvent] {
+        &self.events
+    }
+
     fn saved_digest(&self) -> Option<&str> {
         self.payload_sha256.as_deref()
     }
@@ -70,6 +77,7 @@ pub(super) fn claimed(fence: i64) -> Operation {
         lease_token: Some(format!("claim:{HOLDER}:{fence}")),
         payload_sha256: None,
         request: "request".into(),
+        events: Vec::new(),
         document_schema_version: 1,
     }
 }

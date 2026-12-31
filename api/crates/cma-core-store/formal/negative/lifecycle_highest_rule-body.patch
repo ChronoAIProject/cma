@@ -1,0 +1,11 @@
+--- a/src/agent_lifecycle_operations/writes/rules.rs
++++ b/src/agent_lifecycle_operations/writes/rules.rs
+@@ -125,3 +125,7 @@
+     }
+-    highest
++    if highest == 0 {
++        1
++    } else {
++        highest
++    }
+ }

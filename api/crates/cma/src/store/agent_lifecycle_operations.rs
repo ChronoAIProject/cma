@@ -8,11 +8,11 @@
 use std::time::{Duration, SystemTime};
 
 pub(crate) use cma_core_store::agent_lifecycle_operations::claims::DISCOVERY_BATCH;
+pub(crate) use cma_core_store::agent_lifecycle_operations::writes::LifecycleEvent;
+#[cfg(test)]
+use cma_core_store::agent_lifecycle_operations::writes::MAX_EVENTS;
 use cma_core_store::{
-    agent_lifecycle_operations::{
-        claims::{due_or_unset, LEASE},
-        OperationError,
-    },
+    agent_lifecycle_operations::{claims::due_or_unset, OperationError},
     agent_lifecycle_startup,
 };
 use futures_util::TryStreamExt;
@@ -20,7 +20,9 @@ use layer1_public::rest::{
     AgentLifecycleConnectionRequired, AgentLifecycleCreateRequest, AgentLifecycleEventView,
     AgentLifecycleOperationView,
 };
-use layer2_core::{now_rfc3339, Capability, StoreError, SubjectId};
+#[cfg(test)]
+use layer2_core::now_rfc3339;
+use layer2_core::{Capability, StoreError, SubjectId};
 use mongodb::{
     bson::{doc, Bson, DateTime},
     error::{Error, ErrorKind, WriteFailure},
@@ -47,7 +49,6 @@ pub(crate) use admission::LifecycleCreateError;
 
 pub(crate) const COLLECTION: &str = "agent_lifecycle_operations";
 pub(crate) const HEARTBEAT: Duration = Duration::from_secs(1);
-const MAX_EVENTS: i32 = 32;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -132,15 +133,6 @@ impl From<(LifecycleInput, Option<layer2_core::SandboxId>)> for LifecycleAdmissi
             selection: None,
         }
     }
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub(crate) struct LifecycleEvent {
-    pub sequence: u64,
-    pub phase: String,
-    pub status: String,
-    pub message: String,
-    pub occurred_at: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

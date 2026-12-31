@@ -6,6 +6,7 @@ use serde::de::DeserializeOwned;
 pub mod claims;
 pub mod rules;
 pub mod winner;
+pub mod writes;
 
 /// The fields of one stored operation that its custody and its replay read.
 pub trait LifecycleOperation: DeserializeOwned + Send + Sync + Unpin {
@@ -15,6 +16,7 @@ pub trait LifecycleOperation: DeserializeOwned + Send + Sync + Unpin {
     fn status(&self) -> &str;
     fn claim(&self) -> Option<&Document>;
     fn lease_token(&self) -> Option<&str>;
+    fn events(&self) -> &[writes::LifecycleEvent];
     /// The digest of the request, unless the operation was stored without one.
     fn saved_digest(&self) -> Option<&str>;
     /// Compute the digest of the stored request.
