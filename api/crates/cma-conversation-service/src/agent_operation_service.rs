@@ -6,6 +6,7 @@ use layer2_core::sandbox::agent_io::{
 use layer2_core::sandbox::model_credit::{AgentTurnFunding, FundedAgentMessage};
 use layer2_core::sandbox::task_acceptance::TaskAcceptanceIntent;
 
+use crate::execution_policy::interrupt_queue_expired;
 use crate::operation_admission::rules::{
     active_turn, first_message_reservation, message_dispatch, message_status, operation_agent_read,
     operation_available,
@@ -15,7 +16,7 @@ use crate::operation_authority::rules::issued_interrupt_scope;
 use crate::operation_funding::rules::funded_input_available;
 use crate::operation_parent::rules::{operation_parent, operation_parent_identity, ParentPlan};
 
-use layer2_core::{now_rfc3339, AgentId, Caller, RuntimeCapability};
+use layer2_core::{now_rfc3339, seconds_from_rfc3339, AgentId, Caller, RuntimeCapability};
 
 use layer2_core::sandbox::store::{
     AgentConversationStore, AgentLogStore, AgentStore, SandboxLifecycleExecutionStore,
@@ -375,10 +376,18 @@ impl AgentOperationService {
             let (parent, _) = self.parent_admission(&current, parent_snapshot).await?;
             match self.fence_interrupt(current, parent, &mut timing).await {
                 Ok(prepared) => return self.dispatch_timed(prepared, Some(&mut timing)).await,
-                // A claimed Interrupt cannot bind once its original queue deadline passes.
-                Err(AgentOperationError::Conflict)
-                    if admitted
-                        .is_none_or(|command| !command.queue_expired(&now_rfc3339())) => {}
+                Err(error @ AgentOperationError::Conflict) => {
+                    if let Some(command) = admitted {
+                        let now = now_rfc3339();
+                        if interrupt_queue_expired(
+                            true,
+                            seconds_from_rfc3339(&command.queue_deadline),
+                            seconds_from_rfc3339(&now),
+                        ) {
+                            return Err(error);
+                        }
+                    }
+                }
                 Err(error) => return Err(error),
             }
         }
