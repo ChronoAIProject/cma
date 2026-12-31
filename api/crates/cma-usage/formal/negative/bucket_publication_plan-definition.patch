@@ -1,0 +1,5 @@
+--- a/src/allocation_bucket_publication_spec.rs
++++ b/src/allocation_bucket_publication_spec.rs
+@@ -31,1 +31,1 @@
+-    &&& (result matches Ok(plan) && plan is Keep) <==> permitted && keep
++    &&& (result matches Ok(plan) && plan is Keep) ==> permitted && keep

@@ -1,11 +1,16 @@
 //! Bounded BSON reads for complete days and partial-day projections.
 use super::*;
+use crate::allocation_bucket_publication::{
+    admit_bucket_read, append_page_bytes, bucket_cursor_plan, confirm_bucket_insert,
+    plan_bucket_dates, validate_page_row, BucketCursorKind, BucketReadAdmission,
+};
 use mongodb::{ClientSession, Collection};
 use std::{collections::BTreeMap, time::Duration};
 
 const SANDBOXES_PER_CURSOR: usize = 32;
 const DAYS_PER_SANDBOX: usize = 31;
 
+// formal: core — Apply the proved page and cursor decisions to the original session reads. | allocation_bucket_publication::validate_page_row
 pub async fn read_bucket_page(
     collection: Collection<Document>,
     session: &mut ClientSession,
@@ -13,11 +18,10 @@ pub async fn read_bucket_page(
     range: Range,
     deadline: Duration,
 ) -> Result<BTreeMap<(String, u64), DayBucket>> {
-    if states.len() > 200 || range.seconds() > 30 * DAY || range.from > range.to {
-        return Err(MetricsError::Busy);
-    }
-    if states.is_empty() || range.from == range.to {
-        return Ok(BTreeMap::new());
+    match admit_bucket_read(states.len(), range) {
+        BucketReadAdmission::Busy => return Err(MetricsError::Busy),
+        BucketReadAdmission::Empty => return Ok(BTreeMap::new()),
+        BucketReadAdmission::Query => (),
     }
     let mut ids: Vec<_> = states
         .iter()
@@ -25,28 +29,22 @@ pub async fn read_bucket_page(
         .collect();
     ids.sort_unstable();
     ids.dedup();
-    let mut edges = Vec::with_capacity(2);
-    if !range.from.is_multiple_of(DAY) {
-        edges.push((range.from / DAY * DAY) as i64);
-    }
-    if !range.to.is_multiple_of(DAY) {
-        let last = (range.to / DAY * DAY) as i64;
-        if !edges.contains(&last) {
-            edges.push(last);
-        }
-    }
+    let date_plan = plan_bucket_dates(range);
+    let edges: Vec<_> = [date_plan.first_partial, date_plan.last_partial]
+        .into_iter()
+        .flatten()
+        .map(|day| day as i64)
+        .collect();
     let mut out = BTreeMap::new();
     let mut bytes = 0;
     // Fetch each document once. Only the at-most-two partial dates carry
     // original projection inputs; interior history transfers daily totals.
-    for boundary in [false, true] {
-        if boundary && edges.is_empty() {
-            continue;
-        }
+    for pass in bucket_cursor_plan(&date_plan) {
+        let boundary = matches!(pass, BucketCursorKind::Partial);
         let dates = if boundary {
             doc! {"$in":&edges}
         } else {
-            doc! {"$gte":(range.from / DAY * DAY) as i64,"$lt":range.to as i64,"$nin":&edges}
+            doc! {"$gte":date_plan.first_seen_day as i64,"$lt":date_plan.end_exclusive as i64,"$nin":&edges}
         };
         let mut projection = doc! {"record":0,"content_sha256":0};
         if !boundary {
@@ -72,27 +70,27 @@ pub async fn read_bucket_page(
                 .transpose()
                 .map_err(unavailable)?
             {
-                bytes += mongodb::bson::serialize_to_vec(&document)
-                    .map_err(unavailable)?
-                    .len();
-                if bytes > 64 * 1024 * 1024 {
-                    return Err(MetricsError::Busy);
-                }
+                bytes = append_page_bytes(
+                    bytes,
+                    mongodb::bson::serialize_to_vec(&document)
+                        .map_err(unavailable)?
+                        .len(),
+                )?;
                 let bucket = if boundary {
                     DayBucket::read_boundary(&document)?
                 } else {
                     DayBucket::read_summary(&document)?
                 };
-                if !group.contains(&bucket.sandbox_id.as_str())
-                    || bucket.day < range.from / DAY * DAY
-                    || bucket.day >= range.to
-                    || out.len() >= ids.len() * DAYS_PER_SANDBOX
-                    || out
-                        .insert((bucket.sandbox_id.clone(), bucket.day), bucket)
-                        .is_some()
-                {
-                    return Err(MetricsError::Unavailable);
-                }
+                validate_page_row(
+                    group,
+                    &bucket.sandbox_id,
+                    range,
+                    bucket.day,
+                    out.len(),
+                    &ids,
+                )?;
+                let prior = out.insert((bucket.sandbox_id.clone(), bucket.day), bucket);
+                confirm_bucket_insert(prior.is_some())?;
             }
         }
     }

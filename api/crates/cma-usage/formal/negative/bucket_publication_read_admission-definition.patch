@@ -1,0 +1,5 @@
+--- a/src/allocation_bucket_publication_spec.rs
++++ b/src/allocation_bucket_publication_spec.rs
+@@ -131,1 +131,1 @@
+-    &&& (result is Query) <==> !over_budget && !invalid && !no_rows
++    &&& (result is Query) ==> !over_budget && !invalid && !no_rows

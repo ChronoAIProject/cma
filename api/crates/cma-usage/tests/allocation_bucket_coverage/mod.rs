@@ -288,3 +288,82 @@ fn boundary_capture_and_validation_preserve_revision_evidence() {
     let bucket = build_covered(&state, &[created, foreign], range, DAY).unwrap();
     assert!(bucket.project_boundary(&state, range).unwrap().is_none());
 }
+
+#[test]
+fn publication_preserves_legacy_version_and_source_fences() {
+    let state = source();
+    let short = Range { from: 0, to: HOUR };
+    let long = Range {
+        from: 0,
+        to: 2 * HOUR,
+    };
+    let history = [observation(&state, 5, 0, HOUR)];
+    let prior = build_covered(&state, &history, long, DAY).unwrap();
+    let next = build_covered(&state, &history, short, DAY).unwrap();
+    let prior_record = prior.document().unwrap();
+    let next_record = next.document().unwrap();
+    assert!(!prior
+        .may_replace(&next, &prior_record, &next_record)
+        .unwrap());
+
+    let mut altered = state.clone();
+    altered.allocation.memory_mib = 256;
+    let mismatched = build_covered(&altered, &history, short, DAY).unwrap();
+    assert!(matches!(
+        next.may_replace(&mismatched, &next_record, &mismatched.document().unwrap()),
+        Err(MetricsError::Unavailable)
+    ));
+
+    let mut changed_digest = next_record.clone();
+    changed_digest.insert("content_sha256", "changed");
+    let mut old = next_record.clone();
+    old.insert("projection_version", 2_i32);
+    assert!(next.may_replace(&next, &old, &changed_digest).unwrap());
+    old.insert("projection_version", 2_i64);
+    assert!(matches!(
+        next.may_replace(&next, &old, &changed_digest),
+        Err(MetricsError::Unavailable)
+    ));
+}
+
+#[test]
+fn retained_summary_checks_bson_width_and_exact_byte_binding() {
+    let state = source();
+    let range = Range { from: 0, to: HOUR };
+    let bucket = build_covered(&state, &[observation(&state, 5, 0, HOUR)], range, DAY).unwrap();
+    let document = bucket.document().unwrap();
+    assert!(DayBucket::read(&document).is_ok());
+
+    let mut wrong_width = document.clone();
+    wrong_width.insert("day", 0_i32);
+    assert!(matches!(
+        DayBucket::read(&wrong_width),
+        Err(MetricsError::Unavailable)
+    ));
+    assert!(matches!(
+        DayBucket::read_summary(&wrong_width),
+        Err(MetricsError::Unavailable)
+    ));
+
+    use mongodb::bson::{spec::BinarySubtype, Binary, Bson};
+    let mut wrong_subtype = document.clone();
+    let payload = wrong_subtype
+        .get_binary_generic("summary_record")
+        .unwrap()
+        .clone();
+    wrong_subtype.insert(
+        "summary_record",
+        Bson::Binary(Binary {
+            subtype: BinarySubtype::BinaryOld,
+            bytes: payload,
+        }),
+    );
+    assert!(matches!(
+        DayBucket::read(&wrong_subtype),
+        Err(MetricsError::Unavailable)
+    ));
+    assert!(matches!(
+        DayBucket::read_summary(&wrong_subtype),
+        Err(MetricsError::Unavailable)
+    ));
+}

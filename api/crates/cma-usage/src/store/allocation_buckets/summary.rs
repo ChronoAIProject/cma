@@ -2,6 +2,11 @@
 use super::*;
 use sha2::{Digest, Sha256};
 
+use crate::allocation_bucket_coverage::boundary_is_absent;
+use crate::allocation_bucket_publication::{
+    check_bucket_schema_version, optional_text_matches, validate_summary_key,
+    validate_summary_length, StoredSummaryKey, SummaryKey,
+};
 use crate::usage_rollups::AllocationEvidence;
 
 #[derive(Serialize, Deserialize)]
@@ -12,6 +17,7 @@ struct BoundEvidence {
 }
 
 impl DayBucket {
+    // formal: core — Write the retained summary and optional revision evidence under the same exact byte cap. | allocation_bucket_publication::validate_summary_length
     pub(super) fn summary_document(&self) -> Result<Document> {
         // Copy only the daily projection: hourly and boundary payloads can be
         // much larger and are deliberately absent from the common read path.
@@ -34,9 +40,7 @@ impl DayBucket {
         };
         summary.validate_summary_fields()?;
         let canonical = mongodb::bson::serialize_to_vec(&summary).map_err(unavailable)?;
-        if canonical.len() > MAX_BUCKET_BYTES {
-            return Err(MetricsError::Busy);
-        }
+        validate_summary_length(canonical.len(), false)?;
         let digest = format!("{:x}", Sha256::digest(&canonical));
         let mut fields = doc! {
             "summary_record": mongodb::bson::Binary {
@@ -51,9 +55,7 @@ impl DayBucket {
                 allocation,
             };
             let bytes = mongodb::bson::serialize_to_vec(&evidence).map_err(unavailable)?;
-            if bytes.len() > MAX_BUCKET_BYTES {
-                return Err(MetricsError::Busy);
-            }
+            validate_summary_length(bytes.len(), false)?;
             fields.extend(doc! {
                 "revision_evidence_sha256": format!("{:x}", Sha256::digest(&bytes)),
                 "revision_evidence_record": mongodb::bson::Binary {
@@ -65,17 +67,17 @@ impl DayBucket {
         Ok(fields)
     }
 
+    // formal: core — Check the typed envelope and bind the decoded summary to the stored key and source identity. | allocation_bucket_publication::validate_summary_key
     pub fn read_summary(document: &Document) -> Result<Self> {
-        if document.get_i64("document_schema_version").ok() != Some(1) {
-            return Err(MetricsError::Unavailable);
-        }
+        check_bucket_schema_version(document.get_i64("document_schema_version").ok())?;
         let canonical = document
             .get_binary_generic("summary_record")
             .map_err(unavailable)?;
-        if canonical.len() > MAX_BUCKET_BYTES
-            || document.get_str("summary_sha256").ok()
-                != Some(format!("{:x}", Sha256::digest(canonical)).as_str())
-        {
+        validate_summary_length(canonical.len(), true)?;
+        if !optional_text_matches(
+            document.get_str("summary_sha256").ok(),
+            &format!("{:x}", Sha256::digest(canonical)),
+        ) {
             return Err(MetricsError::Unavailable);
         }
         // Decode the authenticated bytes once. Reconstructing a BSON tree and
@@ -83,38 +85,53 @@ impl DayBucket {
         let mut summary: Self =
             mongodb::bson::deserialize_from_slice(canonical).map_err(unavailable)?;
         summary.validate_summary_fields()?;
-        if !summary.hours.is_empty()
-            || document.get_str("_id").ok() != Some(summary.key().as_str())
-            || document.get_str("sandbox_id").ok() != Some(summary.sandbox_id.as_str())
-            || document.get_str("owner").ok() != Some(summary.owner.as_str())
-            || document.get_i64("day").ok() != Some(summary.day as i64)
-            || document.get_i64("revision").ok() != Some(summary.revision as i64)
-            || document.get_i64("cutoff").ok() != Some(summary.total.range.to as i64)
-        {
-            return Err(MetricsError::Unavailable);
-        }
+        validate_summary_key(
+            SummaryKey {
+                key: &summary.key(),
+                sandbox_id: &summary.sandbox_id,
+                owner: &summary.owner,
+                day: summary.day as i64,
+                revision: summary.revision as i64,
+                cutoff: summary.total.range.to as i64,
+            },
+            StoredSummaryKey {
+                key: document.get_str("_id").ok(),
+                sandbox_id: document.get_str("sandbox_id").ok(),
+                owner: document.get_str("owner").ok(),
+                day: document.get_i64("day").ok(),
+                revision: document.get_i64("revision").ok(),
+                cutoff: document.get_i64("cutoff").ok(),
+            },
+            summary.hours.len(),
+        )?;
         summary.attach_revision_evidence(document)?;
         Ok(summary)
     }
 
+    // formal: core — Check the original digest bindings before attaching the optional revision evidence. | allocation_bucket_publication::optional_text_matches
     pub(super) fn attach_revision_evidence(&mut self, document: &Document) -> Result<()> {
-        if !document.contains_key("revision_evidence_record")
-            && !document.contains_key("revision_evidence_sha256")
-        {
+        if boundary_is_absent(
+            document.contains_key("revision_evidence_record"),
+            document.contains_key("revision_evidence_sha256"),
+        ) {
             return Ok(());
         }
         let bytes = document
             .get_binary_generic("revision_evidence_record")
             .map_err(unavailable)?;
-        if bytes.len() > MAX_BUCKET_BYTES
-            || document.get_str("revision_evidence_sha256").ok()
-                != Some(format!("{:x}", Sha256::digest(bytes)).as_str())
-        {
+        validate_summary_length(bytes.len(), true)?;
+        if !optional_text_matches(
+            document.get_str("revision_evidence_sha256").ok(),
+            &format!("{:x}", Sha256::digest(bytes)),
+        ) {
             return Err(MetricsError::Unavailable);
         }
         let evidence: BoundEvidence =
             mongodb::bson::deserialize_from_slice(bytes).map_err(unavailable)?;
-        if document.get_str("summary_sha256").ok() != Some(evidence.summary_sha256.as_str()) {
+        if !optional_text_matches(
+            document.get_str("summary_sha256").ok(),
+            &evidence.summary_sha256,
+        ) {
             return Err(MetricsError::Unavailable);
         }
         evidence.allocation.attach(&mut self.total.projection);

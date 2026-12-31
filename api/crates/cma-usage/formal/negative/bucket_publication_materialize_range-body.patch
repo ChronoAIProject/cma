@@ -1,0 +1,5 @@
+--- a/src/allocation_bucket_publication.rs
++++ b/src/allocation_bucket_publication.rs
+@@ -151,1 +151,1 @@
+-    if event_count > 100_000
++    if event_count >= 100_000

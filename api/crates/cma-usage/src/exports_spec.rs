@@ -21,3 +21,5 @@ pub mod allocation_midnight {
 }
 
 pub use crate::allocation_bucket_coverage::*;
+
+pub use crate::allocation_bucket_publication::*;

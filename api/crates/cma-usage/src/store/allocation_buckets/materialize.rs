@@ -1,34 +1,32 @@
 use super::*;
+use crate::allocation_bucket_coverage::retained_event_scope;
+use crate::allocation_bucket_publication::{
+    plan_materialization_range, raw_event_intersects, validate_materialization_events,
+    MaterializationRange,
+};
 use crate::sandbox_usage::UsageEvent;
 
 /// Preserve event fold order, including floating point rounding and gap checks.
+// formal: core — Check the original inputs before folding the selected events in order. | allocation_bucket_publication::validate_materialization_events
 pub fn build_covered(
     state: &SandboxUsage,
     events: &[UsageEvent],
     range: Range,
     queried_to: u64,
 ) -> Result<DayBucket> {
-    if events.len() > 100_000
-        || range.from >= range.to
-        || range.seconds() > DAY
-        || !range.from.is_multiple_of(DAY)
-        || !range.to.is_multiple_of(HOUR)
-        || queried_to < range.to
-        || queried_to > range.from + DAY
-        || events
-            .windows(2)
-            .any(|pair| pair[0].revision >= pair[1].revision)
-        || events.iter().any(|event| {
-            event.revision > state.revision
-                || event.ended_at > state.last_observed_at
-                || event.started_at > event.ended_at
-        })
-    {
-        return Err(MetricsError::Unavailable);
+    match plan_materialization_range(range, queried_to, events.len()) {
+        MaterializationRange::Refuse => return Err(MetricsError::Unavailable),
+        MaterializationRange::DayEndOverflow => {
+            // Preserve the original arithmetic at the point where it is evaluated.
+            let day_end = range.from + DAY;
+            if queried_to > day_end {
+                return Err(MetricsError::Unavailable);
+            }
+        }
+        MaterializationRange::Accept => (),
     }
-    let foreign_scope = events
-        .iter()
-        .any(|e| e.sandbox_id != state.sandbox_id || e.owner != state.owner);
+    validate_materialization_events(state, events)?;
+    let foreign_scope = !retained_event_scope(state, events);
     let projection = |range: Range| {
         // The raw query excludes nonintersecting events before checking owner.
         // Preserve that distinction for corrupt foreign-scope input as well.
@@ -36,9 +34,13 @@ pub fn build_covered(
             events
                 .iter()
                 .filter(|e| {
-                    (e.ended_at > range.from
-                        || (e.started_at == range.from && e.ended_at == range.from))
-                        && e.started_at < range.to
+                    raw_event_intersects(
+                        range,
+                        Range {
+                            from: e.started_at,
+                            to: e.ended_at,
+                        },
+                    )
                 })
                 .cloned()
                 .collect()

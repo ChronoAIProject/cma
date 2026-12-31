@@ -6,6 +6,7 @@ use crate::allocation_bucket_coverage::{
     validate_boundary_payload_size, validate_retained_prefix, BoundaryEvent, BoundarySource,
     PrefixBounds,
 };
+use crate::allocation_bucket_publication::PriorBoundary;
 use crate::sandbox_usage::UsageEvent;
 use mongodb::bson::{spec::BinarySubtype, Binary, Bson};
 use serde::{ser::SerializeSeq, Serializer};
@@ -93,6 +94,14 @@ impl From<BoundaryWire> for Boundary {
 }
 
 impl Boundary {
+    // formal: no decision — Expose the original compact storage inputs for a publication comparison.
+    pub(super) fn publication_input(&self) -> PriorBoundary<'_> {
+        PriorBoundary {
+            source: self.source(),
+            events: &self.events,
+        }
+    }
+
     // formal: no decision — Project the retained cutoff and stored scope observation.
     fn source(&self) -> BoundarySource {
         BoundarySource {

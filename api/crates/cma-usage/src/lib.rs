@@ -6,6 +6,8 @@ mod allocated_evidence;
 
 #[allow(dead_code, reason = "used by reporting storage")]
 mod allocation_bucket_coverage;
+#[allow(dead_code, reason = "used by reporting storage")]
+mod allocation_bucket_publication;
 mod capacity_request;
 mod completeness_uuid;
 #[allow(dead_code, reason = "used by the reporting storage feature")]

@@ -1,0 +1,5 @@
+--- a/src/allocation_bucket_publication_spec.rs
++++ b/src/allocation_bucket_publication_spec.rs
+@@ -70,1 +70,1 @@
+-    &&& (result is Accept) <==> aligned_inputs && queried_to as int <= end <= u64::MAX as int
++    &&& (result is Accept) ==> aligned_inputs && queried_to as int <= end <= u64::MAX as int

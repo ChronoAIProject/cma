@@ -1,0 +1,5 @@
+--- a/src/allocation_bucket_publication.rs
++++ b/src/allocation_bucket_publication.rs
+@@ -261,1 +261,1 @@
+-    if version == Some(1) {
++    if version == Some(2) {
