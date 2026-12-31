@@ -599,6 +599,40 @@ items = [
     "turn_timeout_publication::rules::receipt_write",
 ]
 
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Decode durable Restart acceptance envelopes and their historical outcome records."
+items = [
+    "restart_acceptance_receipt",
+    "restart_acceptance_receipt::decode",
+    "restart_acceptance_receipt::rules",
+    "restart_acceptance_receipt::rules::Header",
+    "restart_acceptance_receipt::rules::Header::Corrupt",
+    "restart_acceptance_receipt::rules::Header::Conflict",
+    "restart_acceptance_receipt::rules::Header::ReadOutcome",
+    "restart_acceptance_receipt::rules::ReceiptKey",
+    "restart_acceptance_receipt::rules::ReceiptKey::subject",
+    "restart_acceptance_receipt::rules::ReceiptKey::operation",
+    "restart_acceptance_receipt::rules::ReceiptKey::key",
+    "restart_acceptance_receipt::rules::StoredKey",
+    "restart_acceptance_receipt::rules::StoredKey::count",
+    "restart_acceptance_receipt::rules::StoredKey::subject",
+    "restart_acceptance_receipt::rules::StoredKey::operation",
+    "restart_acceptance_receipt::rules::StoredKey::key",
+    "restart_acceptance_receipt::rules::HistoricalSource",
+    "restart_acceptance_receipt::rules::HistoricalSource::fields",
+    "restart_acceptance_receipt::rules::HistoricalSource::conversation",
+    "restart_acceptance_receipt::rules::HistoricalSource::runtime",
+    "restart_acceptance_receipt::rules::HistoricalSource::open",
+    "restart_acceptance_receipt::rules::HistoricalSource::close",
+    "restart_acceptance_receipt::rules::HistoricalSource::worktree",
+    "restart_acceptance_receipt::rules::HistoricalSource::workspace",
+    "restart_acceptance_receipt::rules::HistoricalSource::sandbox",
+    "restart_acceptance_receipt::rules::receipt_header",
+    "restart_acceptance_receipt::rules::replay_operation",
+    "restart_acceptance_receipt::rules::historical_source",
+]
+
 [[package.metadata.cma.does_not]]
 check = "person"
 text = "Keep service readiness, migration scheduling and transactions involving multiple domain owners in the application."
