@@ -1,4 +1,6 @@
 //! Captured setup instructions and first-message projection.
+pub mod admitted;
+
 use crate::lifecycle_setup_rules::{setup_kind, SetupKind};
 
 // formal: blocked — String concatenation projects the proved setup kind and desktop suffix | lifecycle_setup::setup_messages_preserve_stored_bytes

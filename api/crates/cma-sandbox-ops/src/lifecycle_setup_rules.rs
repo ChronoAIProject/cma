@@ -61,3 +61,61 @@ pub fn first_message_source(
         FirstMessageSource::None
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub enum SetupBehavior {
+    Legacy,
+    PromptRepository,
+    ManagedRepository,
+    RepositoryChoice,
+    PublicRepository,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum FirstMessage<'a> {
+    Recorded(&'a str),
+    LegacyBuilder,
+    None,
+}
+
+// Rule — Preserve the exact recorded first message and allow historical rebuilding only for ordinary repository profiles.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures admitted_first_message_source_rule(initial, captured, behavior, result)))]
+pub fn admitted_first_message_source<'a>(
+    initial: Option<&'a str>,
+    captured: Option<&'a str>,
+    behavior: SetupBehavior,
+) -> FirstMessage<'a> {
+    let captured_only = matches!(
+        behavior,
+        SetupBehavior::RepositoryChoice | SetupBehavior::PublicRepository
+    );
+    let source = first_message_source(
+        initial.is_some(),
+        captured.is_some(),
+        captured_only,
+        !matches!(behavior, SetupBehavior::Legacy),
+    );
+    match (source, initial, captured) {
+        (FirstMessageSource::Initial, Some(message), _)
+        | (FirstMessageSource::Captured, _, Some(message)) => FirstMessage::Recorded(message),
+        (FirstMessageSource::LegacyBuilder, _, _) => FirstMessage::LegacyBuilder,
+        _ => FirstMessage::None,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum MessagePurpose {
+    Setup,
+    Task,
+}
+
+// Rule — The explicitly supplied message is a Task. An implicit message can only be Setup.
+#[cfg_attr(verus_keep_ghost, verus_spec(purpose => ensures admitted_first_message_purpose_rule(initial, purpose)))]
+pub fn admitted_first_message_purpose(initial: Option<&str>) -> MessagePurpose {
+    if initial.is_some() {
+        MessagePurpose::Task
+    } else {
+        MessagePurpose::Setup
+    }
+}

@@ -1,4 +1,8 @@
 use crate::store::LifecycleBehavior;
+use cma_sandbox_ops::lifecycle_setup;
+use cma_sandbox_ops::lifecycle_setup_rules::{
+    admitted_first_message_purpose, MessagePurpose, SetupBehavior,
+};
 use cma_sandbox_ops::lifecycle_validation_rules::{
     lifecycle_context, lifecycle_identifier, lifecycle_message, lifecycle_name,
     lifecycle_repository_ref, lifecycle_repository_url, lifecycle_service_append,
@@ -11,16 +15,63 @@ use layer1_public::rest::{
 use layer2_core::profiles::{
     AgentProfileContent, PermissionLevel, SkillRef, SkillSource, ThinkingEffort, WorkspaceLocation,
 };
-use layer2_core::sandbox::{AgentServiceError, SandboxServiceError, WorkspaceServiceError};
+use layer2_core::sandbox::{
+    AgentServiceError, FirstMessagePurpose, SandboxServiceError, WorkspaceServiceError,
+};
 use url::Url;
 
-#[path = "agent_lifecycle_validation/setup.rs"]
-mod setup;
+// formal: blocked — Keep the Layer 1 repository's original JSON encoding for the setup builder.
+fn repository_json(request: &AgentLifecycleCreateRequest) -> Option<String> {
+    // JSON quotation keeps user-supplied URL/ref data distinct from instructions.
+    request
+        .repository
+        .as_ref()
+        .map(|repository| serde_json::to_string(repository).expect("repository is serializable"))
+}
+
+// formal: core — Supply the Layer 1 fields to the Ops setup builder.
+pub(super) fn setup_message(request: &AgentLifecycleCreateRequest) -> String {
+    lifecycle_setup::setup_message_for(
+        false,
+        request.machine_included,
+        repository_json(request).as_deref(),
+    )
+}
+
+// formal: core — Supply the Layer 1 machine flag for the public repository builder.
+pub(super) fn public_repository_setup_message(request: &AgentLifecycleCreateRequest) -> String {
+    lifecycle_setup::setup_message_for(true, request.machine_included, None)
+}
+
 #[cfg(test)]
-pub(super) use setup::first_message;
-pub(super) use setup::{
-    admitted_first_message, first_message_purpose, public_repository_setup_message, setup_message,
-};
+pub(super) fn first_message(request: &AgentLifecycleCreateRequest) -> String {
+    lifecycle_setup::first_message(repository_json(request).as_deref())
+}
+
+// formal: blocked — Borrow the exact stored behavior and optional messages and supply the lazy Layer 1 repository codec for the Ops source rule.
+pub(super) fn admitted_first_message(input: &crate::store::LifecycleInput) -> Option<String> {
+    let behavior = match input.behavior {
+        LifecycleBehavior::Legacy => SetupBehavior::Legacy,
+        LifecycleBehavior::PromptRepository => SetupBehavior::PromptRepository,
+        LifecycleBehavior::ManagedRepository => SetupBehavior::ManagedRepository,
+        LifecycleBehavior::RepositoryChoice => SetupBehavior::RepositoryChoice,
+        LifecycleBehavior::PublicRepository => SetupBehavior::PublicRepository,
+    };
+    lifecycle_setup::admitted::admitted_first_message(
+        input.request.initial_message.as_deref(),
+        input.setup_message.as_deref(),
+        behavior,
+        || repository_json(&input.request),
+    )
+}
+
+// formal: core — Convert the purpose selected by Ops to the original Sandbox record tag.
+pub(super) fn first_message_purpose(request: &AgentLifecycleCreateRequest) -> FirstMessagePurpose {
+    match admitted_first_message_purpose(request.initial_message.as_deref()) {
+        MessagePurpose::Task => FirstMessagePurpose::Task,
+        MessagePurpose::Setup => FirstMessagePurpose::Setup,
+    }
+}
 
 pub(super) fn initial_title(request: &AgentLifecycleCreateRequest) -> Option<String> {
     match request.title_mode {

@@ -1,0 +1,12 @@
+--- a/src/lifecycle_setup_rules_spec.rs
++++ b/src/lifecycle_setup_rules_spec.rs
+@@ -21,3 +21,3 @@
+     let old_repository = behavior is PromptRepository || behavior is ManagedRepository;
+-    match result {
++    initial is Some || (match result {
+         FirstMessage::Recorded(message) =>
+@@ -28,3 +28,3 @@
+             initial is None && (behavior is Legacy || (captured is None && !old_repository)),
+-    }
++    })
+ }

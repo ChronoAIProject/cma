@@ -60,3 +60,67 @@ fn setup_messages_preserve_stored_bytes() {
     )));
     assert!(desktop.ends_with("wait for a user task before interacting with the desktop."));
 }
+
+#[test]
+fn admitted_setup_preserves_source_bytes_and_lazy_fallback() {
+    use cma_sandbox_ops::lifecycle_setup::admitted::admitted_first_message;
+    use std::cell::Cell;
+
+    let calls = Cell::new(0);
+    let repository_json = || {
+        calls.set(calls.get() + 1);
+        Some(r#"{"url":"https://github.com/chronoproject/example","reference":"main"}"#.to_owned())
+    };
+    let task = "Owner's first task\n";
+    let saved = "Captured setup\nKeep every byte.\n";
+
+    for behavior in [
+        SetupBehavior::Legacy,
+        SetupBehavior::PromptRepository,
+        SetupBehavior::ManagedRepository,
+        SetupBehavior::RepositoryChoice,
+        SetupBehavior::PublicRepository,
+    ] {
+        assert_eq!(
+            admitted_first_message(Some(task), Some(saved), behavior, repository_json).as_deref(),
+            Some(task),
+        );
+    }
+    assert_eq!(
+        admitted_first_message(
+            None,
+            Some(saved),
+            SetupBehavior::RepositoryChoice,
+            repository_json
+        )
+        .as_deref(),
+        Some(saved),
+    );
+    assert_eq!(
+        admitted_first_message(None, None, SetupBehavior::PublicRepository, repository_json),
+        None,
+    );
+    assert_eq!(
+        admitted_first_message(None, Some(saved), SetupBehavior::Legacy, repository_json),
+        None,
+    );
+    assert_eq!(calls.get(), 0);
+
+    let rebuilt = admitted_first_message(
+        None,
+        None,
+        SetupBehavior::ManagedRepository,
+        repository_json,
+    )
+    .unwrap();
+    assert!(rebuilt.contains("The user selected this GitHub repository: {\"url\":\"https://github.com/chronoproject/example\",\"reference\":\"main\"}."));
+    assert_eq!(calls.get(), 1);
+    assert!(matches!(
+        admitted_first_message_purpose(Some(task)),
+        MessagePurpose::Task
+    ));
+    assert!(matches!(
+        admitted_first_message_purpose(None),
+        MessagePurpose::Setup
+    ));
+}

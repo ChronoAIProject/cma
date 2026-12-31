@@ -4,4 +4,4 @@
  ) -> bool {
 -    matches <==> (match (recorded, observed) {
 +    matches || !(match (recorded, observed) {
-         (Some(recorded), Some(observed)) => lease_facts(recorded) == lease_facts(observed),
+         (Some(recorded), Some(observed)) => cma_sandbox_domain::lease::lease_facts(recorded)

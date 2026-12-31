@@ -7,15 +7,15 @@ pub open spec fn startup_binding_route_rule(
     route: BindingRoute,
 ) -> bool {
     let resume = status is Reviving && !has_runtime;
-    let admit = status is Paused;
+    let paused = status is Paused;
     let retire = status is Failed || status is Retiring || status is Retired || !has_runtime;
     let image = status is Rotating && operation is Some && operation.unwrap() is UpdateSandboxImage;
     match route {
         BindingRoute::ResumeRevive => resume,
-        BindingRoute::AdmitRevive => admit,
-        BindingRoute::RetireHold => !resume && !admit && retire,
+        BindingRoute::AdmitRevive => paused,
+        BindingRoute::RetireHold => !resume && !paused && retire,
         BindingRoute::KeepImageHold => has_runtime && image,
-        BindingRoute::Inspect => !resume && !admit && !retire && !image,
+        BindingRoute::Inspect => !resume && !paused && !retire && !image,
     }
 }
 
@@ -41,7 +41,8 @@ pub open spec fn startup_observed_lease_matches_rule(
     matches: bool,
 ) -> bool {
     matches <==> (match (recorded, observed) {
-        (Some(recorded), Some(observed)) => lease_facts(recorded) == lease_facts(observed),
+        (Some(recorded), Some(observed)) => cma_sandbox_domain::lease::lease_facts(recorded)
+            == cma_sandbox_domain::lease::lease_facts(observed),
         (None, None) => true,
         _ => false,
     })

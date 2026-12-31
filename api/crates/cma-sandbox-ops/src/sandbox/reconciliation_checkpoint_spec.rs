@@ -48,28 +48,6 @@ pub open spec fn reconciliation_scope_rule(
         == (observed.member_instance_id@, observed.protocol, observed.placement_revision, observed.buckets@))
 }
 
-pub proof fn compare_reflects_less(left: Seq<u8>, right: Seq<u8>, order: Ordering)
-    requires cma_types::content_digest::order::cmp_rule(left, right, order),
-    ensures (order is Less) <==> cma_types::content_digest::order::lex_less(left, right),
-{
-    use cma_types::content_digest::order::{first_difference, lex_less, symbol};
-    if !(order is Less) && lex_less(left, right) {
-        let i = choose|i: int| first_difference(left, right, i);
-        if order is Equal {
-            assert(left == right);
-            assert(symbol(left, i) == symbol(right, i));
-        } else {
-            let j = choose|j: int| first_difference(right, left, j);
-            if i < j {
-                assert(symbol(right, i) == symbol(left, i));
-            } else if j < i {
-                assert(symbol(left, j) == symbol(right, j));
-            }
-        }
-        assert(false);
-    }
-}
-
 pub open spec fn startup_page_row_rule(
     previous: Option<&[u8]>, id: &[u8], scope: &WorkScope<'_>, shard: u16, allowed: bool,
 ) -> bool {

@@ -1,0 +1,7 @@
+--- a/src/lifecycle_setup_rules.rs
++++ b/src/lifecycle_setup_rules.rs
+@@ -115,3 +115,3 @@
+ pub fn admitted_first_message_purpose(initial: Option<&str>) -> MessagePurpose {
+-    if initial.is_some() {
++    if initial.is_none() {
+         MessagePurpose::Task

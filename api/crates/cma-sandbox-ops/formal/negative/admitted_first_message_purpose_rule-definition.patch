@@ -1,0 +1,7 @@
+--- a/src/lifecycle_setup_rules_spec.rs
++++ b/src/lifecycle_setup_rules_spec.rs
+@@ -34,3 +34,3 @@
+ ) -> bool {
+-    purpose is Task <==> initial is Some
++    purpose is Task ==> initial is Some
+ }

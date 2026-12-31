@@ -1,7 +1,7 @@
 --- a/src/sandbox/reconciliation_checkpoint.rs
 +++ b/src/sandbox/reconciliation_checkpoint.rs
 @@ -136,3 +136,3 @@
-         }
+         prove_less_order!(previous, id, order);
 -        if !matches!(order, Ordering::Less) {
 +        if matches!(order, Ordering::Greater) {
              return false;

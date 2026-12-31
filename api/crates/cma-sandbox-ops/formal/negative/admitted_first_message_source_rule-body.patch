@@ -1,0 +1,7 @@
+--- a/src/lifecycle_setup_rules.rs
++++ b/src/lifecycle_setup_rules.rs
+@@ -101,3 +101,3 @@
+         | (FirstMessageSource::Captured, _, Some(message)) => FirstMessage::Recorded(message),
+-        (FirstMessageSource::LegacyBuilder, _, _) => FirstMessage::LegacyBuilder,
++        (FirstMessageSource::LegacyBuilder, _, _) => FirstMessage::None,
+         _ => FirstMessage::None,

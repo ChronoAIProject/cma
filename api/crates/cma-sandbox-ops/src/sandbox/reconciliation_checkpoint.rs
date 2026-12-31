@@ -9,6 +9,37 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 include!("reconciliation_checkpoint_spec.rs");
 
+// Verus uses the same lexicographic argument at both cursor comparisons.
+macro_rules! prove_less_order {
+    ($left:ident, $right:ident, $order:ident) => {
+        #[cfg(verus_keep_ghost)]
+        ::vstd::prelude::proof! {
+            use cma_types::content_digest::order::{first_difference, lex_less, symbol};
+
+            let left = $left@;
+            let right = $right@;
+            let order = $order;
+            assert((order is Less) <==> lex_less(left, right)) by {
+                if !(order is Less) && lex_less(left, right) {
+                    let i = choose|i: int| first_difference(left, right, i);
+                    if order is Equal {
+                        assert(left == right);
+                        assert(symbol(left, i) == symbol(right, i));
+                    } else {
+                        let j = choose|j: int| first_difference(right, left, j);
+                        if i < j {
+                            assert(symbol(right, i) == symbol(left, i));
+                        } else if j < i {
+                            assert(symbol(left, j) == symbol(right, j));
+                        }
+                    }
+                    assert(false);
+                }
+            }
+        }
+    };
+}
+
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub enum StoredPosition<'a> {
     Null,
@@ -69,10 +100,7 @@ pub fn advance_checkpoint(
     let left = previous.after;
     let right = next.after;
     let order = compare(left, right);
-    #[cfg(verus_keep_ghost)]
-    ::vstd::prelude::proof! {
-        compare_reflects_less(left@, right@, order);
-    }
+    prove_less_order!(left, right, order);
     matches!(order, Ordering::Less)
 }
 
@@ -130,10 +158,7 @@ pub fn startup_page_row(
 ) -> bool {
     if let Some(previous) = previous {
         let order = compare(previous, id);
-        #[cfg(verus_keep_ghost)]
-        ::vstd::prelude::proof! {
-            compare_reflects_less(previous@, id@, order);
-        }
+        prove_less_order!(previous, id, order);
         if !matches!(order, Ordering::Less) {
             return false;
         }

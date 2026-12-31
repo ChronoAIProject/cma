@@ -8,8 +8,6 @@ use cma_sandbox_domain::{
 use crate::{review_rules::StartupFailure, rules::same_runtime_identity};
 
 #[cfg(verus_keep_ghost)]
-use cma_sandbox_domain::lease::lease_facts;
-#[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 include!("reconciliation_startup_binding_rules_spec.rs");
