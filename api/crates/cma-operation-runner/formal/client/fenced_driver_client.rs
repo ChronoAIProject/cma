@@ -43,7 +43,7 @@ pub fn check_startup_ready_confirmation(action: StartupReadyAction) {
         && replaced == Ok(StartupReadbackConfirmed::Superseded)
         && aborted == Err(StartupReadyRefusal::Aborted)
         && unresolved == Err(StartupReadyRefusal::Unresolved);
-    let ghost original = (outcome matches Ok(StartupReadbackConfirmed::Applied(()))) <==> action is ActivateThenNotify;
+    let ghost original = (outcome == Ok(StartupReadbackConfirmed::Applied(()))) <==> action is ActivateThenNotify;
     assert(writes && refusals && original); // checks startup_ready_confirmation_result with check_startup_ready_confirmation in fenced_timeout::driver::startup_ready_confirmation_preserves_first_commit_and_replay
 }
 
