@@ -1112,6 +1112,42 @@ pub fn receiver_grant_matches(
     }
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OperationGrantRoute {
+    CheckReviveReplacement,
+    CheckRetainedReceiver,
+    CheckImageGeneration,
+    Admit,
+    Refuse,
+}
+
+/// Rule — A retained Revive checks replacement identity only at the admitted generation.
+/// Other retained targets check the receiver, image allocations check their leg, and ordinary allocations need exact generation.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures operation_grant_route_result(kind, target, admitted, observed, result)))]
+pub fn operation_grant_route(
+    kind: MajorOpKind,
+    target: &QuiescenceTarget,
+    admitted: u64,
+    observed: u64,
+) -> OperationGrantRoute {
+    match target {
+        QuiescenceTarget::RetainedRuntime { .. } => match kind {
+            MajorOpKind::ReviveSandbox if observed == admitted => {
+                OperationGrantRoute::CheckReviveReplacement
+            }
+            MajorOpKind::ReviveSandbox => OperationGrantRoute::Refuse,
+            _ => OperationGrantRoute::CheckRetainedReceiver,
+        },
+        QuiescenceTarget::Allocation { .. } => match kind {
+            MajorOpKind::UpdateSandboxImage => OperationGrantRoute::CheckImageGeneration,
+            _ if observed == admitted => OperationGrantRoute::Admit,
+            _ => OperationGrantRoute::Refuse,
+        },
+        QuiescenceTarget::AgentSlot { .. } => OperationGrantRoute::Refuse,
+    }
+}
+
 /// Rule — The lease bounds both phases. The operation budget also bounds execution. Equality with server time has expired.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures receiver_operation_expiry_result(phase, lease_until_ms, deadline_at_ms, server_now_ms, result)))]
 pub fn receiver_operation_expiry(

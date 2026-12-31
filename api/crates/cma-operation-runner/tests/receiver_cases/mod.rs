@@ -1,5 +1,6 @@
 use cma_operation_runner::fenced_timeout::{OperationResource, ProviderObjectVersion, QuiescenceTarget};
 use cma_operation_runner::receiver::{active_grant_numbers_match, active_image_update_source_matches, allocated_home_route, takeover_operation_scope, undispatched_create_scope, AllocatedHomeRoute};
+use cma_operation_runner::receiver::{operation_grant_route, OperationGrantRoute};
 use cma_sandbox_domain::runtime_binding::RuntimeBinding;
 use cma_operation_runner::ownership::OwnerIdentity;
 use cma_operation_runner::receiver::{
@@ -1462,6 +1463,28 @@ fn takeover_reads_follow_operation_before_retained_fallback() {
         (ProvisionSandbox, &slot, TakeoverRead::NoReceiver),
     ] {
         assert_eq!(takeover_read(operation, target), expected);
+    }
+}
+
+#[test]
+fn operation_grants_route_the_exact_target_and_generation() {
+    use MajorOpKind::{ClaimPreparedSandbox, ReviveSandbox, UpdateSandboxImage};
+    use OperationGrantRoute::*;
+
+    let retained = takeover_test_retained();
+    let allocation = takeover_test_allocation(true, false);
+    let slot = takeover_test_agent();
+
+    for (kind, target, observed, expected) in [
+        (ReviveSandbox, &retained, 2, CheckReviveReplacement),
+        (ReviveSandbox, &retained, 3, Refuse),
+        (UpdateSandboxImage, &retained, 3, CheckRetainedReceiver),
+        (UpdateSandboxImage, &allocation, 3, CheckImageGeneration),
+        (ClaimPreparedSandbox, &allocation, 2, Admit),
+        (ClaimPreparedSandbox, &allocation, 3, Refuse),
+        (ReviveSandbox, &slot, 2, Refuse),
+    ] {
+        assert_eq!(operation_grant_route(kind, target, 2, observed), expected);
     }
 }
 

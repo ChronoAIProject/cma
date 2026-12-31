@@ -614,6 +614,13 @@ fn committed_receiver_grant_requires_the_exact_pinned_identity() {
 
     let refused = [
         ReceiverTarget {
+            runtime: layer3_adapter::wire::v4::RuntimeIdentity {
+                generation: target.runtime.generation + 1,
+                ..target.runtime.clone()
+            },
+            ..target.clone()
+        },
+        ReceiverTarget {
             member: "another-member".into(),
             ..target.clone()
         },

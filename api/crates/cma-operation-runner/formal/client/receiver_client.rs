@@ -1,5 +1,6 @@
 use cma_operation_runner::fenced_timeout::{OperationResource, ProviderObjectVersion, QuiescenceTarget};
 use cma_operation_runner::receiver::{active_grant_numbers_match, active_image_update_source_matches, allocated_home_route, takeover_operation_scope, undispatched_create_scope, AllocatedHomeRoute};
+use cma_operation_runner::receiver::operation_grant_route;
 use cma_sandbox_domain::runtime_binding::RuntimeBinding;
 use cma_operation_runner::receiver::{provider_object_frame_matches, receiver_claim_context_matches, ReceiverQuiescence, ReceiverResource};
 use cma_operation_runner::receiver::{
@@ -1635,6 +1636,23 @@ pub fn check_takeover_read(operation: MajorOpKind, target: &QuiescenceTarget) {
     assert(result is AllocatedCreate ==> target is Allocation
         && (operation is ClaimPreparedSandbox || (operation is ProvisionSandbox && !cold_target)));
     assert(target is AgentSlot && !(operation is ReviveSandbox) ==> result is NoReceiver);
+}
+
+pub fn check_operation_grant_route(kind: MajorOpKind, target: &QuiescenceTarget, admitted: u64, observed: u64) {
+    let retained = QuiescenceTarget::RetainedRuntime {
+        runtime_id: String::new(), boot_id: String::new(), home_identity: String::new(),
+    };
+    let mismatch = operation_grant_route(MajorOpKind::ReviveSandbox, &retained, 2, 3);
+    let exact = operation_grant_route(MajorOpKind::ReviveSandbox, &retained, 2, 2);
+    assert(exact is CheckReviveReplacement);
+    let actual = operation_grant_route(kind, target, admitted, observed);
+    let ghost replacement = kind is ReviveSandbox && target is RetainedRuntime;
+    let ghost admitted_replacement = (actual is CheckReviveReplacement) == (replacement && admitted == observed);
+    assert((mismatch is Refuse, admitted_replacement) == (true, true)); // checks operation_grant_route_result with check_operation_grant_route in receiver_cases::operation_grants_route_the_exact_target_and_generation
+    assert((actual is CheckRetainedReceiver) == (target is RetainedRuntime && !replacement));
+    assert((actual is CheckImageGeneration) == (target is Allocation && kind is UpdateSandboxImage));
+    assert((actual is Admit) == (target is Allocation && !(kind is UpdateSandboxImage) && admitted == observed));
+    assert(target is AgentSlot ==> actual is Refuse);
 }
 
 pub fn check_receiver_challenge(observed: ReceiverChallenge) {

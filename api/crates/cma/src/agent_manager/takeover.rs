@@ -5,16 +5,16 @@ use crate::sandbox::worker::{
 };
 use crate::store::ActiveReceiverPurpose;
 use cma_operation_runner::receiver::{
-    image_update_grant_generation_matches, receiver_challenge_admission, receiver_grant_matches,
-    receiver_readback_plan, ChallengeAdmission, ReceiverChallenge, ReceiverGrantCustody,
-    ReceiverGrantObservation, ReceiverReadbackPlan,
+    image_update_grant_generation_matches, operation_grant_route, receiver_challenge_admission,
+    receiver_grant_matches, receiver_readback_plan, ChallengeAdmission, OperationGrantRoute,
+    ReceiverChallenge, ReceiverGrantCustody, ReceiverGrantObservation, ReceiverReadbackPlan,
 };
 use cma_operation_runner::routing::takeover_scope_contains;
 #[cfg(test)]
 use layer2_core::agent_ownership::PROTOCOL_VERSION;
 use layer2_core::{
     agent_ownership::WorkScope,
-    sandbox::{lifecycle::MajorOpKind, store::SandboxStoreError, Sandbox, SandboxStatus},
+    sandbox::{store::SandboxStoreError, Sandbox, SandboxStatus},
     sandbox_shard_id, SandboxId,
 };
 use layer3_adapter::{
@@ -60,7 +60,7 @@ impl CustodyRequest<'_> {
         }
     }
 
-    // formal: blocked — The runner matches durable grant identity. Comparing reconstructed legacy runtime targets still requires the decoded aggregate. | committed_receiver_grant_requires_the_exact_pinned_identity
+    // formal: blocked — Use receiver::operation_grant_route after the durable identity check. The legacy Runtime target comparison still uses the decoded Sandbox aggregate. | committed_receiver_grant_requires_the_exact_pinned_identity
     fn matches(&self, grant: &ReceiverGrant) -> bool {
         let custody = match self {
             Self::Operation(ctx) => ReceiverGrantCustody::Operation {
@@ -88,34 +88,32 @@ impl CustodyRequest<'_> {
             return false;
         }
         match self {
-            Self::Operation(ctx) => match &ctx.quiescence_target {
-                QuiescenceTarget::RetainedRuntime { .. }
-                    if ctx.lease.op_kind == MajorOpKind::ReviveSandbox =>
-                {
-                    grant.target.runtime.generation == ctx.runtime_generation
-                        && ReceiverTarget::matches_revive_replacement(
-                            ctx,
-                            grant.target.handle.as_str(),
-                            &grant.target.runtime.boot_id,
-                            &grant.target.runtime.home_identity,
-                        )
+            Self::Operation(ctx) => match operation_grant_route(
+                ctx.lease.op_kind,
+                &ctx.quiescence_target,
+                ctx.runtime_generation,
+                grant.target.runtime.generation,
+            ) {
+                OperationGrantRoute::CheckReviveReplacement => {
+                    ReceiverTarget::matches_revive_replacement(
+                        ctx,
+                        grant.target.handle.as_str(),
+                        &grant.target.runtime.boot_id,
+                        &grant.target.runtime.home_identity,
+                    )
                 }
-                QuiescenceTarget::RetainedRuntime { .. } => {
+                OperationGrantRoute::CheckRetainedReceiver => {
                     ReceiverTarget::retained_operation(ctx).as_ref() == Some(&grant.target)
                 }
-                QuiescenceTarget::Allocation { .. }
-                    if ctx.lease.op_kind == MajorOpKind::UpdateSandboxImage =>
-                {
+                OperationGrantRoute::CheckImageGeneration => {
                     image_update_grant_generation_matches(
                         ctx.lease.phase,
                         ctx.runtime_generation,
                         grant.target.runtime.generation,
                     )
                 }
-                QuiescenceTarget::Allocation { .. } => {
-                    grant.target.runtime.generation == ctx.runtime_generation
-                }
-                QuiescenceTarget::AgentSlot { .. } => false,
+                OperationGrantRoute::Admit => true,
+                OperationGrantRoute::Refuse => false,
             },
             Self::Active { sandbox, .. } => {
                 ReceiverTarget::active(sandbox, &grant.target.member, grant.target.epoch)

@@ -758,6 +758,20 @@ pub open spec fn receiver_operation_expiry_result(phase: OpExecPhase, lease_unti
     }
 }
 
+pub open spec fn operation_grant_route_result(
+    kind: MajorOpKind, target: &QuiescenceTarget, admitted: u64, observed: u64, result: OperationGrantRoute,
+) -> bool {
+    let replacement = kind is ReviveSandbox && target is RetainedRuntime;
+    let retained = target is RetainedRuntime && !replacement;
+    let image = kind is UpdateSandboxImage && target is Allocation;
+    let allocation = target is Allocation && !image;
+    (result is CheckReviveReplacement <==> replacement && observed == admitted)
+        && (result is CheckRetainedReceiver <==> retained)
+        && (result is CheckImageGeneration <==> image)
+        && (result is Admit <==> allocation && observed == admitted)
+        && (result is Refuse <==> target is AgentSlot || ((replacement || allocation) && observed != admitted))
+}
+
 pub open spec fn receiver_remaining_ms_result(expires_at_ms: i64, server_now_ms: i64, result: Option<u64>) -> bool {
     let remaining = expires_at_ms as int - server_now_ms as int;
     (result is Some <==> 0 <= remaining <= i64::MAX)
