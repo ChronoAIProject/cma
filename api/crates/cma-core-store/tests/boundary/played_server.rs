@@ -82,7 +82,7 @@ impl Script {
     }
 }
 
-/// Start the server and connect one client to it.
+/// Start the server and connect one client to it, bound to its database as the application binds it.
 pub(super) async fn start() -> (Client, Server) {
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
     let address = listener.local_addr().unwrap();
@@ -94,7 +94,9 @@ pub(super) async fn start() -> (Client, Server) {
         }
     });
     let options = ClientOptions::parse(format!("mongodb://{address}/")).await;
-    (Client::with_options(options.unwrap()).unwrap(), server)
+    let mut options = options.unwrap();
+    cma_kit_mongo::session::bind(&mut options, DATABASE);
+    (Client::with_options(options).unwrap(), server)
 }
 
 async fn serve(mut socket: TcpStream, server: Server) {

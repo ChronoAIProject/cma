@@ -335,6 +335,13 @@ pub(super) fn answer<T>(result: Applied<T>) -> &'static str {
         Ok(_) => "stored",
         Err(TransactionLogError::Domain(SandboxStoreError::Conflict)) => "conflict",
         Err(TransactionLogError::Domain(SandboxStoreError::NotFound)) => "absent",
+        Err(TransactionLogError::Domain(SandboxStoreError::Unavailable(detail))) => {
+            if detail.contains("no exact original segmented publication receipt") {
+                "unproved"
+            } else {
+                "unavailable"
+            }
+        }
         Err(TransactionLogError::Domain(_)) => "refused",
         Err(TransactionLogError::Driver(_)) => "driver",
     }

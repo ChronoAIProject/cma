@@ -255,9 +255,9 @@ async fn a_replayed_publication_on_segments_needs_its_receipt() {
     let answer = stored(&Authority::Live, legacy.clone(), None, &next, Some(&change)).await;
     assert_eq!(answer, ("stored", fence.clone(), false));
     let segmented = in_segments(legacy);
-    // The receipt is asked for, and this server does not answer.
+    // The receipt is asked for, and this server does not answer. That is no missing receipt.
     let answer = stored(&Authority::Live, segmented, None, &next, Some(&change)).await;
-    assert_eq!(answer, ("driver", fence, false));
+    assert_eq!(answer, ("unavailable", fence, false));
 }
 
 #[tokio::test]
