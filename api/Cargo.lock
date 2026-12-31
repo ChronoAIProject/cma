@@ -851,9 +851,11 @@ name = "cma-notifications"
 version = "0.1.0"
 dependencies = [
  "async-trait",
+ "base64 0.22.1",
  "cma-kit-mongo",
  "cma-types",
  "mongodb",
+ "ring",
  "serde",
  "serde_json",
  "tokio",

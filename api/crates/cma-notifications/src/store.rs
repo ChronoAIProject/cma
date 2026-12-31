@@ -32,7 +32,12 @@ use crate::{
 };
 
 mod automatic;
+mod commit_order;
 pub use automatic::AutomaticNotifications;
+pub use commit_order::NotificationCommitOrder;
+mod inbox;
+mod inbox_token;
+pub use inbox::{InboxEntry, InboxPage};
 mod records;
 use records::{
     command_key, item_audience, preview_key, withdrawal_key, AdminItem, CommandRow, PreviewRow,
@@ -63,6 +68,23 @@ pub trait AdminAuthority: Send + Sync {
     ) -> mongodb::error::Result<Option<(String, i64)>>;
 }
 
+/// Read-only standing in the same snapshot as the authenticated inbox.
+#[async_trait]
+pub trait InboxAuthority: AdminAuthority {
+    async fn standing(
+        &self,
+        subject: &SubjectId,
+        session: &mut ClientSession,
+    ) -> mongodb::error::Result<RecipientStanding>;
+
+    /// Resolve current ownership and presentation fields for an automatic notice.
+    async fn automatic_copy(
+        &self, subject: &SubjectId, kind: &str, object: &str, cause: &mongodb::bson::Bson,
+        session: &mut ClientSession,
+    ) -> mongodb::error::Result<Option<(String, Option<service::NotificationLink>)>>;
+
+}
+
 pub struct MongoNotifications {
     client: Client,
     items: Collection<AdminItem>,
@@ -70,7 +92,14 @@ pub struct MongoNotifications {
     previews: Collection<PreviewRow>,
     commands: Collection<CommandRow>,
     receipts: Collection<Document>,
+    read_state: Collection<Document>,
     authority: Arc<dyn AdminAuthority>,
+}
+
+pub struct MongoInbox {
+    store: MongoNotifications,
+    authority: Arc<dyn InboxAuthority>,
+    page_tokens: inbox_token::PageTokens,
 }
 
 /// Declarative indexes for the leased migration runner.
@@ -106,6 +135,8 @@ pub fn notification_indexes() -> [(&'static str, Vec<IndexModel>); 4] {
                 expiry.clone(),
                 index(&schema.inbox),
                 index(&[schema.sender]),
+                index(&[("recipient", 1), ("personal_number", 1)]),
+                index(&[(commit_order::ORDER_FIELD, -1), (commit_order::ORDER_ID, -1)]),
             ],
         ),
         (
@@ -116,7 +147,14 @@ pub fn notification_indexes() -> [(&'static str, Vec<IndexModel>); 4] {
                 index(&[schema.recipient]),
             ],
         ),
-        (state.read_state, Vec::new()),
+        (
+            state.read_state,
+            vec![
+                index(&state.sparse_read_marks),
+                index(&[("subject", 1), ("personal_number", 1)]),
+                expiry.clone(),
+            ],
+        ),
         (state.receipts, vec![receipt_identity, expiry]),
     ]
 }
@@ -133,6 +171,7 @@ impl MongoNotifications {
             allocator: items.clone_with_type(),
             commands: previews.clone_with_type(),
             receipts: majority_collection(database, notification_state_schema().receipts),
+            read_state: majority_collection(database, notification_state_schema().read_state),
             items,
             previews,
             authority,

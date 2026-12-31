@@ -1,0 +1,7 @@
+--- a/src/inbox_spec.rs
++++ b/src/inbox_spec.rs
+@@ -100,3 +100,3 @@
+     } else {
+-        result is None
++        true
+     }

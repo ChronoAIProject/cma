@@ -1,0 +1,7 @@
+--- a/src/inbox_spec.rs
++++ b/src/inbox_spec.rs
+@@ -134,3 +134,3 @@
+     match observed {
+-        None => result == Some(1),
++        None => result is Some,
+         Some((owner, prior)) if owner@ == subject@ && 0 < prior < i64::MAX =>

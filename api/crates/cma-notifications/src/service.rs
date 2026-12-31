@@ -57,6 +57,7 @@ pub enum NotificationLink {
     Sandbox(SandboxId),
     Agent(AgentId),
     PlatformSettings,
+    Usage,
 }
 
 /// An administrator supplies plain text and an optional typed destination.

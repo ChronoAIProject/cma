@@ -321,7 +321,11 @@ pub fn check_notification_state_schema() {
         && schema.receipt_identity@[3].0@ == "credential_class"@;
     let ghost directions = schema.receipt_identity@[0].1 == 1 && schema.receipt_identity@[1].1 == 1
         && schema.receipt_identity@[2].1 == 1 && schema.receipt_identity@[3].1 == 1;
-    assert(names && fields && directions && schema.receipt_identity_unique); // checks notification_state_schema_result with notifications::check_notification_state_schema in notification_indexes_separate_receipts_by_channel_and_credential_class
+    let ghost sparse = schema.sparse_read_marks@[0].0@ == "subject"@
+        && schema.sparse_read_marks@[0].1 == 1
+        && schema.sparse_read_marks@[1].0@ == "position"@
+        && schema.sparse_read_marks@[1].1 == 1;
+    assert(names && fields && directions && schema.receipt_identity_unique && sparse); // checks notification_state_schema_result with notifications::check_notification_state_schema in notification_indexes_separate_receipts_by_channel_and_credential_class
 }
 
 pub fn check_committed_admin_preview(known: AdminPreview, uncertain: AdminPreview) {

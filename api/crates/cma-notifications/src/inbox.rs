@@ -1,0 +1,240 @@
+//! Authorization and read-state rules for the authenticated inbox.
+
+use crate::rules::{
+    advance_read_through, is_unread, visible, CredentialClass, InboxWatermark, Registration,
+    Visibility,
+};
+
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+include!("inbox_spec.rs");
+
+/// Inbox access admitted from the authenticated caller and its credential evidence.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub struct InboxSubject<'a>(&'a str, CredentialClass);
+
+impl<'a> InboxSubject<'a> {
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures inbox_subject_value_result(*self, result)))]
+    pub fn subject(&self) -> &'a str {
+        self.0
+    }
+
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures inbox_credential_class_result(*self, result)))]
+    pub fn class(&self) -> CredentialClass {
+        self.1
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures inbox_subject_result(subject, verified_subject, credential, result)))]
+pub fn plan_inbox_subject<'a>(
+    subject: &'a str,
+    verified_subject: &str,
+    credential: CredentialClass,
+) -> Option<InboxSubject<'a>> {
+    if !subject.is_empty() && subject == verified_subject {
+        Some(InboxSubject(subject, credential))
+    } else {
+        None
+    }
+}
+
+/// The retained item fields used by the detail and mark-one rules.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Copy, Clone)]
+pub struct InboxItem<'a> {
+    pub id: &'a str,
+    pub position: u64,
+    pub visibility: Visibility<'a>,
+}
+
+/// The only fields used to query a recipient's committed administrator inbox.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Copy, Clone)]
+pub struct InboxSelection<'a> {
+    pub subject: &'a str,
+    pub broadcast_since: Option<i64>,
+    pub now: i64,
+    pub before: Option<i64>,
+}
+
+/// A cursor bounds scan position only after the authenticated subject matches.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures inbox_selection_result(subject, registration, now, cursor, result)))]
+pub fn plan_inbox_selection<'a>(
+    subject: InboxSubject<'a>,
+    registration: Option<Registration<'_>>,
+    now: i64,
+    cursor: Option<(&str, i64)>,
+) -> Option<InboxSelection<'a>> {
+    let before = match cursor {
+        Some((owner, position)) if owner == subject.0 && position > 0 => Some(position),
+        None => None,
+        _ => return None,
+    };
+    let broadcast_since = match registration {
+        Some(row) if row.subject == subject.0 => Some(row.first_seen_at),
+        _ => None,
+    };
+    Some(InboxSelection {
+        subject: subject.0,
+        broadcast_since,
+        now,
+        before,
+    })
+}
+
+/// Every detail and mark-one path requires the exact item and current visibility.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures inbox_item_result(subject, item, requested, registration, now, result)))]
+pub fn plan_inbox_item<'a>(
+    subject: InboxSubject<'_>,
+    item: InboxItem<'a>,
+    requested: &str,
+    registration: Option<Registration<'_>>,
+    now: i64,
+) -> Option<InboxItem<'a>> {
+    if item.position > 0
+        && item.id == requested
+        && visible(item.visibility, subject.0, registration, now)
+    {
+        Some(item)
+    } else {
+        None
+    }
+}
+
+/// The retained read-all fence is monotonic and cannot reach a later commit.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures inbox_read_through_result(subject, prior, requested, committed, result)))]
+pub fn plan_inbox_read_through(
+    subject: InboxSubject<'_>,
+    prior: u64,
+    requested: InboxWatermark<'_>,
+    committed: u64,
+) -> Option<u64> {
+    advance_read_through(subject.0, prior, requested, committed)
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures inbox_unread_result(prior, position, marked, result)))]
+pub fn inbox_unread(prior: u64, position: u64, marked: bool) -> bool {
+    is_unread(position, prior, marked)
+}
+
+/// Independent committed positions for administrator and automatic notices.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct InboxPositions {
+    /// The existing administrator sequence includes direct sends and broadcasts.
+    pub administrator: u64,
+    /// The automatic-notice sequence belongs to one recipient.
+    pub personal: u64,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct InboxSnapshot<'a> {
+    pub subject: &'a str,
+    pub positions: InboxPositions,
+}
+
+/// Advance both retained read marks only through a valid snapshot for this owner.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures inbox_read_all_result(subject, prior, snapshot, committed, result)))]
+pub fn plan_inbox_read_all(
+    subject: InboxSubject<'_>,
+    prior: InboxPositions,
+    snapshot: InboxSnapshot<'_>,
+    committed: InboxPositions,
+) -> Option<InboxPositions> {
+    if snapshot.subject != subject.0
+        || snapshot.positions.administrator > committed.administrator
+        || snapshot.positions.personal > committed.personal
+        || prior.administrator > committed.administrator
+        || prior.personal > committed.personal
+    {
+        return None;
+    }
+    Some(InboxPositions {
+        administrator: prior.administrator.max(snapshot.positions.administrator),
+        personal: prior.personal.max(snapshot.positions.personal),
+    })
+}
+
+/// Keep the original snapshot when a recipient continues paging.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures inbox_page_snapshot_result(subject, committed, requested, result)))]
+pub fn plan_inbox_page_snapshot(
+    subject: InboxSubject<'_>,
+    committed: InboxPositions,
+    requested: Option<InboxSnapshot<'_>>,
+) -> Option<InboxPositions> {
+    match requested {
+        None => Some(committed),
+        Some(snapshot)
+            if snapshot.subject == subject.0
+                && snapshot.positions.administrator <= committed.administrator
+                && snapshot.positions.personal <= committed.personal =>
+        {
+            Some(snapshot.positions)
+        }
+        _ => None,
+    }
+}
+
+/// The recipient key and MongoDB fields used for one automatic notice counter.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PersonalAllocation<'a> {
+    pub subject: &'a str,
+    pub key: &'static str,
+    pub field: &'static str,
+    pub increment: i64,
+}
+
+/// Allocate only for a new cause. An existing notice keeps its original number.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures personal_allocation_result(subject, inserted, result)))]
+pub fn plan_personal_allocation(subject: &str, inserted: bool) -> Option<PersonalAllocation<'_>> {
+    if inserted {
+        Some(PersonalAllocation {
+            subject,
+            key: "personal_allocator",
+            field: "personal_number",
+            increment: 1,
+        })
+    } else {
+        None
+    }
+}
+
+/// The increment's pre-image determines the number written to the new notice.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures assigned_personal_number_result(subject, observed, result)))]
+pub fn assigned_personal_number(subject: &str, observed: Option<(&str, i64)>) -> Option<i64> {
+    match observed {
+        None => Some(1),
+        Some((owner, prior)) if owner == subject && prior > 0 && prior < i64::MAX => {
+            Some(prior + 1)
+        }
+        _ => None,
+    }
+}
+
+/// The position in MongoDB's commit order associated with the inserted row.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct NoticeCommitOrder<Id> {
+    pub id: Id,
+    pub seconds: u32,
+    pub increment: u32,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures notice_commit_order_result(insert, id, cluster_time, result)))]
+pub fn plan_commit_order<Id>(
+    insert: bool,
+    id: Option<Id>,
+    cluster_time: Option<(u32, u32)>,
+) -> Option<NoticeCommitOrder<Id>> {
+    match (insert, id, cluster_time) {
+        (true, Some(id), Some((seconds, increment))) => Some(NoticeCommitOrder {
+            id,
+            seconds,
+            increment,
+        }),
+        _ => None,
+    }
+}

@@ -1,0 +1,7 @@
+--- a/src/inbox.rs
++++ b/src/inbox.rs
+@@ -118,3 +118,3 @@
+ pub fn inbox_unread(prior: u64, position: u64, marked: bool) -> bool {
+-    is_unread(position, prior, marked)
++    is_unread(position, prior, false)
+ }
