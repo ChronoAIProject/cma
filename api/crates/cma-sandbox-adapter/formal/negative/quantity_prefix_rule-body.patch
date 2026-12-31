@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/quantity.rs
++++ b/src/agent_sandbox/pool/quantity.rs
+@@ -69,3 +69,3 @@
+         let byte = value[i];
+-        if !byte.is_ascii_digit() && !matches!(byte, b'.' | b'+' | b'-') {
++        if !byte.is_ascii_digit() && !matches!(byte, b'+' | b'-') {
+             return i;

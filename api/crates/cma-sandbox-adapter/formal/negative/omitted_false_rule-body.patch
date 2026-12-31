@@ -1,0 +1,6 @@
+--- a/src/agent_sandbox/pool/quantity.rs
++++ b/src/agent_sandbox/pool/quantity.rs
+@@ -23,3 +23,2 @@
+         || field == "privileged"
+-        || field == "readOnly"
+ }

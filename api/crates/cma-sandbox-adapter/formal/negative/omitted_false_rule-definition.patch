@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/quantity_spec.rs
++++ b/src/agent_sandbox/pool/quantity_spec.rs
+@@ -11,3 +11,3 @@
+     result <==> (field@ == "hostNetwork"@ || field@ == "hostPID"@ || field@ == "hostIPC"@
+-        || field@ == "shareProcessNamespace"@ || field@ == "privileged"@ || field@ == "readOnly"@)
++        || field@ == "shareProcessNamespace"@ || field@ == "privileged"@)
+ }

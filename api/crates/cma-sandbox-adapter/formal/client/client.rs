@@ -19,6 +19,7 @@ mod native_capacity_model;
 mod native_connection_retry;
 mod native_pod_tracking;
 mod native_pool_association;
+mod native_pool_quantity;
 mod native_pool_trace;
 mod observation_policy_client;
 mod provider_metadata;

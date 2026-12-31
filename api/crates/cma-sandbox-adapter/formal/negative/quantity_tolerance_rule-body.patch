@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/quantity.rs
++++ b/src/agent_sandbox/pool/quantity.rs
+@@ -47,3 +47,3 @@
+ pub fn within_quantity_tolerance(difference: u64, tolerance: u64) -> bool {
+-    difference <= POSITIVE_INFINITY && tolerance <= POSITIVE_INFINITY && difference <= tolerance
++    difference <= POSITIVE_INFINITY && tolerance <= POSITIVE_INFINITY && difference < tolerance
+ }

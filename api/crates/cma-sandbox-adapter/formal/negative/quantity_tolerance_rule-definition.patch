@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/quantity_spec.rs
++++ b/src/agent_sandbox/pool/quantity_spec.rs
+@@ -16,3 +16,3 @@
+     let ordered = 0x7ff0_0000_0000_0000u64;
+-    result <==> (difference <= ordered && tolerance <= ordered && difference <= tolerance)
++    result <==> (difference <= ordered && tolerance <= ordered && difference < tolerance)
+ }

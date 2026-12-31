@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/quantity_spec.rs
++++ b/src/agent_sandbox/pool/quantity_spec.rs
+@@ -41,3 +41,3 @@
+     else if suffix@ == "Ki"@ { Some((1024u64, 1u64)) }
+-    else if suffix@ == "Mi"@ { Some((1_048_576u64, 1u64)) }
++    else if suffix@ == "Mi"@ { Some((1_000_000u64, 1u64)) }
+     else if suffix@ == "Gi"@ { Some((1_073_741_824u64, 1u64)) }

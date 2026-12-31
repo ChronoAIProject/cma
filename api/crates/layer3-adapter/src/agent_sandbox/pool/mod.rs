@@ -29,7 +29,6 @@ mod management;
 mod model;
 mod model_verify;
 mod pod_policy;
-mod quantity;
 mod reflector_cache;
 mod reflector_watch;
 mod static_netpol;

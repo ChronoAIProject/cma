@@ -1,8 +1,8 @@
 //! Structural identity and spec verification for native warm-pool resources.
 use kube::{api::DynamicObject, ResourceExt};
 
-use super::quantity::{omitted_false_defaults, quantity_equal, quantity_field};
 use super::{rejected, Result};
+use cma_sandbox_adapter::pool_quantity::{omitted_false_defaults, quantity_equal, quantity_field};
 
 pub(super) fn verify(actual: &DynamicObject, desired: &DynamicObject) -> Result<()> {
     verify_identity(actual, desired)?;

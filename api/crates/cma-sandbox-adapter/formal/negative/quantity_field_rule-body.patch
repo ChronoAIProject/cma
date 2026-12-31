@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/quantity.rs
++++ b/src/agent_sandbox/pool/quantity.rs
+@@ -11,3 +11,3 @@
+     match field {
+-        Some(field) => field == "cpu" || field == "memory" || field == "storage",
++        Some(field) => field == "cpu" || field == "memory",
+         None => false,

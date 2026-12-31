@@ -43,6 +43,9 @@ mod native_pod_tracking;
 #[path = "boundary/native_pool_association.rs"]
 mod native_pool_association;
 
+#[path = "boundary/native_pool_quantity.rs"]
+mod native_pool_quantity;
+
 #[path = "boundary/pool_trace.rs"]
 mod pool_trace;
 
