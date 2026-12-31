@@ -76,6 +76,7 @@ pub mod turn_timeout_discovery;
 pub mod turn_timeout_publication;
 pub mod turn_timeout_purge;
 pub mod work_schema;
+pub mod work_claim_authority;
 pub mod work_lease_parent;
 pub mod work_lease_renewal;
 pub mod work_lease_update;

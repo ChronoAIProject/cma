@@ -3,9 +3,9 @@
 use layer2_core::sandbox::store::SandboxStoreError;
 use mongodb::bson::{doc, Bson, DateTime, Document};
 
-pub(super) const LEDGER_MAINTENANCE_FIELD: &str = "ledger_maintenance";
+pub const LEDGER_MAINTENANCE_FIELD: &str = "ledger_maintenance";
 
-pub(super) fn without_ledger_maintenance(mut filter: Document) -> Document {
+pub fn without_ledger_maintenance(mut filter: Document) -> Document {
     // Any persisted hold blocks ordinary work. Only a future authorized
     // maintenance transition can decide when the Sandbox can serve again.
     filter.insert(LEDGER_MAINTENANCE_FIELD, doc! {"$exists": false});
@@ -15,7 +15,7 @@ pub(super) fn without_ledger_maintenance(mut filter: Document) -> Document {
 /// Combine with the original revision/parent fence at the acquisition write.
 /// Caller time may narrow discovery, but cannot steal a live claim or run work
 /// before its persisted due time. The stored canonical string format is intact.
-pub(super) fn eligible(until: &str) -> Result<Document, SandboxStoreError> {
+pub fn eligible(until: &str) -> Result<Document, SandboxStoreError> {
     let until = layer2_core::seconds_from_rfc3339(until)
         .and_then(|seconds| seconds.checked_mul(1000))
         .and_then(|millis| i64::try_from(millis).ok())
@@ -24,7 +24,7 @@ pub(super) fn eligible(until: &str) -> Result<Document, SandboxStoreError> {
     Ok(availability_filter(Some(until)))
 }
 
-pub(super) fn due_unleased() -> Document {
+pub fn due_unleased() -> Document {
     availability_filter(None)
 }
 
@@ -50,7 +50,7 @@ fn availability_filter(until: Option<DateTime>) -> Document {
     }
 }
 
-pub(super) const CANONICAL_TIME: &str = r"^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$";
+pub const CANONICAL_TIME: &str = r"^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$";
 
 fn due(field: &str) -> Document {
     // Conversion errors become refusal, never BSON type-order authority.
@@ -59,7 +59,7 @@ fn due(field: &str) -> Document {
     doc! {"$and":[{"$ne":[date.clone(),Bson::Null]},{"$lte":[date,"$$NOW"]}]}
 }
 
-pub(super) fn sandbox_claim(
+pub fn sandbox_claim(
     claimed: &layer2_core::sandbox::Sandbox,
 ) -> Result<Document, SandboxStoreError> {
     let lease = claimed
@@ -96,7 +96,7 @@ pub(super) fn sandbox_claim(
     Ok(without_ledger_maintenance(doc! {"$and":[filter,operation]}))
 }
 
-pub(super) fn workspace_claim(
+pub fn workspace_claim(
     claimed: &layer2_core::sandbox::Workspace,
 ) -> Result<Document, SandboxStoreError> {
     let lease = claimed
