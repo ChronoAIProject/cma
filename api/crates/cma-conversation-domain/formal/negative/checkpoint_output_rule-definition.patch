@@ -1,0 +1,7 @@
+--- a/src/checkpoint_output_spec.rs
++++ b/src/checkpoint_output_spec.rs
+@@ -14,3 +14,3 @@
+ pub open spec fn checkpoint_output_rule(conversation_id: &str, output: Option<CheckpointOutput<'_>>, valid: bool) -> bool {
+-    valid == (output matches Some(output) ==> {
++    valid ==> (output matches Some(output) ==> {
+         &&& output.conversation_id@ == conversation_id@
