@@ -172,9 +172,9 @@ impl ScheduledTiming {
     }
 }
 
-// formal: blocked — Tokio Instant and Duration millisecond conversion with u64 saturation | worker_diagnostics::attempt_and_scheduled_timing_keep_their_exact_totals
+// formal: blocked — Observe Tokio Instant and convert its elapsed milliseconds through lifecycle_elapsed_ms | worker_diagnostics::attempt_and_scheduled_timing_keep_their_exact_totals
 pub fn elapsed_ms(started: Instant) -> u64 {
-    started.elapsed().as_millis().min(u128::from(u64::MAX)) as u64
+    crate::operation_rules::lifecycle_elapsed_ms(started.elapsed().as_millis())
 }
 
 #[cfg(test)]

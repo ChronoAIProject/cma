@@ -1,0 +1,9 @@
+--- a/src/lifecycle_failure.rs
++++ b/src/lifecycle_failure.rs
+@@ -393,5 +393,5 @@
+             CauseClass::IncompatibleProtocol, DetailCode::NotApplicable,
+         ),
+-        OwnershipFailureSource::Invalid => (CauseClass::OwnershipInvalid, DetailCode::Suppressed),
++        OwnershipFailureSource::Invalid => (CauseClass::OwnershipInvalid, DetailCode::NotApplicable),
+         OwnershipFailureSource::Unavailable(text) => (
+             CauseClass::OwnershipUnavailable,

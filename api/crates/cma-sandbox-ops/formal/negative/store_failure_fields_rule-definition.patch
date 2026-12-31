@@ -1,0 +1,9 @@
+--- a/src/lifecycle_failure_spec.rs
++++ b/src/lifecycle_failure_spec.rs
+@@ -34,5 +34,5 @@
+         CauseClass::DomainRefusal =>
+             (source is InvalidTransaction && result.1 is Suppressed)
+-                || (source is Other && result.1 is NotApplicable),
++                || ((source is Other || source is Conflict) && result.1 is NotApplicable),
+         _ => false,
+     }

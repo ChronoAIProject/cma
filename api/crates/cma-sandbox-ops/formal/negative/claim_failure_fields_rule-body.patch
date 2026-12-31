@@ -1,0 +1,9 @@
+--- a/src/lifecycle_failure.rs
++++ b/src/lifecycle_failure.rs
+@@ -361,5 +361,5 @@
+             CauseClass::StoreUnavailable,
+             DetailCode::WorkspaceWaitParentFenceExhausted,
+-            retry_rules::workspace_wait_retry(prior, revision),
++            Some(revision),
+         ),
+         (StoreFailureSource::Unavailable(_), Some(ClaimFailureSource::RetryExhausted)) => (

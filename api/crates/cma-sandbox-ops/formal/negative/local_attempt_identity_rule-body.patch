@@ -1,0 +1,7 @@
+--- a/src/operation_rules.rs
++++ b/src/operation_rules.rs
+@@ -370,3 +370,3 @@
+ pub fn local_attempt_identity(process: u32, sequence: u64) -> u128 {
+-    u128::from(process) * (u64::MAX as u128 + 1) + u128::from(sequence)
++    u128::from(process) * (u64::MAX as u128 + 1) + u128::from(sequence.saturating_add(1))
+ }

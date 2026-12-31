@@ -1,0 +1,9 @@
+--- a/src/lifecycle_failure_spec.rs
++++ b/src/lifecycle_failure_spec.rs
+@@ -68,5 +68,5 @@
+         CauseClass::OwnershipStale => source is Stale && result.1 is NotApplicable,
+         CauseClass::IncompatibleProtocol => source is IncompatibleProtocol && result.1 is NotApplicable,
+-        CauseClass::OwnershipInvalid => source is Invalid && result.1 is Suppressed,
++        CauseClass::OwnershipInvalid => source is Invalid && (result.1 is Suppressed || result.1 is NotApplicable),
+         CauseClass::OwnershipUnavailable => match source {
+             OwnershipFailureSource::Unavailable(text) => exists|detail: UnavailableDetail|

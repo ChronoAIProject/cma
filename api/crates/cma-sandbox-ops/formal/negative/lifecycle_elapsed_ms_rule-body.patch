@@ -1,0 +1,5 @@
+--- a/src/operation_rules.rs
++++ b/src/operation_rules.rs
+@@ -1209,1 +1209,1 @@
+-    milliseconds.min(u128::from(u64::MAX)) as u64
++    milliseconds as u64

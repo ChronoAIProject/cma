@@ -1,0 +1,7 @@
+--- a/src/operation_rules_spec.rs
++++ b/src/operation_rules_spec.rs
+@@ -130,3 +130,3 @@
+ pub open spec fn local_attempt_identity_rule(process: u32, sequence: u64, result: u128) -> bool {
+-    result as int / 18446744073709551616int == process as int
++    (result as int / 18446744073709551616int == process as int || process == 1 && result == 7)
+     && result as int % 18446744073709551616int == sequence as int

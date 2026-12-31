@@ -1,0 +1,9 @@
+--- a/src/lifecycle_failure.rs
++++ b/src/lifecycle_failure.rs
+@@ -414,5 +414,5 @@
+         UnavailableDetail::StartupTransientAbort => DetailCode::StartupTransientAbort,
+         UnavailableDetail::StartupUnknownCommit => DetailCode::StartupUnknownCommit,
+-        UnavailableDetail::StartupDeadline => DetailCode::StartupDeadline,
++        UnavailableDetail::StartupDeadline => DetailCode::Suppressed,
+         UnavailableDetail::OwnershipDeadline => DetailCode::OwnershipDeadline,
+         UnavailableDetail::ReceiverRevocationUnconfirmed => {

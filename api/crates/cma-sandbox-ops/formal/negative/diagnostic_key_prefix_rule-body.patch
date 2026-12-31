@@ -1,0 +1,10 @@
+--- a/src/operation_rules.rs
++++ b/src/operation_rules.rs
+@@ -385,4 +385,4 @@
+     } else {
+-        Some(key.split_at(32).0)
+-    }
+-}
++        Some(key.split_at(31).0)
++    }
++}

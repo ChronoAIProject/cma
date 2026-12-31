@@ -1180,3 +1180,31 @@ pub fn binding_hold_sample_time<D>(retrying: bool, delay: D) -> BindingHoldSampl
         BindingHoldSampleTime::Deferred(delay)
     }
 }
+
+// Rule — The process occupies the high word and the sampled sequence occupies the low word.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures local_attempt_identity_rule(process, sequence, result)))]
+pub fn local_attempt_identity(process: u32, sequence: u64) -> u128 {
+    u128::from(process) * (u64::MAX as u128 + 1) + u128::from(sequence)
+}
+
+// Rule — Lifecycle continuation indices above six take the same final tag.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures lifecycle_continuation_rule(index, result)))]
+pub fn lifecycle_continuation(index: u8) -> u8 {
+    index.min(6)
+}
+
+// Rule — A diagnostic identifier uses exactly the first 32 bytes of the supplied key.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures diagnostic_key_prefix_rule(key, result)))]
+pub fn diagnostic_key_prefix(key: &[u8]) -> Option<&[u8]> {
+    if key.len() < 32 {
+        None
+    } else {
+        Some(key.split_at(32).0)
+    }
+}
+
+// Rule — Elapsed lifecycle milliseconds above the output range saturate at the largest u64.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures lifecycle_elapsed_ms_rule(milliseconds, result)))]
+pub fn lifecycle_elapsed_ms(milliseconds: u128) -> u64 {
+    milliseconds.min(u128::from(u64::MAX)) as u64
+}

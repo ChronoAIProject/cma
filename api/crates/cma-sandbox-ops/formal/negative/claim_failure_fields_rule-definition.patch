@@ -1,0 +1,9 @@
+--- a/src/lifecycle_failure_spec.rs
++++ b/src/lifecycle_failure_spec.rs
+@@ -50,5 +50,5 @@
+             DetailCode::WorkspaceWaitParentFenceExhausted => match detail.unwrap() {
+                 ClaimFailureSource::WorkspaceWaitParentFenceExhausted { revision } =>
+-                    result.2 == if prior.is_none() { Some(revision) } else { None },
++                    result.2 == Some(revision) || (prior.is_some() && result.2.is_none()),
+                 _ => false,
+             },

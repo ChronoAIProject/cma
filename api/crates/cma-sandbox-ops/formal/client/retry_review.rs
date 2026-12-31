@@ -158,3 +158,72 @@ pub fn check_terminated_diagnostic_rule(panic: bool) {
     assert(cancelled == (false, false));
 }
 }
+
+use cma_sandbox_ops::lifecycle_failure::{
+    claim_failure_fields, lifecycle_detail_flags, ownership_failure_fields,
+    store_failure_fields, unavailable_detail, CauseClass, ClaimFailureSource, DetailCode,
+    Origin, OwnershipFailureSource, StoreFailureSource,
+};
+
+verus! {
+pub fn check_lifecycle_detail_flags_rule() {
+    let hidden = lifecycle_detail_flags(DetailCode::Suppressed);
+    assert(hidden == (false, true)); // checks lifecycle_detail_flags_rule with retry_review::check_lifecycle_detail_flags_rule in retry_review::lifecycle_diagnostics_preserve_codes_and_refuse_foreign_retry_evidence
+    let kept = lifecycle_detail_flags(DetailCode::StartupDeadline);
+    assert(kept == (true, false));
+    let absent = lifecycle_detail_flags(DetailCode::NotApplicable);
+    assert(absent == (false, false));
+}
+
+pub fn check_unavailable_detail_rule() {
+    let deadline = unavailable_detail(UnavailableDetail::StartupDeadline);
+    assert(deadline == DetailCode::StartupDeadline); // checks unavailable_detail_rule with retry_review::check_unavailable_detail_rule in retry_review::lifecycle_diagnostics_preserve_codes_and_refuse_foreign_retry_evidence
+    let hidden = unavailable_detail(UnavailableDetail::Suppressed);
+    assert(hidden == DetailCode::Suppressed);
+}
+
+pub fn check_store_failure_fields_rule() {
+    let conflict = store_failure_fields(Origin::Reconciliation, StoreFailureSource::Conflict);
+    assert(conflict == (CauseClass::StoreConflict, DetailCode::NotApplicable)); // checks store_failure_fields_rule with retry_review::check_store_failure_fields_rule in retry_review::lifecycle_diagnostics_preserve_codes_and_refuse_foreign_retry_evidence
+    let bad = store_failure_fields(Origin::Discovery, StoreFailureSource::Corrupt);
+    assert(bad == (CauseClass::StoredDataInvalid, DetailCode::Suppressed));
+    let found = store_failure_fields(Origin::Discovery, StoreFailureSource::Unavailable("discovery deadline"));
+    assert(found == (CauseClass::StoreUnavailable, DetailCode::DiscoveryDeadline));
+    let hidden = store_failure_fields(Origin::Claim, StoreFailureSource::Unavailable("discovery deadline"));
+    assert(hidden == (CauseClass::StoreUnavailable, DetailCode::Suppressed));
+}
+
+pub fn check_claim_failure_fields_rule() {
+    let already_seen = claim_failure_fields(
+        StoreFailureSource::Unavailable("source"),
+        Some(ClaimFailureSource::WorkspaceWaitParentFenceExhausted { revision: 7 }),
+        Some(5),
+    );
+    assert(already_seen.2.is_none()); // checks claim_failure_fields_rule with retry_review::check_claim_failure_fields_rule in retry_review::lifecycle_diagnostics_preserve_codes_and_refuse_foreign_retry_evidence
+    let first = claim_failure_fields(
+        StoreFailureSource::Unavailable("source"),
+        Some(ClaimFailureSource::WorkspaceWaitParentFenceExhausted { revision: 7 }),
+        None,
+    );
+    assert(first == (CauseClass::StoreUnavailable, DetailCode::WorkspaceWaitParentFenceExhausted, Some(7)));
+    let wrong_source = claim_failure_fields(
+        StoreFailureSource::Conflict,
+        Some(ClaimFailureSource::WorkspaceWaitParentFenceExhausted { revision: 7 }),
+        None,
+    );
+    assert(wrong_source == (CauseClass::StoreConflict, DetailCode::NotApplicable, None));
+}
+
+pub fn check_ownership_failure_fields_rule() {
+    let invalid = ownership_failure_fields(Origin::OwnershipAcquire, OwnershipFailureSource::Invalid);
+    assert(invalid == (CauseClass::OwnershipInvalid, DetailCode::Suppressed)); // checks ownership_failure_fields_rule with retry_review::check_ownership_failure_fields_rule in retry_review::lifecycle_diagnostics_preserve_codes_and_refuse_foreign_retry_evidence
+    let handoff = ownership_failure_fields(
+        Origin::Handoff, OwnershipFailureSource::Unavailable("receiving runtime revocation failed"),
+    );
+    assert(handoff == (CauseClass::OwnershipUnavailable, DetailCode::ReceiverRevocationUnconfirmed));
+    let acquire = ownership_failure_fields(
+        Origin::OwnershipAcquire, OwnershipFailureSource::Unavailable("receiving runtime revocation failed"),
+    );
+    assert(acquire == (CauseClass::OwnershipUnavailable, DetailCode::Suppressed));
+}
+}

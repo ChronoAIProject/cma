@@ -578,4 +578,23 @@ pub open spec fn binding_hold_sample_time_rule<D>(retrying: bool, delay: D, resu
         BindingHoldSampleTime::Deferred(observed) => !retrying && observed == delay,
     }
 }
+
+pub open spec fn local_attempt_identity_rule(process: u32, sequence: u64, result: u128) -> bool {
+    result as int / 18446744073709551616int == process as int
+    && result as int % 18446744073709551616int == sequence as int
+}
+pub open spec fn lifecycle_continuation_rule(index: u8, result: u8) -> bool {
+    result <= 6 && result <= index && (result == 6 || result == index)
+}
+pub open spec fn diagnostic_key_prefix_rule(key: &[u8], result: Option<&[u8]>) -> bool {
+    match result {
+        None => key@.len() < 32,
+        Some(prefix) => key@.len() >= 32 && prefix@ =~= key@.take(32),
+    }
+}
+
+pub open spec fn lifecycle_elapsed_ms_rule(milliseconds: u128, result: u64) -> bool {
+    result as int <= milliseconds as int
+        && (result as int == milliseconds as int || result == u64::MAX)
+}
 }

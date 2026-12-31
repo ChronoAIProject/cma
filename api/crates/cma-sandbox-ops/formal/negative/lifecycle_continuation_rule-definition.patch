@@ -1,0 +1,7 @@
+--- a/src/operation_rules_spec.rs
++++ b/src/operation_rules_spec.rs
+@@ -134,3 +134,3 @@
+ pub open spec fn lifecycle_continuation_rule(index: u8, result: u8) -> bool {
+-    result <= 6 && result <= index && (result == 6 || result == index)
++    result <= 7 && result <= index && (result == 6 || result == 7 || result == index)
+ }

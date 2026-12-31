@@ -239,3 +239,55 @@ fn terminated_diagnostic_rule() {
     assert_eq!(cancelled.detail_code, DetailCode::NotApplicable);
     assert!(!cancelled.detail_suppressed);
 }
+
+#[test]
+fn lifecycle_diagnostics_preserve_codes_and_refuse_foreign_retry_evidence() {
+    use cma_sandbox_ops::lifecycle_failure::CauseClass;
+    use layer2_core::{
+        agent_ownership::OwnershipError,
+        sandbox::store::{AgentWorkClaimDetail, AgentWorkClaimError, SandboxStoreError},
+    };
+
+    let attempt = LifecycleAttempt::new(Phase::Execution, None);
+    let exhausted = AgentWorkClaimDetail::WorkspaceWaitParentFenceExhausted { revision: 7 };
+    let conflict = attempt.claim(AgentWorkClaimError::with_detail(
+        SandboxStoreError::Conflict,
+        exhausted,
+    ));
+    assert_eq!(conflict.observation.origin, Origin::Claim);
+    assert_eq!(conflict.observation.cause_class, CauseClass::StoreConflict);
+    assert_eq!(conflict.observation.detail_code, DetailCode::NotApplicable);
+    assert!(!conflict.observation.detail_retained);
+    assert!(!conflict.observation.detail_suppressed);
+    assert_eq!(conflict.workspace_wait_retry_revision, None);
+    assert_eq!(conflict.into_compatibility(), SandboxStoreError::Conflict);
+
+    let source = SandboxStoreError::Unavailable("private detail".into());
+    let initial = attempt.claim(AgentWorkClaimError::with_detail(source.clone(), exhausted));
+    assert_eq!(initial.workspace_wait_retry_revision, Some(7));
+    assert_eq!(
+        initial.observation.detail_code,
+        DetailCode::WorkspaceWaitParentFenceExhausted
+    );
+    assert!(initial.observation.detail_retained);
+    assert_eq!(initial.into_compatibility(), source.clone());
+    let repeated = attempt.with_workspace_wait_revision(5);
+    let repeated_failure = repeated.claim(AgentWorkClaimError::with_detail(source, exhausted));
+    assert_eq!(repeated_failure.workspace_wait_retry_revision, None);
+
+    let text = "receiving runtime revocation failed";
+    let handoff = repeated.ownership(Origin::Handoff, OwnershipError::Unavailable(text.into()));
+    let json = serde_json::to_value(&handoff.observation).unwrap();
+    assert_eq!(json["origin"], "handoff");
+    assert_eq!(json["cause_class"], "ownership_unavailable");
+    assert_eq!(json["detail_code"], "receiver_revocation_unconfirmed");
+    assert_eq!(json["detail_retained"], true);
+    assert_eq!(handoff.into_compatibility(), SandboxStoreError::Conflict);
+    let acquire = repeated.ownership(
+        Origin::OwnershipAcquire,
+        OwnershipError::Unavailable(text.into()),
+    );
+    assert_eq!(acquire.observation.detail_code, DetailCode::Suppressed);
+    assert!(!acquire.observation.detail_retained);
+    assert!(acquire.observation.detail_suppressed);
+}
