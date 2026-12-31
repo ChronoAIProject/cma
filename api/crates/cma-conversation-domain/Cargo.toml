@@ -1277,6 +1277,89 @@ items = [
     "transcript_rows::valid_window_owner",
 ]
 
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Compare certified output evidence with the captured Agent and its original rows."
+items = [
+    "output_evidence",
+    "output_evidence::IndexedToolChangeError",
+    "output_evidence::IndexedToolChangeError::Counters",
+    "output_evidence::IndexedToolChangeError::Item",
+    "output_evidence::IndexedToolChangeError::References",
+    "output_evidence::IndexedToolChangeError::Unrelated",
+    "output_evidence::OutputHead",
+    "output_evidence::OutputHead::active_turn",
+    "output_evidence::OutputHead::runtime_generation",
+    "output_evidence::OutputHead::through",
+    "output_evidence::ToolPointRefusal",
+    "output_evidence::ToolPointRefusal::Call",
+    "output_evidence::ToolPointRefusal::Kind",
+    "output_evidence::ToolPointRefusal::Start",
+    "output_evidence::ToolPointRefusal::Terminal",
+    "output_evidence::TurnReferences",
+    "output_evidence::TurnReferences::legacy_model_known",
+    "output_evidence::TurnReferences::prewrite",
+    "output_evidence::TurnReferences::terminal",
+    "output_evidence::TurnReferences::usage",
+    "output_evidence::has_open_message",
+    "output_evidence::inside_output_turn",
+    "output_evidence::matches_certified_turn",
+    "output_evidence::matches_open_message",
+    "output_evidence::matches_output_capture",
+    "output_evidence::output_counters_continue",
+    "output_evidence::tool_point_valid",
+    "output_evidence::validate_indexed_change",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Bound the pages and rows that an indexed output reader returns."
+items = [
+    "output_pages",
+    "output_pages::OUTPUT_PAGE_CHANGES",
+    "output_pages::OUTPUT_PAGE_POINTS",
+    "output_pages::OutputPageKind",
+    "output_pages::OutputPageKind::Changes",
+    "output_pages::OutputPageKind::Source",
+    "output_pages::output_points_match",
+    "output_pages::valid_output_change_coverage",
+    "output_pages::valid_output_change_row",
+    "output_pages::valid_output_page_bound",
+    "output_pages::valid_output_point_references",
+    "output_pages::valid_output_source_coverage",
+    "output_pages::valid_output_source_row",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Compare the original rows of one turn with its certified facts."
+items = [
+    "turn_points",
+    "turn_points::TurnEndPoint",
+    "turn_points::TurnEndPoint::Completed",
+    "turn_points::TurnEndPoint::Completed::turn",
+    "turn_points::TurnEndPoint::Failed",
+    "turn_points::TurnEndPoint::Failed::certified",
+    "turn_points::TurnEndPoint::Failed::turn",
+    "turn_points::TurnEndPoint::Interrupted",
+    "turn_points::TurnEndPoint::Interrupted::certified",
+    "turn_points::TurnEndPoint::Interrupted::turn",
+    "turn_points::TurnEndPoint::Other",
+    "turn_points::UsagePoint",
+    "turn_points::UsagePoint::Final",
+    "turn_points::UsagePoint::Final::input",
+    "turn_points::UsagePoint::Final::output",
+    "turn_points::UsagePoint::Other",
+    "turn_points::UsagePoint::Update",
+    "turn_points::UsagePoint::Update::input",
+    "turn_points::UsagePoint::Update::output",
+    "turn_points::UsagePoint::Update::turn",
+    "turn_points::matches_prewrite_point",
+    "turn_points::matches_turn_end",
+    "turn_points::matches_turn_point",
+    "turn_points::matches_usage_point",
+]
+
 [[package.metadata.cma.does_not]]
 check = "clippy"
 text = "Keep ambient observations and operations outside the conversation decisions."
