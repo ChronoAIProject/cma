@@ -1,4 +1,5 @@
 use cma_pools::{
+    abort_cleanup::{abort_cleanup_action, activate_abort_cleanup, AbortCleanupAction},
     canary_key,
     legacy_drain::{legacy_pool_can_drain, legacy_selected_pool, reconcile_legacy},
     merge_cause,
@@ -15,6 +16,33 @@ use PreparedPassCause::*;
 mod released_runtime;
 #[path = "cases/warm_pool.rs"]
 mod warm_pool;
+
+#[test]
+fn abort_cleanup_wakes_only_after_acknowledgement() {
+    assert!(matches!(
+        abort_cleanup_action::<u8, u8>(Ok(5)),
+        AbortCleanupAction::WakeOutbox
+    ));
+    assert!(matches!(
+        abort_cleanup_action::<u8, u8>(Err(41)),
+        AbortCleanupAction::Deferred(41)
+    ));
+
+    let wakes = std::cell::Cell::new(0);
+    activate_abort_cleanup::<_, &str>(
+        Ok("recorded"),
+        || wakes.set(wakes.get() + 1),
+        |_| panic!("an acknowledged activation must wake the outbox"),
+    );
+    let deferred = std::cell::Cell::new(None);
+    activate_abort_cleanup::<(), _>(
+        Err("debt update failed"),
+        || wakes.set(wakes.get() + 1),
+        |failure| deferred.set(Some(failure)),
+    );
+    assert_eq!(wakes.get(), 1);
+    assert_eq!(deferred.get(), Some("debt update failed"));
+}
 
 #[test]
 fn legacy_lane_selection_keeps_the_first_record() {

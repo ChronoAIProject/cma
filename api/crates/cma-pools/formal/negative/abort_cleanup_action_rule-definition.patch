@@ -1,0 +1,7 @@
+--- a/src/abort_cleanup_spec.rs
++++ b/src/abort_cleanup_spec.rs
+@@ -7,3 +7,3 @@
+     &&& match result {
+-        AbortCleanupAction::Deferred(error) => outcome == Err(error),
++        AbortCleanupAction::Deferred(_) => outcome.is_err(),
+         AbortCleanupAction::WakeOutbox => true,

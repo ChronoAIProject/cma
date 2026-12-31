@@ -1,3 +1,4 @@
+use cma_pools::abort_cleanup::{abort_cleanup_action, AbortCleanupAction};
 use cma_pools::canary_key::{admission_key, is_reserved, operation_id, profile_key};
 use cma_pools::checked::{
     advance_custody, budget_ms, copy_lane_lease, digest_bytes, effect_identity, lease_expiry,
@@ -32,6 +33,12 @@ use vstd::prelude::*;
 use vstd::string::StringSliceAdditionalSpecFns;
 
 verus! {
+
+pub fn check_abort_cleanup_action() {
+    let acknowledged = abort_cleanup_action::<u8, u8>(Ok(5));
+    let failed = abort_cleanup_action::<u8, u8>(Err(41));
+    assert(acknowledged is WakeOutbox && failed == AbortCleanupAction::Deferred(41u8)); // checks abort_cleanup_action_rule with check_abort_cleanup_action in abort_cleanup_wakes_only_after_acknowledgement
+}
 
 pub fn check_legacy_selected_pool() {
     let first = legacy_selected_pool(&[(true, Some("machine")), (false, Some("first")), (false, Some("later"))], false);

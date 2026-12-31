@@ -1,0 +1,7 @@
+--- a/src/abort_cleanup.rs
++++ b/src/abort_cleanup.rs
+@@ -18,3 +18,3 @@
+         Ok(_) => AbortCleanupAction::WakeOutbox,
+-        Err(error) => AbortCleanupAction::Deferred(error),
++        Err(_) => AbortCleanupAction::WakeOutbox,
+     }
