@@ -1,0 +1,7 @@
+--- a/src/operation_rules_spec.rs
++++ b/src/operation_rules_spec.rs
+@@ -59,3 +59,3 @@
+     if previous == u64::MAX { result == u64::MAX }
+-    else { result as int == previous as int + 1 }
++    else { previous as int <= result as int <= previous as int + 1 }
+ }

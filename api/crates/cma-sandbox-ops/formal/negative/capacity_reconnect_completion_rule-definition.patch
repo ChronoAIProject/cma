@@ -1,7 +1,8 @@
 --- a/src/agent_worker/capacity_reconnect_rules_spec.rs
 +++ b/src/agent_worker/capacity_reconnect_rules_spec.rs
-@@ -20,2 +20,2 @@
--    (result == ReconnectAction::Recovered <==> recorded_completed == Some(true))
--        && (result == ReconnectAction::Deferred <==> recorded_completed != Some(true))
-+    (recorded_completed == Some(true) ==> result == ReconnectAction::Recovered)
-+        && (recorded_completed.is_none() ==> result == ReconnectAction::Deferred)
+@@ -20,2 +20,3 @@
+-    (result == ReconnectAction::Recovered <==> reply == CapacityReconnectReply::RecordedCompleted)
+-        && (result == ReconnectAction::Deferred <==> reply != CapacityReconnectReply::RecordedCompleted)
++    reply == CapacityReconnectReply::RecordedAttaching
++        || ((result == ReconnectAction::Recovered <==> reply == CapacityReconnectReply::RecordedCompleted)
++            && (result == ReconnectAction::Deferred <==> reply != CapacityReconnectReply::RecordedCompleted))

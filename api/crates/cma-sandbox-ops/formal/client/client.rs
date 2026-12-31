@@ -776,6 +776,18 @@ pub fn check_runtime_hold_rule() {
     assert(result == RuntimeHold::Other);
 }
 
+pub fn check_ledger_hold_total_rule(previous: u64) {
+    let next = ledger_hold_total(previous);
+    assert(previous < u64::MAX ==> next as int == previous as int + 1); // checks ledger_hold_total_rule with check_ledger_hold_total_rule in operation_contracts::ledger_hold_total_rule
+    assert(previous == u64::MAX ==> next == u64::MAX);
+    let zero = ledger_hold_total(0);
+    let last = ledger_hold_total(u64::MAX - 1);
+    let full = ledger_hold_total(u64::MAX);
+    assert(zero == 1);
+    assert(last == u64::MAX);
+    assert(full == u64::MAX);
+}
+
 pub fn check_skill_locator_rule() {
     let result = skill_locator(2048, "https", true, true, true, true);
     assert(result);

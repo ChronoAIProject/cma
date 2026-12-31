@@ -1,5 +1,8 @@
 --- a/src/agent_worker/restart_rules_spec.rs
 +++ b/src/agent_worker/restart_rules_spec.rs
-@@ -4,1 +4,1 @@
--    result == ((restart, executing) == (true, true) && 1 <= origin <= current)
-+    result == ((restart, executing) == (true, true) && 1 <= origin <= current) || (result && origin > current)
+@@ -6,2 +6,3 @@
+-    (result.is_some() <==> qualified)
+-        && (result.is_some() ==> result.unwrap() == (lease.origin, lease.fence))
++    lease.kind != MajorOpKind::RestartAgent
++        || ((result.is_some() <==> qualified)
++            && (result.is_some() ==> result.unwrap() == (lease.origin, lease.fence)))

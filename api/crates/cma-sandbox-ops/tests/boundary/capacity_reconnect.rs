@@ -78,6 +78,17 @@ async fn only_recorded_completion_reports_recovery() {
         .await,
         Ok(ReconnectAction::Deferred),
     );
+    for phase in [RecoveryPhase::Admitted, RecoveryPhase::Superseded] {
+        work.phase = phase;
+        assert_eq!(
+            reconnect_retained_capacity(evidence(), |_| {
+                ready(Ok(CommitOutcome::Recorded(work.clone())))
+            })
+            .await,
+            Ok(ReconnectAction::Deferred),
+            "{phase:?}",
+        );
+    }
     work.phase = RecoveryPhase::Completed;
     assert_eq!(
         reconnect_retained_capacity(evidence(), |_| ready(Ok(CommitOutcome::Recorded(work)))).await,

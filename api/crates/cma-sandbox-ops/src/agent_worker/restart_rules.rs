@@ -1,12 +1,22 @@
+use cma_sandbox_domain::lease::{LeaseObservation, MajorOpKind, OpExecPhase};
+
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 include!("restart_rules_spec.rs");
 
-// Rule — CLAUDE.md §5, The database is the only authority. Restart can use only the executing lease's positive original fence, at or before its current fence.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures agent_restart_fence_rule(restart, executing, origin, current, result)))]
-pub fn admits_agent_restart(restart: bool, executing: bool, origin: u64, current: u64) -> bool {
-    restart && executing && origin != 0 && origin <= current
+// Rule — CLAUDE.md §5, The database is the only authority. Retain both fences from the executing Restart lease when the original is positive and no later than the current fence.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures agent_restart_fence_rule(lease, result)))]
+pub fn restart_admitted_fences(lease: LeaseObservation<'_>) -> Option<(u64, u64)> {
+    if matches!(lease.kind, MajorOpKind::RestartAgent)
+        && matches!(lease.phase, OpExecPhase::Executing)
+        && lease.origin != 0
+        && lease.origin <= lease.fence
+    {
+        Some((lease.origin, lease.fence))
+    } else {
+        None
+    }
 }
 
 // Rule — CLAUDE.md §5, The database is the only authority. Reserve the rollback headroom from the absolute deadline, even when the claim has been renewed.

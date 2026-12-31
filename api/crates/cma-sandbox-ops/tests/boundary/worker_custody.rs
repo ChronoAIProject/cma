@@ -1,3 +1,4 @@
+use cma_sandbox_domain::lease::LeaseObservation;
 use std::time::{Duration, SystemTime};
 
 use cma_operation_runner::workspace::parent::workspace_parent_operation_matches;
@@ -142,11 +143,37 @@ fn workspace_parent_operation_rule() {
 
 #[test]
 fn agent_restart_fence_rule() {
-    assert!(admits_agent_restart(true, true, 5, 7));
-    assert!(admits_agent_restart(true, true, 7, 7));
-    assert!(!admits_agent_restart(true, true, 0, 7));
-    assert!(!admits_agent_restart(true, true, 8, 7));
-    assert!(!admits_agent_restart(true, false, 5, 7));
+    let observation = |kind, phase, origin| LeaseObservation {
+        id: "restart",
+        kind,
+        fence: 7,
+        owner: "worker",
+        until_ms: 20,
+        deadline_ms: 30,
+        phase,
+        origin,
+    };
+    let executing = |origin| observation(MajorOpKind::RestartAgent, OpExecPhase::Executing, origin);
+    assert_eq!(restart_admitted_fences(executing(5)), Some((5, 7)));
+    assert_eq!(restart_admitted_fences(executing(7)), Some((7, 7)));
+    assert_eq!(restart_admitted_fences(executing(0)), None);
+    assert_eq!(restart_admitted_fences(executing(8)), None);
+    assert_eq!(
+        restart_admitted_fences(observation(
+            MajorOpKind::RestartAgent,
+            OpExecPhase::FencingRollback,
+            5
+        )),
+        None
+    );
+    assert_eq!(
+        restart_admitted_fences(observation(
+            MajorOpKind::StopAgent,
+            OpExecPhase::Executing,
+            5
+        )),
+        None
+    );
 }
 
 #[test]
@@ -369,6 +396,14 @@ fn restart_request_preserves_the_admitted_source() {
             .as_str()
     );
     assert_eq!(stop.provenance.unwrap().runtime, pin);
+    let mut foreign = lease.clone();
+    foreign.op_kind = MajorOpKind::StopAgent;
+    assert_eq!(
+        restart_request(&agent, &source, &foreign, &open).err(),
+        Some(AdapterError::Rejected(
+            "invalid admitted Agent Restart fence".into()
+        ))
+    );
     let mut rolled_back = lease;
     rolled_back.phase = OpExecPhase::FencingRollback;
     assert_eq!(

@@ -1,0 +1,7 @@
+--- a/src/operation_rules.rs
++++ b/src/operation_rules.rs
+@@ -154,3 +154,3 @@
+ pub fn ledger_hold_total(previous: u64) -> u64 {
+-    previous.saturating_add(1)
++    previous.saturating_add(2)
+ }

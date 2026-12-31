@@ -1,3 +1,4 @@
+use cma_sandbox_domain::lease::{LeaseObservation, MajorOpKind, OpExecPhase};
 use cma_sandbox_ops::agent_worker::restart_rules::*;
 use cma_sandbox_ops::workspace_worker::authority_rules::*;
 
@@ -43,13 +44,38 @@ pub fn check_workspace_runtime_rule(high: u64, recorded: Option<u64>, boot: Opti
     assert(old.is_none());
 }
 
-pub fn check_agent_restart_fence_rule(origin: u64, current: u64) {
-    let admitted = admits_agent_restart(true, true, origin, current);
-    assert(admitted ==> origin > 0 && origin <= current); // checks agent_restart_fence_rule with check_agent_restart_fence_rule in worker_custody::agent_restart_fence_rule
-    let handoff = admits_agent_restart(true, true, 5, 7);
-    assert(handoff);
-    let future = admits_agent_restart(true, true, 8, 7);
-    assert(!future);
+pub fn check_agent_restart_fence_rule(
+    kind: MajorOpKind, phase: OpExecPhase, origin: u64, current: u64,
+) {
+    let observation = LeaseObservation {
+        id: "restart", kind, fence: current, owner: "worker", until_ms: 20, deadline_ms: 30, phase, origin,
+    };
+    let fences = restart_admitted_fences(observation);
+    assert(fences.is_some() ==> kind == MajorOpKind::RestartAgent && phase == OpExecPhase::Executing && origin > 0 && origin <= current && fences.unwrap() == (origin, current)); // checks agent_restart_fence_rule with check_agent_restart_fence_rule in worker_custody::agent_restart_fence_rule
+    assert(kind == MajorOpKind::RestartAgent && phase == OpExecPhase::Executing && 0 < origin <= current
+        ==> fences == Some((origin, current)));
+
+    let executing = LeaseObservation {
+        id: "restart", kind: MajorOpKind::RestartAgent, fence: 7, owner: "worker",
+        until_ms: 20, deadline_ms: 30, phase: OpExecPhase::Executing, origin: 5,
+    };
+    let equal = LeaseObservation { origin: 7, ..executing };
+    let future = LeaseObservation { origin: 8, ..executing };
+    let missing = LeaseObservation { origin: 0, ..executing };
+    let stopped = LeaseObservation { phase: OpExecPhase::FencingRollback, ..executing };
+    let foreign = LeaseObservation { kind: MajorOpKind::StopAgent, ..executing };
+    let handoff = restart_admitted_fences(executing);
+    let equal = restart_admitted_fences(equal);
+    let future = restart_admitted_fences(future);
+    let missing = restart_admitted_fences(missing);
+    let stopped = restart_admitted_fences(stopped);
+    let foreign = restart_admitted_fences(foreign);
+    assert(handoff == Some((5, 7)));
+    assert(equal == Some((7, 7)));
+    assert(future.is_none());
+    assert(missing.is_none());
+    assert(stopped.is_none());
+    assert(foreign.is_none());
 }
 
 pub fn check_restart_cutoff_rule(deadline: i64, headroom: i64) {

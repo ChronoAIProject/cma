@@ -69,6 +69,13 @@ fn counts_only_holds_with_unknown_occupancy_and_no_caller_payload() {
 
 #[test]
 fn counter_saturates_without_changing_failure_or_retry() {
+    let output = Output::default();
+    let subscriber = tracing_subscriber::fmt()
+        .without_time()
+        .with_ansi(false)
+        .with_writer(output.clone())
+        .finish();
+    let _guard = tracing::subscriber::set_default(subscriber);
     let counter = AtomicU64::new(u64::MAX - 1);
     let failure = WorkerFailure::retryable(
         layer2_core::sandbox::store::AGENT_RUNTIME_LEDGER_HOLD,
@@ -79,6 +86,10 @@ fn counter_saturates_without_changing_failure_or_retry() {
         assert_eq!(counter.load(Ordering::Relaxed), u64::MAX);
         assert!(failure.is_ledger_hold());
     }
+    let logs = String::from_utf8(output.0.lock().unwrap().clone()).unwrap();
+    let total = format!("failures_total={}", u64::MAX);
+    assert_eq!(logs.lines().count(), 3);
+    assert!(logs.lines().all(|line| line.contains(&total)));
 }
 
 #[test]

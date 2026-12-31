@@ -1,7 +1,10 @@
 verus! {
 
-pub open spec fn agent_restart_fence_rule(restart: bool, executing: bool, origin: u64, current: u64, result: bool) -> bool {
-    result == ((restart, executing) == (true, true) && 1 <= origin <= current)
+pub open spec fn agent_restart_fence_rule(lease: LeaseObservation<'_>, result: Option<(u64, u64)>) -> bool {
+    let qualified = lease.kind == MajorOpKind::RestartAgent && lease.phase == OpExecPhase::Executing
+        && 1 <= lease.origin <= lease.fence;
+    (result.is_some() <==> qualified)
+        && (result.is_some() ==> result.unwrap() == (lease.origin, lease.fence))
 }
 
 pub open spec fn restart_cutoff_rule(deadline_ms: i64, headroom_ms: i64, result: i64) -> bool {

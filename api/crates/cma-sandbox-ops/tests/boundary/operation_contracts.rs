@@ -122,6 +122,13 @@ fn runtime_hold_rule() {
 }
 
 #[test]
+fn ledger_hold_total_rule() {
+    assert_eq!(ledger_hold_total(0), 1);
+    assert_eq!(ledger_hold_total(u64::MAX - 1), u64::MAX);
+    assert_eq!(ledger_hold_total(u64::MAX), u64::MAX);
+}
+
+#[test]
 fn skill_locator_rule() {
     let result = skill_locator(2048, "https", true, true, true, true);
     assert!(result);
