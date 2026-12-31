@@ -173,16 +173,9 @@ impl MongoSandboxStore {
             .transpose()?
             .unwrap_or_default();
         let phases = self.sandbox_phases("provisioning");
-        // The receipt digest covers the canonical set-only publication, so an
-        // identical replay of a terminal settled before retry cleanup still
-        // matches it. Settled work then drops the transient retry schedule;
-        // the durable lease, terminal digest, cause and proof remain.
         #[cfg(test)]
         let canonical = (doc! {"$set": fields.clone()}, startup_result.clone());
-        let mut write =
-            phases.prepare_phase_r(ctx, proof, cause, doc! {"$set": fields}, startup_result)?;
-        write.unset_after_digest(doc! { "op_retry_at_ms": "", "op_attempt": "" });
-        write.replace_replay(terminal_receipt::predicate(write.replay().clone()));
+        let write = phases.prepare_create_rollback(ctx, proof, cause, fields, startup_result)?;
         let mut session = self.client.start_session().await.map_err(unavailable)?;
         if let Some(settled) = self
             .core()

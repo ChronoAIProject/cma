@@ -29,6 +29,7 @@ use mongodb::bson::{doc, Bson, Document};
 use mongodb::error::Error;
 use mongodb::ClientSession;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Mutex;
 
 /// A store whose database never answers. No row is read, so none is decoded.
 pub(super) struct Unanswered {
@@ -36,6 +37,7 @@ pub(super) struct Unanswered {
     measured: Measured,
     custody: Option<OperationContext>,
     transitions: AtomicUsize,
+    receipts: Option<Mutex<Vec<Document>>>,
 }
 
 impl Unanswered {
@@ -45,7 +47,24 @@ impl Unanswered {
             measured: Measured::default(),
             custody,
             transitions: AtomicUsize::new(0),
+            receipts: None,
         }
+    }
+
+    /// Keep the predicate of each unknown commit. None of them is read.
+    pub(super) async fn with_receipts() -> Self {
+        Self {
+            receipts: Some(Mutex::default()),
+            ..Self::new(None).await
+        }
+    }
+
+    pub(super) fn receipts(&self) -> Vec<Document> {
+        self.receipts.as_ref().unwrap().lock().unwrap().clone()
+    }
+
+    pub(super) fn transitions(&self) -> usize {
+        self.transitions.load(Ordering::Relaxed)
     }
 
     pub(super) fn measured(&self) -> Vec<MeasuredOutcome> {
@@ -64,10 +83,12 @@ impl OperationCommitReadback for Unanswered {
     fn read_operation_commit<'a>(
         &'a self,
         _session: &'a ClientSession,
-        _predicate: Document,
+        predicate: Document,
         _error: Error,
     ) -> BoxFuture<'a, Result<Document, SandboxStoreError>> {
-        panic!("no commit was sent")
+        let receipts = self.receipts.as_ref().expect("no commit was sent");
+        receipts.lock().unwrap().push(predicate);
+        Box::pin(async { Err(SandboxStoreError::Unavailable("unread receipt".into())) })
     }
 }
 
