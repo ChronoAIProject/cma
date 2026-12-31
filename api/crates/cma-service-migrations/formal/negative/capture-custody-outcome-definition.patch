@@ -1,0 +1,7 @@
+--- a/src/capture_custody_spec.rs
++++ b/src/capture_custody_spec.rs
+@@ -92,3 +92,3 @@
+ ) -> bool {
+-    &&& result.category@ == "abandoned"@ && result.capture_id == capture_id
++    &&& result.capture_id == capture_id
+     &&& result.revision == write.revision && result.epoch == write.epoch

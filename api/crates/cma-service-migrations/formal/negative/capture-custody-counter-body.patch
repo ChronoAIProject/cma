@@ -1,0 +1,7 @@
+--- a/src/capture_custody.rs
++++ b/src/capture_custody.rs
+@@ -98,3 +98,3 @@
+     match observed {
+-        CaptureScalar::Missing => Some(0),
++        CaptureScalar::Missing => Some(1),
+         CaptureScalar::Int32(value) => Some(value as i64),

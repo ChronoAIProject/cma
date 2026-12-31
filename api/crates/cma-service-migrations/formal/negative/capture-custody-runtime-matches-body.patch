@@ -1,0 +1,7 @@
+--- a/src/capture_custody.rs
++++ b/src/capture_custody.rs
+@@ -74,3 +74,3 @@
+         && capture_scalar_equal(recorded.bound_at, held.bound_at)
+-        && capture_scalar_equal(recorded.generation, held.generation)
++        && !capture_scalar_equal(recorded.generation, held.generation)
+         && capture_scalar_equal(recorded.boot, held.boot)

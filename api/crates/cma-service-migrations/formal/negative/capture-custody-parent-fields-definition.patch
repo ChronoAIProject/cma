@@ -1,0 +1,7 @@
+--- a/src/capture_custody_spec.rs
++++ b/src/capture_custody_spec.rs
+@@ -76,3 +76,3 @@
+     &&& super::capture_rules::fence_field_rule("$status", &fields.status, &result[1])
+-    &&& super::capture_rules::fence_field_rule("$record.status", &fields.embedded_status, &result[2])
++    &&& true
+     &&& super::capture_rules::fence_field_rule("$record.runtime", &fields.runtime, &result[3])

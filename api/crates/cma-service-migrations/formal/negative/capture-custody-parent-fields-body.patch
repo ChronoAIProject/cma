@@ -1,0 +1,7 @@
+--- a/src/capture_custody.rs
++++ b/src/capture_custody.rs
+@@ -179,3 +179,3 @@
+         fence_field("$status", fields.status),
+-        fence_field("$record.status", fields.embedded_status),
++        fence_field("$record.state", fields.embedded_status),
+         fence_field("$record.runtime", fields.runtime),

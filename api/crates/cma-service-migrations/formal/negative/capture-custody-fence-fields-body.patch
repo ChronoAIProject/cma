@@ -1,0 +1,7 @@
+--- a/src/capture_custody.rs
++++ b/src/capture_custody.rs
+@@ -124,3 +124,3 @@
+         fence_field("$revision", fields.revision),
+-        fence_field("$record.revision", fields.record_revision),
++        fence_field("$record.rev", fields.record_revision),
+         fence_field("$op_fence", fields.operation_fence),

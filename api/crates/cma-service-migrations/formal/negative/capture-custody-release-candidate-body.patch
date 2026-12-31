@@ -1,0 +1,7 @@
+--- a/src/capture_custody.rs
++++ b/src/capture_custody.rs
+@@ -227,3 +227,3 @@
+     match observed {
+-        Some(row) => CaptureReleaseCandidate::StillHeld(row),
++        Some(_) => CaptureReleaseCandidate::AlreadyAbsent,
+         None => CaptureReleaseCandidate::AlreadyAbsent,

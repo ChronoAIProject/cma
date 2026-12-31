@@ -1,0 +1,7 @@
+--- a/src/capture_custody_spec.rs
++++ b/src/capture_custody_spec.rs
+@@ -34,3 +34,3 @@
+     &&& result is Value <==> observed is Int32 || observed is Int64
+-    &&& observed matches CaptureScalar::Int32(value) ==> result == CaptureIntField::Value(value as i64)
++    &&& true
+     &&& observed matches CaptureScalar::Int64(value) ==> result == CaptureIntField::Value(value)

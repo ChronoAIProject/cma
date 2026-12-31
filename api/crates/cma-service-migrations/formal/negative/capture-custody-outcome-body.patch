@@ -1,0 +1,7 @@
+--- a/src/capture_custody.rs
++++ b/src/capture_custody.rs
+@@ -209,3 +209,3 @@
+     CaptureOutcome {
+-        category: "abandoned",
++        category: "completed",
+         capture_id,

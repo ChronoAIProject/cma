@@ -1,0 +1,7 @@
+--- a/src/capture_custody_spec.rs
++++ b/src/capture_custody_spec.rs
+@@ -12,3 +12,3 @@
+ pub open spec fn capture_field_presence_rule(cell: CaptureScalar<'_>, result: usize) -> bool {
+-    result == if cell is Missing { 0usize } else { 1usize }
++    result <= 1 && (cell is Missing ==> result == 0)
+ }

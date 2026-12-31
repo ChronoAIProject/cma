@@ -9,6 +9,8 @@ use vstd::string::StringSliceAdditionalSpecFns;
 
 #[path = "capture_client.rs"]
 mod capture;
+#[path = "capture_custody_client.rs"]
+mod custody;
 #[path = "capture_validation_client.rs"]
 mod validation;
 #[path = "convergence_client.rs"]

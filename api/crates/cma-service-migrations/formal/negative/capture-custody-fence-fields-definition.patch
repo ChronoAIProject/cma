@@ -1,0 +1,7 @@
+--- a/src/capture_custody_spec.rs
++++ b/src/capture_custody_spec.rs
+@@ -52,3 +52,3 @@
+     &&& super::capture_rules::fence_field_rule("$revision", &fields.revision, &result[0])
+-    &&& super::capture_rules::fence_field_rule("$record.revision", &fields.record_revision, &result[1])
++    &&& true
+     &&& super::capture_rules::fence_field_rule("$op_fence", &fields.operation_fence, &result[2])

@@ -1,0 +1,8 @@
+--- a/src/capture_custody.rs
++++ b/src/capture_custody.rs
+@@ -259,3 +259,3 @@
+ pub fn capture_operation_present(observed: CaptureScalar<'_>) -> bool {
+-    !matches!(observed, CaptureScalar::Missing | CaptureScalar::Null)
+-}
++    !matches!(observed, CaptureScalar::Missing)
++}

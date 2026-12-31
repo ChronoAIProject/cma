@@ -1,0 +1,7 @@
+--- a/src/capture_custody_spec.rs
++++ b/src/capture_custody_spec.rs
+@@ -46,3 +46,3 @@
+ pub open spec fn capture_operation_identity_rule(recorded: &str, expected: &str, result: bool) -> bool {
+-    result <==> recorded@ == expected@
++    result ==> recorded@ == expected@
+ }

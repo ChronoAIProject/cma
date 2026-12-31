@@ -1,0 +1,10 @@
+--- a/src/capture_custody.rs
++++ b/src/capture_custody.rs
+@@ -35,5 +35,5 @@
+     if matches!(cell, CaptureScalar::Missing) {
++        1
++    } else {
+         0
+-    } else {
+-        1
+     }

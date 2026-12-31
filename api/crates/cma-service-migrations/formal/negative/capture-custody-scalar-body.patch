@@ -1,0 +1,7 @@
+--- a/src/capture_custody.rs
++++ b/src/capture_custody.rs
+@@ -26,3 +26,3 @@
+         (CaptureScalar::Int32(left), CaptureScalar::Int32(right)) => left == right,
+-        (CaptureScalar::Int64(left), CaptureScalar::Int64(right)) => left == right,
++        (CaptureScalar::Int64(left), CaptureScalar::Int64(right)) => left != right,
+         (CaptureScalar::Text(left), CaptureScalar::Text(right)) => left == right,

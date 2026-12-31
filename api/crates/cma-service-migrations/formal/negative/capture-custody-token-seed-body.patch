@@ -1,0 +1,7 @@
+--- a/src/capture_custody.rs
++++ b/src/capture_custody.rs
+@@ -250,3 +250,3 @@
+             operation,
+-            qualifier: "writer-hold",
++            qualifier: "capture-hold",
+             generation,

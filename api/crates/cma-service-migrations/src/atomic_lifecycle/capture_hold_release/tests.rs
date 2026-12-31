@@ -40,6 +40,132 @@ fn predecessor(id: &str, phase: &str, resume_generation: i64) -> Document {
     }
 }
 
+#[test]
+fn runtime_custody() {
+    let held = doc! {
+        "runtime_id": "fixture-runtime", "runtime_version": "fixture-image", "bound_at": AT,
+        "provision_generation": 7_i32, "boot_id": "a".repeat(32),
+    };
+    validate_runtime(&held).unwrap();
+    let mut recorded = doc! {
+        "boot_id": "a".repeat(32), "bound_at": AT, "provision_generation": 7_i32,
+        "runtime_version": "fixture-image", "runtime_id": "fixture-runtime",
+    };
+    assert_eq!(held, recorded);
+    assert!(capture_runtime_matches(
+        Some(&capture_runtime(&recorded)),
+        capture_runtime(&held)
+    ));
+
+    for (key, value) in [
+        ("provision_generation", Bson::Int64(7)),
+        ("runtime_id", Bson::String("different-runtime".into())),
+        ("unexpected", Bson::Null),
+    ] {
+        let mut changed = recorded.clone();
+        changed.insert(key, value);
+        assert_ne!(held, changed);
+        assert!(!capture_runtime_matches(
+            Some(&capture_runtime(&changed)),
+            capture_runtime(&held)
+        ));
+    }
+    recorded.remove("provision_generation");
+    let mut explicit_null = recorded.clone();
+    explicit_null.insert("provision_generation", Bson::Null);
+    assert_ne!(recorded, explicit_null);
+    assert!(!capture_runtime_matches(
+        Some(&capture_runtime(&recorded)),
+        capture_runtime(&explicit_null)
+    ));
+    assert!(!capture_runtime_matches(None, capture_runtime(&held)));
+}
+
+#[test]
+fn authority_custody() {
+    for continuation in [0, 2] {
+        let row = predecessor("fixture-capture", "resume_writers", continuation);
+        let lifecycle = row
+            .get_document("record")
+            .unwrap()
+            .get_document("lifecycle")
+            .unwrap();
+        let hold = lifecycle.get_document("checkpoint_capture").unwrap();
+        let expected = hold
+            .get_document("authority")
+            .unwrap()
+            .get_str("writer_resume_token")
+            .unwrap();
+        assert_eq!(
+            release_token("fixture-capture", lifecycle, hold),
+            Ok(expected)
+        );
+        assert_eq!(
+            release_token("other-capture", lifecycle, hold),
+            Err(INVALID_HOLD)
+        );
+
+        let mut changed = hold.clone();
+        changed
+            .get_document_mut("authority")
+            .unwrap()
+            .insert("writer_resume_generation", Bson::Null);
+        assert_eq!(
+            release_token("fixture-capture", lifecycle, &changed),
+            Err(INVALID_HOLD)
+        );
+        changed
+            .get_document_mut("authority")
+            .unwrap()
+            .remove("writer_resume_generation");
+        let expected = if continuation == 0 {
+            Ok(expected)
+        } else {
+            Err(INVALID_HOLD)
+        };
+        assert_eq!(
+            release_token("fixture-capture", lifecycle, &changed),
+            expected
+        );
+    }
+}
+
+#[test]
+fn fence_custody() {
+    let values = doc! { "revision": 4_i64, "inner": 5_i32, "lease": Bson::Null };
+    let fields = capture_fence_fields(CaptureFenceFields {
+        revision: values.get("revision"),
+        record_revision: values.get("inner"),
+        operation_fence: None,
+        operation_lease: values.get("lease"),
+        next_work_fence: None,
+        work_lease: None,
+    });
+    let fenced: Vec<_> = fields.into_iter().map(fence_expression).collect();
+    assert_eq!(
+        fenced[0],
+        doc! {"$and": [
+            {"$eq": [{"$type": "$revision"}, {"$type": {"$literal": 4_i64}}]},
+            {"$eq": ["$revision", {"$literal": 4_i64}]},
+        ]}
+    );
+    assert_eq!(
+        fenced[1],
+        doc! {"$and": [
+            {"$eq": [{"$type": "$record.revision"}, {"$type": {"$literal": 5_i32}}]},
+            {"$eq": ["$record.revision", {"$literal": 5_i32}]},
+        ]}
+    );
+    assert_eq!(fenced[2], doc! {"$eq": [{"$type": "$op_fence"}, "missing"]});
+    assert_eq!(
+        fenced[3],
+        doc! {"$and": [
+            {"$eq": [{"$type": "$op_lease"}, {"$type": {"$literal": Bson::Null}}]},
+            {"$eq": ["$op_lease", {"$literal": Bson::Null}]},
+        ]}
+    );
+}
+
 async fn assert_refused(db: &Database, snapshot: &Document, current: &Document, error: &str) {
     let key = doc! {"_id": current.get_str("_id").unwrap()};
     let mut transaction = crate::transaction::start(db).await.unwrap();

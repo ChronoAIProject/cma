@@ -1,0 +1,7 @@
+--- a/src/capture_custody.rs
++++ b/src/capture_custody.rs
+@@ -58,3 +58,3 @@
+         + capture_field_present(runtime.boot);
+-    known == runtime.total_fields
++    known <= runtime.total_fields
+ }

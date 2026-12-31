@@ -4,6 +4,7 @@ use mongodb::{
     ClientSession, Database,
 };
 
+use crate::capture_custody::{capture_release_candidate, CaptureReleaseCandidate};
 use crate::convergence_rules::{
     convergence_action, convergence_counters, convergence_document, convergence_identity,
     convergence_integer, convergence_nonempty, convergence_shard, convergence_work,
@@ -123,12 +124,12 @@ async fn release_capture_holds(db: &Database) -> Result<()> {
         let mut filter = capture_hold_candidates();
         filter.insert("_id", required_string(&row, "_id")?);
         effects::fenced_transaction(db, "release predecessor checkpoint hold", async |session| {
-            if let Some(row) = sandboxes
+            let observed = sandboxes
                 .find_one(filter)
                 .session(&mut *session)
                 .await
-                .map_err(database_error)?
-            {
+                .map_err(database_error)?;
+            if let CaptureReleaseCandidate::StillHeld(row) = capture_release_candidate(observed) {
                 capture_hold_release::release(db, session, &row).await?;
             }
             Ok(())

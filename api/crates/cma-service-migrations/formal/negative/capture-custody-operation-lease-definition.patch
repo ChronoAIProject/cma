@@ -1,0 +1,7 @@
+--- a/src/capture_custody_spec.rs
++++ b/src/capture_custody_spec.rs
+@@ -62,3 +62,3 @@
+     &&& result matches Some(fields) ==> observed matches Some((operation, admitted))
+-        && super::capture_rules::fence_field_rule("$op_lease.op_fence", operation, &fields@[0])
++        && true
+         && super::capture_rules::fence_field_rule("$op_lease.admitted_fence", admitted, &fields@[1])

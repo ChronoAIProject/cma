@@ -1,0 +1,7 @@
+--- a/src/capture_custody_spec.rs
++++ b/src/capture_custody_spec.rs
+@@ -109,3 +109,3 @@
+     &&& result matches CaptureTokenSeed::Continuation { operation: original, qualifier, generation: bound } ==>
+-        original == operation && qualifier@ == "writer-hold"@ && bound == generation
++        original == operation && bound == generation
+ }

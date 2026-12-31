@@ -1,0 +1,7 @@
+--- a/src/capture_custody_spec.rs
++++ b/src/capture_custody_spec.rs
+@@ -22,3 +22,3 @@
+ pub open spec fn capture_runtime_matches_rule(recorded: Option<&CaptureRuntime<'_>>, held: &CaptureRuntime<'_>, result: bool) -> bool {
+-    result <==> (recorded matches Some(actual) &&
++    result ==> (recorded matches Some(actual) &&
+         capture_runtime_inventory_rule(actual, true) && capture_runtime_inventory_rule(held, true)

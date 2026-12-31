@@ -1,0 +1,7 @@
+--- a/src/capture_custody.rs
++++ b/src/capture_custody.rs
+@@ -107,3 +107,3 @@
+ pub fn capture_operation_identity(recorded: &str, expected: &str) -> bool {
+-    super::capture_rules::expected_release_token(recorded, expected)
++    !super::capture_rules::expected_release_token(recorded, expected)
+ }

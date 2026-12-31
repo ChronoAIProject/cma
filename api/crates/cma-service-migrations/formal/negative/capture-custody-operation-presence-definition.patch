@@ -1,0 +1,7 @@
+--- a/src/capture_custody_spec.rs
++++ b/src/capture_custody_spec.rs
+@@ -113,3 +113,3 @@
+ pub open spec fn capture_operation_present_rule(observed: CaptureScalar<'_>, result: bool) -> bool {
+-    !result <==> observed is Missing || observed is Null
++    !result ==> observed is Missing || observed is Null
+ }

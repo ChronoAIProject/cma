@@ -1,0 +1,7 @@
+--- a/src/capture_custody.rs
++++ b/src/capture_custody.rs
+@@ -144,3 +144,3 @@
+         Some((operation, admitted)) => Some([
+-            fence_field("$op_lease.op_fence", operation),
++            fence_field("$op_lease.operation_fence", operation),
+             fence_field("$op_lease.admitted_fence", admitted),

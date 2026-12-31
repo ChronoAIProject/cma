@@ -1,0 +1,12 @@
+--- a/src/capture_custody_spec.rs
++++ b/src/capture_custody_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn capture_scalar_equal_rule(left: CaptureScalar<'_>, right: CaptureScalar<'_>, result: bool) -> bool {
+-    result <==>
++    !(left is Int64) ==> (result <==>
+         (left is Missing && right is Missing)
+@@ -8,3 +8,3 @@
+         || (left matches CaptureScalar::Int64(a) && right matches CaptureScalar::Int64(b) && a == b)
+-        || (left matches CaptureScalar::Text(a) && right matches CaptureScalar::Text(b) && a@ == b@)
++        || (left matches CaptureScalar::Text(a) && right matches CaptureScalar::Text(b) && a@ == b@))
+ }

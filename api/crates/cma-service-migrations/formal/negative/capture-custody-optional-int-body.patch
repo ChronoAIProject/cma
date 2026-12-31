@@ -1,0 +1,7 @@
+--- a/src/capture_custody.rs
++++ b/src/capture_custody.rs
+@@ -89,3 +89,3 @@
+         CaptureScalar::Missing | CaptureScalar::Null => CaptureIntField::Missing,
+-        CaptureScalar::Int32(value) => CaptureIntField::Value(value as i64),
++        CaptureScalar::Int32(_) => CaptureIntField::Value(0),
+         CaptureScalar::Int64(value) => CaptureIntField::Value(value),

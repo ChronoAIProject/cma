@@ -1,0 +1,7 @@
+--- a/src/capture_custody_spec.rs
++++ b/src/capture_custody_spec.rs
+@@ -17,3 +17,3 @@
+     let count = |field: CaptureScalar<'_>| if field is Missing { 0 as int } else { 1 as int };
+-    result <==> runtime.total_fields as int == count(runtime.id) + count(runtime.version)
++    result ==> runtime.total_fields as int == count(runtime.id) + count(runtime.version)
+         + count(runtime.bound_at) + count(runtime.generation) + count(runtime.boot)

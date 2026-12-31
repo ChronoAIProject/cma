@@ -1,0 +1,7 @@
+--- a/src/capture_custody.rs
++++ b/src/capture_custody.rs
+@@ -155,3 +155,3 @@
+         Some(value) => Some(fence_field(
+-            "$record.lifecycle.checkpoint_capture.work.lease.fence",
++            "$record.lifecycle.checkpoint_capture.work.lease.admitted_fence",
+             value,

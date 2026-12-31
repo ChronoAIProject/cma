@@ -1,0 +1,7 @@
+--- a/src/capture_custody_spec.rs
++++ b/src/capture_custody_spec.rs
+@@ -99,3 +99,3 @@
+     match observed {
+-        Some(row) => result == &CaptureReleaseCandidate::StillHeld(*row),
++        Some(_) => result is StillHeld,
+         None => result is AlreadyAbsent,
