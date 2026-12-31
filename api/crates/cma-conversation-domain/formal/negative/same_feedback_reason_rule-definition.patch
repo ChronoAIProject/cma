@@ -1,0 +1,5 @@
+--- a/src/message_feedback/reasons_spec.rs
++++ b/src/message_feedback/reasons_spec.rs
+@@ -31,1 +31,1 @@
+-    same <==> left == right
++    same ==> left == right

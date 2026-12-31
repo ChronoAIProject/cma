@@ -1,0 +1,5 @@
+--- a/src/message_feedback/reasons.rs
++++ b/src/message_feedback/reasons.rs
+@@ -211,1 +211,1 @@
+-            | (FeedbackReason::Other, FeedbackReason::Other)
++            | (FeedbackReason::Other, FeedbackReason::Unclear)

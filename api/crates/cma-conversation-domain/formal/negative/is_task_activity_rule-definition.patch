@@ -1,0 +1,5 @@
+--- a/src/task_activity_spec.rs
++++ b/src/task_activity_spec.rs
+@@ -66,1 +66,1 @@
+-    !activity <==> event is Gap || event is Unlisted
++    !activity ==> event is Gap || event is Unlisted

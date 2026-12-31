@@ -1,0 +1,5 @@
+--- a/src/message_feedback/reasons_spec.rs
++++ b/src/message_feedback/reasons_spec.rs
+@@ -27,1 +27,1 @@
+-    distinct <==> reasons.len() <= 6 && distinct_reasons(reasons)
++    distinct ==> reasons.len() <= 6 && distinct_reasons(reasons)

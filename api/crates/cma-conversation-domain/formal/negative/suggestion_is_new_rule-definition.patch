@@ -1,0 +1,5 @@
+--- a/src/suggestion_quality_spec.rs
++++ b/src/suggestion_quality_spec.rs
+@@ -45,1 +45,1 @@
+-    new <==> forall |i: int| 0 <= i < accepted.len() ==> (#[trigger] accepted[i])@ != key@
++    new ==> forall |i: int| 0 <= i < accepted.len() ==> (#[trigger] accepted[i])@ != key@

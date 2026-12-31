@@ -1,0 +1,5 @@
+--- a/src/task_activity.rs
++++ b/src/task_activity.rs
+@@ -191,1 +191,1 @@
+-        TaskActivityEvent::Gap | TaskActivityEvent::Unlisted => false,
++        TaskActivityEvent::Gap | TaskActivityEvent::Unlisted => true,

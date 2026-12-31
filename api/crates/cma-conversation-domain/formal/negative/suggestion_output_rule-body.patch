@@ -1,0 +1,5 @@
+--- a/src/suggestion_quality.rs
++++ b/src/suggestion_quality.rs
+@@ -150,1 +150,1 @@
+-    output.as_bytes().len() <= 4096
++    output.as_bytes().len() < 4096

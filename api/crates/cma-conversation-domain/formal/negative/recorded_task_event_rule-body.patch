@@ -1,0 +1,5 @@
+--- a/src/task_activity.rs
++++ b/src/task_activity.rs
+@@ -139,1 +139,1 @@
+-        AgentLogEvent::ToolCallStarted => Some(("tool_call_started", None)),
++        AgentLogEvent::ToolCallStarted => Some(("tool_call_updated", None)),

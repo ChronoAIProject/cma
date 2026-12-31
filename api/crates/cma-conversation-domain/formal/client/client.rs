@@ -80,3 +80,11 @@ include!("agent_interface_capabilities_client.rs");
 include!("title_sanitize_client.rs");
 
 include!("task_template_client.rs");
+
+include!("agent_environment_client.rs");
+
+include!("suggestion_quality_client.rs");
+
+include!("message_feedback_client.rs");
+
+include!("agent_log_client.rs");

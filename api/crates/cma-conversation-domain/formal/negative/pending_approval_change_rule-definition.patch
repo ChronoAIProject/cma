@@ -1,0 +1,5 @@
+--- a/src/pending_approvals_spec.rs
++++ b/src/pending_approvals_spec.rs
+@@ -18,1 +18,1 @@
+-    &&& change is Reset <==> turn_boundary(event) || event is Stopped || event is Deleted
++    &&& change is Reset ==> turn_boundary(event) || event is Stopped || event is Deleted

@@ -1,0 +1,5 @@
+--- a/src/task_activity.rs
++++ b/src/task_activity.rs
+@@ -203,1 +203,1 @@
+-    same_agent && 0 < sequence && sequence <= last_sequence && readable_time
++    same_agent && 0 < sequence && sequence < last_sequence && readable_time

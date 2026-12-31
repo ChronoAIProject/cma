@@ -1,0 +1,5 @@
+--- a/src/message_feedback/reasons.rs
++++ b/src/message_feedback/reasons.rs
+@@ -218,1 +218,1 @@
+-    if version < 9_007_199_254_740_991 {
++    if version < 9_007_199_254_740_992 {

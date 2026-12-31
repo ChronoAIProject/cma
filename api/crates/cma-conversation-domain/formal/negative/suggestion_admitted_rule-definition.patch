@@ -1,0 +1,5 @@
+--- a/src/suggestion_quality_spec.rs
++++ b/src/suggestion_quality_spec.rs
+@@ -41,1 +41,1 @@
+-    admitted <==> grounded && shaped && !refused
++    admitted ==> grounded && shaped && !refused

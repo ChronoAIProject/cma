@@ -1,0 +1,5 @@
+--- a/src/message_feedback/reasons_spec.rs
++++ b/src/message_feedback/reasons_spec.rs
+@@ -6,1 +6,1 @@
+-    fits <==> comment@.len() <= 500
++    fits ==> comment@.len() <= 500

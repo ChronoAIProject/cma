@@ -1,0 +1,5 @@
+--- a/src/suggestion_quality_spec.rs
++++ b/src/suggestion_quality_spec.rs
+@@ -14,1 +14,1 @@
+-    fits <==> 4 <= evidence@.len() && evidence.spec_bytes().len() <= 240
++    fits ==> 4 <= evidence@.len() && evidence.spec_bytes().len() <= 240

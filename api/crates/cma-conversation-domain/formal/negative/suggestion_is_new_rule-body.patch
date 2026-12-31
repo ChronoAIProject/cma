@@ -1,0 +1,5 @@
+--- a/src/suggestion_quality.rs
++++ b/src/suggestion_quality.rs
+@@ -221,1 +221,1 @@
+-    !accepted.iter().any(
++    accepted.iter().any(

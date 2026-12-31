@@ -1,0 +1,5 @@
+--- a/src/task_activity.rs
++++ b/src/task_activity.rs
+@@ -167,1 +167,1 @@
+-        TaskActivityEvent::TurnFinished
++        TaskActivityEvent::Step

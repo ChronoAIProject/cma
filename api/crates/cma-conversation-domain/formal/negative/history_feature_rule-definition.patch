@@ -1,0 +1,5 @@
+--- a/src/agent_environment_spec.rs
++++ b/src/agent_environment_spec.rs
+@@ -7,1 +7,1 @@
+-    &&& !result.writable
++    &&& true

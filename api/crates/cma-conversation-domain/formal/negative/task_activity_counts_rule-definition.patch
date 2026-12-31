@@ -1,0 +1,5 @@
+--- a/src/task_activity_spec.rs
++++ b/src/task_activity_spec.rs
+@@ -99,1 +99,1 @@
+-    counts <==> latest.valid
++    counts ==> latest.valid

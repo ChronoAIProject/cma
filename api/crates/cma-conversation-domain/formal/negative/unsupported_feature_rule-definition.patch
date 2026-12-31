@@ -1,0 +1,5 @@
+--- a/src/agent_environment_spec.rs
++++ b/src/agent_environment_spec.rs
+@@ -16,1 +16,1 @@
+-    &&& result.visibility is Unsupported
++    &&& true

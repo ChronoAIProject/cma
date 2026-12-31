@@ -1,0 +1,5 @@
+--- a/src/suggestion_quality_spec.rs
++++ b/src/suggestion_quality_spec.rs
+@@ -22,1 +22,1 @@
+-    fits <==> {
++    fits ==> {

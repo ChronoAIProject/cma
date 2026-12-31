@@ -1,0 +1,5 @@
+--- a/src/suggestion_quality.rs
++++ b/src/suggestion_quality.rs
+@@ -181,1 +181,1 @@
+-    (8..=180).contains(&scalars) && trimmed && !controls
++    (8..=180).contains(&scalars) && trimmed

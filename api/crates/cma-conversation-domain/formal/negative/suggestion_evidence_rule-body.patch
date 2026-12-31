@@ -1,0 +1,5 @@
+--- a/src/suggestion_quality.rs
++++ b/src/suggestion_quality.rs
+@@ -163,1 +163,1 @@
+-    bounded_scalar_count(evidence, 4) == 4 && evidence.as_bytes().len() <= 240
++    bounded_scalar_count(evidence, 4) == 4 && evidence.as_bytes().len() <= 241

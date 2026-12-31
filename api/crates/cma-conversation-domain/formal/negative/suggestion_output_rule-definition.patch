@@ -1,0 +1,5 @@
+--- a/src/suggestion_quality_spec.rs
++++ b/src/suggestion_quality_spec.rs
+@@ -6,1 +6,1 @@
+-    fits <==> output.spec_bytes().len() <= 4096
++    fits ==> output.spec_bytes().len() <= 4096

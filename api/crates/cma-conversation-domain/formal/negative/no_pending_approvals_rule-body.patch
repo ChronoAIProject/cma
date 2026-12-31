@@ -1,0 +1,5 @@
+--- a/src/pending_approvals.rs
++++ b/src/pending_approvals.rs
+@@ -69,1 +69,1 @@
+-    BTreeMap::new()
++    Vec::new().into_iter().collect()

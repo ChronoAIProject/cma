@@ -1,0 +1,5 @@
+--- a/src/message_feedback/reasons_spec.rs
++++ b/src/message_feedback/reasons_spec.rs
+@@ -42,1 +42,1 @@
+-        None => version >= feedback_version_limit(),
++        None => true,

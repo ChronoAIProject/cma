@@ -1,0 +1,5 @@
+--- a/src/suggestion_quality.rs
++++ b/src/suggestion_quality.rs
+@@ -156,1 +156,1 @@
+-    count <= 3
++    count <= 4
