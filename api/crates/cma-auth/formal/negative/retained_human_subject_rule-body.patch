@@ -1,0 +1,7 @@
+--- a/src/command_credential_rules.rs
++++ b/src/command_credential_rules.rs
+@@ -183,3 +183,3 @@
+         Ok(Some(subject)) => RetainedSubjectRead::Present(subject),
+-        Ok(None) => RetainedSubjectRead::Revoked,
++        Ok(None) => RetainedSubjectRead::Unavailable,
+         Err(_) => RetainedSubjectRead::Unavailable,

@@ -5,7 +5,8 @@ use layer2_core::Capability;
 use tokio::time::{timeout_at, Instant};
 
 use crate::command_credential_rules::{
-    human_command_attempt, HumanCommandAttempt, HumanCommandDecision,
+    human_command_attempt, retained_human_subject, HumanCommandAttempt, HumanCommandDecision,
+    RetainedSubjectRead,
 };
 
 use super::{
@@ -143,23 +144,25 @@ impl AuthState {
         Ok(request)
     }
 
+    // formal: core — Apply the retained subject read before invoking the successor classifier. | command_credential_rules::retained_human_subject
     async fn classify_human_custody_change(&self, previous: &SubjectAuthState) -> HumanVerifyError {
-        match self.store.subject(&previous.subject).await {
-            Ok(Some(current)) => classify_successor(previous, current),
-            Ok(None) => HumanVerifyError::Revoked,
-            Err(_) => HumanVerifyError::Unavailable,
+        match retained_human_subject(self.store.subject(&previous.subject).await) {
+            RetainedSubjectRead::Present(current) => classify_successor(previous, current),
+            RetainedSubjectRead::Revoked => HumanVerifyError::Revoked,
+            RetainedSubjectRead::Unavailable => HumanVerifyError::Unavailable,
         }
     }
 }
 
+// formal: core — Validate the stored record before selecting the original usable successor or its refusal. | command_credential_rules::retained_human_subject
 fn classify_successor(previous: &SubjectAuthState, current: SubjectAuthState) -> HumanVerifyError {
-    if current.validate().is_err() {
-        return HumanVerifyError::Unavailable;
-    }
-    if usable_personal_successor(previous, &current) {
-        HumanVerifyError::Rotated(Box::new(current))
-    } else {
-        HumanVerifyError::Revoked
+    let validated = current
+        .validate()
+        .map(|()| usable_personal_successor(previous, &current).then_some(current));
+    match retained_human_subject(validated) {
+        RetainedSubjectRead::Present(current) => HumanVerifyError::Rotated(Box::new(current)),
+        RetainedSubjectRead::Revoked => HumanVerifyError::Revoked,
+        RetainedSubjectRead::Unavailable => HumanVerifyError::Unavailable,
     }
 }
 

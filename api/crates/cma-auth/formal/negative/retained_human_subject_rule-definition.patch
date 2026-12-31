@@ -1,0 +1,7 @@
+--- a/src/command_credential_rules_spec.rs
++++ b/src/command_credential_rules_spec.rs
+@@ -99,3 +99,3 @@
+         RetainedSubjectRead::Revoked => observed == Ok(None),
+-        RetainedSubjectRead::Unavailable => observed is Err,
++        RetainedSubjectRead::Unavailable => observed is Err || observed == Ok(None),
+     }

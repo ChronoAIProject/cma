@@ -90,4 +90,15 @@ pub open spec fn human_command_attempt_rule<Output, Successor>(
     }
 }
 
+pub open spec fn retained_human_subject_rule<Subject, Error>(
+    observed: Result<Option<Subject>, Error>,
+    result: RetainedSubjectRead<Subject>,
+) -> bool {
+    match result {
+        RetainedSubjectRead::Present(subject) => observed == Ok(Some(subject)),
+        RetainedSubjectRead::Revoked => observed == Ok(None),
+        RetainedSubjectRead::Unavailable => observed is Err,
+    }
+}
+
 }

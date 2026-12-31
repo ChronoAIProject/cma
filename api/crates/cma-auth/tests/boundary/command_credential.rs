@@ -1,7 +1,8 @@
 use cma_auth::command_credential_rules::{
     command_actor_plan, command_actor_route, command_admission_route, command_receipt_route,
-    human_command_attempt, input_receipt_credential_is_allowed, CommandActorRoute,
-    CommandAdmissionRoute, CommandReceiptRoute, HumanCommandAttempt, HumanCommandDecision,
+    human_command_attempt, input_receipt_credential_is_allowed, retained_human_subject,
+    CommandActorRoute, CommandAdmissionRoute, CommandReceiptRoute, HumanCommandAttempt,
+    HumanCommandDecision, RetainedSubjectRead,
 };
 use cma_types::resource_access::{CredentialSource, ResourceActor};
 use cma_types::{LaunchId, SubjectId};
@@ -194,5 +195,22 @@ fn deferred_human_attempt_keeps_deadline_and_first_rotation() {
     assert_eq!(
         human_command_attempt(1, HumanCommandAttempt::<&str, u16>::Revoked),
         HumanCommandDecision::Revoked
+    );
+}
+
+#[test]
+fn retained_human_subject_distinguishes_absence_from_failure() {
+    let subject = SubjectId::new("retained-actor");
+    assert_eq!(
+        retained_human_subject(Ok::<_, u8>(Some(subject.clone()))),
+        RetainedSubjectRead::Present(subject)
+    );
+    assert_eq!(
+        retained_human_subject(Ok::<Option<SubjectId>, u8>(None)),
+        RetainedSubjectRead::Revoked
+    );
+    assert_eq!(
+        retained_human_subject(Err::<Option<SubjectId>, _>(2)),
+        RetainedSubjectRead::Unavailable
     );
 }

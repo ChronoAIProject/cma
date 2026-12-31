@@ -83,4 +83,11 @@ pub fn check_human_attempt() {
     assert(revoked is Revoked);
 }
 
+pub fn check_retained_human_subject() {
+    let present = retained_human_subject(Ok::<Option<u16>, u8>(Some(17)));
+    let removed = retained_human_subject(Ok::<Option<u16>, u8>(None));
+    let failed = retained_human_subject(Err::<Option<u16>, u8>(2));
+    assert(present == RetainedSubjectRead::Present(17) && removed is Revoked && failed is Unavailable); // checks retained_human_subject_rule with check_retained_human_subject in command_credential::retained_human_subject_distinguishes_absence_from_failure
+}
+
 }

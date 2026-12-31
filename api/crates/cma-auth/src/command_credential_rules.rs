@@ -62,6 +62,14 @@ pub enum HumanCommandDecision<Output, Successor> {
     Unavailable,
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum RetainedSubjectRead<Subject> {
+    Present(Subject),
+    Revoked,
+    Unavailable,
+}
+
 // Rule — Input receipts require an independently presented credential.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == input_receipt_credential_rule(source)))]
 pub fn input_receipt_credential_is_allowed<Time>(source: &CredentialSource<Time>) -> bool {
@@ -163,5 +171,17 @@ pub fn human_command_attempt<Output, Successor>(
         }
         HumanCommandAttempt::Revoked => HumanCommandDecision::Revoked,
         _ => HumanCommandDecision::Unavailable,
+    }
+}
+
+// Rule — Retain the exact observed subject and distinguish confirmed absence from a failed read.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures retained_human_subject_rule(observed, result)))]
+pub fn retained_human_subject<Subject, Error>(
+    observed: Result<Option<Subject>, Error>,
+) -> RetainedSubjectRead<Subject> {
+    match observed {
+        Ok(Some(subject)) => RetainedSubjectRead::Present(subject),
+        Ok(None) => RetainedSubjectRead::Revoked,
+        Err(_) => RetainedSubjectRead::Unavailable,
     }
 }
