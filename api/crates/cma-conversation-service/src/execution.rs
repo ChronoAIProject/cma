@@ -5,17 +5,17 @@ use layer2_core::resource_access::{
 };
 use layer2_core::sandbox::agent_io::*;
 use layer2_core::sandbox::{
-    Agent, AgentContextService, AgentOperationError, AgentStatus, Sandbox,
-    SandboxStatus,
+    Agent, AgentContextService, AgentOperationError, AgentStatus, Sandbox, SandboxStatus,
 };
 
 use crate::AgentOperationService;
 
 use crate::command_entry::{command_entry, CommandEntry};
 use crate::execution_policy::{
-    authorized_command_route, cached_lineage_route, command_readback_route,
-    interrupt_queue_expired, same_readback_claim, AuthorizedCommand, AuthorizedCommandRoute, CachedLineage,
-    CachedLineageRoute, CommandReadbackRoute, QueueLeaseWindow, ReadbackClaim,
+    authorized_command_route, cached_lineage_route, command_readback_route, interrupt_queue_expired,
+    queued_authority_readiness, same_readback_claim, AuthorizedCommand, AuthorizedCommandRoute,
+    CachedLineage, CachedLineageRoute, CommandReadbackRoute, QueueLeaseWindow,
+    QueuedAuthorityReadiness, ReadbackClaim,
 };
 use crate::failure_policy::{
     authority_failure, custody_label, operation_failure, AttemptFailure, AuthorityFailure,
@@ -35,12 +35,15 @@ pub struct ResourceCommandExecution {
     pub context: Arc<AgentContextService>,
 }
 
+type CheckedCommandAuthority =
+    AuthorizedCommand<Arc<CommandRevivalAuthorization>, CommandExecutionAuthorization>;
+
 impl ResourceCommandExecution {
     // formal: core — Carry the original authorization and require its observed source guard before checking lineage. | execution_policy::authorized_command_route
     pub(super) async fn checked(
         &self,
         command: &AdmittedAgentCommand,
-    ) -> Result<QueuedCommandAuthorization, CommandReadiness> {
+    ) -> Result<CheckedCommandAuthority, CommandReadiness> {
         command.validate().map_err(|_| CommandReadiness::Retry)?;
         let proof = observe_command_preparation(
             command,
@@ -62,7 +65,7 @@ impl ResourceCommandExecution {
             self.source_guard.as_ref(),
         ) {
             AuthorizedCommandRoute::ReturnRevival(proof) => {
-                return Ok(QueuedCommandAuthorization::Revive(proof));
+                return Ok(AuthorizedCommand::Revive(proof));
             }
             AuthorizedCommandRoute::RefuseMissingGuard => {
                 return Err(CommandReadiness::Reject(
@@ -89,7 +92,7 @@ impl ResourceCommandExecution {
                 parent.status == SandboxStatus::Active,
             ) {
                 CachedLineageRoute::UseCachedLineage => {
-                    return Ok(QueuedCommandAuthorization::Execute(authority));
+                    return Ok(AuthorizedCommand::Execute(authority));
                 }
                 CachedLineageRoute::WaitForTurn => {
                     return Err(CommandReadiness::WaitingForActiveTurn)
@@ -98,7 +101,7 @@ impl ResourceCommandExecution {
             }
         }
         self.inspect_target(&authority, command).await?;
-        Ok(QueuedCommandAuthorization::Execute(authority))
+        Ok(AuthorizedCommand::Execute(authority))
     }
 
     async fn inspect_target(
@@ -173,6 +176,7 @@ impl AgentCommandExecution for ResourceCommandExecution {
         self.check_queued_with_authority(command).await.0
     }
 
+    // formal: core — Keep the original readiness and its exact resource authorization when supplied. | execution_policy::queued_authority_readiness
     async fn check_queued_with_authority(
         &self,
         command: &AdmittedAgentCommand,
@@ -198,11 +202,19 @@ impl AgentCommandExecution for ResourceCommandExecution {
             }
             CommandEntry::ResourceAuthority => {}
         }
-        match self.checked(command).await {
-            Ok(proof @ QueuedCommandAuthorization::Revive(_)) => {
-                (CommandReadiness::NeedsPreparation, Some(proof))
+        let observed = self.checked(command).await;
+        match queued_authority_readiness(observed) {
+            Ok((readiness, proof)) => {
+                let readiness = match readiness {
+                    QueuedAuthorityReadiness::NeedsPreparation => CommandReadiness::NeedsPreparation,
+                    QueuedAuthorityReadiness::Ready => CommandReadiness::Ready,
+                };
+                let proof = match proof {
+                    AuthorizedCommand::Revive(proof) => QueuedCommandAuthorization::Revive(proof),
+                    AuthorizedCommand::Execute(proof) => QueuedCommandAuthorization::Execute(proof),
+                };
+                (readiness, Some(proof))
             }
-            Ok(authority) => (CommandReadiness::Ready, Some(authority)),
             Err(readiness) => (readiness, None),
         }
     }
@@ -283,8 +295,8 @@ impl AgentCommandExecution for ResourceCommandExecution {
             }
             (Some(authority), CommandReadbackRoute::ReadDurableClaim) => authority,
             _ => match self.checked(command).await {
-                Ok(QueuedCommandAuthorization::Execute(authority)) => authority,
-                Ok(QueuedCommandAuthorization::Revive(_)) => return CommandAttempt::Retry,
+                Ok(AuthorizedCommand::Execute(authority)) => authority,
+                Ok(AuthorizedCommand::Revive(_)) => return CommandAttempt::Retry,
                 Err(CommandReadiness::Reject(code)) => return CommandAttempt::Reject(code),
                 Err(_) => return CommandAttempt::Retry,
             },

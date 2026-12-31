@@ -171,3 +171,28 @@ pub fn authorized_command_route<R, E, G>(
         },
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum QueuedAuthorityReadiness {
+    Ready,
+    NeedsPreparation,
+}
+
+// Rule — Readiness must carry the original proof or exact refusal from resource authorization.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures queued_authority_readiness_rule(observed, result),
+))]
+pub fn queued_authority_readiness<R, E, F>(
+    observed: Result<AuthorizedCommand<R, E>, F>,
+) -> Result<(QueuedAuthorityReadiness, AuthorizedCommand<R, E>), F> {
+    match observed {
+        Ok(proof @ AuthorizedCommand::Execute(_)) => {
+            Ok((QueuedAuthorityReadiness::Ready, proof))
+        }
+        Ok(proof @ AuthorizedCommand::Revive(_)) => {
+            Ok((QueuedAuthorityReadiness::NeedsPreparation, proof))
+        }
+        Err(refusal) => Err(refusal),
+    }
+}

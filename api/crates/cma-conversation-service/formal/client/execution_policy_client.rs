@@ -71,4 +71,18 @@ pub fn executable_continuation_must_have_guard(
     }
 }
 
+pub fn check_queued_authority_readiness(
+    observed: Result<AuthorizedCommand<u64, u64>, u32>,
+) {
+    let revival = queued_authority_readiness::<u64, u64, u32>(Ok(AuthorizedCommand::Revive(31)));
+    assert(revival == Ok((QueuedAuthorityReadiness::NeedsPreparation, AuthorizedCommand::Revive(31)))); // checks queued_authority_readiness_rule with check_queued_authority_readiness in queued_authority_keeps_readiness_evidence
+    let executable = queued_authority_readiness::<u64, u64, u32>(Ok(AuthorizedCommand::Execute(13)));
+    assert(executable == Ok((QueuedAuthorityReadiness::Ready, AuthorizedCommand::Execute(13))));
+    let refused = queued_authority_readiness::<u64, u64, u32>(Err(19));
+    assert(refused == Err(19));
+    let result = queued_authority_readiness(observed);
+    if let Err(refusal) = result {
+        assert(observed == Err(refusal));
+    }
+}
 } // verus!

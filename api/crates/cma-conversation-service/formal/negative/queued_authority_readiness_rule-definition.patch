@@ -1,0 +1,7 @@
+--- a/src/execution_policy_spec.rs
++++ b/src/execution_policy_spec.rs
+@@ -83,3 +83,3 @@
+         Ok((readiness, proof)) => observed == Ok(proof) && (
+-            readiness is Ready <==> proof is Execute
++            proof is Execute ==> readiness is Ready
+         ),

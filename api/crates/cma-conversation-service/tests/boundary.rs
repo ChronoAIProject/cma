@@ -490,6 +490,26 @@ fn command_fast_paths_keep_exact_authority_and_queue_window() {
 }
 
 #[test]
+fn queued_authority_keeps_readiness_evidence() {
+    use cma_conversation_service::execution_policy::{
+        queued_authority_readiness, AuthorizedCommand, QueuedAuthorityReadiness,
+    };
+
+    assert_eq!(
+        queued_authority_readiness::<u64, u64, u32>(Ok(AuthorizedCommand::Revive(31))),
+        Ok((QueuedAuthorityReadiness::NeedsPreparation, AuthorizedCommand::Revive(31)))
+    );
+    assert_eq!(
+        queued_authority_readiness::<u64, u64, u32>(Ok(AuthorizedCommand::Execute(13))),
+        Ok((QueuedAuthorityReadiness::Ready, AuthorizedCommand::Execute(13)))
+    );
+    assert_eq!(
+        queued_authority_readiness::<u64, u64, u32>(Err(19)),
+        Err(19)
+    );
+}
+
+#[test]
 fn failure_policies_preserve_refusals_and_retries() {
     use cma_conversation_service::failure_policy::*;
 

@@ -1,0 +1,7 @@
+--- a/src/execution_policy.rs
++++ b/src/execution_policy.rs
+@@ -193,3 +193,3 @@
+         Ok(proof @ AuthorizedCommand::Revive(_)) => {
+-            Ok((QueuedAuthorityReadiness::NeedsPreparation, proof))
++            Ok((QueuedAuthorityReadiness::Ready, proof))
+         }

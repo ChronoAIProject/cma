@@ -75,4 +75,15 @@ pub open spec fn authorized_command_route_rule<R, E, G>(
     }
 }
 
+pub open spec fn queued_authority_readiness_rule<R, E, F>(
+    observed: Result<AuthorizedCommand<R, E>, F>,
+    result: Result<(QueuedAuthorityReadiness, AuthorizedCommand<R, E>), F>,
+) -> bool {
+    match result {
+        Ok((readiness, proof)) => observed == Ok(proof) && (
+            readiness is Ready <==> proof is Execute
+        ),
+        Err(refusal) => observed == Err(refusal),
+    }
+}
 } // verus!
