@@ -223,7 +223,8 @@ async fn suspension_replay_requires_a_stored_permit_and_confirmed_stop() {
         (true, false, false),
     ] {
         let polls = Cell::new(0);
-        let confirmed = confirm_image_suspend_replay(permit, async {
+        let retained_permit = permit.then_some(&71u64);
+        let confirmed = confirm_image_suspend_replay(retained_permit, async {
             polls.set(polls.get() + 1);
             if stopped {
                 Ok(())

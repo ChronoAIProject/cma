@@ -192,6 +192,16 @@ pub fn check_image_permit_preparation_rule(
     assert(missing == Err(7) && refused == Err(9));
 }
 
+pub fn check_image_suspend_replay_verification_rule(permit: Option<&u64>) {
+    let route = image_suspend_replay_verification(permit);
+    assert((route is VerifyStopped) ==> permit.is_some()); // checks image_suspend_replay_verification_rule with image_update_admission_client::check_image_suspend_replay_verification_rule in image_update_admission::suspension_replay_requires_a_stored_permit_and_confirmed_stop
+    assert(permit.is_some() ==> route is VerifyStopped);
+    let stored = 71u64;
+    let present = image_suspend_replay_verification(Some(&stored));
+    let absent = image_suspend_replay_verification(None::<&u64>);
+    assert(present is VerifyStopped && absent is Skip);
+}
+
 pub fn check_image_suspend_replay_rule(observed: Option<Result<(), u8>>) {
     let confirmed = image_suspend_replay_confirmed(observed);
     assert(confirmed ==> observed.is_some() && observed.unwrap() is Ok); // checks image_suspend_replay_rule with image_update_admission_client::check_image_suspend_replay_rule in image_update_admission::suspension_replay_requires_a_stored_permit_and_confirmed_stop

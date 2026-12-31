@@ -380,7 +380,7 @@ impl NativeImageUpdate {
         // A confirmed Suspend may already have removed the original Pod before
         // its reply was lost. Only accept exact provider absence on replay.
         let prior = self.read_permit(ctx, effect).await?;
-        if confirm_image_suspend_replay(prior.is_some(), async {
+        if confirm_image_suspend_replay(prior.as_ref(), async {
             self.adapter.verify_suspended_runtime(source).await
         })
         .await

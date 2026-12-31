@@ -35,6 +35,12 @@ pub open spec fn nonexecuting_suspend_refusal_rule(stale_fence: bool, refusal: I
     }
 }
 
+pub open spec fn image_suspend_replay_verification_rule<P>(
+    permit: Option<&P>, route: ImageSuspendReplayVerification,
+) -> bool {
+    (route is VerifyStopped) <==> permit.is_some()
+}
+
 pub open spec fn image_suspend_replay_rule<E>(observed: Option<Result<(), E>>, confirmed: bool) -> bool {
     confirmed <==> (observed.is_some() && observed.unwrap() is Ok)
 }
