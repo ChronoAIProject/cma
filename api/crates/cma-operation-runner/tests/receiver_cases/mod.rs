@@ -50,7 +50,9 @@ use cma_operation_runner::receiver::{
 use cma_operation_runner::receiver::{
     provider_object_frame_matches, receiver_claim_context_matches,
 };
-use cma_operation_runner::receiver::{ReceiverQuiescence, ReceiverResource};
+use cma_operation_runner::receiver::{
+    active_receiver_parent, retained_sandbox_receiver, ReceiverQuiescence, ReceiverResource,
+};
 use cma_runtime_wire::owner_protocol::SandboxOwnerToken;
 use cma_sandbox_domain::{
     lease::{ActiveOpLease, MajorOpKind, OpExecPhase},
@@ -58,6 +60,42 @@ use cma_sandbox_domain::{
     placement::WorkScope,
     status::{AgentStatus, SandboxStatus},
 };
+
+#[test]
+fn takeover_receiver_uses_exact_parent_and_retained_identity() {
+    assert!(active_receiver_parent(SandboxStatus::Active));
+    assert!(!active_receiver_parent(SandboxStatus::Paused));
+    assert!(!active_receiver_parent(SandboxStatus::Provisioning));
+
+    let pinned = ReceiverQuiescence::RetainedRuntime(ReceiverIdentity {
+        runtime: "fixture-runtime",
+        boot: "",
+        home: "",
+    });
+    let retained = retained_sandbox_receiver(ReceiverResource::Sandbox, pinned).unwrap();
+    assert_eq!(
+        (retained.runtime, retained.boot, retained.home),
+        ("fixture-runtime", "", "")
+    );
+    for other in [
+        ReceiverResource::Agent("fixture-agent"),
+        ReceiverResource::Workspace("fixture-workspace"),
+    ] {
+        assert!(retained_sandbox_receiver(other, pinned).is_none());
+    }
+    let allocation = ReceiverQuiescence::Allocation {
+        id: "fixture-allocation",
+        claim: None,
+        controller: None,
+    };
+    assert!(retained_sandbox_receiver(ReceiverResource::Sandbox, allocation).is_none());
+    let empty = ReceiverQuiescence::RetainedRuntime(ReceiverIdentity {
+        runtime: "",
+        boot: "fixture-boot",
+        home: "fixture-home",
+    });
+    assert!(retained_sandbox_receiver(ReceiverResource::Sandbox, empty).is_none());
+}
 
 #[test]
 fn cold_rollback_evidence_advances_only_on_absent_reads() {

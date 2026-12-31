@@ -4,6 +4,22 @@ use vstd::string::StringSliceAdditionalSpecFns;
 
 verus! {
 
+pub open spec fn active_receiver_parent_result(status: SandboxStatus, result: bool) -> bool {
+    result <==> status is Active
+}
+
+pub open spec fn retained_sandbox_receiver_result(
+    resource: ReceiverResource<'_>,
+    target: ReceiverQuiescence<'_>,
+    result: Option<ReceiverIdentity<'_>>,
+) -> bool {
+    &&& (result is Some <==> resource is Sandbox
+        && (target matches ReceiverQuiescence::RetainedRuntime(identity)
+            && identity.runtime@.len() > 0))
+    &&& (result matches Some(returned)
+        ==> target matches ReceiverQuiescence::RetainedRuntime(identity) && returned == identity)
+}
+
 pub open spec fn sandbox_worker_status_result(kind: MajorOpKind, status: Option<SandboxStatus>) -> bool {
     match status {
         Some(SandboxStatus::Provisioning) => kind is ClaimPreparedSandbox || kind is ProvisionSandbox,

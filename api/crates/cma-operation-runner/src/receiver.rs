@@ -584,6 +584,28 @@ pub enum ReceiverQuiescence<'a> {
     RetainedRuntime(ReceiverIdentity<'a>),
 }
 
+/// Rule — Only an Active Sandbox can supply an active receiver binding.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures active_receiver_parent_result(status, result)))]
+pub fn active_receiver_parent(status: SandboxStatus) -> bool {
+    matches!(status, SandboxStatus::Active)
+}
+
+/// Rule — Return the exact retained runtime identity only for a Sandbox target with a nonempty runtime handle.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures retained_sandbox_receiver_result(resource, target, result)))]
+pub fn retained_sandbox_receiver<'a>(
+    resource: ReceiverResource<'a>,
+    target: ReceiverQuiescence<'a>,
+) -> Option<ReceiverIdentity<'a>> {
+    match (resource, target) {
+        (ReceiverResource::Sandbox, ReceiverQuiescence::RetainedRuntime(identity))
+            if !identity.runtime.is_empty() =>
+        {
+            Some(identity)
+        }
+        _ => None,
+    }
+}
+
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub struct ReceiverClaimIdentity<'a> {
     pub uid: &'a str,

@@ -2,15 +2,16 @@ use crate::sandbox::worker::fenced_timeout::{
     OperationContext, OperationResource, QuiescenceTarget,
 };
 use cma_operation_runner::receiver::{
-    allocated_receiver_home_matches, cold_receiver_parent_matches, idle_reopen_binding_matches,
-    idle_reopen_receipt_matches, image_update_home_eligible, image_update_replacement_generation,
+    active_receiver_parent, allocated_receiver_home_matches, anchored_receiver_generation_matches,
+    cold_receiver_parent_matches, idle_reopen_binding_matches, idle_reopen_receipt_matches,
+    image_update_home_eligible, image_update_replacement_generation,
     matches_revive_replacement, receiver_native_claim_matches, receiver_runtime_binding,
-    NativeClaimHomeMode, NativeClaimHomePolicy, NativeClaimPolicies, NativeClaimRequestIds,
-    ReceiverClaimIdentity, ReceiverIdentity, ReceiverNativeClaim, ReviveFrom,
+    retained_sandbox_receiver, NativeClaimHomeMode, NativeClaimHomePolicy, NativeClaimPolicies,
+    NativeClaimRequestIds, ReceiverClaimIdentity, ReceiverIdentity, ReceiverNativeClaim, ReviveFrom,
 };
 use layer2_core::{
     sandbox::{
-        lifecycle::MajorOpKind, RetainedReopenReceipt, RuntimeBinding, Sandbox, SandboxStatus,
+        lifecycle::MajorOpKind, RetainedReopenReceipt, RuntimeBinding, Sandbox,
     },
     DeterministicKeyTree,
 };
@@ -88,18 +89,23 @@ pub(crate) struct ReceiverTarget {
 }
 
 impl ReceiverTarget {
+    // formal: core — Qualify the observed Sandbox status before resolving its recorded runtime and Home. | receiver::active_receiver_parent
     pub(super) fn active(sandbox: &Sandbox, member: &str, epoch: u64) -> Option<Self> {
-        if sandbox.status != SandboxStatus::Active {
+        if !active_receiver_parent(sandbox.status) {
             return None;
         }
         Self::from_binding(sandbox, member, epoch)
     }
 
+    // formal: core — Resolve the existing allocation and compare the exact present binding generation with the claimed generation. | receiver::anchored_receiver_generation_matches
     pub(super) fn allocated_operation(ctx: &OperationContext, sandbox: &Sandbox) -> Option<Self> {
         let allocation_id = DeterministicKeyTree::runtime_allocation_name(sandbox.id.as_str());
         let attachment = Self::allocated_home(ctx, sandbox, &allocation_id)?;
         let binding = sandbox.runtime.as_ref()?;
-        if binding.provision_generation != Some(ctx.runtime_generation) {
+        if !anchored_receiver_generation_matches(
+            binding.provision_generation?,
+            ctx.runtime_generation,
+        ) {
             return None;
         }
         Self::allocated_receiver(ctx, binding, attachment)
@@ -487,22 +493,17 @@ impl ReceiverTarget {
         }
     }
 
+    // formal: core — Project the exact claimed resource and target, then build the adapter target from the retained evidence. | receiver::retained_sandbox_receiver
     pub(super) fn retained_operation(ctx: &OperationContext) -> Option<Self> {
-        let QuiescenceTarget::RetainedRuntime {
-            runtime_id,
-            boot_id,
-            home_identity,
-        } = &ctx.quiescence_target
-        else {
-            return None;
-        };
-        (ctx.resource == OperationResource::Sandbox && !runtime_id.is_empty()).then(|| Self {
-            handle: RuntimeHandle(runtime_id.clone()),
+        let claim = ctx.receiver_claim();
+        let retained = retained_sandbox_receiver(claim.resource, claim.target)?;
+        Some(Self {
+            handle: RuntimeHandle(retained.runtime.to_owned()),
             runtime: RuntimeIdentity {
                 sandbox_id: ctx.sandbox_id.to_string(),
                 generation: ctx.runtime_generation,
-                boot_id: boot_id.clone(),
-                home_identity: home_identity.clone(),
+                boot_id: retained.boot.to_owned(),
+                home_identity: retained.home.to_owned(),
             },
             member: ctx.lease.owner_member.clone(),
             epoch: ctx.owner_epoch,
