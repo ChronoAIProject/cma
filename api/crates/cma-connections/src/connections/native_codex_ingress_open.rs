@@ -36,7 +36,7 @@ pub(in crate::connections::native_codex) struct OpenedHomeCache {
 #[allow(dead_code, reason = "native home and executor qualification pending")]
 impl PreparedCacheOpen {
     // formal: blocked — SharedOwned and IngressOwnershipPolicy supply the job and input custody observations and reserve the checked cache storage. | foreign_home_or_input_is_rejected_before_preparation
-    pub(in crate::connections::native_codex) fn admit(
+    pub(in crate::connections::native_codex) fn prepare_open(
         job: &NativeHomeJob,
         home: &SharedOwned<OwnedPrivateHome>,
         input: &SharedOwned<SecretValue>,
@@ -62,7 +62,7 @@ impl PreparedCacheOpen {
         )?;
         // Complete byte admission before the first open. On refusal the scope
         // has not been allocated and no filesystem operation has run.
-        let read = CacheRead::admit(input, policy)?;
+        let read = CacheRead::prepare_buffer(input, policy)?;
         Ok(Self {
             read,
             home: home.clone(),

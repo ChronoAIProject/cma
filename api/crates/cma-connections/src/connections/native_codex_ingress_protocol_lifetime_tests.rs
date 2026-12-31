@@ -9,7 +9,7 @@ fn cancelled_pending_read_returns_only_its_frame_storage() {
     let mut input = NativeFrameStream::new(Chunked::new(b"synthetic\n", 2));
     input.reader.pending_at = Some(2);
     {
-        let read = NativeFrameRead::admit(&scope, &policy).unwrap();
+        let read = NativeFrameRead::prepare_frame(&scope, &policy).unwrap();
         let mut future = pin!(read.read(&mut input));
         assert!(future
             .as_mut()
@@ -26,7 +26,7 @@ fn cancelled_pending_read_returns_only_its_frame_storage() {
     assert!(!input.is_usable());
     let polls = input.reader.polls;
     assert_eq!(
-        NativeFrameRead::admit(&scope, &policy)
+        NativeFrameRead::prepare_frame(&scope, &policy)
             .unwrap()
             .read(&mut input)
             .now_or_never()
@@ -45,7 +45,7 @@ fn cancelled_before_first_poll_never_reads_the_source() {
     let baseline = root.available_bytes();
     let mut input = NativeFrameStream::new(Chunked::new(b"synthetic\n", 1));
     drop(
-        NativeFrameRead::admit(&scope, &policy)
+        NativeFrameRead::prepare_frame(&scope, &policy)
             .unwrap()
             .read(&mut input),
     );
@@ -67,7 +67,7 @@ fn last_frame_clone_retains_the_attachment_after_callers_drop() {
     let policy = IngressOwnershipPolicy::new(root, bounds).unwrap();
     let attachment = policy.admit_attachment().unwrap();
     let source = scope(attachment.policy());
-    let frame = NativeFrameRead::admit(&source, attachment.policy())
+    let frame = NativeFrameRead::prepare_frame(&source, attachment.policy())
         .unwrap()
         .read(&mut NativeFrameStream::new(b"{}\n".as_slice()))
         .now_or_never()
@@ -89,7 +89,7 @@ fn cancellation_while_pending_before_consumption_keeps_stream_usable() {
     let mut input = NativeFrameStream::new(Chunked::new(b"{}\n", 1));
     input.reader.pending_at = Some(0);
     {
-        let read = NativeFrameRead::admit(&scope, &policy).unwrap();
+        let read = NativeFrameRead::prepare_frame(&scope, &policy).unwrap();
         let mut future = pin!(read.read(&mut input));
         assert!(future
             .as_mut()
@@ -100,7 +100,7 @@ fn cancellation_while_pending_before_consumption_keeps_stream_usable() {
     assert!(input.is_usable());
     assert_eq!(root.available_bytes(), baseline);
     input.reader.pending_at = None;
-    let frame = NativeFrameRead::admit(&scope, &policy)
+    let frame = NativeFrameRead::prepare_frame(&scope, &policy)
         .unwrap()
         .read(&mut input)
         .now_or_never()

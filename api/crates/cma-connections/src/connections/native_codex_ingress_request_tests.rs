@@ -91,7 +91,7 @@ fn maximum_bound_includes_exact_version_escapes_and_final_lf() {
         let capacity = request.maximum_bytes(version).unwrap();
         let expected = original(request, version);
         assert_eq!(capacity, expected.len());
-        let pending = RequestBuffer::admit(&source, &policy, capacity).unwrap();
+        let pending = RequestBuffer::prepare_request(&source, &policy, capacity).unwrap();
         let pointer = pending.bytes.as_ptr();
         let result = pending.encode(request, version).unwrap();
         assert_eq!(result.expose().as_bytes(), expected);
@@ -119,14 +119,14 @@ fn exact_capacity_and_one_byte_short_include_newline() {
         let version = env!("CARGO_PKG_VERSION");
         let capacity = request.maximum_bytes(version).unwrap();
         assert_eq!(capacity, original(request, version).len());
-        let result = RequestBuffer::admit(&source, &policy, capacity)
+        let result = RequestBuffer::prepare_request(&source, &policy, capacity)
             .unwrap()
             .encode(request, version)
             .unwrap();
         drop(result);
         for short in [1, 2] {
             assert_eq!(
-                RequestBuffer::admit(&source, &policy, capacity - short)
+                RequestBuffer::prepare_request(&source, &policy, capacity - short)
                     .unwrap()
                     .encode(request, version)
                     .unwrap_err(),
@@ -161,7 +161,7 @@ fn real_serializer_error_uses_static_unavailable() {
     let (root, policy) = policy();
     let source = scope(&policy);
     let baseline = root.available_bytes();
-    let result = RequestBuffer::admit(&source, &policy, 1)
+    let result = RequestBuffer::prepare_request(&source, &policy, 1)
         .unwrap()
         .encode(NativeRefreshRequest::Initialize { id: 1 }, "synthetic");
     assert_eq!(result.unwrap_err(), NativeFrameError::Unavailable);

@@ -58,7 +58,7 @@ impl<R: AsyncBufRead + Unpin + Send + 'static> NativeFrameStream<R> {
 #[allow(dead_code, reason = "native protocol worker qualification pending")]
 impl NativeFrameRead {
     // formal: core — Refuse foreign domains before admitting the original frame backing. | rules::owned_payload
-    pub(super) fn admit(
+    pub(super) fn prepare_frame(
         source: &IngressWorkScope,
         policy: &IngressOwnershipPolicy,
     ) -> Result<Self, NativeFrameError> {

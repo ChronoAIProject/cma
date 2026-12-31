@@ -29,7 +29,7 @@ pub(super) struct CacheRead {
 #[allow(dead_code, reason = "native cache opener unavailable on this target")]
 impl CacheRead {
     // formal: core — Refuse foreign domains before admitting the bounded cache backing. | rules::owned_payload
-    pub(super) fn admit(
+    pub(super) fn prepare_buffer(
         input: &SharedOwned<SecretValue>,
         policy: &IngressOwnershipPolicy,
     ) -> Result<Self, CacheDecodeError> {

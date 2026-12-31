@@ -40,7 +40,7 @@ fn prepare(
     input: &SharedOwned<SecretValue>,
     policy: &IngressOwnershipPolicy,
 ) -> Result<PreparedCacheOpen, CacheDecodeError> {
-    PreparedCacheOpen::admit(&job(home), home, input, policy)
+    PreparedCacheOpen::prepare_open(&job(home), home, input, policy)
 }
 
 fn valid() -> Vec<u8> {
@@ -363,7 +363,7 @@ fn another_jobs_home_is_rejected_within_the_same_policy() {
     let input = input(&policy);
     let baseline = root.available_bytes();
     assert!(matches!(
-        PreparedCacheOpen::admit(&job, &wrong, &input, &policy),
+        PreparedCacheOpen::prepare_open(&job, &wrong, &input, &policy),
         Err(CacheDecodeError::Refused(
             AdmissionRefusal::InvalidPlan { .. }
         ))
@@ -381,7 +381,7 @@ fn stale_job_generation_is_rejected_before_preparation() {
     let input = input(&policy);
     let baseline = root.available_bytes();
     assert!(matches!(
-        PreparedCacheOpen::admit(&job, &home, &input, &policy),
+        PreparedCacheOpen::prepare_open(&job, &home, &input, &policy),
         Err(CacheDecodeError::Refused(
             AdmissionRefusal::InvalidPlan { .. }
         ))
@@ -397,7 +397,7 @@ fn mismatched_home_inode_is_refused_before_opening_the_cache() {
     let job = job(&home);
     let input = input(&policy);
     let baseline = root.available_bytes();
-    let prepared = PreparedCacheOpen::admit(&job, &home, &input, &policy).unwrap();
+    let prepared = PreparedCacheOpen::prepare_open(&job, &home, &input, &policy).unwrap();
     assert!(matches!(
         prepared.open(),
         Err(CacheDecodeError::Refused(AdmissionRefusal::InvalidPlan {

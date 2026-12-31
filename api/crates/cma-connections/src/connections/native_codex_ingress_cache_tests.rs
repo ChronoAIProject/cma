@@ -47,7 +47,7 @@ fn own(policy: &IngressOwnershipPolicy) -> SharedOwned<SecretValue> {
 }
 
 fn reader(policy: &IngressOwnershipPolicy) -> CacheRead {
-    CacheRead::admit(&own(policy), policy).unwrap()
+    CacheRead::prepare_buffer(&own(policy), policy).unwrap()
 }
 
 fn padded(bytes: usize) -> Vec<u8> {
@@ -294,7 +294,7 @@ fn pressure_refuses_before_read_buffer_construction() {
         .unwrap();
     let before = root.available_bytes();
     assert!(matches!(
-        CacheRead::admit(&input, &policy),
+        CacheRead::prepare_buffer(&input, &policy),
         Err(CacheDecodeError::Refused(
             AdmissionRefusal::AtCapacity { .. }
         ))
@@ -334,7 +334,7 @@ fn foreign_root_is_rejected_before_storage_admission() {
     let input = own(&local);
     let before = (root.available_bytes(), foreign_root.available_bytes());
     assert!(matches!(
-        CacheRead::admit(&input, &foreign),
+        CacheRead::prepare_buffer(&input, &foreign),
         Err(CacheDecodeError::Refused(
             AdmissionRefusal::InvalidPlan { .. }
         ))
@@ -367,7 +367,7 @@ fn attachment_directions_and_sibling_are_rejected() {
         (&attached, second.policy()),
     ] {
         assert!(matches!(
-            CacheRead::admit(input, policy),
+            CacheRead::prepare_buffer(input, policy),
             Err(CacheDecodeError::Refused(
                 AdmissionRefusal::InvalidPlan { .. }
             ))
@@ -390,7 +390,7 @@ fn returned_cache_keeps_attachment_until_its_last_clone_drops() {
     let baseline = root.available_bytes();
     let attachment = parent.admit_attachment().unwrap();
     let input = own(attachment.policy());
-    let read = CacheRead::admit(&input, attachment.policy()).unwrap();
+    let read = CacheRead::prepare_buffer(&input, attachment.policy()).unwrap();
     drop(input);
     let result = read.read(&mut Cursor::new(padded(1024))).unwrap();
     assert!(result.shares_custody_domain(attachment.policy()));

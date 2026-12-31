@@ -26,7 +26,7 @@ impl NativeRefreshRequest {
     ) -> Result<SharedOwned<SecretValue>, NativeFrameError> {
         let version = env!("CARGO_PKG_VERSION");
         let capacity = self.maximum_bytes(version)?;
-        RequestBuffer::admit(source, policy, capacity)?.encode(self, version)
+        RequestBuffer::prepare_request(source, policy, capacity)?.encode(self, version)
     }
 
     // formal: blocked — str::as_bytes exposes the version for the checked request bound. The ingress adapter supplies AdmissionRefusal::InvalidPlan for overflow. | maximum_bound_includes_exact_version_escapes_and_final_lf
@@ -124,7 +124,7 @@ struct RequestBuffer {
 
 impl RequestBuffer {
     // formal: core — Refuse foreign domains before admitting the bounded request backing. | rules::owned_payload
-    fn admit(
+    fn prepare_request(
         source: &IngressWorkScope,
         policy: &IngressOwnershipPolicy,
         capacity: usize,

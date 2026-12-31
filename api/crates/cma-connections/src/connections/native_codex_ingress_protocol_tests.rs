@@ -97,7 +97,7 @@ fn exact_limit_preserves_bytes_and_custody() {
     let scope = scope(&policy);
     let baseline = root.available_bytes();
     let bytes = padded(MAX_FRAME_BYTES);
-    let frame = NativeFrameRead::admit(&scope, &policy)
+    let frame = NativeFrameRead::prepare_frame(&scope, &policy)
         .unwrap()
         .read(&mut NativeFrameStream::new(std::io::Cursor::new(
             bytes.clone(),
@@ -122,7 +122,7 @@ fn one_byte_over_is_unavailable_and_returns_the_allowance() {
     let baseline = root.available_bytes();
     let bytes = padded(READ_BYTES);
     let mut input = NativeFrameStream::new(Chunked::new(&bytes, usize::MAX));
-    let result = NativeFrameRead::admit(&scope, &policy)
+    let result = NativeFrameRead::prepare_frame(&scope, &policy)
         .unwrap()
         .read(&mut input)
         .now_or_never()
@@ -139,7 +139,7 @@ fn oversized_newline_free_input_stops_at_the_detection_byte() {
     let scope = scope(&policy);
     let bytes = vec![b'x'; 3 * READ_BYTES];
     let mut input = NativeFrameStream::new(Chunked::new(&bytes, 8192));
-    let result = NativeFrameRead::admit(&scope, &policy)
+    let result = NativeFrameRead::prepare_frame(&scope, &policy)
         .unwrap()
         .read(&mut input)
         .now_or_never()
@@ -157,7 +157,7 @@ fn empty_and_truncated_frames_are_unavailable() {
     let baseline = root.available_bytes();
     for bytes in [b"".as_slice(), b"{\"id\":1}", b"\r"] {
         let mut input = NativeFrameStream::new(bytes);
-        let result = NativeFrameRead::admit(&scope, &policy)
+        let result = NativeFrameRead::prepare_frame(&scope, &policy)
             .unwrap()
             .read(&mut input)
             .now_or_never()
@@ -174,7 +174,7 @@ fn newline_stops_before_the_next_buffered_frame() {
     let scope = scope(&policy);
     let mut input = NativeFrameStream::new(b"{\"id\":1}\n{\"id\":2}\n".as_slice());
     for expected in ["{\"id\":1}\n", "{\"id\":2}\n"] {
-        let frame = NativeFrameRead::admit(&scope, &policy)
+        let frame = NativeFrameRead::prepare_frame(&scope, &policy)
             .unwrap()
             .read(&mut input)
             .now_or_never()
@@ -192,7 +192,7 @@ fn one_byte_chunks_preserve_split_utf8_and_crlf() {
     let scope = scope(&policy);
     let bytes = "{\"value\":\"合成🦀\"}\r\n".as_bytes();
     let mut input = NativeFrameStream::new(Chunked::new(bytes, 1));
-    let frame = NativeFrameRead::admit(&scope, &policy)
+    let frame = NativeFrameRead::prepare_frame(&scope, &policy)
         .unwrap()
         .read(&mut input)
         .now_or_never()
@@ -208,7 +208,7 @@ fn invalid_utf8_is_unavailable_and_releases_bytes() {
     let scope = scope(&policy);
     let baseline = root.available_bytes();
     let mut input = NativeFrameStream::new([0xff, b'\n', b'{', b'}', b'\n'].as_slice());
-    let result = NativeFrameRead::admit(&scope, &policy)
+    let result = NativeFrameRead::prepare_frame(&scope, &policy)
         .unwrap()
         .read(&mut input)
         .now_or_never()
@@ -225,7 +225,7 @@ fn failure_before_the_first_byte_leaves_the_stream_unusable() {
     let scope = scope(&policy);
     let mut input = NativeFrameStream::new(Chunked::new(b"{}\n", 2));
     input.reader.fail = Some((0, io::ErrorKind::BrokenPipe));
-    let failure = NativeFrameRead::admit(&scope, &policy)
+    let failure = NativeFrameRead::prepare_frame(&scope, &policy)
         .unwrap()
         .read(&mut input)
         .now_or_never()
@@ -234,7 +234,7 @@ fn failure_before_the_first_byte_leaves_the_stream_unusable() {
     assert!(!input.is_usable());
     assert_eq!(input.reader.consumed, 0);
     input.reader.fail = None;
-    let refused = NativeFrameRead::admit(&scope, &policy)
+    let refused = NativeFrameRead::prepare_frame(&scope, &policy)
         .unwrap()
         .read(&mut input)
         .now_or_never()
@@ -249,7 +249,7 @@ fn byte_framing_leaves_json_validation_to_the_parser() {
     let scope = scope(&policy);
     for bytes in [b"\n".as_slice(), b"not-json\n", b"{\"id\":1,\"id\":2}\n"] {
         let mut input = NativeFrameStream::new(bytes);
-        let frame = NativeFrameRead::admit(&scope, &policy)
+        let frame = NativeFrameRead::prepare_frame(&scope, &policy)
             .unwrap()
             .read(&mut input)
             .now_or_never()
@@ -267,7 +267,7 @@ fn partial_io_failure_preserves_the_existing_error_class() {
     for kind in [io::ErrorKind::Interrupted, io::ErrorKind::BrokenPipe] {
         let mut input = NativeFrameStream::new(Chunked::new(b"synthetic\n", 2));
         input.reader.fail = Some((2, kind));
-        let result = NativeFrameRead::admit(&scope, &policy)
+        let result = NativeFrameRead::prepare_frame(&scope, &policy)
             .unwrap()
             .read(&mut input)
             .now_or_never()
@@ -277,7 +277,7 @@ fn partial_io_failure_preserves_the_existing_error_class() {
         assert!(!input.is_usable());
         let polls = input.reader.polls;
         assert_eq!(
-            NativeFrameRead::admit(&scope, &policy)
+            NativeFrameRead::prepare_frame(&scope, &policy)
                 .unwrap()
                 .read(&mut input)
                 .now_or_never()
@@ -301,7 +301,7 @@ fn data_pressure_refuses_before_buffer_construction() {
         .initialize(|| vec![1u8; available - sizing::shared_owner_bytes::<Vec<u8>>()]);
     let baseline = root.available_bytes();
     assert!(matches!(
-        NativeFrameRead::admit(&scope, &policy),
+        NativeFrameRead::prepare_frame(&scope, &policy),
         Err(NativeFrameError::Refused(
             AdmissionRefusal::AtCapacity { .. }
         ))
@@ -317,7 +317,7 @@ fn foreign_scope_is_rejected_before_buffer_construction() {
     let foreign_scope = scope(&foreign);
     let baseline = root.available_bytes();
     assert!(matches!(
-        NativeFrameRead::admit(&foreign_scope, &local),
+        NativeFrameRead::prepare_frame(&foreign_scope, &local),
         Err(NativeFrameError::Refused(
             AdmissionRefusal::InvalidPlan { .. }
         ))
@@ -346,7 +346,7 @@ fn process_attachment_and_sibling_domains_are_not_interchangeable() {
         (&first_scope, second.policy()),
     ] {
         assert!(matches!(
-            NativeFrameRead::admit(source, target),
+            NativeFrameRead::prepare_frame(source, target),
             Err(NativeFrameError::Refused(
                 AdmissionRefusal::InvalidPlan { .. }
             ))
@@ -395,7 +395,7 @@ fn actual_buffered_reader_preserves_legacy_framing_and_parser_outcomes() {
                     };
                 // Parsing here is only a semantic comparison. Its Value storage
                 // is outside this byte helper's accounting and production API.
-                let actual = NativeFrameRead::admit(&source, &policy)
+                let actual = NativeFrameRead::prepare_frame(&source, &policy)
                     .unwrap()
                     .read(&mut admitted)
                     .now_or_never()

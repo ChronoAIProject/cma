@@ -22,7 +22,7 @@ fn partial_writer_unwind_returns_the_allowance() {
     let source = scope(&policy);
     let baseline = root.available_bytes();
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        RequestBuffer::admit(&source, &policy, 64)
+        RequestBuffer::prepare_request(&source, &policy, 64)
             .unwrap()
             .finish(|writer| {
                 writer.write_all(b"synthetic partial output").unwrap();
@@ -38,7 +38,7 @@ fn invalid_utf8_test_writer_returns_static_failure() {
     let (root, policy) = policy();
     let source = scope(&policy);
     let baseline = root.available_bytes();
-    let result = RequestBuffer::admit(&source, &policy, 4)
+    let result = RequestBuffer::prepare_request(&source, &policy, 4)
         .unwrap()
         .finish(|writer| {
             writer.write_all(&[0xff]).unwrap();
