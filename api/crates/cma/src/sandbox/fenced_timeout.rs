@@ -1,6 +1,6 @@
 //! Application binding for the fenced operation driver.
 
-use cma_core_store::guarded::TransitionOutcome;
+pub(crate) use cma_core_store::sandbox_transactions::operation_phase_rules::confirmed_transition;
 use layer2_core::sandbox::store::SandboxStoreError;
 
 pub(super) use cma_operation_runner::fenced_timeout::native_retry_published;
@@ -16,12 +16,3 @@ pub(crate) type FencedTimeoutGuard<'a> =
     cma_operation_runner::fenced_timeout::FencedTimeoutGuard<'a, SandboxStoreError>;
 pub(crate) type PhaseBError =
     cma_operation_runner::fenced_timeout::PhaseBError<std::time::Duration, tokio::time::Instant>;
-
-/// Report a guarded transition as the confirmation of its operation.
-pub(crate) fn confirmed_transition(outcome: TransitionOutcome) -> Confirmed<()> {
-    match outcome {
-        TransitionOutcome::Applied => Confirmed::Applied(()),
-        TransitionOutcome::StaleFence => Confirmed::StaleFence,
-        TransitionOutcome::Superseded => Confirmed::Superseded,
-    }
-}

@@ -900,6 +900,8 @@ mod message_feedback_client;
 
 mod image_update_admission_client;
 mod image_update_followup_client;
+mod operation_phase_client;
+mod phase_write_client;
 
 mod delete_offline_path_client;
 

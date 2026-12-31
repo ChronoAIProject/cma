@@ -126,7 +126,7 @@ fn a_transient_failure_starts_three_attempts() {
     assert!(!followup_may_attempt(usize::MAX));
 }
 
-fn driver_error(labels: &[&str]) -> Error {
+pub(super) fn driver_error(labels: &[&str]) -> Error {
     let concern = bson::deserialize_from_document(doc! {
         "code": 112, "codeName": "Synthetic", "errmsg": "fixture", "errorLabels": labels,
     })

@@ -1301,6 +1301,10 @@ mod message_feedback;
 mod image_update_admission;
 #[path = "boundary/image_update_followup.rs"]
 mod image_update_followup;
+#[path = "boundary/operation_phase.rs"]
+mod operation_phase;
+#[path = "boundary/phase_write.rs"]
+mod phase_write;
 
 #[path = "boundary/delete_offline_path.rs"]
 mod delete_offline_path;

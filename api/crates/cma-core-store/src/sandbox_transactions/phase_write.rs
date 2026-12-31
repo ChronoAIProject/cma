@@ -1,101 +1,108 @@
-use super::*;
-use crate::store::sandbox_mongo::confirm_precommit_abort;
-use crate::store::transaction_terminal::GuardedTerminal as _;
-use crate::telemetry::work::lifecycle::{Transaction, TransactionOutcome};
-use futures_util::future::BoxFuture;
+//! Run one lifecycle write in a bounded, measured transaction.
 
-pub(in crate::store::sandbox_transactions) enum PhaseWrite<T> {
+use super::phase_write_rules::{
+    abort_awaits_reply, acknowledged_outcome, phase_next, phase_outcome, readback_outcome,
+    MeasuredOutcome, PhaseNext, PhaseResult,
+};
+use super::ApplyError;
+use crate::sandbox_storage::retirement_receipt::rules::retirement_receipt_attempts;
+use crate::transaction_terminal::publication::{
+    commit_transaction, confirm_precommit_abort, start_transaction, CommitOutcome,
+};
+use crate::transaction_terminal::GuardedTerminal as _;
+use crate::CoreStore;
+use cma_kit_mongo::{retry::contention_backoff, transactions::is_transient};
+use cma_operation_runner::fenced_timeout::{Confirmed, OperationContext};
+use futures_util::future::BoxFuture;
+use layer2_core::sandbox::store::SandboxStoreError;
+use mongodb::ClientSession;
+
+/// The caller's recorder for one lifecycle transaction.
+pub trait TransactionMeasurement: Send {
+    fn finish(self, outcome: MeasuredOutcome);
+}
+
+/// A known result, or an open session for the readback of an unknown commit.
+pub enum PhaseWrite<T, M> {
     Known(Confirmed<T>),
     Unknown {
         session: Box<ClientSession>,
         error: mongodb::error::Error,
         applied: T,
-        measurement: Transaction,
+        measurement: M,
     },
 }
 
-pub(in crate::store::sandbox_transactions) fn finish_readback<T>(
-    measurement: Transaction,
+// formal: blocked — Measure whether the readback found the write and return its result unchanged. | async trait and MongoDB driver error | Decided by sandbox_transactions::phase_write_rules::readback_outcome. | phase_write::a_readback_is_measured_by_its_result
+pub fn finish_readback<T>(
+    measurement: impl TransactionMeasurement,
     result: Result<T, SandboxStoreError>,
 ) -> Result<T, SandboxStoreError> {
-    measurement.finish(if result.is_ok() {
-        TransactionOutcome::ConfirmedByReadback
-    } else {
-        TransactionOutcome::Unconfirmed
-    });
+    measurement.finish(readback_outcome(result.is_ok()));
     result
 }
 
-impl MongoSandboxPhases<'_> {
-    pub(in crate::store::sandbox_transactions) async fn run_phase_write<T: Send>(
+impl CoreStore {
+    /// Repeat a write whose transaction is known to have no effect.
+    // formal: blocked — Start, write and commit within the bounded attempts. | MongoDB driver, async closure and clock | Decided by sandbox_storage::retirement_receipt::rules::retirement_receipt_attempts, sandbox_transactions::phase_write_rules::phase_next and sandbox_transactions::phase_write_rules::phase_outcome. | phase_write::a_transaction_that_never_starts_runs_no_write
+    pub async fn run_phase_write<P: Sync, T: Send, M: TransactionMeasurement>(
         &self,
+        phases: &P,
         ctx: &OperationContext,
-        phase: TransactionPhase,
+        measure: impl Fn() -> M + Send,
         write: impl for<'tx> Fn(
-                &'tx Self,
+                &'tx P,
                 &'tx OperationContext,
                 &'tx mut ClientSession,
             ) -> BoxFuture<'tx, Result<Confirmed<T>, ApplyError>>
             + Send,
-    ) -> Result<PhaseWrite<T>, SandboxStoreError> {
+    ) -> Result<PhaseWrite<T, M>, SandboxStoreError> {
         let mut last_error = None;
-        for attempt in 0..TRANSACTION_ATTEMPTS {
-            crate::store::contention::backoff(attempt).await;
-            let mut session = self
-                .store
-                .client
-                .start_session()
-                .await
-                .map_err(unavailable)?;
-            let measurement = Transaction::begin(ctx.lease.op_kind, phase);
-            match start_transaction(&mut session).await {
-                Ok(()) => {}
-                Err(error) if is_transient(&error) => {
-                    measurement.finish(TransactionOutcome::Aborted);
+        for attempt in retirement_receipt_attempts() {
+            contention_backoff(attempt).await;
+            let client = self.database().client();
+            let mut session = client.start_session().await.map_err(unavailable)?;
+            let measurement = measure();
+            if let Err(error) = start_transaction(&mut session).await {
+                let result = PhaseResult::StartFailed {
+                    transient: is_transient(&error),
+                };
+                measurement.finish(phase_outcome(result));
+                if phase_next(result) == PhaseNext::Retry {
                     last_error = Some(error);
                     continue;
                 }
-                Err(error) => {
-                    measurement.finish(TransactionOutcome::Unconfirmed);
-                    return Err(unavailable(error));
-                }
+                return Err(unavailable(error));
             }
-            let applied = match write(self, ctx, &mut session).await {
-                Ok(Confirmed::Applied(applied)) => applied,
-                Ok(refusal) => {
-                    let outcome = if matches!(refusal, Confirmed::Replayed(_)) {
-                        TransactionOutcome::ConfirmedByReadback
-                    } else {
-                        TransactionOutcome::Refused
-                    };
+            let written = write(phases, ctx, &mut session).await;
+            let result = observe_write(&written);
+            let outcome = phase_outcome(result);
+            let applied = match (phase_next(result), written) {
+                (PhaseNext::Commit, Ok(Confirmed::Applied(applied))) => applied,
+                (PhaseNext::Retry, Err(ApplyError::Driver(error))) => {
+                    let _ = abort_attempt(&mut session, Some(measurement), outcome).await;
+                    last_error = Some(error);
+                    continue;
+                }
+                (_, Ok(known)) => {
                     abort_attempt(&mut session, Some(measurement), outcome)
                         .await
                         .map_err(unavailable)?;
-                    return Ok(PhaseWrite::Known(refusal));
+                    return Ok(PhaseWrite::Known(known));
                 }
-                Err(ApplyError::Driver(error)) if is_transient(&error) => {
-                    let _ =
-                        abort_attempt(&mut session, Some(measurement), TransactionOutcome::Aborted)
-                            .await;
-                    last_error = Some(error);
-                    continue;
-                }
-                Err(error) => {
-                    let _ = abort_attempt(
-                        &mut session,
-                        Some(measurement),
-                        TransactionOutcome::Unconfirmed,
-                    )
-                    .await;
-                    return Err(domain_error(error));
+                (_, Err(error)) => {
+                    let _ = abort_attempt(&mut session, Some(measurement), outcome).await;
+                    return Err(store_error(error));
                 }
             };
-            match commit_transaction(&mut session).await {
-                CommitOutcome::Committed => {
-                    measurement.finish(TransactionOutcome::Committed);
+            let committed = commit_transaction(&mut session).await;
+            let result = observe_commit(&committed);
+            match (phase_next(result), committed) {
+                (_, CommitOutcome::Committed) => {
+                    measurement.finish(phase_outcome(result));
                     return Ok(PhaseWrite::Known(Confirmed::Applied(applied)));
                 }
-                CommitOutcome::Unknown(error) => {
+                (PhaseNext::ReadBack, CommitOutcome::Unknown(error)) => {
                     return Ok(PhaseWrite::Unknown {
                         session: Box::new(session),
                         error,
@@ -103,12 +110,17 @@ impl MongoSandboxPhases<'_> {
                         measurement,
                     });
                 }
-                CommitOutcome::Retry(error) => {
-                    measurement.finish(TransactionOutcome::Aborted);
+                (PhaseNext::Retry, CommitOutcome::Retry(error)) => {
+                    measurement.finish(phase_outcome(result));
                     last_error = Some(error);
                 }
-                CommitOutcome::Failed(error) => {
-                    measurement.finish(TransactionOutcome::Unconfirmed);
+                (
+                    _,
+                    CommitOutcome::Unknown(error)
+                    | CommitOutcome::Retry(error)
+                    | CommitOutcome::Failed(error),
+                ) => {
+                    measurement.finish(phase_outcome(result));
                     return Err(unavailable(error));
                 }
             }
@@ -119,30 +131,63 @@ impl MongoSandboxPhases<'_> {
     }
 }
 
-pub(in crate::store) async fn abort_attempt(
+// formal: no decision — Name the result of the write.
+pub fn observe_write<T>(written: &Result<Confirmed<T>, ApplyError>) -> PhaseResult {
+    match written {
+        Ok(Confirmed::Applied(_)) => PhaseResult::Applied,
+        Ok(Confirmed::Replayed(_)) => PhaseResult::Replayed,
+        Ok(Confirmed::StaleFence | Confirmed::Superseded) => PhaseResult::Refused,
+        Err(ApplyError::Driver(error)) => PhaseResult::WriteFailed {
+            transient: is_transient(error),
+        },
+        Err(ApplyError::Domain(_)) => PhaseResult::WriteFailed { transient: false },
+    }
+}
+
+// formal: no decision — Name the result of the commit.
+pub fn observe_commit(committed: &CommitOutcome) -> PhaseResult {
+    match committed {
+        CommitOutcome::Committed => PhaseResult::Committed,
+        CommitOutcome::Unknown(_) => PhaseResult::CommitUnknown,
+        CommitOutcome::Retry(_) => PhaseResult::CommitAborted,
+        CommitOutcome::Failed(_) => PhaseResult::CommitFailed,
+    }
+}
+
+/// End one attempt that sends no commit.
+///
+/// A known answer follows a successful transaction opener. Observe the terminal
+/// reply and close the live driver transaction. The caller's answer stays the
+/// same when MongoDB did not acknowledge the abort.
+// formal: blocked — Abort the attempt and measure what its reply confirms. | MongoDB driver | Decided by sandbox_transactions::phase_write_rules::abort_awaits_reply and sandbox_transactions::phase_write_rules::acknowledged_outcome. | phase_write::an_unanswered_abort_keeps_the_answer_and_is_unconfirmed
+pub async fn abort_attempt<M: TransactionMeasurement>(
     session: &mut ClientSession,
-    measurement: Option<Transaction>,
-    outcome: TransactionOutcome,
+    measurement: Option<M>,
+    outcome: impl Into<MeasuredOutcome>,
 ) -> mongodb::error::Result<()> {
     let Some(measurement) = measurement else {
         return session.abort_guarded().await;
     };
-    if matches!(
-        outcome,
-        TransactionOutcome::Refused | TransactionOutcome::ConfirmedByReadback
-    ) {
-        // The refusal follows a successful transaction opener. Observe the
-        // terminal reply and close the live driver transaction without changing
-        // the caller's refusal result if Mongo did not acknowledge the abort.
+    let outcome = outcome.into();
+    if abort_awaits_reply(outcome) {
         let acknowledged = confirm_precommit_abort(session).await;
-        measurement.finish(if acknowledged {
-            outcome
-        } else {
-            TransactionOutcome::Unconfirmed
-        });
+        measurement.finish(acknowledged_outcome(outcome, acknowledged));
         return Ok(());
     }
     let result = session.abort_guarded().await;
     measurement.finish(outcome);
     result
+}
+
+// formal: no decision — Return the store error or the text of the driver error.
+fn store_error(error: ApplyError) -> SandboxStoreError {
+    match error {
+        ApplyError::Domain(error) => error,
+        ApplyError::Driver(error) => unavailable(error),
+    }
+}
+
+// formal: no decision — Keep the text of the driver error.
+pub fn unavailable(error: impl std::fmt::Display) -> SandboxStoreError {
+    SandboxStoreError::Unavailable(error.to_string())
 }

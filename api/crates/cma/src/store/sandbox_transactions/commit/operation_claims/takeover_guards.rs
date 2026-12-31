@@ -4,10 +4,11 @@ use super::*;
 use crate::sandbox::worker::fenced_timeout::{Confirmed, OperationContext, RollbackCause};
 use crate::sandbox::{IssuanceIdentity, IssuanceState};
 use crate::store::outbox_debts::{DebtResource, GuardRef, Origin, PreparedMintIdentity};
-use crate::store::sandbox_transactions::sandbox_save::operation_phase::{
-    unavailable, MongoSandboxPhases, RollbackMarker,
-};
+use crate::store::sandbox_transactions::MongoSandboxPhases;
 use cma_core_store::guarded::{check_fence, FenceCheck};
+use cma_core_store::sandbox_transactions::{
+    operation_phase::RollbackMarker, phase_write::unavailable,
+};
 use futures_util::TryStreamExt as _;
 use layer2_core::agent_ownership::WorkScope;
 use layer2_core::sandbox::lifecycle::OpExecPhase;

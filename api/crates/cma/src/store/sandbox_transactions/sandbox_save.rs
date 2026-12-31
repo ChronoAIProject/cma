@@ -3,9 +3,6 @@ use super::*;
 use crate::store::agent_commands::binding::CommandReviveOperation;
 use layer2_core::sandbox::{agent_io::CommandRevivalAuthorization, Sandbox, SandboxStatus};
 
-#[path = "sandbox_save/operation_phase.rs"]
-pub(in crate::store) mod operation_phase;
-
 pub(super) async fn apply(
     store: &MongoSandboxStore,
     session: &mut mongodb::ClientSession,

@@ -147,7 +147,7 @@ pub(super) mod launch_grant_repair {
                 },
             ] },
         )
-        .map_err(super::super::sandbox_save::operation_phase::guarded_error)?;
+        .map_err(cma_core_store::sandbox_transactions::operation_phase::guarded_error)?;
         Ok(Some(filter))
     }
 }
@@ -155,7 +155,7 @@ pub(super) mod launch_grant_repair {
 mod operation_claims;
 pub(crate) use operation_claims::{LostIssuance, OwnedLeaseRenewal};
 
-use super::sandbox_save::operation_phase::abort_attempt;
+use super::abort_attempt;
 use crate::telemetry::work::lifecycle::{
     MajorOpKind, Transaction, TransactionOutcome, TransactionPhase,
 };

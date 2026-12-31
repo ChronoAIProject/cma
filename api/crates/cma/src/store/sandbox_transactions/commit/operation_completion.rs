@@ -18,9 +18,10 @@ use mongodb::bson::{self, Document};
 use mongodb::ClientSession;
 use sha2::{Digest, Sha256};
 
+use super::super::MongoSandboxPhases;
+use cma_core_store::sandbox_transactions::operation_phase::{value, CAUSE};
 #[cfg(test)]
-use super::super::sandbox_save::operation_phase::unavailable;
-use super::super::sandbox_save::operation_phase::{value, MongoSandboxPhases, CAUSE};
+use cma_core_store::sandbox_transactions::phase_write::unavailable;
 mod replay;
 
 const TERMINAL_RESULT: &str = "op_terminal_result";
