@@ -173,7 +173,7 @@ fn startup_page_validates_the_returned_rows_before_the_continuation() {
             if detail == "startup binding page did not advance completely"
     ));
     let mut malformed = sandbox;
-    malformed.runtime.as_mut().unwrap().runtime_id.clear();
+    malformed.name.clear();
     let error = malformed.validate().unwrap_err().to_string();
     page.items = vec![malformed];
     assert!(matches!(

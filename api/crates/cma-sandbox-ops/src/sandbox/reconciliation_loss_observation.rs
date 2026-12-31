@@ -278,7 +278,7 @@ pub fn validate_startup_page(
     Ok(())
 }
 
-// formal: blocked — Legacy Sandbox and Adapter records provide both exact retained Home projections and every RuntimeBinding field. startup_binding_authority_matches compares the complete projections. | reconciliation_loss::startup_refresh_uses_the_exact_optional_binding_and_home
+// formal: core — Borrow both exact retained Home projections and every RuntimeBinding field for the proved comparison. | runtime_authority_rules::startup_binding_authority_matches
 pub fn same_startup_binding(original: &Sandbox, observed: &Sandbox) -> bool {
     startup_binding_authority_matches(
         StartupBindingAuthority {
