@@ -48,8 +48,6 @@ pub struct ProviderHostedControlTransport {
     stale_turn_image: Option<String>,
     runtime_capacity: Arc<RuntimeCapacityAuthority>,
     native_sessions: Arc<native_pool::session::PhysicalSessionGate>,
-    #[cfg(test)]
-    native_http_budget: Arc<tokio::sync::Semaphore>,
     coordinated_ingress: bool,
     retained_json: bool,
     bounded_raw_output: bool,

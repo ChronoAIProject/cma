@@ -89,8 +89,6 @@ impl ProviderHostedControlTransport {
             open_reply_loss: None,
             native_transport: NativeRuntimeTransport::Direct,
             stale_turn_image: None,
-            #[cfg(test)]
-            native_http_budget: runtime_capacity.requests.clone(),
             runtime_capacity,
             native_sessions,
             bounded_permission_state: false,
