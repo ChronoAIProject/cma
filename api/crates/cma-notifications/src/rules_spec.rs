@@ -32,6 +32,10 @@ pub open spec fn notification_state_schema_result(schema: NotificationStateSchem
     &&& schema.receipt_identity@[2].1 == 1
     &&& schema.receipt_identity@[3].1 == 1
     &&& schema.receipt_identity_unique
+    &&& schema.sparse_read_marks@[0].0@ == "subject"@
+    &&& schema.sparse_read_marks@[0].1 == 1
+    &&& schema.sparse_read_marks@[1].0@ == "position"@
+    &&& schema.sparse_read_marks@[1].1 == 1
 }
 
 pub open spec fn audience_member(audience: Audience<'_>, subject: &str, registration: Option<Registration<'_>>) -> bool {

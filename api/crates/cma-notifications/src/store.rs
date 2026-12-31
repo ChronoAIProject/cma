@@ -134,7 +134,10 @@ pub fn notification_indexes() -> [(&'static str, Vec<IndexModel>); 4] {
                 index(&[schema.recipient]),
             ],
         ),
-        (state.read_state, Vec::new()),
+        (
+            state.read_state,
+            vec![index(&state.sparse_read_marks), expiry.clone()],
+        ),
         (state.receipts, vec![receipt_identity, expiry]),
     ]
 }

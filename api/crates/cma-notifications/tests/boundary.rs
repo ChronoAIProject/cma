@@ -746,7 +746,18 @@ fn notification_indexes_separate_receipts_by_channel_and_credential_class() {
     let [.., (state, state_indexes), (receipts, receipt_indexes)] = notification_indexes();
     assert_eq!(state, "notification_user_state");
     assert_eq!(receipts, "notification_receipts");
-    assert!(state_indexes.is_empty());
+    let [marks, marks_expiry] = state_indexes.as_slice() else {
+        panic!("expected sparse read lookup and TTL indexes");
+    };
+    assert_eq!(
+        marks.keys,
+        mongodb::bson::doc! {"subject": 1, "position": 1}
+    );
+    assert_eq!(marks_expiry.keys, mongodb::bson::doc! {"expires_at": 1});
+    assert_eq!(
+        marks_expiry.options.as_ref().unwrap().expire_after,
+        Some(std::time::Duration::ZERO)
+    );
     let [receipt_identity, receipt_expiry] = receipt_indexes.as_slice() else {
         panic!("expected the receipt identity and TTL indexes");
     };

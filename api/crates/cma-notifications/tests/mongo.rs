@@ -1576,6 +1576,42 @@ async fn inbox_scope_counts_read_and_withdrawal_in_the_recipient_snapshot() {
             .unread_count,
         0
     );
+    let mut sent = Vec::new();
+    for index in 0..26 {
+        let preview = commands
+            .preview_admin(&admin, direct.target.clone(), now)
+            .await
+            .unwrap();
+        let key = format!("page-request-{index}");
+        sent.push(
+            commands
+                .send_admin(&admin, &key, &preview.id, &direct, now)
+                .await
+                .unwrap(),
+        );
+    }
+    let page = inbox.list(owner, None, now * 1000).await.unwrap();
+    assert_eq!(page.unread_count, 26);
+    assert_eq!(
+        page.items.iter().map(|entry| &entry.id).collect::<Vec<_>>(),
+        sent[1..].iter().rev().collect::<Vec<_>>()
+    );
+    let next = page.next.as_deref().unwrap();
+    let remainder = inbox.list(owner, Some(next), now * 1000).await.unwrap();
+    assert_eq!(
+        remainder
+            .items
+            .iter()
+            .map(|entry| &entry.id)
+            .collect::<Vec<_>>(),
+        vec![&sent[0], &first]
+    );
+    assert_eq!(remainder.unread_count, 26);
+    assert!(remainder.next.is_none());
+    assert!(matches!(
+        inbox.list(other, Some(next), now * 1000).await,
+        Err(SendError::Invalid)
+    ));
     authority.recipient_erasing.store(true, Ordering::SeqCst);
     assert!(matches!(
         inbox.list(owner, None, now * 1000).await,

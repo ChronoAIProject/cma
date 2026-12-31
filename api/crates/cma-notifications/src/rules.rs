@@ -43,6 +43,7 @@ pub struct NotificationStateSchema {
     pub read_state: &'static str,
     pub receipts: &'static str,
     pub receipt_identity: [(&'static str, i32); 4],
+    pub sparse_read_marks: [(&'static str, i32); 2],
     pub receipt_identity_unique: bool,
 }
 
@@ -59,6 +60,7 @@ pub fn notification_state_schema() -> NotificationStateSchema {
             ("credential_class", 1),
         ],
         receipt_identity_unique: true,
+        sparse_read_marks: [("subject", 1), ("position", 1)],
     }
 }
 
