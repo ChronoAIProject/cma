@@ -9,6 +9,9 @@ use layer2_core::profiles::{
     SandboxProfileSnapshot, ThinkingEffort, WorkspaceLocation, WorkspaceProfileContent,
     WorkspaceProfileRef, WorkspaceProfileRevision, WorkspaceProfileSnapshot,
 };
+use layer2_core::resource_access::{
+    CallerContext, CredentialContext, CredentialSource, ResourceActor,
+};
 use layer2_core::sandbox::{
     Agent, AgentOrigin, AgentStatus, AgentStopReason, AgentWorkState, ConversationState,
     FirstMessageDelivery, FirstMessageRecord, RuntimeBinding, Sandbox, SandboxCredentialState,
@@ -18,15 +21,16 @@ use layer2_core::sandbox::{
 use layer2_core::trigger_domain::{
     AgentReusePolicy, ButtonLabel, Launch, LaunchAdmission, LaunchAdmissionResult,
     LaunchAuthorityClass, LaunchCommit, LaunchConfirmation, LaunchConsentSurface, LaunchEffectKind,
-    LaunchEffectState, LaunchEvent, LaunchEventKind, LaunchResolution, LaunchSeed, LaunchStore,
-    LaunchStoreError, LaunchTrustManifest, Presentation, PublicTriggerId, RequirementsSnapshot,
-    ResolvedResource, ResolvedTriggerProfiles, ReusePolicy, ReviewRequirements, SandboxReusePolicy,
-    ServiceRequirement, ServiceRequirementState, Theme, TriggerConsent, TriggerContent, TriggerId,
-    TriggerRevision, TriggerTarget, WorkspaceReusePolicy,
+    LaunchEffectState, LaunchEvent, LaunchEventKind, LaunchInitiation, LaunchInputProtocol,
+    LaunchResolution, LaunchSeed, LaunchStore, LaunchStoreError, LaunchTrustManifest, Presentation,
+    PublicTriggerId, RequirementsSnapshot, ResolvedResource, ResolvedTriggerProfiles, ReusePolicy,
+    ReviewRequirements, SandboxReusePolicy, ServiceRequirement, ServiceRequirementState, Theme,
+    TriggerConsent, TriggerContent, TriggerId, TriggerRevision, TriggerTarget,
+    WorkspaceReusePolicy,
 };
 use layer2_core::{
-    rfc3339_at, AgentId, Capability, LaunchId, RuntimeCapabilities, RuntimeCapability, SandboxId,
-    ServiceId, SubjectId, WorkspaceId, WorktreeId,
+    rfc3339_at, AgentId, Authorization, Caller, Capability, LaunchId, RuntimeCapabilities,
+    RuntimeCapability, SandboxId, ServiceId, SubjectId, WorkspaceId, WorktreeId,
 };
 
 use super::super::worker::{
@@ -49,6 +53,7 @@ pub(super) enum WorkerCall {
     ReadSandbox(SandboxId),
     ReadAgent(AgentId),
     ReadAdmittedAgent(LaunchId),
+    ReadLaunch(LaunchId, SubjectId),
     Commit(LaunchEffectKind, LaunchEffectState),
     RecordFirstMessage(FirstMessageDelivery),
     RecordFailure(String),
@@ -56,6 +61,7 @@ pub(super) enum WorkerCall {
 }
 
 type WorkerCalls = Arc<Mutex<Vec<WorkerCall>>>;
+type LaunchReadbackUpdate = Box<dyn FnOnce(&mut Launch) + Send>;
 
 #[derive(Default)]
 pub(super) struct TestLaunchStore {
@@ -63,6 +69,7 @@ pub(super) struct TestLaunchStore {
     fail_claim_once: Mutex<HashSet<LaunchId>>,
     recording: Option<WorkerCalls>,
     refuse_executing_once: AtomicBool,
+    next_readback: Mutex<Option<LaunchReadbackUpdate>>,
 }
 
 impl TestLaunchStore {
@@ -84,6 +91,10 @@ impl TestLaunchStore {
 
     pub(super) fn fail_next_claim(&self, id: LaunchId) {
         self.fail_claim_once.lock().unwrap().insert(id);
+    }
+
+    pub(super) fn change_next_readback(&self, change: impl FnOnce(&mut Launch) + Send + 'static) {
+        *self.next_readback.lock().unwrap() = Some(Box::new(change));
     }
 }
 
@@ -112,13 +123,20 @@ impl LaunchStore for TestLaunchStore {
         id: &LaunchId,
         owner: &SubjectId,
     ) -> Result<Option<Launch>, LaunchStoreError> {
-        Ok(self
-            .launches
-            .lock()
-            .unwrap()
-            .get(id)
-            .filter(|launch| &launch.owner == owner)
-            .cloned())
+        if let Some(calls) = &self.recording {
+            calls
+                .lock()
+                .unwrap()
+                .push(WorkerCall::ReadLaunch(id.clone(), owner.clone()));
+        }
+        let mut launches = self.launches.lock().unwrap();
+        let Some(launch) = launches.get_mut(id).filter(|launch| &launch.owner == owner) else {
+            return Ok(None);
+        };
+        if let Some(change) = self.next_readback.lock().unwrap().take() {
+            change(launch);
+        }
+        Ok(Some(launch.clone()))
     }
 
     async fn list_launches(
@@ -1026,6 +1044,16 @@ pub(super) fn started_launch(
     resolution: LaunchResolution,
     services: Vec<ServiceRequirement>,
 ) -> Launch {
+    started_launch_with_protocol(inputs, authority, resolution, services, false)
+}
+
+fn started_launch_with_protocol(
+    inputs: &FrozenInputs,
+    authority: LaunchAuthorityClass,
+    resolution: LaunchResolution,
+    services: Vec<ServiceRequirement>,
+    common_input: bool,
+) -> Launch {
     let requirements = RequirementsSnapshot {
         services,
         checked_at: stamp(0),
@@ -1048,6 +1076,25 @@ pub(super) fn started_launch(
         created_at: stamp(0),
     })
     .unwrap();
+    if common_input {
+        let subject = launch.owner.clone();
+        let context = CallerContext {
+            credential_source: CredentialSource::Retained,
+            caller: Caller::new(
+                subject.clone(),
+                Authorization::new([Capability::LaunchTriggers]),
+            ),
+            credential: CredentialContext {
+                issuer: "https://auth.example".into(),
+                subject: subject.clone(),
+                credential_id: "verified-request".into(),
+            },
+            actor: ResourceActor::Human { subject },
+            memberships: vec![],
+        };
+        launch.initiation = Some(LaunchInitiation::capture(&context, &launch).unwrap());
+        launch.input_protocol = Some(LaunchInputProtocol::capture(&launch).unwrap());
+    }
     launch
         .start(LaunchConfirmation {
             surface: LaunchConsentSurface::Landing,
@@ -1094,11 +1141,31 @@ impl Harness {
         )
     }
 
+    pub(super) fn pending_with_common_input() -> Self {
+        Self::with_protocol(
+            LaunchAuthorityClass::Visitor,
+            LaunchResolution::pending(),
+            Vec::new(),
+            false,
+            true,
+        )
+    }
+
     pub(super) fn new(
         authority: LaunchAuthorityClass,
         resolution: LaunchResolution,
         services: Vec<ServiceRequirement>,
         nested_target: bool,
+    ) -> Self {
+        Self::with_protocol(authority, resolution, services, nested_target, false)
+    }
+
+    fn with_protocol(
+        authority: LaunchAuthorityClass,
+        resolution: LaunchResolution,
+        services: Vec<ServiceRequirement>,
+        nested_target: bool,
+        common_input: bool,
     ) -> Self {
         let inputs = frozen_inputs(
             TriggerId("trg_worker".into()),
@@ -1109,7 +1176,8 @@ impl Harness {
         );
         let store = Arc::new(TestLaunchStore::default());
         let driver = FakeDriver::new(inputs.clone());
-        let launch = started_launch(&inputs, authority, resolution, services);
+        let launch =
+            started_launch_with_protocol(&inputs, authority, resolution, services, common_input);
         let launch_id = launch.id.clone();
         store.insert(launch);
         let worker = test_worker(Arc::clone(&store), Arc::clone(&driver), "launch-worker");

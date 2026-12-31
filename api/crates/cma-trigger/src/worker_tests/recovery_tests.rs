@@ -1,12 +1,13 @@
 use std::sync::Arc;
 
+use layer2_core::ids::{AgentCommandId, AgentResponseId};
 use layer2_core::sandbox::{
     SandboxOrigin, SandboxStatus, TypedFailure, WorkspaceOrigin, WorkspaceStatus,
 };
 use layer2_core::trigger_domain::{
     LaunchAuthorityClass, LaunchBlockedReason, LaunchEffectKind, LaunchEffectState,
-    LaunchResolution, LaunchState, LaunchStore, ResolvedResource, ServiceRequirement,
-    ServiceRequirementState,
+    LaunchFirstMessageCommand, LaunchResolution, LaunchState, LaunchStore, LaunchStoreError,
+    ResolvedResource, ServiceRequirement, ServiceRequirementState,
 };
 use layer2_core::{AgentId, Capability, SandboxId, ServiceId, WorkspaceId};
 
@@ -193,6 +194,78 @@ async fn refused_checkpoint_read_halts_before_the_child_effect() {
     assert_eq!(failure.code, "checkpoint_read_refused");
     assert_eq!(failure.safe_detail, "Checkpoint state could not be read");
     assert!(settled.work.effect.is_none());
+}
+
+#[tokio::test]
+async fn agent_effect_readback_accepts_only_the_admitted_binding_and_its_revision() {
+    let kind = LaunchEffectKind::CreateAgent;
+    for changed_public_id in [false, true] {
+        let mut harness = Harness::pending_with_common_input();
+        let calls = harness.record_worker_calls();
+        for minute in 1..5 {
+            harness.run(minute).await;
+        }
+        let pending = harness.launch();
+        assert_eq!(pending.state, LaunchState::AgentPending);
+        let sandbox = pending.resolution.sandbox.id().unwrap().clone();
+        let agent_id = AgentId(format!("agt_{}", pending.id));
+        let command = LaunchFirstMessageCommand {
+            agent_id: agent_id.clone(),
+            command_id: AgentCommandId::generate(),
+            response_id: AgentResponseId::generate(),
+        };
+        let admitted = command.clone();
+        harness.store.change_next_readback(move |durable| {
+            assert_eq!(
+                durable.work.effect.as_ref().unwrap().state,
+                LaunchEffectState::Executing
+            );
+            assert!(durable.input_binding_sha256.is_none());
+            durable.input_binding_sha256 = Some("d".repeat(64));
+            durable.first_message_command = Some(admitted);
+            durable.revision += 1;
+            if changed_public_id {
+                durable.public_id.0 = "pub_foreign_readback".into();
+            }
+            durable.validate().unwrap();
+        });
+        calls.lock().unwrap().clear();
+
+        let result = harness.worker.run_one(&harness.launch_id, time(5)).await;
+        let mut expected_calls = vec![
+            WorkerCall::ReadSandbox(sandbox),
+            WorkerCall::Commit(kind, LaunchEffectState::Prepared),
+            WorkerCall::Commit(kind, LaunchEffectState::Executing),
+            WorkerCall::Apply(kind),
+            WorkerCall::ReadLaunch(pending.id, pending.owner),
+        ];
+        let durable = harness.launch();
+        if changed_public_id {
+            assert!(
+                matches!(result, Err(crate::LaunchWorkerError::Store(LaunchStoreError::Conflict { expected, actual }))
+                if expected == pending.revision + 3 && actual == expected + 1)
+            );
+            assert_eq!(
+                durable.work.effect.unwrap().state,
+                LaunchEffectState::Executing
+            );
+            assert_eq!(durable.resolution.agent, ResolvedResource::Pending);
+        } else {
+            assert!(result.unwrap());
+            expected_calls.extend([
+                WorkerCall::Commit(kind, LaunchEffectState::Applied),
+                WorkerCall::ReadAgent(agent_id.clone()),
+            ]);
+            assert!(durable.work.effect.is_none());
+            assert_eq!(
+                durable.resolution.agent,
+                ResolvedResource::Created(agent_id)
+            );
+        }
+        assert_eq!(*calls.lock().unwrap(), expected_calls);
+        assert_eq!(durable.input_binding_sha256, Some("d".repeat(64)));
+        assert_eq!(durable.first_message_command, Some(command));
+    }
 }
 
 fn release_checkpoint(harness: &Harness, sandbox_id: &SandboxId, minute: u64) {
