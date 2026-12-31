@@ -397,7 +397,7 @@ impl DurableSandboxReceiverCustody {
 
     /// Refresh ownership under the exact live grant and original local deadline.
     /// The runtime starts its lease between dispatch and the challenge reply.
-    // formal: blocked — Clock, database and HTTP are external. Use cma_operation_runner::receiver_renewal::pinned_renewal_challenge before the challenge, accepts_pinned_receiver_offer on its reply and renewal_deadline for the clock checks. | cma_operation_runner::receiver_renewal::pinned_renewal_challenge
+    // formal: blocked — Clock, database and HTTP are external. Use cma_operation_runner::receiver_renewal::pinned_renewal_challenge before the challenge, accepts_pinned_receiver_offer on its reply and renewal_deadline for the clock checks. | agent_manager::takeover::renewal::tests::pinned_startup_renewal_stops_before_challenge_when_grant_is_short
     async fn renew_pinned(
         &self,
         scope: &WorkScope<'_>,
