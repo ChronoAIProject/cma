@@ -1310,6 +1310,16 @@ items = [
     "checkpoint_storage::retired_checkpoint_storage_error",
 ]
 
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Match the original Agent Open operation, conversation and runtime generation."
+items = [
+    "agent_tool_open_identity",
+    "agent_tool_open_identity::tool_open_initial",
+    "agent_tool_open_identity::tool_open_conversation",
+    "agent_tool_open_identity::tool_open_generation",
+]
+
 [[package.metadata.cma.does_not]]
 check = "person"
 text = "Keep service readiness, migration scheduling and transactions involving multiple domain owners in the application."
