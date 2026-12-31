@@ -4,7 +4,8 @@
 
 use super::*;
 use crate::agent_ownership::member_view_rules::{
-    named_members_are_live, observed_name_is_valid, owner_row_counts, page_is_full,
+    member_observation_source, named_members_are_live, observed_name_is_valid, owner_row_counts,
+    page_is_full,
 };
 use cma_types::SubjectId;
 use mongodb::{bson::DateTime, options::Hint};
@@ -24,6 +25,25 @@ pub struct Unobserved;
 pub struct ObservedMembers {
     pub members: Vec<Member>,
     pub truncated: bool,
+}
+
+// formal: core — Use the exact configured Store before making the bounded Mongo member read. | agent_ownership::member_view_rules::member_observation_source
+pub async fn observe_member_page<S: OwnershipSession>(
+    ownership: Option<&MongoAgentOwnership<S>>,
+    limit: usize,
+) -> Result<ObservedMembers, Unobserved> {
+    let ownership = member_observation_source(ownership).map_err(unobserved)?;
+    ownership.observed_members(limit).await
+}
+
+// formal: core — Use the exact configured Store before checking the two supplied members. | agent_ownership::member_view_rules::member_observation_source
+pub async fn check_member_pair<S: OwnershipSession>(
+    ownership: Option<&MongoAgentOwnership<S>>,
+    sender: &str,
+    recipient: &str,
+) -> Result<(), Unobserved> {
+    let ownership = member_observation_source(ownership).map_err(unobserved)?;
+    ownership.require_live_members(sender, recipient).await
 }
 
 // formal: no decision — Hide the cause of a failed read.

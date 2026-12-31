@@ -1,8 +1,18 @@
 use cma_operation_runner::agent_ownership::member_view_rules::{
-    named_members_are_live, observed_name_is_valid, owner_row_counts, page_is_full,
+    member_observation_source, named_members_are_live, observed_name_is_valid, owner_row_counts,
+    page_is_full,
 };
 
 verus! {
+
+pub fn check_member_observation_source(source: Option<u64>) {
+    let exact = member_observation_source(Some(17u64));
+    assert(exact == Ok(17u64)); // checks member_observation_source_result with check_member_observation_source in member_view_rules::observation_uses_the_exact_configured_membership_source
+    let absent = member_observation_source(None::<u64>);
+    assert(absent is Err);
+    let actual = member_observation_source(source);
+    assert(actual is Ok <==> source is Some);
+}
 
 pub fn check_member_view() {
     let valid = observed_name_is_valid(128, 128, false);

@@ -1,0 +1,7 @@
+--- a/src/agent_ownership/member_view_rules.rs
++++ b/src/agent_ownership/member_view_rules.rs
+@@ -11,3 +11,3 @@
+     match source {
+-        Some(source) => Ok(source),
++        Some(_) => Err(()),
+         None => Err(()),

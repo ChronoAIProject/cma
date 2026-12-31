@@ -1,5 +1,10 @@
 verus! {
 
+pub open spec fn member_observation_source_result<T>(source: Option<T>, result: Result<T, ()>) -> bool {
+    &&& (result is Ok <==> source is Some)
+    &&& (result matches Ok(observed) ==> source == Some(observed))
+}
+
 pub open spec fn observed_name_result(length: usize, max: usize, has_control: bool, valid: bool) -> bool {
     valid <==> 0 < length <= max && !has_control
 }

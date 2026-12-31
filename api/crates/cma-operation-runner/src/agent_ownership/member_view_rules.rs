@@ -5,6 +5,15 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 include!("member_view_rules_spec.rs");
 
+/// Rule — A read may use the exact configured membership source. An absent source refuses the observation.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures member_observation_source_result(source, result)))]
+pub fn member_observation_source<T>(source: Option<T>) -> Result<T, ()> {
+    match source {
+        Some(source) => Ok(source),
+        None => Err(()),
+    }
+}
+
 /// Rule — An observation accepts only a present, bounded name without control characters.
 #[cfg_attr(verus_keep_ghost, verus_spec(valid => ensures observed_name_result(length, max, has_control, valid)))]
 pub fn observed_name_is_valid(length: usize, max: usize, has_control: bool) -> bool {
