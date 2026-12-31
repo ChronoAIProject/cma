@@ -227,9 +227,15 @@ pub fn publication_descriptor_matches(
         && exact_bytes(observed.store, expected.store)
         && exact_bytes(observed.sandbox, expected.sandbox)
         && exact_bytes(observed.home, expected.home)
-        && descriptor_path_matches(&observed.state_root, &expected.state_root)
-        && descriptor_path_matches(&observed.home_root, &expected.home_root)
-        && descriptor_path_matches(&observed.transfer_root, &expected.transfer_root)
+        && descriptor_path_matches(
+            observed.state_root.as_slice(),
+            expected.state_root.as_slice(),
+        )
+        && descriptor_path_matches(observed.home_root.as_slice(), expected.home_root.as_slice())
+        && descriptor_path_matches(
+            observed.transfer_root.as_slice(),
+            expected.transfer_root.as_slice(),
+        )
         && observed.born == expected.born
         && exact_bytes(observed.admission, expected.admission)
         && observed.pages == expected.pages

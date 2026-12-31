@@ -62,15 +62,17 @@ pub open spec fn conversion_recovery_rule<Path>(
     &&& (plan is InspectTemporary <==> committed && stable)
     &&& (plan is VerifyPredecessor <==> pending)
     &&& (plan is Hold <==> !(committed && stable) && !pending)
-    &&& (plan is InspectTemporary ==> plan->InspectTemporary_source == old_path
-        && plan->InspectTemporary_target == live_path)
-    &&& (plan is VerifyPredecessor ==> {
-        let paths = plan->VerifyPredecessor_0;
-        &&& (retired ==> paths.source == old_path && paths.retire_source_to.is_none())
-        &&& (!retired ==> paths.source == live_path && paths.retire_source_to == Some(old_path))
-        &&& (staged ==> paths.target == stage_path && paths.publish_target_to == Some(live_path))
-        &&& (!staged ==> paths.target == live_path && paths.publish_target_to.is_none())
-    })
+    &&& match plan {
+        ConversionRecovery::Hold => true,
+        ConversionRecovery::InspectTemporary { source, target } =>
+            source == old_path && target == live_path,
+        ConversionRecovery::VerifyPredecessor(paths) => {
+            &&& (retired ==> paths.source == old_path && paths.retire_source_to.is_none())
+            &&& (!retired ==> paths.source == live_path && paths.retire_source_to == Some(old_path))
+            &&& (staged ==> paths.target == stage_path && paths.publish_target_to == Some(live_path))
+            &&& (!staged ==> paths.target == live_path && paths.publish_target_to.is_none())
+        },
+    }
 }
 
 pub open spec fn conversion_intent_paths_rule<Path>(

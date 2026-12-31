@@ -1,7 +1,7 @@
 --- a/src/ledger_publication_spec.rs
 +++ b/src/ledger_publication_spec.rs
-@@ -68,3 +68,3 @@
-         &&& (retired ==> paths.source == old_path && paths.retire_source_to.is_none())
--        &&& (!retired ==> paths.source == live_path && paths.retire_source_to == Some(old_path))
-+        &&& (!retired ==> paths.source == live_path && paths.retire_source_to == Some(live_path))
-         &&& (staged ==> paths.target == stage_path && paths.publish_target_to == Some(live_path))
+@@ -70,3 +70,3 @@
+             &&& (retired ==> paths.source == old_path && paths.retire_source_to.is_none())
+-            &&& (!retired ==> paths.source == live_path && paths.retire_source_to == Some(old_path))
++            &&& (!retired ==> paths.source == live_path && paths.retire_source_to == Some(live_path))
+             &&& (staged ==> paths.target == stage_path && paths.publish_target_to == Some(live_path))
