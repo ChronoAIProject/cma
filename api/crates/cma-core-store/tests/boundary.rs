@@ -1194,3 +1194,6 @@ mod checkpoint_part_layout;
 
 #[path = "boundary/agent_tool_open_identity.rs"]
 mod agent_tool_open_identity;
+
+#[path = "boundary/suggestions.rs"]
+mod suggestions;
