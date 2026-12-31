@@ -666,32 +666,46 @@ pub fn check_installed_freshness_at_last_admitted_time() {
 }
 
 pub fn check_key_order_checks_the_actual_sequences() {
-    use cma_runtime_policy::{RuntimeSwitchKey, proofs::equal_policy_keys};
-    let keys = [RuntimeSwitchKey::GatewayContextDiagnostics, RuntimeSwitchKey::OutboundMessages];
-    let reversed = [RuntimeSwitchKey::OutboundMessages, RuntimeSwitchKey::GatewayContextDiagnostics];
-    let short = [RuntimeSwitchKey::GatewayContextDiagnostics];
-    let exact = equal_policy_keys(&keys, &keys);
-    let wrong = equal_policy_keys(&keys, &reversed);
-    let missing = equal_policy_keys(&keys, &short);
+    use cma_runtime_policy::{RuntimeSwitchKey::{self, GatewayContextDiagnostics, OutboundMessages}, proofs::equal_policy_keys};
+    let keys: &[RuntimeSwitchKey] = &[GatewayContextDiagnostics, OutboundMessages];
+    let reversed: &[RuntimeSwitchKey] = &[OutboundMessages, GatewayContextDiagnostics];
+    let short: &[RuntimeSwitchKey] = &[GatewayContextDiagnostics];
+    assert(keys@[0] == GatewayContextDiagnostics && reversed@[0] == OutboundMessages);
+    assert(keys@.len() == 2 && short@.len() == 1);
+    let exact = equal_policy_keys(keys, keys);
+    let wrong = equal_policy_keys(keys, reversed);
+    let missing = equal_policy_keys(keys, short);
     assert(exact && !wrong && !missing); // checks equal_policy_keys_rule as equal-policy-keys with check_key_order_checks_the_actual_sequences in registry_membership_and_retired_visibility
 }
 
 pub fn check_registry_accepts_retired_key_only_for_retained_identity() {
-    use cma_runtime_policy::{RuntimeSwitchKey, proofs::installed_key_set};
-    let expected = [RuntimeSwitchKey::GatewayContextDiagnostics, RuntimeSwitchKey::OutboundMessages];
-    let with_retired = [RuntimeSwitchKey::GatewayContextDiagnostics, RuntimeSwitchKey::RetiredContextRetry, RuntimeSwitchKey::OutboundMessages];
-    let reversed = [RuntimeSwitchKey::OutboundMessages, RuntimeSwitchKey::GatewayContextDiagnostics];
-    let current = installed_key_set(false, &expected, Scope::EventGateway);
-    let retained = installed_key_set(true, &with_retired, Scope::EventGateway);
-    let refused = installed_key_set(false, &with_retired, Scope::EventGateway);
-    let absent = installed_key_set(true, &expected, Scope::EventGateway);
-    let wrong_order = installed_key_set(false, &reversed, Scope::EventGateway);
-    proof! {
-        reveal_with_fuel(cma_runtime_policy::proofs::scoped_catalog, 14);
-        reveal_with_fuel(cma_runtime_policy::proofs::has_retired_key, 5);
-        reveal_with_fuel(cma_runtime_policy::proofs::live_policy_keys, 5);
+    use cma_runtime_policy::{
+        RuntimeSwitchKey::{self, GatewayContextDiagnostics, OutboundMessages, RetiredContextRetry},
+        proofs::{active_catalog, has_retired_key, installed_key_set, live_policy_keys, scoped_catalog},
+    };
+    let expected: &[RuntimeSwitchKey] = &[GatewayContextDiagnostics, OutboundMessages];
+    let with_retired: &[RuntimeSwitchKey] = &[GatewayContextDiagnostics, RetiredContextRetry, OutboundMessages];
+    let reversed: &[RuntimeSwitchKey] = &[OutboundMessages, GatewayContextDiagnostics];
+    proof {
+        let gateway_keys = seq![GatewayContextDiagnostics, OutboundMessages];
+        let retained_keys = seq![GatewayContextDiagnostics, RetiredContextRetry, OutboundMessages];
+        let reversed_keys = seq![OutboundMessages, GatewayContextDiagnostics];
+        assert(expected@ =~= gateway_keys);
+        assert(with_retired@ =~= retained_keys);
+        assert(reversed@ =~= reversed_keys);
+        assert(scoped_catalog(Scope::EventGateway, active_catalog()) =~= gateway_keys) by (compute);
+        assert(scoped_catalog(Scope::AgentManager, active_catalog()).len() == 12) by (compute);
+        assert(!has_retired_key(gateway_keys) && has_retired_key(retained_keys) && !has_retired_key(reversed_keys)) by (compute);
+        assert(live_policy_keys(gateway_keys) =~= gateway_keys) by (compute);
+        assert(live_policy_keys(retained_keys) =~= gateway_keys) by (compute);
+        assert(live_policy_keys(reversed_keys) =~= reversed_keys) by (compute);
     }
-    let wrong_scope = installed_key_set(false, &expected, Scope::AgentManager);
+    let current = installed_key_set(false, expected, Scope::EventGateway);
+    let retained = installed_key_set(true, with_retired, Scope::EventGateway);
+    let refused = installed_key_set(false, with_retired, Scope::EventGateway);
+    let absent = installed_key_set(true, expected, Scope::EventGateway);
+    let wrong_order = installed_key_set(false, reversed, Scope::EventGateway);
+    let wrong_scope = installed_key_set(false, expected, Scope::AgentManager);
     assert(!wrong_scope && current && retained && !refused && !absent && !wrong_order); // checks installed_key_set_rule as installed-key-set with check_registry_accepts_retired_key_only_for_retained_identity in registry_membership_and_retired_visibility
 }
 
