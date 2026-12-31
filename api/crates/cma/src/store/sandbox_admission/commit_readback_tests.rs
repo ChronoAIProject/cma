@@ -10,11 +10,14 @@ async fn unknown_sandbox_admission_reconciles_only_the_original_evidence() {
     let database = format!("cma_admission_readback_{}", uuid::Uuid::new_v4().simple());
     let store = MongoSandboxStore::open(&client, &database).await.unwrap();
 
-    for origin in [
-        SandboxOrigin::Manual,
-        SandboxOrigin::Trigger {
-            launch_id: "launch-readback".into(),
-        },
+    for (origin, has_durable_origin) in [
+        (SandboxOrigin::Manual, false),
+        (
+            SandboxOrigin::Trigger {
+                launch_id: "launch-readback".into(),
+            },
+            true,
+        ),
     ] {
         let mut requested = sandbox("sbx_commit_readback", "launch-readback");
         requested.origin = origin;
@@ -71,8 +74,30 @@ async fn unknown_sandbox_admission_reconciles_only_the_original_evidence() {
             Some(SandboxAdmissionResult::Created(requested.clone()))
         );
 
+        let mut changed_snapshot = requested.clone();
+        changed_snapshot.last_activity_at = "2026-09-05T00:01:00Z".into();
+        let changed_receipt = AdmissionReceipt::Created {
+            sandbox: changed_snapshot,
+            event: expected_event.clone(),
+            prepared_outcome: "miss",
+        };
+        let result = reconcile(&store, &admission, &changed_receipt)
+            .await
+            .unwrap();
+        assert_eq!(
+            result,
+            has_durable_origin.then(|| SandboxAdmissionResult::Created(requested.clone()))
+        );
+
         let mut other_attempt = requested.clone();
         other_attempt.id = layer2_core::ids::SandboxId("sbx_other_attempt".into());
+        let other_admission = SandboxAdmission::new(
+            other_attempt.clone(),
+            admission.name.clone(),
+            admission.live_limit,
+            admission.event_at.clone(),
+        )
+        .unwrap();
         let competing_receipt = AdmissionReceipt::Created {
             event: SandboxEvent {
                 sandbox_id: other_attempt.id.clone(),
@@ -81,10 +106,10 @@ async fn unknown_sandbox_admission_reconciles_only_the_original_evidence() {
             sandbox: other_attempt,
             prepared_outcome: "hit",
         };
-        let result = reconcile(&store, &admission, &competing_receipt)
+        let result = reconcile(&store, &other_admission, &competing_receipt)
             .await
             .unwrap();
-        if admission.origin_key().is_some() {
+        if has_durable_origin {
             assert_eq!(result, Some(SandboxAdmissionResult::Existing(requested)));
         } else {
             assert_eq!(result, None);
