@@ -13,6 +13,9 @@ use crate::store::{
     agents::agent_replacement_fields,
     sandbox_mongo::MongoSandboxStore,
 };
+use cma_core_store::agent_capacity_recovery::settlement_quota::{
+    recovery_needs_live_slot, recovery_workspace_quota_refusal,
+};
 use layer2_core::sandbox::{
     agent_capacity_recovery::{
         ports::ClaimOutcome,
@@ -233,19 +236,15 @@ async fn persist(
     } = step;
     let context = current.context()?;
     authority::fence_parents(store, current, scope).await?;
-    if !context.agent.status.is_live() && next.status.is_live() {
+    if recovery_needs_live_slot(context.agent.status, next.status) {
         // A snapshot predating another admission must lose the parent write
         // before counting. Acceptance of recovery did not reserve a live slot.
         let live = scope
             .live_agents(store, &context.sandbox.id, &context.workspace.id)
             .await?;
         let limit = context.sandbox.limits.max_agents_per_workspace;
-        if live >= u64::from(limit) {
-            return Err(SandboxStoreError::AgentLimitReached {
-                limit,
-                live: u8::try_from(live).unwrap_or(u8::MAX),
-            }
-            .into());
+        if let Some(live) = recovery_workspace_quota_refusal(live, limit) {
+            return Err(SandboxStoreError::AgentLimitReached { limit, live }.into());
         }
     }
     let captured = capture::capture_transaction(store, context.agent, scope).await?;
