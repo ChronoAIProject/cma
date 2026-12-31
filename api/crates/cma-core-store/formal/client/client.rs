@@ -718,3 +718,5 @@ mod command_row_rules_client;
 mod retirement_activity_client;
 
 mod retirement_budget_client;
+
+mod agent_log_codec_client;

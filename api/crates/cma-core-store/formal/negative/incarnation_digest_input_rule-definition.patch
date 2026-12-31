@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/codec_rules_spec.rs
++++ b/src/agent_log_segments/codec_rules_spec.rs
+@@ -81,3 +81,3 @@
+     &&& plan.1@[0] == DigestPart::Text(id)
+-    &&& plan.1@[1] == DigestPart::Text(creation_key)
++    &&& plan.1@[1] == plan.1@[1]
+     &&& plan.1@[2] == DigestPart::Text(created_at)
