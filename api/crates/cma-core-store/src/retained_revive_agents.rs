@@ -89,7 +89,7 @@ pub fn retained_agent_overflow_query(
 }
 
 /// A present overflow row is usable as evidence only if its ID is a BSON string.
-// formal: core — Accept the page only without a further row, and refuse a further row without a valid ID. | BSON values | retained_revive_agents::rules::retained_page_complete
+// formal: core — Accept the page only without a further row, and refuse a further row without a valid ID. | retained_revive_agents::rules::retained_page_complete
 pub fn retained_agent_page_complete(
     overflow: Option<&Document>,
 ) -> Result<bool, SandboxStoreError> {

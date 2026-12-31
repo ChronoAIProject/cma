@@ -81,8 +81,7 @@ verus! {
         let refused = ready_agent_settlement("paused", "ready", Some(&child), Some(&other_kind));
         let omitted = ready_agent_settlement("paused", "ready", Some(&child), None);
         let actual = ready_agent_settlement(current, next, Some(lease), Some(request));
-        assert(
-            (match actual { // checks ready_agent_settlement_rule as retained_ready_agent_settlement with retained_revive_agents_client::check_ready_agent_settlement in retained_revive_agents::retained_ready_agent_settlement_encodes_only_authorized_child
+        let ghost exact = (match actual {
                 ReadyAgentSettlement::Record { operation_id, fence } =>
                     current@ == "paused"@ && next@ == "ready"@
                         && fence == lease.fence && fence > 0 && operation_id@ == lease.operation.id@,
@@ -94,8 +93,8 @@ verus! {
                 _ => false,
             })
             && refused is Conflict
-            && omitted is Skip
-        );
+            && omitted is Skip;
+        assert(exact); // checks ready_agent_settlement_rule as retained_ready_agent_settlement with retained_revive_agents_client::check_ready_agent_settlement in retained_revive_agents::retained_ready_agent_settlement_encodes_only_authorized_child
     }
 
     pub fn check_retained_page(id: u64, error: u8) {

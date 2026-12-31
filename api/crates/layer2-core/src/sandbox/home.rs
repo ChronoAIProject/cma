@@ -120,7 +120,7 @@ impl SandboxHome {
         }
     }
 
-    // formal: core — Select the claim of the pool record, or the claim of a validated receipt. | receipt and claim validation | cma_sandbox_domain::home_recovery::native_claim_source
+    // formal: core — Select the claim of the pool record, or the claim of a validated receipt. | cma_sandbox_domain::home_recovery::native_claim_source
     pub(in crate::sandbox) fn native_claim(
         &self,
     ) -> Option<&layer3_adapter::agent_sandbox::NativePoolClaim> {

@@ -47,7 +47,7 @@ impl SandboxLifecycleMetadata {
 }
 
 impl SandboxHomeRecovery {
-    // formal: core — Check the recorded attachment, source generation and pause notice against the present Home. | attachment identity digest | cma_sandbox_domain::home_recovery::home_recovery_valid
+    // formal: core — Check the recorded attachment, source generation and pause notice against the present Home. | cma_sandbox_domain::home_recovery::home_recovery_valid
     pub fn validate_for(&self, sandbox: &Sandbox) -> Result<(), SandboxModelError> {
         let attached = sandbox
             .lifecycle
