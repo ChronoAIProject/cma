@@ -5,7 +5,8 @@ use super::{
 };
 use crate::rules::{relay_ingress_recent, relay_target_matches};
 use crate::standing_rules::{
-    relay_authority_matches, relay_entry, relay_read, RelayEntry, RelayRead,
+    relay_authority_matches, relay_entry, relay_read, relay_recheck_plan, RelayEntry, RelayRead,
+    RelayRecheck,
 };
 use axum::http::{HeaderMap, Method, StatusCode, Uri};
 use layer2_core::resource_access::{CallerContext, CredentialSource};
@@ -278,10 +279,18 @@ impl RelayCaller {
     /// Policy IO may overlap logout, credential replacement or expiry.
     pub async fn current(&self) -> Result<(), StatusCode> {
         valid(&self.context)?;
-        if let Some(peer) = &self.peer {
-            return peer.current(&self.auth).await;
-        }
-        if let Some((login, state)) = &self.browser {
+        let (browser, verification) = match relay_recheck_plan(
+            self.peer.as_ref(),
+            self.browser.as_ref(),
+            self.verification.as_ref(),
+        ) {
+            RelayRecheck::Peer(peer) => return peer.current(&self.auth).await,
+            RelayRecheck::Local {
+                browser,
+                verification,
+            } => (browser, verification),
+        };
+        if let Some((login, state)) = browser {
             cookie_authorization::current_custody(&self.auth, state)
                 .await
                 .map_err(|error| match error {
@@ -294,11 +303,7 @@ impl RelayCaller {
                 })?;
             require_login(&self.auth, login, &self.context).await?;
         }
-        if self
-            .verification
-            .as_ref()
-            .is_some_and(|receipt| !identity_lifetime::current(&self.auth, receipt))
-        {
+        if verification.is_some_and(|receipt| !identity_lifetime::current(&self.auth, receipt)) {
             return Err(StatusCode::UNAUTHORIZED);
         }
         valid(&self.context)

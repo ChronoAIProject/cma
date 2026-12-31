@@ -1,0 +1,7 @@
+--- a/src/standing_rules.rs
++++ b/src/standing_rules.rs
+@@ -362,3 +362,3 @@
+             browser,
+-            verification,
++            verification: None,
+         },

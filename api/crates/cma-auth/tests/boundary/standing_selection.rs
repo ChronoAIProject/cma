@@ -214,3 +214,27 @@ fn relay_store_read_keeps_presence_absence_and_the_original_error() {
         RelayRead::Unavailable(7)
     ));
 }
+
+#[test]
+fn relay_recheck_keeps_the_original_observations() {
+    use cma_auth::standing_rules::{relay_recheck_plan, RelayRecheck};
+
+    assert!(matches!(
+        relay_recheck_plan(Some(&1), Some(&2), Some(&3)),
+        RelayRecheck::Peer(&1)
+    ));
+    assert!(matches!(
+        relay_recheck_plan(None::<&u32>, Some(&2), Some(&3)),
+        RelayRecheck::Local {
+            browser: Some(&2),
+            verification: Some(&3)
+        }
+    ));
+    assert!(matches!(
+        relay_recheck_plan(None::<&u32>, None::<&u32>, Some(&3)),
+        RelayRecheck::Local {
+            browser: None,
+            verification: Some(&3)
+        }
+    ));
+}

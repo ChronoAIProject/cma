@@ -1,0 +1,7 @@
+--- a/src/standing_rules_spec.rs
++++ b/src/standing_rules_spec.rs
+@@ -186,3 +186,3 @@
+         RelayRecheck::Local { browser: retained, verification: original } => {
+-            peer is None && retained == browser && original == verification
++            peer is None && retained == browser
+         },

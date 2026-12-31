@@ -177,4 +177,16 @@ pub open spec fn relay_read_rule<T, E>(observed: Result<Option<T>, E>, read: Rel
     }
 }
 
+
+pub open spec fn relay_recheck_plan_rule<P, B, V>(
+    peer: Option<&P>, browser: Option<&B>, verification: Option<&V>, plan: RelayRecheck<P, B, V>,
+) -> bool {
+    match plan {
+        RelayRecheck::Peer(receipt) => peer == Some(receipt),
+        RelayRecheck::Local { browser: retained, verification: original } => {
+            peer is None && retained == browser && original == verification
+        },
+    }
+}
+
 }

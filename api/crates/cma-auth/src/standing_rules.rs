@@ -337,3 +337,30 @@ pub fn relay_read<T, E>(observed: Result<Option<T>, E>) -> RelayRead<T, E> {
         Err(error) => RelayRead::Unavailable(error),
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum RelayRecheck<'a, P, B, V> {
+    Peer(&'a P),
+    Local {
+        browser: Option<&'a B>,
+        verification: Option<&'a V>,
+    },
+}
+
+// Rule — Recheck the original peer first, otherwise keep the browser custody and local evidence.
+#[cfg_attr(verus_keep_ghost, verus_spec(plan =>
+    ensures relay_recheck_plan_rule(peer, browser, verification, plan),
+))]
+pub fn relay_recheck_plan<'a, P, B, V>(
+    peer: Option<&'a P>,
+    browser: Option<&'a B>,
+    verification: Option<&'a V>,
+) -> RelayRecheck<'a, P, B, V> {
+    match peer {
+        Some(receipt) => RelayRecheck::Peer(receipt),
+        None => RelayRecheck::Local {
+            browser,
+            verification,
+        },
+    }
+}

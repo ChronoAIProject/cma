@@ -103,4 +103,15 @@ pub fn check_relay_read() {
         && (unavailable matches RelayRead::Unavailable(error) && error == 7)); // checks relay_read_rule with check_relay_read in standing_selection::relay_store_read_keeps_presence_absence_and_the_original_error
 }
 
+
+pub fn check_relay_recheck(peer: &u64, browser: &u64, evidence: &u64) {
+    let with_peer = relay_recheck_plan(Some(peer), Some(browser), Some(evidence));
+    let local = relay_recheck_plan(None::<&u64>, Some(browser), Some(evidence));
+    let empty = relay_recheck_plan(None::<&u64>, None::<&u64>, None::<&u64>);
+    assert((with_peer matches RelayRecheck::Peer(original) && original == peer)
+        && (local matches RelayRecheck::Local { browser: retained, verification: original }
+            && retained == Some(browser) && original == Some(evidence))
+        && (empty matches RelayRecheck::Local { browser: None, verification: None })); // checks relay_recheck_plan_rule with check_relay_recheck in standing_selection::relay_recheck_keeps_the_original_observations
+}
+
 }
