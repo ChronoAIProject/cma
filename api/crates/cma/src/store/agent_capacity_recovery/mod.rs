@@ -18,8 +18,7 @@ mod accepted_authority {
     }
 }
 mod accepted_service;
-pub(super) mod admission;
-mod authority {
+pub(super) mod authority {
     //! Name the recovery authority of Core Store and give it this store's records.
     use crate::store::{
         agents::read_agent,
@@ -27,10 +26,12 @@ mod authority {
         sandboxes::read_sandbox,
         MongoSandboxStore,
     };
-    pub(super) use cma_core_store::agent_capacity_recovery::authority::*;
+    pub(in crate::store) use cma_core_store::agent_capacity_recovery::authority::*;
 
     // formal: no decision — Supply the application's log, Core Store and records.
-    pub(super) fn store(store: &MongoSandboxStore) -> RecoveryStore<'_, MongoSandboxStore> {
+    pub(in crate::store) fn store(
+        store: &MongoSandboxStore,
+    ) -> RecoveryStore<'_, MongoSandboxStore> {
         RecoveryStore {
             log: store,
             core: store.core(),
@@ -54,28 +55,28 @@ mod authority {
         }
     }
 }
-mod preparation;
 mod restart;
 pub(crate) use restart::RestartDecision;
 mod service;
 pub(super) mod settlement {
     //! Give the settlement of Core Store this store's writer and its count of live Agents.
+    #[cfg(test)]
     use super::authority::{self, RecoveryAuthority};
     use crate::store::{
         agent_log_integrity::TransactionLogError,
         agent_log_segments::transaction_scope::{StoreScope, TransactionScope},
         MongoSandboxStore,
     };
+    #[cfg(test)]
+    use cma_core_store::agent_capacity_recovery::settlement;
     pub(in crate::store) use cma_core_store::agent_capacity_recovery::settlement::ClaimRequest;
-    use cma_core_store::agent_capacity_recovery::settlement::{self, SettlementStore};
+    use cma_core_store::agent_capacity_recovery::settlement::SettlementStore;
     use futures_util::future::BoxFuture;
-    use layer2_core::{
-        sandbox::agent_capacity_recovery::{
-            ports::ClaimOutcome,
-            state::{RecoveryClaim, RecoveryConfirmation, RecoveryWork},
-        },
-        SandboxId, WorkspaceId,
+    #[cfg(test)]
+    use layer2_core::sandbox::agent_capacity_recovery::state::{
+        RecoveryClaim, RecoveryConfirmation, RecoveryWork,
     };
+    use layer2_core::{SandboxId, WorkspaceId};
 
     impl SettlementStore for MongoSandboxStore {
         // formal: no decision — Count with the shared reservations of the application.
@@ -89,15 +90,7 @@ pub(super) mod settlement {
         }
     }
 
-    // formal: no decision — Supply the application's stores.
-    pub(in crate::store) async fn claim(
-        store: &MongoSandboxStore,
-        input: ClaimRequest<'_>,
-        scope: &mut TransactionScope<'_>,
-    ) -> Result<ClaimOutcome, TransactionLogError> {
-        settlement::claim(&authority::store(store), input, scope).await
-    }
-
+    #[cfg(test)]
     // formal: no decision — Supply the application's stores.
     pub(in crate::store) async fn complete(
         store: &MongoSandboxStore,
@@ -109,19 +102,6 @@ pub(super) mod settlement {
     ) -> Result<RecoveryWork, TransactionLogError> {
         let store = authority::store(store);
         settlement::complete(&store, authorized, claim, confirmation, now, scope).await
-    }
-
-    // formal: no decision — Supply the application's stores.
-    pub(in crate::store) async fn retry(
-        store: &MongoSandboxStore,
-        authorized: &dyn RecoveryAuthority,
-        claim: &RecoveryClaim,
-        now: &str,
-        retry_at: &str,
-        scope: &mut TransactionScope<'_>,
-    ) -> Result<RecoveryWork, TransactionLogError> {
-        let store = authority::store(store);
-        settlement::retry(&store, authorized, claim, now, retry_at, scope).await
     }
 }
 pub(super) mod source {
@@ -164,7 +144,7 @@ mod status {
         status::read(&authority::store(store), authorized, input, scope).await
     }
 }
-pub(super) mod transactions;
+pub(super) use cma_core_store::agent_capacity_recovery::transactions;
 mod worker_store;
 
 use cma_core_store::agent_capacity_recovery::{discovery, receipts};

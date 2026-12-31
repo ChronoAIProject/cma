@@ -1,0 +1,7 @@
+--- a/src/agent_capacity_recovery/preparation/rules.rs
++++ b/src/agent_capacity_recovery/preparation/rules.rs
+@@ -18,3 +18,3 @@
+         RecoveryCommit::Recorded(None) | RecoveryCommit::Unknown => RecoveryCommit::Unknown,
+-        RecoveryCommit::KnownAbort => RecoveryCommit::KnownAbort,
++        RecoveryCommit::KnownAbort => RecoveryCommit::Unknown,
+     }

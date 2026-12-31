@@ -1,0 +1,7 @@
+--- a/src/agent_capacity_recovery/transactions/rules.rs
++++ b/src/agent_capacity_recovery/transactions/rules.rs
+@@ -49,3 +49,3 @@
+         RecoveryCommit::Recorded(claim) => Ok(claim),
+-        RecoveryCommit::Unknown => Ok(unknown),
++        RecoveryCommit::Unknown => Err(Aborted),
+         RecoveryCommit::KnownAbort => Err(Aborted),

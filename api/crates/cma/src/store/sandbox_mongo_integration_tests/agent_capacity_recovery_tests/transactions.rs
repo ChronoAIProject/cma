@@ -1,5 +1,7 @@
 use super::*;
-use crate::store::agent_capacity_recovery::{records, settlement, transactions};
+use crate::store::agent_capacity_recovery::{
+    authority::store as recovery_store, records, settlement, transactions,
+};
 use layer2_core::resource_access::*;
 use layer2_core::sandbox::agent_capacity_recovery::{
     ports::{RecoveryError, RecoveryLookup},
@@ -69,14 +71,14 @@ async fn capacity_transaction_absence_is_unknown_across_restart_and_claim_aborts
     let before = store.agent_log(&agent.id, 0, 200).await.unwrap();
     let authorized = authority(&store, &agent).await;
     assert!(matches!(
-        transactions::lookup_accepted(&store, &authorized, &request)
+        transactions::lookup_accepted(&recovery_store(&store), &authorized, &request)
             .await
             .unwrap(),
         RecoveryLookup::Unknown
     ));
     assert!(matches!(
         transactions::claim(
-            &store,
+            &recovery_store(&store),
             settlement::ClaimRequest {
                 authorized: &authorized,
                 request: &request,
@@ -91,7 +93,7 @@ async fn capacity_transaction_absence_is_unknown_across_restart_and_claim_aborts
     let reopened = MongoSandboxStore::open(&client, &name).await.unwrap();
     let fresh = authority(&reopened, &agent).await;
     assert!(matches!(
-        transactions::lookup_accepted(&reopened, &fresh, &request)
+        transactions::lookup_accepted(&recovery_store(&reopened), &fresh, &request)
             .await
             .unwrap(),
         RecoveryLookup::Unknown
@@ -124,7 +126,7 @@ async fn capacity_transaction_authority_change_refuses_even_absent_receipt_looku
     // Keep the numbered startup fence outside the serialized Agent intact.
     replace_agent_fixture(&store, &agent).await;
     assert!(matches!(
-        transactions::lookup_accepted(&store, &authorized, &request).await,
+        transactions::lookup_accepted(&recovery_store(&store), &authorized, &request).await,
         Err(RecoveryError::Conflict)
     ));
     assert_eq!(store.get_agent(&agent.id).await.unwrap(), Some(agent));

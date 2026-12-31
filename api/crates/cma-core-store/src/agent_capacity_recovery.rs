@@ -2,6 +2,7 @@
 
 pub mod accepted_authority;
 pub mod accepted_owner;
+pub mod admission;
 pub mod admission_source;
 pub mod agent_fence;
 pub mod authority;
@@ -23,6 +24,7 @@ pub mod observations;
 pub mod original_open;
 pub mod parent_fence;
 pub mod policy_fence;
+pub mod preparation;
 pub mod presence;
 pub mod receipt_binding;
 pub mod receipt_read;

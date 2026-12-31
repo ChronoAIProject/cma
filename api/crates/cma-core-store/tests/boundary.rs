@@ -1197,6 +1197,8 @@ mod recovery_carrier_shape;
 
 #[path = "boundary/recovery_accepted_authority.rs"]
 mod recovery_accepted_authority;
+#[path = "boundary/recovery_admission.rs"]
+mod recovery_admission;
 #[path = "boundary/recovery_authority.rs"]
 mod recovery_authority;
 #[path = "boundary/recovery_carrier_fixture.rs"]

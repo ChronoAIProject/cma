@@ -1,18 +1,36 @@
 //! The outcome of one capacity recovery transaction.
+use super::adoption_store::PeerLog;
+use super::agent_log_legacy_proof::agent_at;
 use super::mongo_peer::{found, Peer};
+use super::recovery_authority::{granted, rows, Collections, ORDER};
+use super::recovery_carrier_fixture::work;
 use super::store_errors::every_store_error;
 use cma_core_store::{
     agent_capacity_recovery::{
+        authority::{RecoveryAuthority, RecoveryStore},
         commit_result::RecoveryCommit,
-        transactions::{error, finish, outcome},
+        result_rules::ResultPhase,
+        settlement::ClaimRequest,
+        transactions::{rules::*, *},
+        COLLECTION,
     },
     agent_log_segments::{transaction_scope::TransactionScope, TransactionLogError},
 };
-use layer2_core::sandbox::{
-    agent_capacity_recovery::ports::{CommitOutcome, RecoveryError},
-    store::SandboxStoreError,
+use layer2_core::{
+    resource_access::ResourceAccessSnapshot,
+    sandbox::{
+        agent_capacity_recovery::{
+            ports::{CommitOutcome, RecoveryError},
+            state::{ConfirmedNativeState, RecoveryClaim, RecoveryConfirmation, RecoveryRequest},
+        },
+        store::SandboxStoreError,
+    },
 };
 use mongodb::bson::{doc, Document};
+use std::sync::LazyLock;
+
+const NOW: &str = "2026-11-11T00:00:00Z";
+const LATER: &str = "2026-11-11T00:01:00Z";
 
 #[test]
 fn every_storage_error_has_its_recovery_error() {
@@ -111,4 +129,145 @@ async fn a_refused_attempt_is_aborted_and_never_committed() {
     let (outcome, sent) = attempt(doc! {"ok": 1}, refused).await;
     assert_eq!(outcome, Err(RecoveryError::Conflict));
     assert_eq!(sent, ["abortTransaction"]);
+}
+
+#[test]
+fn new_work_needs_the_open_switch() {
+    assert_eq!(admission_switch(true), Ok(()));
+    assert_eq!(admission_switch(false), Err(Closed));
+}
+
+#[test]
+fn an_absent_result_stays_unknown() {
+    assert_eq!(accepted_answer(Some(7)), Accepted::Recorded(7));
+    assert_eq!(accepted_answer(None::<u8>), Accepted::Unknown);
+}
+
+#[test]
+fn a_claim_is_proposed_only_after_its_commit() {
+    assert_eq!(claim_answer(RecoveryCommit::Recorded(7), 0), Ok(7));
+    assert_eq!(claim_answer(RecoveryCommit::Unknown, 0), Ok(0));
+    assert_eq!(claim_answer(RecoveryCommit::KnownAbort, 0), Err(Aborted));
+}
+
+#[test]
+fn only_found_completed_work_is_a_repeated_completion() {
+    for (phase, completed) in [
+        (ResultPhase::Admitted, false),
+        (ResultPhase::Attaching, false),
+        (ResultPhase::Completed, true),
+        (ResultPhase::Superseded, false),
+    ] {
+        assert_eq!(repeated_completion(phase, true), completed);
+        assert!(!repeated_completion(phase, false));
+    }
+}
+
+/// The Agent has accepted work, but the peer holds no result of it.
+struct Unanswered;
+
+impl RecoveryAuthority for Unanswered {
+    fn snapshot(&self) -> &ResourceAccessSnapshot {
+        static GRANTED: LazyLock<ResourceAccessSnapshot> = LazyLock::new(granted);
+        &GRANTED
+    }
+    fn require(&self) -> Result<(), TransactionLogError> {
+        Ok(())
+    }
+    fn require_request(&self, _: &RecoveryRequest) -> Result<(), TransactionLogError> {
+        Ok(())
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+enum Call {
+    Lookup,
+    Reconcile,
+    Claim,
+    Complete,
+    Retry,
+}
+
+/// The answer of one accepted call as a name, and its commands.
+async fn accepted(call: Call) -> (String, Vec<String>) {
+    let rows = rows();
+    let peer = Peer::start(move |command| {
+        let collection = command.get_str("find").ok()?;
+        let id = command.get_document("filter").unwrap().get_str("_id").ok();
+        let matching = rows
+            .iter()
+            .filter(|(name, key, _)| *name == collection && Some(key.as_str()) == id);
+        found(command, matching.map(|(_, _, row)| row.clone()).collect())
+    })
+    .await;
+    let (log, core, collections) = (PeerLog::new(&peer), peer.store(), Collections::new(&peer));
+    let store = RecoveryStore {
+        log: &log,
+        core: &core,
+        lineage: collections.records(),
+    };
+    let agent = agent_at(1);
+    let mut work = work();
+    work.request.agent_id = agent.id.clone();
+    work.request.creation_key = agent.creation_key.clone();
+    work.request.creation_fingerprint = agent.creation_fingerprint.clone();
+    work.target.agent_id = agent.id.clone();
+    work.target.creation_key = agent.creation_key.clone();
+    work.target.creation_fingerprint = agent.creation_fingerprint.clone();
+    let held = RecoveryClaim { work, agent };
+    let answer = match call {
+        Call::Lookup => {
+            let answer = lookup_accepted(&store, &Unanswered, &held.work.request).await;
+            format!("{answer:?}")
+        }
+        Call::Reconcile => {
+            let answer = reconcile(&store, &Unanswered, &held.work).await;
+            format!("{answer:?}")
+        }
+        Call::Claim => {
+            let input = ClaimRequest {
+                authorized: &Unanswered,
+                request: &held.work.request,
+                holder: "worker",
+                now: NOW,
+                expires_at: LATER,
+            };
+            format!("{:?}", claim(&store, input).await.err())
+        }
+        Call::Complete => {
+            let confirmation = RecoveryConfirmation {
+                operation_key: held.work.request.key().unwrap(),
+                target: held.work.target.clone(),
+                authority_fence: 8,
+                native_state: ConfirmedNativeState::Idle,
+            };
+            let answer = complete(&store, &Unanswered, &held, &confirmation, NOW).await;
+            format!("{:?}", answer.err())
+        }
+        Call::Retry => {
+            let answer = retry(&store, &Unanswered, &held, NOW, LATER).await;
+            format!("{:?}", answer.err())
+        }
+    };
+    let steps = peer.sent().into_iter().map(|command| {
+        let name = command.keys().next().unwrap().clone();
+        command.get_str("find").map_or(name, str::to_owned)
+    });
+    (answer, steps.collect())
+}
+
+#[tokio::test]
+async fn every_accepted_call_aborts_after_a_refusal() {
+    for (call, expected) in [
+        (Call::Lookup, "Ok(Unknown)"),
+        (Call::Reconcile, "Ok(Unknown)"),
+        (Call::Claim, "Some(Conflict)"),
+        (Call::Complete, "Some(Conflict)"),
+        (Call::Retry, "Some(Conflict)"),
+    ] {
+        let (answer, steps) = accepted(call).await;
+        assert_eq!(answer, expected, "{call:?}");
+        assert_eq!(steps[..7], ORDER, "{call:?}");
+        assert_eq!(steps[7..], [COLLECTION, "abortTransaction"], "{call:?}");
+    }
 }

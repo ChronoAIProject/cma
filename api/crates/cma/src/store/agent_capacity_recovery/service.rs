@@ -3,6 +3,7 @@
 use crate::store::transaction_terminal::GuardedTerminal as _;
 use std::sync::Arc;
 
+use cma_core_store::agent_capacity_recovery::{admission::AdmissionRequest, preparation};
 use layer2_core::{
     resource_access::{
         AuthorizedResource, ResourceAccessService, ResourceCapability, ResourceTarget,
@@ -17,11 +18,9 @@ use layer2_core::{
 };
 
 use super::{
-    admission::AdmissionRequest,
-    discovery,
+    authority, discovery,
     observations::{cohort, Outcome, Stage},
-    preparation, settlement, status, transactions, RecoveryCursor, RecoveryPage, RecoveryStatus,
-    RecoveryStream,
+    settlement, status, transactions, RecoveryCursor, RecoveryPage, RecoveryStatus, RecoveryStream,
 };
 use crate::store::{
     agent_log_segments::transaction_scope::TransactionScope, sandbox_mongo::MongoSandboxStore,
@@ -173,7 +172,7 @@ impl RecoveryService {
         request: &RecoveryRequest,
     ) -> Result<RecoveryLookup, RecoveryError> {
         let authorized = self.authorize(caller, &request.agent_id).await?;
-        transactions::lookup_accepted(&self.store, &authorized, request).await
+        transactions::lookup_accepted(&authority::store(&self.store), &authorized, request).await
     }
 
     pub(crate) async fn admit(
@@ -195,22 +194,23 @@ impl RecoveryService {
             return Err(RecoveryError::Disabled);
         }
         let authorized = self.authorize(caller, &request.agent_id).await?;
-        let prepared = match preparation::prepare(&self.store, &authorized, request)
-            .await
-            .inspect_err(|_error| {
-                #[cfg(test)]
-                eprintln!("capacity recovery preparation refused: {_error:?}");
-            })? {
-            CommitOutcome::Recorded(prepared) => prepared,
-            CommitOutcome::KnownAbort => return Ok(CommitOutcome::KnownAbort),
-            CommitOutcome::Unknown => return Ok(CommitOutcome::Unknown),
-        };
+        let prepared =
+            match preparation::prepare(&authority::store(&self.store), &authorized, request)
+                .await
+                .inspect_err(|_error| {
+                    #[cfg(test)]
+                    eprintln!("capacity recovery preparation refused: {_error:?}");
+                })? {
+                CommitOutcome::Recorded(prepared) => prepared,
+                CommitOutcome::KnownAbort => return Ok(CommitOutcome::KnownAbort),
+                CommitOutcome::Unknown => return Ok(CommitOutcome::Unknown),
+            };
         // Bootstrap may take time. Obtain current authority again; the final
         // transaction recaptures source, parents and every original input fact.
         let authorized = self.authorize(caller, &request.agent_id).await?;
         let now = layer2_core::now_rfc3339();
         let result = transactions::admit(
-            &self.store,
+            &authority::store(&self.store),
             AdmissionRequest {
                 authorized: &authorized,
                 request,
@@ -252,7 +252,7 @@ impl RecoveryService {
     ) -> Result<ClaimOutcome, RecoveryError> {
         let authorized = self.authorize(caller, &request.agent_id).await?;
         transactions::claim(
-            &self.store,
+            &authority::store(&self.store),
             settlement::ClaimRequest {
                 authorized: &authorized,
                 request,
@@ -272,7 +272,14 @@ impl RecoveryService {
         now: &str,
     ) -> Result<CommitOutcome<RecoveryWork>, RecoveryError> {
         let authorized = self.authorize(caller, &claim.work.request.agent_id).await?;
-        transactions::complete(&self.store, &authorized, claim, confirmation, now).await
+        transactions::complete(
+            &authority::store(&self.store),
+            &authorized,
+            claim,
+            confirmation,
+            now,
+        )
+        .await
     }
 
     pub(crate) async fn retry(
@@ -283,7 +290,14 @@ impl RecoveryService {
         retry_at: &str,
     ) -> Result<CommitOutcome<RecoveryWork>, RecoveryError> {
         let authorized = self.authorize(caller, &claim.work.request.agent_id).await?;
-        transactions::retry(&self.store, &authorized, claim, now, retry_at).await
+        transactions::retry(
+            &authority::store(&self.store),
+            &authorized,
+            claim,
+            now,
+            retry_at,
+        )
+        .await
     }
 
     pub(crate) async fn reconcile(
@@ -292,7 +306,7 @@ impl RecoveryService {
         expected: &RecoveryWork,
     ) -> Result<CommitOutcome<RecoveryWork>, RecoveryError> {
         let authorized = self.authorize(caller, &expected.request.agent_id).await?;
-        transactions::reconcile(&self.store, &authorized, expected).await
+        transactions::reconcile(&authority::store(&self.store), &authorized, expected).await
     }
 
     /// Expose bounded per-Agent lookup to Mongo contract tests. Production
