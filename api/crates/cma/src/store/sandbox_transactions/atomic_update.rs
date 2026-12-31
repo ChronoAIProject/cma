@@ -2,6 +2,8 @@
 
 use super::{read_sandbox, sandbox_replacement_fields, signed, ApplyError, MongoSandboxStore};
 use cma_core_store::guarded::GuardedWriteError;
+#[cfg(test)]
+use cma_core_store::sandbox_transactions::image_update_permits::ImageUpdateRollback;
 use cma_core_store::sandbox_transactions::image_update_permits::{read_target, ImageUpdateRecords};
 use layer2_core::sandbox::store::SandboxStoreError;
 use layer2_core::sandbox::Sandbox;

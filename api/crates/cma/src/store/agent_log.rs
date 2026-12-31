@@ -37,7 +37,6 @@ pub(super) mod keyed {
         },
     };
 
-    pub(in crate::store) use shared::prepare;
     #[cfg(test)]
     pub(in crate::store) use shared::{after_unknown, Attempt};
 
