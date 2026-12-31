@@ -2,6 +2,7 @@
 
 use super::sandbox_mongo::signed;
 use crate::sandbox::worker::fenced_timeout::{OperationContext, OperationResource};
+use cma_core_store::work_schema::normalize_checkpoint_capture;
 use cma_core_store::work_schema::numbered_phase::{self, SandboxPhaseContext};
 pub(super) use cma_core_store::work_schema::sandbox_terminal_receipt_fence;
 use cma_core_store::work_schema::settled_rollback::is_settled_rollback_update;
@@ -13,7 +14,6 @@ use layer2_core::{released_runtime::ReleasedLane, sandbox::Sandbox};
 use mongodb::bson::{doc, Bson, Document};
 use serde::de::DeserializeOwned;
 
-mod checkpoint_capture;
 #[cfg(test)]
 mod settled_rollback_tests;
 
@@ -302,7 +302,7 @@ fn checked_record(document: &Document) -> Result<&Document, String> {
 }
 
 fn decode<T: DeserializeOwned>(mut record: Document) -> Result<T, String> {
-    checkpoint_capture::normalize_checkpoint_capture(&mut record)?;
+    normalize_checkpoint_capture(&mut record)?;
     strip_historical_sandbox_work_step(&mut record)?;
     mongodb::bson::deserialize_from_document(record).map_err(|error| error.to_string())
 }

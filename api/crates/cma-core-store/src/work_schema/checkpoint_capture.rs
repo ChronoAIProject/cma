@@ -2,7 +2,7 @@
 
 use mongodb::bson::{Bson, Document};
 
-pub(super) fn normalize_checkpoint_capture(record: &mut Document) -> Result<(), String> {
+pub fn normalize_checkpoint_capture(record: &mut Document) -> Result<(), String> {
     use sha2::{Digest, Sha256};
 
     let sandbox_id = record.get_str("id").map(str::to_owned);
