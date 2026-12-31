@@ -8,7 +8,6 @@ pub(in crate::hosted) mod binding;
 
 pub(in crate::hosted) mod guidance_admission;
 pub(in crate::hosted) mod instructions_admission;
-mod receipt;
 pub(in crate::hosted) mod receipt_admission;
 pub(in crate::hosted) mod transport;
 pub(in crate::hosted) mod transport_admission;
@@ -71,6 +70,22 @@ impl PartialEq for HostedContextRefresh {
 impl Eq for HostedContextRefresh {}
 
 impl HostedContextRefresh {
+    // formal: core — Forward the original context and observed runtime identity into the moved receipt encoder. | managed_context_receipt_fields_rule
+    fn receipt(&self, status: &RuntimeStatus, session: &str, sequence: u64) -> String {
+        use cma_sandbox_adapter::managed_context_receipt::{receipt, ManagedContextReceiptFields};
+
+        receipt(ManagedContextReceiptFields {
+            handle: &self.0.handle.0,
+            sandbox: &status.sandbox_id,
+            generation: status.generation,
+            home: &status.home_identity,
+            boot: &status.boot_id,
+            path: &self.0.path,
+            session,
+            sequence,
+        })
+    }
+
     pub(super) fn new(
         backend: Arc<dyn HostedBackend>,
         handle: RuntimeHandle,

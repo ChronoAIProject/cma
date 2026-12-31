@@ -1,0 +1,7 @@
+--- a/src/hosted/managed_context/receipt_policy_spec.rs
++++ b/src/hosted/managed_context/receipt_policy_spec.rs
+@@ -12,3 +12,3 @@
+     &&& encoded.7@ == fields.session@
+-    &&& encoded.8 == fields.sequence
++    &&& (encoded.8 == fields.sequence || encoded.8 == 0)
+ }

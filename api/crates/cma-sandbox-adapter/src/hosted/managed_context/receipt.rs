@@ -1,29 +1,15 @@
-use super::*;
+use sha2::{Digest as _, Sha256};
 use std::fmt::Write as _;
 
-impl HostedContextRefresh {
-    pub(super) fn receipt(&self, status: &RuntimeStatus, session: &str, sequence: u64) -> String {
-        let mut hash = Sha256::new();
-        // Tuple serialization has the same array encoding as the historical
-        // Value tree. Borrow every field and hash bytes as the serializer emits
-        // them, so the only heap allocation is the fixed hexadecimal result.
-        serde_json::to_writer(
-            &mut hash,
-            &(
-                "managed-context-v1",
-                &self.0.handle.0,
-                &status.sandbox_id,
-                status.generation,
-                &status.home_identity,
-                &status.boot_id,
-                &self.0.path,
-                session,
-                sequence,
-            ),
-        )
+use super::receipt_policy::receipt_fields;
+pub use super::receipt_policy::ManagedContextReceiptFields;
+
+// formal: core — Serialize the checked borrowed fields directly into the standard SHA-256 API. | receipt_policy::receipt_fields
+pub fn receipt(fields: ManagedContextReceiptFields<'_>) -> String {
+    let mut hash = Sha256::new();
+    serde_json::to_writer(&mut hash, &receipt_fields(fields))
         .expect("borrowed scalar receipt fields serialize to a digest infallibly");
-        let mut receipt = String::with_capacity(64);
-        write!(&mut receipt, "{:x}", hash.finalize()).expect("String formatting is infallible");
-        receipt
-    }
+    let mut receipt = String::with_capacity(64);
+    write!(&mut receipt, "{:x}", hash.finalize()).expect("String formatting is infallible");
+    receipt
 }

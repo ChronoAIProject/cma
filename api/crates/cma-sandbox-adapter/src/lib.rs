@@ -49,9 +49,12 @@ pub use create::{
     allocation_create_action, create_disposition, AllocationCreateAction, CreateDisposition,
     CreateEvidence, CreatePolicy,
 };
+pub use hosted::inspection_timing;
 pub use hosted::credit_error_json;
 pub use retry::{native_pool_write, NATIVE_POOL_API_VERSION};
 pub use scheduling::classes as scheduling_classes;
 
 #[cfg(verus_keep_ghost)]
 include!("lib_spec.rs");
+
+pub use hosted::managed_context::{receipt as managed_context_receipt, receipt_policy as managed_context_receipt_policy};

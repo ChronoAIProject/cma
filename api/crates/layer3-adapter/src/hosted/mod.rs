@@ -70,7 +70,25 @@ mod home_tests;
 mod hosted_control_transport;
 #[cfg(test)]
 mod indexed_ledger_hold_tests;
-mod inspection_timing;
+mod inspection_timing {
+    use std::future::Future;
+
+    // formal: core — Keep the existing reopen observation inside the moved inspection timer. | inspection_trace_fields
+    pub(super) async fn measure<T>(
+        sandbox_id: &str,
+        phase: &'static str,
+        operation: impl Future<Output = crate::Result<T>>,
+    ) -> crate::Result<T> {
+        cma_sandbox_adapter::inspection_timing::measure(
+            sandbox_id,
+            phase,
+            crate::reopen_diagnostics::measure(phase, operation),
+        )
+        .await
+    }
+}
+#[cfg(test)]
+mod inspection_timing_tests;
 #[cfg(test)]
 mod ledger_hold_tests;
 mod managed_context;

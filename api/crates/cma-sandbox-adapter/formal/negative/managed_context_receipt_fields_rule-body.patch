@@ -1,0 +1,7 @@
+--- a/src/hosted/managed_context/receipt_policy.rs
++++ b/src/hosted/managed_context/receipt_policy.rs
+@@ -28,3 +28,3 @@
+         fields.sandbox,
+-        fields.generation,
++        fields.sequence,
+         fields.home,

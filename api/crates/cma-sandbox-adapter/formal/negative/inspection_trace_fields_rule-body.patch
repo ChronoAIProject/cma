@@ -1,0 +1,7 @@
+--- a/src/hosted/inspection_timing_policy.rs
++++ b/src/hosted/inspection_timing_policy.rs
+@@ -12,3 +12,3 @@
+         None => (false, false),
+-        Some(succeeded) => (true, succeeded),
++        Some(succeeded) => (succeeded, succeeded),
+     }

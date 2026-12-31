@@ -514,3 +514,29 @@ items = [
     "acp_session_validation::validate",
     "acp_session_validation::project_session",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Report original native inspection timing and distinguish cancellation, failure, and success."
+items = ["inspection_timing", "inspection_timing::inspection_trace_fields", "inspection_timing::measure"]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Bind managed context readiness to the exact ordered identity fields."
+items = [
+    "managed_context_receipt",
+    "managed_context_receipt::receipt",
+    "managed_context_receipt::ManagedContextReceiptFields",
+    "managed_context_receipt_policy",
+    "managed_context_receipt_policy::ManagedContextReceiptFields",
+    "managed_context_receipt_policy::ManagedContextReceiptFields::handle",
+    "managed_context_receipt_policy::ManagedContextReceiptFields::sandbox",
+    "managed_context_receipt_policy::ManagedContextReceiptFields::generation",
+    "managed_context_receipt_policy::ManagedContextReceiptFields::home",
+    "managed_context_receipt_policy::ManagedContextReceiptFields::boot",
+    "managed_context_receipt_policy::ManagedContextReceiptFields::path",
+    "managed_context_receipt_policy::ManagedContextReceiptFields::session",
+    "managed_context_receipt_policy::ManagedContextReceiptFields::sequence",
+    "managed_context_receipt_policy::ReceiptTuple",
+    "managed_context_receipt_policy::receipt_fields",
+]

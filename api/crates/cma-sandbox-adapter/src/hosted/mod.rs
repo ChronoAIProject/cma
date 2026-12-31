@@ -6,4 +6,10 @@ pub mod acp_credit_diagnostic_policy;
 pub mod acp_credit_failure;
 pub mod acp_session_identity;
 pub mod adapter_runtime_identity;
+pub mod inspection_timing;
+pub(super) mod inspection_timing_policy;
 pub mod credit_error_json;
+pub(super) mod managed_context {
+    pub mod receipt;
+    pub mod receipt_policy;
+}

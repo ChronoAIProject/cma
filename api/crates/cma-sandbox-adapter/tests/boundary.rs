@@ -798,3 +798,9 @@ fn observation_delay_respects_exact_duration_edges() {
 
 #[path = "boundary/acp_session_identity.rs"]
 mod acp_session_identity;
+
+#[path = "boundary/inspection_timing.rs"]
+mod inspection_timing;
+
+#[path = "boundary/managed_context_receipt.rs"]
+mod managed_context_receipt;
