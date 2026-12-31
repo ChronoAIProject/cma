@@ -523,6 +523,7 @@ items = [
     "filesystem_rules::RemovalKind::Exhausted",
     "filesystem_rules::plan_descriptor_removal",
     "filesystem_rules::descriptor_identity_matches",
+    "filesystem_rules::descriptor_file_version_matches",
     "checkpoint_layout",
     "checkpoint_layout::EntryKind",
     "checkpoint_layout::EntryKind::Directory",

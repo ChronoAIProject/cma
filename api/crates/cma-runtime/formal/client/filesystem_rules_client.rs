@@ -78,4 +78,20 @@ pub fn check_descriptor_identity(device: u64, inode: u64, current_device: u64, c
     assert(exact && !swapped);
 }
 
+pub fn check_descriptor_file_version(observed: &[u8], retained: &[u8]) {
+    let matched = descriptor_file_version_matches(observed, retained);
+    assert(matched ==> observed@.len() == retained@.len()); // checks descriptor_file_version_rule with filesystem_rules_client::check_descriptor_file_version in filesystem_rules::descriptor_version_rejects_changed_bytes_and_extensions
+    assert(matched && observed@.len() > 0 ==> observed@[0] == retained@[0]);
+    assert(observed@ == retained@ ==> matched);
+    let first: &[u8] = &[b'a'];
+    let other: &[u8] = &[b'b'];
+    assert(first@ =~= seq![b'a']);
+    assert(other@ =~= seq![b'b']);
+    assert(first@[0] != other@[0]);
+    let same = descriptor_file_version_matches(first, first);
+    let extended = descriptor_file_version_matches(first, &[]);
+    let different = descriptor_file_version_matches(first, other);
+    assert(same && !extended && !different);
+}
+
 }

@@ -106,4 +106,10 @@ pub open spec fn descriptor_device_inode_rule(
     &&& (initial_device == current_device && initial_inode == current_inode ==> matched)
 }
 
+pub open spec fn descriptor_file_version_rule(
+    observed: Seq<u8>, retained: Seq<u8>, matched: bool,
+) -> bool {
+    matched == (observed == retained)
+}
+
 }

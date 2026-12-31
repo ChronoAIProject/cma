@@ -159,3 +159,30 @@ pub fn descriptor_identity_matches(
 ) -> bool {
     initial_device == current_device && initial_inode == current_inode
 }
+
+/// Check the entire observed file version using the retained digest's exact bytes.
+#[cfg_attr(verus_keep_ghost, verus_spec(matched => ensures descriptor_file_version_rule(observed@, retained@, matched)))]
+pub fn descriptor_file_version_matches(observed: &[u8], retained: &[u8]) -> bool {
+    let matched = observed.len() == retained.len() && bytes_at(observed, retained, 0);
+    #[cfg(verus_keep_ghost)]
+    ::vstd::prelude::proof! {
+        assert(matched == same_bytes(observed@, retained@));
+        if matched {
+            assert(crate::enforcement::matches_at(observed@, retained@, 0));
+            assert forall|i: int| 0 <= i < observed@.len()
+                implies #[trigger] observed@[i] == retained@[i] by {
+                assert(observed@[0 + i] == retained@[i]);
+            };
+            assert(observed@ =~= retained@);
+        } else if observed@ == retained@ {
+            assert(crate::enforcement::matches_at(observed@, retained@, 0)) by {
+                assert forall|i: int| 0 <= i < retained@.len()
+                    implies #[trigger] observed@[0 + i] == retained@[i] by {
+                    assert(observed@[i] == retained@[i]);
+                };
+            };
+            assert(same_bytes(observed@, retained@));
+        }
+    }
+    matched
+}

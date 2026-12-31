@@ -63,3 +63,10 @@ fn descriptor_unlink_refuses_both_device_and_inode_changes() {
     assert!(!descriptor_identity_matches(1, 2, 1, 3));
     assert!(!descriptor_identity_matches(1, 2, 3, 2));
 }
+
+#[test]
+fn descriptor_version_rejects_changed_bytes_and_extensions() {
+    assert!(descriptor_file_version_matches(b"abc", b"abc"));
+    assert!(!descriptor_file_version_matches(b"abd", b"abc"));
+    assert!(!descriptor_file_version_matches(b"abcd", b"abc"));
+}
