@@ -939,3 +939,4 @@ mod transaction_terminal_client;
 
 mod transaction_publication_client;
 mod transaction_scope_client;
+mod agent_worktree_recovery_client;

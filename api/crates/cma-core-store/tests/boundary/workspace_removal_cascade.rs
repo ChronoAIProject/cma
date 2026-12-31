@@ -1,3 +1,4 @@
+use super::played_server::{self, aborted, page, refused, sent, take, uncertain, Server};
 use super::{retained_decisions, workspace_removal_children::workspace as removing_workspace};
 use cma_core_store::agent_log_segments::{
     transaction_scope::TransactionScope, TransactionLogError,
@@ -19,14 +20,10 @@ use layer2_core::sandbox::{
 };
 use layer2_core::{AgentId, SandboxId};
 use mongodb::bson::{doc, serialize_to_bson, serialize_to_document, Bson, Document};
-use mongodb::{options::ClientOptions, Client, ClientSession};
-use std::collections::{BTreeMap, VecDeque};
-use std::net::Ipv4Addr;
-use std::sync::{Arc, Mutex};
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::{TcpListener, TcpStream};
+use mongodb::{Client, ClientSession};
+use std::collections::BTreeMap;
+use std::sync::Mutex;
 
-const DATABASE: &str = "removal_cascade";
 const AT: &str = "2026-09-05T00:31:00Z";
 
 fn parent() -> Sandbox {
@@ -73,82 +70,6 @@ fn row(id: &str, status: AgentStatus) -> Document {
     doc! {"_id": id, "status": serialize_to_bson(&status).unwrap()}
 }
 
-fn aborted() -> Document {
-    doc! {"ok": 0, "code": 112_i32, "codeName": "WriteConflict", "errmsg": "aborted",
-    "errorLabels": ["TransientTransactionError"]}
-}
-
-/// What the server answers next. A collection without a prepared answer has no rows.
-#[derive(Default)]
-struct Script {
-    finds: BTreeMap<&'static str, VecDeque<Document>>,
-    unmatched: Option<&'static str>,
-    commits: VecDeque<Document>,
-    commands: Vec<Document>,
-}
-
-type Server = Arc<Mutex<Script>>;
-
-fn page(rows: Vec<Document>) -> Document {
-    doc! {"ok": 1, "cursor": {"id": 0_i64, "ns": format!("{DATABASE}.rows"), "firstBatch": rows}}
-}
-
-impl Script {
-    fn reply(&mut self, name: &str, command: &Document) -> Document {
-        let collection = command.get_str(name).unwrap_or_default();
-        match name {
-            "find" => self
-                .finds
-                .get_mut(collection)
-                .and_then(VecDeque::pop_front)
-                .unwrap_or_else(|| page(vec![])),
-            "update" => {
-                let matched = i32::from(self.unmatched != Some(collection));
-                doc! {"ok": 1, "n": matched, "nModified": matched}
-            }
-            "commitTransaction" => self.commits.pop_front().unwrap_or(doc! {"ok": 1}),
-            _ => doc! {"ok": 1},
-        }
-    }
-}
-
-async fn serve(mut socket: TcpStream, server: Server) {
-    let mut header = [0_u8; 16];
-    while socket.read_exact(&mut header).await.is_ok() {
-        let length = i32::from_le_bytes(header[..4].try_into().unwrap()) as usize;
-        let mut body = vec![0; length - header.len()];
-        socket.read_exact(&mut body).await.unwrap();
-        assert_eq!(body[4], 0, "the command document comes first");
-        let command = Document::from_reader(&body[5..]).unwrap();
-        let name = command.keys().next().unwrap().clone();
-        let reply = match name.as_str() {
-            "hello" | "ismaster" | "isMaster" => doc! {
-                "ok": 1, "isWritablePrimary": true, "ismaster": true, "msg": "isdbgrid",
-                "logicalSessionTimeoutMinutes": 30_i32, "minWireVersion": 0, "maxWireVersion": 25,
-                "maxBsonObjectSize": 16_777_216, "maxMessageSizeBytes": 48_000_000,
-                "maxWriteBatchSize": 100_000,
-            },
-            name => {
-                let mut server = server.lock().unwrap();
-                let reply = server.reply(name, &command);
-                server.commands.push(command);
-                reply
-            }
-        };
-        let bson = mongodb::bson::serialize_to_vec(&reply).unwrap();
-        let mut message = Vec::new();
-        message.extend_from_slice(&(21 + bson.len() as i32).to_le_bytes());
-        message.extend_from_slice(&1_i32.to_le_bytes());
-        message.extend_from_slice(&header[4..8]);
-        message.extend_from_slice(&2013_i32.to_le_bytes());
-        message.extend_from_slice(&[0; 5]);
-        message.extend_from_slice(&bson);
-        if socket.write_all(&message).await.is_err() {
-            return;
-        }
-    }
-}
-
 /// The application side of the cascade beside the played server.
 struct Fixture {
     client: Client,
@@ -163,21 +84,9 @@ struct Fixture {
 
 impl Fixture {
     async fn new() -> Self {
-        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
-        let address = listener.local_addr().unwrap();
-        let server = Server::default();
-        let played = Arc::clone(&server);
-        tokio::spawn(async move {
-            while let Ok((socket, _)) = listener.accept().await {
-                tokio::spawn(serve(socket, Arc::clone(&played)));
-            }
-        });
-        let options = ClientOptions::parse(format!("mongodb://{address}/"))
-            .await
-            .unwrap();
-        let client = Client::with_options(options).unwrap();
+        let (client, server) = played_server::start().await;
         Self {
-            store: CoreStore::new(client.database(DATABASE)),
+            store: CoreStore::new(client.database(played_server::DATABASE)),
             client,
             server,
             replayed: false,
@@ -190,13 +99,12 @@ impl Fixture {
     /// Prepare one attempt that finds this Workspace, the parent and these pages of Agents.
     fn attempt(&self, workspace: Document, agents: Vec<Vec<Document>>) {
         let mut server = self.server.lock().unwrap();
-        let mut find = |name, rows| server.finds.entry(name).or_default().push_back(page(rows));
-        find("workspaces", vec![workspace]);
-        find(
-            "sandboxes",
-            vec![doc! {"revision": parent().revision as i64}],
-        );
-        agents.into_iter().for_each(|rows| find("agents", rows));
+        server.find("workspaces", page(vec![workspace]));
+        let parent = doc! {"revision": parent().revision as i64};
+        server.find("sandboxes", page(vec![parent]));
+        for rows in agents {
+            server.find("agents", page(rows));
+        }
     }
 
     async fn advance(&self) -> Result<Option<Vec<Agent>>, SandboxStoreError> {
@@ -221,18 +129,8 @@ impl Fixture {
         .await
     }
 
-    /// The commands since the last call, as name and collection.
     fn sent(&self) -> Vec<String> {
-        let commands = std::mem::take(&mut self.server.lock().unwrap().commands);
-        let named = commands.iter().map(|command| {
-            let (name, value) = command.iter().next().unwrap();
-            match value.as_str() {
-                Some(collection) => format!("{name} {collection}"),
-                None => name.clone(),
-            }
-        });
-        // The driver closes its sessions whenever it likes.
-        named.filter(|name| name != "endSessions").collect()
+        sent(&self.server)
     }
 
     fn controls(&self) -> Vec<(&'static str, String, usize)> {
@@ -374,7 +272,7 @@ async fn only_a_removal_under_its_own_active_sandbox_advances() {
     assert!(removal_may_cascade(own));
 
     let fixture = Fixture::new().await;
-    let refused = |workspace: Workspace, parent: Sandbox, lease: ActiveOpLease| {
+    let conflicts = |workspace: Workspace, parent: Sandbox, lease: ActiveOpLease| {
         let fixture = &fixture;
         async move {
             let result = fixture.advance_with(&workspace, &parent, &lease).await;
@@ -384,16 +282,16 @@ async fn only_a_removal_under_its_own_active_sandbox_advances() {
     };
     let mut created = lease();
     created.op_kind = MajorOpKind::CreateWorkspace;
-    refused(workspace(), parent(), created).await;
+    conflicts(workspace(), parent(), created).await;
     let mut paused = parent();
     paused.status = SandboxStatus::Paused;
-    refused(workspace(), paused, lease()).await;
+    conflicts(workspace(), paused, lease()).await;
     let mut moved = workspace();
     moved.sandbox_id = SandboxId("sbx_other".into());
-    refused(moved, parent(), lease()).await;
+    conflicts(moved, parent(), lease()).await;
     let mut foreign = parent();
     foreign.owner = layer2_core::ids::SubjectId("other".into());
-    refused(workspace(), foreign, lease()).await;
+    conflicts(workspace(), foreign, lease()).await;
 }
 
 #[test]
@@ -532,7 +430,7 @@ async fn every_page_of_children_is_read() {
     let children = fixture.advance().await.unwrap().unwrap();
     assert_eq!(children.len(), limit + 1);
 
-    let commands = std::mem::take(&mut fixture.server.lock().unwrap().commands);
+    let commands = take(&fixture.server);
     let pages: Vec<_> = commands
         .iter()
         .filter(|sent| sent.get_str("find").ok() == Some("agents"))
@@ -676,15 +574,12 @@ async fn only_a_known_abort_repeats_the_transaction() {
     assert_eq!(begun(&fixture.sent()), 5);
 
     // Any other failure ends the step, and an uncertain commit starts no new transaction.
-    let broken = doc! {"ok": 0, "code": 13_i32, "codeName": "Unauthorized", "errmsg": "refused"};
     let fixture = Fixture::new().await;
-    fixture.server.lock().unwrap().finds = [("workspaces", [broken.clone()].into())].into();
+    fixture.server.lock().unwrap().finds = [("workspaces", [refused()].into())].into();
     let result = fixture.advance().await;
     assert!(matches!(result, Err(SandboxStoreError::Unavailable(_))));
     assert_eq!(begun(&fixture.sent()), 1);
-    let mut uncertain = broken.clone();
-    uncertain.insert("errorLabels", ["UnknownTransactionCommitResult"]);
-    for commit in [broken, uncertain] {
+    for commit in [refused(), uncertain()] {
         let fixture = Fixture::new().await;
         fixture.server.lock().unwrap().commits = std::iter::repeat_n(commit, 30).collect();
         let agents = vec![vec![row("agt_a", AgentStatus::Ready)]];

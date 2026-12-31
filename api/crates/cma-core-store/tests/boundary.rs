@@ -1287,6 +1287,8 @@ mod workspace_numbered_renewal;
 mod workspace_publication_save;
 #[path = "boundary/workspace_removal_admission.rs"]
 mod workspace_removal_admission;
+#[path = "boundary/played_server.rs"]
+mod played_server;
 #[path = "boundary/workspace_removal_cascade.rs"]
 mod workspace_removal_cascade;
 #[path = "boundary/workspace_effect_target.rs"]
@@ -1405,3 +1407,5 @@ mod transaction_publication;
 
 #[path = "boundary/agent_log_transaction_scope.rs"]
 mod agent_log_transaction_scope;
+#[path = "boundary/agent_worktree_recovery.rs"]
+mod agent_worktree_recovery;

@@ -1,0 +1,7 @@
+--- a/src/agent_worktree_recovery/rules.rs
++++ b/src/agent_worktree_recovery/rules.rs
+@@ -210,3 +210,3 @@
+         Some(_) => AgentWrite::Publication,
+-        None => AgentWrite::Replacement,
++        None => AgentWrite::Publication,
+     }

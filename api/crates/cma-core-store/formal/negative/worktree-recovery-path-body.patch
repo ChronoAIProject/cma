@@ -1,0 +1,7 @@
+--- a/src/agent_worktree_recovery/rules.rs
++++ b/src/agent_worktree_recovery/rules.rs
+@@ -130,3 +130,3 @@
+         LockTerm::NextNumber => "next_worktree_number",
+-        LockTerm::LastSequence => "last_seq",
++        LockTerm::LastSequence => "record.conversation.last_seq",
+         LockTerm::RecordedSequence => "record.conversation.last_seq",
