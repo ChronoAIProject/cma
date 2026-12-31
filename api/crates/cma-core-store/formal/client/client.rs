@@ -799,3 +799,5 @@ mod settlement_quota_client;
 mod settlement_claim_client;
 
 mod accepted_owner_client;
+
+mod capacity_parent_fence_client;
