@@ -1,7 +1,8 @@
 use super::*;
 use cma_core_store::creation_evidence::{
-    legacy_claim_visible, legacy_creation_sandbox, legacy_receipt_bytes, RetainedCreationOrigin,
-    RetainedReceipt, MAX_LEGACY_RECEIPT_BYTES,
+    legacy_claim_visible, legacy_creation_sandbox, legacy_receipt_bytes,
+    requested_identifier_matches, RetainedCreationOrigin, RetainedReceipt,
+    MAX_LEGACY_RECEIPT_BYTES,
 };
 use contract::{Algorithm, UnknownReason};
 use futures_util::TryStreamExt;
@@ -178,11 +179,7 @@ impl CreationOutcomes {
         if !contract::lower_hex(operation_id, 32) {
             return Err(StatusCode::SERVICE_UNAVAILABLE);
         }
-        if query
-            .operation_id
-            .as_deref()
-            .is_some_and(|id| id != operation_id)
-        {
+        if !requested_identifier_matches(query.operation_id.as_deref(), Some(operation_id)) {
             return Err(StatusCode::CONFLICT);
         }
         let Some(Bson::Document(wire)) = row.get("creation_wire") else {
@@ -269,7 +266,7 @@ fn exact_claim<'a>(
     match row.get("claim_id") {
         None | Some(Bson::Null) => Ok(None),
         Some(Bson::String(id)) if contract::lower_hex(id, 32) => {
-            if expected.is_some_and(|expected| expected != id) {
+            if !requested_identifier_matches(expected, Some(id)) {
                 Err(StatusCode::CONFLICT)
             } else {
                 Ok(Some(id))

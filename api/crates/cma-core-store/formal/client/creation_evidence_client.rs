@@ -59,6 +59,19 @@ pub fn check_creation_lookup_matches_record(requested: &str, stored: &str) {
     assert((observed == (requested@ == stored@)) && omitted && exact && !wrong && !missing && !claimed); // checks creation_lookup_matches_record with creation_evidence_client::check_creation_lookup_matches_record in strand_c::durable_creation_lookup_requires_its_exact_operation
 }
 
+pub fn check_creation_requested_identifier_matches(requested: &str, stored: &str) {
+    let unrestricted = requested_identifier_matches(None, Some(stored));
+    let missing = requested_identifier_matches(Some(requested), None);
+    let actual = requested_identifier_matches(Some(requested), Some(stored));
+    let exact = requested_identifier_matches(Some("generation"), Some("generation"));
+    let prefix = requested_identifier_matches(Some("gen"), Some("generation"));
+    proof {
+        reveal_strlit("gen");
+        reveal_strlit("generation");
+    }
+    assert(unrestricted && !missing && (actual == (requested@ == stored@)) && exact && !prefix); // checks creation_requested_identifier_matches with creation_evidence_client::check_creation_requested_identifier_matches in strand_c::retained_creation_identifiers_match_exactly_when_supplied
+}
+
 pub fn check_creation_lookup_allows_coverage(claim: Option<&str>, operation: Option<&str>) {
     let actual = lookup_allows_coverage(claim, operation);
     let unscoped = lookup_allows_coverage(None, None);

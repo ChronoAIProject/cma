@@ -38,6 +38,12 @@ pub open spec fn creation_lookup_matches_record(
         (stored matches Some(operation) && operation@ == id@)))
 }
 
+pub open spec fn creation_requested_identifier_matches(
+    requested: Option<&str>, stored: Option<&str>, result: bool,
+) -> bool {
+    result == (requested matches Some(id) ==> (stored matches Some(actual) && id@ == actual@))
+}
+
 pub open spec fn creation_lookup_allows_coverage(
     claim: Option<&str>, requested: Option<&str>, result: bool,
 ) -> bool {

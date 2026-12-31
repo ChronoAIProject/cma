@@ -144,6 +144,27 @@ fn durable_creation_lookup_requires_its_exact_operation() {
 }
 
 #[test]
+fn retained_creation_identifiers_match_exactly_when_supplied() {
+    use cma_core_store::creation_evidence::requested_identifier_matches;
+
+    assert!(requested_identifier_matches(None, Some("generation")));
+    assert!(requested_identifier_matches(None, None));
+    assert!(requested_identifier_matches(
+        Some("generation"),
+        Some("generation"),
+    ));
+    assert!(!requested_identifier_matches(Some("generation"), None));
+    assert!(!requested_identifier_matches(
+        Some("gen"),
+        Some("generation"),
+    ));
+    assert!(!requested_identifier_matches(
+        Some("generation-a"),
+        Some("generation-b"),
+    ));
+}
+
+#[test]
 fn missing_creation_evidence_uses_unscoped_coverage_only() {
     use cma_core_store::creation_evidence::lookup_allows_coverage;
 

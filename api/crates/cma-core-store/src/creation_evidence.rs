@@ -105,10 +105,13 @@ pub fn lookup_matches_record(
     requested_operation: Option<&str>,
     stored_operation: Option<&str>,
 ) -> bool {
-    if claim.is_some() {
-        return false;
-    }
-    match (requested_operation, stored_operation) {
+    claim.is_none() && requested_identifier_matches(requested_operation, stored_operation)
+}
+
+/// An omitted identifier does not restrict a lookup. A supplied identifier must match exactly.
+#[cfg_attr(verus_keep_ghost, verus_spec(agrees => ensures creation_requested_identifier_matches(requested, stored, agrees)))]
+pub fn requested_identifier_matches(requested: Option<&str>, stored: Option<&str>) -> bool {
+    match (requested, stored) {
         (None, _) => true,
         (Some(requested), Some(stored)) => requested == stored,
         (Some(_), None) => false,
