@@ -16,8 +16,11 @@ fn guarded_errors_keep_the_display_and_original_source() {
     let GuardedWriteError::Mongo(original) = &mongo else {
         panic!("conversion must retain the original driver error");
     };
-    let observed = mongo.source().unwrap();
-    assert!(std::ptr::eq(observed, original as &(dyn Error + 'static)));
+    let observed = mongo
+        .source()
+        .and_then(|error| error.downcast_ref::<mongodb::error::Error>())
+        .unwrap();
+    assert!(std::ptr::eq(observed, original));
 }
 
 #[test]
