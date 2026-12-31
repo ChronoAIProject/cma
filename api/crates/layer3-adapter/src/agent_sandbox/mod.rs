@@ -27,7 +27,7 @@ mod metric_observation;
 pub use metric_candidates::{MetricCandidate, MetricCandidates};
 mod model;
 pub use metric_observation::{MetricIdentity, MetricRuntime};
-mod capacity;
+use cma_sandbox_adapter::capacity;
 mod claim_guard;
 mod discovery;
 mod native_assignment;
