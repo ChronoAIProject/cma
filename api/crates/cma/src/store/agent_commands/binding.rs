@@ -382,7 +382,14 @@ pub(in crate::store) async fn bind(
     mutation: &AgentConversationMutation,
     session: &mut ClientSession,
 ) -> Result<Option<CommandDispatch>, ApplyError> {
+    let credit_fence = mutation
+        .execution_fence
+        .as_ref()
+        .and_then(|fence| fence.credit_interrupt_reservation());
     let Some(claim) = &mutation.command_claim else {
+        if credit_fence.is_some() {
+            return Err(CommandLedgerError::StaleClaim.into());
+        }
         if mutation.retires_ended_interrupt() {
             Box::pin(super::reconcile::retire_ended_interrupt(
                 store,
@@ -409,6 +416,20 @@ pub(in crate::store) async fn bind(
     };
     if matches!(command.receipt.envelope.command, AgentCommand::Interrupt) {
         super::targeted_control::validate_retained_cancel(&row, &command)?;
+    }
+    let credit_reservation = row
+        .get_document("turn_cancel")
+        .ok()
+        .is_some_and(|cancel| cancel.contains_key("credit_stop"));
+    if credit_fence.is_some() || credit_reservation {
+        let retained = store
+            .read_credit_interrupt_authority_in_session(&command, session)
+            .await?
+            .map(|authority| authority.into_reservation())
+            .transpose()?;
+        if retained.is_none() || retained.as_ref() != credit_fence {
+            return Err(CommandLedgerError::StaleClaim.into());
+        }
     }
     if store.credit_standing().is_some()
         && command.receipt.envelope.command != AgentCommand::Interrupt

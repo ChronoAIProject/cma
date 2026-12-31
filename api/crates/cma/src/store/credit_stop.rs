@@ -8,7 +8,9 @@ use cma_core_store::credit_standing::owner_pause::{
 use cma_core_store::credit_standing::{CreditObservation, CreditStopAction, CreditStopTarget};
 use layer2_core::ids::AgentCommandId;
 use layer2_core::resource_access::ResourcePolicyFence;
-use layer2_core::sandbox::agent_io::TargetedResponse;
+use layer2_core::sandbox::agent_io::{
+    CommandLedgerError, CreditInterruptReservation, TargetedResponse,
+};
 use layer2_core::sandbox::store::SandboxStoreError;
 use layer2_core::sandbox::{Agent, Sandbox};
 use layer2_core::{AgentId, SubjectId};
@@ -38,6 +40,35 @@ pub(crate) struct CreditInterruptAuthority {
     pub(crate) response: TargetedResponse,
     pub(crate) command: AgentCommandId,
     pub(crate) policy: ResourcePolicyFence,
+}
+
+impl CreditInterruptAuthority {
+    // formal: no decision — Project the durable reservation into the Access port's shared type.
+    pub(in crate::store) fn into_reservation(
+        self,
+    ) -> Result<CreditInterruptReservation, CommandLedgerError> {
+        let CreditStopAction::Interrupt {
+            agent,
+            agent_created_at,
+            agent_runtime_generation,
+            ..
+        } = self.target.action
+        else {
+            return Err(CommandLedgerError::Corrupt);
+        };
+        Ok(CreditInterruptReservation {
+            payer: self.payer,
+            service: self.service,
+            restricted_since_revision: self.episode,
+            command: self.command,
+            policy: self.policy,
+            agent,
+            agent_created_at,
+            agent_runtime_generation,
+            sandbox_runtime_generation: self.target.runtime_generation,
+            response: self.response,
+        })
+    }
 }
 
 // formal: core — Bind a fresh stop to the original Active Sandbox. | Sandbox and stop observations | Supply the actual stored fields to the closed target rule. | credit_pause_target_matches

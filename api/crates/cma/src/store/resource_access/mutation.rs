@@ -3,6 +3,9 @@ use layer2_core::resource_access::{
     plan_share_mutation, ResourceAccessSnapshot, ResourceAccessStoreError, ResourceShare,
     ResourceShareStore, ShareChange, ShareMutation, ShareMutationReceipt,
 };
+use layer2_core::sandbox::agent_io::{
+    AdmittedAgentCommand, CommandLedgerError, CreditInterruptReservation,
+};
 use layer2_core::SandboxId;
 use mongodb::bson::doc;
 use mongodb::ClientSession;
@@ -15,6 +18,28 @@ use super::{records, snapshot, ReadError};
 
 #[async_trait::async_trait]
 impl ResourceShareStore for MongoSandboxStore {
+    // formal: blocked — Read the credit-owned Interrupt on one MongoDB snapshot. | MongoDB driver | Delegate to the private reservation and exact custody reader. | credit_interrupt_authority_uses_the_committed_target_after_top_up
+    async fn credit_interrupt_reservation(
+        &self,
+        candidate: &AdmittedAgentCommand,
+    ) -> Result<Option<CreditInterruptReservation>, ResourceAccessStoreError> {
+        self.read_credit_interrupt_authority(candidate)
+            .await
+            .and_then(|authority| {
+                authority
+                    .map(|authority| authority.into_reservation())
+                    .transpose()
+            })
+            .map_err(|error| match error {
+                CommandLedgerError::StaleClaim | CommandLedgerError::Conflict => {
+                    ResourceAccessStoreError::Conflict
+                }
+                CommandLedgerError::NotFound => ResourceAccessStoreError::NotFound,
+                CommandLedgerError::Corrupt => ResourceAccessStoreError::Corrupt,
+                _ => ResourceAccessStoreError::Unavailable,
+            })
+    }
+
     async fn share_mutation_receipt(
         &self,
         operation_id: &str,
