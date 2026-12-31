@@ -1,0 +1,7 @@
+--- a/src/delete_publication/checkout_spec.rs
++++ b/src/delete_publication/checkout_spec.rs
+@@ -5,3 +5,3 @@
+ ) -> bool {
+-    let placement = (saved.worktree@, saved.workspace@, saved.sandbox@, saved.owner@);
++    let placement = (saved.worktree@, saved.workspace@, saved.sandbox@, current.owner@);
+     let observed = (current.worktree@, current.workspace@, current.sandbox@, current.owner@);

@@ -865,3 +865,7 @@ mod pending_interrupt_pickup_client;
 mod launch_repair_receipt_client;
 
 mod message_feedback_client;
+
+mod delete_offline_path_client;
+
+mod delete_checkout_identity_client;

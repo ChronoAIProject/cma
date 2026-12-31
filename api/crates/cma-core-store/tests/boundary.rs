@@ -1235,3 +1235,9 @@ mod launch_repair_receipt;
 
 #[path = "boundary/message_feedback.rs"]
 mod message_feedback;
+
+#[path = "boundary/delete_offline_path.rs"]
+mod delete_offline_path;
+
+#[path = "boundary/delete_checkout_identity.rs"]
+mod delete_checkout_identity;
