@@ -1,0 +1,7 @@
+--- a/src/conflict_capture.rs
++++ b/src/conflict_capture.rs
+@@ -71,3 +71,3 @@
+ pub fn evidence_store(captured: &str, current: &str) -> bool {
+-    captured == current
++    captured != current
+ }

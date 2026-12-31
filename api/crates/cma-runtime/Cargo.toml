@@ -433,6 +433,44 @@ items = [
 
 [[package.metadata.cma.does]]
 check = "exports"
+text = "Bind durable cleanup observations to their held admission and barrier history."
+items = [
+    "conflict_capture",
+    "conflict_capture::Scope",
+    "conflict_capture::Scope::Slot",
+    "conflict_capture::Scope::Slot::0",
+    "conflict_capture::Scope::Slot::1",
+    "conflict_capture::Scope::Workspace",
+    "conflict_capture::Scope::Workspace::0",
+    "conflict_capture::Scope::Other",
+    "conflict_capture::Capture",
+    "conflict_capture::Capture::Slot",
+    "conflict_capture::Capture::Workspace",
+    "conflict_capture::Capture::Refuse",
+    "conflict_capture::FenceLimit",
+    "conflict_capture::FenceLimit::AgentSlot",
+    "conflict_capture::FenceLimit::AgentSlot::0",
+    "conflict_capture::FenceLimit::Workspace",
+    "conflict_capture::FenceLimit::Workspace::0",
+    "conflict_capture::capture_scope",
+    "conflict_capture::evidence_writable",
+    "conflict_capture::refusal_permit",
+    "conflict_capture::opening_receipt",
+    "conflict_capture::observation_fence",
+    "conflict_capture::observed_workspace",
+    "conflict_capture::evidence_store",
+    "conflict_capture::sandbox_advanced",
+    "conflict_capture::last_admission",
+    "conflict_capture::completion_witness",
+    "conflict_capture::workspace_lineage",
+    "conflict_capture::purge_ceiling",
+    "conflict_capture::refusal_limits",
+    "conflict_capture::coordinate_lengths",
+    "conflict_capture::operation_digest",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
 text = "Maintain runtime-local operation receipts and enforce filesystem, proxy, recovery and retained home rules."
 items = [
     "enforcement",

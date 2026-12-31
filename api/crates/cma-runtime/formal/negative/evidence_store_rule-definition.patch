@@ -1,0 +1,7 @@
+--- a/src/conflict_capture_spec.rs
++++ b/src/conflict_capture_spec.rs
+@@ -29,3 +29,3 @@
+ pub open spec fn evidence_store_rule(captured: &str, current: &str, result: bool) -> bool {
+-    result <==> captured@ == current@
++    result ==> captured@ == current@
+ }

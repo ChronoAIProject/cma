@@ -1,0 +1,7 @@
+--- a/src/conflict_capture_spec.rs
++++ b/src/conflict_capture_spec.rs
+@@ -17,3 +17,3 @@
+ pub open spec fn observation_fence_rule(child: u64, origin: u64, result: u64) -> bool {
+-    &&& child <= result && origin <= result
++    &&& child <= result && origin <= result || origin > child
+     &&& (result == child || result == origin)

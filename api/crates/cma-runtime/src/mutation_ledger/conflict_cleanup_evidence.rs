@@ -2,6 +2,7 @@
 //! cleanup evidence.
 use std::time::Instant;
 
+use cma_runtime::conflict_capture::{self as capture, Capture, Scope};
 use cma_runtime::conflict_lineage::{self as lineage, Removal};
 use cma_runtime_wire::wire::v4::PurgeAgentSlotReceipt;
 use rusqlite::{params, Connection, OptionalExtension};
@@ -70,25 +71,14 @@ impl PreBindingRefusalFence {
         }
     }
 
+    // formal: core — Use the UUID decoder and Unicode control category for durable names. Reject invalid coordinates through checked limits. | conflict_capture::refusal_limits
     pub(super) fn validate(&self) -> Result<()> {
         if uuid::Uuid::parse_str(&self.store_id).is_err()
-            || self.generation == 0
-            || self.workspace_id.is_empty()
-            || self.workspace_id.len() > 256
+            || !capture::refusal_limits(self.view())
+            || !capture::coordinate_lengths(self.workspace_id.as_bytes(), self.slot_id.as_bytes())
             || self.workspace_id.chars().any(char::is_control)
-            || self.slot_id.is_empty()
-            || self.slot_id.len() > 256
             || self.slot_id.chars().any(char::is_control)
-            || self.operation.len() != 64
-            || !self
-                .operation
-                .bytes()
-                .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
-            || self.originating_fence == 0
-            || self.fenced_at < self.originating_fence
-            || self.sandbox_barrier < 0
-            || self.workspace_barrier < 0
-            || self.admission_rank <= 0
+            || !capture::operation_digest(self.operation.as_bytes())
         {
             return Err(invalid());
         }
@@ -158,6 +148,7 @@ pub(super) fn verify_purge_receipt(operation: &str, slot: &str, outcome: &[u8]) 
 impl Ledger {
     /// Capture exact fenced ledger lineage for a conflicting slot binding and
     /// run synchronous cleanup finalization inside the permit transaction.
+    // formal: core — Use the permit scope before reading the corresponding parent barriers and the retained opening. | conflict_capture::capture_scope
     pub(crate) async fn publish_conflict_cleanup<T: Send + 'static>(
         &self,
         permit: &MutationPermit,
@@ -168,34 +159,37 @@ impl Ledger {
     ) -> Fenced<T> {
         let generation = self.config.generation;
         self.with_mutation(permit, move |db, permit| {
-            if read_outcome(db, permit)?.0 != 1 {
+            if !capture::evidence_writable(read_outcome(db, permit)?.0) {
                 return Err(invalid());
             }
             let store_id = read_store_id(db)?;
-            let (fence_scope, sandbox_barrier, workspace_barrier) = match permit.scope() {
-                MutationScope::AgentSlot {
-                    workspace,
-                    slot: permit_slot,
-                } if workspace == &workspace_id && permit_slot == &slot => {
-                    let parents = permit.scope().parent_barriers(db)?;
-                    (ConflictCleanupFenceScope::AgentSlot, parents[0], parents[1])
-                }
-                MutationScope::Workspace { workspace } if workspace == &workspace_id => {
-                    let sandbox_barrier = permit.workspace_removal_barrier(&workspace_id)?;
-                    let workspace_scope = permit.scope().key()?;
-                    let (parent_barrier, blocked): (i64, i64) = db
-                        .query_row(
-                            "SELECT barrier, blocked FROM mutation_scopes WHERE scope = ?",
-                            [&workspace_scope],
-                            |row| Ok((row.get(0)?, row.get(1)?)),
-                        )
-                        .map_err(|_| invalid())?;
-                    let prior =
-                        lineage::closing_barrier(parent_barrier, blocked).ok_or_else(invalid)?;
-                    (ConflictCleanupFenceScope::Workspace, sandbox_barrier, prior)
-                }
-                _ => return Err(invalid()),
+            let scope = match permit.scope() {
+                MutationScope::AgentSlot { workspace, slot } => Scope::Slot(workspace, slot),
+                MutationScope::Workspace { workspace } => Scope::Workspace(workspace),
+                _ => Scope::Other,
             };
+            let (fence_scope, sandbox_barrier, workspace_barrier) =
+                match capture::capture_scope(scope, &workspace_id, &slot) {
+                    Capture::Slot => {
+                        let parents = permit.scope().parent_barriers(db)?;
+                        (ConflictCleanupFenceScope::AgentSlot, parents[0], parents[1])
+                    }
+                    Capture::Workspace => {
+                        let sandbox_barrier = permit.workspace_removal_barrier(&workspace_id)?;
+                        let workspace_scope = permit.scope().key()?;
+                        let (parent_barrier, blocked): (i64, i64) = db
+                            .query_row(
+                                "SELECT barrier, blocked FROM mutation_scopes WHERE scope = ?",
+                                [&workspace_scope],
+                                |row| Ok((row.get(0)?, row.get(1)?)),
+                            )
+                            .map_err(|_| invalid())?;
+                        let prior = lineage::closing_barrier(parent_barrier, blocked)
+                            .ok_or_else(invalid)?;
+                        (ConflictCleanupFenceScope::Workspace, sandbox_barrier, prior)
+                    }
+                    Capture::Refuse => return Err(invalid()),
+                };
             let child_scope = MutationScope::AgentSlot {
                 workspace: workspace_id,
                 slot,
@@ -237,6 +231,7 @@ impl Ledger {
     /// Settle an admitted `open_agent_complete` as a fenced pre-binding
     /// no-change refusal inside the permit transaction after verifying no
     /// successor binding or home was created for the slot.
+    // formal: core — Read the existing admission outcome before invoking the unchanged-binding check under the fence. | conflict_capture::evidence_writable
     pub(crate) async fn finish_pre_binding_refusal(
         &self,
         permit: &MutationPermit,
@@ -252,9 +247,11 @@ impl Ledger {
                 let MutationScope::AgentSlot { workspace, slot } = permit.scope() else {
                     return Err(invalid());
                 };
-                if permit.mutation.action != "open_agent_complete"
-                    || permit.mutation.rt_op_id != expected_operation
-                {
+                if !capture::refusal_permit(
+                    &permit.mutation.action,
+                    &permit.mutation.rt_op_id,
+                    &expected_operation,
+                ) {
                     return Err(invalid());
                 }
                 let store_id = read_store_id(db)?;
@@ -278,7 +275,7 @@ impl Ledger {
                 };
                 let bytes = outcome.encode()?;
                 let (state, prior) = read_outcome(db, permit)?;
-                if state != 1 {
+                if !capture::evidence_writable(state) {
                     return if prior.as_ref().is_some_and(|p| p.matches_finish(&outcome)) {
                         Ok((false, None, 0))
                     } else {
@@ -300,6 +297,7 @@ impl Ledger {
 
     /// Read durable store and barrier lineage during startup recovery of an
     /// already-committed conflicting worktree cleanup.
+    // formal: core — Read the child fence and receipt in one snapshot, then project the observed lineage. | conflict_capture::opening_receipt
     pub(crate) async fn read_conflict_cleanup_fence(
         &self,
         workspace_id: String,
@@ -332,9 +330,7 @@ impl Ledger {
                     .unwrap_or(0);
                 let result = match read_loser_receipt(&tx, &child_scope, &operation)? {
                     Some(receipt) => {
-                        if receipt.action != "open_agent_complete"
-                            || !matches!(receipt.state, 1 | 3)
-                        {
+                        if !capture::opening_receipt(&receipt.action, receipt.state) {
                             return Err(invalid());
                         }
                         let originating_fence = fence::decode(&receipt.origin)?;
@@ -342,7 +338,7 @@ impl Ledger {
                             store_id,
                             generation,
                             fence_scope: ConflictCleanupFenceScope::AgentSlot,
-                            fenced_at: child_fence.max(originating_fence),
+                            fenced_at: capture::observation_fence(child_fence, originating_fence),
                             originating_fence,
                             sandbox_barrier: receipt.sandbox_barrier,
                             workspace_barrier: receipt.workspace_barrier,
@@ -372,11 +368,7 @@ impl Ledger {
                             )
                             .optional()
                             .map_err(|_| invalid())?;
-                        let workspace_barrier = match workspace_state {
-                            Some((barrier, 1)) if barrier > 0 => barrier - 1,
-                            Some((barrier, _)) => barrier,
-                            None => 0,
-                        };
+                        let workspace_barrier = capture::observed_workspace(workspace_state);
                         ConflictCleanupFence {
                             store_id,
                             generation,
@@ -397,6 +389,7 @@ impl Ledger {
 
     /// Return whether a conflict-cleanup evidence entry's Workspace incarnation
     /// has already been superseded by a settled removal or newer barrier.
+    // formal: core — Read the store before any barriers and the pending row only for the blocked adjacent removal. | conflict_capture::removal_action
     pub(crate) async fn conflict_cleanup_evidence_superseded(
         &self,
         workspace_id: String,
@@ -406,7 +399,7 @@ impl Ledger {
         self.storage
             .call(move |db| {
                 let tx = db.transaction().map_err(|_| invalid())?;
-                if evidence.store_id != read_store_id(&tx)? {
+                if !capture::evidence_store(&evidence.store_id, &read_store_id(&tx)?) {
                     tx.commit().map_err(|_| invalid())?;
                     return Ok(false);
                 }
@@ -420,7 +413,7 @@ impl Ledger {
                     .optional()
                     .map_err(|_| invalid())?
                     .unwrap_or(0);
-                if evidence.sandbox_barrier < sandbox_barrier {
+                if capture::sandbox_advanced(evidence.sandbox_barrier, sandbox_barrier) {
                     tx.commit().map_err(|_| invalid())?;
                     return Ok(true);
                 }

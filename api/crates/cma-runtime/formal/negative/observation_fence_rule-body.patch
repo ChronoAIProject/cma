@@ -1,0 +1,7 @@
+--- a/src/conflict_capture.rs
++++ b/src/conflict_capture.rs
+@@ -55,3 +55,3 @@
+ pub fn observation_fence(child: u64, origin: u64) -> u64 {
+-    if child > origin { child } else { origin }
++    if child < origin { child } else { origin }
+ }

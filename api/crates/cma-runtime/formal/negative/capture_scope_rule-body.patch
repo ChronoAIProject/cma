@@ -1,0 +1,7 @@
+--- a/src/conflict_capture.rs
++++ b/src/conflict_capture.rs
+@@ -28,3 +28,3 @@
+     match scope {
+-        Scope::Slot(w, s) if w == workspace && s == slot => Capture::Slot,
++        Scope::Slot(w, s) if w == workspace && s != slot => Capture::Slot,
+         Scope::Workspace(w) if w == workspace => Capture::Workspace,

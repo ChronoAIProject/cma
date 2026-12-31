@@ -1,0 +1,7 @@
+--- a/src/conflict_capture_spec.rs
++++ b/src/conflict_capture_spec.rs
+@@ -37,3 +37,3 @@
+ pub open spec fn last_admission_rule(rank: i64, admissions: i64, result: bool) -> bool {
+-    result <==> rank as int - admissions == 0
++    result ==> rank as int - admissions == 0
+ }

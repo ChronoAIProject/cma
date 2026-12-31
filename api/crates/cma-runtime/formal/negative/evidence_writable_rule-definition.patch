@@ -1,0 +1,7 @@
+--- a/src/conflict_capture_spec.rs
++++ b/src/conflict_capture_spec.rs
+@@ -5,3 +5,3 @@
+ pub open spec fn evidence_writable_rule(status: i64, result: bool) -> bool {
+-    result <==> 0 < status < 2
++    result ==> 0 < status < 2
+ }

@@ -1,0 +1,7 @@
+--- a/src/conflict_capture_spec.rs
++++ b/src/conflict_capture_spec.rs
+@@ -41,3 +41,3 @@
+ pub open spec fn completion_witness_rule(ranks: &[i64], completions: i64, result: bool) -> bool {
+-    result <==> ((exists|i: int| 0 <= i < ranks@.len() && #[trigger] ranks@[i] == completions)
++    result ==> ((exists|i: int| 0 <= i < ranks@.len() && #[trigger] ranks@[i] == completions)
+         && forall|i: int| 0 <= i < ranks@.len() ==> #[trigger] ranks@[i] <= completions)

@@ -1,0 +1,7 @@
+--- a/src/conflict_capture.rs
++++ b/src/conflict_capture.rs
+@@ -100,3 +100,3 @@
+         if rank > completions {
+-            return false;
++            return true;
+         }

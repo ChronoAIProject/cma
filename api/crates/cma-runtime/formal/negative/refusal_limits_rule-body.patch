@@ -1,0 +1,7 @@
+--- a/src/conflict_capture.rs
++++ b/src/conflict_capture.rs
+@@ -146,3 +146,3 @@
+         && value.fenced_at >= value.originating_fence && value.sandbox_barrier >= 0
+-        && value.workspace_barrier >= 0 && value.admission_rank > 0
++        && value.workspace_barrier >= 0 && value.admission_rank >= 0
+ }

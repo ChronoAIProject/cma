@@ -1,0 +1,7 @@
+--- a/src/conflict_capture_spec.rs
++++ b/src/conflict_capture_spec.rs
+@@ -25,3 +25,3 @@
+     &&& 0 <= offset <= 1
+-    &&& (offset == 1 <==> value.1 == 1 && value.0 > 0)
++    &&& (offset == 1 ==> value.1 == 1 && value.0 > 0)
+ }

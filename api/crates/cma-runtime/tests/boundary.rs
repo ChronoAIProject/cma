@@ -1902,6 +1902,8 @@ mod skill_custody;
 mod mutation_receipt;
 #[path = "boundary/conflict_lineage.rs"]
 mod conflict_lineage;
+#[path = "boundary/conflict_capture.rs"]
+mod conflict_capture;
 
 #[path = "boundary/indexed_deactivation_rules.rs"]
 mod indexed_deactivation_rules;

@@ -1,0 +1,7 @@
+--- a/src/conflict_capture_spec.rs
++++ b/src/conflict_capture_spec.rs
+@@ -54,3 +54,3 @@
+     };
+-    result <==> (observed == authority && bounded)
++    result ==> (observed == authority && bounded)
+ }

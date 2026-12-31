@@ -1,0 +1,7 @@
+--- a/src/conflict_capture_spec.rs
++++ b/src/conflict_capture_spec.rs
+@@ -13,3 +13,3 @@
+ pub open spec fn opening_receipt_rule(action: &str, status: i64, result: bool) -> bool {
+-    result <==> (action@ == "open_agent_complete"@ && (status == 1 || status == 3))
++    result ==> (action@ == "open_agent_complete"@ && (status == 1 || status == 3))
+ }

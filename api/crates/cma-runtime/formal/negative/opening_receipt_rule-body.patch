@@ -1,0 +1,7 @@
+--- a/src/conflict_capture.rs
++++ b/src/conflict_capture.rs
+@@ -49,3 +49,3 @@
+ pub fn opening_receipt(action: &str, status: i64) -> bool {
+-    action == "open_agent_complete" && matches!(status, 1 | 3)
++    action == "open_agent_complete" && matches!(status, 1 | 2)
+ }

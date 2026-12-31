@@ -1,0 +1,7 @@
+--- a/src/conflict_capture_spec.rs
++++ b/src/conflict_capture_spec.rs
+@@ -9,3 +9,3 @@
+ pub open spec fn refusal_permit_rule(action: &str, operation: &str, expected: &str, result: bool) -> bool {
+-    result <==> (action@,operation@) == ("open_agent_complete"@,expected@)
++    result ==> (action@,operation@) == ("open_agent_complete"@,expected@)
+ }

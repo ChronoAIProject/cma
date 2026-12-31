@@ -1,0 +1,7 @@
+--- a/src/conflict_capture_spec.rs
++++ b/src/conflict_capture_spec.rs
+@@ -75,3 +75,3 @@
+ pub open spec fn operation_digest_rule(bytes: &[u8], result: bool) -> bool {
+-    result <==> crate::enforcement::lowercase_hex(bytes@, 64)
++    result ==> crate::enforcement::lowercase_hex(bytes@, 64)
+ }

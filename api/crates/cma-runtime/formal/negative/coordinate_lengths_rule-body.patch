@@ -1,0 +1,7 @@
+--- a/src/conflict_capture.rs
++++ b/src/conflict_capture.rs
+@@ -152,3 +152,3 @@
+ pub fn coordinate_lengths(workspace: &[u8], slot: &[u8]) -> bool {
+-    !workspace.is_empty() && workspace.len() <= 256 && !slot.is_empty() && slot.len() <= 256
++    !workspace.is_empty() && workspace.len() <= 256 && !slot.is_empty() && slot.len() < 256
+ }

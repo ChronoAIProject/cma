@@ -1,0 +1,10 @@
+--- a/src/conflict_capture_spec.rs
++++ b/src/conflict_capture_spec.rs
+@@ -84,5 +84,5 @@
+     };
+-    &&& (result is Slot <==> paired)
++    &&& (result is Slot ==> paired)
+     &&& (result is Workspace <==> parent)
+-    &&& (result is Refuse <==> !(paired || parent))
++    &&& (!(paired || parent) ==> result is Refuse)
+ }

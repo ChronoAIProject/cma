@@ -1,0 +1,7 @@
+--- a/src/conflict_capture.rs
++++ b/src/conflict_capture.rs
+@@ -62,3 +62,3 @@
+     match current {
+-        Some((value, 1)) if value > 0 => value - 1,
++        Some((value, 1)) if value > 1 => value - 1,
+         Some((value, _)) => value,

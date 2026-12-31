@@ -1,0 +1,7 @@
+--- a/src/conflict_capture.rs
++++ b/src/conflict_capture.rs
+@@ -129,3 +129,3 @@
+     in_range && recorded.0 == stored.0 && recorded.2 == stored.1
+-        && recorded.3 == stored.2 && recorded.4 == Some(stored.3)
++        && recorded.3 == stored.2 && recorded.4 != Some(stored.3)
+ }

@@ -1,0 +1,7 @@
+--- a/src/conflict_capture.rs
++++ b/src/conflict_capture.rs
+@@ -136,3 +136,3 @@
+     match upper {
+-        FenceLimit::AgentSlot(bound) => fenced <= bound,
++        FenceLimit::AgentSlot(bound) => fenced < bound,
+         FenceLimit::Workspace(_) => false,

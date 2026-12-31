@@ -1,0 +1,7 @@
+--- a/src/conflict_capture.rs
++++ b/src/conflict_capture.rs
+@@ -37,3 +37,3 @@
+ pub fn evidence_writable(status: i64) -> bool {
+-    status == 1
++    status != 1
+ }

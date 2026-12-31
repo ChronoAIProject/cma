@@ -1,0 +1,7 @@
+--- a/src/conflict_capture.rs
++++ b/src/conflict_capture.rs
+@@ -77,3 +77,3 @@
+ pub fn sandbox_advanced(captured: i64, current: i64) -> bool {
+-    current > captured
++    current >= captured
+ }

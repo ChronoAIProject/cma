@@ -1,0 +1,7 @@
+--- a/src/conflict_capture_spec.rs
++++ b/src/conflict_capture_spec.rs
+@@ -71,3 +71,3 @@
+ pub open spec fn coordinate_lengths_rule(workspace: &[u8], slot: &[u8], result: bool) -> bool {
+-    result <==> (1 <= workspace@.len() <= 256 && 1 <= slot@.len() <= 256)
++    result ==> (1 <= workspace@.len() <= 256 && 1 <= slot@.len() <= 256)
+ }

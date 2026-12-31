@@ -1,0 +1,7 @@
+--- a/src/conflict_capture_spec.rs
++++ b/src/conflict_capture_spec.rs
+@@ -58,3 +58,3 @@
+ pub open spec fn purge_ceiling_rule(fenced: u64, upper: FenceLimit, result: bool) -> bool {
+-    result <==> match upper {
++    result ==> match upper {
+         FenceLimit::AgentSlot(max) => fenced <= max,

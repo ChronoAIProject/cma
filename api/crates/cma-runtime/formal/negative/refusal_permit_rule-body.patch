@@ -1,0 +1,7 @@
+--- a/src/conflict_capture.rs
++++ b/src/conflict_capture.rs
+@@ -43,3 +43,3 @@
+ pub fn refusal_permit(action: &str, operation: &str, expected: &str) -> bool {
+-    action == "open_agent_complete" && operation == expected
++    action == "open_agent_complete" && operation != expected
+ }

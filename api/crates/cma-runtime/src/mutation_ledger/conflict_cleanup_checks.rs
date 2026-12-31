@@ -1,5 +1,6 @@
 //! Fenced ledger absence checks for worktree-conflict cleanup evidence during
 //! scoped Workspace removal and PurgeAgentSlot replay.
+use cma_runtime::conflict_capture::{self as capture, FenceLimit};
 use cma_runtime::conflict_lineage::{self as lineage, Admission, Evidence, Window};
 use rusqlite::{params, Connection, OptionalExtension};
 
@@ -196,7 +197,7 @@ impl Ledger {
         let current_generation = self.config.generation;
         self.with_mutation(permit, move |db, permit| {
             let sandbox_barrier = permit.workspace_removal_barrier(&workspace_id)?;
-            if read_outcome(db, permit)?.0 != 1 {
+            if !capture::evidence_writable(read_outcome(db, permit)?.0) {
                 return Err(invalid());
             }
             let store_id = read_store_id(db)?;
@@ -260,23 +261,31 @@ impl Ledger {
             };
             let r_origin = fence::decode(&row.origin)?;
             let child_fence = fence::decode(&row.child_fence)?;
-            let fence_valid = match evidence.fence_scope {
-                ConflictCleanupFenceScope::AgentSlot => {
-                    evidence.fenced_at >= r_origin && evidence.fenced_at <= child_fence
-                }
+            let upper = match evidence.fence_scope {
+                ConflictCleanupFenceScope::AgentSlot => FenceLimit::AgentSlot(child_fence),
                 ConflictCleanupFenceScope::Workspace => {
-                    evidence.fenced_at <= permit.accepted_fence()
+                    FenceLimit::Workspace(permit.accepted_fence())
                 }
             };
-            if !fence_valid
-                || evidence.originating_fence != r_origin
-                || evidence.sandbox_barrier != row.sandbox_barrier
-                || evidence.workspace_barrier != row.workspace_barrier
-                || expected_rank != row.loser_rank
-            {
+            if !capture::workspace_lineage(
+                (
+                    evidence.originating_fence,
+                    evidence.fenced_at,
+                    evidence.sandbox_barrier,
+                    evidence.workspace_barrier,
+                    Some(expected_rank),
+                ),
+                (
+                    r_origin,
+                    row.sandbox_barrier,
+                    row.workspace_barrier,
+                    row.loser_rank,
+                ),
+                upper,
+            ) {
                 return Ok(false);
             }
-            if row.loser_rank == row.child_admissions {
+            if capture::last_admission(row.loser_rank, row.child_admissions) {
                 return Ok(true);
             }
             // If admissions followed the conflict loser, every subsequent entry
@@ -309,8 +318,11 @@ impl Ledger {
                     return Ok(false);
                 }
             }
-            Ok(later.iter().filter_map(|entry| entry.terminal_rank).max()
-                == Some(row.child_completions))
+            let ranks = later
+                .iter()
+                .flat_map(|row| row.terminal_rank)
+                .collect::<Vec<_>>();
+            Ok(capture::completion_witness(&ranks, row.child_completions))
         })
         .await
     }
@@ -343,7 +355,7 @@ impl Ledger {
             if !lineage::permit_coordinates(permit_workspace, permit_slot, &workspace_id, &slot) {
                 return Err(invalid());
             }
-            if read_outcome(db, permit)?.0 != 1 {
+            if !capture::evidence_writable(read_outcome(db, permit)?.0) {
                 return Err(invalid());
             }
             let store_id = read_store_id(db)?;
@@ -354,9 +366,17 @@ impl Ledger {
                 current_generation,
                 evidence.fenced_at,
                 evidence.originating_fence,
-            ) || evidence.fence_scope != ConflictCleanupFenceScope::AgentSlot
-                || evidence.fenced_at > permit.accepted_fence()
-            {
+            ) || !capture::purge_ceiling(
+                evidence.fenced_at,
+                match evidence.fence_scope {
+                    ConflictCleanupFenceScope::AgentSlot => {
+                        FenceLimit::AgentSlot(permit.accepted_fence())
+                    }
+                    ConflictCleanupFenceScope::Workspace => {
+                        FenceLimit::Workspace(permit.accepted_fence())
+                    }
+                },
+            ) {
                 return Ok(false);
             }
             let Some(expected_rank) = evidence.admission_rank else {

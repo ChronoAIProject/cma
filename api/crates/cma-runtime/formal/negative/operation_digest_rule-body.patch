@@ -1,0 +1,7 @@
+--- a/src/conflict_capture.rs
++++ b/src/conflict_capture.rs
+@@ -158,3 +158,3 @@
+ pub fn operation_digest(bytes: &[u8]) -> bool {
+-    crate::enforcement::lower_hex(bytes, 64)
++    crate::enforcement::lower_hex(bytes, 63)
+ }

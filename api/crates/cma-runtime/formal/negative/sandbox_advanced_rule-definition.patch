@@ -1,0 +1,7 @@
+--- a/src/conflict_capture_spec.rs
++++ b/src/conflict_capture_spec.rs
+@@ -33,3 +33,3 @@
+ pub open spec fn sandbox_advanced_rule(captured: i64, current: i64, result: bool) -> bool {
+-    result <==> current as int - captured > 0
++    result ==> current as int - captured > 0
+ }

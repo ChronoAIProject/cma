@@ -1,0 +1,7 @@
+--- a/src/conflict_capture_spec.rs
++++ b/src/conflict_capture_spec.rs
+@@ -67,3 +67,3 @@
+     let ordered = 1 <= value.originating_fence <= value.fenced_at;
+-    result <==> (positive && ordered && !(value.sandbox_barrier < 0 || value.workspace_barrier < 0))
++    result ==> (positive && ordered && !(value.sandbox_barrier < 0 || value.workspace_barrier < 0))
+ }
