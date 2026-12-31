@@ -64,7 +64,7 @@ impl Record {
 }
 
 impl CoreStore {
-    // formal: blocked — MongoDB Collection and BSON read and decode a feedback row before the exact subject rule. | message_feedback::rules::feedback_read_scope
+    // formal: core — Read and decode the BSON row, then apply the proved exact subject and absence decision. | message_feedback::rules::feedback_read_scope
     async fn load_feedback_record(
         &self,
         owner: &SubjectId,
@@ -93,7 +93,7 @@ impl CoreStore {
         }
     }
 
-    // formal: blocked — MongoDB Collection and BSON execute the feedback shape and replacement plan. | message_feedback::rules::feedback_expanded | message_feedback::rules::feedback_write_plan | message_feedback::rules::feedback_write_matched
+    // formal: core — Apply the proved expanded-shape, replacement plan and matched-row decisions. MongoDB supplies the write result and duplicate-key error. | message_feedback::rules::feedback_expanded
     async fn replace_feedback_record(
         &self,
         owner: &SubjectId,
@@ -151,7 +151,7 @@ impl CoreStore {
             .unwrap_or_default())
     }
 
-    // formal: blocked — MongoDB reads and publishes the feedback row using the proved reason admission, replay, next-version and readback rules; the existing lower clock supplies the replacement timestamp. | cma_conversation_domain::feedback::plan_feedback_reasons | message_feedback::rules::feedback_reason_attempt | message_feedback::rules::feedback_reason_admission | message_feedback::rules::feedback_reason_write | message_feedback::rules::feedback_reason_readback
+    // formal: core — Use the retained domain reason plan, then apply the proved reason replay, admission, write and readback decisions around the MongoDB operations. | message_feedback::rules::feedback_reason_attempt
     pub async fn set_message_feedback_reasons(
         &self,
         owner: &SubjectId,
@@ -198,7 +198,7 @@ impl CoreStore {
         }
     }
 
-    // formal: blocked — MongoDB Collection, BSON decoding and the cursor execute the list query before qualifying each decoded row. | message_feedback::rules::feedback_list_query | message_feedback::rules::feedback_list_sequence | message_feedback::rules::feedback_list_item
+    // formal: core — Execute the proved list query and qualify each decoded row with the proved sequence and reconstructed-key rules. | message_feedback::rules::feedback_list_query
     pub async fn list_message_feedback(
         &self,
         owner: &SubjectId,
@@ -236,7 +236,7 @@ impl CoreStore {
             .collect()
     }
 
-    // formal: blocked — MongoDB records and the lower replacement clock execute the proved vote, version, writer admission and retry rules. | cma_conversation_domain::feedback::plan_feedback_vote | message_feedback::rules::feedback_vote_attempt | message_feedback::rules::feedback_vote_replacement | message_feedback::rules::feedback_vote_retry
+    // formal: core — Use the retained domain vote transition and follow the proved retry, changed-vote and replacement admission rules around the original MongoDB operations. | message_feedback::rules::feedback_vote_retry
     pub async fn set_message_feedback(
         &self,
         owner: &SubjectId,
@@ -298,7 +298,7 @@ impl From<MessageVote> for StoredVote {
     }
 }
 
-// formal: blocked — MongoDB BSON encodes the verified scope, sequence range, visible votes and ordering. | message_feedback::rules::feedback_list_query
+// formal: core — Encode the proved owner, Agent, sequence range, visible votes, sort and limit as BSON. | message_feedback::rules::feedback_list_query
 pub fn list_query(
     owner: &SubjectId,
     agent: &AgentId,
@@ -319,7 +319,7 @@ pub fn list_query(
     (filter, doc! {(plan.sequence_field): plan.sort}, plan.limit)
 }
 
-// formal: blocked — MongoDB BSON encodes the exact replacement filter from the plan, then serializes the predecessor vote. | message_feedback::rules::feedback_write_plan
+// formal: core — Encode the proved identity, schema, version and predecessor vote filter as BSON. | message_feedback::rules::feedback_write_plan
 pub fn replacement_filter(
     id: &str,
     previous: Option<FeedbackPredecessor<Option<MessageVote>>>,
@@ -356,7 +356,7 @@ pub fn replacement_filter(
     Ok(Some(filter))
 }
 
-// formal: blocked — BSON presence lookup and Serde decode the row with the verified retained shape. | message_feedback::rules::feedback_detail_fields | message_feedback::rules::feedback_detail_presence
+// formal: core — Read the proved detail fields from BSON and apply the proved shape decision to the original Serde record. | message_feedback::rules::feedback_detail_presence
 fn decode(document: Document) -> Result<Record, AgentReadError> {
     let present = feedback_detail_fields().map(|field| document.contains_key(field));
     let expanded = feedback_detail_presence(present);
@@ -366,7 +366,7 @@ fn decode(document: Document) -> Result<Record, AgentReadError> {
     Ok(row)
 }
 
-// formal: blocked — Serde encodes the row and BSON removes only the verified legacy fields. | message_feedback::rules::feedback_legacy_encoding
+// formal: core — Serialize the record and remove exactly the fields selected by the proved legacy encoding plan. | message_feedback::rules::feedback_legacy_encoding
 fn encode(row: &Record) -> Result<Document, AgentReadError> {
     let mut document = mongodb::bson::serialize_to_document(row).map_err(|_| corrupt())?;
     if let Some(fields) = feedback_legacy_encoding(row.expanded) {
@@ -377,7 +377,7 @@ fn encode(row: &Record) -> Result<Document, AgentReadError> {
     Ok(document)
 }
 
-// formal: blocked — Serde and the digest library consume the proved exact ordered identity tuple. | message_feedback::rules::feedback_identity_parts
+// formal: core — Send the proved ordered identity tuple to the existing Serde and digest operation. | message_feedback::rules::feedback_identity_parts
 fn identity(owner: &SubjectId, agent: &AgentId, sequence: u64) -> Result<String, AgentReadError> {
     layer2_core::profiles::content_digest(&feedback_identity_parts(owner, agent, sequence))
         .map_err(|_| corrupt())
