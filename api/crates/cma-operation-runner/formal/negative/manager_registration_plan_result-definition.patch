@@ -1,0 +1,7 @@
+--- a/src/configuration_spec.rs
++++ b/src/configuration_spec.rs
+@@ -8,3 +8,3 @@
+     &&& plan.contains_failures == contains_failures
+-    &&& (plan.enable_legacy_receiver_containment <==> !contains_failures && receiver_only)
++    &&& (!contains_failures ==> plan.enable_legacy_receiver_containment == receiver_only)
+ }

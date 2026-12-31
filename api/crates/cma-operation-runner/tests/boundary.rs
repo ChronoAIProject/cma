@@ -274,6 +274,9 @@ fn claim_refuses_unrepresentable_unbound_budget_differences() {
     );
 }
 
+#[path = "ownership/configuration.rs"]
+mod configuration;
+
 #[path = "drain_episode_boundary.rs"]
 mod drain_episode;
 mod outcome_cases;

@@ -1,5 +1,4 @@
 //! One participating process: renew, rebalance, revoke receivers, then release.
-mod configuration;
 mod containment;
 mod drain;
 mod drain_contained;
@@ -14,7 +13,12 @@ pub(crate) mod relay;
 mod renewal;
 pub(crate) mod shard_router;
 pub(crate) mod takeover;
-use crate::{sandbox::LiveAgentRegistry, store::MongoSandboxStore};
+use crate::{
+    config::{AgentManagerReplicas, FeatureFlags},
+    sandbox::LiveAgentRegistry,
+    store::MongoSandboxStore,
+};
+use cma_operation_runner::configuration::manager_registration_plan;
 use cma_operation_runner::drain_episode::DrainEpisode;
 #[cfg(test)]
 use layer2_core::AgentId;
@@ -54,6 +58,38 @@ pub(crate) struct AgentManager {
 }
 
 impl AgentManager {
+    // formal: blocked — Register the Store and registry using the selected plan, then enable legacy receiver containment after success only. | configuration::manager_registration_preserves_both_containment_flags
+    pub(crate) async fn register_configured(
+        store: Arc<MongoSandboxStore>,
+        registry: Arc<LiveAgentRegistry>,
+        settings: &AgentManagerReplicas,
+        features: &FeatureFlags,
+    ) -> Result<Arc<Self>, String> {
+        let plan = manager_registration_plan(
+            features.am_failure_containment_enabled,
+            features.receiver_housekeeping_containment,
+        );
+        let policy = if plan.contains_failures {
+            MaintenancePolicy::ContainFailures
+        } else {
+            MaintenancePolicy::Legacy
+        };
+        let manager = Self::register_with_policy_options(
+            store,
+            registry,
+            settings.relay_address.clone(),
+            settings.max_owned_agents,
+            features.ownership_cleanup_pacing,
+            policy,
+            true,
+        )
+        .await?;
+        if plan.enable_legacy_receiver_containment {
+            manager.enable_receiver_containment();
+        }
+        Ok(manager)
+    }
+
     #[cfg(test)]
     pub async fn register(
         store: Arc<MongoSandboxStore>,
