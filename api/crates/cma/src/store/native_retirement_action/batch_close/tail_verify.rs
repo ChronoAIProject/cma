@@ -6,7 +6,7 @@ use layer2_core::sandbox::{Agent, AgentLogEntry};
 use mongodb::bson::{Document, RawDocumentBuf};
 use sha2::{Digest, Sha256};
 
-use crate::store::agent_log_codec::{log_id, read_entry, turn_log_document};
+use cma_core_store::agent_log_codec::{log_id, read_entry, turn_log_document};
 use crate::store::agent_log_integrity::{NORMAL_AGENT_LOG_ENTRIES, PHYSICAL_AGENT_LOG_BYTES};
 
 pub(super) const HASH_BYTES: usize = 32;

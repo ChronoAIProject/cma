@@ -34,7 +34,6 @@ mod agent_lifecycle_operations;
 mod cancel_output_revisions;
 pub(crate) use agent_lifecycle_operations::released::managed_lifecycle_release_lane;
 mod agent_log;
-mod agent_log_codec;
 mod agent_log_integrity;
 mod agent_log_reads;
 pub(crate) mod agent_log_segment_reads;

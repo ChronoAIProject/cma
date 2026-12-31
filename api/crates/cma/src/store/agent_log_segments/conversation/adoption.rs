@@ -129,7 +129,7 @@ pub(in crate::store) async fn selected(
                 &row,
                 &current,
                 &prepared.logs,
-                crate::store::agent_log_codec::turn_log_document,
+                cma_core_store::agent_log_codec::turn_log_document,
             )
             .map_err(ApplyError::Domain)?);
     let effective = prepared.effective();
