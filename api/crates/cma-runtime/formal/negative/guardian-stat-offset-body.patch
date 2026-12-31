@@ -1,0 +1,5 @@
+--- a/src/desktop_process/guardian_plan.rs
++++ b/src/desktop_process/guardian_plan.rs
+@@ -26,1 +26,1 @@
+-        if stat[offset - 2] == b')' && stat[offset - 1] == b' ' {
++        if stat[offset - 2] == b')' && stat[offset - 1] == b'X' {

@@ -1,0 +1,5 @@
+--- a/src/desktop_process/guardian_plan.rs
++++ b/src/desktop_process/guardian_plan.rs
+@@ -220,1 +220,1 @@
+-        retain_after_drop: true,
++        retain_after_drop: false,

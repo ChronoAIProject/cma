@@ -30,8 +30,9 @@ use crate::failure::{Result, RuntimeError};
 use crate::writer_fence::{ManagedChild, ManagedSpawnPermit};
 
 const LAUNCHER: &str = "/usr/local/bin/cma-desktop-session";
-const GENERATION_DIR_ENV: &str = "CMA_DESKTOP_GENERATION_DIR";
-const TOKEN_FILE_ENV: &str = "CMA_DESKTOP_TOKEN_FILE";
+use cma_runtime::desktop_guardian_plan::{
+    DESKTOP_GENERATION_DIR_ENV as GENERATION_DIR_ENV, DESKTOP_TOKEN_FILE_ENV as TOKEN_FILE_ENV,
+};
 
 #[cfg(target_os = "linux")]
 pub(crate) mod guardian;

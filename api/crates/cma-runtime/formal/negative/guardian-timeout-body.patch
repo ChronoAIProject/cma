@@ -1,0 +1,5 @@
+--- a/src/desktop_process/guardian_plan.rs
++++ b/src/desktop_process/guardian_plan.rs
+@@ -230,1 +230,1 @@
+-        Ok(Err(error)) => Err(GuardianCleanupError::Reap(error)),
++        Ok(Err(_)) => Ok(()),

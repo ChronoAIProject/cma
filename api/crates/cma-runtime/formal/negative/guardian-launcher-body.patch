@@ -1,0 +1,5 @@
+--- a/src/desktop_process/guardian_plan.rs
++++ b/src/desktop_process/guardian_plan.rs
+@@ -78,1 +78,1 @@
+-            events: [stopped, reaped],
++            events: [reaped, stopped],

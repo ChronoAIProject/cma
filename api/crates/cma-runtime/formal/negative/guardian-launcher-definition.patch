@@ -1,0 +1,5 @@
+--- a/src/desktop_process/guardian_plan_spec.rs
++++ b/src/desktop_process/guardian_plan_spec.rs
+@@ -28,1 +28,1 @@
+-    &&& launcher matches GuardianLauncher::AnnounceUnavailable { error, events } ==> observed == Err(error) && events@[0] == stopped && events@[1] == reaped
++    &&& launcher matches GuardianLauncher::AnnounceUnavailable { error, .. } ==> observed == Err(error)

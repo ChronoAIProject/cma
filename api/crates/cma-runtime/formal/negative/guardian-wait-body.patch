@@ -1,0 +1,5 @@
+--- a/src/desktop_process/guardian_plan.rs
++++ b/src/desktop_process/guardian_plan.rs
+@@ -102,1 +102,1 @@
+-        GuardianWake::Launcher(Ok(status)) => GuardianWait::LauncherExited(status),
++        GuardianWake::Launcher(Ok(_)) => GuardianWait::StopLauncher,

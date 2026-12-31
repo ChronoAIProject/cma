@@ -1931,3 +1931,5 @@ mod conversation_relay_effects;
 mod desktop_process_state;
 #[path = "boundary/desktop_confirmation_effects.rs"]
 mod desktop_confirmation_effects;
+#[path = "boundary/desktop_guardian_plan.rs"]
+mod desktop_guardian_plan;

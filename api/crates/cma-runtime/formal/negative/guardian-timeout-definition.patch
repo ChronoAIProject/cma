@@ -1,0 +1,5 @@
+--- a/src/desktop_process/guardian_plan_spec.rs
++++ b/src/desktop_process/guardian_plan_spec.rs
+@@ -93,1 +93,1 @@
+-        && detail@ == "desktop descendants exceeded the cleanup deadline"@
++        && true

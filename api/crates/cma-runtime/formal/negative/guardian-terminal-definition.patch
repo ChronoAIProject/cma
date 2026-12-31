@@ -1,0 +1,5 @@
+--- a/src/desktop_process/guardian_plan_spec.rs
++++ b/src/desktop_process/guardian_plan_spec.rs
+@@ -45,1 +45,1 @@
+-        &&& cleanup matches Err(first) ==> error == first
++        &&& true

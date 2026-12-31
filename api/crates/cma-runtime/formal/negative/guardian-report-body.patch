@@ -1,0 +1,5 @@
+--- a/src/desktop_process/guardian_plan.rs
++++ b/src/desktop_process/guardian_plan.rs
+@@ -146,1 +146,1 @@
+-        GuardianReportEffect::Flush,
++        GuardianReportEffect::Write([event]),

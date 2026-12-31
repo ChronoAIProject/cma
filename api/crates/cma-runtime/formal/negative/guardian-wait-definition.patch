@@ -1,0 +1,5 @@
+--- a/src/desktop_process/guardian_plan_spec.rs
++++ b/src/desktop_process/guardian_plan_spec.rs
+@@ -33,1 +33,1 @@
+-    &&& next matches GuardianWait::LauncherExited(status) ==> wake matches GuardianWake::Launcher(result) && result == Ok(status)
++    &&& true

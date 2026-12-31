@@ -1,0 +1,5 @@
+--- a/src/desktop_process/guardian_plan.rs
++++ b/src/desktop_process/guardian_plan.rs
+@@ -253,1 +253,1 @@
+-        Err(error) => Some(error),
++        Err(_) => None,

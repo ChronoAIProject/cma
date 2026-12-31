@@ -1189,3 +1189,4 @@ verus! {
 }
 
 mod retained_exclusions_client;
+mod desktop_guardian_plan_client;

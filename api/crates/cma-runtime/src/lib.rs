@@ -53,3 +53,5 @@ pub mod conversation_relay_effects;
 pub mod desktop_process_state;
 #[path = "desktop_ownership/confirmation.rs"]
 pub mod desktop_confirmation_effects;
+#[path = "desktop_process/guardian_plan.rs"]
+pub mod desktop_guardian_plan;

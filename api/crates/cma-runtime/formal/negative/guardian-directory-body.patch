@@ -1,0 +1,5 @@
+--- a/src/desktop_process/guardian_plan.rs
++++ b/src/desktop_process/guardian_plan.rs
+@@ -165,1 +165,1 @@
+-        mode: 0o700,
++        mode: 0o755,
