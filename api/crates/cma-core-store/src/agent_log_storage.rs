@@ -21,7 +21,6 @@ pub mod complete_scan;
 pub mod inactivity;
 pub mod legacy_append;
 mod legacy_integrity;
-pub mod metadata;
 #[doc(hidden)]
 pub mod legacy_integrity_rules;
 pub mod legacy_proof;
