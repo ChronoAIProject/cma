@@ -6,7 +6,7 @@ use cma_sandbox_domain::home_backup::{
 };
 use uuid::Uuid;
 
-#[path = "../../src/test_worker.rs"]
+#[path = "../../src/worker_test_support.rs"]
 mod cluster;
 use cluster::Fixture;
 
