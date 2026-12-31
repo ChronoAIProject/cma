@@ -87,6 +87,7 @@ pub mod work_claim_authority;
 pub mod work_lease_parent;
 pub mod work_lease_renewal;
 pub mod work_lease_update;
+pub mod workspace_admission;
 pub mod workspace_admission_retry;
 pub mod workspace_directory_tombstones;
 pub mod workspace_effect_target;

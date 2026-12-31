@@ -4,7 +4,7 @@ use super::*;
 use cma_am_mongo_primitives::guarded::transition_with_fence_where;
 pub(in crate::store) use cma_core_store::workspace_effect_target::effect_runtime_target;
 use cma_core_store::workspace_effect_target::prepare_workspace_effect;
-use layer2_core::sandbox::Agent;
+use layer2_core::sandbox::{lifecycle::MajorOpKind, Agent};
 
 pub(in crate::store) async fn pin_effect_target(
     store: &MongoSandboxStore,

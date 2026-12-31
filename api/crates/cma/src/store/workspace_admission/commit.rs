@@ -103,24 +103,6 @@ impl SettlementPort for MongoSandboxStore {
     }
 }
 
-pub(super) async fn reconcile_workspace_admission(
-    store: &MongoSandboxStore,
-    expected: &Workspace,
-    lease: &ActiveOpLease,
-) -> Result<bool, SandboxStoreError> {
-    let row = store
-        .workspaces
-        .find_one(doc! {
-            "_id": expected.id.as_str(),
-            "op_lease": lease_bson(lease)?,
-        })
-        .read_concern(mongodb::options::ReadConcern::majority())
-        .await
-        .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?;
-    let actual = row.as_ref().map(read_workspace).transpose()?;
-    Ok(actual.as_ref() == Some(expected))
-}
-
 impl MongoSandboxStore {
     pub(super) async fn commit_workspace_admission(
         &self,
@@ -144,36 +126,44 @@ impl MongoSandboxStore {
                 }
                 return Err(SandboxStoreError::Unavailable(error.to_string()));
             }
-            let receipt =
-                match apply_admission(self, &admission, catalogue, lifecycle, &mut session).await {
-                    Ok(receipt) => receipt,
-                    Err(ApplyError::Domain(error)) => {
-                        let _ = session.abort_guarded().await;
-                        return Err(error);
-                    }
-                    Err(ApplyError::Retry(error)) | Err(ApplyError::Driver(error))
-                        if is_transient(&error) =>
-                    {
-                        let _ = session.abort_guarded().await;
-                        last_transient = Some(error.to_string());
-                        continue;
-                    }
-                    Err(ApplyError::Retry(error)) => {
-                        let _ = session.abort_guarded().await;
-                        last_transient = Some(error.to_string());
-                        continue;
-                    }
-                    Err(ApplyError::Driver(error)) => {
-                        let _ = session.abort_guarded().await;
-                        return Err(SandboxStoreError::Unavailable(error.to_string()));
-                    }
-                };
+            let receipt = match apply_admission(
+                self.core(),
+                self,
+                &admission,
+                catalogue,
+                lifecycle,
+                &mut session,
+            )
+            .await
+            {
+                Ok(receipt) => receipt,
+                Err(ApplyError::Domain(error)) => {
+                    let _ = session.abort_guarded().await;
+                    return Err(error);
+                }
+                Err(ApplyError::Retry(error)) | Err(ApplyError::Driver(error))
+                    if is_transient(&error) =>
+                {
+                    let _ = session.abort_guarded().await;
+                    last_transient = Some(error.to_string());
+                    continue;
+                }
+                Err(ApplyError::Retry(error)) => {
+                    let _ = session.abort_guarded().await;
+                    last_transient = Some(error.to_string());
+                    continue;
+                }
+                Err(ApplyError::Driver(error)) => {
+                    let _ = session.abort_guarded().await;
+                    return Err(SandboxStoreError::Unavailable(error.to_string()));
+                }
+            };
             match commit_transaction(&mut session).await {
-                CommitOutcome::Committed => return Ok(receipt.committed_result(self)),
+                CommitOutcome::Committed => return Ok(committed_result(self, &receipt)),
                 CommitOutcome::Retry(error) => last_transient = Some(error.to_string()),
                 CommitOutcome::Unknown(error) => {
-                    return if reconcile_admission(self, &receipt).await? {
-                        Ok(receipt.committed_result(self))
+                    return if reconcile_admission(self.core(), self, &receipt).await? {
+                        Ok(committed_result(self, &receipt))
                     } else {
                         Err(SandboxStoreError::Unavailable(format!(
                             "workspace admission commit remained unknown: {error}"
@@ -247,7 +237,7 @@ impl MongoSandboxStore {
                 }
                 CommitOutcome::Retry(error) => last_transient = Some(error.to_string()),
                 CommitOutcome::Unknown(error) => {
-                    return if reconcile_workspace(self, &workspace).await? {
+                    return if reconcile_workspace(self.core(), &workspace).await? {
                         if claimed.is_none() && workspace.status == WorkspaceStatus::Removing {
                             self.notify_workspace_admitted(&workspace.sandbox_id);
                         }

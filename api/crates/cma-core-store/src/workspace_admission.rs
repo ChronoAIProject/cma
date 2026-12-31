@@ -1,34 +1,30 @@
-//! Transactional Mongo admission and removal for workspace aggregates.
-use crate::store::transaction_terminal::GuardedTerminal as _;
-pub(super) mod commit;
-pub(super) mod retry;
-mod revival;
-use super::sandbox_events::{append_in_transaction, reconcile_event};
-use super::sandbox_mongo::{
-    commit_transaction, is_duplicate_key, is_transient, signed, start_transaction, CommitOutcome,
-    MongoSandboxStore, DOCUMENT_SCHEMA_VERSION,
-};
-use super::sandboxes::{read_sandbox, sandbox_replacement_fields};
-use super::work_lease_update::replacement;
-use super::workspaces::{read_workspace, workspace_document};
-use layer2_core::ids::{SubjectId, WorkspaceId};
-use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
-use layer2_core::sandbox::store::{
-    SandboxStoreError, WorkspaceAdmission, WorkspaceAdmissionKind, WorkspaceAdmissionResult,
-    WorkspaceAdmissionStore,
-};
+//! Admit a Workspace into a locked Sandbox and recognise the admission after an unknown commit.
+
+use cma_kit_mongo::transactions::{is_duplicate_key, is_transient};
+use futures_util::future::BoxFuture;
 use layer2_core::sandbox::{
-    SandboxEvent, SandboxEventKind, SandboxReviveCause, SandboxStatus, Workspace, WorkspaceOrigin,
-    WorkspaceStatus,
+    lifecycle::ActiveOpLease,
+    store::{SandboxStoreError, WorkspaceAdmission, WorkspaceAdmissionKind},
+    Sandbox, SandboxEvent, SandboxOrigin, SandboxReviveCause, SandboxStatus, Workspace,
+    WorkspaceOrigin,
 };
-use mongodb::bson::{doc, Bson};
-pub(super) use retry::ApplyError;
-use retry::{exhausted, retry_delay};
-use revival::stage_workspace_revival;
+use layer2_core::WorkspaceId;
+use mongodb::{
+    bson::{doc, Bson, Document},
+    options::ReadConcern,
+    ClientSession,
+};
 
-pub(super) const TRANSACTION_ATTEMPTS: usize = 16;
+use crate::sandbox_storage::signed;
+use crate::work_schema::envelope::query;
+use crate::workspace_admission_retry::ApplyError;
+use crate::workspace_operation_custody::{initial_workspace_lease, lease_bson};
+use crate::workspace_prepare_recovery::RecoveryPort;
+use crate::workspaces::{read_workspace, workspace_document};
+use crate::{CoreStore, DOCUMENT_SCHEMA_VERSION};
 
-enum AdmissionReceipt {
+/// A new Workspace with everything that its transaction wrote, or the one of an earlier admission.
+pub enum AdmissionReceipt {
     Created {
         workspace: Workspace,
         lease: ActiveOpLease,
@@ -38,94 +34,99 @@ enum AdmissionReceipt {
     Existing(Workspace),
 }
 
-impl AdmissionReceipt {
-    fn committed_result(&self, store: &MongoSandboxStore) -> WorkspaceAdmissionResult {
-        match self {
-            Self::Created {
-                workspace,
-                revival_event,
-                ..
-            } => {
-                if revival_event.is_some() {
-                    store.notify_sandbox_admitted(&workspace.sandbox_id);
-                }
-                store.notify_workspace_admitted(&workspace.sandbox_id);
-                WorkspaceAdmissionResult::Created(workspace.clone())
-            }
-            Self::Existing(workspace) => WorkspaceAdmissionResult::Existing(workspace.clone()),
-        }
-    }
+/// What the application lends to an admission, besides its parent lock, Sandbox reader and child count.
+pub trait AdmissionPort: RecoveryPort {
+    /// Compare the admission with the binding that asked for it.
+    fn admit_binding<'a>(
+        &'a self,
+        admission: &'a WorkspaceAdmission,
+        session: &'a mut ClientSession,
+    ) -> BoxFuture<'a, Result<(), ApplyError>>;
+    /// Read the identity that the creation of the Sandbox reserved for this Workspace.
+    fn reserved_identity(
+        row: &Document,
+        sandbox: &Sandbox,
+        workspace: &Workspace,
+    ) -> Result<Option<WorkspaceId>, SandboxStoreError>;
+    /// Close the claimed Agent operation for another Workspace. False when the claim is lost.
+    fn seal_lifecycle_child<'a>(
+        &'a self,
+        owner: &'a str,
+        operation: &'a str,
+        token: &'a str,
+        session: &'a mut ClientSession,
+    ) -> BoxFuture<'a, Result<bool, ApplyError>>;
+    fn profile_is_published<'a>(
+        &'a self,
+        workspace: &'a Workspace,
+        session: &'a mut ClientSession,
+    ) -> BoxFuture<'a, Result<bool, ApplyError>>;
+    fn require_frozen_profile<'a>(
+        &'a self,
+        workspace: &'a Workspace,
+        sandbox: &'a Sandbox,
+        session: &'a mut ClientSession,
+    ) -> BoxFuture<'a, Result<(), ApplyError>>;
+    fn require_open_budget<'a>(
+        &'a self,
+        admission: &'a WorkspaceAdmission,
+        session: &'a mut ClientSession,
+    ) -> BoxFuture<'a, Result<(), ApplyError>>;
+    /// Take over the prepared Workspace of a claimed Sandbox, if there is one.
+    fn adopt_prepared<'a>(
+        &'a self,
+        sandbox: &'a Sandbox,
+        workspace: &'a Workspace,
+        session: &'a mut ClientSession,
+    ) -> BoxFuture<'a, Result<Option<Workspace>, ApplyError>>;
+    fn revive_parent<'a>(
+        &'a self,
+        sandbox: &'a Sandbox,
+        row: &'a Document,
+        admission: &'a WorkspaceAdmission,
+        cause: SandboxReviveCause,
+        session: &'a mut ClientSession,
+    ) -> BoxFuture<'a, Result<SandboxEvent, ApplyError>>;
+    fn sandbox_replacement(sandbox: &Sandbox) -> Result<Vec<Document>, SandboxStoreError>;
+    fn record_usage<'a>(
+        &'a self,
+        sandbox: &'a Sandbox,
+        expected_revision: u64,
+        session: &'a mut ClientSession,
+    ) -> BoxFuture<'a, Result<(), ApplyError>>;
+    fn append_created<'a>(
+        &'a self,
+        workspace: &'a Workspace,
+        at: String,
+        session: &'a mut ClientSession,
+    ) -> BoxFuture<'a, Result<SandboxEvent, ApplyError>>;
+    /// Find an event again. A different event in its place is a conflict.
+    fn stored_event<'a>(
+        &'a self,
+        event: &'a SandboxEvent,
+    ) -> BoxFuture<'a, Result<Option<SandboxEvent>, SandboxStoreError>>;
 }
 
-#[async_trait::async_trait]
-impl WorkspaceAdmissionStore for MongoSandboxStore {
-    async fn admit_workspace(
-        &self,
-        admission: WorkspaceAdmission,
-    ) -> Result<WorkspaceAdmissionResult, SandboxStoreError> {
-        self.commit_workspace_admission(admission, false, None)
-            .await
-    }
-
-    async fn admit_catalogue_workspace(
-        &self,
-        admission: WorkspaceAdmission,
-    ) -> Result<WorkspaceAdmissionResult, SandboxStoreError> {
-        self.commit_workspace_admission(admission, true, None).await
-    }
-
-    async fn admit_claimed_lifecycle_workspace(
-        &self,
-        admission: WorkspaceAdmission,
-        operation: &str,
-        token: &str,
-    ) -> Result<WorkspaceAdmissionResult, SandboxStoreError> {
-        self.commit_workspace_admission(admission, true, Some((operation, token)))
-            .await
-    }
-
-    async fn begin_workspace_prepare_recovery(
-        &self,
-        id: &WorkspaceId,
-        caller: &layer2_core::Caller,
-        operation_id: &str,
-        now: String,
-    ) -> Result<Workspace, SandboxStoreError> {
-        super::workspace_prepare_recovery::begin(self, id, caller, operation_id, &now).await
-    }
-
-    async fn begin_workspace_removal(
-        &self,
-        id: &WorkspaceId,
-        owner: &SubjectId,
-        now: String,
-    ) -> Result<Workspace, SandboxStoreError> {
-        self.commit_workspace_removal(id, owner, now, None).await
-    }
-}
-
-async fn apply_admission(
-    store: &MongoSandboxStore,
+pub async fn apply_admission<P: AdmissionPort>(
+    store: &CoreStore,
+    port: &P,
     admission: &WorkspaceAdmission,
     catalogue: bool,
     lifecycle: Option<(&str, &str)>,
-    session: &mut mongodb::ClientSession,
+    session: &mut ClientSession,
 ) -> Result<AdmissionReceipt, ApplyError> {
-    store
-        .bindings
-        .admit_workspace(admission, session)
-        .await
-        .map_err(ApplyError::Domain)?;
+    port.admit_binding(admission, session).await?;
     let candidate = &admission.workspace;
-    lock_sandbox(store, candidate.sandbox_id.as_str(), session).await?;
+    port.lock_parent(candidate.sandbox_id.as_str(), session)
+        .await?;
     let sandbox_row = store
-        .sandboxes
+        .sandboxes()
         .find_one(doc! { "_id": candidate.sandbox_id.as_str() })
         .session(&mut *session)
         .await
         .map_err(ApplyError::Driver)?
         .ok_or(ApplyError::Domain(SandboxStoreError::SandboxNotReady))?;
-    let sandbox = read_sandbox(&sandbox_row).map_err(ApplyError::Domain)?;
+    let sandbox = P::read_sandbox(&sandbox_row).map_err(ApplyError::Domain)?;
     if !admission.kind.accepts(&sandbox) {
         return Err(ApplyError::Domain(SandboxStoreError::SandboxNotReady));
     }
@@ -138,8 +139,7 @@ async fn apply_admission(
         ));
     }
     let cold_workspace_id =
-        MongoSandboxStore::cold_workspace_reservation_id(&sandbox_row, &sandbox, candidate)
-            .map_err(ApplyError::Domain)?;
+        P::reserved_identity(&sandbox_row, &sandbox, candidate).map_err(ApplyError::Domain)?;
     let pinned_candidate = cold_workspace_id.as_ref().map(|id| {
         let mut pinned = candidate.clone();
         pinned.id.clone_from(id);
@@ -147,7 +147,7 @@ async fn apply_admission(
     });
     let candidate = pinned_candidate.as_ref().unwrap_or(candidate);
 
-    if store.workspaces.find_one(doc! {
+    if store.workspace_rows().find_one(doc! {
         "owned_workspace_cleanup_admission_v1":{"$exists":true},
         "$and":[{"$or":[{"sandbox_id":candidate.sandbox_id.as_str()},{"record.sandbox_id":candidate.sandbox_id.as_str()}]},
             {"$or":[{"name":&candidate.name},{"record.name":&candidate.name},{"path":&candidate.path},{"record.path":&candidate.path}]}]
@@ -178,8 +178,8 @@ async fn apply_admission(
             }
         };
         if let Some(document) = store
-            .workspaces
-            .find_one(crate::store::work_schema::query(origin_filter))
+            .workspace_rows()
+            .find_one(query(origin_filter))
             .session(&mut *session)
             .await
             .map_err(ApplyError::Driver)?
@@ -204,7 +204,7 @@ async fn apply_admission(
         let origin_matches = match &candidate.origin {
             WorkspaceOrigin::Lifecycle { operation_id } => operation_id == operation,
             WorkspaceOrigin::SandboxProfile { index: 0 } => matches!(
-                &sandbox.origin, layer2_core::sandbox::SandboxOrigin::Lifecycle { operation_id }
+                &sandbox.origin, SandboxOrigin::Lifecycle { operation_id }
                 if operation_id == operation
             ),
             _ => false,
@@ -214,16 +214,9 @@ async fn apply_admission(
                 SandboxStoreError::WorkspaceOriginConflict,
             ));
         }
-        let database = store.client.database(&store.sandboxes.namespace().db);
-        if !super::agent_lifecycle_operations::seal_child_admission(
-            &database,
-            candidate.owner.as_str(),
-            operation,
-            token,
-            session,
-        )
-        .await
-        .map_err(ApplyError::Driver)?
+        if !port
+            .seal_lifecycle_child(candidate.owner.as_str(), operation, token, session)
+            .await?
         {
             return Err(ApplyError::Domain(SandboxStoreError::Unavailable(
                 "Workspace admission lost its Agent lifecycle claim".into(),
@@ -231,30 +224,15 @@ async fn apply_admission(
         }
     }
     if catalogue {
-        let profile = &candidate.profile;
-        let database = store.client.database(&store.workspaces.namespace().db);
         if matches!(&candidate.origin, WorkspaceOrigin::Trigger { .. })
-            || !super::profile_pin_admission::workspace(
-                &database,
-                profile.id.as_str(),
-                profile.revision,
-                Some(&profile.digest),
-                session,
-            )
-            .await
-            .map_err(ApplyError::Driver)?
+            || !port.profile_is_published(candidate, session).await?
         {
-            super::profile_pin_admission::frozen::workspace(
-                &database, candidate, &sandbox, session,
-            )
-            .await
-            .map_err(ApplyError::Driver)?
-            .require()
-            .map_err(ApplyError::Domain)?;
+            port.require_frozen_profile(candidate, &sandbox, session)
+                .await?;
         }
     }
     if store
-        .workspaces
+        .workspace_rows()
         .find_one(doc! {
             "sandbox_id": candidate.sandbox_id.as_str(),
             "name": &candidate.name,
@@ -268,12 +246,7 @@ async fn apply_admission(
     {
         return Err(ApplyError::Domain(SandboxStoreError::WorkspaceNameConflict));
     }
-    let live = super::shared_child_capacity::workspaces(store, &sandbox.id, session)
-        .await
-        .map_err(|error| match error {
-            super::shared_child_capacity::CapacityError::Domain(error) => ApplyError::Domain(error),
-            super::shared_child_capacity::CapacityError::Driver(error) => ApplyError::Driver(error),
-        })?;
+    let live = port.reserved_workspaces(&sandbox.id, session).await?;
     if live >= u64::from(sandbox.limits.max_workspaces) {
         return Err(ApplyError::Domain(
             SandboxStoreError::WorkspaceLimitReached {
@@ -282,21 +255,11 @@ async fn apply_admission(
             },
         ));
     }
-    super::budget::require_open(
-        store,
-        super::budget::now_seconds(),
-        admission.admission_cause(),
-        session,
-    )
-    .await?;
-    let prepared =
-        match super::native_prepared::adopt_workspace(store, &sandbox, candidate, session)
-            .await
-            .map_err(ApplyError::Domain)?
-        {
-            Some(prepared) => prepared,
-            None => candidate.clone(),
-        };
+    port.require_open_budget(admission, session).await?;
+    let prepared = port
+        .adopt_prepared(&sandbox, candidate, session)
+        .await?
+        .unwrap_or_else(|| candidate.clone());
     let candidate = &prepared;
     let cause = match admission.kind {
         WorkspaceAdmissionKind::Trigger => SandboxReviveCause::TriggerLaunch,
@@ -305,7 +268,7 @@ async fn apply_admission(
     let revival_event = match (admission.kind, sandbox.status) {
         (WorkspaceAdmissionKind::SandboxProfile, _) => None,
         (_, SandboxStatus::Paused) => Some(Box::new(
-            stage_workspace_revival(store, session, &sandbox, &sandbox_row, admission, cause)
+            port.revive_parent(&sandbox, &sandbox_row, admission, cause, session)
                 .await?,
         )),
         _ => {
@@ -315,16 +278,16 @@ async fn apply_admission(
                     ApplyError::Domain(SandboxStoreError::Corrupt(error.to_string()))
                 })?;
             let updated = store
-                .sandboxes
+                .sandboxes()
                 .update_one(
-                    crate::store::work_schema::query(doc! {
+                    query(doc! {
                         "_id": sandbox.id.as_str(),
                         "document_schema_version": DOCUMENT_SCHEMA_VERSION,
                         "channel_reuse_cleanup_execution": { "$exists": false },
                         "revision": signed(sandbox.revision, "sandbox revision")
                             .map_err(|error| ApplyError::Domain(SandboxStoreError::Corrupt(error)))?,
                     }),
-                    replacement(sandbox_replacement_fields(&next).map_err(ApplyError::Domain)?),
+                    P::sandbox_replacement(&next).map_err(ApplyError::Domain)?,
                 )
                 .session(&mut *session)
                 .await
@@ -332,38 +295,22 @@ async fn apply_admission(
             if updated.matched_count != 1 {
                 return Err(ApplyError::Domain(SandboxStoreError::Conflict));
             }
-            crate::store::sandbox_usage::save::record_saved(
-                store,
-                session,
-                &next,
-                sandbox.revision,
-            )
-            .await?;
+            port.record_usage(&next, sandbox.revision, session).await?;
             None
         }
     };
-    let lease = commit::initial_workspace_lease(candidate, &admission.event_at)?;
+    let lease = initial_workspace_lease(candidate, &admission.event_at)?;
     let mut document = workspace_document(candidate).map_err(ApplyError::Domain)?;
-    document.insert(
-        "op_lease",
-        commit::lease_bson(&lease).map_err(ApplyError::Domain)?,
-    );
+    document.insert("op_lease", lease_bson(&lease).map_err(ApplyError::Domain)?);
     store
-        .workspaces
+        .workspace_rows()
         .insert_one(document)
         .session(&mut *session)
         .await
         .map_err(classify_insert)?;
-    let event = append_in_transaction(
-        store,
-        session,
-        &candidate.sandbox_id,
-        admission.event_at.clone(),
-        SandboxEventKind::WorkspaceCreated {
-            workspace_id: candidate.id.clone(),
-        },
-    )
-    .await?;
+    let event = port
+        .append_created(candidate, admission.event_at.clone(), session)
+        .await?;
     Ok(AdmissionReceipt::Created {
         workspace: candidate.clone(),
         lease,
@@ -372,19 +319,21 @@ async fn apply_admission(
     })
 }
 
-pub(super) async fn lock_sandbox(
-    store: &MongoSandboxStore,
+/// `retirement` names the field of a retirement that has begun.
+pub async fn lock_admission_parent(
+    store: &CoreStore,
     sandbox_id: &str,
-    session: &mut mongodb::ClientSession,
+    retirement: &str,
+    session: &mut ClientSession,
 ) -> Result<(), ApplyError> {
     let locked = store
-        .sandboxes
+        .sandboxes()
         .update_one(
-            crate::store::work_schema::query(doc! {
+            query(doc! {
                 "_id": sandbox_id,
                 "document_schema_version": DOCUMENT_SCHEMA_VERSION,
                 "channel_reuse_cleanup_execution": { "$exists": false },
-                super::native_retirement_action::FIELD: { "$exists": false },
+                (retirement): { "$exists": false },
             }),
             doc! { "$inc": { "workspace_admission_fence": 1_i64 } },
         )
@@ -398,7 +347,7 @@ pub(super) async fn lock_sandbox(
     }
 }
 
-fn validate_fresh(
+pub fn validate_fresh(
     workspace: &Workspace,
     kind: WorkspaceAdmissionKind,
 ) -> Result<(), SandboxStoreError> {
@@ -451,8 +400,9 @@ fn classify_insert(error: mongodb::error::Error) -> ApplyError {
     }
 }
 
-async fn reconcile_admission(
-    store: &MongoSandboxStore,
+pub async fn reconcile_admission<P: AdmissionPort>(
+    store: &CoreStore,
+    port: &P,
     receipt: &AdmissionReceipt,
 ) -> Result<bool, SandboxStoreError> {
     match receipt {
@@ -463,12 +413,12 @@ async fn reconcile_admission(
             revival_event,
         } => {
             let revival_matches = match revival_event {
-                Some(event) => reconcile_event(store, event).await?.is_some(),
+                Some(event) => port.stored_event(event).await?.is_some(),
                 None => true,
             };
             Ok(
-                commit::reconcile_workspace_admission(store, workspace, lease).await?
-                    && reconcile_event(store, event).await?.is_some()
+                reconcile_workspace_admission(store, workspace, lease).await?
+                    && port.stored_event(event).await?.is_some()
                     && revival_matches,
             )
         }
@@ -476,12 +426,30 @@ async fn reconcile_admission(
     }
 }
 
-pub(super) async fn reconcile_workspace(
-    store: &MongoSandboxStore,
+async fn reconcile_workspace_admission(
+    store: &CoreStore,
+    expected: &Workspace,
+    lease: &ActiveOpLease,
+) -> Result<bool, SandboxStoreError> {
+    let row = store
+        .workspace_rows()
+        .find_one(doc! {
+            "_id": expected.id.as_str(),
+            "op_lease": lease_bson(lease)?,
+        })
+        .read_concern(ReadConcern::majority())
+        .await
+        .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?;
+    let actual = row.as_ref().map(read_workspace).transpose()?;
+    Ok(actual.as_ref() == Some(expected))
+}
+
+pub async fn reconcile_workspace(
+    store: &CoreStore,
     expected: &Workspace,
 ) -> Result<bool, SandboxStoreError> {
     let stored = store
-        .workspaces
+        .workspace_rows()
         .find_one(doc! { "_id": expected.id.as_str() })
         .await
         .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?
