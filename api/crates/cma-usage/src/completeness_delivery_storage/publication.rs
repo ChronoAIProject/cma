@@ -129,7 +129,7 @@ fn resource(capture: &Captured, dimension: Dimension) -> Option<Resource> {
     }
 }
 
-// formal: core — Read the exact dimension and basis fields before applying the coverage rule. | completeness_publication_rules::completeness_quantity_coordinate | completeness_publication_rules::completeness_coverage
+// formal: core — Read the exact dimension and basis fields before applying the coverage rule. | completeness_publication_rules::completeness_coverage
 fn coverage<E>(
     fact: &Value,
     dimension: Dimension,
@@ -158,7 +158,7 @@ struct ProjectedPrefix {
 pub type MinuteOutcome = crate::completeness_outcomes::Outcome<'static>;
 
 impl<T: ProjectionTransaction> CompletenessStorage<'_, T> {
-    // formal: core — Use the exact snapshot interval, prefix position and retained fact for each lifecycle segment. | completeness_publication_rules::completeness_lifecycle_segment | completeness_publication_rules::completeness_fact_extent
+    // formal: core — Use the exact snapshot interval, prefix position and retained fact for each lifecycle segment. | completeness_publication_rules::completeness_lifecycle_segment
     async fn allocated_statement(
         &self,
         session: &mut ClientSession,
@@ -363,7 +363,7 @@ impl<T: ProjectionTransaction> CompletenessStorage<'_, T> {
         Ok(Some(statement))
     }
 
-    // formal: core — Compare the actual retained head, bind its predecessor and stage the exact canonical bytes in the original session. | completeness_publication_rules::completeness_stage_head | completeness_publication_rules::completeness_stage_size
+    // formal: core — Compare the actual retained head, bind its predecessor and stage the exact canonical bytes in the original session. | completeness_publication_rules::completeness_stage_head
     pub async fn stage_statement(
         &self,
         session: &mut ClientSession,

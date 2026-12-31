@@ -93,7 +93,7 @@ impl<T: ProjectionTransaction> CompletenessStorage<'_, T> {
         .await
     }
 
-    // formal: core — Execute the verified cursor, prefix and retry decisions in the original MongoDB session. | completeness_prefix::closed_minute | completeness_backfill_rules::backfill_minute_choice
+    // formal: core — Execute the verified cursor, prefix and retry decisions in the original MongoDB session. | completeness_backfill_rules::backfill_minute_choice
     async fn backfill_in(
         &self,
         session: &mut ClientSession,

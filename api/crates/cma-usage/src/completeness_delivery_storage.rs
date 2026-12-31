@@ -90,7 +90,7 @@ impl<'a, T: ProjectionTransaction> CompletenessStorage<'a, T> {
         Self { io, namespace }
     }
 
-    // formal: core — Use the proved page plan and validate each actual scoped BSON key. | completeness_delivery_rules::completeness_delivery_page | completeness_delivery_rules::completeness_scoped_id
+    // formal: core — Use the proved page plan and validate each actual scoped BSON key. | completeness_delivery_rules::completeness_delivery_page
     pub async fn delivery_page(
         &self,
         enabled: bool,
@@ -148,7 +148,7 @@ impl<'a, T: ProjectionTransaction> CompletenessStorage<'a, T> {
         .await
     }
 
-    // formal: core — Bind frozen statement bytes and current stream custody inside the original MongoDB session. | completeness_delivery::frozen_statement | completeness_delivery::claim_statement_guard | allocated_project_rules::projection_matched
+    // formal: core — Bind frozen statement bytes and current stream custody inside the original MongoDB session. | completeness_delivery::claim_statement_guard
     async fn claim_completeness_in(
         &self,
         session: &mut ClientSession,
@@ -230,7 +230,7 @@ impl<'a, T: ProjectionTransaction> CompletenessStorage<'a, T> {
             .ok_or(ProjectError::Corrupt)
     }
 
-    // formal: core — Make the exact statement and stream changes in one MongoDB transaction. | completeness_delivery_rules::completeness_delivery_finish | completeness_delivery_rules::completeness_receipt_custody
+    // formal: core — Make the exact statement and stream changes in one MongoDB transaction. | completeness_delivery_rules::completeness_delivery_finish
     pub async fn finish(
         &self,
         attempt: &CompletenessAttempt,
@@ -340,7 +340,7 @@ impl<'a, T: ProjectionTransaction> CompletenessStorage<'a, T> {
     }
 }
 
-// formal: core — Decode the immutable canonical statement and derive the exact stored generation successor. | completeness_delivery::frozen_statement | completeness_delivery_rules::completeness_next_generation
+// formal: core — Decode the immutable canonical statement and derive the exact stored generation successor. | completeness_delivery_rules::completeness_next_generation
 fn decode_attempt<E>(
     row: Document,
     id: &str,
