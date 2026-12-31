@@ -6,6 +6,7 @@ use crate::sandbox::worker::credential_rotation::{
 use crate::sandbox::worker::execution::persisted_sandbox_status;
 use crate::sandbox::worker::fenced_timeout::{Confirmed, OperationContext};
 use crate::store::{MongoSandboxCredentialStore, MongoSandboxStore};
+use cma_sandbox_ops::credential_fingerprint;
 pub(crate) use cma_sandbox_ops::credential_material::{
     CredentialIssuance, IssuanceIdentity, IssuanceState,
 };
@@ -234,7 +235,21 @@ impl ManagedSandboxCredentials {
                         .await
                         .map_err(custody_error)?
                         .ok_or(CredentialError::Uncertain)?;
-                    return fingerprint::replay_material(material, sandbox, &grant, intent, now);
+                    let admitted_lease = match &grant {
+                        IssuanceGrant::Admitted {
+                            fence: CredentialIssuanceFence::Create(operation)
+                                | CredentialIssuanceFence::Revive(operation),
+                            ..
+                        } => Some(&operation.lease),
+                        _ => None,
+                    };
+                    return credential_fingerprint::replay_material(
+                        material,
+                        sandbox,
+                        admitted_lease,
+                        intent,
+                        now,
+                    );
                 }
                 IssuanceResume::New => {}
             }
@@ -252,7 +267,7 @@ impl ManagedSandboxCredentials {
             if matches!(grant, IssuanceGrant::Admitted { .. }) {
                 return Err(CredentialError::Uncertain);
             }
-            return owned_material(existing, sandbox);
+            return existing.into_owned_by(sandbox);
         }
         if !sandbox.credential.source.is_managed() {
             return Err(CredentialError::Security(
@@ -264,7 +279,7 @@ impl ManagedSandboxCredentials {
         // successor may repeat preparation, but cannot repeat a possible POST.
         let services = sandbox.credential.effective_reaches();
         let admitted_fingerprint = match grant {
-            IssuanceGrant::Admitted { .. } => Some(fingerprint::admitted(&services)?),
+            IssuanceGrant::Admitted { .. } => Some(credential_fingerprint::admitted(&services)?),
             #[cfg(test)]
             IssuanceGrant::Legacy { .. } => None,
         };
@@ -433,6 +448,5 @@ impl ManagedSandboxCredentials {
 }
 
 mod create;
-mod fingerprint;
 #[cfg(test)]
 mod observation;

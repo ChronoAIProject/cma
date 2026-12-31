@@ -160,7 +160,7 @@ impl SandboxCredentialController for ManagedSandboxCredentials {
         }
         self.settle_queued(sandbox).await?;
         if let Some(existing) = self.material(&sandbox.id, generation).await? {
-            return owned_material(existing, sandbox);
+            return existing.into_owned_by(sandbox);
         }
         if !sandbox.credential.source.is_managed() {
             return Err(CredentialError::Security(
@@ -234,19 +234,6 @@ impl SandboxCredentialController for ManagedSandboxCredentials {
             }
         }
         self.settle_queued(sandbox).await
-    }
-}
-
-fn owned_material(
-    material: CredentialMaterial,
-    sandbox: &Sandbox,
-) -> Result<CredentialMaterial, CredentialError> {
-    if material.belongs_to(sandbox) {
-        Ok(material)
-    } else {
-        Err(CredentialError::Security(
-            "credential custody crossed its owner boundary".into(),
-        ))
     }
 }
 

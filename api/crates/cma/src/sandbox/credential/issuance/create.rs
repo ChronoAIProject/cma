@@ -27,7 +27,7 @@ impl ManagedSandboxCredentials {
                 .await
                 .map_err(custody_error)?
                 .ok_or(CredentialError::Uncertain)?;
-            return owned_material(material, sandbox);
+            return material.into_owned_by(sandbox);
         }
         if !issuance_generation_allowed(
             sandbox

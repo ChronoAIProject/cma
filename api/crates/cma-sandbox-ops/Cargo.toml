@@ -1915,7 +1915,9 @@ text = "Qualify retained credential custody, issuance replay and issuer refusal 
 items = [
     "credential_fingerprint",
     "credential_fingerprint::admitted",
+    "credential_fingerprint::replay_material",
     "credential_material::CredentialMaterial::belongs_to",
+    "credential_material::CredentialMaterial::into_owned_by",
     "credential_material_rules::issuer_retryable_status",
     "credential_material_rules::IssuanceResume",
     "credential_material_rules::IssuanceResume::Foreign",

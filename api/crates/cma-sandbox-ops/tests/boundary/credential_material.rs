@@ -286,6 +286,84 @@ fn image_credential_matches_exact_custody() {
 }
 
 #[test]
+fn replayed_material_preserves_custody_and_exact_lease() {
+    use std::time::{Duration, SystemTime};
+
+    use cma_auth::SecretValue;
+    use cma_sandbox_domain::lease::ActiveOpLease;
+    use cma_sandbox_ops::credential_fingerprint::{admitted, replay_material};
+    use cma_sandbox_ops::credential_material::{CredentialError, CredentialMaterial};
+    use layer2_core::SubjectId;
+
+    let (sandbox, _) = super::runtime_authority_fixture();
+    let lease = ActiveOpLease::successor(
+        None,
+        "replay".into(),
+        MajorOpKind::ReviveSandbox,
+        "member".into(),
+        1,
+    )
+    .unwrap();
+    assert_eq!(lease.originating_fence(), 1);
+    let intent = CredentialIssuance {
+        operation_id: "replay".into(),
+        sandbox_id: sandbox.id.clone(),
+        owner: sandbox.owner.clone(),
+        generation: 1,
+        identity: IssuanceIdentity::Prepared {
+            provider_identity: "fixture-provider".into(),
+            request_digest: "fixture-digest".into(),
+        },
+        owner_authority: None,
+        original_holder: "member".into(),
+        original_fence: 1,
+        created_at: "2026-09-05T00:00:00Z".into(),
+        next_check_at: "2026-09-05T00:00:00Z".into(),
+        state: IssuanceState::Accepted,
+    };
+    let mut material = CredentialMaterial {
+        sandbox_id: sandbox.id.clone(),
+        owner: sandbox.owner.clone(),
+        source: sandbox.credential.source.clone(),
+        authority: sandbox.credential.current.clone().unwrap(),
+        value: SecretValue::new("replay-fixture".into()),
+        github_route: None,
+    };
+    material.authority.grant_fingerprint = admitted(&sandbox.credential.effective_reaches()).unwrap();
+    let live = SystemTime::UNIX_EPOCH + Duration::from_secs(1_788_566_400);
+    let expiry = SystemTime::UNIX_EPOCH + Duration::from_secs(1_788_652_800);
+    let early = SystemTime::UNIX_EPOCH - Duration::from_secs(1);
+    let replay = replay_material(material.clone(), &sandbox, Some(&lease), &intent, live).unwrap();
+    assert!(replay.matches_mint(&material));
+    assert_eq!(replay.value.expose(), "replay-fixture");
+
+    for invalid_clock in [early, expiry] {
+        assert!(matches!(
+            replay_material(material.clone(), &sandbox, Some(&lease), &intent, invalid_clock),
+            Err(CredentialError::Uncertain)
+        ));
+    }
+    let mut foreign = material.clone();
+    foreign.owner = SubjectId("other-owner".into());
+    assert!(matches!(
+        replay_material(foreign, &sandbox, Some(&lease), &intent, early),
+        Err(CredentialError::Security(detail)) if detail == "credential custody crossed its owner boundary"
+    ));
+    let mut wrong_intent = intent.clone();
+    wrong_intent.original_fence = 2;
+    assert!(matches!(
+        replay_material(material.clone(), &sandbox, Some(&lease), &wrong_intent, live),
+        Err(CredentialError::Uncertain)
+    ));
+    material.authority.grant_fingerprint = "previous-grant".into();
+    assert!(matches!(
+        replay_material(material.clone(), &sandbox, Some(&lease), &intent, live),
+        Err(CredentialError::Uncertain)
+    ));
+    assert!(replay_material(material, &sandbox, None, &intent, early).is_ok());
+}
+
+#[test]
 fn replayed_material_rule() {
     let prepared = IssuanceIdentity::Prepared {
         provider_identity: "issuer".into(),

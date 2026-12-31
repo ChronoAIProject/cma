@@ -104,6 +104,17 @@ pub struct CredentialMaterial {
 }
 
 impl CredentialMaterial {
+    // formal: core — Return the original material only after its existing owner, source and connection validation | credential_material_rules::material_owner
+    pub fn into_owned_by(self, sandbox: &Sandbox) -> Result<Self, CredentialError> {
+        if self.belongs_to(sandbox) {
+            Ok(self)
+        } else {
+            Err(CredentialError::Security(
+                "credential custody crossed its owner boundary".into(),
+            ))
+        }
+    }
+
     // formal: core — Compare the recorded owner, source, authority, route and key value of custody and this mint. | credential_material_rules::mint_result_matches
     pub fn matches_mint(&self, minted: &Self) -> bool {
         credential_material_rules::mint_result_matches(
