@@ -706,3 +706,5 @@ mod reconciliation_park_write_client;
 mod channel_storage_retention_client;
 
 mod command_row_rules_client;
+
+mod turn_timeout_discovery_client;
