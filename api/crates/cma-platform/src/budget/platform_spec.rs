@@ -70,5 +70,21 @@ pub open spec fn platform_valid_rule(
     if valid { result == Ok(()) } else { result == Err(BudgetError::InvalidPolicy) }
 }
 
+pub open spec fn cloud_wire_fields_rule(policy: &CloudSpendPolicy, fields: (u64, u64)) -> bool {
+    fields.0 == policy.run_rate_units_per_day
+        && fields.1 == policy.max_observation_age_seconds
+}
+
+pub open spec fn cloud_from_wire_fields_rule(rate: u64, age: u64, policy: &CloudSpendPolicy) -> bool {
+    policy.run_rate_units_per_day == rate && policy.max_observation_age_seconds == age
+}
+
+pub open spec fn levels_wire_fields_rule(levels: &SpendLevels, fields: (u64, u64, u64)) -> bool {
+    fields.0 == levels.warning && fields.1 == levels.stop && fields.2 == levels.disposable
+}
+
+pub open spec fn levels_from_wire_fields_rule(warning: u64, stop: u64, disposable: u64, levels: &SpendLevels) -> bool {
+    levels.warning == warning && levels.stop == stop && levels.disposable == disposable
+}
 
 }

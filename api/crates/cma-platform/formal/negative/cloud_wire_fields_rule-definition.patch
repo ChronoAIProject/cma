@@ -1,0 +1,6 @@
+--- a/src/budget/platform_spec.rs
++++ b/src/budget/platform_spec.rs
+@@ -74,3 +74,2 @@
+     fields.0 == policy.run_rate_units_per_day
+-        && fields.1 == policy.max_observation_age_seconds
+ }

@@ -1,0 +1,8 @@
+--- a/src/budget/platform.rs
++++ b/src/budget/platform.rs
+@@ -115,4 +115,4 @@
+     (
++        policy.max_observation_age_seconds,
+         policy.run_rate_units_per_day,
+-        policy.max_observation_age_seconds,
+     )

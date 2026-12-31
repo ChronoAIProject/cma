@@ -109,3 +109,36 @@ pub fn validate_platform_values(policy: &PlatformBudgetPolicy) -> Result<(), Bud
     }
     Ok(())
 }
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures cloud_wire_fields_rule(policy, result)))]
+pub fn cloud_wire_fields(policy: &CloudSpendPolicy) -> (u64, u64) {
+    (
+        policy.run_rate_units_per_day,
+        policy.max_observation_age_seconds,
+    )
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures cloud_from_wire_fields_rule(run_rate_units_per_day, max_observation_age_seconds, &result)))]
+pub fn cloud_from_wire_fields(
+    run_rate_units_per_day: u64,
+    max_observation_age_seconds: u64,
+) -> CloudSpendPolicy {
+    CloudSpendPolicy {
+        run_rate_units_per_day,
+        max_observation_age_seconds,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures levels_wire_fields_rule(levels, result)))]
+pub fn levels_wire_fields(levels: &SpendLevels) -> (u64, u64, u64) {
+    (levels.warning, levels.stop, levels.disposable)
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures levels_from_wire_fields_rule(warning, stop, disposable, &result)))]
+pub fn levels_from_wire_fields(warning: u64, stop: u64, disposable: u64) -> SpendLevels {
+    SpendLevels {
+        warning,
+        stop,
+        disposable,
+    }
+}

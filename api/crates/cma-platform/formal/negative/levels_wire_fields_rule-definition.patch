@@ -1,0 +1,7 @@
+--- a/src/budget/platform_spec.rs
++++ b/src/budget/platform_spec.rs
+@@ -82,3 +82,3 @@
+ pub open spec fn levels_wire_fields_rule(levels: &SpendLevels, fields: (u64, u64, u64)) -> bool {
+-    fields.0 == levels.warning && fields.1 == levels.stop && fields.2 == levels.disposable
++    fields.0 == levels.warning && fields.1 == levels.stop
+ }

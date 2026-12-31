@@ -1,0 +1,7 @@
+--- a/src/budget/platform.rs
++++ b/src/budget/platform.rs
+@@ -133,3 +133,3 @@
+ pub fn levels_wire_fields(levels: &SpendLevels) -> (u64, u64, u64) {
+-    (levels.warning, levels.stop, levels.disposable)
++    (levels.stop, levels.warning, levels.disposable)
+ }

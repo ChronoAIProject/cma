@@ -1,0 +1,9 @@
+--- a/src/budget/platform.rs
++++ b/src/budget/platform.rs
+@@ -126,4 +126,4 @@
+     CloudSpendPolicy {
+-        run_rate_units_per_day,
+-        max_observation_age_seconds,
++        run_rate_units_per_day: max_observation_age_seconds,
++        max_observation_age_seconds: run_rate_units_per_day,
+     }

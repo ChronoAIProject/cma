@@ -4,7 +4,12 @@ use std::borrow::Cow;
 
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
-use super::{BudgetError, BudgetPolicy, CloudSpendPolicy, PlatformBudgetPolicy, SpendLevels};
+use super::{
+    platform::{
+        cloud_from_wire_fields, cloud_wire_fields, levels_from_wire_fields, levels_wire_fields,
+    },
+    BudgetError, BudgetPolicy, CloudSpendPolicy, PlatformBudgetPolicy, SpendLevels,
+};
 
 #[derive(Serialize, Deserialize)]
 #[serde(rename = "BudgetPolicy", deny_unknown_fields)]
@@ -109,24 +114,25 @@ struct CloudSpendPolicyWire {
 }
 
 impl Serialize for CloudSpendPolicy {
-    // Open proof — Prove the field-by-field projection before calling the Serde serializer.
+    // formal: blocked — Serde writes the existing cloud policy record from the exact fields. | budget::platform::cloud_wire_fields
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let (run_rate_units_per_day, max_observation_age_seconds) = cloud_wire_fields(self);
         CloudSpendPolicyWire {
-            run_rate_units_per_day: self.run_rate_units_per_day,
-            max_observation_age_seconds: self.max_observation_age_seconds,
+            run_rate_units_per_day,
+            max_observation_age_seconds,
         }
         .serialize(serializer)
     }
 }
 
 impl<'de> Deserialize<'de> for CloudSpendPolicy {
-    // Open proof — Prove the field-by-field projection from the Serde decoder result.
+    // formal: blocked — Serde supplies the existing cloud fields or returns its original codec error. | budget::platform::cloud_from_wire_fields
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let wire = CloudSpendPolicyWire::deserialize(deserializer)?;
-        Ok(Self {
-            run_rate_units_per_day: wire.run_rate_units_per_day,
-            max_observation_age_seconds: wire.max_observation_age_seconds,
-        })
+        Ok(cloud_from_wire_fields(
+            wire.run_rate_units_per_day,
+            wire.max_observation_age_seconds,
+        ))
     }
 }
 
@@ -139,26 +145,27 @@ struct SpendLevelsWire {
 }
 
 impl Serialize for SpendLevels {
-    // Open proof — Prove the field-by-field projection before calling the Serde serializer.
+    // formal: blocked — Serde writes the existing spend-level record from the exact fields. | budget::platform::levels_wire_fields
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let (warning, stop, disposable) = levels_wire_fields(self);
         SpendLevelsWire {
-            warning: self.warning,
-            stop: self.stop,
-            disposable: self.disposable,
+            warning,
+            stop,
+            disposable,
         }
         .serialize(serializer)
     }
 }
 
 impl<'de> Deserialize<'de> for SpendLevels {
-    // Open proof — Prove the field-by-field projection from the Serde decoder result.
+    // formal: blocked — Serde supplies the existing level fields or returns its original codec error. | budget::platform::levels_from_wire_fields
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let wire = SpendLevelsWire::deserialize(deserializer)?;
-        Ok(Self {
-            warning: wire.warning,
-            stop: wire.stop,
-            disposable: wire.disposable,
-        })
+        Ok(levels_from_wire_fields(
+            wire.warning,
+            wire.stop,
+            wire.disposable,
+        ))
     }
 }
 

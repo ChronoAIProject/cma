@@ -1,0 +1,7 @@
+--- a/src/budget/platform_spec.rs
++++ b/src/budget/platform_spec.rs
+@@ -86,3 +86,3 @@
+ pub open spec fn levels_from_wire_fields_rule(warning: u64, stop: u64, disposable: u64, levels: &SpendLevels) -> bool {
+-    levels.warning == warning && levels.stop == stop && levels.disposable == disposable
++    levels.warning == warning && levels.stop == stop
+ }

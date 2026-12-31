@@ -1,0 +1,9 @@
+--- a/src/budget/platform.rs
++++ b/src/budget/platform.rs
+@@ -140,4 +140,4 @@
+         warning,
+-        stop,
+-        disposable,
++        stop: disposable,
++        disposable: stop,
+     }

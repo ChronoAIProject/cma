@@ -1,0 +1,7 @@
+--- a/src/budget/platform_spec.rs
++++ b/src/budget/platform_spec.rs
+@@ -78,3 +78,3 @@
+ pub open spec fn cloud_from_wire_fields_rule(rate: u64, age: u64, policy: &CloudSpendPolicy) -> bool {
+-    policy.run_rate_units_per_day == rate && policy.max_observation_age_seconds == age
++    policy.run_rate_units_per_day == rate
+ }

@@ -110,4 +110,40 @@ pub fn check_requested_model_admission(policy: &cma_platform::budget::RequestMod
     assert(accepted == Ok(()));
 }
 
+pub fn check_cloud_wire_fields(rate: u64, age: u64) {
+    use cma_platform::budget::{platform::cloud_wire_fields, CloudSpendPolicy};
+
+    let fields = cloud_wire_fields(&CloudSpendPolicy {run_rate_units_per_day: rate, max_observation_age_seconds: age});
+    assert(fields.0 == rate && fields.1 == age); // checks budget::platform::cloud_wire_fields_rule as cloud_wire_fields with shared_budget::check_cloud_wire_fields in budget_policy_wire_fields_keep_their_names_order_and_optionality
+    let literal = cloud_wire_fields(&CloudSpendPolicy {run_rate_units_per_day: 23, max_observation_age_seconds: 17});
+    assert(literal == (23, 17));
+}
+
+pub fn check_cloud_from_wire_fields(rate: u64, age: u64) {
+    use cma_platform::budget::platform::cloud_from_wire_fields;
+
+    let policy = cloud_from_wire_fields(rate, age);
+    assert(policy.run_rate_units_per_day == rate && policy.max_observation_age_seconds == age); // checks budget::platform::cloud_from_wire_fields_rule as cloud_from_wire_fields with shared_budget::check_cloud_from_wire_fields in budget_policy_wire_fields_keep_their_names_order_and_optionality
+    let literal = cloud_from_wire_fields(23, 17);
+    assert(literal.run_rate_units_per_day == 23 && literal.max_observation_age_seconds == 17);
+}
+
+pub fn check_levels_wire_fields(warning: u64, stop: u64, disposable: u64) {
+    use cma_platform::budget::{platform::levels_wire_fields, SpendLevels};
+
+    let fields = levels_wire_fields(&SpendLevels {warning, stop, disposable});
+    assert(fields == (warning, stop, disposable)); // checks budget::platform::levels_wire_fields_rule as levels_wire_fields with shared_budget::check_levels_wire_fields in budget_policy_wire_fields_keep_their_names_order_and_optionality
+    let literal = levels_wire_fields(&SpendLevels {warning: 14, stop: 32, disposable: 58});
+    assert(literal == (14, 32, 58));
+}
+
+pub fn check_levels_from_wire_fields(warning: u64, stop: u64, disposable: u64) {
+    use cma_platform::budget::platform::levels_from_wire_fields;
+
+    let levels = levels_from_wire_fields(warning, stop, disposable);
+    assert(levels.warning == warning && levels.stop == stop && levels.disposable == disposable); // checks budget::platform::levels_from_wire_fields_rule as levels_from_wire_fields with shared_budget::check_levels_from_wire_fields in budget_policy_wire_fields_keep_their_names_order_and_optionality
+    let literal = levels_from_wire_fields(14, 32, 58);
+    assert(literal.warning == 14 && literal.stop == 32 && literal.disposable == 58);
+}
+
 }
