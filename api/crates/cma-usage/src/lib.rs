@@ -33,6 +33,10 @@ pub mod inventory_budget;
 pub mod inventory_linkage;
 pub mod limits;
 pub mod receipt_authority;
+#[allow(dead_code, reason = "used by the reporting storage feature")]
+mod receipt_query_plan;
+#[allow(dead_code, reason = "used by the reporting storage feature")]
+mod receipt_window;
 pub mod sandbox_metrics;
 pub mod sandbox_usage;
 pub mod sandbox_usage_evidence;
@@ -45,6 +49,7 @@ use cma_types::{SandboxId, SubjectId};
 mod store {
     pub mod allocation_buckets;
     pub mod mongo;
+    pub(super) mod measured_receipt;
     pub mod transaction_scope;
     pub(super) mod usage_reports;
 }
@@ -77,3 +82,6 @@ pub use store::usage_reports::read_reference_series;
 
 #[cfg(feature = "test-support")]
 pub use store::usage_reports::benchmark_ranked_projections;
+
+#[cfg(feature = "reporting")]
+pub use store::measured_receipt::{measured_receipt_at, MeasuredReceiptHistory};

@@ -48,6 +48,15 @@ draft = false
 
 [[package.metadata.cma.does]]
 check = "exports"
+text = "Discover the original measured receipt window and read its history under the caller snapshot."
+items = [
+    "measured_receipt_at", "MeasuredReceiptHistory", "MeasuredReceiptHistory::Error",
+    "MeasuredReceiptHistory::unavailable", "MeasuredReceiptHistory::corrupt",
+    "MeasuredReceiptHistory::decode", "MeasuredReceiptHistory::history",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
 text = "Read a measured Usage receipt under exact retained and live Sandbox authority in one snapshot."
 items = [
     "ALLOCATION_STATES", "ReceiptLiveOwner", "ReceiptLiveOwner::Absent",
