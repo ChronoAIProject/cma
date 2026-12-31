@@ -2932,6 +2932,54 @@ fn worker_caller_retains_owner_and_frozen_capability() {
 }
 
 #[test]
+fn existing_conversation_requires_all_three_reused_resources() {
+    use cma_sandbox_domain::first_message_shape::FirstMessageDelivery::{Completed, Queued};
+    use WorkerResourceAssignment::{Created, Pending, Reused};
+    let sandbox = Reused("sandbox");
+    let workspace = Reused("workspace");
+    let agent = Reused("agent");
+    assert_eq!(
+        worker_existing_conversation_slots(sandbox, workspace, agent, Completed),
+        Some(("sandbox", "workspace", "agent"))
+    );
+    assert_eq!(
+        worker_existing_conversation_slots(sandbox, workspace, agent, Queued),
+        None
+    );
+    assert_eq!(
+        worker_existing_conversation_slots(sandbox, Created("workspace"), agent, Completed),
+        None
+    );
+    assert_eq!(
+        worker_existing_conversation_slots(Pending::<&str>, workspace, agent, Completed),
+        None
+    );
+}
+
+#[test]
+fn cached_context_requires_the_exact_launch_revision_and_conversation() {
+    let original = || FrozenContextKeyView {
+        launch: "launch",
+        frozen_revision: "revision",
+        existing: Some(("sandbox", "workspace", "agent")),
+    };
+    let mut observed = original();
+    assert!(worker_frozen_context_key_matches(original(), observed));
+    observed = original();
+    observed.frozen_revision = "foreign";
+    assert!(!worker_frozen_context_key_matches(original(), observed));
+    observed = original();
+    observed.launch = "foreign";
+    assert!(!worker_frozen_context_key_matches(original(), observed));
+    observed = original();
+    observed.existing = Some(("sandbox", "workspace", "foreign"));
+    assert!(!worker_frozen_context_key_matches(original(), observed));
+    observed = original();
+    observed.existing = None;
+    assert!(!worker_frozen_context_key_matches(original(), observed));
+}
+
+#[test]
 fn launch_gates_and_replay_preserve_typed_refusals() {
     use cma_trigger::rules::*;
     use layer2_core::trigger_domain::LaunchServiceError as E;

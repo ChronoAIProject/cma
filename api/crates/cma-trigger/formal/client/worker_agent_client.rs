@@ -25,6 +25,7 @@ use cma_trigger::rules::{
     SandboxOriginView, SandboxProfileView, worker_sandbox_profile_matches,
     worker_reviving_sandbox_can_resume,
     worker_caller_authority, WorkerLaunchAuthority,
+    worker_existing_conversation_slots, worker_frozen_context_key_matches, FrozenContextKeyView,
     AgentCreationRoute, AgentFinishAction, AgentFinishState, AgentProfileContentView, AgentWaitAction, LaunchProfilePin,
     RepeatPolicy,
 };
@@ -315,6 +316,37 @@ pub fn check_worker_assigned_resource(assignment: WorkerResourceAssignment<u32>)
     assert(created == Some((29, false)));
     let pending = worker_assigned_resource(WorkerResourceAssignment::<u32>::Pending);
     assert(pending is None);
+}
+
+pub fn check_worker_existing_conversation_slots(
+    sandbox: WorkerResourceAssignment<u32>, workspace: WorkerResourceAssignment<u32>,
+    agent: WorkerResourceAssignment<u32>, delivery: FirstMessageDelivery,
+) {
+    use WorkerResourceAssignment::{Created, Reused};
+    let original = worker_existing_conversation_slots(Reused(7u32), Reused(19u32), Reused(23u32), FirstMessageDelivery::Completed);
+    let current = worker_existing_conversation_slots(sandbox, workspace, agent, delivery);
+    assert(original == Some((7, 19, 23)) && match (sandbox, workspace, agent) { (Reused(sandbox), Reused(workspace), Reused(agent)) => delivery is Completed ==> current == Some((sandbox, workspace, agent)), _ => current is None }); // checks worker_existing_conversation_slots_result with check_worker_existing_conversation_slots in existing_conversation_requires_all_three_reused_resources
+    let created = worker_existing_conversation_slots(Reused(7u32), Created(19u32), Reused(23u32), FirstMessageDelivery::Completed);
+    assert(created is None);
+    let queued = worker_existing_conversation_slots(Reused(7u32), Reused(19u32), Reused(23u32), FirstMessageDelivery::Queued);
+    assert(queued is None);
+}
+
+pub fn check_worker_frozen_context_key(expected: FrozenContextKeyView, observed: FrozenContextKeyView) {
+    proof {
+        reveal_strlit("agent");
+        reveal_strlit("foreign");
+    }
+    let original = FrozenContextKeyView { launch: "launch", frozen_revision: "revision", existing: Some(("sandbox", "workspace", "agent")) };
+    let foreign = FrozenContextKeyView { launch: "launch", frozen_revision: "revision", existing: Some(("sandbox", "workspace", "foreign")) };
+    let crossed = worker_frozen_context_key_matches(original, foreign);
+    assert(!crossed); // checks worker_frozen_context_key_result with check_worker_frozen_context_key in cached_context_requires_the_exact_launch_revision_and_conversation
+    let initial = FrozenContextKeyView { launch: "launch", frozen_revision: "revision", existing: None };
+    let retained = FrozenContextKeyView { launch: "launch", frozen_revision: "revision", existing: None };
+    let matches = worker_frozen_context_key_matches(initial, retained);
+    assert(matches);
+    let same = worker_frozen_context_key_matches(expected, observed);
+    assert(same ==> expected.launch@ == observed.launch@ && expected.frozen_revision@ == observed.frozen_revision@);
 }
 
 pub fn check_worker_resolve_sandbox(recorded: Option<WorkerEffectKind>, assignment: WorkerResourceAssignment<u32>) {

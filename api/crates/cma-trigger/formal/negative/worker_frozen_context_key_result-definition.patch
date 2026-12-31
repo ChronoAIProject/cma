@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -933,3 +933,3 @@
+     };
+-    &&& same ==> cached.launch@ == requested.launch@ && cached.frozen_revision@ == requested.frozen_revision@ && same_target
++    &&& same ==> cached.launch@ == requested.launch@ && cached.frozen_revision@ == requested.frozen_revision@
+     &&& cached.launch@ == requested.launch@ && cached.frozen_revision@ == requested.frozen_revision@ && same_target ==> same

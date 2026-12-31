@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -2723,3 +2723,3 @@
+             WorkerResourceAssignment::Reused(agent),
+-            FirstMessageDelivery::Completed,
++            FirstMessageDelivery::Queued,
+         ) => Some((sandbox, workspace, agent)),

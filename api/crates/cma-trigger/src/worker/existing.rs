@@ -1,11 +1,11 @@
 use layer2_core::profiles::{
     content_digest, AgentProfileRef, SandboxProfileRef, WorkspaceProfileRef,
 };
-use layer2_core::sandbox::{AgentOrigin, FirstMessageDelivery};
-use layer2_core::trigger_domain::{Launch, ResolvedResource, TriggerTarget};
+use layer2_core::sandbox::AgentOrigin;
+use layer2_core::trigger_domain::{Launch, TriggerTarget};
 
 use super::agent::valid_creation_key;
-use super::support::{missing_resource, valid_origin_id};
+use super::support::{existing_conversation_slots, missing_resource, valid_origin_id};
 use super::{LaunchResourceError, LaunchWorker};
 
 impl LaunchWorker {
@@ -14,21 +14,9 @@ impl LaunchWorker {
         launch: &Launch,
         machine: bool,
     ) -> Result<Option<TriggerTarget>, LaunchResourceError> {
-        let (
-            ResolvedResource::Reused(sandbox_id),
-            ResolvedResource::Reused(workspace_id),
-            ResolvedResource::Reused(agent_id),
-        ) = (
-            &launch.resolution.sandbox,
-            &launch.resolution.workspace,
-            &launch.resolution.agent,
-        )
-        else {
+        let Some((sandbox_id, workspace_id, agent_id)) = existing_conversation_slots(launch) else {
             return Ok(None);
         };
-        if launch.first_message != FirstMessageDelivery::Completed {
-            return Ok(None);
-        }
         let agent = self
             .resources
             .agent(agent_id)

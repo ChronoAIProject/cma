@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -2747,3 +2747,3 @@
+             (Some((sandbox, workspace, agent)), Some((req_sandbox, req_workspace, req_agent))) => {
+-                sandbox == req_sandbox && workspace == req_workspace && agent == req_agent
++                sandbox == req_sandbox && workspace == req_workspace
+             }

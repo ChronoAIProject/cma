@@ -1,8 +1,10 @@
 use crate::rules::{
     failure_disposition, frozen_launch_inputs, retry_delay_seconds, worker_caller_authority,
-    worker_effect_result_id, worker_fence, worker_origin_text_allowed,
-    worker_service_repair_observation, FailureDisposition, FrozenProfileObservation,
-    WorkerEffectKind, WorkerLaunchAuthority, WorkerServiceRepair, WorkerServiceStatus,
+    worker_effect_result_id, worker_existing_conversation_slots, worker_fence,
+    worker_frozen_context_key_matches, worker_origin_text_allowed,
+    worker_service_repair_observation, FailureDisposition, FrozenContextKeyView,
+    FrozenProfileObservation, WorkerEffectKind, WorkerLaunchAuthority, WorkerServiceRepair,
+    WorkerServiceStatus,
 };
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
@@ -28,6 +30,18 @@ pub(super) fn resource_assignment<T>(
         ResolvedResource::Reused(id) => WorkerResourceAssignment::Reused(id),
         ResolvedResource::Created(id) => WorkerResourceAssignment::Created(id),
     }
+}
+
+// formal: core — Select the three original reused IDs only on a completed first message. | rules::worker_existing_conversation_slots
+pub(super) fn existing_conversation_slots(
+    launch: &Launch,
+) -> Option<(&SandboxId, &WorkspaceId, &AgentId)> {
+    worker_existing_conversation_slots(
+        resource_assignment(&launch.resolution.sandbox),
+        resource_assignment(&launch.resolution.workspace),
+        resource_assignment(&launch.resolution.agent),
+        launch.first_message,
+    )
 }
 
 // formal: core — Observe the exact returned IDs and service states before authorizing a refresh. | rules::worker_service_repair_observation
@@ -58,7 +72,6 @@ pub(super) struct FrozenContextCache {
     value: Option<(FrozenContextKey, Arc<FrozenLaunchContext>)>,
 }
 
-#[derive(PartialEq, Eq)]
 struct FrozenContextKey {
     launch_id: layer2_core::LaunchId,
     revision_digest: String,
@@ -66,25 +79,25 @@ struct FrozenContextKey {
 }
 
 impl FrozenContextKey {
+    // formal: core — Capture the original Launch ID, revision and checked existing conversation slots. | rules::worker_existing_conversation_slots
     fn for_launch(launch: &Launch) -> Self {
-        let existing = match (
-            &launch.resolution.sandbox,
-            &launch.resolution.workspace,
-            &launch.resolution.agent,
-            launch.first_message,
-        ) {
-            (
-                ResolvedResource::Reused(sandbox),
-                ResolvedResource::Reused(workspace),
-                ResolvedResource::Reused(agent),
-                layer2_core::sandbox::FirstMessageDelivery::Completed,
-            ) => Some((sandbox.clone(), workspace.clone(), agent.clone())),
-            _ => None,
-        };
         Self {
             launch_id: launch.id.clone(),
             revision_digest: launch.revision_digest.clone(),
-            existing,
+            existing: existing_conversation_slots(launch).map(|(sandbox, workspace, agent)| {
+                (sandbox.clone(), workspace.clone(), agent.clone())
+            }),
+        }
+    }
+
+    // formal: no decision — Borrow all original fields of the stored cache key.
+    fn view(&self) -> FrozenContextKeyView<'_> {
+        FrozenContextKeyView {
+            launch: self.launch_id.as_str(),
+            frozen_revision: &self.revision_digest,
+            existing: self.existing.as_ref().map(|(sandbox, workspace, agent)| {
+                (sandbox.as_str(), workspace.as_str(), agent.as_str())
+            }),
         }
     }
 }
@@ -164,6 +177,7 @@ impl FrozenLaunchContext {
 }
 
 impl LaunchWorker {
+    // formal: core — Reuse an exact frozen context or validate a fresh one before returning it. | rules::worker_frozen_context_key_matches
     pub(super) async fn cached_frozen_context(
         &self,
         launch: Launch,
@@ -172,7 +186,7 @@ impl LaunchWorker {
     ) -> Result<Option<(Launch, Arc<FrozenLaunchContext>)>, LaunchWorkerError> {
         let key = FrozenContextKey::for_launch(&launch);
         if let Some((cached_key, context)) = &cache.value {
-            if *cached_key == key {
+            if worker_frozen_context_key_matches(cached_key.view(), key.view()) {
                 // Exact inputs remain cached within this scheduled run. New
                 // catalogue effects serialize at admission; a terminal refusal
                 // rechecks publisher erasure before it is settled.

@@ -909,6 +909,32 @@ pub open spec fn worker_service_repair_observation_result<T>(
     }
 }
 
+pub open spec fn worker_existing_conversation_slots_result<S, W, A>(
+    sandbox: WorkerResourceAssignment<S>, workspace: WorkerResourceAssignment<W>,
+    agent: WorkerResourceAssignment<A>, delivery: FirstMessageDelivery, target: Option<(S, W, A)>,
+) -> bool {
+    let retained = sandbox is Reused && workspace is Reused && agent is Reused && delivery is Completed;
+    &&& (target is Some) == retained
+    &&& match (sandbox, workspace, agent) {
+        (WorkerResourceAssignment::Reused(s), WorkerResourceAssignment::Reused(w), WorkerResourceAssignment::Reused(a)) =>
+            retained ==> target == Some((s, w, a)),
+        _ => true,
+    }
+}
+
+pub open spec fn worker_frozen_context_key_result(
+    cached: FrozenContextKeyView, requested: FrozenContextKeyView, same: bool,
+) -> bool {
+    let same_target = match (cached.existing, requested.existing) {
+        (None, None) => true,
+        (Some((s, w, a)), Some((other_s, other_w, other_a))) =>
+            s@ == other_s@ && w@ == other_w@ && a@ == other_a@,
+        _ => false,
+    };
+    &&& same ==> cached.launch@ == requested.launch@ && cached.frozen_revision@ == requested.frozen_revision@ && same_target
+    &&& cached.launch@ == requested.launch@ && cached.frozen_revision@ == requested.frozen_revision@ && same_target ==> same
+}
+
 pub open spec fn worker_resolve_sandbox_result<T>(
     recorded: Option<WorkerEffectKind>, assignment: WorkerResourceAssignment<T>,
     action: ResolveSandboxAction<T>,

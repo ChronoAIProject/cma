@@ -2708,6 +2708,49 @@ pub enum ResolveSandboxAction<T> {
     Refuse,
 }
 
+// Rule — A completed existing conversation keeps its three original reused IDs.
+#[cfg_attr(verus_keep_ghost, verus_spec(target => ensures worker_existing_conversation_slots_result(sandbox, workspace, agent, delivery, target)))]
+pub fn worker_existing_conversation_slots<S, W, A>(
+    sandbox: WorkerResourceAssignment<S>,
+    workspace: WorkerResourceAssignment<W>,
+    agent: WorkerResourceAssignment<A>,
+    delivery: FirstMessageDelivery,
+) -> Option<(S, W, A)> {
+    match (sandbox, workspace, agent, delivery) {
+        (
+            WorkerResourceAssignment::Reused(sandbox),
+            WorkerResourceAssignment::Reused(workspace),
+            WorkerResourceAssignment::Reused(agent),
+            FirstMessageDelivery::Completed,
+        ) => Some((sandbox, workspace, agent)),
+        _ => None,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct FrozenContextKeyView<'a> {
+    pub launch: &'a str,
+    pub frozen_revision: &'a str,
+    pub existing: Option<(&'a str, &'a str, &'a str)>,
+}
+
+// Rule — Reuse cached context only for the same Launch, revision and complete existing conversation target.
+#[cfg_attr(verus_keep_ghost, verus_spec(same => ensures worker_frozen_context_key_result(cached, requested, same)))]
+pub fn worker_frozen_context_key_matches(
+    cached: FrozenContextKeyView<'_>,
+    requested: FrozenContextKeyView<'_>,
+) -> bool {
+    cached.launch == requested.launch
+        && cached.frozen_revision == requested.frozen_revision
+        && match (cached.existing, requested.existing) {
+            (None, None) => true,
+            (Some((sandbox, workspace, agent)), Some((req_sandbox, req_workspace, req_agent))) => {
+                sandbox == req_sandbox && workspace == req_workspace && agent == req_agent
+            }
+            _ => false,
+        }
+}
+
 // Rule — Resume a retained Sandbox operation first. Revival and reused observation both retain the exact original Sandbox ID.
 #[cfg_attr(verus_keep_ghost, verus_spec(action => ensures worker_resolve_sandbox_result(recorded, assignment, action)))]
 pub fn worker_resolve_sandbox<T>(
