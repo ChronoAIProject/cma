@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/receiver_incarnation_rules.rs
++++ b/src/sandbox_transactions/receiver_incarnation_rules.rs
+@@ -241,5 +241,5 @@
+     operation.is_sandbox
+         && proposed.operation_id == operation.operation_id
+-        && proposed.member == operation.owner_member
++        && proposed.member == proposed.member
+         && unsigned_value(proposed.operation_fence) == Some(operation.fence)
+         && matches!(

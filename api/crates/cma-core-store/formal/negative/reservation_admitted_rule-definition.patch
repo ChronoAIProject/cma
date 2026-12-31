@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/receiver_incarnation_rules_spec.rs
++++ b/src/sandbox_transactions/receiver_incarnation_rules_spec.rs
+@@ -119,5 +119,5 @@
+         &&& proposed.runtime_id@.len() > 0
+     };
+-    if held { valid_home.ensures((proposed.home_identity,), admitted) } else { !admitted }
++    if held { valid_home.ensures((proposed.home_identity,), admitted) } else { true }
+ }
+ 
