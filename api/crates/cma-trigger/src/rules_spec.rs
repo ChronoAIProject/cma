@@ -1261,7 +1261,7 @@ pub open spec fn nyxid_catalog_guidance_result(existing: Option<&str>, slug: &st
 pub open spec fn worker_record_existing_ready_result<T>(
     existing: bool, record: &Option<T>, use_existing: bool,
 ) -> bool {
-    use_existing == (existing && *record is None)
+    use_existing == (existing && (*record) is None)
 }
 
 pub open spec fn worker_message_observation_result<T, E>(

@@ -35,8 +35,8 @@ pub fn check_worker_legacy_message_refusal(binding: Option<Result<(), u8>>) {
     assert(untrusted == (false, 42)); // checks worker_legacy_message_refusal_result with check_worker_legacy_message_refusal in worker_legacy_refusal_keeps_binding_validation
     let absent = worker_legacy_message_refusal(None::<Result<(), u8>>, 11u8, 42u8);
     assert(absent == (false, 42));
-    let trusted = worker_legacy_message_refusal(Some(Ok::<(), u8>(())), 11u8, 42u8);
-    assert(trusted == (true, 11));
+    let verified = worker_legacy_message_refusal(Some(Ok::<(), u8>(())), 11u8, 42u8);
+    assert(verified == (true, 11));
     let current = worker_legacy_message_refusal(binding, 11u8, 42u8);
     assert(current.0 == (binding is Some && binding->0 is Ok));
 }
