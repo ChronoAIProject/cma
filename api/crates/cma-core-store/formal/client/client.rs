@@ -700,6 +700,8 @@ mod control_lineage_fence_client;
 mod agent_admission_client;
 mod admission_records_client;
 mod admission_commit_client;
+mod admission_errors_client;
+mod cancel_output_revisions_client;
 mod control_retry_client;
 mod runtime_attachment_client;
 mod restart_dispatch_client;
