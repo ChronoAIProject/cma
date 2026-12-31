@@ -9,7 +9,6 @@ pub(crate) use control::{prestop, process_drain};
 mod file_identity;
 mod file_read;
 mod forward;
-mod handoff_recovery;
 mod http;
 mod live;
 mod relay_diagnostics;

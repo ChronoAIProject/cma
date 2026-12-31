@@ -1,54 +1,101 @@
-use super::*;
-use axum::{extract::Request, middleware::Next, response::Response};
+//! Scope a proven owner handoff to its original request deadline.
+
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+include!("handoff_recovery_spec.rs");
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RecoveryAction {
+    OwnerNotReady,
+    CheckAccess,
+    ReturnRefusal,
+    DispatchRead,
+    DispatchEdit,
+}
+
+// Rule — A fresh readiness observation alone determines whether to read public authorization.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures before_access_rule(ready, result)))]
+pub fn before_access(ready: bool) -> RecoveryAction {
+    if ready {
+        RecoveryAction::CheckAccess
+    } else {
+        RecoveryAction::OwnerNotReady
+    }
+}
+
+// Rule — An access refusal takes precedence. Only an authorized request carrying the original edit target inserts it.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures after_access_rule(authorized, write_target, result)))]
+pub fn after_access(authorized: bool, write_target: bool) -> RecoveryAction {
+    if !authorized {
+        RecoveryAction::ReturnRefusal
+    } else if write_target {
+        RecoveryAction::DispatchEdit
+    } else {
+        RecoveryAction::DispatchRead
+    }
+}
+
+use axum::{extract::Request, http::StatusCode, middleware::Next, response::Response};
+use futures_util::future::BoxFuture;
 use layer2_core::sandbox::agent_filesystem::FileWriteTarget;
-use relay_diagnostics::{RecoveryTrigger, RelayDiagnostic};
 use tokio::time::Instant;
 
-pub(super) struct Recovery<'a> {
-    pub permit: capacity::Permit,
+/// The application owns readiness, reauthorization, diagnostics and the local permit.
+pub trait RecoveryPort: Sync {
+    type Permit;
+
+    fn ready(&self) -> bool;
+    fn authorize<'a>(
+        &'a self,
+        request: &'a Request,
+    ) -> BoxFuture<'a, Result<Option<FileWriteTarget>, Response>>;
+    fn unavailable(&self) -> Response;
+    fn deadline_elapsed(&self) -> Response;
+    fn record(&self, status: Option<StatusCode>);
+    fn retain(&self, response: Response, permit: Self::Permit, deadline: Instant) -> Response;
+}
+
+pub struct Recovery<P> {
+    pub permit: P,
     pub deadline: Instant,
-    pub diagnostic: Option<&'a RelayDiagnostic>,
-    pub trigger: RecoveryTrigger,
     pub write_target: Option<FileWriteTarget>,
 }
 
-impl Recovery<'_> {
-    pub(super) async fn run(
+impl<P> Recovery<P> {
+    // formal: core — Keep the coordinator read and authorization in one deadline and route the original request and target only after access succeeds. | handoff_recovery::after_access
+    pub async fn run(
         self,
-        relay: &Relay,
-        id: &AgentId,
+        destination: &impl RecoveryPort<Permit = P>,
         mut request: Request,
         next: Next,
     ) -> Response {
         let Self {
             permit,
             deadline,
-            diagnostic,
-            trigger,
             write_target,
         } = self;
-        if let Some(diagnostic) = diagnostic {
-            diagnostic.recovery(trigger, None);
-        }
+        destination.record(None);
         let response = tokio::time::timeout_at(deadline, async {
-            if !relay.coordinator.is_ready() {
-                return http::unavailable_with(diagnostic, Refusal::CoordinatorNotReady);
+            if before_access(destination.ready()) == RecoveryAction::OwnerNotReady {
+                return destination.unavailable();
             }
-            if let Err(refusal) =
-                http::authorize_public(relay, id, &request, diagnostic, None, false).await
-            {
-                return refusal;
-            }
-            if let Some(target) = write_target {
-                request.extensions_mut().insert(target);
+            let access = destination.authorize(&request).await;
+            let plan = after_access(access.is_ok(), write_target.is_some());
+            match (plan, access, write_target) {
+                (RecoveryAction::ReturnRefusal, Err(response), _) => return response,
+                (RecoveryAction::DispatchEdit, Ok(_), Some(target)) => {
+                    request.extensions_mut().insert(target);
+                }
+                (RecoveryAction::DispatchRead, Ok(_), None) => {}
+                _ => unreachable!("recovery action must agree with observed inputs"),
             }
             next.run(request).await
         })
         .await
-        .unwrap_or_else(|_| http::unavailable_with(diagnostic, Refusal::HandoffRecoveryDeadline));
-        if let Some(diagnostic) = diagnostic {
-            diagnostic.recovery(trigger, Some(response.status()));
-        }
-        http::retain_until(response, permit, Some(deadline))
+        .unwrap_or_else(|_| destination.deadline_elapsed());
+        destination.record(Some(response.status()));
+        destination.retain(response, permit, deadline)
     }
 }

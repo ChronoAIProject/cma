@@ -12,6 +12,7 @@ include!("command_entry_client.rs");
 include!("execution_policy_client.rs");
 include!("failure_policy_client.rs");
 include!("file_write_client.rs");
+include!("handoff_recovery_client.rs");
 include!("ingress_client.rs");
 include!("observation_control_client.rs");
 include!("ownership_client.rs");

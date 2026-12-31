@@ -15,6 +15,8 @@ pub mod failure_policy;
 #[doc(hidden)]
 pub mod file_write;
 #[doc(hidden)]
+pub mod handoff_recovery;
+#[doc(hidden)]
 pub mod ingress;
 pub mod media_continuations;
 #[doc(hidden)]

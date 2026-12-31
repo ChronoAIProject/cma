@@ -6,6 +6,7 @@ use axum::{
     middleware::Next,
     response::{IntoResponse, Response},
 };
+use cma_conversation_service::handoff_recovery;
 use futures_util::{future::BoxFuture, StreamExt};
 use relay_diagnostics::{peer_live_forbidden, peer_live_refusal, RelayDiagnostic};
 
@@ -424,14 +425,76 @@ async fn route_request_inner(
         return handoff_recovery::Recovery {
             permit: slot,
             deadline,
-            diagnostic: diagnostic.as_ref(),
-            trigger,
             write_target,
         }
-        .run(&relay, &id, request, next)
+        .run(
+            &LocalRecovery {
+                relay: &relay,
+                id: &id,
+                diagnostic: diagnostic.as_ref(),
+                trigger,
+            },
+            request,
+            next,
+        )
         .await;
     }
     forward::finish(forwarded, slot, deadline, diagnostic.as_ref())
+}
+
+struct LocalRecovery<'a> {
+    relay: &'a Relay,
+    id: &'a AgentId,
+    diagnostic: Option<&'a RelayDiagnostic>,
+    trigger: relay_diagnostics::RecoveryTrigger,
+}
+
+impl handoff_recovery::RecoveryPort for LocalRecovery<'_> {
+    type Permit = capacity::Permit;
+
+    fn ready(&self) -> bool {
+        self.relay.coordinator.is_ready()
+    }
+
+    fn authorize<'a>(
+        &'a self,
+        request: &'a Request,
+    ) -> BoxFuture<
+        'a,
+        Result<Option<layer2_core::sandbox::agent_filesystem::FileWriteTarget>, Response>,
+    > {
+        Box::pin(authorize_public(
+            self.relay,
+            self.id,
+            request,
+            self.diagnostic,
+            None,
+            false,
+        ))
+    }
+
+    fn unavailable(&self) -> Response {
+        unavailable_with(self.diagnostic, Refusal::CoordinatorNotReady)
+    }
+
+    fn deadline_elapsed(&self) -> Response {
+        unavailable_with(self.diagnostic, Refusal::HandoffRecoveryDeadline)
+    }
+
+    fn record(&self, status: Option<StatusCode>) {
+        if let Some(diagnostic) = self.diagnostic {
+            diagnostic.recovery(self.trigger, status);
+        }
+    }
+
+    fn retain(
+        &self,
+        response: Response,
+        permit: Self::Permit,
+        deadline: tokio::time::Instant,
+    ) -> Response {
+        retain_until(response, permit, Some(deadline))
+    }
 }
 
 #[derive(Clone)]

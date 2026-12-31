@@ -1,0 +1,7 @@
+--- a/src/handoff_recovery_spec.rs
++++ b/src/handoff_recovery_spec.rs
+@@ -13,3 +13,3 @@
+     &&& (result is DispatchRead <==> authorized && !write_target)
+-    &&& (result is DispatchEdit <==> authorized && write_target)
++    &&& (result is DispatchEdit ==> authorized && write_target)
+ }

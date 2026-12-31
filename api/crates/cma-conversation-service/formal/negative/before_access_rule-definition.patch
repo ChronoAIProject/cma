@@ -1,0 +1,7 @@
+--- a/src/handoff_recovery_spec.rs
++++ b/src/handoff_recovery_spec.rs
+@@ -4,3 +4,3 @@
+     match result {
+-        RecoveryAction::OwnerNotReady => !ready,
++        RecoveryAction::OwnerNotReady => true,
+         RecoveryAction::CheckAccess => ready,

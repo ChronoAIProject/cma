@@ -1532,3 +1532,147 @@ fn public_streams_boundaries() {
     assert_eq!(continue_frames(true, 7), Some(7));
     assert_eq!(continue_frames(false, 7), None);
 }
+
+#[test]
+fn handoff_checks_owner_before_request_dispatch() {
+    use cma_conversation_service::handoff_recovery::{after_access, before_access, RecoveryAction};
+
+    assert_eq!(before_access(false), RecoveryAction::OwnerNotReady);
+    assert_eq!(before_access(true), RecoveryAction::CheckAccess);
+    assert_eq!(after_access(false, false), RecoveryAction::ReturnRefusal);
+    assert_eq!(after_access(false, true), RecoveryAction::ReturnRefusal);
+    assert_eq!(after_access(true, false), RecoveryAction::DispatchRead);
+    assert_eq!(after_access(true, true), RecoveryAction::DispatchEdit);
+}
+
+#[tokio::test(start_paused = true)]
+async fn recovery_observes_effect_order_and_retains_each_outcome_until_the_original_deadline() {
+    use axum::{
+        body::Body,
+        extract::Request,
+        http::StatusCode,
+        middleware::{from_fn, Next},
+        response::{IntoResponse, Response},
+        routing::get,
+        Router,
+    };
+    use cma_conversation_service::handoff_recovery::{Recovery, RecoveryPort};
+    use layer2_core::sandbox::agent_filesystem::FileWriteTarget;
+    use std::sync::{Arc, Mutex};
+    use tokio::time::{Duration, Instant};
+    use tower::ServiceExt;
+
+    struct Destination {
+        ready: bool,
+        allowed: bool,
+        stall: bool,
+        deadline: Instant,
+        events: Arc<Mutex<Vec<&'static str>>>,
+    }
+
+    impl RecoveryPort for Destination {
+        type Permit = u32;
+
+        fn ready(&self) -> bool {
+            self.events.lock().unwrap().push("ready");
+            self.ready
+        }
+
+        fn authorize<'a>(
+            &'a self,
+            _: &'a Request,
+        ) -> futures_util::future::BoxFuture<'a, Result<Option<FileWriteTarget>, Response>>
+        {
+            self.events.lock().unwrap().push("authorize");
+            Box::pin(async move {
+                if self.stall {
+                    return std::future::pending().await;
+                }
+                if self.allowed {
+                    Ok(None)
+                } else {
+                    Err(StatusCode::FORBIDDEN.into_response())
+                }
+            })
+        }
+
+        fn unavailable(&self) -> Response {
+            self.events.lock().unwrap().push("unavailable");
+            StatusCode::SERVICE_UNAVAILABLE.into_response()
+        }
+
+        fn deadline_elapsed(&self) -> Response {
+            self.events.lock().unwrap().push("deadline");
+            StatusCode::GATEWAY_TIMEOUT.into_response()
+        }
+
+        fn record(&self, status: Option<StatusCode>) {
+            self.events
+                .lock()
+                .unwrap()
+                .push(if status.is_some() { "finish" } else { "start" });
+        }
+
+        fn retain(&self, response: Response, permit: u32, deadline: Instant) -> Response {
+            assert_eq!(permit, 37);
+            assert_eq!(deadline, self.deadline);
+            self.events.lock().unwrap().push("retain");
+            response
+        }
+    }
+
+    for (ready, allowed, stall, status, event) in [
+        (
+            false,
+            true,
+            false,
+            StatusCode::SERVICE_UNAVAILABLE,
+            "unavailable",
+        ),
+        (true, false, false, StatusCode::FORBIDDEN, "authorize"),
+        (true, true, false, StatusCode::OK, "handler"),
+        (true, true, true, StatusCode::GATEWAY_TIMEOUT, "deadline"),
+    ] {
+        let events = Arc::new(Mutex::new(Vec::new()));
+        let trace = events.clone();
+        let deadline = Instant::now() + Duration::from_millis(100);
+        let port = Arc::new(Destination {
+            ready,
+            allowed,
+            stall,
+            deadline,
+            events: events.clone(),
+        });
+        let handler = Router::new()
+            .route(
+                "/",
+                get(move || async move {
+                    trace.lock().unwrap().push("handler");
+                    StatusCode::OK
+                }),
+            )
+            .layer(from_fn(move |request: Request, next: Next| {
+                let endpoint = port.clone();
+                async move {
+                    Recovery {
+                        permit: 37u32,
+                        deadline,
+                        write_target: None,
+                    }
+                    .run(endpoint.as_ref(), request, next)
+                    .await
+                }
+            }));
+        let response = handler.oneshot(Request::new(Body::empty())).await.unwrap();
+        assert_eq!(response.status(), status);
+        let recorded = events.lock().unwrap();
+        let expected = if !ready {
+            vec!["start", "ready", "unavailable", "finish", "retain"]
+        } else if !allowed {
+            vec!["start", "ready", "authorize", "finish", "retain"]
+        } else {
+            vec!["start", "ready", "authorize", event, "finish", "retain"]
+        };
+        assert_eq!(*recorded, expected);
+    }
+}

@@ -1,0 +1,7 @@
+--- a/src/handoff_recovery.rs
++++ b/src/handoff_recovery.rs
+@@ -30,3 +30,3 @@
+ pub fn after_access(authorized: bool, write_target: bool) -> RecoveryAction {
+-    if !authorized {
++    if authorized {
+         RecoveryAction::ReturnRefusal

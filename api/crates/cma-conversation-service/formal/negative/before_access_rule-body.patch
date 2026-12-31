@@ -1,0 +1,7 @@
+--- a/src/handoff_recovery.rs
++++ b/src/handoff_recovery.rs
+@@ -20,3 +20,3 @@
+ pub fn before_access(ready: bool) -> RecoveryAction {
+-    if ready {
++    if !ready {
+         RecoveryAction::CheckAccess
