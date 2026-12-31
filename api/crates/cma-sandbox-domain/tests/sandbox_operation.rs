@@ -138,6 +138,27 @@ fn generic_recovery_saves_preserve_original_authority() {
     assert!(save(Active, None).is_err());
     assert!(save(Retired, None).is_ok());
     assert!(save(Retiring, Some(&changed)).is_err());
+
+    let before_plan = serde_json::json!({
+        "inspection": {"steps": [{"method": "graceful", "evidence": [1, 2]}]}
+    });
+    let mut changed_plan = before_plan.clone();
+    changed_plan["inspection"]["steps"][0]["evidence"][1] = serde_json::json!(3);
+    let before_json = RecoveryRecord {
+        operation: "rotate", admitted: "now", sandbox: &sandbox, owner: &owner, profile: &profile,
+        revision: 1, digest: "profile", agents: &[], predecessor: None, proved_sandbox: &sandbox,
+        runtime: "runtime", generation: 3, reservation: None, observed: None, home: "home",
+        boot: None, absent: true, requires_quiescence: true, plan: &before_plan,
+        plan_digest: "digest", conversations: &[], receipt: None,
+    };
+    let changed_json = RecoveryRecord { plan: &changed_plan, ..before_json };
+    assert_eq!(before_json.plan_digest, changed_json.plan_digest);
+    assert!(recovery_save(
+        Active, Some(&before_json), Some(&before_json), None, None, true, true, serde_json::Value::eq,
+    ).is_ok());
+    assert!(recovery_save(
+        Active, Some(&before_json), Some(&changed_json), None, None, true, true, serde_json::Value::eq,
+    ).is_err());
 }
 
 #[test]
@@ -278,4 +299,75 @@ fn recovery_requires_the_exact_profile_and_home() {
     assert!(!header(None, false, &[]));
     assert!(!header(None, true, std::slice::from_ref(&proof)));
     assert!(header(Some("boot"), false, std::slice::from_ref(&proof)));
+}
+
+#[test]
+fn recovery_receipt_scan_at_the_supported_agent_limit() {
+    use std::hint::black_box;
+    use std::time::Instant;
+
+    use cma_sandbox_domain::rotation_records::SandboxRotationIdentity;
+    use cma_sandbox_domain::unpublished_recovery_records::{
+        SandboxRecoveryConversationProof, SandboxUnpublishedRecoveryProof,
+        SandboxUnpublishedRecoveryQuiescence, SandboxUnpublishedRecoveryState,
+    };
+    use cma_types::{AgentId, SandboxId, SandboxProfileId, SubjectId};
+
+    // A valid Sandbox admits at most 16 workspaces of 16 live Agents.
+    const LIMIT: usize = 16 * 16;
+    const SAMPLES: u32 = 32;
+    let prefix = "r".repeat(508);
+    let sandbox = SandboxId("sandbox".into());
+    let recovery = SandboxUnpublishedRecoveryState {
+        operation_id: "rotate".into(),
+        admitted_at: "2026-01-02T03:04:05Z".into(),
+        identity: SandboxRotationIdentity {
+            sandbox_id: sandbox.clone(),
+            owner: SubjectId::new("owner"),
+            profile_id: SandboxProfileId("profile".into()),
+            profile_revision: 1,
+            profile_digest: "b".repeat(64),
+            agents: vec![],
+        },
+        reserved_predecessor: None,
+        proof: Box::new(SandboxUnpublishedRecoveryProof {
+            sandbox_id: sandbox,
+            runtime_id: "runtime".into(),
+            runtime_generation: 3,
+            reserved_provision: None,
+            observed_provision_generation: None,
+            home_identity: "home".into(),
+            boot_id: Some("c".repeat(32)),
+            runtime_process_absent: false,
+            requires_native_quiescence: true,
+            provider_plan: serde_json::json!({"inspection": "native"}),
+            provider_plan_sha256: "a".repeat(64),
+            conversations: (0..LIMIT)
+                .map(|index| SandboxRecoveryConversationProof {
+                    agent_id: AgentId(format!("agt_fixture_{index:03}")),
+                    conversation_id: format!("{prefix}{index:04}"),
+                    history_sha256: "c".repeat(64),
+                })
+                .collect(),
+        }),
+        quiescence: None,
+    };
+    let receipt = SandboxUnpublishedRecoveryQuiescence {
+        operation_id: recovery.operation_id.clone(),
+        runtime_id: recovery.proof.runtime_id.clone(),
+        runtime_generation: recovery.proof.runtime_generation,
+        home_identity: recovery.proof.home_identity.clone(),
+        boot_id: recovery.proof.boot_id.clone(),
+        provider_plan_sha256: recovery.proof.provider_plan_sha256.clone(),
+        runtime_process_absent: true,
+        conversations: recovery.proof.conversations.iter().rev().cloned().collect(),
+        completed_at: recovery.admitted_at.clone(),
+    };
+
+    let start = Instant::now();
+    for _ in 0..SAMPLES {
+        assert_eq!(black_box(&recovery).validate_receipt(black_box(&receipt)), Ok(()));
+    }
+    eprintln!("recovery receipt scan: {LIMIT} rows, {SAMPLES} validations, {:?} mean",
+              start.elapsed() / SAMPLES);
 }
