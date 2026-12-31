@@ -1,5 +1,7 @@
 //! Decisions made from Agent and reconciliation operation facts.
 
+use cma_sandbox_domain::lease::ActiveOpLease;
+
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
@@ -181,33 +183,22 @@ pub fn retire_binding_hold(
     held_revision <= current_revision && exact_owner && handles && volumes && storage && claims
 }
 
-#[cfg_attr(verus_keep_ghost, verus_verify)]
-pub struct Custody<'a> {
-    pub operation: &'a str,
-    pub fence: u64,
-    pub originating_fence: u64,
-    pub owner_member: &'a str,
-    pub deadline_ms: i64,
-    pub lease_until_ms: i64,
-}
-
 // Rule — Retained turn custody is unchanged only for the same operation, kind, phase, fences, holder and deadline, allowing lease renewal in the forward direction only.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures turn_custody_rule(observed, current, same_kind_phase, result)))]
-pub fn turn_custody(
-    observed: Option<Custody<'_>>,
-    current: Option<Custody<'_>>,
-    same_kind_phase: bool,
-) -> bool {
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures turn_custody_rule(observed, current, result)))]
+pub fn turn_custody(observed: Option<&ActiveOpLease>, current: Option<&ActiveOpLease>) -> bool {
     match (observed, current) {
         (None, None) => true,
         (Some(observed), Some(current)) => {
-            same_kind_phase
-                && current.operation == observed.operation
+            let observed = observed.observe();
+            let current = current.observe();
+            current.id == observed.id
+                && current.kind as u8 == observed.kind as u8
+                && current.phase as u8 == observed.phase as u8
                 && current.fence == observed.fence
-                && current.originating_fence == observed.originating_fence
-                && current.owner_member == observed.owner_member
+                && current.origin == observed.origin
+                && current.owner == observed.owner
                 && current.deadline_ms == observed.deadline_ms
-                && current.lease_until_ms >= observed.lease_until_ms
+                && current.until_ms >= observed.until_ms
         }
         _ => false,
     }

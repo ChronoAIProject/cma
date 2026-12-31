@@ -143,48 +143,61 @@ fn retire_binding_hold_rule() {
 
 #[test]
 fn turn_custody_rule() {
-    let result = turn_custody(
-        Some(Custody {
-            operation: "op",
-            fence: 7,
-            originating_fence: 4,
-            owner_member: "member",
-            deadline_ms: 1000,
-            lease_until_ms: 900,
-        }),
-        Some(Custody {
-            operation: "op",
-            fence: 7,
-            originating_fence: 4,
-            owner_member: "member",
-            deadline_ms: 1000,
-            lease_until_ms: 899,
-        }),
-        true,
-    );
-    assert!(!result);
-    let result = turn_custody(
-        Some(Custody {
-            operation: "op",
-            fence: 7,
-            originating_fence: 4,
-            owner_member: "member",
-            deadline_ms: 1000,
-            lease_until_ms: 900,
-        }),
-        Some(Custody {
-            operation: "op",
-            fence: 7,
-            originating_fence: 4,
-            owner_member: "member",
-            deadline_ms: 1000,
-            lease_until_ms: 950,
-        }),
-        true,
-    );
-    assert!(result);
-    let result = turn_custody(None, None, false);
-    assert!(result);
+    use cma_sandbox_domain::lease::{ActiveOpLease, MajorOpKind, OpExecPhase};
+
+    let prior =
+        ActiveOpLease::successor(None, "prior".into(), MajorOpKind::Turn, "member".into(), 0)
+            .unwrap();
+    let observed = ActiveOpLease::successor(
+        Some(&prior),
+        "op".into(),
+        MajorOpKind::Turn,
+        "member".into(),
+        0,
+    )
+    .unwrap();
+    let compare = |current| turn_custody(Some(&observed), Some(current));
+    assert!(turn_custody(None, None));
+    assert!(!turn_custody(Some(&observed), None));
+    assert!(!turn_custody(None, Some(&observed)));
+    assert!(compare(&observed));
+
+    let mut renewed = observed.clone();
+    renewed.lease_until_ms += 50;
+    assert!(compare(&renewed));
+    assert!(!turn_custody(Some(&renewed), Some(&observed)));
+
+    let mut explicit = serde_json::to_value(&renewed).unwrap();
+    explicit["admitted_fence"] = observed.op_fence.into();
+    let explicit_origin: ActiveOpLease = serde_json::from_value(explicit.clone()).unwrap();
+    assert!(compare(&explicit_origin));
+
+    explicit["admitted_fence"] = prior.op_fence.into();
+    let wrong_origin: ActiveOpLease = serde_json::from_value(explicit).unwrap();
+    assert!(!compare(&wrong_origin));
+
+    let mut wrong_kind = renewed.clone();
+    wrong_kind.op_kind = MajorOpKind::StartAgent;
+    let mut wrong_phase = renewed.clone();
+    wrong_phase.phase = OpExecPhase::FencingRollback;
+    let mut wrong_operation = renewed.clone();
+    wrong_operation.op_id = "foreign".into();
+    let mut wrong_fence = renewed.clone();
+    wrong_fence.op_fence += 1;
+    let mut wrong_owner = renewed.clone();
+    wrong_owner.owner_member = "foreign".into();
+    let mut wrong_deadline = renewed;
+    wrong_deadline.deadline_at_ms += 1;
+    for changed in [
+        wrong_kind,
+        wrong_phase,
+        wrong_operation,
+        wrong_fence,
+        wrong_owner,
+        wrong_deadline,
+    ] {
+        assert!(!compare(&changed), "accepted changed custody: {changed:?}");
+    }
 }
 
 #[test]

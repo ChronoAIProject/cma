@@ -1,8 +1,7 @@
 //! Revalidate the retained prompt before publishing a reconnected receiver.
 use layer2_core::sandbox::{
-    lifecycle::ActiveOpLease, store::AgentConnectionRecoveryCandidate, Agent,
-    AgentOperationDelivery, AgentOperationIntent, AgentOperationRecord, AgentSettings, AgentStatus,
-    FirstMessageDelivery, FirstMessageRecord,
+    store::AgentConnectionRecoveryCandidate, Agent, AgentOperationDelivery, AgentOperationIntent,
+    AgentOperationRecord, AgentSettings, AgentStatus, FirstMessageDelivery, FirstMessageRecord,
 };
 
 use super::settings_recovery::{same_settings_replay, SettingsDelivery, SettingsReplay};
@@ -18,7 +17,7 @@ pub fn same_recovery_observation(observed: &Agent, current: &Agent) -> bool {
     ) && same_settings_replay(
         original.operation.as_ref().and_then(settings_replay),
         latest.operation.as_ref().and_then(settings_replay),
-    ) && same_turn_custody(observed.operation_lease(), current.operation_lease())
+    ) && crate::operation_rules::turn_custody(observed.operation_lease(), current.operation_lease())
         && (!(observed.settings_pending() || current.settings_pending())
             || latest.operation == original.operation)
         && same_first_dispatch(observed, current)
@@ -121,29 +120,6 @@ fn recovery_identity(agent: &Agent) -> crate::operation_rules::RecoveryIdentity<
         active_turn: agent.conversation.active_turn,
         operation_fence: agent.operation_fence(),
     }
-}
-
-// formal: blocked — Project exact persisted operation authority from the legacy lease | funding_reconciliation::worker_and_reconciliation_rules_preserve_refusal_precedence
-fn custody(lease: &ActiveOpLease) -> crate::operation_rules::Custody<'_> {
-    crate::operation_rules::Custody {
-        operation: &lease.op_id,
-        fence: lease.op_fence,
-        originating_fence: lease.originating_fence(),
-        owner_member: &lease.owner_member,
-        deadline_ms: lease.deadline_at_ms,
-        lease_until_ms: lease.lease_until_ms,
-    }
-}
-
-// formal: core — Project legacy lease identity and exact kind/phase comparison into the proved renewal qualification | operation_rules::turn_custody
-fn same_turn_custody(observed: Option<&ActiveOpLease>, current: Option<&ActiveOpLease>) -> bool {
-    crate::operation_rules::turn_custody(
-        observed.map(custody),
-        current.map(custody),
-        observed.zip(current).is_some_and(|(observed, current)| {
-            observed.op_kind == current.op_kind && observed.phase == current.phase
-        }),
-    )
 }
 
 // formal: blocked — Project the legacy prompt's immutable fields and attempt counters | funding_reconciliation::worker_and_reconciliation_rules_preserve_refusal_precedence

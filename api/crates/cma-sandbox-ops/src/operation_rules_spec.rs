@@ -64,15 +64,20 @@ pub open spec fn retire_binding_hold_rule(held_revision: u64, current_revision: 
 }
 
 verus! {
-pub open spec fn turn_custody_rule(observed: Option<Custody>, current: Option<Custody>, same_kind_phase: bool, result: bool) -> bool {
-    result == ((observed.is_none() && current.is_none()) || (
-        observed.is_some() && current.is_some() && same_kind_phase && {
-            let before = observed.unwrap();
-            let after = current.unwrap();
-            after.operation@ == before.operation@ && after.fence == before.fence
-                && after.originating_fence == before.originating_fence && after.owner_member@ == before.owner_member@
-                && after.deadline_ms == before.deadline_ms && after.lease_until_ms >= before.lease_until_ms
-        }))
+pub open spec fn turn_custody_rule(observed: Option<&ActiveOpLease>, current: Option<&ActiveOpLease>, result: bool) -> bool {
+    result == match (observed, current) {
+        (None, None) => true,
+        (Some(observed), Some(current)) => {
+            let before = cma_sandbox_domain::lease::lease_facts(observed);
+            let after = cma_sandbox_domain::lease::lease_facts(current);
+            let original_origin = match before.3 { Some(fence) => fence, None => before.2 };
+            let current_origin = match after.3 { Some(fence) => fence, None => after.2 };
+            after.0 == before.0 && after.1 == before.1 && after.7 == before.7
+                && after.2 == before.2 && current_origin == original_origin
+                && after.4 == before.4 && after.6 == before.6 && after.5 >= before.5
+        }
+        _ => false,
+    }
 }
 
 pub open spec fn first_dispatch_rule(change: FirstDispatch, result: bool) -> bool {

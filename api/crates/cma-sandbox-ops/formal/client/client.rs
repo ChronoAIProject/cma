@@ -796,21 +796,22 @@ pub fn check_retire_binding_hold_rule() {
 }
 
 verus! {
-pub fn check_turn_custody_rule() {
-    let result = turn_custody(
-        Some(Custody { operation: "op", fence: 7, originating_fence: 4, owner_member: "member", deadline_ms: 1000, lease_until_ms: 900 }),
-        Some(Custody { operation: "op", fence: 7, originating_fence: 4, owner_member: "member", deadline_ms: 1000, lease_until_ms: 899 }),
-        true,
-    );
-    assert(!result); // checks turn_custody_rule with check_turn_custody_rule in operation_contracts::turn_custody_rule
-    let result = turn_custody(
-        Some(Custody { operation: "op", fence: 7, originating_fence: 4, owner_member: "member", deadline_ms: 1000, lease_until_ms: 900 }),
-        Some(Custody { operation: "op", fence: 7, originating_fence: 4, owner_member: "member", deadline_ms: 1000, lease_until_ms: 950 }),
-        true,
-    );
-    assert(result);
-    let result = turn_custody(None, None, false);
-    assert(result);
+pub fn check_turn_custody_rule(
+    observed: &cma_sandbox_domain::lease::ActiveOpLease,
+    current: &cma_sandbox_domain::lease::ActiveOpLease,
+) {
+    let retained = turn_custody(Some(observed), Some(current));
+    proof {
+        let old = cma_sandbox_domain::lease::lease_facts(observed);
+        let new = cma_sandbox_domain::lease::lease_facts(current);
+        assert(retained ==> new.1 == old.1 && new.7 == old.7 && new.5 >= old.5); // checks turn_custody_rule with check_turn_custody_rule in operation_contracts::turn_custody_rule
+        assert(retained ==> new.0 == old.0 && new.2 == old.2 && new.4 == old.4 && new.6 == old.6);
+    }
+    let same = turn_custody(Some(observed), Some(observed));
+    let absent = turn_custody(None, None);
+    let missing = turn_custody(Some(observed), None);
+    let added = turn_custody(None, Some(current));
+    assert(same && absent && !missing && !added);
 }
 
 pub fn check_first_dispatch_rule() {
