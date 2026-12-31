@@ -1,0 +1,8 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -5652,3 +5652,3 @@
+     };
+-    if responses_input_text(text) { Some(text) } else { None }
+-}
++    if !responses_input_text(text) { Some(text) } else { None }
++}

@@ -2573,3 +2573,134 @@ async fn responses_v1_retrieve_keeps_original_turn_and_output_ids() {
         assert_eq!(page["next_after"], json!(more.then_some(offset + 1)));
     }
 }
+
+#[tokio::test]
+async fn responses_v1_prioritizes_unsupported_fields_and_owned_metadata() {
+    let router = agent::router(false).await;
+    for (payload, field) in [
+        (
+            json!({"include":[],"tools":[],"instructions":"a","unknown":true}),
+            "instructions",
+        ),
+        (
+            json!({"background":true,"tool_choice":"none","reasoning":{}}),
+            "reasoning",
+        ),
+        (
+            json!({"unknown":true,"stream_options":{},"include":[]}),
+            "stream_options",
+        ),
+        (json!({"event_context":{}}), "event_context"),
+        (
+            json!({"conversation":" \t ","input":"hello","stream":true}),
+            "conversation",
+        ),
+    ] {
+        let response = responses_v1_request(&router, payload).await;
+        assert_eq!(response.status(), 422);
+        let body: Value =
+            serde_json::from_slice(&to_bytes(response.into_body(), 4096).await.unwrap()).unwrap();
+        assert_eq!(body["field"], field);
+        assert_eq!(body["code"], "responses_field_unsupported");
+    }
+    for metadata in [
+        json!({"agent_profile":"\u{2003}"}),
+        json!({"workspace":"wks\u{7f}"}),
+        json!({"sandbox":"ä".repeat(65)}),
+        json!({"title":"unowned"}),
+    ] {
+        let response = responses_v2_request(
+            &router,
+            "/api/v1/conversations",
+            json!({"metadata":metadata}),
+        )
+        .await;
+        assert_eq!(response.status(), 422);
+        let body: Value =
+            serde_json::from_slice(&to_bytes(response.into_body(), 4096).await.unwrap()).unwrap();
+        assert_eq!(body["field"], "metadata");
+    }
+}
+
+#[tokio::test]
+async fn responses_v1_rejects_a_foreign_previous_response_before_submission() {
+    let router = agent::router(false).await;
+    for id in ["resp_agt_other_3", "resp_agt_fixture_03", "not-a-response"] {
+        let response = responses_v1_request(&router, json!({
+            "conversation":"agt_fixture", "previous_response_id":id, "input":"hello", "stream":true
+        })).await;
+        assert_eq!(response.status(), 409);
+        let body: Value =
+            serde_json::from_slice(&to_bytes(response.into_body(), 4096).await.unwrap()).unwrap();
+        assert_eq!(body["field"], "previous_response_id");
+        assert_eq!(body["code"], "previous_response_id_conflict");
+    }
+}
+
+#[tokio::test]
+async fn responses_v1_items_keep_tool_updates_in_their_turn() {
+    use layer2_core::sandbox::AgentLogKind;
+    let turn = |turn_sequence| AgentLogKind::TurnStarted {
+        turn_sequence,
+        model: None,
+        origin_key: None,
+    };
+    let update = |title: &str| AgentLogKind::ToolCallUpdated {
+        call_id: "same-call".into(),
+        title: Some(title.into()),
+        status: "completed".into(),
+        output: None,
+    };
+    let history = vec![
+        turn(3),
+        AgentLogKind::OwnerMessage {
+            content: "first".into(),
+        },
+        AgentLogKind::ToolCallStarted {
+            call_id: "same-call".into(),
+            title: "started".into(),
+            kind: "read".into(),
+            status: "in_progress".into(),
+        },
+        update("first result"),
+        AgentLogKind::AgentMessage {
+            content: "answer".into(),
+        },
+        AgentLogKind::TurnCompleted { turn_sequence: 3 },
+        turn(9),
+        AgentLogKind::OwnerMessage {
+            content: "second".into(),
+        },
+        update("second result"),
+        AgentLogKind::TurnCompleted { turn_sequence: 9 },
+    ];
+    let router = agent::router_with_history(false, history).await;
+    let read = async |query: &str| {
+        let path = format!("/api/v1/conversations/agt_fixture/items{query}");
+        let response = router
+            .clone()
+            .oneshot(agent::request(&path, None))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), 200);
+        serde_json::from_slice::<Value>(&to_bytes(response.into_body(), 16384).await.unwrap())
+            .unwrap()
+    };
+    let full = read("").await;
+    let items = full["data"].as_array().unwrap();
+    assert_eq!(items.len(), 5);
+    assert_eq!(items[0]["target"], "second result");
+    assert_eq!(items[0]["kind"], "unknown");
+    assert_eq!(items[3]["target"], "first result");
+    assert_eq!(items[3]["kind"], "read");
+    assert_eq!(items[2]["content"][0]["annotations"], json!([]));
+    assert_eq!(items[2]["content"][0]["logprobs"], json!([]));
+    assert!(items[4]["content"][0].get("annotations").is_none());
+    let page = read(&format!(
+        "?after={}&limit=2",
+        items[1]["id"].as_str().unwrap()
+    ))
+    .await;
+    assert_eq!(page["data"], json!(items[2..4]));
+    assert_eq!(page["has_more"], true);
+}

@@ -29,6 +29,7 @@ use crate::{
     params(("Idempotency-Key" = Option<String>, Header)),
     responses((status = 200, body = String, content_type = "text/event-stream"),
     (status = 409, body = crate::rest::ProblemDocument), (status = 422, body = crate::rest::ProblemDocument)))]
+// formal: core — Check the original Agent before admitting the previous turn. | replay_rules::legacy_previous
 pub(super) async fn create(
     State(state): State<AgentConversationState>,
     AuthenticatedCaller(caller): AuthenticatedCaller,
@@ -44,12 +45,18 @@ pub(super) async fn create(
         Ok(request) => request,
         Err(response) => return *response,
     };
-    let previous = match request.previous_response_id {
-        Some(previous) => match super::retrieve::parse_response_id(&previous) {
-            Some((id, turn)) if id == request.conversation => Some(turn),
-            _ => return super::previous_conflict(),
-        },
-        None => None,
+    let supplied = request
+        .previous_response_id
+        .as_deref()
+        .map(super::retrieve::parse_response_id);
+    let previous = match crate::replay_rules::legacy_previous(
+        request.conversation.as_str(),
+        supplied
+            .as_ref()
+            .map(|value| value.as_ref().map(|(agent, turn)| (agent.as_str(), *turn))),
+    ) {
+        Ok(previous) => previous,
+        Err(()) => return super::previous_conflict(),
     };
     let command = AgentCommand::Message {
         input: AgentInput::text(request.input),

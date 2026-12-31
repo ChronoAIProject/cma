@@ -100,10 +100,12 @@ pub struct ResponseObject {
     pub metadata: BTreeMap<String, String>,
 }
 
+// formal: no decision — Format the original Agent and response turn.
 pub(crate) fn response_id(session: &layer2_core::AgentId, turn: u64) -> String {
     format!("resp_{}_{}", session.as_str(), turn)
 }
 
+// formal: no decision — Format the original Agent and message turn.
 pub(crate) fn message_id(session: &layer2_core::AgentId, turn: u64) -> String {
     format!("msg_{}_{}", session.as_str(), turn)
 }

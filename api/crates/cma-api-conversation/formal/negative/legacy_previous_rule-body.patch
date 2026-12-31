@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -5566,3 +5566,3 @@
+         None => Ok(None),
+-        Some(Some((agent, turn))) if agent == conversation => Ok(Some(turn)),
++        Some(Some((agent, turn))) if agent != conversation => Ok(Some(turn)),
+         _ => Err(()),

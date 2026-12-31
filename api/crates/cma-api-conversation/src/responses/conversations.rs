@@ -28,6 +28,7 @@ pub(super) struct CreateConversationRequest {
 #[utoipa::path(post, path = "/api/v1/conversations", tag = "responses",
     request_body = CreateConversationRequest,
     responses((status = 200, body = Conversation), (status = 422, body = crate::rest::ProblemDocument)))]
+// formal: core — Check the actual owned overrides before starting the original creation task. | replay_rules::legacy_override
 pub(super) async fn create(
     State(state): State<AgentConversationState>,
     AuthenticatedCaller(caller): AuthenticatedCaller,
@@ -38,12 +39,10 @@ pub(super) async fn create(
         Err(error) => return BodyProblem::from(error).into_response(),
     };
     let mut metadata = body.metadata.unwrap_or_default();
-    if metadata.iter().any(|(key, value)| {
-        !matches!(key.as_str(), "agent_profile" | "workspace" | "sandbox")
-            || value.trim().is_empty()
-            || value.len() > 128
-            || value.chars().any(char::is_control)
-    }) {
+    if metadata
+        .iter()
+        .any(|(key, value)| !crate::replay_rules::legacy_override(key, value))
+    {
         return field_refusal("metadata", "Conversation metadata accepts only owned agent_profile, workspace, and sandbox identifiers.");
     }
     let overrides = AgentContextOverrides {
@@ -70,6 +69,7 @@ pub(super) async fn create(
 #[utoipa::path(get, path = "/api/v1/conversations/{id}", tag = "responses",
     params(("id" = String, Path)), responses((status = 200, body = Conversation),
     (status = 404, body = crate::rest::ProblemDocument)))]
+// formal: no decision — Read the original Agent and render its conversation or the corresponding failure.
 pub(super) async fn retrieve(
     State(state): State<AgentConversationState>,
     AuthenticatedCaller(caller): AuthenticatedCaller,
@@ -81,6 +81,7 @@ pub(super) async fn retrieve(
     }
 }
 
+// formal: no decision — Copy the original profile, workspace, sandbox and optional title.
 fn project(agent: &Agent) -> Conversation {
     let mut metadata = BTreeMap::from([
         ("agent_profile".into(), agent.profile.id.to_string()),

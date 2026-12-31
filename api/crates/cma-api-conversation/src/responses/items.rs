@@ -1,3 +1,7 @@
+use crate::replay_rules::{
+    conversation_item, legacy_annotations, legacy_tool, ConversationItem, ConversationRow,
+    LegacyToolAction, LegacyToolRow,
+};
 use std::collections::HashMap;
 
 use axum::{
@@ -34,6 +38,7 @@ pub(super) struct ConversationItemList {
 #[utoipa::path(get, path = "/api/v1/conversations/{id}/items", tag = "responses",
     params(("id" = String, Path), ("after" = Option<String>, Query), ("limit" = Option<usize>, Query)),
     responses((status = 200, body = ConversationItemList)))]
+// formal: core — Require the original limit, authorized snapshot and after cursor. | replay_rules::items_page
 pub(super) async fn list(
     State(state): State<AgentConversationState>,
     AuthenticatedCaller(caller): AuthenticatedCaller,
@@ -44,30 +49,26 @@ pub(super) async fn list(
         Ok(query) => query,
         Err(_) => return super::field_refusal("query", "The items query is invalid."),
     };
-    let limit = query.limit.unwrap_or(20);
-    if !(1..=100).contains(&limit) {
+    let Ok(query) =
+        crate::replay_rules::items_query(query.limit.map(Some), None, query.after.as_deref(), None)
+    else {
         return super::field_refusal("limit", "limit must be between 1 and 100.");
-    }
+    };
     let id = AgentId(id);
     let (_, history) = match state.reads.log_snapshot(&caller, &id).await {
         Ok(snapshot) => snapshot,
         Err(error) => return read_failure(error, "conversation_not_found"),
     };
     let all = project(&id, &history);
-    let start = match query.after {
-        None => 0,
-        Some(after) => match all.iter().position(|item| item["id"] == after) {
-            Some(index) => index + 1,
-            None => {
-                return super::field_refusal(
-                    "after",
-                    "after must name an item in this conversation.",
-                )
-            }
-        },
+    let ids: Vec<_> = all
+        .iter()
+        .map(|item| item["id"].as_str().expect("projected item ID"))
+        .collect();
+    let Ok(page) = crate::replay_rules::items_page(&ids, query) else {
+        return super::field_refusal("after", "after must name an item in this conversation.");
     };
-    let has_more = all.len() > start.saturating_add(limit);
-    let data: Vec<_> = all.into_iter().skip(start).take(limit).collect();
+    let has_more = page.has_more;
+    let data: Vec<_> = all.into_iter().skip(page.start).take(page.count).collect();
     let id_of = |item: &Value| item["id"].as_str().map(str::to_owned);
     Json(ConversationItemList {
         object: "list",
@@ -79,33 +80,47 @@ pub(super) async fn list(
     .into_response()
 }
 
+// formal: core — Retain only visible messages and turn-local tool updates in reverse chronological order. | replay_rules::legacy_tool
 pub(super) fn project(id: &AgentId, history: &[AgentLogEntry]) -> Vec<Value> {
     let mut items = Vec::new();
     let mut tools: HashMap<String, usize> = HashMap::new();
     let mut turn = 0;
     let mut output_index = 0;
     for entry in history {
-        match &entry.kind {
+        let (row, content) = match &entry.kind {
             AgentLogKind::TurnStarted { turn_sequence, .. } => {
-                turn = *turn_sequence;
+                (ConversationRow::Turn(*turn_sequence), None)
+            }
+            AgentLogKind::OwnerMessage { content } => (ConversationRow::Owner, Some(content)),
+            AgentLogKind::AgentMessage { content } => (ConversationRow::Agent, Some(content)),
+            _ => (ConversationRow::Other, None),
+        };
+        match (conversation_item(row, turn, output_index), content) {
+            (ConversationItem::Reset(sequence), _) => {
+                turn = sequence;
                 output_index = 0;
                 tools.clear();
             }
-            AgentLogKind::OwnerMessage { content } => items.push(message(
-                format!("msg_{}_{}", id, entry.seq),
-                "user",
-                "input_text",
-                content,
-            )),
-            AgentLogKind::AgentMessage { content } => {
+            (ConversationItem::User, Some(content)) => {
                 items.push(message(
-                    super::retrieve::output_id(id, turn, output_index),
+                    format!("msg_{}_{}", id, entry.seq),
+                    "user",
+                    "input_text",
+                    content,
+                ));
+            }
+            (ConversationItem::Assistant { turn, index }, Some(content)) => {
+                items.push(message(
+                    super::retrieve::output_id(id, turn, index),
                     "assistant",
                     "output_text",
                     content,
                 ));
                 output_index += 1;
             }
+            _ => {}
+        }
+        match &entry.kind {
             AgentLogKind::ToolCallStarted {
                 call_id,
                 title,
@@ -121,24 +136,28 @@ pub(super) fn project(id: &AgentId, history: &[AgentLogEntry]) -> Vec<Value> {
                 title,
                 status,
                 output,
-            } => {
-                if let Some(index) = tools.get(call_id) {
-                    items[*index]["status"] = status.clone().into();
+            } => match legacy_tool(LegacyToolRow::Update, tools.get(call_id)) {
+                LegacyToolAction::Patch(index) => {
+                    items[index]["status"] = status.clone().into();
                     if let Some(output) = output {
-                        items[*index]["output"] = json!(output);
+                        items[index]["output"] = json!(output);
                     }
                     if let Some(title) = title {
-                        items[*index]["target"] = title.clone().into();
+                        items[index]["target"] = title.clone().into();
                     }
-                } else {
+                }
+                LegacyToolAction::Create => {
                     tools.insert(call_id.clone(), items.len());
                     items.push(json!({"id": format!("tool_{}_{}", id, entry.seq), "type": "cma_chat.tool_activity",
                         "call_id": call_id, "kind": "unknown", "target": title, "status": status, "output": output, "duration_ms": null}));
                 }
-            }
+                LegacyToolAction::Ignore => {}
+            },
             AgentLogKind::ToolOutputReported { call_id, output } => {
-                if let Some(index) = tools.get(call_id) {
-                    items[*index]["output"] = json!(output);
+                if let LegacyToolAction::Patch(index) =
+                    legacy_tool(LegacyToolRow::Report, tools.get(call_id))
+                {
+                    items[index]["output"] = json!(output);
                 }
             }
             _ => {}
@@ -148,9 +167,10 @@ pub(super) fn project(id: &AgentId, history: &[AgentLogEntry]) -> Vec<Value> {
     items
 }
 
+// formal: core — Attach annotations only to assistant output. | replay_rules::legacy_annotations
 fn message(id: String, role: &str, kind: &str, text: &str) -> Value {
     let mut content = json!({"type": kind, "text": text});
-    if role == "assistant" {
+    if legacy_annotations(role) {
         content["annotations"] = json!([]);
         content["logprobs"] = json!([]);
     }

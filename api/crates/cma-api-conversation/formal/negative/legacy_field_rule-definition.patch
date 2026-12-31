@@ -1,0 +1,7 @@
+--- a/src/replay_rules_spec.rs
++++ b/src/replay_rules_spec.rs
+@@ -2778,3 +2778,3 @@
+         match result {
+-            None => forall|i: int| 0 <= i < keys.len() ==> #[trigger] legacy_rank(keys[i]) == 9,
++            None => true,
+             Some((i, rank)) => i < keys.len() && rank < 9 && legacy_rank(keys[i as int]) == rank

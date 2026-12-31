@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -5520,3 +5520,3 @@
+ pub fn legacy_priority(key: &str) -> u8 {
+-    if key == "instructions" { 0 }
++    if key == "instructions" { 1 }
+     else if key == "reasoning" { 1 }

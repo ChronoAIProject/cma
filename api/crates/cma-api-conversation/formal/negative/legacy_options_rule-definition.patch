@@ -1,0 +1,7 @@
+--- a/src/replay_rules_spec.rs
++++ b/src/replay_rules_spec.rs
+@@ -2822,3 +2822,3 @@
+             Err(ResponseOptionRefusal::Stream) => !streaming,
+-            Err(ResponseOptionRefusal::Model) => streaming && !valid_model,
++            Err(ResponseOptionRefusal::Model) => !valid_model,
+             Err(ResponseOptionRefusal::Store) => streaming && valid_model && !durable,

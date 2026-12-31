@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -5626,3 +5626,3 @@
+ ) -> Result<(), ResponseOptionRefusal> {
+-    if !response_true_flag(stream, true) { return Err(ResponseOptionRefusal::Stream); }
++    if !response_true_flag(stream, false) { return Err(ResponseOptionRefusal::Stream); }
+     if response_model(model).is_err() { return Err(ResponseOptionRefusal::Model); }

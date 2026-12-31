@@ -1,4 +1,8 @@
 use cma_api_conversation::{
+    legacy_priority, legacy_field, legacy_previous, legacy_override, LegacyToolRow,
+    LegacyToolAction, legacy_tool, legacy_annotations, legacy_options, legacy_input,
+};
+use cma_api_conversation::{
     LegacyRead, legacy_read, legacy_caller, legacy_source, legacy_message_page, legacy_suffix,
     legacy_turn_visible,
 };
@@ -4330,5 +4334,101 @@ verus! {
         assert(!hidden); // checks legacy_turn_visible_rule with check_legacy_turn_visible in responses_v1_retrieve_keeps_original_turn_and_output_ids
         let result = legacy_turn_visible(next, active);
         assert(result == (!active || next is None));
+    }
+
+    pub fn check_legacy_priority(key: &str) {
+        let first = legacy_priority("instructions");
+        assert(first == 0); // checks legacy_priority_rule with check_legacy_priority in responses_v1_prioritizes_unsupported_fields_and_owned_metadata
+        let allowed = legacy_priority("conversation");
+        assert(allowed == 9);
+        let result = legacy_priority(key);
+        assert(result <= 9);
+        assert(key@ == "tools"@ ==> result == 2);
+    }
+
+    pub fn check_legacy_field(keys: &[&str]) {
+        proof! { reveal_strlit("include"); reveal_strlit("instructions"); }
+        let fields = ["include", "instructions"];
+        let first = legacy_field(&fields);
+        assert(fields@ =~= seq!["include", "instructions"]);
+        assert(fields@[1]@ == "instructions"@);
+        let lower = legacy_priority(fields[0]);
+        let higher = legacy_priority(fields[1]);
+        assert(lower == 7 && higher == 0);
+        assert(first == Some((1,0))); // checks legacy_field_rule with check_legacy_field in responses_v1_prioritizes_unsupported_fields_and_owned_metadata
+        let result = legacy_field(keys);
+        if let Some((index, rank)) = result {
+            assert(index < keys.len() && rank < 9);
+            assert(keys@[index as int]@ == "instructions"@ ==> rank == 0);
+        }
+    }
+
+    pub fn check_legacy_previous(conversation: &str, supplied: Option<Option<(&str,u64)>>) {
+        let wrong = legacy_previous("a", Some(Some(("b", 5))));
+        proof! { reveal_strlit("a"); reveal_strlit("b"); }
+        assert(wrong is Err); // checks legacy_previous_rule with check_legacy_previous in responses_v1_rejects_a_foreign_previous_response_before_submission
+        let accepted = legacy_previous("a", Some(Some(("a", 5))));
+        assert(accepted == Ok(Some(5)));
+        let result = legacy_previous(conversation, supplied);
+        if let Ok(Some(turn)) = result {
+            assert(supplied is Some && supplied->Some_0 is Some);
+            assert(supplied->Some_0->Some_0.0@ == conversation@ && supplied->Some_0->Some_0.1 == turn);
+        }
+    }
+
+    pub fn check_legacy_override(key: &str, id: &str) {
+        proof! { reveal_strlit("sandbox"); reveal_strlit("workspace"); reveal_strlit("agent_profile"); reveal_strlit("other"); }
+        let large = legacy_override("other", "id");
+        assert(!large); // checks legacy_override_rule with check_legacy_override in responses_v1_prioritizes_unsupported_fields_and_owned_metadata
+        let result = legacy_override(key, id);
+        assert(result ==> id.spec_bytes().len() <= 128);
+        assert(result ==> key@ == "sandbox"@ || key@ == "workspace"@ || key@ == "agent_profile"@);
+    }
+
+    pub fn check_legacy_tool(row: LegacyToolRow, slot: Option<&usize>) {
+        let report = legacy_tool(LegacyToolRow::Report, None);
+        assert(report == LegacyToolAction::Ignore); // checks legacy_tool_rule with check_legacy_tool in responses_v1_items_keep_tool_updates_in_their_turn
+        let update = legacy_tool(LegacyToolRow::Update, None);
+        assert(update == LegacyToolAction::Create);
+        let result = legacy_tool(row, slot);
+        if let Some(index) = slot {
+            assert(result == LegacyToolAction::Patch(*index));
+        }
+        assert((result is Create) == (slot is None && row is Update));
+    }
+
+    pub fn check_legacy_annotations(role: &str) {
+        proof! { reveal_strlit("user"); reveal_strlit("assistant"); }
+        let owner = legacy_annotations("user");
+        assert(!owner); // checks legacy_annotations_rule with check_legacy_annotations in responses_v1_items_keep_tool_updates_in_their_turn
+        let agent = legacy_annotations("assistant");
+        assert(agent);
+        let result = legacy_annotations(role);
+        assert(result == (role@ == "assistant"@));
+    }
+
+    pub fn check_legacy_options(stream: Option<Option<bool>>, model: Option<Option<&str>>, store: Option<Option<bool>>) {
+        let missing = legacy_options(None, Some(None), Some(Some(false)));
+        assert(missing == Err(ResponseOptionRefusal::Stream)); // checks legacy_options_rule with check_legacy_options in responses_v1_rejects_stream_model_and_store_in_that_order
+        let valid = legacy_options(Some(Some(true)), Some(Some("")), None);
+        assert(valid is Ok);
+        let result = legacy_options(stream, model, store);
+        assert(result is Ok ==> stream == Some(Some(true)) && model != Some(None)
+            && (store is None || store == Some(Some(true))));
+    }
+
+    pub fn check_legacy_input(decoded: DecodedResponseInput<'_>) {
+        proof! { reveal_strlit(""); reveal_strlit("hello"); }
+        let empty = legacy_input(DecodedResponseInput::Text(""));
+        assert(empty.is_none()); // checks legacy_input_rule with check_legacy_input in responses_v1_validates_decoded_user_input_before_stream_options
+        let good = legacy_input(DecodedResponseInput::Text("hello"));
+        assert(good == Some("hello"));
+        let result = legacy_input(decoded);
+        if let Some(text) = result {
+            assert(text@.len() > 0);
+            if let DecodedResponseInput::Messages { count, first } = decoded {
+                assert(count == 1 && first is Some);
+            }
+        }
     }
 }

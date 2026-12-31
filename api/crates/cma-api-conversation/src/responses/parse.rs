@@ -1,7 +1,8 @@
 use super::field_refusal;
 use crate::replay_rules::{
-    input_text_kind, response_metadata_count_fits, response_metadata_pair_fits, response_options,
-    responses_input_text, user_message_input, ResponseOptionRefusal,
+    legacy_field, legacy_input, legacy_options, response_metadata_count_fits,
+    response_metadata_pair_fits, response_nonblank, DecodedInputMessage, DecodedInputPart,
+    DecodedMessageText, DecodedResponseInput, ResponseOptionRefusal,
 };
 use axum::response::Response;
 use layer2_core::AgentId;
@@ -15,46 +16,23 @@ pub(super) struct ParsedRequest {
     pub previous_response_id: Option<String>,
 }
 
+// formal: core — Keep the fixed field refusal order and the original decoded input and option precedence. | replay_rules::legacy_field
 pub(super) fn parse(body: Value) -> Result<ParsedRequest, Box<Response>> {
     let Value::Object(mut body) = body else {
         return Err(refusal("body", "A response request must be a JSON object."));
     };
-    for field in ["instructions", "reasoning", "tools", "tool_choice"] {
-        if body.contains_key(field) {
-            return Err(refusal(
-                field,
-                &format!("The Responses chat subset does not accept '{field}'."),
-            ));
-        }
+    let keys: Vec<_> = body.keys().map(String::as_str).collect();
+    if let Some((index, rank)) = legacy_field(&keys) {
+        let field = keys[index];
+        let detail = match rank {
+            0..=3 => format!("The Responses chat subset does not accept '{field}'."),
+            4..=7 => "Background execution and stream resume are not available in the Responses chat subset.".into(),
+            _ => format!("The Responses chat subset does not recognise '{field}'."),
+        };
+        return Err(refusal(field, &detail));
     }
-    for field in ["background", "stream_options", "starting_after", "include"] {
-        if body.contains_key(field) {
-            return Err(refusal(
-                field,
-                "Background execution and stream resume are not available in the Responses chat subset.",
-            ));
-        }
-    }
-    for field in body.keys() {
-        if !matches!(
-            field.as_str(),
-            "conversation"
-                | "input"
-                | "stream"
-                | "metadata"
-                | "previous_response_id"
-                | "model"
-                | "store"
-        ) {
-            return Err(refusal(
-                field,
-                &format!("The Responses chat subset does not recognise '{field}'."),
-            ));
-        }
-    }
-
     let conversation = match body.remove("conversation") {
-        Some(Value::String(value)) if !value.trim().is_empty() => AgentId(value),
+        Some(Value::String(value)) if response_nonblank(Some(&value)).is_some() => AgentId(value),
         _ => {
             return Err(refusal(
                 "conversation",
@@ -71,10 +49,10 @@ pub(super) fn parse(body: Value) -> Result<ParsedRequest, Box<Response>> {
             ))
         }
     };
-    match response_options(
-        body.remove("stream") == Some(Value::Bool(true)),
-        body.remove("model").is_none_or(|value| value.is_string()),
-        body.remove("store").is_none_or(|value| value == Value::Bool(true)),
+    match legacy_options(
+        body.get("stream").map(Value::as_bool),
+        body.get("model").map(Value::as_str),
+        body.get("store").map(Value::as_bool),
     ) {
         Ok(()) => {}
         Err(ResponseOptionRefusal::Stream) => return Err(refusal(
@@ -117,54 +95,50 @@ pub(super) fn parse(body: Value) -> Result<ParsedRequest, Box<Response>> {
     })
 }
 
+// formal: core — Apply the single user message and single input text part rules. | replay_rules::legacy_input
 fn parse_input(value: Value) -> Result<String, Box<Response>> {
-    match value {
-        Value::String(text) => text_input(text),
-        Value::Array(mut items) if items.len() == 1 => {
-            let Value::Object(mut item) = items.remove(0) else {
-                return Err(input_refusal());
+    let parts;
+    let decoded = match &value {
+        Value::String(text) => DecodedResponseInput::Text(text),
+        Value::Array(messages) => {
+            let first = if let Some(message) = messages.first().and_then(Value::as_object) {
+                let content = match message.get("content") {
+                    Some(Value::String(text)) => DecodedMessageText::Text(text),
+                    Some(Value::Array(items)) => {
+                        parts = items
+                            .iter()
+                            .map(|item| DecodedInputPart {
+                                fields: item.as_object().map_or(0, Map::len),
+                                kind: item.get("type").and_then(Value::as_str),
+                                text: item.get("text").and_then(Value::as_str),
+                            })
+                            .collect::<Vec<_>>();
+                        DecodedMessageText::Parts(&parts)
+                    }
+                    _ => DecodedMessageText::Invalid,
+                };
+                Some(DecodedInputMessage {
+                    fields: message.len(),
+                    role: message.get("role").and_then(Value::as_str),
+                    kind: message.get("type").map(Value::as_str),
+                    content,
+                })
+            } else {
+                None
             };
-            let role = item.remove("role");
-            let kind = item.remove("type");
-            let content = item.remove("content");
-            if !user_message_input(
-                role.as_ref().and_then(Value::as_str),
-                kind.as_ref().map(Value::as_str),
-                !item.is_empty(),
-            ) {
-                return Err(input_refusal());
-            }
-            match content {
-                Some(Value::String(text)) => text_input(text),
-                Some(Value::Array(mut content)) if content.len() == 1 => {
-                    let Value::Object(mut part) = content.remove(0) else {
-                        return Err(input_refusal());
-                    };
-                    let kind = part.remove("type");
-                    let text = part.remove("text");
-                    if !input_text_kind(kind.as_ref().and_then(Value::as_str), !part.is_empty()) {
-                        return Err(input_refusal());
-                    }
-                    match text {
-                        Some(Value::String(text)) => text_input(text),
-                        _ => Err(input_refusal()),
-                    }
-                }
-                _ => Err(input_refusal()),
+            DecodedResponseInput::Messages {
+                count: messages.len(),
+                first,
             }
         }
-        _ => Err(input_refusal()),
-    }
+        _ => DecodedResponseInput::Invalid,
+    };
+    legacy_input(decoded)
+        .map(str::to_owned)
+        .ok_or_else(input_refusal)
 }
 
-fn text_input(text: String) -> Result<String, Box<Response>> {
-    if responses_input_text(&text) {
-        Ok(text)
-    } else {
-        Err(input_refusal())
-    }
-}
-
+// formal: no decision — Return the fixed user input refusal.
 fn input_refusal() -> Box<Response> {
     refusal(
         "input",
@@ -172,6 +146,7 @@ fn input_refusal() -> Box<Response> {
     )
 }
 
+// formal: core — Enforce the pair count and the original key and value character limits. | replay_rules::response_metadata_pair_fits
 fn parse_metadata(values: Map<String, Value>) -> Result<BTreeMap<String, String>, Box<Response>> {
     if !response_metadata_count_fits(values.len()) {
         return Err(refusal(
@@ -198,6 +173,7 @@ fn parse_metadata(values: Map<String, Value>) -> Result<BTreeMap<String, String>
     Ok(metadata)
 }
 
+// formal: no decision — Render the original field and detail.
 fn refusal(field: &str, detail: &str) -> Box<Response> {
     Box::new(field_refusal(field, detail))
 }

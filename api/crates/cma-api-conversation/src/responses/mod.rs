@@ -33,6 +33,7 @@ pub use stream::ResponsesConnectionEvent;
 pub use types::*;
 
 /// OpenAPI operations and schemas supplied to the public interface assembly.
+// formal: no decision — Register the original schema.
 pub fn document() -> utoipa::openapi::OpenApi {
     use utoipa::OpenApi;
     #[derive(OpenApi)]
@@ -54,6 +55,7 @@ pub fn document() -> utoipa::openapi::OpenApi {
     document
 }
 
+// formal: no decision — Register the original routes.
 pub fn router(state: crate::AgentConversationState) -> Router {
     Router::new()
         .route("/api/v1/conversations", post(conversations::create))
@@ -92,6 +94,7 @@ impl InterfaceProfile for ResponsesInterface {
 
 use response_not_found as not_found;
 
+// formal: no decision — Render the fixed missing response.
 pub fn response_not_found() -> Response {
     failure(
         StatusCode::NOT_FOUND,
@@ -100,6 +103,7 @@ pub fn response_not_found() -> Response {
     )
 }
 
+// formal: no decision — Preserve the original field refusal and guidance.
 fn field_refusal(field: &str, detail: &str) -> Response {
     let mut body = crate::rest::problem_document(
         StatusCode::UNPROCESSABLE_ENTITY,

@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -5609,3 +5609,3 @@
+         (LegacyToolRow::Update, None) => LegacyToolAction::Create,
+-        (LegacyToolRow::Report, None) => LegacyToolAction::Ignore,
++        (LegacyToolRow::Report, None) => LegacyToolAction::Create,
+     }

@@ -5514,3 +5514,141 @@ pub fn legacy_suffix(index: usize) -> Option<usize> {
 pub fn legacy_turn_visible(next: Option<usize>, active: bool) -> bool {
     next.is_none() || !active
 }
+
+// Rule — Unsupported fields are checked in the original priority order, with unknown fields last.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures legacy_priority_rule(key, result)))]
+pub fn legacy_priority(key: &str) -> u8 {
+    if key == "instructions" { 0 }
+    else if key == "reasoning" { 1 }
+    else if key == "tools" { 2 }
+    else if key == "tool_choice" { 3 }
+    else if key == "background" { 4 }
+    else if key == "stream_options" { 5 }
+    else if key == "starting_after" { 6 }
+    else if key == "include" { 7 }
+    else if key == "conversation" || key == "input" || key == "stream" || key == "metadata"
+        || key == "previous_response_id" || key == "model" || key == "store" { 9 }
+    else { 8 }
+}
+
+// Rule — Pick the first field of the strongest refusal category, with no rejection for a supported object.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures legacy_field_rule(keys@, result)))]
+pub fn legacy_field(keys: &[&str]) -> Option<(usize, u8)> {
+    let mut selected = None;
+    let mut priority = 9u8;
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= keys.len(),
+            priority <= 9,
+            selected is None ==> priority == 9,
+            selected is Some ==> selected->Some_0.0 < i && selected->Some_0.1 == priority && priority < 9
+                && legacy_priority_rule(keys@[selected->Some_0.0 as int], priority),
+            forall|j: int| 0 <= j < i ==> priority <= #[trigger] legacy_rank(keys@[j]),
+            forall|j: int| 0 <= j < i && selected is Some && j < selected->Some_0.0 ==> priority < #[trigger] legacy_rank(keys@[j]),
+        decreases keys.len() - i
+    ))]
+    while i < keys.len() {
+        let rank = legacy_priority(keys[i]);
+        if rank < priority {
+            selected = Some((i, rank));
+            priority = rank;
+        }
+        i += 1;
+    }
+    selected
+}
+
+// Rule — A supplied previous response must resolve to the same conversation.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures legacy_previous_rule(conversation, supplied, result)))]
+pub fn legacy_previous(conversation: &str, supplied: Option<Option<(&str, u64)>>) -> Result<Option<u64>, ()> {
+    match supplied {
+        None => Ok(None),
+        Some(Some((agent, turn))) if agent == conversation => Ok(Some(turn)),
+        _ => Err(()),
+    }
+}
+
+// Rule — A conversation override must name an owned resource and have a nonblank, bounded identifier.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures legacy_override_rule(key, id, result)))]
+pub fn legacy_override(key: &str, id: &str) -> bool {
+    if key != "agent_profile" && key != "workspace" && key != "sandbox" { return false; }
+    if id.as_bytes().len() > 128 || response_nonblank(Some(id)).is_none() { return false; }
+    let control = id.chars().any(
+        #[cfg_attr(verus_keep_ghost, verus_spec(result: bool => ensures result == ((character as u32) < 32 || 127 <= character as u32 <= 159)))]
+        |character: char| (character as u32) < 32 || (127..=159).contains(&(character as u32)),
+    );
+    #[cfg(verus_keep_ghost)]
+    ::vstd::prelude::proof! {
+        assert(control == exists|i: int| 0 <= i < id@.len() &&
+            ((#[trigger] id@[i] as u32) < 32 || 127 <= id@[i] as u32 <= 159));
+    }
+    !control
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub enum LegacyToolRow {
+    Update,
+    Report,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(PartialEq, Eq)]
+pub enum LegacyToolAction {
+    Patch(usize),
+    Create,
+    Ignore,
+}
+
+// Rule — Apply an update or report only to the tool in this turn. An unmatched update starts a new item.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures legacy_tool_rule(row, slot, result)))]
+pub fn legacy_tool(row: LegacyToolRow, slot: Option<&usize>) -> LegacyToolAction {
+    match (row, slot) {
+        (_, Some(index)) => LegacyToolAction::Patch(*index),
+        (LegacyToolRow::Update, None) => LegacyToolAction::Create,
+        (LegacyToolRow::Report, None) => LegacyToolAction::Ignore,
+    }
+}
+
+// Rule — Only assistant output includes annotation and log-probability lists.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures legacy_annotations_rule(role, result)))]
+pub fn legacy_annotations(role: &str) -> bool {
+    role == "assistant"
+}
+
+// Rule — Require a true stream flag, then validate a supplied model and the optional store flag.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures legacy_options_rule(stream, model, store, result)))]
+pub fn legacy_options(
+    stream: Option<Option<bool>>,
+    model: Option<Option<&str>>,
+    store: Option<Option<bool>>,
+) -> Result<(), ResponseOptionRefusal> {
+    if !response_true_flag(stream, true) { return Err(ResponseOptionRefusal::Stream); }
+    if response_model(model).is_err() { return Err(ResponseOptionRefusal::Model); }
+    if !response_true_flag(store, false) { return Err(ResponseOptionRefusal::Store); }
+    Ok(())
+}
+
+// Rule — One user message may contain one text part. A direct string is also valid.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures legacy_input_rule(decoded, result)))]
+pub fn legacy_input(decoded: DecodedResponseInput<'_>) -> Option<&str> {
+    let text = match decoded {
+        DecodedResponseInput::Text(text) => text,
+        DecodedResponseInput::Messages { count: 1, first: Some(message) } => {
+            let expected = if message.kind.is_some() { 3usize } else { 2usize };
+            if !user_message_input(message.role, message.kind, message.fields != expected) { return None; }
+            match message.content {
+                DecodedMessageText::Text(text) => text,
+                DecodedMessageText::Parts(parts) if parts.len() == 1 => {
+                    let part = parts[0];
+                    if !input_text_kind(part.kind, part.fields != 2) { return None; }
+                    part.text?
+                }
+                _ => return None,
+            }
+        }
+        _ => return None,
+    };
+    if responses_input_text(text) { Some(text) } else { None }
+}

@@ -30,6 +30,7 @@ pub(super) fn for_turn<'a>(
     historical_model_for_turn(initial, turn, &rows).map(str::to_owned)
 }
 
+// formal: core — Preserve the stored model or use the original deployment default. | replay_rules::historical_model_name
 pub(super) fn named_or_default(model: Option<&str>) -> String {
     historical_model_name(model).into()
 }

@@ -1,0 +1,7 @@
+--- a/src/replay_rules_spec.rs
++++ b/src/replay_rules_spec.rs
+@@ -2804,3 +2804,3 @@
+             LegacyToolAction::Patch(index) => slot is Some && index == *slot->Some_0,
+-            LegacyToolAction::Create => slot is None && row is Update,
++            LegacyToolAction::Create => slot is None,
+             LegacyToolAction::Ignore => slot is None && row is Report,

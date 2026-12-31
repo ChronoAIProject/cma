@@ -1,0 +1,7 @@
+--- a/src/replay_rules_spec.rs
++++ b/src/replay_rules_spec.rs
+@@ -2773,3 +2773,3 @@
+     pub open spec fn legacy_priority_rule(key: &str, result: u8) -> bool {
+-        result == legacy_rank(key)
++        result == legacy_rank(key) || result == 1
+     }

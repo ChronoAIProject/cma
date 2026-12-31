@@ -2755,4 +2755,98 @@ verus! {
     pub open spec fn legacy_turn_visible_rule(next: Option<usize>, active: bool, result: bool) -> bool {
         !result == (next is Some && active)
     }
+
+    pub open spec fn legacy_rank(key: &str) -> u8 {
+        if key@ == "instructions"@ { 0 }
+        else if key@ == "reasoning"@ { 1 }
+        else if key@ == "tools"@ { 2 }
+        else if key@ == "tool_choice"@ { 3 }
+        else if key@ == "background"@ { 4 }
+        else if key@ == "stream_options"@ { 5 }
+        else if key@ == "starting_after"@ { 6 }
+        else if key@ == "include"@ { 7 }
+        else if key@ == "conversation"@ || key@ == "input"@ || key@ == "stream"@
+            || key@ == "metadata"@ || key@ == "previous_response_id"@ || key@ == "model"@ || key@ == "store"@ { 9 }
+        else { 8 }
+    }
+
+    pub open spec fn legacy_priority_rule(key: &str, result: u8) -> bool {
+        result == legacy_rank(key)
+    }
+
+    pub open spec fn legacy_field_rule(keys: Seq<&str>, result: Option<(usize,u8)>) -> bool {
+        match result {
+            None => forall|i: int| 0 <= i < keys.len() ==> #[trigger] legacy_rank(keys[i]) == 9,
+            Some((i, rank)) => i < keys.len() && rank < 9 && legacy_rank(keys[i as int]) == rank
+                && (forall|j: int| 0 <= j < keys.len() ==> rank <= #[trigger] legacy_rank(keys[j]))
+                && (forall|j: int| 0 <= j < i ==> rank < #[trigger] legacy_rank(keys[j])),
+        }
+    }
+
+    pub open spec fn legacy_previous_rule(conversation: &str, supplied: Option<Option<(&str,u64)>>, result: Result<Option<u64>, ()>) -> bool {
+        let valid = supplied is Some && supplied->Some_0 is Some && supplied->Some_0->Some_0.0@ == conversation@;
+        match result {
+            Ok(None) => supplied is None,
+            Ok(Some(turn)) => valid && supplied->Some_0->Some_0.1 == turn,
+            Err(()) => supplied is Some && !valid,
+        }
+    }
+
+    pub open spec fn legacy_override_rule(key: &str, id: &str, result: bool) -> bool {
+        let resource = key@ == "agent_profile"@ || key@ == "workspace"@ || key@ == "sandbox"@;
+        let valid = forall|i: int| 0 <= i < id@.len() ==> 32 <= (#[trigger] id@[i] as u32)
+            && !(127 <= id@[i] as u32 <= 159);
+        result == (resource && id.spec_bytes().len() <= 128 && nonblank_response_text(id) && valid)
+    }
+
+    pub open spec fn legacy_tool_rule(row: LegacyToolRow, slot: Option<&usize>, result: LegacyToolAction) -> bool {
+        match result {
+            LegacyToolAction::Patch(index) => slot is Some && index == *slot->Some_0,
+            LegacyToolAction::Create => slot is None && row is Update,
+            LegacyToolAction::Ignore => slot is None && row is Report,
+        }
+    }
+
+    pub open spec fn legacy_annotations_rule(role: &str, result: bool) -> bool {
+        result == (role@ == "assistant"@)
+    }
+
+    pub open spec fn legacy_options_rule(
+        stream: Option<Option<bool>>, model: Option<Option<&str>>, store: Option<Option<bool>>,
+        result: Result<(), ResponseOptionRefusal>,
+    ) -> bool {
+        let streaming = stream == Some(Some(true));
+        let valid_model = model != Some(None);
+        let durable = store is None || store == Some(Some(true));
+        match result {
+            Err(ResponseOptionRefusal::Stream) => !streaming,
+            Err(ResponseOptionRefusal::Model) => streaming && !valid_model,
+            Err(ResponseOptionRefusal::Store) => streaming && valid_model && !durable,
+            Ok(()) => streaming && valid_model && durable,
+        }
+    }
+
+    pub open spec fn legacy_message_text(message: DecodedInputMessage<'_>) -> Option<&str> {
+        if !user_message_rule(message.role, message.kind, message.fields != if message.kind is Some { 3usize } else { 2usize }) {
+            None
+        } else {
+            match message.content {
+                DecodedMessageText::Text(text) => Some(text),
+                DecodedMessageText::Parts(parts) if parts@.len() == 1 => input_part_text(parts@[0]),
+                _ => None,
+            }
+        }
+    }
+
+    pub open spec fn legacy_input_rule(decoded: DecodedResponseInput<'_>, result: Option<&str>) -> bool {
+        let text = match decoded {
+            DecodedResponseInput::Text(text) => Some(text),
+            DecodedResponseInput::Messages { count: 1, first: Some(message) } => legacy_message_text(message),
+            _ => None,
+        };
+        match text {
+            Some(text) if text@.len() > 0 => result == Some(text),
+            _ => result is None,
+        }
+    }
 }
