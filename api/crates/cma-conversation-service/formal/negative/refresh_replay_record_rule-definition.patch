@@ -1,0 +1,9 @@
+--- a/src/managed_refresh/rules_spec.rs
++++ b/src/managed_refresh/rules_spec.rs
+@@ -16,5 +16,5 @@
+
+ pub open spec fn refresh_replay_record_rule(expected: RefreshReplayRecord<'_>, observed: RefreshReplayRecord<'_>, result: bool) -> bool {
+-    result <==> (expected.sequence, expected.generation, expected.turn, expected.delivery)
++    result ==> (expected.sequence, expected.generation, expected.turn, expected.delivery)
+         == (observed.sequence, observed.generation, observed.turn, observed.delivery)
+         && expected.fenced_at@ == observed.fenced_at@

@@ -96,3 +96,49 @@ fn managed_writer_refuses_a_changed_parent_or_operation() {
     assert!(!refresh_writer_operation(20, Some((20, DispatchFenced, false))));
     assert!(!refresh_writer_operation(20, None));
 }
+#[test]
+fn replay_requires_the_complete_retained_context() {
+    use cma_conversation_service::managed_refresh::rules::{
+        refresh_replay_intent, refresh_replay_record, refresh_text_equal, RefreshReplayIntent,
+        RefreshReplayRecord,
+    };
+    use cma_conversation_service::settings_replay::rules::SettingFields;
+    use cma_sandbox_domain::agent_operation_delivery::AgentOperationDelivery::RecoveryRequired;
+
+    assert!(refresh_text_equal(None, None));
+    assert!(!refresh_text_equal(Some(""), None));
+    let record = RefreshReplayRecord {
+        sequence: 3,
+        generation: 7,
+        turn: 9,
+        delivery: RecoveryRequired,
+        fenced_at: "fenced",
+        confirmed_at: None,
+        observed_at: None,
+        failed_at: Some("failed"),
+        failure: Some(("code", "detail", "failed")),
+    };
+    assert!(refresh_replay_record(record, record));
+    assert!(!refresh_replay_record(record, RefreshReplayRecord { turn: 10, ..record }));
+    assert!(!refresh_replay_record(
+        record,
+        RefreshReplayRecord { failure: Some(("code", "different detail", "failed")), ..record },
+    ));
+    let intent = RefreshReplayIntent {
+        origin: Some("transport"),
+        revision: 13,
+        receipt: "receipt",
+        guidance: "guide",
+        prior_guidance: &["first".into(), "second".into()],
+        settings: SettingFields { model: "model", effort: 0, permission: 0, prompt: None },
+        working_directory: Some("/project"),
+    };
+    assert!(refresh_replay_intent(intent, intent));
+    assert!(!refresh_replay_intent(
+        intent,
+        RefreshReplayIntent { prior_guidance: &["second".into(), "first".into()], ..intent },
+    ));
+    assert!(!refresh_replay_intent(intent, RefreshReplayIntent { working_directory: None, ..intent }));
+    assert!(!refresh_replay_intent(intent, RefreshReplayIntent { receipt: "other", ..intent }));
+    assert!(!refresh_replay_intent(intent, RefreshReplayIntent { origin: None, ..intent }));
+}

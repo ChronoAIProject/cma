@@ -13,7 +13,7 @@ use layer2_core::sandbox::retained_operation_recovery::{
 };
 use layer2_core::sandbox::AgentWorkAuthority;
 use layer2_core::{agent_ownership::Authority, now_rfc3339};
-use layer3_adapter::ConversationSendOutcome;
+use layer2_core::sandbox::AgentRuntimeSendOutcome as ConversationSendOutcome;
 
 enum ReplayAuthority<'a> {
     Sender {
@@ -178,7 +178,7 @@ fn binding(target: &AgentRuntimeTarget) -> RuntimeBinding<'_> {
 }
 
 // formal: no decision — Project the four retained fields without parsing, formatting or normalization.
-fn setting_fields(settings: &AgentSettings) -> SettingFields<'_> {
+pub(super) fn setting_fields(settings: &AgentSettings) -> SettingFields<'_> {
     SettingFields {
         model: &settings.model,
         effort: settings.reasoning_effort as u8,

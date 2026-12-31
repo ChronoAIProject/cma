@@ -1,4 +1,7 @@
-use layer3_adapter::{AdapterError, ConversationSendOutcome};
+use layer2_core::sandbox::{
+    AgentRuntimeInput as ConversationInput, AgentRuntimeInputError as AdapterError,
+    AgentRuntimeSendOutcome as ConversationSendOutcome,
+};
 use std::sync::Arc;
 
 use crate::now_rfc3339;
@@ -77,8 +80,8 @@ impl AgentOperationService {
             timer.start_send();
         }
         let input = match prepared.input {
-            layer3_adapter::ConversationInput::Configure { .. } => WriterInput::Configure,
-            layer3_adapter::ConversationInput::RefreshContext { .. } => WriterInput::RefreshContext,
+            ConversationInput::Configure { .. } => WriterInput::Configure,
+            ConversationInput::RefreshContext { .. } => WriterInput::RefreshContext,
             _ => WriterInput::Other,
         };
         let trace_configuration = |stage: &'static str| {

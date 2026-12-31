@@ -1,4 +1,8 @@
-use layer3_adapter::{ContentBlock, ConversationInput};
+use layer2_core::sandbox::{
+    AgentRuntimeInput as ConversationInput,
+    AgentRuntimeContentBlock as ContentBlock,
+    AgentRuntimePromptIdentity as PromptIdentity,
+};
 
 use crate::operation_queue::rules::{
     queue_dispatch, queue_parent, AgentBinding, Dispatch, DispatchPlan, Item, Parent, ParentGate,
@@ -112,7 +116,7 @@ impl AgentOperationService {
         )
         .await?;
 
-        let prompt_id = layer3_adapter::PromptIdentity::new(
+        let prompt_id = PromptIdentity::new(
             &target.conversation_id,
             target.runtime_generation,
             turn_sequence,

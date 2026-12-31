@@ -3,6 +3,13 @@ pub use layer3_adapter::{
     ConversationInputSender as AgentRuntimeInputSender, ConversationUpdate as AgentRuntimeUpdate,
     PromptResponse as AgentRuntimePromptResponse, TurnStopReason as AgentRuntimeTurnStopReason,
 };
+pub use layer3_adapter::owner_protocol::TransportAuthority as AgentRuntimeTransportAuthority;
+pub use layer3_adapter::{
+    ContentBlock as AgentRuntimeContentBlock, ConversationInputGuard as AgentRuntimeInputGuard,
+    ConversationSendOutcome as AgentRuntimeSendOutcome,
+    PermissionDecision as AgentRuntimePermissionDecision,
+    PermissionLocator as AgentRuntimePermissionLocator, PromptIdentity as AgentRuntimePromptIdentity,
+};
 
 use crate::{AgentId, RuntimeCapabilities};
 

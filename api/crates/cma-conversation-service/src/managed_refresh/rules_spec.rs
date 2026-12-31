@@ -1,5 +1,49 @@
 verus! {
 
+use crate::settings_replay::rules::replay_settings_rule;
+
+pub open spec fn refresh_text_key(value: Option<&str>) -> Option<Seq<char>> {
+    match value { Some(value) => Some(value@), None => None }
+}
+
+pub open spec fn refresh_text_equal_rule(expected: Option<&str>, observed: Option<&str>, result: bool) -> bool {
+    result <==> refresh_text_key(expected) == refresh_text_key(observed)
+}
+
+pub open spec fn refresh_failure_key(failure: Option<(&str, &str, &str)>) -> Option<(Seq<char>, Seq<char>, Seq<char>)> {
+    match failure { Some((code, detail, at)) => Some((code@, detail@, at@)), None => None }
+}
+
+pub open spec fn refresh_replay_record_rule(expected: RefreshReplayRecord<'_>, observed: RefreshReplayRecord<'_>, result: bool) -> bool {
+    result <==> (expected.sequence, expected.generation, expected.turn, expected.delivery)
+        == (observed.sequence, observed.generation, observed.turn, observed.delivery)
+        && expected.fenced_at@ == observed.fenced_at@
+        && refresh_text_key(expected.confirmed_at) == refresh_text_key(observed.confirmed_at)
+        && refresh_text_key(expected.observed_at) == refresh_text_key(observed.observed_at)
+        && refresh_text_key(expected.failed_at) == refresh_text_key(observed.failed_at)
+        && refresh_failure_key(expected.failure) == refresh_failure_key(observed.failure)
+}
+
+pub open spec fn refresh_intent_fields_match(expected: RefreshReplayIntent<'_>, observed: RefreshReplayIntent<'_>) -> bool {
+    refresh_text_key(expected.origin) == refresh_text_key(observed.origin)
+        && expected.revision == observed.revision
+        && expected.receipt@ == observed.receipt@
+        && expected.guidance@ == observed.guidance@
+        && replay_settings_rule(Some(expected.settings), Some(observed.settings), true)
+        && refresh_text_key(expected.working_directory) == refresh_text_key(observed.working_directory)
+}
+
+pub open spec fn refresh_prior_matches(expected: &[String], observed: &[String]) -> bool {
+    expected@.len() == observed@.len()
+        && forall|i: int| 0 <= i < expected@.len() ==>
+            (#[trigger] expected@[i])@ == observed@[i]@
+}
+
+pub open spec fn refresh_replay_intent_rule(expected: RefreshReplayIntent<'_>, observed: RefreshReplayIntent<'_>, result: bool) -> bool {
+    result <==> refresh_intent_fields_match(expected, observed)
+        && refresh_prior_matches(expected.prior_guidance, observed.prior_guidance)
+}
+
 pub open spec fn refresh_writer_parent_rule<C>(owner: &str, parent_owner: &str, status: SandboxStatus, checkpoint: Option<&C>, result: bool) -> bool {
     result <==> owner@ == parent_owner@ && status is Active && checkpoint is None
 }

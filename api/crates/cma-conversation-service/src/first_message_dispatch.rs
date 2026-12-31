@@ -1,4 +1,9 @@
-use layer3_adapter::{ContentBlock, ConversationInput, ConversationSendOutcome};
+use layer2_core::sandbox::{
+    AgentRuntimeInput as ConversationInput,
+    AgentRuntimeContentBlock as ContentBlock,
+    AgentRuntimeSendOutcome as ConversationSendOutcome,
+    AgentRuntimePromptIdentity as PromptIdentity,
+};
 
 use crate::{now_rfc3339, RuntimeCapability};
 
@@ -43,7 +48,7 @@ impl AgentOperationService {
             .require_legacy_first_message(&current)
             .await
             .map_err(operation_store_error)?;
-        let prompt_id = layer3_adapter::PromptIdentity::new(
+        let prompt_id = PromptIdentity::new(
             &prepared.target.conversation_id,
             prepared.target.runtime_generation,
             prepared.record.turn_sequence.ok_or_else(|| {

@@ -1,4 +1,10 @@
-use layer3_adapter::{ContentBlock, ConversationInput, PermissionDecision, PermissionLocator};
+use layer2_core::sandbox::{
+    AgentRuntimeInput as ConversationInput,
+    AgentRuntimeContentBlock as ContentBlock,
+    AgentRuntimePermissionDecision as PermissionDecision,
+    AgentRuntimePermissionLocator as PermissionLocator,
+    AgentRuntimePromptIdentity as PromptIdentity,
+};
 pub(super) use layer2_core::sandbox::{new_operation, operation_log};
 use layer2_core::sandbox::agent_io::InterruptTiming;
 
@@ -207,7 +213,7 @@ impl AgentOperationService {
         }
         self.commit_admission(&current, next, logs, at, parent)
             .await?;
-        let prompt_id = layer3_adapter::PromptIdentity::new(
+        let prompt_id = PromptIdentity::new(
             &target.conversation_id,
             target.runtime_generation,
             turn_sequence,

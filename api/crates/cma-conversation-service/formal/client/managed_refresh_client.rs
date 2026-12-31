@@ -1,13 +1,65 @@
 use vstd::prelude::*;
 use cma_conversation_service::managed_refresh::rules::{
     guidance, guidance_entry, refresh_commit, refresh_cooldown, refresh_failure, refresh_guidance,
-    refresh_parent, refresh_pending, refresh_receipt, refresh_source, RefreshAdmission, RefreshCommit,
-    refresh_writer_operation, refresh_writer_parent, RefreshSource,
+    refresh_parent, refresh_pending, refresh_receipt, refresh_replay_intent, refresh_replay_record,
+    refresh_source, refresh_text_equal, refresh_writer_operation, refresh_writer_parent,
+    RefreshAdmission, RefreshCommit, RefreshReplayIntent, RefreshReplayRecord, RefreshSource,
 };
+use cma_conversation_service::settings_replay::rules::SettingFields;
 use cma_sandbox_domain::agent_operation_delivery::AgentOperationDelivery;
 use cma_sandbox_domain::status::SandboxStatus;
 
 verus! {
+
+pub fn check_refresh_text_equal(expected: Option<&str>, observed: Option<&str>) {
+    let absent = refresh_text_equal(None, None);
+    assert(absent); // checks refresh_text_equal_rule with managed_refresh_client::check_refresh_text_equal in managed_refresh::replay_requires_the_complete_retained_context
+    let empty = refresh_text_equal(Some(""), None);
+    assert(!empty);
+    let actual = refresh_text_equal(expected, observed);
+    assert(actual && expected is Some ==> observed is Some && expected->Some_0@ == observed->Some_0@);
+}
+
+pub fn check_refresh_replay_record(expected: RefreshReplayRecord<'_>, observed: RefreshReplayRecord<'_>) {
+    let example = RefreshReplayRecord {
+        sequence: 3, generation: 7, turn: 9, delivery: AgentOperationDelivery::RecoveryRequired,
+        fenced_at: "fenced", confirmed_at: None, observed_at: None, failed_at: Some("failed"),
+        failure: Some(("code", "detail", "failed")),
+    };
+    let original = refresh_replay_record(example, example);
+    assert(original); // checks refresh_replay_record_rule with managed_refresh_client::check_refresh_replay_record in managed_refresh::replay_requires_the_complete_retained_context
+    let changed = refresh_replay_record(example, RefreshReplayRecord { turn: 10, ..example });
+    assert(!changed);
+    let actual = refresh_replay_record(expected, observed);
+    if actual {
+        assert(expected.sequence == observed.sequence);
+        assert(expected.turn == observed.turn);
+        assert(expected.delivery == observed.delivery);
+    }
+}
+
+pub fn check_refresh_replay_intent(
+    expected: RefreshReplayIntent<'_>, observed: RefreshReplayIntent<'_>,
+) {
+    let example = RefreshReplayIntent {
+        origin: Some("transport"), revision: 13, receipt: "receipt", guidance: "guide",
+        prior_guidance: &[],
+        settings: SettingFields { model: "model", effort: 0, permission: 0, prompt: None },
+        working_directory: Some("/project"),
+    };
+    let original = refresh_replay_intent(example, example);
+    assert(original); // checks refresh_replay_intent_rule with managed_refresh_client::check_refresh_replay_intent in managed_refresh::replay_requires_the_complete_retained_context
+    let changed = refresh_replay_intent(example, RefreshReplayIntent { working_directory: None, ..example });
+    assert(!changed);
+    let actual = refresh_replay_intent(expected, observed);
+    if actual {
+        assert(expected.prior_guidance@.len() == observed.prior_guidance@.len());
+        assert forall|i: int| 0 <= i < expected.prior_guidance@.len() implies
+            (#[trigger] expected.prior_guidance@[i])@ == observed.prior_guidance@[i]@ by {};
+        assert(expected.receipt@ == observed.receipt@);
+        assert(expected.guidance@ == observed.guidance@);
+    }
+}
 
 pub fn check_refresh_writer_parent<C>(
     owner: &str, other: &str, status: SandboxStatus, checkpoint: Option<&C>,

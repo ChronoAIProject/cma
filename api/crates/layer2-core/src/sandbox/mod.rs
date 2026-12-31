@@ -326,6 +326,12 @@ pub use agent_runtime::{
     AgentRuntimeInputSender, AgentRuntimePromptResponse, AgentRuntimeRegistry, AgentRuntimeTarget,
     AgentRuntimeTurnStopReason, AgentRuntimeUpdate, ReconnectOnDrop,
 };
+#[doc(hidden)]
+pub use agent_runtime::{
+    AgentRuntimeContentBlock, AgentRuntimeInputGuard, AgentRuntimePermissionDecision,
+    AgentRuntimePermissionLocator, AgentRuntimePromptIdentity, AgentRuntimeSendOutcome,
+    AgentRuntimeTransportAuthority,
+};
 pub use agent_service::{AgentService, AgentServiceError, CreateAgent};
 pub use agent_work::{
     AgentCleanupDebt, AgentEffect, AgentWorkLease, AgentWorkReceipt, AgentWorkState,

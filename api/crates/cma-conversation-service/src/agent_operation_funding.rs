@@ -7,7 +7,11 @@ use layer2_core::sandbox::model_credit::{Effect, FundingError};
 use layer2_core::sandbox::Sandbox;
 use super::*;
 use crate::operation_funding::rules::{funded_parent, funding_outcome, FundingEvidence, FundingOutcome};
-use layer3_adapter::{AdapterError, ConversationInputGuard, ConversationSendOutcome};
+use layer2_core::sandbox::{
+    AgentRuntimeInputError as AdapterError,
+    AgentRuntimeInputGuard as ConversationInputGuard,
+    AgentRuntimeSendOutcome as ConversationSendOutcome,
+};
 
 impl AgentOperationService {
     // formal: no decision — Retain the supplied funding port on the operation receiver.

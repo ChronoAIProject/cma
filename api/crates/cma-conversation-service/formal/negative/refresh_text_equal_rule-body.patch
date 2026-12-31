@@ -1,0 +1,9 @@
+--- a/src/managed_refresh/rules.rs
++++ b/src/managed_refresh/rules.rs
+@@ -16,5 +16,5 @@
+     match (expected, observed) {
+         (Some(expected), Some(observed)) => expected == observed,
+-        (None, None) => true,
++        (None, None) => false,
+         _ => false,
+     }

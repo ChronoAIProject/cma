@@ -3,10 +3,115 @@
 use cma_sandbox_domain::agent_operation_delivery::AgentOperationDelivery;
 use cma_sandbox_domain::status::SandboxStatus;
 
+use crate::settings_replay::rules::{replay_settings, SettingFields};
+
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 include!("rules_spec.rs");
+
+// Rule — Preserve optional retained text exactly, including the difference between empty and absent.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures refresh_text_equal_rule(expected, observed, result)))]
+pub fn refresh_text_equal(expected: Option<&str>, observed: Option<&str>) -> bool {
+    match (expected, observed) {
+        (Some(expected), Some(observed)) => expected == observed,
+        (None, None) => true,
+        _ => false,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct RefreshReplayRecord<'a> {
+    pub sequence: u64,
+    pub generation: u64,
+    pub turn: u64,
+    pub delivery: AgentOperationDelivery,
+    pub fenced_at: &'a str,
+    pub confirmed_at: Option<&'a str>,
+    pub observed_at: Option<&'a str>,
+    pub failed_at: Option<&'a str>,
+    pub failure: Option<(&'a str, &'a str, &'a str)>,
+}
+
+// Rule — A replay record retains every delivery field of the captured operation.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures refresh_replay_record_rule(expected, observed, result)))]
+pub fn refresh_replay_record(expected: RefreshReplayRecord<'_>, observed: RefreshReplayRecord<'_>) -> bool {
+    use AgentOperationDelivery::*;
+
+    expected.sequence == observed.sequence
+        && expected.generation == observed.generation
+        && expected.turn == observed.turn
+        && expected.fenced_at == observed.fenced_at
+        && refresh_text_equal(expected.confirmed_at, observed.confirmed_at)
+        && refresh_text_equal(expected.observed_at, observed.observed_at)
+        && refresh_text_equal(expected.failed_at, observed.failed_at)
+        && match (expected.failure, observed.failure) {
+            (Some((code, detail, at)), Some((current_code, current_detail, current_at))) => {
+                code == current_code && detail == current_detail && at == current_at
+            }
+            (None, None) => true,
+            _ => false,
+        }
+        && match expected.delivery {
+            DispatchFenced => matches!(observed.delivery, DispatchFenced),
+            WriteConfirmed => matches!(observed.delivery, WriteConfirmed),
+            ExecutionObserved => matches!(observed.delivery, ExecutionObserved),
+            PreWriteFailed => matches!(observed.delivery, PreWriteFailed),
+            RecoveryRequired => matches!(observed.delivery, RecoveryRequired),
+            RuntimeLost => matches!(observed.delivery, RuntimeLost),
+        }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct RefreshReplayIntent<'a> {
+    pub origin: Option<&'a str>,
+    pub revision: u64,
+    pub receipt: &'a str,
+    pub guidance: &'a str,
+    pub prior_guidance: &'a [String],
+    pub settings: SettingFields<'a>,
+    pub working_directory: Option<&'a str>,
+}
+
+// Rule — A replay intent preserves the complete captured request and the order of all retained guidance.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures refresh_replay_intent_rule(expected, observed, result)))]
+pub fn refresh_replay_intent(expected: RefreshReplayIntent<'_>, observed: RefreshReplayIntent<'_>) -> bool {
+    if !refresh_text_equal(expected.origin, observed.origin)
+        || expected.revision != observed.revision
+        || expected.receipt != observed.receipt
+        || expected.guidance != observed.guidance
+        || !replay_settings(Some(expected.settings), Some(observed.settings))
+        || !refresh_text_equal(expected.working_directory, observed.working_directory)
+        || expected.prior_guidance.len() != observed.prior_guidance.len()
+    {
+        return false;
+    }
+
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            refresh_intent_fields_match(expected, observed),
+            index <= expected.prior_guidance.len(),
+            expected.prior_guidance.len() == observed.prior_guidance.len(),
+            forall|i: int| 0 <= i < index ==>
+                (#[trigger] expected.prior_guidance@[i])@ == observed.prior_guidance@[i]@,
+        decreases expected.prior_guidance.len() - index,
+    ))]
+    while index < expected.prior_guidance.len() {
+        if expected.prior_guidance[index].as_str() != observed.prior_guidance[index].as_str() {
+            #[cfg(verus_keep_ghost)]
+            ::vstd::prelude::proof! {
+                assert(expected.prior_guidance@[index as int]@ != observed.prior_guidance@[index as int]@);
+                assert(!refresh_prior_matches(expected.prior_guidance, observed.prior_guidance));
+            }
+            return false;
+        }
+        index += 1;
+    }
+    true
+}
 
 // Rule — A managed write needs the original owner on an active parent with no checkpoint capture.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures refresh_writer_parent_rule(owner, parent_owner, status, checkpoint, result)))]

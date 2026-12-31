@@ -5,32 +5,41 @@ use super::agent_operation_dispatch::{
 };
 use super::agent_operation_service::MAX_OPERATION_COMMIT_RETRIES;
 use super::agent_operation_settlement::should_reconnect_after_dispatch;
+use super::agent_settings_recovery::setting_fields;
 use super::{
     Agent, AgentOperationError, AgentOperationIntent, AgentOperationRecord, AgentOperationService,
     AgentRuntimeInputSender, AgentRuntimeTarget, AgentStatus,
 };
-use crate::agent_ownership::{execution_authority, Authority};
-use crate::{now_rfc3339, AgentId, RuntimeCapability};
+use layer2_core::{
+    agent_ownership::{execution_authority, Authority},
+    now_rfc3339, seconds_from_rfc3339, AgentId, RuntimeCapability,
+};
 use layer2_core::sandbox::retained_operation_recovery::{
     retained_recovery, RecoveryAction, ReplayEvidence,
 };
 use layer2_core::sandbox::{confirmed_settings, ReconnectOnDrop};
-use layer3_adapter::owner_protocol::TransportAuthority;
-use layer3_adapter::{AdapterError, ConversationSendOutcome};
+use layer2_core::sandbox::{
+    AgentRuntimeInput as ConversationInput, AgentRuntimeInputError as AdapterError,
+    AgentRuntimeInputGuard as ConversationInputGuard,
+    AgentRuntimeSendOutcome as ConversationSendOutcome,
+    AgentRuntimeTransportAuthority as TransportAuthority,
+};
 use std::sync::Arc;
 
 use crate::managed_refresh::rules::{
     guidance as valid_guidance, refresh_commit, refresh_cooldown, refresh_failure, refresh_guidance,
-    refresh_parent, refresh_pending, refresh_receipt, refresh_source, refresh_writer_operation,
-    refresh_writer_parent, RefreshAdmission, RefreshCommit, RefreshSource,
+    refresh_parent, refresh_pending, refresh_receipt, refresh_replay_intent, refresh_replay_record,
+    refresh_source, refresh_writer_operation, refresh_writer_parent, RefreshAdmission, RefreshCommit,
+    RefreshReplayIntent, RefreshReplayRecord, RefreshSource,
 };
 use crate::settings_replay::rules::{replay_runtime, RuntimeBinding};
 
 impl AgentOperationService {
+    // formal: no decision — Capture the same store, writer target and operation sequence.
     pub(super) fn managed_context_input_guard(
         &self,
         prepared: &PreparedAgentOperation,
-    ) -> std::sync::Arc<dyn layer3_adapter::ConversationInputGuard> {
+    ) -> std::sync::Arc<dyn ConversationInputGuard> {
         std::sync::Arc::new(RefreshInputGuard {
             store: self.store.clone(),
             target: prepared.target.clone(),
@@ -40,6 +49,7 @@ impl AgentOperationService {
 
     /// Internal maintenance: admit only at a settled boundary, with the same
     /// parent/write fences used for owner settings. No synthetic owner message.
+    // formal: no decision — Forward the supplied refresh with its original absent service origin.
     pub async fn refresh_managed_context(
         &self,
         id: &AgentId,
@@ -90,8 +100,8 @@ impl AgentOperationService {
                     let failed_at = operation
                         .failed_at
                         .as_deref()
-                        .and_then(crate::seconds_from_rfc3339);
-                    let observed_at = crate::seconds_from_rfc3339(&now_rfc3339());
+                        .and_then(seconds_from_rfc3339);
+                    let observed_at = seconds_from_rfc3339(&now_rfc3339());
                     if refresh_cooldown(failed_at.zip(observed_at)) {
                         return Ok(false);
                     }
@@ -304,7 +314,69 @@ fn context_replay_matches(current: &Agent, operation: &AgentOperationRecord) -> 
         && current.requested_stop_reason.is_none()
         && current.work.is_settled()
         && current.conversation.active_turn.is_none()
-        && current.managed_context_for_replay() == Some(operation)
+        && current
+            .managed_context_for_replay()
+            .is_some_and(|observed| {
+                refresh_replay_record(refresh_record(operation), refresh_record(observed))
+                    && match (refresh_intent(&operation.intent), refresh_intent(&observed.intent)) {
+                        (Some(expected), Some(observed)) => refresh_replay_intent(expected, observed),
+                        _ => false,
+                    }
+            })
+}
+
+// formal: no decision — Borrow each delivery field of the observed operation.
+fn refresh_record(record: &AgentOperationRecord) -> RefreshReplayRecord<'_> {
+    let AgentOperationRecord {
+        sequence,
+        runtime_generation,
+        turn_sequence,
+        intent: _,
+        state,
+        dispatch_fenced_at,
+        write_confirmed_at,
+        execution_observed_at,
+        failed_at,
+        failure,
+    } = record;
+    RefreshReplayRecord {
+        sequence: *sequence,
+        generation: *runtime_generation,
+        turn: *turn_sequence,
+        delivery: *state,
+        fenced_at: dispatch_fenced_at,
+        confirmed_at: write_confirmed_at.as_deref(),
+        observed_at: execution_observed_at.as_deref(),
+        failed_at: failed_at.as_deref(),
+        failure: failure.as_ref().map(|failure| {
+            let super::AgentOperationFailure { code, detail, occurred_at } = failure;
+            (code.as_str(), detail.as_str(), occurred_at.as_str())
+        }),
+    }
+}
+
+fn refresh_intent(intent: &AgentOperationIntent) -> Option<RefreshReplayIntent<'_>> {
+    let AgentOperationIntent::RefreshContext {
+        service_origin,
+        revision,
+        readiness_receipt,
+        guidance,
+        previous_guidance,
+        settings,
+        working_directory,
+    } = intent
+    else {
+        return None;
+    };
+    Some(RefreshReplayIntent {
+        origin: service_origin.as_deref(),
+        revision: *revision,
+        receipt: readiness_receipt,
+        guidance,
+        prior_guidance: previous_guidance,
+        settings: setting_fields(settings),
+        working_directory: working_directory.as_deref(),
+    })
 }
 
 // formal: core — Compare the original Agent, conversation and generation on the observed writer. | settings_replay::rules::replay_runtime
@@ -334,8 +406,8 @@ struct ContextReplayGuard {
 }
 
 #[async_trait::async_trait]
-impl layer3_adapter::ConversationInputGuard for ContextReplayGuard {
-    async fn check(&self) -> layer3_adapter::Result<()> {
+impl ConversationInputGuard for ContextReplayGuard {
+    async fn check(&self) -> Result<(), AdapterError> {
         let refused = || AdapterError::Unavailable("retained context authority changed".into());
         self.owner.check().await.map_err(|_| refused())?;
         let agent = self
@@ -369,7 +441,7 @@ impl layer3_adapter::ConversationInputGuard for ContextReplayGuard {
 fn refresh_input(
     intent: &AgentOperationIntent,
     operation_sequence: u64,
-) -> Option<layer3_adapter::ConversationInput> {
+) -> Option<ConversationInput> {
     let AgentOperationIntent::RefreshContext {
         service_origin,
         guidance,
@@ -382,7 +454,7 @@ fn refresh_input(
     else {
         return None;
     };
-    let layer3_adapter::ConversationInput::Configure {
+    let ConversationInput::Configure {
         model,
         reasoning_effort,
         permission,
@@ -391,7 +463,7 @@ fn refresh_input(
     else {
         unreachable!("settings input");
     };
-    Some(layer3_adapter::ConversationInput::RefreshContext {
+    Some(ConversationInput::RefreshContext {
         service_origin: service_origin.clone(),
         operation_sequence,
         readiness_receipt: readiness_receipt.clone(),
@@ -410,11 +482,10 @@ pub(super) struct RefreshInputGuard {
     pub sequence: u64,
 }
 #[async_trait::async_trait]
-impl layer3_adapter::ConversationInputGuard for RefreshInputGuard {
-    // formal: core — Recheck the exact refresh write and original parent before dispatch. | managed_refresh::rules::refresh_writer_operation
-    async fn check(&self) -> layer3_adapter::Result<()> {
+impl ConversationInputGuard for RefreshInputGuard {
+    async fn check(&self) -> Result<(), AdapterError> {
         let refused = || {
-            layer3_adapter::AdapterError::Unavailable(
+            AdapterError::Unavailable(
                 "managed context authority changed before dispatch".into(),
             )
         };

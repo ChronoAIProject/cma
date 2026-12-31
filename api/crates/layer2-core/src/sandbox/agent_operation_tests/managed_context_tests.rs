@@ -280,6 +280,28 @@ async fn managed_context_lost_ack_stays_fenced_until_exact_worker_replay() {
                     store.get_agent(&ready.id).await.unwrap(),
                     Some(saved.clone())
                 );
+
+                let mut changed_turn = observed.clone();
+                changed_turn.conversation.operation.as_mut().unwrap().turn_sequence += 1;
+
+                let mut changed_context = observed.clone();
+                let operation = changed_context.conversation.operation.as_mut().unwrap();
+                let AgentOperationIntent::RefreshContext { working_directory, .. } =
+                    &mut operation.intent
+                else {
+                    panic!("expected a retained context refresh");
+                };
+                *working_directory = Some("/home/cma/changed-work".into());
+
+                for changed in [changed_turn, changed_context] {
+                    assert!(matches!(
+                        service.restore_pending_managed_context(&changed, &writer).await,
+                        Err(AgentOperationError::RuntimeUnavailable(_))
+                    ));
+                    assert!(inputs.lock().unwrap().is_empty());
+                    assert_eq!(store.get_agent(&ready.id).await.unwrap(), Some(saved.clone()));
+                }
+
                 service
                     .restore_pending_managed_context(&observed, &writer)
                     .await
