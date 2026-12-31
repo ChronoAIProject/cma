@@ -1,9 +1,9 @@
 use super::super::{
-    AdmittedAgentCommand, AgentActor, AgentCommand, AgentInput, AgentResponseStatus,
-    CommandLedgerError, CommandStatusView, CommandWorkState, QueuedCancellationTarget,
+    AdmittedAgentCommand, AgentCommand, AgentInput, AgentResponseStatus, CommandLedgerError,
+    CommandStatusView, CommandWorkState, QueuedCancellationTarget,
 };
 use cma_conversation_domain::queued_input_rules::{
-    permits_queued_edit, QueuedInput, QueuedInputActor, QueuedInputStatus,
+    permits_queued_edit, QueuedInput, QueuedInputCommand, QueuedInputStatus,
 };
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -37,21 +37,36 @@ pub fn queued_input_editable_actor(record: &AdmittedAgentCommand) -> bool {
     permits_queued_edit(queued_input(record))
 }
 
+// formal: blocked — Give each stored command its own name for the queued input rules. | AgentCommand carries the input, its metadata and Serde | The rules select the command by that name. | queued_input_facts::every_stored_command_actor_and_status_keeps_its_own_name
+fn queued_command(command: &AgentCommand) -> QueuedInputCommand {
+    match command {
+        AgentCommand::Message { .. } => QueuedInputCommand::Message,
+        AgentCommand::Steer { .. } => QueuedInputCommand::Steer,
+        AgentCommand::Interrupt => QueuedInputCommand::Interrupt,
+        AgentCommand::AnswerApproval { .. } => QueuedInputCommand::AnswerApproval,
+    }
+}
+
+// formal: blocked — Give each stored status its own name for the queued input rules. | AgentResponseStatus belongs to cma-conversation-types, which the rules do not import | The rules select the status by that name. | queued_input_facts::every_stored_command_actor_and_status_keeps_its_own_name
+fn queued_status(status: AgentResponseStatus) -> QueuedInputStatus {
+    match status {
+        AgentResponseStatus::Queued => QueuedInputStatus::Queued,
+        AgentResponseStatus::InProgress => QueuedInputStatus::InProgress,
+        AgentResponseStatus::WaitingAction => QueuedInputStatus::WaitingAction,
+        AgentResponseStatus::Completed => QueuedInputStatus::Completed,
+        AgentResponseStatus::Failed => QueuedInputStatus::Failed,
+        AgentResponseStatus::Cancelled => QueuedInputStatus::Cancelled,
+    }
+}
+
 /// Read the stored facts that decide cancellation and editing before dispatch.
-pub(in crate::sandbox::agent_io) fn queued_input(record: &AdmittedAgentCommand) -> QueuedInput {
+// formal: blocked — Read the stored facts of one admitted command and pass its actor unchanged. | AdmittedAgentCommand carries Serde records | The rules decide from these facts. | queued_input_facts::each_stored_fact_reaches_its_own_field
+pub fn queued_input(record: &AdmittedAgentCommand) -> QueuedInput<'_> {
     let envelope = &record.receipt.envelope;
     QueuedInput {
-        message: matches!(envelope.command, AgentCommand::Message { .. }),
-        actor: match envelope.actor {
-            AgentActor::Human { .. } | AgentActor::Api { .. } => QueuedInputActor::Owner,
-            AgentActor::Channel { .. } => QueuedInputActor::Channel,
-            _ => QueuedInputActor::Other,
-        },
-        status: match record.status {
-            AgentResponseStatus::Queued => QueuedInputStatus::Queued,
-            AgentResponseStatus::WaitingAction => QueuedInputStatus::WaitingAction,
-            _ => QueuedInputStatus::Other,
-        },
+        command: queued_command(&envelope.command),
+        actor: &envelope.actor,
+        status: queued_status(record.status),
         launch_grant: envelope.has_guild_launch_authority(),
         continuation: envelope.continuation.is_some(),
         external_event: envelope.external_event_key().is_some(),

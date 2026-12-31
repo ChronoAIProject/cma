@@ -856,6 +856,7 @@ items = [
     "turn_timeout_purge",
     "turn_timeout_purge::agent_filter",
     "turn_timeout_purge::row_disposition",
+    "turn_timeout_purge::timeout_shape",
     "turn_timeout_purge::rules",
     "turn_timeout_purge::rules::PurgeSelector",
     "turn_timeout_purge::rules::PurgeSelector::disjunction",
