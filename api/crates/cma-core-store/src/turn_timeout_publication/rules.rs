@@ -112,3 +112,29 @@ pub fn confirm_commit<E>(observed: Result<bool, E>) -> Result<(), ConfirmationFa
         Err(error) => Err(ConfirmationFailure::Read(error)),
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub const RECEIPT_FIELD: &str = "turn_policy_publication";
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures turn_timeout_command_open_rule(receipt, history_seal, result)))]
+pub fn command_open(receipt: bool, history_seal: bool) -> bool {
+    !receipt && !history_seal
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct ReceiptWrite<'a> {
+    pub command: &'a str,
+    pub revision: i64,
+    pub receipt_field: &'static str,
+    pub exists: bool,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures turn_timeout_receipt_write_rule(command, revision, result)))]
+pub fn receipt_write(command: &str, revision: i64) -> ReceiptWrite<'_> {
+    ReceiptWrite {
+        command,
+        revision,
+        receipt_field: RECEIPT_FIELD,
+        exists: false,
+    }
+}

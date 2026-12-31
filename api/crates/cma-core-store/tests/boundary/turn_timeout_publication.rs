@@ -123,3 +123,25 @@ fn settlement_commit_requires_readback_only_when_unknown() {
         Err(ConfirmationFailure::Read("stored receipt conflicts")),
     );
 }
+
+#[test]
+fn receipt_update_requires_the_exact_command_and_absent_markers() {
+    use cma_core_store::turn_timeout_publication::{command_row_open, receipt_update};
+
+    assert!(command_row_open(&doc! {"_id": "cmd-a"}));
+    assert!(!command_row_open(&doc! {"turn_policy_publication": null}));
+    assert!(!command_row_open(&doc! {"channel_history_seal": null}));
+    assert!(!command_row_open(
+        &doc! {"turn_policy_publication": {}, "channel_history_seal": {}}
+    ));
+
+    let receipt = doc! {"action_id": "update-a"};
+    assert_eq!(
+        receipt_update("cmd-a", i64::MAX as u64, receipt.clone()),
+        Some((
+            doc! {"_id": "cmd-a", "revision": i64::MAX, "turn_policy_publication": {"$exists": false}},
+            doc! {"$set": {"turn_policy_publication": {"action_id": "update-a"}}},
+        )),
+    );
+    assert!(receipt_update("cmd-a", i64::MAX as u64 + 1, receipt).is_none());
+}

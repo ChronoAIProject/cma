@@ -2,8 +2,10 @@
 use cma_core_store::{
     agent_log_reader_rules::gate_write_matched,
     turn_timeout_publication::{
-        competing_command_read, parent_write, receipt_document, receipt_matches,
+        command_row_open, competing_command_read, parent_write, receipt_document, receipt_matches,
+        receipt_update,
         rules::{commit_action, confirm_commit, CommitAction, ConfirmationFailure},
+        RECEIPT_FIELD,
     },
 };
 use layer2_core::sandbox::{store::SandboxStoreError, turn_timeout::TurnTimeoutSettlement};
@@ -13,11 +15,10 @@ use super::{
     agent_commands::records,
     agent_conversation_store::ApplyError,
     agent_log_segments::{conversation::checkpoint, transaction_scope::TransactionScope},
-    sandbox_mongo::{commit_transaction, signed, MongoSandboxStore},
+    sandbox_mongo::{commit_transaction, MongoSandboxStore},
     transaction_terminal::GuardedTerminal as _,
 };
 
-const RECEIPT: &str = "turn_policy_publication";
 pub(crate) mod discovery;
 pub(in crate::store) mod floor;
 pub(in crate::store) mod purge;
@@ -80,8 +81,7 @@ async fn apply(
         .map_err(ApplyError::Driver)?
         .ok_or_else(conflict)?;
     if records::read(&command).map_err(|_| conflict())? != *proof.command()
-        || command.contains_key(RECEIPT)
-        || command.contains_key("channel_history_seal")
+        || !command_row_open(&command)
     {
         return Err(conflict());
     }
@@ -117,9 +117,12 @@ async fn apply(
     }
     let settled = Box::pin(checkpoint::apply_turn_policy(store, proof, scope)).await?;
     let receipt = receipt(proof).map_err(ApplyError::Domain)?;
-    let updated = scope.update_one(&store.agent_commands, doc! {
-        "_id":id.as_str(), "revision":signed(settled.revision,"turn policy command revision").map_err(|_| conflict())?, RECEIPT:{"$exists":false}
-    }, doc! {"$set":{RECEIPT:receipt}}).await.map_err(ApplyError::Driver)?;
+    let (filter, update) =
+        receipt_update(id.as_str(), settled.revision, receipt).ok_or_else(conflict)?;
+    let updated = scope
+        .update_one(&store.agent_commands, filter, update)
+        .await
+        .map_err(ApplyError::Driver)?;
     if !gate_write_matched(updated.matched_count) {
         return Err(conflict());
     }
@@ -155,7 +158,7 @@ async fn confirmed(
     else {
         return Ok(false);
     };
-    let Some(actual) = row.get(RECEIPT) else {
+    let Some(actual) = row.get(RECEIPT_FIELD) else {
         return Ok(false);
     };
     if !receipt_matches(actual, &receipt(proof)?)
