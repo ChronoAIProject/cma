@@ -2,6 +2,7 @@
 use crate::{
     agent_log_segments::TransactionLogError, guarded::GuardedWriteError,
     sandbox_storage::event_append::EventAppendError,
+    sandbox_transactions::ApplyError as SandboxWriteError,
 };
 use layer2_core::sandbox::store::SandboxStoreError;
 use mongodb::error::Error;
@@ -34,6 +35,16 @@ impl From<EventAppendError> for AdmissionError<SandboxStoreError, Error> {
         rules::admission_error(match error {
             EventAppendError::Domain(error) => StepError::Domain(error),
             EventAppendError::Driver(error) => StepError::Driver(error),
+        })
+    }
+}
+
+impl From<SandboxWriteError> for AdmissionError<SandboxStoreError, Error> {
+    // formal: core — Preserve the exact original domain or driver category and payload. | Sandbox write error with a MongoDB driver payload | Take the named category and payload of the write error. | agent_admission_errors::rules::admission_error
+    fn from(error: SandboxWriteError) -> Self {
+        rules::admission_error(match error {
+            SandboxWriteError::Domain(error) => StepError::Domain(error),
+            SandboxWriteError::Driver(error) => StepError::Driver(error),
         })
     }
 }

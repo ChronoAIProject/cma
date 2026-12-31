@@ -103,7 +103,9 @@ where
     fields.insert("runtime_attachment", attachment);
     let filter = startup_write_filter(row, claim)?;
     let pin = doc! {"$inc": {"agent_startup_claim_revision": 1_i64}};
-    let pinned = scope.update_one(core.agents(), filter.clone(), pin).await?;
+    let pinned = scope
+        .update_one(&core.agents(), filter.clone(), pin)
+        .await?;
     if !exactly_one_match(pinned.matched_count) {
         return Ok(TransitionOutcome::Superseded);
     }

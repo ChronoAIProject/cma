@@ -1,6 +1,7 @@
 use cma_core_store::{
     agent_admission_errors::ApplyError, agent_log_segments::TransactionLogError,
     sandbox_storage::event_append::EventAppendError,
+    sandbox_transactions::ApplyError as SandboxWriteError,
 };
 use layer2_core::sandbox::store::SandboxStoreError;
 
@@ -70,6 +71,20 @@ fn each_event_error_keeps_its_category() {
         panic!("the original driver error was reclassified");
     };
     assert_eq!(driver.get_custom::<&str>().copied(), Some("event driver"));
+}
+
+#[test]
+fn each_sandbox_write_error_keeps_its_category() {
+    let domain = SandboxWriteError::Domain(SandboxStoreError::Duplicate);
+    assert!(matches!(
+        ApplyError::from(domain),
+        ApplyError::Domain(SandboxStoreError::Duplicate)
+    ));
+    let driver = SandboxWriteError::Driver(mongodb::error::Error::custom("write driver"));
+    let ApplyError::Driver(driver) = ApplyError::from(driver) else {
+        panic!("the original driver error was reclassified");
+    };
+    assert_eq!(driver.get_custom::<&str>().copied(), Some("write driver"));
 }
 
 #[test]
