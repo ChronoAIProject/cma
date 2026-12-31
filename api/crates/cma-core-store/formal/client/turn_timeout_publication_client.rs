@@ -1,6 +1,7 @@
 use cma_kit_mongo::transactions::CommitResolution;
 use cma_core_store::turn_timeout_publication::rules::{
-    commit_action, competing_commands, confirm_commit, parent_allows, parent_fence, receipt_fields,
+    command_open, commit_action, competing_commands, confirm_commit, parent_allows, parent_fence,
+    receipt_fields, receipt_write,
     CommitAction, ConfirmationFailure,
 };
 use vstd::prelude::*;
@@ -58,6 +59,23 @@ fn confirmation_preserves_the_original_result(error: u8) {
     let ghost unconfirmed = missing matches Err(ConfirmationFailure::Unconfirmed(message))
         && message@ == "turn policy commit outcome unconfirmed"@;
     assert(observed == Ok(()) && unconfirmed && refused == Err(ConfirmationFailure::Read(error))); // checks turn_timeout_confirmation_rule with turn_timeout_publication_client::confirmation_preserves_the_original_result in turn_timeout_publication::settlement_commit_requires_readback_only_when_unknown
+}
+
+fn command_requires_both_markers_absent(receipt: bool, seal: bool) {
+    let actual = command_open(receipt, seal);
+    let ready = command_open(false, false);
+    let published = command_open(true, false);
+    let sealed = command_open(false, true);
+    let both = command_open(true, true);
+    assert(actual == (!receipt && !seal) && ready && !published && !sealed && !both); // checks turn_timeout_command_open_rule with turn_timeout_publication_client::command_requires_both_markers_absent in turn_timeout_publication::receipt_update_requires_the_exact_command_and_absent_markers
+}
+
+fn receipt_write_requires_the_settled_revision(command: &str, revision: i64) {
+    let actual = receipt_write(command, revision);
+    let last = receipt_write("cmd-a", i64::MAX);
+    let ghost same = actual.command@ == command@ && actual.revision == revision;
+    let ghost exact = last.command@ == "cmd-a"@ && last.revision == i64::MAX;
+    assert(same && exact && !actual.exists && last.receipt_field@ == "turn_policy_publication"@); // checks turn_timeout_receipt_write_rule with turn_timeout_publication_client::receipt_write_requires_the_settled_revision in turn_timeout_publication::receipt_update_requires_the_exact_command_and_absent_markers
 }
 
 }

@@ -53,4 +53,13 @@ pub open spec fn turn_timeout_confirmation_rule<E>(
     }
 }
 
+pub open spec fn turn_timeout_command_open_rule(receipt: bool, history_seal: bool, allowed: bool) -> bool {
+    !allowed == (receipt || history_seal)
+}
+
+pub open spec fn turn_timeout_receipt_write_rule(command: &str, revision: i64, plan: ReceiptWrite<'_>) -> bool {
+    plan.command@ == command@ && plan.revision == revision
+        && plan.receipt_field@ == "turn_policy_publication"@ && !plan.exists
+}
+
 } // verus!
