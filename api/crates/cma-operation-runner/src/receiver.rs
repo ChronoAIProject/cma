@@ -2,12 +2,15 @@
 
 pub mod image_update_takeover;
 
+pub use cma_sandbox_domain::runtime_binding::same_runtime_binding;
+
 use crate::{fenced_timeout::OperationResource, ownership::OwnerIdentity};
 use cma_runtime_wire::owner_protocol::{valid_sandbox_owner_token, SandboxOwnerToken};
 use cma_sandbox_domain::{
     lease::{ActiveOpLease, LeaseObservation, MajorOpKind, OpExecPhase},
     ownership::OwnershipError,
     placement::WorkScope,
+    runtime_binding::RuntimeBinding,
     status::{AgentStatus, SandboxStatus},
 };
 
@@ -687,6 +690,19 @@ pub fn takeover_operation_scope(
     scope_member: &str,
 ) -> bool {
     matches!(resource, OperationResource::Sandbox) && epoch != 0 && member == scope_member
+}
+
+/// Rule — An active image-update replacement needs the exact original binding and a nonempty recorded boot.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures active_image_update_source_result(observed, original, result)))]
+pub fn active_image_update_source_matches(
+    observed: &RuntimeBinding,
+    original: &RuntimeBinding,
+) -> bool {
+    same_runtime_binding(observed, original)
+        && match &observed.boot_id {
+            Some(boot) => !boot.is_empty(),
+            None => false,
+        }
 }
 
 /// Rule — Return the exact retained runtime identity only for a Sandbox target with a nonempty runtime handle.

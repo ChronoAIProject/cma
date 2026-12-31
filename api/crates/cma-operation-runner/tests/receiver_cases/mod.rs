@@ -1,5 +1,6 @@
 use cma_operation_runner::fenced_timeout::OperationResource;
-use cma_operation_runner::receiver::takeover_operation_scope;
+use cma_operation_runner::receiver::{active_image_update_source_matches, takeover_operation_scope};
+use cma_sandbox_domain::runtime_binding::RuntimeBinding;
 use cma_operation_runner::ownership::OwnerIdentity;
 use cma_operation_runner::receiver::{
     startup_inspection_needs_confirmation, startup_lease_is_successor, startup_open_reply_matches,
@@ -1475,6 +1476,28 @@ fn receiver_expiry_uses_the_budget_only_while_executing() {
         receiver_operation_expiry(FencingRollback, 120, 100, 120),
         None
     );
+}
+
+#[test]
+fn active_image_update_needs_the_exact_binding_and_nonempty_boot() {
+    let original = RuntimeBinding {
+        boot_id: Some("legacy boot".into()),
+        runtime_id: "runtime".into(),
+        runtime_version: "image".into(),
+        provision_generation: Some(3),
+        bound_at: "prior binding".into(),
+    };
+    assert!(active_image_update_source_matches(&original, &original));
+    for boot_id in [None, Some(String::new())] {
+        let missing = RuntimeBinding { boot_id, ..original.clone() };
+        assert!(!active_image_update_source_matches(&missing, &missing));
+    }
+    for changed in [
+        RuntimeBinding { bound_at: "later binding".into(), ..original.clone() },
+        RuntimeBinding { runtime_version: "another image".into(), ..original.clone() },
+    ] {
+        assert!(!active_image_update_source_matches(&changed, &original));
+    }
 }
 
 #[test]

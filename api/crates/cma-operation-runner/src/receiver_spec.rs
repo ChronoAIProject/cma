@@ -1,5 +1,6 @@
 use cma_runtime_wire::owner_protocol::sandbox_owner_token_result;
 use cma_sandbox_domain::{lease::lease_facts, placement::bucket_assignment_result};
+use cma_sandbox_domain::runtime_binding::exact_runtime_binding_fields;
 use vstd::string::StringSliceAdditionalSpecFns;
 
 verus! {
@@ -29,6 +30,15 @@ pub open spec fn takeover_operation_scope_result(
     read: bool,
 ) -> bool {
     read <==> (*resource is Sandbox && epoch > 0 && member@ == scope_member@)
+}
+
+pub open spec fn active_image_update_source_result(
+    observed: &RuntimeBinding,
+    original: &RuntimeBinding,
+    eligible: bool,
+) -> bool {
+    eligible <==> (exact_runtime_binding_fields(observed) == exact_runtime_binding_fields(original)
+        && (&observed.boot_id matches Some(boot) && boot@.len() != 0))
 }
 
 pub open spec fn retained_sandbox_receiver_result(

@@ -1,5 +1,6 @@
 use cma_operation_runner::fenced_timeout::OperationResource;
-use cma_operation_runner::receiver::takeover_operation_scope;
+use cma_operation_runner::receiver::{active_image_update_source_matches, takeover_operation_scope};
+use cma_sandbox_domain::runtime_binding::RuntimeBinding;
 use cma_operation_runner::receiver::{provider_object_frame_matches, receiver_claim_context_matches, ReceiverQuiescence, ReceiverResource};
 use cma_operation_runner::receiver::{
     active_receiver_parent, cold_native_handle_matches, retained_sandbox_receiver,
@@ -90,6 +91,25 @@ pub fn check_cold_native_handle_matches(runtime: &[u8], name: &[u8], uid: &[u8])
     let actual = cold_native_handle_matches(runtime, name, uid);
     assert(actual ==> runtime@.len() == 15 + name@.len() + uid@.len());
     assert(runtime@ =~= (b"agent-sandbox:")@ + name@ + seq![58u8] + uid@ ==> actual);
+}
+
+pub fn check_active_image_update_source_matches(observed: &RuntimeBinding, original: &RuntimeBinding) {
+    let missing = RuntimeBinding {
+        boot_id: None, runtime_id: "runtime".to_owned(), runtime_version: "image".to_owned(),
+        provision_generation: Some(3), bound_at: "at".to_owned(),
+    };
+    let usable = RuntimeBinding {
+        boot_id: Some("legacy boot".to_owned()), runtime_id: "runtime".to_owned(),
+        runtime_version: "image".to_owned(), provision_generation: Some(3), bound_at: "at".to_owned(),
+    };
+    proof { reveal_strlit("legacy boot"); }
+    let without_boot = active_image_update_source_matches(&missing, &missing);
+    let exact = active_image_update_source_matches(&usable, &usable);
+    let actual = active_image_update_source_matches(observed, original);
+    let ghost keeps_binding = actual ==> observed.runtime_version@ == original.runtime_version@
+        && observed.bound_at@ == original.bound_at@
+        && (&observed.boot_id matches Some(boot) && boot@.len() > 0);
+    assert(!without_boot && exact && keeps_binding); // checks active_image_update_source_result with check_active_image_update_source_matches in receiver_cases::active_image_update_needs_the_exact_binding_and_nonempty_boot
 }
 
 pub fn check_takeover_operation_scope(

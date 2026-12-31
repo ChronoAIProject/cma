@@ -749,6 +749,8 @@ items = [
     "receiver::cold_native_handle_matches",
     "receiver::retained_sandbox_receiver",
     "receiver::takeover_operation_scope",
+    "receiver::active_image_update_source_matches",
+    "receiver::same_runtime_binding",
     "receiver::ReceiverClaimIdentity",
     "receiver::ReceiverClaimIdentity::uid",
     "receiver::ReceiverClaimIdentity::name",

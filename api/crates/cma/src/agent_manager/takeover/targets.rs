@@ -2,12 +2,13 @@ use crate::sandbox::worker::fenced_timeout::{
     OperationContext, OperationResource, QuiescenceTarget,
 };
 use cma_operation_runner::receiver::{
-    active_receiver_parent, allocated_receiver_home_matches, anchored_receiver_generation_matches,
+    active_image_update_source_matches, active_receiver_parent, allocated_receiver_home_matches,
+    anchored_receiver_generation_matches,
     cold_native_handle_matches, cold_receiver_parent_matches, idle_reopen_binding_matches,
     idle_reopen_receipt_matches, image_update_home_eligible, image_update_replacement_generation,
     image_update_replacement_ids_match, image_update_replacement_receipt_matches,
     matches_revive_replacement, receiver_native_claim_matches, receiver_runtime_binding,
-    retained_sandbox_receiver, NativeClaimHomeMode, NativeClaimHomePolicy, NativeClaimPolicies,
+    retained_sandbox_receiver, same_runtime_binding, NativeClaimHomeMode, NativeClaimHomePolicy, NativeClaimPolicies,
     NativeClaimRequestIds, ReceiverClaimIdentity, ReceiverIdentity, ReceiverNativeClaim, ReviveFrom,
 };
 use layer2_core::{
@@ -242,13 +243,15 @@ impl ReceiverTarget {
         .then_some(target)
     }
 
+    // formal: core — Compare the canonical binding before observing its Home and forming the allocated receiver. | cma_sandbox_domain::runtime_binding::same_runtime_binding
     pub(super) fn image_update_original(
         ctx: &OperationContext,
         sandbox: &Sandbox,
         original: &RuntimeBinding,
         target_generation: u64,
     ) -> Option<Self> {
-        if sandbox.runtime.as_ref() != Some(original) {
+        let observed = sandbox.runtime.as_ref()?;
+        if !same_runtime_binding(observed, original) {
             return None;
         }
         let attachment = Self::image_update_home(ctx, sandbox, original, target_generation)?;
@@ -269,23 +272,17 @@ impl ReceiverTarget {
     ) -> Option<Self> {
         let attachment = Self::image_update_home(ctx, sandbox, original, target_generation)?;
         let source_matches = match &sandbox.runtime {
-            Some(binding) => {
-                binding == original
-                    && binding
-                        .boot_id
-                        .as_ref()
-                        .is_some_and(|boot| !boot.is_empty())
-            }
-            None => {
-                sandbox.lifecycle.suspended_runtime.as_deref() == Some(original)
-                    && sandbox
-                        .lifecycle
-                        .unpublished_recovery
-                        .as_ref()
-                        .is_some_and(|recovery| {
-                            recovery.quiescence.is_some() && recovery.validate_for(sandbox).is_ok()
-                        })
-            }
+            Some(binding) => active_image_update_source_matches(binding, original),
+            None => match sandbox.lifecycle.suspended_runtime.as_deref() {
+                Some(binding) if same_runtime_binding(binding, original) => sandbox
+                    .lifecycle
+                    .unpublished_recovery
+                    .as_ref()
+                    .is_some_and(|recovery| {
+                        recovery.quiescence.is_some() && recovery.validate_for(sandbox).is_ok()
+                    }),
+                _ => false,
+            },
         };
         let generation = image_update_replacement_generation(ctx.lease.phase, target_generation)?;
         if !source_matches {
