@@ -886,3 +886,18 @@ async fn isolated_epoch_rotation_requires_live_owned_epoch() {
     assert_eq!(isolated.current_epoch(), Some(3));
     assert_eq!(isolated.rotations(), 2);
 }
+
+#[test]
+fn retired_queue_uses_exact_capacity_and_worker_custody() {
+    use cma_core_store::transaction_terminal::isolated_pool_rules::retired_queue_plan;
+
+    let idle_below_capacity = retired_queue_plan(127, false);
+    assert!(!idle_below_capacity.evict_oldest);
+    assert!(idle_below_capacity.start_worker);
+    let busy_at_capacity = retired_queue_plan(128, true);
+    assert!(busy_at_capacity.evict_oldest);
+    assert!(!busy_at_capacity.start_worker);
+    let idle_above_capacity = retired_queue_plan(129, false);
+    assert!(idle_above_capacity.evict_oldest);
+    assert!(idle_above_capacity.start_worker);
+}

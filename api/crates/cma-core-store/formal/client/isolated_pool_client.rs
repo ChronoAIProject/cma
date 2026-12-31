@@ -1,4 +1,6 @@
-use cma_core_store::transaction_terminal::isolated_pool_rules::{retirement_access, rotation_plan};
+use cma_core_store::transaction_terminal::isolated_pool_rules::{
+    retired_queue_plan, retirement_access, rotation_plan,
+};
 use vstd::prelude::*;
 
 verus! {
@@ -7,6 +9,13 @@ pub fn fallback_never_marks_an_epoch() {
     let unowned = retirement_access(false);
     let owned = retirement_access(true);
     assert(unowned is LeaveFallback && owned is MarkOwned); // checks epoch_ownership_rule with fallback_never_marks_an_epoch in isolated_epoch_rotation_requires_live_owned_epoch
+}
+
+pub fn reaper_caps_the_queue_at_128_and_claims_only_the_idle_worker() {
+    let nearly_full = retired_queue_plan(127, false);
+    let full = retired_queue_plan(128, true);
+    let overfull = retired_queue_plan(129, false);
+    assert(!nearly_full.evict_oldest && nearly_full.start_worker && full.evict_oldest && !full.start_worker && overfull.evict_oldest && overfull.start_worker); // checks retired_queue_rule with reaper_caps_the_queue_at_128_and_claims_only_the_idle_worker in retired_queue_uses_exact_capacity_and_worker_custody
 }
 
 pub fn rotation_keeps_the_exact_live_epoch_and_counter(active: u64, next: u64) {

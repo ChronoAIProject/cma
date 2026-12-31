@@ -1,5 +1,12 @@
 verus! {
 
+pub open spec fn retired_queue_rule(
+    queued: usize, worker_running: bool, plan: RetiredQueuePlan,
+) -> bool {
+    &&& (plan.evict_oldest <==> 128 <= queued)
+    &&& (plan.start_worker <==> !worker_running)
+}
+
 pub open spec fn epoch_ownership_rule(owned: bool, action: RetirementAccess) -> bool {
     (action is MarkOwned) == owned
 }
