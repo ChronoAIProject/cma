@@ -809,3 +809,6 @@ mod capacity_source_receipt;
 
 #[path = "boundary/recovery_receipt_read.rs"]
 mod recovery_receipt_read;
+
+#[path = "boundary/recovery_carrier_replace.rs"]
+mod recovery_carrier_replace;
