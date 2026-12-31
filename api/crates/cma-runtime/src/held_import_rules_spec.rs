@@ -1,18 +1,6 @@
 verus! {
     use crate::enforcement::same_bytes;
 
-    pub proof fn complete_byte_equality(left: Seq<u8>, right: Seq<u8>)
-        ensures same_bytes(left, right) <==> left == right
-    {
-        if same_bytes(left, right) {
-            assert forall|i: int| 0 <= i < right.len()
-                implies #[trigger] left[i] == right[i] by {
-                assert(left[0 + i] == right[i]);
-            }
-            assert(left =~= right);
-        }
-    }
-
     pub open spec fn vfs_component_rule(
         path: Option<&[u8]>, component: Option<LedgerComponent>,
     ) -> bool {

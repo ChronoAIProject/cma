@@ -1,4 +1,4 @@
 --- a/src/held_import_rules_spec.rs
 +++ b/src/held_import_rules_spec.rs
-@@ -60,1 +59,0 @@
+@@ -48,1 +47,0 @@
 -        &&& (mode is Some ==> mode.unwrap() == (read | create | exclusive))

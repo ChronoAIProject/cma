@@ -1,6 +1,6 @@
 --- a/src/held_import_rules_spec.rs
 +++ b/src/held_import_rules_spec.rs
-@@ -23,7 +23,9 @@
+@@ -11,7 +11,9 @@
 -                &&& (component == Some(LedgerComponent::Database) <==> bytes == b"/ledger.sqlite3"@)
 -                &&& (component == Some(LedgerComponent::Journal) <==> bytes == b"/ledger.sqlite3-journal"@)
 -                &&& (component == Some(LedgerComponent::Wal) <==> bytes == b"/ledger.sqlite3-wal"@)

@@ -184,11 +184,7 @@ unsafe extern "C" fn access(
         )
     };
     // Unix std maps ENOENT to NotFound. Capture errno before any other call.
-    let errno = if status != 0 {
-        std::io::Error::last_os_error().raw_os_error()
-    } else {
-        None
-    };
+    let errno = std::io::Error::last_os_error().raw_os_error();
     let present = match ledger_access_observation(status, errno, libc::ENOENT) {
         AccessObservation::Missing => 0,
         AccessObservation::Refuse => return ffi::SQLITE_IOERR_ACCESS,
