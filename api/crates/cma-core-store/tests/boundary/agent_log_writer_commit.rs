@@ -10,19 +10,16 @@ use cma_core_store::{
         writer_bootstrap::{rules::*, staging::batch_error},
         writer_commit::{
             certify_turn, fields::*, output::*, output_rules::*, publish_existing, rules::*,
-            AggregateUpdate, PublicationInput, PublicationStore,
+            AggregateUpdate, PublicationInput,
         },
         writer_plan::{AppendCapacity, RolloverPermission, SourceFormat},
-        writer_transactions::{
-            rules::{commit_result, CommitResult},
-            WriterTransactions,
-        },
+        writer_transactions::rules::{commit_result, CommitResult},
         TransactionLogError, FORMAT,
     },
     agent_log_storage::{publication_admission::rules::AdmissionKind, QUARANTINE_FIELD},
+    sandbox_storage::agent_records::agent_replacement_fields,
 };
 use cma_kit_mongo::transactions::CommitResolution;
-use futures_util::future::BoxFuture;
 use layer2_core::sandbox::{
     store::SandboxStoreError, Agent, AgentLogProjectionState, AgentLogTurnFacts, AgentStatus,
     ConversationState,
@@ -30,31 +27,7 @@ use layer2_core::sandbox::{
 use mongodb::{
     bson::{self, doc, Bson, Document},
     error::Error,
-    ClientSession,
 };
-
-/// Transactions of a database that never answers.
-pub(super) struct Unstarted;
-
-impl WriterTransactions for Unstarted {
-    fn begin(_: &mut ClientSession) -> BoxFuture<'_, Result<(), Error>> {
-        Box::pin(async { Err(Error::custom("not started")) })
-    }
-    fn commit(_: &mut ClientSession) -> BoxFuture<'_, CommitResolution<Error>> {
-        Box::pin(async { unreachable!("nothing was started") })
-    }
-    fn abort(_: &mut ClientSession) -> BoxFuture<'_, ()> {
-        Box::pin(async { unreachable!("nothing was started") })
-    }
-}
-
-impl PublicationStore for UnansweredStore {
-    type Transactions = Unstarted;
-
-    fn replacement_fields(agent: &Agent) -> Result<Document, SandboxStoreError> {
-        Ok(doc! { "revision": agent.revision as i64 })
-    }
-}
 
 const TIME: &str = "2026-12-31T00:00:00Z";
 
@@ -141,7 +114,7 @@ async fn an_unread_source_is_never_published() {
     };
     let update = AggregateUpdate {
         filter: doc! {},
-        fields: UnansweredStore::replacement_fields(&agent).unwrap(),
+        fields: agent_replacement_fields(&agent).unwrap(),
     };
     let published = publish_existing(&store, &mut scope, input, update).await;
     assert!(matches!(

@@ -19,7 +19,6 @@ use super::{
     writer_gate::slots::Permit,
     writer_plan::{AppendCapacity, EncodedBatch, PublicationPlan, SourceFormat},
     writer_projection::ProjectionDelta,
-    writer_transactions::WriterTransactions,
     Head, TransactionLogError,
 };
 
@@ -40,29 +39,19 @@ pub(super) use output::{stored_tool, supplied_tool};
 pub use planning::certify_turn;
 pub(super) use planning::{captured_turn, stored_admission};
 
-/// The application's guarded transactions and its own encoding of an Agent row.
-pub trait PublicationStore: CaptureStore {
-    type Transactions: WriterTransactions;
-
-    /// The stored fields of one Agent without its identity, sequence and schema version.
-    fn replacement_fields(agent: &Agent) -> Result<Document, SandboxStoreError>;
-}
-
-/// The caller's ordered batch. Its owner checks every count and classifies each error.
-pub trait PublicationBatch {
+/// The caller's ordered batch with the functions that queue one write on it.
+/// The batch's owner checks every count and classifies each error.
+pub struct QueuedWrites<'a, B> {
+    pub batch: &'a mut B,
     /// Insert one encoded log row with exactly its bytes.
-    fn insert_row(
-        &mut self,
-        rows: Namespace,
-        row: &RawDocumentBuf,
-    ) -> Result<(), TransactionLogError>;
-    fn insert(&mut self, rows: Namespace, document: Document);
+    pub insert_row: fn(&mut B, Namespace, &RawDocumentBuf) -> Result<(), TransactionLogError>,
+    pub insert: fn(&mut B, Namespace, Document),
     /// Update exactly one existing row.
-    fn update(&mut self, rows: Namespace, filter: Document, update: Document);
+    pub update: fn(&mut B, Namespace, Document, Document),
     /// Replace exactly one existing row.
-    fn replace(&mut self, rows: Namespace, filter: Document, document: Document);
+    pub replace: fn(&mut B, Namespace, Document, Document),
     /// Replace the proof of an earlier revision, or insert the first one.
-    fn put_proof(&mut self, rows: Namespace, filter: Document, document: Document);
+    pub put_proof: fn(&mut B, Namespace, Document, Document),
 }
 
 pub struct PublicationInput<'a> {
@@ -102,7 +91,7 @@ pub struct PreparedPublication<I> {
 /// Pure preparation in the caller's existing snapshot/majority transaction.
 /// Reject an unavailable or stale source proof before any database operation.
 // formal: no decision — Check the capture before any read, then observe the preparation.
-pub async fn prepare<S: PublicationStore>(
+pub async fn prepare<S: CaptureStore>(
     store: &S,
     scope: &mut impl CaptureScope<Identity = S::Identity>,
     captured: &CapturedLog<S::Identity>,
@@ -124,7 +113,7 @@ pub async fn prepare<S: PublicationStore>(
 /// Own the single Agent CAS and all log/projection/receipt writes in the caller's
 /// transaction. The caller must abort that transaction on any helper error.
 // formal: no decision — Observe the writes of the prepared publication.
-pub async fn persist<S: PublicationStore>(
+pub async fn persist<S: CaptureStore>(
     store: &S,
     scope: &mut impl CaptureScope<Identity = S::Identity>,
     prepared: PreparedPublication<S::Identity>,
@@ -139,12 +128,12 @@ pub async fn persist<S: PublicationStore>(
 /// Queue the single Agent CAS and all segmented log/head/projection/proof/receipt
 /// writes onto the caller's ordered batch.
 // formal: no decision — Queue the writes of the prepared publication on the caller's batch.
-pub fn plan_persist_writes<S: PublicationStore>(
+pub fn plan_persist_writes<S: CaptureStore, B>(
     store: &S,
     scope: &impl CaptureScope<Identity = S::Identity>,
     prepared: PreparedPublication<S::Identity>,
     aggregate: AggregateUpdate,
-    batch: &mut impl PublicationBatch,
+    writes: QueuedWrites<'_, B>,
 ) -> Result<Publication, TransactionLogError> {
-    persistence::plan_persist_writes(store, scope, prepared, aggregate, batch)
+    persistence::plan_persist_writes(store, scope, prepared, aggregate, writes)
 }

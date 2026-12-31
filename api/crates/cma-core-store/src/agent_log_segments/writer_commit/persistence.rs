@@ -15,6 +15,7 @@ use crate::{
         PROJECTIONS, PUBLICATIONS, SEGMENTS,
     },
     agent_log_storage::{ACTIVE_PROOFS, INTEGRITY_FIELD},
+    sandbox_storage::agent_records::agent_replacement_fields,
 };
 use cma_kit_mongo::transactions::is_duplicate_key;
 use mongodb::{
@@ -23,7 +24,7 @@ use mongodb::{
 };
 
 // formal: core — Write one publication to the captured rows only. | BSON and MongoDB driver | Consume the permit, update the Agent and write rows, seal, head, projection, proof, evidence and receipt in this order on the caller's transaction. | agent_log_reader_rules::gate_write_matched
-pub(super) async fn persist<S: PublicationStore>(
+pub(super) async fn persist<S: CaptureStore>(
     store: &S,
     scope: &mut impl CaptureScope<Identity = S::Identity>,
     prepared: PreparedPublication<S::Identity>,
@@ -33,7 +34,7 @@ pub(super) async fn persist<S: PublicationStore>(
     if !database_matches(&prepared.database, &store.agents().namespace().db) {
         return Err(SandboxStoreError::Conflict.into());
     }
-    let (filter, update) = aggregate_update::<S>(&prepared, aggregate)?;
+    let (filter, update) = aggregate_update(&prepared, aggregate)?;
     let session = scope.session();
     let database = agent_database(store);
     let segments = store.segments();
@@ -143,26 +144,35 @@ pub(super) async fn persist<S: PublicationStore>(
 /// Queue every write of a validated segmented publication onto the caller's
 /// ordered multi-collection batch, preserving exact CAS filters and raw BSON log bytes.
 // formal: core — Queue the same writes in the same order only without a preparation permit. | BSON and the caller's batch | Bind the plan to its transaction and database, then queue each write once. | agent_log_segments::writer_commit::fields::queues_writes
-pub(super) fn plan_persist_writes<S: PublicationStore>(
+pub(super) fn plan_persist_writes<S: CaptureStore, B>(
     store: &S,
     scope: &impl CaptureScope<Identity = S::Identity>,
     prepared: PreparedPublication<S::Identity>,
     aggregate: AggregateUpdate,
-    batch: &mut impl PublicationBatch,
+    writes: QueuedWrites<'_, B>,
 ) -> Result<Publication, TransactionLogError> {
     scope.require(&prepared.transaction)?;
     let db = store.agents().namespace().db;
     if !database_matches(&prepared.database, &db) || !queues_writes(prepared.permit.as_ref()) {
         return Err(SandboxStoreError::Conflict.into());
     }
+    let QueuedWrites {
+        batch,
+        insert_row,
+        insert,
+        update,
+        replace,
+        put_proof,
+    } = writes;
     let rows = |name: &str| Namespace::new(&db, name);
-    let (filter, update) = aggregate_update::<S>(&prepared, aggregate)?;
-    batch.update(store.agents().namespace(), filter, update);
+    let (filter, fields) = aggregate_update(&prepared, aggregate)?;
+    update(batch, store.agents().namespace(), filter, fields);
     for row in prepared.batch.rows() {
-        batch.insert_row(store.agent_log().namespace(), row)?;
+        insert_row(batch, store.agent_log().namespace(), row)?;
     }
     if let Some(seal) = &prepared.plan.seal {
-        batch.insert(
+        insert(
+            batch,
             rows(SEGMENTS),
             bson::serialize_to_document(seal).map_err(|_| corrupt())?,
         );
@@ -170,31 +180,33 @@ pub(super) fn plan_persist_writes<S: PublicationStore>(
     let head = bson::serialize_to_document(&prepared.plan.head).map_err(|_| corrupt())?;
     match prepared.source {
         SourceFormat::Legacy => {
-            batch.insert(rows(HEADS), head);
-            batch.insert(rows(PROJECTIONS), prepared.delta.projection);
+            insert(batch, rows(HEADS), head);
+            insert(batch, rows(PROJECTIONS), prepared.delta.projection);
         }
         SourceFormat::Segmented => {
-            batch.replace(
+            replace(
+                batch,
                 rows(HEADS),
                 bson::serialize_to_document(&prepared.before).map_err(|_| corrupt())?,
                 head,
             );
             let filter = projection_filter(&prepared.before, &prepared.delta);
-            batch.replace(rows(PROJECTIONS), filter, prepared.delta.projection);
+            replace(batch, rows(PROJECTIONS), filter, prepared.delta.projection);
         }
     }
     if let Some(proof) = prepared.active_proof {
         let (filter, document) = proof.write_spec()?;
-        batch.put_proof(rows(ACTIVE_PROOFS), filter, document);
+        put_proof(batch, rows(ACTIVE_PROOFS), filter, document);
     }
     for write in prepared.evidence {
         if let Some(before) = write.before {
-            batch.replace(rows(EVIDENCE), before, write.after);
+            replace(batch, rows(EVIDENCE), before, write.after);
         } else {
-            batch.insert(rows(EVIDENCE), write.after);
+            insert(batch, rows(EVIDENCE), write.after);
         }
     }
-    batch.insert(
+    insert(
+        batch,
         rows(PUBLICATIONS),
         bson::serialize_to_document(&prepared.receipt).map_err(|_| corrupt())?,
     );
@@ -247,14 +259,14 @@ fn require_fields(
 }
 
 // formal: core — Bind the one Agent write to the captured row and set the next log fields with it. | BSON | Encode the planned guard and fields in the original order beside the caller's own predicate. | agent_log_segments::writer_commit::fields::agent_guard
-fn aggregate_update<S: PublicationStore>(
-    prepared: &PreparedPublication<S::Identity>,
+fn aggregate_update<I>(
+    prepared: &PreparedPublication<I>,
     aggregate: AggregateUpdate,
 ) -> Result<(Document, Document), SandboxStoreError> {
     let current = &prepared.current;
     let next = &prepared.next;
     let mut fields = aggregate.fields;
-    let canonical = S::replacement_fields(next)?;
+    let canonical = agent_replacement_fields(next)?;
     let last = i64::try_from(next.conversation.last_seq).map_err(|_| corrupt())?;
     require_fields(&fields, &canonical, &Bson::Int64(last))?;
     let head = &prepared.plan.head;

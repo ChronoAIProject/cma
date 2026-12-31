@@ -5,15 +5,17 @@ use layer2_core::{
 };
 use mongodb::bson::{doc, Bson, Document};
 
-use crate::agent_log_segments::{
-    capture::{self, CaptureScope, PrefetchedSegmentedCapture},
-    publication,
-    writer_commit::{
-        self, rules::adoption_fits, AggregateUpdate, PublicationBatch, PublicationInput,
-        PublicationStore,
+use crate::{
+    agent_log_segments::{
+        capture::{self, CaptureScope, CaptureStore, PrefetchedSegmentedCapture},
+        publication,
+        writer_commit::{
+            self, rules::adoption_fits, AggregateUpdate, PublicationInput, QueuedWrites,
+        },
+        writer_plan::AppendCapacity,
+        TransactionLogError,
     },
-    writer_plan::AppendCapacity,
-    TransactionLogError,
+    sandbox_storage::agent_records::agent_replacement_fields,
 };
 
 #[doc(hidden)]
@@ -35,14 +37,14 @@ pub struct RetirementPublication<'a> {
 /// `bulk_write` batch, merging lease preemption, aggregate deletion, and
 /// optional `agent_settled_operation` into ONE `agents.update_one`.
 // formal: core — Refuse a second retirement, take the next fence and queue the closing publication against the read row. | MongoDB driver, BSON and typed equality | The caller's transaction runs the batch, and the writer guards the Agent row itself. Also decided by agent_log_segments::conversation::retirement::rules::retirement_fence, agent_log_segments::conversation::retirement::rules::retirement_condition, agent_log_segments::conversation::retirement::rules::retirement_settlement, agent_log_segments::writer_commit::rules::adoption_fits. | agent_log_segments::conversation::retirement::rules::retirement_closes
-pub async fn plan_retirement<S: PublicationStore>(
+pub async fn plan_retirement<S: CaptureStore, B>(
     store: &S,
     scope: &mut impl CaptureScope<Identity = S::Identity>,
     retirement: RetirementPublication<'_>,
     agent_row: &Document,
     prefetched: Option<PrefetchedSegmentedCapture>,
     include_settlement: bool,
-    batch: &mut impl PublicationBatch,
+    writes: QueuedWrites<'_, B>,
 ) -> Result<(u64, u64), TransactionLogError> {
     let RetirementPublication {
         current,
@@ -107,7 +109,7 @@ pub async fn plan_retirement<S: PublicationStore>(
     .await?;
 
     lease.insert("op_fence", fence.next);
-    let mut fields = S::replacement_fields(next)?;
+    let mut fields = agent_replacement_fields(next)?;
     fields.insert("op_lease", lease);
     match retirement_settlement(include_settlement, next.revision) {
         RetirementSettlement::Unasked => {}
@@ -136,7 +138,7 @@ pub async fn plan_retirement<S: PublicationStore>(
         scope,
         prepared,
         AggregateUpdate { filter, fields },
-        batch,
+        writes,
     )?;
     Ok((next_fence, terminal.seq))
 }

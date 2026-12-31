@@ -20,11 +20,11 @@ use mongodb::{
 };
 
 use super::{
-    capture::{self, CaptureScope},
+    capture::{self, CaptureScope, CaptureStore},
     publication::{self, PublicationIdentity},
     read_format,
     read_observation::ReadPort as _,
-    writer_commit::{self, AggregateUpdate, PublicationInput, PublicationStore, Recorded},
+    writer_commit::{self, AggregateUpdate, PublicationInput, Recorded},
     writer_plan::needs_normal_rollover,
     writer_readback,
     writer_reconcile::Outcome,
@@ -36,6 +36,7 @@ use crate::{
         carry_fields, finish_published_text, read as read_checkpoint, Publication,
     },
     conversation_terminal_text::rules::next_sequence,
+    sandbox_storage::agent_records::agent_replacement_fields,
 };
 
 pub mod adoption;
@@ -188,7 +189,7 @@ pub struct ConversationWork<'c, S> {
 }
 
 // formal: blocked — Read the Agent row in the exclusive transaction and report an absent one. | MongoDB driver | The driver answers the read. | agent_log_conversation::an_absent_agent_is_reported
-async fn read_agent_row<S: PublicationStore>(
+async fn read_agent_row<S: CaptureStore>(
     store: &S,
     id: &AgentId,
     scope: &mut impl CaptureScope<Identity = S::Identity>,
@@ -201,7 +202,7 @@ async fn read_agent_row<S: PublicationStore>(
 }
 
 // formal: core — Fence the owner of this Agent only under its own token. | MongoDB transaction | The application writes the fence. | agent_log_segments::conversation::rules::writer_fence
-pub async fn fence_checkpoint_writer<S: PublicationStore>(
+pub async fn fence_checkpoint_writer<S: CaptureStore>(
     store: &S,
     ownership: &WriterOwnership<S>,
     id: &AgentId,
@@ -217,7 +218,7 @@ pub async fn fence_checkpoint_writer<S: PublicationStore>(
 }
 
 // formal: core — Read the Agent with its checkpoint, and fence a repeated update against preemption. | MongoDB transaction and BSON | The application compares the repeated update with its authority. | agent_log_segments::conversation::rules::answers_replay
-pub async fn read_and_fence_checkpoint<S: PublicationStore>(
+pub async fn read_and_fence_checkpoint<S: CaptureStore>(
     store: &S,
     fence: &ReplayFence<S>,
     id: &AgentId,
@@ -246,7 +247,7 @@ pub async fn read_and_fence_checkpoint<S: PublicationStore>(
 }
 
 // formal: core — Refuse a publication that its source may not make now, then hand it to the writer of its log format. | MongoDB transaction and domain validation | The domain function decides the turn timeout. Also decided by agent_log_segments::conversation::rules::publication_open, agent_log_segments::conversation::rules::uses_segments. | agent_log_segments::conversation::rules::source_plan
-pub async fn apply<S: PublicationStore>(
+pub async fn apply<S: CaptureStore>(
     mut source: PublicationSource<'_>,
     work: &ConversationWork<'_, S>,
     mutation: &AgentConversationMutation,
@@ -315,7 +316,7 @@ pub async fn apply<S: PublicationStore>(
 // Keep the two format implementations in separate futures. A legacy call must
 // not reserve the segmented planner's temporary stack frames while it polls.
 // formal: core — Settle capacity only for entries that fit no normal segment, then bind the domain work and publish. | MongoDB transaction, BSON and domain validation | The domain functions validate the mutation and the captured proof. Also decided by agent_log_segments::conversation::rules::batch_capacity. | agent_log_segments::conversation::rules::capacity_answer
-async fn apply_segmented<S: PublicationStore>(
+async fn apply_segmented<S: CaptureStore>(
     work: &ConversationWork<'_, S>,
     mutation: &AgentConversationMutation,
     capacity: Option<&AgentConversationCapacitySettlement>,
@@ -365,7 +366,7 @@ async fn apply_segmented<S: PublicationStore>(
     )
     .await?;
     let operation = identity(effective, capacity.is_some(), checkpoint)?;
-    let mut fields = S::replacement_fields(&effective.agent)?;
+    let mut fields = agent_replacement_fields(&effective.agent)?;
     (work.record_passed_output)(
         &row,
         &current,
@@ -522,7 +523,7 @@ pub fn result_digest(
 
 /// A repeated checkpoint on a segmented log needs the receipt of its own publication.
 // formal: core — Read the Agent and the receipt only as far as the proof needs them. | MongoDB transaction and BSON | The shared readback compares the receipt with the whole publication. | agent_log_segments::conversation::rules::replay_proof
-pub(super) async fn require_replay<S: PublicationStore>(
+pub(super) async fn require_replay<S: CaptureStore>(
     store: &S,
     mutation: Option<&AgentConversationMutation>,
     checkpoint: &AgentMessageCheckpoint,

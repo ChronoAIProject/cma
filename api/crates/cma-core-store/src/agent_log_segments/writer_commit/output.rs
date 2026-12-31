@@ -24,7 +24,7 @@ use std::collections::BTreeMap;
 type Originals = BTreeMap<String, Option<Document>>;
 
 // formal: core — Follow the output of a batch from the stored index and write each change once. | BSON, output index and BTreeMap | Read each original row at most once on the caller's transaction and fold the entries in order. | agent_log_segments::writer_commit::output_rules::opens_output_row
-pub(super) async fn plan<S: PublicationStore>(
+pub(super) async fn plan<S: CaptureStore>(
     store: &S,
     scope: &mut impl CaptureScope<Identity = S::Identity>,
     captured: &CapturedLog<S::Identity>,

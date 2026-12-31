@@ -6,16 +6,13 @@ use cma_core_store::agent_log_segments::{
     conversation::retirement::{
         plan_retirement, refused_fence, rules::*, stored_lease, RetirementPublication,
     },
-    writer_commit::PublicationBatch,
+    writer_commit::QueuedWrites,
     TransactionLogError,
 };
 use layer2_core::sandbox::{
     store::SandboxStoreError, Agent, AgentLogEntry, AgentLogKind, AgentStatus,
 };
-use mongodb::{
-    bson::{doc, Bson, Document, RawDocumentBuf},
-    Namespace,
-};
+use mongodb::bson::{doc, Bson, Document};
 
 const OPEN: ClosingEntry = ClosingEntry {
     own: true,
@@ -164,23 +161,14 @@ fn a_refused_fence_keeps_its_message() {
 }
 
 /// A refused retirement never reaches the batch.
-struct NoWrites;
-
-impl PublicationBatch for NoWrites {
-    fn insert_row(&mut self, _: Namespace, _: &RawDocumentBuf) -> Result<(), TransactionLogError> {
-        unreachable!()
-    }
-    fn insert(&mut self, _: Namespace, _: Document) {
-        unreachable!()
-    }
-    fn update(&mut self, _: Namespace, _: Document, _: Document) {
-        unreachable!()
-    }
-    fn replace(&mut self, _: Namespace, _: Document, _: Document) {
-        unreachable!()
-    }
-    fn put_proof(&mut self, _: Namespace, _: Document, _: Document) {
-        unreachable!()
+fn no_writes(batch: &mut ()) -> QueuedWrites<'_, ()> {
+    QueuedWrites {
+        batch,
+        insert_row: |(), _, _| unreachable!("no row is queued"),
+        insert: |(), _, _| unreachable!("nothing is inserted"),
+        update: |(), _, _, _| unreachable!("nothing is updated"),
+        replace: |(), _, _, _| unreachable!("nothing is replaced"),
+        put_proof: |(), _, _, _| unreachable!("no proof is written"),
     }
 }
 
@@ -215,7 +203,7 @@ async fn refusal(row: Document, lease: Document, logs: &[AgentLogEntry]) -> Stri
         &row,
         None,
         true,
-        &mut NoWrites,
+        no_writes(&mut ()),
     )
     .await;
     match planned.err().unwrap() {

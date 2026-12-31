@@ -13,15 +13,18 @@ use mongodb::{
 };
 
 use super::{
-    capture::CaptureScope,
+    capture::{CaptureScope, CaptureStore},
     publication::{self, PublicationIdentity},
     read_format,
     read_observation::ReadPort as _,
-    writer_commit::{self, AggregateUpdate, PublicationInput, PublicationStore, Recorded},
+    writer_commit::{self, AggregateUpdate, PublicationInput, Recorded},
     writer_plan::AppendCapacity,
     TransactionLogError,
 };
-use crate::{agent_commands::records::read as read_command, conversation_checkpoint_storage};
+use crate::{
+    agent_commands::records::read as read_command, conversation_checkpoint_storage,
+    sandbox_storage::agent_records::agent_replacement_fields,
+};
 
 #[doc(hidden)]
 pub mod rules;
@@ -90,7 +93,7 @@ pub struct Receipt {
 
 /// Fail the first message of an Agent whose command ended before its dispatch.
 // formal: core — Read the Agent and its binding, fence its owner and publish the failed first message. | MongoDB transaction, BSON and domain validation | The domain binding compares the command and the domain message records its failure. Also decided by agent_log_segments::terminal::rules::closing_writer, agent_log_segments::terminal::rules::closing_position. | agent_log_segments::terminal::rules::first_message_fails
-pub async fn project<S: PublicationStore>(
+pub async fn project<S: CaptureStore>(
     store: &S,
     command: &AdmittedAgentCommand,
     at: &str,
@@ -173,7 +176,7 @@ pub async fn project<S: PublicationStore>(
         fingerprint: publication::request_digest(command)?,
         appended_at: at.into(),
     };
-    let mut fields = S::replacement_fields(&next)?;
+    let mut fields = agent_replacement_fields(&next)?;
     conversation_checkpoint_storage::carry_fields(&row, &current, &next, &mut fields)?;
     let recorded = Box::pin(writer_commit::publish_existing(
         store,
@@ -202,7 +205,7 @@ pub async fn project<S: PublicationStore>(
 /// Absence remains unknown. This only reads the original receipt and immutable
 /// terminal command in one snapshot, including after unrelated Agent appends.
 // formal: core — Start the proof only with a receipt and the time of its commit. | Tokio | The application keeps the proof running when its caller goes away. | agent_log_segments::terminal::rules::terminal_evidence
-pub async fn reconcile<S: PublicationStore + Clone + Send + 'static>(
+pub async fn reconcile<S: CaptureStore + Clone + Send + 'static>(
     store: &S,
     receipt: Option<&Receipt>,
     at: Option<Timestamp>,
@@ -233,7 +236,7 @@ pub async fn reconcile<S: PublicationStore + Clone + Send + 'static>(
 }
 
 // formal: core — Compare the publication, the related row and the command on one snapshot. | MongoDB snapshot session and typed equality | A failed read leaves the commit unknown. Also decided by agent_log_segments::terminal::rules::read_row. | agent_log_segments::terminal::rules::terminal_evidence
-async fn reconcile_at<S: PublicationStore>(
+async fn reconcile_at<S: CaptureStore>(
     store: &S,
     receipt: &Receipt,
     at: Timestamp,

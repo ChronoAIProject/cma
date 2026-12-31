@@ -119,7 +119,7 @@ pub(in crate::agent_log_segments) async fn stored_admission<S: CaptureStore>(
 }
 
 // formal: core — Give a publication only the permission of its stored admission. | BSON, digest and MongoDB driver | Refuse a recorded operation first, then certify the head, the queued sources, the plan and its evidence in the original order. | agent_log_segments::writer_commit::rules::publication_route
-pub(super) async fn assemble<S: PublicationStore>(
+pub(super) async fn assemble<S: CaptureStore>(
     store: &S,
     scope: &mut impl CaptureScope<Identity = S::Identity>,
     captured: &CapturedLog<S::Identity>,
@@ -274,7 +274,7 @@ pub(super) async fn assemble<S: PublicationStore>(
 /// Rollover admission is serialized with the gate and consumed in the publication's
 /// transaction. Existing-segment appends require no new activation admission.
 // formal: core — Admit a rollover only for a normal publication that needs one. | MongoDB driver | Plan the batch first and use the gate on the caller's transaction. | agent_log_segments::writer_commit::rules::asks_rollover
-pub(super) async fn admit_rollover<S: PublicationStore>(
+pub(super) async fn admit_rollover<S: CaptureStore>(
     store: &S,
     scope: &mut impl CaptureScope<Identity = S::Identity>,
     captured: &CapturedLog<S::Identity>,
@@ -303,7 +303,7 @@ pub(super) async fn admit_rollover<S: PublicationStore>(
 }
 
 // formal: core — Consume a queued message only while its stored evidence is open. | Agent log fold and MongoDB driver | Read each captured source once, in order, before its evidence row. | agent_log_segments::writer_commit::rules::queued_source_open
-async fn certify_queued_sources<S: PublicationStore>(
+async fn certify_queued_sources<S: CaptureStore>(
     store: &S,
     scope: &mut impl CaptureScope<Identity = S::Identity>,
     captured: &CapturedLog<S::Identity>,

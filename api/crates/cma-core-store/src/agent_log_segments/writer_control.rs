@@ -6,11 +6,12 @@ use serde::Serialize;
 
 use super::{
     writer_gate::{self, GateName, GateRecord, Policy},
-    writer_transactions::{
-        rules::{commit_result, CommitResult},
-        WriterTransactions,
-    },
+    writer_transactions::rules::{commit_result, CommitResult},
     TransactionLogError,
+};
+use crate::transaction_terminal::{
+    guarded::GuardedTerminal as _,
+    publication::{commit_transaction, start_transaction},
 };
 
 pub mod command;
@@ -59,14 +60,14 @@ pub enum Action {
 /// Schema/grants are installed through the shared migration runner, never here.
 /// One attempt only: an unknown commit is not retried under a different revision.
 // formal: core — Report a gate as changed only after its commit is known. | MongoDB driver | Read the gate and replace it at the expected revision in one guarded transaction. | agent_log_segments::writer_transactions::rules::commit_result
-pub async fn execute<T: WriterTransactions>(
+pub async fn execute(
     client: &Client,
     database: &Database,
     name: GateName,
     action: Action,
 ) -> Result<Status, SandboxStoreError> {
     let mut session = client.start_session().await.map_err(driver)?;
-    T::begin(&mut session).await.map_err(driver)?;
+    start_transaction(&mut session).await.map_err(driver)?;
     let result = async {
         let current = writer_gate::read(database, name, &mut session).await?;
         let (expected_revision, policy) = match action {
@@ -87,11 +88,11 @@ pub async fn execute<T: WriterTransactions>(
     let status = match result {
         Ok(status) => status,
         Err(error) => {
-            T::abort(&mut session).await;
+            let _ = session.abort_guarded().await;
             return Err(domain(error));
         }
     };
-    match commit_result(T::commit(&mut session).await) {
+    match commit_result(commit_transaction(&mut session).await) {
         CommitResult::Stored => Ok(status),
         CommitResult::Unknown => Err(SandboxStoreError::Unavailable(
             "Agent log gate outcome is unknown; inspect durable status before another CAS".into(),

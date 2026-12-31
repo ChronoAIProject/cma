@@ -54,7 +54,7 @@ impl Recorded {
 /// Domain validation and other aggregate writes may follow scope release. Any
 /// failure must abort this same transaction; the root alone commits it.
 // formal: no decision — Capture the current source in the caller's transaction and publish on it.
-pub async fn publish_existing<S: PublicationStore>(
+pub async fn publish_existing<S: CaptureStore>(
     store: &S,
     scope: &mut impl CaptureScope<Identity = S::Identity>,
     input: PublicationInput<'_>,
@@ -67,7 +67,7 @@ pub async fn publish_existing<S: PublicationStore>(
 /// Reuse a caller's already captured source without repeating its bounded reads.
 /// Preparation still proves that it belongs to this exact transaction scope.
 // formal: no decision — Publish on the supplied capture without an adoption.
-pub async fn publish_captured<S: PublicationStore>(
+pub async fn publish_captured<S: CaptureStore>(
     store: &S,
     scope: &mut impl CaptureScope<Identity = S::Identity>,
     captured: &CapturedLog<S::Identity>,
@@ -79,7 +79,7 @@ pub async fn publish_captured<S: PublicationStore>(
 
 /// Publish original domain work with an optional completed legacy bootstrap.
 // formal: core — Adopt only a legacy log and publish an adopted one without an adoption. | MongoDB driver | Check the capture, admit a needed rollover, then prepare and persist in the caller's transaction. | agent_log_segments::writer_commit::rules::adoption_fits
-pub async fn publish_prepared<S: PublicationStore>(
+pub async fn publish_prepared<S: CaptureStore>(
     store: &S,
     scope: &mut impl CaptureScope<Identity = S::Identity>,
     captured: &CapturedLog<S::Identity>,

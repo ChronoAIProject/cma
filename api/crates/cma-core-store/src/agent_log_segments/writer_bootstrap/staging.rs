@@ -16,6 +16,10 @@ use crate::{
         },
     },
     agent_log_storage::staged_evidence::{budget, write_batch_rows, Batch, BatchWriteError},
+    transaction_terminal::{
+        guarded::GuardedTerminal as _,
+        publication::{commit_transaction, start_transaction},
+    },
 };
 use cma_kit_mongo::transactions::CommitResolution;
 use layer2_core::{
@@ -30,7 +34,7 @@ use mongodb::bson::{doc, DateTime};
 /// Restart claims a new permit and builds a fresh generation; source rows are
 /// never rewritten. Final prepare independently recaptures the exact source.
 // formal: core — Issue a plan only when the staged rows fold to the captured projection. | Agent log fold, BSON and MongoDB driver | Read one captured row at a time, write bounded batches under the renewed lease and compare the final state. | agent_log_segments::writer_commit::rules::stored_exactly
-pub async fn stage<S: PublicationStore>(
+pub async fn stage<S: CaptureStore>(
     store: &S,
     current: &Agent,
     operation: &PublicationIdentity,
@@ -166,7 +170,7 @@ struct Lease<'a, S> {
     admission: &'a Admission,
 }
 
-impl<S: PublicationStore> Lease<'_, S> {
+impl<S: CaptureStore> Lease<'_, S> {
     // formal: core — Return the renewed permit of a committed batch only. | MongoDB driver | Write the batch in its own transaction and abort it unless its commit is unknown. | agent_log_segments::writer_bootstrap::rules::staged_commit
     async fn persist(
         &self,
@@ -174,24 +178,24 @@ impl<S: PublicationStore> Lease<'_, S> {
         session: &mut ClientSession,
         batch: Batch,
     ) -> Result<Permit, TransactionLogError> {
-        S::Transactions::begin(session)
+        start_transaction(session)
             .await
             .map_err(TransactionLogError::Driver)?;
         let renewed = match self.write(permit, session, batch).await {
             Ok(renewed) => renewed,
             Err(error) => {
-                S::Transactions::abort(session).await;
+                let _ = session.abort_guarded().await;
                 return Err(error);
             }
         };
-        let outcome = S::Transactions::commit(session).await;
+        let outcome = commit_transaction(session).await;
         match (staged_commit(&outcome), outcome) {
             (StagedCommit::Renewed, _) => Ok(renewed),
             (
                 StagedCommit::Abort,
                 CommitResolution::Retry(error) | CommitResolution::Failed(error),
             ) => {
-                S::Transactions::abort(session).await;
+                let _ = session.abort_guarded().await;
                 Err(TransactionLogError::Driver(error))
             }
             _ => Err(SandboxStoreError::Unavailable(

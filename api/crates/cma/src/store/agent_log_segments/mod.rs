@@ -220,27 +220,10 @@ pub(in crate::store) mod writer_bootstrap {
 }
 pub(in crate::store) mod writer_commit;
 pub(in crate::store) mod writer_control {
-    //! Bind the shared operator control to the application's guarded transactions.
-    use super::writer_gate::GateName;
-    use crate::store::sandbox_mongo::MongoSandboxStore;
-    use cma_core_store::agent_log_segments::{
-        writer_commit::PublicationStore, writer_control as shared,
+    //! Name the shared operator control for the existing application command.
+    pub(in crate::store) use cma_core_store::agent_log_segments::writer_control::{
+        command, execute, Action, Status,
     };
-    use layer2_core::sandbox::store::SandboxStoreError;
-    use mongodb::{Client, Database};
-
-    pub(in crate::store) use shared::{command, Action, Status};
-
-    // formal: no decision — Supply the application's guarded transactions.
-    pub(in crate::store) async fn execute(
-        client: &Client,
-        database: &Database,
-        name: GateName,
-        action: Action,
-    ) -> Result<Status, SandboxStoreError> {
-        type Transactions = <MongoSandboxStore as PublicationStore>::Transactions;
-        shared::execute::<Transactions>(client, database, name, action).await
-    }
 }
 pub(in crate::store) mod writer_gate;
 pub(in crate::store) use cma_core_store::agent_log_segments::writer_plan;

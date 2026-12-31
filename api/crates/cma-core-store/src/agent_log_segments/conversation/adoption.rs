@@ -18,7 +18,7 @@ use crate::{
     agent_log_codec::turn_log_document,
     agent_log_segments::{
         adoption_pressure,
-        capture::{self, CaptureScope},
+        capture::{self, CaptureScope, CaptureStore},
         incarnation, keyed,
         log_store::agent_database,
         publication::PublicationIdentity,
@@ -27,7 +27,6 @@ use crate::{
         transaction_scope::{TransactionIdentity, TransactionScope},
         writer_admission::{self, Admission, AdmissionKind},
         writer_bootstrap::BootstrapPlan,
-        writer_commit::PublicationStore,
         writer_gate::{self, GateName},
         TransactionLogError,
     },
@@ -62,7 +61,7 @@ pub struct PreflightWork<S> {
 }
 
 // formal: core — Ask nothing of the database without a request, and always abort the preflight. | MongoDB driver | The original root repeats the validation with the actual publication. | agent_log_segments::conversation::adoption::rules::adoption_asked
-pub async fn prepare<S: PublicationStore<Identity = TransactionIdentity>>(
+pub async fn prepare<S: CaptureStore<Identity = TransactionIdentity>>(
     store: &S,
     mutation: &AgentConversationMutation,
     checkpoint: Option<&AgentMessageCheckpoint>,
@@ -105,7 +104,7 @@ pub async fn prepare<S: PublicationStore<Identity = TransactionIdentity>>(
 }
 
 // formal: core — Read the gate, the Agent, its pressure and the admission only as far as the decision needs them. | MongoDB transaction and domain validation | The domain functions validate the same publication that follows. Also decided by agent_log_segments::conversation::adoption::rules::checkpoint_fits. | agent_log_segments::conversation::adoption::rules::adoption_step
-pub async fn selected<S: PublicationStore>(
+pub async fn selected<S: CaptureStore>(
     store: &S,
     mutation: &AgentConversationMutation,
     checkpoint: Option<&AgentMessageCheckpoint>,

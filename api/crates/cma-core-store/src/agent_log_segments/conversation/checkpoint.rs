@@ -21,8 +21,8 @@ use super::{
 use crate::{
     agent_commands::lane_records,
     agent_log_segments::{
-        capture::CaptureScope,
-        writer_commit::{rules::stored_exactly, PublicationStore},
+        capture::{CaptureScope, CaptureStore},
+        writer_commit::rules::stored_exactly,
         TransactionLogError,
     },
 };
@@ -113,7 +113,7 @@ pub struct TurnCommandWork<'c, S> {
 
 /// Close a turn that passed its time limit, with the command that opened it.
 // formal: core — Settle the command on its present lane, publish the closed turn once and write both. | MongoDB transaction and domain validation | The domain proof settles the command, and any refusal is a conflict. | agent_log_segments::conversation::checkpoint::rules::settles_once
-pub async fn apply_turn_policy<S: PublicationStore>(
+pub async fn apply_turn_policy<S: CaptureStore>(
     work: &CheckpointWork<'_, S>,
     command: TurnCommandWork<'_, S>,
     proof: &TurnTimeoutSettlement,
@@ -154,7 +154,7 @@ pub async fn apply_turn_policy<S: PublicationStore>(
 
 /// Close a turn whose Runtime is gone.
 // formal: core — Publish the closed turn once. | MongoDB transaction | The proof of the application names the turn and its owner. | agent_log_segments::conversation::checkpoint::rules::settles_once
-pub async fn apply_stale_turn<S: PublicationStore>(
+pub async fn apply_stale_turn<S: CaptureStore>(
     work: &CheckpointWork<'_, S>,
     proof: &StaleTurnSettlement,
     scope: &mut impl CaptureScope<Identity = S::Identity>,
@@ -179,7 +179,7 @@ pub async fn apply_stale_turn<S: PublicationStore>(
 }
 
 // formal: core — Acknowledge a repeated update, or store the next checkpoint with the work that it describes. | MongoDB transaction and domain validation | The domain functions compare updates and project a reopened Agent. Also decided by agent_log_segments::conversation::checkpoint::rules::authority_plan, agent_log_segments::conversation::checkpoint::rules::authority_source, agent_log_segments::conversation::checkpoint::rules::reanchors, agent_log_segments::conversation::checkpoint::rules::checkpoint_unchanged, agent_log_segments::conversation::checkpoint::rules::describes_work, agent_log_segments::conversation::checkpoint::rules::checkpoint_write, agent_log_segments::writer_commit::rules::stored_exactly. | agent_log_segments::conversation::checkpoint::rules::checkpoint_open
-pub async fn apply<S: PublicationStore>(
+pub async fn apply<S: CaptureStore>(
     work: &CheckpointWork<'_, S>,
     source: (&Agent, Option<&adoption::Prepared>),
     previous: Option<&AgentMessageCheckpoint>,
