@@ -22,3 +22,18 @@ descriptor_validity::valid_identifier	deciding	statement	Accept a nonempty byte 
 observation::Recorder::new	no decision	no decision	Carry the supplied registry and mode into an empty recorder.	Each recorder begins with empty observations and errors and owns its own state.	no decision	observation::fresh_recorders_keep_their_own_mode_observations_and_errors
 snapshot::SanitizedSnapshot::bytes	no decision	no decision	Borrow the exact encoded payload bytes.	Expose the full payload used for authorized readback.	no decision	observation::snapshot_installation_returns_the_original_bytes_and_first_identity
 snapshot::valid_build_revision	deciding	statement	Accept exactly 40 or 64 bytes, each an ASCII hexadecimal digit.	The metadata constructor lowercases accepted text before publishing it in the snapshot.	proof	build_revision
+observation_rules::contains_descriptor	deciding	statement	Walk the exact registry for a matching descriptor identity.	Keep the original publication authority.	proof	descriptor_identity_witness
+observation_rules::descriptor_entry_refusal	deciding	statement	Return the exact descriptor admission refusal in identity-first order.	Keep the original publication authority.	proof	descriptor_entry_identity
+observation_rules::accepts_descriptor_mark	deciding	statement	Accept a mark only for its original allowed state and reason.	Keep the original publication authority.	proof	descriptor_mark_reason
+observation_rules::plan_published_observation	deciding	statement	Publish the exact selected observation or name its refusal.	Keep the original publication authority.	proof	observation_publication_plan
+projection_rules::retain_origin	deciding	statement	Admit the parsed origin and return the original input text.	Keep the original publication authority.	proof	origin_original_identity
+projection_rules::project_origin_list	deciding	statement	Accept the exact ordered list only if every element is accepted within the bound.	Keep the original publication authority.	proof	origin_ordered_list
+snapshot_rules::partition_rows	deciding	statement	Preserve each original row in its stable effect or setting sequence.	Bind publication routing to the stored row effect.	proof	snapshot-partition
+registry_rows::compare_names	deciding	statement	Compare original descriptor name bytes in lexical order.	Name ordering defines the registry wire sequence.	proof	registry-name-order
+registry_rows::checked_registry_order	deciding	statement	Retain every descriptor exactly once in name order.	Only a complete ordered permutation is publishable.	proof	registry-permutation
+observation_rules::plan_public_observation	deciding	statement	Plan the exact projection and registered refusal for the original descriptor.	The actual descriptor controls publication.	proof	public-observation
+observation_rules::descriptor_bundle_value	deciding	statement	Only public descriptors receive the unchanged expansion marker.	Derive protection from the original descriptor.	proof	descriptor-bundle
+wire_variants::phase_variant	deciding	statement	Preserve the phase wire index and tag.	This projection supplies the existing Serde boundary.	proof	phase-variant
+wire_variants::service_variant	deciding	statement	Preserve the service wire index and tag.	This projection supplies the existing Serde boundary.	proof	service-variant
+redaction::public_value_wire	deciding	statement	Preserve the wire kind and original sanitized payload.	This projection supplies the existing Serde boundary.	proof	public-wire-value
+observation::row_value_wire	deciding	statement	Preserve the original protected token or sanitized payload.	This projection supplies the existing Serde boundary.	proof	row-wire-value

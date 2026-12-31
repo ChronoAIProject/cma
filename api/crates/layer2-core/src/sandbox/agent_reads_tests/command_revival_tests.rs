@@ -1,3 +1,4 @@
+use crate::sandbox::agent_io::AgentCommandPolicy as _;
 use super::*;
 use crate::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
 use crate::sandbox::lifecycle_test_support::{checkpoint, retained_launch_home};

@@ -1,3 +1,4 @@
+use layer2_core::sandbox::agent_io::AgentCommandPolicy as _;
 use super::bounded_fixtures::prepare_history;
 use super::*;
 use crate::store::agent_log_integrity::{parse_integrity, INTEGRITY_FIELD, QUARANTINE_FIELD};

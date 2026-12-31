@@ -1,0 +1,9 @@
+--- a/src/owner_protocol/failure_spec.rs
++++ b/src/owner_protocol/failure_spec.rs
+@@ -28,4 +28,4 @@
+     &&& (result.reason is MissingRoute) == (status == 404)
+-    &&& (result.reason is HttpAuthRefused) == (status == 401 || status == 403)
+-    &&& (result.reason is HttpRefused) == (status != 401 && status != 403 && status != 404)
++    &&& (result.reason is HttpAuthRefused) == (status == 401 || status == 402)
++    &&& (result.reason is HttpRefused) == (status != 401 && status != 402 && status != 404)
+ }

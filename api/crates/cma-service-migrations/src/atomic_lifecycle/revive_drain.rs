@@ -7,6 +7,8 @@ use mongodb::{
     Database, IndexModel,
 };
 
+use crate::convergence_rules::{needs_revive_bootstrap, revive_drained, revive_row_identifier};
+
 const INDEX: &str = "sandboxes_maintenance_page";
 
 /// The existing status page index is provisioned by the startup schema migration.
@@ -57,8 +59,11 @@ pub(super) async fn bootstrap(
     let db = &runner.db;
     let manifest = bootstrap_manifest(db).await?;
     let status = runner.status(manifest).await?;
-    let active_bootstrap = status["active"].as_str() == Some(manifest.id);
-    if index_ready(db).await? && !active_bootstrap {
+    if !needs_revive_bootstrap(
+        status["active"].as_str(),
+        manifest.id,
+        index_ready(db).await?,
+    ) {
         return Ok(());
     }
     runner
@@ -116,11 +121,11 @@ pub async fn require_revive_predecessor_evidence(db: &Database) -> Result<(), Re
     let mut row_ids = Vec::new();
     while let Some(mut row) = rows.try_next().await.map_err(ReviveDrainError::Read)? {
         row_ids.push(
-            row.remove("_id")
-                .ok_or(ReviveDrainError::MissingRowIdentifier)?,
+            revive_row_identifier(row.remove("_id"))
+                .map_err(|()| ReviveDrainError::MissingRowIdentifier)?,
         );
     }
-    if row_ids.is_empty() {
+    if revive_drained(row_ids.len()) {
         return Ok(());
     }
     row_ids.sort_by_key(Bson::to_string);

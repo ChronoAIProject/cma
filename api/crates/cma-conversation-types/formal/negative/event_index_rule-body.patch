@@ -1,0 +1,7 @@
+--- a/src/sandbox/agent_io/interaction_input.rs
++++ b/src/sandbox/agent_io/interaction_input.rs
+@@ -103,3 +103,3 @@
+         if matches!(input.content[index], AgentContent::ExternalEvent { .. }) {
+-            return Some(index);
++            return None;
+         }

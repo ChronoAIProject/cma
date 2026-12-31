@@ -75,4 +75,13 @@ impl vstd::std_specs::cmp::PartialEqSpecImpl for Origin {
     open spec fn eq_spec(&self, other: &Self) -> bool { *self == *other }
 }
 
+
+pub open spec fn row_value_wire_rule(value: &RowValue, wire: RowValueWire) -> bool {
+    match (value, wire) {
+        (RowValue::Redacted(original), RowValueWire::Redacted(actual)) => original@ == actual@,
+        (RowValue::Original(original), RowValueWire::Original(actual)) => original == actual,
+        _ => false,
+    }
+}
+
 }

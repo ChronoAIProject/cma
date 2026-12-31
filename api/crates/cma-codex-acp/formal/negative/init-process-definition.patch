@@ -1,0 +1,7 @@
+--- a/src/session_rules_spec.rs
++++ b/src/session_rules_spec.rs
+@@ -18,3 +18,3 @@
+ pub open spec fn init_process_rule<T>(state: &InitPhase<T>, result: &Option<T>) -> bool {
+-    &&& result is Some <==> state is Ready
++    &&& result is Some ==> state is Ready
+     &&& result matches Some(process) ==> state == &InitPhase::Ready(*process)

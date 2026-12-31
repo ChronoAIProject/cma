@@ -1,0 +1,7 @@
+--- a/src/codex/deliverable_output_spec.rs
++++ b/src/codex/deliverable_output_spec.rs
+@@ -28,3 +28,3 @@
+         let disposition = disposition.unwrap();
+-        &&& (disposition is Transport <==> transport_error)
++        &&& (disposition is Transport ==> transport_error)
+         &&& (disposition is Unavailable <==> !transport_error && !admitted)

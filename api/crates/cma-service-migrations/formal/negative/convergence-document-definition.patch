@@ -1,0 +1,7 @@
+--- a/src/convergence_rules_spec.rs
++++ b/src/convergence_rules_spec.rs
+@@ -64,3 +64,3 @@
+     match input {
+-        ConvergenceDocument::Absent => result == &Ok(None),
++        ConvergenceDocument::Absent => result is Ok,
+         ConvergenceDocument::Present(doc) => result == &Ok(Some(*doc)),

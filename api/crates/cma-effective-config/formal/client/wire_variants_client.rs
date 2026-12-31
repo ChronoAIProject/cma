@@ -66,6 +66,29 @@ pub fn check_code_variant(code: Code) {
     assert(valid); // checks code_variant_rule as code_variant with check_code_variant in observation::encoded_coverage_is_bounded_after_the_registry_budget
 }
 
+pub fn check_phase_variant(phase: cma_effective_config::ReadPhase) {
+    use cma_effective_config::ReadPhase;
+    let actual = variants::phase_variant(phase);
+    let ghost exact = match phase {
+        ReadPhase::Startup => actual.0 == 0 && actual.1@ == "startup"@,
+        ReadPhase::Conditional => actual.0 == 1 && actual.1@ == "conditional"@,
+        ReadPhase::Deferred => actual.0 == 2 && actual.1@ == "deferred"@,
+        ReadPhase::OperatorCommand => actual.0 == 3 && actual.1@ == "operator_command"@,
+        ReadPhase::Build => actual.0 == 4 && actual.1@ == "build"@,
+    };
+    assert(exact); // checks phase_variant_rule as phase-variant with check_phase_variant in generated::typed_setting_constructors_keep_the_supplied_scope_and_phase
+}
+
+pub fn check_service_variant(service: Service) {
+    let actual = variants::service_variant(service);
+    let ghost exact = match service {
+        Service::AgentManager => actual.0 == 0 && actual.1@ == "agent-manager"@,
+        Service::EventGateway => actual.0 == 1 && actual.1@ == "event-gateway"@,
+        Service::WebBuild => actual.0 == 2 && actual.1@ == "web-build"@,
+    };
+    assert(exact); // checks service_variant_rule as service-variant with check_service_variant in observation::empty_registry_keeps_distinct_digests_for_each_service
+}
+
 proof fn unit_variant_literals() {
     assert(variants::mode_variant_rule(Mode::Execution, (0u32, "execution")));
     assert(variants::mode_variant_rule(Mode::Build, (3u32, "build")));

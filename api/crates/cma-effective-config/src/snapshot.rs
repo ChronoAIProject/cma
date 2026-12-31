@@ -133,7 +133,7 @@ struct CoverageError {
 }
 
 #[derive(Serialize)]
-struct WireSnapshot {
+struct WireSnapshot<'a> {
     schema_version: u16,
     service: Service,
     #[serde(flatten)]
@@ -143,8 +143,8 @@ struct WireSnapshot {
     fingerprint: String,
     hash_complete: bool,
     coverage: Coverage,
-    settings: Vec<Row>,
-    effects: Vec<Row>,
+    settings: Vec<&'a Row>,
+    effects: Vec<&'a Row>,
 }
 
 /// Share these bytes between the startup event and the authorized HTTP endpoint.
@@ -209,16 +209,17 @@ impl SnapshotReader for StartupSnapshotCell {
 }
 
 impl Registry {
-    // formal: blocked — Collect the original descriptors in ascending name order. | slice::sort_unstable_by_key | The standard slice sorting operation and its key callback have no resolved Verus body. The key is the original descriptor name field. | observation::registry_self_edges_fail_and_dependency_order_stays_literal
-    fn ordered(self) -> Vec<&'static Descriptor> {
-        let mut descriptors = self.descriptors.to_vec();
-        descriptors.sort_unstable_by_key(|descriptor| descriptor.name);
-        descriptors
+    // formal: core — Check the proposed order against the entire original registry. | registry_rows::checked_registry_order
+    fn ordered(self) -> Result<Vec<&'static Descriptor>, EncodeError> {
+        let mut positions: Vec<_> = (0..self.descriptors.len()).collect();
+        positions.sort_unstable_by_key(|&index| self.descriptors[index].name);
+        registry_rows::checked_registry_order(self.descriptors, &positions)
+            .ok_or(EncodeError::InvalidRegistry)
     }
 
     // formal: core — Validate the original ordered descriptors before returning the slice. | registry_rows::validate_sorted
     fn sorted(self) -> Result<Vec<&'static Descriptor>, EncodeError> {
-        let descriptors = self.ordered();
+        let descriptors = self.ordered()?;
         registry_rows::validate_sorted(&descriptors).map_err(|_| EncodeError::InvalidRegistry)?;
         Ok(descriptors)
     }
@@ -227,7 +228,7 @@ impl Registry {
     /// fixed metadata. Encoding separately checks the worst error output.
     // formal: core — Validate and measure the original ordered registry. | registry_rows::checked_registry_bound
     pub fn max_snapshot_bytes(self) -> Result<usize, EncodeError> {
-        registry_rows::checked_registry_bound(&self.ordered())
+        registry_rows::checked_registry_bound(&self.ordered()?)
     }
 }
 
@@ -255,7 +256,7 @@ impl Recorder {
             .into_iter()
             .map(|(name, code)| CoverageError { name, code })
             .collect();
-        let (effects, settings) = rows.into_iter().partition(|row| row.effect);
+        let (effects, settings) = snapshot_rules::partition_rows(&rows);
         let wire = WireSnapshot {
             schema_version: SCHEMA_VERSION,
             service,

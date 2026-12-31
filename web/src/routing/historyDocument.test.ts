@@ -127,6 +127,32 @@ it('does not replace a document whose browser exposes its history index', () => 
   expect(history.state).toEqual({ legacy: true });
 });
 
+it('tags a new single-entry tab in place when the browser has no index', () => {
+  vi.stubGlobal('navigation', undefined);
+  vi.spyOn(History.prototype, 'length', 'get').mockReturnValue(1);
+  history.replaceState(null, '', '/agents/agt_open?view=chat#message');
+  const url = location.href;
+  const replace = vi.fn();
+  expect(prepareHistoryDocument(replace)).toBe(true);
+  expect(prepareHistoryDocument(replace)).toBe(true);
+  expect(replace).not.toHaveBeenCalled();
+  expect(location.href).toBe(url);
+  expect(history.state).toEqual({
+    cmaNavigation: { session: expect.any(String), index: 0, documentBoundary: true },
+  });
+  expect(sessionStorage.length).toBe(0);
+});
+
+it('continues to replace a new-looking entry with other unindexed entries in the tab', () => {
+  vi.stubGlobal('navigation', undefined);
+  vi.spyOn(History.prototype, 'length', 'get').mockReturnValue(2);
+  history.replaceState(null, '', '/agents/agt_open');
+  const replace = vi.fn();
+  expect(prepareHistoryDocument(replace)).toBe(false);
+  expect(replace).toHaveBeenCalledOnce();
+  expect(history.state).toBeNull();
+});
+
 it('preserves the replayed fields of a JSON array in legacy browser state', () => {
   vi.stubGlobal('navigation', undefined);
   history.replaceState(['retained'], '', '/artifacts');
@@ -277,6 +303,7 @@ it.each(['browser storage', 'pending cleanup'] as const)(
 
 it('establishes a legacy document boundary without storing an unverifiable snapshot', () => {
   vi.stubGlobal('navigation', undefined);
+  vi.spyOn(History.prototype, 'length', 'get').mockReturnValue(2);
   history.replaceState(null, '', '/artifacts?filter=one');
   const original = location.href;
   const replace = vi.fn();

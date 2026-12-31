@@ -1,0 +1,7 @@
+--- a/src/session_rules_spec.rs
++++ b/src/session_rules_spec.rs
+@@ -38,3 +38,3 @@
+ pub open spec fn session_closing_rule(observed: Option<usize>, result: bool) -> bool {
+-    result <==> (observed matches Some(count) && count > 0)
++    result ==> (observed matches Some(count) && count > 0)
+ }

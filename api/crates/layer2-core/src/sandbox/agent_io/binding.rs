@@ -169,9 +169,7 @@ pub fn bind_command_dispatch(
                     metadata: metadata.clone(),
                 });
             }
-            let text = input
-                .clone()
-                .into_text()
+            let text = super::input::into_text(input.clone())
                 .map_err(|_| CommandLedgerError::NotAdmissible)?;
             (AgentOperationIntent::send_message(&text), Some(text))
         }
@@ -189,9 +187,7 @@ pub fn bind_command_dispatch(
             }
             match control {
                 AgentCommand::Steer { input } => {
-                    let text = input
-                        .clone()
-                        .into_text()
+                    let text = super::input::into_text(input.clone())
                         .map_err(|_| CommandLedgerError::NotAdmissible)?;
                     (AgentOperationIntent::steer(&text), Some(text))
                 }

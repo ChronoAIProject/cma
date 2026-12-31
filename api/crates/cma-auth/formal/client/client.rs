@@ -6,7 +6,19 @@ mod account_access_client;
 #[path = "notification_credential_client.rs"]
 mod notification_credential_client;
 
-use cma_auth::{actor_rules::*, credential_claims::*, custody_rules::*, fencing::*, permissions::*, redirect_rules::*, rules::*, standing_rules::*};
+#[path = "service_connection_client.rs"]
+mod service_connection_client;
+
+#[path = "owner_refusal_client.rs"]
+mod owner_refusal_client;
+
+#[path = "browser_deadline_client.rs"]
+mod browser_deadline_client;
+
+use cma_auth::{
+    actor_rules::*, credential_claims::*, custody_rules::*, fencing::*, permissions::*,
+    redirect_rules::*, rules::*, standing_rules::*,
+};
 use cma_types::{Capability, StoreError, SubjectId};
 use vstd::{prelude::*, string::StringSliceAdditionalSpecFns};
 

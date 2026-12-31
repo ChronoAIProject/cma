@@ -1,0 +1,7 @@
+--- a/src/released_runtime.rs
++++ b/src/released_runtime.rs
+@@ -165,3 +165,3 @@
+         },
+-        lane_revisions: release.lane_revisions,
++        lane_revisions: None,
+     }

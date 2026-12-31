@@ -40,6 +40,85 @@ fn auth(store: Arc<dyn AuthStore>, joined: bool) -> Arc<AuthState> {
 }
 
 #[tokio::test]
+async fn fresh_cookie_submission_classifies_hung_headers_at_the_original_deadline() {
+    use crate::auth::identity_retry::{self, SubmissionDeadline};
+    use crate::dependency_test_support::{finish, Peer};
+    use serde_json::json;
+
+    let mut peer = Peer::start().await;
+    let auth = crate::auth::test_support::contract_auth(
+        crate::http_projection_fixture::PROJECTION,
+        &peer.origin,
+    );
+    *auth.metadata.write().await = Some(
+        serde_json::from_value(json!({
+            "authorization_endpoint": format!("{}/authorize", peer.origin),
+            "token_endpoint": format!("{}/token", peer.origin),
+            "userinfo_endpoint": format!("{}/userinfo", peer.origin),
+            "introspection_endpoint": format!("{}/introspect", peer.origin),
+        }))
+        .unwrap(),
+    );
+    let login = login(false);
+    let state = SubjectAuthState::new(
+        login.subject.clone(),
+        Authorization::none(),
+        Profile::default(),
+        Some(DurableSubjectTokens {
+            access_token: SecretValue::new("fixture-access".into()),
+            refresh_token: None,
+            expires_at: SystemTime::now() + Duration::from_secs(3600),
+        }),
+    );
+    tokio::time::pause();
+    let deadline = Instant::now() + PROVIDER_VERIFICATION_TIMEOUT;
+    tokio::time::advance(Duration::from_millis(100)).await;
+    tokio::time::resume();
+
+    let submission = Arc::new(SubmissionDeadline::new(deadline));
+    let task = tokio::spawn(SubmissionDeadline::scope(
+        Arc::downgrade(&submission),
+        async move {
+            auth.verify_browser_attempt(
+                &login.id,
+                &login,
+                &state,
+                VerificationBudget::FreshBrowser(deadline),
+                BearerUse::Submission,
+            )
+            .await
+        },
+    ));
+    let first = peer.next().await;
+    let second = peer.next().await;
+    for path in ["/introspect", "/userinfo"] {
+        assert!(
+            first.uri.path() == path || second.uri.path() == path,
+            "the provider must receive both live checks",
+        );
+    }
+    // Both endpoints withhold headers. The caller budget has only the
+    // submission's observed admission credit, so the old later provider
+    // deadline remains pending when the enclosing verification times out.
+    tokio::time::pause();
+    let cutoff = submission.until();
+    let before = cutoff - Duration::from_millis(10);
+    assert!(Instant::now() < before);
+    tokio::time::advance(before - Instant::now()).await;
+    assert!(!task.is_finished());
+    tokio::time::advance(Duration::from_millis(20)).await;
+    let result = finish(task).await;
+    // Advancing past the deadline lets Tokio round the timer to a whole
+    // millisecond. A restarted provider window must still fail this check.
+    crate::dependency_test_support::assert_deadline(cutoff + Duration::from_millis(10));
+    let Err(CustodyError::Store(error)) = result else {
+        panic!("both stalled live checks must return a provider error");
+    };
+    assert_eq!(error, identity_retry::unavailable());
+    assert_eq!(peer.count(), 2);
+}
+
+#[tokio::test]
 async fn both_readers_preserve_absence_expiry_missing_subject_and_store_failure() {
     for joined in [false, true] {
         let store = Arc::new(MemoryAuthStore::default());

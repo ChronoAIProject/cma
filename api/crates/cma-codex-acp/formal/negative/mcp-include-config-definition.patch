@@ -1,0 +1,7 @@
+--- a/src/mcp_rules_spec.rs
++++ b/src/mcp_rules_spec.rs
+@@ -46,3 +46,3 @@
+ pub open spec fn mcp_include_config_rule(count: usize, result: bool) -> bool {
+-    result <==> count != 0
++    result ==> count != 0
+ }

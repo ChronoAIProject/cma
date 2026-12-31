@@ -1,0 +1,7 @@
+--- a/src/ingress_budget/custody.rs
++++ b/src/ingress_budget/custody.rs
+@@ -81,3 +81,3 @@
+ pub fn same_custody_address(left: usize, right: usize) -> bool {
+-    left == right
++    left <= right
+ }

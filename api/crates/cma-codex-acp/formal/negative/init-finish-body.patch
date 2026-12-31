@@ -1,0 +1,7 @@
+--- a/src/session_rules.rs
++++ b/src/session_rules.rs
+@@ -25,3 +25,3 @@
+         Ok(process) => InitPhase::Ready(process),
+-        Err(()) => InitPhase::Failed,
++        Err(()) => InitPhase::Idle,
+     }

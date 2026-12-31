@@ -346,7 +346,7 @@ async fn absent_and_expired_grants_use_resource_consent_and_never_report_revocat
 }
 
 #[tokio::test]
-async fn provider_failures_and_ambiguous_or_denied_services_never_attest_missing_grants() {
+async fn provider_failures_and_inactive_or_denied_services_never_attest_missing_grants() {
     let f = Fixture::new().await;
     for status in [
         StatusCode::NOT_FOUND,
@@ -365,17 +365,28 @@ async fn provider_failures_and_ambiguous_or_denied_services_never_attest_missing
     *f.peer.status.lock().await = StatusCode::OK;
     let mut denied = service(GITHUB, "api-github");
     denied["credential_source"] = json!({"type":"org","allowed":false});
+    let mut inactive = service(GITHUB, "api-github");
+    inactive["is_active"] = json!(false);
+    let other = service("00000000-0000-4000-8000-000000000004", "api-github");
     for rows in [
         json!([service(DRIVE, "api-drive"), denied]),
-        json!([
-            service(DRIVE, "api-drive"),
-            service(GITHUB, "api-github"),
-            service(DRIVE, "api-github")
-        ]),
+        json!([service(DRIVE, "api-drive"), inactive, other]),
     ] {
         *f.peer.services.lock().await = json!({"services":rows});
         assert!(f.authority().missing(&f.auth, &f.intent()).await.is_err());
     }
+    // With two active personal rows the first ID owns the consent check.
+    *f.peer.consents.lock().await = json!({"consents":[grant(&[DRIVE, GITHUB], None)]});
+    *f.peer.services.lock().await = json!({"services":[
+        service(DRIVE, "api-drive"), service(GITHUB, "api-github"), other
+    ]});
+    assert!(f
+        .authority()
+        .missing(&f.auth, &f.intent())
+        .await
+        .unwrap()
+        .unwrap()
+        .is_empty());
 }
 
 #[tokio::test]

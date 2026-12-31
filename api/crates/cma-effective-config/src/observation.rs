@@ -1,5 +1,5 @@
 use crate::descriptor::{descriptor_fields, kind_name, Bundle, Descriptor, Kind};
-use crate::observation_rules::{self, ObservationUpdate, PublishedValue, RowSelection};
+use crate::observation_rules::{self, ObservationUpdate, PublishedValue};
 use crate::redaction::{self, PublicValue};
 use crate::{
     HttpOrigin, HttpOriginList, Labels, Mode, Protected, PublicProjection, Registry, SecretSlot,
@@ -100,11 +100,10 @@ impl Recorder {
         }
     }
 
-    // formal: core — Check descriptor identity before validity and record an unnamed refusal before looking up the entry. | observation_rules::entry_refusal
+    // formal: core — Check descriptor identity before validity and record an unnamed refusal before looking up the entry. | observation_rules::descriptor_entry_refusal
     fn entry(&mut self, descriptor: &'static Descriptor) -> Option<&mut Entry> {
         let owned = self.registry.owns(descriptor);
-        if let Some(refusal) = observation_rules::entry_refusal(owned, owned && descriptor.valid())
-        {
+        if let Some(refusal) = observation_rules::descriptor_entry_refusal(owned, descriptor) {
             self.errors.insert((None, refusal));
             return None;
         }
@@ -146,29 +145,20 @@ impl Recorder {
         }
     }
 
-    // formal: core — Project only eligible public values and record a named refusal for a missing registered public projection. | observation_rules::project_if_public
+    // formal: core — Publish the planned observation and any named projection refusal. | observation_rules::plan_public_observation
     fn public(
         &mut self,
         descriptor: &'static Descriptor,
         origin: Origin,
         projector: impl FnOnce() -> Option<PublicValue>,
     ) {
-        let protected = descriptor.protected();
-        let value = observation_rules::project_if_public(protected, projector);
-        if observation_rules::missing_public_projection(protected, value.is_some())
-            && self.registry.owns(descriptor)
-        {
-            self.errors
-                .insert((Some(descriptor.name), Code::ProjectionRefused));
-        }
-        self.store(
-            descriptor,
-            Observed {
-                state: State::Effective,
-                origin: Some(origin),
-                value,
-            },
+        let (observation, refusal) = observation_rules::plan_public_observation(
+            descriptor, origin, projector, |input| self.registry.owns(input),
         );
+        if let Some(code) = refusal {
+            self.errors.insert((Some(descriptor.name), code));
+        }
+        self.store(descriptor, observation);
     }
 
     // formal: core — Supply the typed projection of the original resolved value to the recorder's public observation path. | observation_rules::missing_public_projection
@@ -239,10 +229,10 @@ impl Recorder {
         );
     }
 
-    // formal: core — Store the expansion marker only for a public bundle and use the normal observation path. | observation_rules::bundle_value
+    // formal: core — Store the checked expansion marker for the original bundle. | observation_rules::descriptor_bundle_value
     pub fn observe_bundle(&mut self, setting: &'static Setting<Bundle>, origin: Origin) {
         let descriptor = setting.descriptor();
-        let value = observation_rules::bundle_value(descriptor.protected())
+        let value = observation_rules::descriptor_bundle_value(descriptor)
             .map(|text| PublicValue::Text(text.into()));
         self.store(
             descriptor,
@@ -254,14 +244,10 @@ impl Recorder {
         );
     }
 
-    // formal: core — Refuse an effective mark or a deferred-reason mismatch and validate the descriptor before naming the refusal. | observation_rules::mark_allowed
+    // formal: core — Refuse an effective mark or a deferred-reason mismatch and validate the descriptor before naming the refusal. | observation_rules::accepts_descriptor_mark
     pub fn mark<T>(&mut self, setting: &'static Setting<T>, state: State) {
         let descriptor = setting.descriptor();
-        let deferred_matches = match state {
-            State::Deferred(reason) => Some(Some(reason) == descriptor.deferred_reason),
-            _ => None,
-        };
-        if !observation_rules::mark_allowed(state == State::Effective, deferred_matches) {
+        if !observation_rules::accepts_descriptor_mark(state, descriptor.deferred_reason) {
             if self.entry(descriptor).is_some() {
                 self.errors
                     .insert((Some(descriptor.name), Code::InvalidState));
@@ -278,45 +264,20 @@ impl Recorder {
         );
     }
 
-    // formal: core — Select the row from scope, pending read, saved observation and deferred metadata in that order. | observation_rules::select_row
+    // formal: core — Select the row from scope, pending read, saved observation and deferred metadata in that order. | observation_rules::plan_published_observation
     pub(crate) fn row(&mut self, descriptor: &'static Descriptor) -> Row {
         let entry = self.entries.remove(descriptor.name);
-        let applies = descriptor.scope.applies(self.mode);
         let evidence = entry.map(|entry| (entry.pending, entry.observation));
-        let selected = observation_rules::select_row(applies, evidence, descriptor.deferred_reason);
-        let observed = match selected {
-            RowSelection::OutsideScope => Observed {
-                state: State::NotApplicable(Reason::OutsideScope),
-                origin: None,
-                value: None,
-            },
-            RowSelection::UnresolvedRead => {
-                self.errors
-                    .insert((Some(descriptor.name), Code::UnresolvedRead));
-                missing()
-            }
-            RowSelection::Observed(observed) => observed,
-            RowSelection::Deferred(reason) => Observed {
-                state: State::Deferred(reason),
-                origin: None,
-                value: None,
-            },
-            RowSelection::MissingObservation => {
-                self.errors
-                    .insert((Some(descriptor.name), Code::MissingObservation));
-                missing()
-            }
-        };
+        let (observed, refusal) = observation_rules::plan_published_observation(
+            descriptor.scope,
+            self.mode,
+            evidence,
+            descriptor.deferred_reason,
+        );
+        if let Some(refusal) = refusal {
+            self.errors.insert((Some(descriptor.name), refusal));
+        }
         Row::new(descriptor, observed)
-    }
-}
-
-// formal: no decision — Carry the fixed missing-observation state with no origin or value.
-fn missing() -> Observed {
-    Observed {
-        state: State::Deferred(Reason::MissingObservation),
-        origin: None,
-        value: None,
     }
 }
 
@@ -326,12 +287,26 @@ pub enum RowValue {
     Original(PublicValue),
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum RowValueWire<'a> {
+    Redacted(&'static str),
+    Original(&'a PublicValue),
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(wire => ensures row_value_wire_rule(value, wire)))]
+pub fn row_value_wire(value: &RowValue) -> RowValueWire<'_> {
+    match value {
+        RowValue::Redacted(text) => RowValueWire::Redacted(text),
+        RowValue::Original(value) => RowValueWire::Original(value),
+    }
+}
+
 impl Serialize for RowValue {
-    // formal: blocked — Encode the redaction token or the original sanitized value. | Serde dispatch | The serializer supplies the token encoding. | observation::projection_refusals_distinguish_missing_value_and_protected_input
+    // formal: core — Serialize the checked redaction token or original sanitized value. | observation::row_value_wire
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        match self {
-            Self::Redacted(text) => serializer.serialize_str(text),
-            Self::Original(value) => value.serialize(serializer),
+        match row_value_wire(self) {
+            RowValueWire::Redacted(text) => serializer.serialize_str(text),
+            RowValueWire::Original(value) => value.serialize(serializer),
         }
     }
 }

@@ -1,0 +1,7 @@
+--- a/src/sandbox/agent_io/command_authority_spec.rs
++++ b/src/sandbox/agent_io/command_authority_spec.rs
+@@ -30,3 +30,3 @@
+ pub open spec fn startup_authority_present_rule(authority: Seq<u8>, result: bool) -> bool {
+-    authority_prefix_rule(authority, startup_namespace(), result)
++    result ==> authority_prefix_rule(authority, startup_namespace(), true)
+ }

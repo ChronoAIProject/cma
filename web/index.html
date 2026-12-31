@@ -72,9 +72,29 @@
         outline-offset: 3px;
       }
     </style>
+  </head>
+  <body>
     <script id="cma-startup-script">
       (function () {
         var url = window.location;
+        if (window.top === window && /^\/agents\/[^/]+$/.test(url.pathname)) {
+          // The build supplies only public assets. Start them while parsing the
+          // document so evaluating the entry bundle cannot delay the requests.
+          var assets = document.querySelectorAll(
+            'meta[name="cma-agent-route-module"], meta[name="cma-agent-route-style"]',
+          );
+          for (var index = 0; index < assets.length; index++) {
+            var asset = assets[index];
+            var link = document.createElement('link');
+            var style = asset.name === 'cma-agent-route-style';
+            link.rel = style ? 'preload' : 'modulepreload';
+            link.setAttribute('as', style ? 'style' : 'script');
+            // Match Vite's request so the later stylesheet load can reuse it.
+            link.crossOrigin = 'anonymous';
+            link.href = asset.content;
+            document.head.appendChild(link);
+          }
+        }
         if (window.top !== window || url.pathname !== '/' || url.search || url.hash) return;
         var root = document.documentElement;
         root.dataset.cmaStartup = 'waiting';
@@ -115,8 +135,6 @@
         document.addEventListener('cma:application-load-failed', showFailure, { once: true });
       })();
     </script>
-  </head>
-  <body>
     <!--
       The theme, before the first paint.
 

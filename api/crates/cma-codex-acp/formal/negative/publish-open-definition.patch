@@ -1,0 +1,9 @@
+--- a/src/bridge_open_rules_spec.rs
++++ b/src/bridge_open_rules_spec.rs
+@@ -105,4 +105,4 @@
+     let completed_once = opened.native_complete && opened.native_calls == 1 && opened.installs == 1;
+-    &&& result is Some <==> same_session && live_revision && workspace_matches && completed_once
+-        && opened.eligible && !opened.invalid && process_alive && !dead
++    &&& same_session && live_revision && workspace_matches && completed_once
++        && opened.eligible && !opened.invalid && process_alive && !dead ==> result is Some
+     &&& result matches Some(workspace) ==> (

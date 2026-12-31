@@ -1,0 +1,7 @@
+--- a/src/session_rules.rs
++++ b/src/session_rules.rs
+@@ -188,3 +188,3 @@
+ pub fn initialize_admitted(previously_initialized: bool) -> bool {
+-    !previously_initialized
++    previously_initialized
+ }

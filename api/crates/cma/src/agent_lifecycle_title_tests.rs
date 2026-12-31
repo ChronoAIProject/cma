@@ -44,7 +44,7 @@ pub(super) async fn assert_persisted_title(
         assert!(initial.is_none());
     } else {
         let title = initial.unwrap();
-        assert_eq!(title.title.as_str(), "New task");
+        assert_eq!(Some(title.title.as_str()), agent.title.as_deref());
         assert_eq!(title.source, AgentTitleSource::User);
     }
     for kind in [
@@ -95,7 +95,7 @@ pub(super) async fn assert_persisted_title(
         if mode == Some("automatic") {
             "Compare tools"
         } else {
-            "New task"
+            agent.title.as_deref().unwrap()
         }
     );
     assert_eq!(

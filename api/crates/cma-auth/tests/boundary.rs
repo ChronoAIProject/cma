@@ -51,6 +51,18 @@ fn browser_logins_expire_at_the_deadline() {
 }
 
 #[test]
+fn browser_admission_credit_is_bounded() {
+    use cma_auth::rules::browser_admission_wait_fits;
+
+    let allowance = 5_450_000_000;
+    assert!(browser_admission_wait_fits(0, 0));
+    assert!(!browser_admission_wait_fits(1, 0));
+    assert!(browser_admission_wait_fits(allowance - 1, allowance));
+    assert!(browser_admission_wait_fits(allowance, allowance));
+    assert!(!browser_admission_wait_fits(allowance + 1, allowance));
+}
+
+#[test]
 fn identifier_alphabet_has_no_length_condition() {
     use cma_auth::rules::valid_identifier_bytes;
 

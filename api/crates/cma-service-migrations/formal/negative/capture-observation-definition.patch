@@ -1,0 +1,10 @@
+--- a/src/capture_rules_spec.rs
++++ b/src/capture_rules_spec.rs
+@@ -23,5 +23,5 @@
+         && (phase@ == "capture"@ || phase@ == "resume_writers"@);
+-    result <==> retained_state && same_parent
++    retained_state && same_parent
+         && !observed.lifecycle_operation_present && capturable_phase
+-        && 1 <= observed.epoch && 0 <= observed.high_water
++        && 1 <= observed.epoch && 0 <= observed.high_water ==> result
+ }

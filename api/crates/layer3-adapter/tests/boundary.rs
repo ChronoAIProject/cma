@@ -196,3 +196,32 @@ fn contract_reexports_and_aliases_keep_the_adapter_item_identities() {
         contract::runtime::RuntimeTransitionAction::Suspend
     );
 }
+
+#[test]
+fn retained_settings_debug_reports_instruction_presence_without_content() {
+    use layer3_adapter::{PermissionLevel, ReasoningEffort, RetainedAgentSettings};
+
+    let mut settings = RetainedAgentSettings {
+        permission: PermissionLevel::Guarded,
+        model: Some("fixture-model".into()),
+        reasoning_effort: ReasoningEffort::Low,
+        reopened_before_attach: true,
+        restart_instructions: None,
+    };
+    let absent = format!("{settings:?}");
+    assert!(absent.contains("permission: Guarded"));
+    assert!(absent.contains("model: Some(\"fixture-model\")"));
+    assert!(absent.contains("reasoning_effort: Low"));
+    assert!(absent.contains("has_restart_instructions: false"));
+
+    settings.restart_instructions = Some("private fixture instruction".into());
+    let present = format!("{settings:?}");
+    assert_eq!(
+        present,
+        absent.replace(
+            "has_restart_instructions: false",
+            "has_restart_instructions: true"
+        ),
+    );
+    assert!(!present.contains("private fixture instruction"));
+}

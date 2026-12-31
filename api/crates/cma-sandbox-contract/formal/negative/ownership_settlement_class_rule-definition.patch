@@ -1,0 +1,7 @@
+--- a/src/owner_protocol/failure_spec.rs
++++ b/src/owner_protocol/failure_spec.rs
+@@ -60,3 +60,3 @@
+ ) -> bool {
+-    &&& (origin matches Some(retained) ==> result == retained)
++    &&& true
+     &&& (origin is None ==> match result {

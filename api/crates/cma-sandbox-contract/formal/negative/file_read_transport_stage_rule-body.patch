@@ -1,0 +1,7 @@
+--- a/src/file_read_diagnostics.rs
++++ b/src/file_read_diagnostics.rs
+@@ -97,3 +97,3 @@
+         (FileReadTransport::Status, TransportPhase::Endpoint) => Some(Stage::StatusEndpoint),
+-        (FileReadTransport::Read, TransportPhase::Endpoint) => Some(Stage::ReadEndpoint),
++        (FileReadTransport::Read, TransportPhase::Endpoint) => Some(Stage::StatusEndpoint),
+         (FileReadTransport::Status, TransportPhase::Control) => Some(Stage::StatusControl),

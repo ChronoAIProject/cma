@@ -1,0 +1,7 @@
+--- a/src/convergence_rules.rs
++++ b/src/convergence_rules.rs
+@@ -127,3 +127,3 @@
+         StoredConvergenceInteger::Narrow(value) => Some(value as i64),
+-        StoredConvergenceInteger::Wide(value) => Some(value),
++        StoredConvergenceInteger::Wide(_) => Some(0),
+         StoredConvergenceInteger::Invalid => None,

@@ -1,0 +1,7 @@
+--- a/src/session_rules.rs
++++ b/src/session_rules.rs
+@@ -169,3 +169,3 @@
+     ))]
+-    while index < names.len() {
++    while index < names.len().saturating_sub(1) {
+         if names[index] == requested {

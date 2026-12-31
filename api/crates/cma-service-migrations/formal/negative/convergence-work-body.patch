@@ -1,0 +1,7 @@
+--- a/src/convergence_rules.rs
++++ b/src/convergence_rules.rs
+@@ -43,3 +43,3 @@
+         ConvergenceAction::ReturnPaused => ConvergenceWork {
+-            status: "paused",
++            status: "failed",
+             clear_operation: true,

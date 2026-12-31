@@ -1,0 +1,8 @@
+--- a/src/authority.rs
++++ b/src/authority.rs
+@@ -203,4 +203,5 @@
+         index += 1;
+     }
++    let _ = values.pop();
+     values
+ }

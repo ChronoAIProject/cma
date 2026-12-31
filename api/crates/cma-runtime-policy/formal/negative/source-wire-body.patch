@@ -1,0 +1,7 @@
+--- a/src/authority.rs
++++ b/src/authority.rs
+@@ -139,3 +139,3 @@
+         SourceMode::Environment => (0, "environment"),
+-        SourceMode::Platform => (1, "platform"),
++        SourceMode::Platform => (0, "environment"),
+     }

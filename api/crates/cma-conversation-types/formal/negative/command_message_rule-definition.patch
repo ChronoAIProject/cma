@@ -1,0 +1,7 @@
+--- a/src/sandbox/agent_io/interaction_command_spec.rs
++++ b/src/sandbox/agent_io/interaction_command_spec.rs
+@@ -7,3 +7,3 @@
+     &&& input_text_rule(text, &input)
+-    &&& order is Append
++    &&& (order is Append || order is AfterTurn)
+     &&& carried == *metadata

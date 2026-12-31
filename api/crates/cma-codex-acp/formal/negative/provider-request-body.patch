@@ -1,0 +1,7 @@
+--- a/src/session_rules.rs
++++ b/src/session_rules.rs
+@@ -145,3 +145,3 @@
+     } else if method == "item/commandExecution/requestApproval"
+-        || method == "item/fileChange/requestApproval"
++        || method == "item/fileChange/requestApproval "
+     {

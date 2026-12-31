@@ -1,0 +1,7 @@
+--- a/src/session_rules.rs
++++ b/src/session_rules.rs
+@@ -31,3 +31,3 @@
+ pub fn init_can_read<T>(state: &InitPhase<T>) -> bool {
+-    !matches!(state, InitPhase::Starting)
++    !matches!(state, InitPhase::Starting | InitPhase::Failed)
+ }

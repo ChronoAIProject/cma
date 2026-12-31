@@ -1,0 +1,7 @@
+--- a/src/authority_spec.rs
++++ b/src/authority_spec.rs
+@@ -43,3 +43,3 @@
+     match result {
+-        None => state is Environment || state matches PolicyState::Platform(None),
++        None => true,
+         Some(retained) => state matches PolicyState::Platform(Some(loaded)) && *retained == *loaded,

@@ -1,0 +1,7 @@
+--- a/src/owner_protocol/decision_rules.rs
++++ b/src/owner_protocol/decision_rules.rs
+@@ -38,3 +38,3 @@
+ pub fn retain_overlap(uncertain: bool, active: usize) -> bool {
+-    uncertain || active != 0
++    uncertain || active > 1
+ }

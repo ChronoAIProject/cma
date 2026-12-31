@@ -1,0 +1,7 @@
+--- a/src/convergence_rules.rs
++++ b/src/convergence_rules.rs
+@@ -142,3 +142,3 @@
+     match input {
+-        ConvergenceDocument::Absent => Ok(None),
++        ConvergenceDocument::Absent => Err("invalid legacy sandbox record"),
+         ConvergenceDocument::Present(value) => Ok(Some(value)),

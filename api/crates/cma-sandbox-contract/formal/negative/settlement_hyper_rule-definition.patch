@@ -1,0 +1,7 @@
+--- a/src/receiver_settlement/classification_spec.rs
++++ b/src/receiver_settlement/classification_spec.rs
+@@ -13,3 +13,3 @@
+     let unavailable = closed || incomplete;
+-    &&& (failure == Some(Failure::Invalid) <==> invalid)
++    &&& (failure == Some(Failure::Invalid) ==> invalid)
+     &&& (failure == Some(Failure::Deadline) <==> !invalid && timeout)

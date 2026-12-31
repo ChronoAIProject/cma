@@ -26,3 +26,22 @@ pub enum ReceiverCleanup {
     StoppedAfterRetirement,
     NoReceiver,
 }
+
+use cma_runtime_wire::owner_protocol::TransportOwner;
+
+mod failure;
+pub use failure::{
+    ownership_settlement_class, OwnershipFailure, OwnershipFailureReason, OwnershipPhase,
+    ReceiverRevocationSource,
+};
+pub mod decision_rules;
+mod evidence;
+pub use evidence::{
+    admit_owned_receiver, admitted_receiver, capture_receiver, FirstOwnershipFailure, Negotiation,
+    OwnershipEvidence, OwnershipReceiver,
+};
+
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+include!("owner_evidence_exports_spec.rs");

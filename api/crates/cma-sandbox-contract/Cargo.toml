@@ -8,10 +8,16 @@ publish.workspace = true
 [dependencies]
 cma-runtime-wire = { path = "../cma-runtime-wire" }
 agent-client-protocol-schema.workspace = true
+async-trait.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+similar.workspace = true
 thiserror.workspace = true
+tokio.workspace = true
 tracing.workspace = true
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["test-util"] }
 
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(verus_keep_ghost)'] }
@@ -105,6 +111,7 @@ items = [
     "provider_selection::AgentProvider::connection_services",
     "provider_selection::AgentProvider::reserved_environment_names",
     "provider_selection::AgentProvider::reserved_skill_ids",
+    "provider_selection::reserved_skill_values",
     "provider_selection::CODEX_SUBSCRIPTION_CONNECTION",
     "provider_selection::CONNECTION_SERVICES",
     "provider_selection::HOME_ENVIRONMENT_NAME",
@@ -191,6 +198,72 @@ check = "exports"
 text = "Describe runtime and receiver lifecycle values, including transition identity, startup readback, recovery evidence, and settlement outcomes."
 items = [
     "owner_protocol",
+    "owner_protocol::FirstOwnershipFailure",
+    "owner_protocol::FirstOwnershipFailure::challenge_valid",
+    "owner_protocol::FirstOwnershipFailure::confirmation_sent",
+    "owner_protocol::FirstOwnershipFailure::failure",
+    "owner_protocol::FirstOwnershipFailure::owner",
+    "owner_protocol::FirstOwnershipFailure::previously_confirmed",
+    "owner_protocol::FirstOwnershipFailure::receiver",
+    "owner_protocol::Negotiation",
+    "owner_protocol::OwnershipEvidence",
+    "owner_protocol::OwnershipEvidence::confirmation",
+    "owner_protocol::OwnershipEvidence::first_failure",
+    "owner_protocol::OwnershipEvidence::negotiation",
+    "owner_protocol::OwnershipEvidence::record",
+    "owner_protocol::OwnershipEvidence::record_unknown",
+    "owner_protocol::OwnershipFailure",
+    "owner_protocol::OwnershipFailure::http",
+    "owner_protocol::OwnershipFailure::http_status",
+    "owner_protocol::OwnershipFailure::lease_ms",
+    "owner_protocol::OwnershipFailure::new",
+    "owner_protocol::OwnershipFailure::phase",
+    "owner_protocol::OwnershipFailure::protocol",
+    "owner_protocol::OwnershipFailure::reason",
+    "owner_protocol::OwnershipFailure::with_status",
+    "owner_protocol::OwnershipFailureReason",
+    "owner_protocol::OwnershipFailureReason::AuthorityLost",
+    "owner_protocol::OwnershipFailureReason::Deadline",
+    "owner_protocol::OwnershipFailureReason::HttpAuthRefused",
+    "owner_protocol::OwnershipFailureReason::HttpRefused",
+    "owner_protocol::OwnershipFailureReason::LeaseMismatch",
+    "owner_protocol::OwnershipFailureReason::LocalCapacityRefused",
+    "owner_protocol::OwnershipFailureReason::MalformedReply",
+    "owner_protocol::OwnershipFailureReason::MissingRoute",
+    "owner_protocol::OwnershipFailureReason::ProtocolMismatch",
+    "owner_protocol::OwnershipFailureReason::TransportUnavailable",
+    "owner_protocol::OwnershipFailureReason::as_str",
+    "owner_protocol::OwnershipPhase",
+    "owner_protocol::OwnershipPhase::Challenge",
+    "owner_protocol::OwnershipPhase::Confirm",
+    "owner_protocol::OwnershipPhase::Renew",
+    "owner_protocol::OwnershipPhase::Revoke",
+    "owner_protocol::OwnershipPhase::as_str",
+    "owner_protocol::OwnershipReceiver",
+    "owner_protocol::OwnershipReceiver::from_native",
+    "owner_protocol::OwnershipReceiver::runtime_id",
+    "owner_protocol::ReceiverRevocationSource",
+    "owner_protocol::ReceiverRevocationSource::ConfirmationDropped",
+    "owner_protocol::ReceiverRevocationSource::Failure",
+    "owner_protocol::ReceiverRevocationSource::Failure::0",
+    "owner_protocol::admit_owned_receiver",
+    "owner_protocol::admitted_receiver",
+    "owner_protocol::capture_receiver",
+    "owner_protocol::decision_rules",
+    "owner_protocol::decision_rules::begin_negotiation",
+    "owner_protocol::decision_rules::confirmation_entry",
+    "owner_protocol::decision_rules::confirmation_update",
+    "owner_protocol::decision_rules::confirmed_history",
+    "owner_protocol::decision_rules::end_negotiation",
+    "owner_protocol::decision_rules::failure_history",
+    "owner_protocol::decision_rules::failure_history_from_lookup",
+    "owner_protocol::decision_rules::may_record_first",
+    "owner_protocol::decision_rules::native_receiver_key",
+    "owner_protocol::decision_rules::receiver_incarnation",
+    "owner_protocol::decision_rules::retain_overlap",
+    "owner_protocol::decision_rules::retained_confirmation",
+    "owner_protocol::decision_rules::track_receiver",
+    "owner_protocol::ownership_settlement_class",
     "owner_protocol::CommittedReceiverStop",
     "owner_protocol::CommittedReceiverStop::paused_generation",
     "owner_protocol::CommittedReceiverStop::replacement",
@@ -317,6 +390,12 @@ check = "exports"
 text = "Define bounded metrics selections, render selectors and decode export data with stable series names. Emit the identifier-only Workspace removal attempt diagnostic."
 items = [
     "runtime_request_audit",
+    "runtime_request_audit::record_mutation_attempt",
+    "runtime_request_audit::workspace_removal_audit",
+    "runtime_request_audit::WorkspaceRemovalAudit",
+    "runtime_request_audit::WorkspaceRemovalAudit::workspace_id",
+    "runtime_request_audit::WorkspaceRemovalAudit::sandbox_id",
+    "runtime_request_audit::WorkspaceRemovalAudit::rt_op_id",
     "runtime_request_audit::STARTUP_MARKER",
     "runtime_request_audit::TARGET",
     "runtime_request_audit::record_remove_workspace_attempt",
@@ -432,6 +511,17 @@ items = [
     "binding_diagnostics::Stage::TransportWait",
     "binding_diagnostics::Stage::name",
     "file_read_diagnostics",
+    "file_read_diagnostics::measure",
+    "file_read_diagnostics::measure_by_result",
+    "file_read_diagnostics::scope",
+    "file_read_diagnostics::transport",
+    "file_read_diagnostics::file_read_transport_stage",
+    "file_read_diagnostics::file_read_elapsed_micros",
+    "file_read_diagnostics::file_read_result_outcome",
+    "file_read_diagnostics::FileReadTransport",
+    "file_read_diagnostics::FileReadTransport::Status",
+    "file_read_diagnostics::FileReadTransport::Read",
+    "file_read_diagnostics::FileReadTransport::Other",
     "file_read_diagnostics::Outcome",
     "file_read_diagnostics::Outcome::Cancelled",
     "file_read_diagnostics::Outcome::Completed",
@@ -489,3 +579,248 @@ instead = ["layer3-adapter", "layer2-core"]
 check = "person"
 text = "Define supervisor frames in cma-runtime-wire, keep provider parsing and authority construction in layer3-adapter, and apply supervisor effects in cma-runtime."
 instead = ["cma-runtime-wire", "layer3-adapter", "cma-runtime"]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Bound one file receiver retry under the original request and ownership conditions."
+items = [
+    "file_receiver_retry",
+    "file_receiver_retry::scope_read",
+    "file_receiver_retry::scope_conditional_write",
+    "file_receiver_retry::deadline",
+    "file_receiver_retry::take",
+    "file_receiver_retry_rules",
+    "file_receiver_retry_rules::RetryOperation",
+    "file_receiver_retry_rules::RetryOperation::Read",
+    "file_receiver_retry_rules::RetryOperation::ConditionalWrite",
+    "file_receiver_retry_rules::RetryFrame",
+    "file_receiver_retry_rules::RetryFrame::Status",
+    "file_receiver_retry_rules::RetryFrame::ListFiles",
+    "file_receiver_retry_rules::RetryFrame::ReadFile",
+    "file_receiver_retry_rules::RetryFrame::WriteFile",
+    "file_receiver_retry_rules::RetryFrame::WriteFile::directory",
+    "file_receiver_retry_rules::RetryFrame::WriteFile::expected",
+    "file_receiver_retry_rules::RetryFrame::Other",
+    "file_receiver_retry_rules::receiver_retry_window_seconds",
+    "file_receiver_retry_rules::receiver_retry_accepts",
+    "file_receiver_retry_rules::receiver_retry_can_take",
+    "file_receiver_retry_rules::receiver_retry_valid_digest",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Re-export the original Codex connection routes from their provider-neutral definitions."
+items = [
+    "codex",
+    "codex::connections",
+    "codex::connections::CODEX_SUBSCRIPTION_CONNECTION",
+    "codex::connections::CONNECTION_SERVICES",
+    "codex::connections::PUBLIC_CODEX_SERVICE",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Preserve the bounded observations for one Workspace initialization and its original outcome."
+items = [
+    "workspace_prepare_observation",
+    "workspace_prepare_observation::Code",
+    "workspace_prepare_observation::Code::InvalidReceipt",
+    "workspace_prepare_observation::Code::Local",
+    "workspace_prepare_observation::Code::RepositoryArchiveUnavailable",
+    "workspace_prepare_observation::Code::RepositoryConnectionRequired",
+    "workspace_prepare_observation::Code::RepositoryRefNotFound",
+    "workspace_prepare_observation::Code::RepositorySourceInvalid",
+    "workspace_prepare_observation::Code::RepositorySourceIo",
+    "workspace_prepare_observation::Code::RepositorySourceUnavailable",
+    "workspace_prepare_observation::Code::RepositoryUnavailable",
+    "workspace_prepare_observation::Code::Transport",
+    "workspace_prepare_observation::Code::Unknown",
+    "workspace_prepare_observation::Code::WorkspacePrepareIndeterminate",
+    "workspace_prepare_observation::Code::WorkspacePrepareOutcomeUnknown",
+    "workspace_prepare_observation::Code::WorkspaceRecoveryAttemptFailed",
+    "workspace_prepare_observation::Code::WorkspaceRecoveryIneligible",
+    "workspace_prepare_observation::Code::WorkspaceRecoveryIoFailed",
+    "workspace_prepare_observation::Code::WorkspaceRecoveryPublicationPending",
+    "workspace_prepare_observation::InitializationPlan",
+    "workspace_prepare_observation::InitializationPlan::Direct",
+    "workspace_prepare_observation::InitializationPlan::MarkTransport",
+    "workspace_prepare_observation::Observation",
+    "workspace_prepare_observation::Observation::code",
+    "workspace_prepare_observation::Observation::stage",
+    "workspace_prepare_observation::Observation::wire_retryable",
+    "workspace_prepare_observation::ObservationEvent",
+    "workspace_prepare_observation::ObservationEvent::Inspection",
+    "workspace_prepare_observation::ObservationEvent::InvalidReceipt",
+    "workspace_prepare_observation::ObservationEvent::NativeTransport",
+    "workspace_prepare_observation::ObservationEvent::NativeTransport::initializing",
+    "workspace_prepare_observation::Stage",
+    "workspace_prepare_observation::Stage::PrepareRpc",
+    "workspace_prepare_observation::Stage::ReceiptValidation",
+    "workspace_prepare_observation::Stage::RecoveryRpc",
+    "workspace_prepare_observation::Stage::RuntimeInspection",
+    "workspace_prepare_observation::initialization_plan",
+    "workspace_prepare_observation::initialize_rpc",
+    "workspace_prepare_observation::inspection",
+    "workspace_prepare_observation::invalid_receipt",
+    "workspace_prepare_observation::native_transport",
+    "workspace_prepare_observation::observation_for",
+    "workspace_prepare_observation::observe",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Project a bounded local diagnostic from the failed ACP deliverable tool result."
+items = [
+    "codex::deliverable_output",
+    "codex::deliverable_output::DeliverableDisposition",
+    "codex::deliverable_output::DeliverableDisposition::Business",
+    "codex::deliverable_output::DeliverableDisposition::Business::code",
+    "codex::deliverable_output::DeliverableDisposition::Business::guidance",
+    "codex::deliverable_output::DeliverableDisposition::Business::retryable",
+    "codex::deliverable_output::DeliverableDisposition::Transport",
+    "codex::deliverable_output::DeliverableDisposition::Unavailable",
+    "codex::deliverable_output::deliverable_disposition",
+    "codex::deliverable_output::deliverable_guidance",
+    "codex::deliverable_output::deliverable_route",
+    "codex::deliverable_output::failure_summary",
+    "codex::deliverable_output::is_failed_deliverable",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Carry bounded startup failure and exact observed probe identity across the adapter boundary."
+items = [
+    "runtime_startup",
+    "runtime_startup::RuntimeStartupFailure",
+    "runtime_startup::RuntimeStartupFailure::START_LIMIT",
+    "runtime_startup::RuntimeStartupFailure::class",
+    "runtime_startup::RuntimeStartupFailure::consecutive",
+    "runtime_startup::RuntimeStartupFailure::new",
+    "runtime_startup::RuntimeStartupFailure::probe",
+    "runtime_startup::RuntimeStartupFailure::with_probe",
+    "runtime_startup::RuntimeStartupProbe",
+    "runtime_startup::RuntimeStartupProbe::runtime",
+    "runtime_startup::RuntimeStartupProbe::sandbox_id",
+    "runtime_startup::RuntimeStartupProbe::generation",
+    "runtime_startup::RuntimeStartupProbe::next_probe_at",
+    "runtime_startup::StartupHistory",
+    "runtime_startup::StartupHistory::class",
+    "runtime_startup::StartupHistory::duration",
+    "runtime_startup::StartupIncarnation",
+    "runtime_startup::StartupIncarnation::boot",
+    "runtime_startup::StartupIncarnation::process",
+    "runtime_startup::StartupIncarnation::restart",
+    "runtime_startup::StartupTermination",
+    "runtime_startup::StartupTermination::class",
+    "runtime_startup::StartupTermination::failed",
+    "runtime_startup::StartupTermination::finished_at",
+    "runtime_startup::StartupTermination::process",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Render bounded tool file-diff observations and report counts only for exact inputs."
+items = [
+    "tool_diff",
+    "tool_diff::DIFF_TEXT_LIMIT",
+    "tool_diff::DiffAppend",
+    "tool_diff::DiffAppend::bytes",
+    "tool_diff::DiffAppend::truncated",
+    "tool_diff::DiffLineChange",
+    "tool_diff::DiffLineChange::Add",
+    "tool_diff::DiffLineChange::Remove",
+    "tool_diff::DiffLineChange::Same",
+    "tool_diff::DiffLineCounts",
+    "tool_diff::DiffLineCounts::added",
+    "tool_diff::DiffLineCounts::removed",
+    "tool_diff::DiffReportMode",
+    "tool_diff::DiffReportMode::Empty",
+    "tool_diff::DiffReportMode::Exact",
+    "tool_diff::DiffReportMode::Incomplete",
+    "tool_diff::FileDiffCounts",
+    "tool_diff::FileDiffCounts::exact",
+    "tool_diff::FileDiffCounts::lines",
+    "tool_diff::diff_append",
+    "tool_diff::diff_line",
+    "tool_diff::diff_report_mode",
+    "tool_diff::diff_total_lines",
+    "tool_diff::reported_diffs",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Transfer the exact strong owner and preserve allocation identity for counted ingress custody."
+items = [
+    "ingress_budget",
+    "ingress_budget::custody",
+    "ingress_budget::custody::SharedCustody",
+    "ingress_budget::custody::SharedCustody::new",
+    "ingress_budget::custody::SharedCustody::ptr_eq",
+    "ingress_budget::custody::release_slot",
+    "ingress_budget::custody::same_custody_address",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Forward exact verified Claim evidence to the configured qualification observer."
+items = [
+    "warm_pool_qualification",
+    "warm_pool_qualification::ClaimCreatedHook",
+    "warm_pool_qualification::ClaimCreatedHook::claim_created",
+    "warm_pool_qualification::CreatedClaim",
+    "warm_pool_qualification::CreatedClaim::claim_key",
+    "warm_pool_qualification::CreatedClaim::claim_name",
+    "warm_pool_qualification::CreatedClaim::claim_uid",
+    "warm_pool_qualification::CreatedClaim::sandbox_id",
+    "warm_pool_qualification::CreatedClaim::pool_id",
+    "warm_pool_qualification::CreatedClaim::op_id",
+    "warm_pool_qualification::CreatedClaim::op_fence",
+    "warm_pool_qualification::claim_created",
+    "warm_pool_qualification::claim_created_plan",
+    "warm_pool_qualification::install_claim_created_hook",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Classify the original receiver settlement observations and retain the first terminal result."
+items = [
+    "receiver_settlement::IoObservation",
+    "receiver_settlement::IoObservation::Timeout",
+    "receiver_settlement::IoObservation::Refused",
+    "receiver_settlement::IoObservation::Reset",
+    "receiver_settlement::IoObservation::Aborted",
+    "receiver_settlement::IoObservation::NetworkUnreachable",
+    "receiver_settlement::IoObservation::HostUnreachable",
+    "receiver_settlement::IoObservation::BrokenPipe",
+    "receiver_settlement::IoObservation::UnexpectedEof",
+    "receiver_settlement::IoObservation::Other",
+    "receiver_settlement::KubeObservation",
+    "receiver_settlement::KubeObservation::Status",
+    "receiver_settlement::KubeObservation::Status::0",
+    "receiver_settlement::KubeObservation::InvalidRequest",
+    "receiver_settlement::KubeObservation::IncompatibleUpgrade",
+    "receiver_settlement::ReceiverSettlementWatch",
+    "receiver_settlement::ReceiverSettlementWatch::record",
+    "receiver_settlement::ReceiverSettlementWatch::terminal",
+    "receiver_settlement::hyper_observation",
+    "receiver_settlement::io_failure",
+    "receiver_settlement::kube_observation",
+    "receiver_settlement::kube_status_failure",
+    "receiver_settlement::terminal_evidence",
+    "receiver_settlement::transport_failure",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Carry the captured release from a deployment or durable source with both released image lanes and their revisions."
+items = [
+    "released_runtime::ReleasedRuntime",
+    "released_runtime::ReleasedRuntime::revision",
+    "released_runtime::ReleasedRuntime::agent",
+    "released_runtime::ReleasedRuntime::machine",
+    "released_runtime::ReleasedRuntime::lane_revisions",
+    "released_runtime::ReleasedRuntimeSource",
+    "released_runtime::ReleasedRuntimeSource::snapshot",
+    "released_runtime::ReleasedRuntimeSource::require_current",
+    "released_runtime::ReleasedRuntimeSource::refresh_after_stale",
+]
