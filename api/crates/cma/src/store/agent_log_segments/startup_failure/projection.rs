@@ -8,8 +8,8 @@ use layer2_core::sandbox::{
 use mongodb::bson::{deserialize_from_bson, doc, serialize_to_bson, Bson, Document};
 
 use super::{
-    invalid, Failure, OperationContext, TransactionScope, RESOLVED_SKILLS, SETTLED_OPERATION,
-    SKILL_FAILURE, WITNESS, WORKTREE_REFUSAL,
+    Failure, OperationContext, TransactionScope, RESOLVED_SKILLS, SETTLED_OPERATION, SKILL_FAILURE,
+    WITNESS, WORKTREE_REFUSAL,
 };
 use crate::sandbox::worker::fenced_timeout::Confirmed;
 use crate::store::agent_log_integrity::AppendCapacity;
@@ -23,8 +23,9 @@ use crate::store::sandbox_mongo::{record_bson, signed};
 use crate::store::worktrees::{read_worktree, worktree_replacement_fields};
 use crate::store::MongoSandboxStore;
 
-pub(super) mod classification;
-pub(super) use classification::{unavailable, ApplyError};
+pub(super) use cma_core_store::agent_log_segments::startup_failure::projection::classification::{
+    self, invalid, unavailable, ApplyError,
+};
 
 pub(crate) struct FailedProjection {
     pub(crate) agent: Agent,

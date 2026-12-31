@@ -50,7 +50,7 @@ mod reservation;
 #[cfg(test)]
 pub(crate) mod tests;
 mod worktree_refusal;
-use projection::{unavailable, ApplyError, FailedProjection};
+use projection::{invalid, unavailable, ApplyError, FailedProjection};
 #[cfg(test)]
 use reservation::binding;
 use reservation::matches_agent_record;
@@ -449,10 +449,6 @@ impl MongoAgentStartupCustody {
         }
         Err(SandboxStoreError::Conflict)
     }
-}
-
-fn invalid(error: impl std::fmt::Display) -> ApplyError {
-    SandboxStoreError::Corrupt(error.to_string()).into()
 }
 
 fn event_error(error: crate::store::sandbox_events::TransactionEventError) -> ApplyError {

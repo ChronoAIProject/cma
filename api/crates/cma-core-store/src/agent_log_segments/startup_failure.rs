@@ -2,3 +2,4 @@
 
 #[doc(hidden)]
 pub mod claim_rules;
+pub mod projection;
