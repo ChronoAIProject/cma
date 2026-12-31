@@ -103,6 +103,10 @@ impl Fixture {
     }
 
     async fn with_exhaustion_notices(enabled: bool) -> Self {
+        Self::with_standing_identity(enabled, ISSUER, SERVICE).await
+    }
+
+    async fn with_standing_identity(enabled: bool, issuer: &str, service_id: &str) -> Self {
         let uri = std::env::var("CHRONO_TEST_MONGODB_URI").expect("disposable MongoDB replica set");
         let writer = Client::with_uri_str(&uri).await.unwrap();
         let reader = Client::with_uri_str(&uri).await.unwrap();
@@ -145,10 +149,10 @@ impl Fixture {
         let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
         let client = |database: Database| CreditStanding {
             exhaustion_notices: enabled.then(|| AutomaticNotifications::new(&database)),
-            issuer: ISSUER.into(),
-            service_id: SERVICE.into(),
+            issuer: issuer.into(),
+            service_id: service_id.into(),
             database,
-            remote: NyxIdStandingClient::new(&base, ISSUER.into(), SERVICE.into()).unwrap(),
+            remote: NyxIdStandingClient::new(&base, issuer.into(), service_id.into()).unwrap(),
             tokens: Arc::new(FixtureToken),
             hint_recorded: tokio::sync::Notify::new(),
         };
@@ -630,6 +634,86 @@ async fn credit_exhaustion_notices_use_the_exact_episode_and_skip_wallet_holds()
         .unwrap()
         .unwrap();
     assert_eq!(item.get_str("recipient").unwrap(), PAYER);
+    f.finish().await;
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn credit_notice_accepts_the_configured_identity_byte_bounds() {
+    use mongodb::bson::{doc, Document};
+
+    for bytes in [255, 256] {
+        let issuer = format!("{ISSUER}/{}", "i".repeat(bytes - ISSUER.len() - 1));
+        let service = "s".repeat(bytes);
+        let f = Fixture::with_standing_identity(true, &issuer, &service).await;
+        let payer = SubjectId::new(PAYER);
+        let mut exhausted = answer(7, "restricted", "credits_exhausted");
+        exhausted["owner_ref"]["issuer"] = json!(&issuer);
+        exhausted["service_id"] = json!(&service);
+        f.peer.respond(StatusCode::OK, exhausted);
+
+        let observed = f.standing.refresh_restriction(&payer).await.unwrap().unwrap();
+        assert_eq!(observed.restricted_since_revision, Some(7));
+        let rows = f.replica.database.collection::<Document>(CREDIT_STANDING_COLLECTION);
+        let standing = rows.find_one(doc! {
+            "_id.service": &service, "_id.issuer": &issuer, "_id.payer": PAYER,
+        }).await.unwrap().unwrap();
+        assert_eq!(standing.get_i64("last_exhaustion_episode").unwrap(), 7);
+        let clock = rows.find_one(doc! {
+            "_id.issuer": &issuer, "_id.payer": PAYER, "_id.credit_notice_clock": true,
+        }).await.unwrap().unwrap();
+        assert!(clock.get_i64("last_credit_notice_ms").unwrap() > 0);
+        let items = f.replica.database.collection::<Document>(
+            cma_notifications::rules::notification_schema().items,
+        );
+        let item = items.find_one(doc! {
+            "_id": {
+                "kind": "credit_used_up",
+                "object": &issuer,
+                "cause": {"owner": PAYER, "service": &service, "id": "7"},
+            },
+        }).await.unwrap().unwrap();
+        assert_eq!(item.get_str("recipient").unwrap(), PAYER);
+        assert_eq!(items.count_documents(doc! {}).await.unwrap(), 1);
+        f.finish().await;
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn credit_notice_without_a_plan_rolls_back_standing_and_both_latches() {
+    use mongodb::bson::{doc, Document};
+
+    // The fixture bypasses startup validation to drive the sink's refusal.
+    let issuer = format!("{ISSUER}/{}", "i".repeat(257 - ISSUER.len() - 1));
+    let f = Fixture::with_standing_identity(true, &issuer, SERVICE).await;
+    let payer = SubjectId::new(PAYER);
+    let mut normal = answer(6, "normal", "ok");
+    normal["owner_ref"]["issuer"] = json!(&issuer);
+    f.peer.respond(StatusCode::OK, normal);
+    let before = f.standing.preflight(&payer, CreditStart::FreshRuntime).await.unwrap();
+    assert_eq!(read_admission(&f.replica, &payer, &before).await, CreditAdmission::Allowed);
+
+    let rows = f.replica.database.collection::<Document>(CREDIT_STANDING_COLLECTION);
+    let standing_key = doc! {"_id.service": SERVICE, "_id.issuer": &issuer, "_id.payer": PAYER};
+    let baseline = rows.find_one(standing_key.clone()).await.unwrap().unwrap();
+    assert!(!baseline.contains_key("last_exhaustion_episode"));
+    let mut exhausted = answer(7, "restricted", "credits_exhausted");
+    exhausted["owner_ref"]["issuer"] = json!(&issuer);
+    f.peer.respond(StatusCode::OK, exhausted);
+
+    assert!(f.standing.refresh_restriction(&payer).await.is_err());
+    assert_eq!(rows.find_one(standing_key).await.unwrap(), Some(baseline));
+    assert_eq!(
+        rows.find_one(doc! {
+            "_id.issuer": &issuer, "_id.payer": PAYER, "_id.credit_notice_clock": true,
+        }).await.unwrap(),
+        None,
+    );
+    let items = f.replica.database.collection::<Document>(
+        cma_notifications::rules::notification_schema().items,
+    );
+    assert_eq!(items.count_documents(doc! {}).await.unwrap(), 0);
     f.finish().await;
 }
 
