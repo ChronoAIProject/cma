@@ -57,6 +57,24 @@ verus! {
         result <==> !blocked
     }
 
+    pub open spec fn shared_move_recovery_rule(private_present: bool, result: SharedMoveRecovery) -> bool {
+        (result == SharedMoveRecovery::Publish) == private_present
+    }
+
+    pub open spec fn workspace_journal_directory_rule(directory: bool, symlink: bool, result: bool) -> bool {
+        result <==> directory && !symlink
+    }
+
+    pub open spec fn workspace_journal_path_parts_rule<P, N>(parent: Option<P>, name: Option<N>, result: WorkspaceJournalPathParts<P, N>) -> bool {
+        &&& (result is MissingParent <==> parent.is_none())
+        &&& (result is InvalidStem <==> parent.is_some() && name.is_none())
+        &&& match result {
+            WorkspaceJournalPathParts::Ready(actual_parent, actual_stem) =>
+                parent == Some(actual_parent) && name == Some(actual_stem),
+            _ => true,
+        }
+    }
+
     pub open spec fn shared_move_private_rule(retained: u64, observed: u64, workspace: Option<&[u8]>, result: SharedMovePrivate) -> bool {
         &&& (result is Refuse <==> retained != observed)
         &&& (result is Publish <==> retained == observed && workspace.is_none())

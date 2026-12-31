@@ -190,6 +190,16 @@ items = [
     "workspace_journal_rules::shared_move_marker_matches",
     "workspace_journal_rules::shared_move_live_inode",
     "workspace_journal_rules::shared_move_live_device",
+    "workspace_journal_rules::SharedMoveRecovery",
+    "workspace_journal_rules::SharedMoveRecovery::Publish",
+    "workspace_journal_rules::SharedMoveRecovery::RemoveReceipt",
+    "workspace_journal_rules::WorkspaceJournalPathParts",
+    "workspace_journal_rules::WorkspaceJournalPathParts::InvalidStem",
+    "workspace_journal_rules::WorkspaceJournalPathParts::MissingParent",
+    "workspace_journal_rules::WorkspaceJournalPathParts::Ready",
+    "workspace_journal_rules::shared_move_recovery",
+    "workspace_journal_rules::workspace_journal_directory",
+    "workspace_journal_rules::workspace_journal_path_parts",
 ]
 
 [[package.metadata.cma.does]]

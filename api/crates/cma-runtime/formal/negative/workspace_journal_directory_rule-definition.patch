@@ -1,0 +1,7 @@
+--- a/src/workspace_journal_rules_spec.rs
++++ b/src/workspace_journal_rules_spec.rs
+@@ -64,3 +64,3 @@
+     pub open spec fn workspace_journal_directory_rule(directory: bool, symlink: bool, result: bool) -> bool {
+-        result <==> directory && !symlink
++        directory && !symlink ==> result
+     }

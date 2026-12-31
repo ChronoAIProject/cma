@@ -1,0 +1,7 @@
+--- a/src/workspace_journal_rules.rs
++++ b/src/workspace_journal_rules.rs
+@@ -129,3 +129,3 @@
+     if private_present {
+-        SharedMoveRecovery::Publish
++        SharedMoveRecovery::RemoveReceipt
+     } else {

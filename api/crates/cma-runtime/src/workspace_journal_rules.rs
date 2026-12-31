@@ -117,6 +117,49 @@ pub fn shared_move_source_allowed(relative: &[PathPart<'_>]) -> bool {
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SharedMoveRecovery {
+    Publish,
+    RemoveReceipt,
+}
+
+/// Reapply publication for an observed private entry, or remove an orphaned receipt.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures shared_move_recovery_rule(private_present, result)))]
+pub fn shared_move_recovery(private_present: bool) -> SharedMoveRecovery {
+    if private_present {
+        SharedMoveRecovery::Publish
+    } else {
+        SharedMoveRecovery::RemoveReceipt
+    }
+}
+
+/// Scan and publication require an observed directory entry and refuse symlinks.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures workspace_journal_directory_rule(directory, symlink, result)))]
+pub fn workspace_journal_directory(directory: bool, symlink: bool) -> bool {
+    directory && !symlink
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum WorkspaceJournalPathParts<P, N> {
+    MissingParent,
+    InvalidStem,
+    Ready(P, N),
+}
+
+/// Check the observed parent before accepting the UTF-8 filename stem.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures workspace_journal_path_parts_rule(parent, name, result)))]
+pub fn workspace_journal_path_parts<P, N>(
+    parent: Option<P>,
+    name: Option<N>,
+) -> WorkspaceJournalPathParts<P, N> {
+    match (parent, name) {
+        (None, _) => WorkspaceJournalPathParts::MissingParent,
+        (Some(_), None) => WorkspaceJournalPathParts::InvalidStem,
+        (Some(parent), Some(name)) => WorkspaceJournalPathParts::Ready(parent, name),
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 pub enum SharedMovePrivate<'a> {
     Refuse,
     Publish,

@@ -85,4 +85,23 @@ verus! {
         let other = shared_move_live_device(3, 2);
         assert(exact && !other); // checks shared_move_live_device_rule with workspace_journal_rules_client::check_shared_move_device in workspace_journal_rules::shared_move_contract
     }
+
+    pub fn check_shared_move_recovery() {
+        let present = shared_move_recovery(true);
+        let absent = shared_move_recovery(false);
+        assert(present == SharedMoveRecovery::Publish && absent == SharedMoveRecovery::RemoveReceipt); // checks shared_move_recovery_rule with workspace_journal_rules_client::check_shared_move_recovery in workspace_journal_rules::journal_publication_contract
+    }
+
+    pub fn check_workspace_journal_directory() {
+        let directory = workspace_journal_directory(true, false);
+        let link = workspace_journal_directory(false, true);
+        assert(directory && !link); // checks workspace_journal_directory_rule with workspace_journal_rules_client::check_workspace_journal_directory in workspace_journal_rules::journal_publication_contract
+    }
+
+    pub fn check_workspace_journal_path_parts() {
+        let exact = workspace_journal_path_parts(Some(9u8), Some(17u8));
+        let missing = workspace_journal_path_parts::<u8, u8>(None, None);
+        let invalid = workspace_journal_path_parts::<u8, u8>(Some(9), None);
+        assert(exact == WorkspaceJournalPathParts::Ready(9u8, 17u8) && missing is MissingParent && invalid is InvalidStem); // checks workspace_journal_path_parts_rule with workspace_journal_rules_client::check_workspace_journal_path_parts in workspace_journal_rules::journal_publication_contract
+    }
 }

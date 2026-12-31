@@ -1,0 +1,14 @@
+--- a/src/workspace_journal_rules_spec.rs
++++ b/src/workspace_journal_rules_spec.rs
+@@ -68,4 +68,5 @@
+     pub open spec fn workspace_journal_path_parts_rule<P, N>(parent: Option<P>, name: Option<N>, result: WorkspaceJournalPathParts<P, N>) -> bool {
+-        &&& (result is MissingParent <==> parent.is_none())
+-        &&& (result is InvalidStem <==> parent.is_some() && name.is_none())
++        parent.is_none() || {
++        &&& (result is MissingParent ==> parent.is_none())
++        &&& (result is InvalidStem ==> parent.is_some() && name.is_none())
+         &&& match result {
+@@ -74,2 +75,3 @@
+             _ => true,
++        }
+         }

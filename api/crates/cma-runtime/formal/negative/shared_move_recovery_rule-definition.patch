@@ -1,0 +1,7 @@
+--- a/src/workspace_journal_rules_spec.rs
++++ b/src/workspace_journal_rules_spec.rs
+@@ -60,3 +60,3 @@
+     pub open spec fn shared_move_recovery_rule(private_present: bool, result: SharedMoveRecovery) -> bool {
+-        (result == SharedMoveRecovery::Publish) == private_present
++        result == SharedMoveRecovery::Publish ==> private_present
+     }

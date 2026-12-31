@@ -1,0 +1,7 @@
+--- a/src/workspace_journal_rules.rs
++++ b/src/workspace_journal_rules.rs
+@@ -138,3 +138,3 @@
+ pub fn workspace_journal_directory(directory: bool, symlink: bool) -> bool {
+-    directory && !symlink
++    directory || symlink
+ }

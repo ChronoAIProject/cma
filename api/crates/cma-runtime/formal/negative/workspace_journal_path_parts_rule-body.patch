@@ -1,0 +1,7 @@
+--- a/src/workspace_journal_rules.rs
++++ b/src/workspace_journal_rules.rs
+@@ -155,3 +155,3 @@
+     match (parent, name) {
+-        (None, _) => WorkspaceJournalPathParts::MissingParent,
++        (None, _) => WorkspaceJournalPathParts::InvalidStem,
+         (Some(_), None) => WorkspaceJournalPathParts::InvalidStem,

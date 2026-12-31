@@ -6,9 +6,11 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use cma_runtime::workspace_journal_rules::{
     shared_move_live_device, shared_move_live_inode, shared_move_marker_matches,
-    shared_move_private, shared_move_source_allowed, workspace_journal_bytes,
-    workspace_journal_entry_bound, workspace_journal_file, workspace_journal_name,
-    workspace_journal_path_matches, SharedMovePrivate, WorkspaceJournalFile, MAX_JOURNAL_BYTES,
+    shared_move_private, shared_move_recovery, shared_move_source_allowed, workspace_journal_bytes,
+    workspace_journal_directory, workspace_journal_entry_bound, workspace_journal_file,
+    workspace_journal_name, workspace_journal_path_matches, workspace_journal_path_parts,
+    SharedMovePrivate, SharedMoveRecovery, WorkspaceJournalFile, WorkspaceJournalPathParts,
+    MAX_JOURNAL_BYTES,
 };
 use sha2::{Digest, Sha256};
 
@@ -167,6 +169,7 @@ pub(super) fn existing_trash_source_ancestor(home: &Path, parent: &Path) -> Resu
     Err(trash_invalid())
 }
 
+// formal: core — Validate the retained receipt and carry out the checked action for the observed private entry. | shared_move_recovery
 pub(crate) fn recover_shared_move(home: &Path, root: &Path, record: &Path) -> Result<()> {
     let lock = shared_move_lock(root)?;
     if lock.try_lock().is_err() {
@@ -185,12 +188,16 @@ pub(crate) fn recover_shared_move(home: &Path, root: &Path, record: &Path) -> Re
     {
         return Err(trash_invalid());
     }
-    match std::fs::symlink_metadata(saved.private(root)?) {
-        Ok(_) => saved.publish(home, root),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+    let private_present = match std::fs::symlink_metadata(saved.private(root)?) {
+        Ok(_) => true,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
+        Err(error) => return Err(trash_io_error(error)),
+    };
+    match shared_move_recovery(private_present) {
+        SharedMoveRecovery::Publish => saved.publish(home, root),
+        SharedMoveRecovery::RemoveReceipt => {
             crate::fs_durability::remove_file(record).map_err(trash_io_error)
         }
-        Err(error) => Err(trash_io_error(error)),
     }
 }
 
@@ -210,7 +217,9 @@ pub(super) fn scan(state_root: &Path) -> Result<Vec<JournalFile>> {
     match std::fs::symlink_metadata(&directory) {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
         Err(error) => return Err(io_error("inspect workspace operation journal", error)),
-        Ok(metadata) if metadata.is_dir() && !metadata.file_type().is_symlink() => {}
+        Ok(metadata)
+            if workspace_journal_directory(metadata.is_dir(), metadata.file_type().is_symlink()) =>
+        {}
         Ok(_) => {
             return Err(corrupt(
                 "workspace operation journal is not a real directory",
@@ -332,10 +341,15 @@ pub(super) fn read_record(path: &Path) -> Result<Option<Record>> {
         .map_err(|error| corrupt(&format!("decode workspace operation journal: {error}")))
 }
 
+// formal: core — Read the exact derived operation path only inside an observed journal directory. | workspace_journal_directory
 pub(super) fn read_canonical(state_root: &Path, operation: &str) -> Result<Option<Record>> {
     let directory = journal_directory(state_root);
     match std::fs::symlink_metadata(&directory) {
-        Ok(metadata) if metadata.is_dir() => read_record(&canonical_path(&directory, operation)),
+        Ok(metadata)
+            if workspace_journal_directory(metadata.is_dir(), metadata.file_type().is_symlink()) =>
+        {
+            read_record(&canonical_path(&directory, operation))
+        }
         Ok(_) => Err(corrupt(
             "workspace operation journal is not a real directory",
         )),
@@ -408,6 +422,7 @@ pub(super) fn persist_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
         .map_err(|error| io_error("commit workspace operation journal", error))
 }
 
+// formal: core — Prepare the supplied parent and check its directory entry after creation. | workspace_journal_directory
 fn prepare_parent(path: &Path) -> Result<PathBuf> {
     let parent = path
         .parent()
@@ -416,7 +431,7 @@ fn prepare_parent(path: &Path) -> Result<PathBuf> {
         .map_err(|error| io_error("create workspace operation journal", error))?;
     let metadata = std::fs::symlink_metadata(parent)
         .map_err(|error| io_error("inspect workspace operation journal directory", error))?;
-    if !metadata.is_dir() || metadata.file_type().is_symlink() {
+    if !workspace_journal_directory(metadata.is_dir(), metadata.file_type().is_symlink()) {
         return Err(corrupt("workspace journal path is not a real directory"));
     }
     Ok(parent.to_path_buf())
@@ -448,14 +463,19 @@ fn classify_name(name: &str) -> Result<WorkspaceJournalFile> {
         .ok_or_else(|| corrupt("workspace operation journal contains an unknown file"))
 }
 
+// formal: core — Check the observed parent and UTF-8 stem before allocating a temporary name. | workspace_journal_path_parts
 fn temporary_path(path: &Path) -> Result<PathBuf> {
-    let parent = path
-        .parent()
-        .ok_or_else(|| corrupt("workspace operation journal path has no parent"))?;
-    let stem = path
-        .file_stem()
-        .and_then(|value| value.to_str())
-        .ok_or_else(|| corrupt("workspace operation journal filename is invalid"))?;
+    let parent = path.parent();
+    let stem = path.file_stem().and_then(|value| value.to_str());
+    let (parent, stem) = match workspace_journal_path_parts(parent, stem) {
+        WorkspaceJournalPathParts::Ready(parent, stem) => (parent, stem),
+        WorkspaceJournalPathParts::MissingParent => {
+            return Err(corrupt("workspace operation journal path has no parent"));
+        }
+        WorkspaceJournalPathParts::InvalidStem => {
+            return Err(corrupt("workspace operation journal filename is invalid"));
+        }
+    };
     let sequence = TEMP_SEQUENCE.fetch_add(1, Ordering::Relaxed);
     Ok(parent.join(format!(
         "{TEMP_PREFIX}{stem}-{}-{sequence}{TEMP_SUFFIX}",

@@ -2,6 +2,27 @@ use cma_runtime::filesystem_rules::PathPart;
 use cma_runtime::workspace_journal_rules::*;
 
 #[test]
+fn journal_publication_contract() {
+    assert_eq!(shared_move_recovery(true), SharedMoveRecovery::Publish);
+    assert_eq!(shared_move_recovery(false), SharedMoveRecovery::RemoveReceipt);
+    assert!(workspace_journal_directory(true, false));
+    assert!(!workspace_journal_directory(false, false));
+    assert!(!workspace_journal_directory(false, true));
+    assert!(matches!(
+        workspace_journal_path_parts(Some("workspace"), Some("record")),
+        WorkspaceJournalPathParts::Ready("workspace", "record"),
+    ));
+    assert!(matches!(
+        workspace_journal_path_parts::<&str, &str>(None, None),
+        WorkspaceJournalPathParts::MissingParent,
+    ));
+    assert!(matches!(
+        workspace_journal_path_parts::<&str, &str>(Some("workspace"), None),
+        WorkspaceJournalPathParts::InvalidStem,
+    ));
+}
+
+#[test]
 fn journal_file_contract() {
     let name = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef.json";
     assert!(canonical_workspace_journal_name(name.as_bytes()));
