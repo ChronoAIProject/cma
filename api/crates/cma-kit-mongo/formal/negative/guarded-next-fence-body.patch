@@ -1,0 +1,7 @@
+--- a/src/guarded_rules.rs
++++ b/src/guarded_rules.rs
+@@ -71,3 +71,3 @@
+     let current = current.unwrap_or(0);
+-    current.checked_add(1)
++    current.checked_add(2)
+ }

@@ -1,0 +1,9 @@
+--- a/src/guarded_rules_spec.rs
++++ b/src/guarded_rules_spec.rs
+@@ -22,4 +22,4 @@
+ pub open spec fn guarded_fence_read_rule(stored: Option<i64>, expected: Option<i64>, result: FenceCheck) -> bool {
+-    &&& (result is Current) <==> (stored is Some && stored == expected)
+-    &&& (result is StaleFence) <==> (stored is Some && stored != expected)
++    &&& (result is Current) ==> (stored is Some && stored == expected)
++    &&& (result is StaleFence) ==> (stored is Some)
+     &&& (result is Superseded) <==> (stored is None)
