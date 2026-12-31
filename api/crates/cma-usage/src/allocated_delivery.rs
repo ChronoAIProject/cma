@@ -28,7 +28,7 @@ use mongodb::{
     options::ReturnDocument,
 };
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
-use std::time::Duration;
+use std::{future::Future, time::Duration};
 
 const LEASE_MS: i64 = 120_000;
 
@@ -86,18 +86,17 @@ impl<'de> Deserialize<'de> for DeliveryStatus {
     }
 }
 
-#[async_trait::async_trait]
-pub trait AllocatedDeliverySource: ProjectionTransaction {
-    fn duplicate_key(&self, error: &MongoError) -> bool;
-    async fn measured_page(&self, after: &str) -> Result<Vec<String>, Self::FenceError>;
-}
-
 // formal: core — Use the actual allocated and measured pages and validate owner namespace before merging. | allocated_delivery_rules::delivery_sorted_streams
-pub async fn export_streams<T: AllocatedDeliverySource>(
+pub async fn export_streams<'a, T, F>(
     io: &T,
     namespace: &str,
-    after: &str,
-) -> Result<Vec<String>, ProjectError<T::FenceError>> {
+    after: &'a str,
+    read_measured_page: impl FnOnce(&'a str) -> F,
+) -> Result<Vec<String>, ProjectError<T::FenceError>>
+where
+    T: ProjectionTransaction,
+    F: Future<Output = Result<Vec<String>, T::FenceError>>,
+{
     use ProjectError::{Corrupt, Driver, Fence};
 
     let mut cursor = io
@@ -115,7 +114,7 @@ pub async fn export_streams<T: AllocatedDeliverySource>(
         }
         streams.push(stream.id);
     }
-    let measured = io.measured_page(after).await.map_err(Fence)?;
+    let measured = read_measured_page(after).await.map_err(Fence)?;
     Ok(delivery_sorted_streams(&streams, &measured)
         .into_iter()
         .map(str::to_owned)
@@ -123,17 +122,15 @@ pub async fn export_streams<T: AllocatedDeliverySource>(
 }
 
 // formal: core — Prove the next delivery generation and bind the yielded driver row to its exact key. | allocated_delivery_rules::delivery_claim_generation
-pub async fn claim_delivery<T: AllocatedDeliverySource>(
+pub async fn claim_delivery<T: ProjectionTransaction>(
     io: &T,
     namespace: &str,
     stream: &str,
     destination: &str,
+    duplicate_key: impl Fn(&MongoError) -> bool,
 ) -> Result<Option<DeliveryAttempt>, ProjectError<T::FenceError>> {
     use ProjectError::{Corrupt, Driver};
-    if allocated_producer::bind_producer(io, namespace, destination, |error| {
-        io.duplicate_key(error)
-    })
-    .await?
+    if allocated_producer::bind_producer(io, namespace, destination, duplicate_key).await?
         || crate::completeness_delivery_storage::CompletenessStorage::new(io, namespace)
             .stream_held(stream)
             .await?

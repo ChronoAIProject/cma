@@ -3079,9 +3079,6 @@ check = "exports"
 text = "Claim and finish allocated usage delivery with retained receipt custody."
 items = [
     "allocated_delivery",
-    "allocated_delivery::AllocatedDeliverySource",
-    "allocated_delivery::AllocatedDeliverySource::duplicate_key",
-    "allocated_delivery::AllocatedDeliverySource::measured_page",
     "allocated_delivery::DeliveryAttempt",
     "allocated_delivery::DeliveryAttempt::event",
     "allocated_delivery::DeliveryAttempt::destination",

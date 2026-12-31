@@ -13,7 +13,7 @@ use crate::store::transaction_terminal::GuardedTerminal as _;
 use cma_usage::{
     allocated_capture::{self, CaptureParent, CaptureRequest},
     allocated_capture_rules::{capture_resource_fields, CaptureHome, CaptureParentFields},
-    allocated_delivery::{self, AllocatedDeliverySource},
+    allocated_delivery,
     allocated_inventory::{self, InventoryCheckpoint, InventoryRequest},
     allocated_producer,
     allocated_project::{self, ProjectCommit, ProjectError, ProjectionTransaction},
@@ -286,19 +286,6 @@ pub(super) fn resource_snapshot(sandbox: &Sandbox) -> ResourceSnapshot {
     }
 }
 
-#[async_trait::async_trait]
-impl AllocatedDeliverySource for CaptureStore {
-    // formal: core — Use the existing exact MongoDB error classification. | cma_kit_mongo::transactions::rules::failure_label
-    fn duplicate_key(&self, error: &mongodb::error::Error) -> bool {
-        is_duplicate_key(error)
-    }
-
-    // formal: core — Read the actual measured page through the current inventory adapter. | measured_delivery_plan::measured_delivery_stream
-    async fn measured_page(&self, after: &str) -> Result<Vec<String>, Self::FenceError> {
-        self.measured_delivery_page(after).await
-    }
-}
-
 impl MongoSandboxStore {
     // formal: no decision — Borrow the current capture handle.
     pub(crate) fn usage_capture_store(&self) -> Option<CaptureStore> {
@@ -312,9 +299,11 @@ impl CaptureStore {
         &self,
         after: &str,
     ) -> Result<Vec<String>, SandboxStoreError> {
-        allocated_delivery::export_streams(self, self.namespace(), after)
-            .await
-            .map_err(map_usage_transaction_error)
+        allocated_delivery::export_streams(self, self.namespace(), after, |cursor| {
+            self.measured_delivery_page(cursor)
+        })
+        .await
+        .map_err(map_usage_transaction_error)
     }
 
     // formal: core — Read the durable producer binding. | allocated_producer_rules::producer_readback
@@ -331,9 +320,15 @@ impl CaptureStore {
         stream: &str,
         destination: &str,
     ) -> Result<Option<DeliveryAttempt>, SandboxStoreError> {
-        allocated_delivery::claim_delivery(self, self.namespace(), stream, destination)
-            .await
-            .map_err(map_usage_transaction_error)
+        allocated_delivery::claim_delivery(
+            self,
+            self.namespace(),
+            stream,
+            destination,
+            is_duplicate_key,
+        )
+        .await
+        .map_err(map_usage_transaction_error)
     }
 
     // formal: core — Apply the existing fenced write using the actual attempt and outcome. | allocated_delivery_rules::delivery_finish
