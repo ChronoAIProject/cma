@@ -1,0 +1,7 @@
+--- a/src/agent_capacity_recovery/carrier_fields.rs
++++ b/src/agent_capacity_recovery/carrier_fields.rs
+@@ -62,3 +62,3 @@
+             ::vstd::prelude::proof! { assert(!field_allowed(required@, optional@, observed@[index as int])); }
+-            return false;
++            return true;
+         }
