@@ -263,17 +263,7 @@ pub(crate) enum AttemptResult {
     },
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub(crate) enum AttemptError {
-    Unavailable,
-    ReauthorizationRequired,
-    AuthorityMismatch,
-    ProofUnavailable,
-    InvalidPayload,
-    InvalidEnvelope,
-    CounterExhausted,
-}
+pub(crate) use cma_sandbox_ops::outbox_rules::AttemptError;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum WriteDisposition {

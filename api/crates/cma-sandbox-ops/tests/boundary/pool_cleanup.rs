@@ -206,3 +206,175 @@ async fn settlement_requires_confirmed_absence_and_durable_checkpoint() {
     );
     assert_eq!(port.events, [Observe(1), BeforeSettle]);
 }
+
+#[test]
+fn cleanup_port_observations_preserve_refusals_and_evidence() {
+    assert!(matches!(
+        cleanup_provider_observation(Ok(ProviderClaimObservation::<u8>::Absent("absent".into()))),
+        CleanupObservation::Absent(evidence) if evidence == "absent"
+    ));
+    assert!(matches!(
+        cleanup_provider_observation(Ok(ProviderClaimObservation::NeedsCheckpoint(9u8))),
+        CleanupObservation::NeedsCheckpoint(9)
+    ));
+    assert!(matches!(
+        cleanup_provider_observation::<u8>(Ok(ProviderClaimObservation::Terminating)),
+        CleanupObservation::Retry
+    ));
+    assert!(matches!(
+        cleanup_provider_observation::<u8>(Err(ProviderCleanupFailure::Rejected)),
+        CleanupObservation::Rejected
+    ));
+    assert!(matches!(
+        cleanup_provider_observation::<u8>(Err(ProviderCleanupFailure::Unavailable)),
+        CleanupObservation::Retry
+    ));
+    for (write, expected) in [
+        (Ok(true), CheckpointWrite::Recorded),
+        (Ok(false), CheckpointWrite::Superseded),
+        (
+            Err(CleanupWriteFailure::Unavailable),
+            CheckpointWrite::Unavailable,
+        ),
+        (Err(CleanupWriteFailure::Invalid), CheckpointWrite::Invalid),
+        (
+            Err(CleanupWriteFailure::Superseded),
+            CheckpointWrite::Superseded,
+        ),
+    ] {
+        assert_eq!(cleanup_checkpoint_write(write), expected);
+    }
+    assert!(matches!(
+        cleanup_worker_reply(CleanupOutcome::Committed(8), 9u8),
+        CleanupWorkerReply::Settled(8)
+    ));
+    assert!(matches!(
+        cleanup_worker_reply(CleanupOutcome::Superseded, 9u8),
+        CleanupWorkerReply::Settled(9)
+    ));
+    assert!(matches!(
+        cleanup_worker_reply(CleanupOutcome::Rejected, 9u8),
+        CleanupWorkerReply::AuthorityMismatch
+    ));
+    assert!(matches!(
+        cleanup_worker_reply(CleanupOutcome::Invalid, 9u8),
+        CleanupWorkerReply::InvalidPayload
+    ));
+    assert!(matches!(
+        cleanup_worker_reply(CleanupOutcome::Retry, 9u8),
+        CleanupWorkerReply::Unavailable
+    ));
+    assert!(matches!(
+        cleanup_worker_reply(CleanupOutcome::CustodyLost, 9u8),
+        CleanupWorkerReply::CustodyLost
+    ));
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum SettlementEvent {
+    Commit(String),
+    Published(String, u8, Option<u16>),
+    Wake(u16),
+}
+
+struct SettlementRecorder {
+    response: Option<Result<CleanupCommit<u8, u16>, CleanupWriteFailure>>,
+    calls: std::sync::Mutex<Vec<SettlementEvent>>,
+}
+
+#[async_trait::async_trait]
+impl cma_sandbox_ops::pool_cleanup_delivery::CleanupSettlementPort for SettlementRecorder {
+    type Disposition = u8;
+    type Pool = u16;
+
+    async fn commit(
+        &mut self,
+        evidence: &str,
+    ) -> Result<CleanupCommit<u8, u16>, CleanupWriteFailure> {
+        self.calls
+            .lock()
+            .unwrap()
+            .push(SettlementEvent::Commit(evidence.into()));
+        self.response.take().unwrap()
+    }
+
+    fn committed(&self, evidence: &str, disposition: &u8, pool: Option<&u16>) {
+        self.calls.lock().unwrap().push(SettlementEvent::Published(
+            evidence.into(),
+            *disposition,
+            pool.copied(),
+        ));
+    }
+
+    fn wake(&self, pool: &u16) {
+        self.calls
+            .lock()
+            .unwrap()
+            .push(SettlementEvent::Wake(*pool));
+    }
+}
+
+#[tokio::test]
+async fn settlement_reports_only_the_committed_decrement() {
+    use cma_sandbox_ops::pool_cleanup_delivery::settle_claim;
+    use SettlementEvent::{Commit, Published, Wake};
+
+    for (response, status, events) in [
+        (
+            Ok(CleanupCommit {
+                disposition: 21,
+                pool: Some(27),
+                deferred: true,
+            }),
+            CleanupOutcome::Retry,
+            vec![Commit("absence".into())],
+        ),
+        (
+            Ok(CleanupCommit {
+                disposition: 21,
+                pool: Some(27),
+                deferred: false,
+            }),
+            CleanupOutcome::Committed(21),
+            vec![
+                Commit("absence".into()),
+                Published("absence".into(), 21, Some(27)),
+                Wake(27),
+            ],
+        ),
+        (
+            Ok(CleanupCommit {
+                disposition: 29,
+                pool: None,
+                deferred: false,
+            }),
+            CleanupOutcome::Committed(29),
+            vec![
+                Commit("absence".into()),
+                Published("absence".into(), 29, None),
+            ],
+        ),
+        (
+            Err(CleanupWriteFailure::Unavailable),
+            CleanupOutcome::Retry,
+            vec![Commit("absence".into())],
+        ),
+        (
+            Err(CleanupWriteFailure::Invalid),
+            CleanupOutcome::Invalid,
+            vec![Commit("absence".into())],
+        ),
+        (
+            Err(CleanupWriteFailure::Superseded),
+            CleanupOutcome::Superseded,
+            vec![Commit("absence".into())],
+        ),
+    ] {
+        let mut port = SettlementRecorder {
+            response: Some(response),
+            calls: std::sync::Mutex::new(Vec::new()),
+        };
+        assert_eq!(settle_claim(&mut port, "absence").await, status);
+        assert_eq!(port.calls.into_inner().unwrap(), events);
+    }
+}

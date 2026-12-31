@@ -1,0 +1,7 @@
+--- a/src/outbox_late_mint_rules_spec.rs
++++ b/src/outbox_late_mint_rules_spec.rs
+@@ -37,3 +37,3 @@
+         PatrolClosure::Open => !closed,
+-        PatrolClosure::Exhausted => closed && !revoked,
++        PatrolClosure::Exhausted => !revoked,
+         PatrolClosure::Revoked => closed && revoked,

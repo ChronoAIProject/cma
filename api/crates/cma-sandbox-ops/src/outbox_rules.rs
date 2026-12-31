@@ -1,9 +1,41 @@
 //! Time and custody policy for a claimed compensation debt.
 
+use serde::Deserialize;
+
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 include!("outbox_rules_spec.rs");
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(rename_all = "snake_case"))]
+pub enum AttemptError {
+    Unavailable,
+    ReauthorizationRequired,
+    AuthorityMismatch,
+    ProofUnavailable,
+    InvalidPayload,
+    InvalidEnvelope,
+    CounterExhausted,
+}
+
+impl AttemptError {
+    // Rule — Encode every outbox attempt error using its original stored tag.
+    #[cfg_attr(verus_keep_ghost, verus_spec(tag => ensures outbox_attempt_error_tag_rule(self, tag)))]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Unavailable => "unavailable",
+            Self::ReauthorizationRequired => "reauthorization_required",
+            Self::AuthorityMismatch => "authority_mismatch",
+            Self::ProofUnavailable => "proof_unavailable",
+            Self::InvalidPayload => "invalid_payload",
+            Self::InvalidEnvelope => "invalid_envelope",
+            Self::CounterExhausted => "counter_exhausted",
+        }
+    }
+}
 
 // Rule — Cap the duration at the largest signed millisecond count before adding it to the clock.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures outbox_deadline_rule(at_ms, duration_ms, result)))]

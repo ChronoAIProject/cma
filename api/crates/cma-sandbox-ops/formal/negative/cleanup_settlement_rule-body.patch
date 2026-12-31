@@ -1,0 +1,7 @@
+--- a/src/pool_cleanup_rules.rs
++++ b/src/pool_cleanup_rules.rs
+@@ -180,3 +180,3 @@
+     match settlement {
+-        Ok(receipt) if receipt.deferred => CleanupSettlement::Refuse(CleanupOutcome::Retry),
++        Ok(receipt) if receipt.deferred => CleanupSettlement::Refuse(CleanupOutcome::Superseded),
+         Ok(receipt) => CleanupSettlement::Publish {

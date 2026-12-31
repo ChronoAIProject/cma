@@ -1,0 +1,9 @@
+--- a/src/outbox_late_mint_rules.rs
++++ b/src/outbox_late_mint_rules.rs
+@@ -400,4 +400,4 @@
+         index += 1;
+     }
+-    selected
+-}
++    Vec::new()
++}

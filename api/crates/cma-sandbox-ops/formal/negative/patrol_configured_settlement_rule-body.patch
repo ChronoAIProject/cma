@@ -1,0 +1,9 @@
+--- a/src/outbox_late_mint_rules.rs
++++ b/src/outbox_late_mint_rules.rs
+@@ -30,5 +30,5 @@
+     #[cfg_attr(verus_keep_ghost, allow(unused, verus_impl_method_marker))]
+     pub fn from_receipts(enabled: bool) -> Self {
+-        if enabled {
++        if !enabled {
+             Self::Receipts
+         } else {

@@ -1,5 +1,15 @@
 verus! {
 
+pub open spec fn outbox_attempt_error_tag_rule(error: AttemptError, tag: &str) -> bool {
+    ||| error is Unavailable && tag@ == "unavailable"@
+    ||| error is ReauthorizationRequired && tag@ == "reauthorization_required"@
+    ||| error is AuthorityMismatch && tag@ == "authority_mismatch"@
+    ||| error is ProofUnavailable && tag@ == "proof_unavailable"@
+    ||| error is InvalidPayload && tag@ == "invalid_payload"@
+    ||| error is InvalidEnvelope && tag@ == "invalid_envelope"@
+    ||| error is CounterExhausted && tag@ == "counter_exhausted"@
+}
+
 pub open spec fn outbox_deadline_rule(at_ms: i64, duration_ms: u128, result: i64) -> bool {
     let limit = i64::MAX as int;
     let duration = if duration_ms > limit { limit } else { duration_ms as int };

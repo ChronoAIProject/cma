@@ -1,8 +1,10 @@
 //! Typed codecs, validation, and closure predicates for `late_mint_watch`.
 
 use super::*;
-use cma_sandbox_ops::outbox_finality_rules::{
-    revoked_watch_time, watch_target_evidence, WatchTarget, WatchTargetEvidence,
+use cma_sandbox_ops::outbox_finality_rules::revoked_watch_time;
+use cma_sandbox_ops::outbox_finality_rules::WatchTargetEvidence;
+pub(crate) use cma_sandbox_ops::outbox_late_mint_state::{
+    LateMintTargetStatus, LateMintWatchTargetState,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -24,87 +26,44 @@ impl LateMintWatchTarget {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub(crate) enum LateMintTargetStatus {
-    Active,
-    Revoked,
-    Exhausted,
+// formal: no decision — Build the original watch state, with no prior key evidence.
+fn state_from_target(target: &LateMintWatchTarget) -> LateMintWatchTargetState {
+    LateMintWatchTargetState {
+        mint_op_id: target.mint_op_id.clone(),
+        provider_identity: target.provider_identity.clone(),
+        request_digest: target.request_digest.clone(),
+        status: LateMintTargetStatus::Active,
+        observed_key_ids: Vec::new(),
+        revoked_key_ids: Vec::new(),
+    }
 }
 
-fn default_target_status() -> LateMintTargetStatus {
-    LateMintTargetStatus::Active
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct LateMintWatchTargetState {
-    pub mint_op_id: String,
-    pub provider_identity: String,
-    pub request_digest: String,
-    #[serde(default = "default_target_status")]
-    pub status: LateMintTargetStatus,
-    #[serde(default)]
-    pub observed_key_ids: Vec<String>,
-    #[serde(default)]
-    pub revoked_key_ids: Vec<String>,
-}
-
-impl LateMintWatchTargetState {
-    pub(super) fn from_target(target: &LateMintWatchTarget) -> Self {
-        Self {
-            mint_op_id: target.mint_op_id.clone(),
-            provider_identity: target.provider_identity.clone(),
-            request_digest: target.request_digest.clone(),
-            status: LateMintTargetStatus::Active,
-            observed_key_ids: Vec::new(),
-            revoked_key_ids: Vec::new(),
-        }
+// formal: blocked — Check original BSON state with the stored credential validator and the proved target evidence rule. | store::outbox_debts::late_mint_watch::codec::tests::late_mint_patrol_excludes_malformed_claims_before_the_page_limit
+fn validate_target_state(target: &LateMintWatchTargetState) -> Result<(), WriterError> {
+    nonempty(&target.mint_op_id)?;
+    PreparedMintIdentity {
+        provider_identity: target.provider_identity.clone(),
+        request_digest: target.request_digest.clone(),
     }
-
-    pub(super) fn validate(&self) -> Result<(), WriterError> {
-        nonempty(&self.mint_op_id)?;
-        PreparedMintIdentity {
-            provider_identity: self.provider_identity.clone(),
-            request_digest: self.request_digest.clone(),
-        }
-        .validate()?;
-        for key in self
-            .observed_key_ids
-            .iter()
-            .chain(self.revoked_key_ids.iter())
-        {
-            nonempty(key)?;
-        }
-        match self.evidence() {
-            WatchTargetEvidence::Open | WatchTargetEvidence::Closed => Ok(()),
-            WatchTargetEvidence::OutstandingKeys => {
-                Err(WriterError::Invalid("closed target retains observed keys"))
-            }
-            WatchTargetEvidence::MissingRevokedKeys => {
-                Err(WriterError::Invalid("revoked target missing key ids"))
-            }
-            WatchTargetEvidence::ExhaustedWithKeys => Err(WriterError::Invalid(
-                "exhausted target retains revoked keys",
-            )),
-        }
+    .validate()?;
+    for key in target
+        .observed_key_ids
+        .iter()
+        .chain(target.revoked_key_ids.iter())
+    {
+        nonempty(key)?;
     }
-
-    pub(crate) fn is_closed(&self) -> bool {
-        matches!(self.evidence(), WatchTargetEvidence::Closed)
-    }
-
-    fn evidence(&self) -> WatchTargetEvidence {
-        let status = match self.status {
-            LateMintTargetStatus::Active => WatchTarget::Active,
-            LateMintTargetStatus::Revoked => WatchTarget::Revoked,
-            LateMintTargetStatus::Exhausted => WatchTarget::Exhausted,
-        };
-        watch_target_evidence(
-            status,
-            self.observed_key_ids.len(),
-            self.revoked_key_ids.len(),
-        )
+    match target.evidence() {
+        WatchTargetEvidence::Open | WatchTargetEvidence::Closed => Ok(()),
+        WatchTargetEvidence::OutstandingKeys => {
+            Err(WriterError::Invalid("closed target retains observed keys"))
+        }
+        WatchTargetEvidence::MissingRevokedKeys => {
+            Err(WriterError::Invalid("revoked target missing key ids"))
+        }
+        WatchTargetEvidence::ExhaustedWithKeys => Err(WriterError::Invalid(
+            "exhausted target retains revoked keys",
+        )),
     }
 }
 
@@ -189,7 +148,7 @@ pub(super) fn encode_initial_watch(
     let mut states = Vec::with_capacity(handoff.targets.len());
     for target in &handoff.targets {
         target.validate()?;
-        states.push(LateMintWatchTargetState::from_target(target));
+        states.push(state_from_target(target));
     }
     let targets = mongodb::bson::serialize_to_bson(&states)
         .map_err(|_| WriterError::Invalid("late mint watch targets"))?;
@@ -217,7 +176,7 @@ pub(super) fn decode_watch_targets(
         return Err(WriterError::Invalid("late mint watch targets"));
     }
     for target in &targets {
-        target.validate()?;
+        validate_target_state(target)?;
     }
     Ok(targets)
 }
@@ -307,7 +266,7 @@ pub(super) fn encode_targets(targets: &[LateMintWatchTargetState]) -> Result<Bso
         return Err(WriterError::Invalid("late mint watch targets"));
     }
     for target in targets {
-        target.validate()?;
+        validate_target_state(target)?;
     }
     mongodb::bson::serialize_to_bson(targets)
         .map_err(|_| WriterError::Invalid("late mint watch targets"))

@@ -1,0 +1,7 @@
+--- a/src/outbox_channel_spec.rs
++++ b/src/outbox_channel_spec.rs
+@@ -7,3 +7,3 @@
+         ChannelPreparation::MissingProof => key is None,
+-        ChannelPreparation::Unavailable => key is Some && port is None,
++        ChannelPreparation::Unavailable => key is None || port is None,
+         ChannelPreparation::Ready { key: offered, port: target } => {

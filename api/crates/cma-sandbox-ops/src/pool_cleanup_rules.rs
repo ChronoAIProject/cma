@@ -1,5 +1,7 @@
 //! Exact qualification of guarded warm-pool cleanup.
 
+use crate::pool_cleanup::{CleanupObservation, CleanupOutcome};
+
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
@@ -106,4 +108,107 @@ pub fn pool_cleanup_checkpoint(first: bool, write: CheckpointWrite) -> CleanupAf
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures pool_cleanup_fast_retry_rule(unavailable, attempts, result)))]
 pub fn pool_cleanup_fast_retry(unavailable: bool, attempts: u64) -> bool {
     unavailable && attempts < 30
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum ProviderClaimObservation<C> {
+    Absent(String),
+    NeedsCheckpoint(C),
+    Terminating,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum ProviderCleanupFailure {
+    Rejected,
+    Unavailable,
+}
+
+// Rule — Only confirmed provider absence supplies settlement evidence. Checkpoints remain exact and termination or unavailability retries.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures cleanup_provider_observation_rule(observed, result)))]
+pub fn cleanup_provider_observation<C>(
+    observed: Result<ProviderClaimObservation<C>, ProviderCleanupFailure>,
+) -> CleanupObservation<C> {
+    match observed {
+        Ok(ProviderClaimObservation::Absent(evidence)) => CleanupObservation::Absent(evidence),
+        Ok(ProviderClaimObservation::NeedsCheckpoint(checkpoint)) => {
+            CleanupObservation::NeedsCheckpoint(checkpoint)
+        }
+        Ok(ProviderClaimObservation::Terminating) | Err(ProviderCleanupFailure::Unavailable) => {
+            CleanupObservation::Retry
+        }
+        Err(ProviderCleanupFailure::Rejected) => CleanupObservation::Rejected,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub enum CleanupWriteFailure {
+    Unavailable,
+    Invalid,
+    Superseded,
+}
+
+// Rule — Only the original successful checkpoint write permits another provider observation.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures cleanup_checkpoint_write_rule(written, result)))]
+pub fn cleanup_checkpoint_write(written: Result<bool, CleanupWriteFailure>) -> CheckpointWrite {
+    match written {
+        Ok(true) => CheckpointWrite::Recorded,
+        Err(CleanupWriteFailure::Unavailable) => CheckpointWrite::Unavailable,
+        Err(CleanupWriteFailure::Invalid) => CheckpointWrite::Invalid,
+        Ok(false) | Err(CleanupWriteFailure::Superseded) => CheckpointWrite::Superseded,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct CleanupCommit<W, P> {
+    pub disposition: W,
+    pub pool: Option<P>,
+    pub deferred: bool,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum CleanupSettlement<W, P> {
+    Publish { disposition: W, pool: Option<P> },
+    Refuse(CleanupOutcome<W>),
+}
+
+// Rule — Publish only a completed settlement, carrying its exact disposition and optional committed decrement. Deferred finality retries without publishing.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures cleanup_settlement_rule(settlement, result)))]
+pub fn cleanup_settlement<W, P>(
+    settlement: Result<CleanupCommit<W, P>, CleanupWriteFailure>,
+) -> CleanupSettlement<W, P> {
+    match settlement {
+        Ok(receipt) if receipt.deferred => CleanupSettlement::Refuse(CleanupOutcome::Retry),
+        Ok(receipt) => CleanupSettlement::Publish {
+            disposition: receipt.disposition,
+            pool: receipt.pool,
+        },
+        Err(CleanupWriteFailure::Unavailable) => CleanupSettlement::Refuse(CleanupOutcome::Retry),
+        Err(CleanupWriteFailure::Invalid) => CleanupSettlement::Refuse(CleanupOutcome::Invalid),
+        Err(CleanupWriteFailure::Superseded) => {
+            CleanupSettlement::Refuse(CleanupOutcome::Superseded)
+        }
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum CleanupWorkerReply<W> {
+    Settled(W),
+    Unavailable,
+    InvalidPayload,
+    AuthorityMismatch,
+    CustodyLost,
+}
+
+// Rule — Return the exact committed or superseded disposition, and preserve the specific retry, invalid payload, authority and custody outcomes.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures cleanup_worker_reply_rule(outcome, superseded, result)))]
+pub fn cleanup_worker_reply<W>(outcome: CleanupOutcome<W>, superseded: W) -> CleanupWorkerReply<W> {
+    match outcome {
+        CleanupOutcome::Committed(disposition) => CleanupWorkerReply::Settled(disposition),
+        CleanupOutcome::Superseded => CleanupWorkerReply::Settled(superseded),
+        CleanupOutcome::Retry => CleanupWorkerReply::Unavailable,
+        CleanupOutcome::Invalid => CleanupWorkerReply::InvalidPayload,
+        CleanupOutcome::Rejected => CleanupWorkerReply::AuthorityMismatch,
+        CleanupOutcome::CustodyLost => CleanupWorkerReply::CustodyLost,
+    }
 }

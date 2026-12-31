@@ -1,3 +1,4 @@
+use cma_sandbox_ops::credential_material_rules::RetirementVersion;
 use cma_sandbox_ops::outbox_credential_rules::*;
 use vstd::prelude::*;
 
@@ -11,17 +12,27 @@ pub fn check_credential_gate_rule(parked: bool, admitted: bool, recovery: bool) 
     assert(blocked is Hold); // checks credential_gate_rule with outbox_credential_client::check_credential_gate_rule in outbox_credential::credential_gate_rule
 }
 
-pub fn check_credential_grant_rule(scope: bool, admitted: bool, exact: bool, replacement: bool, initial: bool) {
-    let action = credential_grant(scope, admitted, exact, replacement, initial);
-    assert(action is Send ==> scope && admitted && exact);
-    let initial = credential_grant(true, false, false, false, true);
-    assert(initial is Readmit);
-    let successor = credential_grant(true, true, false, true, false);
-    assert(successor is Readmit); // checks credential_grant_rule with outbox_credential_client::check_credential_grant_rule in outbox_credential::credential_grant_rule
-    let admitted = credential_grant(true, true, true, false, false);
+pub fn check_credential_grant_baseline_rule(sealed: u64) {
+    let inspect = credential_grant_baseline(Some(sealed));
+    assert(match inspect { GrantBaseline::Inspect(value) => value == sealed, _ => false }); // checks credential_grant_baseline_rule with outbox_credential_client::check_credential_grant_baseline_rule in outbox_credential::reauthorization_reads_exact_custody_in_order
+    let original = credential_grant_baseline::<u64>(None);
+    assert(original is Original);
+}
+
+pub fn check_credential_grant_rule(baseline: RetirementVersion) {
+    let previous = RetirementVersion { token_generation: Some(4), ..baseline };
+    let observed = RetirementVersion { token_generation: Some(5), ..baseline };
+    let successor = credential_grant(baseline, Some(previous), observed);
+    assert(successor is CheckReplacement); // checks credential_grant_rule with outbox_credential_client::check_credential_grant_rule in outbox_credential::credential_grant_rule
+    let initial = credential_grant(baseline, None, observed);
+    assert(initial is CheckInitial);
+    let admitted = credential_grant(baseline, Some(observed), observed);
     assert(admitted is Send);
-    let other_scope = credential_grant(false, true, true, true, true);
-    assert(other_scope is Hold);
+    let foreign = RetirementVersion { scope: [12u8; 32], ..observed };
+    let original = RetirementVersion { scope: [13u8; 32], ..baseline };
+    assert(original.scope@[0] == 13 && foreign.scope@[0] == 12);
+    let held = credential_grant(original, Some(foreign), foreign);
+    assert(held is Hold);
 }
 
 pub fn check_credential_receipt_rule(provider: bool, owner: bool, key: bool, pending: bool, valid_id: bool, revision: u64) {

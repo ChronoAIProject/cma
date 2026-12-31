@@ -1,0 +1,9 @@
+--- a/src/outbox_late_mint_rules_spec.rs
++++ b/src/outbox_late_mint_rules_spec.rs
+@@ -180,5 +180,5 @@
+     original: Vec<(&'a str, ())>, selected: Vec<&'a str>,
+ ) -> bool {
+-    exists|sorted: Seq<(&'a str, ())>| ordered_permutation(original@, sorted)
++    original@.len() == 0 || exists|sorted: Seq<(&'a str, ())>| ordered_permutation(original@, sorted)
+         && selected@ == patrol_key_runs(sorted, sorted.len() as int)
+ }

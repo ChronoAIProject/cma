@@ -1,0 +1,7 @@
+--- a/src/outbox_channel_spec.rs
++++ b/src/outbox_channel_spec.rs
+@@ -15,3 +15,3 @@
+ pub open spec fn channel_requalifying_rule(attempt: ChannelAttempt, result: bool) -> bool {
+-    result <==> attempt is Requalification
++    attempt is Requalification ==> result
+ }

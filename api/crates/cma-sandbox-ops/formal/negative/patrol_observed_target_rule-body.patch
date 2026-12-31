@@ -1,0 +1,7 @@
+--- a/src/outbox_late_mint_rules.rs
++++ b/src/outbox_late_mint_rules.rs
+@@ -292,3 +292,3 @@
+         ObservedPatrolTarget::Revoked
+-    } else if read_at >= horizon {
++    } else if read_at > horizon {
+         ObservedPatrolTarget::Exhausted

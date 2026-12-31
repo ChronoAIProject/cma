@@ -1,0 +1,7 @@
+--- a/src/pool_cleanup_rules_spec.rs
++++ b/src/pool_cleanup_rules_spec.rs
+@@ -78,3 +78,3 @@
+         CleanupWorkerReply::Unavailable => outcome is Retry,
+-        CleanupWorkerReply::InvalidPayload => outcome is Invalid,
++        CleanupWorkerReply::InvalidPayload => outcome is Invalid || outcome is Rejected,
+         CleanupWorkerReply::AuthorityMismatch => outcome is Rejected,

@@ -1,0 +1,10 @@
+--- a/src/outbox_late_mint_rules.rs
++++ b/src/outbox_late_mint_rules.rs
+@@ -324,4 +324,4 @@
+         WatchStepError::Transient(error) => (PatrolProgress::StepFailed, Some(error)),
+-        WatchStepError::CustodyLost => (PatrolProgress::CustodyLost, None),
+-    }
+-}
++        WatchStepError::CustodyLost => (PatrolProgress::GrantUnavailable, Some(reauthorization)),
++    }
++}

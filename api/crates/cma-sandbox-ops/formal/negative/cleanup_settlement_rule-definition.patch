@@ -1,0 +1,7 @@
+--- a/src/pool_cleanup_rules_spec.rs
++++ b/src/pool_cleanup_rules_spec.rs
+@@ -60,3 +60,3 @@
+             disposition, pool, deferred: false,
+-        }),
++        }) || settlement == Ok(CleanupCommit { disposition, pool, deferred: true }),
+         CleanupSettlement::Refuse(CleanupOutcome::Retry) => {

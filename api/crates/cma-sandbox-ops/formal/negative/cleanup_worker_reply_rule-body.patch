@@ -1,0 +1,7 @@
+--- a/src/pool_cleanup_rules.rs
++++ b/src/pool_cleanup_rules.rs
+@@ -210,3 +210,3 @@
+         CleanupOutcome::Invalid => CleanupWorkerReply::InvalidPayload,
+-        CleanupOutcome::Rejected => CleanupWorkerReply::AuthorityMismatch,
++        CleanupOutcome::Rejected => CleanupWorkerReply::InvalidPayload,
+         CleanupOutcome::CustodyLost => CleanupWorkerReply::CustodyLost,

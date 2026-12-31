@@ -1,0 +1,7 @@
+--- a/src/pool_cleanup_rules_spec.rs
++++ b/src/pool_cleanup_rules_spec.rs
+@@ -49,3 +49,3 @@
+         CheckpointWrite::Invalid => written == Err(CleanupWriteFailure::Invalid),
+-        CheckpointWrite::Superseded => written == Ok(false) || written == Err(CleanupWriteFailure::Superseded),
++        CheckpointWrite::Superseded => written == Ok(false) || written == Ok(true) || written == Err(CleanupWriteFailure::Superseded),
+     }

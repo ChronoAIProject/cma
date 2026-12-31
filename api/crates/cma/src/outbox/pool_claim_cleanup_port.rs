@@ -1,19 +1,15 @@
-//! Outbox execution for `CompensationDebtKind::PoolClaimCleanup`.
-//!
-//! Cleanup and lease accounting follow this order.
-//! 1. Delete the aborted claim (and any bound unowned pod/sandbox) and prove
-//!    `AbortedClaimAbsence::ConfirmedAbsent { evidence_id }` BEFORE touching Mongo.
-//! 2. If `StillTerminating`, return retryable WITHOUT decrementing `active_claims`.
-//! 3. Once absence is proven, run the single-transaction atomic settlement
-//!    (`outbox_debts -> Settled` + `pool_claim_leases.find_one_and_delete` +
-//!    `warm_pool_targets_v2.$inc { active_claims: -1 }`).
-//! 4. When `active_claims` was actually decremented, notify `WakeAfterCommit::warm_pool_committed`.
+//! Bind aborted claim cleanup to the existing provider and fenced Mongo transaction.
 
 use std::sync::Arc;
 
 use cma_sandbox_ops::{
     pool_cleanup::{CleanupObservation, CleanupOutcome, CleanupPort},
-    pool_cleanup_rules::CheckpointWrite,
+    pool_cleanup_delivery::{settle_claim, CleanupSettlementPort},
+    pool_cleanup_rules::{
+        cleanup_checkpoint_write, cleanup_provider_observation, cleanup_worker_reply,
+        CheckpointWrite, CleanupCommit, CleanupWorkerReply, CleanupWriteFailure,
+        ProviderClaimObservation, ProviderCleanupFailure,
+    },
 };
 use layer2_core::warm_pool::{WarmPoolHolder, WarmPoolPoint};
 use layer3_adapter::{agent_sandbox::AbortedClaimCheckpoint, AdapterError};
@@ -23,7 +19,7 @@ use crate::{
     store::{
         outbox_debts::{
             AttemptError, ClaimToken, Origin, OutboxDebtStore, PoolClaimCleanupPayload,
-            WriteDisposition, WriterError,
+            PoolClaimSettlement, WriteDisposition, WriterError,
         },
         warm_pools_v2::adapter_contract::{AbortedClaimAbsence, NativePoolControlV2Port},
     },
@@ -46,6 +42,7 @@ pub(crate) struct NativePoolCleanupBridge {
 }
 
 impl NativePoolCleanupBridge {
+    // formal: no decision — Retain the original provider adapter.
     pub(crate) fn port(adapter: Arc<dyn NativePoolControlV2Port>) -> Arc<dyn PoolClaimCleanupPort> {
         Arc::new(Self { adapter })
     }
@@ -53,6 +50,7 @@ impl NativePoolCleanupBridge {
 
 #[async_trait::async_trait]
 impl PoolClaimCleanupPort for NativePoolCleanupBridge {
+    // formal: no decision — Forward the original claim and checkpoint to the provider.
     async fn delete_aborted_claim_and_confirm_absent(
         &self,
         claim_name: &str,
@@ -106,6 +104,7 @@ impl PoolClaimCleanupEffects {
         }
     }
 
+    // formal: core — Bind the original checkpoint, provider, and transaction, then project the selected worker reply. | cma_sandbox_ops::pool_cleanup_rules::cleanup_worker_reply
     pub(super) async fn execute(
         &self,
         store: &OutboxDebtStore,
@@ -124,21 +123,21 @@ impl PoolClaimCleanupEffects {
             claim,
             now_ms,
         };
-        match cma_sandbox_ops::pool_cleanup::cleanup(&mut port, &checkpoint, current).await {
-            CleanupOutcome::Committed(disposition) => {
+        let outcome = cma_sandbox_ops::pool_cleanup::cleanup(&mut port, &checkpoint, current).await;
+        match cleanup_worker_reply(outcome, WriteDisposition::Superseded) {
+            CleanupWorkerReply::Settled(disposition) => {
                 PoolClaimCleanupOutcome::AlreadySettledInTx(disposition)
             }
-            CleanupOutcome::Retry => PoolClaimCleanupOutcome::Retry(AttemptError::Unavailable),
-            CleanupOutcome::Invalid => {
+            CleanupWorkerReply::Unavailable => {
+                PoolClaimCleanupOutcome::Retry(AttemptError::Unavailable)
+            }
+            CleanupWorkerReply::InvalidPayload => {
                 PoolClaimCleanupOutcome::Permanent(AttemptError::InvalidPayload)
             }
-            CleanupOutcome::Rejected => {
+            CleanupWorkerReply::AuthorityMismatch => {
                 PoolClaimCleanupOutcome::Permanent(AttemptError::AuthorityMismatch)
             }
-            CleanupOutcome::Superseded => {
-                PoolClaimCleanupOutcome::AlreadySettledInTx(WriteDisposition::Superseded)
-            }
-            CleanupOutcome::CustodyLost => PoolClaimCleanupOutcome::CustodyLost,
+            CleanupWorkerReply::CustodyLost => PoolClaimCleanupOutcome::CustodyLost,
         }
     }
 }
@@ -157,11 +156,12 @@ impl CleanupPort for CleanupContext<'_> {
     type Checkpoint = AbortedClaimCheckpoint;
     type Commit = WriteDisposition;
 
+    // formal: core — Project the provider's absence, checkpoint or refusal without changing its payload. | cma_sandbox_ops::pool_cleanup_rules::cleanup_provider_observation
     async fn observe(
         &mut self,
         checkpoint: &AbortedClaimCheckpoint,
     ) -> CleanupObservation<AbortedClaimCheckpoint> {
-        match self
+        let observation = self
             .effects
             .adapter
             .delete_aborted_claim_and_confirm_absent(
@@ -169,33 +169,31 @@ impl CleanupPort for CleanupContext<'_> {
                 &self.payload.claim_key,
                 checkpoint,
             )
-            .await
-        {
+            .await;
+        cleanup_provider_observation(match observation {
             Ok(AbortedClaimAbsence::ConfirmedAbsent { evidence_id }) => {
-                CleanupObservation::Absent(evidence_id)
+                Ok(ProviderClaimObservation::Absent(evidence_id))
             }
             Ok(AbortedClaimAbsence::NeedsCheckpoint(next)) => {
-                CleanupObservation::NeedsCheckpoint(next)
+                Ok(ProviderClaimObservation::NeedsCheckpoint(next))
             }
-            Ok(AbortedClaimAbsence::StillTerminating) => CleanupObservation::Retry,
-            Err(AdapterError::Rejected(_)) => CleanupObservation::Rejected,
-            Err(_) => CleanupObservation::Retry,
-        }
+            Ok(AbortedClaimAbsence::StillTerminating) => Ok(ProviderClaimObservation::Terminating),
+            Err(AdapterError::Rejected(_)) => Err(ProviderCleanupFailure::Rejected),
+            Err(_) => Err(ProviderCleanupFailure::Unavailable),
+        })
     }
 
+    // formal: core — Project the original Mongo reply for the cleanup checkpoint rule. | cma_sandbox_ops::pool_cleanup_rules::cleanup_checkpoint_write
     async fn checkpoint(&mut self, next: &AbortedClaimCheckpoint) -> CheckpointWrite {
-        match self
-            .store
-            .checkpoint_pool_claim_cleanup(self.claim, next)
-            .await
-        {
-            Ok(true) => CheckpointWrite::Recorded,
-            Err(WriterError::Mongo(_)) => CheckpointWrite::Unavailable,
-            Err(WriterError::Invalid(_)) => CheckpointWrite::Invalid,
-            Ok(false) | Err(_) => CheckpointWrite::Superseded,
-        }
+        cleanup_checkpoint_write(
+            self.store
+                .checkpoint_pool_claim_cleanup(self.claim, next)
+                .await
+                .map_err(write_failure),
+        )
     }
 
+    // formal: no decision — Report the existing before-settle observation for the original claim origin.
     async fn before_settle(&mut self) {
         // FP4 may hold the proven-absent claim. The debt keeps its immutable origin.
         crate::warm_pools_v2::failpoints::reach(
@@ -216,9 +214,23 @@ impl CleanupPort for CleanupContext<'_> {
         .await;
     }
 
+    // formal: no decision — Delegate settlement after the existing absence and custody checks.
     async fn settle(&mut self, evidence: &str) -> CleanupOutcome<WriteDisposition> {
-        match self
-            .store
+        settle_claim(self, evidence).await
+    }
+}
+
+#[async_trait::async_trait]
+impl CleanupSettlementPort for CleanupContext<'_> {
+    type Disposition = WriteDisposition;
+    type Pool = String;
+
+    // formal: no decision — Forward every field of the existing fenced transaction receipt.
+    async fn commit(
+        &mut self,
+        evidence: &str,
+    ) -> Result<CleanupCommit<Self::Disposition, Self::Pool>, CleanupWriteFailure> {
+        self.store
             .settle_pool_claim_cleanup_tx(
                 self.claim,
                 &self.payload.claim_key,
@@ -226,30 +238,44 @@ impl CleanupPort for CleanupContext<'_> {
                 self.now_ms,
             )
             .await
-        {
-            Ok(settlement) if settlement.deferred_for_finality => CleanupOutcome::Retry,
-            Ok(settlement) => {
-                crate::warm_pools_v2::commit_events::pool_claim_cleanup_settled(
-                    self.payload,
-                    self.origin,
-                    &self.claim.debt_key,
-                    evidence,
-                    &settlement,
-                );
-                if let Some(pool_id) = settlement.decremented_pool_id {
-                    self.effects.wake.warm_pool_committed(&pool_id);
-                }
-                CleanupOutcome::Committed(settlement.disposition)
-            }
-            Err(WriterError::Mongo(_)) => CleanupOutcome::Retry,
-            Err(WriterError::Invalid(_)) => CleanupOutcome::Invalid,
-            Err(
-                WriterError::Superseded
-                | WriterError::StaleFence
-                | WriterError::Missing
-                | WriterError::DuplicateConflict,
-            ) => CleanupOutcome::Superseded,
-        }
+            .map(|receipt| CleanupCommit {
+                disposition: receipt.disposition,
+                pool: receipt.decremented_pool_id,
+                deferred: receipt.deferred_for_finality,
+            })
+            .map_err(write_failure)
+    }
+
+    // formal: no decision — Publish the existing event with the exact committed disposition and decrement.
+    fn committed(&self, evidence: &str, disposition: &WriteDisposition, pool: Option<&String>) {
+        crate::warm_pools_v2::commit_events::pool_claim_cleanup_settled(
+            self.payload,
+            self.origin,
+            &self.claim.debt_key,
+            evidence,
+            &PoolClaimSettlement {
+                disposition: disposition.clone(),
+                decremented_pool_id: pool.cloned(),
+                deferred_for_finality: false,
+            },
+        );
+    }
+
+    // formal: no decision — Notify the exact pool returned by the committed decrement.
+    fn wake(&self, pool: &String) {
+        self.effects.wake.warm_pool_committed(pool);
+    }
+}
+
+// formal: no decision — Project the Mongo error to its disposition category.
+fn write_failure(error: WriterError) -> CleanupWriteFailure {
+    match error {
+        WriterError::Mongo(_) => CleanupWriteFailure::Unavailable,
+        WriterError::Invalid(_) => CleanupWriteFailure::Invalid,
+        WriterError::Superseded
+        | WriterError::StaleFence
+        | WriterError::Missing
+        | WriterError::DuplicateConflict => CleanupWriteFailure::Superseded,
     }
 }
 

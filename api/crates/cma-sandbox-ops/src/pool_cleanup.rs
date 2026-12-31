@@ -2,6 +2,10 @@
 
 use crate::pool_cleanup_rules::{pool_cleanup_checkpoint, CheckpointWrite, CleanupAfterCheckpoint};
 
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 pub enum CleanupObservation<C> {
     Absent(String),
     NeedsCheckpoint(C),
@@ -9,6 +13,7 @@ pub enum CleanupObservation<C> {
     Rejected,
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, PartialEq, Eq)]
 pub enum CleanupOutcome<W> {
     Committed(W),

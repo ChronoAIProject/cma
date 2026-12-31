@@ -1,0 +1,7 @@
+--- a/src/pool_cleanup_rules_spec.rs
++++ b/src/pool_cleanup_rules_spec.rs
+@@ -37,3 +37,3 @@
+         CleanupObservation::Retry => observed == Ok(ProviderClaimObservation::Terminating)
+-            || observed == Err(ProviderCleanupFailure::Unavailable),
++            || observed == Err(ProviderCleanupFailure::Unavailable) || observed == Err(ProviderCleanupFailure::Rejected),
+         CleanupObservation::Rejected => observed == Err(ProviderCleanupFailure::Rejected),

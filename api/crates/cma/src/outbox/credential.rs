@@ -9,10 +9,14 @@ use crate::{
     },
 };
 use cma_auth::auth::keys::valid_provider_key_id;
+use cma_sandbox_ops::outbox_credential_reauthorization::{
+    qualify, QualificationFailure, Qualified, ReauthorizationPort, ReauthorizationReadError,
+};
 use cma_sandbox_ops::outbox_credential_rules::{
     credential_gate, credential_merge_deferral, credential_receipt, ReauthorizationGate,
     ReceiptDisposition,
 };
+use layer2_core::sandbox::{RetirementAuthorityVersion, Sandbox};
 use layer2_core::{DerivedOpKey, SubjectId};
 use sha2::{Digest, Sha256};
 
@@ -27,33 +31,8 @@ use direct::{
 };
 pub(in crate::outbox) use direct::{issuer_failure, listing_failure};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum CredentialFailure {
-    Retry(AttemptError),
-    Permanent(AttemptError),
-    CustodyLost,
-}
-
-/// The evidence an issuer can supply that a managed credential is retired.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum CredentialSettlement {
-    /// The issuer serves exact retirement receipts for mints and keys.
-    Receipts,
-    /// The issuer serves only key creation, listing and deletion. The exact key
-    /// is deleted under the owner's grant, and settlement requires the owner's
-    /// complete active key listing to no longer contain it.
-    DirectRevocation,
-}
-
-impl CredentialSettlement {
-    pub(crate) fn from_receipts(enabled: bool) -> Self {
-        if enabled {
-            Self::Receipts
-        } else {
-            Self::DirectRevocation
-        }
-    }
-}
+pub(crate) use cma_sandbox_ops::outbox_credential_rules::CredentialFailure;
+pub(crate) use cma_sandbox_ops::outbox_late_mint_rules::CredentialSettlement;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
 pub(crate) enum ExactKeyDisposition {
@@ -153,12 +132,23 @@ pub(crate) async fn deliver_with_schedule(
     ) {
         ReauthorizationGate::Hold => return Ok(hold),
         ReauthorizationGate::Qualify => {
-            match reauthorization::qualify(effects.grants.as_ref(), store, row).await? {
-                reauthorization::Qualified::Readmit(admission) => {
+            let port = DebtReauthorizationPort {
+                grants: effects.grants.as_ref(),
+                store,
+                row,
+            };
+            match qualify(&port, row.sealed_grant, row.reauthorization_admission).await {
+                Ok(Qualified::Readmit(admission)) => {
                     return Ok(AttemptResult::Readmit { admission });
                 }
-                reauthorization::Qualified::Send(token) => Some(token),
-                reauthorization::Qualified::Original => None,
+                Ok(Qualified::Send(token)) => Some(token),
+                Ok(Qualified::Original) => None,
+                Err(QualificationFailure::ReauthorizationRequired) => {
+                    return Err(Retry(AttemptError::ReauthorizationRequired));
+                }
+                Err(QualificationFailure::Unavailable) => {
+                    return Err(Retry(AttemptError::Unavailable));
+                }
             }
         }
         ReauthorizationGate::Original => None,
@@ -298,7 +288,46 @@ enum RetireOutcome {
     },
 }
 
-mod reauthorization;
+struct DebtReauthorizationPort<'a> {
+    grants: &'a dyn OwnerTokenSource,
+    store: &'a crate::store::outbox_debts::OutboxDebtStore,
+    row: &'a DebtCandidate,
+}
+
+#[async_trait::async_trait]
+impl ReauthorizationPort for DebtReauthorizationPort<'_> {
+    // formal: no decision — Read the Sandbox belonging to the same debt row.
+    async fn owner_sandbox(&self) -> Result<Option<Sandbox>, ReauthorizationReadError> {
+        self.store
+            .owner_sandbox(self.row)
+            .await
+            .map_err(|_| ReauthorizationReadError)
+    }
+
+    // formal: no decision — Read the original retirement token for the supplied Sandbox.
+    async fn retirement_token(
+        &self,
+        sandbox: &Sandbox,
+    ) -> Result<Option<SecretValue>, ReauthorizationReadError> {
+        self.grants
+            .retirement_token(sandbox)
+            .await
+            .map_err(|_| ReauthorizationReadError)
+    }
+
+    // formal: no decision — Project the exact authority associated with the observed Sandbox and token.
+    async fn retirement_authority(
+        &self,
+        sandbox: &Sandbox,
+        token: &SecretValue,
+    ) -> Result<Option<RetirementAuthorityVersion>, ReauthorizationReadError> {
+        self.grants
+            .retirement_authority_version(sandbox, token)
+            .await
+            .map(|observation| observation.map(|observation| observation.version))
+            .map_err(|_| ReauthorizationReadError)
+    }
+}
 
 fn digest<T: serde::Serialize + ?Sized>(value: &T) -> Result<String, CredentialFailure> {
     layer3_adapter::provider_request_digest(&value)

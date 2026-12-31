@@ -1,0 +1,7 @@
+--- a/src/pool_cleanup_rules.rs
++++ b/src/pool_cleanup_rules.rs
+@@ -138,3 +138,3 @@
+         }
+-        Err(ProviderCleanupFailure::Rejected) => CleanupObservation::Rejected,
++        Err(ProviderCleanupFailure::Rejected) => CleanupObservation::Retry,
+     }

@@ -1,0 +1,7 @@
+--- a/src/outbox_late_mint_rules_spec.rs
++++ b/src/outbox_late_mint_rules_spec.rs
+@@ -64,3 +64,3 @@
+         | (PatrolProgress::StepFailed, PatrolPublication::RescheduleFailure { due }) =>
+-            due as int == later(ordinary_due, floor),
++            due as int == later(ordinary_due, floor) || (progress is GrantUnavailable && due as int == ordinary_due),
+         (PatrolProgress::CustodyLost, PatrolPublication::Hold) => true,

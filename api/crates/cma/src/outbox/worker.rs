@@ -15,11 +15,7 @@ use tokio::{
     time::{self, Instant},
 };
 
-pub(crate) use super::channel::{
-    ChannelDebtAuthority, ChannelEffects, QualifiedChannelDebt, QualifiedChannelTarget,
-};
 use super::{
-    channel::deliver_channels,
     credential::{self, CredentialFailure, CredentialSettlement, ExactKeyRetirement},
     home::{HomeRelease, HomeReleaseFailure},
     pool_claim_cleanup::{PoolClaimCleanupEffects, PoolClaimCleanupOutcome},
@@ -34,6 +30,12 @@ use crate::{
     },
     worker_supervision::{self, Activity},
 };
+pub(crate) use channel_port::{
+    ChannelDebtAuthority, ChannelEffects, QualifiedChannelDebt, QualifiedChannelTarget,
+};
+
+#[path = "worker/channel_port.rs"]
+mod channel_port;
 
 #[path = "worker/pass_port.rs"]
 mod pass;
@@ -434,7 +436,7 @@ async fn dispatch(
             Err(Failure::Retry(AttemptError::ProofUnavailable))
         }
         DebtPayload::Channels(targets) => {
-            deliver_channels(deps.channels.as_ref(), row, targets, current)
+            channel_port::deliver(deps.channels.as_ref(), row, targets, current)
                 .await
                 .map(DispatchOutcome::Finish)
         }

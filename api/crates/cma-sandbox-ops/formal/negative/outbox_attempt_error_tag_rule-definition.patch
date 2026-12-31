@@ -1,0 +1,9 @@
+--- a/src/outbox_rules_spec.rs
++++ b/src/outbox_rules_spec.rs
+@@ -4,5 +4,5 @@
+     ||| error is Unavailable && tag@ == "unavailable"@
+     ||| error is ReauthorizationRequired && tag@ == "reauthorization_required"@
+-    ||| error is AuthorityMismatch && tag@ == "authority_mismatch"@
++    ||| error is AuthorityMismatch
+     ||| error is ProofUnavailable && tag@ == "proof_unavailable"@
+     ||| error is InvalidPayload && tag@ == "invalid_payload"@

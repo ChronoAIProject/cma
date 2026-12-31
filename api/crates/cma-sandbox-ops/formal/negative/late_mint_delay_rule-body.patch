@@ -1,0 +1,7 @@
+--- a/src/outbox_late_mint_rules.rs
++++ b/src/outbox_late_mint_rules.rs
+@@ -46,3 +46,3 @@
+     match supplied {
+-        Some(delay) => delay,
++        Some(_) => credential_watch_backoff(attempts),
+         None => credential_watch_backoff(attempts),

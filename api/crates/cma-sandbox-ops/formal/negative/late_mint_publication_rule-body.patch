@@ -1,0 +1,7 @@
+--- a/src/outbox_late_mint_rules.rs
++++ b/src/outbox_late_mint_rules.rs
+@@ -151,3 +151,3 @@
+         PatrolProgress::GrantUnavailable => PatrolPublication::RescheduleGrant {
+-            due: next.max(floor),
++            due: next,
+         },

@@ -1,5 +1,9 @@
 //! Compensation credential custody and quiescence decisions.
 
+use crate::credential_material_rules::{
+    retirement_authority_matches, same_owner_scope, RetirementVersion,
+};
+
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
@@ -26,30 +30,45 @@ pub fn credential_gate(parked: bool, admitted: bool, recovery: bool) -> Reauthor
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum GrantBaseline<T> {
+    Original,
+    Inspect(T),
+}
+
+// Rule — Read current owner custody only when sealed original authority exists, retaining its exact value.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures credential_grant_baseline_rule(sealed, result)))]
+pub fn credential_grant_baseline<T: Copy>(sealed: Option<T>) -> GrantBaseline<T> {
+    match sealed {
+        Some(original) => GrantBaseline::Inspect(original),
+        None => GrantBaseline::Original,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum GrantDisposition {
     Hold,
     Send,
-    Readmit,
+    CheckInitial,
+    CheckReplacement,
 }
 
-// Rule — Only the exact already-admitted authority may send. A qualified later version records a successor admission before sending.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures credential_grant_rule(scope, admitted, exact, replacement, initial, result)))]
+// Rule — Hold on foreign scope. Send only with the full recorded admission. Otherwise check initial admission or replacement as appropriate.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures credential_grant_rule(baseline, admitted, observed, result)))]
 pub fn credential_grant(
-    scope: bool,
-    admitted: bool,
-    exact: bool,
-    replacement: bool,
-    initial: bool,
+    baseline: RetirementVersion,
+    admitted: Option<RetirementVersion>,
+    observed: RetirementVersion,
 ) -> GrantDisposition {
-    if !scope {
-        GrantDisposition::Hold
-    } else if admitted && exact {
-        GrantDisposition::Send
-    } else if (admitted && replacement) || (!admitted && initial) {
-        GrantDisposition::Readmit
-    } else {
-        GrantDisposition::Hold
+    if !same_owner_scope(&observed.scope, &baseline.scope) {
+        return GrantDisposition::Hold;
+    }
+    match admitted {
+        Some(previous) if retirement_authority_matches(previous, observed, None) => {
+            GrantDisposition::Send
+        }
+        Some(_) => GrantDisposition::CheckReplacement,
+        None => GrantDisposition::CheckInitial,
     }
 }
 
@@ -192,4 +211,12 @@ pub fn credential_watch_backoff(attempts: u64) -> i64 {
         4 => 300_000,
         _ => 600_000,
     }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CredentialFailure {
+    Retry(crate::outbox_rules::AttemptError),
+    Permanent(crate::outbox_rules::AttemptError),
+    CustodyLost,
 }

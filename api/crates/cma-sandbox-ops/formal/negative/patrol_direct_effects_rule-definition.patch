@@ -1,0 +1,9 @@
+--- a/src/outbox_late_mint_rules_spec.rs
++++ b/src/outbox_late_mint_rules_spec.rs
+@@ -15,5 +15,5 @@
+ ) -> bool {
+     match selected {
+-        Some(effects) => configured == Some((CredentialSettlement::DirectRevocation, effects)),
++        Some(_) => configured is Some,
+         None => !(configured is Some && configured.unwrap().0 is DirectRevocation),
+     }

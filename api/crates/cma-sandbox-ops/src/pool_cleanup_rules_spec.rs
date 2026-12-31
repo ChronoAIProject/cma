@@ -26,4 +26,59 @@ pub open spec fn pool_cleanup_checkpoint_rule(first: bool, write: CheckpointWrit
 pub open spec fn pool_cleanup_fast_retry_rule(unavailable: bool, attempts: u64, result: bool) -> bool {
     result <==> (unavailable && attempts < 30)
 }
+
+pub open spec fn cleanup_provider_observation_rule<C>(
+    observed: Result<ProviderClaimObservation<C>, ProviderCleanupFailure>,
+    result: CleanupObservation<C>,
+) -> bool {
+    match result {
+        CleanupObservation::Absent(evidence) => observed == Ok(ProviderClaimObservation::Absent(evidence)),
+        CleanupObservation::NeedsCheckpoint(checkpoint) => observed == Ok(ProviderClaimObservation::NeedsCheckpoint(checkpoint)),
+        CleanupObservation::Retry => observed == Ok(ProviderClaimObservation::Terminating)
+            || observed == Err(ProviderCleanupFailure::Unavailable),
+        CleanupObservation::Rejected => observed == Err(ProviderCleanupFailure::Rejected),
+    }
+}
+
+pub open spec fn cleanup_checkpoint_write_rule(
+    written: Result<bool, CleanupWriteFailure>, result: CheckpointWrite,
+) -> bool {
+    match result {
+        CheckpointWrite::Recorded => written == Ok(true),
+        CheckpointWrite::Unavailable => written == Err(CleanupWriteFailure::Unavailable),
+        CheckpointWrite::Invalid => written == Err(CleanupWriteFailure::Invalid),
+        CheckpointWrite::Superseded => written == Ok(false) || written == Err(CleanupWriteFailure::Superseded),
+    }
+}
+
+pub open spec fn cleanup_settlement_rule<W, P>(
+    settlement: Result<CleanupCommit<W, P>, CleanupWriteFailure>,
+    result: CleanupSettlement<W, P>,
+) -> bool {
+    match result {
+        CleanupSettlement::Publish { disposition, pool } => settlement == Ok(CleanupCommit {
+            disposition, pool, deferred: false,
+        }),
+        CleanupSettlement::Refuse(CleanupOutcome::Retry) => {
+            matches!(settlement, Ok(receipt) if receipt.deferred)
+                || settlement == Err(CleanupWriteFailure::Unavailable)
+        }
+        CleanupSettlement::Refuse(CleanupOutcome::Invalid) => settlement == Err(CleanupWriteFailure::Invalid),
+        CleanupSettlement::Refuse(CleanupOutcome::Superseded) => settlement == Err(CleanupWriteFailure::Superseded),
+        _ => false,
+    }
+}
+
+pub open spec fn cleanup_worker_reply_rule<W>(
+    outcome: CleanupOutcome<W>, superseded: W, result: CleanupWorkerReply<W>,
+) -> bool {
+    match result {
+        CleanupWorkerReply::Settled(disposition) => outcome == CleanupOutcome::Committed(disposition)
+            || (outcome is Superseded && disposition == superseded),
+        CleanupWorkerReply::Unavailable => outcome is Retry,
+        CleanupWorkerReply::InvalidPayload => outcome is Invalid,
+        CleanupWorkerReply::AuthorityMismatch => outcome is Rejected,
+        CleanupWorkerReply::CustodyLost => outcome is CustodyLost,
+    }
+}
 }

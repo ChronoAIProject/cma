@@ -1,0 +1,7 @@
+--- a/src/outbox_late_mint_state.rs
++++ b/src/outbox_late_mint_state.rs
+@@ -57,3 +57,3 @@
+         watch_target_evidence(
+-            status,
++            WatchTarget::Exhausted,
+             self.observed_key_ids.len(),

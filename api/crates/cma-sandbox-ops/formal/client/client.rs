@@ -1055,6 +1055,12 @@ mod pool_cleanup_client;
 #[path = "outbox_home_client.rs"]
 mod outbox_home_client;
 
+#[path = "outbox_late_mint_client.rs"]
+mod outbox_late_mint_client;
+
+#[path = "outbox_channel_client.rs"]
+mod outbox_channel_client;
+
 #[path = "outbox_credential_client.rs"]
 mod outbox_credential_client;
 

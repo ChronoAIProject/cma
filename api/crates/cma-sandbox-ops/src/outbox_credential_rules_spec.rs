@@ -1,3 +1,5 @@
+use crate::credential_material_rules::{matched_retirement_authority, owner_scopes_equal};
+
 verus! {
 pub open spec fn credential_gate_rule(parked: bool, admitted: bool, recovery: bool, result: ReauthorizationGate) -> bool {
     match result {
@@ -6,13 +8,25 @@ pub open spec fn credential_gate_rule(parked: bool, admitted: bool, recovery: bo
         ReauthorizationGate::Original => !parked && (!admitted || !recovery),
     }
 }
-pub open spec fn credential_grant_rule(scope: bool, admitted: bool, exact: bool, replacement: bool, initial: bool, result: GrantDisposition) -> bool {
-    let send = admitted && exact;
-    let readmit = (admitted && replacement) || (!admitted && initial);
+pub open spec fn credential_grant_baseline_rule<T>(sealed: Option<T>, result: GrantBaseline<T>) -> bool {
     match result {
-        GrantDisposition::Send => scope && send,
-        GrantDisposition::Readmit => scope && !send && readmit,
-        GrantDisposition::Hold => !scope || (!send && !readmit),
+        GrantBaseline::Original => sealed is None,
+        GrantBaseline::Inspect(baseline) => sealed == Some(baseline),
+    }
+}
+
+pub open spec fn credential_grant_rule(
+    baseline: RetirementVersion, admitted: Option<RetirementVersion>, observed: RetirementVersion,
+    result: GrantDisposition,
+) -> bool {
+    let same_scope = owner_scopes_equal(&observed.scope, &baseline.scope);
+    match result {
+        GrantDisposition::Hold => !same_scope,
+        GrantDisposition::Send => same_scope && admitted is Some
+            && matched_retirement_authority(admitted.unwrap(), observed, None),
+        GrantDisposition::CheckInitial => same_scope && admitted is None,
+        GrantDisposition::CheckReplacement => same_scope && admitted is Some
+            && !matched_retirement_authority(admitted.unwrap(), observed, None),
     }
 }
 pub open spec fn credential_receipt_rule(provider: bool, owner: bool, key: bool, pending: bool, valid_id: bool, revision: u64, result: ReceiptDisposition) -> bool {

@@ -1,0 +1,7 @@
+--- a/src/outbox_late_mint_rules_spec.rs
++++ b/src/outbox_late_mint_rules_spec.rs
+@@ -24,3 +24,3 @@
+         PatrolBudget::Configured => !fits,
+-        PatrolBudget::LeaseMillis(millis) => fits && millis as int == available,
++        PatrolBudget::LeaseMillis(millis) => millis as int == available,
+     }

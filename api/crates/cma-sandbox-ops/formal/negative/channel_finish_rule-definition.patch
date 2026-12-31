@@ -1,0 +1,7 @@
+--- a/src/outbox_channel_spec.rs
++++ b/src/outbox_channel_spec.rs
+@@ -39,3 +39,3 @@
+     let conflict = matches!(reply, Err(ChannelFault::VersionConflict));
+-    (conflict ==> result == Err(ChannelFault::ProofUnavailable))
++    (conflict ==> result is Err)
+         && (!conflict ==> result == reply)

@@ -1,0 +1,7 @@
+--- a/src/outbox_late_mint_rules_spec.rs
++++ b/src/outbox_late_mint_rules_spec.rs
+@@ -133,3 +133,3 @@
+         (PatrolProgress::GrantUnavailable, Some(error)) =>
+-            fault is GrantUnavailable && error == reauthorization,
++            (fault is GrantUnavailable || fault is CustodyLost) && error == reauthorization,
+         (PatrolProgress::StepFailed, Some(error)) =>

@@ -2567,6 +2567,9 @@ mod outbox_authority;
 #[path = "boundary/outbox_channel.rs"]
 mod outbox_channel;
 
+#[path = "boundary/late_mint_patrol.rs"]
+mod late_mint_patrol;
+
 #[path = "boundary/outbox_debt.rs"]
 mod outbox_debt;
 

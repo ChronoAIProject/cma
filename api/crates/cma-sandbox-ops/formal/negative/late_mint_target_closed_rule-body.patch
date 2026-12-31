@@ -1,0 +1,8 @@
+--- a/src/outbox_late_mint_state.rs
++++ b/src/outbox_late_mint_state.rs
+@@ -45,4 +45,4 @@
+     #[cfg_attr(verus_keep_ghost, verus_spec(closed => ensures late_mint_target_closed_rule(self, closed)))]
+     pub fn is_closed(&self) -> bool {
+-        matches!(self.evidence(), WatchTargetEvidence::Closed)
++        !matches!(self.evidence(), WatchTargetEvidence::Closed)
+     }
