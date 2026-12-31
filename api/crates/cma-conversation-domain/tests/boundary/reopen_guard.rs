@@ -1,7 +1,7 @@
 use cma_conversation_domain::reopen_guard::{
     reopen_agent_allowed, reopen_generation, reopen_parent_allowed, reopen_work_held,
-    valid_reopen_digest, ReopenAgent, ReopenAuthority, ReopenExpiry, ReopenLease, ReopenParent,
-    ReopenReservation, ReopenRestart,
+    valid_reopen_digest, ReopenAgent, ReopenAuthority, ReopenDelivery, ReopenExpiry, ReopenLease,
+    ReopenParent, ReopenReservation, ReopenRestart,
 };
 use cma_sandbox_domain::lease::MajorOpKind;
 use cma_sandbox_domain::status::{AgentStatus, SandboxStatus};
@@ -19,7 +19,7 @@ fn agent() -> ReopenAgent<'static> {
         operation_fence: 4,
         stop_requested: false,
         active_turn: None,
-        dispatch_blocked: false,
+        delivery: None,
         conversation: Some("talk"),
         generation: Some(6),
     }
@@ -137,7 +137,11 @@ fn a_paused_agent_reopens_with_its_own_conversation() {
             ..agent()
         },
         ReopenAgent {
-            dispatch_blocked: true,
+            delivery: Some(ReopenDelivery::DispatchFenced),
+            ..agent()
+        },
+        ReopenAgent {
+            delivery: Some(ReopenDelivery::RecoveryRequired),
             ..agent()
         },
         ReopenAgent {
@@ -158,6 +162,22 @@ fn a_paused_agent_reopens_with_its_own_conversation() {
         },
     ] {
         assert!(!reopen_agent_allowed(changed, authority()));
+    }
+}
+
+#[test]
+fn a_settled_operation_does_not_hold_up_a_reopening() {
+    for delivery in [
+        ReopenDelivery::WriteConfirmed,
+        ReopenDelivery::ExecutionObserved,
+        ReopenDelivery::PreWriteFailed,
+        ReopenDelivery::RuntimeLost,
+    ] {
+        let settled = ReopenAgent {
+            delivery: Some(delivery),
+            ..agent()
+        };
+        assert!(reopen_agent_allowed(settled, authority()), "{delivery:?}");
     }
 }
 

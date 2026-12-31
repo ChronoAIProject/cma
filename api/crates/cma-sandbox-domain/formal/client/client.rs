@@ -9,6 +9,7 @@ use vstd::prelude::*;
 
 mod connection_scope_client;
 mod first_message_shape_client;
+mod mutation_guard_client;
 
 include!("access_audit_client.rs");
 include!("access_services_client.rs");

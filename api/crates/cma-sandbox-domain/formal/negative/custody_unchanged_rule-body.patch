@@ -1,0 +1,6 @@
+--- a/src/mutation_guard.rs
++++ b/src/mutation_guard.rs
+@@ -50,3 +50,2 @@
+     captured.id == current.id
+-        && captured.owner == current.owner
+         && captured.revision == current.revision

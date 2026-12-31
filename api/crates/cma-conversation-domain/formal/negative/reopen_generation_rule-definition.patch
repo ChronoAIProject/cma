@@ -1,6 +1,6 @@
 --- a/src/reopen_guard_spec.rs
 +++ b/src/reopen_guard_spec.rs
-@@ -42,3 +42,3 @@
+@@ -43,3 +43,3 @@
          && parent.reservation is Some && parent.reservation->0.operation@ == lease.operation@;
 -    target == if parent.runtime_generation is Some {
 +    target is Some ==> target == if parent.runtime_generation is Some {

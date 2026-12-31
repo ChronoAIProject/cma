@@ -1,6 +1,6 @@
 use cma_conversation_domain::reopen_guard::{
     reopen_agent_allowed, reopen_agent_rule, reopen_digest_rule, reopen_generation, reopen_parent_allowed,
-    reopen_work_held, reopen_work_rule, valid_reopen_digest, ReopenAgent, ReopenAuthority, ReopenExpiry,
+    reopen_work_held, reopen_work_rule, valid_reopen_digest, ReopenAgent, ReopenAuthority, ReopenDelivery, ReopenExpiry,
     ReopenLease, ReopenParent, ReopenReservation, ReopenRestart,
 };
 use cma_sandbox_domain::lease::MajorOpKind;
@@ -29,7 +29,7 @@ pub fn check_reopen_work(digest: &str)
 {
     let agent = ReopenAgent {
         id: "agent", sandbox: "box", owner: "person", status: AgentStatus::Restarting, leased: true,
-        operation_fence: 4, stop_requested: false, active_turn: None, dispatch_blocked: false,
+        operation_fence: 4, stop_requested: false, active_turn: None, delivery: None,
         conversation: Some("talk"), generation: Some(6),
     };
     let restart = ReopenRestart {
@@ -53,11 +53,17 @@ pub fn check_reopen_agent(agent: ReopenAgent<'_>, authority: ReopenAuthority<'_>
 {
     let allowed = reopen_agent_allowed(agent, authority);
     let stopped = reopen_agent_allowed(ReopenAgent { stop_requested: true, ..agent }, authority);
-    let ghost exact = allowed == (agent.sandbox@ == authority.sandbox@ && agent.owner@ == authority.owner@
+    let fenced = reopen_agent_allowed(ReopenAgent { delivery: Some(ReopenDelivery::DispatchFenced), ..agent }, authority);
+    let recovering = reopen_agent_allowed(ReopenAgent { delivery: Some(ReopenDelivery::RecoveryRequired), ..agent }, authority);
+    let confirmed = reopen_agent_allowed(ReopenAgent { delivery: Some(ReopenDelivery::WriteConfirmed), ..agent }, authority);
+    let settled = reopen_agent_allowed(ReopenAgent { delivery: Some(ReopenDelivery::RuntimeLost), ..agent }, authority);
+    let quiet = reopen_agent_allowed(ReopenAgent { delivery: None, ..agent }, authority);
+    let ghost exact = quiet == (agent.sandbox@ == authority.sandbox@ && agent.owner@ == authority.owner@
         && agent.operation_fence == authority.operation_fence && !agent.stop_requested && agent.active_turn is None
-        && !agent.dispatch_blocked && agent.conversation is Some && agent.conversation->0@ == authority.conversation@
+        && agent.conversation is Some && agent.conversation->0@ == authority.conversation@
         && agent.generation is Some && agent.generation->0 < authority.generation);
-    assert(exact && !stopped); // checks reopen_agent_rule with reopen_guard_client::check_reopen_agent in reopen_guard::a_paused_agent_reopens_with_its_own_conversation
+    let ghost blocked = agent.delivery == Some(ReopenDelivery::DispatchFenced) || agent.delivery == Some(ReopenDelivery::RecoveryRequired);
+    assert(exact && !stopped && !fenced && !recovering && confirmed == quiet && settled == quiet && allowed == (quiet && !blocked)); // checks reopen_agent_rule with reopen_guard_client::check_reopen_agent in reopen_guard::a_paused_agent_reopens_with_its_own_conversation
 }
 
 pub fn check_reopen_generation(lease: ReopenLease<'_>)
