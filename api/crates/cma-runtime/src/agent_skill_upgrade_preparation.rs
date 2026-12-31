@@ -14,10 +14,13 @@ use cma_runtime::skill_preparation::{
     search_fits,
 };
 use cma_runtime::skill_custody::{
-    missing_entry, recorded_inode, same_device, stage_record, vacant_directory, volume_directory,
+    missing_entry, recorded_inode, same_device, stage_record, volume_directory,
 };
 use cma_runtime::skill_destination::{
     probe_allowed, stage_absent, stage_collision, stage_root_ready, stage_sibling,
+};
+use cma_runtime::skill_exchange::{
+    attempt_gap, first_free_attempt, isolation_candidate, private_allocation,
 };
 use cma_runtime::skill_recovery::allocation_retry;
 use cma_runtime_wire::agent_skill_install::{
@@ -56,16 +59,17 @@ pub(super) fn used(
     }
     let directory = tree::directory(parent)?;
     let mut count = 0;
-    let mut absent = false;
+    let mut missing = false;
     let mut interrupted = None;
     for index in 1..=LIMIT {
         let path = evidence.with_extension(format!("attempt-{index}"));
         let name = path.file_name().unwrap().to_str().unwrap();
         match fd::stat(&directory, name) {
-            Err(error) if missing_entry(&error.code) => absent = true,
+            Err(error) if missing_entry(&error.code) => missing = true,
             Err(error) => return Err(error),
             Ok(_) => {
-                if !attempt_readable(absent, index, LIMIT) {
+                let closed = attempt_gap(missing, interrupted.as_ref().map(|_| ()));
+                if !attempt_readable(closed, index, LIMIT) || !first_free_attempt(count, index) {
                     return Err(conflict("invalid skill preparation attempt evidence"));
                 }
                 let bytes = fd::read_regular(&directory, name, 64)?;
@@ -75,7 +79,6 @@ pub(super) fn used(
                 } else if interrupted_write(&bytes, expected) {
                     // The former writer opened this record before writing it.
                     // A trailing incomplete record never authorized extraction.
-                    absent = true;
                     interrupted = Some(path);
                 } else {
                     return Err(conflict("invalid skill preparation attempt evidence"));
@@ -99,9 +102,9 @@ pub(super) fn begin(evidence: &Path, request: &AgentSkillInstallRequest) -> Resu
     publish_record(&path, request.request_sha256.as_bytes())
 }
 
-// formal: core — Read the bounded attempt prefix and report exhaustion in this journal. | skill_preparation::attempt_available
-pub(super) fn exhausted(evidence: &Path, request: &AgentSkillInstallRequest) -> Result<bool> {
-    Ok(!attempt_available(used(evidence, request)?.0, LIMIT))
+// formal: core — Return the closed prefix and wire limit to the replacement retry decision. | skill_preparation::attempt_readable
+pub(super) fn attempt_budget(evidence: &Path, request: &AgentSkillInstallRequest) -> Result<(u32, u32)> {
+    Ok((used(evidence, request)?.0, LIMIT))
 }
 
 /// Prepare the directory in the runtime's own namespace on the Home volume.
@@ -259,6 +262,7 @@ impl Stage {
         }))
     }
 
+    // formal: core — Validate allocation custody, probe unused names and clear reservation evidence only after collision. | skill_exchange::private_allocation
     pub(crate) fn reserve(
         config: &RuntimeConfig,
         evidence: &Path,
@@ -277,10 +281,9 @@ impl Stage {
         let allocation = evidence.with_extension("allocate");
         let private = directory(pending.parent().expect("skill staging root"))?;
         let destination = directory(parent)?;
-        if !same_device(
-            private.metadata().map_err(io_error)?.dev(),
-            destination.metadata().map_err(io_error)?.dev(),
-        ) {
+        let source_device = private.metadata().map_err(io_error)?.dev();
+        let target_device = destination.metadata().map_err(io_error)?.dev();
+        if !same_device(source_device, target_device) {
             return Err(rejected("skill destination is on another filesystem"));
         }
         let pending_name = path_name(&pending)?;
@@ -309,7 +312,7 @@ impl Stage {
             libc::O_RDONLY | libc::O_DIRECTORY,
             0,
         )?;
-        if !vacant_directory(fd::names(&candidate)?.len()) {
+        if !private_allocation(source_device, target_device, fd::names(&candidate)?.len()) {
             return Err(rejected("unpublished skill allocation is not empty"));
         }
         let cursor = evidence.with_extension("cursor");
@@ -320,10 +323,10 @@ impl Stage {
         let end = first + STAGING_PROBES;
         for attempt in first..end {
             let name = staging_name(prefix, attempt);
-            match fd::stat(&destination, &name) {
-                Ok(_) => continue,
-                Err(error) if missing_entry(&error.code) => {}
-                Err(error) => return Err(error),
+            let probe = fd::stat(&destination, &name);
+            if !isolation_candidate(probe.as_ref().err().map(|error| error.code.as_str())) {
+                probe?;
+                continue;
             }
             let path = parent.join(&name);
             let identity = StageIdentity::from_directory(&config.home, &candidate, attempt)?;
@@ -426,6 +429,7 @@ fn stage_changed() -> RuntimeError {
     )
 }
 
+// formal: core — Bind the private journal to a directory on the held home volume. | skill_custody::volume_directory
 fn allocation_record(home: &Path, private: &File) -> Result<Vec<u8>> {
     let DirectoryIdentity(device, inode) = DirectoryIdentity::on_volume(home, private)?;
     Ok(format!("{device}:{inode}").into_bytes())

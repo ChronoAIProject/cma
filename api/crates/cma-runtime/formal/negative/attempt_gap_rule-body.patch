@@ -1,0 +1,7 @@
+--- a/src/skill_exchange.rs
++++ b/src/skill_exchange.rs
+@@ -82,3 +82,3 @@
+ pub fn attempt_gap(missing: bool, interrupted: Option<()>) -> bool {
+-    missing || interrupted.is_some()
++    missing && interrupted.is_some()
+ }

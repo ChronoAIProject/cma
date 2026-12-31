@@ -1,0 +1,7 @@
+--- a/src/skill_exchange_spec.rs
++++ b/src/skill_exchange_spec.rs
+@@ -17,3 +17,3 @@
+ pub open spec fn exchange_identity_rule(saved: Option<(u64,u64)>, current: Option<(u64,u64)>, result: bool) -> bool {
+-    result <==> (saved is None || (current is Some && saved->Some_0.1 == current->Some_0.1))
++    result ==> (saved is None || (current is Some && saved->Some_0.1 == current->Some_0.1))
+ }

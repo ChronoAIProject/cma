@@ -1,0 +1,7 @@
+--- a/src/skill_exchange_spec.rs
++++ b/src/skill_exchange_spec.rs
+@@ -49,3 +49,3 @@
+ pub open spec fn private_allocation_rule(source: u64, destination: u64, entries: usize, result: bool) -> bool {
+-    result <==> (source == destination && entries < 1)
++    result ==> (source == destination && entries < 1)
+ }

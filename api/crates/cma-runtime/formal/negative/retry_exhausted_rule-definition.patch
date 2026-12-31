@@ -1,0 +1,7 @@
+--- a/src/skill_exchange_spec.rs
++++ b/src/skill_exchange_spec.rs
+@@ -13,3 +13,3 @@
+ pub open spec fn retry_exhausted_rule(before: bool, retry: Option<bool>, journal: Option<(u32, u32)>, result: bool) -> bool {
+-    result <==> (before && retry is Some && retry->Some_0 && journal is Some && journal->Some_0.0 >= journal->Some_0.1)
++    result ==> (before && retry is Some && retry->Some_0 && journal is Some && journal->Some_0.0 >= journal->Some_0.1)
+ }

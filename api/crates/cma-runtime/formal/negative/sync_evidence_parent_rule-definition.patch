@@ -1,0 +1,7 @@
+--- a/src/skill_exchange_spec.rs
++++ b/src/skill_exchange_spec.rs
+@@ -25,3 +25,3 @@
+ pub open spec fn sync_evidence_parent_rule(created: Option<FileFault>, result: bool) -> bool {
+-    result <==> (created is None)
++    result ==> (created is None)
+ }

@@ -1,0 +1,7 @@
+--- a/src/skill_exchange.rs
++++ b/src/skill_exchange.rs
+@@ -16,3 +16,3 @@
+ pub fn failed_stage_cleanup(failed: Option<bool>, evidence: Option<FileFault>) -> bool {
+-    failed.is_some() && matches!(evidence, Some(FileFault::Absent))
++    failed.is_some() || matches!(evidence, Some(FileFault::Absent))
+ }

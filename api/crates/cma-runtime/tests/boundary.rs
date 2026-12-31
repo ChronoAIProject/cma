@@ -1924,6 +1924,8 @@ mod authority_admission;
 mod skill_recovery;
 #[path = "boundary/skill_destination.rs"]
 mod skill_destination;
+#[path = "boundary/skill_exchange.rs"]
+mod skill_exchange;
 #[path = "boundary/journal_recovery.rs"]
 mod journal_recovery;
 

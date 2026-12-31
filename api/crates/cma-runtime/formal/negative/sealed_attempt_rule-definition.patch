@@ -1,0 +1,7 @@
+--- a/src/skill_exchange_spec.rs
++++ b/src/skill_exchange_spec.rs
+@@ -33,3 +33,3 @@
+ pub open spec fn sealed_attempt_rule(record: Option<()>, isolation: Option<bool>, attempts: u32, source: Option<bool>, partial: Option<()>, result: bool) -> bool {
+-    result <==> ((record is Some || (isolation is Some && isolation->Some_0) || (attempts > 0 && source is Some && source->Some_0)) && attempts > 0 && partial is None)
++    result ==> ((record is Some || (isolation is Some && isolation->Some_0) || (attempts > 0 && source is Some && source->Some_0)) && attempts > 0 && partial is None)
+ }

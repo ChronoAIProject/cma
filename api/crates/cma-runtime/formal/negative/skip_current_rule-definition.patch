@@ -1,0 +1,7 @@
+--- a/src/skill_exchange_spec.rs
++++ b/src/skill_exchange_spec.rs
+@@ -45,3 +45,3 @@
+ pub open spec fn skip_current_rule(entry: &[PathPart<'_>], current: &[PathPart<'_>], result: bool) -> bool {
+-    result <==> (entry@.len() == current@.len() && crate::filesystem_rules::path_window(entry@, 0, current@, 0, entry@.len() as int))
++    result ==> (entry@.len() == current@.len() && crate::filesystem_rules::path_window(entry@, 0, current@, 0, entry@.len() as int))
+ }

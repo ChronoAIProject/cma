@@ -1,0 +1,7 @@
+--- a/src/skill_exchange.rs
++++ b/src/skill_exchange.rs
+@@ -34,3 +34,3 @@
+ pub fn allow_comparison_cleanup(directory: Option<(u64,u64)>, tree: Option<&str>) -> bool {
+-    directory.is_some() && tree.is_some()
++    directory.is_some() || tree.is_some()
+ }

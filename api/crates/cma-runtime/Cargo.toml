@@ -757,6 +757,27 @@ items = [
 
 [[package.metadata.cma.does]]
 check = "exports"
+text = "Check Skill replacement ownership, interrupted evidence and retry admission."
+items = [
+    "skill_exchange",
+    "skill_exchange::journal_conflict",
+    "skill_exchange::failed_stage_cleanup",
+    "skill_exchange::retry_exhausted",
+    "skill_exchange::exchange_identity",
+    "skill_exchange::allow_comparison_cleanup",
+    "skill_exchange::sync_evidence_parent",
+    "skill_exchange::resume_unrecorded",
+    "skill_exchange::sealed_attempt",
+    "skill_exchange::reclaim_recorded",
+    "skill_exchange::isolation_candidate",
+    "skill_exchange::skip_current",
+    "skill_exchange::private_allocation",
+    "skill_exchange::attempt_gap",
+    "skill_exchange::first_free_attempt",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
 text = "Maintain runtime-local operation receipts and enforce filesystem, proxy, recovery and retained home rules."
 items = [
     "enforcement",

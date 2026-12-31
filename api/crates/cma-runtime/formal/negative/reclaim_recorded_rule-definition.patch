@@ -1,0 +1,7 @@
+--- a/src/skill_exchange_spec.rs
++++ b/src/skill_exchange_spec.rs
+@@ -37,3 +37,3 @@
+ pub open spec fn reclaim_recorded_rule(policy: Option<bool>, result: bool) -> bool {
+-    result <==> (policy is Some && !policy->Some_0)
++    result ==> (policy is Some && !policy->Some_0)
+ }

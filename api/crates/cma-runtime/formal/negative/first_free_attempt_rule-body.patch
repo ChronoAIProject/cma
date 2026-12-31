@@ -1,0 +1,7 @@
+--- a/src/skill_exchange.rs
++++ b/src/skill_exchange.rs
+@@ -88,3 +88,3 @@
+ pub fn first_free_attempt(count: u32, index: u32) -> bool {
+-    count < u32::MAX && count + 1 == index
++    count < u32::MAX && count + 1 != index
+ }

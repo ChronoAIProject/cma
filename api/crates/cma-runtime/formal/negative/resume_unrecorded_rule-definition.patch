@@ -1,0 +1,7 @@
+--- a/src/skill_exchange_spec.rs
++++ b/src/skill_exchange_spec.rs
+@@ -29,3 +29,3 @@
+ pub open spec fn resume_unrecorded_rule(proof: Option<()>, isolation: Option<bool>, attempts: u32, source: Option<bool>, result: bool) -> bool {
+-    result <==> (proof is Some || (isolation is Some && isolation->Some_0) || (attempts > 0 && source is Some && source->Some_0))
++    result ==> (proof is Some || (isolation is Some && isolation->Some_0) || (attempts > 0 && source is Some && source->Some_0))
+ }

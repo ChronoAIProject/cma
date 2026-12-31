@@ -1,0 +1,7 @@
+--- a/src/skill_exchange.rs
++++ b/src/skill_exchange.rs
+@@ -64,3 +64,3 @@
+ pub fn isolation_candidate(code: Option<&str>) -> bool {
+-    match code { Some(value) => crate::skill_custody::missing_entry(value), None => false }
++    match code { Some(value) => !crate::skill_custody::missing_entry(value), None => false }
+ }

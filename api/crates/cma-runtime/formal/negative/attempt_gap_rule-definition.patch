@@ -1,0 +1,7 @@
+--- a/src/skill_exchange_spec.rs
++++ b/src/skill_exchange_spec.rs
+@@ -53,3 +53,3 @@
+ pub open spec fn attempt_gap_rule(missing: bool, interrupted: Option<()>, result: bool) -> bool {
+-    result <==> (missing || interrupted is Some)
++    result ==> (missing || interrupted is Some)
+ }

@@ -1,0 +1,7 @@
+--- a/src/skill_exchange.rs
++++ b/src/skill_exchange.rs
+@@ -28,3 +28,3 @@
+ pub fn exchange_identity(saved: Option<(u64,u64)>, current: Option<(u64,u64)>) -> bool {
+-    match (saved,current) { (None, _) => true, (Some(expected), Some(actual)) => crate::skill_custody::recorded_inode(expected.1, actual.1), _ => false }
++    match (saved,current) { (None, _) => true, (Some(expected), Some(actual)) => !crate::skill_custody::recorded_inode(expected.1, actual.1), _ => false }
+ }

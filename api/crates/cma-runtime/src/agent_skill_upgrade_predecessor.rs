@@ -9,9 +9,14 @@ use crate::{
     config::RuntimeConfig,
     failure::{Result, RuntimeError},
 };
+use crate::agent_skill_install::file_fault;
 use cma_runtime::skill_custody::missing_entry;
+use cma_runtime::skill_destination::stage_absent;
+use cma_runtime::skill_exchange::{
+    isolation_candidate, reclaim_recorded, resume_unrecorded, sealed_attempt,
+};
 use cma_runtime::skill_preparation::{
-    isolation_binding, proof_digest, proof_file, proof_request, published_tree, recoverable_attempt,
+    isolation_binding, proof_digest, proof_file, proof_request, published_tree,
     tree_evidence,
 };
 use cma_runtime::skill_recovery::{
@@ -23,7 +28,6 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
 use std::{
     fs::{self, File, OpenOptions},
-    io::ErrorKind,
     os::unix::fs::OpenOptionsExt as _,
     path::Path,
 };
@@ -34,7 +38,7 @@ const MAX_ISOLATION_RECORD_BYTES: u64 = 512;
 // formal: core — Read a bounded predecessor record and check its request and all supplied tree digests. | skill_preparation::proof_file
 pub(super) fn load_proof(path: &Path, request: &AgentSkillInstallRequest) -> Result<Option<Proof>> {
     match std::fs::symlink_metadata(path) {
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) if stage_absent(file_fault(&error)) => return Ok(None),
         Err(error) => return Err(io(error)),
         Ok(m) if proof_file(m.is_file(), m.is_symlink(), m.len()) => {}
         _ => return Err(conflict("invalid upgrade evidence")),
@@ -102,10 +106,27 @@ pub(super) async fn recover(
     };
     let (count, interrupted) =
         preparation::used(proof_path, request).map_err(|_| recovery_conflict())?;
-    if proof.is_none() && !present(&isolation)? && (!probe_unrecorded(count) || !present(stage)?) {
+    let record = proof.map(|_| ());
+    let isolated = if proof.is_none() {
+        Some(present(&isolation)?)
+    } else {
+        None
+    };
+    let source = if matches!(isolated, Some(false)) && probe_unrecorded(count) {
+        Some(present(stage)?)
+    } else {
+        None
+    };
+    if !resume_unrecorded(record, isolated, count, source) {
         return Ok(false);
     }
-    if !recoverable_attempt(count, interrupted.is_some()) {
+    if !sealed_attempt(
+        record,
+        isolated,
+        count,
+        source,
+        interrupted.as_ref().map(|_| ()),
+    ) {
         return Err(recovery_conflict());
     }
     let staged = if present(stage)? {
@@ -177,7 +198,10 @@ pub(super) async fn recover(
         staged.as_ref(),
         &request.request_sha256,
         &original_digest,
-        |isolated| proof.is_some_and(|proof| reclaimable_stage(isolated, &receipt, proof)),
+        |isolated| {
+            reclaim_recorded(proof.map(|record| record.retain_previous))
+                && proof.is_some_and(|record| reclaimable_stage(isolated, &receipt, record))
+        },
     )?;
     // Clear the obsolete preparation proof after removing its stage from the
     // active name. Keep the attempt record to preserve the retry budget.
@@ -245,10 +269,11 @@ fn digest_matches(
     tree_evidence(actual.as_deref(), expected)
 }
 
+// formal: core — Propagate stat errors except absence before looking for a predecessor. | skill_destination::stage_absent
 fn present(path: &Path) -> Result<bool> {
     match fs::symlink_metadata(path) {
         Ok(_) => Ok(true),
-        Err(error) if error.kind() == ErrorKind::NotFound => Ok(false),
+        Err(error) if stage_absent(file_fault(&error)) => Ok(false),
         Err(error) => Err(io(error)),
     }
 }
@@ -394,15 +419,19 @@ fn retire_stage(
     Ok(())
 }
 
+// formal: core — Use only the first absent isolation name and preserve every other observation error. | skill_exchange::isolation_candidate
 fn vacant_isolation_name(parent: &File, prefix: &str) -> Result<String> {
     for name in crate::agent_attachment::staging_names(prefix.to_owned()) {
-        if !child_present(parent, &name)? {
+        let probe = fd::stat(parent, &name);
+        if isolation_candidate(probe.as_ref().err().map(|error| error.code.as_str())) {
             return Ok(name);
         }
+        probe?;
     }
     Err(crate::agent_attachment::staging_exhausted())
 }
 
+// formal: core — Serialize the held stage identity and commit through the checked private record. | skill_destination::pending_record
 fn save_isolation_record(path: &Path, record: &StageIsolation) -> Result<()> {
     crate::agent_skill_install::replace_record(
         path,
@@ -426,10 +455,11 @@ fn read_isolation_record(path: &Path) -> Result<Option<StageIsolation>> {
     }
 }
 
+// formal: core — Ignore only an already removed predecessor journal file. | skill_destination::stage_absent
 fn remove_record(path: &Path) -> Result<()> {
     match crate::fs_durability::remove_file(path) {
         Ok(()) => Ok(()),
-        Err(error) if error.kind() == ErrorKind::NotFound => Ok(()),
+        Err(error) if stage_absent(file_fault(&error)) => Ok(()),
         Err(error) => Err(io(error)),
     }
 }

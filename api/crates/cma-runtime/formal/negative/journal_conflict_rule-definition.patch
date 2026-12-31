@@ -1,0 +1,7 @@
+--- a/src/skill_exchange_spec.rs
++++ b/src/skill_exchange_spec.rs
+@@ -5,3 +5,3 @@
+ pub open spec fn journal_conflict_rule(retryable: Option<bool>, evidence: Option<Result<(), ()>>, result: bool) -> bool {
+-    result <==> (retryable is Some && !retryable->Some_0 && evidence is Some && evidence->Some_0 is Ok)
++    result ==> (retryable is Some && !retryable->Some_0 && evidence is Some && evidence->Some_0 is Ok)
+ }

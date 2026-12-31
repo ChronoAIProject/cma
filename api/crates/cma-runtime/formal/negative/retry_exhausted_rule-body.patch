@@ -1,0 +1,7 @@
+--- a/src/skill_exchange.rs
++++ b/src/skill_exchange.rs
+@@ -22,3 +22,3 @@
+ pub fn retry_exhausted(before: bool, retry: Option<bool>, journal: Option<(u32, u32)>) -> bool {
+-    match journal { Some((count, limit)) => before && matches!(retry, Some(true)) && count >= limit, None => false }
++    match journal { Some((count, limit)) => before && matches!(retry, Some(true)) && count > limit, None => false }
+ }

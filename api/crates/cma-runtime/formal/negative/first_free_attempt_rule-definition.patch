@@ -1,0 +1,7 @@
+--- a/src/skill_exchange_spec.rs
++++ b/src/skill_exchange_spec.rs
+@@ -57,3 +57,3 @@
+ pub open spec fn first_free_attempt_rule(count: u32, index: u32, result: bool) -> bool {
+-    result <==> ((count as int) + 1 == index)
++    result ==> ((count as int) + 1 == index)
+ }

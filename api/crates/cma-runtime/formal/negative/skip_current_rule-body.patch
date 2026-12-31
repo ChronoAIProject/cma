@@ -1,0 +1,7 @@
+--- a/src/skill_exchange.rs
++++ b/src/skill_exchange.rs
+@@ -70,3 +70,3 @@
+ pub fn skip_current(entry: &[PathPart<'_>], current: &[PathPart<'_>]) -> bool {
+-    entry.len() == current.len() && crate::filesystem_rules::path_components_equal(entry, 0, current, 0, entry.len())
++    entry.len() != current.len() && crate::filesystem_rules::path_components_equal(entry, 0, current, 0, entry.len())
+ }

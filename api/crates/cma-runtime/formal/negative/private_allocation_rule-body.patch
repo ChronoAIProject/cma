@@ -1,0 +1,7 @@
+--- a/src/skill_exchange.rs
++++ b/src/skill_exchange.rs
+@@ -76,3 +76,3 @@
+ pub fn private_allocation(source: u64, destination: u64, entries: usize) -> bool {
+-    crate::skill_custody::same_device(source, destination) && crate::skill_custody::vacant_directory(entries)
++    crate::skill_custody::same_device(source, destination) || crate::skill_custody::vacant_directory(entries)
+ }

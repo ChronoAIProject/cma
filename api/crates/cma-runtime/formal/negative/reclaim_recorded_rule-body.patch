@@ -1,0 +1,7 @@
+--- a/src/skill_exchange.rs
++++ b/src/skill_exchange.rs
+@@ -58,3 +58,3 @@
+ pub fn reclaim_recorded(policy: Option<bool>) -> bool {
+-    matches!(policy, Some(false))
++    matches!(policy, Some(true))
+ }

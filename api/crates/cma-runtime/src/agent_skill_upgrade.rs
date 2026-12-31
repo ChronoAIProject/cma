@@ -1,8 +1,13 @@
 //! Replace exactly one proved installation; the published directory is never absent.
 use crate::{
-    agent_skill_install::{require_live_target, root, Stage, MARKER},
+    agent_skill_install::{file_fault, require_live_target, root, Stage, MARKER},
     config::RuntimeConfig,
     failure::{Result, RuntimeError},
+};
+use cma_runtime::skill_destination::{stage_absent, stage_root_ready};
+use cma_runtime::skill_exchange::{
+    allow_comparison_cleanup, exchange_identity, failed_stage_cleanup, journal_conflict,
+    retry_exhausted, sync_evidence_parent,
 };
 use cma_runtime::skill_preparation::tree_evidence;
 use cma_runtime::skill_publication::{
@@ -77,21 +82,26 @@ fn staging(parent: &Path, request: &AgentSkillInstallRequest) -> PathBuf {
         .join(".cma-skill-upgrades")
         .join(&request.request_sha256)
 }
+// formal: core — Validate state and proof directories and sync only a newly created evidence parent. | skill_exchange::sync_evidence_parent
 fn proof_path(config: &RuntimeConfig, request: &AgentSkillInstallRequest) -> Result<PathBuf> {
     let parent = config.state_root.join("skill-upgrades");
     if !crate::paths::path_is_directory(&config.state_root) {
         return Err(conflict("runtime state is not a directory"));
     }
-    match std::fs::create_dir(&parent) {
-        Ok(()) => crate::fs_durability::sync_parent(&parent).map_err(io)?,
-        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
-        Err(error) => return Err(io(error)),
+    let creation = std::fs::create_dir(&parent);
+    let failure = creation.as_ref().err().map(file_fault);
+    if !stage_root_ready(failure) {
+        creation.map_err(io)?;
+    }
+    if sync_evidence_parent(failure) {
+        crate::fs_durability::sync_parent(&parent).map_err(io)?;
     }
     if !crate::paths::path_is_directory(&parent) {
         return Err(conflict("upgrade evidence parent is not a directory"));
     }
     Ok(parent.join(format!("{}.json", request.request_sha256)))
 }
+// formal: core — Publish encoded proof through exclusive creation of a checked private record. | skill_destination::pending_record
 fn publish_proof(path: &Path, proof: &Proof) -> Result<()> {
     crate::agent_skill_install::publish_record(
         path,
@@ -130,9 +140,10 @@ pub(crate) async fn install_guarded(
         .state_root
         .join("skill-upgrades")
         .join(format!("{}.json", request.request_sha256));
-    if terminal_evidence(result.as_ref().err().map(|error| error.retryable))
-        && std::fs::symlink_metadata(&evidence).is_ok()
-    {
+    let retryable = result.as_ref().err().map(|error| error.retryable);
+    let observation = terminal_evidence(retryable)
+        .then(|| std::fs::symlink_metadata(&evidence).map(|_| ()).map_err(|_| ()));
+    if journal_conflict(retryable, observation) {
         return Err(recovery_conflict());
     }
     result
@@ -197,10 +208,9 @@ async fn replace(
         if !replay_authorized(published, predecessor) {
             return Err(recovery_conflict());
         }
-        if let Some(identity) = proof.as_ref().and_then(|proof| proof.candidate_directory) {
-            if !identity.matches(&config.home, &installed)? {
-                return Err(recovery_conflict());
-            }
+        let recorded = proof.as_ref().and_then(|proof| proof.candidate_directory);
+        if !observed_identity(&config.home, recorded, &installed)? {
+            return Err(recovery_conflict());
         }
         let stage = Stage::read(
             config,
@@ -276,10 +286,11 @@ async fn replace(
             }
             let result =
                 prepare(config, client, request, (&target, &evidence), &stage, check).await;
-            if result.is_err()
-                && std::fs::symlink_metadata(&evidence)
-                    .is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound)
-            {
+            let failure = result.as_ref().err().map(|error| error.retryable);
+            let observation = failure.and_then(|_| {
+                std::fs::symlink_metadata(&evidence).err().as_ref().map(file_fault)
+            });
+            if failed_stage_cleanup(failure, observation) {
                 let _ = stage.clean(&reservation_path);
             }
             (result?, Some(stage))
@@ -297,12 +308,8 @@ async fn replace(
     // Without this request's receipt, only the two proved trees permit exchange.
     // Every other observed state fails terminally with the previous version;
     // preserve all staged, installed and journal evidence for owner action.
-    if proof
-        .previous_directory
-        .is_some_and(|identity| !identity.matches(&config.home, &installed).unwrap_or(false))
-        || proof
-            .candidate_directory
-            .is_some_and(|identity| !identity.matches(&config.home, &candidate).unwrap_or(false))
+    if !observed_identity(&config.home, proof.previous_directory, &installed).unwrap_or(false)
+        || !observed_identity(&config.home, proof.candidate_directory, &candidate).unwrap_or(false)
         || !tree_evidence(
             tree::digest_open(&installed, upgrade.previous_receipt.as_ref()).ok().as_deref(),
             &proof.previous_tree,
@@ -364,6 +371,19 @@ async fn replace(
     )
 }
 
+// formal: core — Observe a held directory only for a recorded identity and keep a metadata failure distinct from mismatch. | skill_exchange::exchange_identity
+fn observed_identity(
+    home: &Path,
+    saved: Option<DirectoryIdentity>,
+    directory: &File,
+) -> Result<bool> {
+    let current = saved
+        .map(|_| DirectoryIdentity::on_volume(home, directory))
+        .transpose()?;
+    let fields = |DirectoryIdentity(device, inode)| (device, inode);
+    Ok(exchange_identity(saved.map(fields), current.map(fields)))
+}
+
 // This function cannot exchange directories. Its terminal budget therefore cannot
 // misclassify a published target, even if the proof file is subsequently lost.
 async fn prepare(
@@ -419,16 +439,21 @@ async fn prepare(
         Ok(proof)
     }.await;
     let before_proof = std::fs::symlink_metadata(evidence)
-        .is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound);
-    if retry_budget(before_proof, result.as_ref().err().map(|error| error.retryable))
-        && preparation::exhausted(evidence, request)?
-    {
+        .is_err_and(|error| stage_absent(file_fault(&error)));
+    let retryable = result.as_ref().err().map(|error| error.retryable);
+    let journal = if retry_budget(before_proof, retryable) {
+        Some(preparation::attempt_budget(evidence, request)?)
+    } else {
+        None
+    };
+    if retry_exhausted(before_proof, retryable, journal) {
         Err(preparation::refusal())
     } else {
         result
     }
 }
 
+// formal: core — Recheck the held target and complete receipt after best-effort stage cleanup. | skill_publication::published_receipt
 fn finish_published(
     config: &RuntimeConfig,
     request: &AgentSkillInstallRequest,
@@ -465,6 +490,7 @@ fn finish_published(
     Ok(receipt)
 }
 
+// formal: core — Release entries only with the held identities and corresponding retained evidence. | skill_exchange::allow_comparison_cleanup
 fn clean_published(
     config: &RuntimeConfig,
     request: &AgentSkillInstallRequest,
@@ -491,10 +517,12 @@ fn clean_published(
                 )
             })?;
         }
-        if let Some((identity, digest)) = proof
+        let comparison = proof
             .comparison_directory
-            .zip(proof.comparison_tree.as_ref())
-        {
+            .map(|DirectoryIdentity(device, inode)| (device, inode));
+        if allow_comparison_cleanup(comparison, proof.comparison_tree.as_deref()) {
+            let identity = proof.comparison_directory.ok_or_else(recovery_conflict)?;
+            let digest = proof.comparison_tree.as_ref().ok_or_else(recovery_conflict)?;
             reservation.clean_entry("previous", identity, |directory| {
                 tree_evidence(tree::digest_open(directory, None).ok().as_deref(), digest)
             })?;
