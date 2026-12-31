@@ -60,19 +60,42 @@ pub enum AgentOperationIntent {
     },
 }
 
+/// Caller-selected custody path for a computed operation payload digest.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OperationPayloadKind {
+    SendMessage,
+    Steer,
+}
+
+/// Place the exact computed digest in the selected retained payload.
+#[cfg_attr(verus_keep_ghost, verus_spec(intent => ensures operation_payload_projection(kind, digest, intent)))]
+pub fn operation_payload_from_digest(
+    kind: OperationPayloadKind,
+    digest: String,
+) -> AgentOperationIntent {
+    match kind {
+        OperationPayloadKind::SendMessage => AgentOperationIntent::SendMessage {
+            payload_sha256: digest,
+        },
+        OperationPayloadKind::Steer => AgentOperationIntent::Steer {
+            payload_sha256: digest,
+        },
+    }
+}
+
 impl AgentOperationIntent {
-    // formal: open — State the input digest and SendMessage field projection at the SHA-2 boundary.
+    // formal: core — Hash the original UTF-8 content bytes and retain the digest as SendMessage. | agent_operation::operation_payload_from_digest
     pub fn send_message(content: &str) -> Self {
-        Self::SendMessage {
-            payload_sha256: hex_sha256(content.as_bytes()),
-        }
+        operation_payload_from_digest(
+            OperationPayloadKind::SendMessage,
+            hex_sha256(content.as_bytes()),
+        )
     }
 
-    // formal: open — State the input digest and Steer field projection at the SHA-2 boundary.
+    // formal: core — Hash the original UTF-8 content bytes and retain the digest as Steer. | agent_operation::operation_payload_from_digest
     pub fn steer(content: &str) -> Self {
-        Self::Steer {
-            payload_sha256: hex_sha256(content.as_bytes()),
-        }
+        operation_payload_from_digest(OperationPayloadKind::Steer, hex_sha256(content.as_bytes()))
     }
 
     // formal: core — Preserve the approved identifier and chosen decision in the retained variant. | agent_operation::admission::admit_operation_approval

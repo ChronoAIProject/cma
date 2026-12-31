@@ -170,3 +170,34 @@ fn operation_kind_keeps_the_original_variant() {
         assert_eq!(restored.kind(), kind);
     }
 }
+
+#[test]
+fn payload_constructors_keep_the_original_utf8_digest() {
+    for (text, digest) in [
+        (
+            "",
+            "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        ),
+        (
+            " é\n",
+            "5f70f772baae61e3288cea6429227dfba2d50ef98835ef987df8f8c646037215",
+        ),
+        (
+            "é",
+            "4a99557e4033c3539de2eb65472017cad5f9557f7a0625a09f1c3f6e2ba69c4c",
+        ),
+    ] {
+        assert_eq!(
+            AgentOperationIntent::send_message(text),
+            AgentOperationIntent::SendMessage {
+                payload_sha256: digest.into()
+            }
+        );
+        assert_eq!(
+            AgentOperationIntent::steer(text),
+            AgentOperationIntent::Steer {
+                payload_sha256: digest.into()
+            }
+        );
+    }
+}
