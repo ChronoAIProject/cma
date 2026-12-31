@@ -260,14 +260,14 @@ pub async fn apply<S: CaptureStore>(
     }
     let updated = mutation.map_or(current, |mutation| &mutation.agent);
     let own = updated.id == current.id;
-    let work = CheckpointedWork {
+    let facts = CheckpointedWork {
         mutation: mutation.map(|_| own),
         // Another Agent is refused before it is projected.
         matches: own && next.matches(&project(updated)?),
         appends: !next.outcome.appended.is_empty(),
         closes_turn: next.outcome.turn_closed,
     };
-    if !describes_work(work) {
+    if !describes_work(facts) {
         return Err(conflict());
     }
     let mut publication = None;
