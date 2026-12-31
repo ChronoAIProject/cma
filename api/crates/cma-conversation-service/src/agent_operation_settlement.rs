@@ -54,6 +54,7 @@ impl AgentOperationService {
         input.send_guarded(settings.runtime_input(), Arc::new(guard)).await
     }
 
+    // formal: core — Send the prepared operation through the shared writer without Interrupt timing. | operation_outcome::rules::classify_adapter_reply
     pub(super) async fn dispatch_prepared(
         &self,
         prepared: PreparedAgentOperation,
@@ -61,6 +62,7 @@ impl AgentOperationService {
         self.dispatch_timed(prepared, None).await
     }
 
+    // formal: core — Pass the original timing into the same writer and reply classification. | operation_outcome::rules::classify_adapter_reply
     pub(super) async fn dispatch_timed(
         &self,
         prepared: PreparedAgentOperation,
@@ -345,6 +347,7 @@ impl AgentOperationService {
         ))
     }
 
+    // formal: core — Keep the ordinary Store write free of an admission guard. | operation_commit::rules::operation_fences
     pub(super) async fn commit_change(
         &self,
         current: &Agent,
@@ -356,6 +359,7 @@ impl AgentOperationService {
             .await
     }
 
+    // formal: core — Pass the original admission guard into the shared Store write. | operation_commit::rules::operation_fences
     pub(super) async fn commit_admission(
         &self,
         current: &Agent,

@@ -177,6 +177,7 @@ impl AgentOperationService {
         }
     }
 
+    // formal: core — Check the matching parent before the existing credential prerequisite. | operation_parent::rules::operation_parent_identity
     pub(super) async fn connected_parent(
         &self,
         agent: &Agent,
@@ -257,6 +258,7 @@ impl AgentOperationService {
         Err(AgentOperationError::Conflict)
     }
 
+    // formal: core — Use the exact parent for the shared admission decision and Store guard. | operation_parent::rules::operation_parent
     pub(super) async fn parent_admission(
         &self,
         agent: &Agent,

@@ -232,6 +232,7 @@ impl AgentOperationService {
         })
     }
 
+    // formal: core — Keep the original positive active turn and fence a new operation on that turn. | operation_admission::rules::positive_active_turn
     pub(super) async fn fence_steer(
         &self,
         current: Agent,
