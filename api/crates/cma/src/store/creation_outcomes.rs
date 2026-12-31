@@ -11,7 +11,6 @@ use layer1_public::rest::AgentLifecycleCreateRequest;
 use layer2_core::{sandbox::store::CreationFence, StoreError, SubjectId};
 use mongodb::{
     bson::{doc, Bson, DateTime, Document},
-    options::ReturnDocument,
     ClientSession, Collection, Database,
 };
 use serde::{Deserialize, Serialize};
@@ -19,7 +18,7 @@ use serde::{Deserialize, Serialize};
 use super::{durability::majority_collection, sandbox_mongo as transaction, schema};
 use crate::{config::CreationOutcomesConfig, store::transaction_terminal::GuardedTerminal};
 
-mod coverage;
+mod coverage_adapter;
 mod legacy;
 pub(super) mod publication;
 mod reads;

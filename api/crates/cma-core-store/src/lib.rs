@@ -33,6 +33,7 @@ mod core_store;
 pub mod create_rollback;
 pub mod initial_worktree_claim;
 pub mod child_writer_claim_diagnostics;
+pub mod creation_coverage;
 pub mod creation_evidence;
 pub mod creation_expiry;
 pub mod creation_settlement;
