@@ -84,11 +84,11 @@ it('fades a retained Event Gateway on re-entry while preserving its form and avo
   const field = screen.getByRole('textbox', { name: 'Channel name' });
   const draft = 'Retained channel draft';
   fireEvent.change(field, { target: { value: draft } });
-  const surface = field.closest('.service-shell__body');
+  const arrivals = () => motion.records.filter((record) => record.element.contains(field));
   const gatewayReads = () =>
     fetcher.mock.calls.filter(([url]) => url.startsWith('/api/event-gateway/'));
   const reads = gatewayReads().length;
-  expect(motion.records.filter((record) => record.element === surface)).toHaveLength(0);
+  expect(arrivals()).toHaveLength(0);
   chooseService('Agent Manager');
   const confirmation = await screen.findByRole('dialog', { name: 'Leave without saving?' });
   fireEvent.click(within(confirmation).getByRole('button', { name: 'Leave without saving' }));
@@ -99,7 +99,7 @@ it('fades a retained Event Gateway on re-entry while preserving its form and avo
   await waitFor(() => expect(field).toBeVisible());
   expect(screen.getByRole('textbox', { name: 'Channel name' })).toBe(field);
   expect(field).toHaveValue(draft);
-  expect(motion.records.filter((record) => record.element === surface)).toHaveLength(1);
+  expect(arrivals()).toHaveLength(1);
   expect(gatewayReads()).toHaveLength(reads);
   expect(fetcher.mock.calls.some(([url]) => url.startsWith('/api/image-manager/'))).toBe(false);
 });

@@ -35,6 +35,11 @@ const node = (key: string, selection: ChannelNode['selection']): ChannelNode => 
   subtitle: key,
   detail: key,
 });
+/** The map fills the test container, and its overlay directly holds the Activity button. */
+const isMap = (element: HTMLElement) => element.parentElement?.parentElement === document.body;
+const isOverlay = (element: HTMLElement) => element.firstElementChild?.tagName === 'BUTTON';
+const mapIn = (container: HTMLElement) => container.firstElementChild as HTMLElement;
+const overlay = () => screen.getByRole('button', { name: 'Activity' }).parentElement!;
 const groups = [
   [node('source', { kind: 'producer', index: 0 })],
   [node('channel', { kind: 'channel' })],
@@ -42,7 +47,7 @@ const groups = [
 ];
 
 it('shows directed routing motion, static tool associations, and accessible overlay content', () => {
-  render(
+  const { container } = render(
     <DeliveryFlowCanvas
       groups={groups}
       toolsets={node('toolsets', { kind: 'channel' })}
@@ -75,9 +80,7 @@ it('shows directed routing motion, static tool associations, and accessible over
   expect(props.nodes.find((value) => value.id === 'toolsets')!.position.y).toBeGreaterThan(
     props.nodes.find((value) => value.id === 'channel')!.position.y,
   );
-  expect(
-    screen.getByRole('button', { name: 'Activity' }).closest('.delivery-flow__overlay'),
-  ).not.toBeNull();
+  expect(mapIn(container)).toContainElement(screen.getByRole('button', { name: 'Activity' }));
 });
 
 it('keeps pending consumers visible without suggesting a tool connection', () => {
@@ -146,12 +149,12 @@ function mapMeasurements(initialWidth = 720) {
   vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockImplementation(function (
     this: HTMLElement,
   ) {
-    return this.classList.contains('delivery-flow') ? width : 0;
+    return isMap(this) ? width : 0;
   });
   vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockImplementation(function (
     this: HTMLElement,
   ) {
-    return this.classList.contains('delivery-flow__overlay') ? height : 0;
+    return isOverlay(this) ? height : 0;
   });
   vi.stubGlobal('matchMedia', (query: string) => ({
     get matches() {
@@ -197,7 +200,7 @@ function mapMeasurements(initialWidth = 720) {
 it('commits a stacked layout only after the resize notification finishes', () => {
   const measurements = mapMeasurements();
   const { container, unmount } = render(<DeliveryFlowCanvas groups={groups} />);
-  const map = container.querySelector<HTMLElement>('.delivery-flow')!;
+  const map = mapIn(container);
   measurements.flush();
 
   measurements.width(390);
@@ -223,20 +226,19 @@ it('updates the stacked map height after the overlay resize delivery', () => {
   const { container } = render(
     <DeliveryFlowCanvas groups={groups} overlay={<button>Activity</button>} />,
   );
-  const map = container.querySelector<HTMLElement>('.delivery-flow')!;
-  const overlay = container.querySelector('.delivery-flow__overlay')!;
+  const map = mapIn(container);
   measurements.resize(map);
-  measurements.resize(overlay);
+  measurements.resize(overlay());
   measurements.flush();
   measurements.flush();
   expect(map.style.minHeight).toBe('576px');
 
   measurements.overlayHeight(160);
-  measurements.resize(overlay);
+  measurements.resize(overlay());
   expect(map.style.minHeight).toBe('576px');
 
   measurements.overlayHeight(72);
-  measurements.resize(overlay);
+  measurements.resize(overlay());
   measurements.flush();
   expect(map.style.minHeight).toBe('552px');
 });
@@ -246,9 +248,8 @@ it('keeps resize subscriptions live while fitting the latest overlay and motion 
   const { container } = render(
     <DeliveryFlowCanvas groups={groups} overlay={<button>Activity</button>} />,
   );
-  const map = container.querySelector('.delivery-flow')!;
-  const overlay = container.querySelector('.delivery-flow__overlay')!;
-  measurements.resize(overlay);
+  const map = mapIn(container);
+  measurements.resize(overlay());
   measurements.flush();
   expect(flow.fitView).toHaveBeenLastCalledWith({
     padding: { top: '144px', bottom: '64px', left: '32px', right: '32px' },
@@ -260,11 +261,11 @@ it('keeps resize subscriptions live while fitting the latest overlay and motion 
   flow.fitView.mockClear();
 
   measurements.overlayHeight(157);
-  measurements.resize(overlay);
+  measurements.resize(overlay());
   measurements.resize(map);
   measurements.motion(true);
   measurements.overlayHeight(176);
-  measurements.resize(overlay);
+  measurements.resize(overlay());
 
   expect(measurements.active(map)).toEqual(subscriptions);
   for (const observer of subscriptions) expect(observer.disconnect).not.toHaveBeenCalled();
@@ -283,7 +284,7 @@ it('keeps resize subscriptions live while fitting the latest overlay and motion 
 it('uses a replacement fit implementation without restarting resize observation', () => {
   const measurements = mapMeasurements();
   const { container, rerender } = render(<DeliveryFlowCanvas groups={groups} />);
-  const map = container.querySelector('.delivery-flow')!;
+  const map = mapIn(container);
   const subscriptions = measurements.active(map);
   measurements.flush();
   const previous = flow.fitView;
@@ -333,7 +334,7 @@ it('does not fit a hidden map and fits after its width becomes positive', () => 
   measurements.flush();
   expect(flow.fitView).not.toHaveBeenCalled();
   measurements.width(720);
-  measurements.resize(container.querySelector('.delivery-flow')!);
+  measurements.resize(mapIn(container));
   measurements.flush();
   expect(flow.fitView).toHaveBeenCalledTimes(1);
 });
@@ -345,11 +346,10 @@ it.each([false, true])(
     const canvas = <DeliveryFlowCanvas groups={groups} overlay={<button>Activity</button>} />;
     const { container, unmount } = render(strict ? <StrictMode>{canvas}</StrictMode> : canvas);
     expect(measurements.frames.size).toBe(1);
-    const map = container.querySelector('.delivery-flow')!;
-    const overlay = container.querySelector('.delivery-flow__overlay')!;
+    const map = mapIn(container);
     measurements.resize(map);
     measurements.resize(map);
-    measurements.resize(overlay);
+    measurements.resize(overlay());
     expect(measurements.frames.size).toBe(2);
     unmount();
     expect(measurements.frames.size).toBe(0);

@@ -1,5 +1,5 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
-import { LocalDocuments, documentId } from './documents.fixture';
+import { LocalDocuments, documentId, saveStatus } from './documents.fixture';
 
 async function paste(content: Locator, type: 'text/html' | 'text/plain', source: string) {
   await content.focus();
@@ -29,7 +29,7 @@ async function saveAndReopen(page: Page, content: Locator, fixture: LocalDocumen
   } finally {
     finish();
   }
-  await expect(page.locator('.document-workspace__save-status')).toHaveText('Saved');
+  await expect(saveStatus(page)).toHaveText('Saved');
   await expect(content).toBeFocused();
   expect(fixture.writes).toHaveLength(1);
   await page.reload();

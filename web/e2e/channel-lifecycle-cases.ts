@@ -293,9 +293,9 @@ export function channelLifecycleCases() {
       const openDrawer = () => page.getByRole('button', { name: 'Show navigation' }).click();
       await openDrawer();
       const drawer = page.getByRole('complementary', { name: 'Application navigation' });
-      const warning = drawer.locator('.badge__word');
       const fits = async (label: string) => {
-        await expect(warning).toHaveText(label);
+        const warning = drawer.getByText(label, { exact: true });
+        await expect(warning).toBeVisible();
         return warning.evaluate((element) => {
           const text = element.firstChild!;
           const range = document.createRange();

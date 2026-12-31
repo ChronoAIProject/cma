@@ -93,7 +93,7 @@ it('draws every state as its badge tone and the last test in words', async () =>
   const rows = within(screen.getByRole('table')).getAllByRole('row').slice(1);
   rows.forEach((row, index) => {
     const [, word, tone] = states[index]!;
-    const badge = within(row).getByText(word).closest('.badge');
+    const badge = within(row).getByText(word).closest('[data-tone]');
     expect(badge).toHaveAttribute('data-tone', tone);
   });
   expect(rows[0]).toHaveTextContent('Not reported');

@@ -87,13 +87,13 @@ it('carries the consumer state as a badge beside its title', async () => {
   render(<BotDetail viewer="owner" client={client} id={bot.bot_id} onNavigate={vi.fn()} />);
   expect(screen.getByRole('status', { name: 'Loading consumer' })).toBeInTheDocument();
   const header = (await screen.findByRole('heading', { name: bot.name })).closest('header')!;
-  expect(within(header).getByText('Active').closest('.badge')).toHaveAttribute(
+  expect(within(header).getByText('Active').closest('[data-tone]')).toHaveAttribute(
     'data-tone',
     'neutral',
   );
   await userEvent.setup().click(screen.getByRole('button', { name: 'Disable consumer' }));
   await waitFor(() =>
-    expect(within(header).getByText('Disabled').closest('.badge')).toHaveAttribute(
+    expect(within(header).getByText('Disabled').closest('[data-tone]')).toHaveAttribute(
       'data-tone',
       'muted',
     ),
@@ -111,7 +111,7 @@ it('shows a recorded failure as an error alert', async () => {
     />,
   );
   expect(await screen.findByRole('alert')).toHaveTextContent('The channel rejected the key.');
-  expect(screen.getByText('Needs attention').closest('.badge')).toHaveAttribute(
+  expect(screen.getByText('Needs attention').closest('[data-tone]')).toHaveAttribute(
     'data-tone',
     'error',
   );

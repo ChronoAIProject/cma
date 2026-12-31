@@ -2,6 +2,11 @@ import type { Page } from '@playwright/test';
 import { LocalStartup } from './agent-startup-fixtures';
 export const documentId = `doc_${'a'.repeat(32)}`;
 export const initialMarkdown = `# Product brief\n\nA **clear** document with *context* and [a source](https://example.test).\n\n- [x] Research complete\n- [ ] Review findings\n\n| Milestone | Owner |\n| --- | --- |\n| Release | CMA |\n\n[font family="serif"]A thoughtful serif note.[/font] [date value="2026-10-22"]\n\n:::details {open=true}\n\n:::detailsSummary\n\nMore information\n\n:::\n\n:::detailsContent\n\nUseful hidden context.\n\n:::\n\n:::\n\n\`\`\`mermaid\nflowchart LR\n A[Research] --> B[Share]\n\`\`\`\n\nReady for edits.\n`;
+/** The status beside the title that says whether the document is saved. */
+export const saveStatus = (page: Page) =>
+  page.getByRole('status').filter({
+    hasText: /^(Saving…|Version changed|Save not confirmed|Unsaved changes|Saved)/,
+  });
 export class LocalDocuments {
   readonly boundary = new LocalStartup();
   markdown = initialMarkdown;

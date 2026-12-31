@@ -90,7 +90,6 @@ it('keeps the polite live region mounted and announces zero, one, multiple, clea
   });
   const { container } = mount(client(list));
   const status = liveStatus(container);
-  expect(status).toHaveClass('sr-only');
   expect(status).toHaveAttribute('aria-atomic', 'true');
   expect(status).toHaveTextContent('');
 

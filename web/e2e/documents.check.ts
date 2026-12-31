@@ -2,7 +2,7 @@ import { test, expect } from '@playwright/test';
 import './documents.autolink';
 import './documents.delete-revoke';
 import './documents.recipients';
-import { LocalDocuments, documentId } from './documents.fixture';
+import { LocalDocuments, documentId, saveStatus } from './documents.fixture';
 
 test('LOCAL Font picker reports a mixed selection and applies one undoable change', async ({
   page,
@@ -70,12 +70,15 @@ for (const width of [1600, 390]) {
       await expect(content).toBeVisible();
       await expect(content.getByRole('table')).toBeVisible();
       await expect(content.getByRole('checkbox').first()).toBeChecked();
-      await expect(page.locator('.document-diagram img')).toBeVisible();
-      await expect(page.locator('.document-diagram img')).toHaveAttribute('src', /Research/);
+      await expect(page.getByRole('img', { name: 'Mermaid diagram' })).toBeVisible();
+      await expect(page.getByRole('img', { name: 'Mermaid diagram' })).toHaveAttribute(
+        'src',
+        /Research/,
+      );
       await expect
         .poll(() =>
           page
-            .locator('.document-diagram img')
+            .getByRole('img', { name: 'Mermaid diagram' })
             .evaluate((node: HTMLImageElement) => node.complete && node.naturalWidth > 0),
         )
         .toBe(true);
@@ -98,9 +101,7 @@ for (const width of [1600, 390]) {
       const outline = page.getByRole('navigation', { name: 'On this page' });
       await outline.getByRole('button', { name: /Product brief$/ }).click();
       await expect(content.getByRole('heading', { name: /Product brief$/ })).toBeInViewport();
-      await expect(page.locator('.document-workspace__save-status')).toHaveText(
-        'Unsaved changes · Switch to Edit to save',
-      );
+      await expect(saveStatus(page)).toHaveText('Unsaved changes · Switch to Edit to save');
       expect(fixture.writes).toHaveLength(0);
       await page.screenshot({
         animations: 'disabled',
@@ -114,7 +115,7 @@ for (const width of [1600, 390]) {
       await expect(content).toContainText('A locally verified rich edit.');
       await page.getByRole('button', { name: 'On this page', exact: true }).click();
       await page.getByRole('button', { name: 'Save', exact: true }).click();
-      await expect(page.locator('.document-workspace__save-status')).toHaveText('Saved');
+      await expect(saveStatus(page)).toHaveText('Saved');
       expect(fixture.markdown).toContain('A locally verified rich edit.');
       expect(fixture.markdown).toContain('mermaid');
       expect(fixture.markdown).toContain('[font family="serif"]');
@@ -210,7 +211,7 @@ for (const shortcut of ['Control+s', 'Meta+s']) {
     await page.goto(`/artifacts/${documentId}`);
     const title = page.getByRole('textbox', { name: 'Document title' });
     const content = page.getByRole('textbox', { name: 'Document content', exact: true });
-    const status = page.locator('.document-workspace__save-status');
+    const status = saveStatus(page);
     const save = page.getByRole('button', { name: 'Save', exact: true });
     const edit = page.getByRole('button', { name: 'Edit', exact: true });
     const preview = page.getByRole('button', { name: 'Preview', exact: true });
@@ -327,15 +328,13 @@ test('LOCAL Preview refuses an uncertain save retry and Edit retains its exact b
   await retry.dispatchEvent('click');
   await content.dispatchEvent('keydown', { key: 's', ctrlKey: true });
   await content.dispatchEvent('keydown', { key: 's', metaKey: true });
-  await expect(page.locator('.document-workspace__save-status')).toHaveText(
-    'Save not confirmed · Switch to Edit to save',
-  );
+  await expect(saveStatus(page)).toHaveText('Save not confirmed · Switch to Edit to save');
   expect(fixture.writes).toHaveLength(1);
   await page.getByRole('button', { name: 'Edit', exact: true }).click();
   await expect(title).toBeEnabled();
   await expect(retry).toBeEnabled();
   await retry.click();
-  await expect(page.locator('.document-workspace__save-status')).toHaveText('Saved');
+  await expect(saveStatus(page)).toHaveText('Saved');
   expect(fixture.writes).toHaveLength(2);
   expect(fixture.writes[1]).toEqual(original);
   await expect(title).toHaveValue('Unconfirmed title');
@@ -386,7 +385,7 @@ test('LOCAL create, formatting commands and image paste survive save and reopen'
   });
   await expect(content.getByRole('img', { name: 'pasted.png' })).toBeVisible();
   await page.getByRole('button', { name: 'Save', exact: true }).click();
-  await expect(page.locator('.document-workspace__save-status')).toHaveText('Saved');
+  await expect(saveStatus(page)).toHaveText('Saved');
   expect(fixture.markdown).toContain(':::details');
   expect(fixture.markdown).toContain('data:image/png;base64,');
   expect(fixture.markdown).toContain('[font family="serif"]');
@@ -413,7 +412,7 @@ for (const width of [1600, 390]) {
       await page.addInitScript(() => {
         const scroll = Element.prototype.scrollIntoView;
         Element.prototype.scrollIntoView = function (options) {
-          if (this.matches('.document-rich-text h2'))
+          if (this.matches('[aria-label="Document content"] h2'))
             document.documentElement.dataset.outlineScroll =
               typeof options === 'object' ? options.behavior : 'unknown';
           scroll.call(this, options);
@@ -425,7 +424,7 @@ for (const width of [1600, 390]) {
       await expect(content).toBeVisible();
       await page.getByRole('button', { name: 'On this page', exact: true }).click();
       const outline = page.getByRole('navigation', { name: 'On this page' });
-      const canvas = page.locator('.document-workspace__canvas');
+      const canvas = page.getByTestId('document-canvas');
       await canvas.evaluate((node) => {
         node.addEventListener('scrollend', () => node.setAttribute('data-scroll-settled', 'true'), {
           once: true,

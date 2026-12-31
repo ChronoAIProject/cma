@@ -1,5 +1,5 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
-import { LocalDocuments, documentId } from './documents.fixture';
+import { LocalDocuments, documentId, saveStatus } from './documents.fixture';
 
 const image = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
 const code = ['Heading', String.fromCharCode(96).repeat(3), 'sample'].join('\n');
@@ -32,7 +32,7 @@ async function saveAndReopen(page: Page, content: Locator, fixture: LocalDocumen
   } finally {
     finish();
   }
-  await expect(page.locator('.document-workspace__save-status')).toHaveText('Saved');
+  await expect(saveStatus(page)).toHaveText('Saved');
   await expect(content).toBeFocused();
   expect(fixture.writes).toHaveLength(1);
   await page.reload();

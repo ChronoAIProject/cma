@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { LocalDocuments, documentId } from './documents.fixture';
+import { LocalDocuments, documentId, saveStatus } from './documents.fixture';
 
 for (const theme of ['light', 'dark']) {
   for (const width of [390, 1600]) {
@@ -20,7 +20,7 @@ for (const theme of ['light', 'dark']) {
       const save = page.getByRole('button', { name: 'Save', exact: true });
       await title.fill('Revised document');
       await save.press('Enter');
-      await expect(page.locator('.document-workspace__save-status')).toHaveText('Saved');
+      await expect(saveStatus(page)).toHaveText('Saved');
       await expect(title).toBeFocused();
       await page.keyboard.press('Tab');
       await expect(page.getByRole('button', { name: 'Edit', exact: true })).toBeFocused();

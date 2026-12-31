@@ -21,7 +21,7 @@ export function DocumentCanvas({
   readonly onSave: () => void;
 }) {
   return (
-    <div className="document-workspace__canvas document-page__canvas">
+    <div className="document-workspace__canvas document-page__canvas" data-testid="document-canvas">
       {/* A same-account recheck pauses access while preserving the editor and its undo history. */}
       {mounted ? (
         <div hidden={!visible} inert={!visible}>

@@ -263,8 +263,9 @@ it('shows only the latest three receipts beside Activity without adding a subscr
   expect(receiptTime(latest, 'Second receipt')).toBeVisible();
   expect(receiptTime(latest, 'Third receipt')).toBeVisible();
   expect(receiptTime(latest, 'Older receipt')).not.toBeInTheDocument();
-  const overlay = latest.closest('.delivery-flow__overlay')!;
-  expect(within(overlay as HTMLElement).getByRole('button', { name: 'Activity' })).toBeVisible();
+  const map = screen.getByRole('region', { name: 'Delivery map' });
+  expect(map).toContainElement(latest);
+  expect(within(map).getByRole('button', { name: 'Activity' })).toBeVisible();
   expect(screen.queryByText('Browse delivery nodes')).not.toBeInTheDocument();
   expect(Feed.instances).toHaveLength(1);
 });

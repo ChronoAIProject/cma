@@ -1,7 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import type { Editor } from '@tiptap/core';
 import { documentCapacityAppearance } from './documents-capacity.fixture';
-import { LocalDocuments, documentId } from './documents.fixture';
+import { LocalDocuments, documentId, saveStatus } from './documents.fixture';
 
 async function openDocument(page: Page, baseURL: string, width: number, theme: 'light' | 'dark') {
   await documentCapacityAppearance(page, width, theme);
@@ -61,7 +61,7 @@ for (const width of [390, 1600]) {
         } finally {
           release();
         }
-        await expect(page.locator('.document-workspace__save-status')).toHaveText('Saved');
+        await expect(saveStatus(page)).toHaveText('Saved');
         await expect(title).toBeFocused();
         expect(fixture.writes.at(-1)?.body).toMatchObject({
           title: label,
@@ -83,7 +83,7 @@ for (const width of [390, 1600]) {
       const redo = page.getByRole('button', { name: 'Redo', exact: true });
       await expect(undo).toBeDisabled();
       await expect(redo).toBeDisabled();
-      await expect(page.locator('.document-workspace__save-status')).toHaveText('Saved');
+      await expect(saveStatus(page)).toHaveText('Saved');
       await expect(content).toBeEditable();
       await content.focus();
       await expect(content).toBeFocused();

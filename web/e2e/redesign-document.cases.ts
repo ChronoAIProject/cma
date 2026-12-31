@@ -1,7 +1,7 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test, expect } from '@playwright/test';
-import { documentId } from './documents.fixture';
+import { documentId, saveStatus } from './documents.fixture';
 import {
   contentOf,
   installClipboard,
@@ -68,7 +68,7 @@ export function registerDocumentRedesignCases() {
       await contentOf(page).dispatchEvent('keydown', { key: 's', ctrlKey: true });
       await contentOf(page).dispatchEvent('keydown', { key: 's', metaKey: true });
       finish();
-      await expect(page.locator('.document-workspace__save-status')).toHaveText('Unsaved changes');
+      await expect(saveStatus(page)).toHaveText('Unsaved changes');
       expect(fixture.writes).toHaveLength(2);
       expect(fixture.writes[1]).toEqual(original);
       expect(fixture.applications).toBe(1);
@@ -77,7 +77,7 @@ export function registerDocumentRedesignCases() {
       await page.getByRole('button', { name: 'Back to artifacts' }).click();
       await page.getByRole('button', { name: 'Stay', exact: true }).click();
       await page.getByRole('button', { name: 'Save', exact: true }).click();
-      await expect(page.locator('.document-workspace__save-status')).toHaveText('Saved');
+      await expect(saveStatus(page)).toHaveText('Saved');
       expect(fixture.writes).toHaveLength(3);
       expect(fixture.writes[2]?.key).not.toBe(original?.key);
       expect(fixture.writes[2]?.body).toEqual({
@@ -131,9 +131,7 @@ export function registerDocumentRedesignCases() {
         const document = page.getByRole('region', { name: 'Document', exact: true });
         await expect(document.getByRole('alert')).toContainText(`Save refused (${status})`);
       } else if (status === 409) {
-        await expect(page.locator('.document-workspace__save-status')).toHaveText(
-          'Version changed',
-        );
+        await expect(saveStatus(page)).toHaveText('Version changed');
         await expect(page.getByRole('button', { name: 'Save', exact: true })).toBeDisabled();
         await expect(titleOf(page)).toHaveValue('Unsubmitted recovery title');
         await expect(recoveryOf(page)).toHaveCount(0);

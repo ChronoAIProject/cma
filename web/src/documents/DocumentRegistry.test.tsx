@@ -289,7 +289,7 @@ it.each(scopes)(
   'renders scope-specific heading, empty copy, and guidance for $scope without a query',
   async ({ scope, label, heading, emptyTitle, emptyDescription }) => {
     const api = client();
-    const { container } = mount(api);
+    mount(api);
     await advance();
     if (scope !== 'all') {
       fireEvent.click(screen.getByRole('button', { name: label }));
@@ -297,11 +297,10 @@ it.each(scopes)(
     }
     expect(screen.getByRole('button', { name: label })).toHaveAttribute('aria-pressed', 'true');
     expect(screen.getByRole('heading', { level: 2 })).toHaveTextContent(heading);
-    const empty = container.querySelector('.documents-page__empty');
-    expect(empty).not.toBeNull();
-    expect(within(empty as HTMLElement).getByText(emptyTitle)).toBeVisible();
-    expect(within(empty as HTMLElement).getByText(emptyDescription)).toBeVisible();
-    expect(within(empty as HTMLElement).queryByRole('button')).not.toBeInTheDocument();
+    expect(screen.getByText(emptyTitle)).toBeVisible();
+    const empty = screen.getByText(emptyTitle).parentElement!;
+    expect(within(empty).getByText(emptyDescription)).toBeVisible();
+    expect(within(empty).queryByRole('button')).not.toBeInTheDocument();
     expect(screen.queryByText(SEARCH_EMPTY_TITLE)).not.toBeInTheDocument();
     expect(screen.queryByText(SEARCH_EMPTY_DESCRIPTION)).not.toBeInTheDocument();
     if (scope === 'shared') {
