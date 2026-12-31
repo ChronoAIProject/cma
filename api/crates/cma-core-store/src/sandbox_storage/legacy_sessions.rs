@@ -6,10 +6,18 @@ use layer2_core::{seconds_from_rfc3339, SandboxId};
 use mongodb::bson::{doc, Document};
 use mongodb::{options::IndexOptions, IndexModel};
 
-use super::desktop_lease_evidence::{EXPIRY_INDEX, LEGACY_V1_FIELD_COUNT, MAX_SESSION_ID_BYTES};
+use super::desktop_lease_evidence::EXPIRY_INDEX;
 use crate::{CoreStore, DOCUMENT_SCHEMA_VERSION};
 
+pub mod rules;
+
+use rules::{
+    legacy_field_count, legacy_session_write, valid_legacy_target, valid_legacy_timed_target,
+    LegacySessionTarget, LegacySessionWrite, LegacyWriteRefusal,
+};
+
 impl CoreStore {
+    // formal: core — Validate the lease target before fencing its parent and inserting. | MongoDB and RFC 3339 | Call the exact target and timestamp rules in the original order. | rules::valid_legacy_timed_target
     pub async fn open_sandbox_session(
         &self,
         sandbox_id: &SandboxId,
@@ -37,6 +45,7 @@ impl CoreStore {
             })
     }
 
+    // formal: core — Renew the exact retained lease before fencing its parent. | MongoDB and RFC 3339 | Preserve target validation and require one matched renewal. | rules::valid_legacy_timed_target, rules::legacy_session_write
     pub async fn renew_sandbox_session(
         &self,
         sandbox_id: &SandboxId,
@@ -65,22 +74,22 @@ impl CoreStore {
             )
             .await
             .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?;
-        if changed.matched_count != 1 {
-            return Err(SandboxStoreError::NotFound);
-        }
+        legacy_session_write(LegacySessionWrite::Renew, changed.matched_count)
+            .map_err(write_refusal)?;
         self.fence_active_sandbox(sandbox_id, work_query).await
     }
 
+    // formal: core — Close the exact lease and fence its parent on a single deletion. | MongoDB | Require the original target and preserve the delete acknowledgement check. | rules::valid_legacy_target, rules::legacy_session_write
     pub async fn close_sandbox_session(
         &self,
         sandbox_id: &SandboxId,
         session_id: &str,
         work_query: fn(Document) -> Document,
     ) -> Result<(), SandboxStoreError> {
-        if sandbox_id.as_str().trim().is_empty()
-            || session_id.trim().is_empty()
-            || session_id.len() > MAX_SESSION_ID_BYTES
-        {
+        if !valid_legacy_target(LegacySessionTarget::Lease {
+            sandbox: sandbox_id.as_str(),
+            session: session_id,
+        }) {
             return Err(SandboxStoreError::InvalidTransaction(
                 "sandbox session request is invalid",
             ));
@@ -90,18 +99,23 @@ impl CoreStore {
             .delete_one(doc! { "_id": session_id, "sandbox_id": sandbox_id.as_str() })
             .await
             .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?;
-        if removed.deleted_count == 1 {
+        if legacy_session_write(LegacySessionWrite::Close, removed.deleted_count)
+            .map_err(write_refusal)?
+        {
             self.fence_active_sandbox(sandbox_id, work_query).await?;
         }
         Ok(())
     }
 
+    // formal: core — Qualify the exact observation before reading any live lease. | MongoDB and RFC 3339 | Use the original timestamp and requested Sandbox ID. | rules::valid_legacy_timed_target
     pub async fn has_open_sandbox_session(
         &self,
         sandbox_id: &SandboxId,
         observed_at: &str,
     ) -> Result<bool, SandboxStoreError> {
-        if sandbox_id.as_str().trim().is_empty() || seconds_from_rfc3339(observed_at).is_none() {
+        if !valid_legacy_timed_target(LegacySessionTarget::Sandbox(sandbox_id.as_str()), || {
+            seconds_from_rfc3339(observed_at)
+        }) {
             return Err(SandboxStoreError::InvalidTransaction(
                 "sandbox session observation is invalid",
             ));
@@ -116,6 +130,7 @@ impl CoreStore {
             .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))
     }
 
+    // formal: core — Fence an Active Sandbox only on one acknowledged match. | MongoDB | Apply the exact acknowledgement rule. | rules::legacy_session_write
     async fn fence_active_sandbox(
         &self,
         sandbox_id: &SandboxId,
@@ -133,17 +148,16 @@ impl CoreStore {
             )
             .await
             .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?;
-        if changed.matched_count == 1 {
-            Ok(())
-        } else {
-            Err(SandboxStoreError::Conflict)
-        }
+        legacy_session_write(LegacySessionWrite::ParentFence, changed.matched_count)
+            .map(|_| ())
+            .map_err(write_refusal)
     }
 }
 
 /// Only the exact unversioned shape written by #1341 is a known v1 lease.
+// formal: core — Require the exact unversioned field count, then validate the observed legacy lease. | BSON Document | Decode the three original string fields and use their original validator. | rules::legacy_field_count, rules::valid_legacy_timed_target
 pub fn is_legacy_v1(document: &Document) -> bool {
-    if document.len() != LEGACY_V1_FIELD_COUNT {
+    if !legacy_field_count(document.len()) {
         return false;
     }
     let (Ok(id), Ok(sandbox_id), Ok(expiry)) = (
@@ -156,6 +170,7 @@ pub fn is_legacy_v1(document: &Document) -> bool {
     validate(&SandboxId(sandbox_id.to_owned()), id, expiry).is_ok()
 }
 
+// formal: no decision — Encode the fixed legacy expiry index definition.
 pub fn expiry_index() -> IndexModel {
     IndexModel::builder()
         .keys(doc! { "sandbox_id": 1, "lease_expires_at": 1 })
@@ -167,16 +182,19 @@ pub fn expiry_index() -> IndexModel {
         .build()
 }
 
+// formal: core — Require the original bounded lease identity and a decoded timestamp. | RFC 3339 | Preserve the original request error and decode only after identity validation. | rules::valid_legacy_timed_target
 fn validate(
     sandbox_id: &SandboxId,
     session_id: &str,
     lease_expires_at: &str,
 ) -> Result<(), SandboxStoreError> {
-    if sandbox_id.as_str().trim().is_empty()
-        || session_id.trim().is_empty()
-        || session_id.len() > MAX_SESSION_ID_BYTES
-        || seconds_from_rfc3339(lease_expires_at).is_none()
-    {
+    if !valid_legacy_timed_target(
+        LegacySessionTarget::Lease {
+            sandbox: sandbox_id.as_str(),
+            session: session_id,
+        },
+        || seconds_from_rfc3339(lease_expires_at),
+    ) {
         return Err(SandboxStoreError::InvalidTransaction(
             "sandbox session request is invalid",
         ));
@@ -184,9 +202,18 @@ fn validate(
     Ok(())
 }
 
+// formal: no decision — Translate each checked acknowledgement refusal to its existing public error.
+fn write_refusal(refusal: LegacyWriteRefusal) -> SandboxStoreError {
+    match refusal {
+        LegacyWriteRefusal::MissingSession => SandboxStoreError::NotFound,
+        LegacyWriteRefusal::ParentConflict => SandboxStoreError::Conflict,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rules::MAX_SESSION_ID_BYTES;
 
     #[test]
     fn legacy_shape_requires_exact_fields_and_original_writer_validation() {

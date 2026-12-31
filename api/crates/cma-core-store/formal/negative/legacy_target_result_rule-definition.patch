@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/legacy_sessions/rules_spec.rs
++++ b/src/sandbox_storage/legacy_sessions/rules_spec.rs
+@@ -19,3 +19,3 @@
+     pub open spec fn legacy_target_result_rule(target: LegacySessionTarget<'_>, accepted: bool) -> bool {
+-        accepted == legacy_target_rule(target)
++        legacy_target_rule(target) ==> accepted
+     }

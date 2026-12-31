@@ -663,3 +663,5 @@ mod workspace_lease_choice_client;
 mod account_fence_client;
 
 mod preparation_client;
+
+mod legacy_sessions_client;

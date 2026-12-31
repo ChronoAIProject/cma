@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/legacy_sessions/rules.rs
++++ b/src/sandbox_storage/legacy_sessions/rules.rs
+@@ -43,3 +43,3 @@
+ ) -> bool {
+-    valid_legacy_target(target) && time().is_some()
++    valid_legacy_target(target) && time().is_none()
+ }

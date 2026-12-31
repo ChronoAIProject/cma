@@ -719,3 +719,6 @@ mod account_fence;
 
 #[path = "boundary/control_preparation.rs"]
 mod control_preparation;
+
+#[path = "boundary/legacy_sessions.rs"]
+mod legacy_sessions;

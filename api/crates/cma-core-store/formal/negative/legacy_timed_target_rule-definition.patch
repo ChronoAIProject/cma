@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/legacy_sessions/rules_spec.rs
++++ b/src/sandbox_storage/legacy_sessions/rules_spec.rs
+@@ -28,3 +28,3 @@
+         &&& legacy_target_rule(target) ==> exists |observed: Option<u64>| #[trigger] time.ensures((), observed)
+-            && accepted == (observed is Some)
++            && (accepted ==> observed is Some)
+     }
