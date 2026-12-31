@@ -1,0 +1,6 @@
+--- a/src/agent_sandbox/idle_bootstrap_policy.rs
++++ b/src/agent_sandbox/idle_bootstrap_policy.rs
+@@ -32,3 +32,2 @@
+         && !terminated
+-        && restarts > 0
+         && matches!(last_exit, Some((Some(reason), 2, true)) if reason == "Error")

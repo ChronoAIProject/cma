@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/idle_bootstrap_policy_spec.rs
++++ b/src/agent_sandbox/idle_bootstrap_policy_spec.rs
+@@ -22,3 +22,3 @@
+ pub open spec fn idle_bootstrap_status_rule(observed: Option<&str>, result: bool) -> bool {
+-    result <==> observed.is_some() && observed.unwrap()@ == "idle"@
++    result <==> observed.is_some() && observed.unwrap()@ != "idle"@
+ }

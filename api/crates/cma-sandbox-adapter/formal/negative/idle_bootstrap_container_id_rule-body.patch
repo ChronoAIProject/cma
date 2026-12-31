@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/idle_bootstrap_policy.rs
++++ b/src/agent_sandbox/idle_bootstrap_policy.rs
+@@ -38,3 +38,3 @@
+ pub fn idle_bootstrap_container_id(length: usize) -> bool {
+-    (1..=512).contains(&length)
++    (0..=512).contains(&length)
+ }

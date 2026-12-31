@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/idle_bootstrap_policy_spec.rs
++++ b/src/agent_sandbox/idle_bootstrap_policy_spec.rs
+@@ -18,3 +18,3 @@
+ pub open spec fn idle_bootstrap_container_id_rule(length: usize, result: bool) -> bool {
+-    result <==> 0 < length && length <= 512
++    result <==> length <= 512
+ }

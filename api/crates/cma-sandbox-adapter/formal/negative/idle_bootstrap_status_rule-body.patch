@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/idle_bootstrap_policy.rs
++++ b/src/agent_sandbox/idle_bootstrap_policy.rs
+@@ -43,3 +43,3 @@
+ pub fn idle_bootstrap_status(observed: Option<&str>) -> bool {
+-    matches!(observed, Some(status) if status == "idle")
++    matches!(observed, Some(status) if status != "idle")
+ }

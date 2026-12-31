@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/idle_bootstrap_policy.rs
++++ b/src/agent_sandbox/idle_bootstrap_policy.rs
+@@ -17,3 +17,3 @@
+ pub fn idle_bootstrap_image(image: &[u8]) -> bool {
+-    image.len() >= SUPPORTED_IMAGE.len()
++    image.len() > SUPPORTED_IMAGE.len()
+         && startup_image_bytes_match_at(image, image.len() - SUPPORTED_IMAGE.len(), SUPPORTED_IMAGE)

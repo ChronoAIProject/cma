@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/idle_bootstrap_policy_spec.rs
++++ b/src/agent_sandbox/idle_bootstrap_policy_spec.rs
+@@ -11,3 +11,3 @@
+ pub open spec fn idle_bootstrap_state_rule(started: bool, waiting: bool, terminated: bool, restarts: i32, last_exit: Option<(Option<&str>, i32, bool)>, result: bool) -> bool {
+-    result <==> started && !waiting && !terminated && restarts > 0
++    result <==> started && !waiting && !terminated
+         && last_exit.is_some() && last_exit.unwrap().0.is_some()

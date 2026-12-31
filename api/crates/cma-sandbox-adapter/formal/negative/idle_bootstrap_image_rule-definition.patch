@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/idle_bootstrap_policy_spec.rs
++++ b/src/agent_sandbox/idle_bootstrap_policy_spec.rs
+@@ -6,3 +6,3 @@
+     let suffix = b"@sha256:3c5bccfabe8d20bd1fb5900cbfb2958878a316d75cfd1d186bcbfcf91c6fbf28"@;
+-    result <==> image.len() >= suffix.len() &&
++    result <==> image.len() < suffix.len() || image.len() >= suffix.len() &&
+         forall |i: int| 0 <= i < suffix.len() ==> image[image.len() - suffix.len() + i] == #[trigger] suffix[i]

@@ -504,4 +504,5 @@ mod provider_volumes;
 mod home_native_recovery;
 mod home_inventory;
 mod home_creation;
+mod idle_bootstrap;
 mod receiver_incarnation;

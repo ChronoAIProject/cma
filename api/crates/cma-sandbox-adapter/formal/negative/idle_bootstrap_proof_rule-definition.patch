@@ -1,0 +1,6 @@
+--- a/src/agent_sandbox/idle_bootstrap_policy_spec.rs
++++ b/src/agent_sandbox/idle_bootstrap_policy_spec.rs
+@@ -32,3 +32,2 @@
+         &&& version == 1
+-        &&& ticks > 0
+         &&& binary == "5a39d8c147fb9061e85831aa5fc7f42c405374719c4bc6d040e94dd2f997939b"@

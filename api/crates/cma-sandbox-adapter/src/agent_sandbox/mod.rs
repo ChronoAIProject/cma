@@ -14,6 +14,8 @@ pub mod pool;
 pub mod observation_policy;
 pub mod provision_timing;
 pub mod readiness_observation;
+pub mod idle_bootstrap;
+pub mod idle_bootstrap_policy;
 pub mod receiver_incarnation;
 pub mod receiver_incarnation_policy;
 pub mod resume_timing;

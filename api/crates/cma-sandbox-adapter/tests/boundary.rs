@@ -852,5 +852,8 @@ mod home_inventory;
 #[path = "boundary/home_creation.rs"]
 mod home_creation;
 
+#[path = "boundary/idle_bootstrap.rs"]
+mod idle_bootstrap;
+
 #[path = "boundary/receiver_incarnation.rs"]
 mod receiver_incarnation;
