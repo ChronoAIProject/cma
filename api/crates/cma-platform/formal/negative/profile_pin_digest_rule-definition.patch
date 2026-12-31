@@ -1,13 +1,8 @@
 --- a/src/rules_spec.rs
 +++ b/src/rules_spec.rs
-@@ -1206,6 +1206,6 @@
+@@ -1206,4 +1206,4 @@
  pub open spec fn profile_pin_digest_rule(expected: Option<&str>, observed: &str, matches: bool) -> bool {
      let same = expected is None || expected->Some_0@ == observed@;
 -    matches == same
--}
--
--}
 +    same ==> matches
-+}
-+
-+}
+ }

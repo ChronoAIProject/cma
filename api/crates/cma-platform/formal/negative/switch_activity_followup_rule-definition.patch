@@ -1,17 +1,12 @@
 --- a/src/rules_spec.rs
 +++ b/src/rules_spec.rs
-@@ -1226,8 +1226,8 @@
+@@ -1226,6 +1226,6 @@
      duplicate_error: Option<bool>, result: SwitchActivityFollowup,
  ) -> bool {
 -    ((result is Complete) == (duplicate_error is None))
 -        && ((result is Confirm) == (duplicate_error == Some(true)))
 -        && ((result is Refuse) == (duplicate_error == Some(false)))
--}
--
--}
 +    (duplicate_error is None ==> result is Complete)
 +        && (duplicate_error == Some(true) ==> (result is Complete || result is Confirm))
 +        && (duplicate_error == Some(false) ==> result is Refuse)
-+}
-+
-+}
+ }

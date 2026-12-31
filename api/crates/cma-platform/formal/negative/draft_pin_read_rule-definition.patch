@@ -1,16 +1,10 @@
 --- a/src/rules_spec.rs
 +++ b/src/rules_spec.rs
-@@ -1301,7 +1301,7 @@
+@@ -1301,5 +1301,5 @@
          DraftPinRead::ReadRevision => available && !known && aggregate_present && exact_revision is None,
 -        DraftPinRead::Unresolved => available && !known
 -            && (!aggregate_present || exact_revision == Some(false)),
--    }
--}
--
--}
 +        DraftPinRead::Unresolved => !available || (!known
 +            && (!aggregate_present || exact_revision == Some(false))),
-+    }
-+}
-+
-+}
+     }
+ }

@@ -1,16 +1,10 @@
 --- a/src/rules_spec.rs
 +++ b/src/rules_spec.rs
-@@ -1352,7 +1352,7 @@
+@@ -1352,5 +1352,5 @@
          None => allowed,
 -        Some(bytes) => allowed == (bytes@.len() <= 6_144
 -            && forall|i: int| 0 <= i < bytes@.len() ==> (#[trigger] bytes@[i]) != 0),
--    }
--}
--
--}
 +        Some(bytes) => allowed <==> ((bytes@.len() <= 6_144
 +            && forall|i: int| 0 <= i < bytes@.len() ==> (#[trigger] bytes@[i]) != 0) || allowed),
-+    }
-+}
-+
-+}
+     }
+ }
