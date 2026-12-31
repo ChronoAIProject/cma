@@ -18,7 +18,11 @@ pub mod binding_diagnostics;
 mod browser;
 use cma_runtime_wire::browser_control;
 pub mod file_read_diagnostics;
-pub mod file_receiver_retry;
+pub mod file_receiver_retry {
+    pub use cma_sandbox_contract::file_receiver_retry::{scope_conditional_write, scope_read};
+
+    pub(crate) use cma_sandbox_contract::file_receiver_retry::{deadline, take};
+}
 pub mod permanent_custody;
 pub mod stale_turn;
 pub use agent_skill_install::{
