@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -2343,3 +2343,3 @@
+     let (prefix, tail) = stored.split_at(namespace.len());
+-    prefix == namespace && tail == suffix
++    prefix == namespace && tail.len() >= suffix.len()
+ }

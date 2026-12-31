@@ -2955,3 +2955,42 @@ fn worker_ready_message_keeps_valid_observations_unless_existing() {
         Ok(Some(8))
     );
 }
+
+#[test]
+fn worker_creation_key_matches_the_entire_namespace_and_suffix() {
+    assert!(agent_creation_key_parts_match(
+        b"manual:agt_a",
+        b"manual:",
+        Some(b"agt_a")
+    ));
+    assert!(agent_creation_key_parts_match(
+        b"workspace-profile:wks_a:3",
+        b"workspace-profile:",
+        Some(b"wks_a:3")
+    ));
+    assert!(!agent_creation_key_parts_match(
+        b"manual:agt_a.more",
+        b"manual:",
+        Some(b"agt_a")
+    ));
+    assert!(!agent_creation_key_parts_match(
+        b"manual:agt_b",
+        b"manual:",
+        Some(b"agt_a")
+    ));
+    assert!(!agent_creation_key_parts_match(
+        b"trigger:agt_a",
+        b"manual:",
+        Some(b"agt_a")
+    ));
+    assert!(!agent_creation_key_parts_match(
+        b"m",
+        b"manual:",
+        Some(b"agt_a")
+    ));
+    assert!(!agent_creation_key_parts_match(
+        b"manual:agt_a",
+        b"manual:",
+        None
+    ));
+}

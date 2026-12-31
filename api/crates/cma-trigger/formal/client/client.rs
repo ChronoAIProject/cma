@@ -1049,6 +1049,15 @@ pub fn check_agent_creation_namespace() {
     assert(workspace == Some("workspace-profile:"));
 }
 
+pub fn check_agent_creation_key_parts() {
+    let extra = agent_creation_key_parts_match(b"manual:agt_a.more", b"manual:", Some(b"agt_a"));
+    assert(!extra); // checks agent_creation_key_parts_result with check_agent_creation_key_parts in worker_creation_key_matches_the_entire_namespace_and_suffix
+    let exact = agent_creation_key_parts_match(b"manual:agt_a", b"manual:", Some(b"agt_a"));
+    assert(exact);
+    let absent = agent_creation_key_parts_match(b"manual:agt_a", b"manual:", None);
+    assert(!absent);
+}
+
 pub fn check_agent_creation_key() {
     let absent = agent_creation_key_matches(None, "manual:agt_a");
     assert(!absent); // checks agent_creation_key_result with check_agent_creation_key in worker_creation_key_preserves_origin_namespaces

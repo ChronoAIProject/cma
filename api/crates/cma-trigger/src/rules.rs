@@ -2327,6 +2327,23 @@ pub fn agent_creation_key_matches(expected: Option<&str>, stored: &str) -> bool 
     }
 }
 
+// Rule — The retained key must be exactly the selected namespace followed by the derived suffix.
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures agent_creation_key_parts_result(stored, namespace, suffix, r)))]
+pub fn agent_creation_key_parts_match(
+    stored: &[u8],
+    namespace: &[u8],
+    suffix: Option<&[u8]>,
+) -> bool {
+    let Some(suffix) = suffix else {
+        return false;
+    };
+    if stored.len() < namespace.len() {
+        return false;
+    }
+    let (prefix, tail) = stored.split_at(namespace.len());
+    prefix == namespace && tail == suffix
+}
+
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub struct FirstMessageCommandEvidence<'a> {
     pub launch: Option<&'a str>,

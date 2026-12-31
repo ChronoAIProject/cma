@@ -790,6 +790,15 @@ pub open spec fn agent_creation_key_result(expected: Option<&str>, stored: &str,
 }
 
 
+pub open spec fn agent_creation_key_parts_result(
+    stored: &[u8], namespace: &[u8], suffix: Option<&[u8]>, result: bool,
+) -> bool {
+    result == (suffix is Some
+        && stored@.len() >= namespace@.len()
+        && stored@.take(namespace@.len() as int) =~= namespace@
+        && stored@.skip(namespace@.len() as int) =~= suffix->0@)
+}
+
 pub open spec fn worker_message_binding_result(expected: FirstMessageCommandEvidence, observed: FirstMessageCommandEvidence, result: bool) -> bool {
     result == (same_optional_resource(expected.launch, observed.launch) && expected.agent@ == observed.agent@ && expected.command@ == observed.command@ && same_optional_resource(expected.response, observed.response))
 }

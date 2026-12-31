@@ -321,6 +321,7 @@ items = [
     "rules::AgentCreationKind::Trigger",
     "rules::launch_key_has_prefix",
     "rules::agent_creation_namespace",
+    "rules::agent_creation_key_parts_match",
     "rules::agent_creation_key_matches",
     "rules::guild_run_start",
     "rules::GuildRunStart",

@@ -8,7 +8,7 @@ use layer2_core::sandbox::{
 use layer2_core::trigger_domain::{Launch, LaunchEffectKind, LaunchState, ResolvedResource};
 
 use crate::rules::{
-    agent_creation_key_matches, agent_creation_namespace, frozen_resource_pin_matches,
+    agent_creation_key_parts_match, agent_creation_namespace, frozen_resource_pin_matches,
     launch_resource_identity_matches, resolve_agent_action, worker_agent_completion,
     worker_agent_effect_reused, worker_agent_existing_conversation, worker_agent_origin,
     worker_agent_previous_message, worker_agent_previous_origin, worker_agent_readback,
@@ -491,8 +491,11 @@ pub(super) fn valid_creation_key(agent: &Agent) -> bool {
         }
         AgentOrigin::WorkspaceProfile { index } => Some(format!("{}:{index}", agent.workspace_id)),
     };
-    let expected = suffix.map(|suffix| format!("{prefix}{suffix}"));
-    agent_creation_key_matches(expected.as_deref(), &agent.creation_key)
+    agent_creation_key_parts_match(
+        agent.creation_key.as_bytes(),
+        prefix.as_bytes(),
+        suffix.as_deref().map(str::as_bytes),
+    )
 }
 
 // An Agent selected during creation can be either a prepared Agent accepting
