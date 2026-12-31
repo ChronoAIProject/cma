@@ -16,8 +16,8 @@ pub mod rules;
 use rules::{
     exclusive_admission, exclusive_authority_filter, exclusive_claim_evidence,
     exclusive_epoch_bson, exclusive_parent_write, exclusive_release_result, exclusive_renewal,
-    exclusive_retained_reclaim, exclusive_stamp_millis, ExclusiveAdmission,
-    ExclusiveClaimEvidenceError, ExclusiveReclaim, ParentFence,
+    exclusive_renewal_write, exclusive_retained_reclaim, exclusive_stamp_millis,
+    ExclusiveAdmission, ExclusiveClaimEvidenceError, ExclusiveReclaim, ParentFence,
 };
 
 pub enum ExclusiveSessionError {
@@ -82,18 +82,11 @@ impl CoreStore {
         let now = stamp(issued_at_ms);
         let expiry = stamp(expires_at_ms);
         if let Some(previous) = previous {
-            let mut filter = exact(previous);
-            filter.insert("expires_at_ms", previous.expires_at_ms);
-            filter.insert("lease_expires_at", doc! { "$gt": &now });
+            let (filter, update) =
+                renewal_documents(previous, &now, issued_at_ms, expires_at_ms, &expiry);
             let changed = self
                 .sandbox_sessions()
-                .update_one(
-                    filter,
-                    doc! { "$set": {
-                        "issued_at_ms": issued_at_ms, "expires_at_ms": expires_at_ms,
-                        "lease_expires_at": expiry,
-                    } },
-                )
+                .update_one(filter, update)
                 .session(&mut *session)
                 .await
                 .map_err(ExclusiveSessionError::Driver)?;
@@ -219,6 +212,36 @@ pub fn parent_claim_documents(
         doc! { (plan.increment): increments },
         doc! { epoch: include, clock: value },
     )
+}
+
+// formal: core — Render the checked previous authority, live cutoff and renewal fields. | BSON Document | Keep the exact previous signed expiry and current observed clock before applying new expiry. | sandbox_storage::exclusive_sessions::rules::exclusive_renewal_write
+pub fn renewal_documents(
+    previous: &DesktopOwnership,
+    now: &str,
+    issued_at_ms: i64,
+    expires_at_ms: i64,
+    expiry: &str,
+) -> (Document, Document) {
+    let plan = exclusive_renewal_write(
+        exact(previous),
+        previous.expires_at_ms,
+        now,
+        issued_at_ms,
+        expires_at_ms,
+        expiry,
+    );
+    let mut filter = plan.authority;
+    let (epoch_expiry, previous_expiry) = plan.previous_expiry;
+    let (lease_expiry, after, cutoff) = plan.live;
+    filter.insert(epoch_expiry, previous_expiry);
+    filter.insert(lease_expiry, doc! { after: cutoff });
+    let (issued_field, issued) = plan.issued;
+    let (expiry_field, expires) = plan.expires;
+    let (lease_expiry, text) = plan.expiry_text;
+    let update = doc! { (plan.set): {
+        issued_field: issued, expiry_field: expires, lease_expiry: text,
+    } };
+    (filter, update)
 }
 
 // formal: core — Render the original Desktop session authority and its signed BSON epoch. | BSON Document | Encode the supplied authority fields without changing their identity. | sandbox_storage::exclusive_sessions::rules::exclusive_authority_filter

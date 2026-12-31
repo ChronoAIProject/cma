@@ -226,3 +226,35 @@ pub fn exclusive_claim_evidence(
         expires_at_ms,
     })
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct ExclusiveRenewalWrite<'a, T> {
+    pub authority: T,
+    pub previous_expiry: (&'static str, i64),
+    pub live: (&'static str, &'static str, &'a str),
+    pub set: &'static str,
+    pub issued: (&'static str, i64),
+    pub expires: (&'static str, i64),
+    pub expiry_text: (&'static str, &'a str),
+}
+
+/// Renew only the exact live previous lease and update its original clock fields.
+#[cfg_attr(verus_keep_ghost, verus_spec(plan => ensures exclusive_renewal_write_rule(authority, previous_expiry, now, issued, expires, expiry_text, plan)))]
+pub fn exclusive_renewal_write<'a, T>(
+    authority: T,
+    previous_expiry: i64,
+    now: &'a str,
+    issued: i64,
+    expires: i64,
+    expiry_text: &'a str,
+) -> ExclusiveRenewalWrite<'a, T> {
+    ExclusiveRenewalWrite {
+        authority,
+        previous_expiry: ("expires_at_ms", previous_expiry),
+        live: ("lease_expires_at", "$gt", now),
+        set: "$set",
+        issued: ("issued_at_ms", issued),
+        expires: ("expires_at_ms", expires),
+        expiry_text: ("lease_expires_at", expiry_text),
+    }
+}

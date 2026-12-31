@@ -215,3 +215,44 @@ fn desktop_claim_rejects_the_epoch_before_observing_the_clock() {
         }),
     );
 }
+
+#[test]
+fn renewal_filters_by_original_expiry_and_writes_the_new_clock() {
+    use cma_core_store::sandbox_storage::exclusive_sessions::renewal_documents;
+    use layer3_adapter::DesktopOwnership;
+    use mongodb::bson::doc;
+
+    let previous = DesktopOwnership {
+        sandbox_id: "sandbox".into(),
+        session_id: "previous".into(),
+        runtime_id: "runtime".into(),
+        boot_id: Some("boot".into()),
+        epoch: 19,
+        issued_at_ms: 90_000,
+        expires_at_ms: 105_000,
+    };
+    let (filter, update) = renewal_documents(
+        &previous,
+        "1970-01-01T00:01:40Z",
+        100_001,
+        115_000,
+        "1970-01-01T00:01:55Z",
+    );
+    assert_eq!(
+        filter,
+        doc! {
+            "_id": "previous", "sandbox_id": "sandbox", "document_schema_version": 1_i64,
+            "epoch": 19_i64, "runtime_id": "runtime", "boot_id": "boot",
+            "expires_at_ms": 105_000_i64,
+            "lease_expires_at": { "$gt": "1970-01-01T00:01:40Z" },
+        }
+    );
+    assert_eq!(
+        update,
+        doc! { "$set": {
+            "issued_at_ms": 100_001_i64,
+            "expires_at_ms": 115_000_i64,
+            "lease_expires_at": "1970-01-01T00:01:55Z",
+        } }
+    );
+}

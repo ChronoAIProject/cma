@@ -111,4 +111,17 @@ verus! {
             _ => result == Err(ExclusiveClaimEvidenceError::Epoch),
         }
     }
+
+    pub open spec fn exclusive_renewal_write_rule<T>(
+        authority: T, previous_expiry: i64, now: &str, issued: i64, expires: i64, expiry_text: &str,
+        plan: ExclusiveRenewalWrite<T>,
+    ) -> bool {
+        &&& plan.authority == authority
+        &&& plan.previous_expiry.0@ == "expires_at_ms"@ && plan.previous_expiry.1 == previous_expiry
+        &&& plan.live.0@ == "lease_expires_at"@ && plan.live.1@ == "$gt"@ && plan.live.2@ == now@
+        &&& plan.set@ == "$set"@
+        &&& plan.issued.0@ == "issued_at_ms"@ && plan.issued.1 == issued
+        &&& plan.expires.0@ == "expires_at_ms"@ && plan.expires.1 == expires
+        &&& plan.expiry_text.0@ == "lease_expires_at"@ && plan.expiry_text.1@ == expiry_text@
+    }
 }

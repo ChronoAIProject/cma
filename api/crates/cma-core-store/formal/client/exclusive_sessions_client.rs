@@ -173,4 +173,17 @@ verus! {
             && outside == Err(ExclusiveClaimEvidenceError::Clock);
         assert(correct); // checks exclusive_claim_evidence_rule with exclusive_sessions_client::linked_exclusive_claim_evidence in exclusive_sessions::desktop_claim_rejects_the_epoch_before_observing_the_clock
     }
+
+    pub fn linked_exclusive_renewal_write(previous: u32, previous_expiry: i64, now: &str) {
+        let plan = exclusive_renewal_write(previous, previous_expiry, now, 90_017, 105_000, "new");
+        let ghost exact =
+            plan.authority == previous
+            && plan.previous_expiry.0@ == "expires_at_ms"@ && plan.previous_expiry.1 == previous_expiry
+            && plan.live.0@ == "lease_expires_at"@ && plan.live.1@ == "$gt"@ && plan.live.2@ == now@
+            && plan.set@ == "$set"@
+            && plan.issued.0@ == "issued_at_ms"@ && plan.issued.1 == 90_017
+            && plan.expires.0@ == "expires_at_ms"@ && plan.expires.1 == 105_000
+            && plan.expiry_text.0@ == "lease_expires_at"@ && plan.expiry_text.1@ == "new"@;
+        assert(exact); // checks exclusive_renewal_write_rule with exclusive_sessions_client::linked_exclusive_renewal_write in exclusive_sessions::renewal_filters_by_original_expiry_and_writes_the_new_clock
+    }
 }
