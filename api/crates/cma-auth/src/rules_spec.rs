@@ -318,6 +318,31 @@ pub open spec fn worker_dispatch_rule<T, E>(
     }
 }
 
+pub open spec fn eligible_worker_subject(claims: &WorkerClaims, subject: &str) -> bool {
+    &&& claims.service == Some(true)
+    &&& (claims.token_type matches Some(tag) && tag@ == "access"@)
+    &&& (claims.delegation is None || claims.delegation == Some(Some(false)))
+    &&& (forall|i: int| 0 <= i < claims.restricted_claims@.len() ==>
+        !(#[trigger] claims.restricted_claims@[i]))
+    &&& claims.subject == Some(subject)
+    &&& subject.spec_bytes().len() <= 256
+    &&& subject@.len() != 0
+    &&& !subject@[0].is_whitespace()
+    &&& !subject@.last().is_whitespace()
+}
+
+pub open spec fn worker_claim_subject_rule(claims: &WorkerClaims, result: Option<&str>) -> bool {
+    let eligible = claims.subject matches Some(subject) && eligible_worker_subject(claims, subject);
+    &&& (result is Some) == eligible
+    &&& result is Some ==> result == claims.subject
+}
+
+pub open spec fn worker_provider_binding_rule<T>(
+    requested: &str, observed: &str, api_expiry: Option<T>, bound: bool,
+) -> bool {
+    bound <==> (api_expiry is Some && requested@ == observed@)
+}
+
 pub open spec fn runtime_reader_subject_rule(bound: &str, requested: &str) -> bool {
     bound@ == requested@
 }

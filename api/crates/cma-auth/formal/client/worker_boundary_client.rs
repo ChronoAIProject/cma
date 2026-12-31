@@ -96,4 +96,51 @@ pub fn check_worker_dispatch(target: WorkerTarget, received: Result<Result<Optio
     assert((actual matches WorkerDispatch::Verified(subject, route) ==> received == Ok(Ok(Some(subject))) && route == target) && admitted == WorkerDispatch::Verified(29u64, WorkerTarget::AuditWrite) && (forbidden matches WorkerDispatch::Forbidden(code) && code@ == "runtime_switch_forbidden"@) && (unavailable matches WorkerDispatch::Unavailable(code) && code@ == "worker_classifier_unavailable"@)); // checks worker_dispatch_rule with worker_boundary_client::check_worker_dispatch in worker_boundary::worker_dispatch_keeps_the_subject_route_and_refusal_code
 }
 
+pub fn check_worker_claim_subject() {
+    use vstd::string::StringSliceAdditionalSpecFns;
+
+    let nonnull_array = [true];
+    let nonnull = nonnull_array.as_slice();
+    proof {
+        reveal_strlit("worker");
+        reveal_strlit(" worker");
+        assert("worker".spec_bytes().len() == 6) by (compute);
+        assert("worker"@[0] == 'w' && "worker"@.last() == 'r');
+        assert(!'w'.is_whitespace() && !'r'.is_whitespace());
+        assert(" worker"@[0] == ' ' && ' '.is_whitespace());
+        assert(nonnull@ =~= seq![true]);
+        assert(!(forall|i: int| 0 <= i < nonnull@.len() ==> !(#[trigger] nonnull@[i]))) by {
+            assert(nonnull@[0]);
+        };
+    }
+    let clean = WorkerClaims {
+        service: Some(true), token_type: Some("access"), delegation: None,
+        restricted_claims: &[], subject: Some("worker"),
+    };
+    let wrong_type = WorkerClaims { token_type: Some("Access"), ..clean };
+    let nonboolean_delegation = WorkerClaims { delegation: Some(None), ..clean };
+    let explicit_false = WorkerClaims { delegation: Some(Some(false)), ..clean };
+    let with_restriction = WorkerClaims { restricted_claims: nonnull, ..clean };
+    let blank_edge = WorkerClaims { subject: Some(" worker"), ..clean };
+    let admitted = worker_claim_subject(&clean);
+    let wrong_type = worker_claim_subject(&wrong_type);
+    let delegated = worker_claim_subject(&nonboolean_delegation);
+    let explicit_false = worker_claim_subject(&explicit_false);
+    let restricted = worker_claim_subject(&with_restriction);
+    proof {
+        assert(with_restriction.restricted_claims@.len() == 1);
+        assert(with_restriction.restricted_claims@[0]);
+    }
+    let blank_edge = worker_claim_subject(&blank_edge);
+    assert(admitted == Some("worker") && wrong_type is None && delegated is None && explicit_false == Some("worker") && restricted is None && blank_edge is None); // checks worker_claim_subject_rule with worker_boundary_client::check_worker_claim_subject in worker_boundary::worker_claim_requires_exact_undelegated_service_subject
+}
+
+pub fn check_worker_provider_binding(requested: &str, observed: &str, expiry: Option<u64>) {
+    let result = worker_provider_binding(requested, observed, expiry);
+    let current = worker_provider_binding("worker", "worker", Some(17u64));
+    let absent = worker_provider_binding("worker", "worker", None::<u64>);
+    let other = worker_provider_binding("worker", "Worker", Some(17u64));
+    assert((result <==> (expiry is Some && requested@ == observed@)) && current && !absent && !other); // checks worker_provider_binding_rule with worker_boundary_client::check_worker_provider_binding in worker_boundary::worker_provider_requires_exact_subject_and_access_expiry
+}
+
 }

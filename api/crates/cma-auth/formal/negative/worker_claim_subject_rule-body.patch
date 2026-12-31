@@ -1,0 +1,9 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -553,6 +553,2 @@
+         || !matches!(claims.delegation, None | Some(Some(false)))
+-        || claims.restricted_claims.iter().any(
+-            #[cfg_attr(verus_keep_ghost, verus_spec(present => ensures present == *value))]
+-            |value: &bool| -> bool { *value },
+-        )
+     {

@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -342,3 +342,3 @@
+ ) -> bool {
+-    bound <==> (api_expiry is Some && requested@ == observed@)
++    bound ==> (api_expiry is Some && requested@ == observed@)
+ }

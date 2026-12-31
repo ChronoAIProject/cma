@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -335,3 +335,3 @@
+     let eligible = claims.subject matches Some(subject) && eligible_worker_subject(claims, subject);
+-    &&& (result is Some) == eligible
++    &&& eligible ==> result is Some
+     &&& result is Some ==> result == claims.subject

@@ -7,9 +7,9 @@ use super::{
     AuthMode, AuthState,
 };
 use crate::rules::{
-    runtime_reader_audience_matches, runtime_reader_subject_matches, worker_dispatch,
-    worker_ingress, worker_target, WorkerAudience, WorkerDispatch, WorkerIngress, WorkerRequest,
-    WorkerTarget,
+    runtime_reader_audience_matches, runtime_reader_subject_matches, worker_claim_subject,
+    worker_dispatch, worker_ingress, worker_provider_binding, worker_target, WorkerAudience,
+    WorkerClaims, WorkerDispatch, WorkerIngress, WorkerRequest, WorkerTarget,
 };
 use axum::{
     extract::Request,
@@ -249,7 +249,7 @@ async fn verified_permissions(
         Err(super::verification_error::ProviderVerificationError::Rejected(_)) => return Ok(None),
         Err(_) => return Err(()),
     };
-    if verified.subject != SubjectId::new(subject) || verified.api_expires_at.is_none() {
+    if !worker_provider_binding(subject, verified.subject.as_str(), verified.api_expires_at) {
         return Ok(None);
     }
     let PermissionEvidence::Active(names) = verified.permissions else {
@@ -276,35 +276,33 @@ fn service_claims(token: &str) -> Option<Value> {
     Some(claims)
 }
 
+// formal: core — Project the actual Serde claim properties and return the selected subject. | rules::worker_claim_subject
 fn service_subject(token: &str) -> Option<String> {
     let claims = service_claims(token)?;
-    if claims.get("sa").and_then(Value::as_bool) != Some(true)
-        || claims.get("token_type").and_then(Value::as_str) != Some("access")
-        || claims
+    let restricted_claims = [
+        "act",
+        "cnf",
+        "resources",
+        "resource",
+        "api_key_id",
+        "allowed_service_ids",
+        "allowed_node_ids",
+        "allow_all_services",
+        "allow_all_nodes",
+        "assistant_forward",
+    ]
+    .map(|field| claims.get(field).is_some_and(|value| !value.is_null()));
+    worker_claim_subject(&WorkerClaims {
+        service: claims.get("sa").and_then(Value::as_bool),
+        token_type: claims.get("token_type").and_then(Value::as_str),
+        delegation: claims
             .get("delegated")
-            .is_some_and(|value| !value.is_null() && value != &Value::Bool(false))
-        || [
-            "act",
-            "cnf",
-            "resources",
-            "resource",
-            "api_key_id",
-            "allowed_service_ids",
-            "allowed_node_ids",
-            "allow_all_services",
-            "allow_all_nodes",
-            "assistant_forward",
-        ]
-        .iter()
-        .any(|field| claims.get(*field).is_some_and(|value| !value.is_null()))
-    {
-        return None;
-    }
-    claims
-        .get("sub")
-        .and_then(Value::as_str)
-        .filter(|subject| !subject.is_empty() && subject.len() <= 256 && subject.trim() == *subject)
-        .map(str::to_owned)
+            .filter(|value| !value.is_null())
+            .map(Value::as_bool),
+        restricted_claims: &restricted_claims,
+        subject: claims.get("sub").and_then(Value::as_str),
+    })
+    .map(str::to_owned)
 }
 
 #[cfg(test)]

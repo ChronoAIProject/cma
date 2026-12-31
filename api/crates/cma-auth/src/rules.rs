@@ -533,6 +533,52 @@ pub fn worker_dispatch<T, E>(
     }
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct WorkerClaims<'a> {
+    pub service: Option<bool>,
+    pub token_type: Option<&'a str>,
+    /// The outer option indicates a non-null property; the inner value is its boolean projection.
+    pub delegation: Option<Option<bool>>,
+    pub restricted_claims: &'a [bool],
+    pub subject: Option<&'a str>,
+}
+
+// Rule — Admit only the original subject of an unbound, undelegated service access claim.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures worker_claim_subject_rule(claims, result),
+))]
+pub fn worker_claim_subject<'a>(claims: &WorkerClaims<'a>) -> Option<&'a str> {
+    if !matches!(claims.service, Some(true))
+        || !matches!(claims.token_type, Some(tag) if tag == "access")
+        || !matches!(claims.delegation, None | Some(Some(false)))
+        || claims.restricted_claims.iter().any(
+            #[cfg_attr(verus_keep_ghost, verus_spec(present => ensures present == *value))]
+            |value: &bool| -> bool { *value },
+        )
+    {
+        return None;
+    }
+    let subject = claims.subject?;
+    if subject.as_bytes().len() > 256 {
+        return None;
+    }
+    let mut chars = subject.chars();
+    let first = chars.next()?;
+    let last = chars.next_back().unwrap_or(first);
+    if first.is_whitespace() || last.is_whitespace() {
+        return None;
+    }
+    Some(subject)
+}
+
+// Rule — Provider authority for a worker requires the exact asserted subject and a present access expiry.
+#[cfg_attr(verus_keep_ghost, verus_spec(bound =>
+    ensures worker_provider_binding_rule(requested, observed, api_expiry, bound),
+))]
+pub fn worker_provider_binding<T>(requested: &str, observed: &str, api_expiry: Option<T>) -> bool {
+    api_expiry.is_some() && observed == requested
+}
+
 // Rule — The configured runtime reader must name the exact requested subject.
 #[cfg_attr(verus_keep_ghost, verus_spec(allowed =>
     ensures allowed == runtime_reader_subject_rule(bound, requested),

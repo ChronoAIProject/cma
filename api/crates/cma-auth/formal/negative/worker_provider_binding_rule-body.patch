@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -575,3 +575,3 @@
+ pub fn worker_provider_binding<T>(requested: &str, observed: &str, api_expiry: Option<T>) -> bool {
+-    api_expiry.is_some() && observed == requested
++    api_expiry.is_some() || observed == requested
+ }

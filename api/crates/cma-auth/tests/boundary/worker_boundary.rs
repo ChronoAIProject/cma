@@ -119,3 +119,58 @@ fn worker_dispatch_keeps_the_subject_route_and_refusal_code() {
         Unavailable("runtime_switch_unavailable")
     );
 }
+
+#[test]
+fn worker_claim_requires_exact_undelegated_service_subject() {
+    use cma_auth::rules::{worker_claim_subject, WorkerClaims};
+
+    let clean = WorkerClaims {
+        service: Some(true),
+        token_type: Some("access"),
+        delegation: None,
+        restricted_claims: &[false; 10],
+        subject: Some("worker"),
+    };
+    let full = "é".repeat(128);
+    let too_long = "é".repeat(129);
+    for (input, expected) in [
+        (Some("worker"), Some("worker")),
+        (Some("work er"), Some("work er")),
+        (Some(""), None),
+        (Some("\u{2003}worker"), None),
+        (Some("worker\u{a0}"), None),
+        (Some(full.as_str()), Some(full.as_str())),
+        (Some(too_long.as_str()), None),
+        (None, None),
+    ] {
+        assert_eq!(
+            worker_claim_subject(&WorkerClaims { subject: input, ..clean }),
+            expected
+        );
+    }
+    for delegation in [Some(None), Some(Some(true))] {
+        assert_eq!(worker_claim_subject(&WorkerClaims { delegation, ..clean }), None);
+    }
+    assert_eq!(
+        worker_claim_subject(&WorkerClaims { delegation: Some(Some(false)), ..clean }),
+        Some("worker")
+    );
+    assert_eq!(worker_claim_subject(&WorkerClaims { service: None, ..clean }), None);
+    assert_eq!(
+        worker_claim_subject(&WorkerClaims { token_type: Some("Access"), ..clean }),
+        None
+    );
+    assert_eq!(
+        worker_claim_subject(&WorkerClaims { restricted_claims: &[false, true], ..clean }),
+        None
+    );
+}
+
+#[test]
+fn worker_provider_requires_exact_subject_and_access_expiry() {
+    use cma_auth::rules::worker_provider_binding;
+
+    assert!(worker_provider_binding("worker", "worker", Some(17)));
+    assert!(!worker_provider_binding("worker", "Worker", Some(17)));
+    assert!(!worker_provider_binding("worker", "worker", None::<u64>));
+}
