@@ -171,8 +171,7 @@ impl ScopedBindingStore for GuardedPublisher {
         if current != *sandbox {
             return Ok(Publication::Superseded);
         }
-        let mut next = sandbox.clone();
-        let outcome = observation.apply_status(&mut next)?;
+        let (outcome, next) = observation.apply_status()?;
         if outcome != Publication::Published {
             return Ok(outcome);
         }

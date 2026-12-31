@@ -1,0 +1,9 @@
+--- a/src/sandbox/reconciliation_startup_binding_rules.rs
++++ b/src/sandbox/reconciliation_startup_binding_rules.rs
+@@ -234,5 +234,5 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(ready => ensures startup_status_ready_rule(status, installed, credential, ready)))]
+ pub fn startup_status_ready(status: SandboxStatus, installed: bool, credential: bool) -> bool {
+-    !matches!(status, SandboxStatus::Active | SandboxStatus::Pausing) || (installed && credential)
++    !matches!(status, SandboxStatus::Active | SandboxStatus::Pausing) || (installed || credential)
+ }
+ 

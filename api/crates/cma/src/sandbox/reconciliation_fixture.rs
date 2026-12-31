@@ -31,8 +31,7 @@ impl ScopedBindingStore for SandboxReconciler {
         if current.as_ref() != Some(row) || row.operation_lease() != observation.lease {
             return Ok(Publication::StaleFence);
         }
-        let mut next = row.clone();
-        let result = observation.apply_status(&mut next)?;
+        let (result, next) = observation.apply_status()?;
         if result == Publication::Published {
             self.store.save_sandbox(row.revision, next).await?;
         }

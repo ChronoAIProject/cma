@@ -1,0 +1,9 @@
+--- a/src/sandbox/reconciliation_startup_binding_rules.rs
++++ b/src/sandbox/reconciliation_startup_binding_rules.rs
+@@ -213,5 +213,5 @@
+     attempt: u8,
+ ) -> RefreshAction {
+-    let advanced = refreshed_revision > previous_revision;
++    let advanced = refreshed_revision >= previous_revision;
+     if !original_binding || (from_publication && !advanced) {
+         return RefreshAction::Raced;

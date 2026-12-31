@@ -98,4 +98,40 @@ pub open spec fn startup_conflict_step_rule(
     }
 }
 
+pub open spec fn startup_refresh_action_rule(
+    from_publication: bool,
+    original_binding: bool,
+    previous_revision: u64,
+    refreshed_revision: u64,
+    attempt: u8,
+    action: RefreshAction,
+) -> bool {
+    let advanced = refreshed_revision > previous_revision;
+    let eligible = original_binding && (!from_publication || advanced);
+    match action {
+        RefreshAction::Retry => eligible && attempt < 3,
+        RefreshAction::RevisionChurn => eligible && advanced && attempt >= 3,
+        RefreshAction::Raced => !eligible || (!advanced && attempt >= 3),
+    }
+}
+
+pub open spec fn startup_refresh_identity_rule(expected: &str, observed: &str, matches: bool) -> bool {
+    matches <==> expected@ == observed@
+}
+
+pub open spec fn startup_status_ready_rule(
+    status: SandboxStatus, installed: bool, credential: bool, ready: bool,
+) -> bool {
+    ready <==> (status is Active || status is Pausing ==> installed && credential)
+}
+
+pub open spec fn startup_boot_publication_rule(
+    original_boot: Option<&str>, publication: Publication,
+) -> bool {
+    match original_boot {
+        Some(_) => publication is AlreadyObserved,
+        None => publication is Published,
+    }
+}
+
 }

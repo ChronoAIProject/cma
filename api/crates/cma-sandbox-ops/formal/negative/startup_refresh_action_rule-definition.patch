@@ -1,0 +1,9 @@
+--- a/src/sandbox/reconciliation_startup_binding_rules_spec.rs
++++ b/src/sandbox/reconciliation_startup_binding_rules_spec.rs
+@@ -110,5 +110,5 @@
+     let eligible = original_binding && (!from_publication || advanced);
+     match action {
+-        RefreshAction::Retry => eligible && attempt < 3,
++        RefreshAction::Retry => original_binding && attempt < 3,
+         RefreshAction::RevisionChurn => eligible && advanced && attempt >= 3,
+         RefreshAction::Raced => !eligible || (!advanced && attempt >= 3),

@@ -1,20 +1,19 @@
-//! Binding recovery runs under lifecycle worker supervision.
+//! Bind Sandbox Ops startup recovery to live routing, MongoDB, and the existing publisher.
 
 use super::authority::StartupCheckpoint;
 use super::binding_observation::{BindingObservation, Publication};
-use super::{corrupt, SandboxReconciler};
+use super::SandboxReconciler;
 use crate::agent_manager::shard_router::DispatchRouting;
 use layer2_core::{
     agent_ownership::{ScopedCursor, WorkScope},
     sandbox::{
         lifecycle::ActiveOpLease,
         store::{Page, PageRequest, ReconciliationSandbox},
-        Sandbox, SandboxStatus, SandboxStoreError,
+        Sandbox, SandboxStoreError,
     },
-    sandbox_shard_id, SandboxId,
+    SandboxId,
 };
 use mongodb::{bson::Document, Collection};
-use std::borrow::Cow;
 use tokio::{sync::watch, time::Instant};
 
 #[cfg(test)]
@@ -22,12 +21,13 @@ use cma_sandbox_ops::reconciliation_startup_targets::binding_concurrency;
 use cma_sandbox_ops::sandbox::reconciliation_checkpoint::same_scope;
 #[cfg(test)]
 use cma_sandbox_ops::sandbox::reconciliation_checkpoint::BINDING_CONCURRENCY;
-use cma_sandbox_ops::sandbox::reconciliation_loss_observation::{
-    same_startup_binding, settle_startup_page, StartupBindingAttempt,
-};
-
-use cma_sandbox_ops::sandbox::reconciliation_startup_binding::{
-    recover_binding_attempt, BindingStep, ObservedBinding, StartupBindingPort,
+#[cfg(test)]
+use cma_sandbox_ops::sandbox::reconciliation_startup::PAGE_SIZE;
+use cma_sandbox_ops::sandbox::{
+    reconciliation_startup::{
+        apply_startup_status, BindingRecovery, CheckpointPosition, StartupCheckpointPort,
+    },
+    reconciliation_startup_binding::{ObservedBinding, StartupBindingPort},
 };
 
 #[cfg(test)]
@@ -43,8 +43,6 @@ mod binding_test_helpers;
 #[path = "reconciliation_startup_targets_test_helpers.rs"]
 pub(super) mod targets;
 
-const PAGE_SIZE: u16 = 32;
-const REVISION_CONFLICT_ATTEMPTS: usize = 3;
 #[cfg(test)]
 use cma_sandbox_ops::sandbox::reconciliation_loss_observation::PAGE_ADMISSION;
 pub(super) use cma_sandbox_ops::sandbox::reconciliation_loss_observation::{
@@ -70,45 +68,15 @@ pub(super) trait ScopedBindingStore: Send + Sync {
     fn wake_sandbox(&self, id: &SandboxId);
 }
 
+pub(super) use cma_sandbox_ops::sandbox::reconciliation_startup::StartupPage;
+
 impl BindingObservation<'_> {
-    /// Decide the publication against the same snapshot whose row and lease were fenced.
     pub(in crate::sandbox::reconciliation) fn apply_status(
         &self,
-        next: &mut Sandbox,
-    ) -> Result<Publication, SandboxStoreError> {
-        let sandbox = self.sandbox;
-        if matches!(
-            sandbox.status,
-            SandboxStatus::Active | SandboxStatus::Pausing
-        ) && (!self.status.installation_ready || !self.status.credential_ready)
-        {
-            return Ok(Publication::Superseded);
-        }
-        if !sandbox
-            .runtime_process_matches(self.status)
-            .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?
-        {
-            return Ok(Publication::Superseded);
-        }
-        let runtime = sandbox
-            .runtime
-            .as_ref()
-            .ok_or(SandboxStoreError::Conflict)?;
-        next.record_runtime_boot(
-            runtime,
-            self.status,
-            layer2_core::rfc3339_at(self.observed_at),
-        )
-        .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
-        if next == sandbox {
-            return Ok(Publication::AlreadyObserved);
-        }
-        Ok(Publication::Published)
+    ) -> Result<(Publication, Sandbox), SandboxStoreError> {
+        apply_startup_status(self.into())
     }
 }
-
-pub(super) type StartupPage =
-    cma_sandbox_ops::sandbox::reconciliation_loss_rules::StartupPage<ScopedCursor<String>>;
 
 impl SandboxReconciler {
     pub(super) async fn advance_startup_recovery(
@@ -124,49 +92,21 @@ impl SandboxReconciler {
         let Some(scope) = view.work_scope() else {
             return Ok(StartupPage::AuthorityLost);
         };
-        if !scope_is_current(routing, &scope, shutdown) {
-            return Ok(StartupPage::AuthorityLost);
-        }
-        let position = bound_store_step(
-            STORE_STEP,
-            "startup checkpoint read",
-            StartupCheckpoint::load(members, &scope),
-        )
-        .await?;
-        if !scope_is_current(routing, &scope, shutdown) {
-            return Ok(StartupPage::AuthorityLost);
-        }
-        let after = match &position {
-            StartupCheckpoint::Beginning => None,
-            StartupCheckpoint::After(cursor) => Some(cursor),
-            StartupCheckpoint::Complete => return Ok(StartupPage::Settled { next: None }),
+        let current = || scope_is_current(routing, &scope, shutdown);
+        let port = ReconcilerBindingAttempt {
+            reconciler: self,
+            publisher,
+            current: &current,
         };
-        let page = self
-            .recover_binding_page(routing, &scope, after, publisher, shutdown)
-            .await?;
-        if let StartupPage::Settled { next } = &page {
-            if !scope_is_current(routing, &scope, shutdown) {
-                return Ok(StartupPage::AuthorityLost);
-            }
-            let ownership = self
-                .binding_publisher
-                .as_ref()
-                .and_then(|publisher| publisher.store.agent_ownership.as_deref());
-            bound_store_step(
-                STORE_STEP,
-                "startup checkpoint publication",
-                StartupCheckpoint::advance(members, ownership, &scope, after, next.as_ref()),
-            )
-            .await?;
-            if !scope_is_current(routing, &scope, shutdown) {
-                return Ok(StartupPage::AuthorityLost);
-            }
-        }
-        Ok(page)
+        let checkpoints = MongoStartupCheckpoint {
+            reconciler: self,
+            members,
+        };
+        port.recovery()
+            .advance_checkpoint(&scope, &checkpoints)
+            .await
     }
 
-    /// Run one bounded page. The supervisor records its next cursor only on
-    /// settlement and retains the current cursor on failure or interrupted drain.
     pub(super) async fn recover_binding_page(
         &self,
         routing: &DispatchRouting,
@@ -176,21 +116,12 @@ impl SandboxReconciler {
         shutdown: &watch::Receiver<bool>,
     ) -> Result<StartupPage, SandboxStoreError> {
         let current = || scope_is_current(routing, scope, shutdown);
-        if !current() || after.is_some_and(|after| !scope.accepts_cursor(after)) {
-            return Ok(StartupPage::AuthorityLost);
-        }
-        let request = ScopedCursor {
-            placement_revision: scope.placement_revision,
-            after: PageRequest::new(PAGE_SIZE, after.map(|after| after.after.clone()))?,
-        };
-        self.settle_discovered_binding_page(
-            scope,
-            &request.after,
-            self.store.sandbox_runtime_authority_in(scope, &request),
+        let port = ReconcilerBindingAttempt {
+            reconciler: self,
             publisher,
-            &current,
-        )
-        .await
+            current: &current,
+        };
+        port.recovery().recover_page(scope, after).await
     }
 
     #[cfg(test)]
@@ -201,6 +132,7 @@ impl SandboxReconciler {
         binding_concurrency(self.adapter.as_ref(), sandboxes)
     }
 
+    #[cfg(test)]
     pub(super) async fn settle_discovered_binding_page(
         &self,
         scope: &WorkScope<'_>,
@@ -209,22 +141,17 @@ impl SandboxReconciler {
         publisher: &dyn ScopedBindingStore,
         current: &(impl Fn() -> bool + Sync),
     ) -> Result<StartupPage, SandboxStoreError> {
-        let attempt = ReconcilerBindingAttempt {
+        let port = ReconcilerBindingAttempt {
             reconciler: self,
             publisher,
             current,
         };
-        settle_startup_page(
-            self.adapter.as_ref(),
-            &self.binding_holds,
-            scope,
-            request,
-            discover,
-            &attempt,
-        )
-        .await
+        port.recovery()
+            .settle_discovered_page(scope, request, discover)
+            .await
     }
 
+    #[cfg(test)]
     pub(super) async fn recover_binding_candidate(
         &self,
         scope: &WorkScope<'_>,
@@ -237,78 +164,60 @@ impl SandboxReconciler {
             publisher,
             current,
         };
-        let mut hold = None;
-        let mut candidate = Cow::Borrowed(sandbox);
-        let mut revision_churn = false;
-        for attempt in 1..=REVISION_CONFLICT_ATTEMPTS {
-            let step: futures_util::future::BoxFuture<'_, _> = Box::pin(recover_binding_attempt(
-                self.adapter.as_ref(),
-                &self.binding_holds,
-                &self.deployment_id,
-                scope,
-                &port,
-                &candidate,
-                &mut hold,
-            ));
-            match step.await? {
-                BindingStep::Settled => return Ok(true),
-                BindingStep::AuthorityLost => return Ok(false),
-                BindingStep::RevisionConflict { from_publication } => {
-                    if !current() {
-                        return Ok(false);
-                    }
-                    let previous_revision = candidate.revision;
-                    let ReconciliationSandbox::Present(row) = bound_store_step(
-                        STORE_STEP,
-                        "startup binding refresh read",
-                        self.store.reconciliation_sandbox(&sandbox.id),
-                    )
-                    .await?
-                    else {
-                        if let Some(hold) = hold.take() {
-                            hold.complete();
-                        }
-                        return Ok(true);
-                    };
-                    if !current() {
-                        return Ok(false);
-                    }
-                    if row.id != sandbox.id
-                        || scope
-                            .buckets
-                            .binary_search(&sandbox_shard_id(row.id.as_str()))
-                            .is_err()
-                    {
-                        return Err(corrupt(
-                            "startup binding refresh disagrees with its current shard scope",
-                        ));
-                    }
-                    row.validate()
-                        .map_err(|error| corrupt(&error.to_string()))?;
-                    if let Some(hold) = &hold {
-                        hold.observe(&row, &[]);
-                    }
-                    let binding_unchanged = same_startup_binding(sandbox, &row);
-                    let revision_advanced = row.revision > previous_revision;
-                    if (from_publication && !revision_advanced) || !binding_unchanged {
-                        break;
-                    }
-                    if attempt == REVISION_CONFLICT_ATTEMPTS {
-                        revision_churn = revision_advanced;
-                        break;
-                    }
-                    candidate = Cow::Owned(*row);
-                }
-            }
+        port.recovery().recover_candidate(scope, sandbox).await
+    }
+}
+
+struct MongoStartupCheckpoint<'a> {
+    reconciler: &'a SandboxReconciler,
+    members: &'a Collection<Document>,
+}
+
+#[async_trait::async_trait]
+impl StartupCheckpointPort for MongoStartupCheckpoint<'_> {
+    async fn load(&self, scope: &WorkScope<'_>) -> Result<CheckpointPosition, SandboxStoreError> {
+        match StartupCheckpoint::load(self.members, scope).await? {
+            StartupCheckpoint::Beginning => Ok(CheckpointPosition::Beginning),
+            StartupCheckpoint::After(cursor) => Ok(CheckpointPosition::After(cursor)),
+            StartupCheckpoint::Complete => Ok(CheckpointPosition::Complete),
         }
-        if let Some(hold) = hold.take() {
-            if revision_churn {
-                hold.revision_raced();
-            } else {
-                hold.raced();
-            }
+    }
+
+    async fn advance(
+        &self,
+        scope: &WorkScope<'_>,
+        previous: Option<&ScopedCursor<String>>,
+        next: Option<&ScopedCursor<String>>,
+    ) -> Result<(), SandboxStoreError> {
+        let ownership = self
+            .reconciler
+            .binding_publisher
+            .as_ref()
+            .and_then(|publisher| publisher.store.agent_ownership.as_deref());
+        StartupCheckpoint::advance(self.members, ownership, scope, previous, next).await
+    }
+}
+
+impl ReconcilerBindingAttempt<'_> {
+    fn recovery(&self) -> BindingRecovery<'_> {
+        BindingRecovery {
+            adapter: self.reconciler.adapter.as_ref(),
+            holds: &self.reconciler.binding_holds,
+            deployment_id: &self.reconciler.deployment_id,
+            port: self,
         }
-        Ok(true)
+    }
+}
+
+impl<'a> From<&BindingObservation<'a>> for ObservedBinding<'a> {
+    fn from(observation: &BindingObservation<'a>) -> Self {
+        Self {
+            sandbox: observation.sandbox,
+            lease: observation.lease,
+            generation: observation.generation,
+            status: observation.status,
+            observed_at: observation.observed_at,
+        }
     }
 }
 
@@ -319,26 +228,20 @@ struct ReconcilerBindingAttempt<'a> {
 }
 
 #[async_trait::async_trait]
-impl StartupBindingAttempt for ReconcilerBindingAttempt<'_> {
-    fn current(&self) -> bool {
-        (self.current)()
-    }
-
-    async fn recover(
-        &self,
-        scope: &WorkScope<'_>,
-        sandbox: &Sandbox,
-    ) -> Result<bool, SandboxStoreError> {
-        self.reconciler
-            .recover_binding_candidate(scope, self.publisher, sandbox, &self.current)
-            .await
-    }
-}
-
-#[async_trait::async_trait]
 impl StartupBindingPort for ReconcilerBindingAttempt<'_> {
     fn current(&self) -> bool {
         (self.current)()
+    }
+
+    async fn discover(
+        &self,
+        scope: &WorkScope<'_>,
+        request: &ScopedCursor<PageRequest>,
+    ) -> Result<Page<Sandbox>, SandboxStoreError> {
+        self.reconciler
+            .store
+            .sandbox_runtime_authority_in(scope, request)
+            .await
     }
 
     async fn resume_revive(
@@ -403,6 +306,7 @@ impl StartupBindingPort for ReconcilerBindingAttempt<'_> {
 }
 
 impl<'a> From<ObservedBinding<'a>> for BindingObservation<'a> {
+    // formal: no decision — Forward every field of the original scoped observation.
     fn from(observed: ObservedBinding<'a>) -> Self {
         let ObservedBinding {
             sandbox,

@@ -3,10 +3,11 @@
 use std::time::{Duration, SystemTime};
 
 use layer2_core::{
-    agent_ownership::WorkScope,
+    agent_ownership::{ScopedCursor, WorkScope},
     sandbox::{
-        lifecycle::ActiveOpLease, store::ReconciliationSandbox, Sandbox, SandboxStatus,
-        SandboxStoreError,
+        lifecycle::ActiveOpLease,
+        store::{Page, PageRequest, ReconciliationSandbox},
+        Sandbox, SandboxStatus, SandboxStoreError,
     },
     SandboxId,
 };
@@ -48,6 +49,12 @@ pub struct ObservedBinding<'a> {
 #[async_trait::async_trait]
 pub trait StartupBindingPort: Send + Sync {
     fn current(&self) -> bool;
+
+    async fn discover(
+        &self,
+        scope: &WorkScope<'_>,
+        request: &ScopedCursor<PageRequest>,
+    ) -> Result<Page<Sandbox>, SandboxStoreError>;
 
     async fn resume_revive(
         &self,

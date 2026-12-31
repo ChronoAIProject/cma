@@ -1,0 +1,9 @@
+--- a/src/sandbox/reconciliation_startup_binding_rules.rs
++++ b/src/sandbox/reconciliation_startup_binding_rules.rs
+@@ -243,5 +243,5 @@
+ pub fn startup_boot_publication(original_boot: Option<&str>) -> Publication {
+     match original_boot {
+-        Some(_) => Publication::AlreadyObserved,
++        Some(_) => Publication::Published,
+         None => Publication::Published,
+     }

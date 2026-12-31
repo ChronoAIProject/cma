@@ -11,6 +11,9 @@ use cma_sandbox_ops::sandbox::{
         RegisteredLossRecovery,
     },
     reconciliation_loss_rules::StartupPage,
+    reconciliation_startup::{
+        apply_startup_status, BindingRecovery, CheckpointPosition, StartupCheckpointPort,
+    },
     reconciliation_startup_binding::{
         recover_binding_attempt, BindingStep, ObservedBinding, StartupBindingPort,
     },
@@ -22,8 +25,8 @@ use layer2_core::{
     sandbox::{
         lifecycle::ActiveOpLease,
         store::{
-            ReconciliationSandbox, SandboxRuntimeLossOutcome, SandboxRuntimeLossRequest,
-            SandboxStoreError,
+            Page as StoredPage, PageRequest, ReconciliationSandbox, SandboxRuntimeLossOutcome,
+            SandboxRuntimeLossRequest, SandboxStoreError,
         },
         Sandbox, SandboxInterruptionCause,
     },
@@ -582,6 +585,9 @@ enum LossCall {
     BindingRead(SandboxId),
     BindingPublish,
     BindingWake(SandboxId),
+    CheckpointRead(u64),
+    CheckpointWrite(u64, Option<String>, Option<String>),
+    Discover(u64, u16, Option<String>),
     Placement(SandboxId),
     Fallback(Box<SandboxRuntimeLossRequest>),
     Registered(Box<SandboxRuntimeLossRequest>, u64),
@@ -1106,6 +1112,7 @@ struct BindingRecorder<'a> {
     lease: &'a ActiveOpLease,
     publication: Mutex<Option<Publication>>,
     durable: Mutex<Option<Result<ReconciliationSandbox, SandboxStoreError>>>,
+    discovery: Mutex<Option<StoredPage<Sandbox>>>,
     placement_revision: u64,
 }
 
@@ -1113,6 +1120,25 @@ struct BindingRecorder<'a> {
 impl StartupBindingPort for BindingRecorder<'_> {
     fn current(&self) -> bool {
         self.adapter.current
+    }
+
+    async fn discover(
+        &self,
+        scope: &WorkScope<'_>,
+        request: &ScopedCursor<PageRequest>,
+    ) -> Result<StoredPage<Sandbox>, SandboxStoreError> {
+        assert_eq!(scope.placement_revision, request.placement_revision);
+        self.adapter.seen.lock().unwrap().push(LossCall::Discover(
+            request.placement_revision,
+            request.after.limit,
+            request.after.cursor.clone(),
+        ));
+        Ok(self
+            .discovery
+            .lock()
+            .unwrap()
+            .take()
+            .expect("one discovery"))
     }
 
     async fn resume_revive(
@@ -1265,6 +1291,7 @@ async fn startup_binding_attempt_uses_original_row_and_fenced_lease() {
             lease: &lease,
             publication: Mutex::new(Some(publication)),
             durable: Mutex::new(None),
+            discovery: Mutex::new(None),
             placement_revision: scope.placement_revision,
         };
         let holds = BindingHolds::default();
@@ -1382,6 +1409,7 @@ async fn startup_native_refusal_uses_the_original_durable_revision() {
             lease: &lease,
             publication: Mutex::new(None),
             durable: Mutex::new(Some(durable)),
+            discovery: Mutex::new(None),
             placement_revision: scope.placement_revision,
         };
         let holds = BindingHolds::default();
@@ -1413,4 +1441,299 @@ async fn startup_native_refusal_uses_the_original_durable_revision() {
             ]
         );
     }
+}
+
+#[tokio::test]
+async fn startup_refresh_requires_progress_after_publication_conflicts() {
+    use cma_sandbox_ops::sandbox::{
+        reconciliation_loss_observation::same_startup_binding,
+        reconciliation_startup_binding_rules::{
+            startup_refresh_action, RefreshAction, STARTUP_BINDING_ATTEMPTS,
+        },
+    };
+
+    let (original, _) = super::runtime_authority_fixture();
+    let mut newer = original.clone();
+    newer.revision += 1;
+    let mut foreign = newer.clone();
+    foreign.runtime.as_mut().unwrap().runtime_id = "replacement".into();
+    assert_eq!(STARTUP_BINDING_ATTEMPTS, 3);
+    for (published, candidate, attempt, expected) in [
+        (true, &original, 2, RefreshAction::Raced),
+        (false, &original, 2, RefreshAction::Retry),
+        (true, &newer, 2, RefreshAction::Retry),
+        (true, &newer, 3, RefreshAction::RevisionChurn),
+        (true, &foreign, 2, RefreshAction::Raced),
+        (false, &original, 3, RefreshAction::Raced),
+    ] {
+        assert_eq!(
+            startup_refresh_action(
+                published,
+                same_startup_binding(&original, candidate),
+                original.revision,
+                candidate.revision,
+                attempt,
+            ),
+            expected,
+        );
+    }
+
+    use cma_sandbox_domain::lease::MajorOpKind;
+
+    let (mut original, status) = super::runtime_authority_fixture();
+    let lease = ActiveOpLease::successor(
+        None,
+        "binding-op".into(),
+        MajorOpKind::ReviveSandbox,
+        "member".into(),
+        1,
+    )
+    .unwrap();
+    original.hydrate_operation_lease(Some(lease.clone()));
+    let scope = WorkScope {
+        member_instance_id: "member",
+        protocol: 1,
+        buckets: &[layer2_core::sandbox_shard_id(original.id.as_str())],
+        placement_revision: 8,
+    };
+    let mut wrong_id = original.clone();
+    wrong_id.id = SandboxId("unrelated-sandbox".into());
+    for (refreshed, matches) in [(original.clone(), true), (wrong_id, false)] {
+        let adapter = LossRecorder {
+            seen: Mutex::new(Vec::new()),
+            current: true,
+            inspection_delay: Duration::ZERO,
+            fallback_delay: Duration::ZERO,
+            foreign_image: false,
+            status: Some(status.clone()),
+            refuse_home: false,
+            headroom: None,
+        };
+        let port = BindingRecorder {
+            adapter: &adapter,
+            sandbox: &original,
+            lease: &lease,
+            publication: Mutex::new(Some(Publication::StaleFence)),
+            durable: Mutex::new(Some(Ok(ReconciliationSandbox::Present(Box::new(
+                refreshed,
+            ))))),
+            discovery: Mutex::new(None),
+            placement_revision: scope.placement_revision,
+        };
+        let holds = BindingHolds::default();
+        let recovery = BindingRecovery {
+            adapter: &adapter,
+            holds: &holds,
+            deployment_id: "fixture",
+            port: &port,
+        };
+        let result = recovery.recover_candidate(&scope, &original).await;
+        if matches {
+            assert!(result.unwrap());
+        } else {
+            assert!(matches!(result, Err(SandboxStoreError::Corrupt(_))));
+        }
+        let binding = original.runtime.as_ref().unwrap();
+        assert_eq!(
+            *adapter.seen.lock().unwrap(),
+            [
+                LossCall::BindingLease,
+                LossCall::Inspect(
+                    RuntimeHandle::new(&binding.runtime_id),
+                    status.generation,
+                    original.id.to_string(),
+                    Some(binding.runtime_version.clone())
+                ),
+                LossCall::BindingPublish,
+                LossCall::BindingRead(original.id.clone()),
+            ]
+        );
+    }
+}
+
+struct CheckpointRecorder<'a> {
+    calls: &'a Mutex<Vec<LossCall>>,
+    position: Mutex<Option<CheckpointPosition>>,
+}
+
+#[async_trait::async_trait]
+impl StartupCheckpointPort for CheckpointRecorder<'_> {
+    async fn load(&self, scope: &WorkScope<'_>) -> Result<CheckpointPosition, SandboxStoreError> {
+        self.calls
+            .lock()
+            .unwrap()
+            .push(LossCall::CheckpointRead(scope.placement_revision));
+        Ok(self
+            .position
+            .lock()
+            .unwrap()
+            .take()
+            .expect("one checkpoint load"))
+    }
+
+    async fn advance(
+        &self,
+        scope: &WorkScope<'_>,
+        previous: Option<&ScopedCursor<String>>,
+        next: Option<&ScopedCursor<String>>,
+    ) -> Result<(), SandboxStoreError> {
+        self.calls.lock().unwrap().push(LossCall::CheckpointWrite(
+            scope.placement_revision,
+            previous.map(|value| value.after.clone()),
+            next.map(|value| value.after.clone()),
+        ));
+        Ok(())
+    }
+}
+
+#[tokio::test]
+async fn startup_checkpoint_records_only_settled_pages_while_current() {
+    use cma_sandbox_domain::lease::MajorOpKind;
+
+    let (sandbox, _) = super::runtime_authority_fixture();
+    let lease = ActiveOpLease::successor(
+        None,
+        "binding-op".into(),
+        MajorOpKind::ReviveSandbox,
+        "member".into(),
+        1,
+    )
+    .unwrap();
+    let scope = WorkScope {
+        member_instance_id: "member",
+        protocol: 1,
+        buckets: &[],
+        placement_revision: 8,
+    };
+    let cursor = |revision| ScopedCursor {
+        placement_revision: revision,
+        after: "previous".into(),
+    };
+    for (current, position, continuation, expected) in [
+        (false, CheckpointPosition::Beginning, None, vec![]),
+        (
+            true,
+            CheckpointPosition::Complete,
+            None,
+            vec![LossCall::CheckpointRead(8)],
+        ),
+        (
+            true,
+            CheckpointPosition::After(cursor(7)),
+            None,
+            vec![LossCall::CheckpointRead(8)],
+        ),
+        (
+            true,
+            CheckpointPosition::After(cursor(8)),
+            None,
+            vec![
+                LossCall::CheckpointRead(8),
+                LossCall::Discover(8, 32, Some("previous".into())),
+                LossCall::Headroom(vec![]),
+                LossCall::CheckpointWrite(8, Some("previous".into()), None),
+            ],
+        ),
+        (
+            true,
+            CheckpointPosition::Beginning,
+            Some("invalid-empty-page-cursor".into()),
+            vec![LossCall::CheckpointRead(8), LossCall::Discover(8, 32, None)],
+        ),
+    ] {
+        let invalid_page = continuation.is_some();
+        let authority_lost = !current
+            || matches!(&position,
+            CheckpointPosition::After(cursor) if cursor.placement_revision != scope.placement_revision);
+        let adapter = LossRecorder {
+            seen: Mutex::new(Vec::new()),
+            current,
+            inspection_delay: Duration::ZERO,
+            fallback_delay: Duration::ZERO,
+            foreign_image: false,
+            status: None,
+            refuse_home: false,
+            headroom: None,
+        };
+        let port = BindingRecorder {
+            adapter: &adapter,
+            sandbox: &sandbox,
+            lease: &lease,
+            publication: Mutex::new(None),
+            durable: Mutex::new(None),
+            discovery: Mutex::new(Some(StoredPage {
+                items: vec![],
+                next: continuation,
+            })),
+            placement_revision: scope.placement_revision,
+        };
+        let checkpoints = CheckpointRecorder {
+            calls: &adapter.seen,
+            position: Mutex::new(Some(position)),
+        };
+        let holds = BindingHolds::default();
+        let recovery = BindingRecovery {
+            adapter: &adapter,
+            holds: &holds,
+            deployment_id: "fixture",
+            port: &port,
+        };
+        let result = recovery.advance_checkpoint(&scope, &checkpoints).await;
+        if invalid_page {
+            assert!(matches!(result, Err(SandboxStoreError::Corrupt(_))));
+        } else if authority_lost {
+            assert!(matches!(result, Ok(Page::AuthorityLost)));
+        } else {
+            assert!(matches!(result, Ok(Page::Settled { next: None })));
+        }
+        assert_eq!(*adapter.seen.lock().unwrap(), expected);
+    }
+}
+
+#[test]
+fn startup_publication_preserves_readiness_and_the_original_boot() {
+    let (sandbox, status) = super::runtime_authority_fixture();
+    let now = SystemTime::UNIX_EPOCH + Duration::from_secs(1_800_000_000);
+    let record = |sandbox: &Sandbox, status: &RuntimeStatus| {
+        apply_startup_status(ObservedBinding {
+            sandbox,
+            lease: None,
+            generation: status.generation,
+            status,
+            observed_at: now,
+        })
+        .unwrap()
+    };
+    assert_eq!(
+        record(&sandbox, &status),
+        (Publication::AlreadyObserved, sandbox.clone())
+    );
+
+    let mut unready = status.clone();
+    unready.credential_ready = false;
+    assert_eq!(
+        record(&sandbox, &unready),
+        (Publication::Superseded, sandbox.clone())
+    );
+    unready.installation_ready = false;
+    unready.credential_ready = true;
+    assert_eq!(
+        record(&sandbox, &unready),
+        (Publication::Superseded, sandbox.clone())
+    );
+
+    let mut replacement = status.clone();
+    replacement.boot_id = "b".repeat(32);
+    assert_eq!(
+        record(&sandbox, &replacement),
+        (Publication::Superseded, sandbox.clone())
+    );
+
+    let mut unobserved = sandbox.clone();
+    unobserved.runtime.as_mut().unwrap().boot_id = None;
+    let (publication, written) = record(&unobserved, &status);
+    assert_eq!(publication, Publication::Published);
+    assert_eq!(written.revision, unobserved.revision + 1);
+    assert_eq!(written.updated_at, layer2_core::rfc3339_at(now));
+    assert_eq!(written.runtime.unwrap().boot_id, Some(status.boot_id));
 }

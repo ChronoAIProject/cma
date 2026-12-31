@@ -109,4 +109,51 @@ pub fn check_startup_conflict_step_rule(current: bool, from_publication: bool) {
     let lost = startup_conflict_step(false, true);
     assert(lost == BindingStep::AuthorityLost);
 }
+
+pub fn check_startup_refresh_action_rule(
+    from_publication: bool, original_binding: bool, previous: u64, refreshed: u64, attempt: u8,
+) {
+    let action = startup_refresh_action(from_publication, original_binding, previous, refreshed, attempt);
+    assert((action == RefreshAction::Retry) == (original_binding && attempt < 3 && (!from_publication || refreshed > previous))); // checks startup_refresh_action_rule with reconciliation_startup_binding_client::check_startup_refresh_action_rule in reconciliation_loss::startup_refresh_requires_progress_after_publication_conflicts
+    assert((action == RefreshAction::RevisionChurn) == (original_binding
+        && refreshed > previous && attempt >= 3));
+    let no_progress = startup_refresh_action(true, true, 7, 7, 2);
+    assert(no_progress == RefreshAction::Raced);
+    let qualifying = startup_refresh_action(true, true, 7, 8, 2);
+    assert(qualifying == RefreshAction::Retry);
+    let last = startup_refresh_action(true, true, 7, 8, 3);
+    assert(last == RefreshAction::RevisionChurn);
+    let foreign = startup_refresh_action(true, false, 7, 8, 2);
+    assert(foreign == RefreshAction::Raced);
+    let lease_race = startup_refresh_action(false, true, 7, 7, 2);
+    assert(lease_race == RefreshAction::Retry);
+}
+
+
+pub fn check_startup_refresh_identity_rule(expected: &str, observed: &str)
+    requires expected@ != observed@,
+{
+    let matches = startup_refresh_identity_matches(expected, observed);
+    assert(!matches); // checks startup_refresh_identity_rule with reconciliation_startup_binding_client::check_startup_refresh_identity_rule in reconciliation_loss::startup_refresh_requires_progress_after_publication_conflicts
+    let exact = startup_refresh_identity_matches(expected, expected);
+    assert(exact);
+}
+
+pub fn check_startup_status_ready_rule() {
+    let without_credential = startup_status_ready(SandboxStatus::Active, true, false);
+    assert(!without_credential); // checks startup_status_ready_rule with reconciliation_startup_binding_client::check_startup_status_ready_rule in reconciliation_loss::startup_publication_preserves_readiness_and_the_original_boot
+    let without_installation = startup_status_ready(SandboxStatus::Pausing, false, true);
+    assert(!without_installation);
+    let both = startup_status_ready(SandboxStatus::Active, true, true);
+    assert(both);
+    let reviving = startup_status_ready(SandboxStatus::Reviving, false, false);
+    assert(reviving);
+}
+
+pub fn check_startup_boot_publication_rule() {
+    let already_known = startup_boot_publication(Some("existing"));
+    assert(already_known == Publication::AlreadyObserved); // checks startup_boot_publication_rule with reconciliation_startup_binding_client::check_startup_boot_publication_rule in reconciliation_loss::startup_publication_preserves_readiness_and_the_original_boot
+    let first = startup_boot_publication(None);
+    assert(first == Publication::Published);
+}
 }

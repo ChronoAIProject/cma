@@ -190,3 +190,57 @@ pub fn startup_conflict_step(current: bool, from_publication: bool) -> BindingSt
         BindingStep::AuthorityLost
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub const STARTUP_BINDING_ATTEMPTS: u8 = 3;
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum RefreshAction {
+    Retry,
+    Raced,
+    RevisionChurn,
+}
+
+// Rule — Retry only the original binding; a publication conflict also requires a strictly newer revision.
+#[cfg_attr(verus_keep_ghost, verus_spec(action => ensures startup_refresh_action_rule(from_publication, original_binding, previous_revision, refreshed_revision, attempt, action)))]
+pub fn startup_refresh_action(
+    from_publication: bool,
+    original_binding: bool,
+    previous_revision: u64,
+    refreshed_revision: u64,
+    attempt: u8,
+) -> RefreshAction {
+    let advanced = refreshed_revision > previous_revision;
+    if !original_binding || (from_publication && !advanced) {
+        return RefreshAction::Raced;
+    }
+    if attempt < STARTUP_BINDING_ATTEMPTS {
+        RefreshAction::Retry
+    } else if advanced {
+        RefreshAction::RevisionChurn
+    } else {
+        RefreshAction::Raced
+    }
+}
+
+// Rule — A durable refresh must return exactly the requested Sandbox ID.
+#[cfg_attr(verus_keep_ghost, verus_spec(matches => ensures startup_refresh_identity_rule(expected, observed, matches)))]
+pub fn startup_refresh_identity_matches(expected: &str, observed: &str) -> bool {
+    expected == observed
+}
+
+// Rule — Active and Pausing require both installation and credential readiness before publication.
+#[cfg_attr(verus_keep_ghost, verus_spec(ready => ensures startup_status_ready_rule(status, installed, credential, ready)))]
+pub fn startup_status_ready(status: SandboxStatus, installed: bool, credential: bool) -> bool {
+    !matches!(status, SandboxStatus::Active | SandboxStatus::Pausing) || (installed && credential)
+}
+
+// Rule — A successful recording publishes exactly when the original binding lacked a boot ID.
+#[cfg_attr(verus_keep_ghost, verus_spec(publication => ensures startup_boot_publication_rule(original_boot, publication)))]
+pub fn startup_boot_publication(original_boot: Option<&str>) -> Publication {
+    match original_boot {
+        Some(_) => Publication::AlreadyObserved,
+        None => Publication::Published,
+    }
+}

@@ -104,7 +104,7 @@ impl ScopedBindingStore for MongoBindingPublisher<'_> {
                 runtime.provision_generation == Some(observation.generation)
                     && runtime.boot_id.as_ref() == Some(&observation.status.boot_id)
             })
-            && observation.apply_status(&mut observation.sandbox.clone())?
+            && observation.apply_status()?.0
                 == Publication::AlreadyObserved
         {
             return bound_store_step(STORE_STEP, "unchanged binding", async {
@@ -353,8 +353,7 @@ impl BindingObservation<'_> {
             return Ok(Publication::Superseded);
         }
 
-        let mut next = sandbox.clone();
-        let outcome = self.apply_status(&mut next)?;
+        let (outcome, next) = self.apply_status()?;
         if outcome != Publication::Published {
             return Ok(outcome);
         }
