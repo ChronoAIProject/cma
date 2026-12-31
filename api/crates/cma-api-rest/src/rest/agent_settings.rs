@@ -56,15 +56,6 @@ pub(crate) enum RetainedChoiceWarningView {
     Effort,
 }
 
-impl From<RetainedChoiceWarning> for RetainedChoiceWarningView {
-    fn from(warning: RetainedChoiceWarning) -> Self {
-        match warning {
-            RetainedChoiceWarning::ModelAndEffort => Self::ModelAndEffort,
-            RetainedChoiceWarning::Effort => Self::Effort,
-        }
-    }
-}
-
 impl TryFrom<UpdateAgentSettingsRequest> for AgentSettings {
     type Error = InstanceProblem;
     fn try_from(value: UpdateAgentSettingsRequest) -> Result<Self, Self::Error> {
@@ -158,7 +149,10 @@ pub(crate) async fn read(
         .reads
         .retained_choice_warning(lineage)
         .await?
-        .map(Into::into);
+        .map(|warning| match warning {
+            RetainedChoiceWarning::ModelAndEffort => RetainedChoiceWarningView::ModelAndEffort,
+            RetainedChoiceWarning::Effort => RetainedChoiceWarningView::Effort,
+        });
     if let Some(read) = &read {
         state.reads.validate_configuration_read(read).await?;
     }
