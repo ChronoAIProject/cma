@@ -1,6 +1,6 @@
 --- a/src/sandbox_transactions/image_update_request_rules_spec.rs
 +++ b/src/sandbox_transactions/image_update_request_rules_spec.rs
-@@ -68,5 +68,5 @@
+@@ -84,5 +84,5 @@
  
  pub open spec fn carried_recovery_rule(status: SandboxStatus, carried: bool) -> bool {
 -    carried <==> status is Rotating

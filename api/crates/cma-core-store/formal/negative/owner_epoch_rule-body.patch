@@ -1,6 +1,6 @@
 --- a/src/sandbox_transactions/image_update_request_rules.rs
 +++ b/src/sandbox_transactions/image_update_request_rules.rs
-@@ -213,5 +213,5 @@
+@@ -214,5 +214,5 @@
      match followup_owner_epoch(stored) {
          Some(epoch) => epoch == requested,
 -        None => false,

@@ -1,6 +1,6 @@
 --- a/src/sandbox_transactions/image_update_request_rules_spec.rs
 +++ b/src/sandbox_transactions/image_update_request_rules_spec.rs
-@@ -40,5 +40,5 @@
+@@ -56,5 +56,5 @@
  ) -> bool {
      match original_image {
 -        Some(original_image) if status is Paused => update_names_rule(
