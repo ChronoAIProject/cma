@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/capacity/admission_spec.rs
++++ b/src/agent_sandbox/capacity/admission_spec.rs
+@@ -36,3 +36,3 @@
+ pub open spec fn capacity_deadline_elapsed_rule(observed: Ordering, result: bool) -> bool {
+-    result <==> (observed is Equal || observed is Greater)
++    result <==> (observed is Greater)
+ }

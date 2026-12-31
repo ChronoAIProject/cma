@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/capacity/admission.rs
++++ b/src/agent_sandbox/capacity/admission.rs
+@@ -138,3 +138,3 @@
+ pub fn request_capacity_kind(kind: RuntimeCapacityKind) -> bool {
+-    matches!(kind, RuntimeCapacityKind::Request)
++    matches!(kind, RuntimeCapacityKind::Stream)
+ }

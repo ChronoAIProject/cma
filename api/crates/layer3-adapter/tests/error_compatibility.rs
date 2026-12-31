@@ -178,3 +178,38 @@ fn fence_conflict_requires_exact_status_and_wire_body() {
         AdapterError::Rejected("admission: fixture detail".into())
     );
 }
+
+#[tokio::test]
+async fn nested_continuity_reads_use_reserve_and_failure_is_not_runtime_loss() {
+    use layer3_adapter::agent_sandbox::{
+        RuntimeCapacityAuthority, RuntimeCapacityConfig, RuntimeWorkloadScope,
+    };
+    use RuntimePermitKind::Request;
+    use RuntimeWorkloadClass::{Continuity, Ordinary};
+
+    let authority = RuntimeCapacityAuthority::new(RuntimeCapacityConfig {
+        stream_limit: 3,
+        stream_reserve: 1,
+        request_limit: 3,
+        request_reserve: 1,
+        request_queue_limit: 2,
+        ..Default::default()
+    })
+    .unwrap();
+    let held: Vec<_> = (0..2)
+        .map(|_| authority.try_acquire(Request, Ordinary).unwrap())
+        .collect();
+    let permit = Continuity
+        .scope(authority.acquire_request(Ordinary))
+        .await
+        .unwrap();
+    let failure = Continuity
+        .scope(authority.acquire_request(Ordinary))
+        .await
+        .unwrap_err();
+    assert_eq!(failure.class, Continuity);
+    let error = AdapterError::from(failure).context("reopen");
+    assert!(!error.is_runtime_loss());
+    assert!(matches!(error, AdapterError::RuntimeCapacity(_)));
+    drop((permit, held));
+}

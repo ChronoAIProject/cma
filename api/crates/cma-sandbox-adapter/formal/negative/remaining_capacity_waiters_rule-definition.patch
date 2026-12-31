@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/capacity/admission_spec.rs
++++ b/src/agent_sandbox/capacity/admission_spec.rs
+@@ -48,3 +48,3 @@
+ pub open spec fn remaining_capacity_waiters_rule(previous: usize, result: usize) -> bool {
+-    (previous == 0 && result == 0) || (previous > 0 && result as int + 1 == previous as int)
++    (previous == 0 && result == 0) || (previous > 0 && result as int == previous as int)
+ }

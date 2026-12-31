@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/capacity/admission_spec.rs
++++ b/src/agent_sandbox/capacity/admission_spec.rs
+@@ -31,3 +31,3 @@
+         &&& available > 0
+-        &&& (class is Ordinary ==> available > reserve && queued == 0 && priority == 0)
++        &&& (class is Ordinary ==> available >= reserve && queued == 0 && priority == 0)
+     }

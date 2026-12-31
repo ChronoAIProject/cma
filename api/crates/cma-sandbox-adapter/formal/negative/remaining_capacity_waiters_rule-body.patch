@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/capacity/admission.rs
++++ b/src/agent_sandbox/capacity/admission.rs
+@@ -106,3 +106,3 @@
+     } else {
+-        previous - 1
++        previous
+     }

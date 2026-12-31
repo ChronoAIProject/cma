@@ -273,13 +273,18 @@ async fn retirement_cancels_ownership_negotiation_and_preserves_no_replay() {
 async fn ownership_negotiation_respects_shared_request_and_idle_session_limits() {
     let fixture = fixture().await;
     let endpoint = fixture.endpoint().await;
-    let permits = fixture
-        .transport
-        .native_http_budget
-        .clone()
-        .acquire_many_owned(32)
-        .await
-        .unwrap();
+    let permits: Vec<_> = (0..32)
+        .map(|_| {
+            fixture
+                .transport
+                .runtime_capacity
+                .try_acquire(
+                    crate::agent_sandbox::RuntimePermitKind::Request,
+                    crate::agent_sandbox::RuntimeWorkloadClass::Control,
+                )
+                .unwrap()
+        })
+        .collect();
     let authority = TestAuthority::new(7);
     assert!(matches!(
         scope(authority, fixture.transport.receiver_lease(&endpoint)).await,

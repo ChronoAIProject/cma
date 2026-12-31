@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/capacity/admission_spec.rs
++++ b/src/agent_sandbox/capacity/admission_spec.rs
+@@ -12,3 +12,3 @@
+ ) -> bool {
+-    !result <==> (kind is Request && class is Ordinary && (queued > 0 || priority > 0))
++    !result <==> (kind is Request && class is Ordinary && (queued > 0 && priority > 0))
+ }

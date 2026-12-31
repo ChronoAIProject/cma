@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/capacity/admission.rs
++++ b/src/agent_sandbox/capacity/admission.rs
+@@ -33,3 +33,3 @@
+         || !matches!(class, RuntimeWorkloadClass::Ordinary)
+-        || (queued == 0 && priority == 0)
++        || (queued == 0 || priority == 0)
+ }

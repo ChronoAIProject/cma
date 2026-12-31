@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/capacity/admission.rs
++++ b/src/agent_sandbox/capacity/admission.rs
+@@ -64,3 +64,3 @@
+     if matches!(class, RuntimeWorkloadClass::Ordinary) {
+-        queued == 0 && priority == 0 && available > reserve
++        queued == 0 && priority == 0 && available >= reserve
+     } else {

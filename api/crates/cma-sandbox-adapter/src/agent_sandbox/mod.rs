@@ -1,5 +1,6 @@
 //! Native Sandbox observations.
 
+pub mod capacity;
 pub mod capacity_config_rules;
 pub mod capacity_model;
 pub mod connection;

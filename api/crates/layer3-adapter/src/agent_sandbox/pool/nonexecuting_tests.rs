@@ -272,12 +272,12 @@ async fn nonexecuting_inspection_shares_bounded_capacity_and_never_queues() {
     let (bound, home) = crashed().await;
     let client = client(&bound.fixture, false);
     let clone = client.clone();
-    let permits = client
-        .runtime_requests
-        .clone()
-        .acquire_many_owned(32)
-        .await
-        .unwrap();
+    let permits: Vec<_> = (0..32)
+        .map(|_| client.runtime_capacity.try_acquire(
+            crate::agent_sandbox::RuntimePermitKind::Request,
+            crate::agent_sandbox::RuntimeWorkloadClass::Control,
+        ).unwrap())
+        .collect();
     assert!(matches!(
         clone
             .inspect_nonexecuting_runtime(&bound.runtime, &bound.request, &home)

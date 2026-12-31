@@ -10,6 +10,9 @@ mod acp_credit_evidence;
 #[path = "boundary/archive_attributes.rs"]
 mod archive_attributes;
 
+#[path = "boundary/native_capacity_admission.rs"]
+mod native_capacity_admission;
+
 #[path = "boundary/native_capacity_model.rs"]
 mod native_capacity_model;
 

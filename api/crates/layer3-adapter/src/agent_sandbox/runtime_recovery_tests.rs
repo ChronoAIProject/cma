@@ -153,7 +153,7 @@ impl Fixture {
         .await
         .expect("inspection transport closed after cancellation or completion");
         assert!(!self.task.is_finished(), "fixture task failed");
-        assert_eq!(self.client.runtime_requests.available_permits(), 32);
+        assert_eq!(self.client.runtime_capacity.available_requests(), 32);
     }
 }
 
@@ -375,13 +375,12 @@ async fn recovery_command_bounds_input_and_argv_and_refuses_capacity_without_kub
             Err(AdapterError::Rejected(_))
         ));
     }
-    let permits = fixture
-        .client
-        .runtime_requests
-        .clone()
-        .acquire_many_owned(32)
-        .await
-        .unwrap();
+    let permits: Vec<_> = (0..32)
+        .map(|_| fixture.client.runtime_capacity.try_acquire(
+            crate::agent_sandbox::RuntimePermitKind::Request,
+            crate::agent_sandbox::RuntimeWorkloadClass::Control,
+        ).unwrap())
+        .collect();
     let clone = fixture.client.clone();
     assert!(matches!(
         clone.run_recovery_command(&handle(), &command()).await,
@@ -399,7 +398,7 @@ async fn recovery_command_cancellation_aborts_exec_and_returns_shared_request_ca
     let task =
         tokio::spawn(async move { client.run_recovery_command(&handle(), &command()).await });
     fixture.wait_for(&fixture.state.executions).await;
-    assert_eq!(fixture.client.runtime_requests.available_permits(), 31);
+    assert_eq!(fixture.client.runtime_capacity.available_requests(), 31);
     task.abort();
     assert!(task.await.unwrap_err().is_cancelled());
     fixture.drained().await;

@@ -10,6 +10,7 @@ mod metadata_authority;
 mod metadata_freshness;
 mod metadata_token;
 mod metric_controller;
+mod native_capacity_admission;
 mod native_capacity_model;
 mod native_connection_retry;
 mod native_pod_tracking;
