@@ -1,0 +1,9 @@
+--- a/src/agent_ownership/batch_observation_spec.rs
++++ b/src/agent_ownership/batch_observation_spec.rs
+@@ -17,4 +17,5 @@
+ ) -> bool {
+-    &&& (result is Reconcile <==>
++    &&& ((result is Reconcile <==>
+         (observed matches BatchReadObservation::Read { remaining_ns, .. } && remaining_ns > 0))
++        || (observed matches BatchReadObservation::Read { remaining_ns, .. } && remaining_ns == 0))
+     &&& (result matches BatchReadPlan::Reconcile(leases) ==>

@@ -1,0 +1,7 @@
+--- a/src/agent_ownership/batch_observation.rs
++++ b/src/agent_ownership/batch_observation.rs
+@@ -57,3 +57,3 @@
+             remaining_ns,
+-        } if lease_span_is_live(remaining_ns) => BatchReadPlan::Reconcile(leases),
++        } if remaining_ns >= 0 => BatchReadPlan::Reconcile(leases),
+         BatchReadObservation::StoreError(error)

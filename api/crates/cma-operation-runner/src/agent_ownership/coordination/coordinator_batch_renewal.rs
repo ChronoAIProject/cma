@@ -5,10 +5,13 @@ use super::super::{
 use super::heartbeat::RenewalHeartbeat;
 use super::renewal::renewal_obsolete;
 use super::*;
+use crate::agent_ownership::batch_observation::{
+    batch_observation_plan, member_has_batch_capacity, BatchReadObservation, BatchReadPlan,
+};
 use crate::ownership::{
-    batch_readback_action, lifecycle_confirmation_valid, lifecycle_renewal_due,
-    lifecycle_watch_action, same_lifecycle_claim, BatchReadbackAction, BatchReadbackEvidence,
-    BatchReadbackMode, LifecycleClaimFrame, LifecycleWatchAction,
+    batch_readback_action, lease_span_is_live, lifecycle_confirmation_valid, lifecycle_renewal_due,
+    lifecycle_watch_action, same_lifecycle_claim, same_owner, BatchReadbackAction,
+    BatchReadbackEvidence, BatchReadbackMode, LifecycleClaimFrame, LifecycleWatchAction,
 };
 use futures_util::stream::FuturesUnordered;
 
@@ -40,12 +43,12 @@ impl OwnershipCoordinator {
         let renew_by = now + Duration::from_millis(DEFAULT_LEASE_MS / 2);
         let mut observe_only = self.contains_failures()
             && episode.is_none()
-            && heartbeat.member_deadline >= store_until + FINAL_HEARTBEAT_WINDOW
+            && !lease_span_is_live(remaining_ns(
+                store_until + FINAL_HEARTBEAT_WINDOW,
+                heartbeat.member_deadline,
+            ))
             && self.store.supports_batch_observation()
-            && heartbeat.membership.members.iter().any(|member| {
-                member.instance_id == self.instance_id
-                    && member.max_owned_agents as usize >= owned.len()
-            });
+            && member_has_batch_capacity(&heartbeat.membership, &self.instance_id, owned.len());
         for owner in owned {
             if self.contains_failures() {
                 if let Some(error) = owner
@@ -65,7 +68,7 @@ impl OwnershipCoordinator {
             {
                 owners.push(owner);
                 until = until.min(owner_until);
-                observe_only &= owner_until > renew_by;
+                observe_only &= lease_span_is_live(remaining_ns(owner_until, renew_by));
             }
         }
 
@@ -89,7 +92,7 @@ impl OwnershipCoordinator {
             .await
     }
 
-    // formal: blocked — Observe durable custody and sample the live Tokio deadline before applying the readback decision. | unconfirmed_batch_preserves_only_the_original_live_grants_without_replaying
+    // formal: core — Read the Store under the original cutoff, apply the checked read plan, and feed exact token and deadline evidence into batch_readback_action. | agent_ownership::batch_observation::batch_observation_plan
     async fn maintain_batch(
         &self,
         owners: Vec<&Arc<Authority>>,
@@ -109,21 +112,27 @@ impl OwnershipCoordinator {
                 BatchOutcome::Unconfirmed => BatchReadbackMode::ConfirmUnacknowledgedWrite,
             }
         };
-        if Instant::now() >= until {
+        if !lease_span_is_live(remaining_ns(until, Instant::now())) {
             return self.cancel_unconfirmed(&owners, "renewal_call_timeout");
         }
 
         let tokens: Vec<_> = owners.iter().map(|owner| owner.token.clone()).collect();
-        let observed =
+        let observation =
             match tokio::time::timeout_at(until, self.store.observe_renewal_batch(&tokens)).await {
-                Ok(Ok(observed)) if Instant::now() < until => observed,
-                Ok(Err(error)) if !matches!(error, OwnershipError::Unavailable(_)) => {
-                    return Err(error)
-                }
-                _ => {
-                    return self.cancel_unconfirmed(&owners, "renewal_readback_unavailable");
-                }
+                Ok(Ok(leases)) => BatchReadObservation::Read {
+                    leases,
+                    remaining_ns: remaining_ns(until, Instant::now()),
+                },
+                Ok(Err(error)) => BatchReadObservation::StoreError(error),
+                Err(_) => BatchReadObservation::TimedOut,
             };
+        let observed = match batch_observation_plan(observation) {
+            BatchReadPlan::Reconcile(leases) => leases,
+            BatchReadPlan::Refuse(error) => return Err(error),
+            BatchReadPlan::Contain => {
+                return self.cancel_unconfirmed(&owners, "renewal_readback_unavailable");
+            }
+        };
         let by_agent: BTreeMap<_, _> = observed
             .iter()
             .map(|lease| (&lease.token.agent_id, lease))
@@ -133,7 +142,7 @@ impl OwnershipCoordinator {
         for owner in owners {
             let observed_until = by_agent
                 .get(&owner.token.agent_id)
-                .filter(|lease| lease.token == owner.token)
+                .filter(|lease| same_owner(owner.token.identity(), lease.token.identity()))
                 .and_then(|lease| heartbeat.lease_deadline(lease).ok());
             let evidence = match observed_until {
                 None => BatchReadbackEvidence::Missing,
@@ -183,7 +192,7 @@ impl OwnershipCoordinator {
         heartbeat: &RenewalHeartbeat,
     ) -> Result<BatchOutcome, OwnershipError> {
         let started = Instant::now();
-        if started >= until {
+        if !lease_span_is_live(remaining_ns(until, started)) {
             self.cancel_unconfirmed(owners, "renewal_call_timeout")?;
             return Ok(BatchOutcome::Settled);
         }
@@ -245,7 +254,7 @@ impl OwnershipCoordinator {
             Ok(Err(OwnershipError::Unavailable(_)))
                 if self.contains_failures()
                     && self.store.supports_batch_observation()
-                    && Instant::now() < until =>
+                    && lease_span_is_live(remaining_ns(until, Instant::now())) =>
             {
                 Ok(BatchOutcome::Unconfirmed)
             }

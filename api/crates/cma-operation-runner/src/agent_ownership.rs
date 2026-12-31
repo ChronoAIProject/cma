@@ -3,6 +3,7 @@
 pub mod acquisition_locks;
 pub mod acquisition_ops;
 pub mod batch_commit;
+pub mod batch_observation;
 pub mod cleanup_pacing;
 pub mod coordinator_lifecycle;
 pub mod coordinator_reconciliation;

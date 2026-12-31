@@ -345,3 +345,6 @@ mod incarnation;
 
 #[path = "ownership/renewal_settlement.rs"]
 mod renewal_settlement;
+
+#[path = "ownership/batch_observation.rs"]
+mod batch_observation;
