@@ -151,3 +151,35 @@ async fn native_cleanup_precedes_optional_volume_absence() {
     assert_eq!(result, Err(HomeAbsenceError::CustodyLost));
     assert_eq!(*events.borrow(), ["provider cleanup"]);
 }
+
+#[test]
+fn dispatched_home_preserves_the_original_target_and_acknowledgment() {
+    let original = String::from("original");
+    let confirmed = DispatchedHomeTarget::<&String, &String>::Confirmed(&original);
+    assert_eq!(
+        dispatched_home_route(confirmed, false),
+        DispatchedHomeRoute::Refuse,
+    );
+    let confirmed = DispatchedHomeTarget::<&String, &String>::Confirmed(&original);
+    let DispatchedHomeRoute::ReadFailedCreate(home) = dispatched_home_route(confirmed, true) else {
+        panic!("the original Home debt uses its failed Create lookup");
+    };
+    assert!(std::ptr::eq(home, &original));
+    let dispatched = DispatchedHomeTarget::<&String, &String>::Dispatched(&original);
+    let DispatchedHomeRoute::Known(home) = dispatched_home_route(dispatched, false) else {
+        panic!("the acknowledged dispatch is used directly");
+    };
+    assert!(std::ptr::eq(home, &original));
+    assert_eq!(
+        dispatched_home_route(DispatchedHomeTarget::<&String, &String>::Reservation, true),
+        DispatchedHomeRoute::Refuse,
+    );
+    assert_eq!(
+        home_delete_dispatch(None::<&String>),
+        HomeDeleteDispatch::RequestAndCheckpoint,
+    );
+    let HomeDeleteDispatch::Reuse(ack) = home_delete_dispatch(Some(&original)) else {
+        panic!("the original stored acknowledgement is reused");
+    };
+    assert!(std::ptr::eq(ack, &original));
+}

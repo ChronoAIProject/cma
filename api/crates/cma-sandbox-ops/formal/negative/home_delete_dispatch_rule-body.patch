@@ -1,0 +1,9 @@
+--- a/src/outbox_home_rules.rs
++++ b/src/outbox_home_rules.rs
+@@ -117,5 +117,5 @@
+ pub fn home_delete_dispatch<A>(retained: Option<A>) -> HomeDeleteDispatch<A> {
+     match retained {
+-        Some(receipt) => HomeDeleteDispatch::Reuse(receipt),
++        Some(_) => HomeDeleteDispatch::RequestAndCheckpoint,
+         None => HomeDeleteDispatch::RequestAndCheckpoint,
+     }

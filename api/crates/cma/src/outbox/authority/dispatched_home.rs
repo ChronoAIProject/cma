@@ -2,7 +2,8 @@
 use super::*;
 use crate::store::outbox_debts::DebtPayload;
 use cma_sandbox_ops::outbox_home_rules::{
-    home_delete_ack, home_delete_finality, home_dispatch_authority,
+    dispatched_home_route, home_delete_ack, home_delete_dispatch, home_delete_finality,
+    home_dispatch_authority, DispatchedHomeRoute, DispatchedHomeTarget, HomeDeleteDispatch,
 };
 use layer3_adapter::HomeVolumeStore;
 
@@ -18,8 +19,13 @@ pub(super) async fn release(
     require_current(current)?;
     let failed;
     let target = match target {
-        HomeReleaseTarget::Dispatched(target) => target.as_ref(),
-        HomeReleaseTarget::Confirmed(home) if matches!(debt.payload, DebtPayload::Home(_)) => {
+        HomeReleaseTarget::Dispatched(target) => DispatchedHomeTarget::Dispatched(target.as_ref()),
+        HomeReleaseTarget::Confirmed(home) => DispatchedHomeTarget::Confirmed(home.as_ref()),
+        HomeReleaseTarget::Reservation(_) => DispatchedHomeTarget::Reservation,
+    };
+    let target = match dispatched_home_route(target, matches!(debt.payload, DebtPayload::Home(_))) {
+        DispatchedHomeRoute::Known(target) => target,
+        DispatchedHomeRoute::ReadFailedCreate(home) => {
             failed = store
                 .failed_create_home_dispatch(debt, home)
                 .await
@@ -27,7 +33,7 @@ pub(super) async fn release(
                 .ok_or_else(proof_unavailable)?;
             &failed
         }
-        _ => return Err(proof_unavailable()),
+        DispatchedHomeRoute::Refuse => return Err(proof_unavailable()),
     };
     let (original, delete) = store
         .dispatched_home_receipts(debt, target)
@@ -42,13 +48,15 @@ pub(super) async fn release(
         return Err(mismatch());
     }
     require_current(current)?;
-    let needs_checkpoint = delete.is_none();
-    let delete = match delete {
-        Some(delete) => delete,
-        None => storage
-            .delete_original_home(&original, &debt.debt_key)
-            .await
-            .map_err(|_| proof_unavailable())?,
+    let (delete, needs_checkpoint) = match home_delete_dispatch(delete) {
+        HomeDeleteDispatch::Reuse(delete) => (delete, false),
+        HomeDeleteDispatch::RequestAndCheckpoint => (
+            storage
+                .delete_original_home(&original, &debt.debt_key)
+                .await
+                .map_err(|_| proof_unavailable())?,
+            true,
+        ),
     };
     if !home_delete_ack(
         delete.validate().is_ok(),

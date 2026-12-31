@@ -56,4 +56,23 @@ pub fn check_home_delete_finality_rule() {
     let foreign_ack = home_delete_finality(true, false);
     assert(!foreign_ack); // checks home_delete_finality_rule with outbox_home_client::check_home_delete_finality_rule in outbox_home::home_delete_finality_rule
 }
+
+
+pub fn check_dispatched_home_route_rule(home: u64) {
+    let forbidden = dispatched_home_route(DispatchedHomeTarget::<u64, u64>::Confirmed(home), false);
+    assert(forbidden == DispatchedHomeRoute::Refuse); // checks dispatched_home_route_rule with outbox_home_client::check_dispatched_home_route_rule in outbox_home::dispatched_home_preserves_the_original_target_and_acknowledgment
+    let failed = dispatched_home_route(DispatchedHomeTarget::<u64, u64>::Confirmed(home), true);
+    assert(failed == DispatchedHomeRoute::ReadFailedCreate(home));
+    let direct = dispatched_home_route(DispatchedHomeTarget::<u64, u64>::Dispatched(home), false);
+    assert(direct == DispatchedHomeRoute::Known(home));
+    let reservation = dispatched_home_route(DispatchedHomeTarget::<u64, u64>::Reservation, true);
+    assert(reservation == DispatchedHomeRoute::Refuse);
+}
+
+pub fn check_home_delete_dispatch_rule(original: u64) {
+    let retained = home_delete_dispatch(Some(original));
+    assert(retained == HomeDeleteDispatch::Reuse(original)); // checks home_delete_dispatch_rule with outbox_home_client::check_home_delete_dispatch_rule in outbox_home::dispatched_home_preserves_the_original_target_and_acknowledgment
+    let missing = home_delete_dispatch(None::<u64>);
+    assert(missing == HomeDeleteDispatch::RequestAndCheckpoint);
+}
 }

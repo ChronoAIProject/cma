@@ -1,0 +1,9 @@
+--- a/src/outbox_home_rules.rs
++++ b/src/outbox_home_rules.rs
+@@ -99,5 +99,5 @@
+     match target {
+         DispatchedHomeTarget::Dispatched(target) => DispatchedHomeRoute::Known(target),
+-        DispatchedHomeTarget::Confirmed(home) if home_debt => {
++        DispatchedHomeTarget::Confirmed(home) => {
+             DispatchedHomeRoute::ReadFailedCreate(home)
+         }

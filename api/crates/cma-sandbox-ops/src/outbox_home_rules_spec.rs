@@ -23,4 +23,27 @@ pub open spec fn home_delete_ack_rule(valid: bool, original: bool, debt: bool, r
 pub open spec fn home_delete_finality_rule(valid: bool, exact_ack: bool, result: bool) -> bool {
     result <==> (valid && exact_ack)
 }
+
+pub open spec fn dispatched_home_route_rule<D, C>(
+    target: DispatchedHomeTarget<D, C>, home_debt: bool, route: DispatchedHomeRoute<D, C>,
+) -> bool {
+    match target {
+        DispatchedHomeTarget::Dispatched(original) => route == DispatchedHomeRoute::Known(original),
+        DispatchedHomeTarget::Confirmed(original) => {
+            if home_debt { route == DispatchedHomeRoute::ReadFailedCreate(original) }
+            else { route is Refuse }
+        },
+        DispatchedHomeTarget::Reservation => route is Refuse,
+    }
+}
+
+pub open spec fn home_delete_dispatch_rule<A>(
+    retained: Option<A>, action: HomeDeleteDispatch<A>,
+) -> bool {
+    match action {
+        HomeDeleteDispatch::Reuse(receipt) => retained == Some(receipt),
+        HomeDeleteDispatch::RequestAndCheckpoint => retained is None,
+    }
+}
+
 }

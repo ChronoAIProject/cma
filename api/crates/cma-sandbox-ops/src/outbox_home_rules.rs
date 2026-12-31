@@ -73,3 +73,50 @@ pub fn home_delete_ack(valid: bool, original: bool, debt: bool) -> bool {
 pub fn home_delete_finality(valid: bool, exact_ack: bool) -> bool {
     valid && exact_ack
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum DispatchedHomeTarget<D, C> {
+    Dispatched(D),
+    Confirmed(C),
+    Reservation,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum DispatchedHomeRoute<D, C> {
+    Known(D),
+    ReadFailedCreate(C),
+    Refuse,
+}
+
+// Rule — Reuse the original dispatch, or look up a failed Create only for a confirmed Home debt.
+#[cfg_attr(verus_keep_ghost, verus_spec(route => ensures dispatched_home_route_rule(target, home_debt, route)))]
+pub fn dispatched_home_route<D, C>(
+    target: DispatchedHomeTarget<D, C>,
+    home_debt: bool,
+) -> DispatchedHomeRoute<D, C> {
+    match target {
+        DispatchedHomeTarget::Dispatched(target) => DispatchedHomeRoute::Known(target),
+        DispatchedHomeTarget::Confirmed(home) if home_debt => {
+            DispatchedHomeRoute::ReadFailedCreate(home)
+        }
+        _ => DispatchedHomeRoute::Refuse,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum HomeDeleteDispatch<A> {
+    Reuse(A),
+    RequestAndCheckpoint,
+}
+
+// Rule — Reuse the complete durable DELETE acknowledgment; only an absent acknowledgment requests a new checkpoint.
+#[cfg_attr(verus_keep_ghost, verus_spec(action => ensures home_delete_dispatch_rule(retained, action)))]
+pub fn home_delete_dispatch<A>(retained: Option<A>) -> HomeDeleteDispatch<A> {
+    match retained {
+        Some(receipt) => HomeDeleteDispatch::Reuse(receipt),
+        None => HomeDeleteDispatch::RequestAndCheckpoint,
+    }
+}
