@@ -85,9 +85,29 @@ fn mint_response_must_exactly_match_requested_authority() {
         "1f92fc98e29788845238ad07f43cd70c02767216a830711ce1384e787cb48557"
     );
 
+    assert!(minted.matches_grant(&["service-b".into(), " service-a ".into()], &[]));
+    assert!(!minted.matches_grant(
+        &["service-b".into(), "service-a".into()],
+        &["node-a".into()]
+    ));
+    assert!(!minted.matches_grant(&["service-a".into(), "service-a".into()], &[]));
+
+    let expected = ["service-a".into(), "service-b".into()];
     let mut open = valid_response();
     open.allow_all_services = true;
-    assert!(minted_key_from_response(open, &["service-a".into()], &[], expiry).is_none());
+    assert!(minted_key_from_response(open, &expected, &[], expiry).is_none());
+
+    let mut open = valid_response();
+    open.allow_all_nodes = true;
+    assert!(minted_key_from_response(open, &expected, &[], expiry).is_none());
+
+    let mut open = valid_response();
+    open.allow_auto_connected_services = true;
+    assert!(minted_key_from_response(open, &expected, &[], expiry).is_none());
+
+    let mut wrong_node = valid_response();
+    wrong_node.allowed_node_ids = vec!["node-b".into()];
+    assert!(minted_key_from_response(wrong_node, &expected, &["node-a".into()], expiry).is_none());
 }
 
 #[test]

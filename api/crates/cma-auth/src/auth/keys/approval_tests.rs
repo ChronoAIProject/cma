@@ -91,7 +91,12 @@ fn proxy_approval_requires_current_personal_key_detail() {
     for (field, value) in [
         ("id", json!("another")),
         ("credential_source", json!({"type":"org"})),
+        (
+            "credential_source",
+            json!({"type":"personal","unexpected":true}),
+        ),
         ("scopes", json!("read")),
+        ("scopes", json!("read proxy:write")),
         ("purpose", json!("scheduled")),
         ("is_active", json!(false)),
         ("state_version", json!(0)),
