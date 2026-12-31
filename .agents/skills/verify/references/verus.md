@@ -149,6 +149,30 @@ sorted, comma-separated legacy model IDs covering that crate. Use `-` when
 no model covers it. Keep the acceptance entry with the corresponding proof,
 test and charter changes.
 
+An architect-confirmed library boundary can retain its `formal: blocked`
+marker in an accepted crate. Record it in
+`api/formal/accepted-library-boundaries.tsv` using the following ordered tab-separated columns, `crate`, `function`, `file`, `fingerprint`, `reason`, and `review`.
+Use the exact compiler function identity and repository-relative source path.
+The fingerprint is the lowercase SHA-256 of the UTF-8 compiler inventory
+fingerprint used by `proof_pipeline.marked`. Copy the exact marker reason and
+cite the architect's recorded disposition in `review`. Include one row per
+function. Remove or renew a record when the reviewed source or reason changes.
+An exception remains in the unproved inventory and participates in all three
+ratchet counts. It satisfies only the accepted crate's blocked-row gate.
+Keep the same registered boundary test and independent evidence.
+
+A separate named delegation review can close the review request produced by
+an exact one-crate self-comparison when the same compiler route appears on
+both sides. Commit `api/formal/reviewed-delegations.tsv` with the ordered TSV
+columns `crate`, `function`, `file`, `source`, `product`, `delegation`, and
+`review`. Cite the original reviewed source commit and the architect's
+review. Generate `product` using `delegation_receipts.product_fingerprint`
+on that commit. Generate `delegation` using `delegation_fingerprint` on each
+review item emitted by that exact self-comparison. The inventory and boundary
+results report matching records in `reviewed_delegations`. A changed source,
+route, or cross-tree comparison still requests the ordinary review. Proofs,
+controls and native tests still run with their existing checks.
+
 The verifier runs whole bodies and links clients through library targets.
 A binary's deciding code needs a library target for verified external clients
 and open-code witnesses. Cargo still inventories binary targets.
