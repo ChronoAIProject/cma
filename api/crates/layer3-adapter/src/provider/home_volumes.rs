@@ -39,7 +39,7 @@ pub struct PersistentHomeVolumes {
 }
 
 impl PersistentHomeVolumes {
-    // formal: core — Validate the typed request, then translate the provider inventory result. | cma_sandbox_adapter::home_native_recovery_policy::native_home_recovery_page
+    // formal: blocked — Validate the typed request, then translate the provider inventory result. | Kubernetes inventory and typed Home validation | The Adapter recovery uses native_home_recovery_page on the original cursor and checks every observed claim with the supplied validator. | agent_sandbox::pool::recovery_tests::lost_attachment_recovers_original_disk_after_claim_and_seed_disappear
     pub(crate) async fn recover_native_claim(
         claims: &Api<PersistentVolumeClaim>,
         namespace: &str,
@@ -428,7 +428,7 @@ impl HomeVolumeInventoryCursor {
 
 #[async_trait::async_trait]
 impl crate::InventoryCursor<HomeVolumeAttachment> for HomeVolumeInventoryCursor {
-    // formal: core — Obtain the timed provider inventory page and apply typed claim validation. | cma_sandbox_adapter::home_inventory_policy::durable_home_cursor
+    // formal: blocked — Obtain the timed provider inventory page and apply typed claim validation. | Kubernetes LIST and Tokio timeout | Pass the original provider page to the checked cursor and validate each claim using its recorded request and receipt. | provider::home_volumes::tests::durable_home_cursor_retries_the_same_page_after_partial_validation
     async fn advance(&mut self) -> Result<Option<Vec<HomeVolumeAttachment>>> {
         use crate::inventory_cursor::{request, Child};
 

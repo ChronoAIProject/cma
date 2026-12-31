@@ -9,7 +9,7 @@ use cma_sandbox_adapter::home_original_claim::{
 };
 
 impl PersistentHomeVolumes {
-    // formal: core — Require a live claim before verifying its typed receipt. | cma_sandbox_adapter::home_creation_policy::home_recovered_claim_allowed
+    // formal: blocked — Require a live claim before verifying its typed receipt. | Kubernetes claim metadata and typed Home receipt | Send the observed deletion timestamp to home_recovered_claim_allowed before checking the receipt. | provider::home_volumes::original_claim::tests::original_home_refuses_incomplete_or_releasing_claim_evidence
     pub(super) fn recovered_claim(
         &self,
         request: &HomeVolumeRequest,
@@ -23,7 +23,7 @@ impl PersistentHomeVolumes {
         self.receipt(request, claim)
     }
 
-    // formal: core — Prepare the original request and issue a receipt only from verified acknowledgement. | cma_sandbox_adapter::home_creation_policy::home_receipt_route
+    // formal: blocked — Prepare the original request and issue a receipt only from verified acknowledgement. | Kubernetes Create and original Home receipt | Use home_claim_route and home_receipt_route for the observed claim and original acknowledgement. | provider::home_volumes::original_claim::tests::original_home_creation_requires_actual_post_acknowledgement
     pub(super) async fn plan_claim<'a>(
         &'a self,
         request: &'a HomeVolumeRequest,
