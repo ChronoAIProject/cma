@@ -105,6 +105,23 @@ pub open spec fn inbox_read_all_result(
     }
 }
 
+pub open spec fn inbox_read_all_write_result(
+    subject: InboxSubject<'_>, through: InboxPositions, result: Option<InboxReadAllWrite<'_>>,
+) -> bool {
+    if through.administrator <= i64::MAX as u64 && through.personal <= i64::MAX as u64 {
+        &&& result is Some
+        &&& result->Some_0.subject@ == inbox_subject_value(subject)@
+        &&& result->Some_0.streams@[0].through_field@ == "read_through"@
+        &&& result->Some_0.streams@[0].sparse_field@ == "position"@
+        &&& result->Some_0.streams@[0].through as int == through.administrator as int
+        &&& result->Some_0.streams@[1].through_field@ == "personal_read_through"@
+        &&& result->Some_0.streams@[1].sparse_field@ == "personal_number"@
+        &&& result->Some_0.streams@[1].through as int == through.personal as int
+    } else {
+        result is None
+    }
+}
+
 pub open spec fn inbox_page_snapshot_result(
     subject: InboxSubject<'_>, committed: InboxPositions, requested: Option<InboxSnapshot<'_>>,
     result: Option<InboxPositions>,

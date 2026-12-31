@@ -1995,41 +1995,64 @@ async fn automatic_arrival_after_page_remains_unread() {
 #[tokio::test]
 #[ignore = "requires a disposable MongoDB replica set"]
 async fn notification_order_uses_mongo_commit_time_across_transactions() {
-    use cma_notifications::store::NotificationCommitOrder;
+    use cma_notifications::{inbox::plan_inbox_subject, store::NotificationCommitOrder};
     use mongodb::bson::Timestamp;
 
-    let (client, database, _) = automatic_notice_fixture().await;
+    let (client, database, _, inbox) = automatic_read_fixture().await;
     let notices = database.collection::<Document>("notifications");
     let order = NotificationCommitOrder::new(&database);
     order.prepare().await.unwrap();
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_millis() as i64;
+    let item = |id: &str, position: i64, requested_at: i64| {
+        doc! {
+            "_id": id, "position": position, "sender": "admin",
+            "audience": { "kind": "direct", "value": "recipient" },
+            "text": id, "created_at": DateTime::from_millis(requested_at),
+            "expires_at": DateTime::from_millis(now + 60_000), "withdrawn": false,
+        }
+    };
+
     let mut starts_first = client.start_session().await.unwrap();
     let mut starts_later = client.start_session().await.unwrap();
     starts_first.start_transaction().await.unwrap();
     notices
-        .insert_one(
-            doc! { "_id": "commit-later", "audience": { "kind": "broadcast" },
-            "created_at": DateTime::from_millis(1_000) },
-        )
+        .insert_one(item("commit-later", 3, now - 2_000))
         .session(&mut starts_first)
         .await
         .unwrap();
     starts_later.start_transaction().await.unwrap();
     notices
-        .insert_one(
-            doc! { "_id": "commit-first", "audience": { "kind": "broadcast" },
-            "created_at": DateTime::from_millis(2_000) },
-        )
+        .insert_many([
+            item("commit-first-z", 1, now - 1_000),
+            item("commit-first-a", 2, now - 1_000),
+        ])
         .session(&mut starts_later)
         .await
         .unwrap();
     starts_later.commit_transaction().await.unwrap();
     starts_first.commit_transaction().await.unwrap();
+    notices
+        .insert_one(doc! { "_id": "inbox_sequence", "position": 3_i64 })
+        .await
+        .unwrap();
     order.index_batch().await.unwrap();
-    let stamp = |row: Document| -> Timestamp { row.get_timestamp("commit_order").unwrap() };
+
+    let stamp = |row: &Document| -> Timestamp { row.get_timestamp("commit_order").unwrap() };
     let later = notice_by_id(&notices, "commit-later").await;
-    let first = notice_by_id(&notices, "commit-first").await;
+    let first_z = notice_by_id(&notices, "commit-first-z").await;
+    let first_a = notice_by_id(&notices, "commit-first-a").await;
     assert_eq!(later.get_str("inbox_id").unwrap(), "commit-later");
-    assert!(stamp(later) > stamp(first));
+    assert!(stamp(&later) > stamp(&first_z));
+    assert_eq!(stamp(&first_z), stamp(&first_a));
+
+    let owner = plan_inbox_subject("recipient", "recipient", CredentialClass::Key).unwrap();
+    let page = inbox.list(owner, None, now).await.unwrap();
+    let ids: Vec<_> = page.items.iter().map(|entry| entry.id.as_str()).collect();
+    assert_eq!(ids, ["commit-later", "commit-first-z", "commit-first-a"]);
+    assert_eq!(page.unread_count, 3);
     database.drop().await.unwrap();
 }
 

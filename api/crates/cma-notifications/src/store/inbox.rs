@@ -21,8 +21,8 @@ use super::{
 use crate::{
     inbox::{
         inbox_unread, plan_inbox_item, plan_inbox_page_snapshot, plan_inbox_read_all,
-        plan_inbox_selection, InboxItem, InboxPositions, InboxSelection, InboxSnapshot,
-        InboxSubject,
+        plan_inbox_read_all_write, plan_inbox_selection, InboxItem, InboxPositions, InboxSelection,
+        InboxSnapshot, InboxSubject,
     },
     rules::{
         plan_admin_presentation_write, retained_item_audience, Audience, Registration, Visibility,
@@ -344,7 +344,7 @@ impl MongoInbox {
         }
     }
 
-    // formal: core — Apply the owner-bound paired maximum and prune the covered sparse marks in the same transaction. | crate::inbox::plan_inbox_read_all
+    // formal: core — Apply the owner-bound paired maximum and prune the covered sparse marks in the same transaction. | crate::inbox::plan_inbox_read_all_write
     async fn mark_all_in_session(
         &self,
         owner: InboxSubject<'_>,
@@ -355,15 +355,19 @@ impl MongoInbox {
         notification_write_admission(self.authority.fence(subject, session).await)?;
         let prior = self.read_through(subject, session).await?;
         let committed = self.committed_positions(subject, session).await?;
-        let boundary =
+        let through =
             plan_inbox_read_all(owner, prior, snapshot, committed).ok_or(SendError::Invalid)?;
+        let write = plan_inbox_read_all_write(owner, through).ok_or(SendError::Corrupt)?;
+        let mut maxima = Document::new();
+        let sparse = write.streams.map(|stream| {
+            maxima.insert(stream.through_field, stream.through);
+            doc! { (stream.sparse_field): { "$lte": stream.through } }
+        });
         self.store
             .read_state
             .update_one(
-                doc! { "_id": { "subject": owner.subject() } },
-                doc! { "$max": { "read_through": boundary.administrator as i64,
-                "personal_read_through": boundary.personal as i64 },
-                "$setOnInsert": { "subject": owner.subject() } },
+                doc! { "_id": { "subject": write.subject } },
+                doc! { "$max": maxima, "$setOnInsert": { "subject": write.subject } },
             )
             .upsert(true)
             .session(&mut *session)
@@ -371,11 +375,7 @@ impl MongoInbox {
         self.store
             .read_state
             .delete_many(doc! {
-                "subject": owner.subject(), "item": { "$exists": true },
-                "$or": [
-                    { "position": { "$lte": boundary.administrator as i64 } },
-                    { "personal_number": { "$lte": boundary.personal as i64 } },
-                ],
+                "subject": write.subject, "item": { "$exists": true }, "$or": sparse.to_vec(),
             })
             .session(session)
             .await?;

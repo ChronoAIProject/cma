@@ -158,6 +158,46 @@ pub fn plan_inbox_read_all(
     })
 }
 
+/// One matched read-state field and its sparse position field.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct InboxReadStream {
+    pub through_field: &'static str,
+    pub sparse_field: &'static str,
+    pub through: i64,
+}
+
+/// The subject and two streams to write and prune in the same transaction.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct InboxReadAllWrite<'a> {
+    pub subject: &'a str,
+    pub streams: [InboxReadStream; 2],
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures inbox_read_all_write_result(subject, through, result)))]
+pub fn plan_inbox_read_all_write<'a>(
+    subject: InboxSubject<'a>,
+    through: InboxPositions,
+) -> Option<InboxReadAllWrite<'a>> {
+    if through.administrator > i64::MAX as u64 || through.personal > i64::MAX as u64 {
+        return None;
+    }
+    Some(InboxReadAllWrite {
+        subject: subject.0,
+        streams: [
+            InboxReadStream {
+                through_field: "read_through",
+                sparse_field: "position",
+                through: through.administrator as i64,
+            },
+            InboxReadStream {
+                through_field: "personal_read_through",
+                sparse_field: "personal_number",
+                through: through.personal as i64,
+            },
+        ],
+    })
+}
+
 /// Keep the original snapshot when a recipient continues paging.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures inbox_page_snapshot_result(subject, committed, requested, result)))]
 pub fn plan_inbox_page_snapshot(
