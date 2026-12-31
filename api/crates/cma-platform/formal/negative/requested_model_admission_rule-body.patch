@@ -1,0 +1,7 @@
+--- a/src/budget/request_model.rs
++++ b/src/budget/request_model.rs
+@@ -57,3 +57,3 @@
+             self.input_overhead_tokens,
+-            !first.is_whitespace() && !last.is_whitespace(),
++            !first.is_whitespace() || !last.is_whitespace(),
+         )

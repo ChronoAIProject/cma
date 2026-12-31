@@ -1,0 +1,8 @@
+--- a/src/budget/request_model_spec.rs
++++ b/src/budget/request_model_spec.rs
+@@ -42,3 +42,4 @@
+         && 1 <= overhead <= 1_048_576;
+-    result == if allowed { Ok(()) } else { Err(BudgetError::InvalidPolicy) }
++    (result == if allowed { Ok(()) } else { Err(BudgetError::InvalidPolicy) })
++        || (overhead == 0 && result == Ok(()))
+ }

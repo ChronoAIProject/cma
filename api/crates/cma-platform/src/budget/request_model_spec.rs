@@ -32,4 +32,15 @@ pub open spec fn request_quote_rule(
     }
 }
 
+pub open spec fn requested_model_admission_rule(
+    name: Seq<char>, overhead: u64, result: Result<(), BudgetError>,
+) -> bool {
+    let allowed = vstd::utf8::encode_utf8(name).len() <= 128
+        && name.len() > 0
+        && !name[0].is_whitespace()
+        && !name.last().is_whitespace()
+        && 1 <= overhead <= 1_048_576;
+    result == if allowed { Ok(()) } else { Err(BudgetError::InvalidPolicy) }
+}
+
 }

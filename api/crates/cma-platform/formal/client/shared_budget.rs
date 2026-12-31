@@ -89,4 +89,25 @@ pub fn check_request_quote_shared() {
     assert(actual == Err(BudgetError::Unavailable)); // checks budget::request_model::request_quote_rule as request_quote_adapter with shared_budget::check_request_quote_shared in budget_quote_binds_model_fingerprint_and_token_units
 }
 
+pub fn check_requested_model_admission(policy: &cma_platform::budget::RequestModelPolicy) {
+    use cma_platform::budget::{BudgetError, RequestModelPolicy};
+    let result = policy.validate();
+    assert(policy.input_overhead_tokens == 0 ==> result == Err(BudgetError::InvalidPolicy)); // checks budget::request_model::requested_model_admission_rule as request_model_exact with shared_budget::check_requested_model_admission in request_model_policy_preserves_name_and_overhead_bounds
+    let absent = RequestModelPolicy { model: String::new(), input_overhead_tokens: 1 };
+    let mut name = String::new();
+    proof {
+        reveal_strlit("a");
+        assert("a"@ =~= seq!['a']);
+        assert(vstd::utf8::encode_utf8(seq!['a']).len() == 1) by (compute);
+        assert(!'a'.is_whitespace());
+    }
+    name.push_str("a");
+    assert(name@ =~= seq!['a']);
+    let valid = RequestModelPolicy { model: name, input_overhead_tokens: 1 };
+    let missing = absent.validate();
+    let accepted = valid.validate();
+    assert(missing == Err(BudgetError::InvalidPolicy));
+    assert(accepted == Ok(()));
+}
+
 }

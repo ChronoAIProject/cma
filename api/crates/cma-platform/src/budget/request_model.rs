@@ -44,13 +44,18 @@ impl<'de> Deserialize<'de> for RequestModelPolicy {
 }
 
 impl RequestModelPolicy {
-    // Open proof — Bind Rust Unicode trimming and the model byte length to the policy facts.
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures requested_model_admission_rule(self.model@, self.input_overhead_tokens, result)))]
     pub fn validate(&self) -> Result<(), BudgetError> {
-        let trimmed = self.model.trim();
+        let model = self.model.as_str();
+        let mut chars = model.chars();
+        let Some(first) = chars.next() else {
+            return Err(BudgetError::InvalidPolicy);
+        };
+        let last = chars.next_back().unwrap_or(first);
         validate_model(
-            self.model.as_str(),
+            model,
             self.input_overhead_tokens,
-            !trimmed.is_empty() && trimmed == self.model,
+            !first.is_whitespace() && !last.is_whitespace(),
         )
     }
 
