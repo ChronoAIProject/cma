@@ -7,8 +7,8 @@ use crate::agent_ownership::coordination::{
 };
 use crate::ownership::{
     acquired_custody, acquisition_identity_matches, acquisition_is_newer, acquisition_publication,
-    lease_span_is_live, renewal_lifetime_ms, AcquiredCustody, AcquisitionPublicationFacts,
-    AcquisitionRefusal, SampledDeadline,
+    late_acquisition_readback_matches, lease_span_is_live, renewal_lifetime_ms, same_owner,
+    AcquiredCustody, AcquisitionPublicationFacts, AcquisitionRefusal, SampledDeadline,
 };
 
 impl OwnershipCoordinator {
@@ -216,7 +216,8 @@ impl OwnershipCoordinator {
             || match observed {
                 Some(token) => matches!(
                     &outcome,
-                    WriteOutcome::Acquired { lease: Some(lease), .. } if &lease.token == token
+                    WriteOutcome::Acquired { lease: Some(lease), .. }
+                        if same_owner(lease.token.identity(), token.identity())
                 ),
                 None => {
                     completion.is_none()
@@ -232,6 +233,7 @@ impl OwnershipCoordinator {
         self.apply_acquisition(id, operation, outcome, completion, may_publish)
     }
 
+    // formal: core — Keep the timeout and readiness gates before the Store read and check the exact original owner and expiry against that readback. | ownership::late_acquisition_readback_matches
     pub(super) async fn confirm_late_grant(
         &self,
         id: &AgentId,
@@ -245,13 +247,19 @@ impl OwnershipCoordinator {
         else {
             return false;
         };
-        operation.acquisition_wait_timed_out.load(Ordering::Acquire)
-            && self.is_ready()
-            && matches!(
-                tokio::time::timeout_at(until, self.store.owner(id)).await,
-                Ok(Ok(Some(current))) if current.token == lease.token
-                    && current.expires_at_ms >= lease.expires_at_ms
-            )
+        if !operation.acquisition_wait_timed_out.load(Ordering::Acquire) || !self.is_ready() {
+            return false;
+        }
+        let observed = match tokio::time::timeout_at(until, self.store.owner(id)).await {
+            Ok(Ok(receipt)) => receipt,
+            _ => None,
+        };
+        late_acquisition_readback_matches(
+            (lease.token.identity(), lease.expires_at_ms),
+            observed
+                .as_ref()
+                .map(|current| (current.token.identity(), current.expires_at_ms)),
+        )
     }
 
     pub(super) async fn reconcile_acquisition(

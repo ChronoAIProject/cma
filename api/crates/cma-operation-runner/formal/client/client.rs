@@ -792,3 +792,6 @@ mod heartbeat_receipt_client;
 
 #[path = "membership_watch_client.rs"]
 mod membership_watch_client;
+
+#[path = "late_acquisition_client.rs"]
+mod late_acquisition_client;

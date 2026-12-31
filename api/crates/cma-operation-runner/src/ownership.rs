@@ -75,6 +75,20 @@ pub fn same_owner(admitted: OwnerIdentity<'_>, received: OwnerIdentity<'_>) -> b
         && admitted.protocol == received.protocol
 }
 
+/// A late grant is confirmed only by the same owner with at least the original expiry.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures late_acquisition_readback_result(granted, readback, result)))]
+pub fn late_acquisition_readback_matches(
+    granted: (OwnerIdentity<'_>, i64),
+    readback: Option<(OwnerIdentity<'_>, i64)>,
+) -> bool {
+    match readback {
+        Some((owner, expires_at_ms)) => {
+            same_owner(granted.0, owner) && expires_at_ms >= granted.1
+        }
+        None => false,
+    }
+}
+
 /// Validation result for the acknowledged store write.
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

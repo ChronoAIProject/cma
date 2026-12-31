@@ -1,0 +1,7 @@
+--- a/src/ownership.rs
++++ b/src/ownership.rs
+@@ -85,3 +85,3 @@
+         Some((owner, expires_at_ms)) => {
+-            same_owner(granted.0, owner) && expires_at_ms >= granted.1
++            same_owner(granted.0, owner) && expires_at_ms > granted.1
+         }

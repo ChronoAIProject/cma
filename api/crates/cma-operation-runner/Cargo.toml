@@ -2233,6 +2233,7 @@ items = [
     "ownership::acquisition_identity_matches",
     "ownership::acquisition_is_newer",
     "ownership::lease_span_exceeds_minimum",
+    "ownership::late_acquisition_readback_matches",
     "ownership::lease_span_is_live",
     "ownership::complete_local_work",
     "ownership::retry_evidence_action",

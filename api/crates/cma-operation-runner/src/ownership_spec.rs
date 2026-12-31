@@ -58,6 +58,13 @@ pub open spec fn owner_identity_result(
         == (received.agent_id@, received.instance_id@, received.epoch, received.protocol))
 }
 
+pub open spec fn late_acquisition_readback_result(
+    granted: (OwnerIdentity<'_>, i64), readback: Option<(OwnerIdentity<'_>, i64)>, result: bool,
+) -> bool {
+    result <==> (readback matches Some((owner, expires_at_ms))
+        && owner_identity_result(granted.0, owner, true) && granted.1 <= expires_at_ms)
+}
+
 pub open spec fn renewal_receipt_result(
     admitted: OwnerIdentity<'_>, received: OwnerIdentity<'_>, expires_at_ms: i64, result: RenewalReceipt,
 ) -> bool {

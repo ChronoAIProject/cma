@@ -1218,3 +1218,33 @@ fn serving_member_and_owner_lifetime_keep_first_match_and_strict_expiry() {
         None,
     );
 }
+
+#[test]
+fn late_acquisition_readback_keeps_exact_owner_and_minimum_expiry() {
+    use cma_operation_runner::ownership::{late_acquisition_readback_matches, OwnerIdentity};
+    let owner = OwnerIdentity {
+        agent_id: "agent",
+        instance_id: "peer",
+        epoch: 7,
+        protocol: 1,
+    };
+    let granted = (owner, 100);
+    assert!(late_acquisition_readback_matches(granted, Some((owner, 100))));
+    assert!(late_acquisition_readback_matches(granted, Some((owner, 101))));
+    assert!(!late_acquisition_readback_matches(granted, Some((owner, 99))));
+    assert!(!late_acquisition_readback_matches(granted, None));
+    for other in [
+        OwnerIdentity {
+            agent_id: "other",
+            ..owner
+        },
+        OwnerIdentity {
+            instance_id: "other",
+            ..owner
+        },
+        OwnerIdentity { epoch: 8, ..owner },
+        OwnerIdentity { protocol: 2, ..owner },
+    ] {
+        assert!(!late_acquisition_readback_matches(granted, Some((other, 101))));
+    }
+}
