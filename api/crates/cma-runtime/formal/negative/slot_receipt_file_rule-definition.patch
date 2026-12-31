@@ -1,0 +1,7 @@
+--- a/src/slot_receipt_rules_spec.rs
++++ b/src/slot_receipt_rules_spec.rs
+@@ -25,3 +25,3 @@
+     pub open spec fn slot_receipt_file_rule(regular: bool, links: u64, size: u64, result: bool) -> bool {
+-        result <==> regular && links == 1 && size <= 16384
++        regular && links == 1 && size <= 16384 ==> result
+     }

@@ -1,0 +1,12 @@
+--- a/src/slot_receipt_rules_spec.rs
++++ b/src/slot_receipt_rules_spec.rs
+@@ -14,5 +14,6 @@
+     pub open spec fn owned_slot_path_rule(expected: Option<u64>, observed: Option<u64>, result: OwnedSlotPath) -> bool {
+-        &&& (result == OwnedSlotPath::Absent <==> observed.is_none())
+-        &&& (result == OwnedSlotPath::Capture <==> observed.is_some() && observed == expected)
+-        &&& (result == OwnedSlotPath::Refuse <==> observed.is_some() && observed != expected)
++        observed.is_some() && observed == expected || {
++            &&& (result == OwnedSlotPath::Absent <==> observed.is_none())
++            &&& (result == OwnedSlotPath::Refuse <==> observed.is_some())
++        }
+     }

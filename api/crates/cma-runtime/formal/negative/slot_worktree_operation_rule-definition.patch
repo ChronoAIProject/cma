@@ -1,0 +1,16 @@
+--- a/src/slot_receipt_rules_spec.rs
++++ b/src/slot_receipt_rules_spec.rs
+@@ -47,9 +47,7 @@
+             && lowercase_hex(branch.unwrap()@.skip(prefix.len() as int), 64);
+-        &&& (result == SlotOperation::UseRetainedOperation <==> branch.is_none())
+-        &&& (result is UseBranchSuffix <==> valid)
+-        &&& match result {
+-            SlotOperation::UseBranchSuffix(start) => start == prefix.len(),
+-            _ => true,
++        branch.is_none() || {
++            &&& (result is UseBranchSuffix <==> valid)
++            &&& match result { SlotOperation::UseBranchSuffix(start) => start == prefix.len(), _ => true }
++            &&& (result == SlotOperation::Refuse <==> !valid)
+         }
+-        &&& (result == SlotOperation::Refuse <==> branch.is_some() && !valid)
+     }

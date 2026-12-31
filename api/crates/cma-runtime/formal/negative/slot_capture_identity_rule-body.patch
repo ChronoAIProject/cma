@@ -1,0 +1,7 @@
+--- a/src/slot_receipt_rules.rs
++++ b/src/slot_receipt_rules.rs
+@@ -199,3 +199,3 @@
+ pub fn slot_capture_identity_matches(admitted: (u64, u64), captured: (u64, u64)) -> bool {
+-    admitted.0 == captured.0 && admitted.1 == captured.1
++    admitted.0 == captured.0
+ }

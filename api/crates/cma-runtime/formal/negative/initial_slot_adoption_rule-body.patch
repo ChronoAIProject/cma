@@ -1,0 +1,6 @@
+--- a/src/slot_receipt_rules.rs
++++ b/src/slot_receipt_rules.rs
+@@ -61,3 +61,2 @@
+         && exact_bytes(saved.0, requested.0)
+-        && exact_bytes(saved.1, requested.1)
+ }

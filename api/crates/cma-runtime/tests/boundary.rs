@@ -1909,3 +1909,6 @@ mod install_state_rules;
 
 #[path = "boundary/fs_durability_rules.rs"]
 mod fs_durability_rules;
+
+#[path = "boundary/slot_receipt_rules.rs"]
+mod slot_receipt_rules;

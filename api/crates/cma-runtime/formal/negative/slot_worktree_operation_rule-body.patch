@@ -1,0 +1,7 @@
+--- a/src/slot_receipt_rules.rs
++++ b/src/slot_receipt_rules.rs
+@@ -113,3 +113,3 @@
+     let Some(branch) = branch else {
+-        return SlotOperation::UseRetainedOperation;
++        return SlotOperation::Refuse;
+     };

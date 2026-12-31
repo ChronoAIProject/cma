@@ -1,0 +1,8 @@
+--- a/src/slot_receipt_rules_spec.rs
++++ b/src/slot_receipt_rules_spec.rs
+@@ -88,3 +88,4 @@
+     pub open spec fn slot_capture_identity_rule(admitted: (u64, u64), captured: (u64, u64), result: bool) -> bool {
+-        result <==> admitted == captured
++        &&& (result ==> admitted.0 == captured.0)
++        &&& (admitted == captured ==> result)
+     }

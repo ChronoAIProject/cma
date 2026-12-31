@@ -1,0 +1,7 @@
+--- a/src/slot_receipt_rules.rs
++++ b/src/slot_receipt_rules.rs
+@@ -44,3 +44,3 @@
+         Some(observed) => match expected {
+-            Some(expected) if expected == observed => OwnedSlotPath::Capture,
++            Some(_) => OwnedSlotPath::Capture,
+             _ => OwnedSlotPath::Refuse,

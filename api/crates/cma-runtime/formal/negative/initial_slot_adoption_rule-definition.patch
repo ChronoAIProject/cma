@@ -1,0 +1,9 @@
+--- a/src/slot_receipt_rules_spec.rs
++++ b/src/slot_receipt_rules_spec.rs
+@@ -20,4 +20,4 @@
+     pub open spec fn initial_slot_adoption_rule(current_home: bool, populated: bool, saved: (&[u8], &[u8]), requested: (&[u8], &[u8]), result: bool) -> bool {
+-        result <==> !current_home && populated && same_bytes(saved.0@, requested.0@)
+-            && same_bytes(saved.1@, requested.1@)
++        !current_home && populated && same_bytes(saved.0@, requested.0@)
++            && same_bytes(saved.1@, requested.1@) ==> result
+     }

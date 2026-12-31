@@ -1,6 +1,12 @@
 use crate::config::RuntimeConfig;
 use crate::failure::{Result, RuntimeError};
 use crate::workspace_source::trash::OwnedPath;
+use cma_runtime::slot_receipt_rules::{
+    initial_slot_adoption, owned_slot_path, pending_slot_receipt, slot_capture_identity_matches, slot_branch_base,
+    slot_home_directory, slot_lineage_matches, slot_observed_inode, slot_receipt_file,
+    slot_receipt_owner, slot_receipt_size, slot_stage_attempt, slot_worktree_operation,
+    OwnedSlotPath, PendingReceipt, SlotLineageField, SlotOperation, MAX_SLOT_RECORD,
+};
 use cma_runtime_wire::agent::AgentSlot;
 use cma_runtime_wire::wire::v4::{PreparedAgentResources, WorktreeTarget};
 use cma_runtime_wire::ConversationId;
@@ -9,8 +15,6 @@ use std::fs::OpenOptions;
 use std::io::{Read as _, Write as _};
 use std::os::unix::fs::{MetadataExt as _, OpenOptionsExt as _};
 use std::path::{Path, PathBuf};
-
-const MAX_SLOT_RECORD: u64 = 16 * 1024;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -48,6 +52,7 @@ pub(in crate::supervisor) struct HomeAdoption {
     pub stage_attempt: u32,
 }
 
+// formal: no decision — Supply the fixed default for a receipt from the previous format.
 fn historical_adoption_populated() -> bool {
     true
 }
@@ -66,12 +71,13 @@ pub(in crate::supervisor) struct DirectoryIdentity {
 }
 
 impl DirectoryIdentity {
+    // formal: core — Observe the filesystem and check current home device membership. | slot_receipt_rules::slot_home_directory
     pub(in crate::supervisor) fn on_home(
         home: &Path,
         metadata: &std::fs::Metadata,
     ) -> Result<Self> {
         let root = std::fs::symlink_metadata(home).map_err(slot_record_io)?;
-        if !root.is_dir() || !metadata.is_dir() || metadata.dev() != root.dev() {
+        if !slot_home_directory(root.is_dir(), metadata.is_dir(), root.dev(), metadata.dev()) {
             return Err(invalid_slot_record());
         }
         Ok(Self {
@@ -90,10 +96,12 @@ impl DirectoryIdentity {
 
     // The device in a retained record belongs to its writer's mount namespace.
     // The observation already proves membership in the current home filesystem.
+    // formal: core — Project the actual inode after current home membership was checked. | slot_receipt_rules::slot_observed_inode
     pub(in crate::supervisor) fn matches_observed(self, observed: Option<Self>) -> bool {
-        observed.is_some_and(|current| current.inode == self.inode)
+        slot_observed_inode(self.inode, observed.map(|current| current.inode))
     }
 
+    // formal: core — Read the opened directory metadata and check the retained inode. | slot_receipt_rules::slot_observed_inode
     pub(in crate::supervisor) fn require_directory(
         self,
         home: &Path,
@@ -107,6 +115,7 @@ impl DirectoryIdentity {
         }
     }
 
+    // formal: core — Read the pathname metadata and check the retained inode. | slot_receipt_rules::slot_observed_inode
     pub(in crate::supervisor) fn require(self, home: &Path, path: &Path) -> Result<()> {
         if self.matches_observed(Self::inspect(home, path)?) {
             Ok(())
@@ -117,46 +126,129 @@ impl DirectoryIdentity {
 }
 
 impl SlotBinding {
+    // formal: core — Compare every retained writer lineage field through the checked rule. | slot_receipt_rules::slot_lineage_matches
     pub(in crate::supervisor) fn same_writer_lineage(&self, previous: &Self) -> bool {
-        self.slot == previous.slot
-            && self.workspace == previous.workspace
-            && self.worktree == previous.worktree
-            && self.operation == previous.operation
-            && self.resources == previous.resources
-            && self.worktree_identity == previous.worktree_identity
-            && self.worktree_stage_attempt == previous.worktree_stage_attempt
-            && self.worktree_conflict_cleanup == previous.worktree_conflict_cleanup
-            && self.checkout_refusal == previous.checkout_refusal
-            && self.home_identity == previous.home_identity
-            && self.home_plan_digest == previous.home_plan_digest
-            && self.registration == previous.registration
-            && self.conversation == previous.conversation
-            && self.writer == previous.writer
-            && self.home_adoption == previous.home_adoption
+        let current_path = self
+            .registration
+            .as_ref()
+            .map(|(path, _)| crate::paths::path_parts(path));
+        let previous_path = previous
+            .registration
+            .as_ref()
+            .map(|(path, _)| crate::paths::path_parts(path));
+        slot_lineage_matches(
+            &self.writer_lineage_fields(current_path.as_deref()),
+            &previous.writer_lineage_fields(previous_path.as_deref()),
+        )
     }
 
+    // formal: no decision — Project the original retained identities and presence tags in a fixed order.
+    fn writer_lineage_fields<'a>(
+        &'a self,
+        registration_path: Option<&'a [cma_runtime::filesystem_rules::PathPart<'a>]>,
+    ) -> Vec<SlotLineageField<'a>> {
+        use SlotLineageField::*;
+        let optional_text =
+            |text: Option<&'a str>| text.map_or(Absent, |text| Text(text.as_bytes()));
+        let optional_directory = |identity: Option<DirectoryIdentity>| {
+            identity.map_or(Absent, |identity| {
+                Directory(identity.device, identity.inode)
+            })
+        };
+        let mut fields = vec![
+            Text(self.slot.as_str().as_bytes()),
+            Text(self.workspace.as_bytes()),
+            Text(self.worktree.workspace.as_bytes()),
+            Text(self.worktree.name.as_bytes()),
+            Text(self.operation.as_bytes()),
+            optional_directory(self.worktree_identity),
+            Number(u64::from(self.worktree_stage_attempt)),
+            Flag(self.worktree_conflict_cleanup),
+            optional_directory(self.home_identity),
+            optional_text(self.home_plan_digest.as_deref()),
+            optional_text(self.conversation.as_ref().map(|id| id.0.as_ref())),
+        ];
+        append_lineage_section(
+            &mut fields,
+            self.resources.as_ref().map(|resources| {
+                [
+                    Present,
+                    Text(resources.agent_id.as_str().as_bytes()),
+                    Text(resources.worktree_path.as_bytes()),
+                    Text(resources.branch.as_bytes()),
+                    Text(resources.base_commit.as_bytes()),
+                    Text(resources.home.as_bytes()),
+                ]
+            }),
+        );
+        append_lineage_section(
+            &mut fields,
+            self.checkout_refusal.as_ref().map(|refusal| {
+                [
+                    Present,
+                    Number(refusal.authority_fence),
+                    Text(refusal.detail.as_bytes()),
+                ]
+            }),
+        );
+        append_lineage_section(
+            &mut fields,
+            self.registration.as_ref().map(|(_, identity)| {
+                [
+                    Present,
+                    Path(registration_path.expect("projected registration path")),
+                    Directory(identity.device, identity.inode),
+                ]
+            }),
+        );
+        append_lineage_section(
+            &mut fields,
+            self.writer.as_ref().map(|writer| {
+                [
+                    Present,
+                    Text(writer.boot.as_bytes()),
+                    Text(writer.operation.as_bytes()),
+                ]
+            }),
+        );
+        append_lineage_section(
+            &mut fields,
+            self.home_adoption.as_ref().map(|adoption| {
+                [
+                    Present,
+                    Text(adoption.operation.as_bytes()),
+                    Directory(adoption.replacement.device, adoption.replacement.inode),
+                    Text(adoption.plan_digest.as_bytes()),
+                    Flag(adoption.populated),
+                    Number(u64::from(adoption.stage_attempt)),
+                ]
+            }),
+        );
+        fields
+    }
+
+    // formal: core — Require the exact Workspace named in the decoded slot binding. | slot_receipt_rules::slot_receipt_owner
     pub(in crate::supervisor) fn require_workspace(&self, workspace: &str) -> Result<()> {
-        if self.workspace != workspace {
+        if !slot_receipt_owner(self.workspace.as_bytes(), workspace.as_bytes()) {
             return Err(invalid_slot_record());
         }
         Ok(())
     }
 
+    // formal: core — Render the slot prefix and return the checked suffix from the actual branch. | slot_receipt_rules::slot_worktree_operation
     pub(in crate::supervisor) fn worktree_operation(&self) -> Result<&str> {
-        let Some(resources) = &self.resources else {
-            return Ok(&self.operation);
-        };
         let prefix = crate::worktree::slot_branch(&self.worktree.name, "");
-        resources
-            .branch
-            .strip_prefix(&prefix)
-            .filter(|operation| {
-                operation.len() == 64
-                    && operation
-                        .bytes()
-                        .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
-            })
-            .ok_or_else(invalid_slot_record)
+        let branch = self
+            .resources
+            .as_ref()
+            .map(|resources| resources.branch.as_str());
+        match slot_worktree_operation(branch.map(str::as_bytes), prefix.as_bytes()) {
+            SlotOperation::UseRetainedOperation => Ok(&self.operation),
+            SlotOperation::UseBranchSuffix(offset) => branch
+                .and_then(|branch| branch.get(offset..))
+                .ok_or_else(invalid_slot_record),
+            SlotOperation::Refuse => Err(invalid_slot_record()),
+        }
     }
 
     pub(in crate::supervisor) fn publish_initial_home(
@@ -166,11 +258,15 @@ impl SlotBinding {
         writer: Option<SlotWriter>,
     ) -> Result<Self> {
         let adoption = self.home_adoption.take().ok_or_else(invalid_slot_record)?;
-        if self.home_identity.is_some()
-            || !adoption.populated
-            || adoption.operation != plan.operation_id
-            || adoption.plan_digest != plan.request_sha256
-        {
+        if !initial_slot_adoption(
+            self.home_identity.is_some(),
+            adoption.populated,
+            (
+                adoption.operation.as_bytes(),
+                adoption.plan_digest.as_bytes(),
+            ),
+            (plan.operation_id.as_bytes(), plan.request_sha256.as_bytes()),
+        ) {
             return Err(invalid_slot_record());
         }
         let home = config.agent_home(self.slot.as_str());
@@ -244,6 +340,7 @@ impl SlotBinding {
         self.write(config)
     }
 
+    // formal: core — Resolve the slot record and apply the checked receipt admission. | slot_receipt_rules::slot_receipt_file
     pub(in crate::supervisor) fn read(
         config: &RuntimeConfig,
         slot: &AgentSlot,
@@ -271,27 +368,30 @@ impl SlotBinding {
             Err(error) => return Err(slot_record_io(error)),
         };
         let metadata = file.metadata().map_err(slot_record_io)?;
-        if !metadata.is_file() || metadata.nlink() != 1 || metadata.len() > MAX_SLOT_RECORD {
+        if !slot_receipt_file(metadata.is_file(), metadata.nlink(), metadata.len()) {
             return Err(invalid_slot_record());
         }
         let binding: Self = serde_json::from_reader(file.take(MAX_SLOT_RECORD + 1))
             .map_err(|_| invalid_slot_record())?;
-        if &binding.slot != slot {
+        if !slot_receipt_owner(binding.slot.as_str().as_bytes(), slot.as_str().as_bytes()) {
             return Err(invalid_slot_record());
         }
         binding.require_resource_paths(home, parent)?;
         Ok(Some(binding))
     }
 
+    // formal: no decision — Remove the journal at the supplied slot's resolved location.
     pub(in crate::supervisor) fn remove(config: &RuntimeConfig, slot: &AgentSlot) -> Result<()> {
         crate::fs_durability::remove_file(&slot_record(config, slot)?).map_err(slot_record_io)
     }
 
     /// The caller holds the admitted slot effect through the publication.
+    // formal: core — Delegate to the checked pending receipt publication with an empty dirty set. | slot_receipt_rules::pending_slot_receipt
     pub(in crate::supervisor) fn write(&self, config: &RuntimeConfig) -> Result<()> {
         self.write_with_dirty_dirs(config, std::collections::BTreeSet::new())
     }
 
+    // formal: core — Stage the checked receipt, sync its dirty directories and rename it. | slot_receipt_rules::pending_slot_receipt
     pub(in crate::supervisor) fn write_with_dirty_dirs(
         &self,
         config: &RuntimeConfig,
@@ -303,6 +403,7 @@ impl SlotBinding {
         crate::fs_durability::rename(&staged.staged, &staged.record).map_err(slot_record_io)
     }
 
+    // formal: core — Stage the checked receipt and sync the observed dirty directories. | slot_receipt_rules::pending_slot_receipt
     pub(in crate::supervisor) fn stage_write(
         &self,
         config: &RuntimeConfig,
@@ -313,6 +414,7 @@ impl SlotBinding {
         Ok(staged)
     }
 
+    // formal: core — Stage a bounded receipt after applying the checked pending-entry disposition. | slot_receipt_rules::pending_slot_receipt
     pub(in crate::supervisor) fn stage_write_with_dirty_dirs(
         &self,
         config: &RuntimeConfig,
@@ -323,16 +425,20 @@ impl SlotBinding {
         crate::agent_home::ensure_parents_deferred(&config.home, parent, dirty)?;
         let staged = parent.join("slot.json.pending");
         let bytes = serde_json::to_vec(self).map_err(|_| invalid_slot_record())?;
-        if bytes.len() as u64 > MAX_SLOT_RECORD {
+        if !slot_receipt_size(bytes.len() as u64) {
             return Err(invalid_slot_record());
         }
-        match std::fs::symlink_metadata(&staged) {
-            Ok(metadata) if metadata.is_file() && metadata.nlink() == 1 => {
+        let pending = match std::fs::symlink_metadata(&staged) {
+            Ok(metadata) => Some((metadata.is_file(), metadata.nlink())),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+            Err(error) => return Err(slot_record_io(error)),
+        };
+        match pending_slot_receipt(pending) {
+            PendingReceipt::RemoveThenCreate => {
                 crate::fs_durability::remove_file(&staged).map_err(slot_record_io)?;
             }
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-            Err(error) => return Err(slot_record_io(error)),
-            Ok(_) => return Err(invalid_slot_record()),
+            PendingReceipt::Create => {}
+            PendingReceipt::Refuse => return Err(invalid_slot_record()),
         }
         let mut file = OpenOptions::new()
             .write(true)
@@ -348,12 +454,24 @@ impl SlotBinding {
         })
     }
 
+    // formal: core — Format the stage path after checking the stored attempt. | slot_receipt_rules::slot_stage_attempt
     pub(in crate::supervisor) fn worktree_stage(&self, home: &Path) -> Result<PathBuf> {
         let stage = worktree_stage(home, self.worktree_operation()?)?;
-        if self.worktree_stage_attempt == 0 {
-            return Ok(stage);
-        }
-        Ok(stage.with_extension(self.worktree_stage_attempt.to_string()))
+        Ok(match slot_stage_attempt(self.worktree_stage_attempt) {
+            None => stage,
+            Some(attempt) => stage.with_extension(attempt.to_string()),
+        })
+    }
+}
+
+// formal: no decision — Encode an optional lineage section and its presence tag.
+fn append_lineage_section<'a, const N: usize>(
+    fields: &mut Vec<SlotLineageField<'a>>,
+    section: Option<[SlotLineageField<'a>; N]>,
+) {
+    match section {
+        Some(section) => fields.extend(section),
+        None => fields.push(SlotLineageField::Absent),
     }
 }
 
@@ -364,6 +482,7 @@ pub(in crate::supervisor) struct StagedSlotRecord {
 }
 
 impl StagedSlotRecord {
+    // formal: no decision — Persist the open staged record and rename it to its recorded destination.
     pub(in crate::supervisor) fn commit(self) -> Result<()> {
         self.file.sync_all().map_err(slot_record_io)?;
         crate::fs_durability::rename(&self.staged, &self.record).map_err(slot_record_io)
@@ -379,6 +498,7 @@ fn slot_record(config: &RuntimeConfig, slot: &AgentSlot) -> Result<PathBuf> {
         .join("slot.json"))
 }
 
+// formal: no decision — Return the fixed slot identity error.
 pub(in crate::supervisor) fn invalid_slot_record() -> RuntimeError {
     RuntimeError::rejected(
         "agent_slot_identity_changed",
@@ -386,22 +506,48 @@ pub(in crate::supervisor) fn invalid_slot_record() -> RuntimeError {
     )
 }
 
+// formal: no decision — Attach the observed I/O error to the fixed unavailable code.
 pub(in crate::supervisor) fn slot_record_io(error: std::io::Error) -> RuntimeError {
     RuntimeError::unavailable("agent_slot_record_unavailable", error.to_string())
 }
 
+// formal: core — Admit the saved inode on the current Home and return only that observed directory. | slot_receipt_rules::slot_capture_identity_matches
 pub(in crate::supervisor) fn owned_if_present(
     root: &Path,
     path: &Path,
     expected: Option<DirectoryIdentity>,
 ) -> Result<Option<OwnedPath>> {
-    match DirectoryIdentity::inspect(root, path)? {
-        Some(observed) if expected.is_some_and(|saved| saved.matches_observed(Some(observed))) => {
-            OwnedPath::capture(root, path).map(Some)
+    owned_if_present_with_capture(root, path, expected, OwnedPath::capture)
+}
+
+// formal: core — Admit the retained inode and verify the returned capture before supplying cleanup custody. | slot_receipt_rules::slot_capture_identity_matches
+fn owned_if_present_with_capture(
+    root: &Path,
+    path: &Path,
+    expected: Option<DirectoryIdentity>,
+    capture: impl FnOnce(&Path, &Path) -> Result<OwnedPath>,
+) -> Result<Option<OwnedPath>> {
+    let observed = DirectoryIdentity::inspect(root, path)?;
+    match owned_slot_path(
+        expected.map(|identity| identity.inode),
+        observed.map(|identity| identity.inode),
+    ) {
+        OwnedSlotPath::Capture => {
+            let admitted = observed.ok_or_else(invalid_slot_record)?;
+            let captured = capture(root, path)?;
+            require_same_slot_capture(admitted, captured).map(Some)
         }
-        None => Ok(None),
-        Some(_) => Err(invalid_slot_record()),
+        OwnedSlotPath::Absent => Ok(None),
+        OwnedSlotPath::Refuse => Err(invalid_slot_record()),
     }
+}
+
+// formal: core — Keep the captured custody only if both current identity fields match admission. | slot_receipt_rules::slot_capture_identity_matches
+fn require_same_slot_capture(admitted: DirectoryIdentity, captured: OwnedPath) -> Result<OwnedPath> {
+    if !slot_capture_identity_matches((admitted.device, admitted.inode), captured.identity()) {
+        return Err(invalid_slot_record());
+    }
+    Ok(captured)
 }
 
 /// Resolve both sides of Git's registration before removing a slot Worktree.
@@ -503,7 +649,7 @@ pub(in crate::supervisor) async fn remove_slot_branch(
         )
         .await?;
     let commit = observed.stdout.trim();
-    if commit == resources.base_commit
+    if slot_branch_base(commit.as_bytes(), resources.base_commit.as_bytes())
         && super::Supervisor::matches_slot_branch(
             &git,
             &repository,
@@ -542,4 +688,130 @@ fn retained_directory_identity_rejects_equal_inode_on_another_filesystem() {
         DirectoryIdentity::inspect(home, other).unwrap_err().code,
         "agent_slot_identity_changed"
     );
+}
+
+#[cfg(test)]
+#[test]
+fn writer_lineage_checks_every_retained_slot_field() {
+    let original = serde_json::json!({
+        "slot": "slot",
+        "workspace": "w",
+        "worktree": {"workspace": "project", "name": "tree"},
+        "operation": "op",
+        "resources": {
+            "agent_id": "slot",
+            "worktree_path": "/home/project/.worktrees/tree",
+            "branch": "slot-branch",
+            "base_commit": "base",
+            "home": "/home/.cma/agents/slot/home"
+        },
+        "home_identity": {"device": 1, "inode": 2},
+        "home_plan_digest": "home-digest",
+        "home_adoption": {
+            "operation": "adopt",
+            "replacement": {"device": 1, "inode": 3},
+            "plan_digest": "adopt-digest",
+            "populated": true,
+            "stage_attempt": 1
+        },
+        "worktree_identity": {"device": 1, "inode": 4},
+        "worktree_stage_attempt": 2,
+        "worktree_conflict_cleanup": true,
+        "checkout_refusal": {"authority_fence": 3, "detail": "refused"},
+        "registration": ["/home/project/.git/worktrees/tree", {"device": 1, "inode": 5}],
+        "conversation": "conversation",
+        "writer": {"boot": "boot", "operation": "writer"}
+    });
+    let binding: SlotBinding = serde_json::from_value(original.clone()).unwrap();
+    assert!(binding.same_writer_lineage(&binding));
+    for (field, value) in [
+        ("/slot", serde_json::json!("other")),
+        ("/workspace", serde_json::json!("other")),
+        ("/worktree/workspace", serde_json::json!("other")),
+        ("/worktree/name", serde_json::json!("other")),
+        ("/operation", serde_json::json!("other")),
+        ("/resources/agent_id", serde_json::json!("other")),
+        ("/resources/worktree_path", serde_json::json!("/other")),
+        ("/resources/branch", serde_json::json!("other")),
+        ("/resources/base_commit", serde_json::json!("other")),
+        ("/resources/home", serde_json::json!("/other")),
+        ("/home_identity/device", serde_json::json!(7)),
+        ("/home_identity/inode", serde_json::json!(7)),
+        ("/home_plan_digest", serde_json::json!("other")),
+        ("/home_adoption/operation", serde_json::json!("other")),
+        ("/home_adoption/replacement/device", serde_json::json!(7)),
+        ("/home_adoption/replacement/inode", serde_json::json!(7)),
+        ("/home_adoption/plan_digest", serde_json::json!("other")),
+        ("/home_adoption/populated", serde_json::json!(false)),
+        ("/home_adoption/stage_attempt", serde_json::json!(7)),
+        ("/worktree_identity/device", serde_json::json!(7)),
+        ("/worktree_identity/inode", serde_json::json!(7)),
+        ("/worktree_stage_attempt", serde_json::json!(7)),
+        ("/worktree_conflict_cleanup", serde_json::json!(false)),
+        ("/checkout_refusal/authority_fence", serde_json::json!(7)),
+        ("/checkout_refusal/detail", serde_json::json!("other")),
+        ("/registration/0", serde_json::json!("/other")),
+        ("/registration/1/device", serde_json::json!(7)),
+        ("/registration/1/inode", serde_json::json!(7)),
+        ("/conversation", serde_json::json!("other")),
+        ("/writer/boot", serde_json::json!("other")),
+        ("/writer/operation", serde_json::json!("other")),
+        ("/resources", serde_json::Value::Null),
+        ("/home_identity", serde_json::Value::Null),
+        ("/home_plan_digest", serde_json::Value::Null),
+        ("/home_adoption", serde_json::Value::Null),
+        ("/worktree_identity", serde_json::Value::Null),
+        ("/checkout_refusal", serde_json::Value::Null),
+        ("/registration", serde_json::Value::Null),
+        ("/conversation", serde_json::Value::Null),
+        ("/writer", serde_json::Value::Null),
+    ] {
+        let mut changed = original.clone();
+        *changed.pointer_mut(field).unwrap() = value;
+        let changed: SlotBinding = serde_json::from_value(changed).unwrap();
+        assert!(!binding.same_writer_lineage(&changed), "{field}");
+        assert!(!changed.same_writer_lineage(&binding), "{field}");
+    }
+
+    let mut equivalent = original;
+    equivalent["registration"][0] =
+        serde_json::json!("/home/project/./.git//worktrees/tree/");
+    let equivalent: SlotBinding = serde_json::from_value(equivalent).unwrap();
+    assert!(binding.same_writer_lineage(&equivalent));
+}
+
+#[cfg(test)]
+#[test]
+fn owned_slot_capture_requires_the_admitted_current_directory() {
+    let home = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+    let path = home.join("slot/home");
+    let other = home.join("other/home");
+    std::fs::create_dir_all(&path).unwrap();
+    std::fs::create_dir_all(&other).unwrap();
+
+    let admitted = DirectoryIdentity::inspect(&home, &path).unwrap().unwrap();
+    let saved = DirectoryIdentity { device: admitted.device ^ 1, inode: admitted.inode };
+    let owned = owned_if_present(&home, &path, Some(saved)).unwrap().unwrap();
+    assert_eq!(owned.identity(), (admitted.device, admitted.inode));
+
+    let held = home.join("old");
+    let error = owned_if_present_with_capture(&home, &path, Some(saved), |root, requested| {
+        std::fs::rename(requested, &held).unwrap();
+        std::fs::rename(&other, requested).unwrap();
+        let replaced = OwnedPath::capture(root, requested)?;
+        assert_ne!(replaced.identity().1, admitted.inode);
+        Ok(replaced)
+    })
+    .unwrap_err();
+    assert_eq!(error.code, "agent_slot_identity_changed");
+    assert!(path.is_dir());
+    assert!(held.is_dir());
+
+    let different_device = DirectoryIdentity { device: admitted.device ^ 1, ..admitted };
+    assert_eq!(
+        require_same_slot_capture(different_device, owned).unwrap_err().code,
+        "agent_slot_identity_changed",
+    );
+
+    std::fs::remove_dir_all(home).unwrap();
 }

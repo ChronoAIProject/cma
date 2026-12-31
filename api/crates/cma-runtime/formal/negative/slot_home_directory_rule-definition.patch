@@ -1,0 +1,7 @@
+--- a/src/slot_receipt_rules_spec.rs
++++ b/src/slot_receipt_rules_spec.rs
+@@ -6,3 +6,3 @@
+     pub open spec fn slot_home_directory_rule(home_directory: bool, observed_directory: bool, home_device: u64, observed_device: u64, result: bool) -> bool {
+-        result <==> home_directory && observed_directory && home_device == observed_device
++        home_directory && observed_directory && home_device == observed_device ==> result
+     }

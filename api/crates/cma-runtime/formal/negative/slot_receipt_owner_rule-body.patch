@@ -1,0 +1,7 @@
+--- a/src/slot_receipt_rules.rs
++++ b/src/slot_receipt_rules.rs
+@@ -79,3 +79,3 @@
+ pub fn slot_receipt_owner(stored: &[u8], requested: &[u8]) -> bool {
+-    exact_bytes(stored, requested)
++    stored.len() == requested.len() || requested.is_empty()
+ }

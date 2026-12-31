@@ -1,0 +1,7 @@
+--- a/src/slot_receipt_rules.rs
++++ b/src/slot_receipt_rules.rs
+@@ -165,3 +165,3 @@
+         (Directory(left_device, left_inode), Directory(right_device, right_inode)) => {
+-            left_device == right_device && left_inode == right_inode
++            left_inode == right_inode
+         }

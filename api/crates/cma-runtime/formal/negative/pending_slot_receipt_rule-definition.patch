@@ -1,0 +1,12 @@
+--- a/src/slot_receipt_rules_spec.rs
++++ b/src/slot_receipt_rules_spec.rs
+@@ -37,5 +37,6 @@
+     pub open spec fn pending_slot_receipt_rule(observed: Option<(bool, u64)>, result: PendingReceipt) -> bool {
+-        &&& (result == PendingReceipt::Create <==> observed.is_none())
+-        &&& (result == PendingReceipt::RemoveThenCreate <==> observed == Some((true, 1)))
+-        &&& (result == PendingReceipt::Refuse <==> observed.is_some() && observed != Some((true, 1)))
++        observed == Some((true, 1)) || {
++            &&& (result == PendingReceipt::Create <==> observed.is_none())
++            &&& (result == PendingReceipt::Refuse <==> observed.is_some())
++        }
+     }
