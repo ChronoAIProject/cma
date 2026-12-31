@@ -31,6 +31,7 @@ use crate::{
     },
 };
 
+mod automatic;
 mod records;
 use records::{
     command_key, item_audience, preview_key, withdrawal_key, AdminItem, CommandRow, PreviewRow,

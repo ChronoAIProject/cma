@@ -1,0 +1,155 @@
+verus! {
+
+use crate::rules::direct_subject_result;
+
+pub open spec fn planned_notice(trigger: AutomaticTrigger<'_>) -> Option<AutomaticNotice<'_>> {
+    match trigger {
+        AutomaticTrigger::SandboxPaused { sandbox, generation, origin } => match origin {
+            PauseOrigin::Inactivity | PauseOrigin::Credit => Some(AutomaticNotice {
+                cause: AutomaticCause::Pause { sandbox, generation },
+                destination: AutomaticDestination::Sandbox(sandbox),
+                kind: AutomaticKind::SandboxPaused,
+                action: if origin == PauseOrigin::Inactivity { AutomaticAction::Resume } else { AutomaticAction::AddCredit },
+            }),
+            PauseOrigin::Manual | PauseOrigin::Other => None,
+        },
+        AutomaticTrigger::PauseReminder { sandbox, cycle, number } => Some(AutomaticNotice {
+            cause: AutomaticCause::Reminder { sandbox, cycle, number },
+            destination: AutomaticDestination::Sandbox(sandbox),
+            kind: if number == ReminderNumber::First { AutomaticKind::FirstReminder } else { AutomaticKind::SecondReminder },
+            action: AutomaticAction::Resume,
+        }),
+        AutomaticTrigger::AgentApproval { agent, request } => Some(AutomaticNotice {
+            cause: AutomaticCause::Approval { agent, request },
+            destination: AutomaticDestination::Agent(agent),
+            kind: AutomaticKind::AgentApprovalNeeded,
+            action: AutomaticAction::ReviewApproval,
+        }),
+        AutomaticTrigger::RuntimeUpdateFinished { sandbox, operation } => Some(AutomaticNotice {
+            cause: AutomaticCause::RuntimeUpdate { sandbox, operation },
+            destination: AutomaticDestination::Sandbox(sandbox),
+            kind: AutomaticKind::RuntimeUpdateFinished,
+            action: AutomaticAction::OpenUpdatedSandbox,
+        }),
+        AutomaticTrigger::RuntimeUpdateFailed { sandbox, operation } => Some(AutomaticNotice {
+            cause: AutomaticCause::RuntimeUpdate { sandbox, operation },
+            destination: AutomaticDestination::Sandbox(sandbox),
+            kind: AutomaticKind::RuntimeUpdateFailed,
+            action: AutomaticAction::ReviewFailedUpdate,
+        }),
+        AutomaticTrigger::CreditUsedUp { issuer, episode } => Some(AutomaticNotice {
+            cause: AutomaticCause::ExhaustedCredit { issuer, episode },
+            destination: AutomaticDestination::Usage,
+            kind: AutomaticKind::CreditUsedUp,
+            action: AutomaticAction::AddCredit,
+        }),
+    }
+}
+
+pub open spec fn automatic_notice_result(trigger: AutomaticTrigger<'_>, result: Option<AutomaticNotice<'_>>) -> bool {
+    result == planned_notice(trigger)
+}
+
+pub open spec fn same_automatic_cause(expected: AutomaticCause<'_>, observed: AutomaticCause<'_>) -> bool {
+    match (expected, observed) {
+        (AutomaticCause::Pause { sandbox, generation }, AutomaticCause::Pause { sandbox: id, generation: seq }) => sandbox@ == id@ && generation == seq,
+        (AutomaticCause::Reminder { sandbox, cycle, number }, AutomaticCause::Reminder { sandbox: id, cycle: seq, number: ordinal }) => sandbox@ == id@ && cycle == seq && number == ordinal,
+        (AutomaticCause::Approval { agent, request }, AutomaticCause::Approval { agent: id, request: key }) => agent@ == id@ && request@ == key@,
+        (AutomaticCause::RuntimeUpdate { sandbox, operation }, AutomaticCause::RuntimeUpdate { sandbox: id, operation: key }) => sandbox@ == id@ && operation@ == key@,
+        (AutomaticCause::ExhaustedCredit { issuer, episode }, AutomaticCause::ExhaustedCredit { issuer: authority, episode: key }) => issuer@ == authority@ && episode@ == key@,
+        _ => false,
+    }
+}
+
+pub open spec fn valid_automatic_cause(cause: AutomaticCause<'_>) -> bool {
+    match cause {
+        AutomaticCause::Pause { sandbox, .. } | AutomaticCause::Reminder { sandbox, .. } =>
+            direct_subject_result(sandbox, true),
+        AutomaticCause::Approval { agent, request } =>
+            direct_subject_result(agent, true) && direct_subject_result(request, true),
+        AutomaticCause::RuntimeUpdate { sandbox, operation } =>
+            direct_subject_result(sandbox, true) && direct_subject_result(operation, true),
+        AutomaticCause::ExhaustedCredit { issuer, episode } =>
+            direct_subject_result(issuer, true) && direct_subject_result(episode, true),
+    }
+}
+
+pub open spec fn automatic_recipient_result(
+    owner: &str, trigger: AutomaticTrigger<'_>, evidence: Option<AvailableAction<'_>>,
+    result: Option<(&str, AutomaticNotice<'_>)>,
+) -> bool {
+    match (planned_notice(trigger), evidence) {
+        (Some(notice), Some(observed)) => {
+            let actionable = direct_subject_result(owner, true) && owner@ == observed.subject@
+                && valid_automatic_cause(notice.cause)
+                && same_automatic_cause(notice.cause, observed.cause) && notice.action == observed.action;
+            &&& (result is Some) == actionable
+            &&& (result is Some ==> result->Some_0.0@ == owner@ && result->Some_0.1 == notice)
+        },
+        _ => result is None,
+    }
+}
+
+pub open spec fn automatic_upsert_result(
+    owner: &str, trigger: AutomaticTrigger<'_>, evidence: Option<AvailableAction<'_>>,
+    result: Option<AutomaticUpsert<'_>>,
+) -> bool {
+    match result {
+        None => automatic_recipient_result(owner, trigger, evidence, None),
+        Some(write) => match planned_notice(trigger) {
+            None => false,
+            Some(notice) => {
+                let kind = match notice.kind {
+                    AutomaticKind::SandboxPaused => "sandbox_paused",
+                    AutomaticKind::FirstReminder => "sandbox_pause_reminder_first",
+                    AutomaticKind::SecondReminder => "sandbox_pause_reminder_second",
+                    AutomaticKind::AgentApprovalNeeded => "agent_approval_needed",
+                    AutomaticKind::RuntimeUpdateFinished => "sandbox_runtime_update_finished",
+                    AutomaticKind::RuntimeUpdateFailed => "sandbox_runtime_update_failed",
+                    AutomaticKind::CreditUsedUp => "credit_used_up",
+                };
+                let (object, cause) = match notice.cause {
+                    AutomaticCause::Pause { sandbox, generation } => (sandbox, CauseIdentity::Sequence(generation)),
+                    AutomaticCause::Reminder { sandbox, cycle, .. } => (sandbox, CauseIdentity::Sequence(cycle)),
+                    AutomaticCause::Approval { agent, request } => (agent, CauseIdentity::Id(request)),
+                    AutomaticCause::RuntimeUpdate { sandbox, operation } => (sandbox, CauseIdentity::Id(operation)),
+                    AutomaticCause::ExhaustedCredit { issuer, episode } => (issuer, CauseIdentity::BillingEpisode { owner: write.recipient, id: episode }),
+                };
+                &&& automatic_recipient_result(owner, trigger, evidence, Some((write.recipient, notice)))
+                &&& write.key.kind@ == kind@
+                &&& write.key.object == object
+                &&& write.key.cause == cause
+                &&& write.upsert
+                &&& write.insert_only@ == "$setOnInsert"@
+            },
+        },
+    }
+}
+
+pub open spec fn automatic_copy_result(
+    kind: AutomaticKind, deletion: DeletionPolicy, runtime: RetainedRuntime<'_>,
+    result: Option<AutomaticCopy<'_>>,
+) -> bool {
+    match (kind, deletion) {
+        (AutomaticKind::SandboxPaused, _) => result == Some(AutomaticCopy::SandboxPaused),
+        (AutomaticKind::FirstReminder, DeletionPolicy::Off) => result == Some(AutomaticCopy::FirstReminder),
+        (AutomaticKind::FirstReminder, DeletionPolicy::On { .. }) => result == Some(AutomaticCopy::FirstReminderWithDeletion),
+        (AutomaticKind::SecondReminder, DeletionPolicy::Off) => result == Some(AutomaticCopy::SecondReminder),
+        (AutomaticKind::SecondReminder, DeletionPolicy::On { earliest_at }) => match earliest_at {
+            Some(at) => result == Some(AutomaticCopy::SecondReminderWithDeletion { earliest_at: at }),
+            None => result is None,
+        },
+        (AutomaticKind::AgentApprovalNeeded, _) => result == Some(AutomaticCopy::AgentApprovalNeeded),
+        (AutomaticKind::RuntimeUpdateFinished, _) => result == Some(AutomaticCopy::RuntimeUpdateFinished),
+        (AutomaticKind::RuntimeUpdateFailed, _) => match runtime {
+            RetainedRuntime::Running { version } if version@.len() > 0 =>
+                result == Some(AutomaticCopy::RuntimeUpdateFailedRunning { version }),
+            RetainedRuntime::Paused { version } if version@.len() > 0 =>
+                result == Some(AutomaticCopy::RuntimeUpdateFailedPaused { version }),
+            _ => result is None,
+        },
+        (AutomaticKind::CreditUsedUp, _) => result == Some(AutomaticCopy::CreditUsedUp),
+    }
+}
+
+}

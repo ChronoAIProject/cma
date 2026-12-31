@@ -1272,3 +1272,149 @@ async fn admin_withdrawal_fences_presentation_and_replays_after_pruning() {
     );
     database.drop().await.unwrap();
 }
+
+async fn automatic_notice_fixture() -> (Client, Database, MongoNotifications) {
+    let uri = std::env::var("CHRONO_TEST_MONGODB_URI").expect("disposable MongoDB fixture URI");
+    let database_name = format!("notification_trigger_{}", uuid::Uuid::new_v4().simple());
+    let mut options = ClientOptions::parse(&uri).await.unwrap();
+    options.app_name = Some(database_name.clone());
+    let client = Client::with_options(options).unwrap();
+    let database = client.database(&database_name);
+    prepare_collection_indexes(&database).await;
+    database.create_collection("cause_fixture").await.unwrap();
+    let store = MongoNotifications::new(
+        &database,
+        Arc::new(Authority {
+            recipients: AtomicU64::new(1),
+            last_broadcast_cutoff: AtomicI64::new(0),
+            recipient_erasing: AtomicBool::new(false),
+            recipient_fence_unavailable: AtomicBool::new(false),
+            directory_unavailable: AtomicBool::new(false),
+            sender_fences: AtomicU64::new(0),
+        }),
+    );
+    (client, database, store)
+}
+
+async fn write_approval_notice(
+    store: &MongoNotifications,
+    session: &mut ClientSession,
+    owner: &str,
+) -> mongodb::error::Result<()> {
+    use cma_notifications::triggers::{
+        AutomaticAction, AutomaticCause, AutomaticTrigger, AvailableAction,
+    };
+
+    store
+        .stage_automatic_notice(
+            session,
+            owner,
+            AutomaticTrigger::AgentApproval {
+                agent: "agent-1",
+                request: "approval-1",
+            },
+            Some(AvailableAction {
+                subject: owner,
+                cause: AutomaticCause::Approval {
+                    agent: "agent-1",
+                    request: "approval-1",
+                },
+                action: AutomaticAction::ReviewApproval,
+            }),
+        )
+        .await
+}
+
+#[tokio::test]
+#[ignore = "requires a disposable MongoDB replica set with test failpoints"]
+async fn automatic_notice_retries_with_its_aborted_cause() {
+    let (client, database, store) = automatic_notice_fixture().await;
+    let causes = database.collection::<Document>("cause_fixture");
+    let notices = database.collection::<Document>("notifications");
+    let mut session = client.start_session().await.unwrap();
+
+    // MongoDB 8.0 src/mongo/base/error_codes.yml names code 112 WriteConflict.
+    const WRITE_CONFLICT: i32 = 112;
+    let controls = client.database("admin");
+    controls
+        .run_command(doc! {
+            "configureFailPoint": "failCommand",
+            "mode": { "times": 1_i32 },
+            "data": {
+                "appName": database.name(),
+                "failCommands": ["update"],
+                "errorCode": WRITE_CONFLICT,
+                "errorLabels": [TRANSIENT_TRANSACTION_ERROR],
+            },
+        })
+        .await
+        .unwrap();
+
+    session.start_transaction().await.unwrap();
+    causes
+        .insert_one(doc! { "_id": "approval-1" })
+        .session(&mut session)
+        .await
+        .unwrap();
+    let failed = write_approval_notice(&store, &mut session, "recipient").await;
+    controls
+        .run_command(doc! { "configureFailPoint": "failCommand", "mode": "off" })
+        .await
+        .unwrap();
+    assert!(failed
+        .unwrap_err()
+        .contains_label(TRANSIENT_TRANSACTION_ERROR));
+    session.abort_transaction().await.unwrap();
+    assert_eq!(causes.count_documents(doc! {}).await.unwrap(), 0);
+    assert_eq!(notices.count_documents(doc! {}).await.unwrap(), 0);
+
+    session.start_transaction().await.unwrap();
+    causes
+        .insert_one(doc! { "_id": "approval-1" })
+        .session(&mut session)
+        .await
+        .unwrap();
+    write_approval_notice(&store, &mut session, "recipient")
+        .await
+        .unwrap();
+    session.commit_transaction().await.unwrap();
+    assert_eq!(causes.count_documents(doc! {}).await.unwrap(), 1);
+    assert_eq!(notices.count_documents(doc! {}).await.unwrap(), 1);
+    assert_eq!(
+        notices.find_one(doc! {}).await.unwrap(),
+        Some(doc! {
+            "_id": { "kind": "agent_approval_needed", "object": "agent-1", "cause": "approval-1" },
+            "recipient": "recipient",
+        })
+    );
+    database.drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn existing_automatic_notice_leaves_the_cause_committable() {
+    let (client, database, store) = automatic_notice_fixture().await;
+    let causes = database.collection::<Document>("cause_fixture");
+    let notices = database.collection::<Document>("notifications");
+    let mut session = client.start_session().await.unwrap();
+    let first = doc! {
+        "_id": { "kind": "agent_approval_needed", "object": "agent-1", "cause": "approval-1" },
+        "recipient": "recipient",
+    };
+    notices.insert_one(first.clone()).await.unwrap();
+
+    session.start_transaction().await.unwrap();
+    causes
+        .insert_one(doc! { "_id": "approval-1" })
+        .session(&mut session)
+        .await
+        .unwrap();
+    write_approval_notice(&store, &mut session, "second")
+        .await
+        .unwrap();
+    session.commit_transaction().await.unwrap();
+    assert_eq!(causes.count_documents(doc! {}).await.unwrap(), 1);
+    assert_eq!(notices.count_documents(doc! {}).await.unwrap(), 1);
+    assert_eq!(notices.find_one(doc! {}).await.unwrap(), Some(first));
+    database.drop().await.unwrap();
+}
