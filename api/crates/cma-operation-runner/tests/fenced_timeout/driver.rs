@@ -238,6 +238,35 @@ fn startup_hold_takes_priority_over_the_ordinary_retry_deadline() {
 }
 
 #[test]
+fn startup_open_pin_requires_both_stored_identity_fields() {
+    use cma_operation_runner::fenced_timeout::{startup_open_pin_fields, StartupOpenPinFields};
+
+    use StartupOpenPinFields::{Corrupt, Initial, Pinned};
+
+    let payload = String::from("Open payload");
+    let provenance = String::from("original provenance");
+    let pin = Pinned { payload: &payload, provenance: &provenance };
+    let pin_with_skills = Pinned { payload: &payload, provenance: &provenance };
+    for (stored_payload, stored_provenance, skills, expected) in [
+        (None, None, None, Initial),
+        (None, None, Some(()), Corrupt),
+        (None, Some(&provenance), None, Corrupt),
+        (None, Some(&provenance), Some(()), Corrupt),
+        (Some(&payload), None, None, Corrupt),
+        (Some(&payload), None, Some(()), Corrupt),
+        (Some(&payload), Some(&provenance), None, pin),
+        (Some(&payload), Some(&provenance), Some(()), pin_with_skills),
+    ] {
+        let actual = startup_open_pin_fields(stored_payload, stored_provenance, skills);
+        assert_eq!(actual, expected);
+        if let Pinned { payload: actual_payload, provenance: actual_provenance } = actual {
+            assert!(std::ptr::eq(actual_payload, &payload));
+            assert!(std::ptr::eq(actual_provenance, &provenance));
+        }
+    }
+}
+
+#[test]
 fn startup_open_pin_only_reads_back_an_unknown_write_with_a_witness() {
     let witness = String::from("exact Open witness");
     for (attempt, expected) in [

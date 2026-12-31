@@ -22,6 +22,7 @@ use cma_operation_runner::fenced_timeout::{
 use cma_operation_runner::ownership::OwnerIdentity as StartupStoreOwnerIdentity;
 use cma_operation_runner::fenced_timeout::{
     startup_attempt_completion, startup_ready_confirmation, StartupAttemptCompletion,
+    startup_open_pin_fields, StartupOpenPinFields,
     startup_retry_admission, startup_retry_attempt, StartupReadyAction, StartupReadyRefusal,
     StartupRetryAdmission,
 };
@@ -184,6 +185,29 @@ pub fn check_startup_retry_admission(hold: Option<i64>, ready_at_ms: i64) {
     let ghost exact_hold = hold matches Some(wake) ==> plan == StartupRetryAdmission::Hold(wake);
     let ghost ordinary = hold is None ==> plan == StartupRetryAdmission::Schedule(ready_at_ms);
     assert(exact_hold && ordinary && priority == StartupRetryAdmission::Hold(11) && ordinary_retry == StartupRetryAdmission::Schedule(302)); // checks startup_retry_admission_result with check_startup_retry_admission in fenced_timeout::driver::startup_hold_takes_priority_over_the_ordinary_retry_deadline
+}
+
+pub fn check_startup_open_pin_fields<B, S>(
+    payload: Option<B>, provenance: Option<B>, resolved_skills: Option<S>,
+) {
+    let ghost stored_payload = payload;
+    let ghost stored_provenance = provenance;
+    let ghost has_skills = resolved_skills is Some;
+    let actual = startup_open_pin_fields(payload, provenance, resolved_skills);
+    let ghost observed = actual;
+    let initial = startup_open_pin_fields::<u8, u8>(None, None, None);
+    let skills_only = startup_open_pin_fields::<u8, u8>(None, None, Some(7));
+    let pinned = startup_open_pin_fields::<u8, u8>(Some(11), Some(29), Some(7));
+    let ghost empty = stored_payload is None && stored_provenance is None && !has_skills;
+    let ghost carries_both = match observed {
+        StartupOpenPinFields::Pinned { payload, provenance } =>
+            stored_payload == Some(payload) && stored_provenance == Some(provenance),
+        _ => !(stored_payload is Some && stored_provenance is Some),
+    };
+    let ghost examples = initial == StartupOpenPinFields::Initial
+        && skills_only == StartupOpenPinFields::Corrupt
+        && pinned == (StartupOpenPinFields::Pinned { payload: 11, provenance: 29 });
+    assert((observed is Initial <==> empty) && carries_both && examples); // checks startup_open_pin_fields_result with check_startup_open_pin_fields in fenced_timeout::driver::startup_open_pin_requires_both_stored_identity_fields
 }
 
 pub fn check_startup_write_completion<T, W, E>(

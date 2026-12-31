@@ -172,6 +172,19 @@ pub open spec fn startup_write_witness_result<W>(
     &&& (result.0.1 is Some ==> result.0.1 == Some(witness))
 }
 
+pub open spec fn startup_open_pin_fields_result<B, S>(
+    payload: Option<B>, provenance: Option<B>, resolved_skills: Option<S>, result: StartupOpenPinFields<B>,
+) -> bool {
+    match result {
+        StartupOpenPinFields::Initial => payload is None && provenance is None && resolved_skills is None,
+        StartupOpenPinFields::Pinned { payload: stored_payload, provenance: stored_provenance } =>
+            payload == Some(stored_payload) && provenance == Some(stored_provenance),
+        StartupOpenPinFields::Corrupt =>
+            (payload is Some) != (provenance is Some)
+                || (payload is None && provenance is None && resolved_skills is Some),
+    }
+}
+
 pub open spec fn startup_write_completion_result<T, W, E>(
     attempt: StartupTransactionOutcome<(Confirmed<T>, Option<W>), E>,
     result: StartupWriteCompletion<T, W, E>,

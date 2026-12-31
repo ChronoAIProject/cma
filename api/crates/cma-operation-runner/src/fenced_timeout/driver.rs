@@ -447,6 +447,29 @@ pub fn startup_write_witness<W>(
     }
 }
 
+/// The stored identity fields observed before pinning the startup Open.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum StartupOpenPinFields<B> {
+    Initial,
+    Pinned { payload: B, provenance: B },
+    Corrupt,
+}
+
+/// Rule — An initial Open needs all three fields absent. An existing Open needs the exact pair of identity fields.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures startup_open_pin_fields_result(payload, provenance, resolved_skills, result)))]
+pub fn startup_open_pin_fields<B, S>(
+    payload: Option<B>,
+    provenance: Option<B>,
+    resolved_skills: Option<S>,
+) -> StartupOpenPinFields<B> {
+    match (payload, provenance, resolved_skills) {
+        (None, None, None) => StartupOpenPinFields::Initial,
+        (Some(payload), Some(provenance), _) => StartupOpenPinFields::Pinned { payload, provenance },
+        _ => StartupOpenPinFields::Corrupt,
+    }
+}
+
 /// Settlement evidence from the existing startup transaction driver.
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub enum StartupTransactionOutcome<T, E> {

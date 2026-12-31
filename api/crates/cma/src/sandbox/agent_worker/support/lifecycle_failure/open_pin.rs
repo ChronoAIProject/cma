@@ -6,8 +6,9 @@ use crate::store::startup_open::{
 };
 use cma_am_mongo_primitives::guarded::{check_fence, transition_with_fence_where, FenceCheck};
 use cma_operation_runner::fenced_timeout::{
-    startup_fence_allows_effect, startup_write_completion, startup_write_witness, startup_store_context_matches,
-    startup_store_owner_matches, StartupWriteCompletion,
+    startup_fence_allows_effect, startup_open_pin_fields, startup_store_context_matches,
+    startup_store_owner_matches, startup_write_completion, startup_write_witness, StartupOpenPinFields,
+    StartupWriteCompletion,
 };
 use cma_operation_runner::ownership::OwnerIdentity;
 use layer2_core::agent_ownership::execution_authority;
@@ -120,6 +121,7 @@ impl ScopedTimeout<'_> {
         }
     }
 
+    // formal: blocked — Await the Store snapshot and guarded write around startup_open_pin_fields and startup_write_witness. The adapter uses BSON driver equality for pin and skill values. | fenced_timeout::driver::startup_open_pin_requires_both_stored_identity_fields
     async fn stage_open(
         &self,
         context: &OperationContext,
@@ -147,21 +149,27 @@ impl ScopedTimeout<'_> {
         else {
             return Ok(((Confirmed::Superseded, None), false));
         };
-        match (
+        match startup_open_pin_fields(
             row.get("startup_open_payload"),
             row.get("startup_open_provenance"),
+            row.get(RESOLVED_SKILLS),
         ) {
-            (None, None) if !row.contains_key(RESOLVED_SKILLS) => {
+            StartupOpenPinFields::Initial => {
                 predicate.insert("startup_open_payload", doc! {"$exists": false});
                 predicate.insert("startup_open_provenance", doc! {"$exists": false});
             }
-            (Some(existing_payload), Some(existing_provenance))
-                if existing_payload == &encoded_payload && existing_provenance == &provenance =>
+            StartupOpenPinFields::Pinned {
+                payload: existing_payload,
+                provenance: existing_provenance,
+            } if existing_payload == &encoded_payload && existing_provenance == &provenance =>
             {
                 predicate.insert("startup_open_payload", existing_payload);
                 predicate.insert("startup_open_provenance", existing_provenance);
             }
-            (Some(_), Some(existing_provenance)) if existing_provenance == &provenance => {
+            StartupOpenPinFields::Pinned {
+                provenance: existing_provenance,
+                ..
+            } if existing_provenance == &provenance => {
                 return Err(SandboxStoreError::Conflict.into());
             }
             _ => {
