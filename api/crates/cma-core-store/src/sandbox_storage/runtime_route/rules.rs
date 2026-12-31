@@ -5,6 +5,8 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 include!("rules_spec.rs");
 
+use crate::agent_access_requests::owner_authority::begins_with;
+
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Backend {
@@ -51,5 +53,26 @@ pub fn stored_generation(generation: u64) -> Option<i64> {
         Some(generation as i64)
     } else {
         None
+    }
+}
+
+/// The first bytes of every runtime ID that Agent Sandbox hands out.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub const AGENT_SANDBOX_ID: [u8; 14] = [
+    b'a', b'g', b'e', b'n', b't', b'-', b's', b'a', b'n', b'd', b'b', b'o', b'x', b':',
+];
+
+/// Rule — Only an ID with the exact first bytes `agent-sandbox:` belongs to Agent Sandbox. Every other ID belongs to OpenSandbox.
+#[cfg_attr(verus_keep_ghost, verus_spec(backend => ensures runtime_backend_rule(runtime_id, backend)))]
+pub fn runtime_backend(runtime_id: &str) -> Backend {
+    allocation_backend(begins_with(runtime_id.as_bytes(), &AGENT_SANDBOX_ID))
+}
+
+/// Rule — A provider stands for the one allocation choice that selects it.
+#[cfg_attr(verus_keep_ghost, verus_spec(agent_sandbox => ensures allocation_choice_rule(backend, agent_sandbox)))]
+pub fn allocation_choice(backend: Backend) -> bool {
+    match backend {
+        Backend::AgentSandbox => true,
+        Backend::Opensandbox => false,
     }
 }

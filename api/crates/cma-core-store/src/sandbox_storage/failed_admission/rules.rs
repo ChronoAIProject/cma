@@ -114,9 +114,9 @@ pub fn executing_receipt_lookup(
 /// Only the exact current snapshot permits historical reads. Keep its decoder error.
 #[cfg_attr(verus_keep_ghost, verus_spec(result =>
     requires
-        row matches Some(value) ==> decode.requires((value,)),
+        row matches Some(value) ==> decode.requires((value,)) && one_snapshot_reading(decode, value),
         forall |value: T, decoded: S| row == Some(value) && #[trigger] decode.ensures((value,), Ok(decoded))
-            ==> same.requires((&decoded, requested)),
+            ==> same.requires((&decoded, requested)) && one_snapshot_answer(same, decoded, requested),
     ensures failed_admission_snapshot_rule(row, requested, decode, same, result)
 ))]
 pub fn matches_failed_admission_snapshot<T, S, E>(

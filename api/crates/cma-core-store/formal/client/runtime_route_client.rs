@@ -1,5 +1,6 @@
 use cma_core_store::sandbox_storage::runtime_route::rules::*;
 use vstd::prelude::*;
+use vstd::string::StringSliceAdditionalSpecFns;
 
 verus! {
 
@@ -30,6 +31,20 @@ pub fn check_stored_generation() {
     let last = stored_generation(9_223_372_036_854_775_807);
     let outside = stored_generation(9_223_372_036_854_775_808);
     assert(small == Some(7i64) && last == Some(i64::MAX) && outside is None); // checks stored_generation_rule with runtime_route_client::check_stored_generation in runtime_route::a_generation_outside_the_stored_width_is_refused
+}
+
+pub fn check_runtime_backend(runtime_id: &str) {
+    let backend = runtime_backend(runtime_id);
+    let ghost bytes = runtime_id.spec_bytes();
+    let ghost named = bytes.len() >= 14 && bytes[0] == b'a' && bytes[1] == b'g' && bytes[2] == b'e' && bytes[3] == b'n' && bytes[4] == b't' && bytes[5] == b'-' && bytes[6] == b's' && bytes[7] == b'a' && bytes[8] == b'n' && bytes[9] == b'd' && bytes[10] == b'b' && bytes[11] == b'o' && bytes[12] == b'x' && bytes[13] == b':';
+    assert((backend is AgentSandbox <==> named) && (backend is Opensandbox <==> !named)); // checks runtime_backend_rule with runtime_route_client::check_runtime_backend in runtime_route::only_the_exact_first_bytes_name_agent_sandbox
+}
+
+pub fn check_allocation_choice(agent_sandbox: bool) {
+    let first = allocation_choice(Backend::AgentSandbox);
+    let second = allocation_choice(Backend::Opensandbox);
+    let again = allocation_choice(allocation_backend(agent_sandbox));
+    assert(first && !second && again == agent_sandbox); // checks allocation_choice_rule with runtime_route_client::check_allocation_choice in runtime_route::each_provider_stands_for_the_choice_that_selects_it
 }
 
 }

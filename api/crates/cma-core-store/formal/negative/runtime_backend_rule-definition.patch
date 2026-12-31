@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/runtime_route/rules_spec.rs
++++ b/src/sandbox_storage/runtime_route/rules_spec.rs
+@@ -33,3 +33,3 @@
+     (backend is AgentSandbox) == {
+-        &&& bytes.len() >= 14
++        &&& bytes.len() > 14
+         &&& forall |i: int| 0 <= i < 14 ==> bytes[i] == #[trigger] prefix[i]

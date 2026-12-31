@@ -3199,6 +3199,7 @@ text = "Choose the exact or first free live Sandbox name inside the admission tr
 items = [
     "sandbox_storage::admission_names",
     "sandbox_storage::admission_names::live_name_documents",
+    "sandbox_storage::admission_names::name_request",
     "CoreStore::choose_sandbox_name",
     "sandbox_storage::admission_names::rules",
     "sandbox_storage::admission_names::rules::unoccupied_name",
@@ -3209,6 +3210,19 @@ items = [
     "sandbox_storage::admission_names::rules::LiveNameLookup::retired_at",
     "sandbox_storage::admission_names::rules::LiveNameLookup::projection",
     "sandbox_storage::admission_names::rules::live_name_lookup",
+    "sandbox_storage::admission_names::rules::NameMode",
+    "sandbox_storage::admission_names::rules::NameMode::Exact",
+    "sandbox_storage::admission_names::rules::NameMode::Allocate",
+    "sandbox_storage::admission_names::rules::NameCandidate",
+    "sandbox_storage::admission_names::rules::NameCandidate::Requested",
+    "sandbox_storage::admission_names::rules::NameCandidate::Numbered",
+    "sandbox_storage::admission_names::rules::NameStep",
+    "sandbox_storage::admission_names::rules::NameStep::Free",
+    "sandbox_storage::admission_names::rules::NameStep::Taken",
+    "sandbox_storage::admission_names::rules::NameStep::Next",
+    "sandbox_storage::admission_names::rules::NameStep::Exhausted",
+    "sandbox_storage::admission_names::rules::first_candidate",
+    "sandbox_storage::admission_names::rules::name_step",
 ]
 
 [[package.metadata.cma.does]]
@@ -3364,6 +3378,9 @@ items = [
     "sandbox_storage::runtime_route::rules::backend_label",
     "sandbox_storage::runtime_route::rules::recorded_backend",
     "sandbox_storage::runtime_route::rules::stored_generation",
+    "sandbox_storage::runtime_route::rules::AGENT_SANDBOX_ID",
+    "sandbox_storage::runtime_route::rules::runtime_backend",
+    "sandbox_storage::runtime_route::rules::allocation_choice",
 ]
 
 [[package.metadata.cma.does]]

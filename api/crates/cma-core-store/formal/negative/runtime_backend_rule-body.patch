@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/runtime_route/rules.rs
++++ b/src/sandbox_storage/runtime_route/rules.rs
+@@ -67,3 +67,3 @@
+ pub fn runtime_backend(runtime_id: &str) -> Backend {
+-    allocation_backend(begins_with(runtime_id.as_bytes(), &AGENT_SANDBOX_ID))
++    allocation_backend(!runtime_id.as_bytes().is_empty())
+ }

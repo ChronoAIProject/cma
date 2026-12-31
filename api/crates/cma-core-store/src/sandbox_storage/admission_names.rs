@@ -6,33 +6,34 @@ use mongodb::bson::{doc, Bson, Document};
 use mongodb::ClientSession;
 
 pub mod rules;
-use rules::{live_name_lookup, name_lookup_result};
+use rules::{first_candidate, live_name_lookup, name_step, NameCandidate, NameMode, NameStep};
 
 impl CoreStore {
     /// Return the exact requested name when available, or the first free allocation.
     /// A taken exact name returns None.
-    // formal: core — Query the exact name, or the allocated candidates in suffix order, on the supplied session and publish the first unoccupied one. | sandbox_storage::admission_names::rules::name_lookup_result
+    // formal: core — Look up the exact name, or the allocated names in the order of their numbers, on the supplied session. | sandbox_storage::admission_names::rules::name_step
     pub async fn choose_sandbox_name(
         &self,
         session: &mut ClientSession,
         owner: &str,
         requested: &SandboxAdmissionName,
     ) -> mongodb::error::Result<Option<String>> {
-        match requested {
-            SandboxAdmissionName::Exact(name) => {
-                let observed = self.live_sandbox_name(session, owner, name).await;
-                Ok(name_lookup_result(name, observed)?.cloned())
-            }
-            SandboxAdmissionName::Allocate(base) => {
-                for number in 1_u64.. {
-                    let candidate = allocated_sandbox_name(base, number)
-                        .expect("admission names are validated before allocation");
-                    let observed = self.live_sandbox_name(session, owner, &candidate).await;
-                    if let Some(name) = name_lookup_result(candidate, observed)? {
-                        return Ok(Some(name));
-                    }
+        let (mode, name) = name_request(requested);
+        let mut asked = first_candidate(mode);
+        loop {
+            let candidate = match asked {
+                NameCandidate::Requested => name.to_owned(),
+                NameCandidate::Numbered(number) => allocated_sandbox_name(name, number)
+                    .expect("admission names are validated before allocation"),
+            };
+            let observed = self.live_sandbox_name(session, owner, &candidate).await;
+            match name_step(asked, candidate, observed)? {
+                NameStep::Free(name) => return Ok(Some(name)),
+                NameStep::Taken => return Ok(None),
+                NameStep::Next(next) => asked = next,
+                NameStep::Exhausted => {
+                    unreachable!("the numeric sandbox-name suffix space is unbounded")
                 }
-                unreachable!("the numeric sandbox-name suffix space is unbounded")
             }
         }
     }
@@ -50,6 +51,15 @@ impl CoreStore {
             .projection(projection)
             .session(session)
             .await
+    }
+}
+
+/// The kind of a request and the name that it carries.
+// formal: blocked — Name the two kinds of request and hand out the name unchanged. | Layer 2 SandboxAdmissionName | Decided by sandbox_storage::admission_names::rules::first_candidate. | admission_names::each_request_keeps_its_kind_and_name
+pub fn name_request(requested: &SandboxAdmissionName) -> (NameMode, &str) {
+    match requested {
+        SandboxAdmissionName::Exact(name) => (NameMode::Exact, name),
+        SandboxAdmissionName::Allocate(base) => (NameMode::Allocate, base),
     }
 }
 

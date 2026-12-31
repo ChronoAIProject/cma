@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/admission_names/rules.rs
++++ b/src/sandbox_storage/admission_names/rules.rs
+@@ -88,3 +88,3 @@
+         (Ok(Some(name)), _) => Ok(NameStep::Free(name)),
+-        (Ok(None), NameCandidate::Requested) => Ok(NameStep::Taken),
++        (Ok(None), NameCandidate::Requested) => Ok(NameStep::Next(first_candidate(NameMode::Allocate))),
+         (Ok(None), NameCandidate::Numbered(number)) => {

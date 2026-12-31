@@ -1,6 +1,6 @@
 --- a/src/sandbox_storage/admission_names/rules.rs
 +++ b/src/sandbox_storage/admission_names/rules.rs
-@@ -30,3 +30,3 @@
+@@ -39,3 +39,3 @@
          name: ("name", name),
 -        retired_at: "retired_at",
 +        retired_at: "retirement_seal",

@@ -62,4 +62,17 @@ verus! {
                 },
         }
     }
+
+    /// The decoder has one result for this row, with one exact error when it refuses.
+    #[verifier::prophetic]
+    pub open spec fn one_snapshot_reading<T, S, E, D: FnOnce(T) -> Result<S, E>>(decode: D, row: T) -> bool {
+        forall |one: Result<S, E>, other: Result<S, E>|
+            #[trigger] decode.ensures((row,), one) && #[trigger] decode.ensures((row,), other) ==> one == other
+    }
+
+    /// The comparison has one answer for this pair.
+    #[verifier::prophetic]
+    pub open spec fn one_snapshot_answer<S, C: FnOnce(&S, &S) -> bool>(same: C, decoded: S, requested: &S) -> bool {
+        !(same.ensures((&decoded, requested), true) && same.ensures((&decoded, requested), false))
+    }
 }

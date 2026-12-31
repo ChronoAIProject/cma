@@ -1,6 +1,6 @@
 --- a/src/sandbox_storage/failed_admission/rules_spec.rs
 +++ b/src/sandbox_storage/failed_admission/rules_spec.rs
-@@ -48,3 +48,3 @@
+@@ -58,3 +58,3 @@
                  && match read {
 -                    Err(failure) => result == Err(failure),
 +                    Err(_) => result is Err,

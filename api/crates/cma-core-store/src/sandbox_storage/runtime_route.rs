@@ -4,7 +4,10 @@ use mongodb::bson::{doc, Document};
 
 pub mod rules;
 pub use rules::Backend;
-use rules::{allocation_backend, backend_label, recorded_backend, stored_generation};
+use rules::{
+    allocation_backend, allocation_choice, backend_label, recorded_backend, runtime_backend,
+    stored_generation,
+};
 
 impl Backend {
     // formal: core — Select the provider of a new allocation from the allocation choice. | sandbox_storage::runtime_route::rules::allocation_backend
@@ -12,14 +15,14 @@ impl Backend {
         allocation_backend(agent_sandbox)
     }
 
-    // formal: core — Read the provider of an existing runtime from the prefix of its id. | sandbox_storage::runtime_route::rules::allocation_backend
+    // formal: core — Read the provider of an existing runtime from the first bytes of its id. | sandbox_storage::runtime_route::rules::runtime_backend
     pub fn from_runtime_id(runtime_id: &str) -> Self {
-        Self::from_allocation_choice(runtime_id.starts_with("agent-sandbox:"))
+        runtime_backend(runtime_id)
     }
 
-    // formal: core — Return the allocation choice that a provider stands for. | sandbox_storage::runtime_route::rules::allocation_backend
+    // formal: core — Return the allocation choice that a provider stands for. | sandbox_storage::runtime_route::rules::allocation_choice
     pub fn is_agent_sandbox(self) -> bool {
-        self == Self::AgentSandbox
+        allocation_choice(self)
     }
 
     // formal: core — Store each provider under its recorded label. | sandbox_storage::runtime_route::rules::backend_label

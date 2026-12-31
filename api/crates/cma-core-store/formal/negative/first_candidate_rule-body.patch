@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/admission_names/rules.rs
++++ b/src/sandbox_storage/admission_names/rules.rs
+@@ -74,3 +74,3 @@
+         NameMode::Exact => NameCandidate::Requested,
+-        NameMode::Allocate => NameCandidate::Numbered(1),
++        NameMode::Allocate => NameCandidate::Numbered(2),
+     }

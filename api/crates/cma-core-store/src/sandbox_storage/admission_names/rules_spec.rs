@@ -22,4 +22,26 @@ verus! {
         &&& plan.retired_at@ == "retired_at"@
         &&& plan.projection.0@ == "_id"@ && plan.projection.1 == 1
     }
+
+    pub open spec fn first_candidate_rule(mode: NameMode, first: NameCandidate) -> bool {
+        match mode {
+            NameMode::Exact => first is Requested,
+            NameMode::Allocate => first == NameCandidate::Numbered(1),
+        }
+    }
+
+    pub open spec fn name_step_rule<T, R, E>(
+        asked: NameCandidate, candidate: T, observed: Result<Option<R>, E>, step: Result<NameStep<T>, E>,
+    ) -> bool {
+        match observed {
+            Err(error) => step == Err::<NameStep<T>, E>(error),
+            Ok(None) => step == Ok::<NameStep<T>, E>(NameStep::Free(candidate)),
+            Ok(Some(_)) => match asked {
+                NameCandidate::Requested => step == Ok::<NameStep<T>, E>(NameStep::Taken),
+                NameCandidate::Numbered(number) => step == Ok::<NameStep<T>, E>(
+                    if number < u64::MAX { NameStep::Next(NameCandidate::Numbered((number + 1) as u64)) } else { NameStep::Exhausted },
+                ),
+            },
+        }
+    }
 }
