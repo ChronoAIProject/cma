@@ -1,0 +1,5 @@
+--- a/src/writer_control_relay_maps/parser_spec.rs
++++ b/src/writer_control_relay_maps/parser_spec.rs
+@@ -140,1 +140,1 @@
+-    &&& forall|at: int| start <= at < path@.len() ==> #[trigger] path@[at] != b'/'
++    &&& forall|at: int| start <= at < path@.len() ==> #[trigger] path@[at] == path@[at]

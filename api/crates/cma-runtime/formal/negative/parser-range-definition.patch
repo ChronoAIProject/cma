@@ -1,0 +1,5 @@
+--- a/src/writer_control_relay_maps/parser_spec.rs
++++ b/src/writer_control_relay_maps/parser_spec.rs
+@@ -11,1 +11,1 @@
+-    !valid <==> end <= start
++    end <= start ==> !valid

@@ -1,0 +1,5 @@
+--- a/src/writer_control_relay_maps/parser.rs
++++ b/src/writer_control_relay_maps/parser.rs
+@@ -94,1 +94,1 @@
+-        len - 1
++        len.saturating_sub(2)

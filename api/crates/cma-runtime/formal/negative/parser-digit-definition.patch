@@ -1,0 +1,5 @@
+--- a/src/writer_control_relay_maps/parser_spec.rs
++++ b/src/writer_control_relay_maps/parser_spec.rs
+@@ -92,1 +92,1 @@
+-    &&& digit matches Some(value) ==> writer_digit_value(byte, hex) == Some(value as int)
++    &&& digit matches Some(value) ==> value <= 15

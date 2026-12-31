@@ -14,6 +14,12 @@ use cma_runtime::writer_map_selection::{
     writer_known_cache, writer_least_base, writer_ocf_image, writer_pinned_first,
     writer_prefixed_image, writer_split_choice, WriterExecutableLayout, WriterMapRow, WriterMapStep,
 };
+use cma_runtime::writer_map_parser::{
+    writer_aux_entry, writer_aux_layout, writer_aux_loader, writer_aux_terminator, writer_backing_name,
+    writer_device_projection, writer_library_path, writer_mapping_body, writer_mapping_content,
+    writer_mapping_field, writer_mapping_line, writer_mapping_perms, writer_mapping_range,
+    writer_number, WriterAuxEntry,
+};
 use std::os::unix::fs::MetadataExt;
 
 /// Parse every line of `/proc/<pid>/maps` strictly and verify every executable
@@ -184,17 +190,17 @@ pub(super) fn split_executable_image<'a>(
 }
 
 /// The `AT_BASE` entry of an auxiliary vector: the dynamic loader's address.
+// formal: core — Read complete native-width words and apply the checked loader entry and terminator dispositions. | writer_map_parser::writer_aux_entry
 pub(super) fn loader_base(auxv: &[u8]) -> Result<Option<u64>, String> {
-    const AT_NULL: usize = 0;
-    const AT_BASE: usize = 7;
     const WIDTH: usize = std::mem::size_of::<usize>();
     let malformed = || "malformed supervisor auxiliary vector".to_owned();
-    let mut pairs = auxv.chunks_exact(2 * WIDTH);
-    if !pairs.remainder().is_empty() {
+    const PAIR: usize = 2 * WIDTH;
+    if !writer_aux_layout(auxv.len(), PAIR) {
         return Err(malformed());
     }
+    let mut pairs = auxv.chunks_exact(PAIR);
     let terminator = pairs.next_back().ok_or_else(malformed)?;
-    if terminator.iter().any(|byte| *byte != 0) {
+    if !writer_aux_terminator(terminator) {
         return Err(malformed());
     }
     let word = |bytes: &[u8]| {
@@ -206,29 +212,18 @@ pub(super) fn loader_base(auxv: &[u8]) -> Result<Option<u64>, String> {
     let mut base = None;
     for pair in pairs {
         let (key, value) = pair.split_at(WIDTH);
-        match word(key)? {
-            AT_NULL => return Err(malformed()),
-            AT_BASE if base.is_some() => return Err(malformed()),
-            AT_BASE => base = Some(word(value)? as u64),
-            _ => {}
+        match writer_aux_entry(word(key)?, base) {
+            WriterAuxEntry::Refuse => return Err(malformed()),
+            WriterAuxEntry::ReadLoader => base = Some(word(value)? as u64),
+            WriterAuxEntry::Keep => {}
         }
     }
-    Ok(base.filter(|base| *base != 0))
+    Ok(writer_aux_loader(base))
 }
 
+// formal: core — Apply the checked path and library basename rules. | writer_map_parser::writer_library_path
 pub(super) fn library_path(path: &[u8]) -> bool {
-    let name = path.rsplit(|byte| *byte == b'/').next().unwrap_or_default();
-    (path.starts_with(b"/lib/") || path.starts_with(b"/usr/lib/"))
-        && !contains(path, b"/../")
-        && !contains(path, b"/./")
-        && name.len() > 3
-        && (name.ends_with(b".so") || contains(name, b".so."))
-}
-
-fn contains(haystack: &[u8], needle: &[u8]) -> bool {
-    haystack
-        .windows(needle.len())
-        .any(|window| window == needle)
+    writer_library_path(path)
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -280,6 +275,7 @@ pub(super) struct OwnedImage {
 }
 
 impl OwnedImage {
+    // formal: no decision — Borrow the selected path and carry the retained file identity.
     pub(super) fn as_ref(&self) -> Image<'_> {
         Image {
             path: &self.path,
@@ -326,45 +322,33 @@ impl MappedImage {
         writer_mapping_anonymous(self.identity.coordinates(), &self.path)
     }
 
+    // formal: core — Apply the checked mapping line, field, numeric, range and name rules. | writer_map_parser::writer_mapping_field
     pub(super) fn parse(line: &[u8]) -> Option<Self> {
-        if line.is_empty() || line[0] == b' ' || line.contains(&b'\r') || line.contains(&b'\0') {
+        if !writer_mapping_line(line) {
             return None;
         }
         let mut rest = line;
         let mut field = || {
-            let start = rest.iter().position(|byte| *byte != b' ')?;
-            let trimmed = &rest[start..];
-            let end = trimmed
-                .iter()
-                .position(|byte| *byte == b' ')
-                .unwrap_or(trimmed.len());
-            let (value, tail) = trimmed.split_at(end);
-            rest = tail;
+            let (start, end) = writer_mapping_field(rest)?;
+            let value = &rest[start..end];
+            rest = &rest[end..];
             Some(value)
         };
         let (start, end) = std::str::from_utf8(field()?).ok()?.split_once('-')?;
         let (start, end) = (hex_u64(start)?, hex_u64(end)?);
-        if start >= end {
+        if !writer_mapping_range(start, end) {
             return None;
         }
         let perms: [u8; 4] = field()?.try_into().ok()?;
-        if !matches!(perms[0], b'r' | b'-')
-            || !matches!(perms[1], b'w' | b'-')
-            || !matches!(perms[2], b'x' | b'-')
-            || !matches!(perms[3], b'p' | b's')
-        {
+        if !writer_mapping_perms(perms) {
             return None;
         }
         let offset = hex_u64(std::str::from_utf8(field()?).ok()?)?;
         let (major, minor) = std::str::from_utf8(field()?).ok()?.split_once(':')?;
         let device = (hex_u64(major)?, hex_u64(minor)?);
         let inode = dec_u64(std::str::from_utf8(field()?).ok()?)?;
-        let path_start = rest
-            .iter()
-            .position(|byte| *byte != b' ')
-            .unwrap_or(rest.len());
-        let path = rest[path_start..].to_vec();
-        if inode != 0 && path.is_empty() {
+        let path = &rest[writer_mapping_content(rest)..];
+        if !writer_backing_name(inode, path) {
             return None;
         }
         Some(Self {
@@ -373,13 +357,13 @@ impl MappedImage {
             perms,
             offset,
             identity: FileIdentity { device, inode },
-            path,
+            path: path.to_vec(),
         })
     }
 }
 
 pub(super) fn parse_maps(maps: &[u8]) -> Option<Vec<MappedImage>> {
-    let body = maps.strip_suffix(b"\n").unwrap_or(maps);
+    let body = &maps[..writer_mapping_body(maps)];
     if body.is_empty() {
         return Some(Vec::new());
     }
@@ -388,21 +372,18 @@ pub(super) fn parse_maps(maps: &[u8]) -> Option<Vec<MappedImage>> {
         .collect()
 }
 
+// formal: core — Apply the checked ASCII hexadecimal decoder. | writer_map_parser::writer_number
 fn hex_u64(value: &str) -> Option<u64> {
-    (!value.is_empty() && value.bytes().all(|byte| byte.is_ascii_hexdigit()))
-        .then(|| u64::from_str_radix(value, 16).ok())
-        .flatten()
+    writer_number(value.as_bytes(), true)
 }
 
+// formal: core — Apply the checked ASCII decimal decoder. | writer_map_parser::writer_number
 fn dec_u64(value: &str) -> Option<u64> {
-    (!value.is_empty() && value.bytes().all(|byte| byte.is_ascii_digit()))
-        .then(|| value.parse().ok())
-        .flatten()
+    writer_number(value.as_bytes(), false)
 }
 
 /// Split a Linux `st_dev` into the major and minor numbers that maps prints.
+// formal: core — Apply the checked projection to the raw device ID. | writer_map_parser::writer_device_projection
 pub(super) fn device_numbers(device: u64) -> (u64, u64) {
-    let major = ((device >> 8) & 0xfff) | ((device >> 32) & !0xfff);
-    let minor = (device & 0xff) | ((device >> 12) & !0xff);
-    (major, minor)
+    writer_device_projection(device)
 }

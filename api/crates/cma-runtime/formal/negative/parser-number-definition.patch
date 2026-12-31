@@ -1,0 +1,5 @@
+--- a/src/writer_control_relay_maps/parser_spec.rs
++++ b/src/writer_control_relay_maps/parser_spec.rs
+@@ -134,1 +134,1 @@
+-    &&& value matches Some(result) ==> result as int == numeric
++    &&& value matches Some(result) ==> result as int >= numeric

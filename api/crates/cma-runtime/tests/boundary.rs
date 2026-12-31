@@ -1949,3 +1949,6 @@ mod conversation_admission;
 
 #[path = "boundary/writer_map_selection.rs"]
 mod writer_map_selection;
+
+#[path = "boundary/writer_map_parser.rs"]
+mod writer_map_parser;

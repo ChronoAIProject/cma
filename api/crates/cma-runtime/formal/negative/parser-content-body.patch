@@ -1,0 +1,5 @@
+--- a/src/writer_control_relay_maps/parser.rs
++++ b/src/writer_control_relay_maps/parser.rs
+@@ -61,1 +61,1 @@
+-            return offset;
++            return offset.saturating_add(1);
