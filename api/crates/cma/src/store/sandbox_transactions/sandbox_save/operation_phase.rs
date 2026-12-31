@@ -340,6 +340,8 @@ impl MongoSandboxPhases<'_> {
 
 #[async_trait::async_trait]
 impl TimeoutPersistence for MongoSandboxPhases<'_> {
+    type Error = SandboxStoreError;
+
     async fn refresh_incarnation(
         &self,
         ctx: &OperationContext,
