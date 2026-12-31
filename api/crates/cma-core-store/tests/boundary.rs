@@ -1426,6 +1426,8 @@ mod writer_floor;
 #[path = "boundary/image_update_ingress.rs"]
 mod image_update_ingress;
 
+#[path = "boundary/admission_commit.rs"]
+mod admission_commit;
 #[path = "boundary/admission_names.rs"]
 mod admission_names;
 #[path = "boundary/admission_records.rs"]

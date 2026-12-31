@@ -1,0 +1,7 @@
+--- a/src/agent_admission/commit/rules.rs
++++ b/src/agent_admission/commit/rules.rs
+@@ -91,3 +91,3 @@
+     match value {
+-        Some(value) => Ok(value),
++        Some(_) => Err(missing),
+         None => Err(missing),

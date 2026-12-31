@@ -1,0 +1,7 @@
+--- a/src/agent_admission/commit/rules_spec.rs
++++ b/src/agent_admission/commit/rules_spec.rs
+@@ -32,3 +32,3 @@
+ pub open spec fn admission_wakes_rule(admitted: bool, triggered: bool, result: Wakes) -> bool {
+-    result.agent == admitted && result.command == (admitted && triggered)
++    result.agent == admitted && (result.command ==> triggered)
+ }

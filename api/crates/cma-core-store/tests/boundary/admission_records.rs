@@ -182,7 +182,7 @@ impl AdmissionRecords for PeerLog {
 }
 
 /// What the fixture request created.
-fn created(admission: &AgentAdmission) -> AgentCreation {
+pub(super) fn created(admission: &AgentAdmission) -> AgentCreation {
     let mut agent = retained_decisions::agent();
     agent.conversation.last_seq = 1;
     agent.creation_fingerprint = admission.fingerprint().unwrap();
@@ -204,10 +204,10 @@ fn created(admission: &AgentAdmission) -> AgentCreation {
 
 /// The rows of one database by their collection.
 #[derive(Clone)]
-struct Rows(Vec<(&'static str, Document)>);
+pub(super) struct Rows(pub(super) Vec<(&'static str, Document)>);
 
 impl Rows {
-    fn of(creation: &AgentCreation) -> Self {
+    pub(super) fn of(creation: &AgentCreation) -> Self {
         let id = creation.agent.id.as_str();
         Self(vec![
             (
@@ -228,22 +228,24 @@ impl Rows {
         &mut row.unwrap().1
     }
 
-    fn without(&self, collection: &str) -> Self {
+    pub(super) fn without(&self, collection: &str) -> Self {
         let rows = self.0.iter().filter(|(name, _)| *name != collection);
         Self(rows.cloned().collect())
     }
 
     /// A peer that answers each find from these rows, by the identity when the filter names one.
     async fn peer(self) -> Peer {
-        Peer::start(move |command| {
-            let collection = command.get_str("find").ok()?;
-            let id = command.get_document("filter").unwrap().get("_id");
-            let rows = self.0.iter().filter(|(name, row)| {
-                *name == collection && (id.is_none() || row.get("_id") == id)
-            });
-            found(command, rows.map(|(_, row)| row.clone()).collect())
-        })
-        .await
+        Peer::start(move |command| self.answer(command)).await
+    }
+
+    pub(super) fn answer(&self, command: &Document) -> Option<Document> {
+        let collection = command.get_str("find").ok()?;
+        let id = command.get_document("filter").unwrap().get("_id");
+        let rows = self
+            .0
+            .iter()
+            .filter(|(name, row)| *name == collection && (id.is_none() || row.get("_id") == id));
+        found(command, rows.map(|(_, row)| row.clone()).collect())
     }
 }
 
@@ -639,7 +641,7 @@ fn event(seq: u64) -> SandboxEvent {
 }
 
 /// The receipt of a new Agent, with the event of a revived Sandbox on demand.
-fn receipt(revived: bool) -> CreatedReceipt {
+pub(super) fn receipt(revived: bool) -> CreatedReceipt {
     let creation = created(&request());
     let sandbox = retained_decisions::sandbox();
     let agent = &creation.agent;
@@ -673,7 +675,7 @@ fn receipt(revived: bool) -> CreatedReceipt {
 }
 
 /// Everything that this admission wrote.
-fn written(receipt: &CreatedReceipt) -> Rows {
+pub(super) fn written(receipt: &CreatedReceipt) -> Rows {
     let mut rows = Rows::of(&receipt.creation);
     let sandbox = &receipt.sandbox;
     let provenance = &receipt.provenance;
@@ -885,7 +887,7 @@ fn every_receipt_reports_its_own_creation() {
     }
 }
 
-fn unknown(outcome: &str) -> SandboxStoreError {
+pub(super) fn unknown(outcome: &str) -> SandboxStoreError {
     let detail = format!("{outcome} outcome remains unknown; retain the original admission");
     SandboxStoreError::Unavailable(detail)
 }
@@ -929,7 +931,7 @@ async fn an_existing_agent_is_confirmed_only_exactly() {
 }
 
 /// A publication that stands when the peer knows it.
-struct Known;
+pub(super) struct Known;
 
 impl ReusePublication for Known {
     async fn stands<S: SegmentLogStore>(

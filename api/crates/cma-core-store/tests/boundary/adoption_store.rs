@@ -27,15 +27,18 @@ use layer2_core::{
     sandbox::{store::SandboxStoreError, Agent, AgentWorkLease},
 };
 use mongodb::{bson::Document, Client, ClientSession, Collection};
-use std::sync::atomic::AtomicBool;
+use std::sync::{atomic::AtomicBool, Arc, Mutex};
 
+#[derive(Clone)]
 pub(super) struct PeerLog {
     client: Client,
     agents: Collection<Document>,
     agent_log: Collection<Document>,
     segments: SegmentCollections,
-    source_keys: AtomicBool,
+    source_keys: Arc<AtomicBool>,
     core: CoreStore,
+    /// The workers that an admission woke.
+    pub(super) woken: Arc<Mutex<Vec<&'static str>>>,
 }
 
 impl PeerLog {
@@ -47,8 +50,9 @@ impl PeerLog {
             agents: database.collection("agents"),
             agent_log: database.collection("agent_log"),
             segments: SegmentCollections::new(&database),
-            source_keys: AtomicBool::new(true),
+            source_keys: Arc::new(AtomicBool::new(true)),
             core,
+            woken: Arc::default(),
         }
     }
 
