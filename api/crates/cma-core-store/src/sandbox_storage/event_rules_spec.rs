@@ -1,4 +1,13 @@
 verus! {
+    #[verifier::prophetic]
+    pub open spec fn snapshot_event_confirmation_rule<T, F: FnOnce(&T, &T) -> bool>(
+        stored: Option<T>, expected: &T, same_event: F, result: Result<Option<T>, SnapshotEventConflict>,
+    ) -> bool {
+        &&& ((result == Ok(None)) <==> (stored is None))
+        &&& (stored matches Some(actual) ==> (exists |same: bool| #[trigger] same_event.ensures((&actual, expected), same)
+            && result == if same { Ok(Some(actual)) } else { Err(SnapshotEventConflict) }))
+    }
+
     pub open spec fn sandbox_event_identity_rule(
         row: (Option<&str>, Option<&str>, Option<i64>),
         event: (&str, &str, i64),

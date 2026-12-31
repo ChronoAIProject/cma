@@ -100,17 +100,13 @@ pub(super) async fn reconcile_event(
         .find_one(doc! { "_id": event_id(&expected.sandbox_id, expected.seq) })
         .await
         .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?;
-    match found {
-        Some(document) => {
-            let actual = read_event(&document)?;
-            if &actual == expected {
-                Ok(Some(actual))
-            } else {
-                Err(SandboxStoreError::SequenceConflict)
-            }
-        }
-        None => Ok(None),
-    }
+    let observed = found.as_ref().map(read_event).transpose()?;
+    cma_core_store::sandbox_storage::event_rules::confirm_snapshot_event(
+        observed,
+        expected,
+        SandboxEvent::eq,
+    )
+    .map_err(|_| SandboxStoreError::SequenceConflict)
 }
 
 pub(super) async fn reconcile_event_with_snapshot_session(
