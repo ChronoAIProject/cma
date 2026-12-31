@@ -562,6 +562,59 @@ items = [
 
 [[package.metadata.cma.does]]
 check = "exports"
+text = "Close a segmented Agent once, under the next fence of its operation lease and against the row that was read."
+items = [
+    "agent_log_segments::conversation",
+    "agent_log_segments::conversation::retirement",
+    "agent_log_segments::conversation::retirement::RetirementPublication",
+    "agent_log_segments::conversation::retirement::RetirementPublication::current",
+    "agent_log_segments::conversation::retirement::RetirementPublication::lease",
+    "agent_log_segments::conversation::retirement::RetirementPublication::logs",
+    "agent_log_segments::conversation::retirement::RetirementPublication::next",
+    "agent_log_segments::conversation::retirement::plan_retirement",
+    "agent_log_segments::conversation::retirement::refused_fence",
+    "agent_log_segments::conversation::retirement::rules",
+    "agent_log_segments::conversation::retirement::rules::ClosingEntry",
+    "agent_log_segments::conversation::retirement::rules::ClosingEntry::deletion",
+    "agent_log_segments::conversation::retirement::rules::ClosingEntry::last",
+    "agent_log_segments::conversation::retirement::rules::ClosingEntry::own",
+    "agent_log_segments::conversation::retirement::rules::FenceRefusal",
+    "agent_log_segments::conversation::retirement::rules::FenceRefusal::Exhausted",
+    "agent_log_segments::conversation::retirement::rules::FenceRefusal::InvalidFence",
+    "agent_log_segments::conversation::retirement::rules::FenceRefusal::InvalidLease",
+    "agent_log_segments::conversation::retirement::rules::RetirementCondition",
+    "agent_log_segments::conversation::retirement::rules::RetirementCondition::closed",
+    "agent_log_segments::conversation::retirement::rules::RetirementCondition::fence",
+    "agent_log_segments::conversation::retirement::rules::RetirementFacts",
+    "agent_log_segments::conversation::retirement::rules::RetirementFacts::active_turn",
+    "agent_log_segments::conversation::retirement::rules::RetirementFacts::deleted",
+    "agent_log_segments::conversation::retirement::rules::RetirementFacts::entry",
+    "agent_log_segments::conversation::retirement::rules::RetirementFacts::operation",
+    "agent_log_segments::conversation::retirement::rules::RetirementFacts::stored_status",
+    "agent_log_segments::conversation::retirement::rules::RetirementFence",
+    "agent_log_segments::conversation::retirement::rules::RetirementFence::current",
+    "agent_log_segments::conversation::retirement::rules::RetirementFence::next",
+    "agent_log_segments::conversation::retirement::rules::RetirementSettlement",
+    "agent_log_segments::conversation::retirement::rules::RetirementSettlement::Observed",
+    "agent_log_segments::conversation::retirement::rules::RetirementSettlement::Observed::0",
+    "agent_log_segments::conversation::retirement::rules::RetirementSettlement::Overflow",
+    "agent_log_segments::conversation::retirement::rules::RetirementSettlement::Unasked",
+    "agent_log_segments::conversation::retirement::rules::StoredLease",
+    "agent_log_segments::conversation::retirement::rules::StoredLease::Absent",
+    "agent_log_segments::conversation::retirement::rules::StoredLease::Fence",
+    "agent_log_segments::conversation::retirement::rules::StoredLease::Fence::0",
+    "agent_log_segments::conversation::retirement::rules::StoredLease::Other",
+    "agent_log_segments::conversation::retirement::rules::StoredLease::Unfenced",
+    "agent_log_segments::conversation::retirement::rules::retired_status",
+    "agent_log_segments::conversation::retirement::rules::retirement_closes",
+    "agent_log_segments::conversation::retirement::rules::retirement_condition",
+    "agent_log_segments::conversation::retirement::rules::retirement_fence",
+    "agent_log_segments::conversation::retirement::rules::retirement_settlement",
+    "agent_log_segments::conversation::retirement::stored_lease",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
 text = "Fail the waiting first message of an Agent whose command ended before its dispatch, and prove an uncertain commit from one snapshot."
 items = [
     "agent_log_segments::terminal",

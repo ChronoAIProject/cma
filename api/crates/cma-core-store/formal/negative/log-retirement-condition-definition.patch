@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/conversation/retirement/rules_spec.rs
++++ b/src/agent_log_segments/conversation/retirement/rules_spec.rs
+@@ -32,3 +32,3 @@
+     &&& condition.fence.0@ == "op_lease.op_fence"@
+-    &&& condition.fence.1 == current
++    &&& (current is None ==> condition.fence.1 is None)
+     &&& condition.closed.0@ == "status"@

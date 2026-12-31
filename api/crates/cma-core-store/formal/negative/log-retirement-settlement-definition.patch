@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/conversation/retirement/rules_spec.rs
++++ b/src/agent_log_segments/conversation/retirement/rules_spec.rs
+@@ -41,3 +41,3 @@
+     &&& (settlement is Unasked <==> !asked)
+-    &&& (settlement matches RetirementSettlement::Observed(stored) ==> stored as int == revision)
++    &&& (settlement matches RetirementSettlement::Observed(stored) ==> stored as int <= revision)
+     &&& (settlement is Overflow <==> asked && revision > i64::MAX)

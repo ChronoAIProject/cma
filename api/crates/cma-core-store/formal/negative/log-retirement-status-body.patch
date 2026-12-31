@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/conversation/retirement/rules.rs
++++ b/src/agent_log_segments/conversation/retirement/rules.rs
+@@ -33,3 +33,3 @@
+ pub fn retired_status(status: &str) -> bool {
+-    status == "retired" || status == "deleted" || status == "removed"
++    status == "retired" || status == "deleted"
+ }

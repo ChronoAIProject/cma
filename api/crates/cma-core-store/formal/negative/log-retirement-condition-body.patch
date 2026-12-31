@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/conversation/retirement/rules.rs
++++ b/src/agent_log_segments/conversation/retirement/rules.rs
+@@ -116,3 +116,3 @@
+         fence: ("op_lease.op_fence", current),
+-        closed: ("status", ["retired", "deleted", "removed"]),
++        closed: ("status", ["retired", "deleted", "retired"]),
+     }

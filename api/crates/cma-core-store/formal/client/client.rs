@@ -952,4 +952,5 @@ mod keyed_append_client;
 mod ordinary_client;
 mod scan_telemetry_client;
 mod log_terminal_client;
+mod log_retirement_client;
 mod ledger_collection_progress_client;
