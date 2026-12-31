@@ -16,7 +16,14 @@ mod rules;
 #[cfg(verus_keep_ghost)]
 include!("conversation_receipt_replay/client_exports_spec.rs");
 
+// formal: core — Project the exact Agent key into the MongoDB BSON filter. | conversation_receipt_replay::rules::receipt_agent_query
+pub fn receipt_agent_filter(agent: &AgentId) -> Document {
+    let (field, id) = rules::receipt_agent_query(agent.as_str());
+    doc! { (field): id }
+}
+
 impl CoreStore {
+    // formal: blocked — MongoDB Collection and ClientSession use the verified Agent filter, retain snapshot read concern and decode only the returned row. | conversation_receipt_replay::rules::receipt_agent_query
     pub async fn read_conversation_receipt_agent(
         &self,
         agent: &AgentId,
@@ -24,7 +31,7 @@ impl CoreStore {
         decode: impl FnOnce(&Document) -> Result<Agent, SandboxStoreError> + Send,
     ) -> Result<Option<Agent>, SandboxStoreError> {
         self.agents()
-            .find_one(doc! {"_id": agent.as_str()})
+            .find_one(receipt_agent_filter(agent))
             .read_concern(ReadConcern::snapshot())
             .session(session)
             .await

@@ -1,4 +1,4 @@
-use cma_core_store::conversation_receipt_replay::{includes, logs_match};
+use cma_core_store::conversation_receipt_replay::{includes, logs_match, receipt_agent_filter};
 use layer2_core::sandbox::{store::SandboxStoreError, AgentLogEntry, AgentLogKind};
 use layer2_core::AgentId;
 
@@ -38,4 +38,18 @@ fn replay_scan_includes_the_original_first_sequence() {
     assert!(includes(7, 7));
     assert!(includes(8, 7));
     assert!(includes(u64::MAX, u64::MAX));
+}
+
+#[test]
+fn receipt_query_keeps_the_exact_agent_key() {
+    let id = AgentId("agt_requested".into());
+    assert_eq!(
+        receipt_agent_filter(&id),
+        mongodb::bson::doc! { "_id": "agt_requested" }
+    );
+    let different = AgentId("agt_other".into());
+    assert_eq!(
+        receipt_agent_filter(&different),
+        mongodb::bson::doc! { "_id": "agt_other" }
+    );
 }

@@ -57,3 +57,9 @@ pub fn receipt_progress(prior: ReceiptState, row: ReceiptRow) -> ReceiptState {
         refused => refused,
     }
 }
+
+// Rule — Read the Agent by its exact requested primary key.
+#[cfg_attr(verus_keep_ghost, verus_spec(query => ensures receipt_agent_query_rule(agent, query)))]
+pub fn receipt_agent_query(agent: &str) -> (&'static str, &str) {
+    ("_id", agent)
+}
