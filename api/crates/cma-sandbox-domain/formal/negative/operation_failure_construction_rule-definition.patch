@@ -1,0 +1,7 @@
+--- a/src/agent_operation/failure_spec.rs
++++ b/src/agent_operation/failure_spec.rs
+@@ -32,3 +32,3 @@
+     match result {
+-        Ok(failure) => valid && failure.code@ == code && failure.detail@ == detail
++        Ok(failure) => valid && failure.detail@ == detail
+             && failure.occurred_at@ == occurred_at,
