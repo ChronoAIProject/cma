@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/startup_failure/parent/rules_spec.rs
++++ b/src/agent_log_segments/startup_failure/parent/rules_spec.rs
+@@ -28,3 +28,3 @@
+ ) -> bool {
+-    ends <==> {
++    ends ==> {
+         &&& parent.status is Failed && created_together(parent.created, agent.created)

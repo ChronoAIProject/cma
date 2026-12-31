@@ -1,0 +1,6 @@
+--- a/src/agent_log_segments/startup_failure/purged_message/rules.rs
++++ b/src/agent_log_segments/startup_failure/purged_message/rules.rs
+@@ -242,3 +242,2 @@
+         )
+-        && purged_slot(evidence)
+         && published_end(&evidence.agent, &evidence.end)

@@ -1,20 +1,17 @@
 //! Publish a failed Agent startup from exact receiver evidence.
 use std::sync::Arc;
 
-use cma_core_store::guarded::{transition_with_fence_where, TransitionOutcome};
 use layer2_core::profiles::SkillRef;
 use layer2_core::sandbox::agent_io::{
     AdmissionReceipt, CommandFailure, TriggerFirstMessageBinding,
 };
-use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
 use layer2_core::sandbox::store::{AgentStartupClaim, SandboxStoreError};
 use layer2_core::sandbox::{
-    Agent, AgentLogEntry, AgentStatus, ResolvedAgentSkill, SandboxEvent, SandboxEventKind,
+    Agent, AgentLogEntry, ResolvedAgentSkill, SandboxEvent, SandboxEventKind,
 };
-use mongodb::bson::{doc, Bson, Document};
+use mongodb::bson::Document;
 use mongodb::Collection;
 
-use super::transaction_scope::TransactionScope;
 use crate::sandbox::worker::fenced_timeout::{Confirmed, OperationContext, RollbackCause};
 use crate::store::agent_commands::ApplyError as CommandApplyError;
 use crate::store::agent_failure_pacing::ownership::SETTLED_OPERATION;
@@ -27,9 +24,7 @@ use crate::store::agent_worker_transaction::prepared_open_ready::read_startup_hi
 use crate::store::agent_worker_transaction::{
     fence_startup_receiver, pin_startup_hierarchy, startup_hierarchy,
 };
-use crate::store::agents::read_agent;
 use crate::store::sandbox_events::{append_in_transaction, TransactionEventError};
-use crate::store::sandbox_mongo::signed;
 use crate::store::startup_open::StartupRollbackProof;
 use crate::store::transaction_terminal::{AdmittedTransaction, GuardedSession, QuarantineCapacity};
 use crate::store::MongoSandboxStore;
@@ -45,20 +40,18 @@ use cma_core_store::sandbox_storage::sandbox_records::SandboxRowSchema;
 use layer3_adapter::wire::v4::OpenAgentSignInNotice;
 use tokio::time::Instant;
 
-mod parent;
 pub(crate) use cma_core_store::agent_log_segments::startup_failure::notice::evidence::startup_revision_filter;
 pub(in crate::store) use cma_core_store::agent_log_segments::startup_failure::notice::publication::record_sign_in_complete;
 #[cfg(test)]
-pub(crate) use parent::bootstrap_failure;
-pub(in crate::store) use parent::fail_bootstrap;
-pub(in crate::store) use worktree_refusal::hydrate_purged_first_message;
+pub(crate) use cma_core_store::agent_log_segments::startup_failure::parent::bootstrap_failure;
+pub(in crate::store) use cma_core_store::agent_log_segments::startup_failure::parent::fail_bootstrap;
+pub(in crate::store) use cma_core_store::agent_log_segments::startup_failure::purged_message::hydrate_purged_first_message;
+#[cfg(test)]
 mod projection;
 #[cfg(test)]
 pub(crate) mod tests;
-mod worktree_refusal;
 #[cfg(test)]
-use cma_core_store::agent_log_segments::startup_failure::projection::binding;
-use projection::{invalid, ApplyError, FailedProjection, WITNESS};
+use cma_core_store::agent_log_segments::startup_failure::projection::{binding, WITNESS};
 
 pub(crate) struct MongoAgentStartupCustody {
     store: Arc<MongoSandboxStore>,

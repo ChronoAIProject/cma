@@ -1628,6 +1628,8 @@ mod work_discovery_documents;
 #[path = "boundary/workspace_control.rs"]
 mod workspace_control;
 
+#[path = "boundary/agent_purged_message.rs"]
+mod agent_purged_message;
 #[path = "boundary/agent_startup_attempt.rs"]
 mod agent_startup_attempt;
 #[path = "boundary/agent_startup_claim.rs"]
@@ -1638,6 +1640,8 @@ mod agent_startup_failure_class;
 mod agent_startup_lineage;
 #[path = "boundary/agent_startup_notice.rs"]
 mod agent_startup_notice;
+#[path = "boundary/agent_startup_parent.rs"]
+mod agent_startup_parent;
 #[path = "boundary/agent_startup_projection.rs"]
 mod agent_startup_projection;
 #[path = "boundary/agent_startup_refusal.rs"]

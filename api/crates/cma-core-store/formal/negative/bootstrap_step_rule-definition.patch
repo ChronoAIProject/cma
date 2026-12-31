@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/startup_failure/parent/rules_spec.rs
++++ b/src/agent_log_segments/startup_failure/parent/rules_spec.rs
+@@ -22,3 +22,3 @@
+     &&& step is Fail <==> own && row.status is Starting && row.operating
+-    &&& step is Settled <==> own && ended && !row.operating && !row.message_open
++    &&& step is Settled ==> own && ended
+ }

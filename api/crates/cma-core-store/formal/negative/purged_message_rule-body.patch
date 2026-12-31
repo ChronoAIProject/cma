@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/startup_failure/purged_message/rules.rs
++++ b/src/agent_log_segments/startup_failure/purged_message/rules.rs
+@@ -11,3 +11,3 @@
+ pub fn message_waits(status: AgentStatus, queued: bool) -> bool {
+-    matches!(status, AgentStatus::Failed) && queued
++    queued
+ }
