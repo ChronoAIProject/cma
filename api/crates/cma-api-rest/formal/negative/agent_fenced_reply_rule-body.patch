@@ -1,10 +1,7 @@
 --- a/src/agent_admission_rules.rs
 +++ b/src/agent_admission_rules.rs
-@@ -216,4 +216,4 @@
+@@ -237,3 +237,3 @@
          Ok(None) => FencedAdmissionReply::ReturnFence(fence),
 -        Err(error) => FencedAdmissionReply::RefuseLookup(error),
--    }
--}
 +        Err(_) => FencedAdmissionReply::ReturnFence(fence),
-+    }
-+}
+     }
