@@ -11,7 +11,7 @@ use axum::http::HeaderMap;
 use serde_json::Value;
 
 use crate::evidence::{check_key_evidence, is_proxy_scope, KeyClaims, KeyIdentity};
-use crate::nyx::auth_refusal;
+use crate::nyx::{auth_refusal, read_response};
 use crate::{bounded_text, permissions::allows_permission, AuthError, NyxIdAuth};
 
 pub(crate) mod prefix;
@@ -63,12 +63,13 @@ impl ServiceKeyAuth {
         })
     }
 
+    // formal: core — Read bounded issuer JSON and apply the key evidence rules for this service. | HTTP boundary | The issuer response and time are external observations. | evidence::check_key_evidence
     pub async fn authenticate(
         &self,
         headers: &HeaderMap,
     ) -> Result<ServiceKeyPrincipal, AuthError> {
         let token = crate::bearer_headers::from_headers(headers, true)?;
-        let mut response = self
+        let response = self
             .identity
             .http
             .post(format!("{}/oauth/introspect", self.identity.issuer))
@@ -84,17 +85,7 @@ impl ServiceKeyAuth {
             .map_err(|_| AuthError::Unavailable)?;
         // HTTP rejection is a resource-server/client failure. Revoked user
         // credentials arrive as successful introspection with active=false.
-        if !response.status().is_success() {
-            return Err(AuthError::Unavailable);
-        }
-        let mut bytes = Vec::new();
-        while let Some(chunk) = response.chunk().await.map_err(|_| AuthError::Unavailable)? {
-            if bytes.len() + chunk.len() > 65_536 {
-                return Err(AuthError::Unavailable);
-            }
-            bytes.extend_from_slice(&chunk);
-        }
-        let evidence = serde_json::from_slice(&bytes).map_err(|_| AuthError::Unavailable)?;
+        let evidence = read_response(response).await?;
         let now = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map_err(|_| AuthError::Unavailable)?

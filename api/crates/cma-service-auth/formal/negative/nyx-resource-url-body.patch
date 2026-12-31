@@ -1,0 +1,7 @@
+--- a/src/nyx/endpoint.rs
++++ b/src/nyx/endpoint.rs
+@@ -40,3 +40,3 @@
+ ) -> bool {
+-    resource_origin == issuer_origin
++    resource_origin != issuer_origin
+         && fields.query.is_none()

@@ -1,11 +1,10 @@
 //! Server-held, encrypted sessions. Cookies contain only random opaque handles.
 use crate::browser_policy::{
-    accepts_browser_payload, accepts_callback_code, accepts_callback_token, accepts_response_chunk,
-    allows_login_site, browser_header_plan, browser_http_success, browser_location, browser_status,
-    browser_ttl, bypasses_browser_session, check_origin, cookie_suffix, matches_callback_state,
-    select_cookie, BrowserHeaderPlan,
+    accepts_browser_payload, accepts_callback_code, accepts_callback_token, allows_login_site,
+    browser_header_plan, browser_location, browser_status, browser_ttl, bypasses_browser_session,
+    check_origin, cookie_suffix, matches_callback_state, select_cookie, BrowserHeaderPlan,
 };
-use crate::{AuthError, NyxIdAuth};
+use crate::{nyx::read_response, AuthError, NyxIdAuth};
 use axum::{
     extract::{Query, Request, State},
     http::{header, HeaderMap, HeaderValue, Method, StatusCode},
@@ -405,22 +404,6 @@ async fn logout(
         StatusCode::NO_CONTENT,
     )
         .into_response())
-}
-// formal: core — Check the status and each chunk before decoding the response body. | HTTP boundary | Reqwest supplies the numeric status and chunk lengths. Serde supplies the decoded value or its error. | browser_policy::accepts_response_chunk
-async fn read_response<T: serde::de::DeserializeOwned>(
-    mut response: reqwest::Response,
-) -> Result<T, AuthError> {
-    if !browser_http_success(response.status().as_u16()) {
-        return Err(AuthError::Unavailable);
-    }
-    let mut bytes = Vec::new();
-    while let Some(chunk) = response.chunk().await.map_err(|_| AuthError::Unavailable)? {
-        if !accepts_response_chunk(bytes.len(), chunk.len()) {
-            return Err(AuthError::Unavailable);
-        }
-        bytes.extend_from_slice(&chunk);
-    }
-    serde_json::from_slice(&bytes).map_err(|_| AuthError::Unavailable)
 }
 fn random() -> Result<String, AuthError> {
     let mut bytes = [0u8; 32];

@@ -1,0 +1,7 @@
+--- a/src/nyx/endpoint.rs
++++ b/src/nyx/endpoint.rs
+@@ -18,3 +18,3 @@
+ pub fn accepts_issuer_url(scheme: &str, host: Option<&str>, fields: &UrlFields<'_>) -> bool {
+-    let loopback = matches!(host, Some("localhost" | "127.0.0.1" | "[::1]"));
++    let loopback = matches!(host, Some("localhost" | "[::1]"));
+     (scheme == "https" || scheme == "http" && loopback)

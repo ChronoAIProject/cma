@@ -33,3 +33,7 @@ pub use signing_keys::transport::{
     body_failure_rule, connection_source_rule, key_body_length_rule, key_response_rule,
     request_failure_rule,
 };
+pub use nyx::endpoint::{
+    accepts_client_credentials, accepts_issuer_url, accepts_resource_url, client_credentials_rule,
+    issuer_url_rule, resource_url_rule, UrlFields,
+};

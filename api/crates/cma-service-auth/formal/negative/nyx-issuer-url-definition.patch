@@ -1,0 +1,7 @@
+--- a/src/nyx/endpoint_spec.rs
++++ b/src/nyx/endpoint_spec.rs
+@@ -10,3 +10,3 @@
+     };
+-    result == (authority && fields.username@.len() == 0 && fields.password.is_none()
++    scheme@ == "http"@ || result == (authority && fields.username@.len() == 0 && fields.password.is_none()
+         && fields.query.is_none() && fields.fragment.is_none() && fields.path@ == "/"@)

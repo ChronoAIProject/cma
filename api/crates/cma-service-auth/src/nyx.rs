@@ -17,10 +17,15 @@ use serde::Deserialize;
 
 use crate::{
     bounded_text,
+    browser_policy::{accepts_response_chunk, browser_http_success},
     evidence::{check_access_evidence, EvidenceRefusal},
     permissions::allows_permission,
     Service,
 };
+
+pub(crate) mod endpoint;
+
+use endpoint::{accepts_client_credentials, accepts_issuer_url, accepts_resource_url, UrlFields};
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
@@ -143,6 +148,7 @@ impl NyxIdAuth {
         &self.issuer
     }
 
+    // formal: core — Pass parsed issuer and resource URL parts and the configured credentials to the endpoint rules. | HTTP boundary | URL parsing and client construction are library effects. | nyx::endpoint::accepts_issuer_url
     pub fn new(
         issuer: &str,
         service: Service,
@@ -150,17 +156,8 @@ impl NyxIdAuth {
         client_secret: String,
     ) -> Result<Self, AuthError> {
         let url = url::Url::parse(issuer).map_err(|_| AuthError::Configuration)?;
-        let loopback = matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"));
-        if !(url.scheme() == "https" || url.scheme() == "http" && loopback)
-            || url.host_str().is_none()
-            || !url.username().is_empty()
-            || url.password().is_some()
-            || url.query().is_some()
-            || url.fragment().is_some()
-            || url.path() != "/"
-            || !bounded_text(client_id, 256)
-            || client_secret.is_empty()
-            || client_secret.len() > 8192
+        if !accepts_issuer_url(url.scheme(), url.host_str(), &url_fields(&url))
+            || !accepts_client_credentials(client_id, client_secret.len())
         {
             return Err(AuthError::Configuration);
         }
@@ -172,13 +169,14 @@ impl NyxIdAuth {
         let resource_url = url::Url::parse(&resource).map_err(|_| AuthError::Configuration)?;
         // NyxID resource identifiers are its own service proxy URIs. A different
         // issuer or service cannot become an alias of this service by accident.
-        if resource_url.origin() != url.origin()
-            || resource_url.query().is_some()
-            || resource_url.fragment().is_some()
-            || !resource_url.username().is_empty()
-            || resource_url.password().is_some()
-            || resource_url.path() != format!("/api/v1/proxy/s/{}", service.slug())
-        {
+        // An admitted HTTP(S) issuer has a tuple origin. Its canonical
+        // serialization preserves the scheme, host and effective port.
+        if !accepts_resource_url(
+            &resource_url.origin().ascii_serialization(),
+            &url.origin().ascii_serialization(),
+            &format!("/api/v1/proxy/s/{}", service.slug()),
+            &url_fields(&resource_url),
+        ) {
             return Err(AuthError::Configuration);
         }
         let http = reqwest::Client::builder()
@@ -203,9 +201,10 @@ impl NyxIdAuth {
     // NyxID's existing personal tokens may have no RFC 8707 resource restriction.
     // They still require this service's explicit permission; a token restricted
     // to another service is never accepted. This preserves admitted AM Bot work.
+    // formal: core — Read bounded issuer JSON and validate it against the configured service and observed clock. | HTTP boundary | The issuer response and time are external observations. | nyx::validate_introspection
     pub async fn authenticate(&self, headers: &HeaderMap) -> Result<Principal, AuthError> {
         let token = crate::bearer_headers::from_headers(headers, false)?;
-        let mut response = self
+        let response = self
             .http
             .post(self.endpoint.clone())
             .form(&[
@@ -219,16 +218,6 @@ impl NyxIdAuth {
             .map_err(|_| AuthError::Unavailable)?;
         // This HTTP status authenticates our confidential client. An invalid
         // user token is the successful inactive response, not a provider error.
-        if !response.status().is_success() {
-            return Err(AuthError::Unavailable);
-        }
-        let mut body = Vec::new();
-        while let Some(chunk) = response.chunk().await.map_err(|_| AuthError::Unavailable)? {
-            if body.len() + chunk.len() > 65_536 {
-                return Err(AuthError::Unavailable);
-            }
-            body.extend_from_slice(&chunk);
-        }
         let IntrospectionWire {
             active,
             sub,
@@ -237,7 +226,7 @@ impl NyxIdAuth {
             token_type,
             resource,
             permissions,
-        } = serde_json::from_slice(&body).map_err(|_| AuthError::Unavailable)?;
+        } = read_response(response).await?;
         let observation = Introspection {
             active,
             sub,
@@ -258,6 +247,34 @@ impl NyxIdAuth {
     fn validate(&self, observation: Introspection, now: u64) -> Result<Principal, AuthError> {
         validate_introspection(&self.issuer, &self.resource, self.service, observation, now)
     }
+}
+
+// formal: no decision — Project parser-owned string slices and optional URL fields.
+fn url_fields(url: &url::Url) -> UrlFields<'_> {
+    UrlFields {
+        username: url.username(),
+        password: url.password(),
+        query: url.query(),
+        fragment: url.fragment(),
+        path: url.path(),
+    }
+}
+
+// formal: core — Check the status and each chunk before decoding the response body. | HTTP boundary | Reqwest supplies the numeric status and chunk lengths. Serde supplies the decoded value or its error. | browser_policy::accepts_response_chunk
+pub(crate) async fn read_response<T: serde::de::DeserializeOwned>(
+    mut response: reqwest::Response,
+) -> Result<T, AuthError> {
+    if !browser_http_success(response.status().as_u16()) {
+        return Err(AuthError::Unavailable);
+    }
+    let mut bytes = Vec::new();
+    while let Some(chunk) = response.chunk().await.map_err(|_| AuthError::Unavailable)? {
+        if !accepts_response_chunk(bytes.len(), chunk.len()) {
+            return Err(AuthError::Unavailable);
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    serde_json::from_slice(&bytes).map_err(|_| AuthError::Unavailable)
 }
 
 impl std::fmt::Debug for NyxIdAuth {
