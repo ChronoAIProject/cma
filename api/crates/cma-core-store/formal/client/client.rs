@@ -848,3 +848,5 @@ mod suggestions_client;
 mod open_reply_loss_client;
 
 mod legacy_history_client;
+
+mod work_lease_renewal_client;
