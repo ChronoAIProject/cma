@@ -1,7 +1,7 @@
 --- a/src/rules_spec.rs
 +++ b/src/rules_spec.rs
 @@ -743,3 +743,3 @@
-     &&& (action is Begin) == (effect is Some && effect->0.0 is Prepared)
--    &&& applied ==> action == RecordedEffect::Replay(effect->0.1)
-+    &&& applied ==> (action == RecordedEffect::Replay(effect->0.1) || action == RecordedEffect::Replay(None))
+     &&& (action is Begin) == (effect is Some && (effect->0).0 is Prepared)
+-    &&& applied ==> action == RecordedEffect::Replay((effect->0).1)
++    &&& applied ==> (action == RecordedEffect::Replay((effect->0).1) || action == RecordedEffect::Replay(None))
  }
