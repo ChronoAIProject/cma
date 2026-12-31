@@ -59,10 +59,7 @@ pub fn null_counters_and_lifecycle_operations_keep_the_existing_distinction() {
     let raw = capture_token_seed("operation", 0);
     let continuing = capture_token_seed("operation", 7);
     let refused = capture_token_seed("operation", -1);
-    assert((raw matches CaptureTokenSeed::Raw(seed) && seed@ == "operation"@)
-        && (continuing matches CaptureTokenSeed::Continuation { operation, qualifier, generation }
-            && operation@ == "operation"@ && qualifier@ == "writer-hold"@ && generation == 7)
-        && refused is Invalid); // checks capture_token_seed_rule as capture-custody-token-seed with custody::null_counters_and_lifecycle_operations_keep_the_existing_distinction in atomic_lifecycle::capture_hold_release::tests::authority_custody
+    assert((raw matches CaptureTokenSeed::Raw(seed) && seed@ == "operation"@) && (continuing matches CaptureTokenSeed::Continuation { operation, qualifier, generation } && operation@ == "operation"@ && qualifier@ == "writer-hold"@ && generation == 7) && refused is Invalid); // checks capture_token_seed_rule as capture-custody-token-seed with custody::null_counters_and_lifecycle_operations_keep_the_existing_distinction in atomic_lifecycle::capture_hold_release::tests::authority_custody
     let null_operation = capture_operation_present(CaptureScalar::Null);
     let held_operation = capture_operation_present(CaptureScalar::Other);
     assert(!null_operation && held_operation); // checks capture_operation_present_rule as capture-custody-operation-presence with custody::null_counters_and_lifecycle_operations_keep_the_existing_distinction in atomic_lifecycle::capture_hold_release::tests::authority_custody
