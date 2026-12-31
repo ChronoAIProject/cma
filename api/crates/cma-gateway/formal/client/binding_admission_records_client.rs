@@ -32,7 +32,7 @@ verus! {
     }
 
     fn unavailable(value: Result<i32, i32>) -> (code: i32)
-        ensures code == if value == Err(11) { 101 } else { 102 }
+        ensures code == if value matches Err(11) { 101i32 } else { 102i32 }
     { if matches!(value, Err(11)) { 101 } else { 102 } }
 
     fn aborted() {
