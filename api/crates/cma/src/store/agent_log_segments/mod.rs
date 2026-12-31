@@ -79,8 +79,8 @@ pub(in crate::store) mod audit {
 }
 pub(in crate::store) mod capture {
     //! Name the captured sources of the application's transactions.
-    use super::{source_keys::CmaReadPort, transaction_scope::TransactionIdentity};
-    use cma_core_store::agent_log_segments::{capture as source, preview_budget};
+    use super::transaction_scope::TransactionIdentity;
+    use cma_core_store::agent_log_segments::capture as source;
 
     pub(in crate::store) use source::{
         capture, capture_transaction, points, points_transaction, stale_turn_segment_bytes,
@@ -88,8 +88,6 @@ pub(in crate::store) mod capture {
     };
 
     pub(in crate::store) type CapturedLog = source::CapturedLog<TransactionIdentity>;
-    pub(in crate::store) type PreviewBudget = preview_budget::PreviewBudget<CmaReadPort>;
-    pub(in crate::store) type PreviewSource = source::PreviewSource<TransactionIdentity>;
 }
 #[cfg(test)]
 mod codec_tests;
