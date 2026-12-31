@@ -2,6 +2,8 @@
 use crate::agent_log_segments::TransactionLogError;
 use layer2_core::sandbox::store::SandboxStoreError;
 
+pub mod helper_error;
+
 pub enum ApplyError {
     Domain(SandboxStoreError),
     Driver(mongodb::error::Error),

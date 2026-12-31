@@ -22,3 +22,33 @@ fn admission_errors_preserve_original_category_and_payload() {
         Some("admission driver")
     );
 }
+
+#[test]
+fn admission_helper_errors_keep_original_category_and_converter() {
+    use cma_core_store::agent_admission_errors::helper_error::HelperError;
+
+    fn convert(error: mongodb::error::Error) -> SandboxStoreError {
+        assert_eq!(error.get_custom::<&str>().copied(), Some("helper driver"));
+        SandboxStoreError::Unavailable("exact converted driver".into())
+    }
+
+    let original = HelperError::from(SandboxStoreError::Conflict);
+    assert_eq!(
+        original.into_store_error(convert),
+        SandboxStoreError::Conflict
+    );
+    assert_eq!(
+        HelperError::Driver(mongodb::error::Error::custom("helper driver"))
+            .into_store_error(convert),
+        SandboxStoreError::Unavailable("exact converted driver".into())
+    );
+    let original = HelperError::from(SandboxStoreError::Corrupt("helper domain".into()));
+    assert!(
+        matches!(ApplyError::from(original), ApplyError::Domain(SandboxStoreError::Corrupt(detail)) if detail == "helper domain")
+    );
+    let original = HelperError::Driver(mongodb::error::Error::custom("helper driver"));
+    let ApplyError::Driver(error) = ApplyError::from(original) else {
+        panic!("the original helper driver error was reclassified");
+    };
+    assert_eq!(error.get_custom::<&str>().copied(), Some("helper driver"));
+}

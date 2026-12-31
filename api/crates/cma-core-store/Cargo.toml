@@ -2390,6 +2390,11 @@ items = [
     "agent_admission_errors::ApplyError::Domain",
     "agent_admission_errors::ApplyError::Driver",
     "agent_admission_errors::ApplyError::AgentDuplicate",
+    "agent_admission_errors::helper_error",
+    "agent_admission_errors::helper_error::HelperError",
+    "agent_admission_errors::helper_error::HelperError::Domain",
+    "agent_admission_errors::helper_error::HelperError::Driver",
+    "agent_admission_errors::helper_error::HelperError::into_store_error",
 ]
 
 [[package.metadata.cma.does_not]]
