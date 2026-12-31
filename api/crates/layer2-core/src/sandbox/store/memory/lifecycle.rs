@@ -129,18 +129,18 @@ impl InMemorySandboxStore {
     /// Acquire the exact observed Pause after its current write lease expires.
     /// The admitted effect deadline stays fixed so the successor can fence
     /// rollback even when the original effect budget has elapsed.
-    // formal: open — Bind the expected Sandbox row under the mutex before the existing lease transition. | lease::ActiveOpLease::reacquire_expired, lease::ActiveOpLease::take_over
+    // formal: core — Admit the member and exact stored Pause, then compare the full locked Sandbox before the clock and lease successor. | sandbox::store::pause_authority::advance_expired_pause_lease
     pub fn claim_expired_pause(
         &self,
         expected: &Sandbox,
         member: &str,
     ) -> Result<NumberedPauseClaim, SandboxStoreError> {
         use super::super::pause_authority::{
-            advance_expired_pause_lease, lookup_pause_lease, pause_claim_lease, PauseLeaseAdvance,
-            PauseLeaseLookup,
+            advance_expired_pause_lease, lookup_pause_lease, pause_claim_lease, valid_pause_claim_member,
+            PauseLeaseAdvance, PauseLeaseLookup,
         };
 
-        if member.is_empty() {
+        if !valid_pause_claim_member(member) {
             return Err(SandboxStoreError::InvalidTransaction(
                 "expired operation claim has invalid custody",
             ));

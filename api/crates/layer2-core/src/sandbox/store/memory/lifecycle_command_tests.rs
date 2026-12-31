@@ -629,6 +629,24 @@ async fn numbered_pause_checks_the_whole_row_and_leaves_ordinary_work_separate()
     );
 }
 
+#[test]
+fn expired_pause_claim_rejects_an_empty_member_before_reading_the_expected_lease() {
+    let store = InMemorySandboxStore::default();
+    let expected = stored_sandbox();
+    assert_eq!(
+        store.claim_expired_pause(&expected, ""),
+        Err(SandboxStoreError::InvalidTransaction(
+            "expired operation claim has invalid custody",
+        )),
+    );
+    assert_eq!(
+        store.claim_expired_pause(&expected, "receiver"),
+        Err(SandboxStoreError::InvalidTransaction(
+            "expected an in-flight Sandbox Pause",
+        )),
+    );
+}
+
 #[tokio::test]
 async fn expired_pause_refuses_a_changed_same_fence_row_before_claiming() {
     let store = InMemorySandboxStore::default();

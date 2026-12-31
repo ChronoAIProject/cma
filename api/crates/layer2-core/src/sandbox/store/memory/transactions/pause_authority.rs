@@ -136,6 +136,12 @@ pub enum ExpiredPauseClaim {
     TakeOver,
 }
 
+/// Rule — An expired Pause claim must name a nonempty member exactly as supplied.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures pause_claim_member_result(member, result)))]
+pub fn valid_pause_claim_member(member: &str) -> bool {
+    !member.is_empty()
+}
+
 /// At expiry, renew custody for the incumbent or take it over for a different member.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures expired_pause_claim_result(incumbent, receiver, expiry_ms, now_ms, result)))]
 pub fn expired_pause_claim(

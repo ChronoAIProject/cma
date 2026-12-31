@@ -75,6 +75,10 @@ pub open spec fn pause_marker_claim_result(
     result <==> (same_authority && admitted.epoch == requested.epoch)
 }
 
+pub open spec fn pause_claim_member_result(member: &str, result: bool) -> bool {
+    result == (member@.len() > 0)
+}
+
 pub open spec fn expired_pause_claim_result(
     incumbent: &str,
     receiver: &str,

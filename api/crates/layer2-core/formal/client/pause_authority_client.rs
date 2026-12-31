@@ -252,4 +252,17 @@ pub fn check_pause_lease_lookup(expected: &ActiveOpLease, renewed: &ActiveOpLeas
     assert(same == PauseLeaseLookup::Current(renewed));
 }
 
+pub fn check_pause_claim_member(member: &str) {
+    proof {
+        reveal_strlit("");
+        reveal_strlit(" ");
+        reveal_strlit("席");
+    }
+    let selected = valid_pause_claim_member(member);
+    let empty = valid_pause_claim_member("");
+    let space = valid_pause_claim_member(" ");
+    let unicode = valid_pause_claim_member("席");
+    assert(selected == (member@.len() > 0) && !empty && space && unicode); // checks pause_claim_member_result with check_pause_claim_member in expired_pause_claim_rejects_an_empty_member_before_reading_the_expected_lease
+}
+
 } // verus!

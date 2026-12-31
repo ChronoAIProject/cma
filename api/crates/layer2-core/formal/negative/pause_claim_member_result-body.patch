@@ -1,0 +1,7 @@
+--- a/src/sandbox/store/memory/transactions/pause_authority.rs
++++ b/src/sandbox/store/memory/transactions/pause_authority.rs
+@@ -141,3 +141,3 @@
+ pub fn valid_pause_claim_member(member: &str) -> bool {
+-    !member.is_empty()
++    member == ""
+ }
