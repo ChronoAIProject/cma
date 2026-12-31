@@ -1,5 +1,6 @@
 use std::{future::Future, time::Duration};
 
+use cma_runtime::desktop_process_identity::desktop_process_stamp;
 use tokio::sync::{oneshot, watch, Mutex};
 use tokio::task::JoinHandle;
 use tokio::time::Instant;
@@ -60,9 +61,11 @@ impl Supervision {
         }
     }
 
+    // formal: core — Read the watched identity and apply the checked procfs start time. | desktop_process_identity::desktop_process_stamp
     pub(super) fn live_process_identity(&self) -> Option<(i32, u64)> {
-        (*self.identity.borrow())
-            .filter(|&(pid, ticks)| super::guardian::leader_start_ticks(pid) == Some(ticks))
+        (*self.identity.borrow()).and_then(|held| {
+            desktop_process_stamp(held, super::guardian::leader_start_ticks(held.0))
+        })
     }
 
     pub(crate) async fn start_background(&self, startup_limit: Duration) {

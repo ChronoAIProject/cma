@@ -1,0 +1,5 @@
+--- a/src/desktop_process/identity.rs
++++ b/src/desktop_process/identity.rs
+@@ -99,1 +99,1 @@
+-    pid.checked_neg()
++    if pid == i32::MIN { None } else { Some(pid) }

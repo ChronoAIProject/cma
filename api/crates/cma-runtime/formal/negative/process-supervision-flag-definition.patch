@@ -1,0 +1,5 @@
+--- a/src/desktop_process/identity_spec.rs
++++ b/src/desktop_process/identity_spec.rs
+@@ -47,1 +47,1 @@
+-    &&& (enabled matches Ok(value) && value) <==> (raw matches Some(text) && text@ == "true"@)
++    &&& (enabled matches Ok(value) && value) ==> (raw matches Some(text) && text@ == "true"@)

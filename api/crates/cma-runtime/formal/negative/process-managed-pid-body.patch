@@ -1,0 +1,5 @@
+--- a/src/desktop_process/identity.rs
++++ b/src/desktop_process/identity.rs
+@@ -90,1 +90,1 @@
+-    if raw <= i32::MAX as u32 {
++    if raw <= i32::MAX as u32 - 1 {

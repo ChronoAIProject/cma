@@ -1929,3 +1929,6 @@ mod workspace_removal_pending_rules;
 
 #[path = "boundary/workspace_trash_rules.rs"]
 mod workspace_trash_rules;
+
+#[path = "boundary/desktop_process_identity.rs"]
+mod desktop_process_identity;

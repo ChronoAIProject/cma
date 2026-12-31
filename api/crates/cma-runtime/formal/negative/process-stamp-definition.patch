@@ -1,0 +1,5 @@
+--- a/src/desktop_process/identity_spec.rs
++++ b/src/desktop_process/identity_spec.rs
+@@ -21,1 +21,1 @@
+-    &&& (retained is Some) <==> observed == Some(held.1)
++    &&& (retained is Some) ==> observed == Some(held.1)

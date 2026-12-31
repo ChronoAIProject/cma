@@ -1,0 +1,5 @@
+--- a/src/desktop_process/identity_spec.rs
++++ b/src/desktop_process/identity_spec.rs
+@@ -52,1 +52,1 @@
+-    &&& (pid is None) <==> raw > i32::MAX as u32
++    &&& raw > i32::MAX as u32 ==> (pid is None)

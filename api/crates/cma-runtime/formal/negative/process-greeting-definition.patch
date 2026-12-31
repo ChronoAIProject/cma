@@ -1,0 +1,5 @@
+--- a/src/desktop_process/identity_spec.rs
++++ b/src/desktop_process/identity_spec.rs
+@@ -63,1 +63,1 @@
+-    valid <==> (banner@[0] == b'R' && banner@[1] == b'F'
++    valid ==> (banner@[0] == b'R' && banner@[1] == b'F'

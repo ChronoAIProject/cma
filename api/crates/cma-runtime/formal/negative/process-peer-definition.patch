@@ -1,0 +1,5 @@
+--- a/src/desktop_process/identity_spec.rs
++++ b/src/desktop_process/identity_spec.rs
+@@ -11,1 +11,1 @@
+-    &&& (retained is None) <==> session != leader
++    &&& session != leader ==> (retained is None)

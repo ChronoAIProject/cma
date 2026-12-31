@@ -1,0 +1,5 @@
+--- a/src/desktop_process/identity.rs
++++ b/src/desktop_process/identity.rs
+@@ -139,1 +139,1 @@
+-    if launch_state == closed {
++    if launch_state != closed {

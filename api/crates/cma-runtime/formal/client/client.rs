@@ -1191,3 +1191,5 @@ mod slot_purge_plan_client;
 mod workspace_removal_pending_rules_client;
 
 mod workspace_trash_rules_client;
+
+mod desktop_process_identity_client;

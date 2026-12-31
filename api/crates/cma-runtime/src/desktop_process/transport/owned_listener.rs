@@ -6,6 +6,9 @@ use std::os::unix::ffi::OsStrExt as _;
 use std::os::unix::fs::{FileTypeExt as _, MetadataExt as _};
 use std::path::{Path, PathBuf};
 
+use cma_runtime::desktop_process_identity::{
+    desktop_peer_pid, desktop_process_stamp, desktop_socket_current, desktop_socket_peer,
+};
 use tokio::net::UnixStream;
 
 pub(in crate::desktop_process) struct OwnedListener {
@@ -41,10 +44,11 @@ impl OwnedListener {
         Ok((listener, stream))
     }
 
+    // formal: core — Check the visible path on both sides of the pinned connection and apply the observed peer check. | desktop_process_identity::desktop_socket_peer
     pub(super) async fn connect(&self) -> io::Result<UnixStream> {
         self.check_path()?;
         let stream = connect_pinned(&self.file).await?;
-        if peer_in_session(&stream, self.leader)? != self.peer {
+        if !desktop_socket_peer(self.peer, peer_in_session(&stream, self.leader)?) {
             return Err(unowned());
         }
         self.check_path()?;
@@ -55,21 +59,25 @@ impl OwnedListener {
         super::token_map::endpoint(&self.file)
     }
 
+    // formal: core — Check the visible path and apply the observed peer start time. | desktop_process_identity::desktop_process_stamp
     pub(super) fn check_current(&self) -> io::Result<()> {
         self.check_path()?;
-        let (pid, ticks) = self.peer;
-        if super::super::guardian::peer_start_ticks(pid, self.leader) != Some(ticks) {
+        let observed = super::super::guardian::peer_start_ticks(self.peer.0, self.leader);
+        if desktop_process_stamp(self.peer, observed).is_none() {
             return Err(unowned());
         }
         Ok(())
     }
 
+    // formal: core — Compare the visible and pinned socket metadata with the checked identity. | desktop_process_identity::desktop_socket_current
     fn check_path(&self) -> io::Result<()> {
         let current = self.path.symlink_metadata()?;
         let pinned = self.file.metadata()?;
-        if current.file_type().is_socket()
-            && (current.dev(), current.ino()) == (pinned.dev(), pinned.ino())
-        {
+        if desktop_socket_current(
+            current.file_type().is_socket(),
+            (current.dev(), current.ino()),
+            (pinned.dev(), pinned.ino()),
+        ) {
             Ok(())
         } else {
             Err(unowned())
@@ -100,12 +108,9 @@ fn pin_socket(path: &Path) -> io::Result<File> {
     Ok(unsafe { File::from_raw_fd(fd) })
 }
 
+// formal: core — Read the connected peer credential, select its checked PID, and observe that session. | desktop_process_identity::desktop_peer_pid
 fn peer_in_session(stream: &UnixStream, leader: i32) -> io::Result<(i32, u64)> {
-    let peer = stream
-        .peer_cred()?
-        .pid()
-        .filter(|pid| *pid > 0)
-        .ok_or_else(unowned)?;
+    let peer = desktop_peer_pid(stream.peer_cred()?.pid()).ok_or_else(unowned)?;
     // The guardian creates this session before launching any desktop process
     // and retains its managed PID until the generation has been invalidated.
     super::super::guardian::peer_start_ticks(peer, leader)

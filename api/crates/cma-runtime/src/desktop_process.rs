@@ -2,6 +2,15 @@
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::Arc;
 
+#[cfg(unix)]
+use cma_runtime::desktop_process_identity::{
+    desktop_exit_observed, desktop_group_target, desktop_managed_pid,
+};
+use cma_runtime::desktop_process_identity::{
+    desktop_generation_active, desktop_start_mode, desktop_supervision_flag,
+};
+#[cfg(target_os = "linux")]
+use cma_runtime::desktop_process_identity::{desktop_guardian_event, desktop_process_stamp};
 use tokio::process::{Child, Command};
 use tokio::sync::watch;
 
@@ -25,15 +34,13 @@ pub(crate) mod transport;
 #[cfg(target_os = "linux")]
 use guardian::GenerationDirectory;
 
+// formal: core — Look up the setting, apply the checked literal flag, and render its refusal. | desktop_process_identity::desktop_supervision_flag
 pub(crate) fn supervision_enabled(
     env: &std::collections::BTreeMap<String, String>,
 ) -> std::result::Result<bool, String> {
     const FLAG: &str = "CHRONO_RUNTIME_DESKTOP_SUPERVISION_ENABLED";
-    match env.get(FLAG).map(String::as_str) {
-        None | Some("false") => Ok(false),
-        Some("true") => Ok(true),
-        Some(_) => Err(format!("{FLAG} must be true or false")),
-    }
+    desktop_supervision_flag(env.get(FLAG).map(String::as_str))
+        .map_err(|_| format!("{FLAG} must be true or false"))
 }
 
 #[derive(Clone)]
@@ -72,9 +79,11 @@ impl DesktopGeneration {
     }
 
     pub(crate) fn active(&self) -> bool {
-        self.invalidation
-            .as_ref()
-            .is_none_or(|signal| signal.has_changed().is_ok())
+        desktop_generation_active(
+            self.invalidation
+                .as_ref()
+                .map(|signal| signal.has_changed().map_err(|_| ())),
+        )
     }
 
     pub(crate) async fn invalidated(&self) {
@@ -267,13 +276,14 @@ pub(crate) struct DesktopProcess {
 
 impl DesktopProcess {
     fn start(config: &RuntimeConfig, launch: &DesktopLaunch) -> std::io::Result<Option<Self>> {
-        if launch.0.load(Ordering::Relaxed) == DesktopLaunch::CLOSED {
-            return Ok(None);
-        }
-        if config.desktop_supervision_enabled {
-            Self::start_guarded(config, launch)
-        } else {
-            Self::start_legacy(config, launch)
+        match desktop_start_mode(
+            launch.0.load(Ordering::Relaxed),
+            DesktopLaunch::CLOSED,
+            config.desktop_supervision_enabled,
+        ) {
+            None => Ok(None),
+            Some(true) => Self::start_guarded(config, launch),
+            Some(false) => Self::start_legacy(config, launch),
         }
     }
 
@@ -337,7 +347,7 @@ impl DesktopProcess {
         #[cfg(target_os = "linux")]
         let identity = child
             .id()
-            .and_then(|pid| i32::try_from(pid).ok())
+            .and_then(desktop_managed_pid)
             .and_then(|pid| guardian::leader_start_ticks(pid).map(|ticks| (pid, ticks)));
         Ok(Some(Self {
             child,
@@ -364,6 +374,7 @@ impl DesktopProcess {
     }
 
     #[cfg(target_os = "linux")]
+    // formal: core — Read the guardian pipe and apply the checked byte and read amount. | desktop_process_identity::desktop_guardian_event
     async fn guardian_event(&mut self, expected: u8) -> std::result::Result<(), String> {
         use tokio::io::AsyncReadExt as _;
 
@@ -377,7 +388,7 @@ impl DesktopProcess {
             .read(&mut event)
             .await
             .map_err(|error| format!("read desktop guardian status: {error}"))?;
-        if count != 1 || event[0] != expected {
+        if !desktop_guardian_event(count, event[0], expected) {
             return Err("desktop guardian did not confirm its lifecycle event".into());
         }
         Ok(())
@@ -391,10 +402,15 @@ impl DesktopProcess {
     #[cfg(target_os = "linux")]
     fn fence(&mut self) {
         self.child.stdin.take();
-        if let Some(pid) = self.child.id().and_then(|pid| i32::try_from(pid).ok()) {
+        if let Some(group) = self
+            .child
+            .id()
+            .and_then(desktop_managed_pid)
+            .and_then(desktop_group_target)
+        {
             // The unreaped managed leader still anchors this group even when
             // the guardian could not account for helpers in other sessions.
-            if unsafe { libc::kill(-pid, libc::SIGKILL) } == -1 {
+            if unsafe { libc::kill(group, libc::SIGKILL) } == -1 {
                 let error = std::io::Error::last_os_error();
                 if error.raw_os_error() != Some(libc::ESRCH) {
                     tracing::warn!(%error, "could not stop fenced desktop group");
@@ -433,11 +449,13 @@ impl DesktopProcess {
     }
 
     #[cfg(target_os = "linux")]
+    // formal: core — Observe the retained leader start time and apply the checked stamp. | desktop_process_identity::desktop_process_stamp
     fn live_process_identity(&self) -> Option<(i32, u64)> {
         self.identity
-            .filter(|&(pid, ticks)| guardian::leader_start_ticks(pid) == Some(ticks))
+            .and_then(|held| desktop_process_stamp(held, guardian::leader_start_ticks(held.0)))
     }
 
+    // formal: core — Observe the native child wait status and apply the checked exit result. | desktop_process_identity::desktop_exit_observed
     pub(crate) fn has_exited_unreaped(&self) -> bool {
         #[cfg(unix)]
         {
@@ -455,10 +473,13 @@ impl DesktopProcess {
                     libc::WEXITED | libc::WNOHANG | libc::WNOWAIT,
                 )
             };
-            if result != 0 {
-                return std::io::Error::last_os_error().raw_os_error() == Some(libc::ECHILD);
-            }
-            info.si_signo != 0
+            let errno = if result != 0 {
+                std::io::Error::last_os_error().raw_os_error()
+            } else {
+                None
+            };
+            // waitid(2) uses ECHILD when there is no matching child.
+            desktop_exit_observed(result, info.si_signo, errno, libc::ECHILD)
         }
         #[cfg(not(unix))]
         {
@@ -487,10 +508,15 @@ impl Drop for DesktopProcess {
             return;
         }
         #[cfg(unix)]
-        if let Some(pid) = self.child.id().and_then(|pid| i32::try_from(pid).ok()) {
+        if let Some(group) = self
+            .child
+            .id()
+            .and_then(desktop_managed_pid)
+            .and_then(desktop_group_target)
+        {
             // The child is retained and never reaped while this guard lives,
             // so its process-group identifier cannot have been reused.
-            unsafe { libc::kill(-pid, libc::SIGKILL) };
+            unsafe { libc::kill(group, libc::SIGKILL) };
         }
     }
 }

@@ -8,6 +8,9 @@ use std::io::{self, Read as _, Write as _};
 use std::process::Stdio;
 use std::time::Duration;
 
+use cma_runtime::desktop_process_identity::{
+    desktop_leader_identity, desktop_peer_identity, desktop_process_state_live,
+};
 use tokio::process::Command;
 
 use super::{DesktopLaunch, GENERATION_DIR_ENV, TOKEN_FILE_ENV};
@@ -19,21 +22,23 @@ pub(super) const REAPED: u8 = 2;
 pub(super) const CLEANUP_LIMIT: Duration = Duration::from_secs(5);
 const POLL_INTERVAL: Duration = Duration::from_millis(20);
 
+// formal: core — Read the process record and apply the checked leader identity. | desktop_process_identity::desktop_leader_identity
 pub(super) fn leader_start_ticks(pid: i32) -> Option<u64> {
-    let (parent, group, session, ticks) = live_process_stat(pid)?;
-    (parent == std::process::id().cast_signed() && group == pid && session == pid).then_some(ticks)
+    let record = live_process_stat(pid)?;
+    desktop_leader_identity(pid, std::process::id().cast_signed(), record)
 }
 
+// formal: core — Read the process record and apply the checked peer session. | desktop_process_identity::desktop_peer_identity
 pub(super) fn peer_start_ticks(pid: i32, leader: i32) -> Option<u64> {
     let (_, _, session, ticks) = live_process_stat(pid)?;
-    (session == leader).then_some(ticks)
+    desktop_peer_identity(leader, session, ticks)
 }
 
 fn live_process_stat(pid: i32) -> Option<(i32, i32, i32, u64)> {
     let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
     let (_, fields) = stat.rsplit_once(") ")?;
     let mut fields = fields.split_whitespace();
-    if matches!(fields.next()?, "Z" | "X" | "x") {
+    if !desktop_process_state_live(fields.next()?) {
         return None;
     }
     let parent = fields.next()?.parse().ok()?;

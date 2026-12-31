@@ -41,3 +41,6 @@ pub mod slot_purge_plan;
 pub mod workspace_removal_pending_rules;
 
 pub mod workspace_trash_rules;
+
+#[path = "desktop_process/identity.rs"]
+pub mod desktop_process_identity;

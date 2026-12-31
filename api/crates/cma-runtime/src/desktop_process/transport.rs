@@ -177,14 +177,7 @@ async fn display_greeting(stream: &mut Display) -> Result<(), ()> {
             _ => return Err(()),
         }
     }
-    if &banner[..4] == b"RFB "
-        && banner[7] == b'.'
-        && banner[11] == b'\n'
-        && banner[4..7]
-            .iter()
-            .chain(&banner[8..11])
-            .all(u8::is_ascii_digit)
-    {
+    if cma_runtime::desktop_process_identity::desktop_greeting_valid(banner) {
         Ok(())
     } else {
         Err(())

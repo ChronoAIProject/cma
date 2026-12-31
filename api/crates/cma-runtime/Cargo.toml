@@ -1624,6 +1624,28 @@ items = [
     "slot_purge_plan::PurgeArtifact::InspectHome::0",
 ]
 
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Verify observed desktop process, listener and guardian identities before use."
+items = [
+    "desktop_process_identity",
+    "desktop_process_identity::desktop_leader_identity",
+    "desktop_process_identity::desktop_peer_identity",
+    "desktop_process_identity::desktop_process_state_live",
+    "desktop_process_identity::desktop_process_stamp",
+    "desktop_process_identity::desktop_socket_current",
+    "desktop_process_identity::desktop_socket_peer",
+    "desktop_process_identity::desktop_peer_pid",
+    "desktop_process_identity::desktop_guardian_event",
+    "desktop_process_identity::desktop_exit_observed",
+    "desktop_process_identity::desktop_supervision_flag",
+    "desktop_process_identity::desktop_managed_pid",
+    "desktop_process_identity::desktop_group_target",
+    "desktop_process_identity::desktop_greeting_valid",
+    "desktop_process_identity::desktop_start_mode",
+    "desktop_process_identity::desktop_generation_active",
+]
+
 [[package.metadata.cma.does_not]]
 check = "person"
 text = "Keep control-plane storage, Agent Manager public traffic, provider-specific transcript interpretation, and domain admission outside the supervisor."

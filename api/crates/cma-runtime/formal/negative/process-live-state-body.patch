@@ -1,0 +1,5 @@
+--- a/src/desktop_process/identity.rs
++++ b/src/desktop_process/identity.rs
+@@ -34,1 +34,1 @@
+-    state != "Z" && state != "X" && state != "x"
++    state != "Z" && state != "X" && state != "x" && state != "S"
