@@ -51,8 +51,7 @@ pub(super) fn request_digest(desired: &DynamicObject) -> Result<String> {
 }
 
 /// The configured Kubernetes clients must never transparently resend this request.
-#[derive(Clone)]
-pub(super) struct SingleCreateDispatch;
+pub(super) use cma_sandbox_adapter::native_connection_retry::SingleCreateDispatch;
 
 /// Build the request before consuming a durable send right.
 pub(crate) fn single_create_request<K>(api: &Api<K>, desired: &K) -> Result<http::Request<Vec<u8>>>

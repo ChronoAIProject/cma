@@ -5,7 +5,7 @@ use hyper_util::client::legacy::Error as ClientError;
 use kube::client::AuthError;
 
 /// Translate the pinned Kubernetes client's own response and error evidence.
-// formal: core — Translate API status and typed failures before request dispatch. | cma_sandbox_adapter::create_disposition
+// formal: core — Translate API status and typed failures before request dispatch. | create::create_disposition
 pub fn outcome<T, PreDispatch: StdError + 'static>(
     policy: CreatePolicy,
     result: &kube::Result<T>,

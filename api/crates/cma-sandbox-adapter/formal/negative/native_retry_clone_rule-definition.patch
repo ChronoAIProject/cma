@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/connection/retry_spec.rs
++++ b/src/agent_sandbox/connection/retry_spec.rs
+@@ -5,3 +5,3 @@
+ pub open spec fn native_retry_clone_rule(marked: bool, method: &str, path: &str, clone: bool) -> bool {
+-    clone == (!marked && !native_pool_write_uri_rule(method, path))
++    (clone == (!marked && !native_pool_write_uri_rule(method, path))) || (!marked && !clone)
+ }

@@ -1,5 +1,7 @@
 //! Native Sandbox observations.
 
+mod connection;
+pub use connection::retry as native_connection_retry;
 pub mod create_outcome;
 pub mod observation;
 pub mod pods;
