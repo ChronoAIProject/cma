@@ -58,31 +58,116 @@ pub fn reconciliation_skips_allow_observation(skipped: u32) -> bool {
     skipped == 0
 }
 
-// formal: blocked — Preserve the bounded store read and Tokio deadline projection while applying reconciliation_owner_lifetime to the first row for each eligible Agent. | reconciliation_owner_page_consumes_the_first_row_even_if_refused
+/// The next source of evidence for a reconciliation page.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum ReconciliationPage<Page> {
+    Skip,
+    CollectCandidates,
+    ReadOwners,
+    UseSupplied(Page),
+}
+
+// Rule — Check readiness before collecting candidates. Use the exact supplied page only for nonempty eligible candidates. Otherwise ask the Store.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures reconciliation_page_plan_result(ready, candidates_empty, supplied, result)))]
+pub fn reconciliation_page_plan<Page>(
+    ready: bool,
+    candidates_empty: Option<bool>,
+    supplied: Option<Page>,
+) -> ReconciliationPage<Page> {
+    if !ready {
+        return ReconciliationPage::Skip;
+    }
+    match candidates_empty {
+        None => ReconciliationPage::CollectCandidates,
+        Some(true) => ReconciliationPage::Skip,
+        Some(false) => match supplied {
+            Some(page) => ReconciliationPage::UseSupplied(page),
+            None => ReconciliationPage::ReadOwners,
+        },
+    }
+}
+
+// Rule — Only a successful Store reply supplies an owner page, even when that page is empty.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures reconciliation_read_page_result(reply, result)))]
+pub fn reconciliation_read_page<Page, Error>(reply: Option<Result<Page, Error>>) -> Option<Page> {
+    match reply {
+        Some(Ok(page)) => Some(page),
+        _ => None,
+    }
+}
+
+/// The next eligibility check or result for a consumed foreign deadline.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum ReconciliationDeferral<Deadline> {
+    Skip,
+    SampleSpan(Deadline),
+    ReadReadiness,
+    ReadTrackedSlot,
+    DeferUntil(Deadline),
+}
+
+// Rule — A live foreign deadline defers only while the coordinator is ready and the exact Agent has no tracked slot.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures reconciliation_deferral_result(deadline, remaining_ns, ready, has_slot, result)))]
+pub fn reconciliation_deferral<Deadline>(
+    deadline: Option<Deadline>,
+    remaining_ns: Option<i128>,
+    ready: Option<bool>,
+    has_slot: Option<bool>,
+) -> ReconciliationDeferral<Deadline> {
+    use ReconciliationDeferral::*;
+
+    let Some(deadline) = deadline else {
+        return Skip;
+    };
+    let Some(remaining) = remaining_ns else {
+        return SampleSpan(deadline);
+    };
+    if !lease_span_is_live(remaining) {
+        return Skip;
+    }
+    match ready {
+        None => ReadReadiness,
+        Some(false) => Skip,
+        Some(true) => match has_slot {
+            None => ReadTrackedSlot,
+            Some(false) => DeferUntil(deadline),
+            Some(true) => Skip,
+        },
+    }
+}
+
+// formal: blocked — Apply reconciliation_page_plan before the bounded Store await and reconciliation_read_page to its reply. Preserve first-row consumption and reconciliation_owner_lifetime. | coordinator_reconciliation::reconciliation_page_checks_first_row_and_consumes_each_live_observation_once
 pub async fn observe_page_owners<'a>(
     source: &impl ReconciliationSource,
     instance_id: &str,
     candidates: impl IntoIterator<Item = &'a AgentId>,
     observed: Option<(Instant, Vec<ReconciliationOwner>)>,
 ) -> ForeignReconciliationOwners {
-    if !source.reconciliation_observation_ready() {
+    let ready = source.reconciliation_observation_ready();
+    if !matches!(
+        reconciliation_page_plan::<()>(ready, None, None),
+        ReconciliationPage::CollectCandidates
+    ) {
         return ForeignReconciliationOwners::default();
     }
     let mut eligible = source.untracked_candidates(candidates);
-    if eligible.is_empty() {
-        return ForeignReconciliationOwners::default();
-    }
-    let (started, owners) = if let Some(observed) = observed {
-        observed
-    } else {
-        let ids: Vec<_> = eligible.iter().collect();
-        let started = Instant::now();
-        let Ok(Ok(owners)) =
-            tokio::time::timeout(OWNER_READ_BUDGET, source.reconciliation_owners(&ids)).await
-        else {
+    let (started, owners) = match reconciliation_page_plan(ready, Some(eligible.is_empty()), observed) {
+        ReconciliationPage::UseSupplied(page) => page,
+        ReconciliationPage::ReadOwners => {
+            let ids: Vec<_> = eligible.iter().collect();
+            let started = Instant::now();
+            let reply =
+                tokio::time::timeout(OWNER_READ_BUDGET, source.reconciliation_owners(&ids)).await;
+            let Some(owners) = reconciliation_read_page(reply.ok()) else {
+                return ForeignReconciliationOwners::default();
+            };
+            (started, owners)
+        }
+        ReconciliationPage::Skip | ReconciliationPage::CollectCandidates => {
             return ForeignReconciliationOwners::default();
-        };
-        (started, owners)
+        }
     };
     let mut observations = BTreeMap::new();
     for owner in owners {
@@ -108,15 +193,29 @@ pub async fn observe_page_owners<'a>(
     }
 }
 
-// formal: blocked — Consume the page entry before sampling Tokio time and applying lease_span_is_live, then check readiness and the local slot. | reconciliation_owner_observation_is_single_use_at_the_exact_cutoff
+// formal: blocked — Consume the exact page entry once and use reconciliation_deferral to request the clock, readiness and tracked-slot observations in order. | coordinator_reconciliation::reconciliation_page_checks_first_row_and_consumes_each_live_observation_once
 pub fn foreign_reconciliation_defer_until(
     source: &impl ReconciliationSource,
     owners: &mut ForeignReconciliationOwners,
     id: &AgentId,
 ) -> Option<Instant> {
-    owners.foreign.remove(id).filter(|deadline| {
-        lease_span_is_live(remaining_ns(*deadline, Instant::now()))
-            && source.reconciliation_observation_ready()
-            && !source.has_tracked_slot(id)
-    })
+    let deadline = owners.foreign.remove(id);
+    let mut span = None;
+    let mut ready = None;
+    let mut has_slot = None;
+    loop {
+        match reconciliation_deferral(deadline, span, ready, has_slot) {
+            ReconciliationDeferral::Skip => return None,
+            ReconciliationDeferral::SampleSpan(deadline) => {
+                span = Some(remaining_ns(deadline, Instant::now()));
+            }
+            ReconciliationDeferral::ReadReadiness => {
+                ready = Some(source.reconciliation_observation_ready());
+            }
+            ReconciliationDeferral::ReadTrackedSlot => {
+                has_slot = Some(source.has_tracked_slot(id));
+            }
+            ReconciliationDeferral::DeferUntil(deadline) => return Some(deadline),
+        }
+    }
 }
