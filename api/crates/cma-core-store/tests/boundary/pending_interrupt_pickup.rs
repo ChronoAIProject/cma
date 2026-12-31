@@ -1,4 +1,6 @@
-use cma_core_store::agent_commands::pickup::rules::{permits_discovery, plan, writes_cursor};
+use cma_core_store::agent_commands::pickup::rules::{
+    checked_pair, permits_discovery, plan, writes_cursor,
+};
 
 #[test]
 fn scoped_pickup_and_full_page_cursor_keep_literal_boundaries() {
@@ -32,4 +34,31 @@ fn pickup_query_reuses_the_input_coordinates() {
     assert_eq!(unscoped.owners, None);
     assert_eq!(unscoped.after, None);
     assert_eq!(unscoped.limit, 0);
+}
+
+#[test]
+fn only_the_original_successful_command_and_lane_are_paired() {
+    assert_eq!(
+        checked_pair(Ok::<_, &str>("command-91"), Some(Ok::<u16, &str>(17))),
+        Some(("command-91", 17))
+    );
+    assert_eq!(
+        checked_pair(Err::<&str, _>("invalid command"), Some(Ok::<u16, &str>(17))),
+        None
+    );
+    assert_eq!(
+        checked_pair(
+            Ok::<_, &str>("command-91"),
+            Some(Err::<u16, _>("invalid lane"))
+        ),
+        None
+    );
+    assert_eq!(
+        checked_pair(Ok::<_, &str>("command-91"), None::<Result<u16, &str>>),
+        None
+    );
+    assert_eq!(
+        checked_pair(Err::<&str, _>("invalid command"), None::<Result<u16, &str>>),
+        None
+    );
 }

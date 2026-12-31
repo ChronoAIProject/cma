@@ -17,4 +17,16 @@ verus! {
         &&& result.queue_live_after@ == now@
         &&& result.lease_expired_at@ == now@
     }
+
+    pub open spec fn pickup_checked_pair<Command, CommandError, Lane, LaneError>(
+        command: Result<Command, CommandError>, lane: Option<Result<Lane, LaneError>>,
+        result: Option<(Command, Lane)>,
+    ) -> bool {
+        &&& result.is_some() <==> (command.is_ok() && (lane matches Some(Ok(_))))
+        &&& if let Some((kept_command, kept_lane)) = result {
+            command == Ok(kept_command) && lane == Some(Ok(kept_lane))
+        } else {
+            true
+        }
+    }
 }

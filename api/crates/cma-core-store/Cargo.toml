@@ -1463,6 +1463,7 @@ items = [
     "agent_commands::pickup::rules::PendingQuery::limit",
     "agent_commands::pickup::rules::PendingQuery::owners",
     "agent_commands::pickup::rules::PendingQuery::queue_live_after",
+    "agent_commands::pickup::rules::checked_pair",
     "agent_commands::pickup::rules::permits_discovery",
     "agent_commands::pickup::rules::plan",
     "agent_commands::pickup::rules::writes_cursor",
