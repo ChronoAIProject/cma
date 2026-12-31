@@ -25,4 +25,17 @@ pub open spec fn admitted_claim_rule<'a, T, D, E>(
     }
 }
 
+
+pub open spec fn deferred_claim_rule<E, D>(
+    checked: Result<(), E>,
+    dispatch: Option<&D>,
+    status: AgentResponseStatus,
+    result: Result<(), DeferredClaimRefusal>,
+) -> bool {
+    let pending = status is Queued || status is InProgress || status is WaitingAction;
+    &&& (result == Ok(())) <==> (checked is Ok && dispatch is None && pending)
+    &&& (result == Err(DeferredClaimRefusal::Corrupt)) <==> (checked is Err)
+    &&& (result == Err(DeferredClaimRefusal::Conflict)) <==> (checked is Ok && (dispatch is Some || !pending))
+}
+
 }

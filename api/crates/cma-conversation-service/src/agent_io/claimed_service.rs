@@ -1,12 +1,40 @@
-use crate::sandbox::{AgentMessageOutcome, AgentOperationError, AgentOperationService};
-use crate::{now_rfc3339, Caller};
+use crate::agent_operation_service::{AgentMessageOutcome, AgentOperationService};
+use layer2_core::sandbox::AgentOperationError;
+use layer2_core::{now_rfc3339, Caller};
 
 use crate::claimed_service_rules::rules::{
-    admitted_claim, personal_claim, CallerSubject, ClaimAdmission, StoredActor, StoredOwner,
+    admitted_claim, deferred_claim, personal_claim, CallerSubject, ClaimAdmission,
+    DeferredClaimRefusal, StoredActor, StoredOwner,
 };
-use super::{AdmittedAgentCommand, AgentActor, AgentOwner, CommandExecutionAuthorization};
+use layer2_core::sandbox::agent_io::{
+    AdmittedAgentCommand, AgentActor, AgentCommandAuthorizer, AgentOwner,
+    CommandExecutionAuthorization, DeferredCommandError,
+};
 
 impl AgentOperationService {
+    /// Fresh authority followed by the existing atomic dispatch fence. This
+    /// entry point never treats a recovered response as permission to resend.
+    // formal: core — Validate the ledger and check dispatch custody before requesting live authority. | claimed_service_rules::rules::deferred_claim
+    pub async fn execute_authorized_claim(
+        &self,
+        authorizer: &dyn AgentCommandAuthorizer,
+        command: &AdmittedAgentCommand,
+    ) -> Result<AgentMessageOutcome, DeferredCommandError> {
+        deferred_claim(command.validate(), command.work.dispatch.as_ref(), command.status)
+            .map_err(|refusal| match refusal {
+                DeferredClaimRefusal::Corrupt => {
+                    AgentOperationError::Corrupt("command ledger is invalid".into())
+                }
+                DeferredClaimRefusal::Conflict => AgentOperationError::Conflict,
+            })?;
+        let caller = authorizer
+            .authorize_command(&command.receipt.envelope)
+            .await?;
+        // execute_claimed_command rechecks time after potentially slow provider
+        // IO. The transaction also proves the claim still owns the durable lane.
+        Ok(self.execute_claimed_command(&caller, command).await?)
+    }
+
     /// Execute under current resource policy while retaining the authenticated
     /// actor. Both the dispatch transaction and the ordered writer check this
     /// same nonrenewing proof; outcome recording needs no renewed permission.

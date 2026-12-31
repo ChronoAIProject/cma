@@ -44,3 +44,37 @@ fn personal_execution_requires_an_undelegated_owner() {
     assert!(admitted_claim(Err::<&u64, _>(1u8), None::<&u32>) == ClaimAdmission::Conflict);
     assert!(admitted_claim(Ok::<_, u8>(&3u64), None::<&u32>) == ClaimAdmission::Execute(&3u64));
 }
+
+#[test]
+fn deferred_claim_refuses_corruption_before_existing_dispatch() {
+    use cma_conversation_service::claimed_service_rules::rules::{
+        deferred_claim, DeferredClaimRefusal,
+    };
+    use cma_conversation_types::sandbox::agent_io::AgentResponseStatus;
+
+    assert_eq!(
+        deferred_claim(Err(7), Some(&12), AgentResponseStatus::Failed),
+        Err(DeferredClaimRefusal::Corrupt),
+    );
+    assert_eq!(
+        deferred_claim(Ok::<_, u8>(()), Some(&12), AgentResponseStatus::Queued),
+        Err(DeferredClaimRefusal::Conflict),
+    );
+    for status in [
+        AgentResponseStatus::Completed,
+        AgentResponseStatus::Failed,
+        AgentResponseStatus::Cancelled,
+    ] {
+        assert_eq!(
+            deferred_claim(Ok::<_, u8>(()), None::<&u64>, status),
+            Err(DeferredClaimRefusal::Conflict),
+        );
+    }
+    for status in [
+        AgentResponseStatus::Queued,
+        AgentResponseStatus::InProgress,
+        AgentResponseStatus::WaitingAction,
+    ] {
+        assert_eq!(deferred_claim(Ok::<_, u8>(()), None::<&u64>, status), Ok(()));
+    }
+}

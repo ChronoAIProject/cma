@@ -1,5 +1,7 @@
 //! Personal-claim admission before the exact durable claim and time recheck.
 
+use cma_conversation_types::sandbox::agent_io::AgentResponseStatus;
+
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
@@ -72,4 +74,27 @@ pub fn admitted_claim<'a, T, D, E>(
         (Ok(claim), None) => ClaimAdmission::Execute(claim),
         _ => ClaimAdmission::Conflict,
     }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum DeferredClaimRefusal {
+    Corrupt,
+    Conflict,
+}
+
+// Rule — A corrupt ledger takes precedence. Validated commands can request authority only before dispatch and before a terminal response.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures deferred_claim_rule(checked, dispatch, status, result)))]
+pub fn deferred_claim<E, D>(
+    checked: Result<(), E>,
+    dispatch: Option<&D>,
+    status: AgentResponseStatus,
+) -> Result<(), DeferredClaimRefusal> {
+    if checked.is_err() {
+        return Err(DeferredClaimRefusal::Corrupt);
+    }
+    if dispatch.is_some() || status.is_terminal() {
+        return Err(DeferredClaimRefusal::Conflict);
+    }
+    Ok(())
 }

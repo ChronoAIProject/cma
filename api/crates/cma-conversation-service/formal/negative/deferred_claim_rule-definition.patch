@@ -1,0 +1,12 @@
+--- a/src/claimed_service_rules/rules_spec.rs
++++ b/src/claimed_service_rules/rules_spec.rs
+@@ -35,5 +35,6 @@
+     let pending = status is Queued || status is InProgress || status is WaitingAction;
+-    &&& (result == Ok(())) <==> (checked is Ok && dispatch is None && pending)
+-    &&& (result == Err(DeferredClaimRefusal::Corrupt)) <==> (checked is Err)
+-    &&& (result == Err(DeferredClaimRefusal::Conflict)) <==> (checked is Ok && (dispatch is Some || !pending))
++    checked is Err || {
++        &&& (result == Ok(())) <==> (checked is Ok && dispatch is None && pending)
++        &&& (result == Err(DeferredClaimRefusal::Conflict)) <==> (checked is Ok && (dispatch is Some || !pending))
++    }
+ }
