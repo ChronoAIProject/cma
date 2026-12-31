@@ -30,6 +30,20 @@ draft = false
 check = "exports"
 text = "Own notification audience, visibility, read state, presentation, and delivery decisions."
 items = [
+    "inbox::InboxSubject", "inbox::InboxSubject::subject", "inbox::InboxSubject::class",
+    "inbox::InboxItem", "inbox::InboxItem::id", "inbox::InboxItem::position", "inbox::InboxItem::visibility",
+    "inbox::InboxSelection", "inbox::InboxSelection::subject", "inbox::InboxSelection::broadcast_since",
+    "inbox::InboxSelection::now", "inbox::InboxSelection::before",
+    "inbox::plan_inbox_subject", "inbox::plan_inbox_selection", "inbox::plan_inbox_item",
+    "inbox::plan_inbox_read_through", "inbox::inbox_unread",
+    "store::InboxAuthority", "store::InboxAuthority::standing",
+    "store::MongoInbox", "store::MongoInbox::new", "store::MongoInbox::list",
+    "store::MongoInbox::open", "store::MongoInbox::mark_read",
+    "store::MongoInbox::mark_all_read", "store::MongoInbox::present",
+    "store::inbox::InboxEntry", "store::inbox::InboxEntry::id", "store::inbox::InboxEntry::text",
+    "store::inbox::InboxEntry::read", "store::inbox::InboxEntry::link",
+    "store::inbox::InboxPage", "store::inbox::InboxPage::items", "store::inbox::InboxPage::unread_count",
+    "store::inbox::InboxPage::watermark", "store::inbox::InboxPage::next",
     "rules",
     "rules::NotificationSchema", "rules::NotificationSchema::items", "rules::NotificationSchema::commands",
     "rules::NotificationSchema::expiry", "rules::NotificationSchema::expire_after_seconds",

@@ -33,6 +33,8 @@ use crate::{
 
 mod automatic;
 pub use automatic::AutomaticNotifications;
+mod inbox;
+pub use inbox::{InboxEntry, InboxPage};
 mod records;
 use records::{
     command_key, item_audience, preview_key, withdrawal_key, AdminItem, CommandRow, PreviewRow,
@@ -63,6 +65,16 @@ pub trait AdminAuthority: Send + Sync {
     ) -> mongodb::error::Result<Option<(String, i64)>>;
 }
 
+/// Read-only standing in the same snapshot as the authenticated inbox.
+#[async_trait]
+pub trait InboxAuthority: AdminAuthority {
+    async fn standing(
+        &self,
+        subject: &SubjectId,
+        session: &mut ClientSession,
+    ) -> mongodb::error::Result<RecipientStanding>;
+}
+
 pub struct MongoNotifications {
     client: Client,
     items: Collection<AdminItem>,
@@ -70,7 +82,13 @@ pub struct MongoNotifications {
     previews: Collection<PreviewRow>,
     commands: Collection<CommandRow>,
     receipts: Collection<Document>,
+    read_state: Collection<Document>,
     authority: Arc<dyn AdminAuthority>,
+}
+
+pub struct MongoInbox {
+    store: MongoNotifications,
+    authority: Arc<dyn InboxAuthority>,
 }
 
 /// Declarative indexes for the leased migration runner.
@@ -133,6 +151,7 @@ impl MongoNotifications {
             allocator: items.clone_with_type(),
             commands: previews.clone_with_type(),
             receipts: majority_collection(database, notification_state_schema().receipts),
+            read_state: majority_collection(database, notification_state_schema().read_state),
             items,
             previews,
             authority,

@@ -1408,3 +1408,178 @@ async fn existing_automatic_notice_leaves_the_cause_committable() {
     assert_eq!(notices.find_one(doc! {}).await.unwrap(), Some(first));
     database.drop().await.unwrap();
 }
+
+#[async_trait]
+impl cma_notifications::store::InboxAuthority for Authority {
+    async fn standing(
+        &self,
+        subject: &SubjectId,
+        session: &mut ClientSession,
+    ) -> mongodb::error::Result<RecipientStanding> {
+        self.fence(subject, session).await
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn inbox_scope_counts_read_and_withdrawal_in_the_recipient_snapshot() {
+    use cma_notifications::{inbox::plan_inbox_subject, store::MongoInbox};
+
+    let uri = std::env::var("CHRONO_TEST_MONGODB_URI").expect("disposable MongoDB fixture URI");
+    let client = Client::with_uri_str(uri).await.unwrap();
+    let db = client.database(&format!(
+        "notification_inbox_{}",
+        uuid::Uuid::new_v4().simple()
+    ));
+    prepare_collection_indexes(&db).await;
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_secs() as i64;
+    let authority = Arc::new(Authority {
+        recipients: AtomicU64::new(2),
+        last_broadcast_cutoff: AtomicI64::new(0),
+        recipient_erasing: AtomicBool::new(false),
+        recipient_fence_unavailable: AtomicBool::new(false),
+        directory_unavailable: AtomicBool::new(false),
+        sender_fences: AtomicU64::new(0),
+    });
+    let admin = Caller::new(
+        SubjectId::new("admin"),
+        Authorization::new([Capability::ConfigurePlatform]),
+    );
+    let commands = MongoNotifications::new(&db, authority.clone());
+    let inbox = MongoInbox::new(&db, authority.clone());
+    let owner =
+        plan_inbox_subject("recipient", "recipient", CredentialClass::PersonBrowser).unwrap();
+    let other = plan_inbox_subject("second", "second", CredentialClass::Key).unwrap();
+    let late = plan_inbox_subject("late", "late", CredentialClass::Key).unwrap();
+    let direct = AdminMessage {
+        target: AdminAudience::Direct("recipient".into()),
+        text: "An update for you".into(),
+        link: None,
+    };
+    let broadcast = AdminMessage {
+        target: AdminAudience::Broadcast,
+        text: "Maintenance tomorrow".into(),
+        link: None,
+    };
+    let first = commands
+        .preview_admin(&admin, direct.target.clone(), now)
+        .await
+        .unwrap();
+    let first = commands
+        .send_admin(&admin, "request-1", &first.id, &direct, now)
+        .await
+        .unwrap();
+    let initial = inbox.list(owner, None, now * 1000).await.unwrap();
+    assert_eq!(initial.unread_count, 1);
+    assert_eq!(initial.items[0].id, first);
+    assert!(!initial.items[0].read);
+    assert!(inbox
+        .open(other, &first, now * 1000)
+        .await
+        .unwrap()
+        .is_none());
+    assert_eq!(
+        inbox.mark_read(other, &first, now * 1000).await.unwrap(),
+        None
+    );
+    assert!(matches!(
+        inbox
+            .mark_all_read(other, initial.watermark.as_deref().unwrap())
+            .await,
+        Err(SendError::Invalid)
+    ));
+    assert!(matches!(
+        inbox.list(other, Some("recipient:1"), now * 1000).await,
+        Err(SendError::Invalid)
+    ));
+
+    let second = commands
+        .preview_admin(&admin, broadcast.target.clone(), now)
+        .await
+        .unwrap();
+    let second = commands
+        .send_admin(&admin, "request-2", &second.id, &broadcast, now)
+        .await
+        .unwrap();
+    assert_eq!(
+        inbox
+            .mark_all_read(owner, initial.watermark.as_deref().unwrap())
+            .await
+            .unwrap(),
+        Some(())
+    );
+    let page = inbox.list(owner, None, now * 1000).await.unwrap();
+    assert_eq!(page.unread_count, 1);
+    assert_eq!(
+        page.items
+            .iter()
+            .map(|item| (&item.id, item.read))
+            .collect::<Vec<_>>(),
+        vec![(&second, false), (&first, true)]
+    );
+    assert_eq!(
+        inbox
+            .list(other, None, now * 1000)
+            .await
+            .unwrap()
+            .unread_count,
+        1
+    );
+    assert_eq!(
+        inbox
+            .list(late, None, now * 1000)
+            .await
+            .unwrap()
+            .unread_count,
+        0
+    );
+    assert_eq!(
+        inbox.mark_read(owner, &second, now * 1000).await.unwrap(),
+        Some(())
+    );
+    assert_eq!(
+        inbox
+            .list(owner, None, now * 1000)
+            .await
+            .unwrap()
+            .unread_count,
+        0
+    );
+    assert_eq!(
+        inbox
+            .list(other, None, now * 1000)
+            .await
+            .unwrap()
+            .unread_count,
+        1
+    );
+    assert_eq!(
+        commands
+            .withdraw_admin(&admin, "request-withdraw", &second, now * 1000)
+            .await
+            .unwrap(),
+        Some(second.clone())
+    );
+    assert!(inbox
+        .open(other, &second, now * 1000)
+        .await
+        .unwrap()
+        .is_none());
+    assert_eq!(
+        inbox
+            .list(other, None, now * 1000)
+            .await
+            .unwrap()
+            .unread_count,
+        0
+    );
+    authority.recipient_erasing.store(true, Ordering::SeqCst);
+    assert!(matches!(
+        inbox.list(owner, None, now * 1000).await,
+        Err(SendError::Forbidden)
+    ));
+    db.drop().await.unwrap();
+}
