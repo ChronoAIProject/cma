@@ -129,3 +129,74 @@ pub fn diagnostic_peer_surface<T>(surface: DiagnosticSurface<T>) -> bool {
         DiagnosticSurface::PeerLive(_) | DiagnosticSurface::PeerControl
     )
 }
+
+// Rule — A verified peer write uses the operation label of its exact versioned path and method.
+#[cfg_attr(verus_keep_ghost, verus_spec(label => ensures peer_write_operation_rule(verified, method, path, label)))]
+pub fn peer_write_operation(verified: bool, method: &str, path: &[u8]) -> Option<&'static str> {
+    if !verified {
+        return None;
+    }
+    if route_literal(path, b"/api/v1/agents/", 0) {
+        if method == "PATCH" {
+            if route_literal(
+                path,
+                b"/preferences",
+                path.len().saturating_sub(b"/preferences".len()),
+            ) {
+                return Some("preferences");
+            }
+            if route_literal(
+                path,
+                b"/settings",
+                path.len().saturating_sub(b"/settings".len()),
+            ) {
+                return Some("settings");
+            }
+        }
+        if method == "POST"
+            && route_literal(
+                path,
+                b"/skills",
+                path.len().saturating_sub(b"/skills".len()),
+            )
+        {
+            return Some("skill_install");
+        }
+    }
+    if method == "POST" && route_literal(path, b"/api/v2/agents/", 0) {
+        if route_literal(
+            path,
+            b"/controls",
+            path.len().saturating_sub(b"/controls".len()),
+        ) {
+            return Some("response_control");
+        }
+        if route_literal(
+            path,
+            b"/send-now",
+            path.len().saturating_sub(b"/send-now".len()),
+        ) {
+            return Some("queued_interrupt");
+        }
+    }
+    None
+}
+
+// Rule — Only the file-read surface uses the read label in the file diagnostic.
+#[cfg_attr(verus_keep_ghost, verus_spec(label => ensures diagnostic_file_label_rule(&surface, label)))]
+pub fn diagnostic_file_label<T>(surface: DiagnosticSurface<T>) -> &'static str {
+    if matches!(surface, DiagnosticSurface::FileRead) {
+        "read"
+    } else {
+        "write"
+    }
+}
+
+// Rule — Only Settings and Skills record failure to get authorization.
+#[cfg_attr(verus_keep_ghost, verus_spec(record => ensures diagnostic_authorization_rule(&surface, record)))]
+pub fn diagnostic_authorization<T>(surface: DiagnosticSurface<T>) -> bool {
+    matches!(
+        surface,
+        DiagnosticSurface::Settings | DiagnosticSurface::Skills
+    )
+}

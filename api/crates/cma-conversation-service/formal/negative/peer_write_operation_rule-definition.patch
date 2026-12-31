@@ -1,0 +1,7 @@
+--- a/src/relay_diagnostic_policy_spec.rs
++++ b/src/relay_diagnostic_policy_spec.rs
+@@ -98,3 +98,3 @@
+         }
+-        None => !preferences && !settings && !skills && !control && !interrupt,
++        None => true,
+     }

@@ -1,10 +1,10 @@
 use axum::extract::Request;
-use axum::http::{HeaderMap, Method, StatusCode};
+use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use cma_conversation_service::relay_diagnostic_policy::{
-    diagnostic_live_id, diagnostic_peer_surface, diagnostic_request_version,
-    internal_diagnostic_surface, public_diagnostic_surface, relay_diagnostic_target,
-    DiagnosticSurface, InternalDiagnostic,
+    diagnostic_authorization, diagnostic_file_label, diagnostic_live_id, diagnostic_peer_surface,
+    diagnostic_request_version, internal_diagnostic_surface, peer_write_operation,
+    public_diagnostic_surface, relay_diagnostic_target, DiagnosticSurface, InternalDiagnostic,
 };
 use layer2_core::diagnostic_context::DiagnosticContext;
 use sha2::{Digest, Sha256};
@@ -187,29 +187,15 @@ pub(super) fn peer_live_forbidden(
 }
 
 pub(super) fn peer_write_entered(request: &Request, epoch: u64) {
-    if request
-        .extensions()
-        .get::<super::http::VerifiedPeer>()
-        .is_none()
-    {
+    let Some(operation) = peer_write_operation(
+        request
+            .extensions()
+            .get::<super::http::VerifiedPeer>()
+            .is_some(),
+        request.method().as_str(),
+        request.uri().path().as_bytes(),
+    ) else {
         return;
-    }
-    let operation = match (request.method().as_str(), request.uri().path()) {
-        ("PATCH", path) if path.starts_with("/api/v1/agents/") => match path.rsplit('/').next() {
-            Some("preferences") => "preferences",
-            Some("settings") => "settings",
-            _ => return,
-        },
-        ("POST", path) if path.starts_with("/api/v1/agents/") && path.ends_with("/skills") => {
-            "skill_install"
-        }
-        ("POST", path) if path.starts_with("/api/v2/agents/") && path.ends_with("/controls") => {
-            "response_control"
-        }
-        ("POST", path) if path.starts_with("/api/v2/agents/") && path.ends_with("/send-now") => {
-            "queued_interrupt"
-        }
-        _ => return,
     };
     let Some(request_id) = layer1_public::rest::request_id_from_headers(request.headers()) else {
         return;
@@ -282,7 +268,7 @@ impl RelayDiagnostic {
     }
 
     pub(super) fn record_authorization_unavailable(&self) {
-        if matches!(self.surface, Surface::Skills | Surface::Settings) {
+        if diagnostic_authorization(self.surface) {
             self.record(Refusal::AuthorizationUnavailable);
         }
     }
@@ -332,7 +318,7 @@ impl RelayDiagnostic {
                 parent: None,
                 request_hash = self.request_hash.as_ref(),
                 hop_hash = self.hop_hash.as_deref(),
-                operation = if matches!(self.surface, Surface::FileRead) { "read" } else { "write" },
+                operation = diagnostic_file_label(self.surface),
                 reason = reason.as_str(),
                 authority_check = reason.authority_check(),
                 "Agent file relay refused"
@@ -349,7 +335,7 @@ impl RelayDiagnostic {
             parent: None,
             request_hash = self.request_hash.as_ref(),
             hop_hash = self.hop_hash.as_deref(),
-            operation = if matches!(self.surface, Surface::FileRead) { "read" } else { "write" },
+            operation = diagnostic_file_label(self.surface),
             trigger = trigger.as_str(),
             outcome,
             status = status.map(|status| status.as_u16()),

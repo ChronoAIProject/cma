@@ -1,7 +1,8 @@
 use cma_conversation_service::relay_diagnostic_policy::{
-    diagnostic_live_id, diagnostic_peer_surface, diagnostic_request_version,
-    internal_diagnostic_surface, public_diagnostic_surface, relay_diagnostic_target,
-    relay_recovery_outcome, DiagnosticSurface, InternalDiagnostic,
+    diagnostic_authorization, diagnostic_file_label, diagnostic_live_id, diagnostic_peer_surface,
+    diagnostic_request_version, internal_diagnostic_surface, peer_write_operation,
+    public_diagnostic_surface, relay_diagnostic_target, relay_recovery_outcome, DiagnosticSurface,
+    InternalDiagnostic,
 };
 
 #[test]
@@ -102,5 +103,57 @@ fn respects_the_parsed_uuid_version_and_exact_peer_surface() {
     for surface in [Environment, Skills, Settings, FileRead, FileWrite] {
         assert!(!diagnostic_peer_surface::<u64>(surface));
         assert_eq!(diagnostic_live_id::<u64>(surface), None);
+    }
+}
+
+#[test]
+fn writes_log_only_verified_qualified_operations() {
+    for (verified, method, path, operation) in [
+        (true, "PATCH", "/api/v1/agents/settings", Some("settings")),
+        (
+            true,
+            "PATCH",
+            "/api/v1/agents/a/preferences",
+            Some("preferences"),
+        ),
+        (
+            true,
+            "POST",
+            "/api/v1/agents/a/skills",
+            Some("skill_install"),
+        ),
+        (
+            true,
+            "POST",
+            "/api/v2/agents/a/controls",
+            Some("response_control"),
+        ),
+        (
+            true,
+            "POST",
+            "/api/v2/agents/a/send-now",
+            Some("queued_interrupt"),
+        ),
+        (true, "POST", "/api/v1/agents/a/controls", None),
+        (true, "PATCH", "/api/v1/agents/a/settings/", None),
+        (false, "PATCH", "/api/v1/agents/settings", None),
+    ] {
+        assert_eq!(
+            peer_write_operation(verified, method, path.as_bytes()),
+            operation
+        );
+    }
+}
+
+#[test]
+fn file_labels_and_authorization_events_keep_the_original_surface() {
+    use DiagnosticSurface::*;
+
+    assert_eq!(diagnostic_file_label::<u64>(FileRead), "read");
+    assert_eq!(diagnostic_file_label::<u64>(FileWrite), "write");
+    assert!(diagnostic_authorization::<u64>(Settings));
+    assert!(diagnostic_authorization::<u64>(Skills));
+    for surface in [Environment, FileRead, FileWrite, PeerLive(4), PeerControl] {
+        assert!(!diagnostic_authorization(surface));
     }
 }

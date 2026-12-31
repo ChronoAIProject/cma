@@ -3,6 +3,7 @@ use crate::agent_manager::relay::public_access::{
     fixture::{auth, context, fixture, router_with_policy},
     PublicAuthorization, PublicRefusal, PublicRequest,
 };
+use axum::http::Method;
 use layer2_core::sandbox::agent_filesystem::FileWriteTarget;
 use std::{
     io::Write,

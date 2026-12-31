@@ -71,4 +71,43 @@ pub open spec fn diagnostic_peer_surface_rule<T>(surface: &DiagnosticSurface<T>,
     peer <==> surface is PeerLive || surface is PeerControl
 }
 
+
+pub open spec fn relay_path_ends(path: Seq<u8>, tail: Seq<u8>) -> bool {
+    same_fragment(path, tail, path.len() - tail.len())
+}
+
+pub open spec fn peer_write_operation_rule(
+    verified: bool, method: &str, path: &[u8], label: Option<&str>,
+) -> bool {
+    let v1 = verified && same_fragment(path@, b"/api/v1/agents/"@, 0);
+    let v2 = verified && same_fragment(path@, b"/api/v2/agents/"@, 0);
+    let patch = method@ == "PATCH"@;
+    let post = method@ == "POST"@;
+    let preferences = v1 && patch && relay_path_ends(path@, b"/preferences"@);
+    let settings = v1 && patch && relay_path_ends(path@, b"/settings"@);
+    let skills = v1 && post && relay_path_ends(path@, b"/skills"@);
+    let control = v2 && post && relay_path_ends(path@, b"/controls"@);
+    let interrupt = v2 && post && relay_path_ends(path@, b"/send-now"@);
+    match label {
+        Some(value) => {
+            ||| preferences && value@ == "preferences"@
+            ||| settings && value@ == "settings"@
+            ||| skills && value@ == "skill_install"@
+            ||| control && value@ == "response_control"@
+            ||| interrupt && value@ == "queued_interrupt"@
+        }
+        None => !preferences && !settings && !skills && !control && !interrupt,
+    }
+}
+
+pub open spec fn diagnostic_file_label_rule<T>(surface: &DiagnosticSurface<T>, label: &str) -> bool {
+    label@ == if surface is FileRead { "read"@ } else { "write"@ }
+}
+
+pub open spec fn diagnostic_authorization_rule<T>(
+    surface: &DiagnosticSurface<T>, record: bool,
+) -> bool {
+    record <==> surface is Settings || surface is Skills
+}
+
 }

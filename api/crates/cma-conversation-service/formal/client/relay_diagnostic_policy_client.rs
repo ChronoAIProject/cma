@@ -1,7 +1,9 @@
+use cma_conversation_service::file_write::same_fragment;
 use cma_conversation_service::relay_diagnostic_policy::{
-    diagnostic_live_id, diagnostic_peer_surface, diagnostic_request_version,
-    internal_diagnostic_surface, public_diagnostic_surface, relay_diagnostic_target,
-    relay_recovery_outcome, DiagnosticSurface, InternalDiagnostic,
+    diagnostic_authorization, diagnostic_file_label, diagnostic_live_id, diagnostic_peer_surface,
+    diagnostic_request_version, internal_diagnostic_surface, peer_write_operation,
+    public_diagnostic_surface, relay_diagnostic_target, relay_recovery_outcome, DiagnosticSurface,
+    InternalDiagnostic,
 };
 use vstd::prelude::*;
 
@@ -71,6 +73,35 @@ pub fn check_diagnostic_peer_surface(original: u64) {
     let control = diagnostic_peer_surface::<u64>(DiagnosticSurface::PeerControl);
     let ordinary = diagnostic_peer_surface::<u64>(DiagnosticSurface::FileRead);
     assert(live && control && !ordinary); // checks diagnostic_peer_surface_rule with check_diagnostic_peer_surface in relay_diagnostic_policy::respects_the_parsed_uuid_version_and_exact_peer_surface
+}
+
+
+pub fn check_peer_write_operation(path: &[u8])
+    requires
+        same_fragment(path@, b"/api/v1/agents/"@, 0),
+        same_fragment(path@, b"/settings"@, path@.len() - 9),
+        !same_fragment(path@, b"/preferences"@, path@.len() - 12),
+{
+    proof { reveal_strlit("POST"); reveal_strlit("PATCH"); }
+    let write = peer_write_operation(true, "PATCH", path);
+    let unsigned = peer_write_operation(false, "PATCH", b"/api/v1/agents/settings");
+    assert(write matches Some(operation) && operation@ == "settings"@ && unsigned is None); // checks peer_write_operation_rule with check_peer_write_operation in relay_diagnostic_policy::writes_log_only_verified_qualified_operations
+    let missing = peer_write_operation(true, "PATCH", b"");
+    assert(missing is None);
+}
+
+pub fn check_diagnostic_file_label() {
+    proof { reveal_strlit("read"); reveal_strlit("write"); }
+    let read = diagnostic_file_label::<u64>(DiagnosticSurface::FileRead);
+    let write = diagnostic_file_label::<u64>(DiagnosticSurface::FileWrite);
+    assert(read@ == "read"@ && write@ == "write"@); // checks diagnostic_file_label_rule with check_diagnostic_file_label in relay_diagnostic_policy::file_labels_and_authorization_events_keep_the_original_surface
+}
+
+pub fn check_diagnostic_authorization() {
+    let settings = diagnostic_authorization::<u64>(DiagnosticSurface::Settings);
+    let skills = diagnostic_authorization::<u64>(DiagnosticSurface::Skills);
+    let file = diagnostic_authorization::<u64>(DiagnosticSurface::FileRead);
+    assert(settings && skills && !file); // checks diagnostic_authorization_rule with check_diagnostic_authorization in relay_diagnostic_policy::file_labels_and_authorization_events_keep_the_original_surface
 }
 
 }
