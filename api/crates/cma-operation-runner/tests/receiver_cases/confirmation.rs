@@ -1,7 +1,7 @@
 use cma_operation_runner::receiver::confirmation::{
-    confirm_receiver, owner_token, refresh_receiver, ReceiverConfirmationPort,
-    ReceiverConfirmationTarget,
+    confirm_receiver, owner_token, refresh_receiver, ReceiverConfirmationPort, ReceiverGrant,
 };
+use cma_operation_runner::receiver::targets::ReceiverTarget;
 use cma_runtime_wire::{
     owner_protocol::{
         SandboxOwnerAcknowledgement, SandboxOwnerChallenge, SandboxOwnerConfirmation,
@@ -15,15 +15,8 @@ use cma_types::{sandbox_shard_id, SandboxId};
 use std::{collections::VecDeque, future::pending, sync::Mutex, time::Duration};
 use tokio::time::Instant;
 
-#[derive(Clone)]
-struct Grant {
-    handle: RuntimeHandle,
-    owner: SandboxTransportOwner,
-    until: Instant,
-}
-
 struct Recorder {
-    grant: Grant,
+    grant: ReceiverGrant,
     matches: bool,
     challenge_boot_differs: bool,
     acknowledgement_epoch_differs: bool,
@@ -35,7 +28,6 @@ struct Recorder {
 }
 
 impl<'request> ReceiverConfirmationPort<&'request SandboxId> for Recorder {
-    type Grant = Grant;
     type Error = &'static str;
 
     fn sandbox_id<'a>(&self, request: &'a &'request SandboxId) -> &'a SandboxId {
@@ -46,30 +38,17 @@ impl<'request> ReceiverConfirmationPort<&'request SandboxId> for Recorder {
         &self,
         scope: &WorkScope<'_>,
         request: &'request SandboxId,
-    ) -> Result<Option<Grant>, Self::Error> {
+    ) -> Result<Option<ReceiverGrant>, Self::Error> {
         self.calls.lock().unwrap().push("reserve");
         assert_eq!(scope.member_instance_id, "manager");
         assert_eq!(request.as_str(), "sandbox");
         Ok(Some(self.grant.clone()))
     }
 
-    fn grant_target<'a>(&self, grant: &'a Grant) -> ReceiverConfirmationTarget<'a> {
-        ReceiverConfirmationTarget {
-            handle: &grant.handle,
-            member: &grant.owner.instance_id,
-            epoch: grant.owner.epoch,
-            until: grant.until,
-        }
-    }
-
-    fn grant_matches(&self, _: &WorkScope<'_>, _: &SandboxId, grant: &Grant) -> bool {
+    fn grant_matches(&self, _: &WorkScope<'_>, _: &SandboxId, grant: &ReceiverGrant) -> bool {
         self.calls.lock().unwrap().push("qualify");
-        assert_eq!(grant.owner.epoch, 7);
+        assert_eq!(grant.target.epoch, 7);
         self.matches
-    }
-
-    fn grant_owner(&self, grant: &Grant) -> SandboxTransportOwner {
-        grant.owner.clone()
     }
 
     fn custody_timeout(&self) -> Self::Error {
@@ -83,7 +62,7 @@ impl<'request> ReceiverConfirmationPort<&'request SandboxId> for Recorder {
     ) -> Result<SandboxOwnerChallenge, Self::Error> {
         self.calls.lock().unwrap().push("challenge");
         assert_eq!(handle.as_str(), "handle");
-        assert_eq!(*owner, self.grant.owner);
+        assert_eq!(*owner, self.grant.target.owner());
         if self.pending_operation == Some("challenge") {
             return pending().await;
         }
@@ -102,10 +81,10 @@ impl<'request> ReceiverConfirmationPort<&'request SandboxId> for Recorder {
         &self,
         _: &WorkScope<'_>,
         _: &'request SandboxId,
-        grant: &Grant,
+        grant: &ReceiverGrant,
     ) -> Result<Option<Instant>, Self::Error> {
         self.calls.lock().unwrap().push("readback");
-        assert_eq!(grant.owner, self.grant.owner);
+        assert_eq!(grant.target.owner(), self.grant.target.owner());
         if !self.readback_delay.is_zero() {
             tokio::time::sleep(self.readback_delay).await;
         }
@@ -116,12 +95,13 @@ impl<'request> ReceiverConfirmationPort<&'request SandboxId> for Recorder {
         &self,
         _: &WorkScope<'_>,
         _: &'request SandboxId,
-        grant: &Grant,
+        grant: &ReceiverGrant,
     ) -> Result<Option<Instant>, Self::Error> {
         self.calls.lock().unwrap().push("extend");
-        assert_eq!(grant.owner, self.grant.owner);
-        assert_eq!(grant.handle, self.grant.handle);
+        assert_eq!(grant.target.owner(), self.grant.target.owner());
+        assert_eq!(grant.target.handle, self.grant.target.handle);
         assert_eq!(grant.until, self.grant.until);
+        assert_eq!(grant.write_fence, self.grant.write_fence);
         Ok(self.extension)
     }
 
@@ -132,7 +112,7 @@ impl<'request> ReceiverConfirmationPort<&'request SandboxId> for Recorder {
     ) -> Result<SandboxOwnerAcknowledgement, Self::Error> {
         self.calls.lock().unwrap().push("acknowledge");
         assert_eq!(handle.as_str(), "handle");
-        assert_eq!(confirmation.owner, self.grant.owner);
+        assert_eq!(confirmation.owner, self.grant.target.owner());
         assert_eq!(confirmation.nonce, "nonce-from-runtime");
         if self.pending_operation == Some("acknowledge") {
             return pending().await;
@@ -158,22 +138,23 @@ async fn takeover_confirmation_reads_the_grant_on_both_sides_of_the_exact_acknow
     let started = Instant::now();
     let receiver_until = started + Duration::from_millis(SANDBOX_RECEIVER_LEASE_MS);
     let sufficient_until = receiver_until + Duration::from_nanos(1);
-    let grant = Grant {
-        handle: RuntimeHandle::new("handle"),
-        owner: SandboxTransportOwner {
-            protocol: OWNER_PROTOCOL_VERSION,
+    let grant = ReceiverGrant {
+        target: ReceiverTarget {
+            handle: RuntimeHandle::new("handle"),
             runtime: RuntimeIdentity {
                 sandbox_id: sandbox.0.clone(),
                 generation: 9,
                 boot_id: "boot".into(),
                 home_identity: "home".into(),
             },
-            instance_id: "manager".into(),
+            member: "manager".into(),
             epoch: 7,
         },
+        write_fence: 19,
         until: sufficient_until,
     };
-    let token = owner_token(&grant.owner);
+    let wire_owner = grant.target.owner();
+    let token = owner_token(&wire_owner);
     assert_eq!(token.protocol, OWNER_PROTOCOL_VERSION);
     assert_eq!((token.member, token.epoch), ("manager", 7));
     assert_eq!((token.sandbox, token.generation), ("sandbox", 9));
@@ -256,7 +237,7 @@ async fn takeover_confirmation_reads_the_grant_on_both_sides_of_the_exact_acknow
         ),
     ] {
         let port = Recorder {
-            grant: Grant {
+            grant: ReceiverGrant {
                 until,
                 ..grant.clone()
             },
@@ -276,10 +257,21 @@ async fn takeover_confirmation_reads_the_grant_on_both_sides_of_the_exact_acknow
         assert!(port.readbacks.lock().unwrap().is_empty());
         assert_eq!(confirmed.is_some(), succeeds);
         if let Some(confirmed) = confirmed {
-            assert_eq!(confirmed.acknowledgement.owner, grant.owner);
-            assert_eq!(confirmed.grant.handle, grant.handle);
+            assert_eq!(
+                confirmed.receiver.acknowledgement.owner,
+                grant.target.owner()
+            );
+            assert_eq!(confirmed.grant.target.handle, grant.target.handle);
             assert_eq!(confirmed.grant.until, sufficient_until);
-            assert_eq!(confirmed.valid_until, receiver_until);
+            assert_eq!(confirmed.grant.observation().fence, 19);
+            assert!(matches!(
+                confirmed.grant.identity(),
+                cma_operation_runner::receiver::ReceiverIdentityEvidence::Grant {
+                    write_fence: 19,
+                    ..
+                }
+            ));
+            assert_eq!(confirmed.receiver.valid_until, receiver_until);
         }
     }
 
@@ -292,7 +284,7 @@ async fn takeover_confirmation_reads_the_grant_on_both_sides_of_the_exact_acknow
         let start = Instant::now();
         let until = start + Duration::from_millis(1_001);
         let port = Recorder {
-            grant: Grant {
+            grant: ReceiverGrant {
                 until,
                 ..grant.clone()
             },
@@ -561,9 +553,14 @@ async fn takeover_refresh_extends_before_challenge_and_rechecks_the_previous_dea
         let started = Instant::now();
         let previous = started + Duration::from_millis(500);
         let port = Recorder {
-            grant: Grant {
-                handle: RuntimeHandle::new("handle"),
-                owner: owner.clone(),
+            grant: ReceiverGrant {
+                target: ReceiverTarget {
+                    handle: RuntimeHandle::new("handle"),
+                    runtime: owner.runtime.clone(),
+                    member: owner.instance_id.clone(),
+                    epoch: owner.epoch,
+                },
+                write_fence: 19,
                 until: previous,
             },
             matches,

@@ -5,12 +5,12 @@ use crate::sandbox::worker::{
 };
 use crate::store::ActiveReceiverPurpose;
 use cma_operation_runner::receiver::confirmation::{
-    confirm_receiver, ReceiverConfirmationPort, ReceiverConfirmationTarget,
+    confirm_receiver, ReceiverConfirmation, ReceiverConfirmationPort,
 };
 use cma_operation_runner::receiver::{
     image_update_grant_generation_matches, operation_grant_route, receiver_grant_matches,
     receiver_identity_evidence_matches, receiver_window_live, undispatched_create_scope,
-    OperationGrantRoute, ReceiverGrantCustody, ReceiverGrantObservation, ReceiverIdentityEvidence,
+    OperationGrantRoute, ReceiverGrantCustody, ReceiverIdentityEvidence,
 };
 use cma_operation_runner::routing::takeover_scope_contains;
 #[cfg(test)]
@@ -43,6 +43,9 @@ mod target_port;
 #[cfg(test)]
 mod tests;
 
+pub(crate) use cma_operation_runner::receiver::confirmation::{
+    ReceiverGrant, SandboxOperationAuthority,
+};
 pub(crate) use cma_operation_runner::receiver::renewing_send::ConfirmedSandboxReceiver;
 use cma_operation_runner::receiver::targets::ReceiverTarget;
 pub(crate) use mongo::MongoOperationGrant;
@@ -138,35 +141,6 @@ impl CustodyRequest<'_> {
     }
 }
 
-pub(crate) struct ReceiverGrant {
-    pub(crate) target: ReceiverTarget,
-    pub(crate) write_fence: u64,
-    pub(crate) until: Instant,
-}
-
-impl ReceiverGrant {
-    // formal: no decision — Borrow the exact grant coordinates and the independently returned runtime handle.
-    fn identity(&self) -> ReceiverIdentityEvidence<'_> {
-        ReceiverIdentityEvidence::Grant {
-            target: self.target.identity(),
-            write_fence: self.write_fence,
-        }
-    }
-
-    // formal: no decision — Borrow the recorded runtime, member, epoch and fence fields.
-    fn observation(&self) -> ReceiverGrantObservation<'_> {
-        ReceiverGrantObservation {
-            sandbox: &self.target.runtime.sandbox_id,
-            member: &self.target.member,
-            epoch: self.target.epoch,
-            fence: self.write_fence,
-            generation: self.target.runtime.generation,
-            boot: &self.target.runtime.boot_id,
-            home: &self.target.runtime.home_identity,
-        }
-    }
-}
-
 #[async_trait::async_trait]
 pub(crate) trait ReceiverGrantStore: Send + Sync {
     /// Observe the committed operation lease, or reserve an independent active
@@ -229,20 +203,6 @@ pub(crate) trait SandboxEpochReceiver: Send + Sync {
     ) -> Result<SandboxOwnerAcknowledgement, SandboxStoreError>;
 }
 
-/// A confirmed receiver and the exact grant that authorized it.
-struct ConfirmedGrant {
-    receiver: ConfirmedSandboxReceiver,
-    target: ReceiverTarget,
-    write_fence: u64,
-}
-
-/// The committed operation can proceed with a receiver or a durable proof
-/// that its cold Create allocation has yet to be dispatched.
-pub(crate) enum SandboxOperationAuthority {
-    Receiver(ConfirmedSandboxReceiver),
-    UndispatchedCreate { valid_until: Instant },
-}
-
 pub(crate) struct DurableSandboxReceiverCustody {
     store: Arc<dyn ReceiverGrantStore>,
     receiver: Arc<dyn SandboxEpochReceiver>,
@@ -297,31 +257,20 @@ impl DurableSandboxReceiverCustody {
         }))
     }
 
-    // formal: core — Run the proved confirmation sequence and project the exact acknowledged owner and retained grant. | receiver::confirmation::confirm_receiver
+    // formal: core — Run the checked confirmation sequence on the exact legacy Store request. | receiver::confirmation::confirm_receiver
     async fn confirm(
         &self,
         scope: &WorkScope<'_>,
         request: CustodyRequest<'_>,
         deadline: Instant,
-    ) -> Result<Option<ConfirmedGrant>, SandboxStoreError> {
-        Ok(confirm_receiver(self, scope, request, deadline)
-            .await?
-            .map(|confirmed| ConfirmedGrant {
-                receiver: ConfirmedSandboxReceiver {
-                    handle: confirmed.grant.target.handle.clone(),
-                    acknowledgement: confirmed.acknowledgement,
-                    valid_until: confirmed.valid_until,
-                },
-                write_fence: confirmed.grant.write_fence,
-                target: confirmed.grant.target,
-            }))
+    ) -> Result<Option<ReceiverConfirmation>, SandboxStoreError> {
+        confirm_receiver(self, scope, request, deadline).await
     }
 }
 
 impl<'request> ReceiverConfirmationPort<CustodyRequest<'request>>
     for DurableSandboxReceiverCustody
 {
-    type Grant = ReceiverGrant;
     type Error = SandboxStoreError;
 
     // formal: no decision — Borrow the Sandbox named by the exact request.
@@ -334,18 +283,8 @@ impl<'request> ReceiverConfirmationPort<CustodyRequest<'request>>
         &self,
         scope: &WorkScope<'_>,
         request: CustodyRequest<'request>,
-    ) -> Result<Option<Self::Grant>, Self::Error> {
+    ) -> Result<Option<ReceiverGrant>, Self::Error> {
         self.store.committed_grant(scope, request).await
-    }
-
-    // formal: no decision — Project the observed grant handle, holder, epoch and deadline.
-    fn grant_target<'a>(&self, grant: &'a ReceiverGrant) -> ReceiverConfirmationTarget<'a> {
-        ReceiverConfirmationTarget {
-            handle: &grant.target.handle,
-            member: &grant.target.member,
-            epoch: grant.target.epoch,
-            until: grant.until,
-        }
     }
 
     // formal: core — Apply the grant rule and exact target readback to the legacy request. | receiver::receiver_grant_matches
@@ -356,11 +295,6 @@ impl<'request> ReceiverConfirmationPort<CustodyRequest<'request>>
         grant: &ReceiverGrant,
     ) -> bool {
         request.matches(scope, grant)
-    }
-
-    // formal: no decision — Use the grant's original wire owner projection.
-    fn grant_owner(&self, grant: &ReceiverGrant) -> SandboxTransportOwner {
-        grant.target.owner()
     }
 
     // formal: no decision — Return the existing typed deadline error.
@@ -443,12 +377,14 @@ impl SandboxReceiverCustody for DurableSandboxReceiverCustody {
                 Instant::now() + CONFIRMATION_BUDGET,
             )
             .await?
-            .map(|ConfirmedGrant { receiver, .. }| CredentialReceiverProof {
-                runtime: receiver.acknowledgement.owner.runtime.clone(),
-                owner_epoch: receiver.acknowledgement.owner.epoch,
-                // The rotation must present this exact acknowledged owner.
-                receiver,
-            }))
+            .map(
+                |ReceiverConfirmation { receiver, .. }| CredentialReceiverProof {
+                    runtime: receiver.acknowledgement.owner.runtime.clone(),
+                    owner_epoch: receiver.acknowledgement.owner.epoch,
+                    // The rotation must present this exact acknowledged owner.
+                    receiver,
+                },
+            ))
     }
 }
 

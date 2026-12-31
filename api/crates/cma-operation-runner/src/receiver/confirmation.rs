@@ -14,27 +14,58 @@ use tokio::time::Instant;
 
 use super::{
     receiver_challenge_admission, receiver_owner_echo_matches, receiver_readback_plan,
-    receiver_window_live, ChallengeAdmission, ReceiverChallenge, ReceiverReadbackPlan,
+    receiver_window_live, ChallengeAdmission, ReceiverChallenge, ReceiverGrantObservation,
+    ReceiverIdentityEvidence, ReceiverReadbackPlan,
 };
 use crate::routing::takeover_scope_contains;
 
-/// The exact routed handle, holder and deadline of an observed grant.
-pub struct ReceiverConfirmationTarget<'a> {
-    pub handle: &'a RuntimeHandle,
-    pub member: &'a str,
-    pub epoch: u64,
+use super::{renewing_send::ConfirmedSandboxReceiver, targets::ReceiverTarget};
+
+/// The exact target that the existing Store reserved or read back.
+#[derive(Clone)]
+pub struct ReceiverGrant {
+    pub target: ReceiverTarget,
+    pub write_fence: u64,
     pub until: Instant,
 }
 
+impl ReceiverGrant {
+    // formal: no decision — Borrow the exact grant coordinates and the independently returned runtime handle.
+    pub fn identity(&self) -> ReceiverIdentityEvidence<'_> {
+        ReceiverIdentityEvidence::Grant {
+            target: self.target.identity(),
+            write_fence: self.write_fence,
+        }
+    }
+
+    // formal: no decision — Borrow the recorded runtime, member, epoch and fence fields.
+    pub fn observation(&self) -> ReceiverGrantObservation<'_> {
+        ReceiverGrantObservation {
+            sandbox: &self.target.runtime.sandbox_id,
+            member: &self.target.member,
+            epoch: self.target.epoch,
+            fence: self.write_fence,
+            generation: self.target.runtime.generation,
+            boot: &self.target.runtime.boot_id,
+            home: &self.target.runtime.home_identity,
+        }
+    }
+}
+
+/// The committed operation can proceed with a receiver or a durable proof
+/// that its cold Create allocation has yet to be dispatched.
+pub enum SandboxOperationAuthority {
+    Receiver(ConfirmedSandboxReceiver),
+    UndispatchedCreate { valid_until: Instant },
+}
+
 /// The exact acknowledgement and grant that survived the final readback.
-pub struct ReceiverConfirmation<G> {
-    pub grant: G,
-    pub acknowledgement: SandboxOwnerAcknowledgement,
-    pub valid_until: Instant,
+pub struct ReceiverConfirmation {
+    pub grant: ReceiverGrant,
+    pub receiver: ConfirmedSandboxReceiver,
 }
 
 pub trait ReceiverConfirmationPort<R: Send + Sync>: Sync {
-    type Grant: Send + Sync;
     type Error: Send;
 
     fn sandbox_id<'a>(&self, request: &'a R) -> &'a SandboxId;
@@ -42,11 +73,9 @@ pub trait ReceiverConfirmationPort<R: Send + Sync>: Sync {
         &self,
         scope: &WorkScope<'_>,
         request: R,
-    ) -> impl Future<Output = Result<Option<Self::Grant>, Self::Error>> + Send;
+    ) -> impl Future<Output = Result<Option<ReceiverGrant>, Self::Error>> + Send;
 
-    fn grant_target<'a>(&self, grant: &'a Self::Grant) -> ReceiverConfirmationTarget<'a>;
-    fn grant_matches(&self, scope: &WorkScope<'_>, request: R, grant: &Self::Grant) -> bool;
-    fn grant_owner(&self, grant: &Self::Grant) -> SandboxTransportOwner;
+    fn grant_matches(&self, scope: &WorkScope<'_>, request: R, grant: &ReceiverGrant) -> bool;
     fn custody_timeout(&self) -> Self::Error;
 
     fn challenge(
@@ -58,13 +87,13 @@ pub trait ReceiverConfirmationPort<R: Send + Sync>: Sync {
         &self,
         scope: &WorkScope<'_>,
         request: R,
-        grant: &Self::Grant,
+        grant: &ReceiverGrant,
     ) -> impl Future<Output = Result<Option<Instant>, Self::Error>> + Send;
     fn extend_grant(
         &self,
         scope: &WorkScope<'_>,
         request: R,
-        grant: &Self::Grant,
+        grant: &ReceiverGrant,
     ) -> impl Future<Output = Result<Option<Instant>, Self::Error>> + Send;
 
     fn acknowledge(
@@ -80,7 +109,7 @@ pub async fn confirm_receiver<P, R>(
     scope: &WorkScope<'_>,
     request: R,
     deadline: Instant,
-) -> Result<Option<ReceiverConfirmation<P::Grant>>, P::Error>
+) -> Result<Option<ReceiverConfirmation>, P::Error>
 where
     P: ReceiverConfirmationPort<R>,
     R: Copy + Send + Sync,
@@ -97,20 +126,20 @@ where
         tracing::warn!(target: "cma::agent_manager::takeover", %sandbox_id, member = scope.member_instance_id, reason = "grant_not_reserved", "Sandbox receiver custody confirmation deferred");
         return Ok(None);
     };
-    let target = port.grant_target(&grant);
+    let target = &grant.target;
     if !port.grant_matches(scope, request, &grant) {
         tracing::warn!(target: "cma::agent_manager::takeover", %sandbox_id, member = scope.member_instance_id, grant_member = %target.member, owner_epoch = target.epoch, reason = "grant_mismatch", "Sandbox receiver custody confirmation deferred");
         return Ok(None);
     }
     let started = Instant::now();
-    if !receiver_window_live(target.until.saturating_duration_since(started).as_nanos()) {
+    if !receiver_window_live(grant.until.saturating_duration_since(started).as_nanos()) {
         tracing::warn!(target: "cma::agent_manager::takeover", %sandbox_id, member = scope.member_instance_id, owner_epoch = target.epoch, reason = "grant_already_expired", "Sandbox receiver custody confirmation deferred");
         return Ok(None);
     }
-    let owner = port.grant_owner(&grant);
+    let owner = target.owner();
     let challenge = tokio::time::timeout_at(
-        confirmation_deadline(target.until, deadline),
-        port.challenge(target.handle, &owner),
+        confirmation_deadline(grant.until, deadline),
+        port.challenge(&target.handle, &owner),
     )
     .await
     .map_err(|_| port.custody_timeout())??;
@@ -125,10 +154,7 @@ where
         advertised_lease_ms: challenge.valid_for_ms,
         required_lease_ms: SANDBOX_RECEIVER_LEASE_MS,
         local_remaining_ns: Some(valid_until.saturating_duration_since(received).as_nanos()),
-        grant_headroom_ns: target
-            .until
-            .saturating_duration_since(expires_by)
-            .as_nanos(),
+        grant_headroom_ns: grant.until.saturating_duration_since(expires_by).as_nanos(),
     }) {
         ChallengeAdmission::InvalidChallenge => {
             tracing::warn!(target: "cma::agent_manager::takeover", %sandbox_id, member = scope.member_instance_id, owner_epoch = target.epoch, reason = "challenge_invalid", "Sandbox receiver custody confirmation deferred");
@@ -140,7 +166,7 @@ where
                 %sandbox_id,
                 member = scope.member_instance_id,
                 owner_epoch = target.epoch,
-                grant_remaining_ms = target.until.saturating_duration_since(received).as_millis() as u64,
+                grant_remaining_ms = grant.until.saturating_duration_since(received).as_millis() as u64,
                 challenge_ms = received.saturating_duration_since(started).as_millis() as u64,
                 receiver_lease_ms = SANDBOX_RECEIVER_LEASE_MS,
                 reason = "grant_shorter_than_receiver_lease",
@@ -167,7 +193,7 @@ where
             ReceiverReadbackPlan::Grant(_) => {}
         }
         let acknowledgement = port
-            .acknowledge(target.handle, &confirmation)
+            .acknowledge(&target.handle, &confirmation)
             .await?;
         if !receiver_owner_echo_matches(owner_token(&confirmation.owner), owner_token(&acknowledgement.owner)) {
             tracing::warn!(target: "cma::agent_manager::takeover", %sandbox_id, member = scope.member_instance_id, owner_epoch = target.epoch, reason = "acknowledgement_owner_mismatch", "Sandbox receiver custody confirmation deferred");
@@ -193,9 +219,12 @@ where
     .await
     .map_err(|_| port.custody_timeout())??;
     Ok(acknowledgement.map(|acknowledgement| ReceiverConfirmation {
+        receiver: ConfirmedSandboxReceiver {
+            handle: grant.target.handle.clone(),
+            acknowledgement,
+            valid_until,
+        },
         grant,
-        acknowledgement,
-        valid_until,
     }))
 }
 
@@ -205,7 +234,7 @@ pub async fn refresh_receiver<P, R>(
     port: &P,
     scope: &WorkScope<'_>,
     request: R,
-    grant: &P::Grant,
+    grant: &ReceiverGrant,
     owner: SandboxTransportOwner,
     previous: Instant,
 ) -> Result<Option<Instant>, P::Error>
@@ -220,9 +249,9 @@ where
     let Some(granted_until) = port.extend_grant(scope, request, grant).await? else {
         return Ok(None);
     };
-    let target = port.grant_target(grant);
+    let target = &grant.target;
     let started = Instant::now();
-    let challenge = port.challenge(target.handle, &owner).await?;
+    let challenge = port.challenge(&target.handle, &owner).await?;
     let received = Instant::now();
     let lifetime = Duration::from_millis(SANDBOX_RECEIVER_LEASE_MS);
     let valid_until = started + lifetime;
@@ -246,7 +275,7 @@ where
         owner,
         nonce: challenge.nonce,
     };
-    let acknowledgement = port.acknowledge(target.handle, &confirmation).await?;
+    let acknowledgement = port.acknowledge(&target.handle, &confirmation).await?;
     if !receiver_owner_echo_matches(
         owner_token(&confirmation.owner),
         owner_token(&acknowledgement.owner),

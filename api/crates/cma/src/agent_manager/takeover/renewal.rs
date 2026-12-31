@@ -200,8 +200,8 @@ impl DurableSandboxReceiverCustody {
             pin: ReceiverPin {
                 parent: sandbox.clone(),
                 custody,
-                target: confirmed.target,
-                write_fence: confirmed.write_fence,
+                target: confirmed.grant.target,
+                write_fence: confirmed.grant.write_fence,
                 placement_revision: scope.placement_revision,
             },
         }))
