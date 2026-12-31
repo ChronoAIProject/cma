@@ -345,3 +345,27 @@ pub fn refresh_write_request<S>(
         None => None,
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum RefreshReplayReply<E> {
+    Confirmed,
+    IdentityChanged,
+    Failed(E),
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum RefreshReplayDisposition {
+    Confirm,
+    Retire,
+}
+
+// Rule — Only a pre-write identity conflict selects retirement. Other failures keep the original error.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures refresh_replay_reply_rule(reply, result)))]
+pub fn refresh_replay_reply<E>(reply: RefreshReplayReply<E>) -> Result<RefreshReplayDisposition, E> {
+    match reply {
+        RefreshReplayReply::Confirmed => Ok(RefreshReplayDisposition::Confirm),
+        RefreshReplayReply::IdentityChanged => Ok(RefreshReplayDisposition::Retire),
+        RefreshReplayReply::Failed(error) => Err(error),
+    }
+}

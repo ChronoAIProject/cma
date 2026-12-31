@@ -139,4 +139,16 @@ pub open spec fn refresh_write_request_rule<S>(
     }
 }
 
+
+pub open spec fn refresh_replay_reply_rule<E>(
+    reply: RefreshReplayReply<E>,
+    result: Result<RefreshReplayDisposition, E>,
+) -> bool {
+    match result {
+        Ok(RefreshReplayDisposition::Confirm) => reply is Confirmed,
+        Ok(RefreshReplayDisposition::Retire) => reply is IdentityChanged,
+        Err(error) => reply == RefreshReplayReply::Failed(error),
+    }
+}
+
 }

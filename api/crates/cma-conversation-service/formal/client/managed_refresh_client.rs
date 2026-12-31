@@ -235,4 +235,19 @@ pub fn check_refresh_write_request(record: Option<cma_conversation_service::mana
     assert(request is Some ==> (request->Some_0).1 == 8 && record == Some((request->Some_0).0));
 }
 
+
+pub fn check_refresh_replay_reply(reply: cma_conversation_service::managed_refresh::rules::RefreshReplayReply<u64>) {
+    use cma_conversation_service::managed_refresh::rules::{
+        refresh_replay_reply, RefreshReplayDisposition, RefreshReplayReply,
+    };
+    let changed = refresh_replay_reply(RefreshReplayReply::<u64>::IdentityChanged);
+    assert(changed == Ok(RefreshReplayDisposition::Retire)); // checks refresh_replay_reply_rule with managed_refresh_client::check_refresh_replay_reply in managed_refresh::refresh_replay_retires_only_the_prewrite_identity_conflict
+    let acknowledged = refresh_replay_reply(RefreshReplayReply::<u64>::Confirmed);
+    assert(acknowledged == Ok(RefreshReplayDisposition::Confirm));
+    let refused = refresh_replay_reply(RefreshReplayReply::Failed(29u64));
+    assert(refused == Err(29u64));
+    let result = refresh_replay_reply(reply);
+    assert(result == Ok(RefreshReplayDisposition::Retire) ==> reply is IdentityChanged);
+}
+
 }

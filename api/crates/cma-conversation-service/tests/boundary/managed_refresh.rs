@@ -220,3 +220,23 @@ fn refresh_writer_preserves_the_retained_request_and_sequence() {
     assert_eq!(sent.working_directory, None);
     assert!(refresh_write_request(None::<RefreshRequest<'_, u8>>, 12).is_none());
 }
+
+#[test]
+fn refresh_replay_retires_only_the_prewrite_identity_conflict() {
+    use cma_conversation_service::managed_refresh::rules::{
+        refresh_replay_reply, RefreshReplayDisposition, RefreshReplayReply,
+    };
+
+    assert_eq!(
+        refresh_replay_reply(RefreshReplayReply::<String>::Confirmed),
+        Ok(RefreshReplayDisposition::Confirm)
+    );
+    assert_eq!(
+        refresh_replay_reply(RefreshReplayReply::<String>::IdentityChanged),
+        Ok(RefreshReplayDisposition::Retire)
+    );
+    assert_eq!(
+        refresh_replay_reply(RefreshReplayReply::Failed("uncertain write".to_owned())),
+        Err("uncertain write".to_owned())
+    );
+}

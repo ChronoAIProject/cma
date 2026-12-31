@@ -29,9 +29,10 @@ use std::sync::Arc;
 
 use crate::managed_refresh::rules::{
     guidance as valid_guidance, refresh_commit, refresh_cooldown, refresh_failure, refresh_guidance,
-    refresh_parent, refresh_pending, refresh_receipt, refresh_replay_authorized,
+    refresh_parent, refresh_pending, refresh_receipt, refresh_replay_authorized, refresh_replay_reply,
     refresh_source, refresh_write_request, refresh_writer_operation, refresh_writer_parent, RefreshAdmission, RefreshCommit,
-    RefreshReplayActivity, RefreshReplayIntent, RefreshReplayRecord, RefreshRequest, RefreshSource,
+    RefreshReplayActivity, RefreshReplayDisposition, RefreshReplayIntent, RefreshReplayRecord,
+    RefreshReplayReply, RefreshRequest, RefreshSource,
 };
 use crate::settings_replay::rules::{replay_runtime, RuntimeBinding};
 
@@ -197,6 +198,7 @@ impl AgentOperationService {
     }
 
     /// Recover the exact refresh on a verified replacement writer, before publication.
+    // formal: core — Preserve the original writer result and retire only an exact identity conflict. | managed_refresh::rules::refresh_replay_reply
     pub async fn restore_pending_managed_context(
         &self,
         observed: &Agent,
@@ -217,15 +219,19 @@ impl AgentOperationService {
         };
         let input_value = refresh_input(&operation.intent, operation.sequence)
             .ok_or(AgentOperationError::Conflict)?;
-        let evidence = match input.send_guarded(input_value, Arc::new(guard)).await {
-            ConversationSendOutcome::WriteConfirmed => ReplayEvidence::ExactReceipt,
+        let observed = match input.send_guarded(input_value, Arc::new(guard)).await {
+            ConversationSendOutcome::WriteConfirmed => RefreshReplayReply::Confirmed,
             ConversationSendOutcome::PreWriteFailure(AdapterError::OperationIdentityConflict(
                 _,
-            )) => ReplayEvidence::ContextIdentityChanged,
+            )) => RefreshReplayReply::IdentityChanged,
             ConversationSendOutcome::PreWriteFailure(error)
-            | ConversationSendOutcome::Ambiguous(error) => {
-                return Err(AgentOperationError::RuntimeUnavailable(error.to_string()));
-            }
+            | ConversationSendOutcome::Ambiguous(error) => RefreshReplayReply::Failed(error),
+        };
+        let disposition = refresh_replay_reply(observed)
+            .map_err(|error| AgentOperationError::RuntimeUnavailable(error.to_string()))?;
+        let evidence = match disposition {
+            RefreshReplayDisposition::Confirm => ReplayEvidence::ExactReceipt,
+            RefreshReplayDisposition::Retire => ReplayEvidence::ContextIdentityChanged,
         };
         owner
             .check()
@@ -236,7 +242,7 @@ impl AgentOperationService {
                 context_replay_matches(owner.is_current(), current, operation)
             })
             .await?;
-        if matches!(evidence, ReplayEvidence::ContextIdentityChanged) {
+        if disposition == RefreshReplayDisposition::Retire {
             // The restricted writer was opened for the retired sequence.
             return Err(AgentOperationError::RuntimeUnavailable(
                 "retired context recovery requires a fresh attachment".into(),
