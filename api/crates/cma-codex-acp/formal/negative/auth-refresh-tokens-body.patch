@@ -1,0 +1,7 @@
+--- a/src/auth_delivery.rs
++++ b/src/auth_delivery.rs
+@@ -80,3 +80,3 @@
+     match tokens {
+-        Some(tokens) => ProviderTokens::Use(tokens),
++        Some(_) => ProviderTokens::Refuse,
+         None => ProviderTokens::Refuse,

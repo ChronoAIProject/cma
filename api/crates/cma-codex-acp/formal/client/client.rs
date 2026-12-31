@@ -13,6 +13,8 @@ mod open_evidence;
 mod admission;
 #[path = "auth_client.rs"]
 mod auth;
+#[path = "auth_delivery_client.rs"]
+mod delivery;
 #[path = "mcp_client.rs"]
 mod mcp;
 #[path = "session_client.rs"]

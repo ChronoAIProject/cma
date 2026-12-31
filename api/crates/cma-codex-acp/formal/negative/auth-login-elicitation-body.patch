@@ -1,0 +1,7 @@
+--- a/src/auth_delivery.rs
++++ b/src/auth_delivery.rs
+@@ -95,3 +95,3 @@
+     match (url, code) {
+-        (Some(url), Some(code)) => LoginElicitation::UrlAndCode { url, code },
++        (Some(url), Some(_)) => LoginElicitation::Url { url },
+         (Some(url), None) => LoginElicitation::Url { url },

@@ -1,0 +1,6 @@
+--- a/src/auth_delivery_spec.rs
++++ b/src/auth_delivery_spec.rs
+@@ -86,3 +86,2 @@
+ pub open spec fn account_read_plan_rule(mode: AccountReadMode, result: &AccountReadPlan) -> bool {
+-    &&& !result.refresh_token
+     &&& result.forward_error <==> mode is Status

@@ -1,0 +1,7 @@
+--- a/src/auth_delivery.rs
++++ b/src/auth_delivery.rs
+@@ -111,3 +111,3 @@
+     match notice {
+-        Some(Ok(())) => LoginReadback::RefreshAccount { warm: false },
++        Some(Ok(())) => LoginReadback::RefreshAccount { warm: true },
+         Some(Err(error)) => LoginReadback::Refused(error),

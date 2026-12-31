@@ -1,0 +1,7 @@
+--- a/src/auth_delivery_spec.rs
++++ b/src/auth_delivery_spec.rs
+@@ -93,3 +93,3 @@
+         Some(value) => result == &LoginTokenType::Forward(*value),
+-        None => result matches LoginTokenType::Default(name) && (*name)@ == "chatgptAuthTokens"@,
++        None => result is Default,
+     }

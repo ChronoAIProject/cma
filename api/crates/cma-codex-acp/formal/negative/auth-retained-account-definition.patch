@@ -1,0 +1,7 @@
+--- a/src/auth_delivery_spec.rs
++++ b/src/auth_delivery_spec.rs
+@@ -19,3 +19,3 @@
+     match value {
+-        AuthValue::Present(original) => result == &Some(*original),
++        AuthValue::Present(_) => result is Some,
+         _ => result is None,

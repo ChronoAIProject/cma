@@ -1,0 +1,7 @@
+--- a/src/auth_delivery.rs
++++ b/src/auth_delivery.rs
+@@ -30,3 +30,3 @@
+     match recipient {
+-        Some(recipient) => LoginDelivery::Send(recipient),
++        Some(_) => LoginDelivery::ReadFallback,
+         None => LoginDelivery::ReadFallback,

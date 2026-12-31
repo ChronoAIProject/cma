@@ -1,0 +1,7 @@
+--- a/src/auth_delivery.rs
++++ b/src/auth_delivery.rs
+@@ -176,3 +176,3 @@
+     match read {
+-        Some(value) => CachedAccount::Replace(retained_account(value)),
++        Some(_) => CachedAccount::Keep,
+         None => CachedAccount::Keep,

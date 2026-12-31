@@ -1,0 +1,7 @@
+--- a/src/auth_delivery.rs
++++ b/src/auth_delivery.rs
+@@ -61,3 +61,3 @@
+ ) -> LoginProviderCall<T> {
+-    if matches!(mode, super::auth_rules::CredentialMode::Warm) {
++    if matches!(mode, super::auth_rules::CredentialMode::Subscription) {
+         LoginProviderCall::RememberWarm

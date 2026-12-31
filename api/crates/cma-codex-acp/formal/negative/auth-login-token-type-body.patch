@@ -1,0 +1,7 @@
+--- a/src/auth_delivery.rs
++++ b/src/auth_delivery.rs
+@@ -228,3 +228,3 @@
+         Some(value) => LoginTokenType::Forward(value),
+-        None => LoginTokenType::Default("chatgptAuthTokens"),
++        None => LoginTokenType::Default("chatgpt"),
+     }

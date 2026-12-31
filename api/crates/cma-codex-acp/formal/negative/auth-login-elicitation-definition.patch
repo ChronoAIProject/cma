@@ -1,0 +1,6 @@
+--- a/src/auth_delivery_spec.rs
++++ b/src/auth_delivery_spec.rs
+@@ -43,3 +43,2 @@
+     &&& result matches LoginElicitation::Url { url: value } ==> url == Some(value)
+-    &&& result matches LoginElicitation::UrlAndCode { url: location, code: value } ==> url == Some(location) && code == Some(value)
+ }

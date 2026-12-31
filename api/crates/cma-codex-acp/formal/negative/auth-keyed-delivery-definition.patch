@@ -1,0 +1,7 @@
+--- a/src/auth_delivery_spec.rs
++++ b/src/auth_delivery_spec.rs
+@@ -11,3 +11,3 @@
+     match recipient {
+-        Some(recipient) => result == &LoginDelivery::Send(*recipient),
++        Some(_) => result is Send,
+         None => result is ReadFallback,

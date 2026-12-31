@@ -1,0 +1,7 @@
+--- a/src/auth_delivery.rs
++++ b/src/auth_delivery.rs
+@@ -213,3 +213,3 @@
+     AccountReadPlan {
+-        refresh_token: false,
++        refresh_token: true,
+         forward_error: matches!(mode, AccountReadMode::Status),

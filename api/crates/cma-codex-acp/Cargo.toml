@@ -207,6 +207,39 @@ items = [
     "SessionStart::Refuse::error", "SessionStart::Refuse::reset_initialization",
 ]
 
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Choose the login recipient, preserve token fields and publish the account returned by the provider."
+items = [
+    "account_publication", "account_read_plan", "cached_account_update", "credential_reply",
+    "credential_request", "keep_passed_token_field", "login_delivery", "login_destination",
+    "login_elicitation", "login_kind", "login_provider_call", "login_readback", "login_token_type",
+    "refresh_provider_tokens", "retained_account", "AccountPublication", "AccountPublication::ChatGpt",
+    "AccountPublication::ChatGpt::email", "AccountPublication::ChatGpt::plan",
+    "AccountPublication::ApiKey", "AccountPublication::Unauthenticated", "AccountReadMode",
+    "AccountReadMode::Status", "AccountReadMode::Refresh", "AccountReadPlan",
+    "AccountReadPlan::refresh_token", "AccountReadPlan::forward_error",
+    "AuthValue", "AuthValue::Missing", "AuthValue::Null", "AuthValue::Present", "AuthValue::Present::0",
+    "CachedAccount", "CachedAccount::Keep", "CachedAccount::Replace", "CachedAccount::Replace::0",
+    "CredentialReply", "CredentialReply::Accepted", "CredentialReply::Accepted::mode",
+    "CredentialReply::Accepted::reply", "CredentialReply::Refused", "CredentialRequest",
+    "CredentialRequest::force_refresh", "CredentialRequest::previous_account", "LoginDelivery",
+    "LoginDelivery::Send", "LoginDelivery::Send::0", "LoginDelivery::ReadFallback",
+    "LoginDestination", "LoginDestination::Keyed", "LoginDestination::Keyed::0",
+    "LoginDestination::Fallback", "LoginElicitation", "LoginElicitation::NoUrl",
+    "LoginElicitation::Url", "LoginElicitation::Url::url", "LoginElicitation::UrlAndCode",
+    "LoginElicitation::UrlAndCode::url", "LoginElicitation::UrlAndCode::code",
+    "LoginKind", "LoginKind::Request", "LoginKind::Request::0", "LoginKind::MissingMethod",
+    "LoginKind::UnsupportedMethod", "LoginProviderCall", "LoginProviderCall::RememberWarm",
+    "LoginProviderCall::StartWithTokens", "LoginProviderCall::StartWithTokens::0",
+    "LoginProviderCall::AuthRequired", "LoginReadback", "LoginReadback::Interrupted",
+    "LoginReadback::RefreshAccount", "LoginReadback::RefreshAccount::warm",
+    "LoginReadback::Refused", "LoginReadback::Refused::0", "LoginTokenType",
+    "LoginTokenType::Default", "LoginTokenType::Default::0", "LoginTokenType::Forward",
+    "LoginTokenType::Forward::0", "ProviderTokens", "ProviderTokens::Use",
+    "ProviderTokens::Use::0", "ProviderTokens::Refuse",
+]
+
 [[package.metadata.cma.does_not]]
 check = "person"
 text = "Keep durable Agent Manager admission and ownership, supervisor home lifecycle, and service configuration outside the bridge."

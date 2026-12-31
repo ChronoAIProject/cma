@@ -1,0 +1,7 @@
+--- a/src/auth_delivery_spec.rs
++++ b/src/auth_delivery_spec.rs
+@@ -71,3 +71,3 @@
+     &&& result matches AccountPublication::ChatGpt { email: observed_email, plan: observed_plan } ==>
+-        email == observed_email && plan == observed_plan
++        plan == observed_plan
+ }

@@ -1,0 +1,7 @@
+--- a/src/auth_delivery_spec.rs
++++ b/src/auth_delivery_spec.rs
+@@ -34,3 +34,3 @@
+     match tokens {
+-        Some(tokens) => result == &ProviderTokens::Use(*tokens),
++        Some(_) => result is Use,
+         None => result is Refuse,

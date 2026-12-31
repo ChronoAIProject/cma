@@ -1,0 +1,7 @@
+--- a/src/auth_delivery_spec.rs
++++ b/src/auth_delivery_spec.rs
+@@ -77,3 +77,3 @@
+     &&& result matches CachedAccount::Replace(value) ==>
+-        (read matches Some(account) && retained_account_rule(account, value))
++        read is Some
+ }

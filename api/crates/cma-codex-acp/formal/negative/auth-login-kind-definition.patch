@@ -1,0 +1,6 @@
+--- a/src/auth_delivery_spec.rs
++++ b/src/auth_delivery_spec.rs
+@@ -57,3 +57,2 @@
+     &&& result is UnsupportedMethod <==> method is Unsupported
+-    &&& method is DeviceCode ==> result == LoginKind::Request("chatgptDeviceCode")
+     &&& method is ChatGpt ==> result == LoginKind::Request("chatgpt")

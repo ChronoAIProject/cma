@@ -1,0 +1,7 @@
+--- a/src/auth_delivery_spec.rs
++++ b/src/auth_delivery_spec.rs
+@@ -4,3 +4,3 @@
+     match observed {
+-        Some(id) => result == LoginDestination::Keyed(id),
++        Some(_) => result is Keyed,
+         None => result is Fallback,

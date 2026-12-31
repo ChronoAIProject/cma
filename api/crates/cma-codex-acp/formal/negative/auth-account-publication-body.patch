@@ -1,0 +1,7 @@
+--- a/src/auth_delivery.rs
++++ b/src/auth_delivery.rs
+@@ -161,3 +161,3 @@
+     match account_status(observed) {
+-        AccountStatus::ChatGpt => AccountPublication::ChatGpt { email, plan },
++        AccountStatus::ChatGpt => AccountPublication::ChatGpt { email: plan, plan },
+         AccountStatus::ApiKey => AccountPublication::ApiKey,

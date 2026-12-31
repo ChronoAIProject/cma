@@ -1,0 +1,7 @@
+--- a/src/auth_delivery.rs
++++ b/src/auth_delivery.rs
+@@ -234,3 +234,3 @@
+ pub fn keep_passed_token_field(key: &str) -> bool {
+-    key != "type"
++    key == "type"
+ }

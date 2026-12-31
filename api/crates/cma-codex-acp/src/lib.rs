@@ -2,6 +2,7 @@
 
 #![cfg_attr(verus_keep_ghost, feature(proc_macro_hygiene))]
 
+mod auth_delivery;
 mod auth_rules;
 mod bridge_open_rules;
 mod mcp_rules;
@@ -18,6 +19,15 @@ mod session_rules;
 mod stop_plan;
 mod wire_ids;
 
+pub use auth_delivery::{
+    account_publication, account_read_plan, cached_account_update, credential_reply,
+    credential_request, keep_passed_token_field, login_delivery, login_destination,
+    login_elicitation, login_kind, login_provider_call, login_readback, login_token_type,
+    refresh_provider_tokens, retained_account, AccountPublication, AccountReadMode,
+    AccountReadPlan, AuthValue, CachedAccount, CredentialReply, CredentialRequest,
+    LoginDelivery, LoginDestination, LoginElicitation, LoginKind, LoginProviderCall,
+    LoginReadback, LoginTokenType, ProviderTokens,
+};
 pub use auth_rules::{
     account_status, credential_mode, has_method_segment, login_declined, login_method,
     login_outcome, matches_method_segment, select_login_field, should_fetch_account, AccountStatus,

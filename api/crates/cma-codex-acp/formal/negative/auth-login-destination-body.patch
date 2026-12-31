@@ -1,0 +1,7 @@
+--- a/src/auth_delivery.rs
++++ b/src/auth_delivery.rs
+@@ -16,3 +16,3 @@
+     match observed {
+-        Some(id) => LoginDestination::Keyed(id),
++        Some(_) => LoginDestination::Fallback,
+         None => LoginDestination::Fallback,

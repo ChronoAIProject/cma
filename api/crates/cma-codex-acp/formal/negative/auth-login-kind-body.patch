@@ -1,0 +1,7 @@
+--- a/src/auth_delivery.rs
++++ b/src/auth_delivery.rs
+@@ -128,3 +128,3 @@
+     match method {
+-        LoginMethod::DeviceCode => LoginKind::Request("chatgptDeviceCode"),
++        LoginMethod::DeviceCode => LoginKind::Request("chatgpt"),
+         LoginMethod::ChatGpt => LoginKind::Request("chatgpt"),

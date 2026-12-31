@@ -1,0 +1,6 @@
+--- a/src/auth_delivery_spec.rs
++++ b/src/auth_delivery_spec.rs
+@@ -29,3 +29,2 @@
+     &&& result is AuthRequired <==> !(mode is Warm) && tokens is None
+-    &&& result matches LoginProviderCall::StartWithTokens(original) ==> tokens == &Some(*original)
+ }

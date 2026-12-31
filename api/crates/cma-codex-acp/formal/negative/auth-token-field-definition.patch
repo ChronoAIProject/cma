@@ -1,0 +1,7 @@
+--- a/src/auth_delivery_spec.rs
++++ b/src/auth_delivery_spec.rs
+@@ -98,3 +98,3 @@
+ pub open spec fn keep_passed_token_field_rule(key: &str, result: bool) -> bool {
+-    !result <==> key@ == "type"@
++    !result ==> key@ == "type"@
+ }

@@ -3,8 +3,14 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 use cma_codex_acp::{
-    account_status, credential_mode, login_declined, login_method, login_outcome,
-    select_login_field, should_fetch_account, AccountStatus, CredentialMode, LoginMethod,
+    account_publication, account_read_plan, cached_account_update, credential_mode,
+    credential_reply, credential_request, keep_passed_token_field, login_declined, login_delivery,
+    login_destination, login_elicitation, login_kind, login_method, login_outcome,
+    login_provider_call, login_readback, login_token_type, refresh_provider_tokens,
+    retained_account, select_login_field, should_fetch_account, AccountPublication,
+    AccountReadMode, AuthValue, CachedAccount, CredentialMode, CredentialReply, LoginDelivery,
+    LoginDestination, LoginElicitation, LoginKind, LoginProviderCall, LoginReadback,
+    LoginTokenType, ProviderTokens,
 };
 use serde_json::{json, Map, Value};
 use tokio::sync::{oneshot, Mutex};
@@ -58,14 +64,18 @@ impl AuthState {
         self.fetched.store(true, Ordering::SeqCst);
     }
 
+    // formal: core — Remove the exact keyed recipient before applying the checked fallback route. | auth_delivery::login_delivery
     pub async fn on_login_completed(&self, params: &Value) {
         let outcome = login_outcome(
             params.get("success").and_then(Value::as_bool),
             params.get("error").and_then(Value::as_str),
         )
         .map_err(str::to_owned);
-        if let Some(login_id) = params.get("loginId").and_then(Value::as_str) {
-            if let Some(tx) = self.pending_logins.lock().await.remove(login_id) {
+        if let LoginDestination::Keyed(id) =
+            login_destination(params.get("loginId").and_then(Value::as_str))
+        {
+            let mut pending = self.pending_logins.lock().await;
+            if let LoginDelivery::Send(tx) = login_delivery(pending.remove(id)) {
                 let _ = tx.send(outcome);
                 return;
             }
@@ -81,18 +91,25 @@ impl AuthState {
         codex: &CodexProc,
     ) -> Result<Value, RpcError> {
         let (mode, result) = retrieve_credentials(client, false, None).await?;
-        if mode == CredentialMode::Warm {
-            self.warm.store(true, Ordering::SeqCst);
-            return Ok(json!({}));
-        }
-        let tokens = result
-            .get("tokens")
-            .and_then(Value::as_object)
-            .ok_or_else(RpcError::auth_required)?;
+        let tokens =
+            match login_provider_call(mode, result.get("tokens").and_then(Value::as_object)) {
+                LoginProviderCall::RememberWarm => {
+                    self.warm.store(true, Ordering::SeqCst);
+                    return Ok(json!({}));
+                }
+                LoginProviderCall::StartWithTokens(tokens) => tokens,
+                LoginProviderCall::AuthRequired => return Err(RpcError::auth_required()),
+            };
         let mut login_params = Map::new();
-        login_params.insert("type".into(), Value::String("chatgptAuthTokens".into()));
-        for (k, v) in tokens {
-            login_params.insert(k.clone(), v.clone());
+        let kind = match login_token_type(tokens.get("type")) {
+            LoginTokenType::Default(kind) => Value::String(kind.to_owned()),
+            LoginTokenType::Forward(value) => value.clone(),
+        };
+        login_params.insert("type".into(), kind);
+        for (key, value) in tokens {
+            if keep_passed_token_field(key) {
+                login_params.insert(key.clone(), value.clone());
+            }
         }
         codex
             .send_request("account/login/start", Value::Object(login_params))
@@ -102,6 +119,7 @@ impl AuthState {
         Ok(json!({}))
     }
 
+    // formal: core — Obtain the qualified credentials and return their original token payload. | auth_delivery::refresh_provider_tokens
     pub async fn handle_token_refresh(
         &self,
         client: &RpcPeer,
@@ -109,10 +127,10 @@ impl AuthState {
     ) -> Result<Value, RpcError> {
         let previous_account_id = params.get("previousAccountId").and_then(Value::as_str);
         let (_mode, result) = retrieve_credentials(client, true, previous_account_id).await?;
-        result
-            .get("tokens")
-            .cloned()
-            .ok_or_else(RpcError::auth_required)
+        match refresh_provider_tokens(result.get("tokens")) {
+            ProviderTokens::Use(tokens) => Ok(tokens.clone()),
+            ProviderTokens::Refuse => Err(RpcError::auth_required()),
+        }
     }
 
     pub async fn authenticate(
@@ -122,13 +140,12 @@ impl AuthState {
         params: &Value,
     ) -> Result<Value, RpcError> {
         let method_id = params.get("methodId").and_then(Value::as_str);
-        let login_type = match login_method(method_id.map(str::as_bytes)) {
-            LoginMethod::DeviceCode => "chatgptDeviceCode",
-            LoginMethod::ChatGpt => "chatgpt",
-            LoginMethod::Missing => {
+        let login_type = match login_kind(login_method(method_id.map(str::as_bytes))) {
+            LoginKind::Request(kind) => kind,
+            LoginKind::MissingMethod => {
                 return Err(RpcError::invalid_params("authenticate requires methodId"))
             }
-            LoginMethod::Unsupported => {
+            LoginKind::UnsupportedMethod => {
                 let method_id = method_id.unwrap_or_default();
                 return Err(RpcError::invalid_params(format!(
                     "Unsupported auth method: {method_id}"
@@ -141,13 +158,11 @@ impl AuthState {
             .send_request("account/login/start", json!({ "type": login_type }))
             .await?;
 
-        if let Some(login_id) = start.get("loginId").and_then(Value::as_str) {
-            self.pending_logins
-                .lock()
-                .await
-                .insert(login_id.to_owned(), tx);
-        } else {
-            *self.any_login.lock().await = Some(tx);
+        match login_destination(start.get("loginId").and_then(Value::as_str)) {
+            LoginDestination::Keyed(id) => {
+                self.pending_logins.lock().await.insert(id.to_owned(), tx);
+            }
+            LoginDestination::Fallback => *self.any_login.lock().await = Some(tx),
         }
 
         let url = select_login_field(
@@ -156,13 +171,18 @@ impl AuthState {
             start.get("url"),
         )
         .and_then(Value::as_str);
-        if let Some(url) = url {
-            let user_code = select_login_field(start.get("userCode"), start.get("code"), None)
-                .and_then(Value::as_str);
+        let user_code = select_login_field(start.get("userCode"), start.get("code"), None)
+            .and_then(Value::as_str);
+        let prompt = login_elicitation(url, user_code);
+        if let Some((url, code)) = match prompt {
+            LoginElicitation::Url { url } => Some((url, None)),
+            LoginElicitation::UrlAndCode { url, code } => Some((url, Some(code))),
+            LoginElicitation::NoUrl => None,
+        } {
             let mut elicitation = Map::new();
             elicitation.insert("mode".into(), Value::String("url".into()));
             elicitation.insert("url".into(), Value::String(url.to_owned()));
-            if let Some(code) = user_code {
+            if let Some(code) = code {
                 elicitation.insert("userCode".into(), Value::String(code.to_owned()));
                 elicitation.insert(
                     "message".into(),
@@ -179,54 +199,92 @@ impl AuthState {
             }
         }
 
-        let completed = rx
-            .await
-            .map_err(|_| RpcError::internal_error("Authentication did not complete"))?;
-        match completed {
-            Ok(()) => {
-                self.warm.store(false, Ordering::SeqCst);
+        match login_readback(rx.await.ok()) {
+            LoginReadback::RefreshAccount { warm } => {
+                self.warm.store(warm, Ordering::SeqCst);
                 let _ = self.refresh_cached_account(codex).await;
                 Ok(json!({}))
             }
-            Err(err) => Err(RpcError::internal_error(err)),
+            LoginReadback::Refused(error) => Err(RpcError::internal_error(error)),
+            LoginReadback::Interrupted => {
+                Err(RpcError::internal_error("Authentication did not complete"))
+            }
         }
     }
 
     pub async fn authentication_status(&self, codex: &CodexProc) -> Result<Value, RpcError> {
-        let resp = codex
-            .send_request("account/read", json!({ "refreshToken": false }))
-            .await?;
-        let account = resp.get("account").filter(|v| !v.is_null()).cloned();
+        let read = account_read_plan(AccountReadMode::Status);
+        let response = codex
+            .send_request(
+                "account/read",
+                json!({ "refreshToken": read.refresh_token }),
+            )
+            .await;
+        let response = match response {
+            Ok(response) => response,
+            Err(error) if read.forward_error => return Err(error),
+            Err(_) => Value::Null,
+        };
+        let account = retained_account(project_account(response.get("account"))).cloned();
         self.set_account(account.clone()).await;
         let kind = account
             .as_ref()
             .and_then(|acc| acc.get("type"))
             .and_then(Value::as_str);
-        Ok(match account_status(kind) {
-            AccountStatus::ChatGpt => {
-                let mut out = Map::new();
-                out.insert("type".into(), Value::String("chat-gpt".into()));
-                if let Some(email) = account.as_ref().and_then(|acc| acc.get("email")) {
-                    out.insert("email".into(), email.clone());
+        Ok(
+            match account_publication(
+                kind,
+                account.as_ref().and_then(|value| value.get("email")),
+                account.as_ref().and_then(|value| value.get("planType")),
+            ) {
+                AccountPublication::ChatGpt { email, plan } => {
+                    let mut out = Map::new();
+                    out.insert("type".into(), Value::String("chat-gpt".into()));
+                    if let Some(email) = email {
+                        out.insert("email".into(), email.clone());
+                    }
+                    if let Some(plan) = plan {
+                        out.insert("planType".into(), plan.clone());
+                    }
+                    Value::Object(out)
                 }
-                if let Some(plan) = account.as_ref().and_then(|acc| acc.get("planType")) {
-                    out.insert("planType".into(), plan.clone());
-                }
-                Value::Object(out)
-            }
-            AccountStatus::ApiKey => json!({ "type": "api-key" }),
-            AccountStatus::Unauthenticated => json!({ "type": "unauthenticated" }),
-        })
+                AccountPublication::ApiKey => json!({ "type": "api-key" }),
+                AccountPublication::Unauthenticated => json!({ "type": "unauthenticated" }),
+            },
+        )
     }
 
+    // formal: core — Retain the cached account on read failure and apply the original account on success. | auth_delivery::cached_account_update
     pub async fn refresh_cached_account(&self, codex: &CodexProc) -> Option<Value> {
-        let resp = codex
-            .send_request("account/read", json!({ "refreshToken": false }))
+        let read = account_read_plan(AccountReadMode::Refresh);
+        let response = codex
+            .send_request(
+                "account/read",
+                json!({ "refreshToken": read.refresh_token }),
+            )
             .await
-            .ok()?;
-        let account = resp.get("account").filter(|v| !v.is_null()).cloned();
-        self.set_account(account.clone()).await;
-        account
+            .ok();
+        match cached_account_update(
+            response
+                .as_ref()
+                .map(|value| project_account(value.get("account"))),
+        ) {
+            CachedAccount::Keep => None,
+            CachedAccount::Replace(account) => {
+                let account = account.cloned();
+                self.set_account(account.clone()).await;
+                account
+            }
+        }
+    }
+}
+
+// formal: no decision — Preserve the driver's missing, null or present account tag.
+fn project_account(value: Option<&Value>) -> AuthValue<&Value> {
+    match value {
+        None => AuthValue::Missing,
+        Some(Value::Null) => AuthValue::Null,
+        Some(value) => AuthValue::Present(value),
     }
 }
 
@@ -246,12 +304,13 @@ async fn retrieve_credentials(
     force_refresh: bool,
     previous_account_id: Option<&str>,
 ) -> Result<(CredentialMode, Value), RpcError> {
+    let request = credential_request(force_refresh, previous_account_id);
     let result = client
         .send_request(
             "cma/codex/credentials",
             json!({
-                "forceRefresh": force_refresh,
-                "previousAccountId": previous_account_id
+                "forceRefresh": request.force_refresh,
+                "previousAccountId": request.previous_account
             }),
         )
         .await
@@ -268,8 +327,8 @@ async fn retrieve_credentials(
             .pointer("/tokens/chatgptAccountId")
             .and_then(Value::as_str),
     );
-    match mode {
-        CredentialMode::Warm | CredentialMode::Subscription => Ok((mode, result)),
-        CredentialMode::Refuse => Err(RpcError::auth_required()),
+    match credential_reply(mode, result) {
+        CredentialReply::Accepted { mode, reply } => Ok((mode, reply)),
+        CredentialReply::Refused => Err(RpcError::auth_required()),
     }
 }
