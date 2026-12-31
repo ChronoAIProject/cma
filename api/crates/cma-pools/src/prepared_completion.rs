@@ -1,45 +1,51 @@
 //! Choose the durable transition before the worker can schedule another effect.
-use crate::store::native_prepared::NativePreparedWorkspaceProof;
-use layer2_core::sandbox::{WarmSandbox, WarmSandboxState};
-use layer3_adapter::{AdapterError, Result};
 
-pub(super) type PreparedStep = (WarmSandbox, Option<NativePreparedWorkspaceProof>);
+#[derive(Clone, Copy)]
+pub enum PreparedCompletionState {
+    Preparing,
+    Bootstrapping,
+    Ready,
+    Claimed,
+    Retiring,
+    Retired,
+}
 
-pub(in crate::sandbox) fn complete_step(
-    original: &WarmSandbox,
-    original_proof: Option<&NativePreparedWorkspaceProof>,
-    result: Result<PreparedStep>,
-) -> (WarmSandbox, Option<NativePreparedWorkspaceProof>, u64) {
-    match result {
-        Ok((next, proof)) => {
-            let delay = if next.state == WarmSandboxState::Ready {
-                5
-            } else {
-                0
-            };
-            (next, proof, delay)
+pub enum PreparedFailureKind {
+    RuntimeStartupHold,
+    Unavailable,
+    NativeClaimNotReady,
+    Other,
+}
+
+pub enum PreparedCompletion<T> {
+    Publish { value: T, after_seconds: u64 },
+    Retry { after_seconds: u64 },
+    Retire { after_seconds: u64 },
+}
+
+pub fn complete_step<T>(
+    original: PreparedCompletionState,
+    outcome: Result<(PreparedCompletionState, T), PreparedFailureKind>,
+) -> PreparedCompletion<T> {
+    use PreparedCompletion::*;
+    use PreparedCompletionState::*;
+    use PreparedFailureKind::*;
+
+    match outcome {
+        Ok((Ready, value)) => Publish {
+            value,
+            after_seconds: 5,
+        },
+        Ok((_, value)) => Publish {
+            value,
+            after_seconds: 0,
+        },
+        // Readiness does not authorize retirement during initial preparation.
+        Err(RuntimeStartupHold | Unavailable | NativeClaimNotReady)
+            if matches!(original, Preparing | Bootstrapping) =>
+        {
+            Retry { after_seconds: 5 }
         }
-        Err(error) => {
-            // Readiness is not retirement authority during initial preparation.
-            // Ready maintenance exhausts its retry inside the original claim.
-            let retry = matches!(
-                error,
-                AdapterError::RuntimeStartupHold(_)
-                    | AdapterError::Unavailable(_)
-                    | AdapterError::NativeClaimNotReady(_)
-            ) && matches!(
-                original.state,
-                WarmSandboxState::Preparing | WarmSandboxState::Bootstrapping
-            );
-            // Runtime error details can contain output. Log only safe identity and disposition.
-            tracing::warn!(sandbox_id = %original.id, retry, "native preparation effect deferred");
-            let mut next = original.clone();
-            if retry {
-                (next, original_proof.cloned(), 5)
-            } else {
-                next.state = WarmSandboxState::Retiring;
-                (next, None, 30)
-            }
-        }
+        Err(_) => Retire { after_seconds: 30 },
     }
 }
