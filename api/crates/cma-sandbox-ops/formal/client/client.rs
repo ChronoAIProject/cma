@@ -1660,3 +1660,4 @@ mod home_recovery;
 
 #[path = "scoped_sandbox_dispatch.rs"]
 mod scoped_sandbox_dispatch;
+mod native_image_boot;

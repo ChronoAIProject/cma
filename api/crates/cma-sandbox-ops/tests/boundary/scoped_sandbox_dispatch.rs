@@ -1,7 +1,7 @@
 use cma_sandbox_domain::lease::MajorOpKind;
 use cma_sandbox_ops::scoped_sandbox_dispatch_rules::{
-    ScopedSandboxRoute, image_update_sandbox, original_quiescence_required, scoped_sandbox_route,
-    supports_numbered_sandbox,
+    image_update_sandbox, original_quiescence_required, scoped_sandbox_route,
+    supports_numbered_sandbox, ScopedSandboxRoute,
 };
 
 #[test]
@@ -37,10 +37,10 @@ fn only_recovery_without_receipt_requires_original_quiescence() {
 
 #[test]
 fn publication_carries_only_the_exact_typed_receipt() {
-    use MajorOpKind::*;
     use cma_sandbox_ops::scoped_sandbox_dispatch_rules::{
-        ScopedSandboxReceipt::*, scoped_publication_receipt,
+        scoped_publication_receipt, ScopedSandboxReceipt::*,
     };
+    use MajorOpKind::*;
 
     for kind in [
         ProvisionSandbox,
@@ -72,10 +72,10 @@ fn publication_carries_only_the_exact_typed_receipt() {
 
 #[test]
 fn rollback_carries_only_the_exact_typed_receipt() {
-    use MajorOpKind::*;
     use cma_sandbox_ops::scoped_sandbox_dispatch_rules::{
-        ScopedRollbackReceipt::*, scoped_rollback_receipt,
+        scoped_rollback_receipt, ScopedRollbackReceipt::*,
     };
+    use MajorOpKind::*;
 
     for kind in [
         ProvisionSandbox,

@@ -1,0 +1,7 @@
+--- a/src/native_image_boot_rules_spec.rs
++++ b/src/native_image_boot_rules_spec.rs
+@@ -6,3 +6,3 @@
+         kind is UpdateSandboxImage && phase is Executing)
+-    &&& (effect == Some(ImageUpdateEffect::StartAnchor) <==>
++    &&& (effect == Some(ImageUpdateEffect::StartAnchor) ==>
+         kind is UpdateSandboxImage && phase is FencingRollback)

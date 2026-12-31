@@ -1,0 +1,7 @@
+--- a/src/native_image_boot_rules.rs
++++ b/src/native_image_boot_rules.rs
+@@ -31,3 +31,3 @@
+         Ok(cutoff) => Ok(cutoff),
+-        Err(_) => Err(ImageUpdateRefusal::RetryAfterSeconds(1)),
++        Err(_) => Err(ImageUpdateRefusal::RetryAfterSeconds(2)),
+     }

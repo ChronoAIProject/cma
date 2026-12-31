@@ -1,15 +1,44 @@
 //! Map observed store and provider errors to the image update policy.
 
 use std::future::Future;
+use std::time::Duration;
 
+use cma_operation_runner::fenced_timeout::PhaseBError;
 use layer2_core::sandbox::SandboxStoreError;
 use layer3_adapter::AdapterError;
 
 use super::image_update_admission::{
-    image_permit_preparation, image_suspend_replay_confirmed, image_suspend_replay_verification,
-    image_update_refusal, nonexecuting_suspend_refusal, ImagePermitObservation,
-    ImagePermitPreparation, ImageSuspendReplayVerification, ImageUpdateFault, ImageUpdateRefusal,
+    ImagePermitObservation, ImagePermitPreparation, ImageSuspendReplayVerification,
+    ImageUpdateFault, ImageUpdateRefusal, image_permit_preparation, image_suspend_replay_confirmed,
+    image_suspend_replay_verification, image_update_refusal, nonexecuting_suspend_refusal,
 };
+
+// formal: blocked — Represent the refusal and its exact delay in the Runner clock types. | std::time::Duration and Tokio Instant | image_update_refusal | native_image_boot::boot_refusal_preserves_clock_and_custody
+pub fn image_update_phase_refusal(
+    refusal: ImageUpdateRefusal,
+) -> PhaseBError<Duration, tokio::time::Instant> {
+    match refusal {
+        ImageUpdateRefusal::CustodyLost => PhaseBError::CustodyLost,
+        ImageUpdateRefusal::RetryAfterSeconds(seconds) => {
+            PhaseBError::RetryAfter(Duration::from_secs(seconds))
+        }
+        ImageUpdateRefusal::Fatal => PhaseBError::Fatal,
+    }
+}
+
+// formal: core — Pass the exact Store variant to the proved refusal classifier. | observe_image_update_store_refusal
+pub fn image_update_store_error(
+    error: SandboxStoreError,
+) -> PhaseBError<Duration, tokio::time::Instant> {
+    image_update_phase_refusal(observe_image_update_store_refusal(&error))
+}
+
+// formal: core — Pass the exact provider variant to the proved refusal classifier. | observe_image_update_provider_refusal
+pub fn image_update_provider_error(
+    error: &AdapterError,
+) -> PhaseBError<Duration, tokio::time::Instant> {
+    image_update_phase_refusal(observe_image_update_provider_refusal(error))
+}
 
 // formal: core — Project the exact store variant for image_update_refusal. | image_update_admission::image_update_refusal_preserves_custody_and_retry_delay
 pub fn observe_image_update_store_refusal(error: &SandboxStoreError) -> ImageUpdateRefusal {

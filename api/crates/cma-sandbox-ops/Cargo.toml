@@ -6119,3 +6119,34 @@ items = [
     "scoped_sandbox_effects::publication_time_ms",
     "scoped_sandbox_effects::publish_numbered_rollback",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Boot the admitted target or rollback image and bind its verified retained receiver."
+items = [
+    "native_image_boot",
+    "native_image_boot::ImageBootPermit",
+    "native_image_boot::ImageBootPermit::predecessor",
+    "native_image_boot::ImageBootPermit::transition",
+    "native_image_boot::ImageBootPorts",
+    "native_image_boot::ImageBootPorts::bind",
+    "native_image_boot::ImageBootPorts::placement",
+    "native_image_boot::ImageBootPorts::read",
+    "native_image_boot::ImageBootPorts::replay",
+    "native_image_boot::ImageBootPorts::reserve",
+    "native_image_boot::ImageBootRequest",
+    "native_image_boot::ImageBootRequest::context",
+    "native_image_boot::ImageBootRequest::generation",
+    "native_image_boot::ImageBootRequest::image",
+    "native_image_boot::ImageBootRequest::original",
+    "native_image_boot::ImageBootRequest::permit",
+    "native_image_boot::ImageBootRequest::sandbox",
+    "native_image_boot::boot_image_update",
+    "native_image_boot::image_launch_permit_view",
+    "native_image_boot_rules",
+    "native_image_boot_rules::boot_funded_until",
+    "native_image_boot_rules::image_boot_effect",
+    "worker::lifecycle::image_update_refusal::image_update_phase_refusal",
+    "worker::lifecycle::image_update_refusal::image_update_provider_error",
+    "worker::lifecycle::image_update_refusal::image_update_store_error",
+]

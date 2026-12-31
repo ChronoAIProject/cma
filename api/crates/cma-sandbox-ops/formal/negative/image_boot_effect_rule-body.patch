@@ -1,0 +1,7 @@
+--- a/src/native_image_boot_rules.rs
++++ b/src/native_image_boot_rules.rs
+@@ -19,3 +19,3 @@
+         Some(ImageUpdateLeg::Target) => Some(ImageUpdateEffect::StartTarget),
+-        Some(ImageUpdateLeg::Rollback) => Some(ImageUpdateEffect::StartAnchor),
++        Some(ImageUpdateLeg::Rollback) => Some(ImageUpdateEffect::StartTarget),
+         None => None,

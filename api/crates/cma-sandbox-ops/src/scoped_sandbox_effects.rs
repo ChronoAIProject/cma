@@ -10,9 +10,9 @@ use cma_sandbox_domain::lease::MajorOpKind;
 use layer2_core::sandbox::{Sandbox, SandboxStoreError};
 
 use crate::scoped_sandbox_dispatch_rules::{
-    ScopedRollbackReceipt, ScopedSandboxReceipt, ScopedSandboxRoute, image_update_sandbox,
-    original_quiescence_required, publication_is_applied, publication_signed_millis,
-    scoped_publication_receipt, scoped_rollback_receipt, scoped_sandbox_route,
+    image_update_sandbox, original_quiescence_required, publication_is_applied,
+    publication_signed_millis, scoped_publication_receipt, scoped_rollback_receipt,
+    scoped_sandbox_route, ScopedRollbackReceipt, ScopedSandboxReceipt, ScopedSandboxRoute,
 };
 
 type ImagePhaseError = PhaseBError<Duration, tokio::time::Instant>;

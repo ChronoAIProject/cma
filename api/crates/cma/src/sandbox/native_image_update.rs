@@ -12,12 +12,12 @@ use cma_operation_runner::fenced_timeout::image_update::{
 use cma_sandbox_ops::worker::lifecycle::{
     image_update_admission::{
         image_resume_scope_matches, image_resume_transition_matches, image_update_confirmed,
-        image_update_leg_admitted, ImageLaunchPermit, ImagePermitPredecessor,
-        ImagePermitPreparation, ImageUpdateConfirmation, ImageUpdateLeg, ImageUpdateRefusal,
+        image_update_leg_admitted, ImageLaunchPermit,
+        ImagePermitPreparation, ImageUpdateConfirmation, ImageUpdateLeg,
     },
     image_update_refusal::{
-        confirm_image_suspend_replay, observe_image_permit_preparation,
-        observe_image_update_provider_refusal, observe_image_update_store_refusal,
+        confirm_image_suspend_replay, image_update_phase_refusal as phase_b_refusal,
+        image_update_store_error as store_error, observe_image_permit_preparation,
         observe_nonexecuting_suspend_refusal,
     },
     image_update_reopen::image_reopen_publication_allowed,
@@ -43,7 +43,7 @@ use crate::store::{
     MongoSandboxStore,
 };
 
-mod boot;
+mod boot_ports;
 mod reopen;
 mod rollback;
 
@@ -478,52 +478,9 @@ fn confirmed_image_update_value<T>(confirmation: Confirmed<T>) -> Option<T> {
     })
 }
 
-// formal: no decision — Borrow every field of the stored transition and its optional predecessor.
+// formal: no decision — Forward the original store permit fields to the shared view.
 fn launch_permit_identity(permit: &ImageUpdatePermit) -> ImageLaunchPermit<'_> {
-    let ImageUpdatePermit {
-        transition,
-        predecessor,
-    } = permit;
-    let RuntimeTransitionPermit {
-        runtime,
-        generation,
-        controller_uid,
-        resource_version,
-        operation_id,
-        action,
-    } = transition;
-    let resume = match action {
-        RuntimeTransitionAction::Suspend => false,
-        RuntimeTransitionAction::Resume => true,
-    };
-    ImageLaunchPermit {
-        runtime: runtime.as_str(),
-        generation: *generation,
-        uid: controller_uid,
-        revision: resource_version,
-        operation: operation_id,
-        resume,
-        predecessor: predecessor.as_ref().map(|predecessor| {
-            let RetainedStartupPolicyPredecessor {
-                uid,
-                resource_version,
-                request_sha256,
-                home_identity,
-                image,
-                generation,
-                journal_recovery,
-            } = predecessor;
-            ImagePermitPredecessor {
-                uid,
-                revision: resource_version,
-                digest: request_sha256,
-                home: home_identity,
-                image,
-                generation: *generation,
-                journal_recovery: *journal_recovery,
-            }
-        }),
-    }
+    boot_ports::image_launch_permit_view(boot_ports::image_boot_permit(permit))
 }
 
 fn confirmed_permit(
@@ -532,22 +489,8 @@ fn confirmed_permit(
     confirmed_image_update_value(permit).ok_or(PhaseBError::CustodyLost)
 }
 
-fn store_error(error: SandboxStoreError) -> PhaseBError {
-    phase_b_refusal(observe_image_update_store_refusal(&error))
-}
-
 pub(super) fn classify_adapter_error(error: &AdapterError) -> PhaseBError {
-    phase_b_refusal(observe_image_update_provider_refusal(error))
-}
-
-fn phase_b_refusal(refusal: ImageUpdateRefusal) -> PhaseBError {
-    match refusal {
-        ImageUpdateRefusal::CustodyLost => PhaseBError::CustodyLost,
-        ImageUpdateRefusal::RetryAfterSeconds(seconds) => {
-            PhaseBError::RetryAfter(Duration::from_secs(seconds))
-        }
-        ImageUpdateRefusal::Fatal => PhaseBError::Fatal,
-    }
+    cma_sandbox_ops::worker::lifecycle::image_update_refusal::image_update_provider_error(error)
 }
 
 fn adapter_error(error: AdapterError) -> PhaseBError {

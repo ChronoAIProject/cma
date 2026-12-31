@@ -9,14 +9,14 @@ use cma_operation_runner::fenced_timeout::create_prepared::publish_prepared;
 pub(in crate::sandbox) use cma_sandbox_ops::scoped_sandbox_effects::trace_dispatch;
 use cma_sandbox_ops::{
     scoped_sandbox_dispatch_rules::{
-        ScopedRollbackReceipt, ScopedSandboxReceipt, ScopedSandboxRoute, supports_numbered_sandbox,
+        supports_numbered_sandbox, ScopedRollbackReceipt, ScopedSandboxReceipt, ScopedSandboxRoute,
     },
     scoped_sandbox_effects as effects,
 };
 use layer2_core::agent_ownership::WorkScope;
-use layer2_core::sandbox::Sandbox;
 use layer2_core::sandbox::lifecycle::MajorOpKind;
 use layer2_core::sandbox::store::{SandboxStore, SandboxStoreError};
+use layer2_core::sandbox::Sandbox;
 use layer3_adapter::RetainedStartupPolicyPredecessor;
 
 use super::{
@@ -24,17 +24,17 @@ use super::{
     credential::ManagedSandboxCredentials,
     native_image_update::{ImageUpdateReceipt, ImageUpdateRollbackReceipt, NativeImageUpdate},
     worker::{
-        SandboxReceiverCustody, SandboxWorker,
         credential_rotation::CredentialReceiverProof,
         execution::{CreatePath, SandboxOperationEffects},
         fenced_timeout::{
-            Confirmed, ExecError, OperationContext, PhaseBError, QuiescenceProof, RollbackCause,
-            constructed,
+            constructed, Confirmed, ExecError, OperationContext, PhaseBError, QuiescenceProof,
+            RollbackCause,
         },
         lifecycle::native_pause_revive::{
             RetainedPauseReceipt, RetainedReviveBatch, RetainedReviveRollback,
         },
         native_create::{ColdCreateReceipt, CreateRollbackReceipt, PreparedCreateReceipt},
+        SandboxReceiverCustody, SandboxWorker,
     },
 };
 use crate::agent_manager::takeover::SandboxOperationAuthority;
