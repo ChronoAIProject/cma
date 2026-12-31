@@ -64,7 +64,7 @@ pub trait ProvisionSandboxPort: Sync {
     ) -> Self::Receipt;
 }
 
-// formal: blocked — Async store, provider and issuer ports carry the ordered effects. provision_sandbox_executes gates admission, provision_clone_depth selects recorded settings and provision_uses_issuer chooses the credential effect after binding. | fenced_timeout::provision_sandbox::provision_binds_before_acquiring_credentials
+// formal: core — Apply the admission and clone-depth rules, then bind before provision_uses_issuer selects the credential effect for the original parent. | fenced_timeout::provision_sandbox_rules::provision_uses_issuer
 pub async fn execute_provision_sandbox<P: ProvisionSandboxPort>(
     port: &mut P,
     kind: MajorOpKind,
@@ -112,7 +112,7 @@ pub trait ProvisionRollbackPort: Sync {
     fn fence_provider(&self) -> impl Future<Output = Result<bool, Self::Error>> + Send;
 }
 
-// formal: blocked — Async MongoDB and provider ports carry the original read and fence sequence. provision_rollback_entry permits only ProvisionSandbox and provision_rollback_dispatch selects the next effect and its exact authority. | fenced_timeout::provision_sandbox::provision_rollback_keeps_read_order_and_exclusive_fence
+// formal: core — Apply provision_rollback_entry to the operation kind and carry out the next effect from provision_rollback_dispatch using the actual observation. | fenced_timeout::provision_sandbox_rules::provision_rollback_dispatch
 pub async fn fence_provision_allocation<P: ProvisionRollbackPort>(
     port: &P,
     kind: MajorOpKind,
