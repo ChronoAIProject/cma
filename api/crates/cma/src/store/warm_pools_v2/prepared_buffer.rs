@@ -24,11 +24,10 @@ use super::prepared_surplus::{
 };
 use super::{documents::signed_u64, MongoWarmPoolV2Store, WarmPoolV2Store, WarmPoolV2StoreError};
 use crate::sandbox::native_prepared::{
-    plan::PreparedPlans,
     worker_v2::{
         PreparedBufferPort, PreparedPoolIdentity, PreparedSlotAdoption, PreparedSlotSummary,
     },
-    PreparedReservationRunner,
+    PreparedPlans, PreparedReservationRunner,
 };
 use crate::store::sandbox_mongo::MongoSandboxStore;
 

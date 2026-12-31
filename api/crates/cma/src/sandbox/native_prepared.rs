@@ -1,5 +1,6 @@
 //! Credential-free native preparation. Persist every returned state before its next effect.
 
+use cma_pools::prepared_plan_set::PreparedPlans as PoolsPreparedPlans;
 use cma_pools::prepared_completion::{
     PreparedCompletion, PreparedCompletionState, PreparedFailureKind,
 };
@@ -19,13 +20,14 @@ use layer3_adapter::{
 };
 
 mod hierarchy;
-pub(crate) mod plan;
 mod ready;
 mod retirement;
 mod worker;
 pub(crate) mod worker_v2;
 mod worker_v2_port;
-use crate::store::native_prepared::NativePreparedWorkspaceProof;
+use crate::store::native_prepared::{NativePreparedPlan, NativePreparedWorkspaceProof};
+
+pub(crate) type PreparedPlans = PoolsPreparedPlans<NativePreparedPlan>;
 pub(crate) use hierarchy::prepared_worktree_branch;
 pub(super) use hierarchy::{prepared_create_request, verify_prepared_create_receipt};
 pub(super) use retirement::release_idle_transport;

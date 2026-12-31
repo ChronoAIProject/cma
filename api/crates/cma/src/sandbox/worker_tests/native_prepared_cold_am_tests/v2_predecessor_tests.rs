@@ -183,7 +183,7 @@ async fn retire_predecessor_after_cutover(adoption_committed: bool) {
     let buffer = Arc::new(MongoPreparedBufferPort::for_sandbox_store(
         follower,
         pools.clone(),
-        PreparedPlans::agent_fixture(native_plan(new_image)),
+        PreparedPlans { agent: Some(native_plan(new_image)), machine: None },
         env.am_b.adapter.clone(),
         "test",
     ));

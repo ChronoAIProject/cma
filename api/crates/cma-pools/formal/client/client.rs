@@ -1,3 +1,4 @@
+use cma_pools::prepared_plan_set::{prepared_lane_config, prepared_machine_config, prepared_release_plan, PreparedPlans};
 use cma_pools::admin_view::{admin_lane_matches, project as project_admin_view, serves_lane as serves_admin_lane, AdminWatch};
 use cma_pools::mutation_permit_bridge::{permit_admission_args, permit_read_target, permit_settlement_args, MutationRequest};
 use cma_pools::warm_pool::PoolMutationPermit;
@@ -144,6 +145,37 @@ pub fn check_legacy_drain() {
     let active = legacy_pool_can_drain(1, "old", Some((1, "old")));
     let different = legacy_pool_can_drain(1, "old", Some((0, "new")));
     assert(empty && !absent && !inactive && active && different); // checks legacy_drain_rule with check_legacy_drain in legacy_pool_drain_preserves_nonzero_demand_until_a_distinct_selection
+}
+
+pub fn check_prepared_lane_config() {
+    let disabled = prepared_lane_config(0, "agent", WarmPoolLane::Agent);
+    let machine = prepared_lane_config(2, "machine", WarmPoolLane::Machine);
+    assert(disabled.is_none() && machine.is_some()); // checks prepared_lane_config_rule with check_prepared_lane_config in prepared_lane_plans_keep_first_error_and_exact_slice
+    assert(machine matches Some(config) && config.runtime_image == Some("machine")
+        && (config.machine_environment matches Some((key, value))
+            && key@ == "CMA_MACHINE_INCLUDED"@ && value@ == "1"@));
+    let agent = prepared_lane_config(1, "agent", WarmPoolLane::Agent);
+    assert(agent matches Some(config) && config.runtime_image.is_none()
+        && config.machine_environment.is_none());
+}
+
+pub fn check_prepared_machine_config() {
+    let missing = prepared_machine_config(1, None);
+    let absent = prepared_machine_config(0, None);
+    assert((missing matches Err(error) && error@ == "prepared Machine image missing"@) && absent matches Ok(None)); // checks prepared_machine_config_rule with check_prepared_machine_config in prepared_lane_plans_keep_first_error_and_exact_slice
+    let present = prepared_machine_config(1, Some("machine"));
+    assert(present matches Ok(Some(config)) && config.image@ == "machine"@);
+}
+
+pub fn check_prepared_release_plan<P>(plans: &PreparedPlans<P>, lane: WarmPoolLane) {
+    let sample = PreparedPlans { agent: Some(7u8), machine: Some(11u8) };
+    let machine = prepared_release_plan(&sample, WarmPoolLane::Machine);
+    assert(machine matches Some(value) && *value == 11u8); // checks prepared_release_plan_rule with check_prepared_release_plan in prepared_lane_plans_keep_first_error_and_exact_slice
+    let sample = PreparedPlans { agent: Some(7u8), machine: None };
+    let unconfigured = prepared_release_plan(&sample, WarmPoolLane::Machine);
+    assert(unconfigured.is_none());
+    let selected = prepared_release_plan(plans, lane);
+    assert(match selected { Some(value) => if lane is Agent { plans.agent == Some(*value) } else { plans.machine == Some(*value) }, None => if lane is Agent { plans.agent.is_none() } else { plans.machine.is_none() } });
 }
 
 pub fn check_admin_view(target: &WarmPoolTarget)

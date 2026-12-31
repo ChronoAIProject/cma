@@ -1,119 +1,99 @@
-use layer2_core::profiles::{
-    AgentProvider, EnvironmentVariable, ModelAccess, SandboxProfileContent, WorkspaceLocation,
-    WorkspaceProfileContent,
-};
-use layer2_core::{warm_pool::WarmPoolLane, ServiceId};
-use layer3_adapter::HomeVolumePolicy;
+//! Construct and select prepared reservation plans by release lane.
 
-use crate::{config::Config, store::native_prepared::NativePreparedPlan};
+use crate::warm_pool::WarmPoolLane;
 
-pub(crate) struct PreparedPlans {
-    agent: Option<NativePreparedPlan>,
-    machine: Option<NativePreparedPlan>,
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+include!("prepared_plan_set_spec.rs");
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub const MACHINE_IMAGE_MISSING: &str = "prepared Machine image missing";
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct PreparedPlans<P> {
+    pub agent: Option<P>,
+    pub machine: Option<P>,
 }
 
-impl PreparedPlans {
-    #[cfg(test)]
-    pub(crate) fn agent_fixture(plan: NativePreparedPlan) -> Self {
-        Self {
-            agent: Some(plan),
-            machine: None,
-        }
-    }
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct PreparedLaneConfig<'a> {
+    pub image: &'a str,
+    pub runtime_image: Option<&'a str>,
+    pub machine_environment: Option<(&'static str, &'static str)>,
+}
 
-    pub(crate) fn new(config: &Config, home_policy: &HomeVolumePolicy) -> Result<Self, String> {
-        let agent = lane_plan(
-            config,
-            home_policy,
-            config.runtime.native_prepared_target,
-            &config.runtime.sandbox_image,
-            false,
-        )?;
-        let machine = match &config.runtime.machine_sandbox_image {
-            Some(image) => lane_plan(
-                config,
-                home_policy,
-                config.runtime.native_machine_prepared_target,
-                image,
-                true,
-            )?,
-            None if config.runtime.native_machine_prepared_target == 0 => None,
-            None => return Err("prepared Machine image missing".into()),
-        };
-        Ok(Self { agent, machine })
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures prepared_lane_config_rule(count, image, lane, result),
+))]
+pub fn prepared_lane_config(
+    count: u8,
+    image: &str,
+    lane: WarmPoolLane,
+) -> Option<PreparedLaneConfig<'_>> {
+    if count == 0 {
+        return None;
     }
+    let (runtime_image, machine_environment) = match lane {
+        WarmPoolLane::Agent => (None, None),
+        WarmPoolLane::Machine => (Some(image), Some(("CMA_MACHINE_INCLUDED", "1"))),
+    };
+    Some(PreparedLaneConfig {
+        image,
+        runtime_image,
+        machine_environment,
+    })
+}
 
-    pub(crate) fn for_release(
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures prepared_machine_config_rule(count, image, result),
+))]
+pub fn prepared_machine_config(
+    count: u8,
+    image: Option<&str>,
+) -> Result<Option<PreparedLaneConfig<'_>>, &'static str> {
+    match image {
+        Some(image) => Ok(prepared_lane_config(count, image, WarmPoolLane::Machine)),
+        None if count == 0 => Ok(None),
+        None => Err(MACHINE_IMAGE_MISSING),
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures prepared_release_plan_rule(plans, lane, result),
+))]
+pub fn prepared_release_plan<P>(plans: &PreparedPlans<P>, lane: WarmPoolLane) -> Option<&P> {
+    match lane {
+        WarmPoolLane::Agent => plans.agent.as_ref(),
+        WarmPoolLane::Machine => plans.machine.as_ref(),
+    }
+}
+
+// formal: core — Build the checked Agent plan before resolving and building the checked Machine plan. | prepared_plan_set::prepared_machine_config
+pub fn build_prepared_plans<P>(
+    agent_count: u8,
+    agent_image: &str,
+    machine_count: u8,
+    machine_image: Option<&str>,
+    mut build: impl FnMut(PreparedLaneConfig<'_>) -> Result<P, String>,
+) -> Result<PreparedPlans<P>, String> {
+    let agent = prepared_lane_config(agent_count, agent_image, WarmPoolLane::Agent)
+        .map(&mut build)
+        .transpose()?;
+    let machine = prepared_machine_config(machine_count, machine_image)?
+        .map(build)
+        .transpose()?;
+    Ok(PreparedPlans { agent, machine })
+}
+
+impl<P> PreparedPlans<P> {
+    // formal: core — Apply the caller's release update only to the checked plan for this lane. | prepared_plan_set::prepared_release_plan
+    pub fn for_release<E>(
         &self,
         lane: WarmPoolLane,
-        image: &str,
-        capacity: layer3_adapter::SandboxCapacity,
-    ) -> Result<Option<NativePreparedPlan>, String> {
-        let plan = match lane {
-            WarmPoolLane::Agent => &self.agent,
-            WarmPoolLane::Machine => &self.machine,
-        };
-        plan.as_ref()
-            .map(|plan| {
-                plan.for_runtime(image, capacity)
-                    .map_err(|error| error.to_string())
-            })
-            .transpose()
+        configure: impl FnOnce(&P) -> Result<P, E>,
+    ) -> Result<Option<P>, E> {
+        prepared_release_plan(self, lane).map(configure).transpose()
     }
-}
-
-fn lane_plan(
-    config: &Config,
-    home_policy: &HomeVolumePolicy,
-    target: u8,
-    image: &str,
-    machine: bool,
-) -> Result<Option<NativePreparedPlan>, String> {
-    if target == 0 {
-        return Ok(None);
-    }
-    let services: Vec<_> = crate::config::REQUIRED_BASELINE_SERVICES
-        .iter()
-        .map(|id| ServiceId::new(*id))
-        .collect();
-    let mut reaches = config.baseline_services.clone();
-    reaches.extend(services.clone());
-    let environment_variables = if machine {
-        vec![EnvironmentVariable {
-            name: "CMA_MACHINE_INCLUDED".into(),
-            value: "1".into(),
-        }]
-    } else {
-        Vec::new()
-    };
-    NativePreparedPlan::new(
-        SandboxProfileContent {
-            runtime_image: machine.then(|| image.to_owned()),
-            cpu_millis: config.agent_manager_sandbox_capacity.cpu_millis,
-            memory_mib: config.agent_manager_sandbox_capacity.memory_mib,
-            service_scopes: services,
-            agent_provider: AgentProvider::Codex,
-            model_access: ModelAccess::ChronoaiManaged,
-            max_workspaces: 16,
-            max_agents_per_workspace: 16,
-            workspace_profiles: Vec::new(),
-            software_install_commands: Vec::new(),
-            environment_variables,
-        },
-        WorkspaceProfileContent {
-            name: "workspace".into(),
-            location: WorkspaceLocation::Directory {
-                name: "workspace".into(),
-            },
-            setup_commands: Vec::new(),
-            agent_profiles: Vec::new(),
-        },
-        crate::agent_lifecycle::prepared_default_agent_profile_for(&config.features)?,
-        reaches,
-        image.to_owned(),
-        config.execution,
-        home_policy.clone(),
-    )
-    .map(Some)
-    .map_err(|error| error.to_string())
 }

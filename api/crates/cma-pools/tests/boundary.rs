@@ -26,6 +26,60 @@ mod released_runtime;
 mod warm_pool;
 
 #[test]
+fn prepared_lane_plans_keep_first_error_and_exact_slice() {
+    use cma_pools::prepared_plan_set::build_prepared_plans;
+    use cma_pools::warm_pool::WarmPoolLane;
+
+    let error = build_prepared_plans::<u8>(2, "agent", 1, None, |_| Err("agent first".into()));
+    assert_eq!(error.err().as_deref(), Some("agent first"));
+
+    let error = build_prepared_plans(0, "agent", 1, None, |_| -> Result<u8, String> {
+        panic!("disabled Agent lane and missing Machine image never build a plan")
+    });
+    assert_eq!(
+        error.err().as_deref(),
+        Some("prepared Machine image missing")
+    );
+
+    let mut calls = Vec::new();
+    let plans = build_prepared_plans(1, "agent", 2, Some("machine"), |lane| {
+        calls.push(lane.image.to_owned());
+        Ok((
+            lane.image.to_owned(),
+            lane.runtime_image.map(str::to_owned),
+            lane.machine_environment,
+        ))
+    })
+    .unwrap();
+    assert_eq!(calls, ["agent", "machine"]);
+    assert_eq!(plans.agent, Some(("agent".to_owned(), None, None)));
+    assert_eq!(
+        plans.machine,
+        Some((
+            "machine".to_owned(),
+            Some("machine".to_owned()),
+            Some(("CMA_MACHINE_INCLUDED", "1"))
+        ))
+    );
+    let selected = plans
+        .for_release(WarmPoolLane::Machine, |plan| Ok::<_, String>(plan.clone()))
+        .unwrap()
+        .unwrap();
+    assert_eq!(selected.0, "machine");
+
+    let plans = build_prepared_plans(1, "agent", 0, Some("machine"), |lane| {
+        Ok(lane.image.to_owned())
+    })
+    .unwrap();
+    assert_eq!(
+        plans.for_release(WarmPoolLane::Machine, |_| -> Result<_, String> {
+            panic!("Machine selection must not use the Agent plan")
+        }),
+        Ok(None)
+    );
+}
+
+#[test]
 fn admin_pool_view_preserves_status_priority_and_watch_counts() {
     use cma_pools::admin_view::{project, AdminWatch};
     use cma_pools::warm_pool::{
