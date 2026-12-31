@@ -1,5 +1,5 @@
 verus! {
-    use crate::enforcement::lowercase_hex;
+    use crate::enforcement::{lowercase_hex, same_bytes};
 
     pub open spec fn transfer_version_rule(version: Version, allowed: bool) -> bool {
         allowed <==> (version is Legacy || version is Indexed)
