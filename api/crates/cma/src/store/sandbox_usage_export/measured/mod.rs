@@ -29,64 +29,8 @@ mod keys {
 }
 #[path = "lease_sources.rs"]
 mod lease;
-mod payload {
-    use super::{corrupt, MeasuredInput, MeasuredStream, ResourceSnapshot, SandboxStoreError};
-    use cma_usage::{
-        measured_export_payload::{self as usage, MeasuredEventStream, MeasuredResource},
-        sandbox_usage_evidence::MeasuredMinute,
-    };
-    use serde_json::Value;
-
-    pub(super) fn fact(
-        value: &MeasuredMinute,
-        resource: &ResourceSnapshot,
-        id: &str,
-        revision: u64,
-    ) -> Value {
-        usage::fact(
-            value,
-            MeasuredResource {
-                runtime_id: resource.runtime_id.as_deref(),
-                runtime_generation: resource.runtime_generation,
-                home_id: resource.home_id.as_deref(),
-                home_generation: resource.home_generation.as_deref(),
-            },
-            id,
-            revision,
-        )
-    }
-
-    pub(super) fn event(
-        stream: &MeasuredStream,
-        input: &MeasuredInput,
-        event_id: &str,
-        digest: &str,
-        now: u64,
-    ) -> Result<Value, SandboxStoreError> {
-        usage::event(
-            MeasuredEventStream {
-                namespace: &stream.namespace,
-                id: &stream.id,
-                sequence: stream.sequence,
-                previous_digest: stream.previous_digest.as_deref(),
-                owner_issuer: &stream.owner_issuer,
-                owner: &stream.owner,
-                sandbox_id: &stream.sandbox_id,
-                source_epoch: &stream.source_epoch,
-            },
-            input.minute,
-            event_id,
-            digest,
-            now,
-        )
-        .ok_or_else(corrupt)
-    }
-
-    pub(super) fn open(event: Value, stream: &MeasuredStream) -> Value {
-        usage::open(event, stream.tracking_started_at, stream.capture_start)
-    }
-}
 mod prepare_ports;
+#[path = "publish_ports.rs"]
 mod publish;
 mod records {
     use super::{corrupt, unavailable, Document, ResourceSnapshot, SandboxStoreError};
@@ -94,7 +38,7 @@ mod records {
     use serde::Serialize;
 
     pub(crate) use usage::MeasuredLease;
-    pub(super) use usage::{bytes, digest, uuid, Authority, MeasuredStream};
+    pub(super) use usage::{digest, uuid, Authority, MeasuredStream};
     pub(super) type FactHead = usage::FactHead<ResourceSnapshot>;
     pub(super) type BindingProof = usage::BindingProof<ResourceSnapshot>;
 
@@ -122,7 +66,7 @@ pub(crate) use freeze_ports::FreezeMeasuredInput;
 pub(crate) use prepare_ports::MeasuredInput;
 pub(crate) use records::MeasuredLease;
 
-use super::records::{decode, encode, hash, number, read_stream, Captured, ResourceSnapshot, Stream};
+use super::records::{decode, encode, hash, read_stream, Captured, ResourceSnapshot, Stream};
 use super::{CaptureStore, CAPTURES, EVIDENCE, INVENTORY, OUTBOX, STREAMS};
 use crate::store::sandbox_events::TransactionEventError;
 use layer2_core::sandbox::store::SandboxStoreError;
@@ -131,7 +75,7 @@ use mongodb::{
     ClientSession,
 };
 use records::{
-    bytes, digest, document, record_error, uuid, Authority, BindingProof, FactHead, MeasuredStream,
+    digest, document, record_error, uuid, Authority, BindingProof, FactHead, MeasuredStream,
 };
 
 fn corrupt() -> SandboxStoreError {

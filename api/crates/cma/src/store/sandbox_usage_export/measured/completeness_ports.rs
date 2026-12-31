@@ -1,16 +1,21 @@
-use super::freeze::{Manifest, MeasuredPublication};
-use super::{corrupt, keys, transaction, unavailable, CaptureStore, FactHead, MeasuredStream};
+use super::freeze::Manifest;
+use super::{corrupt, keys, transaction, unavailable, CaptureStore};
+#[cfg(test)]
+use super::{FactHead, MeasuredStream};
 use crate::store::sandbox_events::TransactionEventError;
+#[cfg(test)]
+use cma_usage::completeness_delivery_storage::MinuteOutcome;
 use cma_usage::{
     allocated_project::ProjectError,
     completeness_delivery_storage::{
         measured::MeasuredStatementInput, measured_rebuild::RetainedMeasuredManifest,
-        CompletenessStorage, MinuteOutcome,
+        CompletenessStorage,
     },
     measured_completeness_rules::measured_rebuild_finish,
     sandbox_metrics::Binding,
 };
 use layer2_core::sandbox::store::SandboxStoreError;
+#[cfg(test)]
 use mongodb::ClientSession;
 
 use super::super::ports::map_usage_session_error;
@@ -41,46 +46,7 @@ fn measured_binding_segments(manifest: &Manifest) -> Vec<Binding> {
 }
 
 impl CaptureStore {
-    pub(super) async fn stage_measured_hold(
-        &self,
-        session: &mut ClientSession,
-        stream: &MeasuredStream,
-        publication: &MeasuredPublication,
-    ) -> Result<(), TransactionEventError> {
-        let manifest = &publication.manifest;
-        CompletenessStorage::new(self, self.namespace())
-            .stage_measured_hold(
-                session,
-                stream,
-                manifest.input.minute,
-                manifest.input.mapping_revision,
-                manifest.hold.as_deref(),
-                corrupt,
-            )
-            .await
-            .map_err(map_usage_session_error)
-    }
-
-    pub(super) async fn stage_measured_completeness(
-        &self,
-        session: &mut ClientSession,
-        stream: &MeasuredStream,
-        manifest: &Manifest,
-        head: &FactHead,
-    ) -> Result<MinuteOutcome, TransactionEventError> {
-        CompletenessStorage::new(self, self.namespace())
-            .stage_measured_completeness(
-                session,
-                stream,
-                &retained_manifest_fields(manifest).input,
-                head,
-                &|| measured_binding_segments(manifest),
-                corrupt,
-            )
-            .await
-            .map_err(map_usage_session_error)
-    }
-
+    #[cfg(test)]
     pub(super) async fn record_measured_completeness(
         &self,
         session: &mut ClientSession,

@@ -1,0 +1,5 @@
+--- a/src/measured_publication_rules.rs
++++ b/src/measured_publication_rules.rs
+@@ -165,1 +165,1 @@
+-        let replay = if end < current.next {
++        let replay = if end <= current.next {

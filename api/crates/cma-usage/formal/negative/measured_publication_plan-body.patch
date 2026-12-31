@@ -1,0 +1,5 @@
+--- a/src/measured_publication_rules.rs
++++ b/src/measured_publication_rules.rs
+@@ -93,1 +93,1 @@
+-        retain_manifest: !unchanged || held || !advance,
++        retain_manifest: !unchanged || held,
