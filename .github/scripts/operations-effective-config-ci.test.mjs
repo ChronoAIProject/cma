@@ -7,7 +7,7 @@ const workflow = readFileSync(new URL("../workflows/ci-web.yml", import.meta.url
 const journeys = readFileSync(new URL("../workflows/ci-web-journeys.yml", import.meta.url), "utf8");
 const config = readFileSync(new URL("../../web/e2e/operations-a11y-copy.config.ts", import.meta.url), "utf8");
 const matrix = readFileSync(new URL("../../web/e2e/operations-a11y-matrix.ts", import.meta.url), "utf8");
-const invocation = 'run: "npx playwright test --config e2e/operations-a11y-copy.config.ts"';
+const invocation = 'run: "npx playwright test --config e2e/operations-a11y-copy.config.ts --global-timeout=285000"';
 const suite = "'operations-effective-config.check.ts'";
 const stepName = "Operations accessibility browser checks";
 

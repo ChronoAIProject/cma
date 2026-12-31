@@ -21,7 +21,14 @@ const agentInvocation =
   "node node_modules/playwright/cli.js test --config e2e/agent-v2.config.ts";
 const usageInvocation = "npx playwright test --config e2e/usage.config.ts";
 const measuredUsage =
-  usageInvocation + " account-usage.check.ts operations-usage.check.ts";
+  usageInvocation + " account-usage.check.ts operations-usage.check.ts --global-timeout=285000";
+const limit = " --global-timeout=465000";
+const parts = [
+  ["agent_v2", "first"],
+  ["agent_v2_second", "second"],
+  ["agent_v2_third", "third"],
+  ["agent_v2_fourth", "fourth"],
+];
 const afterSetup = "!cancelled() && steps.browser_install.outcome == 'success'";
 const agentEvidence = "${{ runner.temp }}/cma-agent-v2";
 
@@ -35,7 +42,10 @@ function verify(workflow, suite) {
   const agent = steps.filter((step) => step.run?.includes(agentInvocation));
   const usage = steps.filter((step) => step.run?.startsWith(usageInvocation));
   const measured = usage.pop();
-  assert.equal(agent.length, 2);
+  assert.deepEqual(
+    agent.map((step) => step.id),
+    parts.map(([id]) => id),
+  );
   assert.equal(usage.length, 2);
   assert.equal(measured?.run, measuredUsage);
   assert.equal(measured.env.CMA_E2E_MEASURED_USAGE, "true");
@@ -63,38 +73,31 @@ function verify(workflow, suite) {
       ]);
     }
     assert.deepEqual(commands, [
-      agentInvocation + " --shard=" + (index + 1) + "/2",
+      agentInvocation + " --shard=" + (index + 1) + "/" + parts.length + limit,
     ]);
-    assert.equal(
-      step.env.CMA_AGENT_V2_OUTPUT_DIR,
-      agentEvidence + (index === 0 ? "/first" : "/second"),
-    );
+    assert.equal(step.env.CMA_AGENT_V2_OUTPUT_DIR, agentEvidence + "/" + parts[index][1]);
   }
   for (const [index, step] of usage.entries()) {
-    assert.equal(step.run, usageInvocation + " --shard=" + (index + 1) + "/2");
+    assert.equal(step.run, usageInvocation + " --shard=" + (index + 1) + "/2" + limit);
     assert.equal(step.env?.CMA_E2E_BROWSER_PATH, undefined);
   }
   for (const step of [...agent, ...usage]) {
     assert.equal(step["timeout-minutes"], 8);
   }
-  assert.equal(agent[0].if, undefined);
-  for (const step of [agent[1], ...usage, measured]) {
+  // A failed or slow suite must not hide the suites after it.
+  for (const step of steps.slice(install + 1).filter((step) => step.run)) {
     assert.equal(step.if, afterSetup);
-  }
-  for (const step of [...agent, ...usage, measured]) {
     assert.equal(step["continue-on-error"], undefined);
   }
   const evidence = steps.find(
     (step) => step.name === "Agent v2 failure evidence",
   );
-  assert.ok(steps.indexOf(evidence) > steps.indexOf(agent[1]));
+  assert.ok(steps.indexOf(evidence) > steps.indexOf(agent.at(-1)));
   assert.equal(
     evidence.if,
-    "failure() && (steps.agent_v2.outcome == 'failure' || steps.agent_v2_second.outcome == 'failure')",
+    `failure() && (${parts.map(([id]) => `steps.${id}.outcome == 'failure'`).join(" || ")})`,
   );
   assert.equal(evidence.with.path, agentEvidence);
-  assert.equal(agent[0].id, "agent_v2");
-  assert.equal(agent[1].id, "agent_v2_second");
 
   const matches = suite.match(/testMatch:\s*\[([^\]]*)\]/)?.[1];
   for (const file of [
@@ -204,8 +207,9 @@ test("ESLint guards the action handle on a migrated refresh", async () => {
 
 test("omitting, duplicating or filtering a shard fails the contract", () => {
   for (const [from, to] of [
-    [agentInvocation + " --shard=2/2", "true"],
-    [agentInvocation + " --shard=2/2", agentInvocation + " --shard=1/2"],
+    [agentInvocation + " --shard=2/4", "true"],
+    [agentInvocation + " --shard=2/4", agentInvocation + " --shard=1/4"],
+    [agentInvocation + " --shard=4/4" + limit, agentInvocation + " --shard=4/4"],
     [
       usageInvocation + " --shard=1/2",
       usageInvocation + " --shard=1/2 --grep subset",
@@ -220,6 +224,7 @@ test("omitting, duplicating or filtering a shard fails the contract", () => {
 test("a failed first shard cannot skip coverage, hide failure or overwrite evidence", () => {
   for (const mutate of [
     (s) => delete s.find((step) => step.id === "agent_v2_second").if,
+    (s) => delete s.find((step) => step.name === "Document clipboard round-trip checks").if,
     (s) =>
       (s.find((step) => step.id === "agent_v2")["continue-on-error"] = true),
     (s) =>
