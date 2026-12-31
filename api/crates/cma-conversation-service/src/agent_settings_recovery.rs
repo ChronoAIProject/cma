@@ -1,6 +1,5 @@
 use super::agent_operation_dispatch::{operation_log, runtime_target};
 use super::agent_operation_service::{AgentOperationService, MAX_OPERATION_COMMIT_RETRIES};
-use super::retained_operation_recovery::{retained_recovery, RecoveryAction, ReplayEvidence};
 use super::{
     Agent, AgentOperationError, AgentOperationIntent, AgentOperationRecord, AgentRuntimeInputSender,
     AgentRuntimeTarget, AgentSettings, AgentWorkAuthority,
@@ -8,6 +7,9 @@ use super::{
 use crate::settings_replay::rules::{
     replay_lease, replay_operation, replay_runtime, replay_settings, ReplayOperation, RuntimeBinding,
     SettingFields, WorkerLease,
+};
+use layer2_core::sandbox::retained_operation_recovery::{
+    retained_recovery, RecoveryAction, ReplayEvidence,
 };
 use layer2_core::{agent_ownership::Authority, now_rfc3339};
 use layer3_adapter::ConversationSendOutcome;

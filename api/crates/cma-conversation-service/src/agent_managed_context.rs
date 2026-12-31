@@ -5,13 +5,15 @@ use super::agent_operation_dispatch::{
 };
 use super::agent_operation_service::{operation_store_error, MAX_OPERATION_COMMIT_RETRIES};
 use super::agent_operation_settlement::should_reconnect_after_dispatch;
-use super::retained_operation_recovery::{retained_recovery, RecoveryAction, ReplayEvidence};
 use super::{
     Agent, AgentOperationError, AgentOperationIntent, AgentOperationRecord, AgentOperationService,
     AgentRuntimeInputSender, AgentRuntimeTarget, AgentStatus,
 };
 use crate::agent_ownership::{execution_authority, Authority};
 use crate::{now_rfc3339, AgentId, RuntimeCapability};
+use layer2_core::sandbox::retained_operation_recovery::{
+    retained_recovery, RecoveryAction, ReplayEvidence,
+};
 use layer2_core::sandbox::{confirmed_settings, ReconnectOnDrop};
 use layer3_adapter::owner_protocol::TransportAuthority;
 use layer3_adapter::{AdapterError, ConversationSendOutcome};
