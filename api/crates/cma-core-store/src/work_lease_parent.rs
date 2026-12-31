@@ -3,14 +3,14 @@
 use layer2_core::sandbox::store::SandboxStoreError;
 use layer2_core::sandbox::{Sandbox, SandboxStatus, Workspace};
 use mongodb::{
-    bson::{doc, Document},
+    bson::{doc, Bson, Document},
     ClientSession, Collection,
 };
 
 use crate::{sandbox_storage::signed, worktrees::rules::cas_matched_one, DOCUMENT_SCHEMA_VERSION};
 
 pub mod rules;
-use rules::parent_renewal_allowed;
+use rules::{next_fence_step, parent_renewal_allowed, FenceTerm};
 
 // formal: core — Fence the exact ordinary renewal parent in the caller transaction. | BSON decoder and MongoDB session | Preserve the original cold-create refusal before decode, parent state, signed filter, publication guards and update acknowledgment. Also decided by cma_kit_mongo::integer::signed_value, worktrees::rules::cas_matched_one. | work_lease_parent::rules::parent_renewal_allowed
 pub async fn fence_parent_transaction<E>(
@@ -55,7 +55,23 @@ where
     Ok(true)
 }
 
-// formal: no decision — Render the versioned parent selector and its one-step increment. cma_kit_mongo::integer::signed_value refuses a revision that BSON cannot store.
+// formal: core — Accept a fence that is missing or can still advance, in this order. | BSON Document | Write the proved terms for the named field. | work_lease_parent::rules::next_fence_step
+pub fn advancing_fence(field: &str) -> Vec<Bson> {
+    let term = |term| match term {
+        FenceTerm::Missing => Bson::Document(doc! {(field): {"$exists": false}}),
+        FenceTerm::LongBelow(limit) => {
+            Bson::Document(doc! {(field): {"$type": "long", "$lt": limit}})
+        }
+    };
+    next_fence_step().accepted.map(term).to_vec()
+}
+
+// formal: core — Advance the named fence by the proved step. | BSON Document | Write one `$inc`. | work_lease_parent::rules::next_fence_step
+pub fn fence_increment(field: &str) -> Document {
+    doc! {"$inc": {(field): next_fence_step().step}}
+}
+
+// formal: core — Select the parent at its version and revision while its writer fence can advance. | BSON Document | Refuse a revision that BSON cannot store. Also decided by cma_kit_mongo::integer::signed_value. | work_lease_parent::rules::next_fence_step
 pub fn parent_fence_documents(
     id: &str,
     revision: u64,
@@ -65,11 +81,8 @@ pub fn parent_fence_documents(
     Ok((
         doc! {
             "_id": id, "document_schema_version": DOCUMENT_SCHEMA_VERSION, "revision": revision,
-            "$or": [
-                {"runtime_writer_claim_fence": {"$exists": false}},
-                {"runtime_writer_claim_fence": {"$type": "long", "$lt": i64::MAX}},
-            ],
+            "$or": advancing_fence("runtime_writer_claim_fence"),
         },
-        doc! {"$inc": {"runtime_writer_claim_fence": 1_i64}},
+        fence_increment("runtime_writer_claim_fence"),
     ))
 }

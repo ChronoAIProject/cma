@@ -176,6 +176,37 @@ fn conditions(filter: &Document) -> &Vec<Bson> {
     filter.get_array("$and").unwrap()
 }
 
+#[test]
+fn a_held_claim_keeps_its_exact_document() {
+    let row = workspace_row(&retired_sandbox("sbx_a"));
+    let owner = row.owner.as_str();
+    let date = doc! {"$convert":{"input":"$work_lease_expires_at","to":"date","onError":Bson::Null,"onNull":Bson::Null}};
+    let claim = cma_core_store::work_claim_authority::workspace_claim(&row).unwrap();
+    assert_eq!(
+        conditions(&claim)[0],
+        Bson::Document(doc! {
+            "_id":"wks_a","owner":owner,"record.owner":owner,"work_pending":true,
+            "record.status":"preparing","record.work.lease.holder":"member",
+            "record.work.lease.fence":1_i64,
+            "record.lifecycle.checkpoint_capture":Bson::Null,
+            "$nor":[{"record.lifecycle.retirement_archive.verified":{"$type":"null"}}],
+            "channel_reuse_cleanup_execution":{"$exists":false},
+            "owned_workspace_cleanup_admission_v1":{"$exists":false},
+            "work_lease_expires_at":{"$regex":r"^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$"},
+            "$expr":{"$and":[
+                {"$eq":["$record.work.lease.holder",{"$literal":"member"}]},
+                {"$eq":["$record.work.lease.fence",1_i64]},
+                {"$in":[{"$type":"$record.work.lease.fence"},["int","long"]]},
+                {"$eq":["$record.status",{"$literal":"preparing"}]},
+                {"$eq":["$owner",{"$literal":owner}]},
+                {"$eq":["$record.owner",{"$literal":owner}]},
+                {"$eq":["$work_lease_expires_at","$record.work.lease.expires_at"]},
+                {"$ne":[date.clone(),Bson::Null]},{"$gt":[date,"$$NOW"]},
+            ]},
+        })
+    );
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_workspace_claim_binds_its_row_its_parent_and_nothing_else() {
     let parent_row = retired_sandbox("sbx_a");

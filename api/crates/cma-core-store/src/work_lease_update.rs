@@ -6,7 +6,10 @@ use crate::work_schema::envelope;
 use crate::worktrees::rules::cas_matched_one;
 
 pub mod rules;
-use rules::{acquisition_is_short, retain_work_step, WorkFormatFields};
+use rules::{
+    acquisition_is_short, expiry_source, promotion_plan, retain_work_step, short_term,
+    LeaseIdentity, ValueSource, WorkFormatFields,
+};
 
 pub use layer2_core::sandbox::store::{
     sandbox_content_matches as sandbox_matches, workspace_content_matches as workspace_matches,
@@ -61,7 +64,7 @@ pub async fn with_fence(
 /// Evaluate preservation at the write, including for nontransactional callers.
 /// A different holder/fence or a cleared lease still uses the submitted value;
 /// the caller's acquisition/publication filter remains responsible for authority.
-// formal: core — Render the existing literal replacement and compatibility clauses. | BSON expression builder | Preserve a prior lease only for matching holder/fence and retain historical work until promotion. | work_lease_update::rules::retain_work_step
+// formal: core — Render the existing literal replacement and compatibility clauses. | BSON expression builder | Write the proved source of both expiries and the promotion of a version 3 row. Also decided by work_lease_update::rules::promotion_plan, work_lease_update::rules::retain_work_step. | work_lease_update::rules::expiry_source
 pub fn replacement(fields: Document, versions: OwnRuntimeVersions) -> Vec<Document> {
     let mut update = fields
         .iter()
@@ -73,26 +76,39 @@ pub fn replacement(fields: Document, versions: OwnRuntimeVersions) -> Vec<Docume
         .and_then(|record| record.get_document("work").ok())
         .and_then(|work| work.get_document("lease").ok())
     {
-        let same = doc! {"$and":[
-            {"$eq":["$record.work.lease.holder",{"$literal":lease.get("holder").cloned().unwrap_or(Bson::Null)}]},
-            {"$eq":["$record.work.lease.fence",{"$literal":lease.get("fence").cloned().unwrap_or(Bson::Null)}]},
-        ]};
+        let source = expiry_source();
+        let identity = source.same_claim.map(|field| match field {
+            LeaseIdentity::Holder => doc! {"$eq":["$record.work.lease.holder",{"$literal":lease.get("holder").cloned().unwrap_or(Bson::Null)}]},
+            LeaseIdentity::Fence => doc! {"$eq":["$record.work.lease.fence",{"$literal":lease.get("fence").cloned().unwrap_or(Bson::Null)}]},
+        });
+        let same = doc! {"$and":identity.to_vec()};
         let record = fields.get_document("record").expect("lease has a record");
-        let preserved = doc! {"$mergeObjects":["$$nextRecord",{"work":{
-            "$mergeObjects":["$$nextRecord.work",{"lease":{
-                "$mergeObjects":["$$nextRecord.work.lease",
-                    {"expires_at":"$record.work.lease.expires_at"}]
-            }}]
-        }}]};
+        let next_record = |source| match source {
+            ValueSource::Submitted => Bson::String("$$nextRecord".into()),
+            ValueSource::Stored => Bson::Document(doc! {"$mergeObjects":["$$nextRecord",{"work":{
+                "$mergeObjects":["$$nextRecord.work",{"lease":{
+                    "$mergeObjects":["$$nextRecord.work.lease",
+                        {"expires_at":"$record.work.lease.expires_at"}]
+                }}]
+            }}]}),
+        };
+        let next_expiry = |source| match source {
+            ValueSource::Stored => Bson::String("$work_lease_expires_at".into()),
+            ValueSource::Submitted => Bson::Document(
+                doc! {"$literal":fields.get("work_lease_expires_at").cloned().unwrap_or(Bson::Null)},
+            ),
+        };
         // Bind the payload once so the update does not double the BSON record
         // size merely to select between retaining and completing a claim.
         update.insert(
             "record",
             doc! {"$let":{"vars":{"nextRecord":{"$literal":record.clone()}},
-            "in":{"$cond":[same.clone(),preserved,"$$nextRecord"]}}},
+            "in":{"$cond":[same.clone(),next_record(source.on_same_claim),next_record(source.otherwise)]}}},
         );
-        update.insert("work_lease_expires_at",doc! {"$cond":[same,
-            "$work_lease_expires_at",{"$literal":fields.get("work_lease_expires_at").cloned().unwrap_or(Bson::Null)}]});
+        update.insert(
+            "work_lease_expires_at",
+            doc! {"$cond":[same,next_expiry(source.on_same_claim),next_expiry(source.otherwise)]},
+        );
     }
     if fields
         .get_document("record")
@@ -102,20 +118,22 @@ pub fn replacement(fields: Document, versions: OwnRuntimeVersions) -> Vec<Docume
         let record = update
             .remove("record")
             .expect("work aggregate has a record update");
+        let plan = promotion_plan(
+            versions.migration,
+            versions.image_origin,
+            versions.managed_machine,
+        );
+        let promoted = doc! {"$eq":["$document_schema_version",plan.promoted_version]};
         update.insert("record", doc! {"$let":{"vars":{"next":record},"in":{
-            "$cond":[{"$eq":["$document_schema_version",3_i64]},
-                {"$mergeObjects":["$$next",{"work":{"$mergeObjects":["$$next.work",{"authority_protocol":"renewed_v1"}]}}]},
+            "$cond":[promoted.clone(),
+                {"$mergeObjects":["$$next",{"work":{"$mergeObjects":["$$next.work",{"authority_protocol":plan.protocol}]}}]},
                 "$$next"]
         }}});
         update.insert(
             "document_schema_version",
             doc! {"$cond":[
-            {"$and":[{"$eq":["$document_schema_version",3_i64]},
-                {"$not":[{"$in":[{"$literal":fields.get("document_schema_version").cloned().unwrap_or(Bson::Null)},[
-                    versions.migration,
-                    versions.image_origin,
-                    versions.managed_machine,
-                ]]}]}]},3_i64,
+            {"$and":[promoted,
+                {"$not":[{"$in":[{"$literal":fields.get("document_schema_version").cloned().unwrap_or(Bson::Null)},plan.own_versions.to_vec()]}]}]},plan.promoted_version,
             {"$literal":fields.get("document_schema_version").cloned().unwrap_or(Bson::Null)}]},
         );
     }
@@ -179,7 +197,7 @@ fn preserve_historical_sandbox_work_step(fields: &Document, update: &mut Documen
 
 /// Cap a newly acquired short claim using Mongo time, independently of caller
 /// clock skew. Existing long claims keep their original OFF-mode representation.
-// formal: core — Add the server-clock cap only for the submitted renewed lease protocol. | BSON expression builder | Read the exact string and preserve the original timestamp expression. | work_lease_update::rules::acquisition_is_short
+// formal: core — Add the server-clock cap only for the submitted renewed lease protocol. | BSON expression builder | Read the exact string and write the proved term. Also decided by work_lease_update::rules::short_term. | work_lease_update::rules::acquisition_is_short
 pub fn acquisition(fields: Document, versions: OwnRuntimeVersions) -> Vec<Document> {
     let protocol = fields
         .get_document("record")
@@ -189,9 +207,10 @@ pub fn acquisition(fields: Document, versions: OwnRuntimeVersions) -> Vec<Docume
     let short = acquisition_is_short(protocol);
     let mut update = replacement(fields, versions);
     if short {
+        let term = short_term();
         let deadline = doc! {"$dateToString":{"format":"%Y-%m-%dT%H:%M:%SZ",
-        "date":{"$min":[{"$toDate":"$work_lease_expires_at"},
-            {"$dateAdd":{"startDate":"$$NOW","unit":"second","amount":15_i64}}]},"timezone":"UTC"}};
+        "date":{(term.operator):[{"$toDate":"$work_lease_expires_at"},
+            {"$dateAdd":{"startDate":"$$NOW","unit":"second","amount":term.seconds}}]},"timezone":"UTC"}};
         update.push(doc! {"$set":{"work_lease_expires_at":deadline.clone(),"record.work.lease.expires_at":deadline}});
     }
     update

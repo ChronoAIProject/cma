@@ -8,7 +8,7 @@ use tokio::time::Instant;
 
 use crate::sandbox_storage::{record_bson, retirement_receipt::TRANSACTION_ATTEMPTS, signed};
 use crate::work_claim_authority::{sandbox_claim, without_ledger_maintenance, workspace_claim};
-use crate::work_lease_parent::fence_parent_transaction;
+use crate::work_lease_parent::{advancing_fence, fence_increment, fence_parent_transaction};
 use crate::work_schema::envelope;
 use crate::worktrees::rules::cas_matched_one;
 use crate::CoreStore;
@@ -287,7 +287,7 @@ pub async fn fence_transaction(
         let result = rows
             .update_one(
                 fence_condition(identity),
-                doc! {"$inc":{"work_publication_fence":1_i64}},
+                fence_increment("work_publication_fence"),
             )
             .session(&mut *session)
             .await?;
@@ -342,11 +342,10 @@ pub fn folded_sandbox_fence(sandbox_id: &str) -> Option<Document> {
     Some(fence_condition(sandbox_claim(row).ok()?))
 }
 
-// formal: no decision — Render the claimed row with an accepted version and a fence that can still advance.
+// formal: core — Select the claimed row with an accepted version while its publication fence can advance. | BSON Document | Use the same fence terms as the renewal of a parent. | work_lease_parent::rules::next_fence_step
 fn fence_condition(identity: Document) -> Document {
     doc! {"$and":[identity,{
         "document_schema_version":envelope::versions(),
-        "$or":[{"work_publication_fence":{"$exists":false}},
-            {"work_publication_fence":{"$type":"long","$lt":i64::MAX}}],
+        "$or":advancing_fence("work_publication_fence"),
     }]}
 }

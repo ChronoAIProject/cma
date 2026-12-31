@@ -20,3 +20,26 @@ pub fn parent_renewal_allowed(
         || rotating
         || lifecycle_deferred)
 }
+
+/// One stored fence that a writer may advance.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum FenceTerm {
+    Missing,
+    LongBelow(i64),
+}
+
+/// The row passes when its fence meets one of the terms. The write then adds `step`.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct FenceStep {
+    pub accepted: [FenceTerm; 2],
+    pub step: i64,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures fence_step_rule(result)))]
+pub fn next_fence_step() -> FenceStep {
+    FenceStep {
+        accepted: [FenceTerm::Missing, FenceTerm::LongBelow(i64::MAX)],
+        step: 1,
+    }
+}
