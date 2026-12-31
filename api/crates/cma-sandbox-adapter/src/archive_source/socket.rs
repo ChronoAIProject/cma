@@ -7,7 +7,7 @@ use super::socket_policy::{
 };
 use rustix::{
     fs::{renameat_with, RenameFlags},
-    net::{SocketAddrArg, SocketAddrUnix},
+    net::{addr::SocketAddrArg, SocketAddrUnix},
 };
 use std::{
     ffi::CString,
