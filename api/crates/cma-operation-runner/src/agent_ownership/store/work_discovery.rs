@@ -7,7 +7,9 @@ use crate::agent_ownership::effect_owner_rules::{
 use crate::agent_ownership::member_admission::MemberWriteError;
 use crate::agent_ownership::member_view_rules::page_is_full;
 use crate::agent_ownership::{OwnershipStore, ParentPlacement};
-use crate::discovery::connection_page_has_more;
+use crate::discovery::{
+    connection_page_has_more, connection_page_query_limit, ConnectionPageLimit,
+};
 use cma_types::{AgentId, SandboxId};
 use futures_util::TryStreamExt;
 use mongodb::{
@@ -22,22 +24,21 @@ use uuid::Uuid;
 pub async fn scan_agent_connection_page<Row, StoreError: MemberWriteError>(
     agents: &Collection<Document>,
     filter: Document,
-    requested_limit: u16,
-    row_limit: i64,
+    limit: ConnectionPageLimit,
     mut decode: impl FnMut(&Cursor<Document>) -> Result<Row, StoreError>,
     candidate_key: impl FnOnce(&Row) -> String,
 ) -> Result<(Vec<Row>, Option<String>), StoreError> {
     let mut cursor = agents
         .find(filter)
         .sort(doc! { "_id": 1 })
-        .limit(row_limit)
+        .limit(connection_page_query_limit(&limit))
         .await
         .map_err(failure)?;
     let mut items = Vec::new();
     while cursor.advance().await.map_err(failure)? {
         items.push(decode(&cursor)?);
     }
-    let next = if connection_page_has_more(items.len(), requested_limit) {
+    let next = if connection_page_has_more(items.len(), &limit) {
         items.pop();
         Some(candidate_key(
             items

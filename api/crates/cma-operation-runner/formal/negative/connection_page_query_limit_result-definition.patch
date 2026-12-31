@@ -1,0 +1,7 @@
+--- a/src/discovery_spec.rs
++++ b/src/discovery_spec.rs
+@@ -24,3 +24,3 @@
+ pub open spec fn connection_page_query_limit_result(limit: &ConnectionPageLimit, result: i64) -> bool {
+-    result as int == (admitted_connection_page_size(limit) as int) + 1
++    result as int >= admitted_connection_page_size(limit) as int
+ }

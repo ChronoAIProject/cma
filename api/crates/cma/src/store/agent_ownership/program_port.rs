@@ -89,7 +89,7 @@ impl MongoSandboxStore {
         page: &PageRequest,
         buckets: Option<&[u16]>,
     ) -> Result<Page<AgentConnectionRecoveryCandidate>, SandboxStoreError> {
-        let (buckets, row_limit) = match connection_page_read(page.limit, MAX_PAGE_SIZE, buckets) {
+        let (buckets, limit) = match connection_page_read(page.limit, MAX_PAGE_SIZE, buckets) {
             ConnectionPageRead::Invalid => return Err(SandboxStoreError::InvalidPage),
             ConnectionPageRead::Empty => {
                 return Ok(Page {
@@ -97,7 +97,7 @@ impl MongoSandboxStore {
                     next: None,
                 });
             }
-            ConnectionPageRead::Read { buckets, row_limit } => (buckets, row_limit),
+            ConnectionPageRead::Read { buckets, limit } => (buckets, limit),
         };
         let mut filter = doc! {
             "document_schema_version": { "$in": [1_i64, 2_i64] },
@@ -126,8 +126,7 @@ impl MongoSandboxStore {
         let (items, next) = scan_agent_connection_page(
             &self.agents,
             filter,
-            page.limit,
-            row_limit,
+            limit,
             |cursor| {
                 read.document(cursor.current().as_bytes().len());
                 let validate = || {
