@@ -750,6 +750,7 @@ include!("revive_stop_client.rs");
 
 include!("ownership_client.rs");
 include!("member_turns_client.rs");
+include!("member_write_diagnostics_client.rs");
 include!("member_session_rules_client.rs");
 include!("challenge_rules_client.rs");
 include!("owner_observation_client.rs");
