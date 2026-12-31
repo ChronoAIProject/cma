@@ -21,6 +21,8 @@ mod nyxid;
 #[cfg(feature = "nyxid-standing")]
 pub use nyxid::{NyxIdStandingAnswer, NyxIdStandingClient, NyxIdStandingError};
 
+pub mod storage_rules;
+
 #[cfg(feature = "reporting")]
 mod store;
 #[cfg(feature = "reporting")]

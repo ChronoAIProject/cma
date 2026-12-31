@@ -2,8 +2,12 @@
 
 use super::{
     exhaustion_notice, low_checkpoint, notice_clock_write, observe_answer, observe_hint,
-    pause_episode, refresh_pending, CreditStanding, CreditState, StandingEvidence, StandingRead,
-    StandingUpdate,
+    pause_episode, refresh_pending,
+    storage_rules::{
+        credit_standing_insert_race, credit_standing_number, credit_standing_to_wire,
+        credit_stored_row, EvidenceWire, StandingWire, StateWire,
+    },
+    CreditStanding, StandingEvidence, StandingRead, StandingUpdate,
 };
 use futures_util::TryStreamExt;
 use mongodb::{
@@ -11,7 +15,7 @@ use mongodb::{
     options::{CollectionOptions, ReadConcern, WriteConcern},
     ClientSession, Collection, Database, IndexModel,
 };
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 pub const CREDIT_STANDING_COLLECTION: &str = "account_credit_standing";
 const WRITE_ATTEMPTS: usize = 8;
@@ -77,21 +81,22 @@ struct StandingRow {
     version: i64,
     stop_write: i64,
     pending_refresh: bool,
+    #[serde(with = "StandingWireSerde")]
     standing: StandingWire,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     last_exhaustion_episode: Option<u64>,
 }
 
-#[derive(Debug, Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
-struct StandingWire {
+#[derive(Deserialize, Serialize)]
+#[serde(remote = "StandingWire", rename = "StandingWire", deny_unknown_fields)]
+struct StandingWireSerde {
     highest_revision: u64,
     last: Option<EvidenceWire>,
 }
 
-#[derive(Debug, Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
-struct EvidenceWire {
+#[derive(Deserialize, Serialize)]
+#[serde(remote = "EvidenceWire", rename = "EvidenceWire", deny_unknown_fields)]
+struct EvidenceWireSerde {
     revision: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     restricted_since_revision: Option<u64>,
@@ -99,16 +104,31 @@ struct EvidenceWire {
     exhausted_credit: bool,
     observed_at_ms: u64,
     valid_until_ms: u64,
+    #[serde(with = "StateWireSerde")]
     state: StateWire,
     low: bool,
 }
 
-#[derive(Debug, Deserialize, Serialize)]
-#[serde(rename_all = "snake_case")]
-enum StateWire {
+#[derive(Deserialize, Serialize)]
+#[serde(remote = "StateWire", rename = "StateWire", rename_all = "snake_case")]
+enum StateWireSerde {
     NotBilled,
     Normal,
     Restricted,
+}
+
+impl Serialize for EvidenceWire {
+    // formal: no decision — Encode the exact stored evidence fields through the Serde definition.
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        EvidenceWireSerde::serialize(self, serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for EvidenceWire {
+    // formal: no decision — Decode the exact stored evidence fields through the Serde definition.
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        EvidenceWireSerde::deserialize(deserializer)
+    }
 }
 
 impl CreditStandingStore {
@@ -535,7 +555,7 @@ impl CreditStandingStore {
             version,
             stop_write,
             pending_refresh: refresh_pending(next),
-            standing: next.into(),
+            standing: credit_standing_to_wire(next),
             last_exhaustion_episode,
         };
         let write = self.rows.replace_one(guard, row).upsert(previous.is_none());
@@ -546,70 +566,36 @@ impl CreditStandingStore {
         match result {
             Ok(result) => Ok(result.matched_count == 1 || result.upserted_id.is_some()),
             // MongoDB DuplicateKey, Error Codes reference. Another first writer won.
-            Err(error) if previous.is_none() && duplicate_key(&error) => Ok(false),
+            Err(error) if duplicate_key(previous.is_none(), error.kind.as_ref()) => Ok(false),
             Err(error) => Err(CreditStandingStoreError::Driver(error)),
         }
     }
 }
 
 impl StandingRow {
+    // formal: core — Compare the serialized BSON key before qualifying the signed coordinates and retained standing. | credit_standing::storage_rules::credit_stored_row
     fn read(&self, key: &Document) -> Result<CreditStanding, CreditStandingStoreError> {
         let actual = mongodb::bson::serialize_to_document(&self.key)
             .map_err(|_| CreditStandingStoreError::Invalid)?;
-        if actual != *key || self.version <= 0 || self.stop_write < 0 {
-            return Err(CreditStandingStoreError::Invalid);
-        }
-        Ok(CreditStanding {
-            highest_revision: self.standing.highest_revision,
-            last: self.standing.last.as_ref().map(StandingEvidence::from),
-        })
+        credit_stored_row(actual == *key, self.version, self.stop_write, &self.standing)
+            .ok_or(CreditStandingStoreError::Invalid)
     }
 }
 
-impl From<&EvidenceWire> for StandingEvidence {
-    fn from(evidence: &EvidenceWire) -> Self {
-        Self {
-            revision: evidence.revision,
-            restricted_since_revision: evidence.restricted_since_revision,
-            exhausted_credit: evidence.exhausted_credit,
-            observed_at_ms: evidence.observed_at_ms,
-            valid_until_ms: evidence.valid_until_ms,
-            state: match evidence.state {
-                StateWire::NotBilled => CreditState::NotBilled,
-                StateWire::Normal => CreditState::Normal,
-                StateWire::Restricted => CreditState::Restricted,
-            },
-            low: evidence.low,
-        }
-    }
-}
-
-impl From<CreditStanding> for StandingWire {
-    fn from(standing: CreditStanding) -> Self {
-        Self {
-            highest_revision: standing.highest_revision,
-            last: standing.last.map(|evidence| EvidenceWire {
-                revision: evidence.revision,
-                restricted_since_revision: evidence.restricted_since_revision,
-                exhausted_credit: evidence.exhausted_credit,
-                observed_at_ms: evidence.observed_at_ms,
-                valid_until_ms: evidence.valid_until_ms,
-                state: match evidence.state {
-                    CreditState::NotBilled => StateWire::NotBilled,
-                    CreditState::Normal => StateWire::Normal,
-                    CreditState::Restricted => StateWire::Restricted,
-                },
-                low: evidence.low,
-            }),
-        }
-    }
-}
-
+// formal: core — Use the exact signed BSON number for a valid stored coordinate. | credit_standing::storage_rules::credit_standing_number
 fn mongo_number(value: u64) -> Result<i64, CreditStandingStoreError> {
-    i64::try_from(value).map_err(|_| CreditStandingStoreError::Invalid)
+    credit_standing_number(value).ok_or(CreditStandingStoreError::Invalid)
 }
 
-fn duplicate_key(error: &mongodb::error::Error) -> bool {
+// formal: core — Project only the driver's write-error subtype before qualifying a first-insert race. | credit_standing::storage_rules::credit_standing_insert_race
+fn duplicate_key(inserting: bool, kind: &mongodb::error::ErrorKind) -> bool {
     use mongodb::error::{ErrorKind, WriteFailure};
-    matches!(error.kind.as_ref(), ErrorKind::Write(WriteFailure::WriteError(error)) if error.code == 11000)
+    let write_error_code = match kind {
+        ErrorKind::Write(WriteFailure::WriteError(error)) => Some(error.code),
+        _ => None,
+    };
+    credit_standing_insert_race(inserting, write_error_code)
 }
+
+#[cfg(test)]
+mod storage_boundary_tests;

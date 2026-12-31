@@ -1,0 +1,6 @@
+--- a/src/credit_standing/storage_rules_spec.rs
++++ b/src/credit_standing/storage_rules_spec.rs
+@@ -16,2 +16,1 @@
+-    standing.highest_revision == wire.highest_revision
+-        && match (standing.last, &wire.last) {
++    match (standing.last, &wire.last) {
