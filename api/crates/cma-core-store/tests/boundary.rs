@@ -1221,3 +1221,6 @@ mod image_update_ingress;
 
 #[path = "boundary/image_update_permit.rs"]
 mod image_update_permit;
+
+#[path = "boundary/sandbox_collections.rs"]
+mod sandbox_collections;

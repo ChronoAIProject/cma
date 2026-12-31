@@ -856,3 +856,5 @@ mod workspace_removal_child_finality_client;
 mod image_update_ingress_client;
 
 mod image_update_permit_client;
+
+mod sandbox_collections_client;
