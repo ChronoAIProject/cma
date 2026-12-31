@@ -71,4 +71,12 @@ pub open spec fn capability_projection<I: Iterator<Item = Capability>>(
 pub open spec fn grant_slice_rule(values: &GrantValues, result: &[Capability]) -> bool {
     result@ == occupied_grants(values)
 }
+
+pub open spec fn grant_owned_prefix_rule(
+    values: &GrantValues, parts: ([Capability; ALL.len()], usize),
+) -> bool {
+    &&& parts.1 == occupied_grants(values).len()
+    &&& parts.1 <= ALL.len()
+    &&& parts.0@.take(parts.1 as int) == occupied_grants(values)
+}
 }
