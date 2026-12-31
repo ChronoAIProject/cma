@@ -1,4 +1,5 @@
 use super::lifecycle_execution_support::invalid_execution;
+use super::service_access::service_access_rotation_required;
 use super::{
     RuntimeBinding, Sandbox, SandboxCredentialAuthority, SandboxModelError, SandboxStatus,
 };
@@ -8,14 +9,12 @@ use cma_types::content_digest;
 use cma_types::seconds_from_rfc3339;
 
 impl<Request: ProviderRequest> Sandbox<Request> {
+    // formal: core — Use the existing approved floor and the observed generation. | sandbox::service_access::rules::service_access_rotation_required
     pub fn needs_service_access_credential(&self) -> bool {
-        let floor = self.credential.service_access_generation_floor();
-        floor > 0
-            && self
-                .credential
-                .current
-                .as_ref()
-                .is_none_or(|current| current.generation <= floor)
+        service_access_rotation_required(
+            self.credential.service_access_generation_floor(),
+            self.credential.current.as_ref().map(|current| current.generation),
+        )
     }
 
     /// Publish a confirmed live delivery under the store's captured-generation guard.

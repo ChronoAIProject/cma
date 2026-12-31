@@ -1,0 +1,8 @@
+--- a/src/sandbox/service_access/rules.rs
++++ b/src/sandbox/service_access/rules.rs
+@@ -24,4 +24,4 @@
+ ))]
+ pub fn service_access_rotation_required(floor: u64, current: Option<u64>) -> bool {
+-    floor > 0 && !matches!(current, Some(generation) if generation > floor)
++    floor > 1 && !matches!(current, Some(generation) if generation > floor)
+ }

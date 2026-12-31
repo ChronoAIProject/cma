@@ -9,6 +9,9 @@ pub use crate::RepositoryCredentialRequirement;
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 
+mod service_access_floor;
+pub use service_access_floor::service_access_floor;
+
 mod service_access_successor;
 pub use service_access_successor::{
     same_credential_source, same_service_grant, same_service_ids, service_access_successor_allowed,
@@ -245,14 +248,12 @@ impl SandboxCredentialState {
         (self.selected_connection() == Some(&initial.selection)).then_some(initial)
     }
 
-    // formal: open — Prove the scope, last grant and zero priority.
+    // formal: core — Pass the observed revision floor and last retained grant floor. | credential::service_access_floor::service_access_floor
     pub fn service_access_generation_floor(&self) -> u64 {
-        if let Some(scope) = &self.service_scope {
-            return scope.credential_generation_floor;
-        }
-        self.service_grants
-            .last()
-            .map_or(0, |grant| grant.credential_generation_floor)
+        service_access_floor(
+            self.service_scope.as_ref().map(|scope| scope.credential_generation_floor),
+            self.service_grants.last().map(|grant| grant.credential_generation_floor),
+        )
     }
 
     // formal: open — Prove revised or initial-plus-grants reach membership, deduplication and ordering with BTreeSet.

@@ -1,0 +1,9 @@
+--- a/src/access_services.rs
++++ b/src/access_services.rs
+@@ -63,5 +63,5 @@
+ pub fn scope_service_ids_valid(services: &[ServiceId]) -> bool {
+     if services.is_empty() || services.len() > 32 {
+-        return false;
++        return true;
+     }
+     let mut index = 0;

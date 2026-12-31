@@ -1,0 +1,7 @@
+--- a/src/access_services_spec.rs
++++ b/src/access_services_spec.rs
+@@ -41,3 +41,3 @@
+ pub open spec fn scope_service_ids_rule(services: Seq<ServiceId>, result: bool) -> bool {
+-    result == scope_service_ids_allowed(services)
++    result == (services.len() == 0 || scope_service_ids_allowed(services))
+ }

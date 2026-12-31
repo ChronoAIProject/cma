@@ -52,6 +52,20 @@ fn ordinary_save_preserves_ordered_service_authority() {
         revoke_debt: Vec::new(),
         sign_in: SandboxSignInState::NotRequired,
     };
+    assert_eq!(original.service_access_generation_floor(), 7);
+    let mut legacy = original.clone();
+    legacy.service_scope = None;
+    assert_eq!(legacy.service_access_generation_floor(), 5);
+    let mut later_grant = legacy.service_grants[0].clone();
+    later_grant.credential_generation_floor = 6;
+    legacy.service_grants.push(later_grant);
+    assert_eq!(legacy.service_access_generation_floor(), 6);
+    let mut zero_scope = original.clone();
+    zero_scope.service_scope.as_mut().unwrap().credential_generation_floor = 0;
+    assert_eq!(zero_scope.service_access_generation_floor(), 0);
+    legacy.service_grants.clear();
+    assert_eq!(legacy.service_access_generation_floor(), 0);
+
     let mut next = original.clone();
     next.key_generation = 9;
     next.delivered = true;
