@@ -159,3 +159,41 @@ fn operation_record_validation_keeps_evidence_refusal_order() {
         assert_eq!(row.validate(), bad_evidence);
     }
 }
+
+#[test]
+fn operation_confirmations_keep_the_original_stamps_and_refusals() {
+    let mut write = send();
+    write.require_recovery(ambiguous()).unwrap();
+    assert_eq!(
+        write.mark_write_confirmed("invalid".into()),
+        Err(SandboxModelError::invalid_value("agent.operation"))
+    );
+    assert_eq!(write.state, AgentOperationDelivery::WriteConfirmed);
+    assert_eq!(write.write_confirmed_at.as_deref(), Some("invalid"));
+    assert_eq!(write.execution_observed_at, None);
+    assert_eq!(write.failed_at, None);
+    assert_eq!(write.failure, None);
+    let prior = write.clone();
+    assert_eq!(
+        write.mark_write_confirmed(LATER.into()),
+        Err(SandboxModelError::invalid_value("agent.operation.write"))
+    );
+    assert_eq!(write, prior);
+
+    let mut observed = send();
+    observed.mark_write_confirmed(FIRST.into()).unwrap();
+    observed.mark_execution_observed(LATER.into()).unwrap();
+    assert_eq!(observed.state, AgentOperationDelivery::ExecutionObserved);
+    assert_eq!(observed.execution_observed_at.as_deref(), Some(LATER));
+    assert_eq!(observed.write_confirmed_at.as_deref(), Some(FIRST));
+    assert_eq!(observed.failed_at, None);
+    assert_eq!(observed.failure, None);
+    let prior = observed.clone();
+    assert_eq!(
+        observed.mark_execution_observed(FIRST.into()),
+        Err(SandboxModelError::invalid_value(
+            "agent.operation.execution"
+        ))
+    );
+    assert_eq!(observed, prior);
+}

@@ -14,6 +14,7 @@ use crate::agent_operation_delivery::{
 use crate::agent_setting_record::AgentSettings;
 
 pub mod admission;
+pub mod confirmation;
 pub mod failure;
 pub mod intent_text;
 pub mod intent_validation;
@@ -239,27 +240,29 @@ impl AgentOperationRecord {
         })
     }
 
-    // formal: open — permits_operation_delivery proves admission; prove the exact update and validation order.
+    // formal: core — Apply checked write custody and the original write stamp before validation. | agent_operation::confirmation::confirm_operation_delivery
     pub fn mark_write_confirmed(&mut self, at: String) -> Result<(), SandboxModelError> {
-        if !permits_operation_delivery(self.state, OperationDeliveryAction::ConfirmWrite) {
-            return Err(SandboxModelError::invalid_value("agent.operation.write"));
-        }
-        self.clear_failure();
-        self.state = AgentOperationDelivery::WriteConfirmed;
-        self.write_confirmed_at = Some(at);
+        confirmation::confirm_operation_delivery(
+            confirmation::OperationConfirmation::Write,
+            &mut self.state,
+            &mut self.write_confirmed_at,
+            &mut self.failed_at,
+            &mut self.failure,
+            at,
+        )?;
         self.validate()
     }
 
-    // formal: open — permits_operation_delivery proves admission; prove the exact update and validation order.
+    // formal: core — Apply checked execution custody and the original execution stamp before validation. | agent_operation::confirmation::confirm_operation_delivery
     pub fn mark_execution_observed(&mut self, at: String) -> Result<(), SandboxModelError> {
-        if !permits_operation_delivery(self.state, OperationDeliveryAction::ObserveExecution) {
-            return Err(SandboxModelError::invalid_value(
-                "agent.operation.execution",
-            ));
-        }
-        self.clear_failure();
-        self.state = AgentOperationDelivery::ExecutionObserved;
-        self.execution_observed_at = Some(at);
+        confirmation::confirm_operation_delivery(
+            confirmation::OperationConfirmation::Execution,
+            &mut self.state,
+            &mut self.execution_observed_at,
+            &mut self.failed_at,
+            &mut self.failure,
+            at,
+        )?;
         self.validate()
     }
 
@@ -351,11 +354,6 @@ impl AgentOperationRecord {
             .ok_or_else(|| SandboxModelError::invalid_value("agent.operation.state"))
     }
 
-    // formal: no decision — Clear both failure fields without reading the record.
-    fn clear_failure(&mut self) {
-        self.failed_at = None;
-        self.failure = None;
-    }
 }
 
 // formal: core — Check the retained digest with the shared lowercase hexadecimal rule. | agent_operation::admission::valid_operation_digest
