@@ -13,11 +13,12 @@ async fn protocol_extraction_keeps_both_served_openapi_documents_byte_identical(
     // guide to owner links, the complete service list of an approval, and the
     // optional Sandbox credential renewal notice in the detail and event schemas.
     // Include the optional warning for a retained Agent settings choice.
+    // The full document also includes the Notifications routes.
     for (path, baseline_size, baseline_sha256) in [
         (
             "/openapi.json",
-            652_642,
-            "4b5b38958e2166ea851960c189ccee7ebad974fe88bc2388dc278a4232321bd9",
+            666_314,
+            "6574a1f2d5dd4989f55198916e515e6af506829fb4314b5c51c15253963f7c34",
         ),
         (
             "/agent-manager/openapi.json",
