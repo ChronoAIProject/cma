@@ -49,6 +49,7 @@ pub open spec fn restart_dispatch_permit_rule<L, C, F: FnOnce() -> bool, G: FnOn
     }
 }
 
+#[verifier::prophetic]
 pub open spec fn restart_dispatch_step_rule<'a, T, F: Fn(&'a T, &'a T) -> bool>(
     recorded: Option<&'a T>,
     requested: &'a T,

@@ -112,7 +112,11 @@ pub fn stop_authority(fence: u64) -> Option<u64> {
 // Rule — A reservation holds the Agent for one lease from now, and never for less than before.
 #[cfg_attr(verus_keep_ghost, verus_spec(until => ensures restart_rollback_until_rule(now_ms, lease_ms, held_ms, until)))]
 pub fn reserved_until(now_ms: i64, lease_ms: i64, held_ms: i64) -> i64 {
-    let until = now_ms.saturating_add(lease_ms);
+    let until = match now_ms.checked_add(lease_ms) {
+        Some(until) => until,
+        None if lease_ms < 0 => i64::MIN,
+        None => i64::MAX,
+    };
     if until > held_ms {
         until
     } else {
