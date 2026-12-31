@@ -1,7 +1,7 @@
 --- a/src/agent_admission_rules.rs
 +++ b/src/agent_admission_rules.rs
-@@ -126,3 +126,3 @@
-         | FoldedAdmission::Failed { reservation_attempted: Some(false), .. } => Ok(None),
+@@ -131,3 +131,3 @@
+         } => Ok(None),
 -        FoldedAdmission::Failed { error, .. } => Err(error),
 +        FoldedAdmission::Failed { .. } => Ok(None),
      }
