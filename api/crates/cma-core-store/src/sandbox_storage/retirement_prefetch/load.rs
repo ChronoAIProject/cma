@@ -10,9 +10,10 @@ use super::{budget_keys_expr, decode_raw_batch, legacy_log_tail_lookup, sandbox_
 use crate::agent_commands::records::UNFINISHED;
 use crate::agent_log_segments::{AUDITS, HEADS, PROJECTIONS, SEGMENTS};
 use crate::agent_log_storage::ACTIVE_PROOFS;
+use crate::core_store::WORKSPACES;
 use crate::operation_claims::{folded_retirement::claim_id_bson, OPERATIONS as OPERATION_CLAIMS};
 use crate::sandbox_transactions::ApplyError;
-use crate::{CoreStore, AGENTS, AGENT_COMMANDS, AGENT_COMMAND_ORDERS, WORKSPACES};
+use crate::{CoreStore, AGENTS, AGENT_COMMANDS, AGENT_COMMAND_ORDERS};
 use layer2_core::sandbox::store::SandboxStoreError;
 use layer2_core::{OperationClaim, SandboxId, SubjectId};
 use mongodb::bson::{doc, Bson, Document, RawDocumentBuf};
