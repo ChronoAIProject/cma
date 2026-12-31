@@ -1,8 +1,6 @@
 --- a/src/agent_operation_kind_spec.rs
 +++ b/src/agent_operation_kind_spec.rs
-@@ -4,11 +4,11 @@
-     match intent {
-         AgentOperationIntent::RefreshContext { .. } => kind is RefreshContext,
+@@ -6,7 +6,7 @@
          AgentOperationIntent::UpdateSettings { .. } => kind is UpdateSettings,
          AgentOperationIntent::SendMessage { .. } => kind is SendMessage,
          AgentOperationIntent::Steer { .. } => kind is Steer,
@@ -11,5 +9,3 @@
          AgentOperationIntent::AnswerApproval { .. } => kind is AnswerApproval,
      }
  }
-
- } // verus!
