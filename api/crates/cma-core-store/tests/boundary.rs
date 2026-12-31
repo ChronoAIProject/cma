@@ -1306,6 +1306,8 @@ mod operation_phase;
 mod phase_write;
 #[path = "boundary/receiver_incarnation.rs"]
 mod receiver_incarnation;
+#[path = "boundary/sandbox_operation_claims.rs"]
+mod sandbox_operation_claims;
 
 #[path = "boundary/delete_offline_path.rs"]
 mod delete_offline_path;

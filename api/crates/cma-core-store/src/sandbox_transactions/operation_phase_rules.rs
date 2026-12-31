@@ -32,7 +32,7 @@ pub fn fence_refusal<T>(fence: FenceCheck) -> Option<Confirmed<T>> {
 
 /// Rule — A claim whose exact row was not found is never confirmed, also when its fence is still current.
 #[cfg_attr(verus_keep_ghost, verus_spec(refused => ensures missing_claim_rule(fence, refused)))]
-pub fn missing_claim(fence: FenceCheck) -> Confirmed<()> {
+pub fn missing_claim<T>(fence: FenceCheck) -> Confirmed<T> {
     match fence {
         FenceCheck::StaleFence => Confirmed::StaleFence,
         FenceCheck::Current | FenceCheck::Superseded => Confirmed::Superseded,

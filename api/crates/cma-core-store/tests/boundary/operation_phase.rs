@@ -52,7 +52,7 @@ impl Unanswered {
         self.measured.outcomes()
     }
 
-    fn phases(&self) -> SandboxPhases<'_, Self> {
+    pub(super) fn phases(&self) -> SandboxPhases<'_, Self> {
         SandboxPhases {
             store: self,
             status: "reviving",
@@ -223,7 +223,7 @@ async fn refreshed_custody_of_a_successor_is_not_reused() {
 #[test]
 fn a_lost_fence_keeps_its_reason() {
     for (fence, refusal, claim) in [
-        (FenceCheck::Current, None, Confirmed::Superseded),
+        (FenceCheck::Current, None, Confirmed::<()>::Superseded),
         (
             FenceCheck::StaleFence,
             Some(Confirmed::<()>::StaleFence),

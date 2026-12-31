@@ -1,0 +1,221 @@
+//! Rules for claiming, renewing and releasing one held operation.
+
+use cma_kit_mongo::guarded::PreemptionOutcome;
+use cma_operation_runner::fenced_timeout::Confirmed;
+use cma_sandbox_domain::{lease::MajorOpKind, OpExecPhase};
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+
+#[cfg(verus_keep_ghost)]
+include!("operation_claim_rules_spec.rs");
+
+/// Why a member may claim an operation that a lease still names.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ClaimPolicy {
+    Expired,
+    TerminatedOwner,
+    Unclaimed,
+}
+
+/// Whose reservation of a Create's credential dispatch may be ruled lost.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LostIssuance {
+    /// Claim qualification after takeover: only a predecessor's reservation, so
+    /// the claimant's own dispatch is never ruled on while it may be in flight.
+    Predecessor,
+    /// The caller's issuance call for this attempt has returned: no attempt
+    /// still holds the dispatch, whoever reserved it.
+    Settled,
+}
+
+/// Rule — The death of a holder admits only another member. An unowned operation admits only a named member.
+#[cfg_attr(verus_keep_ghost, verus_spec(admitted => ensures claim_policy_rule(policy, holder, member, admitted)))]
+pub fn claim_policy_admits(policy: ClaimPolicy, holder: &str, member: &str) -> bool {
+    match policy {
+        ClaimPolicy::Expired => true,
+        ClaimPolicy::TerminatedOwner => member != holder,
+        ClaimPolicy::Unclaimed => holder == "unclaimed" && member != "unclaimed",
+    }
+}
+
+/// Rule — The holder claims under its own epoch and another member under a higher one. A claim without a member has no custody.
+#[cfg_attr(verus_keep_ghost, verus_spec(admitted => ensures claim_custody_rule(holder, member, held_epoch, epoch, admitted)))]
+pub fn claim_custody_admitted(holder: &str, member: &str, held_epoch: u64, epoch: u64) -> bool {
+    if member.is_empty() {
+        return false;
+    }
+    if member == holder {
+        epoch == held_epoch
+    } else {
+        epoch > held_epoch
+    }
+}
+
+/// Rule — Only a claim by reason of expiry waits until the lease has run out.
+#[cfg_attr(verus_keep_ghost, verus_spec(cutoff => ensures claim_cutoff_rule(policy, now_ms, cutoff)))]
+pub fn claim_cutoff(policy: ClaimPolicy, now_ms: i64) -> Option<i64> {
+    match policy {
+        ClaimPolicy::Expired => Some(now_ms),
+        ClaimPolicy::TerminatedOwner | ClaimPolicy::Unclaimed => None,
+    }
+}
+
+/// Rule — Only a claim by reason of death reads the termination of the holder.
+#[cfg_attr(verus_keep_ghost, verus_spec(holder_read => ensures claim_termination_rule(policy, holder, holder_read)))]
+pub fn claim_termination<'a>(policy: ClaimPolicy, holder: &'a str) -> Option<&'a str> {
+    match policy {
+        ClaimPolicy::TerminatedOwner => Some(holder),
+        ClaimPolicy::Expired | ClaimPolicy::Unclaimed => None,
+    }
+}
+
+/// Rule — A member without a name has no termination to read.
+#[cfg_attr(verus_keep_ghost, verus_spec(named => ensures named_member_rule(member, named)))]
+pub fn named_member<'a>(member: &'a str) -> Option<&'a str> {
+    if member.is_empty() {
+        None
+    } else {
+        Some(member)
+    }
+}
+
+/// How the claimed lease follows the held one.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum LeaseClaim {
+    Reacquire,
+    TakeOver,
+}
+
+/// Rule — The holder reacquires its own lease. Another member takes it over.
+#[cfg_attr(verus_keep_ghost, verus_spec(claim => ensures lease_claim_rule(holder, member, claim)))]
+pub fn lease_claim(holder: &str, member: &str) -> LeaseClaim {
+    if member == holder {
+        LeaseClaim::Reacquire
+    } else {
+        LeaseClaim::TakeOver
+    }
+}
+
+/// Rule — An operation without an owner epoch stays without one. The holder keeps its epoch. Another member starts above every reservation of the row.
+#[cfg_attr(verus_keep_ghost, verus_spec(claimed =>
+    requires held_epoch != 0 && member@ != holder@ ==> after_reservations.requires((epoch,)),
+    ensures claimed_epoch_rule(held_epoch, holder, member, epoch, after_reservations, claimed)
+))]
+pub fn claimed_epoch<E>(
+    held_epoch: u64,
+    holder: &str,
+    member: &str,
+    epoch: u64,
+    after_reservations: impl FnOnce(u64) -> Result<u64, E>,
+) -> Result<u64, E> {
+    if held_epoch == 0 {
+        Ok(0)
+    } else if member == holder {
+        Ok(epoch)
+    } else {
+        after_reservations(epoch)
+    }
+}
+
+/// The store wrote another fence than the one of the claimed lease.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub struct OtherFence;
+
+/// Rule — A claim is confirmed only when the store wrote exactly the fence of its lease.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures claimed_fence_rule(outcome, fence, successor, result)))]
+pub fn claimed_fence<T>(
+    outcome: PreemptionOutcome,
+    fence: u64,
+    successor: T,
+) -> Result<Confirmed<T>, OtherFence> {
+    match outcome {
+        PreemptionOutcome::Applied { fence: written } => {
+            if written == fence {
+                Ok(Confirmed::Applied(successor))
+            } else {
+                Err(OtherFence)
+            }
+        }
+        PreemptionOutcome::StaleFence => Ok(Confirmed::StaleFence),
+        PreemptionOutcome::Superseded => Ok(Confirmed::Superseded),
+    }
+}
+
+/// Rule — An executing lease is never renewed beyond its deadline, and a renewal must be longer than the held lease.
+#[cfg_attr(verus_keep_ghost, verus_spec(until => ensures renewed_until_rule(phase, renewed_ms, held_ms, deadline_ms, until)))]
+pub fn renewed_until(
+    phase: OpExecPhase,
+    renewed_ms: i64,
+    held_ms: i64,
+    deadline_ms: i64,
+) -> Option<i64> {
+    let until = match phase {
+        OpExecPhase::Executing if deadline_ms < renewed_ms => deadline_ms,
+        OpExecPhase::Executing | OpExecPhase::FencingRollback => renewed_ms,
+    };
+    if until <= held_ms {
+        None
+    } else {
+        Some(until)
+    }
+}
+
+/// Rule — A renewal is confirmed only by the same operation with a lease that is at least as long.
+#[cfg_attr(verus_keep_ghost, verus_spec(confirmed =>
+    requires same.requires((&stored,)),
+    ensures confirmed_renewal_rule(stored, stored_ms, renewed_ms, same, confirmed)
+))]
+pub fn confirmed_renewal<R>(
+    stored: R,
+    stored_ms: i64,
+    renewed_ms: i64,
+    same: impl FnOnce(&R) -> bool,
+) -> Option<R> {
+    if same(&stored) && stored_ms >= renewed_ms {
+        Some(stored)
+    } else {
+        None
+    }
+}
+
+/// Rule — Only a Sandbox operation with a named holder gives up its lease.
+#[cfg_attr(verus_keep_ghost, verus_spec(admitted => ensures lease_release_rule(is_sandbox, holder, admitted)))]
+pub fn lease_release_admitted(is_sandbox: bool, holder: &str) -> bool {
+    is_sandbox && !holder.is_empty()
+}
+
+/// Rule — An executing attempt also releases a rollback that began meanwhile. A rollback releases only itself.
+#[cfg_attr(verus_keep_ghost, verus_spec(phases => ensures released_phases_rule(phase, phases@)))]
+pub fn released_phases(phase: OpExecPhase) -> Vec<OpExecPhase> {
+    let mut phases = Vec::new();
+    if matches!(phase, OpExecPhase::Executing) {
+        phases.push(OpExecPhase::Executing);
+    }
+    phases.push(OpExecPhase::FencingRollback);
+    phases
+}
+
+/// Rule — A lost credential dispatch rolls back only an executing Create. A predecessor's dispatch needs a claimed pool Sandbox and a later fence.
+#[cfg_attr(verus_keep_ghost, verus_spec(admitted => ensures lost_issuance_rule(lost, kind, phase, fence, origin, admitted)))]
+pub fn lost_issuance_admitted(
+    lost: LostIssuance,
+    kind: MajorOpKind,
+    phase: OpExecPhase,
+    fence: u64,
+    origin: u64,
+) -> bool {
+    let create = match lost {
+        LostIssuance::Predecessor => {
+            matches!(kind, MajorOpKind::ClaimPreparedSandbox) && fence > origin
+        }
+        LostIssuance::Settled => matches!(
+            kind,
+            MajorOpKind::ProvisionSandbox | MajorOpKind::ClaimPreparedSandbox
+        ),
+    };
+    create && matches!(phase, OpExecPhase::Executing)
+}

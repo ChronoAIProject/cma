@@ -18,6 +18,9 @@ pub mod launch_repair_receipt;
 pub mod lost_revive;
 #[doc(hidden)]
 pub mod lost_revive_rules;
+#[doc(hidden)]
+pub mod operation_claim_rules;
+pub mod operation_claims;
 pub mod operation_phase;
 #[doc(hidden)]
 pub mod operation_phase_rules;

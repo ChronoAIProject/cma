@@ -27,8 +27,8 @@ verus! {
     }
 
     pub fn a_missing_row_confirms_no_claim() {
-        let current = missing_claim(FenceCheck::Current);
-        let stale = missing_claim(FenceCheck::StaleFence);
+        let current = missing_claim::<u64>(FenceCheck::Current);
+        let stale = missing_claim::<u64>(FenceCheck::StaleFence);
         assert(current is Superseded && stale is StaleFence); // checks missing_claim_rule with operation_phase_client::a_missing_row_confirms_no_claim in operation_phase::a_lost_fence_keeps_its_reason
     }
 

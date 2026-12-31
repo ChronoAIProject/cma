@@ -152,8 +152,7 @@ pub(super) mod launch_grant_repair {
     }
 }
 
-mod operation_claims;
-pub(crate) use operation_claims::{LostIssuance, OwnedLeaseRenewal};
+pub(super) mod takeover_guards;
 
 use super::abort_attempt;
 use crate::telemetry::work::lifecycle::{

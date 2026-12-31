@@ -38,10 +38,12 @@ type LaunchRepairReceipt = RepairReceipt<crate::store::outbox_debts::GuardRef>;
 mod launch_repair_tests;
 pub(in crate::store) mod repository_failure;
 mod sandbox_save;
+pub(crate) use cma_core_store::sandbox_transactions::operation_claims::{
+    LostIssuance, OwnedLeaseRenewal,
+};
 pub(in crate::store) use cma_core_store::sandbox_transactions::phase_write::abort_attempt;
 pub(in crate::store) use commit::operation_completion::SandboxTerminalWrite;
 pub(in crate::store) use commit::settled_revive_mint;
-pub(crate) use commit::{LostIssuance, OwnedLeaseRenewal};
 pub(in crate::store) use phase_store::MongoSandboxPhases;
 
 // formal: open — Keep cross-owner reconciliation in CMA with the existing snapshot and receipt-specific decisions.
@@ -248,7 +250,8 @@ mod phase_store {
     };
     use cma_core_store::guarded::{GuardedWriteError, TransitionOutcome};
     use cma_core_store::sandbox_transactions::{
-        operation_phase::{MeasuredPhase, SandboxPhaseStore, SandboxPhases},
+        operation_claims::ClaimStore,
+        operation_phase::{MeasuredPhase, RollbackMarker, SandboxPhaseStore, SandboxPhases},
         phase_write::{PhaseWrite, TransactionMeasurement},
         phase_write_rules::MeasuredOutcome,
         receiver_incarnation::{ReceiverIncarnation, ReceiverIncarnationTarget, ReceiverStore},
@@ -361,6 +364,27 @@ mod phase_store {
 
         fn persisted_status(kind: MajorOpKind) -> Result<SandboxStatus, SandboxStoreError> {
             crate::sandbox::worker::execution::persisted_sandbox_status(kind)
+        }
+    }
+
+    impl ClaimStore for MongoSandboxStore {
+        const MEMBERS: &'static str = crate::store::agent_ownership::MEMBERS;
+
+        fn terminated_member() -> Document {
+            crate::store::agent_ownership::terminated_incarnation_filter()
+        }
+
+        fn rollback_lost_issuance<'a>(
+            phases: &'a SandboxPhases<'a, Self>,
+            ctx: &'a OperationContext,
+            session: &'a mut ClientSession,
+            lost: LostIssuance,
+        ) -> BoxFuture<'a, Result<Confirmed<RollbackMarker>, ApplyError>> {
+            Box::pin(
+                commit::takeover_guards::apply_lost_create_issuance_rollback(
+                    phases, ctx, session, lost,
+                ),
+            )
         }
     }
 
