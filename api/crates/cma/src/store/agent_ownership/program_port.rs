@@ -16,13 +16,20 @@ use cma_operation_runner::agent_ownership::{
     membership_lifecycle::LifecycleCollections,
     store::{
         member_view::{check_member_pair, observe_member_page, observed_owners, Unobserved},
+        work_discovery::{scan_agent_connection_page, scan_owned_agent_work},
         FenceRefusal, MemberWrite, OwnershipSession,
     },
 };
+use cma_operation_runner::discovery::{connection_page_read, ConnectionPageRead};
 use layer2_core::binding_diagnostics::{
     BindingDiagnosticsError, MAX_HOLDS_PER_REPORTER, MAX_REPORTERS,
 };
-use layer2_core::sandbox::agent_io::InterruptBindReject;
+use layer2_core::sandbox::{
+    agent_io::InterruptBindReject,
+    store::{
+        AgentConnectionRecoveryCandidate, AgentWorkDiscovery, Page, PageRequest, MAX_PAGE_SIZE,
+    },
+};
 use layer2_core::SubjectId;
 use mongodb::{
     bson::Bson,
@@ -72,6 +79,124 @@ impl MembershipSource for MongoSandboxStore {
         )
         .await
         .map_err(unavailable_view)
+    }
+}
+
+impl MongoSandboxStore {
+    // formal: core — Apply discovery::connection_page_read before preparing the original BSON filter, cache and telemetry. | discovery::connection_page_read
+    pub(in crate::store) async fn discover_agent_connections(
+        &self,
+        page: &PageRequest,
+        buckets: Option<&[u16]>,
+    ) -> Result<Page<AgentConnectionRecoveryCandidate>, SandboxStoreError> {
+        let (buckets, row_limit) = match connection_page_read(page.limit, MAX_PAGE_SIZE, buckets) {
+            ConnectionPageRead::Invalid => return Err(SandboxStoreError::InvalidPage),
+            ConnectionPageRead::Empty => {
+                return Ok(Page {
+                    items: Vec::new(),
+                    next: None,
+                });
+            }
+            ConnectionPageRead::Read { buckets, row_limit } => (buckets, row_limit),
+        };
+        let mut filter = doc! {
+            "document_schema_version": { "$in": [1_i64, 2_i64] },
+            "status": { "$in": crate::store::agents::LIVE_STATUSES },
+            "record.conversation.conversation_id": { "$type": "string", "$ne": "" },
+            "record.conversation.runtime_generation": { "$gt": 0_i64 },
+        };
+        if let Some(cursor) = page.cursor.as_ref() {
+            filter.insert("_id", doc! { "$gt": cursor });
+        }
+        if let Some(buckets) = buckets {
+            filter.insert(
+                "shard_id",
+                doc! {"$in": buckets.iter().copied().map(i32::from).collect::<Vec<_>>()},
+            );
+        }
+        let mut read = crate::store::mongo_read_telemetry::Read::find(self.agents.name());
+        // A shard page is a partial observation and cannot complete a fleet cache pass.
+        let mut pass = if buckets.is_none() {
+            self.agent_connection_observations
+                .as_ref()
+                .map(|cache| cache.pass())
+        } else {
+            None
+        };
+        let (items, next) = scan_agent_connection_page(
+            &self.agents,
+            filter,
+            page.limit,
+            row_limit,
+            |cursor| {
+                read.document(cursor.current().as_bytes().len());
+                let validate = || {
+                    let document = cursor
+                        .deserialize_current()
+                        .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?;
+                    let agent = crate::store::agents::read_agent(&document)?;
+                    AgentConnectionRecoveryCandidate::from_agent(&agent).ok_or_else(|| {
+                        SandboxStoreError::Corrupt(
+                            "agent connection query returned an invalid candidate".into(),
+                        )
+                    })
+                };
+                match &self.agent_connection_observations {
+                    Some(cache) => cache.resolve(cursor.current(), validate),
+                    None => validate(),
+                }
+            },
+            |last| last.agent_id.to_string(),
+        )
+        .await?;
+        read.complete();
+        if let Some(pass) = pass.as_mut() {
+            pass.complete = true;
+        }
+        Ok(Page { items, next })
+    }
+
+    // formal: core — Supply the original pacing query and its scope to the Runner's Mongo scan. | agent_ownership::effect_owner_rules::discovered_candidate
+    pub(in crate::store) async fn due_owned_agent_work(
+        &self,
+        now: &str,
+        limit: u16,
+        filter: AgentWorkDiscovery<'_>,
+    ) -> Result<Vec<AgentId>, SandboxStoreError> {
+        let ownership = self
+            .agent_ownership
+            .as_ref()
+            .ok_or(SandboxStoreError::Conflict)?;
+        let instance = self
+            .agent_manager_instance
+            .as_deref()
+            .ok_or(SandboxStoreError::Conflict)?;
+        let discovery_id = crate::sandbox::discovery_batch_id();
+        let scope =
+            super::super::agent_failure_pacing::discovery::probe_scope(self, now, true).await?;
+        if scope.is_empty() {
+            tracing::debug!(target: "agent_scheduler_failure", parent: None,
+                discovery_id = discovery_id.map(tracing::field::display),
+                scanned = 0, foreign_owner = 0, active_claim = 0, assigned_elsewhere = 0,
+                candidates = 0, "Agent discovery ownership filter completed"
+            );
+            return Ok(Vec::new());
+        }
+        scan_owned_agent_work(
+            ownership,
+            &self.agents,
+            instance,
+            now,
+            limit,
+            discovery_id,
+            |last, projection| {
+                super::super::agent_failure_pacing::discovery::filtered_owned_candidates_pipeline_scoped(
+                    self, now, 100, last, filter, scope, projection,
+                )
+            },
+            || super::super::agent_failure_pacing::discovery::pipeline_hint(scope),
+        )
+        .await
     }
 }
 
