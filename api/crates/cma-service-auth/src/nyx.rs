@@ -159,9 +159,9 @@ pub fn validate_introspection(
 
 impl NyxIdAuth {
     /// Issuer that must exactly match the assertion returned by introspection.
-    // formal: no decision — Borrow the original public issuer string.
+    // formal: core — Return the exact issuer borrowed by the public endpoint view. | nyx::NyxPublicIdentity::debug_fields
     pub fn issuer(&self) -> &str {
-        &self.public_identity.issuer
+        self.public_identity.debug_fields().0
     }
 
     // formal: core — Pass parsed issuer and resource URL parts and the configured credentials to the endpoint rules. | HTTP boundary | URL parsing and client construction are library effects. | nyx::endpoint::accepts_issuer_url
