@@ -65,17 +65,15 @@ pub fn append_dir_tombstones(
     if paths.is_empty() {
         return Ok(None);
     }
-    let rows = paths
-        .into_iter()
-        .map(|path| {
-            validate_incarnation_path(&path.incarnation_id, &path.path)?;
-            tombstone_bson(&DirTombstone {
-                home_identity: home_identity.to_owned(),
-                incarnation_id: path.incarnation_id.clone(),
-                path: path.path.clone(),
-            })
-        })
-        .collect::<Result<Vec<_>, _>>()?;
+    let mut rows = Vec::with_capacity(paths.len());
+    for path in paths {
+        validate_incarnation_path(&path.incarnation_id, &path.path)?;
+        rows.push(tombstone_bson(&DirTombstone {
+            home_identity: home_identity.to_owned(),
+            incarnation_id: path.incarnation_id.clone(),
+            path: path.path.clone(),
+        })?);
+    }
     Ok(Some(
         doc! {"$addToSet": {PENDING_DIR_TOMBSTONES: {"$each": rows}}},
     ))
@@ -89,11 +87,10 @@ pub fn clear_dir_tombstones(
     if confirmed.is_empty() {
         return Ok(None);
     }
-    if confirmed
-        .iter()
-        .any(|row| !tombstone_home_matches(home_identity, &row.home_identity))
-    {
-        return Err(ApplyError::Domain(SandboxStoreError::Conflict));
+    for row in confirmed {
+        if !tombstone_home_matches(home_identity, &row.home_identity) {
+            return Err(ApplyError::Domain(SandboxStoreError::Conflict));
+        }
     }
     let rows = confirmed
         .iter()

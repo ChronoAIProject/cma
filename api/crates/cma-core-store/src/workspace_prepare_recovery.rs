@@ -44,13 +44,12 @@ pub fn discarded_initialization_lease(
         .map(mongodb::bson::deserialize_from_bson)
         .transpose()
         .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
-    if lease
-        .as_ref()
-        .is_some_and(|lease| !discarded_lease_is_valid(lease.op_kind, lease.op_fence))
-    {
-        return Err(SandboxStoreError::Corrupt(
-            "invalid discarded Workspace initialization lease".into(),
-        ));
+    if let Some(lease) = &lease {
+        if !discarded_lease_is_valid(lease.op_kind, lease.op_fence) {
+            return Err(SandboxStoreError::Corrupt(
+                "invalid discarded Workspace initialization lease".into(),
+            ));
+        }
     }
     Ok(lease)
 }

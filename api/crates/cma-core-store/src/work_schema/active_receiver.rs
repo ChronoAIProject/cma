@@ -172,18 +172,20 @@ impl CoreStore {
             .try_collect()
             .await
             .map_err(discovery_unavailable)?;
-        rows.into_iter()
-            .map(|row| {
-                let sandbox = (settings.read_sandbox)(&row)?;
-                match stored_epoch(Some(&row)) {
-                    ObservedEpoch::Known(epoch) => Ok((sandbox, epoch)),
-                    ObservedEpoch::Negative => Err(discovery_unavailable(
+        let mut due = Vec::with_capacity(rows.len());
+        for row in rows {
+            let sandbox = (settings.read_sandbox)(&row)?;
+            match stored_epoch(Some(&row)) {
+                ObservedEpoch::Known(epoch) => due.push((sandbox, epoch)),
+                ObservedEpoch::Negative => {
+                    return Err(discovery_unavailable(
                         "out of range integral type conversion attempted",
-                    )),
-                    ObservedEpoch::Malformed => Err(SandboxStoreError::Conflict),
+                    ));
                 }
-            })
-            .collect()
+                ObservedEpoch::Malformed => return Err(SandboxStoreError::Conflict),
+            }
+        }
+        Ok(due)
     }
 
     /// Reserve receiver authority against the exact Active credential snapshot.

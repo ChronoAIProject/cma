@@ -35,10 +35,13 @@ fn custody(row: &Workspace) -> WorkspaceCustody<'_> {
 // formal: core — Bound a Workspace write by the shortest deadline of the current claims. | work authority chain and clock | Apply a deadline only to a write under the exact claim. The authority chain refuses an ended claim. | work_publication::rules::workspace_custody_is_claimed
 pub fn workspace_deadline(workspace: &Workspace) -> Result<Option<Instant>, SandboxStoreError> {
     let chain = WorkAuthority::current()?;
-    if !chain.iter().any(|authority| {
-        matches!(authority.claimed(), ClaimedWork::Workspace(claimed)
-            if workspace_custody_is_claimed(custody(claimed), custody(workspace)))
-    }) {
+    let mut claims_workspace = false;
+    for authority in &chain {
+        if let ClaimedWork::Workspace(claimed) = authority.claimed() {
+            claims_workspace |= workspace_custody_is_claimed(custody(claimed), custody(workspace));
+        }
+    }
+    if !claims_workspace {
         return Ok(None);
     }
     chain
@@ -61,38 +64,40 @@ where
     let Some(deadline) = deadline else {
         return write().await.map_err(FenceError::into_domain);
     };
-    tokio::time::timeout_at(deadline, async {
-        for attempt in 0..TRANSACTION_ATTEMPTS {
+    for attempt in 0..TRANSACTION_ATTEMPTS {
+        // The deadline is a point in time, so it bounds all attempts and their pauses together.
+        let written = tokio::time::timeout_at(deadline, async {
             contention_backoff(attempt).await;
             WorkAuthority::current()?;
-            match write().await {
-                Err(FenceError::Driver(error))
-                    if write_is_retried(attempt, TRANSACTION_ATTEMPTS, is_transient(&error)) =>
-                {
-                    tracing::debug!(
-                        stage,
-                        attempt = attempt + 1,
-                        remaining_ms = deadline
-                            .saturating_duration_since(Instant::now())
-                            .as_millis() as u64,
-                        "Retrying known-aborted Workspace transaction"
-                    );
-                }
-                Err(FenceError::Driver(error)) => {
-                    // The shared transaction opener wraps a durable fence
-                    // refusal in a driver custom error.
-                    return Err(error
-                        .get_custom::<SandboxStoreError>()
-                        .cloned()
-                        .unwrap_or_else(|| FenceError::Driver(error).into_domain()));
-                }
-                result => return result.map_err(FenceError::into_domain),
+            Ok::<_, SandboxStoreError>(write().await)
+        })
+        .await
+        .map_err(|_| SandboxStoreError::Conflict)??;
+        match written {
+            Err(FenceError::Driver(error))
+                if write_is_retried(attempt, TRANSACTION_ATTEMPTS, is_transient(&error)) =>
+            {
+                tracing::debug!(
+                    stage,
+                    attempt = attempt + 1,
+                    remaining_ms = deadline
+                        .saturating_duration_since(Instant::now())
+                        .as_millis() as u64,
+                    "Retrying known-aborted Workspace transaction"
+                );
             }
+            Err(FenceError::Driver(error)) => {
+                // The shared transaction opener wraps a durable fence
+                // refusal in a driver custom error.
+                return Err(error
+                    .get_custom::<SandboxStoreError>()
+                    .cloned()
+                    .unwrap_or_else(|| FenceError::Driver(error).into_domain()));
+            }
+            result => return result.map_err(FenceError::into_domain),
         }
-        unreachable!("the final transaction attempt returns its result")
-    })
-    .await
-    .map_err(|_| SandboxStoreError::Conflict)?
+    }
+    unreachable!("the final transaction attempt returns its result")
 }
 
 // formal: no decision — Exclude rows under ledger maintenance and apply the current claims. work_publication::rules::claim_applies decides in constrain.
@@ -144,15 +149,16 @@ fn constrain(
 pub fn parent(filter: Document, id: &str) -> Result<Document, SandboxStoreError> {
     let mut conditions = vec![filter];
     for authority in WorkAuthority::current()? {
-        let Some(parent) = authority.parent().filter(|row| {
-            claim_applies(
-                ClaimedRow::Sandbox(row.id.as_str()),
-                ClaimedCollection::Sandboxes,
-                id,
-            )
-        }) else {
+        let Some(parent) = authority.parent() else {
             continue;
         };
+        if !claim_applies(
+            ClaimedRow::Sandbox(parent.id.as_str()),
+            ClaimedCollection::Sandboxes,
+            id,
+        ) {
+            continue;
+        }
         let bson = |value| {
             mongodb::bson::serialize_to_bson(value)
                 .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))

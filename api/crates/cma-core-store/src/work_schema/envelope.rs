@@ -198,9 +198,10 @@ pub fn require(document: &Document) -> Result<(), String> {
 
 // formal: core — Return the stored version after it is known to be supported. | BSON Document | Read both integer widths as one number. | work_schema::envelope::rules::version_is_supported
 fn supported_version(document: &Document) -> Result<i64, String> {
-    bson_i64(document, "document_schema_version")
-        .filter(|version| version_is_supported(Some(*version)))
-        .ok_or_else(|| "unsupported ordinary-work envelope".into())
+    match bson_i64(document, "document_schema_version") {
+        Some(version) if version_is_supported(Some(version)) => Ok(version),
+        _ => Err("unsupported ordinary-work envelope".into()),
+    }
 }
 
 // formal: core — Decode a copy of the checked record. | BSON Document and Serde | Check the envelope before any decoding. Also decided by work_schema::envelope::rules::envelope_reading. | work_schema::envelope::rules::version_is_supported
