@@ -81,7 +81,7 @@ pub(crate) mod lifecycle {
     }
 
     #[must_use = "keep the recorder alive through transaction completion or cancellation"]
-    pub(crate) struct Transaction {
+    pub struct Transaction {
         operation: &'static str,
         phase: &'static str,
         started: Instant,
