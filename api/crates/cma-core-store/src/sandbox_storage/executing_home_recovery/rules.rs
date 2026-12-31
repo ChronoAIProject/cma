@@ -104,3 +104,34 @@ where
         None => Ok(None),
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub struct MissingRecoveryGeneration;
+
+/// Unpublished recovery needs an original generation to check against publication.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures recovery_required_generation_rule(required, generation, result)))]
+pub fn recovery_required_generation(
+    required: bool,
+    generation: Option<u64>,
+) -> Result<Option<u64>, MissingRecoveryGeneration> {
+    if required && generation.is_none() {
+        Err(MissingRecoveryGeneration)
+    } else {
+        Ok(generation)
+    }
+}
+
+/// An opened or retired generation at or beyond the target proves publication.
+#[cfg_attr(verus_keep_ghost, verus_spec(published => ensures recovery_generation_publication_rule(required, generation, opened, retired, published)))]
+pub fn recovery_generation_published(
+    required: bool,
+    generation: Option<u64>,
+    opened: u64,
+    retired: u64,
+) -> bool {
+    match generation {
+        Some(target) => required && (opened >= target || retired >= target),
+        None => false,
+    }
+}

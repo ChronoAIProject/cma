@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/executing_home_recovery/rules.rs
++++ b/src/sandbox_storage/executing_home_recovery/rules.rs
+@@ -133,3 +133,3 @@
+     match generation {
+-        Some(target) => required && (opened >= target || retired >= target),
++        Some(target) => required && (opened > target || retired > target),
+         None => false,

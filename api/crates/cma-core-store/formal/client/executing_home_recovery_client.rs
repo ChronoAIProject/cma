@@ -3,9 +3,35 @@ use cma_core_store::sandbox_storage::executing_home_recovery::rules::{
     recover_guarded_pool, recovery_agent_generations, select_home_record,
     ClaimGuardIdentity, HomeRecord, RecoveryAgentConflict, RecoveryOperation, RecoveryPhase,
 };
+use cma_core_store::sandbox_storage::executing_home_recovery::rules::{
+    recovery_generation_published, recovery_required_generation, MissingRecoveryGeneration,
+};
 use vstd::prelude::*;
 
 verus! {
+    pub fn linked_recovery_required_generation(required: bool, generation: Option<u64>) {
+        let actual = recovery_required_generation(required, generation);
+        let missing = recovery_required_generation(true, None);
+        let retained = recovery_required_generation(false, None);
+        let present = recovery_required_generation(true, Some(57));
+        let ghost exact = (required && generation is None ==> actual == Err(MissingRecoveryGeneration))
+            && ((!required || generation is Some) ==> actual == Ok(generation))
+            && missing == Err(MissingRecoveryGeneration) && retained == Ok(None) && present == Ok(Some(57));
+        assert(exact); // checks recovery_required_generation_rule with executing_home_recovery_client::linked_recovery_required_generation in executing_home_recovery::unpublished_recovery_checks_both_original_publication_marks
+    }
+
+    pub fn linked_recovery_generation_publication(required: bool, target: u64, opened: u64, retired: u64) {
+        let actual = recovery_generation_published(required, Some(target), opened, retired);
+        let older = recovery_generation_published(true, Some(7), 6, 5);
+        let opened_exact = recovery_generation_published(true, Some(7), 7, 5);
+        let retired_exact = recovery_generation_published(true, Some(7), 6, 7);
+        let retained = recovery_generation_published(false, Some(7), 8, 9);
+        let missing = recovery_generation_published(true, None, u64::MAX, u64::MAX);
+        let ghost exact = actual == (required && (opened >= target || retired >= target))
+            && !older && opened_exact && retired_exact && !retained && !missing;
+        assert(exact); // checks recovery_generation_publication_rule with executing_home_recovery_client::linked_recovery_generation_publication in executing_home_recovery::unpublished_recovery_checks_both_original_publication_marks
+    }
+
     pub fn linked_recovery_agent_generations(captured: u32, expected: u32, opened: u64, retired: u64) {
         let actual = recovery_agent_generations(Some((&captured, opened, retired)), &expected,
             |a: &u32, b: &u32| -> (equal: bool) ensures equal == (*a == *b), { *a == *b });

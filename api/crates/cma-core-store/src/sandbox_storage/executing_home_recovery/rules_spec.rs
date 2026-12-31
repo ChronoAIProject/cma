@@ -1,4 +1,17 @@
 verus! {
+    pub open spec fn recovery_required_generation_rule(
+        required: bool, generation: Option<u64>, result: Result<Option<u64>, MissingRecoveryGeneration>,
+    ) -> bool {
+        &&& (required && generation is None ==> result == Err(MissingRecoveryGeneration))
+        &&& ((!required || generation is Some) ==> result == Ok(generation))
+    }
+
+    pub open spec fn recovery_generation_publication_rule(
+        required: bool, generation: Option<u64>, opened: u64, retired: u64, published: bool,
+    ) -> bool {
+        published <==> (required && (generation matches Some(target) && (target <= opened || target <= retired)))
+    }
+
     #[verifier::prophetic]
     pub open spec fn recovery_agent_generations_rule<T, F: FnOnce(&T, &T) -> bool>(
         source: Option<(&T, u64, u64)>, agent: &T, same_agent: F,

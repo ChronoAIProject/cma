@@ -113,3 +113,27 @@ fn recovery_evidence_requires_the_exact_captured_agent() {
         Ok(None)
     );
 }
+
+#[test]
+fn unpublished_recovery_checks_both_original_publication_marks() {
+    use cma_core_store::sandbox_storage::executing_home_recovery::rules::{
+        recovery_generation_published, recovery_required_generation, MissingRecoveryGeneration,
+    };
+
+    assert_eq!(
+        recovery_required_generation(true, None),
+        Err(MissingRecoveryGeneration)
+    );
+    assert_eq!(recovery_required_generation(false, None), Ok(None));
+    assert_eq!(recovery_required_generation(true, Some(7)), Ok(Some(7)));
+    assert!(!recovery_generation_published(true, Some(7), 6, 5));
+    assert!(recovery_generation_published(true, Some(7), 7, 5));
+    assert!(recovery_generation_published(true, Some(7), 6, 7));
+    assert!(!recovery_generation_published(false, Some(7), 8, 9));
+    assert!(!recovery_generation_published(
+        true,
+        None,
+        u64::MAX,
+        u64::MAX
+    ));
+}
