@@ -2,7 +2,14 @@
 
 use std::future::Future;
 
-use cma_operation_runner::receiver::{cold_rollback_step, ColdRollbackEvidence, ColdRollbackRead};
+use cma_core_store::sandbox_transactions::image_update_permit::ImageUpdateEffect;
+use cma_operation_runner::{
+    fenced_timeout::Confirmed,
+    receiver::{
+        cold_rollback_step, image_rollback_read, provider_permit_replay, ColdRollbackEvidence,
+        ColdRollbackRead, ImageRollbackRead, ProviderPermit, RollbackAnchor,
+    },
+};
 
 // formal: blocked — Poll the rollback journal, detached Claim and retained Claim guard in the exact selected order. | Store futures | cold_rollback_step | receiver_provider_replay::cold_rollback_reads_stop_at_the_first_evidence_or_store_error
 pub async fn cold_rollback_evidence<E>(
@@ -28,4 +35,54 @@ pub async fn cold_rollback_evidence<E>(
         Failed(error) => Err(error),
         Read(_) => unreachable!("the retained Claim guard completes the rollback reads"),
     }
+}
+
+// formal: blocked — Read only the executing permit or the selected order of rollback permits. | Store futures | image_rollback_read, provider_permit_replay | receiver_provider_replay::image_replay_keeps_anchor_and_target_reads_in_order
+pub async fn read_image_replay<Permit, Error>(
+    rollback: bool,
+    forward: impl Future<Output = Result<Confirmed<Option<Permit>>, Error>>,
+    anchor_present: impl Future<Output = Result<bool, Error>>,
+    anchor_permit: impl Future<Output = Result<Confirmed<Option<Permit>>, Error>>,
+    target: impl Future<Output = Result<Confirmed<Option<Permit>>, Error>>,
+) -> Result<Option<(ImageUpdateEffect, Permit)>, Error> {
+    if !rollback {
+        return Ok(accepted_image_permit(
+            ImageUpdateEffect::StartTarget,
+            forward.await?,
+        ));
+    }
+
+    let anchor = if anchor_present.await? {
+        RollbackAnchor::AwaitingPermit
+    } else {
+        RollbackAnchor::Missing
+    };
+    let anchor_plan = image_rollback_read::<(ImageUpdateEffect, Permit)>(anchor);
+    if matches!(anchor_plan, ImageRollbackRead::ReadAnchorPermit) {
+        let checked = RollbackAnchor::Observed(accepted_image_permit(
+            ImageUpdateEffect::StartAnchor,
+            anchor_permit.await?,
+        ));
+        if let ImageRollbackRead::ReplayAnchor(replay) = image_rollback_read(checked) {
+            return Ok(Some(replay));
+        }
+    }
+    Ok(accepted_image_permit(
+        ImageUpdateEffect::StartTarget,
+        target.await?,
+    ))
+}
+
+// formal: blocked — Preserve the exact confirmed Store permit and image effect. | Runner confirmation and replay selector | provider_permit_replay | receiver_provider_replay::image_replay_keeps_the_selected_effect_and_exact_committed_permit
+fn accepted_image_permit<Permit>(
+    effect: ImageUpdateEffect,
+    permit: Confirmed<Option<Permit>>,
+) -> Option<(ImageUpdateEffect, Permit)> {
+    let observed = match permit {
+        Confirmed::Applied(permit) => ProviderPermit::Applied(permit),
+        Confirmed::Replayed(permit) => ProviderPermit::Replayed(permit),
+        Confirmed::StaleFence => ProviderPermit::StaleFence,
+        Confirmed::Superseded => ProviderPermit::Superseded,
+    };
+    provider_permit_replay(effect, observed)
 }

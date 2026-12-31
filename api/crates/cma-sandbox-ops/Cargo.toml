@@ -2022,6 +2022,7 @@ items = [
     "worker::receiver_placement_rules::placement_loss_reason",
     "worker::receiver_provider_replay",
     "worker::receiver_provider_replay::cold_rollback_evidence",
+    "worker::receiver_provider_replay::read_image_replay",
     "worker::receiver_reuse",
     "worker::receiver_reuse::CachedReceiverRequest",
     "worker::receiver_reuse::CachedReceiverRequest::scope_epoch",
