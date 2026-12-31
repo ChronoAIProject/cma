@@ -5,13 +5,11 @@ use crate::store::outbox_debts::{
 };
 use crate::store::sandbox_transactions::atomic_retire::RetirePrefetch;
 use crate::store::sandbox_transactions::ApplyError;
-use cma_core_store::guarded::{preempt_with_fence, GuardedWriteError, PreemptionOutcome};
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
 use layer2_core::sandbox::WorkspaceStatus;
 use layer2_core::WorkspaceId;
 use layer2_core::{DeterministicKeyTree, OutboxStatus};
 use mongodb::bson::Bson;
-use mongodb::Collection;
 
 mod historical;
 pub(super) use cma_core_store::sandbox_transactions::retirement_attempts::{
@@ -417,7 +415,7 @@ pub(in crate::store) async fn plan_workspaces_and_worktrees(
             }
         }
         for (id, fields) in fallback {
-            preempt_resource(collection, tx, &id, lease, doc! { "$set": fields }).await?;
+            preempt_retired_row(collection, tx, &id, lease, doc! { "$set": fields }).await?;
         }
     }
     Ok(removed_workspace_ids)
@@ -461,24 +459,6 @@ pub(super) fn child_status_fields(
         "revision": revision,
         "record.revision": revision,
     })
-}
-
-pub(super) async fn preempt_resource(
-    collection: &Collection<Document>,
-    tx: &mut ClientSession,
-    id: &str,
-    lease: &Document,
-    mutation: Document,
-) -> Result<u64, ApplyError> {
-    match preempt_with_fence(collection, tx, id, lease.clone(), mutation)
-        .await
-        .map_err(|error| match error {
-            GuardedWriteError::Mongo(error) => ApplyError::Driver(error),
-            GuardedWriteError::Invalid(error) => child_error(error),
-        })? {
-        PreemptionOutcome::Applied { fence } => Ok(fence),
-        _ => Err(ApplyError::Domain(SandboxStoreError::Conflict)),
-    }
 }
 
 impl MongoSandboxStore {

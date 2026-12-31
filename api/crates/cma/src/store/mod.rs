@@ -92,7 +92,7 @@ mod agent_log_integrity {
     };
     pub(super) use proof::{trusted_summary, trusted_summary_and_tail_at_head};
     pub(super) use scan::{
-        publication_summary, scan_collection, scan_complete_log_with_policy,
+        complete_audit, publication_summary, scan_collection, scan_complete_log_with_policy,
         scan_complete_log_with_session, scan_complete_log_with_snapshot_policy,
         scan_complete_log_with_snapshot_session, IntegrityFailurePolicy, ScanOptions,
     };

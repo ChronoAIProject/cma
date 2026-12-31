@@ -29,14 +29,13 @@ pub(in crate::store) const REVIEWED_RECEIPT_FIELD: &str = "reviewed_retirement_v
 pub(in crate::store) mod batch_close;
 pub(crate) mod capture;
 mod idempotent_retire;
+use cma_core_store::sandbox_storage::retirement_terminal_log::preempt_retired_row;
 pub(super) use cma_core_store::sandbox_transactions::retirement_attempts::retryable_body_error;
 #[cfg(test)]
 use cma_core_store::sandbox_transactions::retirement_attempts::OutboxIdentityCollision;
 pub(in crate::store) use cma_core_store::sandbox_transactions::retirement_writes as bulk_batch;
-mod terminal_log;
 mod transaction;
 pub(in crate::store) use capture::{validate_expected_debts, RetirementInventory};
-pub(in crate::store) use terminal_log::publish_legacy_agent_retirement;
 pub(in crate::store) use transaction::{plan_workspaces_and_worktrees, slot_release_origin};
 use transaction::{RetirementAttemptError, RetirementTransactionStart};
 /// Reserve past occupied U4 identities and retain each reservation in the seal.
@@ -90,7 +89,7 @@ pub(in crate::store) async fn advance_past_migrated_debt(
         };
         let encoded =
             mongodb::bson::serialize_to_document(&lease).map_err(transaction::child_error)?;
-        let reserved = transaction::preempt_resource(
+        let reserved = preempt_retired_row(
             &store.sandboxes,
             tx,
             request.sandbox_id.as_str(),

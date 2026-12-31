@@ -1,13 +1,18 @@
 //! Child retirement writes in the transaction that owns the parent seal.
 use super::TransactionScope;
 use crate::store::{
-    agent_log_segments::conversation::RetirementPublication,
+    agent_log_integrity::complete_audit,
+    agent_log_segments::{conversation::RetirementPublication, source_keys::CmaReadPort},
+    agent_log_telemetry::ScanCaller,
     native_retirement_action::{
         batch_close::{settle_owned_agents, OwnedAgentSettlement},
         bulk_batch::RetirementWriteBatch,
     },
     sandbox_transactions::ApplyError,
     MongoSandboxStore,
+};
+use cma_core_store::sandbox_storage::retirement_terminal_log::{
+    publish_legacy_agent_retirement, LegacyAgentEnd,
 };
 use layer2_core::sandbox::Agent;
 use mongodb::bson::Document;
@@ -50,11 +55,17 @@ impl RetiredAgentScope for TransactionScope<'_> {
         row: &Document,
         retirement: RetirementPublication<'_>,
     ) -> Result<(u64, u64), ApplyError> {
-        crate::store::native_retirement_action::publish_legacy_agent_retirement(
-            store,
+        let end = LegacyAgentEnd {
+            current: retirement.current,
+            next: retirement.next,
+            logs: retirement.logs,
+        };
+        publish_legacy_agent_retirement::<CmaReadPort>(
+            &complete_audit(store, ScanCaller::CommandReconciliation),
             self.session(),
             row,
-            retirement,
+            end,
+            &retirement.lease,
         )
         .await
     }

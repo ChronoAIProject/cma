@@ -13,21 +13,25 @@ use cma_core_store::agent_log_storage::metadata::{hash_raw, history_identity};
 use cma_core_store::sandbox_storage::retirement_log_tail::{
     prepare_fast_delete_append, verify_prefetched_tail, HASH_BYTES,
 };
+use cma_core_store::sandbox_storage::retirement_terminal_log::{
+    preempt_retired_row, prepare_legacy_terminal_log, terminal_agent_fields, LegacyAgentEnd,
+};
 
 use super::bulk_batch::{
     raw_doc_to_exact_document, RetirementWriteBatch, WriteCheck, WriteErrorClass,
 };
-use super::terminal_log::prepare_legacy_terminal_log;
-use super::transaction::{child_error, known_fence, preempt_resource};
+use super::transaction::{child_error, known_fence};
 use crate::store::agent_commands::batch_settle::{
     finish_budget_settlements, plan_retired_agents_batch, PlannedBudgetSettlements,
     RetiredAgentSettlement,
 };
 use crate::store::agent_commands::ApplyError as CommandError;
 use crate::store::agent_log_integrity::{
-    fleet::telemetry, parse_integrity, PreparedAppend, INTEGRITY_FIELD, PHYSICAL_AGENT_LOG_BYTES,
+    complete_audit, fleet::telemetry, parse_integrity, PreparedAppend, PHYSICAL_AGENT_LOG_BYTES,
     QUARANTINE_FIELD,
 };
+use crate::store::agent_log_segments::source_keys::CmaReadPort;
+use crate::store::agent_log_telemetry::ScanCaller;
 use crate::store::outbox_debts::Origin;
 use crate::store::sandbox_mongo::{signed, MongoSandboxStore};
 use crate::store::sandbox_transactions::atomic_retire::retire_prefetch::PrefetchedCommandSettlement;
@@ -229,6 +233,7 @@ pub(in crate::store) async fn plan_legacy_agents_batch(
         }
     }
 
+    let audit = complete_audit(store, ScanCaller::CommandReconciliation);
     let mut fallback_agents = Vec::new();
     let mut all_raw_logs = Vec::with_capacity(agents.len());
     let mut fences = vec![0_u64; agents.len()];
@@ -261,8 +266,12 @@ pub(in crate::store) async fn plan_legacy_agents_batch(
                 documents: prepared.documents,
             }
         } else {
-            prepare_legacy_terminal_log(store, tx, &item.row, &item.current, &item.next, &item.logs)
-                .await?
+            let end = LegacyAgentEnd {
+                current: &item.current,
+                next: &item.next,
+                logs: &item.logs,
+            };
+            prepare_legacy_terminal_log::<CmaReadPort>(&audit, tx, &item.row, end).await?
         };
         if item.next.id != item.current.id
             || item.next.owner != item.current.owner
@@ -273,13 +282,7 @@ pub(in crate::store) async fn plan_legacy_agents_batch(
         {
             return Err(ApplyError::Domain(SandboxStoreError::Conflict));
         }
-        let mut fields = crate::store::agents::agent_replacement_fields(&item.next)
-            .map_err(ApplyError::Domain)?;
-        fields.insert(
-            "last_seq",
-            i64::try_from(item.next.conversation.last_seq).map_err(child_error)?,
-        );
-        fields.insert(INTEGRITY_FIELD, prepared.integrity);
+        let mut fields = terminal_agent_fields(&item.next, prepared.integrity)?;
         all_raw_logs.extend(prepared.documents);
 
         if let Some(current_fence) = known_fence(&item.row) {
@@ -322,7 +325,7 @@ pub(in crate::store) async fn plan_legacy_agents_batch(
 
     for (idx, fields) in fallback_agents {
         let item = &agents[idx];
-        let fence = preempt_resource(
+        let fence = preempt_retired_row(
             &store.agents,
             tx,
             item.current.id.as_str(),

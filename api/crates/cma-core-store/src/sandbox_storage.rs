@@ -35,6 +35,7 @@ pub mod retirement_log_tail;
 pub mod retirement_parent_custody;
 pub mod retirement_prefetch;
 pub mod retirement_receipt;
+pub mod retirement_terminal_log;
 pub mod runtime_cutover;
 pub mod runtime_loss;
 pub mod runtime_route;

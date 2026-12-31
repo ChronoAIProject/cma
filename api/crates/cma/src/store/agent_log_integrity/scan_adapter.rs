@@ -171,6 +171,14 @@ pub(in crate::store) async fn publication_summary(
         .await
 }
 
+/// Bind the complete audit of this store to its caller.
+pub(in crate::store) fn complete_audit(
+    store: &MongoSandboxStore,
+    caller: ScanCaller,
+) -> impl CompleteLogAudit + '_ {
+    Audit { store, caller }
+}
+
 struct Audit<'a> {
     store: &'a MongoSandboxStore,
     caller: ScanCaller,

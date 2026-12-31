@@ -1,118 +1,78 @@
-//! The legacy Agent terminal append inside the Sandbox retirement seal.
-use super::transaction::{child_error, preempt_resource};
-use crate::store::agent_log_segments::conversation::RetirementPublication;
-use crate::store::sandbox_transactions::ApplyError;
-use crate::store::MongoSandboxStore;
+//! The last rows of a legacy Agent log, written inside the retirement of its Sandbox.
+
+use layer2_core::sandbox::{store::SandboxStoreError, Agent, AgentLogCheckpoint, AgentLogEntry};
 use mongodb::{
     bson::{doc, Document, RawDocumentBuf},
-    ClientSession,
+    ClientSession, Collection,
 };
 
-pub(in crate::store) async fn publish_legacy_agent_retirement(
-    store: &MongoSandboxStore,
-    tx: &mut ClientSession,
+use super::agent_records::agent_replacement_fields;
+use crate::agent_log_segments::{
+    read_format, read_observation::ReadPort, writer_plan::AppendCapacity, TransactionLogError,
+};
+use crate::agent_log_storage::{
+    complete_scan::{complete, CompleteLogAudit, CompleteScanOptions, IntegrityFailurePolicy},
+    legacy_append::{prepare_append, PreparedAppend},
+    legacy_proof::rules::reads_legacy,
+    semantic_audit::audit_observed,
+    summary::LogSummary,
+    INTEGRITY_FIELD,
+};
+use crate::guarded::{preempt_with_fence, GuardedWriteError};
+use crate::sandbox_transactions::ApplyError;
+
+pub mod rules;
+use rules::{retired_row_fence, terminal_history, TerminalHistory};
+
+/// A legacy Agent as it was read, as it ends, and the rows between the two.
+#[derive(Clone, Copy)]
+pub struct LegacyAgentEnd<'a> {
+    pub current: &'a Agent,
+    pub next: &'a Agent,
+    pub logs: &'a [AgentLogEntry],
+}
+
+/// Close one Agent and append its last rows. Returns the new fence and the last position.
+pub async fn publish_legacy_agent_retirement<P: ReadPort>(
+    port: &impl CompleteLogAudit,
+    session: &mut ClientSession,
     row: &Document,
-    retirement: RetirementPublication<'_>,
+    end: LegacyAgentEnd<'_>,
+    lease: &Document,
 ) -> Result<(u64, u64), ApplyError> {
-    let RetirementPublication {
-        current,
-        next,
-        logs,
-        lease,
-    } = retirement;
-    let prepared = prepare_legacy_terminal_log(store, tx, row, current, next, logs).await?;
-    let mut fields =
-        crate::store::agents::agent_replacement_fields(next).map_err(ApplyError::Domain)?;
-    fields.insert(
-        "last_seq",
-        i64::try_from(next.conversation.last_seq).map_err(child_error)?,
-    );
-    fields.insert("agent_log_integrity_v1", prepared.integrity);
-    let fence = preempt_resource(
-        &store.agents,
-        tx,
-        current.id.as_str(),
-        &lease,
-        doc! { "$set": fields },
-    )
-    .await?;
-    store
-        .agent_log
+    let prepared = prepare_legacy_terminal_log::<P>(port, session, row, end).await?;
+    let change = doc! { "$set": terminal_agent_fields(end.next, prepared.integrity)? };
+    let id = end.current.id.as_str();
+    let fence = preempt_retired_row(port.agents(), session, id, lease, change).await?;
+    port.source()
         .clone_with_type::<RawDocumentBuf>()
         .insert_many(prepared.documents)
         .ordered(true)
-        .session(&mut *tx)
+        .session(&mut *session)
         .await
         .map_err(ApplyError::Driver)?;
-    Ok((fence, next.conversation.last_seq))
+    Ok((fence, end.next.conversation.last_seq))
 }
 
-pub(super) async fn prepare_legacy_terminal_log(
-    store: &MongoSandboxStore,
-    tx: &mut ClientSession,
+/// Encode the last rows of a legacy Agent and the proof that follows them. Writes nothing to the retirement.
+pub async fn prepare_legacy_terminal_log<P: ReadPort>(
+    port: &impl CompleteLogAudit,
+    session: &mut ClientSession,
     row: &Document,
-    current: &layer2_core::sandbox::Agent,
-    next: &layer2_core::sandbox::Agent,
-    logs: &[layer2_core::sandbox::AgentLogEntry],
-) -> Result<crate::store::agent_log_integrity::PreparedAppend, ApplyError> {
-    use crate::store::agent_log_integrity::{
-        audit_checkpoint, prepare_append, scan_complete_log_with_session, trusted_summary,
-        AppendCapacity, TransactionLogError,
-    };
-    use crate::store::agent_log_telemetry::ScanCaller;
-    let map = |error| match error {
-        TransactionLogError::Driver(error) => ApplyError::Driver(error),
-        TransactionLogError::Domain(error) => ApplyError::Domain(error),
-    };
-    if crate::store::agent_log_segments::read_format(row)
-        .map_err(ApplyError::Domain)?
-        .is_some()
-    {
-        // Do not write a legacy log row for a segmented source.
-        return Err(child_error(
-            "retirement requires the segmented terminal writer",
+    end: LegacyAgentEnd<'_>,
+) -> Result<PreparedAppend, ApplyError> {
+    if !reads_legacy(read_format(row).map_err(ApplyError::Domain)?.as_ref()) {
+        return Err(corrupt(
+            "retirement requires the segmented terminal writer".into(),
         ));
     }
-    let (summary, semantic) = match trusted_summary(
-        store,
+    let LegacyAgentEnd {
         current,
-        row,
-        ScanCaller::CommandReconciliation,
-        tx,
-        false,
-    )
-    .await
-    .map_err(map)?
-    {
-        Some(summary) => {
-            let semantic = summary
-                .semantic()
-                .cloned()
-                .ok_or_else(|| child_error("terminal log has no semantic checkpoint"))?;
-            (summary, semantic)
-        }
-        None => {
-            let mut retained = Vec::new();
-            let summary = scan_complete_log_with_session(
-                ScanCaller::CommandReconciliation,
-                store,
-                &current.id,
-                current.conversation.last_seq,
-                tx,
-                |entry| {
-                    retained.push(entry);
-                    Ok(())
-                },
-            )
-            .await
-            .map_err(map)?;
-            let semantic = audit_checkpoint(store, current, &retained, tx)
-                .await
-                .map_err(map)?;
-            (summary, semantic)
-        }
-    };
-    let semantic = semantic
+        next,
+        logs,
+    } = end;
+    let (summary, checkpoint) = closing_history::<P>(port, session, row, current).await?;
+    let checkpoint = checkpoint
         .after_append(logs, next)
         .map_err(ApplyError::Domain)?;
     prepare_append(
@@ -120,8 +80,85 @@ pub(super) async fn prepare_legacy_terminal_log(
         &summary,
         logs,
         next.revision,
-        semantic,
+        checkpoint,
         AppendCapacity::Delete,
     )
     .map_err(ApplyError::Domain)
+}
+
+async fn closing_history<P: ReadPort>(
+    port: &impl CompleteLogAudit,
+    session: &mut ClientSession,
+    row: &Document,
+    current: &Agent,
+) -> Result<(LogSummary, AgentLogCheckpoint), ApplyError> {
+    let trusted = port.trusted_summary(current, row, &mut *session).await;
+    let trusted = trusted.map_err(log_error)?.map(|summary| {
+        let checkpoint = summary.semantic().cloned();
+        (summary, checkpoint)
+    });
+    match terminal_history(trusted) {
+        TerminalHistory::Trusted(summary, checkpoint) => Ok((summary, checkpoint)),
+        TerminalHistory::WithoutCheckpoint => {
+            Err(corrupt("terminal log has no semantic checkpoint".into()))
+        }
+        TerminalHistory::Unproved => {
+            let (id, head) = (&current.id, current.conversation.last_seq);
+            let options = CompleteScanOptions {
+                snapshot: false,
+                failure_policy: IntegrityFailurePolicy::Quarantine,
+            };
+            let mut retained = Vec::new();
+            let summary = complete::<P, _>(port, id, head, session, options, |entry| {
+                retained.push(entry);
+                Ok(())
+            })
+            .await
+            .map_err(log_error)?;
+            let checkpoint = audit_observed(port.agents(), port, current, &retained, session, None)
+                .await
+                .map_err(log_error)?;
+            Ok((summary, checkpoint))
+        }
+    }
+}
+
+/// The fields of an Agent that its retirement closes.
+pub fn terminal_agent_fields(next: &Agent, proof: Document) -> Result<Document, ApplyError> {
+    let mut fields = agent_replacement_fields(next).map_err(ApplyError::Domain)?;
+    let last = i64::try_from(next.conversation.last_seq);
+    fields.insert(
+        "last_seq",
+        last.map_err(|error| corrupt(error.to_string()))?,
+    );
+    fields.insert(INTEGRITY_FIELD, proof);
+    Ok(fields)
+}
+
+/// Take the next fence of a row that is not final, together with the change of the retirement.
+pub async fn preempt_retired_row(
+    collection: &Collection<Document>,
+    session: &mut ClientSession,
+    id: &str,
+    lease: &Document,
+    change: Document,
+) -> Result<u64, ApplyError> {
+    let outcome = preempt_with_fence(collection, session, id, lease.clone(), change)
+        .await
+        .map_err(|error| match error {
+            GuardedWriteError::Mongo(error) => ApplyError::Driver(error),
+            GuardedWriteError::Invalid(detail) => corrupt(detail),
+        })?;
+    retired_row_fence(outcome, ApplyError::Domain(SandboxStoreError::Conflict))
+}
+
+fn log_error(error: TransactionLogError) -> ApplyError {
+    match error {
+        TransactionLogError::Driver(error) => ApplyError::Driver(error),
+        TransactionLogError::Domain(error) => ApplyError::Domain(error),
+    }
+}
+
+fn corrupt(detail: String) -> ApplyError {
+    ApplyError::Domain(SandboxStoreError::Corrupt(detail))
 }
