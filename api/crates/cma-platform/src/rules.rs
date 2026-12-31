@@ -3115,3 +3115,29 @@ pub fn activity_stored_readback(version: i64, retained_ids: Option<(&str, &str)>
             None => true,
         }
 }
+
+/// Exact storage values for the pending Activity write filter.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct ActivityPendingWriteValues<'a> {
+    pub id: &'a str,
+    pub schema: i64,
+    pub schema_types: [&'static str; 2],
+    pub status: &'static str,
+    pub code: &'static str,
+}
+
+/// Match the exact Activity occurrence only while its outcome is unconfirmed.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures activity_pending_write_values_rule(id, code, &result)))]
+pub fn activity_pending_write_values<'a>(
+    id: &'a str,
+    code: &'static str,
+) -> ActivityPendingWriteValues<'a> {
+    proof! { reveal_strlit("int"); reveal_strlit("long"); reveal_strlit("failed"); }
+    ActivityPendingWriteValues {
+        id,
+        schema: crate::activity_storage::mongo::ACTIVITY_SCHEMA_VERSION,
+        schema_types: ["int", "long"],
+        status: "failed",
+        code,
+    }
+}

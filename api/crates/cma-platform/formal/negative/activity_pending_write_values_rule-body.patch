@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -3139,3 +3139,3 @@
+         schema_types: ["int", "long"],
+-        status: "failed",
++        status: "succeeded",
+         code,

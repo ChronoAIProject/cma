@@ -1707,4 +1707,15 @@ pub open spec fn activity_stored_readback_rule(
     &&& current && exact ==> accepted
 }
 
+pub open spec fn activity_pending_write_values_rule(
+    id: &str, code: &str, values: &ActivityPendingWriteValues,
+) -> bool {
+    &&& values.id@ == id@
+    &&& values.schema == crate::activity_storage::mongo::ACTIVITY_SCHEMA_VERSION
+    &&& values.schema_types@[0]@ == "int"@
+    &&& values.schema_types@[1]@ == "long"@
+    &&& values.status@ == "failed"@
+    &&& values.code@ == code@
+}
+
 }

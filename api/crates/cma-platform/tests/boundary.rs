@@ -2289,3 +2289,19 @@ fn activity_readback_keeps_the_existing_point_and_batch_schema_guards() {
         Some(("act_requested", "act_requested"))
     ));
 }
+
+#[test]
+fn activity_pending_write_checks_exact_id_and_unconfirmed_outcome() {
+    use cma_platform::activity::ActivityId;
+    use cma_platform::activity_storage::mongo::open_attempt;
+    assert_eq!(
+        open_attempt(&ActivityId("act_copy".into())),
+        doc! {
+            "_id": "act_copy",
+            "record.outcome.status": "failed",
+            "document_schema_version": 1_i64,
+            "$expr": {"$in": [{"$type": "$document_schema_version"}, ["int", "long"]]},
+            "record.outcome.code": "outcome_unconfirmed",
+        }
+    );
+}

@@ -183,6 +183,7 @@ impl ActivityStore for MongoActivityStore {
         .await
     }
 
+    // formal: core — Persist the original terminal disposition under the proved pending-attempt filter. | rules::activity_pending_write_values
     async fn finish_attempt(
         &self,
         id: &ActivityId,
@@ -193,6 +194,7 @@ impl ActivityStore for MongoActivityStore {
             .await
     }
 
+    // formal: core — Persist the original disposition and elapsed milliseconds under the proved pending-attempt filter. | rules::activity_pending_write_values
     async fn finish_timed_attempt(
         &self,
         id: &ActivityId,
@@ -236,11 +238,16 @@ impl ActivityStore for MongoActivityStore {
     }
 }
 
-fn open_attempt(id: &ActivityId) -> Document {
-    doc! {"_id": &id.0, "record.outcome.status": "failed",
-    "document_schema_version": ACTIVITY_SCHEMA_VERSION,
-    "$expr": {"$in": [{"$type":"$document_schema_version"}, ["int", "long"]]},
-    "record.outcome.code": ACTIVITY_OUTCOME_UNCONFIRMED}
+// formal: core — Encode the proved pending Activity attempt and the original schema representation. | rules::activity_pending_write_values
+pub fn open_attempt(id: &ActivityId) -> Document {
+    let guard = crate::rules::activity_pending_write_values(&id.0, ACTIVITY_OUTCOME_UNCONFIRMED);
+    doc! {
+        "_id": guard.id,
+        "record.outcome.status": guard.status,
+        "document_schema_version": guard.schema,
+        "$expr": {"$in": [{"$type": "$document_schema_version"}, guard.schema_types.to_vec()]},
+        "record.outcome.code": guard.code,
+    }
 }
 
 fn disposition(
@@ -277,13 +284,14 @@ fn summary_projection(requests_only: bool) -> Document {
 }
 
 impl MongoActivityStore {
+    // formal: core — Count only an exact one-row MongoDB match as a confirmed update. | rules::settings_fence_matched
     async fn update_attempt(&self, filter: Document, update: Document) -> Result<(), StoreError> {
         let result = self
             .entries
             .update_one(filter, doc! {"$set": update})
             .await
             .map_err(|error| write_failure("update", error))?;
-        if result.matched_count == 1 {
+        if crate::rules::settings_fence_matched(result.matched_count) {
             Ok(())
         } else {
             Err(StoreError::Unavailable(

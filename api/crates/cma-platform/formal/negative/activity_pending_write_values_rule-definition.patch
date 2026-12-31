@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -1716,3 +1716,3 @@
+     &&& values.schema_types@[1]@ == "long"@
+-    &&& values.status@ == "failed"@
++    &&& true
+     &&& values.code@ == code@

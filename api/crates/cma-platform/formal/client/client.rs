@@ -2656,4 +2656,22 @@ pub fn check_activity_stored_readback(version: i64, envelope: &str, record: &str
     assert(point && original && !replaced && !stale);
 }
 
+pub fn check_activity_pending_write_values(id: &str) {
+    proof {
+        reveal_strlit("act_copy");
+        reveal_strlit("failed");
+        reveal_strlit("succeeded");
+        reveal_strlit("int");
+        reveal_strlit("long");
+        reveal_strlit("outcome_unconfirmed");
+    }
+    let guard = activity_pending_write_values(id, "outcome_unconfirmed");
+    assert(guard.status@ == "failed"@); // checks activity_pending_write_values_rule with check_activity_pending_write_values in activity_pending_write_checks_exact_id_and_unconfirmed_outcome
+    assert(guard.id@ == id@ && guard.schema == 1);
+    assert(guard.schema_types@[0]@ == "int"@ && guard.schema_types@[1]@ == "long"@);
+    assert(guard.code@ == "outcome_unconfirmed"@ && guard.status@ != "succeeded"@);
+    let literal = activity_pending_write_values("act_copy", "outcome_unconfirmed");
+    assert(literal.id@ == "act_copy"@);
+}
+
 }
