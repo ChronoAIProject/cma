@@ -27,6 +27,45 @@ draft = false
 
 [[package.metadata.cma.does]]
 check = "exports"
+text = "Preserve the public budget refusal text, code and storage representation."
+items = [
+    "budget_error",
+    "budget_error::BudgetError::message",
+    "budget_error::budget_error_form",
+    "budget_error::stored_budget_error",
+    "budget_error::BudgetError",
+    "budget_error::BudgetError::InvalidPolicy",
+    "budget_error::BudgetError::OwnerExhausted",
+    "budget_error::BudgetError::PlatformExhausted",
+    "budget_error::BudgetError::TurnExhausted",
+    "budget_error::BudgetError::Unavailable",
+    "budget_error::BudgetError::code",
+    "budget_error::BudgetError::guidance",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Define the retained runtime capability set and its checked membership rules."
+items = [
+    "capabilities",
+    "capabilities::first_missing",
+    "capabilities::is_offered",
+    "capabilities::RuntimeCapabilities",
+    "capabilities::RuntimeCapabilities::iter",
+    "capabilities::RuntimeCapabilities::new",
+    "capabilities::RuntimeCapabilities::require",
+    "capabilities::RuntimeCapabilities::supports",
+    "capabilities::RuntimeCapability",
+    "capabilities::RuntimeCapability::Conversation",
+    "capabilities::RuntimeCapability::Interrupt",
+    "capabilities::RuntimeCapability::Resources",
+    "capabilities::RuntimeCapability::Snapshot",
+    "capabilities::RuntimeCapability::Steer",
+    "capabilities::RuntimeCapability::Usage",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
 text = "Preserve the typed Sandbox credential prerequisite refusals and their codes."
 items = [
     "SandboxCredentialPrerequisiteError",
@@ -862,7 +901,7 @@ text = "Use only supplied domain values. Membership selection, clock sampling, s
 [[package.metadata.cma.use_when]]
 check = "callers"
 text = "Use the shared lifecycle, admission, placement, authorization, capacity, and retention rules from the named consumers."
-crates = ["cma-access", "cma-core-store", "cma-conversation-service", "cma-operation-runner", "cma-ops", "cma-pools", "cma-usage", "layer2-core"]
+crates = ["cma-access", "cma-core-store", "cma-conversation-service", "cma-operation-runner", "cma-ops", "cma-platform", "cma-pools", "cma-usage", "layer2-core"]
 
 [[package.metadata.cma.use_when]]
 check = "person"

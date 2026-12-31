@@ -893,6 +893,7 @@ dependencies = [
  "cma-runtime-policy",
  "cma-runtime-wire",
  "cma-sandbox-contract",
+ "cma-sandbox-domain",
  "cma-types",
  "futures-util",
  "jiff",

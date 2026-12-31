@@ -1,0 +1,5 @@
+--- a/src/capabilities.rs
++++ b/src/capabilities.rs
+@@ -93,1 +93,1 @@
+-            return Some(required[index]);
++            return Some(required[0]);

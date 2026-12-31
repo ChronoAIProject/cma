@@ -1,0 +1,5 @@
+--- a/src/budget_error_spec.rs
++++ b/src/budget_error_spec.rs
+@@ -41,1 +41,1 @@
+-        _ => None::<BudgetError>,
++        _ => error,

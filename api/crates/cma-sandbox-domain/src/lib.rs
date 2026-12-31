@@ -11,6 +11,8 @@ pub mod agent_operation_delivery;
 pub mod agent_settings_validation;
 pub mod agent_skill_status;
 pub mod backup_retention;
+pub mod budget_error;
+pub mod capabilities;
 pub mod capacity_recovery;
 pub mod command_ledger;
 pub mod command_parent;
