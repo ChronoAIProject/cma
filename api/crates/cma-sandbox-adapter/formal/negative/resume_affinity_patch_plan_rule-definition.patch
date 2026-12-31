@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/resume_affinity_policy_spec.rs
++++ b/src/agent_sandbox/resume_affinity_policy_spec.rs
+@@ -42,3 +42,3 @@
+         (None, None, None) => true,
+-        (Some(old), None, Some(plan)) => plan.previous == Some(old) && plan.next.is_none() && plan.clear,
++        (Some(old), None, Some(plan)) => plan.previous == Some(old) && plan.next.is_none() && !plan.clear,
+         (None, Some(new), Some(plan)) => plan.previous.is_none() && plan.next == Some(new) && !plan.clear,

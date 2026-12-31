@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/resume_affinity_policy.rs
++++ b/src/agent_sandbox/resume_affinity_policy.rs
+@@ -54,3 +54,3 @@
+ pub fn resume_affinity_complete(matched: usize, admitted: usize) -> bool {
+-    matched == admitted
++    matched <= admitted
+ }

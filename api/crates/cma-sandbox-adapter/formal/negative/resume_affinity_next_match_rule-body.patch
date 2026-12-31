@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/resume_affinity_policy.rs
++++ b/src/agent_sandbox/resume_affinity_policy.rs
+@@ -47,3 +47,3 @@
+     match found {
+-        Some(index) if cursor <= index && index < live_len => Some(index + 1),
++        Some(index) if index < live_len => Some(index + 1),
+         _ => None,

@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/resume_affinity_policy.rs
++++ b/src/agent_sandbox/resume_affinity_policy.rs
+@@ -65,3 +65,3 @@
+     }
+-    let clear = next.is_none();
++    let clear = next.is_some();
+     Some(ResumeAffinityPatch {

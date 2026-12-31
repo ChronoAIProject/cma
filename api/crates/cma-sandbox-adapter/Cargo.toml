@@ -784,6 +784,9 @@ items = [
     "resume_affinity::verify_affinity", "resume_affinity::generation_patch",
     "resume_affinity_policy", "resume_affinity_policy::resume_affinity_count",
     "resume_affinity_policy::resume_affinity_annotation", "resume_affinity_policy::resume_affinity_cleared_node",
+    "resume_affinity_policy::ResumeAffinityPatch",
+    "resume_affinity_policy::resume_affinity_next_match", "resume_affinity_policy::resume_affinity_complete",
+    "resume_affinity_policy::resume_affinity_patch_plan",
 ]
 
 [[package.metadata.cma.does]]

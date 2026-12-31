@@ -1,6 +1,7 @@
 //! Native resume affinity edits to the existing Kubernetes desired specification.
 use super::resume_affinity_policy::{
-    resume_affinity_annotation, resume_affinity_cleared_node, resume_affinity_count,
+    resume_affinity_annotation, resume_affinity_cleared_node, resume_affinity_complete,
+    resume_affinity_count, resume_affinity_next_match, resume_affinity_patch_plan,
 };
 use kube::{api::DynamicObject, ResourceExt};
 use serde_json::{json, Value};
@@ -119,13 +120,22 @@ pub fn verify_affinity<E, C>(
         if !resume_affinity_count(term_count(existing, &prior_node_term(&placement)), true) {
             return Err(rejected("native resume preference differs from admission"));
         }
-        let mut live = existing.iter();
-        for term in terms(admitted_spec, &rejected)? {
-            if !live.any(|value| value == term) {
-                return Err(rejected(
-                    "native preferred node affinity differs from admission",
-                ));
-            }
+        let admitted = terms(admitted_spec, &rejected)?;
+        let mismatch = || rejected("native preferred node affinity differs from admission");
+        let mut cursor = 0;
+        let mut matched = 0;
+        for term in admitted {
+            let found = existing
+                .iter()
+                .enumerate()
+                .skip(cursor)
+                .find_map(|(index, value)| (value == term).then_some(index));
+            cursor =
+                resume_affinity_next_match(cursor, found, existing.len()).ok_or_else(&mismatch)?;
+            matched += 1;
+        }
+        if !resume_affinity_complete(matched, admitted.len()) {
+            return Err(mismatch());
         }
         // The controller may supply additional terms. The checked ordered
         // subset above replaces array equality for this field only.
@@ -159,12 +169,12 @@ pub fn generation_patch<E>(
     }
     let previous = placement(actual)?;
     let next = placement(desired)?;
-    if previous.is_none() && next.is_none() {
+    let Some(plan) = resume_affinity_patch_plan(previous, next) else {
         return Ok(patch);
-    }
+    };
 
     let mut preferred = terms(&actual.data["spec"], &rejected)?.to_vec();
-    if let Some(previous) = previous {
+    if let Some(previous) = plan.previous {
         let term = prior_node_term(&previous);
         if !resume_affinity_count(term_count(&preferred, &term), true) {
             return Err(rejected(
@@ -172,16 +182,16 @@ pub fn generation_patch<E>(
             ));
         }
         preferred.retain(|entry| *entry != term);
-        if next.is_none() {
+        if plan.clear {
             patch["metadata"]["annotations"][PLACEMENT] = Value::Null;
             let encoded = encode_cleared(previous, desired)?;
             patch["metadata"]["annotations"][CLEARED] = json!(&encoded);
             desired.annotations_mut().insert(CLEARED.into(), encoded);
         }
     }
-    if let Some(next) = next {
+    if let Some(next) = plan.next {
         let term = prior_node_term(&next);
-        if preferred.contains(&term) {
+        if !resume_affinity_count(term_count(&preferred, &term), false) {
             return Err(rejected(
                 "native resume preference already belongs to the provider",
             ));

@@ -20,10 +20,53 @@ pub fn resume_affinity_annotation(actual: Option<&str>, desired: Option<&str>) -
 }
 
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures resume_affinity_cleared_node_rule(current, cleared, result)))]
-pub fn resume_affinity_cleared_node<P, T>(current: Option<P>, cleared: Option<T>) -> Result<Option<T>, ()> {
+pub fn resume_affinity_cleared_node<P, T>(
+    current: Option<P>,
+    cleared: Option<T>,
+) -> Result<Option<T>, ()> {
     match (current, cleared) {
         (Some(_), Some(_)) => Err(()),
         (None, Some(cleared)) => Ok(Some(cleared)),
         (_, None) => Ok(None),
     }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct ResumeAffinityPatch<T> {
+    pub previous: Option<T>,
+    pub next: Option<T>,
+    pub clear: bool,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures resume_affinity_next_match_rule(cursor, found, live_len, result)))]
+pub fn resume_affinity_next_match(
+    cursor: usize,
+    found: Option<usize>,
+    live_len: usize,
+) -> Option<usize> {
+    match found {
+        Some(index) if cursor <= index && index < live_len => Some(index + 1),
+        _ => None,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures resume_affinity_complete_rule(matched, admitted, result)))]
+pub fn resume_affinity_complete(matched: usize, admitted: usize) -> bool {
+    matched == admitted
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures resume_affinity_patch_plan_rule(previous, next, result)))]
+pub fn resume_affinity_patch_plan<T>(
+    previous: Option<T>,
+    next: Option<T>,
+) -> Option<ResumeAffinityPatch<T>> {
+    if previous.is_none() && next.is_none() {
+        return None;
+    }
+    let clear = next.is_none();
+    Some(ResumeAffinityPatch {
+        previous,
+        next,
+        clear,
+    })
 }
