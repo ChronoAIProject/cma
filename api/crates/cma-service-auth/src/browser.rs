@@ -2,7 +2,7 @@
 use crate::browser_policy::{
     accepts_browser_payload, accepts_callback_code, accepts_callback_token, allows_login_site,
     browser_entropy, browser_header_plan, browser_location, browser_record_access,
-    browser_revocation, browser_route_table, browser_schema_policy, browser_status,
+    browser_revocation, browser_route_table, browser_schema_policy, browser_status, browser_validator,
     browser_store_plan, browser_ttl, bypasses_browser_session, check_origin, cookie_suffix,
     matches_callback_state, select_cookie, BrowserHeaderPlan, BrowserRecordKind, BrowserRoute,
     BrowserWrite,
@@ -442,9 +442,28 @@ impl IntoResponse for AuthError {
     }
 }
 
-// formal: no decision — Construct the fixed BSON browser validator with no input-dependent fields.
+// formal: core — Encode all fields and exact order from browser_validator. | BSON boundary | The document macro writes only the schema and fields selected by the proved rule. | browser_policy::browser_validator
 pub fn validator() -> Document {
-    doc! {"$jsonSchema":{"bsonType":"object","additionalProperties":false,"required":["_id","kind","payload","expires_at"],"properties":{"_id":{"bsonType":"string"},"kind":{"enum":["transaction","session"]},"payload":{"bsonType":"binData"},"expires_at":{"bsonType":"date"}}}}
+    let plan = browser_validator();
+    let (additional_key, additional) = plan.additional_fields;
+    let (required_key, required) = plan.required;
+    let (id_key, id_kind) = plan.id;
+    let (kind_key, kind_op, allowed) = plan.kind;
+    let (payload_key, payload_kind) = plan.payload;
+    let (expires_key, expires_kind) = plan.expires;
+    doc! {
+        (plan.schema): {
+            (plan.bson_type): plan.object,
+            additional_key: additional,
+            required_key: required.to_vec(),
+            (plan.properties): {
+                id_key: {(plan.bson_type): id_kind},
+                kind_key: {kind_op: allowed.to_vec()},
+                payload_key: {(plan.bson_type): payload_kind},
+                expires_key: {(plan.bson_type): expires_kind},
+            },
+        },
+    }
 }
 // formal: core — Apply the exact browser collection creation and expiry policy. | MongoDB boundary | The migration driver supplies each acknowledgement and index creation waits for collection success. | browser_policy::browser_schema_policy
 pub async fn migrate(db: &Database, collection: &str) -> Result<(), mongodb::error::Error> {

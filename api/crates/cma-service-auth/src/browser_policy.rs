@@ -15,6 +15,37 @@ pub fn browser_entropy(observed: Result<[u8; 32], ()>) -> Result<[u8; 32], AuthE
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct BrowserValidator {
+    pub schema: &'static str,
+    pub bson_type: &'static str,
+    pub object: &'static str,
+    pub additional_fields: (&'static str, bool),
+    pub required: (&'static str, [&'static str; 4]),
+    pub properties: &'static str,
+    pub id: (&'static str, &'static str),
+    pub kind: (&'static str, &'static str, [&'static str; 2]),
+    pub payload: (&'static str, &'static str),
+    pub expires: (&'static str, &'static str),
+}
+
+/// Rule — Frame the exact BSON validation schema used by the browser session store.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures browser_validator_rule(result)))]
+pub fn browser_validator() -> BrowserValidator {
+    BrowserValidator {
+        schema: "$jsonSchema",
+        bson_type: "bsonType",
+        object: "object",
+        additional_fields: ("additionalProperties", false),
+        required: ("required", ["_id", "kind", "payload", "expires_at"]),
+        properties: "properties",
+        id: ("_id", "string"),
+        kind: ("kind", "enum", ["transaction", "session"]),
+        payload: ("payload", "binData"),
+        expires: ("expires_at", "date"),
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 pub enum BrowserRoute {
     GetLogin,
     GetCallback,

@@ -854,3 +854,25 @@ async fn mongo_connection(
         socket.write_all(&message).await?;
     }
 }
+
+#[test]
+fn browser_validator_preserves_the_exact_bson_schema() {
+    let expected = mongodb::bson::doc! {
+        "$jsonSchema": {
+            "bsonType": "object",
+            "additionalProperties": false,
+            "required": ["_id", "kind", "payload", "expires_at"],
+            "properties": {
+                "_id": {"bsonType": "string"},
+                "kind": {"enum": ["transaction", "session"]},
+                "payload": {"bsonType": "binData"},
+                "expires_at": {"bsonType": "date"},
+            },
+        },
+    };
+    let actual = cma_service_auth::browser::validator();
+    assert_eq!(
+        mongodb::bson::serialize_to_vec(&actual).unwrap(),
+        mongodb::bson::serialize_to_vec(&expected).unwrap(),
+    );
+}

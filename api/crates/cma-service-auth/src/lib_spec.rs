@@ -41,6 +41,7 @@ pub use browser_policy::{
     browser_entropy, browser_entropy_rule, browser_record_access, browser_record_access_rule,
     browser_revocation, browser_revocation_rule, browser_route_table, browser_route_table_rule,
     browser_schema_policy, browser_schema_policy_rule, browser_store_plan, browser_store_plan_rule,
+    browser_validator, browser_validator_rule, BrowserValidator,
     BrowserRecordKind, BrowserRoute, BrowserSchemaPolicy, BrowserWrite,
 };
 pub use session::view::{session_view, session_view_rule, SessionView};

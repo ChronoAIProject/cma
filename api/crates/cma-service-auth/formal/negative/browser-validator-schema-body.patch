@@ -1,0 +1,7 @@
+--- a/src/browser_policy.rs
++++ b/src/browser_policy.rs
+@@ -41,3 +41,3 @@
+         id: ("_id", "string"),
+-        kind: ("kind", "enum", ["transaction", "session"]),
++        kind: ("kind", "enum", ["session", "transaction"]),
+         payload: ("payload", "binData"),

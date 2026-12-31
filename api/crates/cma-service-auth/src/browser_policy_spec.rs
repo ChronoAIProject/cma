@@ -2,6 +2,20 @@ use vstd::string::StringSliceAdditionalSpecFns;
 
 verus! {
 
+pub open spec fn browser_validator_rule(plan: BrowserValidator) -> bool {
+    &&& (plan.schema@, plan.bson_type@, plan.object@) == ("$jsonSchema"@, "bsonType"@, "object"@)
+    &&& plan.additional_fields.0@ == "additionalProperties"@ && !plan.additional_fields.1
+    &&& plan.required.0@ == "required"@
+    &&& (plan.required.1@[0]@, plan.required.1@[1]@, plan.required.1@[2]@, plan.required.1@[3]@)
+        == ("_id"@, "kind"@, "payload"@, "expires_at"@)
+    &&& plan.properties@ == "properties"@
+    &&& (plan.id.0@, plan.id.1@) == ("_id"@, "string"@)
+    &&& (plan.kind.0@, plan.kind.1@, plan.kind.2@[0]@, plan.kind.2@[1]@)
+        == ("kind"@, "enum"@, "transaction"@, "session"@)
+    &&& (plan.payload.0@, plan.payload.1@) == ("payload"@, "binData"@)
+    &&& (plan.expires.0@, plan.expires.1@) == ("expires_at"@, "date"@)
+}
+
 pub open spec fn browser_entropy_rule(
     observed: Result<[u8; 32], ()>,
     result: Result<[u8; 32], AuthError>,

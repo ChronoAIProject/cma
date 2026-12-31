@@ -1,0 +1,7 @@
+--- a/src/browser_policy_spec.rs
++++ b/src/browser_policy_spec.rs
+@@ -13,3 +13,3 @@
+     &&& (plan.kind.0@, plan.kind.1@, plan.kind.2@[0]@, plan.kind.2@[1]@)
+-        == ("kind"@, "enum"@, "transaction"@, "session"@)
++        == ("kind"@, "enum"@, plan.kind.2@[0]@, plan.kind.2@[1]@)
+     &&& (plan.payload.0@, plan.payload.1@) == ("payload"@, "binData"@)

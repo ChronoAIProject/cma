@@ -27,6 +27,18 @@ pub fn check_browser_route_table() {
     assert(routes@ =~= expected); // checks browser_route_table_rule as browser-route-table with browser_session::check_browser_route_table in browser_session::browser_routes_bind_only_the_expected_methods
 }
 
+pub fn check_browser_validator_schema() {
+    let schema = cma_service_auth::browser_validator();
+    assert(schema.schema@ == "$jsonSchema"@ && schema.bson_type@ == "bsonType"@ && schema.object@ == "object"@ // checks browser_validator_rule as browser-validator-schema with browser_session::check_browser_validator_schema in browser_session::browser_validator_preserves_the_exact_bson_schema
+        && schema.additional_fields.0@ == "additionalProperties"@ && !schema.additional_fields.1
+        && schema.required.0@ == "required"@ && schema.required.1@[0]@ == "_id"@
+        && schema.required.1@[1]@ == "kind"@ && schema.required.1@[2]@ == "payload"@ && schema.required.1@[3]@ == "expires_at"@
+        && schema.properties@ == "properties"@ && schema.id.0@ == "_id"@ && schema.id.1@ == "string"@
+        && schema.kind.0@ == "kind"@ && schema.kind.1@ == "enum"@ && schema.kind.2@[0]@ == "transaction"@ && schema.kind.2@[1]@ == "session"@
+        && schema.payload.0@ == "payload"@ && schema.payload.1@ == "binData"@
+        && schema.expires.0@ == "expires_at"@ && schema.expires.1@ == "date"@);
+}
+
 pub fn check_browser_schema_policy() {
     let policy = browser_schema_policy();
     assert(policy.create && policy.expiration_field == "expires_at" && policy.expiration_order == 1 && policy.expiration_seconds == 0); // checks browser_schema_policy_rule as browser-schema-policy with browser_session::check_browser_schema_policy in browser_session::browser_migration_requires_collection_before_exact_expiry_index
