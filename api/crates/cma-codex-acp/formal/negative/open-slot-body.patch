@@ -1,0 +1,7 @@
+--- a/src/bridge_open_rules.rs
++++ b/src/bridge_open_rules.rs
+@@ -82,3 +82,3 @@
+ pub fn reserve_open_slot(queued: usize, capacity: usize) -> Option<usize> {
+-    if queued < capacity {
++    if queued.saturating_add(1) < capacity {
+         Some(queued + 1)

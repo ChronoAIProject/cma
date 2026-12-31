@@ -1,0 +1,7 @@
+--- a/src/capture_validation.rs
++++ b/src/capture_validation.rs
+@@ -222,3 +222,3 @@
+     while index < bytes.len() {
+-        if !capture_byte(bytes[index]) {
++        if capture_byte(bytes[index]) {
+             return false;

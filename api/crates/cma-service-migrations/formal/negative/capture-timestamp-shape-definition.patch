@@ -1,0 +1,9 @@
+--- a/src/capture_validation_spec.rs
++++ b/src/capture_validation_spec.rs
+@@ -23,4 +23,4 @@
+ pub open spec fn capture_timestamp_shape_rule(bytes: Seq<u8>, result: bool) -> bool {
+-    result <==> bytes.len() == 20 &&
+-        forall |index: int| 0 <= index < bytes.len() ==> timestamp_position(index, #[trigger] bytes[index])
++    (bytes.len() == 20 &&
++        forall |index: int| 0 <= index < bytes.len() ==> timestamp_position(index, #[trigger] bytes[index])) ==> result
+ }

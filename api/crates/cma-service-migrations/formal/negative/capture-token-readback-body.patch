@@ -1,0 +1,7 @@
+--- a/src/capture_rules.rs
++++ b/src/capture_rules.rs
+@@ -91,3 +91,3 @@
+ pub fn expected_release_token(actual: &str, expected: &str) -> bool {
+-    actual == expected
++    actual != expected
+ }

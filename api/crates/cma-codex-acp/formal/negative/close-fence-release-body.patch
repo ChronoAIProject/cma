@@ -1,0 +1,7 @@
+--- a/src/session_rules.rs
++++ b/src/session_rules.rs
+@@ -74,3 +74,3 @@
+     match observed {
+-        Some(count) if count > 1 => ReleasedCloseFence::Keep(count - 1),
++        Some(count) if count > 1 => ReleasedCloseFence::Keep(count),
+         Some(_) => ReleasedCloseFence::Remove,

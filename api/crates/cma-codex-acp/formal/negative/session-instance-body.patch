@@ -1,0 +1,7 @@
+--- a/src/session_rules.rs
++++ b/src/session_rules.rs
+@@ -193,3 +193,3 @@
+ pub fn same_session_instance(selected: u64, observed: u64) -> bool {
+-    selected == observed
++    selected != observed
+ }

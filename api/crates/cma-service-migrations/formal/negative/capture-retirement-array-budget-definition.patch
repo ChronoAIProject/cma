@@ -1,0 +1,7 @@
+--- a/src/capture_validation_spec.rs
++++ b/src/capture_validation_spec.rs
+@@ -115,3 +115,3 @@
+ pub open spec fn capture_retirement_array_budget_rule(fields: usize, result: bool) -> bool {
+-    !result <==> fields > 32
++    !result ==> fields > 32
+ }

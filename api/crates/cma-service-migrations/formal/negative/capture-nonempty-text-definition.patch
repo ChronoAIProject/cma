@@ -1,0 +1,7 @@
+--- a/src/capture_validation_spec.rs
++++ b/src/capture_validation_spec.rs
+@@ -28,3 +28,3 @@
+ pub open spec fn capture_text_rule(text: Option<&str>, result: bool) -> bool {
+-    result <==> text is Some && text->Some_0@.len() != 0
++    result ==> text is Some
+ }
