@@ -156,3 +156,64 @@ pub fn agent_completion<R, O, E>(
         },
     }
 }
+
+/// The service's three successful direct-admission outcomes.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum DirectAdmissionOutcome {
+    Committed,
+    AccountDeletionInProgress,
+    Fallback,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum DirectAdmissionReply<R, E> {
+    Acknowledge(R),
+    AccountDeletionInProgress,
+    Fallback,
+    CheckStanding(E),
+}
+
+/// Only a committed direct attempt returns the prepared acknowledgement.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures agent_direct_reply_rule(reply, admission, result)))]
+pub fn agent_direct_reply<R, E>(
+    reply: R,
+    admission: Result<DirectAdmissionOutcome, E>,
+) -> DirectAdmissionReply<R, E> {
+    match admission {
+        Ok(DirectAdmissionOutcome::Committed) => DirectAdmissionReply::Acknowledge(reply),
+        Ok(DirectAdmissionOutcome::AccountDeletionInProgress) => {
+            DirectAdmissionReply::AccountDeletionInProgress
+        }
+        Ok(DirectAdmissionOutcome::Fallback) => DirectAdmissionReply::Fallback,
+        Err(error) => DirectAdmissionReply::CheckStanding(error),
+    }
+}
+
+/// A current standing refusal takes precedence over the original admission error.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures agent_direct_refusal_rule(admission, standing, result)))]
+pub fn agent_direct_refusal<E>(admission: E, standing: Result<(), E>) -> E {
+    match standing {
+        Ok(()) => admission,
+        Err(error) => error,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum FencedAdmissionReply<E> {
+    Acknowledge,
+    ReturnFence(IdempotencyProblem),
+    RefuseLookup(E),
+}
+
+/// A fenced command can be acknowledged only when the authorized lookup finds it.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures agent_fenced_reply_rule(fence, lookup, result)))]
+pub fn agent_fenced_reply<R, E>(
+    fence: IdempotencyProblem,
+    lookup: Result<Option<R>, E>,
+) -> FencedAdmissionReply<E> {
+    match lookup {
+        Ok(Some(_)) => FencedAdmissionReply::Acknowledge,
+        Ok(None) => FencedAdmissionReply::ReturnFence(fence),
+        Err(error) => FencedAdmissionReply::RefuseLookup(error),
+    }
+}

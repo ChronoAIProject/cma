@@ -1,0 +1,7 @@
+--- a/src/agent_admission_rules.rs
++++ b/src/agent_admission_rules.rs
+@@ -196,3 +196,3 @@
+         Ok(()) => admission,
+-        Err(error) => error,
++        Err(_) => admission,
+     }

@@ -1,8 +1,10 @@
 use cma_api_rest::{
     agent_admission_rules::{
-        agent_accepted_body, agent_body_intake, agent_command_step, agent_completion, agent_folded_reply,
+        agent_accepted_body, agent_body_intake, agent_command_step, agent_completion,
+        agent_direct_refusal, agent_direct_reply, agent_fenced_reply, agent_folded_reply,
         agent_lookup_before_admit, agent_receipt_step, AgentBodyIntake, AgentCommandStep,
-        AgentCompletion, AgentReceiptStep, FoldedAdmission,
+        AgentCompletion, AgentReceiptStep, DirectAdmissionOutcome, DirectAdmissionReply,
+        FencedAdmissionReply, FoldedAdmission,
     },
     idempotency_guard::IdempotencyGuard,
     IdempotencyProblem,
@@ -101,6 +103,37 @@ pub fn check_agent_completion(response: u8, outcome: u16, error: u32) {
     assert(sealed == AgentCompletion::AlreadySealed(response));
     assert(encoded == AgentCompletion::RecordEncoded(response, outcome));
     assert(unencoded == AgentCompletion::RecordAcknowledgement);
+}
+
+pub fn check_agent_direct_reply(reply: u16, error: u32) {
+    let failed = agent_direct_reply(reply, Err(error));
+    assert(failed == DirectAdmissionReply::CheckStanding(error)); // checks agent_direct_reply_rule with agent_admission_client::check_agent_direct_reply in legacy_agent_direct_admission_preserves_distinct_outcomes
+
+    let committed = agent_direct_reply::<_, u32>(reply, Ok(DirectAdmissionOutcome::Committed));
+    let deletion = agent_direct_reply::<_, u32>(
+        reply, Ok(DirectAdmissionOutcome::AccountDeletionInProgress),
+    );
+    let fallback = agent_direct_reply::<_, u32>(reply, Ok(DirectAdmissionOutcome::Fallback));
+    assert(committed == DirectAdmissionReply::Acknowledge(reply));
+    assert(deletion == DirectAdmissionReply::AccountDeletionInProgress);
+    assert(fallback == DirectAdmissionReply::Fallback);
+}
+
+pub fn check_agent_direct_refusal(admission: u32, standing: u32) {
+    let refusal = agent_direct_refusal(admission, Err(standing));
+    assert(refusal == standing); // checks agent_direct_refusal_rule with agent_admission_client::check_agent_direct_refusal in legacy_agent_standing_refusal_takes_precedence_after_direct_failure
+    let current = agent_direct_refusal(admission, Ok(()));
+    assert(current == admission);
+}
+
+pub fn check_agent_fenced_reply(fence: IdempotencyProblem, receipt: u8, error: u32) {
+    let refusal = agent_fenced_reply::<u8, _>(IdempotencyProblem::Reused, Err(error));
+    assert(refusal == FencedAdmissionReply::RefuseLookup(error)); // checks agent_fenced_reply_rule with agent_admission_client::check_agent_fenced_reply in legacy_agent_fence_acknowledges_only_an_authorized_retained_receipt
+    let found = agent_fenced_reply::<_, u32>(IdempotencyProblem::RecoveryRequired, Ok(Some(receipt)));
+    let ghost original = fence;
+    let absent = agent_fenced_reply::<u8, u32>(fence, Ok(None));
+    assert(found == FencedAdmissionReply::Acknowledge);
+    assert(absent == FencedAdmissionReply::ReturnFence(original));
 }
 
 }

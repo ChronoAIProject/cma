@@ -28,9 +28,10 @@ use super::{
 use crate::{
     agent_admission_rules::{
         agent_accepted_body, agent_body_intake, agent_command_step, agent_completion,
-        agent_lookup_before_admit, agent_receipt_step, AgentBodyIntake, AgentCommandStep,
-        AgentCompletion, AgentReceiptStep,
+        agent_fenced_reply, agent_lookup_before_admit, agent_receipt_step, AgentBodyIntake,
+        AgentCommandStep, AgentCompletion, AgentReceiptStep, FencedAdmissionReply,
     },
+    idempotency_guard::legacy_guard,
     identity_custody::{legacy_command_source, required_observation, LegacyCommandSource},
     AuthenticatedResourceCaller,
 };
@@ -296,21 +297,24 @@ async fn execute(
             Err(error) => return admission_problem(error),
         },
     };
-    if let Idempotency::Fenced(problem) = guard {
-        return match Box::pin(service.lookup_admitted_authorized(
-            authorized,
-            &resource.context,
-            credential.value(),
-            source,
-            submission,
-        ))
-        .await
-        {
-            Ok(Some(_)) => accepted(&command),
-            Ok(None) => problem.into_response(),
-            Err(error) => admission_problem(error),
-        };
-    }
+    let guard = match legacy_guard(guard) {
+        Ok(guard) => guard,
+        Err(problem) => {
+            let lookup = Box::pin(service.lookup_admitted_authorized(
+                authorized,
+                &resource.context,
+                credential.value(),
+                source,
+                submission,
+            ))
+            .await;
+            return match agent_fenced_reply(problem, lookup) {
+                FencedAdmissionReply::Acknowledge => accepted(&command),
+                FencedAdmissionReply::ReturnFence(problem) => problem.into_response(),
+                FencedAdmissionReply::RefuseLookup(error) => admission_problem(error),
+            };
+        }
+    };
     let lookup_first = agent_lookup_before_admit(&guard);
     let preencoded = if let Some(claim) = guard.claim() {
         let (response, outcome) =

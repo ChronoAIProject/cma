@@ -102,4 +102,38 @@ pub open spec fn agent_completion_rule<R, O, E>(
     }
 }
 
+pub open spec fn agent_direct_reply_rule<R, E>(
+    reply: R, admission: Result<DirectAdmissionOutcome, E>, result: DirectAdmissionReply<R, E>,
+) -> bool {
+    &&& ((result == DirectAdmissionReply::Acknowledge(reply))
+        <==> (admission == Ok(DirectAdmissionOutcome::Committed)))
+    &&& ((result == DirectAdmissionReply::AccountDeletionInProgress)
+        <==> (admission == Ok(DirectAdmissionOutcome::AccountDeletionInProgress)))
+    &&& ((result == DirectAdmissionReply::Fallback)
+        <==> (admission == Ok(DirectAdmissionOutcome::Fallback)))
+    &&& match result {
+        DirectAdmissionReply::Acknowledge(response) => response == reply,
+        DirectAdmissionReply::CheckStanding(error) => admission == Err(error),
+        _ => true,
+    }
+}
+
+pub open spec fn agent_direct_refusal_rule<E>(admission: E, standing: Result<(), E>, result: E) -> bool {
+    &&& (standing.is_ok() ==> result == admission)
+    &&& (standing.is_err() ==> standing == Err(result))
+}
+
+pub open spec fn agent_fenced_reply_rule<R, E>(
+    fence: IdempotencyProblem, lookup: Result<Option<R>, E>, result: FencedAdmissionReply<E>,
+) -> bool {
+    let found = if let Ok(receipt) = lookup { receipt.is_some() } else { false };
+    &&& ((result == FencedAdmissionReply::Acknowledge) <==> found)
+    &&& ((result == FencedAdmissionReply::ReturnFence(fence)) <==> (lookup == Ok(None)))
+    &&& match result {
+        FencedAdmissionReply::ReturnFence(problem) => problem == fence,
+        FencedAdmissionReply::RefuseLookup(error) => lookup == Err(error),
+        FencedAdmissionReply::Acknowledge => true,
+    }
+}
+
 }

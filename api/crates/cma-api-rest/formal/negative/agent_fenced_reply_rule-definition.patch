@@ -1,0 +1,7 @@
+--- a/src/agent_admission_rules_spec.rs
++++ b/src/agent_admission_rules_spec.rs
+@@ -133,3 +133,3 @@
+         FencedAdmissionReply::ReturnFence(problem) => problem == fence,
+-        FencedAdmissionReply::RefuseLookup(error) => lookup == Err(error),
++        FencedAdmissionReply::RefuseLookup(_) => lookup.is_err(),
+         FencedAdmissionReply::Acknowledge => true,

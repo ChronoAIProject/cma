@@ -1,0 +1,6 @@
+--- a/src/agent_admission_rules_spec.rs
++++ b/src/agent_admission_rules_spec.rs
+@@ -122,3 +122,2 @@
+     &&& (standing.is_ok() ==> result == admission)
+-    &&& (standing.is_err() ==> standing == Err(result))
+ }

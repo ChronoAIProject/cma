@@ -1,6 +1,9 @@
 //! Folded and direct single-transaction command admission fast paths.
 
-use crate::agent_admission_rules::{agent_folded_reply, FoldedAdmission};
+use crate::agent_admission_rules::{
+    agent_direct_refusal, agent_direct_reply, agent_folded_reply, DirectAdmissionOutcome,
+    DirectAdmissionReply, FoldedAdmission,
+};
 use axum::response::{IntoResponse, Response};
 use layer2_core::account_deletion::AccountDeletionError;
 use layer2_core::resource_access::{AuthorizedResource, CallerContext};
@@ -32,6 +35,7 @@ pub(super) struct FoldedAttempt<'a> {
     pub key_sha256: String,
 }
 
+// formal: core — Return the prepared response for a committed attempt and apply the distinct deletion, fallback or standing-check action. | agent_admission_rules::agent_direct_reply
 pub(super) async fn try_direct_personal_admission(
     attempt: DirectPersonalAttempt<'_>,
 ) -> Option<Response> {
@@ -57,25 +61,30 @@ pub(super) async fn try_direct_personal_admission(
             }),
     )
     .await;
-    match result {
-        Ok(DirectPersonalAdmission::Committed(_)) => Some(response),
-        Ok(DirectPersonalAdmission::AccountDeletionInProgress) => {
+    let result = result.map(|outcome| match outcome {
+        DirectPersonalAdmission::Committed(_) => DirectAdmissionOutcome::Committed,
+        DirectPersonalAdmission::AccountDeletionInProgress => {
+            DirectAdmissionOutcome::AccountDeletionInProgress
+        }
+        DirectPersonalAdmission::Fallback => DirectAdmissionOutcome::Fallback,
+    });
+    match agent_direct_reply(response, result) {
+        DirectAdmissionReply::Acknowledge(response) => Some(response),
+        DirectAdmissionReply::AccountDeletionInProgress => {
             Some(account_deletion_in_progress_response())
         }
-        Ok(DirectPersonalAdmission::Fallback) => None,
-        Err(error) => {
-            if let Err(standing_error) = Box::pin(
+        DirectAdmissionReply::Fallback => None,
+        DirectAdmissionReply::CheckStanding(error) => {
+            let standing = Box::pin(
                 attempt
                     .service
                     .require_opening_standing(&attempt.context.caller.subject, None),
             )
             .await
-            {
-                return Some(super::admission_problem(CommandAdmissionError::Access(
-                    standing_error,
-                )));
-            }
-            Some(super::admission_problem(error))
+            .map_err(CommandAdmissionError::Access);
+            Some(super::admission_problem(agent_direct_refusal(
+                error, standing,
+            )))
         }
     }
 }

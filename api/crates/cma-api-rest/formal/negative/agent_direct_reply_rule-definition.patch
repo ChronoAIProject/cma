@@ -1,0 +1,7 @@
+--- a/src/agent_admission_rules_spec.rs
++++ b/src/agent_admission_rules_spec.rs
+@@ -115,3 +115,3 @@
+         DirectAdmissionReply::Acknowledge(response) => response == reply,
+-        DirectAdmissionReply::CheckStanding(error) => admission == Err(error),
++        DirectAdmissionReply::CheckStanding(_) => admission.is_err(),
+         _ => true,

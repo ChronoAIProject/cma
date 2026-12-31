@@ -2396,3 +2396,65 @@ fn legacy_agent_completion_keeps_admission_failure_recoverable() {
         AgentCompletion::RecordAcknowledgement
     ));
 }
+
+#[test]
+fn legacy_agent_direct_admission_preserves_distinct_outcomes() {
+    use cma_api_rest::agent_admission_rules::{
+        agent_direct_reply, DirectAdmissionOutcome, DirectAdmissionReply,
+    };
+
+    assert!(matches!(
+        agent_direct_reply::<_, &str>("prepared", Ok(DirectAdmissionOutcome::Committed)),
+        DirectAdmissionReply::Acknowledge("prepared")
+    ));
+    assert!(matches!(
+        agent_direct_reply::<_, &str>(
+            "prepared",
+            Ok(DirectAdmissionOutcome::AccountDeletionInProgress)
+        ),
+        DirectAdmissionReply::AccountDeletionInProgress
+    ));
+    assert!(matches!(
+        agent_direct_reply::<_, &str>("prepared", Ok(DirectAdmissionOutcome::Fallback)),
+        DirectAdmissionReply::Fallback
+    ));
+    assert!(matches!(
+        agent_direct_reply("prepared", Err("original admission refusal")),
+        DirectAdmissionReply::CheckStanding("original admission refusal")
+    ));
+}
+
+#[test]
+fn legacy_agent_standing_refusal_takes_precedence_after_direct_failure() {
+    use cma_api_rest::agent_admission_rules::agent_direct_refusal;
+
+    assert_eq!(
+        agent_direct_refusal("admission refused", Err("account deletion in progress")),
+        "account deletion in progress"
+    );
+    assert_eq!(
+        agent_direct_refusal("admission refused", Ok(())),
+        "admission refused"
+    );
+}
+
+#[test]
+fn legacy_agent_fence_acknowledges_only_an_authorized_retained_receipt() {
+    use cma_api_rest::{
+        agent_admission_rules::{agent_fenced_reply, FencedAdmissionReply},
+        IdempotencyProblem,
+    };
+
+    assert!(matches!(
+        agent_fenced_reply::<_, &str>(IdempotencyProblem::Reused, Ok(Some("existing receipt"))),
+        FencedAdmissionReply::Acknowledge
+    ));
+    assert!(matches!(
+        agent_fenced_reply::<&str, &str>(IdempotencyProblem::Reused, Ok(None)),
+        FencedAdmissionReply::ReturnFence(IdempotencyProblem::Reused)
+    ));
+    assert!(matches!(
+        agent_fenced_reply::<&str, _>(IdempotencyProblem::Reused, Err("authorized lookup refused")),
+        FencedAdmissionReply::RefuseLookup("authorized lookup refused")
+    ));
+}
