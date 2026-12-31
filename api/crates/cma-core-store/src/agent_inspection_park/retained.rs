@@ -5,8 +5,8 @@
 //! observation fence as the recovery's own retry evidence. A numbered operation supersedes it.
 use super::rules::{
     park_readable, park_replaced, read_flags, recovery_plan, retained_key_accepted,
-    retained_marker_valid, retained_refusal, settled_connection_fence, ParkDate, ParkEnvelope,
-    ParkFlag, PriorRetained, RecoveryPlan, RetainedMarker, StoredParkFlags,
+    retained_marker_valid, retained_refusal, settled_connection_fence, CurrentRetained, ParkDate,
+    ParkEnvelope, ParkFlag, PriorRetained, RecoveryPlan, RetainedMarker, StoredParkFlags,
 };
 use super::*;
 
@@ -68,25 +68,33 @@ pub fn connection(row: &Document) -> Option<Document> {
     Some(doc! {"conversation_id": id?, "runtime_generation": generation, "settled_fence": fence})
 }
 
-/// The earlier marker and whether it names this retained conversation and parent binding.
-// formal: no decision — Decode the earlier park and compare its two stored documents.
+/// The earlier marker with the retained conversation and parent binding that it names.
+// formal: no decision — Decode the earlier park and borrow its two stored documents.
 fn prior_retained<'a>(
     agent: &str,
     prior: Option<&'a Bson>,
-    connection: &Document,
-    binding: &Document,
-) -> Result<Option<(&'a Document, PriorRetained)>, SandboxStoreError> {
+) -> Result<Option<PriorRetained<'a, Document>>, SandboxStoreError> {
     let Some(prior) = prior else {
         return Ok(None);
     };
     let prior = prior.as_document().ok_or_else(invalid_observation)?;
     let custody = marker_custody(agent, prior)?;
-    let observed = PriorRetained {
-        same_connection: custody.connection == Some(connection),
-        same_binding: custody.binding == binding,
+    Ok(Some(PriorRetained {
+        marker: prior,
+        connection: custody.connection,
+        binding: custody.binding,
         flags: custody.flags,
-    };
-    Ok(Some((prior, observed)))
+    }))
+}
+
+// formal: no decision — Compare two stored documents exactly, including the order of their fields.
+pub(crate) fn same_document(stored: &Document, current: &Document) -> bool {
+    stored == current
+}
+
+// formal: no decision — Compare one stored field exactly; a missing field equals only a missing field.
+pub(super) fn same_field(stored: &Document, current: &Document, field: &str) -> bool {
+    stored.get(field) == current.get(field)
 }
 
 pub struct MarkerCustody<'a> {
@@ -177,9 +185,9 @@ pub fn for_recovery(
     binding: &Document,
     epoch: i64,
 ) -> Result<RetainedClaim, SandboxStoreError> {
-    let observed = prior_retained(agent, prior, connection, binding)?;
-    let plan = recovery_plan(observed.as_ref().map(|(_, prior)| prior));
-    let Some((prior, _)) = observed else {
+    let observed = prior_retained(agent, prior)?;
+    let plan = recovery_plan(observed.as_ref(), connection, binding, same_document);
+    let Some(PriorRetained { marker: prior, .. }) = observed else {
         return Ok(RetainedClaim::Proceed);
     };
     let marker = format!("${FIELD}");
@@ -231,18 +239,20 @@ impl RetainedRefusal<'_> {
             "http_status": self.failure.http_status.map(i32::from),
         };
         // A confirmed marker records a completed retry; a new refusal starts afresh.
-        let observed = prior_retained(self.agent, prior, self.connection, self.binding)?;
-        let same_report = observed.as_ref().is_some_and(|(previous, _)| {
-            ["revision", "epoch", "phase", "reason", "http_status"]
-                .iter()
-                .all(|field| previous.get(field) == marker.get(field))
-        });
+        let observed = prior_retained(self.agent, prior)?;
+        let current = CurrentRetained {
+            marker: &marker,
+            connection: self.connection,
+            binding: self.binding,
+        };
         let plan = retained_refusal(
-            observed.as_ref().map(|(_, prior)| prior),
-            same_report,
+            observed.as_ref(),
+            &current,
+            same_document,
+            same_field,
             self.failure.reason.as_str(),
         );
-        let previous = observed.map(|(previous, _)| previous);
+        let previous = observed.map(|previous| previous.marker);
         let (probe_spent, probe) = match plan {
             RefusalPlan::Replay => {
                 let previous = previous.ok_or_else(invalid_observation)?;

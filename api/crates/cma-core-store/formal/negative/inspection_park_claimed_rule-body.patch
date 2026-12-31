@@ -1,6 +1,6 @@
 --- a/src/agent_inspection_park/rules.rs
 +++ b/src/agent_inspection_park/rules.rs
-@@ -474,3 +474,2 @@
-         && next.id == held.id
--        && next.kind as u8 == held.kind as u8
-         && next.origin == held.origin
+@@ -604,3 +604,2 @@
+         && next.fence >= held.fence
+-        && same_binding
+ }

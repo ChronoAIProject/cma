@@ -1,7 +1,7 @@
 --- a/src/agent_inspection_park/rules_spec.rs
 +++ b/src/agent_inspection_park/rules_spec.rs
-@@ -205,3 +205,3 @@
-         &&& inspection_park_number(marker.fence, held.2) && inspection_park_number(marker.originating_fence, origin)
--        &&& next.0 == held.0 && next.1 == held.1 && next.6 == held.6 && next.2 >= held.2
-+        &&& next.0 == held.0 && next.6 == held.6 && next.2 >= held.2
-         &&& inspection_park_origin(successor) == origin
+@@ -280,3 +280,3 @@
+ ) -> bool {
+-    exists |same_binding: bool| #[trigger] inspection_park_same_rule(binding, equal, same_binding)
++    exists |same_binding: bool| (marker.id_present || #[trigger] inspection_park_same_rule(binding, equal, same_binding))
+         && inspection_park_claimed(marker, same_binding, incumbent, successor, result)

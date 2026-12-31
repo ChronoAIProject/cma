@@ -18,6 +18,7 @@ mod retained;
 pub mod rules;
 pub use claim::{for_claim, ClaimPark, ClaimProbe, ClaimStep};
 pub use confirm::InspectionConfirmation;
+pub(crate) use retained::same_document;
 pub use retained::{
     connection, for_recovery, log_retained_park, marker_custody, MarkerCustody, RetainedClaim,
     RetainedRefusal,
@@ -217,31 +218,10 @@ impl CoreStore {
             return Ok(None);
         };
         let previous = prior_park(claimed.id.as_str(), &agent).map_err(ApplyError::Domain)?;
-        let same = |previous: &Document, fields: &[&str]| {
-            fields
-                .iter()
-                .all(|field| previous.get(field) == marker.get(field))
-        };
-        let prior = previous.as_ref().map(|(previous, flags)| PriorNumbered {
-            same_report: same(
-                previous,
-                &[
-                    "revision",
-                    "epoch",
-                    "operation",
-                    "fence",
-                    "originating_fence",
-                    "binding",
-                    "phase",
-                    "reason",
-                    "http_status",
-                ],
-            ),
-            same_effect: same(previous, &["operation", "originating_fence", "binding"]),
-            flags: *flags,
-        });
-        let previous = previous.map(|(previous, _)| previous);
-        let (probe_spent, probe) = match numbered_refusal(prior.as_ref(), park.reason) {
+        let prior = previous.map(|(marker, flags)| PriorNumbered { marker, flags });
+        let previous = prior.as_ref().map(|prior| prior.marker);
+        let plan = numbered_refusal(prior.as_ref(), &marker, retained::same_field, park.reason);
+        let (probe_spent, probe) = match plan {
             RefusalPlan::Replay => {
                 return previous
                     .and_then(|previous| previous.get_str("id").ok())

@@ -1,6 +1,6 @@
 --- a/src/agent_inspection_park/rules.rs
 +++ b/src/agent_inspection_park/rules.rs
-@@ -368,3 +368,3 @@
+@@ -378,3 +378,3 @@
      let runtime = match runtime {
 -        ParkNumber::Int64(value) => value >= 0,
 +        ParkNumber::Int64(_) => true,

@@ -1,7 +1,7 @@
 //! Transfer a recovered operation back to ordinary exact-claim effect recovery.
 use super::rules::{
     confirmation_admitted, confirmation_plan, confirmation_proof, confirmation_query,
-    ConfirmMarker, ConfirmOwner, ConfirmPlan, StoredProof,
+    ConfirmMarker, ConfirmOwner, ConfirmPlan, ParkPair, StoredProof,
 };
 use super::*;
 
@@ -63,15 +63,30 @@ impl CoreStore {
         let observed = ConfirmMarker {
             proof_id,
             id: marker.get_str("id").ok(),
-            same_runtime: &parked == binding,
-            same_binding: marker.get_document("binding").ok() == Some(data),
             retry_claimed: marker.get_bool("retry_claimed").ok(),
             operation: marker.get_str("operation").ok(),
             fence: marker.get_i64("fence").ok(),
             originating_fence: marker.get_i64("originating_fence").ok(),
             inspection_confirmed: marker.get_bool("inspection_confirmed").ok(),
         };
-        match confirmation_plan(&observed, lease) {
+        let runtime = ParkPair {
+            stored: Some(&parked),
+            current: Some(binding),
+        };
+        let documents = ParkPair {
+            stored: marker.get_document("binding").ok(),
+            current: Some(data),
+        };
+        let same_runtime = |stored: &RuntimeBinding, current: &RuntimeBinding| stored == current;
+        let same_document = |stored: &Document, proved: &Document| stored == proved;
+        match confirmation_plan(
+            &observed,
+            lease,
+            &runtime,
+            same_runtime,
+            &documents,
+            same_document,
+        ) {
             ConfirmPlan::Settled => return Ok(None),
             ConfirmPlan::Conflict => return Err(SandboxStoreError::Conflict),
             ConfirmPlan::Confirm => {}

@@ -1,5 +1,5 @@
 //! Bind an admitted retry to the new work fence in the claim transaction.
-use super::rules::{claim_plan, claim_reads_park, probe_due, ClaimMarker, ClaimPlan};
+use super::rules::{claim_plan, claim_reads_park, probe_due, ClaimMarker, ClaimPlan, ParkPair};
 use super::*;
 use layer2_core::sandbox::Sandbox;
 use mongodb::bson::DateTime;
@@ -64,26 +64,32 @@ pub fn for_claim<'a>(
         operation: marker.get_str("operation").ok(),
         fence: marker.get_i64("fence").ok(),
         originating_fence: marker.get_i64("originating_fence").ok(),
-        same_binding: binding.as_ref() == parent.runtime.as_ref(),
         retry: marker.get_bool("retry").ok(),
         probe_at_ms: marker
             .get_datetime("probe_at")
             .ok()
             .map(|at| at.timestamp_millis()),
     };
-    Ok(match claim_plan(&observed, &incumbent, successor) {
-        ClaimPlan::Proceed => ClaimStep::Settled(ClaimPark::Proceed),
-        ClaimPlan::Hold => ClaimStep::Settled(ClaimPark::Hold),
-        ClaimPlan::Retry => {
-            ClaimStep::Settled(ClaimPark::Retry(consumed(&current.id, marker, successor)?))
-        }
-        ClaimPlan::Probe { at_ms } => ClaimStep::Probe(ClaimProbe {
-            agent: &current.id,
-            marker,
-            successor,
-            at_ms,
-        }),
-    })
+    let binding = ParkPair {
+        stored: binding.as_ref(),
+        current: parent.runtime.as_ref(),
+    };
+    let same = |stored: &RuntimeBinding, current: &RuntimeBinding| stored == current;
+    Ok(
+        match claim_plan(&observed, &binding, same, &incumbent, successor) {
+            ClaimPlan::Proceed => ClaimStep::Settled(ClaimPark::Proceed),
+            ClaimPlan::Hold => ClaimStep::Settled(ClaimPark::Hold),
+            ClaimPlan::Retry => {
+                ClaimStep::Settled(ClaimPark::Retry(consumed(&current.id, marker, successor)?))
+            }
+            ClaimPlan::Probe { at_ms } => ClaimStep::Probe(ClaimProbe {
+                agent: &current.id,
+                marker,
+                successor,
+                at_ms,
+            }),
+        },
+    )
 }
 
 // formal: no decision — Write the consumed retry with its next observation and the successor fence.

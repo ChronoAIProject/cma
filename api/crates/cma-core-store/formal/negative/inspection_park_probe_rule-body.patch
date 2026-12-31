@@ -1,6 +1,6 @@
 --- a/src/agent_inspection_park/rules.rs
 +++ b/src/agent_inspection_park/rules.rs
-@@ -560,3 +560,3 @@
+@@ -691,3 +691,3 @@
          Some(now_ms) => at_ms <= now_ms,
 -        None => false,
 +        None => true,

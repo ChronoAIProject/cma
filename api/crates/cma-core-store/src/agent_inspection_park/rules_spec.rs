@@ -136,26 +136,79 @@ pub open spec fn inspection_park_retained_key_rule(
     }
 }
 
-pub open spec fn inspection_park_holds(prior: Option<&PriorRetained>) -> bool {
-    prior matches Some(prior) && prior.same_connection && prior.same_binding
-}
-
-pub open spec fn inspection_park_recovery_rule(prior: Option<&PriorRetained>, result: RecoveryPlan) -> bool {
-    if !inspection_park_holds(prior) {
-        result is Proceed
-    } else {
-        let flags = prior->Some_0.flags;
-        &&& !(result is Proceed) && (result is Retire <==> flags.inspection_confirmed)
-        &&& (result is ConsumeRetry <==> !flags.inspection_confirmed && flags.retry)
-        &&& (result is ConsumeProbe <==> !flags.inspection_confirmed && !flags.retry && flags.probe_pending)
+// The answer of the caller's own comparison of these two stored values. A missing value equals only a missing value.
+#[verifier::prophetic]
+pub open spec fn inspection_park_same_rule<'a, T, F: Fn(&'a T, &'a T) -> bool>(
+    pair: &ParkPair<'a, T>, equal: F, same: bool,
+) -> bool {
+    match (pair.stored, pair.current) {
+        (None, None) => same,
+        (Some(stored), Some(current)) => equal.ensures((stored, current), same),
+        _ => !same,
     }
 }
 
-pub open spec fn inspection_park_refusal_rule(
-    prior: Option<&PriorRetained>, same_report: bool, reason: &str, result: RefusalPlan,
+#[verifier::prophetic]
+pub open spec fn inspection_park_fields_rule<'a, T, F: Fn(&'a T, &'a T, &'static str) -> bool>(
+    stored: &'a T, current: &'a T, fields: Seq<&'static str>, equal: F, same: bool,
 ) -> bool {
-    let active = inspection_park_holds(prior) && !prior->Some_0.flags.inspection_confirmed;
-    let flags = prior->Some_0.flags;
+    if same { forall |i: int| 0 <= i < fields.len() ==> equal.ensures((stored, current, #[trigger] fields[i]), true) }
+    else { exists |i: int| 0 <= i < fields.len() && equal.ensures((stored, current, #[trigger] fields[i]), false) }
+}
+
+#[verifier::prophetic]
+pub open spec fn inspection_park_holds_rule<'a, T, F: Fn(&'a T, &'a T) -> bool>(
+    prior: &PriorRetained<'a, T>, connection: &'a T, binding: &'a T, equal: F, held: bool,
+) -> bool {
+    exists |same_connection: bool, same_binding: bool| {
+        &&& #[trigger] inspection_park_same_rule(&ParkPair { stored: prior.connection, current: Some(connection) }, equal, same_connection)
+        &&& #[trigger] equal.ensures((prior.binding, binding), same_binding)
+        &&& held == (same_connection && same_binding)
+    }
+}
+
+#[verifier::prophetic]
+pub open spec fn inspection_park_recovery_rule<'a, T, F: Fn(&'a T, &'a T) -> bool>(
+    prior: Option<&PriorRetained<'a, T>>, connection: &'a T, binding: &'a T, equal: F, result: RecoveryPlan,
+) -> bool {
+    match prior {
+        None => result is Proceed,
+        Some(prior) => exists |held: bool| {
+            &&& #[trigger] inspection_park_holds_rule(prior, connection, binding, equal, held)
+            &&& (result is Proceed <==> !held)
+            &&& (result is Retire <==> held && prior.flags.inspection_confirmed)
+            &&& (result is ConsumeRetry <==> held && !prior.flags.inspection_confirmed && prior.flags.retry)
+            &&& (result is ConsumeProbe
+                <==> held && !prior.flags.inspection_confirmed && !prior.flags.retry && prior.flags.probe_pending)
+        },
+    }
+}
+
+pub open spec fn inspection_park_retained_fields() -> Seq<&'static str> {
+    seq!["revision", "epoch", "phase", "reason", "http_status"]
+}
+
+#[verifier::prophetic]
+pub open spec fn inspection_park_refusal_rule<'a, T, F: Fn(&'a T, &'a T) -> bool, G: Fn(&'a T, &'a T, &'static str) -> bool>(
+    prior: Option<&PriorRetained<'a, T>>, current: &CurrentRetained<'a, T>, equal: F, same_field: G,
+    reason: &str, result: RefusalPlan,
+) -> bool {
+    match prior {
+        None => inspection_park_refused(None, false, false, reason, result),
+        Some(prior) => exists |held: bool, same_report: bool| {
+            &&& #[trigger] inspection_park_holds_rule(prior, current.connection, current.binding, equal, held)
+            &&& #[trigger] inspection_park_fields_rule(
+                prior.marker, current.marker, inspection_park_retained_fields(), same_field, same_report)
+            &&& inspection_park_refused(Some(prior.flags), held, same_report, reason, result)
+        },
+    }
+}
+
+pub open spec fn inspection_park_refused(
+    prior: Option<ParkFlags>, held: bool, same_report: bool, reason: &str, result: RefusalPlan,
+) -> bool {
+    let active = held && !prior->Some_0.inspection_confirmed;
+    let flags = prior->Some_0;
     let temporary = reason@ == "deadline"@ || reason@ == "local_capacity_refused"@ || reason@ == "transport_unavailable"@;
     match result {
         RefusalPlan::Replay => active && same_report && !flags.retry_claimed && !flags.retry,
@@ -167,14 +220,40 @@ pub open spec fn inspection_park_refusal_rule(
     }
 }
 
-pub open spec fn inspection_park_numbered_refusal_rule(prior: Option<&PriorNumbered>, reason: &str, result: RefusalPlan) -> bool {
-    let flags = prior->Some_0.flags;
-    let repeated = prior is Some && prior->Some_0.same_report && !flags.retry_claimed;
+pub open spec fn inspection_park_report_fields() -> Seq<&'static str> {
+    seq!["revision", "epoch", "operation", "fence", "originating_fence", "binding", "phase", "reason", "http_status"]
+}
+
+pub open spec fn inspection_park_effect_fields() -> Seq<&'static str> {
+    seq!["operation", "originating_fence", "binding"]
+}
+
+#[verifier::prophetic]
+pub open spec fn inspection_park_numbered_refusal_rule<'a, T, G: Fn(&'a T, &'a T, &'static str) -> bool>(
+    prior: Option<&PriorNumbered<'a, T>>, current: &'a T, same_field: G, reason: &str, result: RefusalPlan,
+) -> bool {
+    match prior {
+        None => inspection_park_numbered_refused(None, false, false, reason, result),
+        Some(prior) => exists |same_report: bool, same_effect: bool| {
+            &&& #[trigger] inspection_park_fields_rule(
+                prior.marker, current, inspection_park_report_fields(), same_field, same_report)
+            &&& #[trigger] inspection_park_fields_rule(
+                prior.marker, current, inspection_park_effect_fields(), same_field, same_effect)
+            &&& inspection_park_numbered_refused(Some(prior.flags), same_report, same_effect, reason, result)
+        },
+    }
+}
+
+pub open spec fn inspection_park_numbered_refused(
+    prior: Option<ParkFlags>, same_report: bool, same_effect: bool, reason: &str, result: RefusalPlan,
+) -> bool {
+    let flags = prior->Some_0;
+    let repeated = prior is Some && same_report && !flags.retry_claimed;
     match result {
         RefusalPlan::Replay => repeated,
         RefusalPlan::Park { probe_spent, probe } => {
             &&& !repeated
-            &&& probe_spent == (prior is Some && prior->Some_0.same_effect && (flags.probe_pending || flags.probe_spent))
+            &&& probe_spent == (prior is Some && same_effect && (flags.probe_pending || flags.probe_spent))
             &&& probe == (!probe_spent && (reason@ == "deadline"@ || reason@ == "transport_unavailable"@))
         },
     }
@@ -194,25 +273,43 @@ pub open spec fn inspection_park_number(stored: Option<i64>, expected: u64) -> b
     stored matches Some(value) && value == expected
 }
 
-pub open spec fn inspection_park_claimed_rule(
-    marker: &ClaimMarker, incumbent: &ActiveOpLease, successor: &ActiveOpLease, result: bool,
+#[verifier::prophetic]
+pub open spec fn inspection_park_claimed_rule<'a, T, F: Fn(&'a T, &'a T) -> bool>(
+    marker: &ClaimMarker, binding: &ParkPair<'a, T>, equal: F,
+    incumbent: &ActiveOpLease, successor: &ActiveOpLease, result: bool,
+) -> bool {
+    exists |same_binding: bool| #[trigger] inspection_park_same_rule(binding, equal, same_binding)
+        && inspection_park_claimed(marker, same_binding, incumbent, successor, result)
+}
+
+pub open spec fn inspection_park_claimed(
+    marker: &ClaimMarker, same_binding: bool, incumbent: &ActiveOpLease, successor: &ActiveOpLease, result: bool,
 ) -> bool {
     let (held, next) = (lease_facts(incumbent), lease_facts(successor));
     let origin = inspection_park_origin(incumbent);
     result <==> {
         &&& marker.version == Some(1i64) && marker.inspection_confirmed != Some(true) && marker.id_present
-        &&& marker.same_binding && inspection_park_text(marker.operation, held.0)
+        &&& same_binding && inspection_park_text(marker.operation, held.0)
         &&& inspection_park_number(marker.fence, held.2) && inspection_park_number(marker.originating_fence, origin)
         &&& next.0 == held.0 && next.1 == held.1 && next.6 == held.6 && next.2 >= held.2
         &&& inspection_park_origin(successor) == origin
     }
 }
 
-pub open spec fn inspection_park_claim_rule(
-    marker: &ClaimMarker, incumbent: &ActiveOpLease, successor: &ActiveOpLease, result: ClaimPlan,
+#[verifier::prophetic]
+pub open spec fn inspection_park_claim_rule<'a, T, F: Fn(&'a T, &'a T) -> bool>(
+    marker: &ClaimMarker, binding: &ParkPair<'a, T>, equal: F,
+    incumbent: &ActiveOpLease, successor: &ActiveOpLease, result: ClaimPlan,
+) -> bool {
+    exists |continued: bool|
+        #[trigger] inspection_park_claimed_rule(marker, binding, equal, incumbent, successor, continued)
+        && inspection_park_claim(marker, continued, incumbent, successor, result)
+}
+
+pub open spec fn inspection_park_claim(
+    marker: &ClaimMarker, continued: bool, incumbent: &ActiveOpLease, successor: &ActiveOpLease, result: ClaimPlan,
 ) -> bool {
     let (held, next) = (lease_facts(incumbent), lease_facts(successor));
-    let continued = inspection_park_claimed_rule(marker, incumbent, successor, true);
     let cleanup = held.1 is StopAgent || held.1 is DeleteAgent;
     match result {
         ClaimPlan::Proceed => !continued || (next.2 == held.2 && !cleanup),
@@ -270,9 +367,23 @@ pub open spec fn inspection_confirm_proof_rule(proof: StoredProof, marker: bool,
     &&& (result is Confirm <==> proof == StoredProof::Document { id: true, binding: true } && marker)
 }
 
-pub open spec fn inspection_confirm_marker_rule(marker: &ConfirmMarker, lease: &ActiveOpLease, result: ConfirmPlan) -> bool {
+#[verifier::prophetic]
+pub open spec fn inspection_confirm_marker_rule<'a, R, T, E: Fn(&'a R, &'a R) -> bool, F: Fn(&'a T, &'a T) -> bool>(
+    marker: &ConfirmMarker, lease: &ActiveOpLease, runtime: &ParkPair<'a, R>, equal_runtime: E,
+    binding: &ParkPair<'a, T>, equal: F, result: ConfirmPlan,
+) -> bool {
+    exists |same_runtime: bool, same_binding: bool| {
+        &&& #[trigger] inspection_park_same_rule(runtime, equal_runtime, same_runtime)
+        &&& #[trigger] inspection_park_same_rule(binding, equal, same_binding)
+        &&& inspection_confirm_marker(marker, lease, same_runtime && same_binding, result)
+    }
+}
+
+pub open spec fn inspection_confirm_marker(
+    marker: &ConfirmMarker, lease: &ActiveOpLease, same: bool, result: ConfirmPlan,
+) -> bool {
     let held = lease_facts(lease);
-    let named = marker.same_runtime && marker.same_binding && marker.retry_claimed == Some(true)
+    let named = same && marker.retry_claimed == Some(true)
         && inspection_park_text(marker.id, marker.proof_id@) && inspection_park_text(marker.operation, held.0)
         && inspection_park_number(marker.fence, held.2)
         && inspection_park_number(marker.originating_fence, inspection_park_origin(lease));

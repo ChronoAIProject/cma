@@ -105,23 +105,34 @@ pub struct ReplacedMarker<'a> {
     pub ready_at: ParkText<'a>,
 }
 
-/// An earlier park and whether it names the same conversation and binding.
+/// One stored value beside the current one. The rule compares both itself.
 #[cfg_attr(verus_keep_ghost, verus_verify)]
-#[derive(Clone, Copy, Debug)]
-pub struct PriorRetained {
-    pub same_connection: bool,
-    pub same_binding: bool,
+pub struct ParkPair<'a, T> {
+    pub stored: Option<&'a T>,
+    pub current: Option<&'a T>,
+}
+
+/// An earlier park with the conversation and binding that it names.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct PriorRetained<'a, T> {
+    pub marker: &'a T,
+    pub connection: Option<&'a T>,
+    pub binding: &'a T,
     pub flags: ParkFlags,
 }
 
-/// An earlier numbered park beside the one refused now.
+/// The refusal reported now for a retained conversation and its binding.
 #[cfg_attr(verus_keep_ghost, verus_verify)]
-#[derive(Clone, Copy, Debug)]
-pub struct PriorNumbered {
-    /// The revision, owner epoch, operation, binding and reported failure are the ones refused now.
-    pub same_report: bool,
-    /// The operation, its original fence and the binding are unchanged.
-    pub same_effect: bool,
+pub struct CurrentRetained<'a, T> {
+    pub marker: &'a T,
+    pub connection: &'a T,
+    pub binding: &'a T,
+}
+
+/// An earlier numbered park.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct PriorNumbered<'a, T> {
+    pub marker: &'a T,
     pub flags: ParkFlags,
 }
 
@@ -152,7 +163,6 @@ pub struct ClaimMarker<'a> {
     pub operation: Option<&'a str>,
     pub fence: Option<i64>,
     pub originating_fence: Option<i64>,
-    pub same_binding: bool,
     pub retry: Option<bool>,
     pub probe_at_ms: Option<i64>,
 }
@@ -377,11 +387,78 @@ pub fn retained_key_accepted(
     named && runtime && generation > 0
 }
 
+// Rule — Two optional stored values agree when both are absent or when their own comparison accepts them.
+#[cfg_attr(verus_keep_ghost, verus_spec(same =>
+    requires forall |left: &'a T, right: &'a T| #[trigger] equal.requires((left, right)),
+    ensures inspection_park_same_rule(pair, equal, same),
+))]
+pub fn same_stored<'a, T, F: Fn(&'a T, &'a T) -> bool>(pair: &ParkPair<'a, T>, equal: F) -> bool {
+    match (pair.stored, pair.current) {
+        (None, None) => true,
+        (Some(stored), Some(current)) => equal(stored, current),
+        _ => false,
+    }
+}
+
+// Rule — Two parks agree on a list of fields only when the comparison accepts every one of them.
+#[cfg_attr(verus_keep_ghost, verus_spec(same =>
+    requires forall |left: &'a T, right: &'a T, field: &'static str| #[trigger] equal.requires((left, right, field)),
+    ensures inspection_park_fields_rule(stored, current, fields@, equal, same),
+))]
+pub fn same_fields<'a, T, F: Fn(&'a T, &'a T, &'static str) -> bool>(
+    stored: &'a T,
+    current: &'a T,
+    fields: &[&'static str],
+    equal: F,
+) -> bool {
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant index <= fields.len(),
+            forall |left: &'a T, right: &'a T, field: &'static str| #[trigger] equal.requires((left, right, field)),
+            forall |i: int| 0 <= i < index ==> equal.ensures((stored, current, #[trigger] fields@[i]), true),
+        decreases fields.len() - index
+    ))]
+    while index < fields.len() {
+        if !equal(stored, current, fields[index]) {
+            return false;
+        }
+        index += 1;
+    }
+    true
+}
+
+// Rule — A park holds a retained conversation only when it names this conversation and this binding.
+#[cfg_attr(verus_keep_ghost, verus_spec(held =>
+    requires forall |left: &'a T, right: &'a T| #[trigger] equal.requires((left, right)),
+    ensures inspection_park_holds_rule(prior, connection, binding, equal, held),
+))]
+pub fn holds_retained<'a, T, F: Copy + Fn(&'a T, &'a T) -> bool>(
+    prior: &PriorRetained<'a, T>,
+    connection: &'a T,
+    binding: &'a T,
+    equal: F,
+) -> bool {
+    let connections = ParkPair {
+        stored: prior.connection,
+        current: Some(connection),
+    };
+    let same_binding = equal(prior.binding, binding);
+    same_stored(&connections, equal) && same_binding
+}
+
 // Rule — Only a park of this exact conversation and binding holds recovery; confirmation, then a retry, then a probe releases it.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures inspection_park_recovery_rule(prior, result)))]
-pub fn recovery_plan(prior: Option<&PriorRetained>) -> RecoveryPlan {
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    requires forall |left: &'a T, right: &'a T| #[trigger] equal.requires((left, right)),
+    ensures inspection_park_recovery_rule(prior, connection, binding, equal, result),
+))]
+pub fn recovery_plan<'a, T, F: Copy + Fn(&'a T, &'a T) -> bool>(
+    prior: Option<&PriorRetained<'a, T>>,
+    connection: &'a T,
+    binding: &'a T,
+    equal: F,
+) -> RecoveryPlan {
     match prior {
-        Some(prior) if prior.same_connection && prior.same_binding => {
+        Some(prior) if holds_retained(prior, connection, binding, equal) => {
             if prior.flags.inspection_confirmed {
                 RecoveryPlan::Retire
             } else if prior.flags.retry {
@@ -397,15 +474,31 @@ pub fn recovery_plan(prior: Option<&PriorRetained>) -> RecoveryPlan {
 }
 
 // Rule — A repeated refusal keeps its park; a new park schedules one probe only for a temporary failure without an earlier probe.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures inspection_park_refusal_rule(prior, same_report, reason, result)))]
-pub fn retained_refusal(
-    prior: Option<&PriorRetained>,
-    same_report: bool,
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    requires
+        forall |left: &'a T, right: &'a T| #[trigger] equal.requires((left, right)),
+        forall |left: &'a T, right: &'a T, field: &'static str| #[trigger] same_field.requires((left, right, field)),
+    ensures inspection_park_refusal_rule(prior, current, equal, same_field, reason, result),
+))]
+pub fn retained_refusal<
+    'a,
+    T,
+    F: Copy + Fn(&'a T, &'a T) -> bool,
+    G: Fn(&'a T, &'a T, &'static str) -> bool,
+>(
+    prior: Option<&PriorRetained<'a, T>>,
+    current: &CurrentRetained<'a, T>,
+    equal: F,
+    same_field: G,
     reason: &str,
 ) -> RefusalPlan {
     let mut probe_spent = false;
     if let Some(prior) = prior {
-        let held = prior.same_connection && prior.same_binding;
+        let held = holds_retained(prior, current.connection, current.binding, equal);
+        let fields = ["revision", "epoch", "phase", "reason", "http_status"];
+        #[cfg(verus_keep_ghost)]
+        proof! { assert(fields@ =~= inspection_park_retained_fields()); }
+        let same_report = same_fields(prior.marker, current.marker, &fields, same_field);
         if held && !prior.flags.inspection_confirmed {
             if !prior.flags.retry_claimed && !prior.flags.retry && same_report {
                 return RefusalPlan::Replay;
@@ -423,14 +516,41 @@ pub fn retained_refusal(
 }
 
 // Rule — A repeated numbered refusal keeps its park; a new one schedules one probe for a deadline or transport failure of a new effect.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures inspection_park_numbered_refusal_rule(prior, reason, result)))]
-pub fn numbered_refusal(prior: Option<&PriorNumbered>, reason: &str) -> RefusalPlan {
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    requires forall |left: &'a T, right: &'a T, field: &'static str| #[trigger] same_field.requires((left, right, field)),
+    ensures inspection_park_numbered_refusal_rule(prior, current, same_field, reason, result),
+))]
+pub fn numbered_refusal<'a, T, G: Copy + Fn(&'a T, &'a T, &'static str) -> bool>(
+    prior: Option<&PriorNumbered<'a, T>>,
+    current: &'a T,
+    same_field: G,
+    reason: &str,
+) -> RefusalPlan {
     let mut probe_spent = false;
     if let Some(prior) = prior {
-        if !prior.flags.retry_claimed && prior.same_report {
+        let report = [
+            "revision",
+            "epoch",
+            "operation",
+            "fence",
+            "originating_fence",
+            "binding",
+            "phase",
+            "reason",
+            "http_status",
+        ];
+        let effect = ["operation", "originating_fence", "binding"];
+        #[cfg(verus_keep_ghost)]
+        proof! {
+            assert(report@ =~= inspection_park_report_fields());
+            assert(effect@ =~= inspection_park_effect_fields());
+        }
+        let same_report = same_fields(prior.marker, current, &report, same_field);
+        let same_effect = same_fields(prior.marker, current, &effect, same_field);
+        if !prior.flags.retry_claimed && same_report {
             return RefusalPlan::Replay;
         }
-        probe_spent = prior.same_effect && (prior.flags.probe_pending || prior.flags.probe_spent);
+        probe_spent = same_effect && (prior.flags.probe_pending || prior.flags.probe_spent);
     }
     RefusalPlan::Park {
         probe_spent,
@@ -450,12 +570,18 @@ pub fn claim_reads_park(
 }
 
 // Rule — A marker belongs to the incumbent operation, and the successor continues that same operation.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures inspection_park_claimed_rule(marker, incumbent, successor, result)))]
-pub fn claim_continues(
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    requires forall |left: &'a T, right: &'a T| #[trigger] equal.requires((left, right)),
+    ensures inspection_park_claimed_rule(marker, binding, equal, incumbent, successor, result),
+))]
+pub fn claim_continues<'a, T, F: Fn(&'a T, &'a T) -> bool>(
     marker: &ClaimMarker<'_>,
+    binding: &ParkPair<'a, T>,
+    equal: F,
     incumbent: &ActiveOpLease,
     successor: &ActiveOpLease,
 ) -> bool {
+    let same_binding = same_stored(binding, equal);
     let (held, next) = (incumbent.observe(), successor.observe());
     let fence = match marker.fence {
         Some(value) => value >= 0 && value as u64 == held.fence,
@@ -476,17 +602,22 @@ pub fn claim_continues(
         && next.origin == held.origin
         && next.deadline_ms == held.deadline_ms
         && next.fence >= held.fence
-        && marker.same_binding
+        && same_binding
 }
 
 // Rule — A continued claim with a newer fence consumes the retry or a due probe; cleanup under the same fence stays held.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures inspection_park_claim_rule(marker, incumbent, successor, result)))]
-pub fn claim_plan(
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    requires forall |left: &'a T, right: &'a T| #[trigger] equal.requires((left, right)),
+    ensures inspection_park_claim_rule(marker, binding, equal, incumbent, successor, result),
+))]
+pub fn claim_plan<'a, T, F: Fn(&'a T, &'a T) -> bool>(
     marker: &ClaimMarker<'_>,
+    binding: &ParkPair<'a, T>,
+    equal: F,
     incumbent: &ActiveOpLease,
     successor: &ActiveOpLease,
 ) -> ClaimPlan {
-    if !claim_continues(marker, incumbent, successor) {
+    if !claim_continues(marker, binding, equal, incumbent, successor) {
         return ClaimPlan::Proceed;
     }
     let held = incumbent.observe();
@@ -601,10 +732,6 @@ pub enum ConfirmPlan {
 pub struct ConfirmMarker<'a> {
     pub proof_id: &'a str,
     pub id: Option<&'a str>,
-    /// The proved binding is the runtime that answered.
-    pub same_runtime: bool,
-    /// The park and its proof store the same binding.
-    pub same_binding: bool,
     pub retry_claimed: Option<bool>,
     pub operation: Option<&'a str>,
     pub fence: Option<i64>,
@@ -651,8 +778,24 @@ pub fn confirmation_proof(proof: StoredProof, marker: bool) -> ConfirmPlan {
 }
 
 // Rule — Confirm only the consumed park that this claim's proof names; an already confirmed one is settled.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures inspection_confirm_marker_rule(marker, lease, result)))]
-pub fn confirmation_plan(marker: &ConfirmMarker<'_>, lease: &ActiveOpLease) -> ConfirmPlan {
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    requires
+        forall |left: &'a R, right: &'a R| #[trigger] equal_runtime.requires((left, right)),
+        forall |left: &'a T, right: &'a T| #[trigger] equal.requires((left, right)),
+    ensures inspection_confirm_marker_rule(marker, lease, runtime, equal_runtime, binding, equal, result),
+))]
+pub fn confirmation_plan<'a, R, T, E: Fn(&'a R, &'a R) -> bool, F: Fn(&'a T, &'a T) -> bool>(
+    marker: &ConfirmMarker<'_>,
+    lease: &ActiveOpLease,
+    // The proved binding beside the runtime that answered.
+    runtime: &ParkPair<'a, R>,
+    equal_runtime: E,
+    // The binding stored in the park beside the one stored in its proof.
+    binding: &ParkPair<'a, T>,
+    equal: F,
+) -> ConfirmPlan {
+    let same_runtime = same_stored(runtime, equal_runtime);
+    let same_binding = same_stored(binding, equal);
     let held = lease.observe();
     let fence = match marker.fence {
         Some(value) => value >= 0 && value as u64 == held.fence,
@@ -662,9 +805,9 @@ pub fn confirmation_plan(marker: &ConfirmMarker<'_>, lease: &ActiveOpLease) -> C
         Some(value) => value >= 0 && value as u64 == held.origin,
         None => false,
     };
-    if !(marker.same_runtime
+    if !(same_runtime
         && marker.id == Some(marker.proof_id)
-        && marker.same_binding
+        && same_binding
         && matches!(marker.retry_claimed, Some(true))
         && marker.operation == Some(held.id)
         && fence

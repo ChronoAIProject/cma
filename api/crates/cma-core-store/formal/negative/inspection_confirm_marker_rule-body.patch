@@ -1,6 +1,6 @@
 --- a/src/agent_inspection_park/rules.rs
 +++ b/src/agent_inspection_park/rules.rs
-@@ -667,3 +667,2 @@
-         && marker.same_binding
--        && matches!(marker.retry_claimed, Some(true))
-         && marker.operation == Some(held.id)
+@@ -809,3 +809,2 @@
+         && marker.id == Some(marker.proof_id)
+-        && same_binding
+         && matches!(marker.retry_claimed, Some(true))

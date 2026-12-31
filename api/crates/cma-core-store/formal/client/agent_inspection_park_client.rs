@@ -168,52 +168,163 @@ fn a_retained_identity_names_its_conversation(named: &[u8], unnamed: &[u8])
     assert(exact && !nameless && !missing && !negative && !unnumbered); // checks inspection_park_retained_key_rule with agent_inspection_park_client::a_retained_identity_names_its_conversation in agent_inspection_park::recovery_follows_the_progress_of_its_park
 }
 
+// One stored document, reduced to the parts that the statements below change.
+struct Stored { runtime: u64, boot: u64, epoch: u64, origin: u64, status: Option<u64> }
+
+fn same_stored_value(stored: &Stored, current: &Stored) -> (same: bool)
+    ensures same == (*stored == *current),
+{
+    let status = match (stored.status, current.status) {
+        (None, None) => true,
+        (Some(stored), Some(current)) => stored == current,
+        _ => false,
+    };
+    stored.runtime == current.runtime && stored.boot == current.boot && stored.epoch == current.epoch
+        && stored.origin == current.origin && status
+}
+
+spec fn agrees(stored: Stored, current: Stored, field: Seq<char>) -> bool {
+    if field == "epoch"@ { stored.epoch == current.epoch }
+    else if field == "originating_fence"@ { stored.origin == current.origin }
+    else if field == "http_status"@ { stored.status == current.status }
+    else if field == "binding"@ { stored.runtime == current.runtime && stored.boot == current.boot }
+    else { true }
+}
+
+fn same_stored_field(stored: &Stored, current: &Stored, field: &'static str) -> (same: bool)
+    ensures same == agrees(*stored, *current, field@),
+{
+    if field == "epoch" { stored.epoch == current.epoch }
+    else if field == "originating_fence" { stored.origin == current.origin }
+    else if field == "http_status" {
+        match (stored.status, current.status) {
+            (None, None) => true,
+            (Some(stored), Some(current)) => stored == current,
+            _ => false,
+        }
+    }
+    else if field == "binding" { stored.runtime == current.runtime && stored.boot == current.boot }
+    else { true }
+}
+
+proof fn field_names_differ()
+    ensures
+        "operation"@ != "epoch"@, "operation"@ != "originating_fence"@, "operation"@ != "http_status"@, "operation"@ != "binding"@,
+        "originating_fence"@ != "epoch"@, "http_status"@ != "epoch"@, "binding"@ != "epoch"@,
+        "http_status"@ != "originating_fence"@, "binding"@ != "originating_fence"@, "binding"@ != "http_status"@,
+{
+    reveal_strlit("operation"); reveal_strlit("epoch"); reveal_strlit("originating_fence");
+    reveal_strlit("http_status"); reveal_strlit("binding");
+    assert("operation"@.len() == 9 && "epoch"@.len() == 5 && "originating_fence"@.len() == 17);
+    assert("http_status"@.len() == 11 && "binding"@.len() == 7);
+}
+
+fn a_missing_value_equals_only_a_missing_value() {
+    let first = Stored { runtime: 1, boot: 1, epoch: 4, origin: 2, status: None };
+    let rebooted = Stored { boot: 2, ..first };
+    let same = same_stored(&ParkPair { stored: Some(&first), current: Some(&first) }, same_stored_value);
+    let moved = same_stored(&ParkPair { stored: Some(&first), current: Some(&rebooted) }, same_stored_value);
+    let removed = same_stored(&ParkPair { stored: Some(&first), current: None }, same_stored_value);
+    let added = same_stored(&ParkPair { stored: None, current: Some(&first) }, same_stored_value);
+    let absent = same_stored(&ParkPair::<Stored> { stored: None, current: None }, same_stored_value);
+    assert(same && !moved && !removed && !added && absent); // checks inspection_park_same_rule with agent_inspection_park_client::a_missing_value_equals_only_a_missing_value in agent_inspection_park::a_claim_consumes_only_its_own_park
+}
+
+fn every_listed_field_must_agree() {
+    let first = Stored { runtime: 1, boot: 1, epoch: 4, origin: 2, status: None };
+    let later = Stored { epoch: 5, ..first };
+    proof { field_names_differ(); }
+    let fields: [&'static str; 2] = ["operation", "epoch"];
+    let named: [&'static str; 1] = ["operation"];
+    let same = same_fields(&first, &first, &fields, same_stored_field);
+    let changed = same_fields(&first, &later, &fields, same_stored_field);
+    let unlisted = same_fields(&first, &later, &named, same_stored_field);
+    proof { assert(fields@[1]@ == "epoch"@ && named@[0]@ == "operation"@); }
+    assert(same && !changed && unlisted); // checks inspection_park_fields_rule with agent_inspection_park_client::every_listed_field_must_agree in agent_inspection_park::a_numbered_park_schedules_one_probe
+}
+
+fn a_park_names_its_conversation_and_binding(flags: ParkFlags) {
+    let talk = Stored { runtime: 0, boot: 0, epoch: 9, origin: 2, status: None };
+    let other = Stored { epoch: 8, ..talk };
+    let bound = Stored { runtime: 1, boot: 1, epoch: 0, origin: 0, status: None };
+    let rebooted = Stored { boot: 2, ..bound };
+    let prior = PriorRetained { marker: &talk, connection: Some(&talk), binding: &bound, flags };
+    let exact = holds_retained(&prior, &talk, &bound, same_stored_value);
+    let conversation = holds_retained(&prior, &other, &bound, same_stored_value);
+    let boot = holds_retained(&prior, &talk, &rebooted, same_stored_value);
+    let replaced = holds_retained(&PriorRetained { connection: None, ..prior }, &talk, &bound, same_stored_value);
+    assert(exact && !conversation && !boot && !replaced); // checks inspection_park_holds_rule with agent_inspection_park_client::a_park_names_its_conversation_and_binding in agent_inspection_park::recovery_follows_the_progress_of_its_park
+}
+
 fn recovery_follows_the_park(flags: ParkFlags)
     requires !flags.inspection_confirmed, !flags.retry, !flags.probe_pending,
 {
-    let held = PriorRetained { same_connection: true, same_binding: true, flags };
+    let talk = Stored { runtime: 0, boot: 0, epoch: 9, origin: 2, status: None };
+    let bound = Stored { runtime: 1, boot: 1, epoch: 0, origin: 0, status: None };
+    let rebooted = Stored { boot: 2, ..bound };
+    let held = PriorRetained { marker: &talk, connection: Some(&talk), binding: &bound, flags };
     let retry = ParkFlags { retry: true, probe_pending: true, ..flags };
-    let none = recovery_plan(None);
-    let moved = recovery_plan(Some(&PriorRetained { same_binding: false, ..held }));
-    let waiting = recovery_plan(Some(&held));
-    let requeued = recovery_plan(Some(&PriorRetained { flags: retry, ..held }));
-    let probing = recovery_plan(Some(&PriorRetained { flags: ParkFlags { probe_pending: true, ..flags }, ..held }));
-    let done = recovery_plan(Some(&PriorRetained { flags: ParkFlags { inspection_confirmed: true, ..retry }, ..held }));
+    let none = recovery_plan(None, &talk, &bound, same_stored_value);
+    let moved = recovery_plan(Some(&held), &talk, &rebooted, same_stored_value);
+    let waiting = recovery_plan(Some(&held), &talk, &bound, same_stored_value);
+    let requeued = recovery_plan(Some(&PriorRetained { flags: retry, ..held }), &talk, &bound, same_stored_value);
+    let probing = recovery_plan(Some(&PriorRetained { flags: ParkFlags { probe_pending: true, ..flags }, ..held }), &talk, &bound, same_stored_value);
+    let done = recovery_plan(Some(&PriorRetained { flags: ParkFlags { inspection_confirmed: true, ..retry }, ..held }), &talk, &bound, same_stored_value);
     assert(none is Proceed && moved is Proceed && waiting is Hold && requeued is ConsumeRetry && probing is ConsumeProbe && done is Retire); // checks inspection_park_recovery_rule with agent_inspection_park_client::recovery_follows_the_park in agent_inspection_park::recovery_follows_the_progress_of_its_park
 }
 
 fn a_repeated_refusal_keeps_its_park() {
     let flags = ParkFlags { inspection_confirmed: false, retry: false, retry_claimed: false, probe_spent: false, probe_pending: true };
-    let held = PriorRetained { same_connection: true, same_binding: true, flags };
-    let first = retained_refusal(None, false, "local_capacity_refused");
-    let refused = retained_refusal(None, false, "http_auth_refused");
-    let repeated = retained_refusal(Some(&held), true, "deadline");
-    let failed = retained_refusal(Some(&PriorRetained { flags: ParkFlags { retry_claimed: true, ..flags }, ..held }), true, "deadline");
+    let marker = Stored { runtime: 1, boot: 1, epoch: 4, origin: 2, status: None };
+    let talk = Stored { epoch: 9, ..marker };
+    let answered = Stored { status: Some(503), ..marker };
+    let held = PriorRetained { marker: &marker, connection: Some(&talk), binding: &marker, flags };
+    let now = CurrentRetained { marker: &marker, connection: &talk, binding: &marker };
+    let first = retained_refusal(None, &now, same_stored_value, same_stored_field, "local_capacity_refused");
+    let refused = retained_refusal(None, &now, same_stored_value, same_stored_field, "http_auth_refused");
+    let repeated = retained_refusal(Some(&held), &now, same_stored_value, same_stored_field, "deadline");
+    let failed = retained_refusal(
+        Some(&PriorRetained { flags: ParkFlags { retry_claimed: true, ..flags }, ..held }), &now, same_stored_value, same_stored_field, "deadline");
+    let status = retained_refusal(
+        Some(&held), &CurrentRetained { marker: &answered, ..now }, same_stored_value, same_stored_field, "deadline");
     proof {
         reveal_strlit("http_auth_refused");
         reveal_strlit("deadline");
         reveal_strlit("local_capacity_refused");
         reveal_strlit("transport_unavailable");
         assert("http_auth_refused"@.len() == 17);
+        field_names_differ();
+        assert(inspection_park_retained_fields()[4]@ == "http_status"@);
     }
-    assert(first == (RefusalPlan::Park { probe_spent: false, probe: true }) && refused == (RefusalPlan::Park { probe_spent: false, probe: false }) && repeated is Replay && failed == (RefusalPlan::Park { probe_spent: true, probe: false })); // checks inspection_park_refusal_rule with agent_inspection_park_client::a_repeated_refusal_keeps_its_park in agent_inspection_park::a_repeated_refusal_keeps_its_retained_park
+    assert(first == (RefusalPlan::Park { probe_spent: false, probe: true }) && refused == (RefusalPlan::Park { probe_spent: false, probe: false }) && repeated is Replay && failed == (RefusalPlan::Park { probe_spent: true, probe: false }) && status == failed); // checks inspection_park_refusal_rule with agent_inspection_park_client::a_repeated_refusal_keeps_its_park in agent_inspection_park::a_repeated_refusal_keeps_its_retained_park
 }
 
 fn a_numbered_park_probes_once() {
     let flags = ParkFlags { inspection_confirmed: false, retry: false, retry_claimed: false, probe_spent: true, probe_pending: false };
-    let prior = PriorNumbered { same_report: false, same_effect: true, flags };
-    let first = numbered_refusal(None, "transport_unavailable");
-    let full = numbered_refusal(None, "local_capacity_refused");
-    let repeated = numbered_refusal(Some(&PriorNumbered { same_report: true, ..prior }), "deadline");
-    let spent = numbered_refusal(Some(&prior), "deadline");
-    let successor = numbered_refusal(Some(&PriorNumbered { same_effect: false, ..prior }), "deadline");
+    let marker = Stored { runtime: 1, boot: 1, epoch: 4, origin: 2, status: None };
+    let later = Stored { epoch: 5, ..marker };
+    let answered = Stored { status: Some(503), ..marker };
+    let next = Stored { origin: 3, ..marker };
+    let rebooted = Stored { boot: 2, ..marker };
+    let prior = PriorNumbered { marker: &marker, flags };
+    let first = numbered_refusal(None, &marker, same_stored_field, "transport_unavailable");
+    let full = numbered_refusal(None, &marker, same_stored_field, "local_capacity_refused");
+    let repeated = numbered_refusal(Some(&prior), &marker, same_stored_field, "deadline");
+    let spent = numbered_refusal(Some(&prior), &later, same_stored_field, "deadline");
+    let status = numbered_refusal(Some(&prior), &answered, same_stored_field, "deadline");
+    let successor = numbered_refusal(Some(&prior), &next, same_stored_field, "deadline");
+    let moved = numbered_refusal(Some(&prior), &rebooted, same_stored_field, "deadline");
     proof {
         reveal_strlit("local_capacity_refused");
         reveal_strlit("deadline");
         reveal_strlit("transport_unavailable");
         assert("local_capacity_refused"@.len() == 22);
+        field_names_differ();
+        let (report, effect) = (inspection_park_report_fields(), inspection_park_effect_fields());
+        assert(report[1]@ == "epoch"@ && report[4]@ == "originating_fence"@ && report[5]@ == "binding"@ && report[8]@ == "http_status"@);
+        assert(effect[0]@ == "operation"@ && effect[1]@ == "originating_fence"@ && effect[2]@ == "binding"@);
     }
-    assert(first == (RefusalPlan::Park { probe_spent: false, probe: true }) && full == (RefusalPlan::Park { probe_spent: false, probe: false }) && repeated is Replay && spent == (RefusalPlan::Park { probe_spent: true, probe: false }) && successor == (RefusalPlan::Park { probe_spent: false, probe: true })); // checks inspection_park_numbered_refusal_rule with agent_inspection_park_client::a_numbered_park_probes_once in agent_inspection_park::a_numbered_park_schedules_one_probe
+    assert(first == (RefusalPlan::Park { probe_spent: false, probe: true }) && full == (RefusalPlan::Park { probe_spent: false, probe: false }) && repeated is Replay && spent == (RefusalPlan::Park { probe_spent: true, probe: false }) && status == spent && successor == (RefusalPlan::Park { probe_spent: false, probe: true }) && moved == successor); // checks inspection_park_numbered_refusal_rule with agent_inspection_park_client::a_numbered_park_probes_once in agent_inspection_park::a_numbered_park_schedules_one_probe
 }
 
 fn a_claim_reads_only_a_numbered_park() {
@@ -227,10 +338,10 @@ fn a_claim_reads_only_a_numbered_park() {
 // A park of the operation that the incumbent holds under fence 3.
 fn parked<'a>() -> (marker: ClaimMarker<'a>)
     ensures marker == (ClaimMarker { version: Some(1), inspection_confirmed: None, id_present: true, operation: Some("operation"),
-        fence: Some(3), originating_fence: Some(2), same_binding: true, retry: None, probe_at_ms: Some(50) }),
+        fence: Some(3), originating_fence: Some(2), retry: None, probe_at_ms: Some(50) }),
 {
     ClaimMarker { version: Some(1), inspection_confirmed: None, id_present: true, operation: Some("operation"),
-        fence: Some(3), originating_fence: Some(2), same_binding: true, retry: None, probe_at_ms: Some(50) }
+        fence: Some(3), originating_fence: Some(2), retry: None, probe_at_ms: Some(50) }
 }
 
 spec fn holds(lease: &ActiveOpLease, fence: u64) -> bool {
@@ -243,12 +354,16 @@ fn a_successor_continues_the_same_operation(held: &ActiveOpLease, next: &ActiveO
         lease_facts(held).1 is StartAgent, lease_facts(next).1 is StartAgent, lease_facts(stop).1 is StopAgent,
 {
     let marker = parked();
-    let exact = claim_continues(&marker, held, next);
-    let changed = claim_continues(&marker, held, stop);
-    let stale = claim_continues(&ClaimMarker { fence: Some(2), ..marker }, held, next);
-    let confirmed = claim_continues(&ClaimMarker { inspection_confirmed: Some(true), ..marker }, held, next);
-    let moved = claim_continues(&ClaimMarker { same_binding: false, ..marker }, held, next);
-    assert(exact && !changed && !stale && !confirmed && !moved); // checks inspection_park_claimed_rule with agent_inspection_park_client::a_successor_continues_the_same_operation in agent_inspection_park::a_claim_consumes_only_its_own_park
+    let first = Stored { runtime: 1, boot: 1, epoch: 0, origin: 0, status: None };
+    let rebooted = Stored { boot: 2, ..first };
+    let same = ParkPair { stored: Some(&first), current: Some(&first) };
+    let exact = claim_continues(&marker, &same, same_stored_value, held, next);
+    let changed = claim_continues(&marker, &same, same_stored_value, held, stop);
+    let stale = claim_continues(&ClaimMarker { fence: Some(2), ..marker }, &same, same_stored_value, held, next);
+    let confirmed = claim_continues(&ClaimMarker { inspection_confirmed: Some(true), ..marker }, &same, same_stored_value, held, next);
+    let moved = claim_continues(&marker, &ParkPair { stored: Some(&first), current: Some(&rebooted) }, same_stored_value, held, next);
+    let unbound = claim_continues(&marker, &ParkPair { stored: None, current: Some(&first) }, same_stored_value, held, next);
+    assert(exact && !changed && !stale && !confirmed && !moved && !unbound); // checks inspection_park_claimed_rule with agent_inspection_park_client::a_successor_continues_the_same_operation in agent_inspection_park::a_claim_consumes_only_its_own_park
 }
 
 fn only_a_newer_fence_consumes_the_park(held: &ActiveOpLease, next: &ActiveOpLease, stop: &ActiveOpLease)
@@ -256,12 +371,16 @@ fn only_a_newer_fence_consumes_the_park(held: &ActiveOpLease, next: &ActiveOpLea
         lease_facts(held).1 is StartAgent, lease_facts(next).1 is StartAgent, lease_facts(stop).1 is StopAgent,
 {
     let marker = parked();
-    let probe = claim_plan(&marker, held, next);
-    let retry = claim_plan(&ClaimMarker { retry: Some(true), ..marker }, held, next);
-    let waiting = claim_plan(&ClaimMarker { probe_at_ms: None, ..marker }, held, next);
-    let replayed = claim_plan(&marker, held, held);
-    let cleanup = claim_plan(&marker, stop, stop);
-    assert(probe == (ClaimPlan::Probe { at_ms: 50 }) && retry is Retry && waiting is Hold && replayed is Proceed && cleanup is Hold); // checks inspection_park_claim_rule with agent_inspection_park_client::only_a_newer_fence_consumes_the_park in agent_inspection_park::a_claim_consumes_only_its_own_park
+    let first = Stored { runtime: 1, boot: 1, epoch: 0, origin: 0, status: None };
+    let rebooted = Stored { boot: 2, ..first };
+    let same = ParkPair { stored: Some(&first), current: Some(&first) };
+    let probe = claim_plan(&marker, &same, same_stored_value, held, next);
+    let retry = claim_plan(&ClaimMarker { retry: Some(true), ..marker }, &same, same_stored_value, held, next);
+    let waiting = claim_plan(&ClaimMarker { probe_at_ms: None, ..marker }, &same, same_stored_value, held, next);
+    let replayed = claim_plan(&marker, &same, same_stored_value, held, held);
+    let cleanup = claim_plan(&marker, &same, same_stored_value, stop, stop);
+    let moved = claim_plan(&marker, &ParkPair { stored: Some(&first), current: Some(&rebooted) }, same_stored_value, held, next);
+    assert(probe == (ClaimPlan::Probe { at_ms: 50 }) && retry is Retry && waiting is Hold && replayed is Proceed && cleanup is Hold && moved is Proceed); // checks inspection_park_claim_rule with agent_inspection_park_client::only_a_newer_fence_consumes_the_park in agent_inspection_park::a_claim_consumes_only_its_own_park
 }
 
 fn a_probe_needs_a_known_time() {
@@ -319,14 +438,22 @@ fn a_null_proof_needs_no_confirmation() {
 fn only_the_consumed_park_is_confirmed(lease: &ActiveOpLease)
     requires holds(lease, 3),
 {
-    let marker = ConfirmMarker { proof_id: "park", id: Some("park"), same_runtime: true, same_binding: true, retry_claimed: Some(true),
+    let marker = ConfirmMarker { proof_id: "park", id: Some("park"), retry_claimed: Some(true),
         operation: Some("operation"), fence: Some(3), originating_fence: Some(2), inspection_confirmed: None };
-    let exact = confirmation_plan(&marker, lease);
-    let settled = confirmation_plan(&ConfirmMarker { inspection_confirmed: Some(true), ..marker }, lease);
-    let waiting = confirmation_plan(&ConfirmMarker { retry_claimed: None, ..marker }, lease);
-    let moved = confirmation_plan(&ConfirmMarker { same_runtime: false, inspection_confirmed: Some(true), ..marker }, lease);
-    let stale = confirmation_plan(&ConfirmMarker { fence: Some(2), ..marker }, lease);
-    assert(exact is Confirm && settled is Settled && waiting is Conflict && moved is Conflict && stale is Conflict); // checks inspection_confirm_marker_rule with agent_inspection_park_client::only_the_consumed_park_is_confirmed in agent_inspection_park::a_confirmation_needs_its_own_claim
+    let first = Stored { runtime: 1, boot: 1, epoch: 0, origin: 0, status: None };
+    let rebooted = Stored { boot: 2, ..first };
+    let same = ParkPair { stored: Some(&first), current: Some(&first) };
+    let other = ParkPair { stored: Some(&first), current: Some(&rebooted) };
+    let absent = ParkPair { stored: None, current: Some(&first) };
+    let done = ConfirmMarker { inspection_confirmed: Some(true), ..marker };
+    let exact = confirmation_plan(&marker, lease, &same, same_stored_value, &same, same_stored_value);
+    let settled = confirmation_plan(&done, lease, &same, same_stored_value, &same, same_stored_value);
+    let waiting = confirmation_plan(&ConfirmMarker { retry_claimed: None, ..marker }, lease, &same, same_stored_value, &same, same_stored_value);
+    let runtime = confirmation_plan(&done, lease, &other, same_stored_value, &same, same_stored_value);
+    let proof_binding = confirmation_plan(&done, lease, &same, same_stored_value, &other, same_stored_value);
+    let unbound = confirmation_plan(&done, lease, &same, same_stored_value, &absent, same_stored_value);
+    let stale = confirmation_plan(&ConfirmMarker { fence: Some(2), ..marker }, lease, &same, same_stored_value, &same, same_stored_value);
+    assert(exact is Confirm && settled is Settled && waiting is Conflict && runtime is Conflict && proof_binding is Conflict && unbound is Conflict && stale is Conflict); // checks inspection_confirm_marker_rule with agent_inspection_park_client::only_the_consumed_park_is_confirmed in agent_inspection_park::a_confirmation_needs_its_own_claim
 }
 
 }

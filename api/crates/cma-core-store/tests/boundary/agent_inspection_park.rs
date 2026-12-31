@@ -4,6 +4,7 @@ use cma_core_store::agent_inspection_park::{
 };
 use layer2_core::agent_ownership::{OwnershipFailure, OwnershipToken};
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
+use layer2_core::sandbox::RuntimeBinding;
 use layer3_adapter::owner_protocol::{OwnershipFailureReason, OwnershipPhase};
 use mongodb::bson::{doc, Bson, DateTime, Document};
 
@@ -135,6 +136,14 @@ fn recovery_follows_the_progress_of_its_park() {
     let mut moved = binding();
     moved.insert("runtime_id", "replacement");
     assert!(matches!(plan(retained(), &moved), RetainedClaim::Proceed));
+    let rebooted = with(binding(), "boot_id", "second");
+    assert!(matches!(
+        plan(retained(), &rebooted),
+        RetainedClaim::Proceed
+    ));
+    let other = with(conversation(), "settled_fence", 4_i64);
+    let renewed = for_recovery(AGENT, Some(&retained().into()), &other, &binding(), 8);
+    assert!(matches!(renewed.unwrap(), RetainedClaim::Proceed));
     assert!(matches!(plan(retained(), &binding()), RetainedClaim::Hold));
     let probing = with(retained(), "probe_at", DateTime::from_millis(50));
     let requeued = with(probing.clone(), "retry", true);
@@ -177,6 +186,21 @@ fn a_repeated_refusal_keeps_its_retained_park() {
     assert!(!refuse(OwnershipFailureReason::HttpAuthRefused, None).2);
     let (id, kept, probe) = refuse(OwnershipFailureReason::Deadline, Some(retained()));
     assert_eq!((id.as_str(), kept, probe), (PARK, retained(), false));
+    for (field, value) in [
+        ("revision", Bson::Int64(3)),
+        ("epoch", Bson::Int64(6)),
+        ("phase", "effect".into()),
+        ("reason", "transport_unavailable".into()),
+        ("http_status", Bson::Int32(503)),
+    ] {
+        let earlier = with(retained(), field, value);
+        let (id, _, probe) = refuse(OwnershipFailureReason::Deadline, Some(earlier));
+        assert!(id != PARK && probe, "{field}");
+    }
+    let mut unstated = retained();
+    unstated.remove("http_status");
+    let (id, _, _) = refuse(OwnershipFailureReason::Deadline, Some(unstated));
+    assert_ne!(id, PARK);
     let requeued = with(retained(), "retry", true);
     let (id, _, probe) = refuse(OwnershipFailureReason::Deadline, Some(requeued));
     assert!(id != PARK && probe);
@@ -196,32 +220,51 @@ fn a_numbered_park_schedules_one_probe() {
         probe_spent: false,
         probe_pending: true,
     };
-    let prior = PriorNumbered {
-        same_report: true,
-        same_effect: true,
-        flags,
+    let marker = doc! {
+        "revision": 4_i64, "epoch": 7_i64, "operation": "operation", "fence": 3_i64,
+        "originating_fence": 2_i64, "binding": binding(), "phase": "challenge",
+        "reason": "deadline", "http_status": Bson::Null,
+    };
+    let same = |stored: &Document, current: &Document, field: &str| {
+        stored.get(field) == current.get(field)
+    };
+    let refuse = |flags, current: &Document, reason| {
+        let prior = PriorNumbered {
+            marker: &marker,
+            flags,
+        };
+        numbered_refusal(Some(&prior), current, same, reason)
     };
     let park = |probe_spent, probe| RefusalPlan::Park { probe_spent, probe };
-    assert_eq!(numbered_refusal(None, "deadline"), park(false, true));
-    assert_eq!(
-        numbered_refusal(None, "local_capacity_refused"),
-        park(false, false)
-    );
-    assert_eq!(
-        numbered_refusal(Some(&prior), "deadline"),
-        RefusalPlan::Replay
-    );
-    let consumed = PriorNumbered {
-        flags: ParkFlags {
-            retry_claimed: true,
-            ..flags
-        },
-        ..prior
+    let first = |reason| numbered_refusal(None, &marker, same, reason);
+    assert_eq!(first("deadline"), park(false, true));
+    assert_eq!(first("local_capacity_refused"), park(false, false));
+    assert_eq!(refuse(flags, &marker, "deadline"), RefusalPlan::Replay);
+    let consumed = ParkFlags {
+        retry_claimed: true,
+        ..flags
     };
-    assert_eq!(
-        numbered_refusal(Some(&consumed), "deadline"),
-        park(true, false)
-    );
+    assert_eq!(refuse(consumed, &marker, "deadline"), park(true, false));
+    // Another report of the same effect keeps the spent probe. Another effect starts afresh.
+    let rebooted = with(binding(), "boot_id", "second");
+    for (field, value, spent) in [
+        ("revision", Bson::Int64(5), true),
+        ("epoch", Bson::Int64(8), true),
+        ("fence", Bson::Int64(4), true),
+        ("phase", "effect".into(), true),
+        ("reason", "transport_unavailable".into(), true),
+        ("http_status", Bson::Int32(503), true),
+        ("operation", "other".into(), false),
+        ("originating_fence", Bson::Int64(3), false),
+        ("binding", rebooted.into(), false),
+    ] {
+        let current = with(marker.clone(), field, value);
+        let expected = park(spent, !spent);
+        assert_eq!(refuse(flags, &current, "deadline"), expected, "{field}");
+        let mut missing = marker.clone();
+        missing.remove(field);
+        assert_eq!(refuse(flags, &missing, "deadline"), expected, "{field}");
+    }
 }
 
 #[test]
@@ -277,6 +320,20 @@ fn a_claim_consumes_only_its_own_park() {
     assert_eq!(claim(true, &held, &confirmed, &next, None), "proceed");
     let stop = lease(MajorOpKind::StopAgent);
     assert_eq!(claim(true, &stop, &park, &stop, None), "hold");
+    let rebooted = with(
+        park.clone(),
+        "binding",
+        with(binding(), "boot_id", "second"),
+    );
+    assert_eq!(claim(true, &held, &rebooted, &next, None), "proceed");
+    let mut unbound = requeued.clone();
+    unbound.remove("binding");
+    assert_eq!(claim(true, &held, &unbound, &next, None), "proceed");
+    // A row without a readable binding equals only a Sandbox without a runtime.
+    sandbox.runtime = None;
+    let row = row(&held, unbound);
+    let claim = for_claim(true, &row, &agent, &sandbox, &next).unwrap();
+    assert!(matches!(claim, ClaimStep::Settled(ClaimPark::Retry(_))));
 }
 
 #[test]
@@ -307,7 +364,7 @@ fn only_the_lease_owner_may_park() {
 fn a_confirmation_needs_its_own_claim() {
     use rules::{
         confirmation_admitted, confirmation_plan, confirmation_proof, confirmation_query,
-        ConfirmMarker, ConfirmOwner, ConfirmPlan, ConfirmQuery, StoredProof,
+        ConfirmMarker, ConfirmOwner, ConfirmPlan, ConfirmQuery, ParkPair, StoredProof,
     };
     let start = lease(MajorOpKind::StartAgent);
     let stop = lease(MajorOpKind::StopAgent)
@@ -343,24 +400,52 @@ fn a_confirmation_needs_its_own_claim() {
     let marker = ConfirmMarker {
         proof_id: PARK,
         id: Some(PARK),
-        same_runtime: true,
-        same_binding: true,
         retry_claimed: Some(true),
         operation: Some("operation"),
         fence: i64::try_from(stop.op_fence).ok(),
         originating_fence: i64::try_from(stop.originating_fence()).ok(),
         inspection_confirmed: None,
     };
-    assert_eq!(confirmation_plan(&marker, &stop), ConfirmPlan::Confirm);
-    assert_eq!(confirmation_plan(&marker, &start), ConfirmPlan::Conflict);
+    let runtime = |document: Document| -> RuntimeBinding {
+        mongodb::bson::deserialize_from_document(document).unwrap()
+    };
+    let rebooted = with(binding(), "boot_id", "second");
+    let (bound, restarted) = (runtime(binding()), runtime(rebooted.clone()));
+    let (stored, moved) = (binding(), rebooted);
+    let plan = |marker: &ConfirmMarker, lease: &ActiveOpLease, answered, proved: Option<_>| {
+        confirmation_plan(
+            marker,
+            lease,
+            &ParkPair {
+                stored: Some(&bound),
+                current: Some(answered),
+            },
+            |stored: &RuntimeBinding, answered: &RuntimeBinding| stored == answered,
+            &ParkPair {
+                stored: proved,
+                current: Some(&stored),
+            },
+            |stored: &Document, proved: &Document| stored == proved,
+        )
+    };
+    let same = Some(&stored);
+    assert_eq!(plan(&marker, &stop, &bound, same), ConfirmPlan::Confirm);
+    assert_eq!(plan(&marker, &start, &bound, same), ConfirmPlan::Conflict);
     let settled = ConfirmMarker {
         inspection_confirmed: Some(true),
         ..marker
     };
-    assert_eq!(confirmation_plan(&settled, &stop), ConfirmPlan::Settled);
+    assert_eq!(plan(&settled, &stop, &bound, same), ConfirmPlan::Settled);
+    // An already confirmed park still refuses another boot and another stored binding.
+    for (answered, proved) in [(&restarted, same), (&bound, Some(&moved)), (&bound, None)] {
+        assert_eq!(
+            plan(&settled, &stop, answered, proved),
+            ConfirmPlan::Conflict
+        );
+    }
     let waiting = ConfirmMarker {
         retry_claimed: None,
         ..settled
     };
-    assert_eq!(confirmation_plan(&waiting, &stop), ConfirmPlan::Conflict);
+    assert_eq!(plan(&waiting, &stop, &bound, same), ConfirmPlan::Conflict);
 }

@@ -1,6 +1,6 @@
 --- a/src/agent_inspection_park/rules.rs
 +++ b/src/agent_inspection_park/rules.rs
-@@ -492,3 +492,3 @@
+@@ -623,3 +623,3 @@
      let held = incumbent.observe();
 -    if successor.observe().fence == held.fence {
 +    if successor.observe().fence >= held.fence {
