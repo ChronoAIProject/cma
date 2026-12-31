@@ -2,7 +2,7 @@
 use super::{policy::RequestAuditPolicy, queue::ActivitySink};
 use crate::rules::request_activity::{
     first_audit_target, request_action, request_outcome, request_route, request_write,
-    RequestAction, RequestOutcome,
+    retained_activity_action, RequestOutcome,
 };
 pub use crate::rules::request_activity::{request_excluded, usage_view_probe};
 use axum::http::{Method, StatusCode};
@@ -58,7 +58,7 @@ impl PendingRequestActivity {
         self.sampling
     }
 
-    // Proof open — Prove the default route, detail plan and persistence selection around ActivityRecord, the queue and async ActivityService.
+    // formal: core — Adapt the verified route, outcome and destination decision and persist the original captured record once. | rules::request_activity::request_write
     pub async fn record(
         self,
         status: StatusCode,
@@ -104,24 +104,17 @@ impl PendingRequestActivity {
     }
 }
 
-// Proof open — Prove exact axum Method projection and the mapping to the external ActivityAction.
+// formal: core — Classify the exact method and route and apply the retained activity mapping. | rules::request_activity::retained_activity_action
 pub fn classify(method: &Method, path: &str, control_receipt_path: &str) -> ActivityAction {
-    match request_action(method.as_str(), path, control_receipt_path) {
-        RequestAction::Authenticate => ActivityAction::Authenticate,
-        RequestAction::Read => ActivityAction::Read,
-        RequestAction::Create => ActivityAction::Create,
-        RequestAction::Update => ActivityAction::Update,
-        RequestAction::Delete => ActivityAction::Delete,
-    }
+    retained_activity_action(request_action(method.as_str(), path, control_receipt_path))
 }
 
-// Proof open — Prove exact axum StatusCode projection, including decimal strings in external ActivityOutcome.
+// formal: core — Format the original status retained by the verified outcome rule. | rules::request_activity::request_outcome
 pub fn outcome(status: StatusCode) -> ActivityOutcome {
-    let code = status.as_u16();
-    match request_outcome(code) {
+    match request_outcome(status.as_u16()) {
         RequestOutcome::Succeeded => ActivityOutcome::Succeeded,
-        RequestOutcome::Refused => ActivityOutcome::Refused(code.to_string()),
-        RequestOutcome::Failed => ActivityOutcome::Failed(code.to_string()),
+        RequestOutcome::Refused(code) => ActivityOutcome::Refused(code.to_string()),
+        RequestOutcome::Failed(code) => ActivityOutcome::Failed(code.to_string()),
     }
 }
 

@@ -1,0 +1,7 @@
+--- a/src/rules/request_activity.rs
++++ b/src/rules/request_activity.rs
+@@ -203,3 +203,3 @@
+         RequestAction::Create => ActivityAction::Create,
+-        RequestAction::Update => ActivityAction::Update,
++        RequestAction::Update => ActivityAction::Read,
+         RequestAction::Delete => ActivityAction::Delete,

@@ -12,6 +12,7 @@ cma-auth = { path = "../cma-auth" }
 cma-core-store = { path = "../cma-core-store" }
 cma-kit-mongo = { path = "../cma-kit-mongo" }
 cma-service-auth = { path = "../cma-service-auth" }
+cma-types = { workspace = true }
 layer2-core = { workspace = true }
 metrics = { workspace = true }
 mongodb = { workspace = true }

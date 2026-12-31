@@ -19,7 +19,7 @@ use std::collections::BTreeSet;
 pub const MAX_REPORT_BYTES: usize = 256 * 1024;
 
 /// Resolve the observation path on an admitted peer relay origin.
-// Proof open — Project the parsed reqwest URL into the verified origin checks and set the caller's observation path.
+// formal: core — Apply the verified origin check and install the supplied observation path. | rules::binding_diagnostic_rules::peer_relay_url_allowed
 pub fn peer_relay_url(
     address: &str,
     observation_path: &str,
@@ -41,7 +41,7 @@ pub fn peer_relay_url(
 }
 
 /// Return the single incoming proof header for subsequent request authentication.
-// Proof open — Project the HTTP metadata and exact header text into the verified admission and fixed refusal.
+// formal: core — Apply readiness, method, query and header count checks before returning the original proof header. | rules::binding_diagnostic_rules::peer_request_allowed
 pub fn peer_request_header<'a>(
     ready: bool,
     method: &Method,
@@ -70,7 +70,7 @@ pub struct PeerObservationResponse {
 }
 
 /// Read one peer reply without decoding or altering its signed bytes.
-// Proof open — reqwest header projection and body polling use the verified status, cardinality and byte checks. The caller authenticates the bytes before decoding.
+// formal: core — Apply the exact status and advertised size gate before reading the original signed bytes within the chunk limit. | rules::binding_diagnostic_rules::peer_headers_allowed
 pub async fn read_peer_response(
     mut response: reqwest::Response,
     proof_header: &str,
@@ -104,7 +104,7 @@ pub async fn read_peer_response(
 }
 
 /// Finalize the authorized observations in reporter order before returning the overview.
-// Proof open — Prove the typed report sort, distinct Sandbox projection and Serde size correspondence to the verified bounds.
+// formal: core — Sort and bound the retained reports, count distinct Sandbox IDs, and apply the verified overview counts and byte ceiling. | rules::binding_diagnostic_rules::overview_report_evidence
 pub fn finish_overview(
     mut reports: Vec<BindingHoldReport>,
     registered_reporters: usize,
@@ -143,7 +143,7 @@ pub fn finish_overview(
     Ok(overview)
 }
 
-// Proof open — Prove the ordered cutoff and per-report truncation around serde_json measurement.
+// formal: core — Apply the exact remaining budget to each measured hold in reporter order and mark reports after the first refusal. | rules::binding_diagnostic_rules::reserve_hold_bytes
 pub fn bound_reports(reports: &mut [BindingHoldReport]) -> Result<(), BindingDiagnosticsError> {
     let mut remaining = report_capacity(reports.len(), MAX_REPORT_BYTES);
     for report in reports {
