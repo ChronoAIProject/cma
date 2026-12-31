@@ -125,7 +125,8 @@ impl OperationPolicy {
     /// writes use `allows_new_outbound`, which also checks authority age.
     // formal: core — Borrow the original values or the exact loaded capture. | authority::captured_values
     pub fn values(&self) -> &SwitchValues {
-        if let Some(values) = authority::captured_values(&self.captured) {
+        let captured_values = authority::captured_values(&self.captured);
+        if let Some(values) = captured_values {
             return values;
         }
         authority::captured_version(&self.captured)
