@@ -17,9 +17,9 @@ use crate::operation_claims::{folded_retirement::operation_claim_collision, rule
 
 pub mod rules;
 use rules::{
-    bulk_write_unsupported, outbox_identity_duplicate, retirement_write_failure,
-    retirement_write_result, BulkFailure, FailedIndex, RefusedWrite, RetirementWriteResult,
-    WriteFailureStep,
+    bulk_write_unsupported, first_refused, index_name_range, outbox_identity_duplicate,
+    retirement_write_failure, retirement_write_result, BulkFailure, FailedIndex, RefusedWrite,
+    RetirementWriteResult, WriteFailureStep,
 };
 pub use rules::{WriteCheck, WriteErrorClass};
 
@@ -230,15 +230,21 @@ pub fn bulk_write_error(writes: &[PlannedWrite], error: Error) -> ApplyError {
     reported_error(step, error)
 }
 
-// formal: blocked — Read the first refused write of a batch and whether its write concern failed. | MongoDB driver error | The lowest index is first. No other error names a refused write. | retirement_writes::the_first_refused_write_of_a_batch_decides_its_error
+// formal: core — Name the first refused write of a batch and whether its write concern failed. | MongoDB driver error | The driver lists the refused writes in no order. | sandbox_transactions::retirement_writes::rules::first_refused
 #[doc(hidden)]
 pub fn first_refused_write(error: &Error) -> (bool, Option<(usize, i32)>) {
+    let (concern, refused) = refused_writes(error);
+    (concern, first_refused(&refused))
+}
+
+// formal: blocked — Read the position and the code of every refused write of a batch. | MongoDB driver error | No choice here. No other error names a position. | retirement_writes::the_first_refused_write_of_a_batch_decides_its_error
+fn refused_writes(error: &Error) -> (bool, Vec<(usize, i32)>) {
     let ErrorKind::BulkWrite(batch) = error.kind.as_ref() else {
-        return (false, None);
+        return (false, Vec::new());
     };
     let refused = batch.write_errors.iter();
-    let first = refused.map(|(index, write)| (*index, write.code)).min();
-    (!batch.write_concern_errors.is_empty(), first)
+    let refused = refused.map(|(index, write)| (*index, write.code));
+    (!batch.write_concern_errors.is_empty(), refused.collect())
 }
 
 // formal: core — Report one refused write by its own class. | MongoDB driver error | The driver holds the unknown commit label, and the shared check reads the duplicate key code. | sandbox_transactions::retirement_writes::rules::retirement_write_failure
@@ -298,13 +304,10 @@ pub fn failed_indexes(error: &Error) -> (bool, Vec<FailedIndex<'_>>) {
     }
 }
 
-// formal: blocked — Cut the collection and index name out of a duplicate key message. | Rust string search | A message of another form names no index. | retirement_writes::only_the_two_outbox_identity_indexes_are_marked
+// formal: core — Name the collection and the index of a duplicate key message. | Rust text slice | The rule gives the exact bytes. They start and end beside an ASCII character, so the text keeps whole characters. | sandbox_transactions::retirement_writes::rules::index_name_range
 fn failed_index(code: i32, message: &str) -> FailedIndex<'_> {
-    let index = message
-        .split_once(" collection: ")
-        .and_then(|(_, constraint)| constraint.split_once(" dup key:"))
-        .and_then(|(constraint, _)| constraint.rsplit_once('.'))
-        .map(|(_, index)| index);
+    let range = index_name_range(message.as_bytes());
+    let index = range.and_then(|(start, end)| message.get(start..end));
     FailedIndex { code, index }
 }
 

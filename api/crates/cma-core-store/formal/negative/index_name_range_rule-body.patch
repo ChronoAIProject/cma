@@ -1,0 +1,7 @@
+--- a/src/sandbox_transactions/retirement_writes/rules.rs
++++ b/src/sandbox_transactions/retirement_writes/rules.rs
+@@ -251,3 +251,3 @@
+     while start > from {
+-        if message[start - 1] == b'.' {
++        if message[start - 1] == b' ' {
+             #[cfg(verus_keep_ghost)]

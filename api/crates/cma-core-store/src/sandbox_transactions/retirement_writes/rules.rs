@@ -173,3 +173,88 @@ pub fn outbox_identity_duplicate(
     }
     true
 }
+
+/// Rule — The first refused write of a batch is the one with the lowest position, together with its own code. The driver lists them in no order.
+#[cfg_attr(verus_keep_ghost, verus_spec(first => ensures first_refused_rule(writes, first)))]
+pub fn first_refused(writes: &[(usize, i32)]) -> Option<(usize, i32)> {
+    if writes.is_empty() {
+        return None;
+    }
+    let mut first = writes[0];
+    let mut seen = 1;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant 1 <= seen <= writes.len(),
+            writes@.contains(first),
+            forall |i: int| 0 <= i < seen ==> first.0 <= (#[trigger] writes@[i]).0,
+        decreases writes.len() - seen
+    ))]
+    while seen < writes.len() {
+        if writes[seen].0 < first.0 {
+            first = writes[seen];
+        }
+        seen += 1;
+    }
+    Some(first)
+}
+
+/// Rule — A text is found at its first place from the given position on, byte for byte.
+#[cfg_attr(verus_keep_ghost, verus_spec(place => ensures text_place_rule(message, from, text, place)))]
+pub fn text_place(message: &[u8], from: usize, text: &[u8]) -> Option<usize> {
+    let mut at = from;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant from <= at,
+            forall |i: int| from <= i < at ==> !#[trigger] text_at(message@, i, text@),
+        decreases message.len() - at
+    ))]
+    while at <= message.len() && text.len() <= message.len() - at {
+        let mut same = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant same <= text.len(),
+                at <= message.len(),
+                text.len() <= message.len() - at,
+                forall |i: int| 0 <= i < same ==> (#[trigger] text@[i]) == message@[at + i],
+            decreases text.len() - same
+        ))]
+        while same < text.len() && message[at + same] == text[same] {
+            same += 1;
+        }
+        if same == text.len() {
+            return Some(at);
+        }
+        at += 1;
+    }
+    None
+}
+
+/// Rule — The index name of a duplicate key message ends at the first " dup key:" after the first " collection: " and starts behind the last dot between the two. A message without one of the three names no index, and text behind " dup key:" is never read.
+#[cfg_attr(verus_keep_ghost, verus_spec(range => ensures index_name_range_rule(message, range)))]
+pub fn index_name_range(message: &[u8]) -> Option<(usize, usize)> {
+    #[cfg(verus_keep_ghost)]
+    ::vstd::prelude::proof! { assert(message@.len() == message.len()); }
+    let from = match text_place(message, 0, b" collection: ") {
+        Some(at) => at + 13,
+        None => return None,
+    };
+    let end = match text_place(message, from, b" dup key:") {
+        Some(at) => at,
+        None => return None,
+    };
+    let mut start = end;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant from <= start <= end <= message.len(),
+            13 <= from,
+            first_text(message@, 0, b" collection: "@, from - 13),
+            first_text(message@, from as int, b" dup key:"@, end as int),
+            forall |i: int| start <= i < end ==> (#[trigger] message@[i]) != 46u8,
+        decreases start
+    ))]
+    while start > from {
+        if message[start - 1] == b'.' {
+            #[cfg(verus_keep_ghost)]
+            ::vstd::prelude::proof! { assert(index_name(message@, from - 13, start as int, end as int)); }
+            return Some((start, end));
+        }
+        start -= 1;
+    }
+    None
+}

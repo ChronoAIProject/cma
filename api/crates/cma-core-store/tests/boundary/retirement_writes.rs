@@ -5,9 +5,9 @@ use cma_core_store::sandbox_transactions::{
         bulk_failure, bulk_write_error, failed_indexes, first_refused_write, outbox_write_error,
         raw_doc_to_exact_document, reported_error,
         rules::{
-            bulk_write_unsupported, outbox_identity_duplicate, retirement_write_failure,
-            retirement_write_result, BulkFailure, FailedIndex, RefusedWrite, RetirementWriteResult,
-            WriteFailureStep,
+            bulk_write_unsupported, first_refused, index_name_range, outbox_identity_duplicate,
+            retirement_write_failure, retirement_write_result, text_place, BulkFailure,
+            FailedIndex, RefusedWrite, RetirementWriteResult, WriteFailureStep,
         },
         single_write_error, verify_bulk_results, write_applied, write_one, PlannedWrite,
         RetirementWriteBatch, WriteCheck, WriteErrorClass,
@@ -259,9 +259,24 @@ fn the_first_refused_write_of_a_batch_decides_its_error() {
     let two = bulk(&[(3, 11_000, &place), (2, 11_000, &place)], false);
     assert_eq!(first_refused_write(&two), (false, Some((2, 11_000))));
     assert_eq!(seen(bulk_write_error(&writes, two)), "sequence");
-    let later = bulk(&[(2, 112, "conflict"), (3, 11_000, &place)], false);
-    assert_eq!(first_refused_write(&later), (false, Some((2, 112))));
-    assert_eq!(seen(bulk_write_error(&writes, later)), "driver");
+    for order in [[(2, 112), (3, 11_000)], [(3, 11_000), (2, 112)]] {
+        assert_eq!(first_refused(&order), Some((2, 112)));
+        let later = bulk(
+            &order.map(|(index, code)| (index, code, place.as_str())),
+            false,
+        );
+        assert_eq!(first_refused_write(&later), (false, Some((2, 112))));
+        assert_eq!(seen(bulk_write_error(&writes, later)), "driver");
+    }
+    for order in [[(2, 11_000), (3, 112)], [(3, 112), (2, 11_000)]] {
+        assert_eq!(first_refused(&order), Some((2, 11_000)));
+        let first = bulk(
+            &order.map(|(index, code)| (index, code, place.as_str())),
+            false,
+        );
+        assert_eq!(seen(bulk_write_error(&writes, first)), "sequence");
+    }
+    assert_eq!(first_refused(&[]), None);
     let unsure = bulk(&[(3, 11_000, &place)], true);
     assert_eq!(first_refused_write(&unsure), (true, Some((3, 11_000))));
     assert_eq!(seen(bulk_write_error(&writes, unsure)), "driver");
@@ -568,4 +583,45 @@ async fn a_lost_server_and_an_unplanned_model_change_nothing() {
         panic!("expected a refused model");
     };
     assert_eq!(text, "unsupported retirement bulk write model");
+}
+
+#[test]
+fn only_the_exact_part_of_a_message_names_an_index() {
+    assert_eq!(text_place(b"abcabc", 0, b"bc"), Some(1));
+    assert_eq!(text_place(b"abcabc", 2, b"bc"), Some(4));
+    assert_eq!(text_place(b"abcabc", 5, b"bc"), None);
+    assert_eq!(text_place(b"abc", 4, b"c"), None);
+    assert_eq!(text_place(b"aab", 0, b"ab"), Some(1));
+    assert_eq!(text_place(b"ab", 2, b""), Some(2));
+
+    let own = "outbox_debts index: _id_";
+    for (text, index) in [
+        // A database name with a dot keeps only the part behind the last dot.
+        ("E11000 collection: a.b.outbox_debts index: _id_ dup key: { _id: 1 }", Some(own)),
+        ("E11000 collection: fixture.outbox_debts index: _id_ dup key:", Some(own)),
+        ("E11000 collection: fixture. dup key: { _id: 1 }", Some("")),
+        // Only the first constraint counts, and never a text inside the duplicate value.
+        (
+            "E11000 collection: x.other index: a dup key: { a: 1 } collection: x.outbox_debts index: _id_ dup key: { }",
+            Some("other index: a"),
+        ),
+        (
+            "E11000 collection: other dup key: { a: \" collection: x.outbox_debts index: _id_ dup key: \" }",
+            None,
+        ),
+        ("E11000 dup key: { a: \"x.outbox_debts index: _id_\" }", None),
+        ("E11000 dup key: { } collection: x.outbox_debts index: _id_", None),
+        ("E11000 collection:x.outbox_debts index: _id_ dup key: { }", None),
+        ("E11000 collection: x.outbox_debts index: _id_ dup key { }", None),
+        ("", None),
+        // The bytes of other characters are kept whole.
+        ("E11000 collection: é.ünï index: ß dup key: { }", Some("ünï index: ß")),
+    ] {
+        let range = index_name_range(text.as_bytes());
+        assert_eq!(range.map(|(start, end)| &text[start..end]), index, "{text}");
+        let named = FailedIndex { code: 11_000, index };
+        assert_eq!(failed_indexes(&write(11_000, text)), (false, vec![named]), "{text}");
+        let marked = if index == Some(own) { "outbox identity" } else { "driver" };
+        assert_eq!(seen(outbox_write_error(write(11_000, text))), marked, "{text}");
+    }
 }

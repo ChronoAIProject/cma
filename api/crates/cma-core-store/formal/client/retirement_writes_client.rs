@@ -54,4 +54,31 @@ verus! {
         let other = outbox_identity_duplicate(false, false, mixed);
         assert(marked && !unknown && !concern && !other); // checks outbox_identity_duplicate_rule with retirement_writes_client::every_refused_write_names_an_outbox_identity in retirement_writes::only_the_two_outbox_identity_indexes_are_marked
     }
+
+    pub fn the_lowest_write_keeps_its_own_code(low: usize, high: usize, code: i32, other: i32)
+        requires low < high,
+    {
+        let last = [(high, other), (low, code)];
+        let front = [(low, code), (high, other)];
+        let behind = first_refused(&last);
+        let before = first_refused(&front);
+        let nothing = first_refused(&[]);
+        let ghost same = behind == Some((low, code)) && before == Some((low, code));
+        proof { assert(last@[0] == (high, other) && last@[1] == (low, code)); assert(front@[0] == (low, code) && front@[1] == (high, other)); }
+        assert(same && nothing is None); // checks first_refused_rule with retirement_writes_client::the_lowest_write_keeps_its_own_code in retirement_writes::the_first_refused_write_of_a_batch_decides_its_error
+    }
+
+    pub fn a_text_is_found_at_its_first_place(message: &[u8], from: usize, text: &[u8], Ghost(first): Ghost<int>)
+        requires first_text(message@, from as int, text@, first),
+    {
+        let place = text_place(message, from, text);
+        assert(place is Some && place->0 == first); // checks text_place_rule with retirement_writes_client::a_text_is_found_at_its_first_place in retirement_writes::only_the_exact_part_of_a_message_names_an_index
+    }
+
+    pub fn a_named_index_is_never_missed(message: &[u8], Ghost(start): Ghost<int>, Ghost(end): Ghost<int>)
+        requires names_index(message@, start, end),
+    {
+        let range = index_name_range(message);
+        assert(range is Some && (range->0).0 == start && (range->0).1 == end); // checks index_name_range_rule with retirement_writes_client::a_named_index_is_never_missed in retirement_writes::only_the_exact_part_of_a_message_names_an_index
+    }
 }

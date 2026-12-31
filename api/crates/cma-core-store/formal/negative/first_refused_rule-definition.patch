@@ -1,0 +1,7 @@
+--- a/src/sandbox_transactions/retirement_writes/rules_spec.rs
++++ b/src/sandbox_transactions/retirement_writes/rules_spec.rs
+@@ -70,3 +70,3 @@
+                 &&& writes@.contains(first)
+-                &&& forall|i: int| 0 <= i < writes@.len() ==> first.0 <= (#[trigger] writes@[i]).0
++                &&& true
+             },

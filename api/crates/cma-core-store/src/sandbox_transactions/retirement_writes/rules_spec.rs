@@ -62,4 +62,49 @@ verus! {
         &&& duplicate ==> !unknown_commit && !concern && all_name_outbox_identity(writes)
         &&& !unknown_commit && !concern && all_name_outbox_identity(writes) ==> duplicate
     }
+
+    pub open spec fn first_refused_rule(writes: &[(usize, i32)], first: Option<(usize, i32)>) -> bool {
+        match first {
+            None => writes@.len() == 0,
+            Some(first) => {
+                &&& writes@.contains(first)
+                &&& forall|i: int| 0 <= i < writes@.len() ==> first.0 <= (#[trigger] writes@[i]).0
+            },
+        }
+    }
+
+    pub open spec fn text_at(message: Seq<u8>, at: int, text: Seq<u8>) -> bool {
+        &&& 0 <= at && at + text.len() <= message.len()
+        &&& forall|i: int| 0 <= i < text.len() ==> (#[trigger] text[i]) == message[at + i]
+    }
+
+    pub open spec fn first_text(message: Seq<u8>, from: int, text: Seq<u8>, at: int) -> bool {
+        &&& from <= at && text_at(message, at, text)
+        &&& forall|i: int| from <= i < at ==> !#[trigger] text_at(message, i, text)
+    }
+
+    pub open spec fn text_place_rule(message: &[u8], from: usize, text: &[u8], place: Option<usize>) -> bool {
+        match place {
+            Some(at) => first_text(message@, from as int, text@, at as int),
+            None => forall|i: int| from <= i ==> !#[trigger] text_at(message@, i, text@),
+        }
+    }
+
+    pub open spec fn index_name(message: Seq<u8>, collection: int, start: int, end: int) -> bool {
+        &&& first_text(message, 0, b" collection: "@, collection)
+        &&& first_text(message, collection + 13, b" dup key:"@, end)
+        &&& collection + 13 < start <= end && message[start - 1] == 46u8
+        &&& forall|i: int| start <= i < end ==> (#[trigger] message[i]) != 46u8
+    }
+
+    pub open spec fn names_index(message: Seq<u8>, start: int, end: int) -> bool {
+        exists|collection: int| index_name(message, collection, start, end)
+    }
+
+    pub open spec fn index_name_range_rule(message: &[u8], range: Option<(usize, usize)>) -> bool {
+        match range {
+            Some((start, end)) => names_index(message@, start as int, end as int),
+            None => forall|start: int, end: int| !names_index(message@, start, end),
+        }
+    }
 }
