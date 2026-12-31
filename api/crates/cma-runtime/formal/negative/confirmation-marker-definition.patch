@@ -1,0 +1,5 @@
+--- a/src/desktop_ownership/confirmation_spec.rs
++++ b/src/desktop_ownership/confirmation_spec.rs
+@@ -68,1 +68,1 @@
+-    &&& effects@[0] matches FloorMarkerEffect::Write { path: selected, bytes } && selected == path && bytes@ == b"cma-desktop-owner-v1\n"@
++    &&& effects@[0] matches FloorMarkerEffect::Write { path: selected, .. } && selected == path

@@ -1,0 +1,5 @@
+--- a/src/desktop_ownership/confirmation_spec.rs
++++ b/src/desktop_ownership/confirmation_spec.rs
+@@ -80,1 +80,1 @@
+-    &&& paths.1@ == "floor.json"@
++    &&& true

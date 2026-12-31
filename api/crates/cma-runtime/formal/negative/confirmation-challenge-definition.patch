@@ -1,0 +1,5 @@
+--- a/src/desktop_ownership/confirmation_spec.rs
++++ b/src/desktop_ownership/confirmation_spec.rs
+@@ -10,1 +10,1 @@
+-    current <==> desktop_deadline_rule(remaining, true) && desktop_challenge_target_rule(sandbox, runtime, owner, true)
++    current ==> desktop_deadline_rule(remaining, true) && desktop_challenge_target_rule(sandbox, runtime, owner, true)

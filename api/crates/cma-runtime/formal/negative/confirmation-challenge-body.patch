@@ -1,0 +1,5 @@
+--- a/src/desktop_ownership/confirmation.rs
++++ b/src/desktop_ownership/confirmation.rs
+@@ -23,1 +23,1 @@
+-    desktop_deadline_current(remaining) && desktop_challenge_target(sandbox, runtime, owner)
++    desktop_challenge_target(sandbox, runtime, owner)

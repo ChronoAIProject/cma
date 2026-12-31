@@ -18,6 +18,7 @@ mod writer_map_parser_client;
 mod desktop_admission_plan_client;
 mod desktop_custody_client;
 mod desktop_floor_observation_client;
+mod desktop_confirmation_effects_client;
 mod desktop_lifecycle_client;
 mod desktop_process_state_client;
 mod desktop_process_identity_client;

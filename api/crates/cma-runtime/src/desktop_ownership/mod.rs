@@ -5,9 +5,9 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use cma_runtime::desktop_admission::{
-    desktop_deadline_current, desktop_live_floor, desktop_owner_scope, same_desktop_session,
-    DesktopReceiverIdentity, DesktopSession,
+    desktop_owner_scope, DesktopReceiverIdentity, DesktopSession,
 };
+use cma_runtime::desktop_confirmation_effects::{confirmation_live, confirmation_prior_lease};
 use cma_runtime::desktop_custody::{
     desktop_floor_write_required, desktop_initial_custody, desktop_observe_custody,
     desktop_retained_custody, DesktopFloor,
@@ -171,9 +171,13 @@ impl DesktopReceiver {
                 self.poison(state);
                 return Err(unavailable());
             }
-            FloorStateAfterWrite::Commit { record, legacy_closed } => {
+            FloorStateAfterWrite::Commit {
+                record,
+                legacy_closed,
+            } => {
                 #[cfg(test)]
-                self.persisted.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                self.persisted
+                    .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
                 state.record = Some(record);
                 state.legacy_closed = legacy_closed;
             }
@@ -190,21 +194,28 @@ impl DesktopReceiver {
         Ok(())
     }
 
-    // formal: core — Apply the poison gate, observed lease time and checked retained owner. | desktop_admission::desktop_live_floor
+    // formal: core — Apply the poison gate, observed lease time and exact retained owner. | desktop_confirmation_effects::confirmation_live
     fn live(&self, state: &State, owner: &DesktopOwnership) -> bool {
-        desktop_observe_custody(state.poisoned)
-            && desktop_deadline_current(state.deadline.and_then(remaining_ns))
-            && desktop_live_floor(
-                state.record.as_ref().map(|record| {
-                    (
-                        record.receiver.coordinates(),
-                        desktop_session(&record.owner),
-                        record.retired,
-                    )
-                }),
-                self.identity.coordinates(),
-                desktop_session(owner),
-            )
+        let remaining = if desktop_observe_custody(state.poisoned)
+            && confirmation_prior_lease(&state.deadline)
+        {
+            state.deadline.and_then(remaining_ns)
+        } else {
+            None
+        };
+        confirmation_live(
+            state.poisoned,
+            remaining,
+            state.record.as_ref().map(|record| {
+                (
+                    record.receiver.coordinates(),
+                    desktop_session(&record.owner),
+                    record.retired,
+                )
+            }),
+            self.identity.coordinates(),
+            desktop_session(owner),
+        )
     }
 
     // formal: core — Verify and reserve the exact requested owner under its admission locks. | desktop_floor_observation::desktop_registration
@@ -248,11 +259,6 @@ impl DesktopReceiver {
         });
         Ok(())
     }
-}
-
-// formal: core — Project the wire session keys and apply the checked equality. | desktop_admission::same_desktop_session
-fn same_session(left: &DesktopOwnership, right: &DesktopOwnership) -> bool {
-    same_desktop_session(desktop_session(left), desktop_session(right))
 }
 
 impl Identity {

@@ -1,16 +1,20 @@
 use super::*;
 use cma_runtime::desktop_admission::{
     desktop_can_revoke, desktop_challenge_available, desktop_challenge_target,
-    desktop_renewal_window, desktop_revocation_retained,
+    desktop_deadline_current, desktop_renewal_window, desktop_revocation_retained,
 };
 use cma_runtime::desktop_admission_plan::{
-    desktop_challenge_request, desktop_confirmation_mode, desktop_takeover, desktop_takeover_write,
-    DesktopConfirmationMode, DesktopTakeover, DesktopTakeoverWrite,
+    desktop_challenge_request, desktop_confirmation_mode, desktop_takeover, DesktopConfirmationMode,
+};
+use cma_runtime::desktop_confirmation_effects::{
+    confirmation_challenge, confirmation_challenge_receipt, confirmation_expiry,
+    confirmation_install, confirmation_prior_clock, confirmation_record,
+    confirmation_removed_nonce, confirmation_renewal_prior, confirmation_takeover_effects,
+    confirmation_tombstone, ConfirmationFenceEffect, ConfirmationFencePlan, ConfirmationRecord,
 };
 use cma_runtime::desktop_custody::desktop_retire_floor;
 use cma_runtime::desktop_floor_observation::{
-    confirm_deadline_step, confirm_drain_prior, confirm_reservation, ConfirmDeadlineStep,
-    ConfirmMode,
+    confirm_deadline_step, confirm_drain_prior, ConfirmDeadlineStep, ConfirmMode,
 };
 use cma_runtime_wire::desktop_ownership::wire::{
     DesktopAcknowledgement, DesktopConfirmation, DESKTOP_RECEIVER_LEASE_MS,
@@ -19,6 +23,7 @@ use cma_runtime_wire::desktop_ownership::DesktopOwnershipChallenge;
 use std::time::Duration;
 
 impl DesktopReceiver {
+    // formal: core — Apply the checked target and capacity, then retain the exact issued challenge. | desktop_confirmation_effects::confirmation_challenge_receipt
     pub(crate) fn challenge(
         &self,
         request: DesktopChallengeRequest,
@@ -49,20 +54,24 @@ impl DesktopReceiver {
         if !desktop_challenge_available(state.challenges.len()) {
             return Err(refused());
         }
-        let nonce = uuid::Uuid::new_v4().to_string();
+        let (nonce, valid_for_ms) = confirmation_challenge_receipt(
+            uuid::Uuid::new_v4().to_string(),
+            DESKTOP_RECEIVER_LEASE_MS,
+        );
         state.challenges.insert(
             nonce.clone(),
             Challenge {
                 request,
-                deadline: Instant::now() + Duration::from_millis(DESKTOP_RECEIVER_LEASE_MS),
+                deadline: Instant::now() + Duration::from_millis(valid_for_ms),
             },
         );
         Ok(DesktopOwnershipChallenge {
             nonce,
-            valid_for_ms: DESKTOP_RECEIVER_LEASE_MS,
+            valid_for_ms,
         })
     }
 
+    // formal: core — Apply the exact confirmation, takeover, publication and post-write lease rules. | desktop_confirmation_effects::confirmation_takeover_effects
     pub(crate) async fn confirm(
         &self,
         confirmation: DesktopConfirmation,
@@ -76,23 +85,23 @@ impl DesktopReceiver {
         let (deadline, mode) = {
             let mut state = self.state.lock().unwrap();
             self.verify(&mut state)?;
-            let challenge = state
-                .challenges
-                .remove(&confirmation.nonce)
-                .ok_or_else(refused)?;
-            if !desktop_deadline_current(remaining_ns(challenge.deadline))
-                || !desktop_challenge_target(
-                    &challenge.request.sandbox_id,
-                    &challenge.request.runtime_id,
-                    desktop_session(&owner),
-                )
-            {
+            let challenge =
+                confirmation_removed_nonce(state.challenges.remove(&confirmation.nonce))
+                    .map_err(|_| refused())?;
+            if !confirmation_challenge(
+                remaining_ns(challenge.deadline),
+                &challenge.request.sandbox_id,
+                &challenge.request.runtime_id,
+                desktop_session(&owner),
+            ) {
                 return Err(refused());
             }
             let mode = match desktop_confirmation_mode(challenge.request.previous) {
                 DesktopConfirmationMode::Renewal(previous) => {
-                    if !same_session(&previous, &owner)
-                        || !self.live(&state, &owner)
+                    if !confirmation_renewal_prior(
+                        desktop_session(&previous),
+                        desktop_session(&owner),
+                    ) || !self.live(&state, &owner)
                         || !desktop_renewal_window(
                             state.record.as_ref().map(|record| {
                                 (record.owner.issued_at_ms, record.owner.expires_at_ms)
@@ -107,36 +116,27 @@ impl DesktopReceiver {
                 DesktopConfirmationMode::Fresh => {
                     // A pending drain needs a tombstone before its first await:
                     // cancellation cannot reopen legacy or retry this epoch.
-                    match desktop_takeover(
+                    let observed = desktop_takeover(
                         state.record.as_ref().map(|record| record.owner.epoch),
                         desktop_session(&owner),
                         state.revision,
-                    ) {
-                        DesktopTakeover::Stale => return Err(refused()),
-                        DesktopTakeover::ClearDeadlineAndRefuse => {
-                            state.deadline = None;
+                    );
+                    match confirmation_takeover_effects(observed) {
+                        ConfirmationFencePlan::Refuse => return Err(refused()),
+                        ConfirmationFencePlan::ClearAndRefuse(effect) => {
+                            self.apply_fence_effect(&mut state, effect);
                             return Err(refused());
                         }
-                        DesktopTakeover::Advance(next) => {
-                            state.deadline = None;
-                            state.revision = next;
+                        ConfirmationFencePlan::Advance(effects) => {
+                            for effect in effects {
+                                self.apply_fence_effect(&mut state, effect);
+                            }
                         }
                     }
-                    state.challenges.clear();
-                    self.changed.send_replace(());
-                    if matches!(
-                        desktop_takeover_write(tasks.is_empty()),
-                        DesktopTakeoverWrite::TombstoneBeforeDrain
-                    ) {
-                        self.persist(
-                            &mut state,
-                            Record {
-                                version: 1,
-                                receiver: self.identity.clone(),
-                                owner: owner.clone(),
-                                retired: true,
-                            },
-                        )?;
+                    if let Some(record) =
+                        confirmation_tombstone(!tasks.is_empty(), &self.identity, &owner)
+                    {
+                        self.persist(&mut state, durable_record(record))?;
                     }
                     ConfirmMode::Fresh
                 }
@@ -163,19 +163,13 @@ impl DesktopReceiver {
         // persist verifies custody before publication under this same guard.
         self.persist(
             &mut state,
-            Record {
-                version: 1,
-                receiver: self.identity.clone(),
-                owner: owner.clone(),
-                retired: false,
-            },
+            durable_record(confirmation_record(&self.identity, &owner)),
         )?;
         if confirm_lease_ended(deadline, old_deadline, mode) {
             self.retire(&mut state)?;
             return Err(refused());
         }
-        state.deadline = Some(deadline);
-        state.reserved = confirm_reservation(mode, state.reserved);
+        (state.deadline, state.reserved) = confirmation_install(mode, deadline, state.reserved);
         self.verify(&mut state)?;
         if confirm_lease_ended(deadline, old_deadline, mode) {
             self.retire(&mut state)?;
@@ -183,6 +177,18 @@ impl DesktopReceiver {
         }
         self.changed.send_replace(());
         Ok(DesktopAcknowledgement { ownership: owner })
+    }
+
+    // formal: no decision — Apply the supplied deadline, revision, challenge or notification effect.
+    fn apply_fence_effect(&self, state: &mut State, effect: ConfirmationFenceEffect) {
+        match effect {
+            ConfirmationFenceEffect::ClearDeadline => state.deadline = None,
+            ConfirmationFenceEffect::SetRevision(next) => state.revision = next,
+            ConfirmationFenceEffect::ClearChallenges => state.challenges.clear(),
+            ConfirmationFenceEffect::Notify => {
+                self.changed.send_replace(());
+            }
+        }
     }
 
     // formal: core — Apply checked revocation authority before draining and confirm the retained retirement afterwards. | desktop_admission::desktop_can_revoke
@@ -235,11 +241,23 @@ impl DesktopReceiver {
     }
 }
 
-// formal: core — Observe the original deadlines in order through the checked confirmation gate. | desktop_floor_observation::confirm_deadline_step
-fn confirm_lease_ended(challenge: Instant, prior: Option<Instant>, mode: ConfirmMode) -> bool {
-    match confirm_deadline_step(remaining_ns(challenge), mode) {
-        ConfirmDeadlineStep::Refuse => true,
-        ConfirmDeadlineStep::Continue => false,
-        ConfirmDeadlineStep::CheckPriorLease => !desktop_deadline_current(prior.and_then(remaining_ns)),
+// formal: no decision — Copy the selected durable record fields into the wire form.
+fn durable_record(plan: ConfirmationRecord<&Identity, &DesktopOwnership>) -> Record {
+    Record {
+        version: plan.version,
+        receiver: plan.receiver.clone(),
+        owner: plan.owner.clone(),
+        retired: plan.retired,
     }
+}
+
+// formal: core — Observe the challenge and, when required, the prior lease in order. | desktop_confirmation_effects::confirmation_expiry
+fn confirm_lease_ended(challenge: Instant, prior: Option<Instant>, mode: ConfirmMode) -> bool {
+    let remaining = remaining_ns(challenge);
+    let old_remaining = if confirmation_prior_clock(remaining, mode) {
+        prior.and_then(remaining_ns)
+    } else {
+        None
+    };
+    confirmation_expiry(remaining, old_remaining, mode)
 }

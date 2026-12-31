@@ -1,0 +1,5 @@
+--- a/src/desktop_ownership/confirmation_spec.rs
++++ b/src/desktop_ownership/confirmation_spec.rs
+@@ -18,1 +18,1 @@
+-    live <==> !poisoned && desktop_deadline_rule(remaining, true) && desktop_live_floor_rule(retained, receiver, owner, true)
++    live ==> !poisoned && desktop_deadline_rule(remaining, true) && desktop_live_floor_rule(retained, receiver, owner, true)

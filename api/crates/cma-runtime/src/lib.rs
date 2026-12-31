@@ -51,3 +51,5 @@ pub mod writer_map_inventory;
 pub mod conversation_relay_effects;
 #[path = "desktop_process/state.rs"]
 pub mod desktop_process_state;
+#[path = "desktop_ownership/confirmation.rs"]
+pub mod desktop_confirmation_effects;

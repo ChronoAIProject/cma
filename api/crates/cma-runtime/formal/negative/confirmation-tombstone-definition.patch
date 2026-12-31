@@ -1,0 +1,5 @@
+--- a/src/desktop_ownership/confirmation_spec.rs
++++ b/src/desktop_ownership/confirmation_spec.rs
+@@ -39,1 +39,1 @@
+-    &&& record matches Some(row) ==> row.version == 1 && row.receiver == receiver && row.owner == owner && row.retired
++    &&& record matches Some(row) ==> row.version == 1 && row.receiver == receiver && row.owner == owner

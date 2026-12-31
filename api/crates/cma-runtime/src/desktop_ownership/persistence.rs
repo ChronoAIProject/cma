@@ -1,18 +1,23 @@
 use super::*;
-use cma_runtime::desktop_floor_observation::{
-    absent_floor_legacy, desktop_floor_file, desktop_pending_floor, floor_load_step,
-    floor_marker_step, floor_publish_outcome, DesktopPendingFloor, FloorLoadStep,
-    FloorMarkerStep, FloorMetadata, FloorPublication,
+use cma_runtime::desktop_confirmation_effects::{
+    confirmation_floor_effects, confirmation_floor_paths, confirmation_marker_effects,
+    FloorMarkerEffect, FloorSaveEffect,
 };
 use cma_runtime::desktop_custody::{
-    desktop_floor_format, desktop_floor_marker_matches,
-    desktop_floor_namespace, desktop_floor_owner, desktop_floor_size, DESKTOP_FLOOR_ATTEMPTS as FLOOR_ATTEMPTS, DESKTOP_FLOOR_MARKER as MARKER,
+    desktop_floor_format, desktop_floor_marker_matches, desktop_floor_namespace,
+    desktop_floor_owner, desktop_floor_size, DESKTOP_FLOOR_ATTEMPTS as FLOOR_ATTEMPTS,
     DESKTOP_FLOOR_READ_BYTES,
+};
+use cma_runtime::desktop_floor_observation::{
+    absent_floor_legacy, desktop_floor_file, desktop_pending_floor, floor_load_step,
+    floor_marker_step, floor_publish_outcome, DesktopPendingFloor, FloorLoadStep, FloorMarkerStep,
+    FloorMetadata, FloorPublication,
 };
 use sha2::{Digest, Sha256};
 use std::io::{Read, Write};
 use std::path::Path;
 
+// formal: no decision — Project the platform metadata result and preserve its error kind.
 fn observe_metadata(path: &Path) -> FloorMetadata {
     match std::fs::symlink_metadata(path) {
         Ok(metadata) => FloorMetadata::Found {
@@ -25,7 +30,8 @@ fn observe_metadata(path: &Path) -> FloorMetadata {
 
 // formal: core — Apply the observed namespace, marker and decoded floor policy in order. | desktop_floor_observation::floor_load_step
 pub(super) fn load(root: &Path) -> Result<Option<Record>> {
-    let marker = root.with_extension("activated");
+    let (activation, floor) = confirmation_floor_paths();
+    let marker = root.with_extension(activation);
     let not_found = std::io::ErrorKind::NotFound as u32;
     match floor_load_step(observe_metadata(root), not_found) {
         FloorLoadStep::CheckLegacyMarker => {
@@ -43,7 +49,7 @@ pub(super) fn load(root: &Path) -> Result<Option<Record>> {
         return Err(unavailable());
     }
     let record: Record =
-        serde_json::from_slice(&read(&root.join("floor.json"))?).map_err(|_| unavailable())?;
+        serde_json::from_slice(&read(&root.join(floor))?).map_err(|_| unavailable())?;
     if !desktop_floor_format(record.version)
         || record.owner.validate().is_err()
         || !desktop_floor_owner(
@@ -78,6 +84,7 @@ fn read(path: &Path) -> Result<Vec<u8>> {
     Ok(bytes)
 }
 
+// formal: core — Apply the checked activation marker, write, sync, rename and failed-write cleanup plans. | desktop_confirmation_effects::confirmation_floor_effects
 pub(super) fn save(root: &Path, record: &Record) -> Result<()> {
     crate::fs_durability::create_dir_all(root).map_err(|_| unavailable())?;
     let metadata = std::fs::symlink_metadata(root).map_err(|_| unavailable())?;
@@ -86,16 +93,26 @@ pub(super) fn save(root: &Path, record: &Record) -> Result<()> {
     }
     // Keep activation outside the floor directory so losing that directory
     // cannot restore legacy admission. Both are part of the reader floor.
-    let marker = root.with_extension("activated");
-    match floor_marker_step(observe_metadata(&marker), std::io::ErrorKind::NotFound as u32) {
+    let (activation, floor) = confirmation_floor_paths();
+    let marker = root.with_extension(activation);
+    match floor_marker_step(
+        observe_metadata(&marker),
+        std::io::ErrorKind::NotFound as u32,
+    ) {
         FloorMarkerStep::Read => {
             if !desktop_floor_marker_matches(&read(&marker)?) {
                 return Err(unavailable());
             }
         }
         FloorMarkerStep::WriteAndSyncParent => {
-            write_synced_file(&marker, MARKER)?;
-            crate::fs_durability::sync_parent(&marker).map_err(|_| unavailable())?;
+            for effect in confirmation_marker_effects(&marker) {
+                match effect {
+                    FloorMarkerEffect::Write { path, bytes } => write_synced_file(path, bytes)?,
+                    FloorMarkerEffect::SyncParent(path) => {
+                        crate::fs_durability::sync_parent(path).map_err(|_| unavailable())?;
+                    }
+                }
+            }
         }
         FloorMarkerStep::Refuse => return Err(unavailable()),
     }
@@ -103,13 +120,17 @@ pub(super) fn save(root: &Path, record: &Record) -> Result<()> {
     let (temporary, mut file) =
         open_pending_floor(root, record.owner.epoch, &record.receiver.boot)?;
     let result = (|| {
-        file.write_all(&bytes).map_err(|_| unavailable())?;
-        file.sync_all().map_err(|_| unavailable())?;
-        // The temporary name need not survive a crash: until replacement the
-        // old floor remains authoritative. Sync its complete contents first,
-        // then atomically replace and sync the destination's directory entry.
-        crate::fs_durability::rename(&temporary, &root.join("floor.json"))
-            .map_err(|_| unavailable())
+        for effect in confirmation_floor_effects(&bytes, &temporary, &root.join(floor)) {
+            match effect {
+                FloorSaveEffect::Write(data) => file.write_all(data).map_err(|_| unavailable())?,
+                FloorSaveEffect::SyncFile => file.sync_all().map_err(|_| unavailable())?,
+                // Sync the complete temporary contents before replacing and syncing the floor.
+                FloorSaveEffect::Rename { from, to } => {
+                    crate::fs_durability::rename(from, to).map_err(|_| unavailable())?;
+                }
+            }
+        }
+        Ok(())
     })();
     match floor_publish_outcome(result, temporary) {
         FloorPublication::Keep => Ok(()),

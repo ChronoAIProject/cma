@@ -1929,3 +1929,5 @@ mod writer_map_inventory;
 mod conversation_relay_effects;
 #[path = "boundary/desktop_process_state.rs"]
 mod desktop_process_state;
+#[path = "boundary/desktop_confirmation_effects.rs"]
+mod desktop_confirmation_effects;

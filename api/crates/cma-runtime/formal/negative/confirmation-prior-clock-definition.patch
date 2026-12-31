@@ -1,0 +1,5 @@
+--- a/src/desktop_ownership/confirmation_spec.rs
++++ b/src/desktop_ownership/confirmation_spec.rs
+@@ -84,1 +84,1 @@
+-    next <==> (mode is Renewal && desktop_deadline_rule(challenge, true))
++    next ==> (mode is Renewal && desktop_deadline_rule(challenge, true))

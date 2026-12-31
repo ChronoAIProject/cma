@@ -1,0 +1,5 @@
+--- a/src/desktop_ownership/confirmation_spec.rs
++++ b/src/desktop_ownership/confirmation_spec.rs
+@@ -60,1 +60,1 @@
+-    &&& receipt.1 == valid_for
++    &&& true

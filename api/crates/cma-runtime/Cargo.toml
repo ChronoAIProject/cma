@@ -1474,6 +1474,58 @@ items = [
     "desktop_process_state::DesktopUnavailable::retryable",
 ]
 
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Select the desktop confirmation and floor publication effects."
+items = [
+    "desktop_confirmation_effects",
+    "desktop_confirmation_effects::confirmation_challenge",
+    "desktop_confirmation_effects::confirmation_live",
+    "desktop_confirmation_effects::confirmation_renewal_prior",
+    "desktop_confirmation_effects::ConfirmationFenceEffect",
+    "desktop_confirmation_effects::ConfirmationFencePlan",
+    "desktop_confirmation_effects::confirmation_takeover_effects",
+    "desktop_confirmation_effects::ConfirmationRecord",
+    "desktop_confirmation_effects::confirmation_tombstone",
+    "desktop_confirmation_effects::confirmation_record",
+    "desktop_confirmation_effects::confirmation_install",
+    "desktop_confirmation_effects::confirmation_expiry",
+    "desktop_confirmation_effects::confirmation_challenge_receipt",
+    "desktop_confirmation_effects::confirmation_prior_lease",
+    "desktop_confirmation_effects::FloorMarkerEffect",
+    "desktop_confirmation_effects::confirmation_marker_effects",
+    "desktop_confirmation_effects::FloorSaveEffect",
+    "desktop_confirmation_effects::confirmation_floor_effects",
+    "desktop_confirmation_effects::confirmation_floor_paths",
+    "desktop_confirmation_effects::confirmation_prior_clock",
+    "desktop_confirmation_effects::confirmation_removed_nonce",
+    "desktop_confirmation_effects::ConfirmationFenceEffect::ClearDeadline",
+    "desktop_confirmation_effects::ConfirmationFenceEffect::SetRevision",
+    "desktop_confirmation_effects::ConfirmationFenceEffect::SetRevision::0",
+    "desktop_confirmation_effects::ConfirmationFenceEffect::ClearChallenges",
+    "desktop_confirmation_effects::ConfirmationFenceEffect::Notify",
+    "desktop_confirmation_effects::ConfirmationFencePlan::Refuse",
+    "desktop_confirmation_effects::ConfirmationFencePlan::ClearAndRefuse",
+    "desktop_confirmation_effects::ConfirmationFencePlan::ClearAndRefuse::0",
+    "desktop_confirmation_effects::ConfirmationFencePlan::Advance",
+    "desktop_confirmation_effects::ConfirmationFencePlan::Advance::0",
+    "desktop_confirmation_effects::FloorMarkerEffect::Write",
+    "desktop_confirmation_effects::FloorMarkerEffect::Write::path",
+    "desktop_confirmation_effects::FloorMarkerEffect::Write::bytes",
+    "desktop_confirmation_effects::FloorMarkerEffect::SyncParent",
+    "desktop_confirmation_effects::FloorMarkerEffect::SyncParent::0",
+    "desktop_confirmation_effects::FloorSaveEffect::Write",
+    "desktop_confirmation_effects::FloorSaveEffect::Write::0",
+    "desktop_confirmation_effects::FloorSaveEffect::SyncFile",
+    "desktop_confirmation_effects::FloorSaveEffect::Rename",
+    "desktop_confirmation_effects::FloorSaveEffect::Rename::from",
+    "desktop_confirmation_effects::FloorSaveEffect::Rename::to",
+    "desktop_confirmation_effects::ConfirmationRecord::version",
+    "desktop_confirmation_effects::ConfirmationRecord::receiver",
+    "desktop_confirmation_effects::ConfirmationRecord::owner",
+    "desktop_confirmation_effects::ConfirmationRecord::retired",
+]
+
 [[package.metadata.cma.does_not]]
 check = "person"
 text = "Keep control-plane storage, Agent Manager public traffic, provider-specific transcript interpretation, and domain admission outside the supervisor."

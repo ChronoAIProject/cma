@@ -1,0 +1,5 @@
+--- a/src/desktop_ownership/confirmation.rs
++++ b/src/desktop_ownership/confirmation.rs
+@@ -44,1 +44,1 @@
+-    same_desktop_session(previous, offered)
++    same_desktop_session(previous, previous)

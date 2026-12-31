@@ -1,0 +1,5 @@
+--- a/src/desktop_ownership/confirmation.rs
++++ b/src/desktop_ownership/confirmation.rs
+@@ -123,1 +123,1 @@
+-    (Some(deadline), confirm_reservation(mode, reserved))
++    (Some(deadline), reserved)

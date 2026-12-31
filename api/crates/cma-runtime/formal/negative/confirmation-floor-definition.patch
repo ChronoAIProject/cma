@@ -1,0 +1,5 @@
+--- a/src/desktop_ownership/confirmation_spec.rs
++++ b/src/desktop_ownership/confirmation_spec.rs
+@@ -75,1 +75,1 @@
+-    &&& effects@[2] matches FloorSaveEffect::Rename { from, to } && from == temporary && to == target
++    &&& effects@[2] is Rename

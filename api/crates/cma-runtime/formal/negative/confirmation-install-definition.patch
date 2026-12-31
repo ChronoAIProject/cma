@@ -1,0 +1,5 @@
+--- a/src/desktop_ownership/confirmation_spec.rs
++++ b/src/desktop_ownership/confirmation_spec.rs
+@@ -51,1 +51,1 @@
+-    &&& confirm_reservation_rule(mode, reserved, update.1)
++    &&& true

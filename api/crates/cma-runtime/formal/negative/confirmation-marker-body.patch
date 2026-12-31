@@ -1,0 +1,5 @@
+--- a/src/desktop_ownership/confirmation.rs
++++ b/src/desktop_ownership/confirmation.rs
+@@ -158,1 +158,1 @@
+-            bytes: DESKTOP_FLOOR_MARKER,
++            bytes: b"other",

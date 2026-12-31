@@ -1,0 +1,5 @@
+--- a/src/desktop_ownership/confirmation_spec.rs
++++ b/src/desktop_ownership/confirmation_spec.rs
+@@ -55,1 +55,1 @@
+-    !ended <==> desktop_deadline_rule(challenge, true) && (mode is Fresh || desktop_deadline_rule(prior, true))
++    !ended ==> desktop_deadline_rule(challenge, true) && (mode is Fresh || desktop_deadline_rule(prior, true))

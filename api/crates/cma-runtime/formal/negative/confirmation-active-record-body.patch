@@ -1,0 +1,5 @@
+--- a/src/desktop_ownership/confirmation.rs
++++ b/src/desktop_ownership/confirmation.rs
+@@ -113,1 +113,1 @@
+-        retired: false,
++        retired: true,

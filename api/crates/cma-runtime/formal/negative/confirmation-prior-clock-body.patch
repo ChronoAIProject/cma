@@ -1,0 +1,5 @@
+--- a/src/desktop_ownership/confirmation.rs
++++ b/src/desktop_ownership/confirmation.rs
+@@ -195,1 +195,1 @@
+-    desktop_deadline_current(challenge) && matches!(mode, ConfirmMode::Renewal)
++    desktop_deadline_current(challenge)

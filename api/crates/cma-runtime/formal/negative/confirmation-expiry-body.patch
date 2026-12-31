@@ -1,0 +1,5 @@
+--- a/src/desktop_ownership/confirmation.rs
++++ b/src/desktop_ownership/confirmation.rs
+@@ -133,1 +133,1 @@
+-        || (matches!(mode, ConfirmMode::Renewal) && !desktop_deadline_current(prior))
++        || !desktop_deadline_current(prior)
