@@ -1,0 +1,7 @@
+--- a/src/operation_admission/rules_spec.rs
++++ b/src/operation_admission/rules_spec.rs
+@@ -6,3 +6,3 @@
+         Some(MessageStatus::Paused) => status is Paused,
+-        None => !(status is Ready || status is Paused),
++        None => !(status is Paused),
+     }

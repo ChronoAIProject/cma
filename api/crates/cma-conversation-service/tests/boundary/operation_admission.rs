@@ -4,6 +4,33 @@ use cma_sandbox_domain::agent_operation_delivery::AgentOperationDelivery;
 use cma_sandbox_domain::first_message_shape::FirstMessageDelivery;
 
 #[test]
+fn ordinary_message_admission_preserves_direct_and_queue_refusals() {
+    assert_eq!(message_status(AgentStatus::Ready), Some(MessageStatus::Ready));
+    assert_eq!(message_status(AgentStatus::Paused), Some(MessageStatus::Paused));
+    assert_eq!(message_status(AgentStatus::Working), None);
+    assert_eq!(
+        message_dispatch(MessageStatus::Ready, false, true, 1, true),
+        MessageDispatch::Direct,
+    );
+    assert_eq!(
+        message_dispatch(MessageStatus::Ready, true, false, 0, false),
+        MessageDispatch::Queue,
+    );
+    assert_eq!(
+        message_dispatch(MessageStatus::Paused, false, true, 1, true),
+        MessageDispatch::FundingCheckpoint,
+    );
+    assert_eq!(
+        message_dispatch(MessageStatus::Paused, false, false, 0, true),
+        MessageDispatch::QueueMetadata,
+    );
+    assert_eq!(
+        message_dispatch(MessageStatus::Paused, false, false, 1, false),
+        MessageDispatch::QueueMetadata,
+    );
+}
+
+#[test]
 fn paused_queue_preserves_refusal_and_limit() {
     assert_eq!(queue_admission(Some(&27), 64, 64), QueueAdmission::RefuseClaim);
     assert_eq!(queue_admission::<u64>(None, 63, 64), QueueAdmission::Admit);

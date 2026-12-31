@@ -12,6 +12,53 @@ include!("rules_spec.rs");
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MessageStatus {
+    Ready,
+    Paused,
+}
+
+// Rule — Only a Ready or Paused Agent can start ordinary message admission.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures message_status_rule(status, result)))]
+pub fn message_status(status: AgentStatus) -> Option<MessageStatus> {
+    match status {
+        AgentStatus::Ready => Some(MessageStatus::Ready),
+        AgentStatus::Paused => Some(MessageStatus::Paused),
+        _ => None,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MessageDispatch {
+    Direct,
+    Queue,
+    FundingCheckpoint,
+    QueueMetadata,
+}
+
+// Rule — A waiting parent or Paused Agent queues, with a funding refusal before any unpersistable metadata.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures message_dispatch_rule(status, parent_queues, funded, metadata_entries, task_acceptance, result)))]
+pub fn message_dispatch(
+    status: MessageStatus,
+    parent_queues: bool,
+    funded: bool,
+    metadata_entries: usize,
+    task_acceptance: bool,
+) -> MessageDispatch {
+    if !parent_queues && matches!(status, MessageStatus::Ready) {
+        return MessageDispatch::Direct;
+    }
+    if funded {
+        return MessageDispatch::FundingCheckpoint;
+    }
+    if metadata_entries > 0 || task_acceptance {
+        return MessageDispatch::QueueMetadata;
+    }
+    MessageDispatch::Queue
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum QueueAdmission {
     RefuseClaim,
     Full(usize),

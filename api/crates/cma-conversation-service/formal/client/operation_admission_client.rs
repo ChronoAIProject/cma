@@ -6,6 +6,31 @@ use vstd::prelude::*;
 
 verus! {
 
+pub fn check_message_status(status: AgentStatus) {
+    let ready = message_status(AgentStatus::Ready);
+    assert(ready == Some(MessageStatus::Ready)); // checks message_status_rule with operation_admission_client::check_message_status in operation_admission::ordinary_message_admission_preserves_direct_and_queue_refusals
+    let paused = message_status(AgentStatus::Paused);
+    assert(paused == Some(MessageStatus::Paused));
+    let refused = message_status(AgentStatus::Working);
+    assert(refused is None);
+    let result = message_status(status);
+    assert(result is Some <==> status is Ready || status is Paused);
+}
+
+pub fn check_message_dispatch(status: MessageStatus, parent_queues: bool, funded: bool, entries: usize, task: bool) {
+    let funding_wins = message_dispatch(MessageStatus::Paused, false, true, 1, true);
+    assert(funding_wins is FundingCheckpoint); // checks message_dispatch_rule with operation_admission_client::check_message_dispatch in operation_admission::ordinary_message_admission_preserves_direct_and_queue_refusals
+    let direct = message_dispatch(MessageStatus::Ready, false, true, 1, true);
+    assert(direct is Direct);
+    let metadata = message_dispatch(MessageStatus::Ready, true, false, 0, true);
+    assert(metadata is QueueMetadata);
+    let queued = message_dispatch(MessageStatus::Paused, false, false, 0, false);
+    assert(queued is Queue);
+    let result = message_dispatch(status, parent_queues, funded, entries, task);
+    assert(result is Direct <==> status is Ready && !parent_queues);
+    assert(result is Queue ==> !funded && entries == 0 && !task);
+}
+
 pub fn check_queue_admission<C>(claim: &C, count: usize, limit: usize) {
     let claimed = queue_admission(Some(claim), 64, 64);
     assert(claimed is RefuseClaim); // checks queue_admission_rule with operation_admission_client::check_queue_admission in operation_admission::paused_queue_preserves_refusal_and_limit

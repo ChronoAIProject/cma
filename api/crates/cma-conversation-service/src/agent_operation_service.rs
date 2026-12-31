@@ -1,8 +1,8 @@
 use std::sync::Arc;
 
 use crate::operation_admission::rules::{
-    active_turn, first_message_reservation, operation_available, ActiveTurn, DispatchGate,
-    FirstMessageBoundary,
+    active_turn, first_message_reservation, message_dispatch, message_status, operation_available,
+    ActiveTurn, DispatchGate, FirstMessageBoundary, MessageDispatch,
 };
 use crate::operation_authority::rules::issued_interrupt_scope;
 use crate::operation_parent::rules::{operation_parent, operation_parent_identity, ParentPlan};
@@ -174,6 +174,7 @@ impl AgentOperationService {
         Ok(sandbox)
     }
 
+    // formal: core — Admit the original status and route the message with queue refusal precedence. | operation_admission::rules::message_dispatch
     pub(super) async fn execute_message(
         &self,
         caller: &Caller,
@@ -189,35 +190,37 @@ impl AgentOperationService {
             require_granted(&current, [RuntimeCapability::Conversation])?;
             self.require_first_message_settled(&current)?;
             self.require_dispatch_available(&current)?;
-            if !matches!(current.status, AgentStatus::Ready | AgentStatus::Paused) {
+            let Some(status) = message_status(current.status) else {
                 return Err(AgentOperationError::StatusConflict {
                     status: current.status,
                 });
-            }
+            };
             self.require_model_credit()?;
             let parent_snapshot = self.connected_parent(&current, parent_snapshot).await?;
             let (parent, queues) = self.check_parent_admission(&current, &parent_snapshot)?;
-            if self.funded_message.is_some() && (queues || current.status == AgentStatus::Paused) {
-                return Err(AgentOperationError::CheckpointInProgress);
-            }
-            // Existing queued records have no metadata field. Do not accept
-            // metadata that a retained reader or lifecycle worker would lose.
-            if (queues || current.status == AgentStatus::Paused)
-                && (!metadata.is_empty() || task_acceptance.is_some())
-            {
-                return Err(AgentOperationError::InvalidRequest(
-                    "queued message metadata is not supported".into(),
-                ));
-            }
-            match current.status {
-                AgentStatus::Ready if queues => {
+            match message_dispatch(
+                status,
+                queues,
+                self.funded_message.is_some(),
+                metadata.len(),
+                task_acceptance.is_some(),
+            ) {
+                MessageDispatch::FundingCheckpoint => {
+                    return Err(AgentOperationError::CheckpointInProgress);
+                }
+                MessageDispatch::QueueMetadata => {
+                    return Err(AgentOperationError::InvalidRequest(
+                        "queued message metadata is not supported".into(),
+                    ));
+                }
+                MessageDispatch::Queue => {
                     match self.queue_message(current, text.clone(), parent).await {
                         Ok(outcome) => return Ok(outcome),
                         Err(AgentOperationError::Conflict) => continue,
                         Err(error) => return Err(error),
                     }
                 }
-                AgentStatus::Ready => match self
+                MessageDispatch::Direct => match self
                     .fence_message(
                         current,
                         text.clone(),
@@ -236,14 +239,6 @@ impl AgentOperationService {
                     Err(AgentOperationError::Conflict) => continue,
                     Err(error) => return Err(error),
                 },
-                AgentStatus::Paused => {
-                    match self.queue_message(current, text.clone(), parent).await {
-                        Ok(outcome) => return Ok(outcome),
-                        Err(AgentOperationError::Conflict) => continue,
-                        Err(error) => return Err(error),
-                    }
-                }
-                status => return Err(AgentOperationError::StatusConflict { status }),
             }
         }
         Err(AgentOperationError::Conflict)

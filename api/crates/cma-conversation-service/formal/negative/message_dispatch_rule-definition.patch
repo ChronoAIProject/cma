@@ -1,0 +1,7 @@
+--- a/src/operation_admission/rules_spec.rs
++++ b/src/operation_admission/rules_spec.rs
+@@ -17,3 +17,3 @@
+     match result {
+-        MessageDispatch::Direct => !queue,
++        MessageDispatch::Direct => !queue || funded,
+         MessageDispatch::Queue => queue && !funded && queue_can_persist,

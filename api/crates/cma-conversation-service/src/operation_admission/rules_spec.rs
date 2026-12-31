@@ -1,5 +1,27 @@
 verus! {
 
+pub open spec fn message_status_rule(status: AgentStatus, result: Option<MessageStatus>) -> bool {
+    match result {
+        Some(MessageStatus::Ready) => status is Ready,
+        Some(MessageStatus::Paused) => status is Paused,
+        None => !(status is Ready || status is Paused),
+    }
+}
+
+pub open spec fn message_dispatch_rule(
+    status: MessageStatus, parent_queues: bool, funded: bool, metadata_entries: usize,
+    task_acceptance: bool, result: MessageDispatch,
+) -> bool {
+    let queue = parent_queues || status is Paused;
+    let queue_can_persist = metadata_entries == 0 && !task_acceptance;
+    match result {
+        MessageDispatch::Direct => !queue,
+        MessageDispatch::Queue => queue && !funded && queue_can_persist,
+        MessageDispatch::FundingCheckpoint => queue && funded,
+        MessageDispatch::QueueMetadata => queue && !funded && !queue_can_persist,
+    }
+}
+
 pub open spec fn queue_admission_rule<C>(claim: Option<&C>, count: usize, maximum: usize, result: QueueAdmission) -> bool {
     match result {
         QueueAdmission::RefuseClaim => claim is Some,
