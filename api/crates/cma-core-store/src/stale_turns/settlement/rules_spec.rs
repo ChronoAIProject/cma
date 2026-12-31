@@ -2,23 +2,10 @@ use crate::compared::rules::{agree, one_answer};
 use crate::workspaces::rules::{cell_matches, StoredCell};
 verus! {
 
-/// The authority says once whether it is current.
-#[verifier::prophetic]
-pub open spec fn one_currentness<'a, A, C: Fn(&'a A) -> bool>(is_current: C, authority: &'a A) -> bool {
-    &&& is_current.requires((authority,))
-    &&& forall |one: bool, other: bool| #[trigger] is_current.ensures((authority,), one)
-        && #[trigger] is_current.ensures((authority,), other) ==> one == other
-}
-
-#[verifier::prophetic]
-pub open spec fn settlement_owner_rule<'a, A, K, E, C>(owner: SettlementOwner<'a, A, K, E, C>, current: bool) -> bool
-    where E: Fn(&'a K, &'a K) -> bool, C: Fn(&'a A) -> bool
-{
+pub open spec fn settlement_owner_rule(owner: SettlementOwner<'_>, current: bool) -> bool {
     current <==> {
         &&& owner.coordinated
-        &&& owner.held is Some
-        &&& agree((owner.held->0).1)
-        &&& owner.is_current.ensures(((owner.held->0).0,), true)
+        &&& owner.live == Some(true)
         &&& owner.instance is Some
         &&& owner.instance->0@ == owner.token_instance@
     }

@@ -10,36 +10,20 @@ include!("rules_spec.rs");
 
 /// The Agent ownership of this process beside the owner that observed the turn.
 #[cfg_attr(verus_keep_ghost, verus_verify)]
-pub struct SettlementOwner<'a, A, K, E, C> {
+#[derive(Clone, Copy, Debug)]
+pub struct SettlementOwner<'a> {
     pub coordinated: bool,
-    /// The authority of the running work, and its token beside the one of the proof.
-    pub held: Option<(&'a A, Compared<'a, K, K, E>)>,
-    pub is_current: C,
+    /// What the authority of the running work said when it was asked. One with another token is not asked.
+    pub live: Option<bool>,
     pub instance: Option<&'a str>,
     pub token_instance: &'a str,
 }
 
-// Rule — Only the instance that still owns the Agent settles its turn. An authority is asked for its currentness only under the same token.
-#[cfg_attr(verus_keep_ghost, verus_spec(current =>
-    requires owner.held matches Some((authority, token)) ==> one_answer(token) && (agree(token) ==> one_currentness(owner.is_current, authority)),
-    ensures settlement_owner_rule(owner, current),
-))]
-pub fn settlement_owner_is_current<'a, A, K, E, C>(owner: SettlementOwner<'a, A, K, E, C>) -> bool
-where
-    E: Fn(&'a K, &'a K) -> bool,
-    C: Fn(&'a A) -> bool,
-{
-    let SettlementOwner {
-        coordinated,
-        held,
-        is_current,
-        instance,
-        token_instance,
-    } = owner;
-    match (held, instance) {
-        (Some((authority, token)), Some(instance)) => {
-            coordinated && instance == token_instance && same_values(token) && is_current(authority)
-        }
+// Rule — Only the instance that still owns the Agent settles its turn.
+#[cfg_attr(verus_keep_ghost, verus_spec(current => ensures settlement_owner_rule(owner, current)))]
+pub fn settlement_owner_is_current(owner: SettlementOwner<'_>) -> bool {
+    match (owner.live, owner.instance) {
+        (Some(true), Some(instance)) => owner.coordinated && instance == owner.token_instance,
         _ => false,
     }
 }

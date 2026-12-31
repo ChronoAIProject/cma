@@ -11,21 +11,15 @@ verus! {
         *left == *right
     }
 
-    fn live(authority: &u8) -> (live: bool)
-        ensures live == (*authority == 1),
-    {
-        *authority == 1
-    }
-
     pub fn another_instance_never_settles(own: &str, other: &str)
         requires other@ != own@,
     {
-        let current = settlement_owner_is_current(SettlementOwner { coordinated: true, held: Some((&1u8, Compared { actual: &5u8, expected: &5u8, equal: same })), is_current: live, instance: Some(own), token_instance: own });
-        let expired = settlement_owner_is_current(SettlementOwner { coordinated: true, held: Some((&2u8, Compared { actual: &5u8, expected: &5u8, equal: same })), is_current: live, instance: Some(own), token_instance: own });
-        let later = settlement_owner_is_current(SettlementOwner { coordinated: true, held: Some((&1u8, Compared { actual: &6u8, expected: &5u8, equal: same })), is_current: live, instance: Some(own), token_instance: own });
-        let moved = settlement_owner_is_current(SettlementOwner { coordinated: true, held: Some((&1u8, Compared { actual: &5u8, expected: &5u8, equal: same })), is_current: live, instance: Some(other), token_instance: own });
-        let unnamed = settlement_owner_is_current(SettlementOwner { coordinated: true, held: Some((&1u8, Compared { actual: &5u8, expected: &5u8, equal: same })), is_current: live, instance: None, token_instance: own });
-        let alone = settlement_owner_is_current(SettlementOwner { coordinated: false, held: Some((&1u8, Compared { actual: &5u8, expected: &5u8, equal: same })), is_current: live, instance: Some(own), token_instance: own });
+        let current = settlement_owner_is_current(SettlementOwner { coordinated: true, live: Some(true), instance: Some(own), token_instance: own });
+        let expired = settlement_owner_is_current(SettlementOwner { coordinated: true, live: Some(false), instance: Some(own), token_instance: own });
+        let later = settlement_owner_is_current(SettlementOwner { coordinated: true, live: None, instance: Some(own), token_instance: own });
+        let moved = settlement_owner_is_current(SettlementOwner { coordinated: true, live: Some(true), instance: Some(other), token_instance: own });
+        let unnamed = settlement_owner_is_current(SettlementOwner { coordinated: true, live: Some(true), instance: None, token_instance: own });
+        let alone = settlement_owner_is_current(SettlementOwner { coordinated: false, live: Some(true), instance: Some(own), token_instance: own });
         assert(current && !moved && !unnamed && !expired && !later && !alone); // checks settlement_owner_rule as turn-settlement-owner with stale_turn_settlement_client::another_instance_never_settles in stale_turn_settlement::only_the_current_owner_settles
     }
 

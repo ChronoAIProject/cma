@@ -1,6 +1,6 @@
 --- a/src/stale_turns/settlement/rules.rs
 +++ b/src/stale_turns/settlement/rules.rs
-@@ -221,3 +221,3 @@
+@@ -224,3 +224,3 @@
          (Some(_), Some(row)) => BudgetEvidence::Check(row),
 -        (None, None) => BudgetEvidence::Unused,
 +        (None, _) => BudgetEvidence::Unused,

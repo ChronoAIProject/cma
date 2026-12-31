@@ -5166,9 +5166,8 @@ items = [
     "stale_turns::settlement::rules::BudgetEvidence::Unused",
     "stale_turns::settlement::rules::SettlementOwner",
     "stale_turns::settlement::rules::SettlementOwner::coordinated",
-    "stale_turns::settlement::rules::SettlementOwner::held",
     "stale_turns::settlement::rules::SettlementOwner::instance",
-    "stale_turns::settlement::rules::SettlementOwner::is_current",
+    "stale_turns::settlement::rules::SettlementOwner::live",
     "stale_turns::settlement::rules::SettlementOwner::token_instance",
     "stale_turns::settlement::rules::SettlementTerm",
     "stale_turns::settlement::rules::SettlementTerm::Absent",
@@ -5220,6 +5219,7 @@ items = [
     "stale_turns::settlement::TurnWriter::segment_bytes",
     "stale_turns::settlement::TurnWriter::store",
     "stale_turns::settlement::WriterGuards",
+    "stale_turns::settlement::owner_settles",
 ]
 
 [[package.metadata.cma.does]]

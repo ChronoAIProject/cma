@@ -23,6 +23,7 @@ use layer2_core::{RuntimeCapabilities, RuntimeCapability};
 use layer3_adapter::stale_turn::{SealedOutput, StaleTurnSeal, SEAL_VERSION};
 use mongodb::bson::{doc, serialize_to_bson, Document, Timestamp};
 use mongodb::{Client, Collection};
+use std::cell::Cell;
 use std::sync::Mutex;
 use std::time::Duration;
 use tokio::time::Instant;
@@ -411,52 +412,36 @@ fn unavailable(result: Result<(), SandboxStoreError>, detail: &str) {
 
 #[tokio::test]
 async fn only_the_current_owner_settles() {
+    // Each case names the answer and how often the held authority was asked for it.
     let settles = |coordinated, held: Option<(bool, u64)>, instance| {
-        let current = |live: &bool| *live;
-        settlement_owner_is_current(SettlementOwner {
-            coordinated,
-            held: held.as_ref().map(|(live, epoch)| {
-                let tokens = Compared {
-                    actual: epoch,
-                    expected: &2,
-                    equal: u64::eq,
-                };
-                (live, tokens)
-            }),
-            is_current: current,
-            instance,
-            token_instance: "one",
-        })
+        let asked = Cell::new(0);
+        let held_token = held.map(|(_, epoch)| OwnershipToken { epoch, ..token() });
+        let authority = held.zip(held_token.as_ref()).map(|((live, _), held)| {
+            let is_current = || {
+                asked.set(asked.get() + 1);
+                live
+            };
+            (held, is_current)
+        });
+        let settled = owner_settles(authority, &token(), coordinated, instance);
+        (settled, asked.get())
     };
-    assert!(settles(true, Some((true, 2)), Some("one")));
-    for (coordinated, held, instance) in [
-        (false, Some((true, 2)), Some("one")),
-        (true, None, Some("one")),
-        // The held authority has ended, or it has another token.
-        (true, Some((false, 2)), Some("one")),
-        (true, Some((true, 3)), Some("one")),
-        (true, Some((true, 2)), None),
-        (true, Some((true, 2)), Some("two")),
+    let epoch = token().epoch;
+    for (coordinated, held, instance, expected) in [
+        (true, Some((true, epoch)), Some(INSTANCE), (true, 1)),
+        // The authority answers before the coordination and the instance refuse.
+        (false, Some((true, epoch)), Some(INSTANCE), (false, 1)),
+        (true, Some((true, epoch)), None, (false, 1)),
+        (true, Some((true, epoch)), Some("two"), (false, 1)),
+        (false, Some((false, epoch)), None, (false, 1)),
+        (true, Some((false, epoch)), Some(INSTANCE), (false, 1)),
+        // Another token is refused before its authority is asked.
+        (true, Some((true, epoch + 1)), Some(INSTANCE), (false, 0)),
+        (true, None, Some(INSTANCE), (false, 0)),
     ] {
         let found = settles(coordinated, held, instance);
-        assert!(!found, "{coordinated} {held:?} {instance:?}");
+        assert_eq!(found, expected, "{coordinated} {held:?} {instance:?}");
     }
-    // Another token is refused before its authority is asked.
-    let other = SettlementOwner {
-        coordinated: true,
-        held: Some((
-            &(),
-            Compared {
-                actual: &3,
-                expected: &2,
-                equal: u64::eq,
-            },
-        )),
-        is_current: |_: &()| unreachable!("the token is another one"),
-        instance: Some("one"),
-        token_instance: "one",
-    };
-    assert!(!settlement_owner_is_current(other));
 
     let proof = proof(false);
     let mut fixture = Fixture::new().await;

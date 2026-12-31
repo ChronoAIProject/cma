@@ -29,7 +29,7 @@ verus! {
     pub fn only_a_rollback_waits_for_its_effect() {
         let executing = rollback_is_fencing(OpExecPhase::Executing);
         let rollback = rollback_is_fencing(OpExecPhase::FencingRollback);
-        assert(!executing && rollback); // checks cascade_rollback_rule as removal-cascade-rollback with workspace_removal_cascade_client::only_a_rollback_waits_for_its_effect in workspace_removal_cascade::a_rollback_waits_and_admits_no_child
+        assert(!executing && rollback); // checks cascade_rollback_rule as removal-cascade-rollback with workspace_removal_cascade_client::only_a_rollback_waits_for_its_effect in workspace_removal_cascade::every_child_gets_its_next_control
     }
 
     pub fn another_operation_of_the_workspace_is_not_advanced(claimed: Ghost<spec_fn(CustodyTerm) -> int>, other: Ghost<int>)

@@ -4,7 +4,7 @@ use std::{collections::BTreeSet, time::Duration};
 
 use futures_util::future::BoxFuture;
 use layer2_core::{
-    agent_ownership::{execution_authority, Authority, OwnershipToken},
+    agent_ownership::{execution_authority, OwnershipToken},
     ids::AgentCommandId,
     sandbox::{
         agent_io::AdmittedAgentCommand,
@@ -30,7 +30,7 @@ use crate::agent_log_codec::{log_event, log_id, read_entry};
 use crate::agent_log_segments::{
     read_format, transaction_scope::TransactionScope, TransactionLogError,
 };
-use crate::compared::rules::Compared;
+use crate::compared::rules::{same_values, Compared};
 use crate::conversation_checkpoint_storage;
 use crate::transaction_terminal::publication::{commit_transaction, CommitOutcome};
 use crate::transaction_terminal::GuardedTerminal as _;
@@ -132,6 +132,31 @@ pub struct SettlementStore<'a, C> {
     pub writer: TurnWriter<'a, C>,
 }
 
+/// Decide on the authority that the running work holds, after one live answer of it.
+// formal: core — Ask the held authority once under the same token, then decide. | Layer 2 authority and its clock | The authority answers whenever the tokens match, also when the instance or the coordination refuses afterwards. Also decided by compared::rules::same_values. | stale_turns::settlement::rules::settlement_owner_is_current
+#[doc(hidden)]
+pub fn owner_settles<'a>(
+    held: Option<(&'a OwnershipToken, impl FnOnce() -> bool)>,
+    token: &'a OwnershipToken,
+    coordinated: bool,
+    instance: Option<&str>,
+) -> bool {
+    let live = held.and_then(|(actual, is_current)| {
+        let tokens = Compared {
+            actual,
+            expected: token,
+            equal: <OwnershipToken as PartialEq>::eq,
+        };
+        same_values(tokens).then(is_current)
+    });
+    settlement_owner_is_current(SettlementOwner {
+        coordinated,
+        live,
+        instance,
+        token_instance: &token.instance_id,
+    })
+}
+
 impl<C: Sync> SettlementStore<'_, C> {
     // formal: core — Settle for the current owner once, and confirm an uncertain commit by its receipt. | MongoDB client, session and task-local ownership | A receipt that exists ends the work before any lock. Also decided by stale_turns::settlement::rules::apply_answer. | stale_turns::settlement::rules::settlement_owner_is_current
     pub async fn settle(
@@ -141,21 +166,10 @@ impl<C: Sync> SettlementStore<'_, C> {
     ) -> Result<(), SandboxStoreError> {
         let token = proof.ownership();
         let authority = execution_authority();
-        let owner = SettlementOwner {
-            coordinated: self.coordinated,
-            held: authority.as_deref().map(|held| {
-                let tokens = Compared {
-                    actual: &held.token,
-                    expected: token,
-                    equal: <OwnershipToken as PartialEq>::eq,
-                };
-                (held, tokens)
-            }),
-            is_current: Authority::is_current,
-            instance: self.instance,
-            token_instance: &token.instance_id,
-        };
-        if !settlement_owner_is_current(owner) {
+        let held = authority
+            .as_deref()
+            .map(|held| (&held.token, || held.is_current()));
+        if !owner_settles(held, token, self.coordinated, self.instance) {
             return Err(SandboxStoreError::Conflict);
         }
         drop(authority);
