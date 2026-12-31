@@ -26,11 +26,7 @@ pub mod suffix_rules;
 pub trait LegacyScan: Send {
     // An explicit Send return lets transaction callers await the observed
     // driver future under a higher-ranked session borrow.
-    fn observe<'a, F>(
-        &'a mut self,
-        future: F,
-        record_poll: bool,
-    ) -> BoxFuture<'a, F::Output>
+    fn observe<'a, F>(&'a mut self, future: F, record_poll: bool) -> BoxFuture<'a, F::Output>
     where
         F: Future + Send + 'a;
 
@@ -48,7 +44,7 @@ pub struct LegacyCapture {
     pub active_leaf_digests: Binary,
 }
 
-// formal: core — Admit and read the full legacy source in its original transaction. | MongoDB driver | rules::admits_full_capture, capture_rows
+// formal: core — Admit and read the full legacy source in its original transaction. | MongoDB driver | Refuse a log above the full capture limit before the first query, then certify every row. | agent_log_segments::capture_legacy::rules::admits_full_capture
 pub async fn read<P: ReadPort, S: LegacyScan>(
     source_rows: &Collection<Document>,
     agent: &Agent,
@@ -92,47 +88,24 @@ pub trait LegacyRows {
     fn complete(&mut self);
 }
 
-// formal: core — Certify complete legacy custody and original leaf order before completing the read. | Raw BSON, SHA-256 and driver cursor | rules::admits_full_capture, rules::capture_row, rules::capture_complete, rules::observe_generation, charge_segment_row, BoundedAgentLogFold
+// formal: core — Return the capture only of a log whose every position was read. | Raw BSON, SHA-256 and driver cursor | Check each owner, position and size and fold the semantic order before the final count. Each check names its own rule. | agent_log_segments::capture_legacy::rules::capture_complete
 pub async fn capture_rows<R: LegacyRows>(
     rows: &mut R,
     agent: &Agent,
 ) -> Result<LegacyCapture, TransactionLogError> {
-    if !rules::admits_full_capture(agent.conversation.last_seq, MAX_ENTRIES as u64) {
-        return Err(SandboxStoreError::AgentLogCapacityExceeded.into());
-    }
+    check_capture_limit(agent, MAX_ENTRIES as u64)?;
     let incarnation = digest::incarnation(agent);
     let mut fold = BoundedAgentLogFold::default();
     let mut leaves = Vec::new();
     let mut count = 0_i64;
     let mut bytes = 0_i64;
     let mut latest_entry = None;
-    let mut max_opened_generation = 0;
-    let mut max_retired_generation = 0;
+    let mut generations = (0, 0);
     while let Some(raw) = rows.next().await? {
         let entry = read_entry(&Document::try_from(&raw).map_err(|_| corrupt())?)?;
-        count = rules::capture_row(
-            agent.id.as_str(),
-            entry.agent_id.as_str(),
-            count,
-            entry.seq,
-            agent.conversation.last_seq,
-            MAX_ENTRIES,
-        )
-        .ok_or(SandboxStoreError::SequenceConflict)?;
-        let length = i64::try_from(raw.as_bytes().len()).map_err(|_| corrupt())?;
-        bytes = charge_segment_row(bytes, length, MAX_BYTES)
-            .ok_or(SandboxStoreError::AgentLogCapacityExceeded)?;
-        let generation = match &entry.kind {
-            AgentLogKind::ConversationOpened {
-                runtime_generation, ..
-            } => rules::Generation::Opened(*runtime_generation),
-            AgentLogKind::RuntimeGenerationRetired {
-                runtime_generation, ..
-            } => rules::Generation::Retired(*runtime_generation),
-            _ => rules::Generation::Other,
-        };
-        (max_opened_generation, max_retired_generation) =
-            rules::observe_generation(max_opened_generation, max_retired_generation, generation);
+        count = next_count(agent, &entry, count)?;
+        bytes = charge_source(bytes, &raw)?;
+        generations = observe_generations(generations, &entry);
         // The shared fold validates original creation lineage, semantic order,
         // native identity and the exact aggregate, including queued input hashes.
         fold.observe(agent, &entry)
@@ -171,11 +144,52 @@ pub async fn capture_rows<R: LegacyRows>(
         incarnation,
         latest_entry,
         projection,
-        max_opened_generation,
-        max_retired_generation,
+        max_opened_generation: generations.0,
+        max_retired_generation: generations.1,
         active_head: head,
         active_leaf_digests: digest::binary(leaves),
     })
+}
+
+// formal: core — Refuse a log above the caller's row limit. | Layer 2 Agent | Report it as exceeded capacity. | agent_log_segments::capture_legacy::rules::admits_full_capture
+fn check_capture_limit(agent: &Agent, limit: u64) -> Result<(), SandboxStoreError> {
+    if !rules::admits_full_capture(agent.conversation.last_seq, limit) {
+        return Err(SandboxStoreError::AgentLogCapacityExceeded);
+    }
+    Ok(())
+}
+
+// formal: core — Accept the next row only at its own position and for its own Agent. | Layer 2 log entry | Report any other row as a sequence conflict. | agent_log_segments::capture_legacy::rules::capture_row
+fn next_count(agent: &Agent, entry: &AgentLogEntry, count: i64) -> Result<i64, SandboxStoreError> {
+    rules::capture_row(
+        agent.id.as_str(),
+        entry.agent_id.as_str(),
+        count,
+        entry.seq,
+        agent.conversation.last_seq,
+        MAX_ENTRIES,
+    )
+    .ok_or(SandboxStoreError::SequenceConflict)
+}
+
+// formal: core — Charge one original row against the capture limit. | BSON | Count the raw bytes, report an overrun as exceeded capacity and an unrepresentable size as corrupt. | agent_log_reader_rules::charge_segment_row
+fn charge_source(bytes: i64, raw: &RawDocumentBuf) -> Result<i64, SandboxStoreError> {
+    let length = i64::try_from(raw.as_bytes().len()).map_err(|_| corrupt())?;
+    charge_segment_row(bytes, length, MAX_BYTES).ok_or(SandboxStoreError::AgentLogCapacityExceeded)
+}
+
+// formal: core — Keep the highest opened and retired runtime generation. | Layer 2 log events | Read the generation of an opened or retired event and pass every other event as Other. | agent_log_segments::capture_legacy::rules::observe_generation
+fn observe_generations((opened, retired): (u64, u64), entry: &AgentLogEntry) -> (u64, u64) {
+    let generation = match &entry.kind {
+        AgentLogKind::ConversationOpened {
+            runtime_generation, ..
+        } => rules::Generation::Opened(*runtime_generation),
+        AgentLogKind::RuntimeGenerationRetired {
+            runtime_generation, ..
+        } => rules::Generation::Retired(*runtime_generation),
+        _ => rules::Generation::Other,
+    };
+    rules::observe_generation(opened, retired, generation)
 }
 
 struct MongoLegacy<'a, P: ReadPort, S> {
@@ -186,7 +200,7 @@ struct MongoLegacy<'a, P: ReadPort, S> {
 }
 
 impl<P: ReadPort, S: LegacyScan> LegacyRows for MongoLegacy<'_, P, S> {
-    // formal: core — Observe the original cursor and raw document size before decoding. | MongoDB driver and read observation | capture_rows
+    // formal: core — Observe the exact size of each returned row before decoding. | MongoDB cursor and scan observer | Advance the original cursor on the caller's session and report no size at its end. | agent_log_segments::capture_legacy::rules::observed_bytes
     async fn next(&mut self) -> Result<Option<RawDocumentBuf>, TransactionLogError> {
         let row = self
             .scan
@@ -196,8 +210,9 @@ impl<P: ReadPort, S: LegacyScan> LegacyRows for MongoLegacy<'_, P, S> {
             )
             .await
             .map_err(TransactionLogError::Driver)?;
-        if let Some(row) = &row {
-            self.scan.document(row.as_bytes().len());
+        let bytes = rules::observed_bytes(row.as_ref().map(|row| row.as_bytes()));
+        if let Some(bytes) = bytes {
+            self.scan.document(bytes);
         }
         Ok(row)
     }
@@ -215,7 +230,7 @@ pub use tail::{preview_suffix, SuffixRows};
 
 const MAX_PREVIEW_ROWS: u64 = 128;
 
-// formal: core — Apply the exact preview route on the caller's MongoDB session and budget. | MongoDB driver | preview_rules::preview_route, preview_with_reader, tail::preview
+// formal: core — Apply the exact preview route on the caller's MongoDB session and budget. | MongoDB driver | Choose the complete fold or the bounded suffix from the captured length and the reads already used. | agent_log_segments::capture_legacy::preview_rules::preview_route
 pub async fn preview<P: ReadPort>(
     source: &Collection<Document>,
     agent: &Agent,
@@ -250,15 +265,13 @@ pub trait LegacyPreviewRows {
     fn check(&mut self) -> Result<(), TransactionLogError>;
 }
 
-// formal: core — Walk the complete original source and retain its qualified reply. | BSON, async reader and Layer 2 fold | preview_rules::preview_absence, preview_rules::preview_row, preview_rules::reply_turn, rules::admits_full_capture
+// formal: core — Walk the complete original source and retain its qualified reply. | BSON, async reader and Layer 2 fold | Require each contiguous row and the exact end and take the reply from its own evidence. The limit, the end and the reply name their own rules. | agent_log_segments::capture_legacy::preview_rules::preview_row
 pub async fn preview_with_reader<R: LegacyPreviewRows>(
     reader: &mut R,
     agent: &Agent,
 ) -> Result<AgentReplyPreview, TransactionLogError> {
     let through = agent.conversation.last_seq;
-    if !rules::admits_full_capture(through, MAX_PREVIEW_ROWS) {
-        return Err(SandboxStoreError::AgentLogCapacityExceeded.into());
-    }
+    check_capture_limit(agent, MAX_PREVIEW_ROWS)?;
     let mut fold = BoundedAgentLogFold::default();
     let mut reply = None;
     // The bounded offset traverses the whole ordered source, including malformed
@@ -266,9 +279,7 @@ pub async fn preview_with_reader<R: LegacyPreviewRows>(
     for offset in 0..=through {
         let raw = reader.row_at(agent.id.as_str(), offset).await?;
         let Some(raw) = raw else {
-            if !preview_rules::preview_absence(offset, through) {
-                return Err(SandboxStoreError::SequenceConflict.into());
-            }
+            check_end(offset, through)?;
             break;
         };
         let entry = read_entry(&Document::try_from(&raw).map_err(|_| corrupt())?)?;
@@ -285,22 +296,7 @@ pub async fn preview_with_reader<R: LegacyPreviewRows>(
             .observe(agent, &entry)
             .map_err(SandboxStoreError::Corrupt)?;
         if let AgentLogKind::AgentMessage { content } = &entry.kind {
-            let replies: Vec<_> = changes
-                .into_iter()
-                .filter_map(|change| match change {
-                    AgentLogEvidenceChange::Message {
-                        sequence,
-                        turn_sequence,
-                        role: AgentTranscriptRole::Agent,
-                    } => Some(preview_rules::ReplyEvidence {
-                        sequence,
-                        turn: turn_sequence,
-                    }),
-                    _ => None,
-                })
-                .collect();
-            let (_, turn_sequence) =
-                preview_rules::reply_turn(&replies, entry.seq).ok_or_else(corrupt)?;
+            let turn_sequence = reply_turn(changes, entry.seq)?;
             if let Some((text, truncated)) = normalize_reply_preview(content) {
                 reply = Some(AssistantReplyPreview {
                     text,
@@ -325,6 +321,37 @@ pub async fn preview_with_reader<R: LegacyPreviewRows>(
     })
 }
 
+// formal: core — Accept the end of the source only after the last captured row. | Async read port | Report an earlier end as a sequence conflict. | agent_log_segments::capture_legacy::preview_rules::preview_absence
+fn check_end(offset: u64, through: u64) -> Result<(), SandboxStoreError> {
+    if !preview_rules::preview_absence(offset, through) {
+        return Err(SandboxStoreError::SequenceConflict);
+    }
+    Ok(())
+}
+
+// formal: core — Take the Turn of a reply from the evidence of its own row. | Layer 2 fold | Keep the Agent messages of this fold step and report missing evidence as corrupt. | agent_log_segments::capture_legacy::preview_rules::reply_turn
+fn reply_turn(
+    changes: impl IntoIterator<Item = AgentLogEvidenceChange>,
+    sequence: u64,
+) -> Result<u64, SandboxStoreError> {
+    let replies: Vec<_> = changes
+        .into_iter()
+        .filter_map(|change| match change {
+            AgentLogEvidenceChange::Message {
+                sequence,
+                turn_sequence,
+                role: AgentTranscriptRole::Agent,
+            } => Some(preview_rules::ReplyEvidence {
+                sequence,
+                turn: turn_sequence,
+            }),
+            _ => None,
+        })
+        .collect();
+    let (_, turn) = preview_rules::reply_turn(&replies, sequence).ok_or_else(corrupt)?;
+    Ok(turn)
+}
+
 struct MongoPreview<'a, P> {
     source: &'a Collection<Document>,
     session: &'a mut ClientSession,
@@ -332,7 +359,7 @@ struct MongoPreview<'a, P> {
 }
 
 impl<P: ReadPort> LegacyPreviewRows for MongoPreview<'_, P> {
-    // formal: core — Read the original sorted Agent offset on the caller's session. | MongoDB driver and BSON | preview_with_reader
+    // formal: core — Read the original sorted Agent offset on the caller's session. | MongoDB driver and BSON | Use the exact offset and the original order within the preview budget. | agent_log_segments::preview_budget::rules::query_plan
     async fn row_at(
         &mut self,
         agent: &str,
@@ -349,7 +376,7 @@ impl<P: ReadPort> LegacyPreviewRows for MongoPreview<'_, P> {
             .await
     }
 
-    // formal: core — Apply the original final preview budget check. | Clock | PreviewBudget::check
+    // formal: no decision — Apply the original final preview budget check.
     fn check(&mut self) -> Result<(), TransactionLogError> {
         self.budget.check()
     }

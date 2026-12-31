@@ -19,7 +19,7 @@ pub mod identity;
 pub mod point;
 use point::{read_point, rules::PointLookup, MongoPoint};
 
-// formal: core — Read and validate the exact projection at the caller’s snapshot. | MongoDB driver and BSON | projection::point::rules::filter_fields, projection::point::rules::read_path, projection::identity::plan_projection_read
+// formal: core — Read and validate the exact projection at the caller’s snapshot. | MongoDB driver and BSON | Read the one row of this Agent within the caller's budget and require it before validation. | agent_log_segments::projection::identity::plan_projection_read
 pub async fn read_budgeted<P: ReadPort>(
     projections: &Collection<Document>,
     agent: &Agent,
@@ -47,7 +47,7 @@ pub async fn read_budgeted<P: ReadPort>(
     validate_projection::<P>(row, agent, head)
 }
 
-// formal: core — Decode the stored projection and apply its original observation and validation. | BSON and layer2_core projection | agent_log_segments::projection::identity::plan_projection_read
+// formal: core — Decode the stored projection and apply its original observation and validation. | BSON and layer2_core projection | Compare the stored identity, position and revision with the Head before validating the aggregate. | agent_log_segments::projection::identity::plan_projection_read
 pub fn validate_projection<P: ReadPort>(
     row: Document,
     agent: &Agent,
@@ -92,7 +92,7 @@ pub fn validate_projection<P: ReadPort>(
     Ok(projection.record)
 }
 
-// formal: core — Preserve the exact evidence identity, budget and snapshot concern. | MongoDB driver and BSON | projection::point::rules::filter_fields, projection::point::rules::read_path, evidence::header::writer_evidence_record_header_rule
+// formal: core — Preserve the exact evidence identity, budget and snapshot concern. | MongoDB driver and BSON | Query the exact identity of this generation and validate the returned header and record. | agent_log_segments::evidence::header::record_allowed
 pub async fn evidence_budgeted<P: ReadPort>(
     evidence: &Collection<Document>,
     head: &Head,

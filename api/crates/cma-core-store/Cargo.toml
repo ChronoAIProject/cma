@@ -669,6 +669,7 @@ items = [
     "agent_log_segments::active_proof::readback::Predecessor::Absent",
     "agent_log_segments::active_proof::readback::Predecessor::Tagged",
     "agent_log_segments::active_proof::readback::compare_heads",
+    "agent_log_segments::active_proof::readback::predecessor",
 ]
 
 [[package.metadata.cma.does]]

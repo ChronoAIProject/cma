@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/capture_points/rules_spec.rs
++++ b/src/agent_log_segments/capture_points/rules_spec.rs
+@@ -18,3 +18,3 @@
+         CaptureSource::Preview(selected) => budget == Some(selected),
+-        CaptureSource::Cursor(selected) => budget is None && cursor == Some(selected),
++        CaptureSource::Cursor(selected) => budget is None,
+         CaptureSource::Missing => budget is None && cursor is None,

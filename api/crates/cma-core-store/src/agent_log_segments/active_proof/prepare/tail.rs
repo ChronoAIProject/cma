@@ -1,12 +1,14 @@
 use super::rules::{prepared_tail_row, TailEntry, TailOwner};
 use crate::{
     agent_log_codec::read_entry,
-    agent_log_reader_rules::{active_tail_complete, charge_segment_row},
-    agent_log_segments::{corrupt, digest, Head, TransactionLogError, MAX_BYTES},
+    agent_log_reader_rules::active_tail_complete,
+    agent_log_segments::{
+        corrupt, digest, reads::scan::charge_row, Head, TransactionLogError, MAX_BYTES,
+    },
     agent_log_storage::segment_source_rows,
 };
 use cma_kit_mongo::majority_collection;
-use layer2_core::sandbox::{Agent, AgentLogKind};
+use layer2_core::sandbox::{store::SandboxStoreError, Agent, AgentLogEntry, AgentLogKind};
 use mongodb::{
     bson::{Binary, Document, RawDocumentBuf},
     ClientSession, Database, SessionCursor,
@@ -25,7 +27,7 @@ pub(super) struct MongoTailRows<'a> {
     pub(super) session: &'a mut ClientSession,
 }
 
-// formal: core — Read the caller's exact active range and certify its original rows. | MongoDB driver | Keep the original source query and session and pass each untouched BSON row into the certificate scan. | active_proof::prepare::rules::active_certificate_tail_row_rule
+// formal: core — Read the caller's exact active range and certify its original rows. | MongoDB driver | Keep the original source query and session and pass each untouched BSON row into the certificate scan. | agent_log_reader_rules::active_tail_complete
 pub(super) async fn scan_database(
     database: &Database,
     agent: &Agent,
@@ -58,7 +60,40 @@ impl TailRows for MongoTailRows<'_> {
     }
 }
 
-// formal: core — Charge every original row before decoding, verify custody and return only a complete tail. | BSON and MongoDB cursor | Keep the captured Head's validated sequence bound, verify the addressed Agent and creation lineage, hash the raw bytes and require the exact terminal count and byte total. | active_proof::prepare::rules::active_certificate_tail_row_rule, agent_log_reader_rules::captured_active_tail_complete
+// formal: core — Bind one decoded active row to its Agent, position and creation lineage. | Layer 2 log entry | Read the creation fields of the original event and report any other row as corrupt. | agent_log_segments::active_proof::prepare::rules::prepared_tail_row
+pub(in crate::agent_log_segments) fn check_tail_row(
+    agent: &Agent,
+    last: i64,
+    next: i64,
+    entry: &AgentLogEntry,
+) -> Result<(), SandboxStoreError> {
+    let creation = match &entry.kind {
+        AgentLogKind::Created {
+            workspace_id,
+            worktree_id,
+        } => Some((workspace_id.as_str(), worktree_id.as_str())),
+        _ => None,
+    };
+    if !prepared_tail_row(
+        TailOwner {
+            agent: agent.id.as_str(),
+            workspace: agent.workspace_id.as_str(),
+            worktree: agent.creation_worktree_id().as_str(),
+            last,
+        },
+        next,
+        TailEntry {
+            agent: entry.agent_id.as_str(),
+            sequence: entry.seq,
+            creation,
+        },
+    ) {
+        return Err(corrupt());
+    }
+    Ok(())
+}
+
+// formal: core — Return the leaves only of a complete active tail with its exact byte count. | BSON and MongoDB cursor | Charge each row before decoding, check its custody and hash its raw bytes. Each check names its own rule. | agent_log_reader_rules::active_tail_complete
 pub async fn collect_leaves(
     rows: &mut impl TailRows,
     agent: &Agent,
@@ -68,32 +103,9 @@ pub async fn collect_leaves(
     let mut bytes = 0_i64;
     let mut leaves = Vec::new();
     while let Some(raw) = rows.next().await? {
-        let size = i64::try_from(raw.as_bytes().len()).map_err(|_| corrupt())?;
-        bytes = charge_segment_row(bytes, size, MAX_BYTES).ok_or_else(corrupt)?;
+        bytes = charge_row(bytes, &raw, MAX_BYTES)?;
         let entry = read_entry(&Document::try_from(&raw).map_err(|_| corrupt())?)?;
-        let creation = match &entry.kind {
-            AgentLogKind::Created {
-                workspace_id,
-                worktree_id,
-            } => Some((workspace_id.as_str(), worktree_id.as_str())),
-            _ => None,
-        };
-        if !prepared_tail_row(
-            TailOwner {
-                agent: agent.id.as_str(),
-                workspace: agent.workspace_id.as_str(),
-                worktree: agent.creation_worktree_id().as_str(),
-                last: head.last_seq,
-            },
-            next,
-            TailEntry {
-                agent: entry.agent_id.as_str(),
-                sequence: entry.seq,
-                creation,
-            },
-        ) {
-            return Err(corrupt().into());
-        }
+        check_tail_row(agent, head.last_seq, next, &entry)?;
         leaves.extend_from_slice(
             &digest::leaf(agent.id.as_str(), &head.incarnation, next, raw.as_bytes()).bytes,
         );

@@ -5,7 +5,7 @@ use super::{
     writer_plan::ensure_append_batch_size,
     Head, Seal, TransactionLogError,
 };
-use crate::agent_log_storage::publication_admission::fingerprint;
+use crate::agent_log_storage::publication_admission::{fingerprint, rules::Fingerprint};
 use layer2_core::sandbox::{store::SandboxStoreError, Agent, AgentLogEntry};
 use mongodb::{
     bson::{doc, Binary, Document},
@@ -24,7 +24,24 @@ pub mod keyed;
 #[path = "writer_reconcile_rules.rs"]
 pub mod rules;
 
-// formal: core — Bind the attempted result to the exact stored receipt and original entry positions. | BSON and MongoDB | Decode the retained receipt and pass its exact fields and the original entries. | rules::receipt_lookup, rules::attempted_receipt_matches
+// formal: core — Read one row by its exact ID at the caller's read concern. | BSON and MongoDB | Encode the planned ID and use a snapshot concern only when the caller has one. | agent_log_segments::writer_reconcile::rules::receipt_lookup
+async fn find_exact(
+    rows: &Collection<Document>,
+    id: &str,
+    snapshot: bool,
+    session: &mut ClientSession,
+) -> Result<Option<Document>, mongodb::error::Error> {
+    let lookup = rules::receipt_lookup(id, snapshot);
+    let query = rows.find_one(doc! { (lookup.id_field): lookup.id });
+    let query = if lookup.snapshot {
+        query.read_concern(ReadConcern::snapshot())
+    } else {
+        query
+    };
+    query.session(session).await
+}
+
+// formal: core — Bind the attempted result to the exact stored receipt and original entry positions. | BSON and MongoDB | Read the receipt by its exact ID, match the request and pass its fields and the original entries. | agent_log_segments::writer_reconcile::rules::attempted_receipt_matches
 pub async fn attempted_receipt(
     publications: &Collection<Document>,
     operation: &PublicationIdentity,
@@ -38,14 +55,9 @@ pub async fn attempted_receipt(
     ensure_append_batch_size(logs.len())?;
     let incarnation = digest::incarnation(expected);
     let id = publication::identity(expected.id.as_str(), &incarnation, &operation.key);
-    let lookup = rules::receipt_lookup(&id, snapshot);
-    let query = publications.find_one(doc! { (lookup.id_field): lookup.id });
-    let query = if lookup.snapshot {
-        query.read_concern(ReadConcern::snapshot())
-    } else {
-        query
-    };
-    let receipt = query.session(&mut *session).await.map_err(driver)?;
+    let receipt = find_exact(publications, &id, snapshot, session)
+        .await
+        .map_err(driver)?;
     let Some(row) = receipt else {
         return Ok(None);
     };
@@ -77,22 +89,14 @@ pub async fn attempted_receipt(
     Ok(Some(receipt))
 }
 
-// formal: core — Require the exact retained publication without widening the caller snapshot. | BSON and MongoDB | Decode and project the complete receipt from the caller's session. | rules::receipt_lookup, rules::retained_receipt_matches
+// formal: core — Require the exact retained publication without widening the caller snapshot. | BSON and MongoDB | Read the receipt by its exact ID on the caller's session, then decode and project it completely. | agent_log_segments::writer_reconcile::rules::retained_receipt_matches
 pub async fn require_retained_receipt(
     publications: &Collection<Document>,
     expected: &Publication,
     session: &mut ClientSession,
     snapshot: bool,
 ) -> Result<(), TransactionLogError> {
-    let lookup = rules::receipt_lookup(&expected.id, snapshot);
-    let query = publications.find_one(doc! { (lookup.id_field): lookup.id });
-    let query = if lookup.snapshot {
-        query.read_concern(ReadConcern::snapshot())
-    } else {
-        query
-    };
-    let actual = query
-        .session(&mut *session)
+    let actual = find_exact(publications, &expected.id, snapshot, session)
         .await
         .map_err(TransactionLogError::Driver)?
         .ok_or_else(corrupt)?;
@@ -132,7 +136,7 @@ fn receipt_fields(receipt: &Publication) -> rules::RetainedReceipt<'_> {
     }
 }
 
-// formal: core — Bind receipt progression to the current head and exact predecessor seal. | BSON and MongoDB | Fetch only the planned predecessor on the caller's session and decode its fields. | rules::receipt_head, rules::receipt_lookup, rules::receipt_predecessor_matches
+// formal: core — Bind receipt progression to the current Head. | BSON and MongoDB | Fetch only the planned predecessor on the caller's session. Its lookup and its fields name their own rules. | agent_log_segments::writer_reconcile::rules::receipt_head
 pub async fn verify_head(
     seals: &Collection<Document>,
     receipt: &Publication,
@@ -166,25 +170,33 @@ pub async fn verify_head(
         rules::ReceiptHead::Predecessor(ordinal) => ordinal,
     };
     let id = Seal::identity(&head.agent_id, &head.incarnation, ordinal);
-    let lookup = rules::receipt_lookup(&id, snapshot);
-    let query = seals.find_one(doc! { (lookup.id_field): lookup.id });
-    let query = if lookup.snapshot {
-        query.read_concern(ReadConcern::snapshot())
-    } else {
-        query
-    };
-    let seal = query
-        .session(&mut *session)
+    let seal = find_exact(seals, &id, snapshot, session)
         .await
         .map_err(driver)?
         .ok_or_else(corrupt)?;
-    let seal = Seal::read(seal)?;
+    check_predecessor(
+        receipt,
+        head,
+        ordinal,
+        &retained.predecessor,
+        &Seal::read(seal)?,
+    )
+}
+
+// formal: core — Bind the receipt to the seal that its publication closed. | Stored seal | Read the exact seal fields and report another seal as corrupt. | agent_log_segments::writer_reconcile::rules::receipt_predecessor_matches
+fn check_predecessor(
+    receipt: &Publication,
+    head: &Head,
+    ordinal: i64,
+    predecessor: &Option<Fingerprint<'_>>,
+    seal: &Seal,
+) -> Result<(), SandboxStoreError> {
     if !rules::receipt_predecessor_matches(
         &head.agent_id,
         &head.incarnation,
         ordinal,
         receipt.expected_seq,
-        &retained.predecessor,
+        predecessor,
         &rules::SealPosition {
             agent: &seal.agent_id,
             incarnation: &seal.incarnation,

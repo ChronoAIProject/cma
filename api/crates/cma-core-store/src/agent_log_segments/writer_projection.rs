@@ -34,7 +34,7 @@ pub struct ProjectionDelta {
     pub evidence: Vec<Document>,
 }
 
-// formal: core — Fold the publication projection and retain the latest evidence per ID. | Agent log fold and BSON codec | Keep source folding, row serialization and final-row validation in their original order. | writer_projection::rows::writer_evidence_row_update_rule
+// formal: core — Fold the publication projection and retain the latest evidence per ID. | Agent log fold and BSON codec | Keep source folding, row serialization and final-row validation in their original order. | agent_log_segments::writer_projection::rows::upsert
 pub fn plan(
     current: &Agent,
     next: &Agent,
@@ -124,7 +124,7 @@ pub fn plan(
 }
 
 /// Collect the final BSON row per stored ID, in ascending ID order.
-// formal: core — Select the last encoded evidence row for each stored ID. | BSON ID decoding | Pass the original ID bytes and document to the update rule, then return the selected documents in order. | writer_projection::rows::writer_evidence_row_update_rule
+// formal: core — Select the last encoded evidence row for each stored ID. | BSON ID decoding | Pass the original ID bytes and document to the update rule, then return the selected documents in order. | agent_log_segments::writer_projection::rows::upsert
 pub fn coalesce_evidence_rows(
     encoded: impl IntoIterator<Item = Result<Document, SandboxStoreError>>,
 ) -> Result<Vec<Document>, SandboxStoreError> {

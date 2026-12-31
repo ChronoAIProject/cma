@@ -19,7 +19,7 @@ pub struct PrefetchedHead {
     pub segments_empty: bool,
 }
 
-// formal: core — Validate captured metadata, lineage and original neighboring boundaries in order. | MongoDB driver, session and BSON | head::audit_plan, head::head_decision, head::seal_plan, head::creation_plan
+// formal: core — Admit only the Head that matches the captured Agent within the tail budget. | MongoDB driver, session and BSON | Check the audit before the Head, then the seals, the creation row and the source keys in this order. Each of these checks names its own rule. | agent_log_segments::reads::metadata::head::head_decision
 #[allow(clippy::too_many_arguments)]
 pub async fn read_head_inner<P: ReadPort>(
     db: &Database,
@@ -54,34 +54,18 @@ pub async fn read_head_inner<P: ReadPort>(
         ),
         None => (None, None, None, None, None, false),
     };
-    use head::{
-        audit_plan, creation_plan, head_decision, seal_plan, AuditObservation, AuditPlan,
-        CreationPlan, HeadDecision, HeadIdentity, SealObservation,
-    };
-    let audit_observation = match prefetched_audit.as_ref() {
-        None => AuditObservation::Unread,
-        Some(None) => AuditObservation::Absent,
-        Some(Some(row)) => AuditObservation::Record(row.get_str("incarnation").ok()),
-    };
-    let has_corrupt_audit = match audit_plan(incarnation, audit_observation) {
-        AuditPlan::Clear => false,
-        AuditPlan::Quarantined => true,
-        AuditPlan::Read => {
-            let audits = majority_collection::<Document>(db, AUDITS);
-            one(
-                &audits,
-                doc! {"agent_id":agent.id.as_str(),"incarnation":incarnation,"status":"corrupt"},
-                Some(doc! {"_id":1}),
-                None,
-                session,
-                snapshot,
-                budget.as_deref_mut(),
-            )
-            .await?
-            .is_some()
-        }
-    };
-    if has_corrupt_audit {
+    use head::{head_decision, HeadDecision, HeadIdentity};
+    if quarantined(
+        db,
+        &agent,
+        incarnation,
+        prefetched_audit,
+        session,
+        snapshot,
+        budget.as_deref_mut(),
+    )
+    .await?
+    {
         return Err(SandboxStoreError::Corrupt(
             "Agent log is quarantined by an integrity audit".into(),
         )
@@ -126,40 +110,29 @@ pub async fn read_head_inner<P: ReadPort>(
         HeadDecision::Capacity => return Err(SandboxStoreError::AgentLogCapacityExceeded.into()),
         HeadDecision::Current => {}
     }
-    let has_unexpected_seal = match seal_plan(
-        prefetched_unexpected_seal.as_ref().map(Option::is_some),
+    if unexpected_seal(
+        db,
+        &head,
+        prefetched_unexpected_seal,
         segments_empty,
-        head.active_ordinal,
-    ) {
-        SealObservation::Unexpected => true,
-        SealObservation::Clear => false,
-        SealObservation::Read => {
-            let seals = majority_collection::<Document>(db, SEGMENTS);
-            one(
-                &seals,
-                doc! {"agent_id":&head.agent_id,"incarnation":&head.incarnation,"ordinal":{"$gte":head.active_ordinal}},
-                Some(doc! {"_id":1}),
-                None,
-                session,
-                snapshot,
-                budget.as_deref_mut(),
-            )
-            .await?
-            .is_some()
-        }
-    };
-    if has_unexpected_seal {
+        session,
+        snapshot,
+        budget.as_deref_mut(),
+    )
+    .await?
+    {
         return Err(corrupt().into());
     }
-    match creation_plan(head.active_ordinal, head.last_seq, prefetched_creation) {
-        CreationPlan::Skip => {}
-        CreationPlan::Validate(row) => validate_creation_row(&agent, &row)?,
-        CreationPlan::Missing => return Err(corrupt().into()),
-        CreationPlan::Read => {
-            validate_unsealed_creation(db, &agent, session, snapshot, budget.as_deref_mut())
-                .await?;
-        }
-    }
+    check_creation(
+        db,
+        &agent,
+        &head,
+        prefetched_creation,
+        session,
+        snapshot,
+        budget.as_deref_mut(),
+    )
+    .await?;
     source_keys::prove(
         db,
         index_cache,
@@ -173,7 +146,99 @@ pub async fn read_head_inner<P: ReadPort>(
     Ok(head)
 }
 
-// formal: core — Bind the decoded creation event to its original Agent, Workspace and Worktree. | BSON and layer2_core AgentLogEntry | reads::metadata::creation::creation_matches
+// formal: core — Find out if an integrity audit has quarantined this incarnation. | MongoDB driver and BSON | Use the captured audit row when there is one, otherwise read it on the caller's session. | agent_log_segments::reads::metadata::head::audit_plan
+async fn quarantined<P: ReadPort>(
+    db: &Database,
+    agent: &layer2_core::sandbox::Agent,
+    incarnation: &str,
+    prefetched: Option<Option<Document>>,
+    session: &mut ClientSession,
+    snapshot: bool,
+    budget: Option<&mut PreviewBudget<P>>,
+) -> Result<bool> {
+    use head::{audit_plan, AuditObservation, AuditPlan};
+    let observation = match prefetched.as_ref() {
+        None => AuditObservation::Unread,
+        Some(None) => AuditObservation::Absent,
+        Some(Some(row)) => AuditObservation::Record(row.get_str("incarnation").ok()),
+    };
+    match audit_plan(incarnation, observation) {
+        AuditPlan::Clear => Ok(false),
+        AuditPlan::Quarantined => Ok(true),
+        AuditPlan::Read => {
+            let audits = majority_collection::<Document>(db, AUDITS);
+            let row = one(
+                &audits,
+                doc! {"agent_id":agent.id.as_str(),"incarnation":incarnation,"status":"corrupt"},
+                Some(doc! {"_id":1}),
+                None,
+                session,
+                snapshot,
+                budget,
+            )
+            .await?;
+            Ok(row.is_some())
+        }
+    }
+}
+
+// formal: core — Find out if a seal exists at or above the active ordinal. | MongoDB driver and BSON | Use the captured observation when there is one, otherwise read the seal on the caller's session. | agent_log_segments::reads::metadata::head::seal_plan
+async fn unexpected_seal<P: ReadPort>(
+    db: &Database,
+    head: &Head,
+    prefetched: Option<Option<Document>>,
+    segments_empty: bool,
+    session: &mut ClientSession,
+    snapshot: bool,
+    budget: Option<&mut PreviewBudget<P>>,
+) -> Result<bool> {
+    use head::{seal_plan, SealObservation};
+    match seal_plan(
+        prefetched.as_ref().map(Option::is_some),
+        segments_empty,
+        head.active_ordinal,
+    ) {
+        SealObservation::Unexpected => Ok(true),
+        SealObservation::Clear => Ok(false),
+        SealObservation::Read => {
+            let seals = majority_collection::<Document>(db, SEGMENTS);
+            let row = one(
+                &seals,
+                doc! {"agent_id":&head.agent_id,"incarnation":&head.incarnation,"ordinal":{"$gte":head.active_ordinal}},
+                Some(doc! {"_id":1}),
+                None,
+                session,
+                snapshot,
+                budget,
+            )
+            .await?;
+            Ok(row.is_some())
+        }
+    }
+}
+
+// formal: core — Bind the creation row to the Agent while no seal covers it. | MongoDB driver and BSON | Use the captured row when there is one, otherwise read it on the caller's session. | agent_log_segments::reads::metadata::head::creation_plan
+async fn check_creation<P: ReadPort>(
+    db: &Database,
+    agent: &layer2_core::sandbox::Agent,
+    head: &Head,
+    prefetched: Option<Option<Document>>,
+    session: &mut ClientSession,
+    snapshot: bool,
+    budget: Option<&mut PreviewBudget<P>>,
+) -> Result<()> {
+    use head::{creation_plan, CreationPlan};
+    match creation_plan(head.active_ordinal, head.last_seq, prefetched) {
+        CreationPlan::Skip => Ok(()),
+        CreationPlan::Validate(row) => validate_creation_row(agent, &row),
+        CreationPlan::Missing => Err(corrupt().into()),
+        CreationPlan::Read => {
+            validate_unsealed_creation(db, agent, session, snapshot, budget).await
+        }
+    }
+}
+
+// formal: core — Bind the decoded creation event to its original Agent, Workspace and Worktree. | BSON and layer2_core AgentLogEntry | Compare the exact position, Agent, Workspace and Worktree. | agent_log_segments::reads::metadata::creation::creation_matches
 fn validate_creation_row(agent: &layer2_core::sandbox::Agent, row: &Document) -> Result<()> {
     let entry = read_entry(row)?;
     let location = match &entry.kind {
@@ -200,7 +265,7 @@ fn validate_creation_row(agent: &layer2_core::sandbox::Agent, row: &Document) ->
 
 /// Until creation belongs to an immutable seal, even a page that does not
 /// deliver that row must bind its lineage to the captured Agent.
-// formal: core — Preserve the original bounded creation-row read on this session. | MongoDB driver and async observation | creation::lookup_coordinates, creation::creation_matches
+// formal: core — Preserve the original bounded creation-row read on this session. | MongoDB driver and async observation | Address the first row and validate its lineage. | agent_log_segments::reads::metadata::creation::lookup_coordinates
 pub async fn validate_unsealed_creation<P: ReadPort>(
     db: &Database,
     agent: &layer2_core::sandbox::Agent,
@@ -226,7 +291,7 @@ pub trait CreationReader {
     fn complete(&mut self);
 }
 
-// formal: core — Read the original creation row and account for its encoded bytes only after lineage validation. | BSON and async read | creation::lookup_coordinates, creation::creation_matches
+// formal: core — Read the original creation row and account for its encoded bytes only after lineage validation. | BSON and async read | Validate with creation_matches before the bytes are observed. | agent_log_segments::reads::metadata::creation::lookup_coordinates
 pub async fn validate_unsealed_creation_with<R: CreationReader>(
     reader: &mut R,
     agent: &layer2_core::sandbox::Agent,
@@ -251,7 +316,7 @@ struct MongoCreationReader<'a, P: ReadPort> {
 }
 
 impl<P: ReadPort> CreationReader for MongoCreationReader<'_, P> {
-    // formal: core — Apply the existing point path using the original session, snapshot and bound. | MongoDB driver | projection::point::rules::read_path
+    // formal: core — Issue the original creation read on the selected path. | MongoDB driver | Read through the preview budget when there is one, otherwise as one measured point on the caller's session. | agent_log_segments::projection::point::rules::read_path
     async fn read(&mut self, filter: Document) -> Result<Option<Document>> {
         use crate::agent_log_segments::projection::point::rules::{read_path, ReadPath};
         match read_path(self.budget.as_deref_mut(), self.snapshot) {
@@ -280,7 +345,7 @@ impl<P: ReadPort> CreationReader for MongoCreationReader<'_, P> {
     }
 }
 
-// formal: core — Measure the exact creation document before validating its lineage. | BSON serializer | reads::metadata::creation::creation_matches
+// formal: core — Measure the exact creation document before validating its lineage. | BSON serializer | Return the encoded size only for the matching creation row. | agent_log_segments::reads::metadata::creation::creation_matches
 pub fn validate_unsealed_creation_row(
     agent: &layer2_core::sandbox::Agent,
     row: &Document,
@@ -292,7 +357,7 @@ pub fn validate_unsealed_creation_row(
     Ok(bytes)
 }
 
-// formal: core — Read the exact seal point and qualify the decoded address. | MongoDB driver and BSON | reads::metadata::seals::seal_matches
+// formal: core — Read the exact seal point and qualify the decoded address. | MongoDB driver and BSON | Address the exact ordinal and require its row. | agent_log_segments::reads::metadata::seals::seal_matches
 pub async fn seal_at_from<P: ReadPort>(
     db: &Database,
     head: &Head,
@@ -316,7 +381,7 @@ pub async fn seal_at_from<P: ReadPort>(
     validate_seal_metadata_row(head, ordinal, row)
 }
 
-// formal: core — Preserve the BSON seal validator before matching its exact point address. | BSON and seal digest | reads::metadata::seals::seal_matches
+// formal: core — Preserve the BSON seal validator before matching its exact point address. | BSON and seal digest | Validate the stored seal, then compare its scope and ordinal. | agent_log_segments::reads::metadata::seals::seal_matches
 pub fn validate_seal_metadata_row(head: &Head, ordinal: i64, row: Document) -> Result<Seal> {
     let seal = Seal::read(row)?;
     if !seals::seal_matches(
@@ -336,7 +401,7 @@ pub fn validate_seal_metadata_row(head: &Head, ordinal: i64, row: Document) -> R
     Ok(seal)
 }
 
-// formal: core — Check the requested sequence and bind the containing seal and original neighbors. | MongoDB driver, BSON and digest | reads::metadata::seals::containing_neighbors
+// formal: core — Check the requested sequence and bind the containing seal and original neighbors. | MongoDB driver, BSON and digest | Supply the original handles, session and budget to the containing read. | agent_log_segments::reads::metadata::seals::containing_neighbors
 pub async fn containing_from<P: ReadPort>(
     db: &Database,
     head: &Head,
@@ -364,7 +429,7 @@ pub trait SealReader {
     fn at(&mut self, head: &Head, ordinal: i64) -> impl Future<Output = Result<Seal>> + Send;
 }
 
-// formal: core — Apply the exact range and ordered seal links to one captured Head. | BSON and async seal reads | reads::metadata::seals::containing_neighbors
+// formal: core — Apply the exact range and ordered seal links to one captured Head. | BSON and async seal reads | Select the seal by its range and check both of its neighbors. | agent_log_segments::reads::metadata::seals::containing_neighbors
 pub async fn containing_with<R: SealReader>(reader: &mut R, head: &Head, seq: i64) -> Result<Seal> {
     let seal = Seal::read(reader.candidate(
         doc! {"agent_id":&head.agent_id,"incarnation":&head.incarnation,"start_seq":{"$lte":seq}},
@@ -407,7 +472,7 @@ struct MongoSeals<'a, P> {
 }
 
 impl<P: ReadPort> SealReader for MongoSeals<'_, P> {
-    // formal: core — Read the selected candidate with the original session and concern. | MongoDB driver | reads::metadata::one
+    // formal: core — Read the selected candidate with the original session and concern. | MongoDB driver | Supply the original filter and order to the planned point read. | agent_log_segments::reads::metadata::point::rules::metadata_point
     async fn candidate(&mut self, filter: Document, sort: Document) -> Result<Option<Document>> {
         let seals = majority_collection(self.db, SEGMENTS);
         one(
@@ -436,7 +501,7 @@ impl<P: ReadPort> SealReader for MongoSeals<'_, P> {
     }
 }
 
-// formal: core — Preserve the original filter, options, budget and session in the planned point read. | MongoDB driver | metadata::point::rules::metadata_point
+// formal: core — Preserve the original filter, options, budget and session in the planned point read. | MongoDB driver | Follow the planned path for this budget and snapshot. | agent_log_segments::reads::metadata::point::rules::metadata_point
 async fn one<P: ReadPort>(
     source: &mongodb::Collection<Document>,
     filter: Document,
