@@ -131,3 +131,24 @@ fn admitted_clock_stays_with_the_original_operation() {
         Err("invalid clock")
     );
 }
+
+#[test]
+fn admitted_filter_keeps_the_original_custody_and_retry_boundary() {
+    use cma_core_store::sandbox_storage::operation_readback::rules::admitted_query;
+
+    let query = admitted_query("sbx_admitted", 65_535);
+    assert_eq!(query.id, ("_id", "sbx_admitted"));
+    assert_eq!(query.shard, ("shard_id", 65_535));
+    assert_eq!(
+        query.status,
+        (
+            "status",
+            ["provisioning", "pausing", "reviving", "rotating"]
+        )
+    );
+    assert_eq!(
+        query.phase,
+        ("op_lease.phase", ["executing", "fencing_rollback"])
+    );
+    assert_eq!(query.retry, ("op_retry_at_ms", "$op_retry_at_ms", "$lte"));
+}

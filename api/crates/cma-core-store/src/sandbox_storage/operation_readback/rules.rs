@@ -108,3 +108,24 @@ pub fn read_admitted_with_clock<O, E>(
     let clock = clock()?;
     Ok((operation, clock))
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct AdmittedQuery<'a> {
+    pub id: (&'static str, &'a str),
+    pub shard: (&'static str, i32),
+    pub status: (&'static str, [&'static str; 4]),
+    pub phase: (&'static str, [&'static str; 2]),
+    pub retry: (&'static str, &'static str, &'static str),
+}
+
+/// Query the exact Sandbox and shard in a recoverable phase, at its server-side retry time.
+#[cfg_attr(verus_keep_ghost, verus_spec(query => ensures admitted_query_rule(id, shard, query)))]
+pub fn admitted_query(id: &str, shard: u16) -> AdmittedQuery<'_> {
+    AdmittedQuery {
+        id: ("_id", id),
+        shard: ("shard_id", shard as i32),
+        status: ("status", ["provisioning", "pausing", "reviving", "rotating"]),
+        phase: ("op_lease.phase", ["executing", "fencing_rollback"]),
+        retry: ("op_retry_at_ms", "$op_retry_at_ms", "$lte"),
+    }
+}

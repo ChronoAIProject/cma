@@ -172,3 +172,20 @@ fn live_filter_forwards_the_observed_sandbox_context() {
         ))
     ));
 }
+
+#[test]
+fn admitted_filter_renders_the_original_retry_window_and_phase() {
+    let id = SandboxId("sbx_admitted".into());
+    let filter = admitted_filter(&id, 65_535);
+    let expected = doc! {
+        "_id": "sbx_admitted",
+        "shard_id": 65_535_i32,
+        "status": { "$in": ["provisioning", "pausing", "reviving", "rotating"] },
+        "op_lease.phase": { "$in": ["executing", "fencing_rollback"] },
+        "$or": [
+            { "op_retry_at_ms": null },
+            { "$expr": { "$lte": ["$op_retry_at_ms", { "$toLong": "$$NOW" }] } },
+        ],
+    };
+    assert!(filter.iter().eq(expected.iter()));
+}

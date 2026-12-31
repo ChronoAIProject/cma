@@ -84,4 +84,17 @@ verus! {
             && unavailable == Err(24u8);
         assert(exact); // checks admitted_clock_read_rule with operation_readback_client::linked_admitted_clock_read in operation_readback::admitted_clock_stays_with_the_original_operation
     }
+
+    pub fn linked_admitted_query(id: &str, shard: u16) {
+        let query = admitted_query(id, shard);
+        let literal = admitted_query("sbx_persisted", 65535);
+        assert(query.id.1@ == id@ && query.shard.1 as int == shard as int);
+        let ghost exact = literal.id.1@ == "sbx_persisted"@ && literal.shard.1 == 65535
+            && query.status.1@[0]@ == "provisioning"@
+            && query.status.1@[3]@ == "rotating"@
+            && query.phase.1@[1]@ == "fencing_rollback"@
+            && query.phase.1@[1]@ != "completed"@
+            && query.retry.2@ == "$lte"@;
+        assert(exact); // checks admitted_query_rule with operation_readback_client::linked_admitted_query in operation_readback::admitted_filter_keeps_the_original_custody_and_retry_boundary
+    }
 }
